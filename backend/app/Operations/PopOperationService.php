@@ -416,7 +416,7 @@ final class PopOperationService
         if (!in_array($phase, ['execute', 'verify', 'rollback'], true) || !$this->coCommitsWithRecord((string) $request->strategy_id, $request)) return $run();
         $this->phaseFailure = null;
         $level = DB::transactionLevel();
-        $isolation = $this->readCommittedForExactRepair((string) $request->strategy_id);
+        $isolation = $this->readCommittedForCoCommit((string) $request->strategy_id);
         try {
         try { return DB::transaction(function () use ($requestId, $phase, $run): array {
             $this->phaseFailure = null; // each retry starts clean: a refusal before the phase begins is never a failed receipt
@@ -442,18 +442,37 @@ final class PopOperationService
     }
 
     /**
-     * #4458 Codex P1: these repairs lock their rows inside run()'s outer transaction, then read. Under REPEATABLE READ the
-     * snapshot is taken before those locks, so a write committed while they waited stays invisible to the checks. READ
-     * COMMITTED (session-wide, so every retry gets it) keeps each read current; returns the level to restore after, or null.
+     * #4458 Codex P1 / #5739: co-committing repairs (coCommitsWithRecord(); the re-key is not one) lock their rows inside
+     * run()'s outer transaction, then read, and most of them also make plain reads a decision depends on. Under REPEATABLE
+     * READ the snapshot is taken before those locks (runPhase() reads first), so a write committed while they waited stays
+     * invisible to the checks. READ COMMITTED (session-wide, so every retry gets it) keeps each read current. Left at the
+     * session's level: the two whose every check is a locking read (those already read the latest rows and keep their gap
+     * locks under REPEATABLE READ). Returns the session's own level, read back before the switch, to restore after; null when
+     * nothing was switched (not one of these, already inside a transaction, or not MySQL/MariaDB).
      */
-    private function readCommittedForExactRepair(string $strategy): ?string
+    private function readCommittedForCoCommit(string $strategy): ?string
     {
-        if (!$this->dbOnlyExactRepair($strategy) || DB::transactionLevel() !== 0 || !in_array(DB::getDriverName(), ['mysql', 'mariadb'], true)) return null;
+        if (!$this->readsCommitted($strategy) || DB::transactionLevel() !== 0 || !in_array(DB::getDriverName(), ['mysql', 'mariadb'], true)) return null;
+        try {
+            $level = DB::selectOne('SELECT @@SESSION.transaction_isolation AS level')->level;
+        } catch (\Illuminate\Database\QueryException) { // MariaDB before 11.1 knows only the old name
+            $level = DB::selectOne('SELECT @@SESSION.tx_isolation AS level')->level;
+        }
+        $level = str_replace('-', ' ', strtoupper((string) $level));
+        if (!in_array($level, ['READ UNCOMMITTED', 'READ COMMITTED', 'REPEATABLE READ', 'SERIALIZABLE'], true)) {
+            throw new RuntimeException('POP could not read the session isolation level; fail closed.');
+        }
         DB::statement('SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED');
 
-        // config/database.php sets no isolation level, so the connection runs at the InnoDB default (MariaDB names the
-        // session variable differently from MySQL 8, so it is not read back).
-        return 'REPEATABLE READ';
+        return $level;
+    }
+
+    /** Which strategies readCommittedForCoCommit() switches; see there. */
+    private function readsCommitted(string $strategy): bool
+    {
+        return $this->coCommitsWithRecord($strategy) && !in_array($strategy, [
+            Strategies\HistoricalOrphanInvoiceCloseoutStrategy::class, Strategies\SettledPackageRetirementStrategy::class,
+        ], true);
     }
 
     private function runPhase(string $requestId, string $phase, ?string $token = null, ?string $commitSha = null, string $actor = 'pop-runner', ?int $actorId = null, ?string $actorRole = null, ?array $context = null): array
