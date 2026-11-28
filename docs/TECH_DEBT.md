@@ -1037,3 +1037,31 @@
 | 建議做法 | 跟 `parent_comment` 一樣：請求沒帶 `notes` 時保留原值；或確認沒人用後刪掉 `notes` 欄位的 API 入口。 |
 | 清償成本估計 | 小（1 小時，含測試） |
 | 不做的代價 | 少數用 API 寫的內部備註會被清掉；畫面上看不到差別。 |
+
+### TD-102：套裝帳本重建與扣堂／POP 修復的鎖順序相反（P3）
+
+| 欄位 | 內容 |
+|---|---|
+| 狀態 | Open |
+| 優先級 | P3 |
+| 發現日期 | 2026-11-29 |
+| 發現來源 | #5739 獨立審查 |
+| 影響模組 | `PackageDeductionService::rebuildLedgerFromSessions`（先鎖套裝、再存每門課）對上 `deductForSession`／`reverseForSession`／`PackageLedgerNetRepairStrategy`（先鎖課、再鎖套裝） |
+| 描述 | 兩邊同時跑會死鎖。InnoDB 整筆回滾一邊，不會留半套資料；重建那邊只試一次，管理者會看到錯誤。main 上本來就這樣，#5739 沒變差。 |
+| 建議做法 | 重建時先依 ID 順序鎖住成員課（`StudentClass::whereIn('ID', …)->orderBy('ID')->lockForUpdate()`），再鎖套裝。 |
+| 清償成本估計 | 小（1 小時，含測試） |
+| 不做的代價 | 偶發死鎖錯誤，需要重按。 |
+
+### TD-103：`BackfillLegacyPayments` 鎖課後沒重查是否已開帳（P3）
+
+| 欄位 | 內容 |
+|---|---|
+| 狀態 | Open |
+| 優先級 | P3 |
+| 發現日期 | 2026-11-29 |
+| 發現來源 | #5739 獨立審查 |
+| 影響模組 | `Console/Commands/BackfillLegacyPayments.php`（:56-58 先選課，交易內鎖課後沒重查） |
+| 描述 | 兩次同時執行，或中間有 POP 修復，可能重複建帳單／付款。這是人工一次性指令。 |
+| 建議做法 | 鎖課後重讀，已經有帳單或付款就跳過。 |
+| 清償成本估計 | 小（30 分鐘） |
+| 不做的代價 | 只有人工同時重跑時才會重複；不要和 POP 修復同時跑。 |
