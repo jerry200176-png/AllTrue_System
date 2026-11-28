@@ -452,9 +452,7 @@ final class PopOperationService
      */
     private function readCommittedForCoCommit(string $strategy): ?string
     {
-        if (!$this->coCommitsWithRecord($strategy)
-            || in_array($strategy, [Strategies\HistoricalOrphanInvoiceCloseoutStrategy::class, Strategies\SettledPackageRetirementStrategy::class], true)
-            || DB::transactionLevel() !== 0 || !in_array(DB::getDriverName(), ['mysql', 'mariadb'], true)) return null;
+        if (!$this->readsCommitted($strategy) || DB::transactionLevel() !== 0 || !in_array(DB::getDriverName(), ['mysql', 'mariadb'], true)) return null;
         try {
             $level = DB::selectOne('SELECT @@SESSION.transaction_isolation AS level')->level;
         } catch (\Illuminate\Database\QueryException) { // MariaDB before 11.1 knows only the old name
@@ -467,6 +465,14 @@ final class PopOperationService
         DB::statement('SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED');
 
         return $level;
+    }
+
+    /** Which strategies readCommittedForCoCommit() switches; see there. */
+    private function readsCommitted(string $strategy): bool
+    {
+        return $this->coCommitsWithRecord($strategy) && !in_array($strategy, [
+            Strategies\HistoricalOrphanInvoiceCloseoutStrategy::class, Strategies\SettledPackageRetirementStrategy::class,
+        ], true);
     }
 
     private function runPhase(string $requestId, string $phase, ?string $token = null, ?string $commitSha = null, string $actor = 'pop-runner', ?int $actorId = null, ?string $actorRole = null, ?array $context = null): array

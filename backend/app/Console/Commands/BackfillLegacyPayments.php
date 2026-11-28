@@ -85,6 +85,10 @@ class BackfillLegacyPayments extends Command
 
                     try {
                         DB::transaction(function () use ($sc, $payDate, $note, &$backfilled) {
+                            // Course row first, like InvoiceIssuer::issue(): a POP repair holding it (at READ COMMITTED, so
+                            // without gap locks) must not see these rows land between its checks and its commit (#5739).
+                            StudentClass::query()->whereKey($sc->ID)->lockForUpdate()->first();
+
                             // 1. Invoice
                             $invoice = Invoice::create([
                                 'StudentID'      => $sc->StudentID,
