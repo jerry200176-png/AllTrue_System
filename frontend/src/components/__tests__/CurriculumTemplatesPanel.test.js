@@ -4,6 +4,7 @@ import { flushPromises, mount } from '@vue/test-utils';
 vi.mock('../../supabase', () => ({
   supabase: { auth: { getSession: async () => ({ data: { session: { access_token: 't' } } }) } },
 }));
+import axe from 'axe-core';
 import Panel from '../CurriculumTemplatesPanel.vue';
 
 afterEach(() => {
@@ -352,5 +353,16 @@ describe('教材範本庫 panel', () => {
     release();
     await flushPromises();
     expect(w.find('.ctp-editor').exists()).toBe(false);
+  });
+
+  it('has no axe violations in the list and in the open editor', async () => {
+    stub();
+    const w = mount(Panel, { props: { branchId: 1, isDirector: true }, attachTo: document.body });
+    await flushPromises();
+    await btn(w, '編輯').trigger('click');
+    await flushPromises();
+    const res = await axe.run(w.element, { rules: { 'color-contrast': { enabled: false } } });
+    expect(res.violations.map((v) => v.id)).toEqual([]);
+    w.unmount();
   });
 });
