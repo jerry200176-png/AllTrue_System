@@ -459,6 +459,9 @@ class PackageDeductionService
         }
 
         DB::transaction(function () use ($packageId, $rebuiltRows) {
+            // Package row first, like deductForSession()/reverseForSession(): a POP ledger repair holding it (at READ COMMITTED,
+            // so without gap locks on the ledger) must not see new ledger rows land between its sums and its commit (#5739).
+            $locked = CoursePackage::lockForUpdate()->find($packageId);
             PackageSessionLedger::where('package_id', $packageId)->delete();
 
             foreach ($rebuiltRows as $row) {
@@ -474,7 +477,6 @@ class PackageDeductionService
                 ]);
             }
 
-            $locked = CoursePackage::lockForUpdate()->find($packageId);
             if ($locked) {
                 $locked->recomputeCounters();
             }
