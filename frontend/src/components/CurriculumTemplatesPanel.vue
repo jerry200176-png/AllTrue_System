@@ -84,7 +84,7 @@
         </div>
 
         <Alert v-if="formError" tone="danger">{{ formError }}</Alert>
-        <div class="tw:flex tw:justify-end tw:gap-2 tw:max-md:flex-col-reverse">
+        <div class="tw:flex tw:justify-end tw:gap-2 tw:max-md:flex-col">
           <Button variant="ghost" :class="control.page" :disabled="saving" @click="closeEditor">{{ isDirector ? '取消' : '關閉' }}</Button>
           <Button v-if="isDirector" :class="control.page" :disabled="saving" @click="save">儲存</Button>
         </div>
@@ -93,7 +93,7 @@
 
     <SectionCard title="教材範本" :count="loading ? null : templates.length">
       <div v-if="loading" class="tw:flex tw:flex-col tw:gap-2 tw:px-4 tw:pb-4 tw:md:px-5" aria-busy="true">
-        <Skeleton v-for="n in 3" :key="n" class="tw:h-18 tw:w-full tw:rounded-2xl tw:motion-reduce:animate-none" />
+        <Skeleton v-for="n in 3" :key="n" class="tw:h-18 tw:w-full tw:motion-reduce:animate-none" />
       </div>
       <div v-else-if="!error && !templates.length" class="tw:flex tw:flex-col tw:items-center tw:gap-2 tw:px-5 tw:py-10 tw:text-center">
         <BookOpen :size="32" :stroke-width="1.5" class="tw:text-tpl-secondary" aria-hidden="true" />
@@ -267,6 +267,10 @@ async function save() {
   const e = editor.value;
   if (!e || saving.value) return;
   formError.value = '';
+  // The shared Input does not apply v-model.trim, so trim here before validating and sending.
+  e.title = (e.title || '').trim();
+  e.publisher = (e.publisher || '').trim();
+  for (const u of e.units) { u.title = (u.title || '').trim(); u.note = (u.note || '').trim(); }
   if (!e.title) {
     formError.value = '請填範本名稱';
     return;

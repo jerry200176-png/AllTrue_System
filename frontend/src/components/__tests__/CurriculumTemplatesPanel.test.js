@@ -365,4 +365,18 @@ describe('教材範本庫 panel', () => {
     expect(res.violations.map((v) => v.id)).toEqual([]);
     w.unmount();
   });
+
+  it('trims names before validating and saving', async () => {
+    const f = stub();
+    const w = mount(Panel, { props: { branchId: 1, isDirector: true } });
+    await flushPromises();
+    await btn(w, '新增範本').trigger('click');
+    await w.find('input[placeholder^="例如"]').setValue('   ');
+    await btn(w, '儲存').trigger('click');
+    expect(w.text()).toContain('請填範本名稱');
+    await w.find('input[placeholder^="例如"]').setValue('  某範本  ');
+    await btn(w, '儲存').trigger('click');
+    await flushPromises();
+    expect(bodyOf(f, 'POST').title).toBe('某範本');
+  });
 });
