@@ -100,6 +100,19 @@ class LearningRecordController extends Controller
         return $courseId > 0 ? ['course_id' => $courseId, 'date' => $date, 'start_time' => $record->StartTime] : null;
     }
 
+    /** substituteOccurrence() for a ClassSession: the occurrence syncRecordWithClassSession() resolves. */
+    private static function sessionOccurrence(ClassSession $cs): ?array
+    {
+        $courseId = (int) ($cs->StudentClassID ?? 0);
+        try {
+            $date = Carbon::parse((string) $cs->SessionDate)->toDateString();
+        } catch (\Throwable) {
+            return null;
+        }
+
+        return $courseId > 0 ? ['course_id' => $courseId, 'date' => $date, 'start_time' => $cs->StartTime] : null;
+    }
+
     /** Match the same instructor used by resolveEffectiveInstructorUserId before pagination. */
     private function constrainDisplayedTeacherIds(Builder $query, array $teacherIds): void
     {
@@ -2274,6 +2287,11 @@ class LearningRecordController extends Controller
         $subjectNameMap = DB::table('Subject')->pluck('Subject_Name', 'id')->all();
         $backfill = app(LearningRecordBackfillService::class);
         $created = 0;
+        // #5061 (Sentry PHP-LARAVEL-4J): one substitute lookup for the records re-synced below, not one per record.
+        // Read before the loop; the loop writes only LearningRecord rows, which the resolver never reads.
+        $substitutes = SubstituteScheduleService::substitutesForOccurrences($sessions
+            ->filter(fn ($cs) => $existingBySessionId->has((int) $cs->id))
+            ->map(fn ($cs) => self::sessionOccurrence($cs))->filter()->values());
 
         foreach ($sessions as $cs) {
             $sc = $classById->get((int) $cs->StudentClassID);
@@ -2289,7 +2307,7 @@ class LearningRecordController extends Controller
             if ($existing && !$existing->isVoided()) {
                 // Self-heal legacy drift: if record date/time no longer matches ClassSession,
                 // force them back to ClassSession so CourseManagement and LearningRecords stay aligned.
-                $this->syncRecordWithClassSession($existing, $cs, (int) ($sc->TeacherID ?? 0));
+                $this->syncRecordWithClassSession($existing, $cs, (int) ($sc->TeacherID ?? 0), $substitutes);
                 continue;
             }
 
@@ -2303,10 +2321,12 @@ class LearningRecordController extends Controller
         return response()->json(['created' => $created]);
     }
 
+    /** @param array<string, int|null>|null $substitutes batch SubstituteScheduleService::substitutesForOccurrences() (ensure-past) */
     private function syncRecordWithClassSession(
         LearningRecord $record,
         ?ClassSession $classSession = null,
-        ?int $fallbackTeacherId = null
+        ?int $fallbackTeacherId = null,
+        ?array $substitutes = null
     ): void {
         $sessionId = (int) ($record->ClassSessionID ?? 0);
         if ($sessionId <= 0) {
@@ -2343,18 +2363,25 @@ class LearningRecordController extends Controller
             $record->EndTime = $targetEnd;
             $dirty = true;
         }
-        $subTid = SubstituteScheduleService::resolveSubstituteUserId(
-            (int) $classSession->StudentClassID,
-            $classSession->SessionDate,
-            $classSession->StartTime
-        );
+        $occurrence = $substitutes !== null ? self::sessionOccurrence($classSession) : null;
+        $subTid = $substitutes !== null
+            ? ($occurrence ? ($substitutes[SubstituteScheduleService::occurrenceKey($occurrence['course_id'], $occurrence['date'], $occurrence['start_time'])] ?? null) : null)
+            : SubstituteScheduleService::resolveSubstituteUserId(
+                (int) $classSession->StudentClassID,
+                $classSession->SessionDate,
+                $classSession->StartTime
+            );
         $contractTid = (int) ($fallbackTeacherId ?? 0);
         $effectiveTeacherId = $subTid !== null ? $subTid : max(0, $contractTid);
         // #3824: a filled+approved assessment keeps its recorded teacher; only the session mirrors heal here.
         // in-app #499: so does any taught / authored / approved / signed-in record. Only a substitute row or a mutable
         // (unperformed) placeholder may be restamped; the current contract teacher must never rewrite history.
         if ($effectiveTeacherId > 0 && (int) $record->TeacherID !== $effectiveTeacherId && !LearningRecordMutableOwnership::isFilledByTeacher($record)
-            && ($subTid !== null || LearningRecordMutableOwnership::canFollowCurrentCourseTeacher($record))) {
+            && ($subTid !== null || ($substitutes !== null
+                // canFollowCurrentCourseTeacher() minus its substitute lookup: the record now sits on this session's slot,
+                // whose substitute is already known to be none (#5061).
+                ? !LearningRecordMutableOwnership::hasAuthorshipOrAttendanceEvidence($record)
+                : LearningRecordMutableOwnership::canFollowCurrentCourseTeacher($record)))) {
             $record->TeacherID = $effectiveTeacherId;
             $dirty = true;
         }
