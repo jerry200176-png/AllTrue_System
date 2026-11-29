@@ -118,6 +118,26 @@ class LeaveCascadeSameDateLessonsTest extends TestCase
         $this->assertSame(0, Schedule::where('student_course_id', $courseId)->where('status', 'leave')->count());
     }
 
+    public function test_both_leave_undo_routes_preserve_the_leave_when_another_student_has_taken_the_partner_slot(): void
+    {
+        $day = now()->next('Wednesday')->toDateString();
+        [$course, , $lesson] = $this->courseWithTwoLessonsOn($day, 'date');
+        DB::table('StudentClass')->where('ID', $course)->update(['teaching_campus_id' => 3]);
+        $headers = ['Authorization' => 'Bearer '.$this->directorToken(), 'Accept' => 'application/json'];
+        $this->postJson('/api/v1/schedules/leave-by-session', ['class_session_id' => $lesson], $headers)->assertOk();
+        $leave = Schedule::where('student_course_id', $course)->where('status', 'leave')->sole();
+        [$other] = $this->courseWithTwoLessonsOn($day, 'date');
+        DB::table('StudentClass')->where('ID', $other)->update(['teaching_campus_id' => 3]);
+        foreach (["/api/v1/schedules/{$leave->id}/undo-leave", '/api/v1/schedules/undo-leave-by-session'] as $url) {
+            $this->postJson($url, ['class_session_id' => $lesson], $headers)->assertConflict()
+                ->assertJsonPath('conflicts.0.type', 'teacher_capacity');
+            $this->assertSame(['leave'], $this->statuses($lesson));
+            $this->assertSame('leave', $leave->fresh()->status);
+        }
+        DB::table('StudentClass')->where('ID', $other)->update(['Stop' => 1]);
+        $this->postJson('/api/v1/schedules/undo-leave-by-session', ['class_session_id' => $lesson], $headers)->assertOk();
+    }
+
     /** #3914 review: a closure day marks both lessons, each marker at its own time. */
     public function test_bulk_leave_records_each_lesson_at_its_own_time(): void
     {
@@ -146,10 +166,13 @@ class LeaveCascadeSameDateLessonsTest extends TestCase
     public function test_attendance_leave_on_the_second_lesson_touches_only_that_lesson(): void
     {
         [$courseId, $first, $second] = $this->courseWithTwoLessonsOn('2026-12-02', 'count');
+        DB::table('StudentClass')->where('ID', $courseId)->update(['teaching_campus_id' => 3]);
         $studentId = (int) DB::table('StudentClass')->where('ID', $courseId)->value('StudentID');
         $this->postJson('/api/v1/attendance', ['StudentID' => $studentId, 'StudentClassID' => $courseId, 'ClassSessionID' => $second, 'Status' => 'leave', 'mark_mode' => 'arrival'],
             ['Authorization' => 'Bearer ' . $this->directorToken(), 'Accept' => 'application/json'])->assertSuccessful();
 
+        $this->assertSame(3, (int) Schedule::where('student_course_id', $courseId)->where('status', 'leave')->sole()->branch_id);
+        $this->assertSame(1, (int) \App\Models\StudentSignIn::where('ClassSessionID', $second)->sole()->CampusID);
         $this->assertSame(['scheduled', 'leave'], $this->statuses($first, $second));
         $this->assertSame(0, \App\Models\StudentSignIn::query()->where('ClassSessionID', $first)->count(), 'the first lesson gets no attendance artifact');
         $this->assertGreaterThan(0, \App\Models\StudentSignIn::query()->where('ClassSessionID', $second)->count());

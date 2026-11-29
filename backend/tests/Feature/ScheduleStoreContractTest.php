@@ -61,6 +61,14 @@ class ScheduleStoreContractTest extends TestCase
         $id = $row['id'];
         $this->putJson("/api/v1/schedules/{$id}", ['teacher_id' => $sub])->assertOk();
         $this->assertDatabaseHas('schedules', ['id' => $id, 'branch_id' => 13, 'teacher_id' => $sub]);
+        ScheduleController::$beforeStudentLockForTests = fn () => Schedule::whereKey($id)->update(['start_time' => '14:30']);
+        try {
+            $this->putJson("/api/v1/schedules/{$id}", ['teacher_id' => $teacher])->assertConflict()
+                ->assertJsonPath('code', 'schedule_row_changed');
+        } finally {
+            ScheduleController::$beforeStudentLockForTests = null;
+        }
+        $this->assertDatabaseHas('schedules', ['id' => $id, 'teacher_id' => $sub]);
         ScheduleController::$beforeStudentLockForTests = fn () => $course->forceFill(['teaching_campus_id' => null])->save();
         try {
             $this->putJson("/api/v1/schedules/{$id}", ['start_time' => '15:00'])->assertConflict()
@@ -68,7 +76,7 @@ class ScheduleStoreContractTest extends TestCase
         } finally {
             ScheduleController::$beforeStudentLockForTests = null;
         }
-        $this->assertSame('14:00', substr((string) Schedule::findOrFail($id)->start_time, 0, 5));
+        $this->assertSame('14:30', substr((string) Schedule::findOrFail($id)->start_time, 0, 5));
         $this->deleteJson("/api/v1/schedules/{$id}")->assertOk();
         $this->assertDatabaseMissing('schedules', ['id' => $id]);
     }

@@ -714,10 +714,15 @@ class ScheduleController extends Controller
         // 與請假建立時間無關，主任因此可隨時取消尚未產生後續上課記錄的請假。
         try {
             return DB::transaction(function () use ($schedule, $courseId, $scheduleDate, $courseMeta) {
+                $schedule = self::lockUnchangedSchedule($schedule);
                 self::checkScheduleCourse($courseMeta);
-                [$rows, $extendedEndDate, $leaveSessionDate, $recoveryWarning] = CourseLeaveCascadeService::undoLeaveCascade($courseId, $scheduleDate,
-                    CourseLeaveCascadeService::sessionIdAt($courseId, $scheduleDate, $schedule->start_time ?? null)); // #3914
+                $lessonId = CourseLeaveCascadeService::sessionIdAt($courseId, $scheduleDate, $schedule->start_time ?? null);
+                [$rows, $extendedEndDate, $leaveSessionDate, $recoveryWarning] = CourseLeaveCascadeService::undoLeaveCascade($courseId, $scheduleDate, $lessonId);
                 $schedule->delete();
+                // Legacy leave markers can lack a start time when the day has a single lesson.
+                $restored = ClassSession::where('StudentClassID', $courseId)->where('SessionDate', $leaveSessionDate)
+                    ->when($lessonId, fn ($q) => $q->whereKey($lessonId))->sole();
+                CourseLeaveCascadeService::checkRestoredBooking(StudentClass::findOrFail($courseId), $restored);
 
                 return response()->json([
                     'message' => $recoveryWarning === 'tail_missing'
@@ -817,6 +822,7 @@ class ScheduleController extends Controller
                 }
 
                 $this->deleteLeaveMarkers($courseId, $sessionDate, (string) $session->StartTime); // #3914 review: only this lesson's marker
+                CourseLeaveCascadeService::checkRestoredBooking($course, $session);
 
                 return response()->json([
                     'message' => ($recoveryWarning ?? null) === 'tail_missing'
@@ -1220,6 +1226,38 @@ class ScheduleController extends Controller
         ]);
     }
 
+    private static function lockUnchangedSchedule(Schedule $preview): Schedule
+    {
+        $current = Schedule::whereKey($preview->getKey())->lockForUpdate()->first();
+        if (!$current || $current->getRawOriginal() != $preview->getRawOriginal()) {
+            abort(response()->json(['message' => '排課資料已變更，請重新整理後再操作。', 'code' => 'schedule_row_changed'], 409));
+        }
+        return $current;
+    }
+
+    private static function protectedScheduleEdit(Schedule $schedule, array $data, bool $lock = false): ?\Illuminate\Http\JsonResponse
+    {
+        // #3824: on a protected occurrence, only a teacher change back to the assessment's teacher is allowed;
+        // moving / re-statusing the row would detach its pin too (review r4247039997).
+        if ($locked = \App\Support\LearningRecordMutableOwnership::protectedRecordForSlot((int) $schedule->student_course_id, (string) $schedule->schedule_date, (string) $schedule->start_time, $lock)) {
+            $moves = fn (string $k, int $len) => isset($data[$k]) && strtolower(substr((string) $data[$k], 0, $len)) !== strtolower(substr((string) $schedule->{$k}, 0, $len));
+            // #3979: a type change moves a makeup row out of the makeup branch, so it detaches the pin too.
+            if ($moves('schedule_date', 10) || $moves('start_time', 5) || $moves('status', 32) || $moves('type', 16)
+                || (isset($data['teacher_id']) && (int) $data['teacher_id'] !== (int) $schedule->teacher_id && (int) $data['teacher_id'] !== (int) $locked->TeacherID)) {
+                return \App\Support\LearningRecordMutableOwnership::lockedResponse();
+            }
+        }
+
+        // #3824: moving ANOTHER row onto a protected occurrence must also carry the assessment's teacher.
+        if ((isset($data['schedule_date']) || isset($data['start_time']))
+            && ($dest = \App\Support\LearningRecordMutableOwnership::protectedRecordForSlot((int) $schedule->student_course_id, $data['schedule_date'] ?? (string) $schedule->schedule_date, $data['start_time'] ?? (string) $schedule->start_time, $lock))
+            && (int) ($data['teacher_id'] ?? $schedule->teacher_id) !== (int) $dest->TeacherID) {
+            return \App\Support\LearningRecordMutableOwnership::lockedResponse();
+        }
+
+        return null;
+    }
+
     public function update(Request $request, Schedule $schedule)
     {
         $role = $request->attributes->get('auth_role');
@@ -1253,22 +1291,8 @@ class ScheduleController extends Controller
             'class_type'    => 'nullable|string|max:32',
         ]);
 
-        // #3824: on a protected occurrence, only a teacher change back to the assessment's teacher is allowed;
-        // moving / re-statusing the row would detach its pin too (review r4247039997).
-        if ($locked = \App\Support\LearningRecordMutableOwnership::protectedRecordForSlot((int) $schedule->student_course_id, (string) $schedule->schedule_date, (string) $schedule->start_time)) {
-            $moves = fn (string $k, int $len) => isset($data[$k]) && strtolower(substr((string) $data[$k], 0, $len)) !== strtolower(substr((string) $schedule->{$k}, 0, $len));
-            // #3979: a type change moves a makeup row out of the makeup branch, so it detaches the pin too.
-            if ($moves('schedule_date', 10) || $moves('start_time', 5) || $moves('status', 32) || $moves('type', 16)
-                || (isset($data['teacher_id']) && (int) $data['teacher_id'] !== (int) $schedule->teacher_id && (int) $data['teacher_id'] !== (int) $locked->TeacherID)) {
-                return \App\Support\LearningRecordMutableOwnership::lockedResponse();
-            }
-        }
-
-        // #3824: moving ANOTHER row onto a protected occurrence must also carry the assessment's teacher.
-        if ((isset($data['schedule_date']) || isset($data['start_time']))
-            && ($dest = \App\Support\LearningRecordMutableOwnership::protectedRecordForSlot((int) $schedule->student_course_id, $data['schedule_date'] ?? (string) $schedule->schedule_date, $data['start_time'] ?? (string) $schedule->start_time))
-            && (int) ($data['teacher_id'] ?? $schedule->teacher_id) !== (int) $dest->TeacherID) {
-            return \App\Support\LearningRecordMutableOwnership::lockedResponse();
+        if ($protected = self::protectedScheduleEdit($schedule, $data)) {
+            return $protected;
         }
 
         $merged = array_merge($schedule->toArray(), array_filter($data, fn ($v) => $v !== null));
@@ -1318,10 +1342,10 @@ class ScheduleController extends Controller
 
         return DB::transaction(function () use ($schedule, $data, $conflict, $ownerId, $courseMeta) {
             self::lockStudentForWrite($ownerId);
-            // Locked recheck (current reads + gap locks), as in store(): the student lock alone does not stop two
-            // students being moved into one teacher slot at once. Locked reads can deadlock, so the transaction
-            // retries; refresh first so a retry re-saves instead of seeing a rolled-back save as clean.
-            $schedule->refresh();
+            $schedule = self::lockUnchangedSchedule($schedule);
+            if ($protected = self::protectedScheduleEdit($schedule, $data, true)) {
+                return $protected;
+            }
             if ($late = $conflict(true)) {
                 return $late;
             }
@@ -1503,6 +1527,10 @@ class ScheduleController extends Controller
     ) {
         DB::beginTransaction();
         try {
+            $schedule = self::lockUnchangedSchedule($schedule);
+            if ($protected = self::protectedScheduleEdit($schedule, $data, true)) {
+                abort($protected);
+            }
             self::checkScheduleCourse($courseMeta);
             $schedule->fill(array_filter($data, fn ($v) => $v !== null));
             $schedule->save();
@@ -1563,15 +1591,16 @@ class ScheduleController extends Controller
         if ($role !== 'super_admin' && !in_array((int) ($courseMeta->CampusID ?? $schedule->branch_id), $campusIds, true)) {
             return response()->json(['error' => 'Forbidden'], 403);
         }
-        // #3824: the pin row of a protected occurrence cannot be deleted (review r4247040009).
-        $locked = \App\Support\LearningRecordMutableOwnership::protectedRecordForSlot((int) $schedule->student_course_id, (string) $schedule->schedule_date, (string) $schedule->start_time);
-        // A makeup (type=extra) keeps the contract teacher on its row while the assessment records the substitute,
-        // so an approved makeup is protected whoever the row names.
-        if ($locked && ($schedule->type === 'extra' || (int) $locked->TeacherID === (int) $schedule->teacher_id)) {
-            return \App\Support\LearningRecordMutableOwnership::lockedResponse();
-        }
         DB::transaction(function () use ($schedule, $courseMeta) {
+            $schedule = self::lockUnchangedSchedule($schedule);
             self::checkScheduleCourse($courseMeta);
+            // #3824: the pin row of a protected occurrence cannot be deleted (review r4247040009).
+            $locked = \App\Support\LearningRecordMutableOwnership::protectedRecordForSlot((int) $schedule->student_course_id, (string) $schedule->schedule_date, (string) $schedule->start_time, true);
+            // A makeup (type=extra) keeps the contract teacher on its row while the assessment records the substitute,
+            // so an approved makeup is protected whoever the row names.
+            if ($locked && ($schedule->type === 'extra' || (int) $locked->TeacherID === (int) $schedule->teacher_id)) {
+                abort(\App\Support\LearningRecordMutableOwnership::lockedResponse());
+            }
             $schedule->delete();
         });
         return response()->json(['message' => 'Deleted']);
@@ -1600,12 +1629,13 @@ class ScheduleController extends Controller
             return response()->json(['error' => 'Schedule is not in scheduled status'], 422);
         }
 
-        if (\App\Support\LearningRecordMutableOwnership::protectedRecordForSlot((int) $schedule->student_course_id, (string) $schedule->schedule_date, (string) $schedule->start_time)) {
-            return \App\Support\LearningRecordMutableOwnership::lockedResponse(); // #3824: an approved makeup cannot be cancelled
-        }
-
         DB::transaction(function () use ($schedule, $courseMeta) {
+            $schedule = self::lockUnchangedSchedule($schedule);
             self::checkScheduleCourse($courseMeta);
+            if (\App\Support\LearningRecordMutableOwnership::protectedRecordForSlot((int) $schedule->student_course_id,
+                (string) $schedule->schedule_date, (string) $schedule->start_time, true)) {
+                abort(\App\Support\LearningRecordMutableOwnership::lockedResponse());
+            }
             $schedule->update(['status' => 'cancelled']);
 
             if ($schedule->student_course_id && $schedule->schedule_date && $schedule->start_time) {

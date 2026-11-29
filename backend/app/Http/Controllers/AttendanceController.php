@@ -539,7 +539,7 @@ class AttendanceController extends Controller
             if ($status === 'leave' && !empty($data['ClassSessionID'])) {
                 try {
                     $leaveDate = Carbon::parse($classSession->SessionDate)->toDateString();
-                    $branchId = (int) ($student->CampusID ?? 0);
+                    $branchId = $studentClass->teachingCampusId();
                     $subjectName = DB::table('Subject')
                         ->where('id', (int) ($studentClass->SubjectID ?? 0))
                         ->value('Subject_Name') ?? '';
