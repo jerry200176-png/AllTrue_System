@@ -47,8 +47,12 @@ class AttachAuthUser
                 }
                 // A suspended or inactive account cannot log in (AuthController), so its older tokens must not keep working
                 // either (#888 access review): suspending someone used to leave their sessions alive for up to 7 days.
-                if (in_array((string) ($user->status ?? ''), ['inactive', 'suspended'], true)) {
-                    AuthToken::revokeAllForUser((int) $user->id);
+                if (in_array(strtolower(trim((string) ($user->status ?? ''))), ['inactive', 'suspended'], true)) {
+                    if (AuthToken::revokeAllForUser((int) $user->id) > 0) {
+                        SecurityAuditEvent::append('auth.tokens.revoked', 'denied', [
+                            'actor_type' => 'user', 'actor_id' => $user->id,
+                        ], ['reason_code' => 'account_disabled', 'method' => $request->method()]);
+                    }
                     return response()->json(['message' => 'Account disabled'], 401);
                 }
 
