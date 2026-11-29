@@ -68,6 +68,36 @@ class TeachingCampusPartnerTest extends TestCase
         $this->assertSame(0, StudentClass::where('StudentID', $this->studentId)->count());
     }
 
+    public function test_enrollment_uses_the_teaching_campus_to_classify_overlapping_lessons(): void
+    {
+        $partner = ['teacher_id' => $this->dualTeacherId, 'teaching_campus_id' => self::PARTNER];
+        $this->create($partner)->assertCreated();
+
+        $secondStudent = $this->studentAt(self::BILLING);
+        $this->create($partner + ['student_id' => $secondStudent])
+            ->assertConflict()->assertJsonPath('conflicts.0.type', 'teacher_capacity');
+        $this->create(['teacher_id' => $this->dualTeacherId, 'student_id' => $secondStudent])
+            ->assertConflict()->assertJsonPath('conflicts.0.type', 'cross_campus')
+            ->assertJsonPath('conflicts.0.campus_id', self::PARTNER);
+        $this->assertSame(0, StudentClass::where('StudentID', $secondStudent)->count());
+    }
+
+    public function test_partner_room_counts_each_enrolled_student_once(): void
+    {
+        $roomId = $this->room(self::PARTNER, capacity: 3);
+        $group = [
+            'teacher_id' => $this->dualTeacherId, 'teaching_campus_id' => self::PARTNER,
+            'room_id' => $roomId, 'class_type' => 'one_on_three',
+        ];
+        $this->create($group)->assertCreated();
+        $this->create($group + ['student_id' => $this->studentAt(self::BILLING)])->assertCreated();
+        $third = $this->studentAt(self::BILLING);
+        $this->create($group + ['student_id' => $third])->assertConflict()
+            ->assertJsonPath('conflicts.0.type', 'room_capacity')
+            ->assertJsonPath('conflicts.0.current_students', 2);
+        $this->assertSame(0, StudentClass::where('StudentID', $third)->count());
+    }
+
     public function test_create_refuses_a_forged_value(): void
     {
         foreach (['abc', 0, -3, 99999] as $forged) {
@@ -148,6 +178,28 @@ class TeachingCampusPartnerTest extends TestCase
 
         $this->update($course, ['teaching_campus_id' => self::BILLING])->assertOk();
         $this->assertNull($course->fresh()->teaching_campus_id);
+    }
+
+    public function test_moving_a_course_checks_its_existing_lessons_at_the_destination(): void
+    {
+        $moving = $this->course($this->dualTeacherId);
+        $occupied = $this->course($this->dualTeacherId);
+        $occupied->forceFill(['teaching_campus_id' => self::PARTNER])->save();
+        $date = Carbon::today()->addWeek()->toDateString();
+        foreach ([$moving, $occupied] as $course) {
+            DB::table('ClassSession')->insert([
+                'StudentClassID' => $course->ID, 'SessionDate' => $date,
+                'StartTime' => '14:00:00', 'EndTime' => '16:00:00', 'Status' => 'scheduled',
+            ]);
+        }
+
+        $this->update($moving, ['teaching_campus_id' => self::PARTNER])
+            ->assertConflict()->assertJsonPath('conflicts.0.type', 'teacher_capacity');
+        $this->assertNull($moving->fresh()->teaching_campus_id);
+
+        DB::table('ClassSession')->where('StudentClassID', $occupied->ID)->update(['Status' => 'cancelled']);
+        $this->update($moving, ['teaching_campus_id' => self::PARTNER])->assertOk();
+        $this->assertSame(self::PARTNER, $moving->fresh()->teachingCampusId());
     }
 
     public function test_update_refuses_non_partner_forged_teacher_and_room_mismatches(): void

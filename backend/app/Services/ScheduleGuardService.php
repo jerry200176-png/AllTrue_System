@@ -307,14 +307,14 @@ class ScheduleGuardService
             ->join('StudentClass as sc', 'sc.ID', '=', 'cs.StudentClassID')
             ->join('Student as st', 'st.id', '=', 'sc.StudentID')
             ->where('sc.TeacherID', $teacherId)
-            ->where('st.CampusID', '!=', $branchId)
+            ->whereRaw(StudentClass::teachingCampusSql().' <> ?', [$branchId])
             ->where('cs.SessionDate', $date) // date column: plain equality keeps the (StudentClassID, SessionDate) index
             ->whereNotIn('cs.Status', SessionStatus::futureReservationExclusionStatuses())
             ->where('cs.StartTime', '<', $end . ':00')
             ->where('cs.EndTime', '>', $start . ':00')
             ->when($excludeStudentId, fn ($q) => $q->where('sc.StudentID', '!=', $excludeStudentId))
             ->orderBy('cs.StartTime')
-            ->first(['st.CampusID', 'cs.StartTime', 'cs.EndTime']);
+            ->first([DB::raw(StudentClass::teachingCampusSql().' as CampusID'), 'cs.StartTime', 'cs.EndTime']);
     }
 
     /**
@@ -352,7 +352,7 @@ class ScheduleGuardService
      */
     public function crossCampusConflictForLesson(StudentClass $course, string $date, string $start, string $end, ?string $occurrenceStart = null): ?array
     {
-        $campusId = (int) (DB::table('Student')->where('id', (int) $course->getAttribute('StudentID'))->value('CampusID') ?? 0);
+        $campusId = $course->teachingCampusId();
         $date = Carbon::parse($date)->toDateString();
         $start = $this->normalizeTime($start);
         $end = $this->normalizeTime($end);
@@ -416,7 +416,8 @@ class ScheduleGuardService
 
         return $this->otherCampusCache[$teacherId . '|' . $branchId] ??= DB::table('UserCampus')->where('UserID', $teacherId)->pluck('CampusID')
             ->merge(DB::table('StudentClass as sc')->join('Student as st', 'st.id', '=', 'sc.StudentID')
-                ->where('sc.TeacherID', $teacherId)->where(fn ($q) => $q->where('sc.Stop', 0)->orWhereNull('sc.Stop'))->distinct()->pluck('st.CampusID'))
+                ->where('sc.TeacherID', $teacherId)->where(fn ($q) => $q->where('sc.Stop', 0)->orWhereNull('sc.Stop'))
+                ->selectRaw(StudentClass::teachingCampusSql().' as teaching_campus')->distinct()->pluck('teaching_campus'))
             ->merge(DB::table('schedules')->where('teacher_id', $teacherId)->where('status', 'scheduled')
                 ->where('schedule_date', '>=', $today)->distinct()->pluck('branch_id'))
             ->merge(DB::table('trial_holds')->where('teacher_id', $teacherId)->where('status', \App\Models\TrialHold::HELD)
@@ -510,6 +511,7 @@ class ScheduleGuardService
      */
     public function validateCourseOccurrence(\App\Models\StudentClass $course, int $branchId, string $date, string $startTime, string $endTime, bool $lock = false, ?array $sourceOccurrence = null): array
     {
+        $teachingCampus = (int) $course->getAttribute('teaching_campus_id');
         $trialTarget = $course->getAttribute('trial_target_class_type');
         if ($lock && $course->exists) {
             // Protect proposed metadata keys; defer clustered X until after shared occupancy.
@@ -532,20 +534,27 @@ class ScheduleGuardService
                 (int) $course->getKey(), $sourceOccurrence['date'], $teacherId, $sourceOccurrence['start_time'], $lock
             );
         }
-        $conflicts = $this->validateScheduleOccurrence([
+        $proposal = [
             'teacher_id' => $teacherId,
             'class_type' => (string) ($course->getAttribute('ClassType') ?: 'one_on_one'),
             'trial_target_class_type' => $trialTarget,
             'room_id' => $course->getAttribute('room_id') ? (int) $course->getAttribute('room_id') : null,
-            'branch_id' => $branchId,
+            'branch_id' => $teachingCampus ?: $branchId,
             'schedule_date' => $date,
             'start_time' => $startTime,
             'end_time' => $endTime,
             'exclude_course_id' => (int) $course->getAttribute('ID') ?: null,
             'exclude_student_id' => (int) ($course->getAttribute('StudentID') ?? 0) ?: null,
-        ], $lock);
+        ];
+        $conflicts = $this->validateScheduleOccurrence($proposal, $lock);
         if ($lock && $course->exists) {
-            \App\Models\StudentClass::query()->whereKey($course->getKey())->lockForUpdate()->first();
+            $lockedCourse = StudentClass::query()->whereKey($course->getKey())->lockForUpdate()->firstOrFail();
+            // Keep the covering metadata read above. A campus change between preview
+            // and the final course lock requires checking occupancy at the current site.
+            if ((int) $lockedCourse->getAttribute('teaching_campus_id') !== $teachingCampus) {
+                $proposal['branch_id'] = $lockedCourse->teachingCampusId();
+                $conflicts = $this->validateScheduleOccurrence($proposal, true);
+            }
         }
         return $conflicts;
     }
@@ -771,13 +780,13 @@ class ScheduleGuardService
         $query = DB::table('StudentClass as sc')
             ->join('Student as st', 'st.id', '=', 'sc.StudentID')
             ->where('sc.TeacherID', $teacherId)
-            ->where('st.CampusID', $otherCampuses ? '!=' : '=', $branchId)
+            ->whereRaw(StudentClass::teachingCampusSql().($otherCampuses ? ' <> ?' : ' = ?'), [$branchId])
             // In-app #373: used-up count courses no longer hold a weekly seat (F8 single rule).
             ->tap(fn ($q) => StudentClass::applyHoldsTemplateSeat($q, 'sc'))
             ->select([
                 'sc.ID',
                 'sc.StudentID',
-                'st.CampusID',
+                DB::raw(StudentClass::teachingCampusSql().' as CampusID'),
                 'sc.ClassType',
                 'sc.room_id',
                 'sc.SessionDuration',
@@ -1066,7 +1075,8 @@ class ScheduleGuardService
         $classSessionsQuery = DB::table('ClassSession as cs')
             ->join('StudentClass as sc', 'sc.ID', '=', 'cs.StudentClassID')
             ->join('Student as st', 'st.id', '=', 'sc.StudentID')
-            ->where('sc.TeacherID', $teacherId)->where(fn ($q) => $q->where('sc.Stop', 0)->orWhereNull('sc.Stop'))->where('st.CampusID', $branchId)
+            ->where('sc.TeacherID', $teacherId)->where(fn ($q) => $q->where('sc.Stop', 0)->orWhereNull('sc.Stop'))
+            ->whereRaw(StudentClass::teachingCampusSql().' = ?', [$branchId])
             ->whereDate('cs.SessionDate', '>=', $horizonStart)
             ->whereNotIn('cs.Status', SessionStatus::futureReservationExclusionStatuses());
         if ($endDate) {
@@ -2084,36 +2094,7 @@ class ScheduleGuardService
         $scheduledRows = app(StaleScheduleExceptionFilter::class)
             ->rejectStale($scheduledRows, $date, $lock);
 
-        // Bound current locks from the campus access path, regardless of optimizer
-        // cardinality. Constrain the course index by BOTH student and teacher;
-        // student-only scans lock other teachers' courses in the same campus.
-        $classSessionsQuery = $lock
-            ? DB::table(DB::raw('Student as st FORCE INDEX (idx_student_campus_name)'))
-                ->join(DB::raw('StudentClass as sc FORCE INDEX (idx_sc_student_teacher)'), 'sc.StudentID', '=', 'st.id')
-                ->join(DB::raw('ClassSession as cs FORCE INDEX (cs_scid_sessiondate_idx)'), 'cs.StudentClassID', '=', 'sc.ID')
-            : DB::table('ClassSession as cs')
-                ->join('StudentClass as sc', 'sc.ID', '=', 'cs.StudentClassID')
-                ->join('Student as st', 'st.id', '=', 'sc.StudentID');
-        $classSessions = $classSessionsQuery
-            ->where('sc.TeacherID', $teacherId)
-            ->where('sc.Stop', 0)
-            ->where('st.CampusID', $branchId)
-            ->when($lock, fn ($q) => $q->where('cs.SessionDate', $date), fn ($q) => $q->whereDate('cs.SessionDate', $date))
-            // Leave-type sessions free up the slot, matching the frontend capacity
-            // badge (LEAVE_STATUSES) and LearningRecordController's skip set. (#557)
-            ->whereNotIn('cs.Status', SessionStatus::futureReservationExclusionStatuses())
-            ->select([
-                $lock ? DB::raw('STRAIGHT_JOIN cs.StudentClassID') : 'cs.StudentClassID',
-                'cs.StartTime',
-                'cs.EndTime',
-                'sc.StudentID',
-                'sc.ClassType',
-                'sc.room_id',
-                // Read with the occupancy row: under $lock this is a current read, while withTrialTargets()'
-                // plain lookup would read the transaction's older snapshot (TD-094 review).
-                'sc.trial_target_class_type',
-            ])
-            ->when($lock, fn ($q) => $q->lockForUpdate())->get();
+        $classSessions = $this->teacherSessionsAtCampus($teacherId, $branchId, $date, $lock);
 
         $sessionTeachers = SubstituteScheduleService::teachersForOccurrences(array_map(fn ($row) => [
             'course_id' => (int) $row->StudentClassID, 'date' => $date,
@@ -2240,6 +2221,55 @@ class ScheduleGuardService
         }
 
         return $entries;
+    }
+
+    private function teacherSessionsAtCampus(int $teacherId, int $branchId, string $date, bool $lock): \Illuminate\Support\Collection
+    {
+        // Current reads lock two disjoint sets in the same order. For legacy courses,
+        // start with students at this campus. For explicit teaching assignments, use
+        // the campus/teacher index so unrelated campuses' lessons are never scanned.
+        if ($lock) {
+            $queries = [
+                DB::table(DB::raw('Student as st FORCE INDEX (idx_student_campus_name)'))
+                    ->join(DB::raw('StudentClass as sc FORCE INDEX (idx_sc_student_teacher)'), 'sc.StudentID', '=', 'st.id')
+                    ->join(DB::raw('ClassSession as cs FORCE INDEX (cs_scid_sessiondate_idx)'), 'cs.StudentClassID', '=', 'sc.ID')
+                    ->where('st.CampusID', $branchId)->whereNull('sc.teaching_campus_id'),
+                DB::table(DB::raw('StudentClass as sc FORCE INDEX (sc_teaching_campus_teacher_idx)'))
+                    ->join(DB::raw('ClassSession as cs FORCE INDEX (cs_scid_sessiondate_idx)'), 'cs.StudentClassID', '=', 'sc.ID')
+                    ->where('sc.teaching_campus_id', $branchId),
+            ];
+        } else {
+            $queries = [DB::table('ClassSession as cs')
+                ->join('StudentClass as sc', 'sc.ID', '=', 'cs.StudentClassID')
+                ->join('Student as st', 'st.id', '=', 'sc.StudentID')
+                ->whereRaw(StudentClass::teachingCampusSql().' = ?', [$branchId])];
+        }
+
+        $sessions = collect();
+        foreach ($queries as $query) {
+            $rows = $query
+                ->where('sc.TeacherID', $teacherId)
+                ->where('sc.Stop', 0)
+                ->when($lock, fn ($q) => $q->where('cs.SessionDate', $date), fn ($q) => $q->whereDate('cs.SessionDate', $date))
+                // Leave-type sessions free up the slot, matching the frontend capacity
+                // badge (LEAVE_STATUSES) and LearningRecordController's skip set. (#557)
+                ->whereNotIn('cs.Status', SessionStatus::futureReservationExclusionStatuses())
+                ->select([
+                    $lock ? DB::raw('STRAIGHT_JOIN cs.StudentClassID') : 'cs.StudentClassID',
+                    'cs.StartTime',
+                    'cs.EndTime',
+                    'sc.StudentID',
+                    'sc.ClassType',
+                    'sc.room_id',
+                    // Read with the occupancy row: under $lock this is a current read, while withTrialTargets()'
+                    // plain lookup would read the transaction's older snapshot (TD-094 review).
+                    'sc.trial_target_class_type',
+                ])
+                ->when($lock, fn ($q) => $q->lockForUpdate())->get();
+            $sessions = $sessions->concat($rows);
+        }
+
+        return $sessions;
     }
 
     /**

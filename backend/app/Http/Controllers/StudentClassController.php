@@ -1947,7 +1947,6 @@ class StudentClassController extends Controller
         $newRoomId = !empty($mapped['room_id'])
             ? (int) $mapped['room_id']
             : ($studentClass->getAttribute('room_id') ? (int) $studentClass->getAttribute('room_id') : null);
-        $studentCampusId = (int) (DB::table('Student')->where('id', (int) $studentClass->getAttribute('StudentID'))->value('CampusID') ?? 0);
         // in-app #489 (#441 again): a course id once landed in TeacherID and was pinned onto past lessons as their teacher.
         // Same rule as the schedule writers: a teacher of a campus the caller manages (super_admin: any campus binding).
         $callerCampusIds = $request->attributes->get('auth_role') === 'super_admin' ? [] : (array) $request->attributes->get('auth_campus_ids', []);
@@ -1968,8 +1967,9 @@ class StudentClassController extends Controller
         $newTrialTarget = array_key_exists('trial_target_class_type', $mapped) ? $mapped['trial_target_class_type'] : $oldTrialTarget;
         $trialTargetChanged = $newClassType === 'trial' && $newTrialTarget !== $oldTrialTarget;
 
-        if ($newTeacherId > 0 && $studentCampusId > 0) {
-            if ($scheduleFieldsPresent || $trialTargetChanged) {
+        if ($newTeacherId > 0 && $effectiveTeachingCampusId > 0) {
+            $checkWeeklySlots = $scheduleFieldsPresent || $trialTargetChanged;
+            if ($checkWeeklySlots || $teachingCampusChanged) {
                 $candidate = clone $studentClass;
                 $candidate->fill($mapped);
                 $slots = ContractSessionSchedule::resolveScheduleSlotsForRebuild($candidate, $scheduleSlotsForRebuild);
@@ -2005,6 +2005,7 @@ class StudentClassController extends Controller
                     && ($oldMode === null || $oldMode !== 'count' || $oldRemaining === null || (int) $oldRemaining > 0);
                 $addsNoLoad = $oldHoldsSeat
                     && !$trialTargetChanged
+                    && !$teachingCampusChanged
                     && $newTeacherId === $oldTeacherSnapshot
                     && $newClassType === $oldClassType
                     && $newRoomId === $oldRoomId
@@ -2018,7 +2019,7 @@ class StudentClassController extends Controller
                     'class_type' => $newClassType,
                     'trial_target_class_type' => $newTrialTarget,
                     'room_id' => $newRoomId,
-                    'branch_id' => $studentCampusId,
+                    'branch_id' => $effectiveTeachingCampusId,
                     'slots' => $recurringSlots,
                     'exclude_student_class_id' => (int) $studentClass->getAttribute('ID'),
                     'exclude_student_id' => (int) ($studentClass->getAttribute('StudentID') ?? 0) ?: null,
@@ -2045,7 +2046,9 @@ class StudentClassController extends Controller
                         'suggested_actions' => $recurringConflicts[0]['suggested_actions'] ?? [],
                     ], 409);
                 }
-            } elseif ($newTeacherId !== $oldTeacherSnapshot) {
+            }
+            // A campus move also moves one-off lessons outside the weekly template.
+            if ($teachingCampusChanged || (!$checkWeeklySlots && $newTeacherId !== $oldTeacherSnapshot)) {
                 $futureSessions = DB::table('ClassSession')->where('StudentClassID', (int) $studentClass->getAttribute('ID'))
                     ->where('Status', 'scheduled')
                     ->whereDate('SessionDate', '>=', Carbon::today()->toDateString())
@@ -2061,7 +2064,7 @@ class StudentClassController extends Controller
                     $futureSessions,
                     $newClassType,
                     $newRoomId,
-                    $studentCampusId,
+                    $effectiveTeachingCampusId,
                     (int) $studentClass->getAttribute('ID'),
                     (int) ($studentClass->getAttribute('StudentID') ?? 0) ?: null
                 );
@@ -4458,7 +4461,7 @@ class StudentClassController extends Controller
         string $endTime
     ): array {
         $teacherId = (int) ($studentClass->getAttribute('TeacherID') ?? 0);
-        $branchId = (int) (DB::table('Student')->where('id', (int) $studentClass->getAttribute('StudentID'))->value('CampusID') ?? 0);
+        $branchId = $studentClass->teachingCampusId();
         if ($teacherId <= 0 || $branchId <= 0) {
             return [];
         }
@@ -5585,7 +5588,7 @@ class StudentClassController extends Controller
             return [];
         }
         $teacherId = (int) ($plan['teacher_id'] ?? $source->getAttribute('TeacherID'));
-        $campusId = (int) (DB::table('Student')->where('id', (int) $source->getAttribute('StudentID'))->value('CampusID') ?? 0);
+        $campusId = $source->teachingCampusId();
         $slots = $plan['slots'] ?: ContractSessionSchedule::resolveScheduleSlotsForRebuild($source);
         $recurring = [];
         foreach ($slots as $slot) {
