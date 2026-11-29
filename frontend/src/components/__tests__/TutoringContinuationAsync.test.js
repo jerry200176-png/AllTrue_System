@@ -1,6 +1,7 @@
 // Exercise the actual page handlers with deferred auth, without production APIs.
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
+import { renewalSessionPrice } from '../../lib/coursePricing';
 import { describe, expect, it, vi } from 'vitest';
 
 const source = readFileSync(`${process.cwd()}/src/pages/StudentsList.vue`, 'utf8');
@@ -13,7 +14,7 @@ function setup() {
     addSessionsSubmitting: { value: false }, selectedCourse: { value: { id: 7, class_type: 'tutoring' } },
     selectedStudent: { value: { id: 8 } }, props: { branchId: 16 },
     addSessionCount: { value: 4 }, addSessionStartDate: { value: '2026-10-01' }, tutoringEndDate: { value: '' },
-    addSessionsError: { value: '' },
+    addSessionsError: { value: '' }, addSessionPrice: { value: null }, renewalSessionPrice,
     isTutoringCourse: c => c?.class_type === 'tutoring', isTrialCourse: c => c?.class_type === 'trial', isPackageMember: c => Boolean(c?.PackageID),
     getSubjectLabel: subject => subject === 'Science' ? '自然科學' : subject,
     formatDuplicatePurchaseHint: ({ subject }) => `\\n\\n已有相同「${subject}」續課批次，請先確認是否已經續報過。`,
