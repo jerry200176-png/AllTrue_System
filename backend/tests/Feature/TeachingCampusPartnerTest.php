@@ -91,12 +91,17 @@ class TeachingCampusPartnerTest extends TestCase
         $this->assertSame(0, StudentClass::where('StudentID', $this->studentId)->count());
     }
 
+    public function test_create_with_the_students_own_campus_stores_null(): void
+    {
+        $this->create(['teacher_id' => $this->homeTeacherId, 'teaching_campus_id' => self::BILLING])->assertCreated();
+
+        $course = StudentClass::where('StudentID', $this->studentId)->firstOrFail();
+        $this->assertNull($course->teaching_campus_id);
+        $this->assertSame(self::BILLING, $course->teachingCampusId());
+    }
+
     public function test_create_without_a_teaching_campus_keeps_the_old_rules(): void
     {
-        // The student's own campus, sent explicitly, is stored as NULL.
-        $this->create(['teacher_id' => $this->homeTeacherId, 'teaching_campus_id' => self::BILLING])->assertCreated();
-        $this->assertNull(StudentClass::where('StudentID', $this->studentId)->value('teaching_campus_id'));
-
         // No field: a partner-only teacher is still refused at the billing campus, with the old message.
         $other = $this->studentAt(self::BILLING);
         $this->create(['student_id' => $other, 'teacher_id' => $this->partnerTeacherId])
@@ -139,6 +144,36 @@ class TeachingCampusPartnerTest extends TestCase
         $this->update($dual, ['teacher_id' => $this->homeTeacherId])
             ->assertStatus(422)->assertJsonPath('code', 'teaching_campus_teacher_not_bound');
         $this->assertSame($this->dualTeacherId, (int) $dual->fresh()->TeacherID);
+    }
+
+    public function test_update_rechecks_the_partner_pair_when_the_teacher_or_room_changes(): void
+    {
+        $course = $this->course($this->dualTeacherId);
+        $this->update($course, ['teaching_campus_id' => self::PARTNER])->assertOk();
+
+        SystemSetting::set(TeachingCampus::SETTING_KEY, json_encode([])); // the pair is removed afterwards
+        $this->update($course, ['teacher_id' => $this->partnerTeacherId])->assertStatus(422)->assertJsonPath('code', 'teaching_campus_refused');
+        $this->update($course, ['room_id' => $this->room(self::PARTNER)])->assertStatus(422)->assertJsonPath('code', 'teaching_campus_refused');
+        $this->assertSame($this->dualTeacherId, (int) $course->fresh()->TeacherID);
+        $this->assertNull($course->fresh()->room_id);
+        // Edits that touch neither still pass; the stored campus is not rewritten.
+        $this->update($course, ['memo' => 'kept'])->assertOk();
+        $this->assertSame(self::PARTNER, (int) $course->fresh()->teaching_campus_id);
+    }
+
+    public function test_update_requires_an_active_teacher_on_the_teaching_campus(): void
+    {
+        $course = $this->course($this->dualTeacherId);
+        $this->update($course, ['teaching_campus_id' => self::PARTNER])->assertOk();
+        $director = $this->mkUser('A');
+        $this->teacherBind($director, self::PARTNER);
+        $left = $this->teacherAt([self::PARTNER]);
+        DB::table('User')->where('id', $left)->update(['status' => 'inactive']);
+
+        foreach ([$director, $left] as $notATeacher) {
+            $this->update($course, ['teacher_id' => $notATeacher])->assertStatus(422)->assertJsonPath('code', 'teaching_campus_teacher_not_bound');
+        }
+        $this->assertSame($this->dualTeacherId, (int) $course->fresh()->TeacherID);
     }
 
     public function test_update_without_the_field_keeps_old_behaviour(): void
@@ -205,9 +240,28 @@ class TeachingCampusPartnerTest extends TestCase
         $this->assertTrue(DB::table('security_audit_events')->where('event_type', 'settings.campus_partners_changed')->exists());
         $this->auth($super)->getJson('/api/v1/system/settings/campus-partners')->assertOk()->assertJsonPath('pairs', [[min($a, $b), max($a, $b)]]);
 
+        // A course on a pair that the next change removes is counted, never rewritten.
+        $course = $this->course($this->homeTeacherId);
+        DB::table('StudentClass')->where('ID', $course->ID)->update(['teaching_campus_id' => self::PARTNER]);
+        $this->auth($super)->putJson('/api/v1/system/settings/campus-partners', ['pairs' => [[$a, $b]]])
+            ->assertOk()->assertJsonPath('affected_courses', 1);
+        $this->auth($super)->putJson('/api/v1/system/settings/campus-partners', ['pairs' => [[$a, $b], [self::BILLING, self::PARTNER]]])
+            ->assertOk()->assertJsonPath('affected_courses', 0);
+        $this->assertSame(self::PARTNER, (int) $course->fresh()->teaching_campus_id);
+        $this->auth($super)->putJson('/api/v1/system/settings/campus-partners', ['pairs' => [[$a, $b]]])->assertOk();
+
         $this->auth($super)->putJson('/api/v1/system/settings/campus-partners', ['pairs' => [[$a, $a]]])->assertStatus(422);
         $this->auth($super)->putJson('/api/v1/system/settings/campus-partners', ['pairs' => [[$a, 999999]]])->assertStatus(422);
         $this->assertSame([[min($a, $b), max($a, $b)]], TeachingCampus::pairs());
+    }
+
+    public function test_a_malformed_stored_setting_means_no_partners(): void
+    {
+        foreach (['not json', '{"a":1}', '[[1,1]]', '[[1,3],[2]]', '[["x",3]]', '"11-13"'] as $raw) {
+            SystemSetting::set(TeachingCampus::SETTING_KEY, $raw);
+            $this->assertSame([], TeachingCampus::pairs(), $raw);
+            $this->assertFalse(TeachingCampus::arePartners(self::BILLING, self::PARTNER), $raw);
+        }
     }
 
     public function test_default_pairs_and_resolver(): void

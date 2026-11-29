@@ -1901,6 +1901,16 @@ class StudentClassController extends Controller
         if ($teachingCampusRules) {
             $roomChanged = array_key_exists('room_id', $mapped)
                 && (int) ($mapped['room_id'] ?? 0) !== (int) ($studentClass->getAttribute('room_id') ?? 0);
+            $teacherChanged = array_key_exists('TeacherID', $mapped)
+                && (int) ($mapped['TeacherID'] ?? 0) !== (int) ($studentClass->getAttribute('TeacherID') ?? 0);
+            // A kept teaching campus whose partner pair was removed since: no new teacher or room on it.
+            if (($roomChanged || $teacherChanged) && $newTeachingCampusId !== null
+                && !TeachingCampus::arePartners($billingCampusId, $newTeachingCampusId)) {
+                $pairRefusal = '這個分校已不是學生所屬分校的合作分校，不能再換老師或教室。沒有變更任何資料。';
+
+                return response()->json(['message' => $pairRefusal, 'code' => 'teaching_campus_refused',
+                    'errors' => ['teaching_campus_id' => [$pairRefusal]]], 422);
+            }
             $effectiveRoomId = array_key_exists('room_id', $mapped) ? ((int) ($mapped['room_id'] ?? 0) ?: null)
                 : ((int) ($studentClass->getAttribute('room_id') ?? 0) ?: null);
             if (($roomChanged || $teachingCampusChanged)

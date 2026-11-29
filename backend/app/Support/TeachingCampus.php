@@ -86,11 +86,34 @@ final class TeachingCampus
         return [$id, null];
     }
 
+    /** An active teacher (type T) bound to the teaching campus, else a refusal. */
     public static function teacherRefusal(int $teacherId, int $teachingCampusId): ?string
     {
-        $bound = $teacherId > 0 && DB::table('UserCampus')->where('UserID', $teacherId)->where('CampusID', $teachingCampusId)->exists();
+        $active = $teacherId > 0 && DB::table('User')->where('id', $teacherId)->where('type', 'T')
+            ->where(fn ($q) => $q->whereNull('status')->orWhere('status', 'active'))->exists();
+        if (!$active) {
+            return '請選擇在職老師。沒有變更任何資料。';
+        }
+        $bound = DB::table('UserCampus')->where('UserID', $teacherId)->where('CampusID', $teachingCampusId)->exists();
 
         return $bound ? null : '所選老師沒有綁定上課分校。沒有變更任何資料。';
+    }
+
+    /** Courses whose stored teaching campus is not (any longer) a partner of the student's campus. */
+    public static function unpartneredCourseCount(): int
+    {
+        $count = 0;
+        $rows = DB::table('StudentClass as sc')->join('Student as st', 'st.id', '=', 'sc.StudentID')
+            ->whereNotNull('sc.teaching_campus_id')
+            ->groupBy('st.CampusID', 'sc.teaching_campus_id')
+            ->get(['st.CampusID as billing', 'sc.teaching_campus_id as teaching', DB::raw('COUNT(*) as n')]);
+        foreach ($rows as $row) {
+            if (!self::arePartners((int) $row->billing, (int) $row->teaching)) {
+                $count += (int) $row->n;
+            }
+        }
+
+        return $count;
     }
 
     public static function roomRefusal(?int $roomId, int $teachingCampusId): ?string

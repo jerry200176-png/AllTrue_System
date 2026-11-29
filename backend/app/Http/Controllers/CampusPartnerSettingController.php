@@ -53,6 +53,8 @@ class CampusPartnerSettingController extends Controller
             ], true); // required: a partner change with no evidence is rolled back
         });
 
-        return response()->json(['message' => '已更新合作分校', 'pairs' => $pairs]);
+        // Rows are never rewritten here; this says how many courses now sit on a removed pair (super_admin: all campuses).
+        return response()->json(['message' => '已更新合作分校', 'pairs' => $pairs,
+            'affected_courses' => TeachingCampus::unpartneredCourseCount()]);
     }
 }
