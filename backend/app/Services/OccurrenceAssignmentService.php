@@ -96,7 +96,7 @@ class OccurrenceAssignmentService
      *
      * @return array<int, array<string, mixed>>
      */
-    public static function futureConflicts(ClassSession $session, int $teacherId): array
+    public static function futureConflicts(ClassSession $session, int $teacherId, bool $lock = false): array
     {
         $course = StudentClass::query()->where('ID', (int) $session->StudentClassID)->first();
         if (!$course || $teacherId === (int) $course->TeacherID) {
@@ -121,7 +121,7 @@ class OccurrenceAssignmentService
             'end_time' => $end,
             'exclude_schedule_id' => $live ? (int) $live->id : null,
             'exclude_student_id' => (int) $course->StudentID > 0 ? (int) $course->StudentID : null,
-        ]);
+        ], $lock);
     }
 
     /**
@@ -135,7 +135,7 @@ class OccurrenceAssignmentService
         ?array $newSlot = null
     ): Schedule {
         return DB::transaction(function () use ($session, $newTeacherId, $actorId, $reason, $newSlot): Schedule {
-            $this->lockOccurrence($session);
+            $session = $this->lockOccurrence($session);
             [$course, $date, $start, $end] = $this->slotOf($session);
             $contractTeacherId = (int) ($course->TeacherID ?? 0);
             LearningRecordMutableOwnership::assertLessonTeacherUnlocked((int) $session->id, $newTeacherId); // in-app #499
@@ -194,7 +194,7 @@ class OccurrenceAssignmentService
     public function restoreContractTeacher(ClassSession $session, ?int $actorId, ?array $restoreSlot = null): ?Schedule
     {
         return DB::transaction(function () use ($session, $actorId, $restoreSlot): ?Schedule {
-            $this->lockOccurrence($session);
+            $session = $this->lockOccurrence($session);
             [$course, $date, $start] = $this->slotOf($session);
             $contractTeacherId = (int) ($course->TeacherID ?? 0);
             $live = $this->findLive((int) $course->ID, $date, $start, $contractTeacherId);
@@ -241,9 +241,9 @@ class OccurrenceAssignmentService
     }
 
     /** Serialize writers on one occurrence: no unique index yet, so two first writes must not both create a chain. */
-    private function lockOccurrence(ClassSession $session): void
+    private function lockOccurrence(ClassSession $session): ClassSession
     {
-        ClassSession::query()->where('id', (int) $session->id)->lockForUpdate()->first();
+        return ClassSession::query()->whereKey($session->id)->lockForUpdate()->firstOrFail();
     }
 
     /** @return array{0: StudentClass, 1: string, 2: string, 3: string} */

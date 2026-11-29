@@ -87,6 +87,13 @@ final class TeachingCampus
         return [$id, null];
     }
 
+    public static function partnerTeacherRefusal(int $teacherId, int $billingCampusId, int $teachingCampusId): ?string
+    {
+        return self::arePartners($billingCampusId, $teachingCampusId)
+            ? self::teacherRefusal($teacherId, $teachingCampusId)
+            : '這個上課分校已不是合作分校，請重新選擇上課分校。';
+    }
+
     /** An active teacher (type T) bound to the teaching campus, else a refusal. */
     public static function teacherRefusal(int $teacherId, int $teachingCampusId): ?string
     {

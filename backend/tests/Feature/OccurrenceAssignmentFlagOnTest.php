@@ -68,6 +68,50 @@ class OccurrenceAssignmentFlagOnTest extends TestCase
         $this->assertSame(1, (int) Student::findOrFail($this->sc->StudentID)->CampusID);
     }
 
+    public static function correctionScopes(): array
+    {
+        return ['one lesson' => [false], 'lesson and contract' => [true]];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('correctionScopes')]
+    public function test_learning_record_correction_accepts_the_partner_teacher(bool $updateClass): void
+    {
+        $this->seedWorld();
+        $this->flag(true);
+        \App\Models\SystemSetting::set(\App\Support\TeachingCampus::SETTING_KEY, '[[1,3]]');
+        $this->sc->forceFill(['teaching_campus_id' => 3])->save();
+        UserCampus::where('UserID', $this->bId)->update(['CampusID' => 3]);
+        $session = $this->plainSession();
+        $record = LearningRecord::where('ClassSessionID', $session->id)->sole();
+        $this->api()->patchJson("/api/v1/learning-records/{$record->id}/teacher", [
+            'TeacherID' => $this->bId, 'update_class' => $updateClass,
+        ])->assertOk();
+        $this->assertSame($this->bId, (int) $record->fresh()->TeacherID);
+        $this->assertSame($updateClass ? $this->bId : $this->aId, (int) $this->sc->fresh()->TeacherID);
+        $live = Schedule::where('student_course_id', $this->sc->ID)->where('status', 'scheduled')->sole();
+        $this->assertSame([3, $this->bId], [(int) $live->branch_id, (int) $live->teacher_id]);
+    }
+
+    public function test_substitute_refuses_a_lesson_moved_after_preview(): void
+    {
+        $this->seedWorld();
+        $this->flag(true);
+        $session = $this->plainSession();
+        $moved = false;
+        DB::connection()->beforeExecuting(function (string $sql) use (&$moved, $session): void {
+            $sql = strtolower($sql);
+            if (!$moved && str_contains($sql, 'from `studentclass`') && str_contains($sql, 'for update')) {
+                $moved = true;
+                ClassSession::whereKey($session->id)->update(['StartTime' => '16:00', 'EndTime' => '18:00']);
+            }
+        });
+        $this->postSubstitute($session)->assertConflict()->assertJsonPath('code', 'course_schedule_changed');
+        $this->assertTrue($moved);
+        $this->assertSame('16:00', substr((string) $session->fresh()->StartTime, 0, 5));
+        $this->assertSame(0, Schedule::where('student_course_id', $this->sc->ID)->count());
+        $this->assertSame(0, Notification::count());
+    }
+
     public function test_substitute_after_cross_date_reschedule_reuses_the_live_row_flag_on(): void
     {
         $this->seedWorld();

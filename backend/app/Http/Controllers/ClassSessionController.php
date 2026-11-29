@@ -2550,10 +2550,7 @@ class ClassSessionController extends Controller
         // 老師只要綁定任一 operator 管理分校即可被指派（跨分校協調）。
         $substituteSvc = app(SubstituteService::class);
         if ($studentClass->teaching_campus_id) {
-            if (!TeachingCampus::arePartners($campusId, $teachingCampusId)) {
-                return response()->json(['message' => '這個上課分校已不是合作分校，請重新選擇上課分校。'], 422);
-            }
-            if ($refusal = TeachingCampus::teacherRefusal($newTeacherId, $teachingCampusId)) {
+            if ($refusal = TeachingCampus::partnerTeacherRefusal($newTeacherId, $campusId, $teachingCampusId)) {
                 return response()->json(['message' => $refusal, 'errors' => ['substitute_teacher_id' => [$refusal]]], 422);
             }
         } elseif (!$substituteSvc->teacherBoundToAny($newTeacherId, $campusIds)) {
@@ -2793,6 +2790,15 @@ class ClassSessionController extends Controller
                 DB::table('User')->where('id', $newTeacherId)->lockForUpdate()->value('id');
             }
             $currentCourse = StudentClass::query()->whereKey($courseId)->lockForUpdate()->firstOrFail();
+            $currentSession = ClassSession::query()->whereKey($session->id)->lockForUpdate()->first();
+            if (!$currentSession || (int) $currentSession->StudentClassID !== $courseId
+                || Carbon::parse($currentSession->SessionDate)->toDateString() !== $origSessionDate
+                || $this->normalizeSessionTimeForSchedule($currentSession->StartTime) !== $origStartTime
+                || $this->normalizeSessionTimeForSchedule($currentSession->EndTime) !== $origEndTime
+                || $currentSession->Status !== $session->Status) {
+                return response()->json(['code' => 'course_schedule_changed', 'message' => '堂次剛剛異動，請重新整理後再安排代課。'], 409);
+            }
+            $session = $currentSession;
             if ($currentCourse->teachingCampusId() !== $teachingCampusId || (int) $currentCourse->TeacherID !== $oldTeacherId) {
                 return response()->json(['code' => 'course_schedule_changed', 'message' => '課程的老師或上課分校剛剛異動，請重新整理後再試。'], 409);
             }
