@@ -22,4 +22,59 @@ describe('Telegram 綁定確認', () => {
     expect(post[0]).toContain('/unbind');
     expect(JSON.parse(post[1].body)).toEqual({ student_id: 5, slot: 2, fp: 'bbbbbbbbbbbbbbbb', branch_id: 1 });
   });
+  it.each([true, false])('reloads a stale binding and only offers the refreshed fingerprint (refresh succeeds: %s)', async (ok) => {
+    const response = (name, fp) => ({ ok: true, json: async () => ({ data: [
+      { student_id: 5, student_name: '合成學生', bindings: [{ slot: 0, fp, telegram_name: name }] },
+    ] }) });
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(response('原綁定', 'aaaaaaaaaaaaaaaa'))
+      .mockResolvedValueOnce({ ok: false, status: 409 })
+      .mockResolvedValueOnce(ok ? response('新綁定', 'bbbbbbbbbbbbbbbb') : { ok: false, status: 503 })
+      .mockResolvedValue({ ok: true, json: async () => ({ data: [] }) });
+    vi.stubGlobal('fetch', fetchMock);
+    const w = mount(TelegramBindingReview, { props: { branchId: 1 } });
+    await flushPromises();
+    await w.get('[data-testid="tg-unbind"]').trigger('click');
+    await w.get('[data-testid="tg-confirm"]').trigger('click');
+    await flushPromises();
+    expect(w.get('[role="alert"]').text()).toContain(ok ? '已重新整理' : '無法載入');
+    expect(w.text()).not.toContain('原綁定');
+    expect(w.find('[data-testid="tg-confirm"]').exists()).toBe(false);
+    if (ok) {
+      expect(w.get('table').text()).toContain('新綁定');
+      await w.get('[data-testid="tg-unbind"]').trigger('click');
+      await w.get('[data-testid="tg-confirm"]').trigger('click');
+      await flushPromises();
+      const posts = fetchMock.mock.calls.filter(([, o]) => o.method === 'POST');
+      expect(posts.map(([, o]) => JSON.parse(o.body).fp)).toEqual(['aaaaaaaaaaaaaaaa', 'bbbbbbbbbbbbbbbb']);
+    } else {
+      expect(w.find('[data-testid="tg-unbind"]').exists()).toBe(false);
+    }
+    w.unmount();
+  });
+
+  it('retains the selected campus when a previous conflict refresh returns late', async () => {
+    const list = (name) => ({ ok: true, json: async () => ({ data: [
+      { student_id: 5, student_name: name, bindings: [{ slot: 0, fp: 'aaaaaaaaaaaaaaaa', telegram_name: '家長' }] },
+    ] }) });
+    let finishOldRefresh;
+    const deferred = new Promise((resolve) => { finishOldRefresh = resolve; });
+    const fetchMock = vi.fn().mockResolvedValueOnce(list('原校學生')).mockResolvedValueOnce({ ok: false, status: 409 })
+      .mockReturnValueOnce(deferred).mockResolvedValueOnce(list('新校學生'));
+    vi.stubGlobal('fetch', fetchMock);
+    const w = mount(TelegramBindingReview, { props: { branchId: 1 } });
+    await flushPromises();
+    await w.get('[data-testid="tg-unbind"]').trigger('click');
+    await w.get('[data-testid="tg-confirm"]').trigger('click');
+    await flushPromises();
+    await w.setProps({ branchId: 2 });
+    await flushPromises();
+    finishOldRefresh(list('原校學生'));
+    await flushPromises();
+    expect(w.get('table').text()).toContain('新校學生');
+    expect(w.text()).not.toContain('原校學生');
+    expect(w.find('[role="alert"]').exists()).toBe(false);
+    w.unmount();
+  });
+
 });

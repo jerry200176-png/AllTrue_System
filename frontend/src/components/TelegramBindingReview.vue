@@ -2,6 +2,7 @@
   <div class="tbr card" data-testid="tg-review">
     <h3>Telegram 綁定確認</h3>
     <p class="tbr-help">以前用姓名綁定的 Telegram，請確認是家長本人；不認得就解除。</p>
+    <p v-if="notice" class="tbr-help" role="alert">{{ notice }}</p>
     <p v-if="error" class="tbr-error" role="alert">{{ error }}</p>
     <p v-else-if="loaded && !rows.length" class="tbr-help">目前沒有已綁定的 Telegram。</p>
     <table v-else-if="rows.length" class="tbr-table">
@@ -34,6 +35,8 @@ const props = defineProps({ branchId: { type: Number, default: null } });
 const data = ref([]);
 const loaded = ref(false);
 const error = ref('');
+const notice = ref('');
+let loadVersion = 0;
 const pending = ref(null);
 
 const rows = computed(() => data.value.flatMap((s) => s.bindings.map((b) => ({
@@ -47,39 +50,51 @@ async function call(path, opts = {}) {
   return fetch(`/api/v1/telegram/bindings${path}`, { headers, credentials: 'include', ...opts });
 }
 
-async function load() {
+async function load(onSuccess = '') {
+  const version = ++loadVersion;
   error.value = '';
+  notice.value = '';
+  pending.value = null;
+  loaded.value = false;
+  data.value = [];
   try {
     const res = await call(props.branchId ? `?branch_id=${props.branchId}` : '');
     if (!res.ok) throw new Error();
-    data.value = (await res.json()).data;
+    const result = await res.json();
+    if (version !== loadVersion) return;
+    data.value = result.data;
+    notice.value = onSuccess;
     loaded.value = true;
   } catch {
+    if (version !== loadVersion) return;
     error.value = '無法載入 Telegram 綁定，請稍後再試。';
   }
 }
 
 async function unbind() {
   const r = pending.value;
+  const version = loadVersion;
+  notice.value = '';
   pending.value = null;
   try {
     const body = { student_id: r.student_id, slot: r.slot, fp: r.fp };
     if (props.branchId) body.branch_id = props.branchId;
     const res = await call('/unbind', { method: 'POST', body: JSON.stringify(body) });
+    if (version !== loadVersion) return;
     if (res.status === 409) {
-      await load();
-      error.value = '這個 Telegram 綁定剛被變更，已重新整理，請再確認一次。';
+      await load('這個 Telegram 綁定剛被變更，已重新整理，請再確認一次。');
       return;
     }
     if (!res.ok) throw new Error();
     await load();
   } catch {
+    if (version !== loadVersion) return;
     error.value = '解除失敗，請稍後再試。';
   }
 }
 
 onMounted(load);
-watch(() => props.branchId, load);
+watch(() => props.branchId, () => load());
 </script>
 
 <style scoped>
