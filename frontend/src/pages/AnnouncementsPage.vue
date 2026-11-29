@@ -127,12 +127,14 @@ async function load() {
   }
 }
 
+let searchSeq = 0;
 function resetForm(r = null) {
   Object.assign(form, {
     title: r?.title || '', content: r?.content || '',
     campusId: r?.campus_id ? String(r.campus_id) : (!isSuperAdmin.value && branches.value.length === 1 ? String(branches.value[0].id) : ''),
     studentId: r?.student_id || '', studentName: r?.student_name || '',
   });
+  searchSeq++;
   studentQuery.value = '';
   studentHits.value = [];
   errors.value = {};
@@ -142,12 +144,11 @@ function openNew() { editingId.value = null; resetForm(); formOpen.value = true;
 function openEdit(r) { editingId.value = r.id; resetForm(r); formOpen.value = true; }
 function closeForm() { formOpen.value = false; editingId.value = null; }
 
-function clearStudent() { form.studentId = ''; form.studentName = ''; studentHits.value = []; }
+function clearStudent() { searchSeq++; form.studentId = ''; form.studentName = ''; studentHits.value = []; } // searchSeq++: drop a search still in flight
 function pickStudent(s) {
   form.studentId = s.id; form.studentName = s.name; form.campusId = String(s.campus_id);
   studentQuery.value = ''; studentHits.value = [];
 }
-let searchSeq = 0;
 async function searchStudents(value) {
   const q = String(value ?? '').trim(); // the typed value itself: the v-model ref is not updated yet when this runs
   const seq = ++searchSeq;

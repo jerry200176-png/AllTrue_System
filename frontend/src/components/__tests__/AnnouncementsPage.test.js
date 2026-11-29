@@ -66,4 +66,24 @@ describe('AnnouncementsPage', () => {
     expect(urls.some((u) => u.includes('/announcements/students?q=' + encodeURIComponent('王')))).toBe(true);
     w.unmount();
   });
+
+  it('drops a student search still in flight when the campus changes', async () => {
+    branches.value = [{ id: 3, name: '板橋' }, { id: 4, name: '新店' }];
+    let release;
+    vi.stubGlobal('fetch', vi.fn((url) => {
+      if (String(url).includes('/announcements/students')) {
+        return new Promise((resolve) => { release = () => resolve({ ok: true, status: 200, json: () => Promise.resolve({ data: [{ id: 9, name: '王小明', campus_id: 3 }] }) }); });
+      }
+      return json({ data: [] });
+    }));
+    const w = mount(AnnouncementsPage, { props: { userRole: 'director' }, attachTo: document.body });
+    await flushPromises();
+    await w.find('[data-testid="announcement-new"]').trigger('click');
+    await w.find('#ann-student').setValue('王');
+    await w.find('#ann-campus').setValue('4');
+    release();
+    await flushPromises();
+    expect(w.text()).not.toContain('王小明');
+    w.unmount();
+  });
 });
