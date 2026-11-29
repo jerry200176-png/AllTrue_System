@@ -41,6 +41,33 @@ class OccurrenceAssignmentFlagOnTest extends TestCase
         parent::tearDown();
     }
 
+    public static function assignmentModes(): array
+    {
+        return ['legacy' => [false], 'course owner enabled' => [true]];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('assignmentModes')]
+    public function test_billing_director_assigns_partner_teacher_and_books_both_rows_at_teaching_campus(bool $v2): void
+    {
+        $this->seedWorld();
+        $this->flag($v2);
+        \App\Models\SystemSetting::set(\App\Support\TeachingCampus::SETTING_KEY, '[[1,3]]');
+        $this->sc->forceFill(['teaching_campus_id' => 3])->save();
+        UserCampus::where('UserID', $this->bId)->update(['CampusID' => 3]);
+        UserCampus::create(['CampusID' => 3, 'UserID' => $this->aId, 'Admin' => 0, 'Approved' => 1]);
+        $session = $this->plainSession();
+        $busy = app(SubstituteService::class);
+        $this->assertSame([3], array_column($busy->collectTeacherBusySlots($this->aId, '2026-04-19'), 'campus_id'));
+        $this->assertSame([3], array_column($busy->collectTeacherBusySlotsWithCapacity($this->aId, '2026-04-19'), 'campus_id'));
+        $response = $this->postSubstitute($session)->assertOk();
+        $this->assertSame(1, (int) Notification::findOrFail($response->json('notification_id'))->CampusID);
+        $rows = Schedule::where('student_course_id', $this->sc->ID)->orderBy('id')->get();
+        $this->assertSame(['rescheduled', 'scheduled'], $rows->pluck('status')->all());
+        $this->assertSame([3, 3], $rows->pluck('branch_id')->map(fn ($id) => (int) $id)->all());
+        $this->assertSame($v2 ? 1 : 0, ScheduleChangeLog::count());
+        $this->assertSame(1, (int) Student::findOrFail($this->sc->StudentID)->CampusID);
+    }
+
     public function test_substitute_after_cross_date_reschedule_reuses_the_live_row_flag_on(): void
     {
         $this->seedWorld();

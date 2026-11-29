@@ -64,7 +64,6 @@ class SubstituteService
 
         // 來源 2：ClassSession.SessionDate 當日 + StudentClass.TeacherID = 老師，
         // 排除已 cancelled / leave，以及已有其他代課老師的堂次（合約老師不需出席）。
-        // 由 Student.CampusID 推斷分校。
         $sessionQuery = DB::table('ClassSession as cs')
             ->join('StudentClass as sc', 'cs.StudentClassID', '=', 'sc.ID')
             ->leftJoin('Student as st', 'sc.StudentID', '=', 'st.id')
@@ -92,7 +91,7 @@ class SubstituteService
                 'sc.ID as course_id',
                 'cs.StartTime as start_time',
                 'cs.EndTime as end_time',
-                'st.CampusID as campus_id'
+                DB::raw(StudentClass::teachingCampusSql().' as campus_id')
             )
             ->get()
             ->reject(fn ($r) => $this->substitutedAway($r, $ymd));
@@ -193,7 +192,7 @@ class SubstituteService
                 'sc.ID as course_id',
                 'sc.StudentID as student_id',
                 'sc.ClassType as class_type',
-                'st.CampusID as campus_id'
+                DB::raw(StudentClass::teachingCampusSql().' as campus_id')
             )
             ->get()
             ->reject(fn ($r) => $this->substitutedAway($r, $ymd));

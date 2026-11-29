@@ -6,7 +6,6 @@ use App\Helpers\FeatureFlag;
 use App\Models\ClassSession;
 use App\Models\Schedule;
 use App\Models\ScheduleChangeLog;
-use App\Models\Student;
 use App\Models\StudentClass;
 use App\Models\StudentSignIn;
 use App\Support\LearningRecordMutableOwnership;
@@ -116,7 +115,7 @@ class OccurrenceAssignmentService
             'class_type' => (string) ($course->ClassType ?: 'one_on_one'),
             'trial_target_class_type' => $course->trial_target_class_type,
             'room_id' => (int) ($course->room_id ?? 0) > 0 ? (int) $course->room_id : null,
-            'branch_id' => (int) Student::query()->where('id', $course->StudentID)->value('CampusID'),
+            'branch_id' => $course->teachingCampusId(),
             'schedule_date' => $date,
             'start_time' => $start,
             'end_time' => $end,
@@ -286,7 +285,7 @@ class OccurrenceAssignmentService
             'status' => $status,
             'type' => 'normal',
             'deduction' => $status === 'scheduled' ? 1 : 0,
-            'branch_id' => (int) Student::where('id', $course->StudentID)->value('CampusID'),
+            'branch_id' => $course->teachingCampusId(),
             'student_course_id' => (int) $course->ID,
             'original_schedule_id' => $anchorId,
         ]);
