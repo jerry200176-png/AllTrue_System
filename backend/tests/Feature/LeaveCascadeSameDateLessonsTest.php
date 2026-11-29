@@ -138,6 +138,28 @@ class LeaveCascadeSameDateLessonsTest extends TestCase
         $this->postJson('/api/v1/schedules/undo-leave-by-session', ['class_session_id' => $lesson], $headers)->assertOk();
     }
 
+    public function test_restoring_leave_keeps_shared_subjects_together_only_at_one_campus(): void
+    {
+        $day = now()->next('Wednesday')->toDateString();
+        [$course, , $lesson] = $this->courseWithTwoLessonsOn($day, 'date');
+        $owner = DB::table('StudentClass')->where('ID', $course);
+        $owner->update(['teaching_campus_id' => 3, 'PackageID' => 12345]);
+        $headers = ['Authorization' => 'Bearer '.$this->directorToken(), 'Accept' => 'application/json'];
+        $this->postJson('/api/v1/schedules/leave-by-session', ['class_session_id' => $lesson], $headers)->assertOk();
+        $marker = Schedule::where('student_course_id', $course)->where('status', 'leave')->sole();
+        [$other] = $this->courseWithTwoLessonsOn($day, 'date');
+        $sibling = DB::table('StudentClass')->where('ID', $other);
+        $sibling->update(['StudentID' => $owner->value('StudentID'), 'PackageID' => 12345, 'TeacherID' => 77623]);
+        foreach (["/api/v1/schedules/{$marker->id}/undo-leave", '/api/v1/schedules/undo-leave-by-session'] as $url) {
+            $this->postJson($url, ['class_session_id' => $lesson], $headers)->assertUnprocessable()
+                ->assertJsonPath('code', 'student_slot_conflict');
+            $this->assertSame(['leave'], $this->statuses($lesson));
+            $this->assertSame('leave', $marker->fresh()->status);
+        }
+        $sibling->update(['teaching_campus_id' => 3]);
+        $this->postJson('/api/v1/schedules/undo-leave-by-session', ['class_session_id' => $lesson], $headers)->assertOk();
+    }
+
     /** #3914 review: a closure day marks both lessons, each marker at its own time. */
     public function test_bulk_leave_records_each_lesson_at_its_own_time(): void
     {

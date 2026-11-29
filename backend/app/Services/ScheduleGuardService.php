@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\ClassSession;
 use App\Models\LearningRecord;
 use App\Models\StudentClass;
 use App\Models\StudentSignIn;
@@ -597,6 +598,45 @@ class ScheduleGuardService
                     // #5631 (in-app #596): a student joining the teacher's class at the other campus is recorded after the lesson.
                     . ($date ? '若學生是到該分校跟著這堂課補課，請上完課後再用「調課」登記。' : ''),
         ];
+    }
+
+    /** In the write transaction, verify the teacher, room and student can occupy the resulting slot. */
+    public function checkBookingChange(StudentClass $course, ClassSession $session, string $responseCode,
+        ?string $previousStart = null, bool $crossCampusOnly = false): void
+    {
+        $date = Carbon::parse($session->SessionDate)->toDateString();
+        $start = (string) $session->StartTime;
+        $end = (string) $session->EndTime;
+        if (!$start || !$end) {
+            return;
+        }
+        $ended = Carbon::parse($date.' '.$end)->lte(now());
+        if ($crossCampusOnly || $ended) {
+            $cross = $this->crossCampusConflictForLesson($course, $date, $start, $end, $previousStart);
+            if ($cross) {
+                throw new \Illuminate\Http\Exceptions\HttpResponseException(self::crossCampusResponse($cross));
+            }
+            if ($ended) {
+                return;
+            }
+        }
+        $campus = $course->teachingCampusId();
+        if (!$crossCampusOnly) {
+            $conflicts = $this->validateCourseOccurrence(
+                $course, $campus, $date, $start, $end, true, ['date' => $date, 'start_time' => $previousStart ?? $start]
+            );
+            if ($conflicts) {
+                throw new \Illuminate\Http\Exceptions\HttpResponseException(response()->json([
+                    'code' => $responseCode, 'message' => $conflicts[0]['message'], 'conflicts' => $conflicts,
+                ], 409));
+            }
+        }
+        $studentConflict = app(ClassSessionMaterializationService::class)->findStudentSlotConflict(
+            $course, $date, $start, $end, lock: true, outsideCampus: $campus
+        );
+        if ($studentConflict) {
+            throw $studentConflict;
+        }
     }
 
     /**

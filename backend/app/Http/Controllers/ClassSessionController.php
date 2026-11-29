@@ -1395,15 +1395,22 @@ class ClassSessionController extends Controller
         if ($found instanceof \Symfony\Component\HttpFoundation\Response) {
             return $found;
         }
-        [, $studentClass] = $found;
-        if ($studentClass->isUsageSettlementLocked()) {
-            return response()->json(['message' => '此課程已結算鎖定，請先由帳務流程解除鎖定後再復原。'], 422);
-        }
-
-        return DB::transaction(function () use ($id, $studentClass, $data, $reason, $request) {
+        return DB::transaction(function () use ($id, $data, $reason, $request) {
             $session = ClassSession::query()->where('id', $id)->lockForUpdate()->first();
-            $audit = $session ? $this->latestCancellationAudit($session) : null;
-            if (!$session || !$audit || (int) $audit->getKey() !== (int) $data['expected_audit_id']) {
+            $studentClass = $session ? StudentClass::whereKey($session->StudentClassID)->lockForUpdate()->first() : null;
+            if (!$studentClass) {
+                return response()->json(['message' => '找不到對應課程'], 404);
+            }
+            $billingCampus = (int) Student::whereKey($studentClass->StudentID)->sharedLock()->value('CampusID');
+            $campusIds = $request->attributes->get('auth_campus_ids', []);
+            if ($request->attributes->get('auth_role') !== 'super_admin' && !in_array($billingCampus, $campusIds, true)) {
+                return response()->json(['message' => 'Forbidden'], 403);
+            }
+            if ($studentClass->isUsageSettlementLocked()) {
+                return response()->json(['message' => '此課程已結算鎖定，請先由帳務流程解除鎖定後再復原。'], 422);
+            }
+            $audit = $this->latestCancellationAudit($session);
+            if (!$audit || (int) $audit->getKey() !== (int) $data['expected_audit_id']) {
                 return response()->json(['message' => '這堂課已有新變更，請重新整理後再確認。'], 409);
             }
 
@@ -1420,9 +1427,9 @@ class ClassSessionController extends Controller
                 return response()->json(['message' => '取消期間同一日期／時段已有其他有效堂次，為避免重複排課，未復原。'], 422);
             }
 
-            if ($previousStatus === 'scheduled' && ($cross = app(ScheduleGuardService::class)->crossCampusConflictForLesson($studentClass,
-                (string) $session->getAttribute('SessionDate'), (string) $session->getAttribute('StartTime'), (string) $session->getAttribute('EndTime')))) {
-                return ScheduleGuardService::crossCampusResponse($cross);
+            if ($previousStatus === 'scheduled') {
+                app(ScheduleGuardService::class)->checkBookingChange($studentClass, $session, 'teacher_schedule_conflict',
+                    crossCampusOnly: !$studentClass->teaching_campus_id);
             }
             $before = $this->sessionSnapshot($session);
             $session->setAttribute('Status', $previousStatus);
@@ -1444,7 +1451,7 @@ class ClassSessionController extends Controller
                 'action_type' => 'update',
                 'description' => "復原課堂 #{$session->getKey()}：{$reason}",
                 'operator_id' => (int) ($authUser->id ?? 0) ?: null,
-                'branch_id' => (int) (Student::query()->where('id', $studentClass->getAttribute('StudentID'))->value('CampusID') ?: 0) ?: null,
+                'branch_id' => $billingCampus ?: null,
                 'old_data' => $before,
                 'new_data' => $this->sessionSnapshot($session),
             ]);
@@ -1621,11 +1628,8 @@ class ClassSessionController extends Controller
         }
         $timesMoved = substr((string) $session->StartTime, 0, 5) !== $oldStartHm || substr((string) $session->EndTime, 0, 5) !== $oldEndHm;
         if ($timesMoved && !in_array(strtolower((string) $session->Status), \App\Support\SessionStatus::futureReservationExclusionStatuses(), true)
-            && ($course = StudentClass::query()->where('ID', (int) $session->StudentClassID)->first())
-            && ($cross = app(ScheduleGuardService::class)->crossCampusConflictForLesson($course, (string) $session->SessionDate,
-                (string) $session->StartTime, (string) $session->EndTime, $oldStartHm))) {
-            // Same teacher at another campus at the new time; the caller's transaction rolls back.
-            throw new \Illuminate\Http\Exceptions\HttpResponseException(ScheduleGuardService::crossCampusResponse($cross));
+            && ($course = StudentClass::query()->find((int) $session->StudentClassID))) {
+            app(ScheduleGuardService::class)->checkBookingChange($course, $session, 'teacher_schedule_conflict', $oldStartHm, !$course->teaching_campus_id);
         }
         if (array_key_exists('note', $data)) {
             $session->Note = $data['note'] ?? '';

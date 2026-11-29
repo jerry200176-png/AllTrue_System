@@ -722,7 +722,7 @@ class ScheduleController extends Controller
                 // Legacy leave markers can lack a start time when the day has a single lesson.
                 $restored = ClassSession::where('StudentClassID', $courseId)->where('SessionDate', $leaveSessionDate)
                     ->when($lessonId, fn ($q) => $q->whereKey($lessonId))->sole();
-                CourseLeaveCascadeService::checkRestoredBooking(StudentClass::findOrFail($courseId), $restored);
+                $this->scheduleGuardService->checkBookingChange(StudentClass::findOrFail($courseId), $restored, 'undo_leave_schedule_conflict');
 
                 return response()->json([
                     'message' => $recoveryWarning === 'tail_missing'
@@ -822,7 +822,7 @@ class ScheduleController extends Controller
                 }
 
                 $this->deleteLeaveMarkers($courseId, $sessionDate, (string) $session->StartTime); // #3914 review: only this lesson's marker
-                CourseLeaveCascadeService::checkRestoredBooking($course, $session);
+                $this->scheduleGuardService->checkBookingChange($course, $session, 'undo_leave_schedule_conflict');
 
                 return response()->json([
                     'message' => ($recoveryWarning ?? null) === 'tail_missing'

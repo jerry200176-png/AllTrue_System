@@ -135,6 +135,36 @@ class ClassSessionUpdateTest extends TestCase
         ]);
     }
 
+    public function test_restore_and_retime_refuse_an_occupied_partner_room_or_teacher(): void
+    {
+        [$token, $courseId, $session] = $this->setupCourseWithSession('scheduled');
+        $course = StudentClass::findOrFail($courseId);
+        $room = DB::table('rooms')->insertGetId(['name' => 'Small room', 'capacity' => 2, 'campus_id' => 3, 'is_active' => true]);
+        $course->forceFill(['teaching_campus_id' => 3, 'room_id' => $room])->save();
+        $this->patchSession($token, $session->id, ['status' => 'cancelled'])->assertOk();
+        $path = "/api/v1/class-sessions/{$session->id}";
+        $audit = $this->withToken($token)->getJson("$path/recovery")->assertOk()->json('audit_id');
+        $other = $course->replicate();
+        $other->StudentID = $this->createStudent(3, 'Other student')->id;
+        $other->TeacherID = $this->createTeacher(3, 'room-owner@example.test');
+        foreach (['week', 'week1', 'week2', 'week3', 'week4', 'week5', 'week6'] as $day) {
+            $other->{$day} = null;
+        }
+        $other->save();
+        $busy = ClassSession::create(['StudentClassID' => $other->ID, 'SessionDate' => $session->SessionDate,
+            'StartTime' => $session->StartTime, 'EndTime' => $session->EndTime, 'Status' => 'scheduled']);
+        $payload = ['expected_audit_id' => $audit, 'reason' => '恢復原排課'];
+        $this->withToken($token)->postJson("$path/restore", $payload)->assertConflict()->assertJsonPath('conflicts.0.type', 'room_capacity');
+        $this->assertSame('cancelled', $session->fresh()->Status);
+        $busy->update(['StartTime' => '18:00', 'EndTime' => '20:00']);
+        $result = $this->withToken($token)->postJson("$path/restore", $payload);
+        $this->assertSame(200, $result->status(), $result->getContent());
+        $other->update(['TeacherID' => $course->TeacherID]);
+        $this->patchSession($token, $session->id, ['status' => 'scheduled', 'start_time' => '18:00', 'end_time' => '20:00'])
+            ->assertConflict()->assertJsonPath('conflicts.0.type', 'teacher_capacity');
+        $this->assertSame('16:00', substr((string) $session->fresh()->StartTime, 0, 5));
+    }
+
     /** Restore is offered to directors only (CalendarSessionEditModal); the course's own teacher cannot call it either. */
     public function test_a_teacher_cannot_restore_a_cancelled_session(): void
     {

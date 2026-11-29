@@ -181,7 +181,7 @@ class ClassSessionMaterializationService
      *
      * @param  list<int>  $excludeSessionIds
      */
-    public function findStudentSlotConflict(StudentClass $studentClass, string $sessionDate, string $startTime, string $endTime, ?string $asOf = null, array $excludeSessionIds = [], bool $lock = false): ?SlotOccupiedException
+    public function findStudentSlotConflict(StudentClass $studentClass, string $sessionDate, string $startTime, string $endTime, ?string $asOf = null, array $excludeSessionIds = [], bool $lock = false, ?int $outsideCampus = null): ?SlotOccupiedException
     {
         $date = $this->normalizeDate($sessionDate);
         // $asOf: a planner's own reference day (e.g. a report run --as-of a past date); defaults to the write path's today.
@@ -198,6 +198,7 @@ class ClassSessionMaterializationService
                 null,
                 $excludeSessionIds,
                 $lock,
+                $outsideCampus,
             );
 
             return null;
@@ -216,13 +217,14 @@ class ClassSessionMaterializationService
         ?int $excludeSessionId = null,
         array $excludeSessionIds = [],
         bool $lock = false,
+        ?int $outsideCampus = null,
     ): void {
         $studentId = (int) $studentClass->getAttribute('StudentID');
         $packageId = (int) $studentClass->getAttribute('PackageID');
         if ($studentId <= 0
             || ((int) $studentClass->getAttribute('Stop') === 1
                 && (int) $studentClass->getAttribute('RemainingSessions') <= 0)
-            || strtolower(trim((string) $studentClass->getAttribute('ClassType'))) === 'trial') {
+            || ($outsideCampus === null && strtolower(trim((string) $studentClass->getAttribute('ClassType'))) === 'trial')) {
             return;
         }
 
@@ -230,9 +232,11 @@ class ClassSessionMaterializationService
         $sessionConflict = ClassSession::query()
             ->from('ClassSession as cs')
             ->join('StudentClass as sc', 'sc.ID', '=', 'cs.StudentClassID')
+            ->when($outsideCampus !== null, fn ($q) => $q->join('Student as st', 'st.id', '=', 'sc.StudentID')
+                ->whereRaw(StudentClass::teachingCampusSql().' <> ?', [$outsideCampus]))
             ->where('sc.StudentID', $studentId)
             ->where('cs.StudentClassID', '!=', $studentClassId)
-            ->when($packageId > 0, function ($query) use ($packageId) {
+            ->when($packageId > 0 && $outsideCampus === null, function ($query) use ($packageId) {
                 // Members of one shared package intentionally represent
                 // parallel subject tracks; the package is the entitlement
                 // boundary. Unrelated courses remain student-slot guarded.
@@ -258,12 +262,12 @@ class ClassSessionMaterializationService
                     ->orWhereDate('sc.EndDate', '>=', $sessionDate);
             })
             ->whereNotIn('cs.Status', $activeStatuses)
-            ->whereRaw("LOWER(COALESCE(sc.ClassType, '')) <> ?", ['trial'])
+            ->when($outsideCampus === null, fn ($q) => $q->whereRaw("LOWER(COALESCE(sc.ClassType, '')) <> ?", ['trial']))
             ->where('cs.StartTime', '<', $endTime)
             ->where('cs.EndTime', '>', $startTime)
             ->orderBy('cs.id')
             ->when($lock, fn ($query) => $query->lockForUpdate())
-            ->first();
+            ->first(['cs.*']);
 
         if ($sessionConflict) {
             throw SlotOccupiedException::fromStudentConflict(
@@ -282,10 +286,11 @@ class ClassSessionMaterializationService
         // here too, otherwise a later backfill could recreate the overlap.
         $scheduleConflicts = DB::table('schedules as s')
             ->leftJoin('StudentClass as sc', 'sc.ID', '=', 's.student_course_id')
+            ->when($outsideCampus !== null, fn ($q) => $q->where('s.branch_id', '!=', $outsideCampus))
             ->where('s.student_id', $studentId)
             ->whereDate('s.schedule_date', $sessionDate)
             ->where('s.status', 'scheduled')
-            ->when($packageId > 0, function ($query) use ($packageId) {
+            ->when($packageId > 0 && $outsideCampus === null, function ($query) use ($packageId) {
                 $query->where(function ($packageQuery) use ($packageId) {
                     $packageQuery->whereNull('sc.PackageID')
                         ->orWhere('sc.PackageID', '!=', $packageId);
@@ -308,10 +313,10 @@ class ClassSessionMaterializationService
             // anchor. Its live ClassSession is checked above; the anchor itself
             // must not block a valid renewal at the same student time.
             ->whereNull('s.original_schedule_id')
-            ->where(function ($query) {
+            ->when($outsideCampus === null, fn ($q) => $q->where(function ($query) {
                 $query->whereNull('sc.ClassType')
                     ->orWhereRaw("LOWER(sc.ClassType) <> ?", ['trial']);
-            })
+            }))
             ->where(function ($query) {
                 $query->whereNull('sc.ID')
                     ->orWhere('sc.Stop', 0)

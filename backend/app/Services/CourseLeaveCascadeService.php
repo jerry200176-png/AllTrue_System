@@ -1215,25 +1215,6 @@ class CourseLeaveCascadeService
         return [$rows, $extendedEndDate ? substr((string) $extendedEndDate, 0, 10) : null, $normalizedLeaveDate, null];
     }
 
-    /** Called in the undo transaction after the leave markers and voided assessments have been restored. */
-    public static function checkRestoredBooking(StudentClass $course, ClassSession $session): void
-    {
-        $date = Carbon::parse($session->SessionDate)->toDateString();
-        $start = (string) $session->StartTime;
-        $end = (string) $session->EndTime;
-        if (!$start || !$end || Carbon::parse($date.' '.$end)->lte(now())) {
-            return;
-        }
-        $conflicts = app(ScheduleGuardService::class)->validateCourseOccurrence(
-            $course, $course->teachingCampusId(), $date, $start, $end, true, ['date' => $date, 'start_time' => $start]
-        );
-        if ($conflicts) {
-            throw new \Illuminate\Http\Exceptions\HttpResponseException(response()->json([
-                'code' => 'undo_leave_schedule_conflict', 'message' => $conflicts[0]['message'], 'conflicts' => $conflicts,
-            ], 409));
-        }
-    }
-
     // ── helpers ──────────────────────────────────────────────────────
 
     /**
