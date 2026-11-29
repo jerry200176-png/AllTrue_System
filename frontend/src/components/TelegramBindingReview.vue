@@ -15,10 +15,10 @@
           <td>{{ r.telegram_name || '無法取得' }}</td>
           <td v-if="pending && pending.key === r.key" class="tbr-confirm">
             確定解除？
-            <Button size="sm" variant="destructive" data-testid="tg-confirm" @click="unbind">解除</Button>
+            <Button size="sm" variant="destructive" data-testid="tg-confirm" :disabled="unbinding" @click="unbind">解除</Button>
             <Button size="sm" variant="ghost" data-testid="tg-cancel" @click="pending = null">取消</Button>
           </td>
-          <td v-else><Button size="sm" variant="ghost" data-testid="tg-unbind" @click="pending = r">解除</Button></td>
+          <td v-else><Button size="sm" variant="ghost" data-testid="tg-unbind" :disabled="unbinding" @click="pending = r">解除</Button></td>
         </tr>
       </tbody>
     </table>
@@ -38,6 +38,7 @@ const error = ref('');
 const notice = ref('');
 let loadVersion = 0;
 const pending = ref(null);
+const unbinding = ref(false);
 
 const rows = computed(() => data.value.flatMap((s) => s.bindings.map((b) => ({
   key: `${s.student_id}-${b.slot}`, student_id: s.student_id, student_name: s.student_name, slot: b.slot, fp: b.fp, telegram_name: b.telegram_name,
@@ -73,14 +74,16 @@ async function load(onSuccess = '') {
 
 async function unbind() {
   const r = pending.value;
-  const version = loadVersion;
+  if (!r || unbinding.value) return;
+  const branch = props.branchId;
+  unbinding.value = true;
   notice.value = '';
   pending.value = null;
   try {
     const body = { student_id: r.student_id, slot: r.slot, fp: r.fp };
     if (props.branchId) body.branch_id = props.branchId;
     const res = await call('/unbind', { method: 'POST', body: JSON.stringify(body) });
-    if (version !== loadVersion) return;
+    if (branch !== props.branchId) return;
     if (res.status === 409) {
       await load('這個 Telegram 綁定剛被變更，已重新整理，請再確認一次。');
       return;
@@ -88,8 +91,10 @@ async function unbind() {
     if (!res.ok) throw new Error();
     await load();
   } catch {
-    if (version !== loadVersion) return;
+    if (branch !== props.branchId) return;
     error.value = '解除失敗，請稍後再試。';
+  } finally {
+    unbinding.value = false;
   }
 }
 

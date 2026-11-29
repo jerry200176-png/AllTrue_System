@@ -77,4 +77,32 @@ describe('Telegram 綁定確認', () => {
     w.unmount();
   });
 
+  it('waits for both the unbind and its refresh before another row can be unbound', async () => {
+    const list = { ok: true, json: async () => ({ data: [{ student_id: 5, student_name: '合成學生', bindings: [
+      { slot: 0, fp: 'aaaaaaaaaaaaaaaa' }, { slot: 1, fp: 'bbbbbbbbbbbbbbbb' },
+    ] }] }) };
+    let finishPost;
+    let finishRefresh;
+    const fetchMock = vi.fn().mockResolvedValueOnce(list)
+      .mockReturnValueOnce(new Promise((resolve) => { finishPost = resolve; }))
+      .mockReturnValueOnce(new Promise((resolve) => { finishRefresh = resolve; }));
+    vi.stubGlobal('fetch', fetchMock);
+    const w = mount(TelegramBindingReview, { props: { branchId: 1 } });
+    await flushPromises();
+    await w.findAll('[data-testid="tg-unbind"]')[0].trigger('click');
+    await w.get('[data-testid="tg-confirm"]').trigger('click');
+    const second = w.findAll('[data-testid="tg-unbind"]')[1];
+    expect(second.element.disabled).toBe(true);
+    await second.trigger('click');
+    expect(w.find('[data-testid="tg-confirm"]').exists()).toBe(false);
+    finishPost({ ok: false, status: 409 });
+    await flushPromises();
+    expect(w.find('[data-testid="tg-unbind"]').exists()).toBe(false);
+    finishRefresh(list);
+    await flushPromises();
+    expect(w.findAll('[data-testid="tg-unbind"]')[1].element.disabled).toBe(false);
+    expect(fetchMock.mock.calls.filter(([, o]) => o.method === 'POST')).toHaveLength(1);
+    w.unmount();
+  });
+
 });
