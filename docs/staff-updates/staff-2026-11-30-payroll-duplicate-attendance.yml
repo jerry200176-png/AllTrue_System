@@ -4,7 +4,7 @@ updates:
     audiences:
       - director
     importance: digest
-    title: 兼職薪資草稿修正重複點名的堂數與金額
+    title: 修正重複點名造成的兼職薪資試算錯誤
     summary: 同一位老師的同一堂課即使有多筆有效點名，在草稿總表、明細和 CSV 都只計一次。
     items:
       - category: fixed
