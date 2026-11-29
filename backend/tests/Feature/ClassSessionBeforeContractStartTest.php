@@ -128,6 +128,29 @@ class ClassSessionBeforeContractStartTest extends TestCase
         $this->assertNull($res->json((string) $other->ID), 'the other-campus sibling is not returned');
     }
 
+    /** Y10: a teacher's POST body gets only own (or substitute) courses, same as the GET list. */
+    public function test_session_dates_post_gives_a_teacher_only_own_courses(): void
+    {
+        $user = User::create(['LoginName' => 'tch-bcs-' . uniqid() . '@test.com', 'Name' => '老師測試', 'PSW' => 'secret', 'type' => 'T', 'phone' => '0912345679']);
+        UserCampus::create(['CampusID' => 1, 'UserID' => $user->id, 'Admin' => 0, 'Approved' => 1]);
+        $token = bin2hex(random_bytes(16));
+        AuthToken::create(['user_id' => $user->id, 'token' => $token, 'expires_at' => now()->addDay()]);
+        $student = $this->student(1);
+        $mine = $this->course($student->id, '2026-10-04');
+        $theirs = $this->course($student->id, '2026-10-04');
+        DB::table('StudentClass')->where('ID', $mine->ID)->update(['TeacherID' => $user->id]);
+        DB::table('StudentClass')->where('ID', $theirs->ID)->update(['TeacherID' => $user->id + 1000]);
+
+        $res = $this->withHeaders(['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'])
+            ->postJson('/api/v1/student-classes/session-dates', [
+                'branch_id' => 1, 'range_start' => '2026-09-01', 'range_end' => '2026-10-31',
+                'courses' => array_map(fn ($c) => ['id' => (int) $c->ID, 'first_class_date' => '2026-10-04', 'sessions_purchased' => 8, 'days_of_week' => [7]], [$mine, $theirs]),
+            ])->assertOk();
+
+        $this->assertNotNull($res->json((string) $mine->ID), 'own course');
+        $this->assertNull($res->json((string) $theirs->ID), "another teacher's course on the same campus");
+    }
+
     private function token(): string
     {
         $user = User::create(['LoginName' => 'dir-bcs-' . uniqid() . '@test.com', 'Name' => '主任測試', 'PSW' => 'secret', 'type' => 'S', 'phone' => '0912345678']);
