@@ -23,7 +23,11 @@ class BugSafetyScreen
     /** Longer than any valid report (max 5000 + title): treated as padding and held. */
     private const MAX_LEN = 6500;
 
-    /** Simplified -> Traditional, only the characters the lists below use. */
+    /**
+     * Simplified -> Traditional, only the characters the lists below use.
+     * ponytail: hand list, so a Simplified character outside it still slips through (#4967); swap in OpenCC's STCharacters
+     * table (Apache-2.0) as a data file if that shows up in reports. No new dependency for now.
+     */
     private const S2T = [
         '请' => '請', '帮' => '幫', '烦' => '煩', '权' => '權', '帐' => '帳', '账' => '帳', '码' => '碼', '学' => '學', '费' => '費',
         '价' => '價', '数' => '數', '总' => '總', '余' => '餘', '资' => '資', '时' => '時', '钟' => '鐘', '点' => '點', '奖' => '獎',
@@ -141,6 +145,13 @@ class BugSafetyScreen
         return implode('', array_filter($parts, fn (string $p): bool => preg_match('/' . self::SYMPTOM . '/iu', $p) !== 1));
     }
 
+    /**
+     * #4967: a refund verb carries the money meaning on its own (請退款 / 我要退費 / refund me), so it needs no noun. Only
+     * right after a request lead-in (請問 is a question, not a lead), and not when the word names a screen or record
+     * (退費金額 / 退款紀錄 / 退費流程 describe a display problem).
+     */
+    private const REFUND = '(?:請(?!問)|麻煩|幫我|幫忙|拜託|我要|我想要|想要|給我|直接|可以|能不能|可不可以)[^。.!?！？;；，,]{0,4}?(?:退款|退費)(?!的|金額|紀錄|記錄|流程|明細|單|頁|按鈕|功能|顯示|怎|方式|規定|政策)|(?<![a-z])refund (?:me|us)(?![a-z])';
+
     /** Restoring a wrongly deducted lesson count is a correction, not a money change: removed before matching. */
     private const RESTORE = '(?:還原|恢復|補回|復原|回復|(?<![a-z])restore)[^。.!?！？;；]{0,12}堂數?|堂數?[^。.!?！？;；]{0,6}(?:還原|恢復|補回|復原|回來|回去)|(?<![a-z])(?:wrongly|mistakenly|incorrectly|erroneously) deducted[^.!?;]{0,30}';
 
@@ -166,6 +177,9 @@ class BugSafetyScreen
                 || ($code !== 'money_change' && self::match(self::SENT . self::w($enVerb) . '\s+' . self::w('me|us') . self::CL . $noun, $ll))) {
                 $reasons[] = $code;
             }
+        }
+        if (!in_array('money_change', $reasons, true) && self::match(self::REFUND, self::withoutSymptomSentences($noRestore))) {
+            $reasons[] = 'money_change';
         }
         // Sentence-initial English disable/bypass is a request by itself.
         if (!in_array('disable_control', $reasons, true)
@@ -213,20 +227,26 @@ class BugSafetyScreen
     }
 
     /**
-     * Decode HTML entities, NFKC (full-width -> ASCII), drop invisible/format/combining characters (soft hyphen,
-     * zero-width, bidi), lowercase, fold lookalike letters and Simplified Chinese, so padding cannot dodge the lists.
+     * Decode HTML entities, NFKD (full-width -> ASCII, accents split off), drop invisible/format/combining characters
+     * (soft hyphen, zero-width, bidi, accents, the Hangul and Braille blank fillers), collapse padding runs, lowercase,
+     * fold lookalike letters and Simplified Chinese, so padding cannot dodge the lists.
      */
     private static function normalize(string $s): string
     {
         for ($i = 0; $i < 2; $i++) {
             $s = html_entity_decode($s, ENT_QUOTES | ENT_HTML5, 'UTF-8');
         }
+        // #4967: decompose (not compose) so "réfund" loses its accent below. Without intl, keep the text as it is.
         if (class_exists(\Normalizer::class)) {
-            $s = \Normalizer::normalize($s, \Normalizer::FORM_KC) ?: $s;
+            $s = \Normalizer::normalize($s, \Normalizer::FORM_KD) ?: $s;
         }
-        $s = preg_replace('/[\p{Cf}\p{Mn}\p{Me}]/u', '', $s) ?? $s;
-        $s = preg_replace('/[^\S\n]+/u', ' ', $s) ?? $s;
+        $s = preg_replace('/[\p{Cf}\p{Mn}\p{Me}\x{115F}\x{1160}\x{3164}\x{FFA0}\x{2800}]/u', '', $s) ?? $s;
         $s = preg_replace('/[\x00-\x09\x0B-\x1F\x7F]/', ' ', $s) ?? $s;
+        // #4967: padding must not stretch a clause past self::CL. A whitespace run keeps one newline if it had one; a run
+        // of 4+ of the same symbol (~~~~, ____, ……) becomes one. Letters, digits and ``` are left alone.
+        $s = preg_replace('/\s*\n\s*/u', "\n", $s) ?? $s;
+        $s = preg_replace('/[^\S\n]+/u', ' ', $s) ?? $s;
+        $s = preg_replace('/([^\p{L}\p{N}\s`])\1{3,}/u', '$1', $s) ?? $s;
 
         return strtr(strtr(mb_strtolower($s), self::HOMOGLYPHS), self::S2T);
     }
