@@ -168,6 +168,53 @@ class PackageCreateWithScheduleTest extends TestCase
         $this->assertSame(0, StudentClass::where('StudentID', $payload['student_id'])->count());
     }
 
+    public function test_package_members_cannot_send_the_student_to_two_campuses_at_once(): void
+    {
+        $this->seedSubjects();
+        $token = $this->createDirectorToken([11]);
+        $first = $this->makeTeacher();
+        $second = $this->makeTeacher();
+        foreach ([$first, $second] as $teacher) {
+            UserCampus::create(['CampusID' => 13, 'UserID' => $teacher->id, 'Approved' => 1]);
+        }
+        UserCampus::create(['CampusID' => 11, 'UserID' => $first->id, 'Approved' => 1]);
+        $day = Carbon::today()->addWeek();
+        $subject = ['teacher_id' => $first->id, 'days_of_week' => [$day->dayOfWeekIso],
+            'start_time' => '16:00', 'duration_hours' => 2, 'start_date' => $day->toDateString()];
+        $payload = ['student_id' => $this->makeStudent(11)->id, 'branch_id' => 11, 'name' => '跨校兩科',
+            'payment_type' => 'monthly', 'end_date' => $day->toDateString(), 'settlement_day' => 1, 'rate' => 500,
+            'subjects' => [['subject_id' => 1] + $subject, ['subject_id' => 2, 'teaching_campus_id' => 13] + $subject]];
+        foreach ([$first, $second] as $teacher) {
+            $payload['subjects'][1]['teacher_id'] = $teacher->id;
+            $this->postCreate($token, $payload)->assertConflict()->assertJsonPath('conflicts.0.type', 'cross_campus');
+            $this->assertSame(0, CoursePackage::where('student_id', $payload['student_id'])->count());
+            $this->assertSame(0, StudentClass::where('StudentID', $payload['student_id'])->count());
+        }
+        $payload['subjects'][1]['start_time'] = '18:00';
+        $this->postCreate($token, $payload)->assertCreated();
+    }
+
+    public function test_confirmed_package_lessons_must_have_ended_before_deducting(): void
+    {
+        $this->travelTo(Carbon::parse('2026-11-30 17:00'));
+        $this->seedSubjects();
+        $student = $this->makeStudent(11);
+        $teacher = $this->makeTeacher();
+        UserCampus::create(['CampusID' => 13, 'UserID' => $teacher->id, 'Approved' => 1]);
+        $token = $this->createDirectorToken([11]);
+        $payload = ['student_id' => $student->id, 'branch_id' => 11, 'name' => '補登', 'total_sessions' => 4,
+            'rate' => 500, 'subjects' => [['subject_id' => 1, 'teacher_id' => $teacher->id, 'teaching_campus_id' => 13,
+                'start_time' => '16:00', 'duration_hours' => 2]]];
+        foreach (['2026-12-01', '2026-11-30'] as $date) {
+            $payload['subjects'][0]['confirmed_dates'] = [$date];
+            $this->postCreate($token, $payload)->assertUnprocessable();
+            $this->assertSame(0, CoursePackage::where('student_id', $student->id)->count());
+        }
+        $payload['subjects'][0]['start_time'] = '15:00';
+        $result = $this->postCreate($token, $payload)->assertCreated();
+        $this->assertSame(1, (int) CoursePackage::findOrFail($result->json('package_id'))->used_sessions);
+    }
+
     /** Each member's scheduled dates, all members together in date order. */
     private function plannedDates($members): array
     {

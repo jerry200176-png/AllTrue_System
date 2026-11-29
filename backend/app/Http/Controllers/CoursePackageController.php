@@ -378,6 +378,7 @@ class CoursePackageController extends Controller
             $membersScheduled = [];
             $poolMembers = [];
             $locationMembers = [];
+            $packageSlots = [];
             $scController = app(\App\Services\Scheduling\ContractSessionSchedule::class);
             $materializer = app(ClassSessionMaterializationService::class);
 
@@ -438,6 +439,28 @@ class CoursePackageController extends Controller
                     $hasSchedule = true;
                     $slots = array_map(fn ($slot) => ['day_of_week' => $slot['weekday'], 'start_time' => $slot['time'],
                         'end_time' => Carbon::parse($slot['time'])->addMinutes(max(30, $durationMinutes))->format('H:i')], $scheduleSlots);
+                    // Different subjects can share a group slot, provided the student can attend both at one campus.
+                    foreach ($slots as $slot) {
+                        foreach ($packageSlots[$slot['day_of_week']] ?? [] as $prior) {
+                            if ($location === $prior['campus'] || $slot['start_time'] >= $prior['end_time']
+                                || $slot['end_time'] <= $prior['start_time']) {
+                                continue;
+                            }
+                            $today = Carbon::today();
+                            $first = Carbon::parse(max($today->toDateString(), $startDate, $prior['start_date']))->startOfDay();
+                            $first->addDays(($slot['day_of_week'] - $first->dayOfWeekIso + 7) % 7);
+                            if ($first->isToday() && min($slot['end_time'], $prior['end_time']) <= Carbon::now()->format('H:i')) {
+                                $first->addWeek();
+                            }
+                            if (!$isMonthly || !$pkgEndDate || $first->toDateString() <= $pkgEndDate) {
+                                $message = '同一位學生的方案科目不能在同一時段排在兩個分校。';
+                                throw new HttpResponseException(response()->json(['message' => $message,
+                                    'conflicts' => [['type' => 'cross_campus', 'message' => $message,
+                                        'schedule_date' => $first->toDateString(), 'campus_id' => $prior['campus']]]], 409));
+                            }
+                        }
+                        $packageSlots[$slot['day_of_week']][] = $slot + ['campus' => $location, 'start_date' => $startDate];
+                    }
                     $guard = app(ScheduleGuardService::class);
                     if ($teachingCampus || $roomId) {
                         $conflicts = $guard->validateRecurringCourse([
@@ -513,6 +536,11 @@ class CoursePackageController extends Controller
                     $endTime = Carbon::createFromFormat('H:i', $startTimeStr)
                         ->addMinutes($durationMinutes)
                         ->format('H:i');
+
+                    $endsAt = Carbon::parse($cDate)->setTimeFromTimeString($startTimeStr)->addMinutes($durationMinutes);
+                    if ($endsAt->isFuture()) {
+                        throw new HttpResponseException(response()->json(['message' => '只能補登已結束的堂次。'], 422));
+                    }
 
                     $session = app(ClassSessionMaterializationService::class)->upsertSlot([
                         'StudentClassID' => $sc->ID,
