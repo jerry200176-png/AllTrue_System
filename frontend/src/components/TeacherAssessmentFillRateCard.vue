@@ -81,7 +81,8 @@ const selectedDays = ref(14);
 const loading = ref(false);
 const error = ref('');
 const rows = ref([]);
-const reportWindow = ref(null);
+const reportTarget = ref(null);
+let requestVersion = 0;
 
 const followUpCount = computed(() => rows.value.filter((row) => row.status === 'follow_up').length);
 const periodLabel = computed(() => `近 ${selectedDays.value} 天`);
@@ -110,35 +111,34 @@ function statusFor(row) {
 }
 
 async function load() {
-  if (!props.branchId) {
-    rows.value = [];
-    return;
-  }
-  loading.value = true;
+  const version = ++requestVersion;
+  const branchId = Number(props.branchId);
+  const days = selectedDays.value;
+  reportTarget.value = null;
+  rows.value = [];
   error.value = '';
+  loading.value = Boolean(branchId);
+  if (!branchId) return;
   try {
-    const report = await props.fetchReport({ branch_id: props.branchId, days: selectedDays.value });
+    const report = await props.fetchReport({ branch_id: branchId, days });
+    if (version !== requestVersion) return;
     const normalized = Array.isArray(report?.teachers)
       ? report.teachers.map((row) => normalizeTeacherAssessmentFillRate(row))
       : [];
     rows.value = sortTeacherAssessmentFillRates(normalized);
-    reportWindow.value = report?.start && report?.end ? { startDate: report.start, endDate: report.end } : null;
+    const window = report?.start && report?.end ? { startDate: report.start, endDate: report.end } : fillRateWindow(days);
+    reportTarget.value = { onlyUnfilled: true, branchId, ...window };
   } catch (e) {
-    rows.value = [];
-    reportWindow.value = null;
+    if (version !== requestVersion) return;
     error.value = e?.message || '評量完成率暫時無法載入。';
   } finally {
-    loading.value = false;
+    if (version === requestVersion) loading.value = false;
   }
 }
 
 // #4529 A follow-up: open the learning page on the same scope as these counts (this campus, this window, 未填, all statuses).
 function viewLearning() {
-  emit('view-learning', {
-    onlyUnfilled: true,
-    branchId: Number(props.branchId) || null,
-    ...(reportWindow.value || fillRateWindow(selectedDays.value)),
-  });
+  if (reportTarget.value?.branchId === Number(props.branchId)) emit('view-learning', reportTarget.value);
 }
 
 watch(() => props.branchId, load, { immediate: true });

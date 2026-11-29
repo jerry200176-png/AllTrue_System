@@ -44,6 +44,27 @@ describe('TeacherAssessmentFillRateCard', () => {
     ]]);
   });
 
+  it.each(['resolve', 'reject'])('ignores a superseded branch request that later settles via %s', async (settle) => {
+    let resolveOld, rejectOld;
+    const oldRequest = new Promise((resolve, reject) => { resolveOld = resolve; rejectOld = reject; });
+    const report = (name, start) => ({ start, end: '2026-11-29', teachers: [
+      { teacher_id: 1, teacher_name: name, sessions_attended: 3, missing_evaluations: 1 },
+    ] });
+    const fetchReport = vi.fn().mockReturnValueOnce(oldRequest).mockResolvedValueOnce(report('目前老師', '2026-11-16'));
+    const wrapper = mount(TeacherAssessmentFillRateCard, { props: { branchId: 1, fetchReport } });
+    await wrapper.setProps({ branchId: 2 });
+    await flushPromises();
+    if (settle === 'resolve') resolveOld(report('先前老師', '2026-11-01'));
+    else rejectOld(new Error('舊分校載入失敗'));
+    await flushPromises();
+    expect(wrapper.text()).toContain('目前老師');
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+    await wrapper.get('[data-testid="tafr-view-learning"]').trigger('click');
+    expect(wrapper.emitted('view-learning')).toEqual([[
+      { onlyUnfilled: true, branchId: 2, startDate: '2026-11-16', endDate: '2026-11-29' },
+    ]]);
+  });
+
   it('says missing evaluations appear once the page fills in blanks', async () => {
     const fetchReport = vi.fn().mockResolvedValue({
       teachers: [{ teacher_id: 2, teacher_name: '待跟進老師', sessions_attended: 10, learning_records_filled: 2, missing_evaluations: 3 }],

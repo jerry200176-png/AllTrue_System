@@ -1077,7 +1077,6 @@ import {
 import { courseBadgeSessionLabel, poolOverusedSessions, sharedPackageSummaries } from '../lib/courseBadgeDisplay.js';
 import { fetchAllPages } from '../lib/pagedFetchAll';
 import { fetchClassSessions } from '../lib/classSessionsApi.js';
-import { fetchAllPages } from '../lib/pagedFetchAll.js';
 import { studentUnfilledNav } from '../lib/learningUnfilledTarget.js';
 import {
   buildStudentCourseSessionPreview,

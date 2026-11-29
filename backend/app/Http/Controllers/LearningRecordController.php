@@ -334,7 +334,8 @@ class LearningRecordController extends Controller
             }
         }
 
-        if ($request->boolean('fill_rate_attendance')) {
+        $fillRateAttendance = in_array($role, ['director', 'super_admin'], true) && $request->boolean('fill_rate_attendance');
+        if ($fillRateAttendance) {
             // The director card counts the latest active evaluation of each attended lesson.
             $query->whereHas('classSession', fn ($session) => $session
                 ->whereIn(DB::raw('LOWER(Status)'), AttendanceStatus::requiresLogSessionStatuses()))
@@ -492,7 +493,9 @@ class LearningRecordController extends Controller
             $query->whereRaw("CONCAT(SessionDate, ' ', COALESCE(StartTime, '00:00:00')) <= ?", [$now]);
         }
 
-        $query->excludePausedCoursePendingReview();
+        if (!$fillRateAttendance) {
+            $query->excludePausedCoursePendingReview();
+        }
         $query->excludeLeaveSessionPendingReview();
 
         // Optional: per-status totals over the full filtered scope (#139/#595). The eval page

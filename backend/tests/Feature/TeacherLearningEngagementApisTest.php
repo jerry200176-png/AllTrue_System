@@ -292,7 +292,10 @@ class TeacherLearningEngagementApisTest extends TestCase
         $student = StudentFactory::new()->create(['CampusID' => $campus->id]);
         $courseId = $this->insertCourse($student->id, $teacher->id);
         $ids = [];
-        foreach (['attended', 'scheduled'] as $offset => $status) {
+        foreach (['attended', 'scheduled', 'completed'] as $offset => $status) {
+            if ($status === 'completed') {
+                $courseId = $this->insertCourse($student->id, $teacher->id, ['Stop' => 1]);
+            }
             $day = now()->subDays($offset)->toDateString();
             $session = DB::table('ClassSession')->insertGetId([
                 'StudentClassID' => $courseId, 'SessionDate' => $day,
@@ -307,7 +310,8 @@ class TeacherLearningEngagementApisTest extends TestCase
         }
         $url = "/api/v1/learning-records?branch_id={$campus->id}";
         $this->getJson($url . '&fill_rate_attendance=1', $this->bearer($token))
-            ->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $ids[0]);
+            ->assertOk()->assertJsonCount(2, 'data')->assertJsonFragment(['id' => $ids[0]])
+            ->assertJsonFragment(['id' => $ids[2]]);
         $this->getJson($url, $this->bearer($token))->assertOk()->assertJsonCount(2, 'data');
     }
 
