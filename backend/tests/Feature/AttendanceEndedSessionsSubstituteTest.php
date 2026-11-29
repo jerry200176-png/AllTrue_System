@@ -129,6 +129,28 @@ class AttendanceEndedSessionsSubstituteTest extends TestCase
         $this->assertDatabaseHas('StudentSingIn', ['ClassSessionID' => $normal->id, 'CampusID' => 11, 'Status' => 'leave']);
     }
 
+    public function test_makeup_assessment_teacher_is_resolved_before_pagination_and_at_roll_call(): void
+    {
+        [$contract, $sub, $teacher, $subTeacher, $covered, $normal] = $this->seedEndedSubstitutedSession();
+        $course = StudentClass::findOrFail($covered->StudentClassID);
+        Student::whereKey($course->StudentID)->update(['CampusID' => 11]);
+        UserCampus::whereIn('UserID', [$teacher, $subTeacher])->update(['CampusID' => 13]);
+        $course->forceFill(['teaching_campus_id' => 13])->save();
+        config(['feature_flags.values' => ['FEATURE_SCHEDULE_OCCURRENCE_V2_CAMPUS_11' => true]]);
+        $row = Schedule::where('student_course_id', $course->ID)->where('status', 'scheduled')->sole();
+        $row->update(['type' => 'extra', 'original_schedule_id' => null, 'teacher_id' => $teacher, 'branch_id' => 13]);
+        \App\Models\LearningRecord::create(['ClassSessionID' => $covered->id, 'StudentClassID' => $course->ID,
+            'TeacherID' => $subTeacher, 'Status' => 'pending', 'Content' => '']);
+        $uri = '/api/v1/attendance/ended-sessions?branch_id=13&per_page=1';
+        foreach ([[$contract, $normal, $teacher], [$sub, $covered, $subTeacher]] as [$token, $lesson, $assigned]) {
+            $this->withToken($token)->getJson($uri)->assertOk()->assertJsonPath('total', 1)
+                ->assertJsonPath('data.0.class_session_id', (int) $lesson->id)->assertJsonPath('data.0.teacher_id', $assigned);
+            $this->withToken($token)->getJson($uri.'&page=2')->assertOk()->assertJsonCount(0, 'data');
+        }
+        $this->postAttendance($contract, $covered)->assertForbidden();
+        $this->postAttendance($sub, $covered)->assertCreated();
+    }
+
     // ── Helpers ──────────────────────────────────────────────────
 
     /**

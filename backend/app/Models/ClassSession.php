@@ -226,7 +226,7 @@ class ClassSession extends Model
     public function scopeEndedUnmarked($query, string $now)
     {
         return $query->whereDoesntHave('signIns', fn ($q) => $q->whereNull('VoidedAt'))
-            ->whereIn('Status', ['scheduled', 'absent', 'completed', 'attended'])
+            ->whereIn('ClassSession.Status', ['scheduled', 'absent', 'completed', 'attended'])
             ->whereRaw("CONCAT(ClassSession.SessionDate, ' ', COALESCE(ClassSession.EndTime, '23:59:59')) <= ?", [$now]);
     }
 
