@@ -21,9 +21,10 @@ class InvoiceAmountReconciliationService
     }
 
     /** Batch the session lookups for a many-invoice response; always pair with forgetPreloadedSessions(). */
-    public function preloadSessions(array $courseIds): void
+    public function preloadSessions(array $courseIds): MonthlyBillingService
     {
         $this->monthlyBilling->preloadSessions($courseIds);
+        return $this->monthlyBilling;
     }
 
     public function forgetPreloadedSessions(): void

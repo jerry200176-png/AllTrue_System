@@ -506,6 +506,43 @@ class MonthlyBillingSlipTest extends TestCase
         $this->assertSame(['2026-08-03', '2026-08-10', '2026-08-17'], $dates);
     }
 
+    public function test_preloaded_slips_do_not_query_each_course_again(): void
+    {
+        $this->travelTo(Carbon::parse('2026-08-10'));
+        $billing = app(\App\Services\MonthlyBillingService::class);
+        $courses = [];
+        foreach (['A', 'B', 'C'] as $name) {
+            [, $course] = $this->makeMonthlyCourse($name, '2026-07-30', '2026-08-28');
+            $courses[] = $course;
+            foreach ([['07-29', 'completed'], ['07-31', 'completed'], ['08-05', 'scheduled'],
+                      ['08-10', 'scheduled'], ['08-28', 'attended'], ['08-30', 'scheduled']] as [$day, $status]) {
+                ClassSession::create(['StudentClassID' => $course->ID, 'SessionDate' => '2026-'.$day, 'StartTime' => '18:00', 'EndTime' => '20:00', 'Status' => $status]);
+            }
+        }
+        $params = ['2026-08', '2026-07-28', '2026-08-12', true];
+        $uncached = $billing->slipSessionDetailsForPeriod($courses[0], ...$params);
+        $this->assertSame(['2026-07-31', '2026-08-10'], array_column($uncached, 'date'));
+        $db = \Illuminate\Support\Facades\DB::connection();
+        $db->flushQueryLog();
+        $db->enableQueryLog();
+        try {
+            $billing->preloadSessions(array_map(fn ($course) => $course->ID, $courses));
+            foreach ($courses as $index => $course) {
+                $slip = $billing->slipSessionDetailsForPeriod($course, ...$params);
+                $this->assertSame(array_column($uncached, 'date'), array_column($slip, 'date'));
+                if ($index === 0) {
+                    $this->assertSame($uncached, $slip);
+                }
+            }
+            $queries = array_filter($db->getQueryLog(), fn ($q) => str_contains(strtolower($q['query']), 'from `classsession`'));
+            $this->assertCount(1, $queries);
+        } finally {
+            $billing->forgetPreloadedSessions();
+            $db->disableQueryLog();
+            $db->flushQueryLog();
+        }
+    }
+
     public function test_monthly_split_items_keep_the_requested_endpoints(): void
     {
         // #3525: SplitStart/SplitEnd off a month boundary must not widen to whole months.
