@@ -143,7 +143,7 @@ class ScheduleGuardService
                 $from = $this->firstFullWeek($startDate, $teacherTemplates, fn (array $t) => !$this->teacherCapacityDecision($classType, $slot, $this->withTrialTargets($t), $trialTarget)['allowed']);
                 $conflicts[] = $from === null
                     ? $this->withConflictDates($teacherConflict, $teacherDates, $slot, $startDate)
-                    : $this->withConflictDates($teacherConflict, [], $slot, $this->earlierDate($from, $teacherDates));
+                    : $this->withConflictDates($teacherConflict, [], $slot, $from, $teacherDates);
             }
             if ($roomConflict) {
                 $room = $this->loadRoom((int) $roomId);
@@ -152,7 +152,7 @@ class ScheduleGuardService
                 $from = $this->firstFullWeek($startDate, $roomTemplates, fn (array $t) => $this->countDistinctStudents($t) >= $seats);
                 $conflicts[] = $from === null
                     ? $this->withConflictDates($roomConflict, $roomDates, $slot, $startDate)
-                    : $this->withConflictDates($roomConflict, [], $slot, $this->earlierDate($from, $roomDates));
+                    : $this->withConflictDates($roomConflict, [], $slot, $from, $roomDates);
             }
         }
         // Keyed by date, so slots sharing a weekday report each date once.
@@ -1634,24 +1634,18 @@ class ScheduleGuardService
         return null;
     }
 
-    /** @param  array<int, string>  $dates */
-    private function earlierDate(string $from, array $dates): string
-    {
-        $dates = array_filter($dates);
-
-        return $dates ? min($from, min($dates)) : $from;
-    }
-
     /**
      * in-app #613: start a capacity message with the dates it is about (a contract start date in the summary read as a lesson date).
      * No date known: from the first matching weekday on/after max(today, window start), every week. Text only; the decision is unchanged.
+     * $before: dated clashes; those before the weekly start are named first (「12/6，從 1/10 起每週日」, TD-100).
      *
      * @param  array<string, mixed>  $conflict
      * @param  array<int, string>  $dates  Y-m-d
      * @param  array<string, mixed>  $slot
+     * @param  array<int, string>  $before  Y-m-d
      * @return array<string, mixed>
      */
-    private function withConflictDates(array $conflict, array $dates, array $slot, ?string $windowStart = null): array
+    private function withConflictDates(array $conflict, array $dates, array $slot, ?string $windowStart = null, array $before = []): array
     {
         $message = (string) ($conflict['message'] ?? '');
         // Only the capacity sentences; e.g. the own-retained-lesson note already names its date.
@@ -1670,6 +1664,13 @@ class ScheduleGuardService
                 $from->addDay();
             }
             $when = sprintf('從 %s 起每%s %s', $from->format('n/j'), $weekday, $time);
+            $early = array_values(array_unique(array_filter($before, fn ($d) => $d !== '' && $d < $from->toDateString())));
+            sort($early);
+            if ($early !== []) {
+                $n = count($early);
+                $when = implode('、', array_map(fn ($d) => Carbon::parse($d)->format('n/j'), array_slice($early, 0, 5)))
+                    . ($n > 5 ? " 等 {$n} 天" : '') . '，' . $when;
+            }
         } else {
             $n = count($dates);
             $shown = implode('、', array_map(fn ($d) => Carbon::parse($d)->format('n/j'), array_slice($dates, 0, 5)));

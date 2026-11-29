@@ -176,12 +176,18 @@ class ScheduleGuardSummaryTest extends TestCase
             self::assertSame('2026-12-05', $first->invoke($svc, '2026-11-28', $rows, $three));
             self::assertSame('2026-11-28', $first->invoke($svc, '2026-11-28', $rows, fn (array $t) => count($t) >= 2));
             self::assertNull($first->invoke($svc, '2026-11-28', $rows, fn (array $t) => count($t) >= 5));
-            $earlier = new ReflectionMethod(ScheduleGuardService::class, 'earlierDate');
-            self::assertSame('2026-12-01', $earlier->invoke($svc, '2026-12-05', ['', '2026-12-01']));
             self::assertStringStartsWith('從 12/5 起每週六', $dates->invoke($svc, $conflict, [], $saturday, $first->invoke($svc, null, $rows, $three))['message']);
+            // TD-100: a dated clash before the weekly start is named on its own, not folded into the weekly text.
+            self::assertStringStartsWith('11/28，從 1/9 起每週六 13:00–15:00 老師', $dates->invoke($svc, $conflict, [], $saturday, '2027-01-09', ['2026-11-28', '', '2027-01-16'])['message']);
+            self::assertStringStartsWith('從 12/5 起每週六', $dates->invoke($svc, $conflict, [], $saturday, '2026-12-05', ['2026-12-12'])['message']);
         } finally {
             Carbon::setTestNow();
         }
+        // More than five dates: the first five, then 「等 N 天」. The room sentence gets the same prefix.
+        $six = ['2026-12-06', '2026-12-13', '2026-12-20', '2026-12-27', '2027-01-03', '2027-01-10'];
+        self::assertStringStartsWith('12/6、12/13、12/20、12/27、1/3 等 6 天週日 13:00–15:00 老師', $dates->invoke(new ScheduleGuardService(), $conflict, $six, $sunday)['message']);
+        $room = ['message' => '教室 A 容量為 4（含老師），此時段最多可安排 3 位學生。'];
+        self::assertStringStartsWith('12/6 週日 13:00–15:00 教室 A', $dates->invoke(new ScheduleGuardService(), $room, ['2026-12-06'], $sunday)['message']);
         $own = ['message' => '這門課自己在 2026-12-06 還有一堂 13:00-15:00 沒有跟著改'];
         self::assertSame($own, $dates->invoke(new ScheduleGuardService(), $own, ['2026-12-06'], $sunday));
     }
