@@ -202,6 +202,65 @@ class TeachingCampusPartnerTest extends TestCase
         $this->assertSame(self::PARTNER, $moving->fresh()->teachingCampusId());
     }
 
+    public function test_transfer_uses_the_current_teacher_when_the_bound_course_is_stale(): void
+    {
+        $course = $this->course($this->dualTeacherId);
+        $previous = $course->fresh();
+        $course->update(['TeacherID' => $this->homeTeacherId]);
+        $request = \Illuminate\Http\Request::create('/course', 'PUT', ['teaching_campus_id' => self::PARTNER]);
+        $request->attributes->set('auth_role', 'director');
+        $request->attributes->set('auth_campus_ids', [self::BILLING]);
+
+        $response = app(\App\Http\Controllers\StudentClassController::class)->update($request, $previous);
+        $this->assertSame(422, $response->getStatusCode());
+        $this->assertSame('teaching_campus_teacher_not_bound', $response->getData(true)['code']);
+        $this->assertNull($course->fresh()->teaching_campus_id);
+    }
+
+    public function test_partner_move_and_rebuild_check_the_new_timetable(): void
+    {
+        $monday = Carbon::today()->next(Carbon::MONDAY);
+        $moving = $this->course($this->homeTeacherId);
+        $moving->forceFill(['week' => 1, 'time' => '15:00', 'duration1' => 120])->save();
+        $occupied = $this->course($this->partnerTeacherId);
+        $occupied->forceFill(['teaching_campus_id' => self::PARTNER])->save();
+        foreach ([$moving, $occupied] as $course) {
+            DB::table('ClassSession')->insert([
+                'StudentClassID' => $course->ID, 'SessionDate' => $monday->toDateString(),
+                'StartTime' => '15:00:00', 'EndTime' => '17:00:00', 'Status' => 'scheduled',
+            ]);
+        }
+        $this->update($moving, [
+            'teaching_campus_id' => self::PARTNER, 'teacher_id' => $this->partnerTeacherId,
+            'days_of_week' => [2], 'start_time' => '15:00',
+            'day_time_slots' => [['day' => 2, 'start_time' => '15:00']],
+            'duration_hours' => 2, 'force_partial_rebuild' => true,
+        ])->assertOk();
+        $this->assertDatabaseHas('ClassSession', [
+            'StudentClassID' => $moving->ID, 'SessionDate' => $monday->copy()->addDay()->toDateString(),
+            'StartTime' => '15:00:00', 'Status' => 'scheduled',
+        ]);
+        $this->assertSame(self::PARTNER, $moving->fresh()->teachingCampusId());
+    }
+
+    public function test_changing_teaching_campus_moves_upcoming_schedule_rows_and_preserves_history(): void
+    {
+        $course = $this->course($this->dualTeacherId);
+        $row = [
+            'student_id' => $course->StudentID, 'student_course_id' => $course->ID,
+            'teacher_id' => $course->TeacherID, 'branch_id' => self::BILLING,
+            'status' => 'scheduled', 'type' => 'extra', 'class_type' => 'one_on_one',
+            'start_time' => '10:00', 'end_time' => '12:00', 'day_of_week' => 1, 'deduction' => 1,
+        ];
+        $past = DB::table('schedules')->insertGetId($row + ['schedule_date' => Carbon::yesterday()->toDateString()]);
+        $future = DB::table('schedules')->insertGetId($row + ['schedule_date' => Carbon::today()->addWeek()->toDateString()]);
+        $this->update($course, ['teaching_campus_id' => self::PARTNER])->assertOk();
+        $this->assertDatabaseHas('schedules', ['id' => $future, 'branch_id' => self::PARTNER]);
+        $this->assertDatabaseHas('schedules', ['id' => $past, 'branch_id' => self::BILLING]);
+        $this->update($course, ['teaching_campus_id' => self::BILLING])->assertOk();
+        $this->assertDatabaseHas('schedules', ['id' => $future, 'branch_id' => self::BILLING]);
+    }
+
     public function test_update_refuses_non_partner_forged_teacher_and_room_mismatches(): void
     {
         $course = $this->course($this->homeTeacherId);
