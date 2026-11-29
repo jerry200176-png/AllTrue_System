@@ -225,6 +225,15 @@ describe('CourseManager polish', () => {
     w.unmount()
   })
 
+  it('keeps the director focused on the edit form while on the settings tab', async () => {
+    const w = mountCm({ tab: 'settings', actionModel: { primary: { id: 'purchase', label: '續課' }, groups: [] } })
+    expect(w.find('[data-testid="course-manager-primary"]').exists()).toBe(false)
+    expect(w.find('[data-testid="course-manager-tab-overview"]').exists()).toBe(true)
+    await w.setProps({ tab: 'overview' })
+    expect(w.get('[data-testid="course-manager-primary"]').text()).toBe('續課')
+    w.unmount()
+  })
+
   it('settings host copy is truthful and danger zone is demoted', () => {
     expect(pageSource).toContain('data-testid="course-manager-danger"')
     expect(pageSource).toContain("title: '放棄未儲存的變更？'")
