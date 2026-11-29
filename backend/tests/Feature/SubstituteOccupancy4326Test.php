@@ -161,6 +161,7 @@ class SubstituteOccupancy4326Test extends TestCase
         // A real leave still releases the room, even if a stale linked assignment remains.
         DB::table('schedules')->where('id', $id)->update(['status' => 'leave']);
         $this->assertSame([], $guard->validateScheduleOccurrence($payload));
+        $this->assertSame([], $guard->validateScheduleOccurrence($payload, true));
         $this->assertSame([], $guard->validateRecurringCourse($payload + ['start_date' => '2026-12-29', 'end_date' => '2026-12-29',
             'slots' => [['day_of_week' => 2, 'start_time' => '17:00', 'end_time' => '19:00']]]));
     }

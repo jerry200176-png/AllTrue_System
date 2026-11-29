@@ -101,7 +101,7 @@ class ScheduleGuardCurrentReadTest extends TestCase
         foreach ([$targetTeacher, $targetTeacher + 1] as $teacher) DB::table('UserCampus')->insert(['UserID' => $teacher, 'CampusID' => $campus->id]);
         $date = '2026-12-29';
         $sharedReads = []; DB::listen(function ($e) use (&$sharedReads) {
-            if (str_starts_with($e->sql, 'select') && str_contains($e->sql, 'lock in share mode')) $sharedReads[] = $e;
+            if (str_starts_with($e->sql, 'select') && str_ends_with($e->sql, 'lock in share mode')) $sharedReads[] = $e;
         });
         foreach (['class_session', 'schedule', 'reactivated', 'makeup_substitute', 'new_makeup_graph', 'returned_teacher', 'room_capacity'] as $kind) {
             config(['feature_flags.values.FEATURE_SCHEDULE_OCCURRENCE_V2' => in_array($kind, ['makeup_substitute', 'new_makeup_graph', 'returned_teacher'], true)]);

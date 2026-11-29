@@ -470,6 +470,10 @@ class SubstituteScheduleService
         // The assignment rollout follows the course owner. A partner can host its lesson
         // even when the hosting campus has not enabled the rollout for its own students.
         $localRollout = $branchId && \App\Helpers\FeatureFlag::enabled(RescheduleSessionService::OCCURRENCE_V2_FLAG, $branchId);
+        if (!$lock && $branchId && !$localRollout
+            && !StudentClass::where('teaching_campus_id', $branchId)->exists()) {
+            return [];
+        }
         $lrIds = [];
         if ($lock) {
             $courses = DB::table(DB::raw('StudentClass FORCE INDEX (sc_teaching_campus_teacher_idx)'))
