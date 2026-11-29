@@ -34,7 +34,7 @@
             <Button type="button" variant="outline" :class="control.row" @click="clearStudent">改成全分校</Button>
           </p>
           <template v-else>
-            <Input id="ann-student" v-model="studentQuery" class="tw:h-12" placeholder="輸入學生姓名搜尋" @input="searchStudents" />
+            <Input id="ann-student" v-model="studentQuery" class="tw:h-12" placeholder="輸入學生姓名搜尋" @update:model-value="searchStudents" />
             <ul v-if="studentHits.length" class="tw:flex tw:list-none tw:flex-col tw:gap-1">
               <li v-for="s in studentHits" :key="s.id">
                 <Button type="button" variant="outline" :class="[control.row, 'tw:w-full tw:justify-start']" @click="pickStudent(s)">{{ s.name }}</Button>
@@ -148,8 +148,8 @@ function pickStudent(s) {
   studentQuery.value = ''; studentHits.value = [];
 }
 let searchSeq = 0;
-async function searchStudents() {
-  const q = studentQuery.value.trim();
+async function searchStudents(value) {
+  const q = String(value ?? '').trim(); // the typed value itself: the v-model ref is not updated yet when this runs
   const seq = ++searchSeq;
   if (!q) { studentHits.value = []; return; }
   try {

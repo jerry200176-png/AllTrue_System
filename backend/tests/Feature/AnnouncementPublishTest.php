@@ -138,6 +138,27 @@ class AnnouncementPublishTest extends TestCase
         $this->assertFalse((bool) $foreign->fresh()->IsActive);
     }
 
+    public function test_list_returns_every_active_row_past_the_old_200_cap(): void
+    {
+        [$campus, $other] = [Campus::factory()->create(), Campus::factory()->create()];
+        $now = now()->toDateTimeString();
+        $rows = [];
+        for ($i = 0; $i < 205; $i++) {
+            $rows[] = ['Title' => "a{$i}", 'Content' => 'c', 'BranchID' => $campus->id, 'IsActive' => 1, 'created_at' => $now, 'updated_at' => $now];
+        }
+        for ($i = 0; $i < 60; $i++) {
+            $rows[] = ['Title' => "s{$i}", 'Content' => 'c', 'BranchID' => $campus->id, 'IsActive' => 0, 'created_at' => $now, 'updated_at' => $now];
+        }
+        $rows[] = ['Title' => 'elsewhere', 'Content' => 'c', 'BranchID' => $other->id, 'IsActive' => 1, 'created_at' => $now, 'updated_at' => $now];
+        Announcement::insert($rows);
+
+        $data = collect($this->as($this->staffToken('A', [$campus->id]))->getJson('/api/v1/announcements')->assertOk()->json('data'));
+        $this->assertSame(205, $data->where('is_active', true)->count(), 'no active row is hidden');
+        $this->assertSame(50, $data->where('is_active', false)->count(), 'stopped rows are the latest 50');
+        $this->assertNotContains('elsewhere', $data->pluck('title')->all());
+        $this->assertTrue($data->first()['is_active'], 'active rows come first');
+    }
+
     /** @return string[] */
     private function parentTitles(Student $student): array
     {

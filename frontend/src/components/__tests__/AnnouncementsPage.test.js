@@ -53,4 +53,17 @@ describe('AnnouncementsPage', () => {
     expect(JSON.parse(post.body)).toEqual({ title: '停課通知', content: '週六停課', campus_id: 3, student_id: null });
     w.unmount();
   });
+
+  it('searches with the character just typed, not the one before', async () => {
+    branches.value = [{ id: 3, name: '板橋' }];
+    const urls = [];
+    vi.stubGlobal('fetch', vi.fn((url) => { urls.push(url); return json({ data: [] }); }));
+    const w = mount(AnnouncementsPage, { props: { userRole: 'director' }, attachTo: document.body });
+    await flushPromises();
+    await w.find('[data-testid="announcement-new"]').trigger('click');
+    await w.find('#ann-student').setValue('王');
+    await flushPromises();
+    expect(urls.some((u) => u.includes('/announcements/students?q=' + encodeURIComponent('王')))).toBe(true);
+    w.unmount();
+  });
 });

@@ -27,10 +27,12 @@ class AnnouncementController extends Controller
     public function index(Request $request): JsonResponse
     {
         $ids = $this->managedCampusIds($request);
-        $rows = Announcement::query()
+        $scoped = fn () => Announcement::query()
             ->when($ids !== [], fn ($q) => $q->whereIn('BranchID', $ids)) // a director never lists all-campus rows
-            ->orderByDesc('IsActive')->orderByDesc('created_at')->orderByDesc('id')
-            ->limit(200)->get();
+            ->orderByDesc('created_at')->orderByDesc('id');
+        // Every active row (what parents see is never hidden) plus the latest 50 stopped ones.
+        $rows = $scoped()->where('IsActive', true)->get()
+            ->concat($scoped()->where('IsActive', false)->limit(50)->get());
 
         return response()->json(['data' => $this->present($rows)]);
     }
