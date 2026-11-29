@@ -106,6 +106,28 @@ class ClassSessionBeforeContractStartTest extends TestCase
         }
     }
 
+    /** Y10: a package sibling on another campus (room-first) gives the authorized course its weekday, but gets no entry. */
+    public function test_session_dates_post_omits_an_other_campus_package_sibling(): void
+    {
+        $token = $this->token();
+        $student = $this->student(1);
+        $mine = $this->course($student->id, '2026-10-04');
+        $other = $this->course($student->id, '2026-10-04');
+        $room = DB::table('rooms')->insertGetId(['campus_id' => 2, 'name' => 'other-campus-room', 'capacity' => 2, 'created_at' => now(), 'updated_at' => now()]);
+        DB::table('StudentClass')->whereIn('ID', [$mine->ID, $other->ID])->update(['PackageID' => 9802]);
+        DB::table('StudentClass')->where('ID', $other->ID)->update(['room_id' => $room, 'week' => 7, 'time' => '10:00']);
+        $this->makeSession($other->ID, '2026-10-11');
+
+        $res = $this->withHeaders(['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'])
+            ->postJson('/api/v1/student-classes/session-dates', [
+                'branch_id' => 1, 'range_start' => '2026-09-01', 'range_end' => '2026-10-31',
+                'courses' => array_map(fn ($c) => ['id' => (int) $c->ID, 'first_class_date' => '2026-10-04', 'sessions_purchased' => 8, 'days_of_week' => [7]], [$mine, $other]),
+            ])->assertOk();
+
+        $this->assertNotNull($res->json((string) $mine->ID), 'the authorized course still gets its dates');
+        $this->assertNull($res->json((string) $other->ID), 'the other-campus sibling is not returned');
+    }
+
     private function token(): string
     {
         $user = User::create(['LoginName' => 'dir-bcs-' . uniqid() . '@test.com', 'Name' => '主任測試', 'PSW' => 'secret', 'type' => 'S', 'phone' => '0912345678']);

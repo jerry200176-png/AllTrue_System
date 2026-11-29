@@ -906,8 +906,14 @@ class StudentClassController extends Controller
                 }
                 $projectionReader = app(SessionProjectionReadService::class);
                 $projectionReader->preloadScheduledRows($courseIds, $rangeStart, $rangeEnd);
+                // Y10: only courses that passed the branch filter above. A package sibling on another campus
+                // is in $bodyClasses for the weekday fallback, but must not get its own entry.
+                $authorized = array_fill_keys($courseIds, true);
                 foreach ($bodyCourses as $c) {
                     $cid = $c['id'] ?? null;
+                    if ($cid === null || !isset($authorized[(int) $cid])) {
+                        continue;
+                    }
                     $startDate = isset($c['first_class_date']) ? Carbon::parse($c['first_class_date'])->toDateString() : null;
                     $n = (int) ($c['sessions_purchased'] ?? 0);
                     $daysOfWeek = isset($c['days_of_week']) && is_array($c['days_of_week'])
