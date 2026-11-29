@@ -1569,7 +1569,6 @@ import { createPerfTracker } from '../lib/usePerformanceMetrics';
 import perfFlags, { loadRemoteFlags } from '../lib/perfFlags';
 import {
   buildTeacherClassParams,
-  learningSessionStatusLabel,
   resolveLearningSessionState,
 } from '../lib/sessionConsistency';
 import { resolveLearningRecordsDefaultWindowStart } from '../lib/learningRecordsWindow';
@@ -3019,13 +3018,6 @@ const scheduleStatusPriority = (status) => {
   if (status === 'rejected') return 1;
   return 0;
 };
-
-const scheduleStatusLabel = learningSessionStatusLabel;
-
-// 與 SmartCalendar.vue 的 LEAVE_STATUSES 保持一致（請假類堂次不需填評量）。
-// 若未來新增請假類 ClassSession.Status，前後端（LearningRecord::scopeExcludeLeaveSessionPendingReview）
-// 必須同步更新，避免語意漂移。
-const LEAVE_STATUSES = new Set(['leave', 'leave_adjusted', 'excused']);
 
 const recordLookup = computed(() => {
   const map = new Map();
@@ -4646,17 +4638,17 @@ const fetchTargetSessionEvent = async ({ classSessionId, sessionDate, branchId }
     });
     const row = (items || []).find((s) => Number(s?.id || 0) === targetId);
     if (!row) return null;
-    const status = String(row?.status || '').toLowerCase();
-    const isLeaveSession = LEAVE_STATUSES.has(status);
-    const isLeaveRequestedSession = status === 'leave_requested';
-    const isCancelledSession = status === 'cancelled';
-    if (isTeacher.value && isCancelledSession) return { skip: true };
-    const fillLocked = isLeaveRequestedSession || !isSessionStarted(dateStr, row?.startTime);
-    let fillLockReason = '';
-    if (isLeaveSession) fillLockReason = '此堂為請假，無需填寫評量';
-    else if (isLeaveRequestedSession) fillLockReason = '請假申請審核中，暫不需填寫評量';
-    else if (isCancelledSession) fillLockReason = '此堂已取消，無需填寫評量';
-    else if (fillLocked) fillLockReason = '上課開始後開放填寫';
+    const recordTeacherId = Number(row.learningRecordTeacherId || 0);
+    const teacherId = Number(props.userId || 0);
+    const isSubstituted = teacherId > 0 && recordTeacherId > 0 && recordTeacherId !== teacherId;
+    const state = resolveLearningSessionState({
+      sessionStatus: row.status,
+      learningRecordStatus: row.learningRecordStatus,
+      learningRecordBodyFilled: row.learningRecordBodyFilled,
+      isSubstituted,
+      sessionStarted: isSessionStarted(dateStr, row.startTime),
+    });
+    if (isTeacher.value && state.isCancelled) return { skip: true };
     return {
       key: `target-${targetId}`,
       classSessionId: targetId,
@@ -4669,14 +4661,15 @@ const fetchTargetSessionEvent = async ({ classSessionId, sessionDate, branchId }
       startTime: normalizeTime(row?.startTime) || String(row?.startTime || '').slice(0, 5),
       endTime: normalizeTime(row?.endTime) || String(row?.endTime || '').slice(0, 5),
       timeRange: `${String(row?.startTime || '').slice(0, 5)}~${String(row?.endTime || '').slice(0, 5)}`,
-      recordId: (isLeaveSession || isLeaveRequestedSession || isCancelledSession) ? null : (row?.learningRecordId || null),
-      formStatus: isLeaveSession ? 'leave' : (isLeaveRequestedSession ? 'leave_requested' : (isCancelledSession ? 'cancelled' : (row?.learningRecordStatus || 'missing'))),
-      formStatusLabel: isLeaveRequestedSession ? '請假(待審)' : scheduleStatusLabel(isLeaveSession ? 'leave' : (isCancelledSession ? 'cancelled' : (row?.learningRecordStatus || 'missing'))),
-      fillLocked,
-      fillLockReason,
-      isSubstituted: false,
-      isLeave: isLeaveSession,
-      isCancelled: isCancelledSession,
+      recordId: state.recordIdAllowed ? (row.learningRecordId || null) : null,
+      formStatus: state.formStatus,
+      formStatusLabel: state.label,
+      fillLocked: state.fillLocked,
+      fillLockReason: state.fillLockReason,
+      isSubstituted,
+      isLeave: state.isLeave,
+      isCancelled: state.isCancelled,
+      isAbsent: state.isAbsent,
     };
   } catch (e) {
     console.warn('fetchTargetSessionEvent failed', e);

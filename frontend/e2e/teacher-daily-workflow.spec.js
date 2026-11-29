@@ -318,7 +318,7 @@ test('614 teacher opens the selected missing assessment on first entry and can r
   await expect(form).toHaveCount(0);
 });
 
-for (const status of ['attended', 'cancelled', 'already-assessed', 'assessment-inaccessible']) {
+for (const status of ['attended', 'cancelled', 'absent', 'already-assessed', 'assessment-inaccessible']) {
   test(`614 overdue task opens its own week and respects current session status: ${status}`, async ({ page }) => {
     await installTeacherWorkbenchMocks(page);
     const date = '2026-11-20';
@@ -351,6 +351,11 @@ for (const status of ['attended', 'cancelled', 'already-assessed', 'assessment-i
     });
     await page.goto('/app-pilot-mount.html?app_page=teacher-home&role=teacher&branch_id=1');
     const task = page.locator('.th-work-task, .th-next-action').filter({ hasText: '補填過期評量' });
+    const absentDialog = status === 'absent' ? page.waitForEvent('dialog').then(async dialog => {
+      const message = dialog.message();
+      await dialog.dismiss();
+      return message;
+    }) : null;
     await task.getByRole('button', { name: '填寫評量' }).click();
     await expect.poll(() => checkedSession).toBe(true);
     await expect(page.locator('.ts-week-label')).toHaveText('11/16 — 11/22');
@@ -360,7 +365,8 @@ for (const status of ['attended', 'cancelled', 'already-assessed', 'assessment-i
     } else if (status === 'assessment-inaccessible') {
       await expect(page.getByRole('alert').filter({ hasText: '無法開啟所選評量' })).toBeVisible();
       await expect(form).toHaveCount(0);
-    } else if (status === 'cancelled') {
+    } else if (status === 'absent' || status === 'cancelled') {
+      if (absentDialog) expect(await absentDialog).toContain('缺席');
       await expect(form).toHaveCount(0);
     } else {
       await expect(form.locator('.lr-readonly-field').filter({ hasText: date })).toBeVisible();
