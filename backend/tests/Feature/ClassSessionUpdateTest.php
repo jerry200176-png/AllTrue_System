@@ -165,6 +165,22 @@ class ClassSessionUpdateTest extends TestCase
         $result = $this->withToken($token)->postJson("$path/restore", $payload);
         $this->assertSame(200, $result->status(), $result->getContent());
         $other->update(['TeacherID' => $course->TeacherID]);
+        // A different lesson of this course was on leave that morning. The evening teacher is still occupied.
+        DB::table('schedules')->insert([
+            'student_id' => $other->StudentID, 'student_course_id' => $other->ID,
+            'teacher_id' => $course->TeacherID, 'branch_id' => $location,
+            'schedule_date' => substr((string) $session->SessionDate, 0, 10), 'day_of_week' => 1, 'subject' => 'synthetic',
+            'start_time' => '10:00', 'end_time' => '12:00', 'duration_hours' => 2, 'class_type' => 'one_on_one',
+            'status' => 'leave', 'type' => 'normal', 'deduction' => 0,
+        ]);
+        $date = Carbon::parse($session->SessionDate);
+        $conflicts = app(\App\Services\ScheduleGuardService::class)->validateRecurringCourse([
+            'teacher_id' => $course->TeacherID, 'branch_id' => $location, 'class_type' => 'one_on_one',
+            'start_date' => $date->toDateString(), 'end_date' => $date->toDateString(),
+            'partner_capacity_only' => !$incomingPartner, 'exclude_student_id' => $course->StudentID,
+            'slots' => [['day_of_week' => $date->dayOfWeekIso, 'start_time' => '18:00', 'end_time' => '20:00']],
+        ]);
+        $this->assertSame('teacher_capacity', $conflicts[0]['type'] ?? null);
         $this->patchSession($token, $session->id, ['status' => 'scheduled', 'start_time' => '18:00', 'end_time' => '20:00'])
             ->assertConflict()->assertJsonPath('conflicts.0.type', 'teacher_capacity');
         $this->assertSame('16:00', substr((string) $session->fresh()->StartTime, 0, 5));
