@@ -82,6 +82,45 @@ class TeachingCampusPartnerTest extends TestCase
         $this->assertSame(0, StudentClass::where('StudentID', $secondStudent)->count());
     }
 
+    public function test_enrollment_api_persists_the_selected_partner_and_rejects_an_unrelated_campus(): void
+    {
+        $date = Carbon::today()->addWeek();
+        $payload = ['student_id' => $this->studentId, 'branch_id' => self::BILLING, 'teacher_id' => $this->dualTeacherId,
+            'teaching_campus_id' => self::OTHER, 'subject' => 'Math', 'class_type' => 'one_on_one',
+            'confirmed_dates' => [], 'future_dates' => [$date->toDateString()], 'days_of_week' => [$date->dayOfWeekIso],
+            'duration_minutes' => 120, 'start_time' => '14:00', 'payment_type' => 'session', 'price_per_session' => 500,
+            'total_classes' => 1];
+        $post = fn ($data) => $this->auth($this->directorToken)->postJson('/api/v1/enrollments', $data);
+        $post($payload)->assertUnprocessable()->assertJsonPath('code', 'teaching_campus_refused');
+        $this->assertSame(0, StudentClass::where('StudentID', $this->studentId)->count());
+        $payload['teaching_campus_id'] = self::PARTNER;
+        $payload['teacher_id'] = $this->partnerTeacherId;
+        $enrollment = $post($payload)->assertCreated();
+        $course = StudentClass::findOrFail($enrollment->json('student_class_id'));
+        $this->assertSame(self::PARTNER, $course->teachingCampusId());
+        $this->assertSame(self::BILLING, (int) Student::findOrFail($this->studentId)->CampusID);
+    }
+
+    public function test_forced_partner_trial_conflict_rolls_back_the_course_and_its_earlier_lesson(): void
+    {
+        $this->create(['teacher_id' => $this->homeTeacherId])->assertCreated();
+        $day = Carbon::today()->addWeek();
+        $slot = ['start_time' => '14:00', 'kind' => 'future', 'duration_minutes' => 120];
+        $payload = ['teacher_id' => $this->partnerTeacherId, 'teaching_campus_id' => self::PARTNER,
+            'class_type' => 'trial', 'trial_target_class_type' => 'one_on_one', 'force' => true, 'force_reason' => 'create_trial',
+            'course_start_date' => $day->copy()->subDay()->toDateString(), 'total_classes' => 2,
+            'session_plan' => [
+                ['session_date' => $day->copy()->subDay()->toDateString()] + $slot,
+                ['session_date' => $day->toDateString()] + $slot,
+            ]];
+        $sessionsBefore = DB::table('ClassSession')->count();
+        $this->create($payload)->assertUnprocessable()->assertJsonPath('code', 'student_slot_conflict');
+        $this->assertSame(1, StudentClass::where('StudentID', $this->studentId)->count());
+        $this->assertSame($sessionsBefore, DB::table('ClassSession')->count());
+        $payload['session_plan'][1]['start_time'] = '16:00';
+        $this->create($payload)->assertCreated()->assertJsonPath('created_future_sessions', 2);
+    }
+
     public function test_partner_room_counts_each_enrolled_student_once(): void
     {
         $roomId = $this->room(self::PARTNER, capacity: 3);
