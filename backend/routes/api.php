@@ -296,29 +296,50 @@ Route::prefix('v1')->group(function () {
         $sentryDsn = config('sentry.dsn') ?: env('SENTRY_LARAVEL_DSN');
         // #5070 gap 3: aggregate business counts for the daily health workflow. Numbers only.
         // super_admin sees all campuses; a director only their own campuses (auth_campus_ids); others get nothing.
-        $business = null;
+        $business = [];
         $role = request()->attributes->get('auth_role');
         $campusIds = array_map('intval', (array) request()->attributes->get('auth_campus_ids', []));
         if ($role === 'super_admin' || ($role === 'director' && $campusIds !== [])) {
-            $today = now()->startOfDay();
+            $start = now('Asia/Taipei')->startOfDay();
+            $hasRequestedDate = request()->query->has('business_date');
+            $requestedDate = request()->query('business_date');
+            if ($hasRequestedDate && $requestedDate !== $start->toDateString()) {
+                $start->subDay();
+                if ($requestedDate !== $start->toDateString()) {
+                    return response()->json(['message' => 'Business date must be today or yesterday in Asia/Taipei.'], 422);
+                }
+            }
+            $end = $start->copy()->addDay();
             $db = \Illuminate\Support\Facades\DB::class;
             $scoped = $role !== 'super_admin';
-            // Authored today = filled-in content saved today. Attendance auto-creates an empty pending form
+            // Count filled-in content last saved on the sampled date. Attendance auto-creates an empty pending form
             // (LearningRecordBackfillService), so created_at alone would hide a broken submission flow.
-            $records = $db::table('LearningRecord as lr')->where('lr.updated_at', '>=', $today)
+            $records = $db::table('LearningRecord as lr')->where('lr.updated_at', '>=', $start)->where('lr.updated_at', '<', $end)
                 ->whereNull('lr.VoidedAt')->whereRaw("TRIM(COALESCE(lr.Content, '')) <> ''");
-            $bills = $db::table('Invoice as i')->where('i.created_at', '>=', $today);
-            $logins = $db::table('user_login_activities as l')->where('l.login_at', '>=', $today)->where('l.success', 1);
+            $bills = $db::table('Invoice as i')->where('i.created_at', '>=', $start)->where('i.created_at', '<', $end);
+            $logins = $db::table('user_login_activities as l')->where('l.login_at', '>=', $start)->where('l.login_at', '<', $end)->where('l.success', 1);
             if ($scoped) {
                 $records->join('StudentClass as sc', 'sc.ID', '=', 'lr.StudentClassID')->join('Student as st', 'st.id', '=', 'sc.StudentID')->whereIn('st.CampusID', $campusIds);
                 $bills->join('Student as st', 'st.id', '=', 'i.StudentID')->whereIn('st.CampusID', $campusIds);
                 $logins->whereIn('l.user_id', $db::table('UserCampus')->whereIn('CampusID', $campusIds)->where(fn ($q) => $q->where('Approved', true)->orWhereNull('Approved'))->select('UserID'));
             }
-            $business = [
-                'lessons_written_today' => $records->count(),
-                'bills_created_today'   => $bills->count(),
-                'sign_ins_today'        => $logins->count(),
-            ];
+            $lessons = $records->count();
+            $invoices = $bills->count();
+            $signIns = $logins->count();
+            if (!$hasRequestedDate) {
+                $business['business_today'] = [
+                    'lessons_written_today' => $lessons,
+                    'bills_created_today' => $invoices,
+                    'sign_ins_today' => $signIns,
+                ];
+            } else {
+                $business['business_day'] = [
+                    'date' => $start->toDateString(),
+                    'lessons_written' => $lessons,
+                    'bills_created' => $invoices,
+                    'sign_ins' => $signIns,
+                ];
+            }
         }
         return response()->json([
             'status'    => 'ok',
@@ -332,7 +353,7 @@ Route::prefix('v1')->group(function () {
             'log_pipeline' => $logPipeline,
             'sentry' => ['configured' => !empty($sentryDsn), 'sdk_bound' => app()->bound('sentry')],
             'security' => ['debug_mode' => config('app.debug')],
-        ] + ($business === null ? [] : ['business_today' => $business]));
+        ] + $business);
     });
 
     // ── Engagement / Gamification ──
