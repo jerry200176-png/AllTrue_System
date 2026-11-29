@@ -385,7 +385,7 @@ jobs:
           try:
               manifest_process = subprocess.run(
                   [
-                      "curl", "-fsSL", "--max-time", "20",
+                      "curl", "-fsSL", "--max-time", "20", "--retry", "3", "--retry-all-errors", "--retry-delay", "5",
                       f"{os.environ['PRODUCTION_URL'].rstrip('/')}/deployment.json",
                   ],
                   text=True,
