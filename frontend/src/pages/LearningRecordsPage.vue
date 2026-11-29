@@ -237,7 +237,7 @@
             :aria-label="`取消只看${targetStudentLabel || '這位學生'}的課程`"
             title="按一下改看全分校"
             @click="clearTargetStudentClasses()"
-          >只看{{ targetStudentLabel || '這位學生' }}的課程 ✕</button>
+          >只看{{ targetStudentLabel || '這位學生' }}的課程 · 取消</button>
           <button
             v-if="(isTeacher ? weekTotalMissingCount : kpiUnfilledCount) > 0"
             type="button"

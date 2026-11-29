@@ -181,7 +181,7 @@ defineExpose({ reload: load });
 .tafr-guidance strong { flex: 0 0 auto; color: var(--ds-ink); }
 .tafr-guidance--alert { border-left-color: var(--ds-danger); background: var(--ds-danger-wash); }
 .tafr-card__footer { display: flex; justify-content: flex-end; align-items: center; gap: 10px; }
-.tafr-footnote { color: var(--ds-ink-mute); font-size: 11px; }
+.tafr-footnote { color: var(--ds-ink-mute); font-size: var(--ds-font-size-xs); }
 .tafr-state { display: flex; align-items: center; gap: 8px; min-height: 80px; color: var(--ds-ink-secondary); font-size: 13px; }
 .tafr-state--error { justify-content: space-between; color: var(--ds-danger); }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }

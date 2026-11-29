@@ -54,7 +54,7 @@ describe('Student list 待補評量 entry (#4529 A)', () => {
 
   it('the scope chip is a 44px target with a cancel label and counts as an active filter', () => {
     const page = read('../../pages/LearningRecordsPage.vue');
-    const chip = page.slice(page.indexOf('v-if="targetStudentClassIds.length"'), page.indexOf('的課程 ✕</button>'));
+    const chip = page.slice(page.indexOf('v-if="targetStudentClassIds.length"'), page.indexOf('的課程 · 取消</button>'));
     expect(chip).toContain(":aria-label=\"`取消只看${targetStudentLabel || '這位學生'}的課程`\"");
     expect(chip).not.toContain('aria-pressed');
     expect(page).toMatch(/\.lr-target-scope-chip \{\s*min-height: 44px;/);
