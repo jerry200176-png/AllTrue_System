@@ -350,3 +350,49 @@ for (const status of ['attended', 'cancelled']) {
     }
   });
 }
+
+test('614 delayed course loading keeps the submitted assessment on the later selected lesson', async ({ page }) => {
+  await installTeacherWorkbenchMocks(page);
+  let release;
+  const coursesReady = new Promise(resolve => { release = resolve; });
+  await page.route('**/api/v1/student-classes?**', async route => {
+    await coursesReady;
+    await route.fulfill({ json: { data: [{ ID: 201, StudentID: 401, Subject: '數學', student_name: '測試學生' }] } });
+  });
+  const lesson = { student_id: 401, student_class_id: 201, teacher_id: 9001, branch_id: 1,
+    session_date: '2026-11-24', student_name: '測試學生', subject_name: '數學', status: 'attended' };
+  await page.route('**/api/v1/class-sessions?**', route => route.fulfill({ json: { data: [
+    { ...lesson, id: 101, start_time: '09:00', end_time: '10:00', learning_record_status: 'approved' },
+    { ...lesson, id: 102, start_time: '14:00', end_time: '15:00', learning_record_status: 'missing' },
+  ] } }));
+  await page.goto('/app-pilot-mount.html?app_page=teacher-home&role=teacher&branch_id=1');
+  await page.getByRole('button', { name: '填寫評量', exact: true }).first().click();
+  const form = page.locator('.lr-modal--learning-form');
+  await expect(form).toBeVisible();
+  const hydrated = page.waitForResponse(r => new URL(r.url()).searchParams.get('student_class_ids') === '201'
+    && new URL(r.url()).pathname.endsWith('/class-sessions'));
+  release();
+  await (await hydrated).finished();
+  await form.getByPlaceholder('紀錄本次上課內容...').fill('合成進度');
+  const submission = page.waitForRequest(r => r.method() === 'POST' && new URL(r.url()).pathname.endsWith('/learning-records'));
+  await form.locator('button[type=submit]').click();
+  const body = (await submission).postDataJSON();
+  expect(Number(body.ClassSessionID)).toBe(102);
+  expect(body.StartTime).toMatch(/^14:00/);
+});
+
+test('614 an existing assessment outside page one opens by its exact record and session', async ({ page }) => {
+  await installTeacherWorkbenchMocks(page);
+  const existing = { id: 301, ClassSessionID: 101, StudentClassID: 201, TeacherID: 9001, student_id: 401,
+    SessionDate: '2026-11-24', StartTime: '09:00', EndTime: '10:00', Subject: '數學', Status: 'changes_requested', Progress: '原本的進度' };
+  await page.route('**/api/v1/learning-records?**', route => {
+    const params = new URL(route.request().url()).searchParams;
+    const matches = params.get('for_conflict_lookup') === '1' && params.get('class_session_id') === '101';
+    return route.fulfill({ json: { data: matches ? [existing] : [], current_page: 1, last_page: 1 } });
+  });
+  await page.goto('/app-pilot-mount.html?app_page=teacher-home&role=teacher&branch_id=1');
+  await page.getByRole('button', { name: '修改評量', exact: true }).first().click();
+  const form = page.locator('.lr-modal--learning-form');
+  await expect(form.getByRole('heading', { name: '編輯評量' })).toBeVisible();
+  await expect(form.getByPlaceholder('紀錄本次上課內容...')).toHaveValue('原本的進度');
+});

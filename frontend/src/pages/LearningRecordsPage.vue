@@ -32,6 +32,9 @@
         <AtButton v-if="isTeacher && pageMode !== 'parent_messages'" variant="primary" shape="rect" icon="edit_note" @click="focusTeacherSchedule">從課表填寫</AtButton>
       </template>
     </AtPageHeader>
+    <p v-if="targetRecordUnavailable" role="alert" class="lr-field-hint">
+      無法開啟所選評量。請回教學工作台重新整理，再選一次。
+    </p>
 
     <AtTabs
       v-if="isTeacher || isDirectorRole"
@@ -3325,7 +3328,7 @@ const resolveTeacherFormDefaults = ({ studentId = '', dateStr = localTodayYmd() 
 };
 
 const applyTeacherFormDefaults = ({ studentId = '', preserveStudent = false } = {}) => {
-  if (!isTeacher.value || isEditing.value) return;
+  if (!isTeacher.value || isEditing.value || _openedFromScheduleSession.value > 0) return;
   const defaults = resolveTeacherFormDefaults({
     studentId: preserveStudent ? (studentId || form.StudentID) : studentId,
     dateStr: form.SessionDate || localTodayYmd(),
@@ -4587,13 +4590,30 @@ const formatDraftTime = (ts) => {
   return `${d.getMonth()+1}/${d.getDate()} ${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`;
 };
 
-const openTargetRecord = () => {
-  const targetId = Number(props.targetRecordId || 0);
-  if (!targetId) return;
-  const record = records.value.find(r => Number(r.id) === targetId);
-  if (record) {
-    openRecordAction(record);
+const initialRecordsLoaded = ref(false);
+const targetRecordUnavailable = ref(false);
+
+const openTargetRecord = async (recordId, target, signal) => {
+  const recordMatches = row => Number(row.id) === Number(recordId) && !row.VoidedAt
+    && (!target?.classSessionId || Number(row.ClassSessionID) === Number(target.classSessionId));
+  let record = records.value.find(recordMatches);
+  if (!record && target?.classSessionId) {
+    try {
+      const token = await getToken();
+      if (token && !signal.aborted) {
+        const params = new URLSearchParams({ for_conflict_lookup: '1', class_session_id: String(target.classSessionId) });
+        const branch = resolveDeepLinkBranchId({ targetBranchId: target.branchId, currentBranchId: props.branchId });
+        if (branch) params.set('branch_id', String(branch));
+        const response = await fetch(`/api/v1/learning-records?${params}`, { headers: { Authorization: `Bearer ${token}` }, signal });
+        if (response.ok) record = (await response.json()).data?.find(recordMatches);
+      }
+    } catch {
+      // A stale or inaccessible existing assessment must never become a new one.
+    }
   }
+  if (signal.aborted) return;
+  if (record) openRecordAction(record);
+  else if (target?.classSessionId) targetRecordUnavailable.value = true;
 };
 
 /**
@@ -4718,7 +4738,7 @@ watch(
     if (!showModal.value || isEditing.value || forceReadOnly.value) return;
     if (isTeacher.value) {
       if (!form.StudentID) return;
-      if (_openedFromScheduleSession.value !== 0) {
+      if (_openedFromScheduleSession.value === -1) {
         _openedFromScheduleSession.value = 0;
         return;
       }
@@ -4754,23 +4774,22 @@ watch(
   { deep: false }
 );
 
-watch(() => props.targetRecordId, (newId) => {
-  if (newId) {
-    nextTick(() => openTargetRecord());
-  }
-});
-
-watch(() => props.targetSession, (target, previous, onCleanup) => {
-  // Initial record links are opened after the record list loads.
-  if (previous === undefined && props.targetRecordId) return;
-  if (!target?.classSessionId) return;
-  activeSessionTarget = target;
+watch([initialRecordsLoaded, () => props.targetRecordId, () => props.targetSession], ([ready, recordId, target], _, onCleanup) => {
+  targetRecordUnavailable.value = false;
+  if (!ready || (!recordId && !target?.classSessionId)) return;
+  const controller = new AbortController();
   onCleanup(() => {
+    controller.abort();
     activeSessionTarget = null;
     _pendingTargetSession.value = null;
   });
-  nextTick(() => openTargetSession(target));
-}, { immediate: true });
+  if (recordId) {
+    void openTargetRecord(recordId, target, controller.signal);
+  } else {
+    activeSessionTarget = target;
+    void openTargetSession(target);
+  }
+}, { flush: 'post' });
 
 /**
  * 從「家長回饋待看」CTA 導入時，把資料集放到最大並切到未讀回饋，確保有回饋的紀錄一定被載入並列出。
@@ -5036,6 +5055,7 @@ onMounted(async () => {
     .catch(() => null);
 
   await recordsPromise;
+  initialRecordsLoaded.value = true;
 
   // Secondary data: fire in parallel, don't block TTI except cheap filter lists.
   const secondaryLoads = [
@@ -5065,7 +5085,6 @@ onMounted(async () => {
   }
   ensurePastPromise.catch(() => {});
 
-  nextTick(() => openTargetRecord());
   // 首次掛載即帶有回饋 focus（從其他頁點 CTA 切過來）→ 套用回饋篩選。(#138)
   // App keeps the feedback-focus token after a past 家長回饋 jump; a 學習日誌 entry for one student wins over it (Codex r4430425687).
   // A student entry or a 未填 target wins over a 家長回饋 focus token left in App (Codex r4430425687, PR 5774 P2).
