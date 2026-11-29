@@ -32,16 +32,19 @@ final class MonthlyPeriodPaymentService
         $this->amounts->preloadSessions($ids);
         $this->billing->preloadSessions($ids);
         $result = [];
-        foreach ($courses as $course) {
-            $hadPricing = $course->relationLoaded('pricingAmendments');
-            $originalPricing = $hadPricing ? $course->getRelation('pricingAmendments') : null;
-            $course->setRelation('pricingAmendments', $amendments->get($course->getAttribute('ID'), collect()));
-            $result[(int) $course->getAttribute('ID')] = $this->summarize($course, $invoices->get($course->getAttribute('ID'), collect()), $sessions->get($course->getAttribute('ID'), collect()));
-            if ($hadPricing) $course->setRelation('pricingAmendments', $originalPricing);
-            else $course->unsetRelation('pricingAmendments');
+        try {
+            foreach ($courses as $course) {
+                $hadPricing = $course->relationLoaded('pricingAmendments');
+                $originalPricing = $hadPricing ? $course->getRelation('pricingAmendments') : null;
+                $course->setRelation('pricingAmendments', $amendments->get($course->getAttribute('ID'), collect()));
+                $result[(int) $course->getAttribute('ID')] = $this->summarize($course, $invoices->get($course->getAttribute('ID'), collect()), $sessions->get($course->getAttribute('ID'), collect()));
+                if ($hadPricing) $course->setRelation('pricingAmendments', $originalPricing);
+                else $course->unsetRelation('pricingAmendments');
+            }
+        } finally {
+            $this->amounts->forgetPreloadedSessions();
+            $this->billing->forgetPreloadedSessions();
         }
-        $this->amounts->forgetPreloadedSessions();
-        $this->billing->forgetPreloadedSessions();
         return $result;
     }
 
