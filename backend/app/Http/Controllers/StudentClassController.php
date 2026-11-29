@@ -203,7 +203,7 @@ class StudentClassController extends Controller
             // Page after applying every existing search and access filter. A student's
             // contracts belong to the same card even when their IDs are far apart.
             $classes = (clone $query)->toBase()->select('StudentID')->groupBy('StudentID')
-                ->orderByRaw('MAX(ID) DESC')->paginate(max(1, min($perPage, 50)));
+                ->orderByRaw('MAX(ID) DESC')->paginate(max(1, min($perPage, 50)))->withQueryString();
             $studentPage = ['page_by' => 'student', 'from' => $classes->firstItem(), 'to' => $classes->lastItem()];
             $ids = $classes->getCollection()->pluck('StudentID');
             $classes->setCollection($query->whereIn('StudentID', $ids)->orderByDesc('ID')->get());

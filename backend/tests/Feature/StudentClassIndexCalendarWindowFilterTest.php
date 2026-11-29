@@ -95,11 +95,13 @@ class StudentClassIndexCalendarWindowFilterTest extends TestCase
         $foreign->update(['CampusID' => 2]);
         $this->makeCourse($foreign);
         $url = '/api/v1/student-classes?branch_id=1&status=active&per_page=1';
-        $this->withToken($token)->getJson($url . '&page_by=student')
+        $firstPage = $this->withToken($token)->getJson($url . '&page_by=student')
             ->assertOk()->assertJsonPath('total', 2)->assertJsonPath('last_page', 2)->assertJsonPath('to', 1)
             ->assertJsonCount(2, 'data')->assertJsonPath('data.0.id', $recent->ID)->assertJsonPath('data.1.id', $old->ID);
-        $this->withToken($token)->getJson($url . '&page_by=student&page=2')
-            ->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $other->ID);
+        $secondPage = $this->withToken($token)->getJson($firstPage->json('next_page_url'))
+            ->assertOk()->assertJsonPath('page_by', 'student')->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $other->ID);
+        $this->withToken($token)->getJson($secondPage->json('prev_page_url'))
+            ->assertOk()->assertJsonCount(2, 'data')->assertJsonPath('data.0.id', $recent->ID);
         $this->withToken($token)->getJson($url)->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('total', 3);
     }
 
