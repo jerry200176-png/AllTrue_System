@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\ClassSession;
 use App\Models\StudentClass;
 use App\Models\StudentClassPricingAmendment;
 use Carbon\CarbonInterface;
@@ -82,33 +83,54 @@ class StudentClassPricingService
         return ['unit_price' => $single ? $first['rate'] : null, 'unit_price_unit' => $first['rate_unit']];
     }
 
-    /** Reconcile duration-derived overrides inside the locked contract edit transaction. */
-    public function repriceScheduledHourlyLessons(StudentClass $previous, StudentClass $current): int
+    /** @return array<int,int> Duration-derived adjustments in the locked course's original schedule, by lesson ID. */
+    public function scheduledHourlyAdjustments(StudentClass $previous): array
     {
-        $lessons = DB::table('ClassSession')->where('StudentClassID', $current->getKey())
+        $lessons = DB::table('ClassSession')->where('StudentClassID', $previous->getKey())
             ->where('Status', 'scheduled')->whereNotNull('session_charge')
             ->select('id', 'session_charge')
             ->selectRaw('WEEKDAY(SessionDate) + 1 AS weekday, TIMESTAMPDIFF(MINUTE, StartTime, EndTime) AS minutes')
             ->orderBy('id')->lockForUpdate()->get();
-        $difference = 0;
+        $adjustments = [];
         foreach ($lessons as $lesson) {
             $minutes = (int) $lesson->minutes;
-            $oldFee = (int) $lesson->session_charge;
-            $oldStandard = $previous->resolveSessionDurationForWeekday((int) $lesson->weekday);
-            $newStandard = $current->resolveSessionDurationForWeekday((int) $lesson->weekday);
-            // Preserve explicit prices that cannot be attributed to an edit of lesson length.
-            if ($minutes <= 0 || $oldStandard <= 0 || $newStandard <= 0
-                || $oldFee !== self::hourlyLessonCharge((float) $previous->Rate, $minutes)) {
-                continue;
+            $fee = (int) $lesson->session_charge;
+            $standard = $previous->resolveSessionDurationForWeekday((int) $lesson->weekday);
+            if ($minutes > 0 && $standard > 0 && $fee === self::hourlyLessonCharge((float) $previous->Rate, $minutes)) {
+                $adjustments[(int) $lesson->id] = $fee - self::hourlyLessonCharge((float) $previous->Rate, $standard);
             }
-            $newFee = self::hourlyLessonCharge((float) $current->Rate, $minutes);
-            $oldAdjustment = $oldFee - self::hourlyLessonCharge((float) $previous->Rate, $oldStandard);
-            $newAdjustment = $newFee - self::hourlyLessonCharge((float) $current->Rate, $newStandard);
-            $difference += $newAdjustment - $oldAdjustment;
-            DB::table('ClassSession')->where('id', $lesson->id)->update(['session_charge' => $newFee]);
         }
 
-        return $difference;
+        return $adjustments;
+    }
+
+    /** Finish after a rebuild, partial sync or count change. Replacement lessons already use the new contract base.
+     * @param array<int,int> $previousAdjustments
+     */
+    public function applyScheduledHourlyPrices(StudentClass $course, array $previousAdjustments, int $unclampedCharge): int
+    {
+        $charge = $unclampedCharge - array_sum($previousAdjustments);
+        $lessons = ClassSession::query()->where('StudentClassID', $course->getKey())
+            ->whereIntegerInRaw('id', array_keys($previousAdjustments))->where('Status', 'scheduled')
+            ->select('ClassSession.*')
+            ->selectRaw('WEEKDAY(SessionDate) + 1 AS weekday, TIMESTAMPDIFF(MINUTE, StartTime, EndTime) AS minutes')
+            ->orderBy('id')->lockForUpdate()->get();
+        foreach ($lessons as $lesson) {
+            $standard = $course->resolveSessionDurationForWeekday((int) $lesson->getAttribute('weekday'));
+            $minutes = (int) $lesson->getAttribute('minutes');
+            if ($minutes <= 0 || $standard <= 0) {
+                $charge += $previousAdjustments[$lesson->id];
+                continue;
+            }
+            $fee = self::hourlyLessonCharge((float) $course->Rate, $minutes);
+            $charge += $fee - self::hourlyLessonCharge((float) $course->Rate, $standard);
+            $lesson->session_charge = $fee;
+            if ($lesson->isDirty('session_charge')) {
+                $lesson->save(); // ClassSessionObserver records both prices, operator and campus.
+            }
+        }
+
+        return max(0, $charge);
     }
 
     public static function hourlyLessonCharge(float $rate, int $minutes): int

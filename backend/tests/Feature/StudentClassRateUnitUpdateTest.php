@@ -205,6 +205,35 @@ class StudentClassRateUnitUpdateTest extends TestCase
         }
     }
 
+    #[\PHPUnit\Framework\Attributes\TestWith([false])]
+    #[\PHPUnit\Framework\Attributes\TestWith([true])]
+    public function test_combined_rate_and_duration_edit_prices_the_final_schedule(bool $partial): void
+    {
+        [$token, $course] = $this->makeDirectorAndCourse([
+            'Rate' => 500, 'rate_unit' => 'hour', 'StartDate' => '2030-01-07',
+            'SessionCount' => 1, 'RemainingSessions' => 1, 'TotalHours' => 2, 'SessionDuration' => 120,
+            'week1' => 1, 'time1' => '18:00', 'Charge' => 1000,
+        ]);
+        $originalId = DB::table('ClassSession')->insertGetId([
+            'StudentClassID' => $course->ID, 'SessionDate' => '2030-01-07',
+            'StartTime' => '18:00', 'EndTime' => '20:00', 'Status' => 'scheduled', 'session_charge' => 1000,
+        ]);
+
+        $this->authJson('PUT', "/api/v1/student-classes/{$course->ID}", $token, [
+            'rate_per_30min' => 600, 'duration_hours' => 1, 'force_partial_rebuild' => $partial,
+        ])->assertOk()->assertJsonPath('TotalHours', 1)->assertJsonPath('Charge', 600);
+        $lessons = DB::table('ClassSession')->where('StudentClassID', $course->ID)->where('Status', 'scheduled')->get();
+        $this->assertCount(1, $lessons);
+        $this->assertSame('19:00:00', $lessons->first()->EndTime);
+        if ($partial) {
+            $this->assertSame($originalId, (int) $lessons->first()->id);
+            $this->assertSame(600, (int) $lessons->first()->session_charge);
+        } else {
+            $this->assertNotEquals($originalId, $lessons->first()->id);
+            $this->assertNull($lessons->first()->session_charge);
+        }
+    }
+
     public function test_hourly_rate_edit_reprices_shortened_sessions_and_the_contract_together(): void
     {
         [$token, $course] = $this->makeDirectorAndCourse([
@@ -223,6 +252,11 @@ class StudentClassRateUnitUpdateTest extends TestCase
 
         $edit = $this->authJson('PUT', "/api/v1/student-classes/{$course->ID}", $token, ['rate_per_30min' => 825])
             ->assertOk();
+        $audit = \App\Models\ScheduleAuditLog::where('session_id', $ids[0])->where('action_type', 'update')->latest('id')->firstOrFail();
+        $this->assertSame(750, (int) $audit->old_data['session_charge']);
+        $this->assertSame(825, (int) $audit->new_data['session_charge']);
+        $this->assertSame(1, (int) $audit->branch_id);
+        $this->assertSame((int) \App\Models\AuthToken::where('token', $token)->value('user_id'), (int) $audit->operator_id);
         foreach ($ids as $id) {
             $this->authJson('PATCH', "/api/v1/class-sessions/{$id}", $token, [
                 'status' => 'scheduled', 'end_time' => '19:00',
