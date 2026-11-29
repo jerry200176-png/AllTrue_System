@@ -207,6 +207,15 @@
 
     <div v-if="isTeacher || isDirectorRole" class="lr-filters-bar card">
       <div class="lr-filters-quick">
+        <button
+          v-if="targetStudentClassIds.length"
+          type="button"
+          class="lr-feedback-filter-chip lr-target-scope-chip active"
+          data-testid="lr-target-student-scope"
+          :aria-label="`取消只看${targetStudentLabel || '這位學生'}的課程`"
+          title="按一下改看全分校"
+          @click="clearTargetStudentClasses()"
+        >只看{{ targetStudentLabel || '這位學生' }}的課程 · 取消</button>
         <template v-if="pageMode === 'parent_messages'">
           <button
             type="button"
@@ -226,18 +235,9 @@
             :aria-pressed="feedbackFilter === 'has' ? 'true' : 'false'"
             @click="feedbackFilter = 'has'"
           >全部留言</button>
-          <span class="lr-feedback-filter-label">{{ isTeacher ? '查看範圍：我的所有分校' : '查看範圍：目前分校' }}</span>
+          <span v-if="!targetStudentClassIds.length" class="lr-feedback-filter-label">{{ isTeacher ? '查看範圍：我的所有分校' : '查看範圍：目前分校' }}</span>
         </template>
         <template v-else>
-          <button
-            v-if="targetStudentClassIds.length"
-            type="button"
-            class="lr-feedback-filter-chip lr-target-scope-chip active"
-            data-testid="lr-target-student-scope"
-            :aria-label="`取消只看${targetStudentLabel || '這位學生'}的課程`"
-            title="按一下改看全分校"
-            @click="clearTargetStudentClasses()"
-          >只看{{ targetStudentLabel || '這位學生' }}的課程 · 取消</button>
           <button
             v-if="(isTeacher ? weekTotalMissingCount : kpiUnfilledCount) > 0"
             type="button"
