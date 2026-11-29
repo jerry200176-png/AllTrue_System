@@ -27,6 +27,13 @@ describe('page asset recovery', () => {
     expect(next.location.reload).not.toHaveBeenCalled();
     next.dispatchEvent(new ErrorEvent('error', { message: 'invalid JavaScript MIME type' }));
     expect(next.location.reload).toHaveBeenCalledTimes(1);
+
+    // A rollback or alternating cached builds must not restart the refresh cycle.
+    for (const build of ['bundle-a', 'bundle-b']) {
+      const revisited = openTab(tabStorage, build);
+      revisited.dispatchEvent(new Event('vite:preloadError'));
+      expect(revisited.location.reload).not.toHaveBeenCalled();
+    }
   });
 
   it('keeps manual recovery available when tab storage is blocked', () => {
