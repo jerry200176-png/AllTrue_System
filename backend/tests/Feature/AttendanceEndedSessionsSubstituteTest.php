@@ -111,6 +111,24 @@ class AttendanceEndedSessionsSubstituteTest extends TestCase
         ]);
     }
 
+    public function test_teaching_campus_teachers_can_list_and_mark_their_own_partner_lessons(): void
+    {
+        [$contract, $sub, $teacher, $subTeacher, $covered, $normal] = $this->seedEndedSubstitutedSession();
+        UserCampus::whereIn('UserID', [$teacher, $subTeacher])->update(['CampusID' => 13]);
+        $course = StudentClass::findOrFail($covered->StudentClassID);
+        Student::whereKey($course->StudentID)->update(['CampusID' => 11]);
+        $course->forceFill(['teaching_campus_id' => 13])->save();
+        Schedule::where('student_course_id', $course->ID)->update(['branch_id' => 13]);
+
+        $this->assertSame([(int) $normal->id], $this->extractIds($this->callEndedSessions($contract, 13)->assertOk()));
+        $this->assertSame([(int) $covered->id], $this->extractIds($this->callEndedSessions($sub, 13)->assertOk()));
+        $this->postAttendance($sub, $covered)->assertCreated();
+        $this->withToken($contract)->postJson('/api/v1/attendance', ['ClassSessionID' => $normal->id,
+            'StudentID' => $course->StudentID, 'StudentClassID' => $course->ID, 'Status' => 'leave'])->assertCreated();
+        $this->assertDatabaseHas('schedules', ['student_course_id' => $course->ID, 'branch_id' => 13, 'status' => 'leave']);
+        $this->assertDatabaseHas('StudentSingIn', ['ClassSessionID' => $normal->id, 'CampusID' => 11, 'Status' => 'leave']);
+    }
+
     // ── Helpers ──────────────────────────────────────────────────
 
     /**
@@ -197,14 +215,14 @@ class AttendanceEndedSessionsSubstituteTest extends TestCase
         return [$t1Token, $t2Token, (int) $t1->id, (int) $t2->id, $subSession, $normalSession];
     }
 
-    private function callEndedSessions(string $token): \Illuminate\Testing\TestResponse
+    private function callEndedSessions(string $token, int $campus = 1): \Illuminate\Testing\TestResponse
     {
         $start = Carbon::now()->subDays(7)->toDateString();
         $end = Carbon::now()->toDateString();
         return $this->withHeaders([
             'Authorization' => "Bearer {$token}",
             'Accept' => 'application/json',
-        ])->getJson("/api/v1/attendance/ended-sessions?branch_id=1&start_date={$start}&end_date={$end}&per_page=100");
+        ])->getJson("/api/v1/attendance/ended-sessions?branch_id={$campus}&start_date={$start}&end_date={$end}&per_page=100");
     }
 
     private function postAttendance(string $token, ClassSession $session): \Illuminate\Testing\TestResponse

@@ -273,7 +273,7 @@ class AttendanceController extends Controller
 
         if ($request->filled('branch_id')) {
             $bid = (int) $request->input('branch_id');
-            if ($role !== 'super_admin' && !empty($campusIds) && !in_array($bid, $campusIds, true)) {
+            if ($role !== 'super_admin' && !in_array($bid, $campusIds, true)) {
                 return response()->json(['message' => 'Forbidden'], 403);
             }
             $campusIds = [$bid];
@@ -285,15 +285,17 @@ class AttendanceController extends Controller
         $endDate = $request->input('end_date', Carbon::now()->toDateString());
         $perPage = min((int) ($request->input('per_page', 50)), 200);
 
-        $studentIds = Student::whereIn('CampusID', $campusIds)->pluck('id');
-        $allClassIdsInCampus = StudentClass::whereIn('StudentID', $studentIds)->where('Stop', 0)->pluck('ID');
+        $courses = DB::table('StudentClass as sc')->join('Student as st', 'st.id', '=', 'sc.StudentID')->where('sc.Stop', 0);
+        if ($role === 'teacher') {
+            $courses->whereIn(DB::raw(StudentClass::teachingCampusSql()), $campusIds);
+        } else {
+            $courses->whereIn('st.CampusID', $campusIds);
+        }
+        $allClassIdsInCampus = (clone $courses)->pluck('sc.ID');
         if ($role === 'teacher') {
             $teacherId = (int) ($request->attributes->get('auth_teacher_id') ?? 0);
             if ($teacherId > 0) {
-                $contractClassIds = StudentClass::whereIn('StudentID', $studentIds)
-                    ->where('TeacherID', $teacherId)
-                    ->where('Stop', 0)
-                    ->pluck('ID');
+                $contractClassIds = $courses->where('sc.TeacherID', $teacherId)->pluck('sc.ID');
                 $subClassIds = DB::table('schedules')
                     ->where('status', 'scheduled')
                     ->whereNotNull('original_schedule_id')
@@ -469,13 +471,11 @@ class AttendanceController extends Controller
                 }
             }
 
-            if (!empty($campusIds)) {
-                $allowed = Student::whereIn('CampusID', $campusIds)
-                    ->where('id', $studentClass->StudentID)
-                    ->exists();
-                if (!$allowed) {
-                    return response()->json(['message' => 'Forbidden'], 403);
-                }
+            $student = Student::find($data['StudentID']);
+            $teachingCampus = $studentClass->teaching_campus_id;
+            $requiredCampus = $role === 'teacher' && $teachingCampus ? $teachingCampus : $student?->CampusID;
+            if ($role !== 'super_admin' && !in_array((int) $requiredCampus, $campusIds, true)) {
+                return response()->json(['message' => 'Forbidden'], 403);
             }
             $classSession = null;
 
@@ -490,6 +490,9 @@ class AttendanceController extends Controller
                     ->whereRaw('SUBSTRING(StartTime, 1, 5) = ?', [substr((string) $data['StartTime'], 0, 5)])
                     ->orderBy('id')
                     ->first();
+                if (!$classSession && $role === 'teacher' && $teachingCampus && !in_array((int) $student->CampusID, $campusIds, true)) {
+                    return response()->json(['message' => '找不到已安排的跨校堂次。'], 422);
+                }
                 if (!$classSession) {
                     $classSession = app(ClassSessionMaterializationService::class)->upsertSlot([
                         'StudentClassID' => $studentClass->ID,
@@ -520,8 +523,6 @@ class AttendanceController extends Controller
             if ($authTeacherId > 0) {
                 $effectiveTeacherId = $authTeacherId;
             }
-
-            $student = Student::find($data['StudentID']);
 
             if ($status === 'excused') {
                 $status = 'leave';
