@@ -1,0 +1,17 @@
+updates:
+  - id: staff-2026-11-29-course-edit-dialog-feedback
+    published_at: "2026-11-29"
+    audiences:
+      - director
+    importance: digest
+    title: 編輯課程可查看金額變動
+    summary: 取消／儲存不再蓋住表單，儲存前後都會告訴你金額。
+    items:
+      - category: fixed
+        text: 編輯課程視窗可以上下捲動，取消／儲存固定在底部不再蓋住欄位。
+      - category: improved
+        text: 儲存前顯示目前金額與時數算式，儲存後顯示金額由多少變成多少；失敗會寫出原因。
+      - category: improved
+        text: 按鈕按下去有反應，儲存中會轉圈並鎖住，避免重複按。
+    source_refs:
+      - "changelog:2026-11-29:course-edit-dialog-feedback"

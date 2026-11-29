@@ -50,7 +50,7 @@ export const factRow = Object.freeze({
 });
 
 // Native-button row actions (44px pills) for rows whose markup must stay a plain `button`: primary = ink pill, secondary = hairline outline.
-const rowButtonBase = 'tw:inline-flex tw:min-w-11 tw:cursor-pointer tw:items-center tw:justify-center tw:rounded-full tw:border-0 tw:px-4 tw:text-tpl-caption tw:font-semibold tw:outline-none tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50';
+const rowButtonBase = 'tw:inline-flex tw:min-w-11 tw:cursor-pointer tw:items-center tw:justify-center tw:rounded-full tw:border-0 tw:px-4 tw:text-tpl-caption tw:font-semibold tw:outline-none tw:transition-[background-color,opacity,transform] tw:duration-100 tw:active:scale-[0.97] tw:active:opacity-80 tw:motion-reduce:active:scale-100 tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50';
 const rowButton = `${rowButtonBase} tw:h-11 tw:shrink-0 tw:whitespace-nowrap`;
 const rowWrapBase = `${rowButtonBase} tw:max-w-full tw:min-h-11 tw:py-2 tw:text-left tw:whitespace-normal tw:bg-card tw:shadow-[inset_0_0_0_1px_var(--ds-hairline)] tw:hover:bg-muted`;
 export const rowAction = Object.freeze({

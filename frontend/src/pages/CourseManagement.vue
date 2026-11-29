@@ -893,10 +893,11 @@
           </div>
         </section>
         <CourseEditForm ref="editFormRef" v-model="editForm" :branch-id="props.branchId" :teachers="editTeacherOptions" :rooms="rooms" :subjects="subjectOptions" :day-options="DAY_OPTIONS" :time-options="TIME_OPTIONS_30" :settlement-day-options="settlementDayOptions" :show-remaining="true" :schedule-only="editScheduleOnly" :package-info="editPackageInfo" :context-title="editContextTitle" :editability="editability" :payment-state-unavailable="editabilityLoading || !!editabilityError" :slot-conflicts="editSaveError?.conflicts || []" @open-billing="openEditabilityAction('void_payment')" />
+        <CourseEditStatus :course="editingCourseRaw" />
         <div class="cm-settings-footer">
           <div class="cm-settings-footer__primary form-actions">
             <button type="button" class="ghost" data-testid="course-manager-settings-back" @click="leaveCourseManagerSettings">返回總覽</button>
-            <button type="button" class="primary" :disabled="editFormRef?.hasErrors || editabilityLoading" @click="submitEdit">儲存課程設定</button>
+            <button type="button" class="primary" :disabled="courseEditSaving || editFormRef?.hasErrors || editabilityLoading" @click="submitEdit">{{ courseEditSaving ? '儲存中…' : '儲存課程設定' }}</button>
           </div>
           <p v-if="editFormRef?.hasErrors" class="form-hint" role="status">請先修正表單標示的必填欄位，再儲存課程設定。</p>
           <details class="cm-settings-more">
@@ -987,9 +988,10 @@
         </div>
         <div :class="sheetDialog.footer">
           <p v-if="editFormRef?.hasErrors" class="tw:mb-2 tw:text-tpl-caption tw:text-tpl-secondary" role="status">請先修正表單標示的必填欄位，再儲存課程設定。</p>
+          <CourseEditStatus :course="editingCourseRaw" />
           <DialogFooter class="tw:max-sm:flex-row">
             <Button type="button" variant="secondary" :class="cn(control.page, 'tw:max-sm:flex-1')" @click="requestCloseEditDialog">取消</Button>
-            <Button type="button" :class="cn(control.page, 'tw:max-sm:flex-1')" :disabled="editFormRef?.hasErrors || editabilityLoading" @click="submitEdit">儲存</Button>
+            <Button type="button" :class="cn(control.page, 'tw:max-sm:flex-1')" :disabled="courseEditSaving || editFormRef?.hasErrors || editabilityLoading" @click="submitEdit">{{ courseEditSaving ? '儲存中…' : '儲存' }}</Button>
           </DialogFooter>
         </div>
       </DialogContent>
@@ -1507,7 +1509,7 @@ import { SUBJECTS, getSubjectLabel as getSubjectText } from '../lib/constants';
 import { fetchSubjectOptions } from '../lib/subjectsApi';
 import { fetchClassSessions, normalizeClassSessionsPayload, sessionViewModelPatchFromApi } from '../lib/classSessionsApi';
 import { getPerSessionFee, getCourseTotalFee, getRateUnitDisplayLabel } from '../lib/coursePricing';
-import { courseUnitPrice } from '../lib/coursePricing';
+import { courseUnitPrice, courseSaveResultTitle } from '../lib/coursePricing';
 import {
   estimateMonthlyRenewalCharge,
 } from '../lib/coursePricing';
@@ -1546,6 +1548,7 @@ import { askConfirm } from '../composables/useConfirmDialog';
 import { ignoreComposingEscape, useEditDialogCloseGuard } from '../composables/course-management/useEditDialogCloseGuard';
 import { focusFirstDialogField, focusOpenLegacyForm } from '../composables/course-management/dialogFocus';
 import LessonPickerSelect from '../components/course-management/LessonPickerSelect.vue';
+import CourseEditStatus from '../components/CourseEditStatus.vue';
 import CourseEditForm from '../components/CourseEditForm.vue';
 import { Alert } from '@/components/ui/alert';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -5283,7 +5286,17 @@ const editCourse = (c, options = {}) => {
   });
 };
 
+const courseEditSaving = ref(false);
 const submitEdit = async () => {
+  if (courseEditSaving.value || editFormRef.value?.hasErrors || editabilityLoading.value) return;
+  courseEditSaving.value = true;
+  try {
+    await persistEdit();
+  } finally {
+    courseEditSaving.value = false;
+  }
+};
+const persistEdit = async () => {
   const id = editingId.value;
   const form = editForm.value;
   editSaveError.value = null;
@@ -5387,6 +5400,7 @@ const submitEdit = async () => {
           } else if (sync?.reason === 'start_date_not_updated') {
             successMsg += ' 本次未更新開課日，故未重排堂次。';
           }
+          const savedTitle = courseSaveResultTitle(editingCourseRaw.value?.Charge ?? editingCourseRaw.value?.charge, payload);
           showEditModal.value = false;
           await loadCourses();
           syncCourseManagerCourseFromList();
@@ -5401,7 +5415,7 @@ const submitEdit = async () => {
               durationMs: 8000,
             });
           } else {
-            toastRef.value?.show?.({ title: '已儲存', description: successMsg, variant: 'success', durationMs: 4000 });
+            toastRef.value?.show?.({ title: savedTitle, description: successMsg, variant: 'success', durationMs: 4000 });
           }
           return;
         }

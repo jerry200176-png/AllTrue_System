@@ -223,6 +223,26 @@ test.describe('529 course deletion result feedback', () => {
     return { card, state };
   }
 
+  for (const viewport of [{ width: 1536, height: 739 }, { width: 375, height: 667 }]) {
+    test(`615 course editor keeps save visible while scrolling at ${viewport.width}`, async ({ page }, info) => {
+      await page.setViewportSize(viewport);
+      const { card } = await openCourse(page, info);
+      const edit = card.getByRole('button', { name: /編輯課程|補齊課程資料/ });
+      await expect(edit).toHaveCount(1);
+      await edit.click();
+      const panel = page.getByRole('dialog', { name: '編輯課程' });
+      const body = panel.getByTestId('course-edit-body');
+      const save = panel.getByRole('button', { name: '儲存', exact: true });
+      await expect(save).toBeInViewport({ ratio: 1 });
+      await body.evaluate(el => { el.scrollTop = el.scrollHeight; });
+      expect(await body.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+      const bounds = await body.boundingBox();
+      const button = await save.boundingBox();
+      expect(bounds.y + bounds.height).toBeLessThanOrEqual(button.y + 1);
+      await expect(save).toBeInViewport({ ratio: 1 });
+    });
+  }
+
   async function confirmDelete(page, card, accept = true) {
     page.once('dialog', dialog => accept ? dialog.accept() : dialog.dismiss());
     await card.getByRole('button', { name: '刪除', exact: true }).click();
