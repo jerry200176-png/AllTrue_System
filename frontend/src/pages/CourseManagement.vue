@@ -3282,7 +3282,7 @@ async function submitPurchaseSessions() {
   }
   const pricePerSession = purchaseForm.value.price_per_session;
   if (pricePerSession != null && (!Number.isFinite(pricePerSession) || pricePerSession < 0)) {
-    alert('請輸入有效的單堂費用');
+    toastRef.value?.show?.({ title: '請輸入有效的單堂費用', variant: 'error', durationMs: 5000 });
     return;
   }
   purchaseSubmitting.value = true;
