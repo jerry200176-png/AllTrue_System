@@ -367,6 +367,9 @@ Route::prefix('v1')->group(function () {
         Route::post('admin/campuses', [AdminCampusController::class, 'store']);
         Route::put('admin/campuses/{id}', [AdminCampusController::class, 'update'])->whereNumber('id');
         Route::delete('admin/campuses/{id}', [AdminCampusController::class, 'destroy'])->whereNumber('id');
+        // #5776: partner campuses (a course billed at one may be taught at the other); super_admin only, audited.
+        Route::get('system/settings/campus-partners', [\App\Http\Controllers\CampusPartnerSettingController::class, 'show']);
+        Route::put('system/settings/campus-partners', [\App\Http\Controllers\CampusPartnerSettingController::class, 'update']);
 
         // CRDE Phase 4 — immutable versioned routing store (create-version-only, never overwrite).
         Route::get('admin/routing-rules', [AdminRoutingRuleController::class, 'index']);
@@ -418,6 +421,13 @@ Route::prefix('v1')->group(function () {
         Route::post('trial-holds', [TrialHoldController::class, 'store']);
         Route::post('trial-holds/{trialHold}/cancel', [TrialHoldController::class, 'cancel'])->whereNumber('trialHold');
         Route::post('admission-inquiries/{admissionInquiry}/lost', [AdmissionInquiryController::class, 'markLost'])->whereNumber('admissionInquiry');
+        // 公告發布 (#3922 item 5): staff write what the parent portal dashboard already reads. No hard delete.
+        Route::get('announcements', [\App\Http\Controllers\AnnouncementController::class, 'index']);
+        Route::get('announcements/students', [\App\Http\Controllers\AnnouncementController::class, 'students']);
+        Route::post('announcements', [\App\Http\Controllers\AnnouncementController::class, 'store']);
+        Route::put('announcements/{announcement}', [\App\Http\Controllers\AnnouncementController::class, 'update'])->whereNumber('announcement');
+        Route::post('announcements/{announcement}/deactivate', [\App\Http\Controllers\AnnouncementController::class, 'deactivate'])->whereNumber('announcement');
+        Route::post('announcements/{announcement}/activate', [\App\Http\Controllers\AnnouncementController::class, 'activate'])->whereNumber('announcement');
     });
 
     Route::middleware(['role:director', 'require_campus', 'require_password_change'])->group(function () {

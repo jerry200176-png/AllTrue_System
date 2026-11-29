@@ -603,6 +603,7 @@
       <LineIntegration v-if="!isPasswordChangeLocked && directorBranchReady && active === 'line-integration'" :branch-id="currentBranch" />
       <BindingManagementPage v-if="!isPasswordChangeLocked && directorBranchReady && active === 'binding-management'" :branch-id="currentBranch" :user-role="role" :initial-student-name="bindingMgmtFocusStudentName" @clear-initial-student="bindingMgmtFocusStudentName = ''" />
       <BindingConflictReviewPage v-if="!isPasswordChangeLocked && directorBranchReady && active === 'binding-conflicts'" :branch-id="currentBranch" :user-role="role" />
+      <AnnouncementsPage v-if="!isPasswordChangeLocked && directorBranchReady && active === 'announcements'" :user-role="role" />
       <BindingHealthDashboard v-if="!isPasswordChangeLocked && directorBranchReady && active === 'binding-health'" :branch-id="currentBranch" :user-role="role" />
       <DirectorAccountsPage v-if="!isPasswordChangeLocked && role === 'super_admin' && active === 'director-accounts'" :token="session?.access_token ?? ''" />
       <BranchManagementPage v-if="!isPasswordChangeLocked && role === 'super_admin' && active === 'branch-management'" :token="session?.access_token ?? ''" />
@@ -900,6 +901,7 @@ const DirectorDashboard     = asyncPage(() => import('./pages/DirectorDashboard.
 const LineIntegration       = asyncPage(() => import('./pages/LineIntegration.vue'));
 const BindingManagementPage = asyncPage(() => import('./pages/BindingManagementPage.vue'));
 const BindingConflictReviewPage = asyncPage(() => import('./pages/BindingConflictReviewPage.vue'));
+const AnnouncementsPage = asyncPage(() => import('./pages/AnnouncementsPage.vue'));
 const BindingHealthDashboard = asyncPage(() => import('./pages/BindingHealthDashboard.vue'));
 const CourseManagement      = asyncPage(() => import('./pages/CourseManagement.vue'));
 const ClassroomManagement   = asyncPage(() => import('./pages/ClassroomManagement.vue'));
@@ -1063,7 +1065,7 @@ const directorBranchScopedPages = new Set([
   'parttime-payroll', 'teacher-eligibility', 'teachers', 'course-mgmt', 'admission-inquiries',
   'classroom', 'subject-settings', 'subject-units', 'attendance', 'learning',
   'exam-grades', 'line-integration', 'binding-management', 'binding-conflicts',
-  'binding-health', 'chat', 'bugs', 'schedule-discrepancy', 'duplicate-review',
+  'binding-health', 'announcements', 'chat', 'bugs', 'schedule-discrepancy', 'duplicate-review',
 ]);
 let authRevision = 0;
 const beginAuthRevision = () => ++authRevision;

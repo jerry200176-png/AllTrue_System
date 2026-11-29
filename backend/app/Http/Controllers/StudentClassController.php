@@ -20,6 +20,7 @@ use App\Models\CoursePackage;
 use App\Support\ContractPeriod;
 use App\Support\LearningRecordMutableOwnership;
 use App\Support\SessionStatus;
+use App\Support\TeachingCampus;
 use App\Support\Utf8mb3SearchSanitizer;
 use App\Services\Billing\InvoiceIssuer;
 use App\Services\Billing\BillingCorrection;
@@ -1875,10 +1876,47 @@ class StudentClassController extends Controller
             return $this->withTransferHint($contractError, $studentClass, $mapped, $scheduleSlotsForRebuild);
         }
 
-        if (!empty($campusIds) && !empty($mapped['room_id'])) {
+        // #5776: the teaching campus (NULL = the student's campus). Only a partner of the student's campus; the
+        // teacher and room must then belong to it. NULL and unchanged = every check below runs as before.
+        $billingCampusId = (int) (DB::table('Student')->where('id', (int) $studentClass->getAttribute('StudentID'))->value('CampusID') ?? 0);
+        $oldTeachingCampusId = (int) ($studentClass->getAttribute('teaching_campus_id') ?? 0) ?: null;
+        $newTeachingCampusId = $oldTeachingCampusId;
+        if ($request->has('teaching_campus_id')) {
+            [$newTeachingCampusId, $teachingRefusal] = TeachingCampus::requested($request->input('teaching_campus_id'), $billingCampusId, $role);
+            if ($teachingRefusal !== null) {
+                return response()->json(['message' => $teachingRefusal, 'code' => 'teaching_campus_refused',
+                    'errors' => ['teaching_campus_id' => [$teachingRefusal]]], 422);
+            }
+        }
+        $teachingCampusChanged = $newTeachingCampusId !== $oldTeachingCampusId;
+        $teachingCampusRules = $newTeachingCampusId !== null || $teachingCampusChanged;
+        $effectiveTeachingCampusId = $newTeachingCampusId ?? $billingCampusId;
+
+        if (!$teachingCampusRules && !empty($campusIds) && !empty($mapped['room_id'])) {
             $roomCampusId = DB::table('rooms')->where('id', (int) $mapped['room_id'])->value('campus_id');
             if ($roomCampusId !== null && !in_array((int) $roomCampusId, $campusIds, true)) {
                 return response()->json(['message' => '所選教室不屬於您可存取的分校'], 422);
+            }
+        }
+        if ($teachingCampusRules) {
+            $roomChanged = array_key_exists('room_id', $mapped)
+                && (int) ($mapped['room_id'] ?? 0) !== (int) ($studentClass->getAttribute('room_id') ?? 0);
+            $teacherChanged = array_key_exists('TeacherID', $mapped)
+                && (int) ($mapped['TeacherID'] ?? 0) !== (int) ($studentClass->getAttribute('TeacherID') ?? 0);
+            // A kept teaching campus whose partner pair was removed since: no new teacher or room on it.
+            if (($roomChanged || $teacherChanged) && $newTeachingCampusId !== null
+                && !TeachingCampus::arePartners($billingCampusId, $newTeachingCampusId)) {
+                $pairRefusal = '這個分校已不是學生所屬分校的合作分校，不能再換老師或教室。沒有變更任何資料。';
+
+                return response()->json(['message' => $pairRefusal, 'code' => 'teaching_campus_refused',
+                    'errors' => ['teaching_campus_id' => [$pairRefusal]]], 422);
+            }
+            $effectiveRoomId = array_key_exists('room_id', $mapped) ? ((int) ($mapped['room_id'] ?? 0) ?: null)
+                : ((int) ($studentClass->getAttribute('room_id') ?? 0) ?: null);
+            if (($roomChanged || $teachingCampusChanged)
+                && ($roomRefusal = TeachingCampus::roomRefusal($effectiveRoomId, $effectiveTeachingCampusId))) {
+                return response()->json(['message' => $roomRefusal, 'code' => 'teaching_campus_room_mismatch',
+                    'errors' => ['room_id' => [$roomRefusal]]], 422);
             }
         }
 
@@ -1900,7 +1938,14 @@ class StudentClassController extends Controller
         // in-app #489 (#441 again): a course id once landed in TeacherID and was pinned onto past lessons as their teacher.
         // Same rule as the schedule writers: a teacher of a campus the caller manages (super_admin: any campus binding).
         $callerCampusIds = $request->attributes->get('auth_role') === 'super_admin' ? [] : (array) $request->attributes->get('auth_campus_ids', []);
-        if ($newTeacherId !== $oldTeacherSnapshot && ($refusal = app(\App\Services\SubstituteService::class)
+        if ($teachingCampusRules) {
+            // #5776: a cross-campus course's teacher belongs to the teaching campus, not to the caller's campuses.
+            if (($newTeacherId !== $oldTeacherSnapshot || $teachingCampusChanged)
+                && ($teacherRefusal = TeachingCampus::teacherRefusal($newTeacherId, $effectiveTeachingCampusId))) {
+                return response()->json(['message' => $teacherRefusal, 'code' => 'teaching_campus_teacher_not_bound',
+                    'errors' => ['TeacherID' => [$teacherRefusal]]], 422);
+            }
+        } elseif ($newTeacherId !== $oldTeacherSnapshot && ($refusal = app(\App\Services\SubstituteService::class)
             ->assignableTeacherRefusal($newTeacherId, $oldTeacherSnapshot, array_map('intval', $callerCampusIds)))) {
             return response()->json(['message' => '所選老師不是您管理分校的老師，不能設成這門課的老師。沒有變更任何資料。', 'code' => $refusal['code']], 422);
         }
@@ -2022,6 +2067,8 @@ class StudentClassController extends Controller
         [$sessionSync, $billingModeConversion, $earlyResponse] = DB::transaction(function () use (
             $studentClass,
             $mapped,
+            $teachingCampusChanged,
+            $newTeachingCampusId,
             $oldScheduleMode,
             $request,
             $oldTeacherSnapshot,
@@ -2064,6 +2111,10 @@ class StudentClassController extends Controller
             $occurrencePinned = true;
         }
 
+        if ($teachingCampusChanged) {
+            // Not in $fillable: only this validated writer (and EnrollmentService::store) may set it.
+            $studentClass->forceFill(['teaching_campus_id' => $newTeachingCampusId]);
+        }
         $studentClass->update($mapped);
         $studentClass->refresh();
         $assertContractDates = function () use ($studentClass, $guardContractDates, $dateOf): void {
@@ -3351,8 +3402,13 @@ class StudentClassController extends Controller
                 'Stop' => 0, 'UsedSessions' => 0, 'SessionCount' => 0,
                 'RemainingSessions' => 0, 'TotalHours' => 0, 'MDate' => now(),
             ]);
+            if ($teachingRefusal = TeachingCampus::successorRefusal($source)) {
+                throw new \Illuminate\Http\Exceptions\HttpResponseException(response()->json(['message' => $teachingRefusal,
+                    'code' => 'teaching_campus_refused', 'errors' => ['teaching_campus_id' => [$teachingRefusal]]], 422));
+            }
             $new = new StudentClass($payload);
             $new->save();
+            TeachingCampus::carry($source, $new); // #5776: the next period is taught where this one is
             $new->setAttribute('scheduling_policy', $manual ? 'manual_occurrence' : 'auto_recurrence');
             $rows = $manual ? [] : ($mode === 'count'
                 ? ContractSessionSchedule::buildSessionsForCount((int) $new->getAttribute('ID'), $firstDate->toDateString(), (int) $data['sessions'], $slots, $duration)
