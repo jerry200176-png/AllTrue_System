@@ -134,15 +134,23 @@ class ClassSessionMaterializationServiceTest extends TestCase
         }
     }
 
-    public function test_shared_package_can_overlap_only_at_the_same_teaching_campus(): void
+    public static function partnerCourseTypes(): array
+    {
+        return [['one_on_two', false], ['trial', false], ['trial', true]];
+    }
+
+    /** @dataProvider partnerCourseTypes */
+    public function test_shared_package_can_overlap_only_at_the_same_teaching_campus(string $type, bool $allowOverlap): void
     {
         $home = $this->createCourse(1, 1, ['PackageID' => 101]);
-        $partner = $this->createCourse(1, 2, ['PackageID' => 101, 'teaching_campus_id' => 13]);
+        $partner = $this->createCourse(1, 2, ['PackageID' => 101, 'teaching_campus_id' => 13, 'ClassType' => $type]);
         $localSibling = $this->createCourse(1, 3, ['PackageID' => 101]);
         $service = app(ClassSessionMaterializationService::class);
-        $slot = ['SessionDate' => '2099-09-14', 'StartTime' => '16:00', 'EndTime' => '18:00', 'Status' => 'scheduled'];
+        $slot = ['_allow_student_overlap' => $allowOverlap, 'SessionDate' => '2099-09-14', 'StartTime' => '16:00', 'EndTime' => '18:00', 'Status' => 'scheduled'];
         $service->upsertSlot(['StudentClassID' => $home] + $slot);
-        $this->assertTrue($service->upsertSlot(['StudentClassID' => $localSibling] + $slot)['created']);
+        $sibling = $service->upsertSlot(['StudentClassID' => $localSibling] + $slot);
+        $this->assertTrue($sibling['created']);
+        $this->assertFalse($sibling['session']->allowsStudentOverlap());
 
         $scheduleDate = '2099-09-15';
         DB::table('schedules')->insert([
