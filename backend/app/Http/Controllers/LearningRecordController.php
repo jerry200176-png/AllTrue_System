@@ -493,9 +493,7 @@ class LearningRecordController extends Controller
             $query->whereRaw("CONCAT(SessionDate, ' ', COALESCE(StartTime, '00:00:00')) <= ?", [$now]);
         }
 
-        if (!$fillRateAttendance) {
-            $query->excludePausedCoursePendingReview();
-        }
+        $query->excludePausedCoursePendingReview(includeFillRateLessons: $fillRateAttendance);
         $query->excludeLeaveSessionPendingReview();
 
         // Optional: per-status totals over the full filtered scope (#139/#595). The eval page
@@ -1717,7 +1715,7 @@ class LearningRecordController extends Controller
             ->whereIn('id', $data['ids'])
             ->whereIn('StudentClassID', $classIds)
             ->whereIn('Status', ['pending', 'changes_requested'])
-            ->excludePausedCoursePendingReview()
+            ->excludePausedCoursePendingReview(includeFillRateLessons: true)
             ->excludeLeaveSessionPendingReview();
 
         if (!empty($data['teacher_id'])) {

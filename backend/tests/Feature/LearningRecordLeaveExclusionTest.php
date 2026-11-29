@@ -249,6 +249,22 @@ class LearningRecordLeaveExclusionTest extends TestCase
         $this->assertSame('approved', $record->fresh()->Status);
     }
 
+    public function test_batch_approve_includes_a_completed_lesson_from_a_stopped_course(): void
+    {
+        [$token, $teacher, $student] = $this->bootActors('batch-stopped-completed');
+        $stopped = $this->seedCourse($student, $teacher);
+        $active = $this->seedCourse($student, $teacher);
+        $historical = $this->seedPendingLr($stopped, $teacher, $this->seedSession($stopped, 'completed'));
+        $ordinary = $this->seedPendingLr($active, $teacher, $this->seedSession($active, 'attended'));
+        StudentClass::where('ID', $stopped)->update(['Stop' => 1]);
+
+        $this->withToken($token)->postJson('/api/v1/learning-records/batch-approve', [
+            'branch_id' => 1, 'ids' => [$historical->id, $ordinary->id],
+        ])->assertOk()->assertJsonPath('approved', 2);
+        $this->assertSame('approved', $historical->fresh()->Status);
+        $this->assertSame('approved', $ordinary->fresh()->Status);
+    }
+
     public function test_ensure_past_ignores_sessions_outside_default_window(): void
     {
         \Illuminate\Support\Facades\Config::set('perfflags.learning_records_default_window_days', 90);
