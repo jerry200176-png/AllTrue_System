@@ -1055,7 +1055,7 @@ class ScheduleController extends Controller
 
                 // Record schedules leave entry (created after cascade so the "already cascaded"
                 // detection in applyLeaveCascade doesn't fire on retries)
-                CourseLeaveCascadeService::recordLeaveMarker($course, $session, $studentCampusId);
+                CourseLeaveCascadeService::recordLeaveMarker($course, $session);
 
                 return response()->json([
                     'message'            => strtolower((string) ($course->ScheduleMode ?? 'count')) === 'date'
@@ -1102,7 +1102,8 @@ class ScheduleController extends Controller
         $eligibleSessions = DB::table('ClassSession as cs')
             ->join('StudentClass as sc', 'sc.ID', '=', 'cs.StudentClassID')
             ->join('Student as st', 'st.id', '=', 'sc.StudentID')
-            ->where('st.CampusID', $branchId)
+            ->whereRaw(StudentClass::teachingCampusSql().' = ?', [$branchId])
+            ->when($campusIds, fn ($q) => $q->whereIn('st.CampusID', $campusIds))
             ->whereBetween('cs.SessionDate', [$startDate, $endDate])
             ->whereNotIn(DB::raw('LOWER(cs.Status)'), ['completed', 'attended', 'cancelled', 'leave'])
             ->select(['cs.id as session_id', 'cs.StudentClassID as course_id', 'cs.SessionDate', 'cs.StartTime', 'cs.EndTime'])
@@ -1138,37 +1139,20 @@ class ScheduleController extends Controller
 
             try {
                 $leaveSessionId = (int) $row->session_id;
-                $lessonTimes = [substr((string) ($row->StartTime ?? ''), 0, 5), substr((string) ($row->EndTime ?? ''), 0, 5)];
-                DB::transaction(function () use ($courseId, $sessionDate, $branchId, $leaveSessionId, $lessonTimes) {
-                    CourseLeaveCascadeService::applyLeaveCascade($courseId, $sessionDate, $leaveSessionId);
-
-                    $course = StudentClass::where('ID', $courseId)->first();
-                    if ($course) {
-                        $studentId = (int) ($course->StudentID ?? 0);
-                        $teacherId = (int) ($course->TeacherID ?? 0);
-                        $subject = (string) ($course->SubjectID ?? '');
-                        $classType = (string) ($course->ClassType ?? 'one_on_one');
-                        // #3914 review: the marker carries the lesson's own time, so two lessons on one date stay distinct
-                        $startTime = $lessonTimes[0] !== '' ? $lessonTimes[0] : ($course->time ? substr((string) $course->time, 0, 5) : '16:00');
-                        $endTime = $lessonTimes[1] !== '' ? $lessonTimes[1] : ($course->time2 ? substr((string) $course->time2, 0, 5) : '18:00');
-                        $dayOfWeek = Carbon::parse($sessionDate)->dayOfWeekIso;
-
-                        Schedule::create([
-                            'student_id' => $studentId,
-                            'teacher_id' => $teacherId > 0 ? $teacherId : null,
-                            'subject' => $subject,
-                            'day_of_week' => $dayOfWeek,
-                            'start_time' => $startTime,
-                            'end_time' => $endTime,
-                            'class_type' => $classType,
-                            'status' => 'leave',
-                            'type' => 'normal',
-                            'deduction' => 0,
-                            'branch_id' => $branchId,
-                            'schedule_date' => $sessionDate,
-                            'student_course_id' => $courseId,
-                        ]);
+                DB::transaction(function () use ($courseId, $sessionDate, $branchId, $leaveSessionId, $campusIds) {
+                    $course = StudentClass::whereKey($courseId)->lockForUpdate()->firstOrFail();
+                    if ($course->teachingCampusId() !== $branchId || ($campusIds && !in_array(
+                        (int) Student::whereKey($course->StudentID)->value('CampusID'), $campusIds, true))) {
+                        throw new \InvalidArgumentException('課程所屬或上課分校已異動，請重新整理後再試。');
                     }
+                    $session = ClassSession::whereKey($leaveSessionId)->lockForUpdate()->firstOrFail();
+                    if ((int) $session->StudentClassID !== $courseId || Carbon::parse($session->SessionDate)->toDateString() !== $sessionDate
+                        || in_array(strtolower((string) $session->Status), ['completed', 'attended', 'cancelled', 'leave'], true)
+                        || LearningRecord::where('ClassSessionID', $session->id)->where('Status', 'approved')->exists()) {
+                        throw new \InvalidArgumentException('堂次已有異動，請重新整理後再試。');
+                    }
+                    CourseLeaveCascadeService::applyLeaveCascade($courseId, $sessionDate, $leaveSessionId);
+                    CourseLeaveCascadeService::recordLeaveMarker($course, $session);
                 });
 
                 $processed++;

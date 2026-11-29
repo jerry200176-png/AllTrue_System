@@ -104,6 +104,20 @@ class LeaveCascadeSameDateLessonsTest extends TestCase
         $this->assertSame(['leave', 'scheduled'], $this->statuses($first, $second));
     }
 
+    public function test_billing_director_records_the_selected_leave_at_the_teaching_campus(): void
+    {
+        [$courseId, $first, $second] = $this->courseWithTwoLessonsOn('2026-12-02', 'count');
+        DB::table('StudentClass')->where('ID', $courseId)->update(['teaching_campus_id' => 3]);
+        $headers = ['Authorization' => 'Bearer '.$this->directorToken(), 'Accept' => 'application/json'];
+        $this->postJson('/api/v1/schedules/leave-by-session', ['class_session_id' => $second], $headers)->assertOk();
+        $marker = Schedule::where('student_course_id', $courseId)->where('status', 'leave')->sole();
+        $this->assertSame(3, (int) $marker->branch_id);
+        $this->assertSame('19:30', substr((string) $marker->start_time, 0, 5));
+        $this->assertSame(['scheduled', 'leave'], $this->statuses($first, $second));
+        $this->postJson('/api/v1/schedules/undo-leave-by-session', ['class_session_id' => $second], $headers)->assertOk();
+        $this->assertSame(0, Schedule::where('student_course_id', $courseId)->where('status', 'leave')->count());
+    }
+
     /** #3914 review: a closure day marks both lessons, each marker at its own time. */
     public function test_bulk_leave_records_each_lesson_at_its_own_time(): void
     {
@@ -112,6 +126,20 @@ class LeaveCascadeSameDateLessonsTest extends TestCase
             ['Authorization' => 'Bearer ' . $this->directorToken(), 'Accept' => 'application/json'])->assertOk();
         $times = Schedule::query()->where('student_course_id', $courseId)->where('status', 'leave')->get()->map(fn ($m) => substr((string) $m->start_time, 0, 5))->sort()->values()->all();
         $this->assertSame(['17:00', '19:30'], $times);
+    }
+
+    public function test_campus_closure_applies_at_the_teaching_location(): void
+    {
+        [$courseId, $first, $second] = $this->courseWithTwoLessonsOn('2026-12-02', 'date');
+        DB::table('StudentClass')->where('ID', $courseId)->update(['teaching_campus_id' => 3]);
+        $token = $this->directorToken();
+        UserCampus::create(['CampusID' => 3, 'UserID' => AuthToken::where('token', $token)->value('user_id'), 'Admin' => 1, 'Approved' => 1]);
+        $headers = ['Authorization' => 'Bearer '.$token];
+        $dates = ['start_date' => '2026-12-02', 'end_date' => '2026-12-02'];
+        $this->postJson('/api/v1/schedules/bulk-leave', $dates + ['branch_id' => 1], $headers)->assertOk()->assertJsonPath('processed_count', 0);
+        $this->assertSame(['scheduled', 'scheduled'], $this->statuses($first, $second));
+        $this->postJson('/api/v1/schedules/bulk-leave', $dates + ['branch_id' => 3], $headers)->assertOk()->assertJsonPath('processed_count', 2);
+        $this->assertSame(2, Schedule::where('student_course_id', $courseId)->where('branch_id', 3)->where('status', 'leave')->count());
     }
 
     /** #3914 review: the attendance endpoint leaves only the selected lesson, with sign-in and tail for that lesson alone. */
