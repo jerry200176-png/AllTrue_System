@@ -795,7 +795,7 @@
           </div>
         </fieldset>
         </div>
-        <CourseEditStatus :course="editingCourseRaw" :error="courseEditError" :blocked-reason="courseEditBlockedReason" />
+        <CourseEditStatus :course="editingCourseRaw" :dirty="courseFormDirty" :error="courseEditError" :blocked-reason="courseEditBlockedReason" />
         <DialogFooter :class="STUDENT_TOOL_FOOTER">
           <Button type="button" variant="outline" :class="control.row" :disabled="courseEditSaving" @click="closeCourseModal">取消</Button>
           <Button type="button" :class="control.row" :disabled="courseEditSaving || editFormRef?.hasErrors" @click="submitCourse">
@@ -1286,6 +1286,7 @@ const isLaravelCourse = (course) => (
   || course?.settlement_day != null
 );
 const courseFormSnapshot = ref('');
+const courseFormDirty = computed(() => Boolean(courseEditorOpen.value && courseFormSnapshot.value && JSON.stringify(courseForm.value) !== courseFormSnapshot.value));
 const courseForm = ref({
   subject: 'Math',
   teacher_id: '',
@@ -3130,7 +3131,10 @@ const resetCourseModal = () => {
 };
 
 const closeCourseModal = () => {
-  if (!courseEditSaving.value) resetCourseModal();
+  if (courseEditSaving.value) return false;
+  if (courseFormDirty.value && !window.confirm('課程設定還沒儲存，要放棄修改嗎？')) return false;
+  resetCourseModal();
+  return true;
 };
 
 const guardCourseDismissal = (event) => {
@@ -3141,12 +3145,7 @@ const handleOpenBillingFromEdit = () => {
   if (courseEditSaving.value) return;
   const course = editingCourseRaw.value;
   if (!course) return;
-  if (courseFormSnapshot.value && JSON.stringify(courseForm.value) !== courseFormSnapshot.value) {
-    if (typeof window !== 'undefined' && window.confirm && !window.confirm('編輯內容尚未儲存，前往帳務更正將捨棄目前的修改，確定要前往嗎？')) {
-      return;
-    }
-  }
-  closeCourseModal();
+  if (!closeCourseModal()) return;
   goToTuitionBilling(course);
 };
 

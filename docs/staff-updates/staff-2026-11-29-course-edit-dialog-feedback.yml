@@ -10,7 +10,7 @@ updates:
       - category: fixed
         text: 可捲動表單，底部儲存鍵固定可見，儲存中會顯示進度。
       - category: improved
-        text: 儲存前顯示目前金額與時數算式，儲存後顯示金額由多少變成多少；失敗會寫出原因。
+        text: 編輯時可看到已儲存金額與未儲存提示。關閉前會確認是否放棄修改，儲存成功會顯示金額變動。
       - category: fixed
         text: 從課程開啟學生帳務可直接查看，關閉後回到原課程。
     source_refs:

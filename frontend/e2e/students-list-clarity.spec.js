@@ -243,6 +243,20 @@ test.describe('529 course deletion result feedback', () => {
     });
   }
 
+  test('615 course editor keeps a dirty student form until discard is confirmed', async ({ page }, info) => {
+    const { card } = await openCourse(page, info);
+    await card.getByRole('button', { name: /編輯課程|補齊課程資料/ }).click();
+    const panel = page.getByRole('dialog', { name: '編輯課程' });
+    await panel.locator('textarea').first().fill('尚未儲存的備註');
+    await expect(panel.getByText(/修改尚未儲存/)).toBeVisible();
+    page.once('dialog', prompt => prompt.dismiss());
+    await page.keyboard.press('Escape');
+    await expect(panel.locator('textarea').first()).toHaveValue('尚未儲存的備註');
+    page.once('dialog', prompt => prompt.accept());
+    await panel.getByRole('button', { name: '取消' }).click();
+    await expect(panel).toHaveCount(0);
+  });
+
   async function confirmDelete(page, card, accept = true) {
     page.once('dialog', dialog => accept ? dialog.accept() : dialog.dismiss());
     await card.getByRole('button', { name: '刪除', exact: true }).click();

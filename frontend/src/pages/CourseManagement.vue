@@ -844,6 +844,7 @@
     />
 
     <CourseManager
+      :inert="courseEditSaving" :aria-busy="courseEditSaving"
       v-if="courseManagerOpen && courseManagerCourse"
       v-show="!ledgerOpen"
       :course="courseManagerCourse" :tab="courseManagerTab" :focus-fallback="focusCourseListAfterDrawerClose"
@@ -876,7 +877,7 @@
       :format-session-chip-date="formatSessionChipDate" :get-session-state-class="getSessionStateClass"
       :get-session-state-label="getSessionStateLabel" :get-session-number="getSessionNumber" :get-session-number-map="getSessionNumberMap"
       :session-row-key="sessionRowKey" :is-user-note="isUserNote" :format-makeup-date="formatMakeupDate"
-      @close="closeCourseManager" @update:tab="onCourseManagerTab" @action="onCourseManagerAction"
+      @close="requestCloseCourseManager" @update:tab="onCourseManagerTab" @action="onCourseManagerAction"
       @open-session="onCourseManagerOpenSession" @move-lesson="onCourseManagerMoveLesson" @restore-cancelled="openRestoreCancelled"
       :can-restore-cancelled="canRestoreCancelled"
       @create-day="(payload) => openCourseSessionCalendarCreate(courseManagerCourse, payload)"
@@ -894,7 +895,7 @@
           </div>
         </section>
         <CourseEditForm ref="editFormRef" v-model="editForm" :branch-id="props.branchId" :teachers="editTeacherOptions" :rooms="rooms" :subjects="subjectOptions" :day-options="DAY_OPTIONS" :time-options="TIME_OPTIONS_30" :settlement-day-options="settlementDayOptions" :show-remaining="true" :schedule-only="editScheduleOnly" :package-info="editPackageInfo" :context-title="editContextTitle" :editability="editability" :payment-state-unavailable="editabilityLoading || !!editabilityError" :slot-conflicts="editSaveError?.conflicts || []" @open-billing="openEditabilityAction('void_payment')" />
-        <CourseEditStatus :course="editingCourseRaw" />
+        <CourseEditStatus :course="editingCourseRaw" :dirty="editFormDirty" />
         <div class="cm-settings-footer">
           <div class="cm-settings-footer__primary form-actions">
             <button type="button" class="ghost" data-testid="course-manager-settings-back" @click="leaveCourseManagerSettings">返回總覽</button>
@@ -920,6 +921,7 @@
         :show-close-button="false"
         :class="cn(sheetDialog.content, 'tw:sm:max-w-2xl')"
         data-testid="course-edit-dialog"
+        :inert="courseEditSaving" :aria-busy="courseEditSaving"
         @interact-outside="(e) => e.preventDefault()"
         @escape-key-down="ignoreComposingEscape"
       >
@@ -989,7 +991,7 @@
         </div>
         <div :class="sheetDialog.footer">
           <p v-if="editFormRef?.hasErrors" class="tw:mb-2 tw:text-tpl-caption tw:text-tpl-secondary" role="status">請先修正表單標示的必填欄位，再儲存課程設定。</p>
-          <CourseEditStatus :course="editingCourseRaw" />
+          <CourseEditStatus :course="editingCourseRaw" :dirty="editFormDirty" />
           <DialogFooter class="tw:max-sm:flex-row">
             <Button type="button" variant="secondary" :class="cn(control.page, 'tw:max-sm:flex-1')" @click="requestCloseEditDialog">取消</Button>
             <Button type="button" :class="cn(control.page, 'tw:max-sm:flex-1')" :disabled="courseEditSaving || editFormRef?.hasErrors || editabilityLoading" @click="submitEdit">{{ courseEditSaving ? '儲存中…' : '儲存' }}</Button>
@@ -2378,6 +2380,7 @@ const editingCourseRaw = ref(null);
 const editFormRef = ref(null);
 const editForm = ref({});
 const editFormSnapshot = ref('');
+const editFormDirty = computed(() => Boolean(editFormSnapshot.value && JSON.stringify(editForm.value) !== editFormSnapshot.value));
 const editSaveError = ref(null);
 const showCourseTransfer = ref(false);
 const courseTransferPrefill = ref(null);
@@ -2909,14 +2912,20 @@ function returnFocusToCourseRow(event, course) {
 }
 // 編輯課程視窗: Esc and 取消 share this guard; unsaved edits ask first (same wording as leaveCourseManagerSettings).
 const { requestClose: requestCloseEditDialog } = useEditDialogCloseGuard({
-  isOpen: () => showEditModal.value,
-  isDirty: () => !!editFormSnapshot.value && JSON.stringify(editForm.value) !== editFormSnapshot.value,
+  isOpen: () => showEditModal.value && !courseEditSaving.value,
+  isDirty: () => editFormDirty.value,
   ask: () => askDiscardChanges('課程設定有修改還沒儲存。'),
   close: () => { showEditModal.value = false; },
 });
+async function requestCloseCourseManager() {
+  if (courseEditSaving.value) return;
+  if (courseManagerTab.value === 'settings' && !(await leaveCourseManagerSettings())) return;
+  closeCourseManager();
+}
 async function leaveCourseManagerSettings() {
+  if (courseEditSaving.value) return false;
   const dirty = editFormSnapshot.value && JSON.stringify(editForm.value) !== editFormSnapshot.value;
-  if (dirty && !await askDiscardChanges('課程設定有修改還沒儲存。')) return;
+  if (dirty && !await askDiscardChanges('課程設定有修改還沒儲存。')) return false;
   if (dirty && editFormSnapshot.value) {
     try {
       editForm.value = JSON.parse(editFormSnapshot.value);
@@ -2927,6 +2936,7 @@ async function leaveCourseManagerSettings() {
     } catch (_) { /* keep current form if snapshot corrupt */ }
   }
   courseManagerTab.value = 'overview';
+  return true;
 }
 // #4178: a drawer close that removed its own opener (course closed under 「進行中」) lands on the student's group, else the list.
 const courseTableCard = ref(null);
@@ -2943,7 +2953,9 @@ function syncCourseManagerCourseFromList() {
   if (!next) { closeCourseManager(); return; }
   courseManagerCourse.value = next;
 }
-function onCourseManagerTab(tab) {
+async function onCourseManagerTab(tab) {
+  if (courseEditSaving.value || tab === courseManagerTab.value) return;
+  if (courseManagerTab.value === 'settings' && !(await leaveCourseManagerSettings())) return;
   courseManagerTab.value = tab;
   const c = courseManagerCourse.value;
   if (tab === 'settings' && c && Number(editingId.value) !== Number(c.id)) editCourse(c, { openModal: false });
@@ -5299,19 +5311,25 @@ const submitEdit = async () => {
 };
 const persistEdit = async () => {
   const id = editingId.value;
-  const form = editForm.value;
+  const submittedForm = editForm.value;
+  const form = JSON.parse(JSON.stringify(submittedForm));
+  const submittedCourse = editingCourseRaw.value;
+  const branchId = props.branchId;
+  const current = () => editForm.value === submittedForm && props.branchId === branchId;
+  const baseline = editScheduleBaseline.value;
+  const scheduleOnly = editScheduleOnly.value;
+  const originalSnapshot = editFormSnapshot.value;
   editSaveError.value = null;
   if (editingCourseFromLaravel.value) {
     try {
       const token = await getAccessToken();
       if (token) {
         const endTime = computeEndTime(form.start_time, form.duration_hours);
-        const isPackageCourse = isPackageMember(editingCourseRaw.value);
+        const isPackageCourse = isPackageMember(submittedCourse);
         // A memo/payment/teacher edit must not be interpreted as a schedule
         // edit. Sending the schedule fields on every save caused the backend
         // to reconcile or rebuild future projected sessions even when the
         // director only added a note (#231).
-        const baseline = editScheduleBaseline.value;
         const scheduleChanged = baseline != null && scheduleFingerprintForEdit(form) !== baseline;
         const scheduleFields = scheduleChanged ? {
           duration_hours: form.duration_hours,
@@ -5330,7 +5348,7 @@ const persistEdit = async () => {
           force_rebuild_if_mismatch: true,
         } : {};
         // A paid time-only edit never resubmits pricing or entitlement fields to their writers.
-        const body = editScheduleOnly.value
+        const body = scheduleOnly
           ? Object.fromEntries(['days_of_week', 'start_time', 'day_time_slots', 'end_time', 'force_rebuild_if_mismatch']
             .filter((key) => Object.hasOwn(scheduleFields, key)).map((key) => [key, scheduleFields[key]]))
           : {
@@ -5354,7 +5372,7 @@ const persistEdit = async () => {
           Memo: form.memo || null,
           ...scheduleFields,
         };
-        if (!editScheduleOnly.value && String(form.paid_at || '') !== String(form.original_paid_at || '')) {
+        if (!scheduleOnly && String(form.paid_at || '') !== String(form.original_paid_at || '')) {
           body.paid_at = form.paid_at ? form.paid_at : null;
         }
         const res = await authedFetch(`/api/v1/student-classes/${id}`, {
@@ -5365,6 +5383,7 @@ const persistEdit = async () => {
         }, token);
         if (res.ok) {
           const payload = await res.json().catch(() => ({}));
+          if (!current()) return;
           const sync = payload?.session_sync || {};
           editScheduleBaseline.value = null;
           let successMsg = '課程已更新。';
@@ -5401,11 +5420,12 @@ const persistEdit = async () => {
           } else if (sync?.reason === 'start_date_not_updated') {
             successMsg += ' 本次未更新開課日，故未重排堂次。';
           }
-          const savedTitle = courseSaveResultTitle(editingCourseRaw.value?.Charge ?? editingCourseRaw.value?.charge, payload);
+          const savedTitle = courseSaveResultTitle(submittedCourse?.Charge ?? submittedCourse?.charge, payload);
           showEditModal.value = false;
           await loadCourses();
+          if (!current()) return;
           syncCourseManagerCourseFromList();
-          if (courseManagerOpen.value && courseManagerCourse.value) {
+          if (courseManagerOpen.value && Number(courseManagerCourse.value?.id) === Number(id)) {
             editCourse(courseManagerCourse.value, { openModal: false, scheduleOnly: editScheduleOnly.value });
           }
           if (sync?.warning) {
@@ -5421,6 +5441,7 @@ const persistEdit = async () => {
           return;
         }
         const err = await res.json().catch(() => ({}));
+        if (!current()) return;
         const details = err?.errors
           ? Object.values(err.errors).flat().filter(Boolean).join(' ')
           : '';
@@ -5431,7 +5452,7 @@ const persistEdit = async () => {
           details,
           hint: editabilityNextStepLabel(editabilityNextStepForError(err)),
           nextStep: editabilityNextStepForError(err),
-          transferPrefill: transferPrefillFromBlockedEdit(err, form, JSON.parse(editFormSnapshot.value || '{}')),
+          transferPrefill: transferPrefillFromBlockedEdit(err, form, JSON.parse(originalSnapshot || '{}')),
           conflicts: Array.isArray(err?.conflicts) ? err.conflicts : [], // shown under the matching slot row (in-app #613)
         };
         toastRef.value?.show?.({
@@ -5443,6 +5464,7 @@ const persistEdit = async () => {
         return;
       }
     } catch (e) {
+      if (!current()) return;
       editSaveError.value = {
         message: '連線失敗，請稍後再試。',
         details: e?.message || '',
@@ -5464,6 +5486,7 @@ const persistEdit = async () => {
     payment_type: form.payment_type,
     first_class_date: form.first_class_date || null
   }).eq('id', id);
+  if (!current()) return;
   if (error) {
     editSaveError.value = {
       message: '更新失敗，請檢查欄位後再試。',
@@ -5474,8 +5497,9 @@ const persistEdit = async () => {
   editScheduleBaseline.value = null;
   showEditModal.value = false;
   await loadCourses();
+  if (!current()) return;
   syncCourseManagerCourseFromList();
-  if (courseManagerOpen.value && courseManagerCourse.value) {
+  if (courseManagerOpen.value && Number(courseManagerCourse.value?.id) === Number(id)) {
     editCourse(courseManagerCourse.value, { openModal: false });
   }
   alert('課程已更新。');
