@@ -113,6 +113,21 @@ class SecurityHardeningTest extends TestCase
         $this->assertDatabaseMissing('auth_tokens', ['id' => $record->id]);
     }
 
+    public function test_suspended_or_inactive_account_token_stops_working(): void
+    {
+        foreach (['suspended', 'inactive'] as $status) {
+            [$token, $user] = $this->makeDirectorToken();
+            $this->withHeaders(['Authorization' => "Bearer {$token}"])->getJson('/api/v1/me')->assertOk();
+
+            $user->forceFill(['status' => $status])->save();
+            $this->withHeaders(['Authorization' => "Bearer {$token}"])
+                ->getJson('/api/v1/me')
+                ->assertStatus(401)
+                ->assertJsonPath('message', 'Account disabled');
+            $this->assertDatabaseMissing('auth_tokens', ['user_id' => $user->id]);
+        }
+    }
+
     public function test_future_and_legacy_null_expiry_bearer_tokens_remain_valid(): void
     {
         foreach ([now()->addDay(), null] as $expiresAt) {
