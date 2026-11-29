@@ -24,6 +24,7 @@ const SETTINGS_TABS = [
   { page: 'binding-management', label: '家長 LINE 綁定' },
   { page: 'binding-conflicts', label: '綁定衝突審查' },
   { page: 'binding-health', label: '綁定健康度' },
+  { page: 'announcements', label: '公告' },
 ];
 const SYSTEM_TABS = [
   { page: 'director-accounts', label: '主任審核', badgeTypes: ['director_pending'] },

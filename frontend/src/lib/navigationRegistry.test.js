@@ -108,6 +108,7 @@ describe('navigation registry', () => {
       'binding-management': ['設定', '家長 LINE 綁定'],
       'binding-conflicts': ['設定', '綁定衝突審查'],
       'binding-health': ['設定', '綁定健康度'],
+      'announcements': ['設定', '公告'],
     },
     super_admin: {
       'director-accounts': ['系統管理', '主任審核'],
