@@ -742,10 +742,18 @@ class StudentClassController extends Controller
             }
             // Request IDs are untrusted: keep only courses on the authorized branch (room-first campus rule).
             if (!empty($courseIds)) {
-                $courseIds = StudentClass::query()
+                $bodyScope = StudentClass::query()
                     ->whereIn('ID', $courseIds)
-                    ->where(fn ($q) => self::applyBranchCampusScope($q, $branchId))
-                    ->pluck('ID')->map(fn ($id) => (int) $id)->all();
+                    ->where(fn ($q) => self::applyBranchCampusScope($q, $branchId));
+                // A teacher reads only own or substitute courses, same as the GET list below.
+                if ($role === 'teacher') {
+                    $bodyTeacherId = (int) $request->attributes->get('auth_teacher_id');
+                    if ($bodyTeacherId <= 0) {
+                        return response()->json(['message' => 'Teacher not linked'], 403);
+                    }
+                    $this->applyTeacherOrSubstituteStudentClassScope($bodyScope, $bodyTeacherId);
+                }
+                $courseIds = $bodyScope->pluck('ID')->map(fn ($id) => (int) $id)->all();
             }
             if (!empty($courseIds)) {
                 $bodyClasses = StudentClass::whereIn('ID', $courseIds)
