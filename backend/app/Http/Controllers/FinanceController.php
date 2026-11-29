@@ -800,7 +800,7 @@ class FinanceController extends Controller
             return $this->parttimePayrollSnapshotSessions($lockedRun, $teacherId, $perPage, $page);
         }
 
-        $allTeacherRecords = $this->parttimePayrollRecords($campusIds, $startDate, $endDate)
+        $allTeacherRecords = $this->draftParttimePayrollRecords($campusIds, $startDate, $endDate)
             ->filter(fn ($r) => (int) $r->TeacherID === $teacherId)
             ->sortBy(fn ($r) => (string) $r->SessionDate)
             ->values();
@@ -886,7 +886,7 @@ class FinanceController extends Controller
             return $this->exportPayrollSnapshot($lockedRun, $branchName, $month);
         }
 
-        $allRecords = $this->parttimePayrollRecords($campusIds, $startDate, $endDate);
+        $allRecords = $this->draftParttimePayrollRecords($campusIds, $startDate, $endDate);
         $totalRows = $allRecords->count();
         $maxExport = config('payroll.max_export_rows', 5000);
         if ($totalRows > $maxExport) {
@@ -951,31 +951,27 @@ class FinanceController extends Controller
             ['status' => 'draft']
         );
 
-        if ($row->status === 'locked') {
-            return response()->json(['error' => 'Already locked'], 422);
-        }
-
         $authUser = $request->attributes->get('auth_user');
         $userId   = $authUser ? (int) $authUser->id : null;
-
         $campusIds = $this->getCampusIds($request);
-        $startDate = $month . '-01';
-        $endDate = date('Y-m-t', strtotime($startDate));
-        $anomalies = $this->parttimePayrollAnomalies($campusIds, $startDate, $endDate);
-        if (!empty($anomalies)) {
-            return response()->json([
-                'error' => 'Payroll contains attendance anomalies; resolve them before locking.',
-                'anomaly_count' => count($anomalies),
-                'anomalies' => array_values($anomalies),
-            ], 422);
-        }
 
-        DB::transaction(function () use ($row, $branchId, $month, $userId, $campusIds) {
-            // Serialise with admin-bonus writes (same month-status row lock).
-            PayrollMonthStatus::whereKey($row->id)->lockForUpdate()->first();
+        return DB::transaction(function () use ($row, $branchId, $month, $userId, $campusIds) {
+            $row = PayrollMonthStatus::whereKey($row->id)->lockForUpdate()->firstOrFail();
+            if ($row->status === 'locked') {
+                return response()->json(['error' => 'Already locked'], 422);
+            }
+            $startDate = $month . '-01';
+            $endDate = date('Y-m-t', strtotime($startDate));
+            $anomalies = $this->parttimePayrollAnomalies($campusIds, $startDate, $endDate);
+            if ($anomalies) {
+                return response()->json([
+                    'error' => 'Payroll contains attendance anomalies; resolve them before locking.',
+                    'anomaly_count' => count($anomalies),
+                    'anomalies' => array_values($anomalies),
+                ], 422);
+            }
             $currentRule = PayrollBranchRule::latestForBranch($branchId);
-            $asOfDate    = date('Y-m-t', strtotime($month . '-01'));
-            $teacherMap  = PayrollTeacherBranchRule::latestMapForBranch($branchId, $asOfDate);
+            $teacherMap  = PayrollTeacherBranchRule::latestMapForBranch($branchId, $endDate);
 
             $teacherSnapshots = [];
             foreach ($teacherMap as $tid => $rule) {
@@ -983,7 +979,7 @@ class FinanceController extends Controller
             }
 
             $ruleCtx = $this->resolvePayrollRule($branchId, $row, $month);
-            $records = $this->parttimePayrollRecords($campusIds, $month . '-01', $asOfDate);
+            $records = $this->parttimePayrollRecords($campusIds, $startDate, $endDate);
             $rateMap = $this->buildRateMap($records, $ruleCtx);
             $segments = [];
             $bonusMap = $this->buildConcurrencyBonusMap($records, $rateMap, $ruleCtx, $segments);
@@ -1037,9 +1033,9 @@ class FinanceController extends Controller
                 'user_id'    => $userId,
                 'created_at' => now(),
             ]);
-        });
 
-        return response()->json(['ok' => true, 'status' => 'locked']);
+            return response()->json(['ok' => true, 'status' => 'locked']);
+        });
     }
 
     /**
@@ -1170,6 +1166,12 @@ class FinanceController extends Controller
                 return $record;
             })
             ->filter(fn ($record) => isset($partTimeTeacherIds[(int) $record->TeacherID]))
+            ->values();
+    }
+
+    private function draftParttimePayrollRecords(array $campusIds, string $startDate, string $endDate)
+    {
+        return $this->parttimePayrollRecords($campusIds, $startDate, $endDate)
             ->keyBy(fn ($record) => $record->id . ':' . $record->TeacherID)
             ->values();
     }
@@ -1481,7 +1483,7 @@ class FinanceController extends Controller
         $startDate = $month . '-01';
         $endDate   = date('Y-m-t', strtotime($startDate));
 
-        $records = $this->parttimePayrollRecords($campusIds, $startDate, $endDate);
+        $records = $this->draftParttimePayrollRecords($campusIds, $startDate, $endDate);
         $rateMap  = $this->buildRateMap($records, $ruleCtx);
         $bonusMap = $this->buildConcurrencyBonusMap($records, $rateMap, $ruleCtx);
 

@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-11-30-payroll-duplicate-attendance
+    published_at: "2026-11-30"
+    audiences:
+      - director
+    importance: digest
+    title: 兼職薪資草稿修正重複點名的堂數與金額
+    summary: 同一位老師的同一堂課即使有多筆有效點名，在草稿總表、明細和 CSV 都只計一次。
+    items:
+      - category: fixed
+        text: 薪資頁仍會列出重複點名，請先更正，再鎖帳。
+    source_refs:
+      - "changelog:2026-11-30:payroll-duplicate-attendance"

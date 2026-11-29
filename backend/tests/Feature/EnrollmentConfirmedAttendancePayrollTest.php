@@ -230,7 +230,7 @@ class EnrollmentConfirmedAttendancePayrollTest extends TestCase
             DB::table('Subject')->insertOrIgnore(['id' => 1, 'School_id' => 1, 'Grade_no' => 0, 'Subject_Name' => 'Math']);
             [$token, $teacherId, $course, $session] = $this->pastScheduledLesson('duplicate');
             $this->patchStatus($token, $session, 'attended');
-            $this->signIn($course, $session, $teacherId, 'present');
+            $duplicate = $this->signIn($course, $session, $teacherId, 'present');
             $query = '?month=2026-04&branch_id=1';
             $url = '/api/v1/finance/parttime-payroll';
             $summary = $this->withToken($token)->getJson($url . $query)->assertOk();
@@ -246,7 +246,17 @@ class EnrollmentConfirmedAttendancePayrollTest extends TestCase
             $this->assertCount(1, $lessonLines);
             $this->assertSame('700', $lessonLines[0][11]);
 
+            // Reintroduce the anomaly as the lock transaction acquires the month row.
+            $duplicate->update(['VoidedAt' => now()]);
+            $restored = false;
+            DB::listen(function ($event) use ($duplicate, &$restored) {
+                if (!$restored && str_contains($event->sql, 'payroll_month_status') && str_contains(strtolower($event->sql), 'for update')) {
+                    $restored = true;
+                    $duplicate->update(['VoidedAt' => null]);
+                }
+            });
             $lock = $this->withToken($token)->postJson($url . '/lock', ['month' => '2026-04', 'branch_id' => 1]);
+            $this->assertTrue($restored);
             $lock->assertStatus(422);
             $this->assertContains('duplicate_attendance', array_column($lock->json('anomalies'), 'code'));
             $this->assertDatabaseMissing('payroll_runs', ['month' => '2026-04', 'branch_id' => 1]);
