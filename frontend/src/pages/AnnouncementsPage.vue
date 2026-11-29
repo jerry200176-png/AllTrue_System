@@ -70,9 +70,12 @@
             {{ r.campus_name || (r.campus_id ? `分校 ${r.campus_id}` : '所有分校') }}<template v-if="r.student_id"> ・只給 {{ r.student_name || '一位學生' }}</template>
           </p>
           <p class="tw:line-clamp-2 tw:text-tpl-caption tw:text-pretty">{{ r.content }}</p>
-          <div v-if="r.is_active" class="tw:flex tw:gap-2">
-            <Button variant="outline" :class="control.row" @click="openEdit(r)">編輯</Button>
-            <Button variant="outline" :class="control.row" :disabled="busyId === r.id" @click="deactivate(r)">停用</Button>
+          <div class="tw:flex tw:gap-2">
+            <template v-if="r.is_active">
+              <Button variant="outline" :class="control.row" @click="openEdit(r)">編輯</Button>
+              <Button variant="outline" :class="control.row" :disabled="busyId === r.id" @click="setActive(r, false)">停用</Button>
+            </template>
+            <Button v-else variant="outline" :class="control.row" :disabled="busyId === r.id" @click="setActive(r, true)">重新啟用</Button>
           </div>
         </li>
       </ul>
@@ -91,7 +94,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { PageHeader, PageShell, SectionCard, StatusBadge, control } from '@/components/ui/page';
 import { branches } from '../lib/useBranches';
 import {
-  CONTENT_MAX, TITLE_MAX, createAnnouncement, deactivateAnnouncement, fetchAnnouncements,
+  CONTENT_MAX, TITLE_MAX, activateAnnouncement, createAnnouncement, deactivateAnnouncement, fetchAnnouncements,
   searchAnnouncementStudents, updateAnnouncement, validateAnnouncement,
 } from '../lib/announcementsApi';
 
@@ -173,13 +176,13 @@ async function submit() {
   }
 }
 
-async function deactivate(r) {
+async function setActive(r, on) {
   busyId.value = r.id;
   try {
-    await deactivateAnnouncement(r.id);
+    await (on ? activateAnnouncement(r.id) : deactivateAnnouncement(r.id));
     await load();
   } catch (e) {
-    loadError.value = e.message || '停用失敗。';
+    loadError.value = e.message || (on ? '重新啟用失敗。' : '停用失敗。');
   } finally {
     busyId.value = null;
   }

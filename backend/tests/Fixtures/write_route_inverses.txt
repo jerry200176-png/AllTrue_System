@@ -67,7 +67,8 @@ POST api/v1/admission-inquiries/{admissionInquiry}/trial
 POST api/v1/admission-inquiries/{admissionInquiry}/trial-result
 POST api/v1/adoption/events
 POST api/v1/announcements => POST api/v1/announcements/{announcement}/deactivate
-POST api/v1/announcements/{announcement}/deactivate => none: the row stays for the record; publish a new announcement to show it again
+POST api/v1/announcements/{announcement}/activate => POST api/v1/announcements/{announcement}/deactivate
+POST api/v1/announcements/{announcement}/deactivate => POST api/v1/announcements/{announcement}/activate
 POST api/v1/api-clients
 POST api/v1/api-clients/{apiClient}/revoke
 POST api/v1/attendance

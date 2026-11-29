@@ -124,6 +124,7 @@
 | POST | `api/v1/announcements` | `AnnouncementController@store` | role+campus |
 | GET | `api/v1/announcements/students` | `AnnouncementController@students` | role+campus |
 | PUT | `api/v1/announcements/{announcement}` | `AnnouncementController@update` | role+campus |
+| POST | `api/v1/announcements/{announcement}/activate` | `AnnouncementController@activate` | role+campus |
 | POST | `api/v1/announcements/{announcement}/deactivate` | `AnnouncementController@deactivate` | role+campus |
 
 ## /api/v1/api-clients

@@ -50,5 +50,6 @@ export const fetchAnnouncements = () => call('/announcements');
 export const createAnnouncement = (form) => call('/announcements', 'POST', announcementPayload(form));
 export const updateAnnouncement = (id, form) => call(`/announcements/${id}`, 'PUT', announcementPayload(form));
 export const deactivateAnnouncement = (id) => call(`/announcements/${id}/deactivate`, 'POST');
+export const activateAnnouncement = (id) => call(`/announcements/${id}/activate`, 'POST');
 export const searchAnnouncementStudents = (q, campusId) =>
   call(`/announcements/students?q=${encodeURIComponent(q)}${campusId ? `&campus_id=${campusId}` : ''}`);

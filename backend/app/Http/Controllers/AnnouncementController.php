@@ -65,12 +65,22 @@ class AnnouncementController extends Controller
 
     public function deactivate(Request $request, int $announcement): JsonResponse
     {
+        return $this->setActive($request, $announcement, false);
+    }
+
+    public function activate(Request $request, int $announcement): JsonResponse
+    {
+        return $this->setActive($request, $announcement, true);
+    }
+
+    private function setActive(Request $request, int $announcement, bool $active): JsonResponse
+    {
         $row = $this->findManaged($request, $announcement);
         if (!$row) {
             return response()->json(['message' => '找不到這則公告。'], 404);
         }
-        $row->update(['IsActive' => false]);
-        $this->audit($request, 'announcement.deactivated', $row);
+        $row->update(['IsActive' => $active]);
+        $this->audit($request, $active ? 'announcement.activated' : 'announcement.deactivated', $row);
 
         return response()->json(['data' => $this->present(collect([$row->fresh()]))[0]]);
     }
@@ -87,7 +97,12 @@ class AnnouncementController extends Controller
         if ($request->filled('campus_id')) {
             $query->where('CampusID', (int) $request->query('campus_id'));
         }
-        Utf8mb3SearchSanitizer::applyLike($query, 'name', $q);
+        // Literal match: % and _ in the typed name are not wildcards ('!' is the escape char; works on MySQL and SQLite).
+        $term = Utf8mb3SearchSanitizer::forLike($q);
+        if ($term === '') {
+            return response()->json(['data' => []]);
+        }
+        $query->whereRaw("name LIKE ? ESCAPE '!'", ['%' . str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $term) . '%']);
         $rows = $query->orderBy('name')->limit(10)->get(['id', 'name', 'CampusID']);
 
         return response()->json(['data' => $rows->map(fn ($s) => [
@@ -98,10 +113,10 @@ class AnnouncementController extends Controller
     /** @return array{Title:string,Content:string,BranchID:?int,TargetStudentID:?int} */
     private function validated(Request $request): array
     {
-        // Plain text only: the parent page renders it as text, and staff paste from Word / web.
+        // Plain trimmed text. Both pages render with {{ }} (escaped), so tags are not stripped: 「成績 <80 分」 must survive.
         $request->merge([
-            'title' => trim(strip_tags((string) $request->input('title', ''))),
-            'content' => trim(strip_tags((string) $request->input('content', ''))),
+            'title' => trim((string) $request->input('title', '')),
+            'content' => trim((string) $request->input('content', '')),
         ]);
         $d = $request->validate([
             'title' => 'required|string|max:' . self::TITLE_MAX,

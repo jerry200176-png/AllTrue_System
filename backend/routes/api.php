@@ -424,6 +424,7 @@ Route::prefix('v1')->group(function () {
         Route::post('announcements', [\App\Http\Controllers\AnnouncementController::class, 'store']);
         Route::put('announcements/{announcement}', [\App\Http\Controllers\AnnouncementController::class, 'update'])->whereNumber('announcement');
         Route::post('announcements/{announcement}/deactivate', [\App\Http\Controllers\AnnouncementController::class, 'deactivate'])->whereNumber('announcement');
+        Route::post('announcements/{announcement}/activate', [\App\Http\Controllers\AnnouncementController::class, 'activate'])->whereNumber('announcement');
     });
 
     Route::middleware(['role:director', 'require_campus', 'require_password_change'])->group(function () {

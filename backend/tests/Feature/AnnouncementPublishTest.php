@@ -26,10 +26,10 @@ class AnnouncementPublishTest extends TestCase
         $token = $this->staffToken('A', [$campus->id]);
 
         $id = $this->as($token)->postJson('/api/v1/announcements', [
-            'title' => '<b>停課通知</b>', 'content' => '週六 <script>x</script>停課', 'campus_id' => $campus->id,
+            'title' => '  停課通知 ', 'content' => ' 成績 <80 分的同學請補考 ', 'campus_id' => $campus->id,
         ])->assertCreated()->assertJsonPath('data.title', '停課通知')->assertJsonPath('data.is_active', true)->json('data.id');
 
-        $this->assertSame('週六 x停課', Announcement::find($id)->Content, 'HTML tags are stripped');
+        $this->assertSame('成績 <80 分的同學請補考', Announcement::find($id)->Content, 'trimmed, and the < is not cut off');
         $this->assertDatabaseHas('security_audit_events', ['event_type' => 'announcement.created']);
         $this->assertContains('停課通知', $this->parentTitles($student));
         $this->assertNotContains('停課通知', $this->parentTitles($otherStudent), 'other campus parent does not see it');
@@ -80,7 +80,7 @@ class AnnouncementPublishTest extends TestCase
         $base = ['campus_id' => $campus->id];
         $this->as($token)->postJson('/api/v1/announcements', $base + ['title' => str_repeat('字', 101), 'content' => 'b'])->assertStatus(422);
         $this->as($token)->postJson('/api/v1/announcements', $base + ['title' => 'a', 'content' => str_repeat('字', 2001)])->assertStatus(422);
-        $this->as($token)->postJson('/api/v1/announcements', $base + ['title' => '<i></i>', 'content' => 'b'])->assertStatus(422);
+        $this->as($token)->postJson('/api/v1/announcements', $base + ['title' => '   ', 'content' => 'b'])->assertStatus(422);
     }
 
     public function test_deactivate_hides_it_from_the_parent_and_keeps_the_row(): void
@@ -96,6 +96,46 @@ class AnnouncementPublishTest extends TestCase
         $this->assertNotContains('會消失', $this->parentTitles($student));
         $this->assertNotNull(Announcement::find($id), 'no hard delete');
         $this->assertDatabaseHas('security_audit_events', ['event_type' => 'announcement.deactivated']);
+    }
+
+    public function test_student_search_is_campus_scoped_literal_and_minimal(): void
+    {
+        [$campus, $other] = [Campus::factory()->create(), Campus::factory()->create()];
+        $mine = Student::factory()->create(['CampusID' => $campus->id, 'name' => '王小明']);
+        Student::factory()->create(['CampusID' => $campus->id, 'name' => '王大華']);
+        $theirs = Student::factory()->create(['CampusID' => $other->id, 'name' => '王外校']);
+        $token = $this->staffToken('A', [$campus->id]);
+
+        $this->as($token)->getJson('/api/v1/announcements/students?q=')->assertOk()->assertExactJson(['data' => []]);
+        foreach (['?q=王&campus_id=' . $other->id, '?q=王外校', '?q=王'] as $qs) {
+            $ids = collect($this->as($token)->getJson('/api/v1/announcements/students' . $qs)->assertOk()->json('data'))->pluck('id')->all();
+            $this->assertNotContains($theirs->id, $ids, 'never another campus');
+        }
+        $row = $this->as($token)->getJson('/api/v1/announcements/students?q=王小')->assertOk()->json('data');
+        $this->assertCount(1, $row);
+        $this->assertSame(['campus_id', 'id', 'name'], collect($row[0])->keys()->sort()->values()->all());
+        $this->assertSame($mine->id, $row[0]['id']);
+        // % and _ are literal characters, not wildcards.
+        $this->as($token)->getJson('/api/v1/announcements/students?q=' . urlencode('%'))->assertOk()->assertJsonCount(0, 'data');
+        $this->as($token)->getJson('/api/v1/announcements/students?q=' . urlencode('王_明'))->assertOk()->assertJsonCount(0, 'data');
+    }
+
+    public function test_activate_undoes_deactivate_within_the_same_scope(): void
+    {
+        [$campus, $other] = [Campus::factory()->create(), Campus::factory()->create()];
+        $student = Student::factory()->create(['CampusID' => $campus->id]);
+        $token = $this->staffToken('A', [$campus->id]);
+        $id = $this->as($token)->postJson('/api/v1/announcements', ['title' => '再開', 'content' => 'x', 'campus_id' => $campus->id])->assertCreated()->json('data.id');
+        $this->as($token)->postJson("/api/v1/announcements/{$id}/deactivate")->assertOk();
+        $this->assertNotContains('再開', $this->parentTitles($student));
+
+        $this->as($token)->postJson("/api/v1/announcements/{$id}/activate")->assertOk()->assertJsonPath('data.is_active', true);
+        $this->assertContains('再開', $this->parentTitles($student));
+        $this->assertDatabaseHas('security_audit_events', ['event_type' => 'announcement.activated']);
+
+        $foreign = Announcement::create(['Title' => 't', 'Content' => 'c', 'BranchID' => $other->id, 'IsActive' => false]);
+        $this->as($token)->postJson("/api/v1/announcements/{$foreign->id}/activate")->assertNotFound();
+        $this->assertFalse((bool) $foreign->fresh()->IsActive);
     }
 
     /** @return string[] */
