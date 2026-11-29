@@ -18,6 +18,7 @@ use App\Models\SessionDeductionLedger;
 use App\Models\UserCampus;
 use App\Models\CoursePackage;
 use App\Support\ContractPeriod;
+use App\Support\DeadlockRetry;
 use App\Support\LearningRecordMutableOwnership;
 use App\Support\SessionStatus;
 use App\Support\TeachingCampus;
@@ -2065,7 +2066,7 @@ class StudentClassController extends Controller
 
         try {
         [$sessionSync, $billingModeConversion, $earlyResponse] = DB::transaction(function () use (
-            $studentClass,
+            &$studentClass,
             $mapped,
             $teachingCampusChanged,
             $newTeachingCampusId,
@@ -2085,6 +2086,8 @@ class StudentClassController extends Controller
         // Lock before the teacher-change branch's first plain read can pin an old RR view.
         // InvoiceIssuer / payment writers use this same course mutex. Never lock Student after it.
         $lockedCourse = StudentClass::query()->whereKey($studentClass->getKey())->lockForUpdate()->firstOrFail();
+        // A rolled-back attempt may already have marked the edited Eloquent attributes clean.
+        $studentClass = clone $lockedCourse;
         $oldChargeSnapshot = (int) ($lockedCourse->Charge ?? 0);
         $oldRateSnapshot = (float) ($lockedCourse->Rate ?? 0);
         $oldTotalHoursSnapshot = (int) ($lockedCourse->TotalHours ?? 0);
@@ -2255,7 +2258,7 @@ class StudentClassController extends Controller
                 $newBase = (int) round((float) $studentClass->Rate * (int) $studentClass->SessionCount);
             }
             $lessonAdjustment = 0;
-            if ($newBase > 0 && $oldScheduleMode === 'count' && $studentClass->ScheduleMode === 'count'
+            if ($newBase > 0 && $lockedCourse->ScheduleMode === 'count' && $studentClass->ScheduleMode === 'count'
                 && $oldRateUnitSnapshot === 'hour' && $rateUnit === 'hour' && $oldRateSnapshot > 0
                 && (float) $studentClass->Rate > 0 && $oldRateSnapshot !== (float) $studentClass->Rate) {
                 $lessonAdjustment = $this->repriceScheduledHourlyLessons($lockedCourse, $studentClass);
@@ -2386,7 +2389,7 @@ class StudentClassController extends Controller
 
         $assertContractDates();
         return [$sessionSync, $billingModeConversion, null];
-        });
+        }, DeadlockRetry::ATTEMPTS);
         } catch (\App\Exceptions\ContractDatesExcludeLessonsException $e) {
             $this->auditEditBlocked($studentClass, 'contract_dates_exclude_scheduled_lessons', 422);
             return response()->json(['message' => $e->getMessage(), 'code' => 'contract_dates_exclude_scheduled_lessons', 'lesson_dates' => $e->lessonDates], 422);

@@ -1812,7 +1812,8 @@ class ClassSessionController extends Controller
      */
     private function syncSessionChargeForTimeChange(ClassSession $session, $oldSessionCharge): void
     {
-        $sc = StudentClass::where('ID', $session->StudentClassID)->first();
+        // Serialize the rate and total with concurrent course edits and edits to another lesson.
+        $sc = StudentClass::where('ID', $session->StudentClassID)->lockForUpdate()->first();
         if (!$sc) {
             return;
         }
