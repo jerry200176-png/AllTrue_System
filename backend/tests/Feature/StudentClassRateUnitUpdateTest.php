@@ -234,17 +234,19 @@ class StudentClassRateUnitUpdateTest extends TestCase
         }
     }
 
-    public function test_successive_rate_edits_keep_the_weekday_standard_for_a_shortened_exception(): void
+    #[\PHPUnit\Framework\Attributes\TestWith([false])]
+    #[\PHPUnit\Framework\Attributes\TestWith([true])]
+    public function test_successive_rate_edits_keep_the_weekday_standard_for_a_shortened_exception(bool $changeCount): void
     {
         [$token, $course] = $this->makeDirectorAndCourse([
             'Rate' => 500, 'rate_unit' => 'hour', 'StartDate' => '2030-01-07',
-            'SessionCount' => 4, 'RemainingSessions' => 4, 'TotalHours' => 7, 'Charge' => 3250,
-            'week' => 1, 'time' => '18:00', 'SessionDuration' => 120,
+            'SessionCount' => 4, 'RemainingSessions' => 4, 'TotalHours' => 8, 'Charge' => 3750,
+            'week' => 1, 'time' => '18:00', 'SessionDuration' => 150,
             'week1' => 3, 'time1' => '18:00', 'duration1' => 90,
         ]);
         DB::table('ClassSession')->insert([
             'StudentClassID' => $course->ID, 'SessionDate' => '2030-01-07',
-            'StartTime' => '18:00', 'EndTime' => '20:00', 'Status' => 'scheduled',
+            'StartTime' => '18:00', 'EndTime' => '20:30', 'Status' => 'scheduled',
         ]);
         $exception = DB::table('ClassSession')->insertGetId([
             'StudentClassID' => $course->ID, 'SessionDate' => '2030-01-09',
@@ -252,9 +254,12 @@ class StudentClassRateUnitUpdateTest extends TestCase
             'IsContractException' => 1, 'session_charge' => 500,
         ]);
 
-        foreach ([[600, 3900], [600, 3900], [800, 5200]] as [$rate, $charge]) {
-            $this->authJson('PUT', "/api/v1/student-classes/{$course->ID}", $token, ['rate_per_30min' => $rate])
-                ->assertOk()->assertJsonPath('TotalHours', 7)->assertJsonPath('Charge', $charge);
+        $hours = $changeCount ? 4 : 8;
+        $countEdit = $changeCount ? ['sessions_purchased' => 2, 'remaining_sessions' => 2] : [];
+        foreach ([600, 600, 800] as $rate) {
+            $charge = (int) (($hours - 0.5) * $rate);
+            $this->authJson('PUT', "/api/v1/student-classes/{$course->ID}", $token, ['rate_per_30min' => $rate] + $countEdit)
+                ->assertOk()->assertJsonPath('TotalHours', $hours)->assertJsonPath('Charge', $charge);
             $this->assertSame(90, $course->refresh()->resolveSessionDurationForWeekday(3));
             $this->assertSame($rate, (int) DB::table('ClassSession')->where('id', $exception)->value('session_charge'));
         }
