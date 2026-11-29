@@ -228,23 +228,20 @@ class ClassSessionMaterializationService
             return;
         }
 
+        // Parallel subjects within one package may share a slot only at the same teaching campus.
+        $packageCampus = $packageId > 0 && $outsideCampus === null ? $studentClass->teachingCampusId() : null;
         $activeStatuses = SessionStatus::futureReservationExclusionStatuses();
         $sessionConflict = ClassSession::query()
             ->from('ClassSession as cs')
             ->join('StudentClass as sc', 'sc.ID', '=', 'cs.StudentClassID')
-            ->when($outsideCampus !== null, fn ($q) => $q->join('Student as st', 'st.id', '=', 'sc.StudentID')
-                ->whereRaw(StudentClass::teachingCampusSql().' <> ?', [$outsideCampus]))
+            ->when($outsideCampus !== null || $packageCampus !== null, fn ($q) => $q->leftJoin('Student as st', 'st.id', '=', 'sc.StudentID'))
+            ->when($outsideCampus !== null, fn ($q) => $q->whereRaw(StudentClass::teachingCampusSql().' <> ?', [$outsideCampus]))
             ->where('sc.StudentID', $studentId)
             ->where('cs.StudentClassID', '!=', $studentClassId)
-            ->when($packageId > 0 && $outsideCampus === null, function ($query) use ($packageId) {
-                // Members of one shared package intentionally represent
-                // parallel subject tracks; the package is the entitlement
-                // boundary. Unrelated courses remain student-slot guarded.
-                $query->where(function ($packageQuery) use ($packageId) {
-                    $packageQuery->whereNull('sc.PackageID')
-                        ->orWhere('sc.PackageID', '!=', $packageId);
-                });
-            })
+            ->when($packageCampus !== null, fn ($q) => $q->where(function ($query) use ($packageId, $packageCampus) {
+                $query->whereNull('sc.PackageID')->orWhere('sc.PackageID', '!=', $packageId)
+                    ->orWhereRaw(StudentClass::teachingCampusSql().' <> ?', [$packageCampus]);
+            }))
             ->when($excludeSessionId !== null, fn ($query) => $query->where('cs.id', '!=', $excludeSessionId))
             ->when($excludeSessionIds !== [], fn ($query) => $query->whereNotIn('cs.id', $excludeSessionIds))
             ->whereDate('cs.SessionDate', $sessionDate)
@@ -290,12 +287,10 @@ class ClassSessionMaterializationService
             ->where('s.student_id', $studentId)
             ->whereDate('s.schedule_date', $sessionDate)
             ->where('s.status', 'scheduled')
-            ->when($packageId > 0 && $outsideCampus === null, function ($query) use ($packageId) {
-                $query->where(function ($packageQuery) use ($packageId) {
-                    $packageQuery->whereNull('sc.PackageID')
-                        ->orWhere('sc.PackageID', '!=', $packageId);
-                });
-            })
+            ->when($packageCampus !== null, fn ($q) => $q->where(function ($query) use ($packageId, $packageCampus) {
+                $query->whereNull('sc.PackageID')->orWhere('sc.PackageID', '!=', $packageId)
+                    ->orWhere('s.branch_id', '!=', $packageCampus);
+            }))
             ->where(function ($query) use ($studentClassId) {
                 $query->whereNull('s.student_course_id')
                     ->orWhere('s.student_course_id', '!=', $studentClassId);

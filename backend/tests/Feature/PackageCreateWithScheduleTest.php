@@ -145,13 +145,21 @@ class PackageCreateWithScheduleTest extends TestCase
                 ['subject_id' => 1, 'teacher_id' => $this->makeTeacher()->id, 'days_of_week' => [1]],
                 ['subject_id' => 2, 'teacher_id' => $teacher->id, 'teaching_campus_id' => 13, 'room_id' => $roomId, 'days_of_week' => [3]],
             ]];
-        $created = $this->postCreate($token, $payload)->assertCreated();
+        $created = $this->postCreate($token, $payload);
+        $this->assertSame(201, $created->status(), $created->getContent());
         $pkg = CoursePackage::findOrFail($created->json('package_id'));
         $members = StudentClass::where('PackageID', $pkg->id)->orderBy('ID')->get();
         $this->assertSame(11, (int) $pkg->campus_id);
         $this->assertNull($members[0]->teaching_campus_id);
         $this->assertSame([13, $roomId], [$members[1]->teachingCampusId(), (int) $members[1]->room_id]);
         $this->assertGreaterThan(0, $this->futurePlanned($members[1]->ID));
+        foreach ([1, 3] as $index => $weekday) {
+            $dates = ClassSession::where('StudentClassID', $members[$index]->ID)->pluck('SessionDate');
+            $this->assertNotEmpty($dates);
+            foreach ($dates as $date) {
+                $this->assertSame($weekday, Carbon::parse($date)->dayOfWeekIso);
+            }
+        }
 
         $payload['student_id'] = $this->makeStudent(11)->id;
         $payload['subjects'][0]['teacher_id'] = $this->makeTeacher()->id;

@@ -134,6 +134,34 @@ class ClassSessionMaterializationServiceTest extends TestCase
         }
     }
 
+    public function test_shared_package_can_overlap_only_at_the_same_teaching_campus(): void
+    {
+        $home = $this->createCourse(1, 1, ['PackageID' => 101]);
+        $partner = $this->createCourse(1, 2, ['PackageID' => 101, 'teaching_campus_id' => 13]);
+        $localSibling = $this->createCourse(1, 3, ['PackageID' => 101]);
+        $service = app(ClassSessionMaterializationService::class);
+        $slot = ['SessionDate' => '2099-09-14', 'StartTime' => '16:00', 'EndTime' => '18:00', 'Status' => 'scheduled'];
+        $service->upsertSlot(['StudentClassID' => $home] + $slot);
+        $this->assertTrue($service->upsertSlot(['StudentClassID' => $localSibling] + $slot)['created']);
+
+        $scheduleDate = '2099-09-15';
+        DB::table('schedules')->insert([
+            'student_id' => 1, 'student_course_id' => $partner, 'teacher_id' => 2, 'branch_id' => 13,
+            'schedule_date' => $scheduleDate, 'day_of_week' => 2, 'subject' => 'synthetic',
+            'start_time' => '16:00', 'end_time' => '18:00', 'duration_hours' => 2, 'class_type' => 'one_on_two',
+            'status' => 'scheduled', 'type' => 'normal', 'deduction' => 0,
+        ]);
+        foreach ([[$partner, $slot['SessionDate']], [$home, $scheduleDate]] as [$courseId, $date]) {
+            try {
+                $service->upsertSlot(['StudentClassID' => $courseId, 'SessionDate' => $date] + $slot);
+                $this->fail('A package member at another campus already occupies this time.');
+            } catch (SlotOccupiedException $exception) {
+                $this->assertSame('student_slot_conflict', $exception->toResponseArray()['code']);
+            }
+            $this->assertFalse(ClassSession::where('StudentClassID', $courseId)->whereDate('SessionDate', $date)->exists());
+        }
+    }
+
     public function test_student_overlap_message_names_the_blocking_subject_and_course(): void
     {
         DB::table('Subject')->insert(['id' => 91001, 'School_id' => 1, 'Grade_no' => 1, 'Subject_Name' => '國文', 'CampusID' => null]);

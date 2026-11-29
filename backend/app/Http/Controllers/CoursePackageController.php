@@ -378,6 +378,8 @@ class CoursePackageController extends Controller
             $membersScheduled = [];
             $poolMembers = [];
             $hostsPartnerCourses = StudentClass::where('teaching_campus_id', $branchId)->exists();
+            $usesPartnerCampus = collect($data['subjects'])->contains(fn ($subject) =>
+                !empty($subject['teaching_campus_id']) && (int) $subject['teaching_campus_id'] !== $branchId);
             $locationMembers = [];
             $packageSlots = [];
             $scController = app(\App\Services\Scheduling\ContractSessionSchedule::class);
@@ -438,6 +440,13 @@ class CoursePackageController extends Controller
 
                 if (!empty($scheduleSlots)) {
                     $hasSchedule = true;
+                    // Count contracts materialize their start date as the first lesson, even off-pattern.
+                    // Default a multi-campus subject to its first selected weekday to avoid inventing a clash.
+                    if ($usesPartnerCampus && !$isMonthly && empty($subjectSpec['start_date'])) {
+                        $today = Carbon::today();
+                        $offsets = array_map(fn ($slot) => ($slot['weekday'] - $today->dayOfWeekIso + 7) % 7, $scheduleSlots);
+                        $startDate = $today->addDays(min($offsets))->toDateString();
+                    }
                     $slots = array_map(fn ($slot) => ['day_of_week' => $slot['weekday'], 'start_time' => $slot['time'],
                         'end_time' => Carbon::parse($slot['time'])->addMinutes(max(30, $durationMinutes))->format('H:i')], $scheduleSlots);
                     // Different subjects can share a group slot, provided the student can attend both at one campus.
