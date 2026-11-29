@@ -98,6 +98,34 @@ class TeachingCampusPartnerTest extends TestCase
         $this->assertSame(0, StudentClass::where('StudentID', $third)->count());
     }
 
+    public static function sharedRoomBookings(): array
+    {
+        return [
+            'full before the second teacher arrives' => [2, '14:00', 409],
+            'two teachers and two students need four seats' => [3, '14:00', 409],
+            'four seats available' => [4, '14:00', 201],
+            'back to back' => [2, '16:00', 201],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('sharedRoomBookings')]
+    public function test_room_capacity_includes_other_teachers_at_the_time_of_the_lesson(int $capacity, string $start, int $expected): void
+    {
+        $roomId = $this->room(self::PARTNER, capacity: $capacity);
+        $seat = ['room_id' => $roomId, 'teaching_campus_id' => self::PARTNER];
+        $this->create($seat + ['teacher_id' => $this->partnerTeacherId])->assertCreated();
+        $result = $this->create($seat + [
+            'teacher_id' => $this->dualTeacherId, 'student_id' => $this->studentAt(self::BILLING),
+            'start_time' => $start, 'session_plan' => [[
+                'session_date' => Carbon::today()->addWeek()->toDateString(), 'start_time' => $start,
+                'kind' => 'future', 'duration_minutes' => 120,
+            ]],
+        ])->assertStatus($expected);
+        if ($expected === 409) {
+            $result->assertJsonPath('conflicts.0.type', 'room_capacity');
+        }
+    }
+
     public function test_create_refuses_a_forged_value(): void
     {
         foreach (['abc', 0, -3, 99999] as $forged) {
@@ -259,6 +287,23 @@ class TeachingCampusPartnerTest extends TestCase
         $this->assertDatabaseHas('schedules', ['id' => $past, 'branch_id' => self::BILLING]);
         $this->update($course, ['teaching_campus_id' => self::BILLING])->assertOk();
         $this->assertDatabaseHas('schedules', ['id' => $future, 'branch_id' => self::BILLING]);
+    }
+
+    public function test_transfer_keeps_the_old_campus_when_an_upcoming_teacher_only_teaches_there(): void
+    {
+        $course = $this->course($this->dualTeacherId);
+        $row = DB::table('schedules')->insertGetId([
+            'student_id' => $course->StudentID, 'student_course_id' => $course->ID,
+            'teacher_id' => $this->homeTeacherId, 'branch_id' => self::BILLING,
+            'status' => 'scheduled', 'type' => 'extra', 'class_type' => 'one_on_one',
+            'schedule_date' => Carbon::today()->addWeek()->toDateString(),
+            'start_time' => '10:00', 'end_time' => '12:00', 'day_of_week' => 1, 'deduction' => 1,
+        ]);
+
+        $this->update($course, ['teaching_campus_id' => self::PARTNER])->assertUnprocessable()
+            ->assertJsonPath('code', 'teaching_campus_teacher_not_bound');
+        $this->assertNull($course->fresh()->teaching_campus_id);
+        $this->assertDatabaseHas('schedules', ['id' => $row, 'branch_id' => self::BILLING]);
     }
 
     public function test_update_refuses_non_partner_forged_teacher_and_room_mismatches(): void

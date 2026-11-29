@@ -6,6 +6,7 @@ use App\Models\StudentClass;
 use App\Services\ScheduleGuardService;
 use App\Services\StaleScheduleExceptionFilter;
 use App\Services\SubstituteScheduleService;
+use App\Support\TeachingCampus;
 use Carbon\Carbon;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Http\Exceptions\HttpResponseException;
@@ -56,6 +57,12 @@ final class TeachingCampusScheduleService
             ];
         }
         foreach ($byTeacher as $teacherId => $slots) {
+            if ($refusal = TeachingCampus::teacherRefusal($teacherId, $campusId)) {
+                throw new HttpResponseException(response()->json([
+                    'code' => 'teaching_campus_teacher_not_bound', 'message' => $refusal,
+                    'errors' => ['teacher_id' => [$refusal]],
+                ], 422));
+            }
             $conflicts = $this->guard->validateOccurrences([
                 'branch_id' => $campusId, 'teacher_id' => $teacherId,
                 'class_type' => $course->ClassType, 'trial_target_class_type' => $course->trial_target_class_type,

@@ -242,14 +242,22 @@ class ScheduleGuardService
             $conflicts[] = $this->withConflictDates($teacherConflict, [$date], $slot);
         }
 
-        $roomOverlaps = $overlaps;
+        $roomOverlaps = [];
         if ($roomId) {
-            $roomEntries = $this->buildTeacherDateOccupancyEntries($teacherId, $branchId, $date,
-                $excludeScheduleId, $excludeStudentId, $excludeCourseId, $startTime, $endTime, $lock, true, $excludeTrialHoldId);
-            $roomOverlaps = array_values(array_filter($roomEntries, fn ($entry) =>
-                $this->timesOverlap($startTime, $endTime, (string) $entry['start_time'], (string) $entry['end_time'])));
+            if ($lock) {
+                $this->loadRoom($roomId, true);
+            }
+            foreach ($this->roomTeachersOnDate($roomId, $date, $teacherId, $lock) as $roomTeacherId) {
+                $entries = $this->buildTeacherDateOccupancyEntries($roomTeacherId, $branchId, $date,
+                    $excludeScheduleId, $excludeStudentId, $excludeCourseId, $startTime, $endTime, $lock, true, $excludeTrialHoldId);
+                foreach ($entries as $entry) {
+                    if ((int) ($entry['room_id'] ?? 0) === $roomId && $this->timesOverlap($startTime, $endTime, $entry['start_time'], $entry['end_time'])) {
+                        $roomOverlaps[] = $entry;
+                    }
+                }
+            }
         }
-        $roomConflict = $this->buildRoomCapacityConflict($roomId, $slot, $roomOverlaps, $lock);
+        $roomConflict = $this->buildRoomCapacityConflict($roomId, $slot, $roomOverlaps, $lock, $teacherId);
         if ($roomConflict) {
             $conflicts[] = $this->withConflictDates($roomConflict, [$date], $slot);
         }
@@ -1544,7 +1552,21 @@ class ScheduleGuardService
      * @param  array<int, array<string, mixed>>  $overlaps
      * @return array<string, mixed>|null
      */
-    private function buildRoomCapacityConflict(?int $roomId, array $slot, array $overlaps, bool $lock = false): ?array
+    /** Contract teachers cover materialized lessons, while dated makeup rows can carry their own teacher. */
+    private function roomTeachersOnDate(int $roomId, string $date, int $proposedTeacher, bool $lock): array
+    {
+        $sessions = DB::table('StudentClass as sc')->join('ClassSession as cs', 'cs.StudentClassID', '=', 'sc.ID')
+            ->where('sc.room_id', $roomId)->where('cs.SessionDate', $date)
+            ->when($lock, fn ($q) => $q->lockForUpdate())->distinct()->pluck('sc.TeacherID');
+        $schedules = DB::table('StudentClass as sc')->join('schedules as s', 's.student_course_id', '=', 'sc.ID')
+            ->where('sc.room_id', $roomId)->where('s.schedule_date', $date)->where('s.status', 'scheduled')
+            ->when($lock, fn ($q) => $q->lockForUpdate())->distinct()->pluck('s.teacher_id');
+
+        return $sessions->merge($schedules)->push($proposedTeacher)->map(fn ($id) => (int) $id)
+            ->filter(fn ($id) => $id > 0)->unique()->sort()->values()->all();
+    }
+
+    private function buildRoomCapacityConflict(?int $roomId, array $slot, array $overlaps, bool $lock = false, ?int $proposedTeacher = null): ?array
     {
         if (!$roomId) {
             return null;
@@ -1561,6 +1583,22 @@ class ScheduleGuardService
             return (int) ($entry['room_id'] ?? 0) === $roomId;
         });
         $currentStudents = $this->countDistinctStudents(array_values($sameRoomOverlaps));
+        if ($proposedTeacher !== null && $sameRoomOverlaps) {
+            // Capacity includes each teacher present at the same moment. Back-to-back classes never share seats.
+            $peak = -1;
+            $starts = array_unique(array_merge([$slot['start_time']], array_column($sameRoomOverlaps, 'start_time')));
+            foreach ($starts as $time) {
+                $time = max($time, $slot['start_time']);
+                $present = array_filter($sameRoomOverlaps, fn ($entry) => $entry['start_time'] <= $time && $time < $entry['end_time']);
+                $students = $this->countDistinctOccupants($present);
+                $teachers = count(array_unique(array_merge([$proposedTeacher], array_column($present, 'room_teacher_id'))));
+                if ($students + $teachers > $peak) {
+                    $peak = $students + $teachers;
+                    $studentCapacity = max(0, $totalCapacity - $teachers);
+                    $currentStudents = $students;
+                }
+            }
+        }
 
         if ($currentStudents >= $studentCapacity) {
             return $this->finalizeCapacityConflict([
@@ -1578,7 +1616,8 @@ class ScheduleGuardService
                     $totalCapacity,
                     $studentCapacity
                 ),
-                ...$this->overlapPayload(array_values($sameRoomOverlaps), $slot['schedule_date'] ?? null),
+                ...$this->overlapPayload(array_values(array_filter($sameRoomOverlaps, fn ($row) =>
+                    $proposedTeacher === null || ($row['room_teacher_id'] ?? null) === $proposedTeacher)), $slot['schedule_date'] ?? null),
             ]);
         }
 
@@ -2105,7 +2144,8 @@ class ScheduleGuardService
         $classSessionCourseIds = [];
         foreach ($classSessions as $row) {
             $courseId = (int) ($row->StudentClassID ?? 0);
-            $occupiesTeacher = ($sessionTeachers[SubstituteScheduleService::occurrenceKey($courseId, $date, (string) $row->StartTime)] ?? $teacherId) === $teacherId;
+            $effectiveTeacher = $sessionTeachers[SubstituteScheduleService::occurrenceKey($courseId, $date, (string) $row->StartTime)] ?? $teacherId;
+            $occupiesTeacher = $effectiveTeacher === $teacherId;
             if ($courseId > 0 && isset($leaveOrRescheduled[$courseId])
                 && (!$includeSubstitutedForRoom || isset($leaveCourses[SubstituteScheduleService::occurrenceKey($courseId, $date, (string) $row->StartTime)]) || $occupiesTeacher)) {
                 continue;
@@ -2137,7 +2177,7 @@ class ScheduleGuardService
                 'room_id' => $row->room_id ? (int) $row->room_id : null,
                 'start_time' => $start,
                 'end_time' => $end,
-            ] + (($row->ClassType ?? '') === 'trial' ? ['trial_target_class_type' => $row->trial_target_class_type ?? null] : []);
+            ] + ($includeSubstitutedForRoom ? ['room_teacher_id' => $effectiveTeacher] : []) + (($row->ClassType ?? '') === 'trial' ? ['trial_target_class_type' => $row->trial_target_class_type ?? null] : []);
             $existingKeys[$courseId . '|' . $start . '|' . $end] = true;
             if ($courseId > 0) {
                 $classSessionCourseIds[$courseId] = true;
@@ -2174,7 +2214,8 @@ class ScheduleGuardService
                 continue;
             }
             $meta = $courseId > 0 ? ($courseMeta[$courseId] ?? null) : null;
-            if (!$this->scheduleRowOccupiesQueriedTeacher($row, $teacherId, $meta, $scheduleTeachers[SubstituteScheduleService::occurrenceKey($courseId, $date, (string) $row->start_time)] ?? $teacherId, $includeSubstitutedForRoom)) {
+            $effectiveTeacher = $scheduleTeachers[SubstituteScheduleService::occurrenceKey($courseId, $date, (string) $row->start_time)] ?? $teacherId;
+            if (!$this->scheduleRowOccupiesQueriedTeacher($row, $teacherId, $meta, $effectiveTeacher, $includeSubstitutedForRoom)) {
                 continue;
             }
             $classType = (string) ($row->class_type ?: ($meta->ClassType ?? 'one_on_one'));
@@ -2193,7 +2234,7 @@ class ScheduleGuardService
                 'room_id' => $roomId,
                 'start_time' => $start,
                 'end_time' => $end,
-            ] + ($classType === 'trial' && $meta ? ['trial_target_class_type' => $meta->trial_target_class_type ?? null] : []);
+            ] + ($includeSubstitutedForRoom ? ['room_teacher_id' => $effectiveTeacher] : []) + ($classType === 'trial' && $meta ? ['trial_target_class_type' => $meta->trial_target_class_type ?? null] : []);
         }
 
         // #3590 item 9 (flag on): a substitute on a makeup occurrence is busy too.
