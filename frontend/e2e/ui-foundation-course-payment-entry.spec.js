@@ -5,6 +5,30 @@ import { LEGACY_FLAG_UNVERIFIED_HELP, REPORT_STATUS_LABELS, REVIEW_REQUIRED_LABE
 import { dismissOverlays } from './fixtures/dismissOverlays.js';
 import { expectCoursePaymentEntryOpensLedgerInPlace, recordCourseLists } from './fixtures/coursePaymentEntry.js';
 
+test('617 paginates by student and keeps the student’s matching courses together', async ({ page }) => {
+  await installCourseLinkMocks(page);
+  const firstPage = Array.from({ length: 50 }, (_, i) => course(8000 + i, 9000 + i, `測試學生${i}`, 'unpaid'));
+  firstPage.push({ ...firstPage[0], id: 7000, subject: '英文' });
+  const seen = [];
+  await page.route('**/api/v1/student-classes?**', route => {
+    const params = new URL(route.request().url()).searchParams;
+    const number = Number(params.get('page'));
+    seen.push([number, params.get('page_by')]);
+    return route.fulfill({ json: { data: number === 1 ? firstPage : [course(6000, 9100, '末頁學生', 'unpaid')],
+      page_by: 'student', total: 51, current_page: number, last_page: 2, per_page: 50 } });
+  });
+  await page.goto('/app-pilot-mount.html?app_page=course-mgmt&branch_id=1');
+  const group = page.locator('.student-group-card').filter({ has: page.getByText('測試學生0', { exact: true }) });
+  await expect(group).toContainText('2 筆進行中');
+  await expect(page.locator('.pagination-info')).toContainText('第 1–50 位學生，共 51 位學生');
+  await page.getByRole('button', { name: /下一頁/ }).click();
+  await expect(page.locator('.student-group-card')).toHaveCount(1);
+  await expect(page.locator('.student-group-card')).toContainText('末頁學生');
+  await expect(page.locator('.pagination-info')).toContainText('第 51–51 位學生，共 51 位學生');
+  expect(seen).toContainEqual([1, 'student']);
+  expect(seen).toContainEqual([2, 'student']);
+});
+
 for (const width of [375, 1280]) {
   test(`in-app577: different receipt amount needs acknowledgement and edits reset it @${width}`, async ({ page }, info) => {
     const writes = [], errors = [];
