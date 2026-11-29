@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\StudentClass;
 use Carbon\Carbon;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
@@ -466,18 +467,23 @@ class SubstituteScheduleService
         if ($lock && (!$branchId || $branchId <= 0)) {
             throw new \InvalidArgumentException('Current makeup occupancy requires a campus');
         }
-        // A rollout at another campus does not add a makeup lookup to this campus's legacy guard.
-        if ($branchId && !\App\Helpers\FeatureFlag::enabled(RescheduleSessionService::OCCURRENCE_V2_FLAG, $branchId)) {
-            return [];
-        }
-        // Each discovery read is CURRENT and covering: hold ownership/index keys,
-        // not unrelated clustered payload rows. Same PDO includes caller writes.
+        // The assignment rollout follows the course owner. A partner can host its lesson
+        // even when the hosting campus has not enabled the rollout for its own students.
+        $localRollout = $branchId && \App\Helpers\FeatureFlag::enabled(RescheduleSessionService::OCCURRENCE_V2_FLAG, $branchId);
         $lrIds = [];
         if ($lock) {
-            $students = DB::table(DB::raw('Student FORCE INDEX (idx_student_campus_name)'))
-                ->where('CampusID', $branchId)->sharedLock()->pluck('id');
-            $courses = DB::table(DB::raw('StudentClass FORCE INDEX (idx_sc_student_id)'))
-                ->whereIn('StudentID', $students)->sharedLock()->pluck('ID');
+            $courses = DB::table(DB::raw('StudentClass FORCE INDEX (sc_teaching_campus_teacher_idx)'))
+                ->where('teaching_campus_id', $branchId)->sharedLock()->pluck('ID');
+            if ($localRollout) {
+                $students = DB::table(DB::raw('Student FORCE INDEX (idx_student_campus_name)'))
+                    ->where('CampusID', $branchId)->sharedLock()->pluck('id');
+                $homeCourses = DB::table(DB::raw('StudentClass FORCE INDEX (idx_sc_student_id)'))
+                    ->whereIn('StudentID', $students)->sharedLock()->pluck('ID');
+                $courses = $courses->merge($homeCourses)->unique();
+            }
+            if ($courses->isEmpty()) {
+                return [];
+            }
             $sessions = DB::table(DB::raw('ClassSession FORCE INDEX (cs_scid_sessiondate_idx)'))
                 ->whereIn('StudentClassID', $courses)->where('SessionDate', $ymd)->sharedLock()->pluck('id');
             $lrIds = DB::table(DB::raw('LearningRecord FORCE INDEX (idx_lr_class_session_teacher)'))
@@ -489,7 +495,7 @@ class SubstituteScheduleService
                 ->join(DB::raw('StudentClass as sc FORCE INDEX (PRIMARY)'), 'sc.ID', '=', 'current_cs.StudentClassID')
                 ->join(DB::raw('Student as st FORCE INDEX (PRIMARY)'), 'st.id', '=', 'sc.StudentID')
                 ->join(DB::raw('schedules as m FORCE INDEX (idx_sched_course_date_time_status)'), 'm.student_course_id', '=', 'sc.ID')
-                ->where('st.CampusID', $branchId)->where('current_cs.SessionDate', $ymd)
+                ->where('current_cs.SessionDate', $ymd)
                 ->where('current_lr.TeacherID', $teacherId)->whereNull('current_lr.VoidedAt')
                 ->where('m.schedule_date', $ymd)->distinct()
             : DB::table('schedules as m')
@@ -512,9 +518,9 @@ class SubstituteScheduleService
             $q->whereRaw('COALESCE(m.student_id, sc.StudentID) <> ?', [$excludeStudentId]);
         }
         if ($branchId) {
-            $q->where('m.branch_id', $branchId);
+            $q->where('m.branch_id', $branchId)->whereRaw(StudentClass::teachingCampusSql().' = ?', [$branchId]);
         }
-        $rows = $q->when($lock, fn ($q) => $q->lockForUpdate())->get([$lock ? DB::raw('STRAIGHT_JOIN m.id') : 'm.id', 'm.schedule_date', 'm.start_time', 'm.end_time', 'm.branch_id', 'm.student_course_id', 'sc.TeacherID as contract_teacher_id',
+        $rows = $q->when($lock, fn ($q) => $q->lockForUpdate())->get([$lock ? DB::raw('STRAIGHT_JOIN m.id') : 'm.id', 'm.schedule_date', 'm.start_time', 'm.end_time', 'm.branch_id', 'm.student_course_id', 'sc.room_id', 'sc.TeacherID as contract_teacher_id',
             DB::raw('COALESCE(m.student_id, sc.StudentID) as student_id'), DB::raw("COALESCE(sc.ClassType, 'one_on_one') as class_type")]);
 
         // A surviving LearningRecord assigns an instructor, but only a live occurrence reserves their time.

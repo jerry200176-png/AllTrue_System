@@ -253,6 +253,25 @@ class ScheduleGuardCrossCampusTest extends TestCase
         $this->assertStringContainsString('（到 ' . $end->format('n/j') . '）', $message);
     }
 
+    public function test_weekly_room_counts_one_teacher_for_a_substituted_lesson(): void
+    {
+        $owner = $this->teacher();
+        $sub = $this->teacher('sub-room@example.test');
+        $new = $this->teacher('new-room@example.test');
+        $date = Carbon::today()->next(Carbon::SUNDAY)->toDateString();
+        $roomId = DB::table('rooms')->insertGetId(['campus_id' => 2, 'name' => 'Four seats', 'capacity' => 4, 'is_active' => true]);
+        $course = $this->course($owner, 1, '原班', extra: ['teaching_campus_id' => 2, 'room_id' => $roomId, 'week' => 7, 'time' => '17:00']);
+        $this->lesson($course, $date, '17:00', '19:00');
+        $row = ['student_id' => $course->StudentID, 'student_course_id' => $course->ID, 'teacher_id' => $owner,
+            'branch_id' => 2, 'schedule_date' => $date, 'day_of_week' => 7, 'start_time' => '17:00', 'end_time' => '19:00',
+            'class_type' => 'one_on_one', 'status' => 'scheduled', 'type' => 'normal', 'deduction' => 0];
+        $anchor = DB::table('schedules')->insertGetId($row);
+        DB::table('schedules')->insert(array_replace($row, ['teacher_id' => $sub, 'original_schedule_id' => $anchor]));
+        $proposal = ['teacher_id' => $new, 'branch_id' => 2, 'room_id' => $roomId,
+            'slots' => [['day_of_week' => 7, 'start_time' => '17:00', 'end_time' => '19:00']]];
+        $this->assertSame([], app(ScheduleGuardService::class)->validateRecurringCourse($proposal));
+    }
+
     public function test_a_substituted_away_lesson_frees_the_contract_teacher_but_busies_the_substitute(): void
     {
         $owner = $this->teacher();

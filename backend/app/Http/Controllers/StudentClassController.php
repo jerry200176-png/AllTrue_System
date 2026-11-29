@@ -1921,6 +1921,14 @@ class StudentClassController extends Controller
         $lockedCourse = StudentClass::query()->whereKey($studentClass->getKey())->lockForUpdate()->firstOrFail();
         // A rolled-back attempt may already have marked the edited Eloquent attributes clean.
         $studentClass = clone $lockedCourse;
+        $newRoomId = (int) (array_key_exists('room_id', $mapped) ? $mapped['room_id'] : $lockedCourse->room_id) ?: null;
+        // Weekly templates reserve seats even without materialized lessons. Different teachers
+        // share this room mutex before the first consistent read establishes the booking snapshot.
+        if ($newRoomId && ($request->has('teaching_campus_id') || ContractSessionSchedule::scheduleFieldsPresentInMapped($mapped)
+            || array_key_exists('trial_target_class_type', $mapped))) {
+            DB::table('rooms')->where('id', $newRoomId)->lockForUpdate()->value('id');
+        }
+
 
         // #5776: the teaching campus (NULL = the student's campus). Only a partner of the student's campus; the
         // teacher and room must then belong to it. NULL and unchanged = every check below runs as before.
@@ -1977,9 +1985,6 @@ class StudentClassController extends Controller
             ? (int) $mapped['TeacherID']
             : $oldTeacherSnapshot;
         $newClassType = (string) ($mapped['ClassType'] ?? $studentClass->getAttribute('ClassType') ?: 'one_on_one');
-        $newRoomId = !empty($mapped['room_id'])
-            ? (int) $mapped['room_id']
-            : ($studentClass->getAttribute('room_id') ? (int) $studentClass->getAttribute('room_id') : null);
         // in-app #489 (#441 again): a course id once landed in TeacherID and was pinned onto past lessons as their teacher.
         // Same rule as the schedule writers: a teacher of a campus the caller manages (super_admin: any campus binding).
         $callerCampusIds = $request->attributes->get('auth_role') === 'super_admin' ? [] : (array) $request->attributes->get('auth_campus_ids', []);

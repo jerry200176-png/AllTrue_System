@@ -163,7 +163,7 @@ class ScheduleGuardCurrentReadTest extends TestCase
             $this->assertSame([], $guard->validateScheduleOccurrence($payload), $kind . ': prove snapshot remains stale');
             $sharedReads = []; $conflicts = $guard->validateScheduleOccurrence($payload, true);
             if ($kind === 'makeup_substitute') {
-                $this->assertCount(4, $sharedReads);
+                $this->assertCount(5, $sharedReads);
                 foreach ($sharedReads as $e) $this->assertStringContainsString('Using index', $reader->select('EXPLAIN '.$e->sql, $e->bindings)[0]->Extra);
             }
             $this->assertSame($roomId ? 'room_capacity' : 'teacher_capacity', $conflicts[0]['type'] ?? null, $kind . ': current read sees conflict');

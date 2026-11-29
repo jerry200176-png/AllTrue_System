@@ -180,6 +180,9 @@ class ScheduleGuardService
         $windowStart = max(Carbon::today()->toDateString(), (string) $startDate);
         $starts = array_unique(array_merge([$windowStart], array_column($templates, 'course_start_date')));
         $dates = array_keys($byDate);
+        foreach (array_keys($byDate) as $date) {
+            $dates[] = Carbon::parse($date)->addWeek()->toDateString();
+        }
         foreach ($starts as $start) {
             $day = Carbon::parse(max($windowStart, (string) $start));
             $dates[] = $day->addDays(($slot['day_of_week'] - $day->dayOfWeekIso + 7) % 7)->toDateString();
@@ -194,6 +197,17 @@ class ScheduleGuardService
             }
             $active = array_values(array_filter($templates, fn ($t) => $t['course_start_date'] <= $date
                 && (!$t['course_end_date'] || $t['course_end_date'] >= $date)));
+            // A dated lesson replaces the contract slot, including the identity of its teacher.
+            $datedEntries = $byDate[$date] ?? [];
+            $represented = [];
+            foreach ($datedEntries as $entry) {
+                $id = $entry['course_id'] ?? $entry['source_id'];
+                if ($id && $entry['room_id'] === $roomId) {
+                    $represented[$id.'|'.$entry['start_time']] = true;
+                }
+            }
+            $active = array_values(array_filter($active, fn ($template) =>
+                !isset($represented[$template['source_id'].'|'.$template['start_time']])));
             $weekly = $this->buildRoomCapacityConflict($roomId, $slot, $active, proposedTeacher: $teacherId);
             if ($weekly) {
                 $openEnded = array_filter($active, fn ($entry) => !$entry['course_end_date']);
@@ -1342,7 +1356,7 @@ class ScheduleGuardService
                 'course_id' => $courseId,
                 'student_id' => (int) ($row->student_id ?? 0),
                 'class_type' => (string) ($row->class_type ?? 'one_on_one'),
-                'room_id' => isset($recurringCourseMeta[$courseId]->room_id) ? (int) $recurringCourseMeta[$courseId]->room_id : null,
+                'room_id' => (int) ($row->room_id ?? $recurringCourseMeta[$courseId]->room_id ?? 0) ?: null,
                 'start_time' => $start,
                 'end_time' => $end,
                 'schedule_date' => $scheduleDate,
@@ -2316,10 +2330,10 @@ class ScheduleGuardService
                 'course_id' => $courseId,
                 'student_id' => (int) $row->student_id,
                 'class_type' => (string) $row->class_type,
-                'room_id' => null,
+                'room_id' => (int) ($row->room_id ?? 0) ?: null,
                 'start_time' => $start,
                 'end_time' => $end,
-            ];
+            ] + ($includeSubstitutedForRoom ? ['room_teacher_id' => $teacherId] : []);
         }
 
         foreach (self::heldTrialHolds($teacherId, $branchId, $date, $date, $excludeTrialHoldId, $lock) as $hold) {

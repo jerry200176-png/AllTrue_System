@@ -19,28 +19,39 @@ class TeachingCampusTransferConcurrencyTest extends TestCase
 
     protected $connectionsToTransact = [];
 
-    public function test_simultaneous_transfers_to_one_teacher_keep_only_the_first_booking(): void
+    public static function competingBookings(): array
+    {
+        return ['same teacher and dated lessons' => [false, 'teacher_capacity'],
+            'different teachers and only weekly templates in one room' => [true, 'room_capacity']];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('competingBookings')]
+    public function test_competing_transfers_keep_only_the_first_booking(bool $weeklyRoom, string $conflict): void
     {
         $director = $this->userAt('A', 11);
         $token = bin2hex(random_bytes(16));
         AuthToken::create(['user_id' => $director, 'token' => $token, 'expires_at' => now()->addDay()]);
         $target = $this->userAt('T', 13);
-        $first = $this->bookedCourse();
-        $second = $this->bookedCourse();
+        $first = $this->bookedCourse($weeklyRoom);
+        $second = $this->bookedCourse($weeklyRoom);
         $originalTeacher = $second->TeacherID;
         $script = base_path('tests/Support/teaching-campus-transfer-worker.php');
-        $payload = ['token' => $token, 'teacher' => $target];
+        $payload = ['token' => $token];
+        if ($weeklyRoom) {
+            $payload['room'] = DB::table('rooms')->insertGetId(['campus_id' => 13, 'name' => 'Concurrent room', 'capacity' => 3, 'is_active' => true]);
+        }
+        $secondTeacher = $weeklyRoom ? $this->userAt('T', 13) : $target;
         $pause = $this->racePause('update `studentclass`');
         $pause['locked'] = false;
         $attempt = $this->raceFile();
         try {
-            $a = $this->raceSpawn($script, $payload + ['course' => $first->ID, 'pause' => $pause]);
+            $a = $this->raceSpawn($script, $payload + ['teacher' => $target, 'course' => $first->ID, 'pause' => $pause]);
             $this->raceAwait($pause['ready']);
-            $b = $this->raceSpawn($script, $payload + ['course' => $second->ID, 'attempt' => $attempt]);
+            $b = $this->raceSpawn($script, $payload + ['teacher' => $secondTeacher, 'course' => $second->ID, 'attempt' => $attempt]);
             $this->raceAwait($attempt);
             touch($pause['release']);
             $this->assertSame(200, $this->raceFinish($a)['status']);
-            $this->assertSame(['status' => 409, 'conflict' => 'teacher_capacity'], $this->raceFinish($b));
+            $this->assertSame(['status' => 409, 'conflict' => $conflict], $this->raceFinish($b));
             $this->assertSame(13, (int) $first->refresh()->teaching_campus_id);
             $this->assertSame($target, (int) $first->TeacherID);
             $this->assertNull($second->refresh()->teaching_campus_id);
@@ -61,7 +72,7 @@ class TeachingCampusTransferConcurrencyTest extends TestCase
         return (int) $user->id;
     }
 
-    private function bookedCourse(): StudentClass
+    private function bookedCourse(bool $weeklyRoom): StudentClass
     {
         $student = Student::create(['name' => 'Synthetic transfer', 'CampusID' => 11,
             'ClassID' => 1, 'enable' => 1, 'MDT' => now(), 'Notify_Token' => '']);
@@ -70,6 +81,10 @@ class TeachingCampusTransferConcurrencyTest extends TestCase
             'SessionCount' => 1, 'SessionDuration' => 60, 'RemainingSessions' => 1, 'UsedSessions' => 0,
             'Rate' => 500, 'TotalHours' => 1, 'Charge' => 500, 'Pay' => 500, 'Paid' => 0, 'Stop' => 0,
             'by1' => 1, 'MDate' => now(), 'StartDate' => now()->toDateString(), 'EndDate' => now()->addMonth()->toDateString()]);
+        if ($weeklyRoom) {
+            $course->update(['week' => 7, 'time' => '14:00']);
+            return $course;
+        }
         DB::table('ClassSession')->insert(['StudentClassID' => $course->ID, 'SessionDate' => now()->addWeek()->toDateString(),
             'StartTime' => '14:00:00', 'EndTime' => '15:00:00', 'Status' => 'scheduled']);
 
