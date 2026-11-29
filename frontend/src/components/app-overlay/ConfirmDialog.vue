@@ -26,9 +26,10 @@ const emit = defineEmits(['update:open', 'confirm']);
         <AlertDialogDescription class="tw:whitespace-pre-line" data-testid="confirm-dialog-message">{{ description }}</AlertDialogDescription>
       </AlertDialogHeader>
       <AlertDialogFooter>
-        <AlertDialogCancel data-testid="confirm-dialog-cancel" :disabled="loading">{{ cancelLabel }}</AlertDialogCancel>
+        <AlertDialogCancel data-testid="confirm-dialog-cancel" class="tw:min-h-11" :disabled="loading">{{ cancelLabel }}</AlertDialogCancel>
         <AlertDialogAction
           data-testid="confirm-dialog-confirm"
+          class="tw:min-h-11"
           :variant="destructive ? 'destructive' : 'default'"
           :disabled="loading"
           :aria-busy="loading || undefined"

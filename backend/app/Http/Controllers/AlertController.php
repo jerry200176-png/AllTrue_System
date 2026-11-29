@@ -387,6 +387,12 @@ class AlertController extends Controller
         // #5721: why 改成不收 would be refused, from the waive endpoint's own checks (WaiveGate, batched over these rows).
         $waiveBlocks = (new \App\Services\Billing\WaiveGate())->refusals($pendingSettlementResults);
 
+        // #5061 (Sentry PHP-LARAVEL-40): the rows below price each monthly course (resolve() / summarize()) from its
+        // period lessons; read every monthly course's lessons once instead of once per row. Same rows, read in memory.
+        $monthlyIds = $allResults->filter(fn ($c) => (string) ($c->ScheduleMode ?? '') === 'date')->keys()->all();
+        $this->monthlyBilling->preloadSessions($monthlyIds);
+        $this->invoiceAmounts->preloadSessions($monthlyIds);
+
         $rows = collect()
             ->merge(
                 $countResults
@@ -539,6 +545,8 @@ class AlertController extends Controller
             })
             ->filter(fn ($row) => ($row['charge'] ?? 0) > 0)
             ->values();
+        $this->monthlyBilling->forgetPreloadedSessions();
+        $this->invoiceAmounts->forgetPreloadedSessions();
 
         $rows = $this->suppressRenewedLowSessionAlerts($rows);
 
@@ -1082,14 +1090,22 @@ class AlertController extends Controller
         $lowCourses = StudentClass::whereIn('ID', $lowSessionIds)->get(['ID', 'StudentID', 'SubjectID']);
         $renewedIds = [];
 
+        // #5061 (Sentry PHP-LARAVEL-2A): one query for the page's student/subject pairs instead of one exists() per
+        // course. Same rule: another course (not this one) of the same student and subject, Stop=0, RemainingSessions > 2.
+        $pairKey = fn ($course) => (int) $course->StudentID . '|' . (int) $course->SubjectID;
+        $activeByPair = [];
+        StudentClass::whereIn('StudentID', $lowCourses->pluck('StudentID')->unique()->values())
+            ->whereIn('SubjectID', $lowCourses->pluck('SubjectID')->unique()->values())
+            ->where('Stop', 0)
+            ->where('RemainingSessions', '>', 2)
+            ->get(['ID', 'StudentID', 'SubjectID'])
+            ->each(function ($candidate) use (&$activeByPair, $pairKey) {
+                $activeByPair[$pairKey($candidate)][] = (int) $candidate->ID;
+            });
+
         foreach ($lowCourses as $lc) {
-            $hasRenewal = StudentClass::where('StudentID', $lc->StudentID)
-                ->where('SubjectID', $lc->SubjectID)
-                ->where('ID', '!=', $lc->ID)
-                ->where('Stop', 0)
-                ->where('RemainingSessions', '>', 2)
-                ->exists();
-            if ($hasRenewal) {
+            $others = array_diff($activeByPair[$pairKey($lc)] ?? [], [(int) $lc->ID]);
+            if ($others !== []) {
                 $renewedIds[$lc->ID] = true;
             }
         }

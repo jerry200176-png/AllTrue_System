@@ -20,6 +20,9 @@ use Illuminate\Support\Facades\Schema;
 final class LearningRecordMutableOwnership
 {
     /** @var list<string> */
+    /** Relation key a read-only list sets to its batch-loaded ClassSession (or null) and unsets after the check (#5061). */
+    public const PRELOADED_SESSION = 'ownershipPreloadedSession';
+
     public const TAUGHT_SESSION_STATUSES = [
         'attended', 'late', 'leave', 'excused', 'completed', 'absent', 'leave_adjusted',
     ];
@@ -357,6 +360,9 @@ final class LearningRecordMutableOwnership
         $sessionId = (int) ($record->getAttribute('ClassSessionID') ?? 0);
         if ($sessionId <= 0) {
             return null;
+        }
+        if ($record->relationLoaded(self::PRELOADED_SESSION)) {
+            return $record->getRelation(self::PRELOADED_SESSION); // #5061: list pages load the page's sessions in one query
         }
         /** @var ClassSession|null $session */
         $session = ClassSession::query()->where('id', $sessionId)->first();

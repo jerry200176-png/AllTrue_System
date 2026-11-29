@@ -114,6 +114,31 @@ class ScheduleGuardCrossCampusTest extends TestCase
         $this->assertSame([], $guard->validateRecurringCourse($payload(7, '12:00')));
     }
 
+    /** TD-100: a one-off clash before a weekly course starts is named first; a date-mode course shows its end date. */
+    public function test_same_campus_capacity_message_names_an_early_clash_and_the_course_end_date(): void
+    {
+        $teacher = $this->teacher();
+        $first = Carbon::today()->next(Carbon::SUNDAY);
+        $weeklyFrom = $first->copy()->addDays(14);
+        $end = $weeklyFrom->copy()->addDays(56);
+        $this->course($teacher, 1, '甲', 'one_on_one', ['week' => 7, 'time' => '10:00', 'StartDate' => $weeklyFrom->toDateString(),
+            'ScheduleMode' => 'date', 'EndDate' => $end->toDateString()]);
+        $this->lesson($this->course($teacher, 1, '丙'), $first->toDateString(), '10:00', '12:00');
+        $mine = $this->course($teacher, 1, '乙');
+
+        $conflicts = app(ScheduleGuardService::class)->validateRecurringCourse([
+            'teacher_id' => $teacher, 'class_type' => 'one_on_one', 'branch_id' => 1,
+            'slots' => [['day_of_week' => 7, 'start_time' => '10:00', 'end_time' => '12:00']],
+            'exclude_student_class_id' => (int) $mine->ID, 'exclude_student_id' => (int) $mine->StudentID,
+            'start_date' => Carbon::today()->toDateString(),
+        ]);
+
+        $this->assertNotSame([], $conflicts);
+        $message = (string) $conflicts[0]['message'];
+        $this->assertStringStartsWith($first->format('n/j') . '，從 ' . $weeklyFrom->format('n/j') . ' 起每週日 10:00–12:00 老師', $message);
+        $this->assertStringContainsString('（到 ' . $end->format('n/j') . '）', $message);
+    }
+
     public function test_a_substituted_away_lesson_frees_the_contract_teacher_but_busies_the_substitute(): void
     {
         $owner = $this->teacher();
