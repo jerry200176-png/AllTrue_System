@@ -2288,7 +2288,9 @@ class LearningRecordController extends Controller
         $backfill = app(LearningRecordBackfillService::class);
         $created = 0;
         // #5061 (Sentry PHP-LARAVEL-4J): one substitute lookup for the records re-synced below, not one per record.
-        // Read before the loop; the loop writes only LearningRecord rows, which the resolver never reads.
+        // Read before the loop. The loop writes only LearningRecord rows; the resolver reads them only for a flag-on makeup
+        // slot (its teacher comes from the slot's latest record), so two duplicate sessions on one makeup slot could differ.
+        // ponytail: rare duplicate case accepted; resolve per row there if it ever matters.
         $substitutes = SubstituteScheduleService::substitutesForOccurrences($sessions
             ->filter(fn ($cs) => $existingBySessionId->has((int) $cs->id))
             ->map(fn ($cs) => self::sessionOccurrence($cs))->filter()->values());
