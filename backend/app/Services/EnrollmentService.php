@@ -533,6 +533,18 @@ class EnrollmentService
         $globalTeacherId = (int) $data['teacher_id'];
         $allowMultiTeacher = !empty($data['allow_multi_teacher']);
         $subjectGroups = $this->groupSessionRowsBySubjectAndTeacher($sessionRows, $globalTeacherId);
+        if ($teachingCampusId !== null) {
+            // #5776 (Codex #5778): every teacher a course will be created for (top-level and per-slot, the same set the
+            // groups persist) must be bound to the teaching campus, not only the top-level one.
+            $effectiveTeacherIds = array_unique(array_merge([$globalTeacherId], array_map(
+                fn ($groupKey) => $this->teacherFromGroupKey((string) $groupKey, $globalTeacherId), array_keys($subjectGroups))));
+            foreach ($effectiveTeacherIds as $effectiveTeacherId) {
+                if ($slotRefusal = TeachingCampus::teacherRefusal((int) $effectiveTeacherId, $teachingCampusId)) {
+                    return response()->json(['message' => $slotRefusal, 'code' => 'teaching_campus_teacher_not_bound',
+                        'errors' => ['teacher_id' => [$slotRefusal]]], 422);
+                }
+            }
+        }
         if ($isManualOccurrence && empty($subjectGroups)) {
             $manualSubject = trim((string) ($data['subject'] ?? 'Math')) ?: 'Math';
             $manualSubjectId = FrontendSubjectIdResolver::resolve($manualSubject);

@@ -3,6 +3,7 @@
 namespace App\Support;
 
 use App\Models\Student;
+use App\Models\StudentClass;
 use App\Models\SystemSetting;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -97,6 +98,32 @@ final class TeachingCampus
         $bound = DB::table('UserCampus')->where('UserID', $teacherId)->where('CampusID', $teachingCampusId)->exists();
 
         return $bound ? null : '所選老師沒有綁定上課分校。沒有變更任何資料。';
+    }
+
+    /**
+     * A successor of $source (renewal, next tutoring period) keeps its teaching campus only while the partner pair and
+     * the teacher's binding still hold; the refusal message otherwise. NULL source: nothing to check.
+     */
+    public static function successorRefusal(StudentClass $source): ?string
+    {
+        $teachingCampusId = (int) ($source->getAttribute('teaching_campus_id') ?? 0);
+        if ($teachingCampusId <= 0) {
+            return null;
+        }
+        $billingCampusId = (int) (DB::table('Student')->where('id', (int) $source->getAttribute('StudentID'))->value('CampusID') ?? 0);
+
+        return !self::arePartners($billingCampusId, $teachingCampusId)
+            ? '上課分校已不是學生所屬分校的合作分校，不能延續到下一期；請先改上課分校。沒有變更任何資料。'
+            : self::teacherRefusal((int) ($source->getAttribute('TeacherID') ?? 0), $teachingCampusId);
+    }
+
+    /** Copy the teaching campus onto a successor (not in $fillable, so payload copies drop it). Call successorRefusal() first. */
+    public static function carry(StudentClass $source, StudentClass $successor): void
+    {
+        $teachingCampusId = (int) ($source->getAttribute('teaching_campus_id') ?? 0);
+        if ($teachingCampusId > 0) {
+            $successor->forceFill(['teaching_campus_id' => $teachingCampusId])->save();
+        }
     }
 
     /** Courses whose stored teaching campus is not (any longer) a partner of the student's campus. */

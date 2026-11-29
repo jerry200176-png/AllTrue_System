@@ -3402,8 +3402,13 @@ class StudentClassController extends Controller
                 'Stop' => 0, 'UsedSessions' => 0, 'SessionCount' => 0,
                 'RemainingSessions' => 0, 'TotalHours' => 0, 'MDate' => now(),
             ]);
+            if ($teachingRefusal = TeachingCampus::successorRefusal($source)) {
+                throw new \Illuminate\Http\Exceptions\HttpResponseException(response()->json(['message' => $teachingRefusal,
+                    'code' => 'teaching_campus_refused', 'errors' => ['teaching_campus_id' => [$teachingRefusal]]], 422));
+            }
             $new = new StudentClass($payload);
             $new->save();
+            TeachingCampus::carry($source, $new); // #5776: the next period is taught where this one is
             $new->setAttribute('scheduling_policy', $manual ? 'manual_occurrence' : 'auto_recurrence');
             $rows = $manual ? [] : ($mode === 'count'
                 ? ContractSessionSchedule::buildSessionsForCount((int) $new->getAttribute('ID'), $firstDate->toDateString(), (int) $data['sessions'], $slots, $duration)

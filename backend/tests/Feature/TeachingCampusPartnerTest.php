@@ -91,6 +91,33 @@ class TeachingCampusPartnerTest extends TestCase
         $this->assertSame(0, StudentClass::where('StudentID', $this->studentId)->count());
     }
 
+    public function test_create_requires_every_slot_teacher_at_the_teaching_campus(): void
+    {
+        $date = Carbon::now()->addDays(7);
+        $this->create([
+            'teacher_id' => $this->partnerTeacherId, 'teaching_campus_id' => self::PARTNER, 'session_plan' => [],
+            'future_dates' => [$date->toDateString()],
+            'day_time_slots' => [['day' => $date->dayOfWeekIso, 'start_time' => '14:00', 'teacher_id' => $this->homeTeacherId]],
+        ])->assertStatus(422)->assertJsonPath('code', 'teaching_campus_teacher_not_bound');
+        $this->assertSame(0, StudentClass::where('StudentID', $this->studentId)->count());
+    }
+
+    // ── renewal (ContractRenewal::purchaseBatch) ──
+
+    public function test_renewal_keeps_the_teaching_campus_and_is_refused_once_the_pair_is_gone(): void
+    {
+        $source = $this->renewableCourse();
+        $this->renew($source)->assertCreated();
+        $renewed = StudentClass::where('StudentID', $source->StudentID)->where('ID', '!=', $source->ID)->firstOrFail();
+        $this->assertSame(self::PARTNER, (int) $renewed->teaching_campus_id);
+
+        $again = $this->renewableCourse();
+        SystemSetting::set(TeachingCampus::SETTING_KEY, json_encode([]));
+        $before = StudentClass::count();
+        $this->renew($again)->assertStatus(422)->assertJsonPath('code', 'teaching_campus_refused');
+        $this->assertSame($before, StudentClass::count(), 'nothing created, nothing silently reset');
+    }
+
     public function test_create_with_the_students_own_campus_stores_null(): void
     {
         $this->create(['teacher_id' => $this->homeTeacherId, 'teaching_campus_id' => self::BILLING])->assertCreated();
@@ -291,6 +318,24 @@ class TeachingCampusPartnerTest extends TestCase
         ], $over);
 
         return $this->auth($this->directorToken)->postJson('/api/v1/class-sessions/batch', $payload);
+    }
+
+    /** A paid count course at its last lesson, taught at the partner campus by a teacher bound there. */
+    private function renewableCourse(): StudentClass
+    {
+        $course = $this->course($this->dualTeacherId);
+        DB::table('StudentClass')->where('ID', $course->ID)->update([
+            'Paid' => 1, 'Charge' => 4000, 'UsedSessions' => 7, 'RemainingSessions' => 1,
+            'week' => Carbon::now()->addDays(14)->dayOfWeekIso, 'time' => '20:00:00', 'teaching_campus_id' => self::PARTNER,
+        ]);
+
+        return $course->fresh();
+    }
+
+    private function renew(StudentClass $course)
+    {
+        return $this->auth($this->directorToken)->postJson("/api/v1/student-classes/{$course->ID}/purchase-batch",
+            ['sessions' => 2, 'start_date' => Carbon::now()->addDays(14)->toDateString(), 'mode' => 'new_purchase']);
     }
 
     private function update(StudentClass $course, array $payload)
