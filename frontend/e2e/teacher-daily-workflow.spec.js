@@ -318,10 +318,21 @@ test('614 teacher opens the selected missing assessment on first entry and can r
   await expect(form).toHaveCount(0);
 });
 
-for (const status of ['attended', 'cancelled']) {
+for (const status of ['attended', 'cancelled', 'already-assessed', 'assessment-inaccessible']) {
   test(`614 overdue task opens its own week and respects current session status: ${status}`, async ({ page }) => {
     await installTeacherWorkbenchMocks(page);
     const date = '2026-11-20';
+    const hasAssessment = ['already-assessed', 'assessment-inaccessible'].includes(status);
+    if (hasAssessment) {
+      await page.route('**/api/v1/learning-records?**', route => {
+        const params = new URL(route.request().url()).searchParams;
+        const exact = params.get('for_conflict_lookup') === '1' && params.get('class_session_id') === '901';
+        if (exact && status === 'assessment-inaccessible') return route.fulfill({ status: 403, json: {} });
+        const record = { id: 309, ClassSessionID: 901, StudentClassID: 201, TeacherID: 9001,
+          student_id: 401, SessionDate: date, Subject: '物理', Status: 'changes_requested', Progress: '已填的物理進度' };
+        return route.fulfill({ json: { data: exact ? [record] : [], current_page: 1, last_page: 1 } });
+      });
+    }
     let checkedSession = false;
     await page.route('**/api/v1/class-sessions?**', async route => {
       const params = new URL(route.request().url()).searchParams;
@@ -333,7 +344,9 @@ for (const status of ['attended', 'cancelled']) {
         id: 901, student_id: 401, student_class_id: 201, branch_id: 1,
         session_date: date, start_time: '09:00', end_time: '10:00',
         student_name: '測試學生', subject_name: '物理',
-        status: isTaskList ? 'attended' : status, learning_record_status: 'missing',
+        status: isTaskList || hasAssessment ? 'attended' : status,
+        learning_record_status: isTarget && hasAssessment ? 'changes_requested' : 'missing',
+        learning_record_id: isTarget && hasAssessment ? 309 : null,
       }], last_page: 1 } });
     });
     await page.goto('/app-pilot-mount.html?app_page=teacher-home&role=teacher&branch_id=1');
@@ -342,7 +355,12 @@ for (const status of ['attended', 'cancelled']) {
     await expect.poll(() => checkedSession).toBe(true);
     await expect(page.locator('.ts-week-label')).toHaveText('11/16 — 11/22');
     const form = page.locator('.lr-modal--learning-form');
-    if (status === 'cancelled') {
+    if (status === 'already-assessed') {
+      await expect(form.getByPlaceholder('紀錄本次上課內容...')).toHaveValue('已填的物理進度');
+    } else if (status === 'assessment-inaccessible') {
+      await expect(page.getByRole('alert').filter({ hasText: '無法開啟所選評量' })).toBeVisible();
+      await expect(form).toHaveCount(0);
+    } else if (status === 'cancelled') {
       await expect(form).toHaveCount(0);
     } else {
       await expect(form.locator('.lr-readonly-field').filter({ hasText: date })).toBeVisible();

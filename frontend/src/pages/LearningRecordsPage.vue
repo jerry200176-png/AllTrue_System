@@ -3445,7 +3445,7 @@ const openFromSchedule = async (ev) => {
   }
 };
 
-const openFromScheduleMaybe = (ev) => {
+const openFromScheduleMaybe = (ev, handoff) => {
   if (ev?.isSubstituted) {
     alert('此堂已由代課老師處理');
     return;
@@ -3456,6 +3456,10 @@ const openFromScheduleMaybe = (ev) => {
   }
   if (!ev?.recordId && ev?.fillLocked) {
     alert(ev.fillLockReason || '上課開始後開放填寫');
+    return;
+  }
+  if (ev?.recordId && handoff) {
+    void openTargetRecord(ev.recordId, handoff.target, handoff.signal);
     return;
   }
   openFromSchedule(ev);
@@ -4681,9 +4685,9 @@ const fetchTargetSessionEvent = async ({ classSessionId, sessionDate, branchId }
 };
 
 // A later handoff or leaving the page invalidates any outstanding lookup.
-let activeSessionTarget = null;
+let activeSessionHandoff = null;
 const openTargetSession = async (target) => {
-  if (target !== activeSessionTarget) return;
+  if (target !== activeSessionHandoff?.target) return;
   const { classSessionId, sessionDate, branchId } = target;
   if (!classSessionId || !sessionDate) return;
   const dateStr = String(sessionDate).slice(0, 10);
@@ -4705,17 +4709,17 @@ const openTargetSession = async (target) => {
   const dayEvents = buildEvents([dateStr]);
   const targetEv = dayEvents.find(ev => ev.classSessionId === Number(classSessionId));
   if (targetEv) {
-    openFromScheduleMaybe(targetEv);
+    openFromScheduleMaybe(targetEv, activeSessionHandoff);
     _pendingTargetSession.value = null;
   } else {
     const fetchedEvent = await fetchTargetSessionEvent({ classSessionId, sessionDate: dateStr, branchId });
-    if (target !== activeSessionTarget) return;
+    if (target !== activeSessionHandoff?.target) return;
     if (fetchedEvent?.skip) {
       _pendingTargetSession.value = null;
       return;
     }
     if (fetchedEvent) {
-      openFromScheduleMaybe(fetchedEvent);
+      openFromScheduleMaybe(fetchedEvent, activeSessionHandoff);
       _pendingTargetSession.value = null;
       return;
     }
@@ -4780,13 +4784,13 @@ watch([initialRecordsLoaded, () => props.targetRecordId, () => props.targetSessi
   const controller = new AbortController();
   onCleanup(() => {
     controller.abort();
-    activeSessionTarget = null;
+    activeSessionHandoff = null;
     _pendingTargetSession.value = null;
   });
   if (recordId) {
     void openTargetRecord(recordId, target, controller.signal);
   } else {
-    activeSessionTarget = target;
+    activeSessionHandoff = { target, signal: controller.signal };
     void openTargetSession(target);
   }
 }, { flush: 'post' });
