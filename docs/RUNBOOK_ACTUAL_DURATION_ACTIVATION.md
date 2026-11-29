@@ -158,6 +158,7 @@ Actions → Actual-Duration Billing Activation (Founder-gated) → Run workflow
 - 已經標記為 `actual_duration` 的課程，扣堂行為立刻回到 `fixed_session`
 - 已經寫入 ledger 的分鐘數**不會**被改寫（那是歷史事實，不是要清理的髒資料）
 - 建課 API 會開始拒絕新的 `actual_duration` 課程
+- **關掉後由 Founder 立刻重算（#3984）**：各課的已上／剩餘堂數不會自己變，要等下次點名。關旗標後先跑 `php artisan sessions:recompute-actual-duration --campus=<分校ID>`（預設只試算，印出課程 ID 與前後堂數，不寫入），確認後加 `--apply` 寫入。重算後一般課回到整堂；補課依 ledger 上的補課標記保留實際分鐘（標記之前寫入的舊列改查課表的補課列）。
 
 如果需要連程式碼一起退掉，走 [`RUNBOOK_ROLLBACK.md`](RUNBOOK_ROLLBACK.md) §3a 的 revert PR 路徑。migration 本身是 additive 的，留著不會影響任何既有行為；**不建議**為了回滾而 drop 欄位（會讓已建立的課程失去契約紀錄）。
 

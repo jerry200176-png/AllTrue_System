@@ -11,6 +11,7 @@ use App\Models\StudentSignIn;
 use App\Support\DeadlockRetry;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 class SessionDeductionService
 {
@@ -390,12 +391,13 @@ class SessionDeductionService
         string $source = 'attendance',
         ?int $createdBy = null,
         ?string $note = null,
-        ?int $minutes = null
+        ?int $minutes = null,
+        ?bool $isMakeup = null
     ): bool {
         // Serialize per-course ledger writes (ledger index is non-unique).
         // Idempotency is net-based: deduct allowed when net<=0; reverse when net>0
         // so undo+re-attend can create a new deduct after a matching reverse.
-        return (bool) DB::transaction(function () use ($studentClassId, $classSessionId, $source, $createdBy, $note, $minutes) {
+        return (bool) DB::transaction(function () use ($studentClassId, $classSessionId, $source, $createdBy, $note, $minutes, $isMakeup) {
             if (StudentClass::query()->where('ID', $studentClassId)->lockForUpdate()->first()?->isTerminalMoneyClosure()) {
                 abort(422, '此課程已結案（確認不收或已退費），堂數不能再變動。');
             }
@@ -414,7 +416,7 @@ class SessionDeductionService
                 'minutes'          => ($minutes !== null && $minutes > 0) ? $minutes : null,
                 'created_by'       => $createdBy,
                 'note'             => $note,
-            ]);
+            ] + self::makeupMarkerColumn($isMakeup));
 
             PackageDeductionService::syncFromStudentClassDeduction(
                 $studentClassId, $classSessionId, 'deduct', $source, $createdBy, $note
@@ -447,17 +449,20 @@ class SessionDeductionService
             }
 
             // #613 A1：還原必須沖回「對應 deduct 當初記錄的分鐘」，否則部分扣堂的淨值會漂移。
+            $isMakeup = null; // #3984: a reverse carries its deduct's makeup marker, so the gated-off recount nets them alike
             if ($minutes === null && $classSessionId && $classSessionId > 0) {
-                $matched = SessionDeductionLedger::query()
+                $matchedRow = SessionDeductionLedger::query()
                     ->where('student_class_id', $studentClassId)
                     ->where('class_session_id', $classSessionId)
                     ->where('event_type', 'deduct')
                     ->orderByDesc('id')
                     ->lockForUpdate() // current read, same reason as sessionLedgerNet (#4939)
-                    ->value('minutes');
+                    ->first();
+                $matched = $matchedRow?->minutes;
                 if ($matched !== null) {
                     $minutes = (int) $matched;
                 }
+                $isMakeup = self::hasMakeupMarkerColumn() ? $matchedRow?->is_makeup : null;
             }
 
             SessionDeductionLedger::create([
@@ -468,7 +473,7 @@ class SessionDeductionService
                 'minutes'          => ($minutes !== null && $minutes > 0) ? $minutes : null,
                 'created_by'       => $createdBy,
                 'note'             => $note,
-            ]);
+            ] + self::makeupMarkerColumn($isMakeup));
 
             PackageDeductionService::syncFromStudentClassDeduction(
                 $studentClassId, $classSessionId, 'reverse', $source, $createdBy, $note
@@ -569,7 +574,12 @@ class SessionDeductionService
                 // #613 A1：是否存在「部分時數」事件（minutes 已記錄且 ≠ 整堂）。
                 // 否 → 完全沿用既有 count-based 邏輯（行為 byte-identical），僅補寫衍生分鐘欄。
                 // 是 → 分鐘為權威，RemainingSessions 改為 ROUND_HALF_UP 衍生顯示值。
-                $hasPartial = SessionDeductionLedger::query()
+                // #3984: an opted-in course whose actual-duration gate is off recounts its minute rows through the makeup
+                // marker (ordinary lessons whole again, makeups keep their minutes); every other course is unchanged.
+                $gatedOff = $sc->isActualDurationBasis() && !self::isActualDurationActive($sc)
+                    ? self::gatedOffMinutes($sc, $today, $perSession)
+                    : null;
+                $hasPartial = $gatedOff !== null ? $gatedOff['has_partial'] : SessionDeductionLedger::query()
                     ->leftJoin('ClassSession as ledger_cs', 'ledger_cs.id', '=', 'session_deduction_ledger.class_session_id')
                     ->where('student_class_id', $studentClassId)
                     ->whereIn('source', ['attendance', 'retro_leave', 'status_adjust', 'duplicate_session'])
@@ -582,7 +592,7 @@ class SessionDeductionService
                     ->exists();
 
                 if ($hasPartial) {
-                    $netMinutes = (int) (SessionDeductionLedger::query()
+                    $netMinutes = $gatedOff !== null ? $gatedOff['net_minutes'] : (int) (SessionDeductionLedger::query()
                         ->leftJoin('ClassSession as ledger_cs', 'ledger_cs.id', '=', 'session_deduction_ledger.class_session_id')
                         ->where('student_class_id', $studentClassId)
                         ->whereIn('source', ['attendance', 'retro_leave', 'status_adjust', 'duplicate_session'])
@@ -666,16 +676,19 @@ class SessionDeductionService
             // #613 A1：補課只覆蓋部分時數時，扣除該補課實際分鐘（否則 null＝整堂）。
             // RFC 非標準時長：actual_duration 課程則每堂都依實際時長扣分鐘。
             $partialMinutes = self::resolvePartialDeductionMinutes($sc, $resolvedClassSessionId);
+            // #3984: record on the row whether this lesson is a makeup, for recounts after the extra row is gone.
+            $isMakeup = self::makeupMarker($sc, $resolvedClassSessionId);
 
             $deducted = false;
-            DB::transaction(function () use ($sc, $signIn, $resolvedClassSessionId, $partialMinutes, &$deducted) {
+            DB::transaction(function () use ($sc, $signIn, $resolvedClassSessionId, $partialMinutes, $isMakeup, &$deducted) {
                 $wrote = self::deductForSession(
                     $sc->ID,
                     $resolvedClassSessionId > 0 ? $resolvedClassSessionId : null,
                     'attendance',
                     null,
                     null,
-                    $partialMinutes
+                    $partialMinutes,
+                    $isMakeup
                 );
 
                 if ($signIn) {
@@ -810,15 +823,7 @@ class SessionDeductionService
             return null;
         }
 
-        $csStart  = substr((string) $cs->StartTime, 0, 5);
-        $isMakeup = Schedule::query()
-            ->where('student_course_id', (int) $sc->getKey())
-            ->whereDate('schedule_date', $cs->SessionDate)
-            ->where('type', 'extra')
-            ->where('status', '!=', Schedule::STATUS_SUPERSEDED)
-            ->get(['start_time'])
-            ->contains(fn ($r) => substr((string) $r->start_time, 0, 5) === $csStart);
-        if (!$isMakeup) {
+        if (!self::isMakeupSlot((int) $sc->getKey(), $cs->SessionDate, $cs->StartTime)) {
             return null;
         }
 
@@ -832,6 +837,82 @@ class SessionDeductionService
         }
 
         return $mins; // 短於或長於契約時長的補課 → 實際分鐘
+    }
+
+    /** #613 makeup test: a live (not superseded) `schedules.type='extra'` row of this course at the lesson's date and HH:MM. */
+    private static function isMakeupSlot(int $courseId, $sessionDate, $startTime): bool
+    {
+        $start = substr((string) $startTime, 0, 5);
+
+        return Schedule::query()
+            ->where('student_course_id', $courseId)
+            ->whereDate('schedule_date', $sessionDate)
+            ->where('type', 'extra')
+            ->where('status', '!=', Schedule::STATUS_SUPERSEDED)
+            ->get(['start_time'])
+            ->contains(fn ($r) => substr((string) $r->start_time, 0, 5) === $start);
+    }
+
+    /** #3984: the marker an attendance deduct records; null when the lesson cannot be read (the recount falls back). */
+    private static function makeupMarker(StudentClass $sc, int $classSessionId): ?bool
+    {
+        $cs = $classSessionId > 0 ? ClassSession::query()->find($classSessionId) : null;
+        if (!$cs || empty($cs->StartTime) || empty($cs->SessionDate)) {
+            return null;
+        }
+
+        return self::isMakeupSlot((int) $sc->getKey(), $cs->SessionDate, $cs->StartTime);
+    }
+
+    private static function hasMakeupMarkerColumn(): bool
+    {
+        static $has = null;
+
+        return $has ??= Schema::hasColumn('session_deduction_ledger', 'is_makeup');
+    }
+
+    /** @return array<string, bool|null> the marker column for a ledger insert; nothing before the migration has run */
+    private static function makeupMarkerColumn(?bool $isMakeup): array
+    {
+        return self::hasMakeupMarkerColumn() ? ['is_makeup' => $isMakeup] : [];
+    }
+
+    /**
+     * #3984 gated-off recount for an opted-in course: the same in-scope ledger rows as recomputeCounters(), but a minute
+     * row counts its minutes only when its lesson was a makeup (#613); an ordinary lesson deducted by actual duration
+     * counts one whole lesson again. The row's is_makeup marker decides; a row without one (written before the column)
+     * falls back to the schedules lookup at its lesson's slot.
+     *
+     * @return array{has_partial: bool, net_minutes: int}
+     */
+    private static function gatedOffMinutes(StudentClass $sc, string $today, int $perSession): array
+    {
+        $marker = self::hasMakeupMarkerColumn() ? ['session_deduction_ledger.is_makeup'] : [];
+        $rows = SessionDeductionLedger::query()
+            ->leftJoin('ClassSession as ledger_cs', 'ledger_cs.id', '=', 'session_deduction_ledger.class_session_id')
+            ->where('student_class_id', (int) $sc->ID)
+            ->whereIn('source', ['attendance', 'retro_leave', 'status_adjust', 'duplicate_session'])
+            ->where(function ($query) use ($today) {
+                $query->whereNull('ledger_cs.id')
+                    ->orWhereDate('ledger_cs.SessionDate', '<=', $today);
+            })
+            ->get(['session_deduction_ledger.event_type', 'session_deduction_ledger.minutes', ...$marker,
+                'ledger_cs.SessionDate as lesson_date', 'ledger_cs.StartTime as lesson_start']);
+        $hasPartial = false;
+        $net = 0;
+        foreach ($rows as $row) {
+            $minutes = $row->minutes !== null ? (int) $row->minutes : null;
+            if ($minutes !== null) {
+                $isMakeup = $row->is_makeup ?? ($row->lesson_date
+                    ? self::isMakeupSlot((int) $sc->ID, $row->lesson_date, $row->lesson_start)
+                    : false);
+                $minutes = $isMakeup ? $minutes : null;
+            }
+            $hasPartial = $hasPartial || ($minutes !== null && $minutes !== $perSession);
+            $net += ($row->event_type === 'deduct' ? 1 : -1) * ($minutes ?? $perSession);
+        }
+
+        return ['has_partial' => $hasPartial, 'net_minutes' => $net];
     }
 
     /** StartTime/EndTime（HH:MM[:SS]）換算分鐘，處理跨午夜（沿用 StudentClassController 慣例）。 */

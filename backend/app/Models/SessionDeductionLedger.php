@@ -6,10 +6,13 @@ use Illuminate\Database\Eloquent\Model;
 
 /**
  * @property int|string|null $net Optional projection/aggregate attribute; no schema change.
+ * @property bool|null $is_makeup #3984: the deducted lesson was a makeup; null = written before the column (unknown)
  */
 class SessionDeductionLedger extends Model
 {
     protected $table = 'session_deduction_ledger';
+
+    protected $casts = ['is_makeup' => 'boolean'];
 
     protected $fillable = [
         'student_class_id',
@@ -17,6 +20,7 @@ class SessionDeductionLedger extends Model
         'event_type',
         'source',
         'minutes',
+        'is_makeup',
         'created_by',
         'note',
     ];
