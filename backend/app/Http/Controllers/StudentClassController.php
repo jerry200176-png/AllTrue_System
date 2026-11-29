@@ -2359,6 +2359,11 @@ class StudentClassController extends Controller
         // fields are the contract source of truth. Future ClassSession rows may
         // be sparse near the end of a course (e.g. only one Wednesday remains),
         // so reverse-reconciling from them would erase newly edited weekdays.
+        // Pricing depends on the stored weekday durations even when every remaining
+        // lesson on a weekday is an exception and cannot reconstruct that standard.
+        $hourlyPriceEdit = isset($mapped['Rate']) && $studentClass->rate_unit === 'hour'
+            && $studentClass->ScheduleMode === 'count' && !$sessionCountTouched
+            && ContractSessionSchedule::normalizeDateString($studentClass->StartDate) === $previousStartDate;
         if ($scheduleFieldsPresent) {
             $unalignedFuture = $this->contractSchedule->countUnalignedFutureContractSessions($studentClass);
             $sessionSync['unaligned_future_sessions'] = $unalignedFuture;
@@ -2383,7 +2388,7 @@ class StudentClassController extends Controller
                     $sessionSync['warning'] = "有 {$statusLockedFuture} 筆未來堂次因狀態鎖定未更新時間，課程主檔已儲存新時段但這些堂次仍為舊時段，請檢查堂次狀態。";
                 }
             }
-        } elseif ((string) ($studentClass->scheduling_policy ?? 'auto_recurrence') !== ManualSessionBookingService::POLICY) {
+        } elseif (!$hourlyPriceEdit && (string) ($studentClass->scheduling_policy ?? 'auto_recurrence') !== ManualSessionBookingService::POLICY) {
             $this->contractSchedule->reconcileWeekTimeFieldsFromSessions($studentClass);
         }
 
