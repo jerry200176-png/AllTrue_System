@@ -45,6 +45,12 @@ class AttachAuthUser
                 if (!$user) {
                     return response()->json(['message' => 'Invalid user'], 401);
                 }
+                // A suspended or inactive account cannot log in (AuthController), so its older tokens must not keep working
+                // either (#888 access review): suspending someone used to leave their sessions alive for up to 7 days.
+                if (in_array((string) ($user->status ?? ''), ['inactive', 'suspended'], true)) {
+                    AuthToken::revokeAllForUser((int) $user->id);
+                    return response()->json(['message' => 'Account disabled'], 401);
+                }
 
                 $authorizer = app(StaffCapabilityAuthorizer::class);
                 if ($user->type !== 'S' && $authorizer->enabled()) {
