@@ -16,6 +16,9 @@ use App\Services\SessionDeductionService;
 use App\Services\SharedPackagePlanningService;
 use App\Models\UserCampus;
 use App\Support\DeadlockRetry;
+use App\Support\TeachingCampus;
+use App\Services\ScheduleGuardService;
+use Illuminate\Http\Exceptions\HttpResponseException;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -257,6 +260,8 @@ class CoursePackageController extends Controller
             'subjects.*.subject_id'      => 'nullable|integer',
             'subjects.*.subject_name'    => 'nullable|string|max:64',
             'subjects.*.teacher_id'      => 'required|integer',
+            'subjects.*.teaching_campus_id' => 'nullable|integer|min:1',
+            'subjects.*.room_id' => 'nullable|integer|exists:rooms,id',
             'subjects.*.start_date'      => 'nullable|date',
             'subjects.*.confirmed_dates'   => 'nullable|array',
             'subjects.*.confirmed_dates.*' => 'date',
@@ -319,7 +324,7 @@ class CoursePackageController extends Controller
         $campusIds = $role === 'super_admin' ? [] : $request->attributes->get('auth_campus_ids', []);
         $branchId = (int) $data['branch_id'];
 
-        if ($role !== 'super_admin' && !empty($campusIds) && !in_array($branchId, $campusIds, true)) {
+        if ($role !== 'super_admin' && !in_array($branchId, $campusIds, true)) {
             return response()->json(['message' => 'Forbidden'], 403);
         }
 
@@ -339,7 +344,18 @@ class CoursePackageController extends Controller
             ], 422);
         }
 
-        return DB::transaction(function () use ($data, $branchId, $isMonthly, $totalSessions, $pkgEndDate) {
+        return DB::transaction(function () use ($data, $branchId, $isMonthly, $totalSessions, $pkgEndDate, $role) {
+            $owner = Student::whereKey($data['student_id'])->lockForUpdate()->value('CampusID');
+            if ((int) $owner !== $branchId || !$owner) {
+                return response()->json(['message' => '學生不屬於該分校'], 422);
+            }
+            $subjects = collect($data['subjects']);
+            DB::table('User')->whereIn('id', $subjects->pluck('teacher_id')->unique())
+                ->orderBy('id')->lockForUpdate()->get(['id']);
+            $rooms = $subjects->pluck('room_id')->filter()->unique();
+            if ($rooms->isNotEmpty()) {
+                DB::table('rooms')->whereIn('id', $rooms)->orderBy('id')->lockForUpdate()->get(['id']);
+            }
             $pkg = CoursePackage::create([
                 'student_id'         => (int) $data['student_id'],
                 'campus_id'          => $branchId,
@@ -361,12 +377,21 @@ class CoursePackageController extends Controller
             $createdMembers = [];
             $membersScheduled = [];
             $poolMembers = [];
+            $locationMembers = [];
             $scController = app(\App\Services\Scheduling\ContractSessionSchedule::class);
             $materializer = app(ClassSessionMaterializationService::class);
 
             foreach ($data['subjects'] as $subjectSpec) {
                 $subjectId = (int) $subjectSpec['subject_id'];
                 $teacherId = (int) $subjectSpec['teacher_id'];
+                [$teachingCampus, $refusal] = TeachingCampus::requested($subjectSpec['teaching_campus_id'] ?? null, $branchId, $role);
+                $roomId = isset($subjectSpec['room_id']) ? (int) $subjectSpec['room_id'] : null;
+                $location = $teachingCampus ?? $branchId;
+                $refusal ??= $teachingCampus ? TeachingCampus::teacherRefusal($teacherId, $location) : null;
+                $refusal ??= TeachingCampus::roomRefusal($roomId, $location);
+                if ($refusal) {
+                    throw new HttpResponseException(response()->json(['message' => $refusal], 422));
+                }
                 $durationHours = (float) ($subjectSpec['duration_hours'] ?? 2);
                 $durationMinutes = (int) round($durationHours * 60);
 
@@ -411,13 +436,25 @@ class CoursePackageController extends Controller
 
                 if (!empty($scheduleSlots)) {
                     $hasSchedule = true;
-                    $cross = app(\App\Services\ScheduleGuardService::class)->crossCampusWeeklyConflict($teacherId, $branchId,
-                        array_map(fn ($slot) => ['day_of_week' => $slot['weekday'], 'start_time' => $slot['time'],
-                            'end_time' => Carbon::parse($slot['time'])->addMinutes(max(30, $durationMinutes))->format('H:i')], $scheduleSlots),
-                        (int) $data['student_id'], $startDate, $isMonthly ? $pkgEndDate : null);
-                    if ($cross) {
-                        // Rolls back the package and the subjects created so far.
-                        throw new \Illuminate\Http\Exceptions\HttpResponseException(\App\Services\ScheduleGuardService::crossCampusResponse($cross));
+                    $slots = array_map(fn ($slot) => ['day_of_week' => $slot['weekday'], 'start_time' => $slot['time'],
+                        'end_time' => Carbon::parse($slot['time'])->addMinutes(max(30, $durationMinutes))->format('H:i')], $scheduleSlots);
+                    $guard = app(ScheduleGuardService::class);
+                    if ($teachingCampus || $roomId) {
+                        $conflicts = $guard->validateRecurringCourse([
+                            'teacher_id' => $teacherId, 'branch_id' => $location, 'room_id' => $roomId,
+                            'class_type' => $data['class_type'] ?? 'one_on_one', 'slots' => $slots,
+                            'exclude_student_id' => (int) $data['student_id'], 'start_date' => $startDate,
+                            'end_date' => $isMonthly ? $pkgEndDate : null,
+                        ]);
+                        if ($conflicts) {
+                            throw new HttpResponseException(response()->json(['message' => $conflicts[0]['message'], 'conflicts' => $conflicts], 409));
+                        }
+                    } else {
+                        $cross = $guard->crossCampusWeeklyConflict($teacherId, $branchId, $slots,
+                            (int) $data['student_id'], $startDate, $isMonthly ? $pkgEndDate : null);
+                        if ($cross) {
+                            throw new HttpResponseException(ScheduleGuardService::crossCampusResponse($cross));
+                        }
                     }
                     if (count($scheduleSlots) === 1) {
                         $scheduleFields['week'] = $scheduleSlots[0]['weekday'];
@@ -440,7 +477,7 @@ class CoursePackageController extends Controller
                     'Period'            => 4,
                     'StartDate'         => $startDate,
                     'TotalHours'        => 0,
-                    'room_id'           => null,
+                    'room_id'           => $roomId,
                     'ScheduleMode'      => $isMonthly ? 'date' : 'count',
                     'SessionCount'      => $totalSessions,
                     'RemainingSessions' => $totalSessions,
@@ -464,7 +501,12 @@ class CoursePackageController extends Controller
                 }
                 $createPayload = array_merge($createPayload, $scheduleFields);
 
-                $sc = StudentClass::create($createPayload);
+                $sc = new StudentClass($createPayload);
+                $sc->forceFill(['teaching_campus_id' => $teachingCampus])->save();
+
+                if ($teachingCampus || $roomId) {
+                    $locationMembers[] = $sc;
+                }
 
                 $confirmedDates = $subjectSpec['confirmed_dates'] ?? [];
                 foreach ($confirmedDates as $cDate) {
@@ -536,6 +578,22 @@ class CoursePackageController extends Controller
 
             if ($poolMembers !== []) {
                 $scController->fillSharedPool($pkg->fresh(), $poolMembers, $totalSessions);
+            }
+            foreach ($locationMembers as $course) {
+                $now = Carbon::now();
+                $slots = ClassSession::where('StudentClassID', $course->ID)->where('Status', 'scheduled')
+                    ->where(fn ($q) => $q->where('SessionDate', '>', $now->toDateString())
+                        ->orWhere(fn ($q) => $q->where('SessionDate', $now->toDateString())->where('StartTime', '>=', $now->toTimeString())))
+                    ->toBase()->get(['SessionDate as date', 'StartTime as start_time', 'EndTime as end_time'])
+                    ->map(fn ($slot) => (array) $slot);
+                $conflicts = app(ScheduleGuardService::class)->validateOccurrences([
+                    'teacher_id' => $course->TeacherID, 'branch_id' => $course->teachingCampusId(), 'room_id' => $course->room_id,
+                    'class_type' => $course->ClassType, 'exclude_course_id' => $course->ID,
+                    'exclude_student_id' => $course->StudentID,
+                ], $slots, true, true);
+                if ($conflicts) {
+                    throw new HttpResponseException(response()->json(['message' => $conflicts[0]['message'], 'conflicts' => $conflicts], 409));
+                }
             }
             // 統計補排後實際 ClassSession 數量與首堂日期
             foreach ($membersScheduled as &$ms) {

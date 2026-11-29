@@ -133,6 +133,41 @@ class PackageCreateWithScheduleTest extends TestCase
         $this->assertSame([3, 3], $members->map(fn ($m) => $this->futurePlanned($m->ID))->all());
     }
 
+    public function test_partner_subject_is_taught_at_its_room_and_package_remains_owned_by_billing_campus(): void
+    {
+        $this->seedSubjects();
+        $token = $this->createDirectorToken([11]);
+        $teacher = $this->makeTeacher();
+        UserCampus::create(['CampusID' => 13, 'UserID' => $teacher->id, 'Approved' => 1]);
+        $roomId = DB::table('rooms')->insertGetId(['name' => 'Partner room', 'campus_id' => 13, 'capacity' => 4, 'is_active' => true]);
+        $payload = ['student_id' => $this->makeStudent(11)->id, 'branch_id' => 11, 'name' => 'Two locations',
+            'total_sessions' => 4, 'rate' => 500, 'class_type' => 'one_on_one', 'subjects' => [
+                ['subject_id' => 1, 'teacher_id' => $this->makeTeacher()->id, 'days_of_week' => [1]],
+                ['subject_id' => 2, 'teacher_id' => $teacher->id, 'teaching_campus_id' => 13, 'room_id' => $roomId, 'days_of_week' => [3]],
+            ]];
+        $created = $this->postCreate($token, $payload)->assertCreated();
+        $pkg = CoursePackage::findOrFail($created->json('package_id'));
+        $members = StudentClass::where('PackageID', $pkg->id)->orderBy('ID')->get();
+        $this->assertSame(11, (int) $pkg->campus_id);
+        $this->assertNull($members[0]->teaching_campus_id);
+        $this->assertSame([13, $roomId], [$members[1]->teachingCampusId(), (int) $members[1]->room_id]);
+        $this->assertGreaterThan(0, $this->futurePlanned($members[1]->ID));
+
+        $payload['student_id'] = $this->makeStudent(11)->id;
+        $payload['subjects'][0]['teacher_id'] = $this->makeTeacher()->id;
+        $wrongRoom = DB::table('rooms')->insertGetId(['name' => 'Billing room', 'campus_id' => 11, 'capacity' => 4, 'is_active' => true]);
+        $badRoom = $payload;
+        $badRoom['subjects'][1]['room_id'] = $wrongRoom;
+        $this->postCreate($token, $badRoom)->assertUnprocessable();
+        $badTeacher = $payload;
+        $badTeacher['subjects'][1]['teacher_id'] = $this->makeTeacher()->id;
+        $this->postCreate($token, $badTeacher)->assertUnprocessable();
+        $this->assertSame(0, CoursePackage::where('student_id', $payload['student_id'])->count());
+        $this->postCreate($token, $payload)->assertConflict()->assertJsonPath('conflicts.0.type', 'teacher_capacity');
+        $this->assertSame(0, CoursePackage::where('student_id', $payload['student_id'])->count());
+        $this->assertSame(0, StudentClass::where('StudentID', $payload['student_id'])->count());
+    }
+
     /** Each member's scheduled dates, all members together in date order. */
     private function plannedDates($members): array
     {
