@@ -33,7 +33,7 @@ Column baseline from `Schema::getColumnListing()` (2026-08-08), reconciled with 
   - `parent_binding_attempts`: pruned after **90 days**.
   - Soft-deleted `chat_messages`: body & attachments scrubbed on both `local` and `public` disks after **30 days** (preserving 「已刪除」 placeholder row).
 - **Student & financial records**: Financial records retained for statutory accounting requirements; student hard-delete purge cleans all 7 satellite PII tables (`#5736`). Two-year inactive student de-identification dry-run currently shows `0` eligible rows until `2027-10` (see [`docs/REF_PRIVACY_DATA_INVENTORY.md`](../REF_PRIVACY_DATA_INVENTORY.md)).
-- **Remaining gap (tracked honestly)**: Legacy pre-2026-11-28 attachments on `public` disk remain readable via fallback until a future maintenance migration moves them to `local` disk; free-text columns (`Student.notes`, `StudentClass.Memo`, `chat_messages.body`) rely on campus/role RBAC rather than content scanning.
+- **Remaining gap (tracked honestly)**: Legacy pre-2026-11-28 bug/chat attachments on `public` disk remain readable via fallback until migrated to `local` disk; `User.AvatarUrl` remains on `public` disk (via `PublicAvatarUrl::forBrowser()`); free-text columns (`Student.notes`, `StudentClass.Memo`, `chat_messages.body`) rely on campus/role RBAC rather than content scanning.
 
 ## 3. Test data & production dump boundary
 
