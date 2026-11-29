@@ -139,6 +139,7 @@ class ClassSessionBeforeContractStartTest extends TestCase
         $mine = $this->course($student->id, '2026-10-04');
         $theirs = $this->course($student->id, '2026-10-04');
         DB::table('StudentClass')->where('ID', $mine->ID)->update(['TeacherID' => $user->id]);
+        DB::table('StudentClass')->where('ID', $theirs->ID)->update(['TeacherID' => $user->id + 1000]);
 
         $res = $this->withHeaders(['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'])
             ->postJson('/api/v1/student-classes/session-dates', [
