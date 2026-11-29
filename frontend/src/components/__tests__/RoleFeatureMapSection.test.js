@@ -8,7 +8,7 @@ describe('RoleFeatureMapSection component', () => {
     expect(wrapper.text()).toContain('主任功能指南');
     expect(wrapper.text()).toContain('26');
     expect(wrapper.text()).toContain('常用高頻 (14)');
-    expect(wrapper.text()).toContain('進階工具 (11)');
+    expect(wrapper.text()).toContain('進階工具 (12)');
 
     const pages = wrapper.findAll('.rfm-card').map(c => c.attributes('data-page'));
     expect(pages).toHaveLength(26);
@@ -50,7 +50,7 @@ describe('RoleFeatureMapSection component', () => {
     expect(wrapper.findAll('.rfm-card')).toHaveLength(14);
 
     await wrapper.find('[data-testid="filter-advanced"]').trigger('click');
-    expect(wrapper.findAll('.rfm-card')).toHaveLength(11);
+    expect(wrapper.findAll('.rfm-card')).toHaveLength(12);
 
     const input = wrapper.find('.search-input');
     await input.setValue('兼職');
