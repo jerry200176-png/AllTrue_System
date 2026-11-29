@@ -127,6 +127,9 @@ final class SettledPackageRetirementStrategy
         }
 
         $rows = fn (Builder $query, int $limit) => $query->when($lock, fn (Builder $q) => $q->lockForUpdate())->limit($limit)->get();
+        // Member courses (ID order) before the package, the order every other package+course writer uses (TD-104).
+        $members = $rows(DB::table('StudentClass')->where('PackageID', $parameters['package_id'])->orderBy('ID')
+            ->select('ID', 'StudentID', 'PackageID', 'Stop', 'closed_reason', 'Charge', 'Paid', 'PayDate', 'RemainingSessions', 'MDate'), 2);
         $package = $rows(DB::table('course_packages')->where('id', $parameters['package_id'])->where('campus_id', $parameters['campus_id'])
             ->select('id', 'campus_id', 'student_id', 'billing_mode', 'stop', 'closed_reason', 'paid', 'paid_at',
                 'total_sessions', 'used_sessions', 'remaining_sessions', 'updated_at'), 1)->first();
@@ -134,8 +137,6 @@ final class SettledPackageRetirementStrategy
             throw new DomainException('package_not_exhausted_and_paid');
         }
 
-        $members = $rows(DB::table('StudentClass')->where('PackageID', $package->id)->orderBy('ID')
-            ->select('ID', 'StudentID', 'PackageID', 'Stop', 'closed_reason', 'Charge', 'Paid', 'PayDate', 'RemainingSessions', 'MDate'), 2);
         $member = $members->first();
         if ($members->count() !== 1 || (int) $member->ID !== $parameters['course_id'] || (int) $member->StudentID !== (int) $package->student_id
             || (int) $member->Stop !== 1 || $member->closed_reason !== 'settled') {
