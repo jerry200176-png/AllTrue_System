@@ -4,7 +4,6 @@ namespace App\Services;
 
 use App\Models\ClassSession;
 use App\Models\Notification;
-use App\Models\Schedule;
 use App\Models\Student;
 use App\Models\StudentClass;
 use App\Models\UserCampus;
@@ -366,10 +365,6 @@ class SubstituteService
      */
     private function applyGuardLiveRowRules(int $teacherId, string $ymd, array $excludeScheduleIds, iterable $sessionRows, iterable $scheduleRows): array
     {
-        // ponytail: guard frees by course+date only; we also match start time so a same-day
-        // rescheduled-TO session stays busy (StaleScheduleExceptionBusyTest second-reschedule, R114).
-        // Only the LATEST schedules row per course+time decides: a lesson moved away and later moved back
-        // has an old rescheduled marker but a newer scheduled row, and must stay busy.
         // One query: schedules LEFT JOIN StudentClass also yields the Stop flag (no separate lookup).
         $rowsQuery = DB::table('schedules')
             ->leftJoin('StudentClass as sc_stop', 'sc_stop.ID', '=', 'schedules.student_course_id')
@@ -379,29 +374,20 @@ class SubstituteService
         if (!empty($excludeScheduleIds)) {
             $rowsQuery->whereNotIn('schedules.id', $excludeScheduleIds);
         }
-        $latest = [];
-        $stopped = [];
-        foreach ($rowsQuery->orderBy('schedules.id')->get(['schedules.id', 'schedules.student_course_id', 'schedules.start_time', 'schedules.status', 'sc_stop.Stop']) as $f) {
-            if ((int) $f->Stop === 1) {
-                $stopped[(int) $f->student_course_id] = true;
-            }
-            if ((string) $f->status === Schedule::STATUS_SUPERSEDED) {
-                continue; // retired rows must not overwrite a leave/rescheduled marker
-            }
-            $latest[(int) $f->student_course_id . '|' . $this->hhmm($f->start_time)] = (string) $f->status;
-        }
-        $freed = array_filter($latest, fn ($status) => in_array($status, ['leave', 'rescheduled'], true));
+        $rows = $rowsQuery->get(['schedules.id', 'schedules.student_course_id', 'schedules.start_time', 'schedules.status', 'sc_stop.Stop']);
+        $stopped = $rows->where('Stop', 1)->pluck('student_course_id')->flip()->all();
+        $freed = SubstituteScheduleService::freedOccurrences($rows, $ymd);
 
         // Planned (schedules) rows of stopped courses never occupy a slot, same as their sessions.
 
         $sessions = collect($sessionRows)
-            ->reject(fn ($r) => isset($freed[(int) $r->course_id . '|' . $this->hhmm($r->start_time)]))
+            ->reject(fn ($r) => isset($freed[SubstituteScheduleService::occurrenceKey((int) $r->course_id, $ymd, $r->start_time)]))
             ->values();
         $sessionCourses = array_flip($sessions->pluck('course_id')->map(fn ($v) => (int) $v)->all());
-        $schedules = collect($scheduleRows)->reject(function ($r) use ($freed, $sessionCourses, $stopped) {
+        $schedules = collect($scheduleRows)->reject(function ($r) use ($freed, $sessionCourses, $stopped, $ymd) {
             $cid = (int) ($r->student_course_id ?? 0);
 
-            return $cid > 0 && (isset($stopped[$cid]) || isset($freed[$cid . '|' . $this->hhmm($r->start_time)]) || isset($sessionCourses[$cid]));
+            return $cid > 0 && (isset($stopped[$cid]) || isset($freed[SubstituteScheduleService::occurrenceKey($cid, $ymd, $r->start_time)]) || isset($sessionCourses[$cid]));
         })->values();
 
         return [$sessions, $schedules];

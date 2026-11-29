@@ -1226,21 +1226,13 @@ class ScheduleGuardService
         SubstituteScheduleService::excludeLeaveAnchors($scheduleRowsQuery);
         $scheduleRows = $scheduleRowsQuery->select(['id', 'student_id', 'schedule_date', 'status', 'start_time', 'end_time', 'class_type', 'student_course_id', 'original_schedule_id', 'type'])->get();
 
-        $leaveOrRescheduled = [];
-        $leaveOccurrences = [];
+        $freed = SubstituteScheduleService::freedOccurrences($scheduleRows);
         $scheduledByDate = [];
         foreach ($scheduleRows as $row) {
-            $status = (string) ($row->status ?? '');
-            $courseId = (int) ($row->student_course_id ?? 0);
-            $d = $row->schedule_date ? Carbon::parse((string) $row->schedule_date)->toDateString() : '';
-            if ($d && $courseId > 0 && ($status === 'leave' || $status === 'rescheduled')) {
-                $key = SubstituteScheduleService::occurrenceKey($courseId, $d, (string) $row->start_time);
-                $leaveOrRescheduled[$key] = true;
-                if ($status === 'leave') {
-                    $leaveOccurrences[$key] = true;
-                }
-            } elseif ($d && $status === 'scheduled') {
-                $scheduledByDate[$d][] = $row;
+            $date = substr((string) $row->schedule_date, 0, 10);
+            $key = SubstituteScheduleService::occurrenceKey((int) $row->student_course_id, $date, (string) $row->start_time);
+            if ($date && $row->status === 'scheduled' && !isset($freed[$key])) {
+                $scheduledByDate[$date][] = $row;
             }
         }
 
@@ -1356,8 +1348,8 @@ class ScheduleGuardService
             $roomTeacher = $sessionTeachers[$key] ?? $teacherId;
             $occupiesTeacher = $roomTeacher === $teacherId;
             // A substitution's rescheduled anchor frees the teacher, not the live session's room.
-            if ($courseId > 0 && isset($leaveOrRescheduled[$key])
-                && (isset($leaveOccurrences[$key]) || $occupiesTeacher)) {
+            if ($courseId > 0 && isset($freed[$key])
+                && ($freed[$key] === 'leave' || $occupiesTeacher)) {
                 continue;
             }
 
@@ -2316,24 +2308,8 @@ class ScheduleGuardService
         SubstituteScheduleService::excludeLeaveAnchors($scheduleRowsQuery, $lock);
         $scheduleRows = $scheduleRowsQuery->when($lock, fn ($q) => $q->lockForUpdate())->get();
 
-        $leaveOrRescheduled = [];
-        $leaveOccurrences = [];
-        $scheduledRows = [];
-        foreach ($scheduleRows as $row) {
-            $status = (string) ($row->status ?? '');
-            $courseId = (int) ($row->student_course_id ?? 0);
-            if (($status === 'leave' || $status === 'rescheduled') && $courseId > 0) {
-                $key = SubstituteScheduleService::occurrenceKey($courseId, $date, (string) $row->start_time);
-                $leaveOrRescheduled[$key] = true;
-                if ($status === 'leave') {
-                    $leaveOccurrences[$key] = true;
-                }
-                continue;
-            }
-            if ($status === 'scheduled') {
-                $scheduledRows[] = $row;
-            }
-        }
+        $freed = SubstituteScheduleService::freedOccurrences($scheduleRows, $date);
+        $scheduledRows = $scheduleRows->where('status', 'scheduled')->values();
 
         // #1296：同 key 的 ClassSession 已全數取消 → scheduled 例外 row 視為 stale，
         // 不可再計入老師佔用（否則代課挑選會出現假衝堂／假已滿）。
@@ -2354,8 +2330,8 @@ class ScheduleGuardService
             $key = SubstituteScheduleService::occurrenceKey($courseId, $date, (string) $row->StartTime);
             $effectiveTeacher = $sessionTeachers[$key] ?? $teacherId;
             $occupiesTeacher = $effectiveTeacher === $teacherId;
-            if ($courseId > 0 && isset($leaveOrRescheduled[$key])
-                && (!$includeSubstitutedForRoom || isset($leaveOccurrences[$key]) || $occupiesTeacher)) {
+            if ($courseId > 0 && isset($freed[$key])
+                && (!$includeSubstitutedForRoom || $freed[$key] === 'leave' || $occupiesTeacher)) {
                 continue;
             }
             if (!$includeSubstitutedForRoom && $courseId > 0 && !$occupiesTeacher) {
@@ -2405,7 +2381,7 @@ class ScheduleGuardService
             }
 
             $courseId = (int) ($row->student_course_id ?? 0);
-            if ($courseId > 0 && isset($leaveOrRescheduled[SubstituteScheduleService::occurrenceKey($courseId, $date, $start)])) {
+            if ($courseId > 0 && isset($freed[SubstituteScheduleService::occurrenceKey($courseId, $date, $start)])) {
                 continue;
             }
             if ($excludeStudentId && (int) ($row->student_id ?? 0) === $excludeStudentId) {

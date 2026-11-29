@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\Schedule;
 use App\Models\StudentClass;
 use Carbon\Carbon;
 use Illuminate\Database\Query\Builder;
@@ -17,6 +18,23 @@ use Illuminate\Support\Facades\DB;
 class SubstituteScheduleService
 {
     private const FLAG_KEY = 'FEATURE_SCHEDULE_OCCURRENCE_V2';
+
+    /** Rows belong to one teacher. A newer booking can reclaim a previously released occurrence. */
+    public static function freedOccurrences(iterable $rows, ?string $date = null): array
+    {
+        $latest = [];
+        foreach ($rows as $row) {
+            if (!$row->student_course_id || $row->status === Schedule::STATUS_SUPERSEDED) {
+                continue;
+            }
+            $key = self::occurrenceKey((int) $row->student_course_id, $date ?? (string) $row->schedule_date, (string) $row->start_time);
+            if (!isset($latest[$key]) || $row->id > $latest[$key]->id) {
+                $latest[$key] = $row;
+            }
+        }
+        $statuses = array_map(fn ($row) => $row->status, $latest);
+        return array_filter($statuses, fn ($status) => in_array($status, ['leave', 'rescheduled'], true));
+    }
 
     /** A linked row for a lesson on leave cannot reserve the original slot for its substitute. */
     public static function excludeLeaveAnchors(Builder $rows, bool $lock = false): void
