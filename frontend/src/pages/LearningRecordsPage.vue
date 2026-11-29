@@ -1838,10 +1838,6 @@ const activeSecondaryFilterCount = computed(() => {
   return n;
 });
 function toggleUnfilledShortcut() {
-  if (fillRateAttendance.value) {
-    fillRateAttendance.value = false;
-    nextTick(fetchRecords);
-  }
   if (isTeacher.value) {
     const on = teacherPriorityFilter.value === 'unfilled';
     teacherFilterTab.value = 'all';
@@ -1858,7 +1854,10 @@ watch(reviewTab, (t) => {
   if (t === 'rejected' && onlyUnfilled.value) onlyUnfilled.value = false;
 });
 // #199: the two "only" lenses are mutually exclusive.
-watch(onlyUnfilled, (v) => { if (v) onlyFilled.value = false; });
+watch(onlyUnfilled, (v) => {
+  if (v) onlyFilled.value = false;
+  if (fillRateAttendance.value) fetchRecords();
+});
 watch(onlyFilled, (v) => { if (v) onlyUnfilled.value = false; });
 // Bulk-approve is opt-in (Gmail/Files-style "Select" mode) rather than always-on
 // checkboxes on every row/card — the checkbox only appears once the director
