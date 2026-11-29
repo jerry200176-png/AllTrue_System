@@ -51,37 +51,117 @@ class SubstituteController extends Controller
         return self::resolveUiUndoWindow() + self::SERVER_GRACE_SECONDS;
     }
 
+    /** Roles that may read a teacher's busy slots (single and batch availability). */
+    private const AVAILABILITY_ROLES = ['director', 'super_admin', 'admin', 'teacher_admin'];
+
+    /** Cap on one batch availability request (#5061); the day view shows far fewer teacher columns. */
+    public const AVAILABILITY_BATCH_MAX = 30;
+
+    private const AVAILABILITY_RULES = [
+        'date' => 'required|date',
+        'exclude_student_id' => 'nullable|integer|min:1',
+        // Optional, non-PII context used only to correlate a future
+        // reproduction with the exact availability check.
+        'class_type' => 'nullable|string|max:40',
+        'start_time' => 'nullable|date_format:H:i',
+        'end_time' => 'nullable|date_format:H:i',
+    ];
+
     public function availability(Request $request, int $teacherId)
     {
         $role = $request->attributes->get('auth_role');
-        if (!in_array($role, ['director', 'super_admin', 'admin', 'teacher_admin'], true)) {
+        if (!in_array($role, self::AVAILABILITY_ROLES, true)) {
             return response()->json(['message' => 'Forbidden'], 403);
         }
 
-        $data = $request->validate([
-            'date' => 'required|date',
-            'exclude_student_id' => 'nullable|integer|min:1',
-            // Optional, non-PII context used only to correlate a future
-            // reproduction with the exact availability check.
-            'class_type' => 'nullable|string|max:40',
-            'start_time' => 'nullable|date_format:H:i',
-            'end_time' => 'nullable|date_format:H:i',
+        $data = $request->validate(self::AVAILABILITY_RULES);
+
+        // 授權：對象老師必須綁定任一 operator 管理分校
+        if ($this->availabilityScopedTeacherIds($request, [$teacherId]) === []) {
+            return response()->json(['message' => 'Forbidden'], 403);
+        }
+
+        $decision = $this->availabilityDecision($teacherId, $data);
+        Log::info('substitute.availability_decision', ['trace_id' => $request->attributes->get('trace_id')] + $decision['log']);
+
+        return response()->json($decision['payload']);
+    }
+
+    /**
+     * #5061 (Sentry PHP-LARAVEL-3C): the calendar day view's cross-campus hints in one request instead of one per teacher.
+     * Each id passes exactly the single route's campus check; an id the single route would refuse (403) is dropped.
+     * Logs once per batch.
+     *
+     * ponytail: one request, but still one availabilityDecision() (about 6-8 queries) per teacher. If the batch itself
+     * gets slow, make SubstituteService::collectTeacherBusySlotsWithCapacity take a teacher-id list (option b), keeping
+     * the write guard's shared busy-slot rule in one place.
+     */
+    public function availabilityBatch(Request $request)
+    {
+        $role = $request->attributes->get('auth_role');
+        if (!in_array($role, self::AVAILABILITY_ROLES, true)) {
+            return response()->json(['message' => 'Forbidden'], 403);
+        }
+
+        $data = $request->validate(self::AVAILABILITY_RULES + [
+            'teacher_ids' => 'required|array|min:1|max:' . self::AVAILABILITY_BATCH_MAX,
+            'teacher_ids.*' => 'required|integer|min:1',
+        ]);
+        $requested = array_values(array_unique(array_map('intval', $data['teacher_ids'])));
+        $allowed = $this->availabilityScopedTeacherIds($request, $requested);
+
+        $teachers = [];
+        $logs = [];
+        foreach ($allowed as $teacherId) {
+            $decision = $this->availabilityDecision($teacherId, $data);
+            $teachers[] = $decision['payload'];
+            $logs[] = $decision['log'];
+        }
+        Log::info('substitute.availability_batch_decision', [
+            'trace_id' => $request->attributes->get('trace_id'),
+            'requested_teacher_count' => count($requested),
+            'dropped_teacher_ids' => array_values(array_diff($requested, $allowed)),
+            'decisions' => $logs,
         ]);
 
+        return response()->json([
+            'date' => Carbon::parse($data['date'])->toDateString(),
+            'teachers' => $teachers,
+        ]);
+    }
+
+    /**
+     * The ids (in request order) the single availability route would serve: super_admin, or an operator with no campus
+     * list, sees any teacher; otherwise the teacher must be bound to one of the operator's managed campuses.
+     *
+     * @param  list<int>  $teacherIds
+     * @return list<int>
+     */
+    private function availabilityScopedTeacherIds(Request $request, array $teacherIds): array
+    {
+        $role = $request->attributes->get('auth_role');
         $managedCampusIds = $role === 'super_admin'
             ? []
             : array_map('intval', $request->attributes->get('auth_campus_ids', []));
-
-        // 授權：對象老師必須綁定任一 operator 管理分校
-        if (!empty($managedCampusIds)) {
-            $bound = UserCampus::where('UserID', $teacherId)
-                ->whereIn('CampusID', $managedCampusIds)
-                ->exists();
-            if (!$bound) {
-                return response()->json(['message' => 'Forbidden'], 403);
-            }
+        if (empty($managedCampusIds)) {
+            return $teacherIds;
         }
+        $bound = UserCampus::whereIn('UserID', $teacherIds)
+            ->whereIn('CampusID', $managedCampusIds)
+            ->pluck('UserID')
+            ->map(fn ($id) => (int) $id)
+            ->flip();
 
+        return array_values(array_filter($teacherIds, fn (int $id) => $bound->has($id)));
+    }
+
+    /**
+     * One teacher's availability answer and its decision log context (no trace id).
+     *
+     * @return array{payload: array<string, mixed>, log: array<string, mixed>}
+     */
+    private function availabilityDecision(int $teacherId, array $data): array
+    {
         $svc = app(SubstituteService::class);
 
         // FR-005: use capacity-aware method so frontend can distinguish
@@ -133,31 +213,33 @@ class SubstituteController extends Controller
             $diagnosticSlots
         )));
         sort($campusIds, SORT_NUMERIC);
-        Log::info('substitute.availability_decision', [
-            'trace_id' => $request->attributes->get('trace_id'),
-            'teacher_id' => $teacherId,
-            'date' => Carbon::parse($data['date'])->toDateString(),
-            'campus_ids' => $campusIds,
-            'period' => [
-                'date' => Carbon::parse($data['date'])->toDateString(),
-                'start_time' => $data['start_time'] ?? null,
-                'end_time' => $data['end_time'] ?? null,
-            ],
-            'requested_class_type' => $data['class_type'] ?? null,
-            'requested_start_time' => $data['start_time'] ?? null,
-            'requested_end_time' => $data['end_time'] ?? null,
-            'exclude_student_present' => $excludeStudentId !== null,
-            'decision' => count($diagnosticSlots) > 0 ? 'occupied_slots_found' : 'no_occupied_slot',
-            'result' => 'ok',
-            'busy_slot_count' => count($response),
-            'busy_slots' => $diagnosticSlots,
-        ]);
+        $date = Carbon::parse($data['date'])->toDateString();
 
-        return response()->json([
-            'teacher_id' => $teacherId,
-            'date' => Carbon::parse($data['date'])->toDateString(),
-            'busy_slots' => $response,
-        ]);
+        return [
+            'payload' => [
+                'teacher_id' => $teacherId,
+                'date' => $date,
+                'busy_slots' => $response,
+            ],
+            'log' => [
+                'teacher_id' => $teacherId,
+                'date' => $date,
+                'campus_ids' => $campusIds,
+                'period' => [
+                    'date' => $date,
+                    'start_time' => $data['start_time'] ?? null,
+                    'end_time' => $data['end_time'] ?? null,
+                ],
+                'requested_class_type' => $data['class_type'] ?? null,
+                'requested_start_time' => $data['start_time'] ?? null,
+                'requested_end_time' => $data['end_time'] ?? null,
+                'exclude_student_present' => $excludeStudentId !== null,
+                'decision' => count($diagnosticSlots) > 0 ? 'occupied_slots_found' : 'no_occupied_slot',
+                'result' => 'ok',
+                'busy_slot_count' => count($response),
+                'busy_slots' => $diagnosticSlots,
+            ],
+        ];
     }
 
     public function undo(Request $request, int $classSessionId)
