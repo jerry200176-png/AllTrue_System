@@ -814,7 +814,7 @@
         </div>
       </SectionCard>
       <div v-if="pagination.lastPage > 1" class="pagination-bar tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-x-4 tw:gap-y-2 tw:px-1 tw:pt-4 tw:text-tpl-caption tw:text-tpl-secondary">
-        <span class="pagination-info tw:tabular-nums tw:text-pretty">第 {{ (pagination.page - 1) * pagination.perPage + 1 }}–{{ Math.min(pagination.page * pagination.perPage, pagination.total) }} 筆，共 {{ pagination.total }} 筆</span>
+        <span class="pagination-info tw:tabular-nums tw:text-pretty">第 {{ (pagination.page - 1) * pagination.perPage + 1 }}–{{ Math.min(pagination.page * pagination.perPage, pagination.total) }} {{ pagination.byStudent ? '位學生' : '筆課程' }}，共 {{ pagination.total }} {{ pagination.byStudent ? '位學生' : '筆課程' }}</span>
         <div class="pagination-controls tw:flex tw:items-center tw:gap-2">
           <button :class="[rowAction.secondary, 'pagination-btn tw:disabled:cursor-default tw:disabled:opacity-40']" :disabled="pagination.page <= 1" @click="goToPage(pagination.page - 1)">‹ 上一頁</button>
           <span class="pagination-current tw:min-w-14 tw:text-center tw:font-semibold tw:tabular-nums tw:whitespace-nowrap tw:text-foreground">{{ pagination.page }} / {{ pagination.lastPage }}</span>
@@ -822,7 +822,7 @@
         </div>
       </div>
       <div v-else-if="pagination.total > 0" class="pagination-bar tw:px-1 tw:pt-4 tw:text-tpl-caption tw:text-tpl-secondary">
-        <span class="pagination-info tw:tabular-nums">共 {{ pagination.total }} 筆課程</span>
+        <span class="pagination-info tw:tabular-nums">共 {{ pagination.total }} {{ pagination.byStudent ? '位學生' : '筆課程' }}</span>
       </div>
     </div>
 
@@ -844,7 +844,9 @@
     />
 
     <CourseManager
+      :inert="courseEditSaving" :aria-busy="courseEditSaving"
       v-if="courseManagerOpen && courseManagerCourse"
+      v-show="!ledgerOpen"
       :course="courseManagerCourse" :tab="courseManagerTab" :focus-fallback="focusCourseListAfterDrawerClose"
       :student-name="courseManagerCourse.student_name || ''"
       :subject-label="getSubjectLabel(courseManagerCourse.subject)"
@@ -875,7 +877,7 @@
       :format-session-chip-date="formatSessionChipDate" :get-session-state-class="getSessionStateClass"
       :get-session-state-label="getSessionStateLabel" :get-session-number="getSessionNumber" :get-session-number-map="getSessionNumberMap"
       :session-row-key="sessionRowKey" :is-user-note="isUserNote" :format-makeup-date="formatMakeupDate"
-      @close="closeCourseManager" @update:tab="onCourseManagerTab" @action="onCourseManagerAction"
+      @close="requestCloseCourseManager" @update:tab="onCourseManagerTab" @action="onCourseManagerAction"
       @open-session="onCourseManagerOpenSession" @move-lesson="onCourseManagerMoveLesson" @restore-cancelled="openRestoreCancelled"
       :can-restore-cancelled="canRestoreCancelled"
       @create-day="(payload) => openCourseSessionCalendarCreate(courseManagerCourse, payload)"
@@ -892,11 +894,12 @@
             <button v-if="canOpenEditabilityAction(reason.next_step)" type="button" class="ghost small editability-action-row__button" @click="openEditabilityAction(reason.next_step)">{{ editabilityActionLabel(reason.next_step) }} <span aria-hidden="true">→</span></button>
           </div>
         </section>
-        <CourseEditForm ref="editFormRef" v-model="editForm" :branch-id="props.branchId" :teachers="editTeacherOptions" :rooms="rooms" :subjects="subjectOptions" :day-options="DAY_OPTIONS" :time-options="TIME_OPTIONS_30" :settlement-day-options="settlementDayOptions" :show-remaining="true" :schedule-only="editScheduleOnly" :package-info="editPackageInfo" :context-title="editContextTitle" :editability="editability" :payment-state-unavailable="editabilityLoading || !!editabilityError" @open-billing="openEditabilityAction('void_payment')" />
+        <CourseEditForm ref="editFormRef" v-model="editForm" :branch-id="props.branchId" :teachers="editTeacherOptions" :rooms="rooms" :subjects="subjectOptions" :day-options="DAY_OPTIONS" :time-options="TIME_OPTIONS_30" :settlement-day-options="settlementDayOptions" :show-remaining="true" :schedule-only="editScheduleOnly" :package-info="editPackageInfo" :context-title="editContextTitle" :editability="editability" :payment-state-unavailable="editabilityLoading || !!editabilityError" :slot-conflicts="editSaveError?.conflicts || []" @open-billing="openEditabilityAction('void_payment')" />
+        <CourseEditStatus :course="editingCourseRaw" :dirty="editFormDirty" />
         <div class="cm-settings-footer">
           <div class="cm-settings-footer__primary form-actions">
             <button type="button" class="ghost" data-testid="course-manager-settings-back" @click="leaveCourseManagerSettings">返回總覽</button>
-            <button type="button" class="primary" :disabled="editFormRef?.hasErrors || editabilityLoading" @click="submitEdit">儲存課程設定</button>
+            <button type="button" class="primary" :disabled="courseEditSaving || editFormRef?.hasErrors || editabilityLoading" @click="submitEdit">{{ courseEditSaving ? '儲存中…' : '儲存課程設定' }}</button>
           </div>
           <p v-if="editFormRef?.hasErrors" class="form-hint" role="status">請先修正表單標示的必填欄位，再儲存課程設定。</p>
           <details class="cm-settings-more">
@@ -918,6 +921,7 @@
         :show-close-button="false"
         :class="cn(sheetDialog.content, 'tw:sm:max-w-2xl')"
         data-testid="course-edit-dialog"
+        :inert="courseEditSaving" :aria-busy="courseEditSaving"
         @interact-outside="(e) => e.preventDefault()"
         @escape-key-down="ignoreComposingEscape"
       >
@@ -974,6 +978,7 @@
               :context-title="editContextTitle"
               :editability="editability"
               :payment-state-unavailable="editabilityLoading || !!editabilityError"
+              :slot-conflicts="editSaveError?.conflicts || []"
               @open-billing="openEditabilityAction('void_payment')"
             />
           </div>
@@ -986,9 +991,10 @@
         </div>
         <div :class="sheetDialog.footer">
           <p v-if="editFormRef?.hasErrors" class="tw:mb-2 tw:text-tpl-caption tw:text-tpl-secondary" role="status">請先修正表單標示的必填欄位，再儲存課程設定。</p>
+          <CourseEditStatus :course="editingCourseRaw" :dirty="editFormDirty" />
           <DialogFooter class="tw:max-sm:flex-row">
             <Button type="button" variant="secondary" :class="cn(control.page, 'tw:max-sm:flex-1')" @click="requestCloseEditDialog">取消</Button>
-            <Button type="button" :class="cn(control.page, 'tw:max-sm:flex-1')" :disabled="editFormRef?.hasErrors || editabilityLoading" @click="submitEdit">儲存</Button>
+            <Button type="button" :class="cn(control.page, 'tw:max-sm:flex-1')" :disabled="courseEditSaving || editFormRef?.hasErrors || editabilityLoading" @click="submitEdit">{{ courseEditSaving ? '儲存中…' : '儲存' }}</Button>
           </DialogFooter>
         </div>
       </DialogContent>
@@ -1285,6 +1291,7 @@
       :courses="courses"
       @close="showBulkLeaveModal = false; bulkLeaveResult = null"
       @submit="submitBulkLeave"
+      @shift="shiftSkippedBulkLeave"
     />
 
     <RescheduleModal
@@ -1390,7 +1397,7 @@
       :initial-action="ledgerInitialAction"
       :sheet-entry="ledgerSheetEntry"
       :branch-id="props.branchId"
-      @close="ledgerOpen = false"
+      @close="closeCourseLedger"
       @changed="reloadCoursesQuietly"
     />
 
@@ -1440,7 +1447,7 @@
             {{ confirmDeleteTarget.subject_name || confirmDeleteTarget.subject }}<template v-if="confirmDeleteTarget.student_name"> — {{ confirmDeleteTarget.student_name }}</template>
           </p>
           <p v-if="deleteCourseError" class="tw:m-0 tw:text-tpl-body tw:text-pretty" role="alert" data-testid="delete-course-refusal">{{ deleteCourseError.message }}</p>
-          <p v-if="deleteCourseError?.code === 'course_has_history'" class="tw:m-0 tw:text-tpl-body tw:text-tpl-secondary">結束課程會取消未來排課，已上課與收款紀錄仍保留；尚未收款的費用不會自動免除。</p>
+          <p v-if="deleteCourseError?.code === 'course_has_history'" class="tw:m-0 tw:text-tpl-body tw:text-tpl-secondary">結束課程會取消未來排課，已上課與收款紀錄仍保留；尚未收款的費用不會自動免除。還有沒收的錢，課程會留在「帳務中心」，狀態是「已結束，未收」；確定不收，在那一列的「•••」選「改成不收」。</p>
           <p v-else class="tw:m-0 tw:text-tpl-body tw:font-semibold tw:text-[var(--ds-danger-text)]">刪除後無法復原，所有堂次紀錄將一併移除，未繳帳單會一併作廢。</p>
         </template>
         <DialogFooter>
@@ -1486,6 +1493,7 @@ const dialogField = {
 };
 import { ChevronRight, Focus, Info, Plus, UserSearch } from 'lucide-vue-next';
 import { isCourseSettled, isPaymentNoticeStatus } from '../lib/paymentStatus.js';
+import { slotSaveErrorMessage } from '../lib/scheduleDisplay.js';
 import { formatCourseRef, formatCoursePeriod, courseNumberFromSearch } from '../lib/studentBillingRows.js';
 import { clearRowCachesForWinningRequest, createListLoadOutcome, fallbackListRows, isCurrentListRequest } from '../lib/listRefreshState.js';
 import { studentSchoolGradeLabel } from '../lib/studentSchoolGrade.js';
@@ -1504,7 +1512,7 @@ import { SUBJECTS, getSubjectLabel as getSubjectText } from '../lib/constants';
 import { fetchSubjectOptions } from '../lib/subjectsApi';
 import { fetchClassSessions, normalizeClassSessionsPayload, sessionViewModelPatchFromApi } from '../lib/classSessionsApi';
 import { getPerSessionFee, getCourseTotalFee, getRateUnitDisplayLabel } from '../lib/coursePricing';
-import { courseUnitPrice } from '../lib/coursePricing';
+import { courseUnitPrice, courseSaveResultTitle } from '../lib/coursePricing';
 import {
   estimateMonthlyRenewalCharge,
 } from '../lib/coursePricing';
@@ -1543,6 +1551,7 @@ import { askConfirm } from '../composables/useConfirmDialog';
 import { ignoreComposingEscape, useEditDialogCloseGuard } from '../composables/course-management/useEditDialogCloseGuard';
 import { focusFirstDialogField, focusOpenLegacyForm } from '../composables/course-management/dialogFocus';
 import LessonPickerSelect from '../components/course-management/LessonPickerSelect.vue';
+import CourseEditStatus from '../components/CourseEditStatus.vue';
 import CourseEditForm from '../components/CourseEditForm.vue';
 import { Alert } from '@/components/ui/alert';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -1586,7 +1595,7 @@ import {
 } from '../composables/course-management/useCourseSessionCalendar.js';
 import perfFlags from '../lib/perfFlags.js';
 import LeaveModal from '../components/course-management/LeaveModal.vue';
-import { previewSuccessorLeave, applySuccessorLeave, successorImpactItems } from '../lib/leaveSuccessorShift.js';
+import { previewSuccessorLeave, applySuccessorLeave, successorImpactItems, leaveWithRenewalShift } from '../lib/leaveSuccessorShift.js';
 import BulkLeaveModal from '../components/course-management/BulkLeaveModal.vue';
 import RescheduleModal from '../components/course-management/RescheduleModal.vue';
 import MakeupSlotsModal from '../components/course-management/MakeupSlotsModal.vue';
@@ -2371,6 +2380,7 @@ const editingCourseRaw = ref(null);
 const editFormRef = ref(null);
 const editForm = ref({});
 const editFormSnapshot = ref('');
+const editFormDirty = computed(() => Boolean(editFormSnapshot.value && JSON.stringify(editForm.value) !== editFormSnapshot.value));
 const editSaveError = ref(null);
 const showCourseTransfer = ref(false);
 const courseTransferPrefill = ref(null);
@@ -2902,14 +2912,20 @@ function returnFocusToCourseRow(event, course) {
 }
 // 編輯課程視窗: Esc and 取消 share this guard; unsaved edits ask first (same wording as leaveCourseManagerSettings).
 const { requestClose: requestCloseEditDialog } = useEditDialogCloseGuard({
-  isOpen: () => showEditModal.value,
-  isDirty: () => !!editFormSnapshot.value && JSON.stringify(editForm.value) !== editFormSnapshot.value,
+  isOpen: () => showEditModal.value && !courseEditSaving.value,
+  isDirty: () => editFormDirty.value,
   ask: () => askDiscardChanges('課程設定有修改還沒儲存。'),
   close: () => { showEditModal.value = false; },
 });
+async function requestCloseCourseManager() {
+  if (courseEditSaving.value) return;
+  if (courseManagerTab.value === 'settings' && !(await leaveCourseManagerSettings())) return;
+  closeCourseManager();
+}
 async function leaveCourseManagerSettings() {
+  if (courseEditSaving.value) return false;
   const dirty = editFormSnapshot.value && JSON.stringify(editForm.value) !== editFormSnapshot.value;
-  if (dirty && !await askDiscardChanges('課程設定有修改還沒儲存。')) return;
+  if (dirty && !await askDiscardChanges('課程設定有修改還沒儲存。')) return false;
   if (dirty && editFormSnapshot.value) {
     try {
       editForm.value = JSON.parse(editFormSnapshot.value);
@@ -2920,6 +2936,7 @@ async function leaveCourseManagerSettings() {
     } catch (_) { /* keep current form if snapshot corrupt */ }
   }
   courseManagerTab.value = 'overview';
+  return true;
 }
 // #4178: a drawer close that removed its own opener (course closed under 「進行中」) lands on the student's group, else the list.
 const courseTableCard = ref(null);
@@ -2936,7 +2953,9 @@ function syncCourseManagerCourseFromList() {
   if (!next) { closeCourseManager(); return; }
   courseManagerCourse.value = next;
 }
-function onCourseManagerTab(tab) {
+async function onCourseManagerTab(tab) {
+  if (courseEditSaving.value || tab === courseManagerTab.value) return;
+  if (courseManagerTab.value === 'settings' && !(await leaveCourseManagerSettings())) return;
   courseManagerTab.value = tab;
   const c = courseManagerCourse.value;
   if (tab === 'settings' && c && Number(editingId.value) !== Number(c.id)) editCourse(c, { openModal: false });
@@ -4184,6 +4203,26 @@ async function submitLeave() {
   } finally { leaveSubmitting.value = false; }
 }
 
+// A bulk-leave row skipped because its make-up lesson lands on the renewal: the same preview, confirm, apply as a single leave.
+async function shiftSkippedBulkLeave(skip) {
+  if (skip.shiftPending) return;
+  skip.shiftPending = true;
+  skip.shiftNote = '';
+  try {
+    const outcome = await leaveWithRenewalShift({
+      role: props.userRole, sessionId: skip.class_session_id, token: await getAccessToken(),
+      ask: (message) => askConfirm({ title: '改用續約順延？', message, confirmLabel: '確認順延' }),
+      onBlocked: (plan) => { skip.shiftNote = '這堂不能續約順延，沒有變更：' + plan.blockers.map((b) => b.message).join('；'); },
+    });
+    if (outcome === 'ordinary') skip.shiftNote = '這堂不適用續約順延，沒有變更。請改用單堂請假或調課。';
+    if (outcome === 'done') { skip.shifted = true; await loadCourses(); }
+  } catch (e) {
+    skip.shiftNote = '續約順延失敗，沒有變更：' + (e?.message || '請稍後再試');
+  } finally {
+    skip.shiftPending = false;
+  }
+}
+
 // ----- Reschedule (調課) -----
 async function submitBulkLeave() {
   const branchId = Number(props.branchId) || 0;
@@ -4550,7 +4589,7 @@ const courseLensMetrics = computed(() => {
       key: 'students',
       label: '本頁學生',
       value: groupedCourses.value.length,
-      hint: pagination.value.total ? `篩選結果 ${pagination.value.total} 筆課程` : '目前沒有篩選結果',
+      hint: pagination.value.total ? `篩選結果 ${pagination.value.total} ${pagination.value.byStudent ? '位學生' : '筆課程'}` : '目前沒有篩選結果',
       tone: 'neutral',
     },
     {
@@ -4701,6 +4740,7 @@ const loadCourses = async (page = 1) => {
     if (token) {
       const params = new URLSearchParams({
         branch_id: String(props.branchId),
+        page_by: 'student',
         per_page: String(pagination.value.perPage),
         page: String(page),
       });
@@ -4742,6 +4782,7 @@ const loadCourses = async (page = 1) => {
           page: Number(json?.current_page ?? page),
           lastPage: Number(json?.last_page ?? 1),
           total: Number(json?.total ?? arr.length),
+          byStudent: json?.page_by === 'student',
           perPage: pagination.value.perPage,
         };
         courseListSource = 'primary';
@@ -5260,21 +5301,37 @@ const editCourse = (c, options = {}) => {
   });
 };
 
+const courseEditSaving = ref(false);
 const submitEdit = async () => {
+  if (courseEditSaving.value || editFormRef.value?.hasErrors || editabilityLoading.value) return;
+  courseEditSaving.value = true;
+  try {
+    await persistEdit();
+  } finally {
+    courseEditSaving.value = false;
+  }
+};
+const persistEdit = async () => {
   const id = editingId.value;
-  const form = editForm.value;
+  const submittedForm = editForm.value;
+  const form = JSON.parse(JSON.stringify(submittedForm));
+  const submittedCourse = editingCourseRaw.value;
+  const branchId = props.branchId;
+  const current = () => editForm.value === submittedForm && props.branchId === branchId;
+  const baseline = editScheduleBaseline.value;
+  const scheduleOnly = editScheduleOnly.value;
+  const originalSnapshot = editFormSnapshot.value;
   editSaveError.value = null;
   if (editingCourseFromLaravel.value) {
     try {
       const token = await getAccessToken();
       if (token) {
         const endTime = computeEndTime(form.start_time, form.duration_hours);
-        const isPackageCourse = isPackageMember(editingCourseRaw.value);
+        const isPackageCourse = isPackageMember(submittedCourse);
         // A memo/payment/teacher edit must not be interpreted as a schedule
         // edit. Sending the schedule fields on every save caused the backend
         // to reconcile or rebuild future projected sessions even when the
         // director only added a note (#231).
-        const baseline = editScheduleBaseline.value;
         const scheduleChanged = baseline != null && scheduleFingerprintForEdit(form) !== baseline;
         const scheduleFields = scheduleChanged ? {
           duration_hours: form.duration_hours,
@@ -5293,7 +5350,7 @@ const submitEdit = async () => {
           force_rebuild_if_mismatch: true,
         } : {};
         // A paid time-only edit never resubmits pricing or entitlement fields to their writers.
-        const body = editScheduleOnly.value
+        const body = scheduleOnly
           ? Object.fromEntries(['days_of_week', 'start_time', 'day_time_slots', 'end_time', 'force_rebuild_if_mismatch']
             .filter((key) => Object.hasOwn(scheduleFields, key)).map((key) => [key, scheduleFields[key]]))
           : {
@@ -5317,7 +5374,7 @@ const submitEdit = async () => {
           Memo: form.memo || null,
           ...scheduleFields,
         };
-        if (!editScheduleOnly.value && String(form.paid_at || '') !== String(form.original_paid_at || '')) {
+        if (!scheduleOnly && String(form.paid_at || '') !== String(form.original_paid_at || '')) {
           body.paid_at = form.paid_at ? form.paid_at : null;
         }
         const res = await authedFetch(`/api/v1/student-classes/${id}`, {
@@ -5328,6 +5385,7 @@ const submitEdit = async () => {
         }, token);
         if (res.ok) {
           const payload = await res.json().catch(() => ({}));
+          if (!current()) return;
           const sync = payload?.session_sync || {};
           editScheduleBaseline.value = null;
           let successMsg = '課程已更新。';
@@ -5364,10 +5422,12 @@ const submitEdit = async () => {
           } else if (sync?.reason === 'start_date_not_updated') {
             successMsg += ' 本次未更新開課日，故未重排堂次。';
           }
+          const savedTitle = courseSaveResultTitle(submittedCourse?.Charge ?? submittedCourse?.charge, payload);
           showEditModal.value = false;
           await loadCourses();
+          if (!current()) return;
           syncCourseManagerCourseFromList();
-          if (courseManagerOpen.value && courseManagerCourse.value) {
+          if (courseManagerOpen.value && Number(courseManagerCourse.value?.id) === Number(id)) {
             editCourse(courseManagerCourse.value, { openModal: false, scheduleOnly: editScheduleOnly.value });
           }
           if (sync?.warning) {
@@ -5378,21 +5438,24 @@ const submitEdit = async () => {
               durationMs: 8000,
             });
           } else {
-            toastRef.value?.show?.({ title: '已儲存', description: successMsg, variant: 'success', durationMs: 4000 });
+            toastRef.value?.show?.({ title: savedTitle, description: successMsg, variant: 'success', durationMs: 4000 });
           }
           return;
         }
         const err = await res.json().catch(() => ({}));
+        if (!current()) return;
         const details = err?.errors
           ? Object.values(err.errors).flat().filter(Boolean).join(' ')
           : '';
         editSaveError.value = {
           code: err?.code || '',
-          message: err?.message || '更新失敗，請檢查欄位後再試。',
+          // The clash itself shows under its slot row; this alert only points there.
+          message: slotSaveErrorMessage(err?.conflicts, form.day_time_slots, err?.message || '更新失敗，請檢查欄位後再試。'),
           details,
           hint: editabilityNextStepLabel(editabilityNextStepForError(err)),
           nextStep: editabilityNextStepForError(err),
-          transferPrefill: transferPrefillFromBlockedEdit(err, form, JSON.parse(editFormSnapshot.value || '{}')),
+          transferPrefill: transferPrefillFromBlockedEdit(err, form, JSON.parse(originalSnapshot || '{}')),
+          conflicts: Array.isArray(err?.conflicts) ? err.conflicts : [], // shown under the matching slot row (in-app #613)
         };
         toastRef.value?.show?.({
           title: '儲存失敗',
@@ -5403,6 +5466,7 @@ const submitEdit = async () => {
         return;
       }
     } catch (e) {
+      if (!current()) return;
       editSaveError.value = {
         message: '連線失敗，請稍後再試。',
         details: e?.message || '',
@@ -5424,6 +5488,7 @@ const submitEdit = async () => {
     payment_type: form.payment_type,
     first_class_date: form.first_class_date || null
   }).eq('id', id);
+  if (!current()) return;
   if (error) {
     editSaveError.value = {
       message: '更新失敗，請檢查欄位後再試。',
@@ -5434,8 +5499,9 @@ const submitEdit = async () => {
   editScheduleBaseline.value = null;
   showEditModal.value = false;
   await loadCourses();
+  if (!current()) return;
   syncCourseManagerCourseFromList();
-  if (courseManagerOpen.value && courseManagerCourse.value) {
+  if (courseManagerOpen.value && Number(courseManagerCourse.value?.id) === Number(id)) {
     editCourse(courseManagerCourse.value, { openModal: false });
   }
   alert('課程已更新。');
@@ -5570,8 +5636,20 @@ const studentBillingAnchorCourse = (group) => {
     || null;
 };
 
+let ledgerCourseOpener = null;
+const closeCourseLedger = async () => {
+  ledgerOpen.value = false;
+  const opener = ledgerCourseOpener;
+  ledgerCourseOpener = null;
+  if (opener) {
+    await nextTick();
+    if (opener.isConnected) opener.focus();
+  }
+};
 const openLedgerForCourse = (course, initialAction = null) => {
   if (!course?.id) return;
+  ledgerCourseOpener = courseManagerOpen.value && document.activeElement instanceof HTMLElement
+    ? document.activeElement : null;
   ledgerStudentClassId.value = course.id;
   ledgerInitialAction.value = initialAction;
   // Step 3 of #4659: 登記收款/補登收款 open the entry form in a right-side sheet over the list (no ledger, no page switch).

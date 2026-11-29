@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { humanizeApiErrorMessage } from './humanizeApiErrorMessage.js';
 
 assert.equal(humanizeApiErrorMessage('Forbidden'), '沒有權限執行此操作');
+assert.equal(humanizeApiErrorMessage('Account disabled'), '此帳號已停用，請聯絡主任');
 assert.equal(humanizeApiErrorMessage('Invalid payment_method'), '繳費方式無效');
 assert.equal(humanizeApiErrorMessage('branch_id required'), '請指定分校');
 assert.equal(humanizeApiErrorMessage('Not found'), '找不到資料');

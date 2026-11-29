@@ -410,41 +410,48 @@ class PackageDeductionService
             return ['error' => 'Package not found', 'package_id' => $packageId];
         }
 
-        $memberClassIds = StudentClass::where('PackageID', $packageId)
-            ->pluck('ID')
-            ->map(fn ($id) => (int) $id)
-            ->all();
+        // One attended slot per (SessionDate, StartTime) of the member lessons. The real rebuild reads them under the package
+        // lock (#5739), so a lesson marked attended through deductForSession() (same lock) cannot fall between read and write.
+        $buildRows = static function () use ($packageId): array {
+            $memberClassIds = StudentClass::where('PackageID', $packageId)
+                ->pluck('ID')
+                ->map(fn ($id) => (int) $id)
+                ->all();
 
-        $rebuiltRows = [];
-        if (!empty($memberClassIds)) {
-            // Group attended sessions by (SessionDate, StartTime); pick the earliest id as
-            // the representative class_session_id for the ledger row.
-            $attended = ClassSession::whereIn('StudentClassID', $memberClassIds)
-                ->where('Status', 'attended')
-                ->orderBy('id')
-                ->get(['id', 'StudentClassID', 'SessionDate', 'StartTime']);
+            $rebuiltRows = [];
+            if (!empty($memberClassIds)) {
+                // Group attended sessions by (SessionDate, StartTime); pick the earliest id as
+                // the representative class_session_id for the ledger row.
+                $attended = ClassSession::whereIn('StudentClassID', $memberClassIds)
+                    ->where('Status', 'attended')
+                    ->orderBy('id')
+                    ->get(['id', 'StudentClassID', 'SessionDate', 'StartTime']);
 
-            $slotMap = [];
-            foreach ($attended as $cs) {
-                $date = (string) ($cs->SessionDate ?? '');
-                $time = (string) ($cs->StartTime ?? '');
-                if ($date === '' || $time === '') {
-                    continue;
+                $slotMap = [];
+                foreach ($attended as $cs) {
+                    $date = (string) ($cs->SessionDate ?? '');
+                    $time = (string) ($cs->StartTime ?? '');
+                    if ($date === '' || $time === '') {
+                        continue;
+                    }
+                    $key = $date . '|' . $time;
+                    if (!isset($slotMap[$key])) {
+                        $slotMap[$key] = [
+                            'class_session_id' => (int) $cs->id,
+                            'student_class_id' => (int) $cs->StudentClassID,
+                        ];
+                    }
                 }
-                $key = $date . '|' . $time;
-                if (!isset($slotMap[$key])) {
-                    $slotMap[$key] = [
-                        'class_session_id' => (int) $cs->id,
-                        'student_class_id' => (int) $cs->StudentClassID,
-                    ];
-                }
+                $rebuiltRows = array_values($slotMap);
             }
-            $rebuiltRows = array_values($slotMap);
-        }
+
+            return $rebuiltRows;
+        };
 
         $existingCount = PackageSessionLedger::where('package_id', $packageId)->count();
 
         if ($dryRun) {
+            $rebuiltRows = $buildRows();
             $projectedNet = -1 * count($rebuiltRows);
             $projectedRemaining = max(0, (int) $pkg->total_sessions + $projectedNet);
             return [
@@ -458,7 +465,13 @@ class PackageDeductionService
             ];
         }
 
-        DB::transaction(function () use ($packageId, $rebuiltRows) {
+        $rebuiltRows = DB::transaction(function () use ($packageId, $buildRows): array {
+            // Member courses (ID order), then the package, the same order as deductForSession()/reverseForSession() and the
+            // POP ledger repair (TD-102), so a rebuild and a deduction cannot deadlock. The package lock still comes before the
+            // reads below, so a repair holding it at READ COMMITTED never sees new ledger rows land mid-check (#5739).
+            StudentClass::where('PackageID', $packageId)->orderBy('ID')->lockForUpdate()->pluck('ID');
+            $locked = CoursePackage::lockForUpdate()->find($packageId);
+            $rebuiltRows = $buildRows();
             PackageSessionLedger::where('package_id', $packageId)->delete();
 
             foreach ($rebuiltRows as $row) {
@@ -474,7 +487,6 @@ class PackageDeductionService
                 ]);
             }
 
-            $locked = CoursePackage::lockForUpdate()->find($packageId);
             if ($locked) {
                 $locked->recomputeCounters();
             }
@@ -487,6 +499,8 @@ class PackageDeductionService
                 $sc->RemainingSessions = max(0, (int) ($locked?->remaining_sessions ?? 0));
                 $sc->save();
             }
+
+            return $rebuiltRows;
         });
 
         $pkg->refresh();

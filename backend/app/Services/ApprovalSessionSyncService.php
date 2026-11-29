@@ -31,7 +31,8 @@ class ApprovalSessionSyncService
             return;
         }
 
-        $skipStatuses = ['leave', 'leave_adjusted', 'cancelled'];
+        // Trial and tutoring lessons require an evaluation but cannot generate a paid attendance.
+        $skipStatuses = ['leave', 'leave_adjusted', 'cancelled', AttendanceStatus::sessionStatus('trial'), AttendanceStatus::sessionStatus('tutoring')];
         if (in_array(strtolower(trim((string) $cs->Status)), $skipStatuses, true)) {
             return;
         }
@@ -171,13 +172,13 @@ class ApprovalSessionSyncService
     private static function resolveClassSession(LearningRecord $lr, StudentClass $sc): ?ClassSession
     {
         if ((int) ($lr->ClassSessionID ?? 0) > 0) {
-            $cs = ClassSession::find($lr->ClassSessionID);
+            $cs = ClassSession::whereKey($lr->ClassSessionID)->lockForUpdate()->first();
             if ($cs && (int) $cs->StudentClassID === (int) $sc->ID) {
                 return $cs;
             }
         }
 
-        $query = ClassSession::where('StudentClassID', $sc->ID)
+        $query = ClassSession::where('StudentClassID', $sc->ID)->lockForUpdate()
             ->whereNotIn('Status', ['leave', 'cancelled']);
 
         $sessionDate = $lr->SessionDate

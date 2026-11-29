@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-11-30-teacher-assessment-task-entry
+    published_at: "2026-11-30"
+    audiences:
+      - teacher
+    importance: digest
+    title: 從教學工作台直接填寫該堂評量
+    summary: 在教學工作台點「填寫評量」，就會打開所選堂次的評量表。
+    items:
+      - category: improved
+        text: 補填以前的堂次時，課表會切到該週。離開後再從選單開啟「課表與評量」即可查看清單。
+    source_refs:
+      - "changelog:2026-11-30:teacher-assessment-task-entry"

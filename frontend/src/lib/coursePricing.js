@@ -233,3 +233,27 @@ export const getCourseTotalFee = (course) => {
   const perSession = getPerSessionFee(course);
   return perSession * purchased;
 };
+
+const ntd = (n) => `NT$${Math.round(n).toLocaleString('en-US')}`;
+
+/** Stored figures only (Charge, TotalHours, Rate from the server); no new formula. '' when there is no stored charge. */
+export const courseStoredBreakdown = (course) => {
+  const charge = toNumber(course?.Charge ?? course?.charge);
+  if (charge == null || charge <= 0) return '';
+  const hours = toNumber(course?.TotalHours ?? course?.total_hours);
+  const rate = toNumber(course?.Rate);
+  if (course?.rate_unit === 'hour' && hours > 0 && Number.isInteger(rate) && rate > 0
+      && Math.round(hours * rate) === Math.round(charge)) {
+    return `目前金額 ${ntd(charge)}（${hours} 小時 × ${ntd(rate)}）`;
+  }
+  return `目前金額 ${ntd(charge)}`;
+};
+
+/** Save result from the server response: only the amount the server returned is shown. */
+export const courseSaveResultTitle = (oldCharge, payload) => {
+  if (oldCharge == null || oldCharge === '') return '已儲存';
+  const before = toNumber(oldCharge);
+  const after = toNumber(payload?.Charge ?? payload?.charge);
+  if (before == null || after == null || Math.round(before) === Math.round(after)) return '已儲存';
+  return `已儲存：金額 ${ntd(before)} → ${ntd(after)}`;
+};

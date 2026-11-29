@@ -71,7 +71,7 @@ describe('navigation registry', () => {
     const hubs = role => getNavigationGroups(role).flatMap(g => g.items).filter(i => i.tabs);
     expect(hubs('director').map(h => [h.label, h.tabs.map(t => t.label)])).toEqual([
       ['報表與薪資', ['科目數統計', '兼職薪資', '正職薪資要件', '當月學收']],
-      ['設定', ['老師管理', '教室', '科目', '家長 LINE 通知', '家長 LINE 綁定', '綁定衝突審查', '綁定健康度']],
+      ['設定', ['老師管理', '教室', '科目', '家長 LINE 通知', '家長 LINE 綁定', '綁定衝突審查', '綁定健康度', '公告']],
     ]);
     expect(hubs('super_admin').map(h => h.label)).toEqual(['報表與薪資', '設定', '系統管理']);
     expect(hubs('super_admin')[2].tabs.map(t => t.page)).toEqual([
@@ -108,6 +108,7 @@ describe('navigation registry', () => {
       'binding-management': ['設定', '家長 LINE 綁定'],
       'binding-conflicts': ['設定', '綁定衝突審查'],
       'binding-health': ['設定', '綁定健康度'],
+      'announcements': ['設定', '公告'],
     },
     super_admin: {
       'director-accounts': ['系統管理', '主任審核'],

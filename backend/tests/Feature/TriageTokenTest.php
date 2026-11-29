@@ -60,8 +60,9 @@ final class TriageTokenTest extends TestCase
             $this->deleteJson("/api/v1/admin/triage-tokens/{$id}", [], $this->as($user))->assertForbidden();
         }
         ($suspended = $this->user('S'))->forceFill(['status' => 'suspended'])->save();
-        $this->getJson('/api/v1/admin/triage-tokens', $this->as($suspended))->assertForbidden();
-        $this->postJson('/api/v1/admin/triage-tokens', ['name' => 'x'], $this->as($suspended))->assertForbidden();
+        // Signed out before authorization (#888): 401, not 403.
+        $this->getJson('/api/v1/admin/triage-tokens', $this->as($suspended))->assertUnauthorized();
+        $this->postJson('/api/v1/admin/triage-tokens', ['name' => 'x'], $this->as($suspended))->assertUnauthorized();
         // The token cannot mint or revoke tokens either.
         $this->postJson('/api/v1/admin/triage-tokens', ['name' => 'x'], $this->bearer($token))->assertForbidden();
         $this->deleteJson("/api/v1/admin/triage-tokens/{$id}", [], $this->bearer($token))->assertForbidden();

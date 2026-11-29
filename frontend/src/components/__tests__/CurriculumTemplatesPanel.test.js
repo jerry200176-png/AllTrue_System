@@ -4,6 +4,7 @@ import { flushPromises, mount } from '@vue/test-utils';
 vi.mock('../../supabase', () => ({
   supabase: { auth: { getSession: async () => ({ data: { session: { access_token: 't' } } }) } },
 }));
+import axe from 'axe-core';
 import Panel from '../CurriculumTemplatesPanel.vue';
 
 afterEach(() => {
@@ -66,6 +67,39 @@ describe('教材範本庫 panel', () => {
     expect(bodyOf(f, 'POST')).toMatchObject({ title: '八上國文範本', campus_id: 1, subject: 'Chinese', grade: 'P1' });
     expect(bodyOf(f, 'PUT').units.map((u) => [u.title, u.exam_sequence])).toEqual([['甲課', null], ['乙課', 2]]);
     expect(w.find('.ctp-editor').exists()).toBe(false);
+  });
+
+  it('fills a new template from a publisher catalog entry, still editable, and saves it through the normal save', async () => {
+    const f = stub();
+    const w = mount(Panel, { props: { branchId: 1, isDirector: true } });
+    await flushPromises();
+    await w.find('select[aria-label="科目"]').setValue('Math');
+    await w.find('select[aria-label="年級"]').setValue('J1');
+    await flushPromises();
+    await btn(w, '新增範本').trigger('click');
+    const pick = w.find('select[aria-label="從出版社目錄帶入"]');
+    expect(pick.text()).toContain('七年級上學期數學（康軒）');
+    await pick.setValue('Math-J1-1-翰林');
+    await btn(w, '帶入').trigger('click');
+    expect(w.find('input[aria-label="單元 1 名稱"]').element.value).toBe('1-1 正數與負數');
+    await w.find('input[aria-label="單元 1 名稱"]').setValue('1-1 我改過');
+    await btn(w, '儲存').trigger('click');
+    await flushPromises();
+    expect(bodyOf(f, 'POST')).toMatchObject({ title: '七年級上學期數學（翰林）', publisher: '翰林', subject: 'Math', grade: 'J1', status: 'draft' });
+    const units = bodyOf(f, 'PUT').units;
+    expect(units.length).toBe(11);
+    expect(units[0]).toEqual({ title: '1-1 我改過', note: '第一章 數與數線', exam_sequence: null });
+  });
+
+  it('offers no catalog picker when the subject and grade have no catalog, or when editing', async () => {
+    stub();
+    const w = mount(Panel, { props: { branchId: 1, isDirector: true } });
+    await flushPromises();
+    await btn(w, '新增範本').trigger('click');
+    expect(w.find('select[aria-label="從出版社目錄帶入"]').exists()).toBe(false); // default subject is 國文
+    await btn(w, '編輯').trigger('click');
+    await flushPromises();
+    expect(w.find('select[aria-label="從出版社目錄帶入"]').exists()).toBe(false);
   });
 
   it('reorders units with up/down and sends the new order', async () => {
@@ -319,5 +353,30 @@ describe('教材範本庫 panel', () => {
     release();
     await flushPromises();
     expect(w.find('.ctp-editor').exists()).toBe(false);
+  });
+
+  it('has no axe violations in the list and in the open editor', async () => {
+    stub();
+    const w = mount(Panel, { props: { branchId: 1, isDirector: true }, attachTo: document.body });
+    await flushPromises();
+    await btn(w, '編輯').trigger('click');
+    await flushPromises();
+    const res = await axe.run(w.element, { rules: { 'color-contrast': { enabled: false } } });
+    expect(res.violations.map((v) => v.id)).toEqual([]);
+    w.unmount();
+  });
+
+  it('trims names before validating and saving', async () => {
+    const f = stub();
+    const w = mount(Panel, { props: { branchId: 1, isDirector: true } });
+    await flushPromises();
+    await btn(w, '新增範本').trigger('click');
+    await w.find('input[placeholder^="例如"]').setValue('   ');
+    await btn(w, '儲存').trigger('click');
+    expect(w.text()).toContain('請填範本名稱');
+    await w.find('input[placeholder^="例如"]').setValue('  某範本  ');
+    await btn(w, '儲存').trigger('click');
+    await flushPromises();
+    expect(bodyOf(f, 'POST').title).toBe('某範本');
   });
 });

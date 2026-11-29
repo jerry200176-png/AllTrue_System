@@ -2,11 +2,14 @@
 
 namespace Tests\Feature;
 
+use App\Http\Controllers\LearningRecordController;
 use App\Models\AuthToken;
+use App\Models\LearningRecord;
 use App\Models\User;
 use App\Models\UserCampus;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 /**
@@ -57,6 +60,67 @@ class LearningRecordsPerformanceTest extends TestCase
             ->assertJsonCount(5, 'data')
             ->assertJsonPath('data.0.teacher_comment', null);
         $this->assertSame(0, $perRecord);
+    }
+
+    public static function occurrenceFlag(): array
+    {
+        return ['legacy (flag off)' => [false], 'occurrence v2 (flag on)' => [true]];
+    }
+
+    /** #5061: the list resolves substitutes and reads ClassSession once per page, and each row keeps the per-record answer. */
+    #[DataProvider('occurrenceFlag')]
+    public function test_list_substitute_and_session_lookups_do_not_grow_with_rows(bool $flagOn): void
+    {
+        config(['feature_flags.values' => ['FEATURE_SCHEDULE_OCCURRENCE_V2' => false, 'FEATURE_SCHEDULE_OCCURRENCE_V2_CAMPUS_1' => $flagOn]]);
+        $director = User::create(['LoginName' => 'n1-dir-' . uniqid() . '@test.com', 'Name' => 'N1Director', 'PSW' => 'secret', 'type' => 'D', 'phone' => '0900000002']);
+        UserCampus::create(['CampusID' => 1, 'UserID' => $director->id, 'Admin' => 1, 'Approved' => 1]);
+        $token = bin2hex(random_bytes(16));
+        AuthToken::create(['user_id' => $director->id, 'token' => $token, 'expires_at' => now()->addDay()]);
+
+        [$small, $smallSetup] = $this->listWithSubstitute($token, 3);
+        [$large, $largeSetup] = $this->listWithSubstitute($token, 9);
+
+        $this->assertSame($small['lookups'], $large['lookups'], 'schedules / ClassSession queries must not grow with the page');
+        foreach ([[$small, $smallSetup], [$large, $largeSetup]] as [$list, $setup]) {
+            $expected = [$setup['record_ids'][0] => $setup['sub_id'], $setup['record_ids'][1] => $setup['teacher_id']];
+            $resolve = new \ReflectionMethod(LearningRecordController::class, 'resolveEffectiveInstructorUserId');
+            foreach ($list['rows'] as $row) {
+                $single = $resolve->invoke(app(LearningRecordController::class), LearningRecord::findOrFail($row['id']));
+                $this->assertSame($single, $row['effective_teacher_id'], "record {$row['id']} matches the per-record resolver");
+                $this->assertSame($expected[$row['id']] ?? $setup['author_id'], $row['effective_teacher_id']);
+                $this->assertArrayNotHasKey(\App\Support\LearningRecordMutableOwnership::PRELOADED_SESSION, $row);
+            }
+        }
+    }
+
+    /** Record 0 has a substitute, record 1 is mutable (session not taught), the rest are taught and keep their author. */
+    private function listWithSubstitute(string $token, int $count): array
+    {
+        [, $setup] = $this->createTeacherWithRecords($count, 'n1_' . $count);
+        $teacher = fn (string $name) => tap(User::create(['LoginName' => "{$name}-" . uniqid() . '@test.com', 'Name' => $name, 'PSW' => 'secret', 'type' => 'T', 'phone' => '0900000003']),
+            fn (User $u) => UserCampus::create(['CampusID' => 1, 'UserID' => $u->id, 'Admin' => 0, 'Approved' => 1]))->id;
+        $setup['sub_id'] = $teacher('N1Sub');
+        $setup['author_id'] = $teacher('N1Author');
+        DB::table('LearningRecord')->whereIn('id', array_slice($setup['record_ids'], 2))->update(['TeacherID' => $setup['author_id']]);
+        DB::table('LearningRecord')->where('id', $setup['record_ids'][1])->update(['TeacherID' => $setup['author_id']]);
+        DB::table('ClassSession')->where('id', DB::table('LearningRecord')->where('id', $setup['record_ids'][1])->value('ClassSessionID'))->update(['Status' => 'scheduled']);
+        $date = DB::table('LearningRecord')->where('id', $setup['record_ids'][0])->value('SessionDate');
+        $row = ['student_id' => $setup['student_id'], 'day_of_week' => 1, 'type' => 'normal', 'deduction' => 1, 'branch_id' => 1,
+            'student_course_id' => $setup['student_class_id'], 'schedule_date' => $date, 'start_time' => '14:00', 'end_time' => '15:00',
+            'created_at' => now(), 'updated_at' => now()];
+        $anchor = DB::table('schedules')->insertGetId($row + ['teacher_id' => $setup['teacher_id'], 'status' => 'rescheduled', 'original_schedule_id' => null]);
+        DB::table('schedules')->insert($row + ['teacher_id' => $setup['sub_id'], 'status' => 'scheduled', 'original_schedule_id' => $anchor]);
+
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        $rows = $this->withHeaders(['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'])
+            ->getJson("/api/v1/learning-records?student_class_ids={$setup['student_class_id']}&per_page=50")
+            ->assertOk()->assertJsonCount($count, 'data')->json('data');
+        $log = DB::getQueryLog();
+        DB::disableQueryLog();
+        $counted = collect($log)->filter(fn ($q) => preg_match('/from\s+[`"]?(schedules|ClassSession)\b/i', $q['query']) === 1)->count();
+
+        return [['lookups' => $counted, 'rows' => $rows], $setup];
     }
 
     public function test_filters_records_by_status_correctly(): void

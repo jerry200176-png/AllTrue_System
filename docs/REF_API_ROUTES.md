@@ -116,6 +116,17 @@
 | GET | `api/v1/alerts/tuition` | `AlertController@tuition` | role+campus |
 | GET | `api/v1/alerts/tuition-slip/{studentClassId}` | `AlertController@tuitionSlipData` | role+campus |
 
+## /api/v1/announcements
+
+| Method | URI | Action | Auth |
+|--------|-----|--------|------|
+| GET | `api/v1/announcements` | `AnnouncementController@index` | role+campus |
+| POST | `api/v1/announcements` | `AnnouncementController@store` | role+campus |
+| GET | `api/v1/announcements/students` | `AnnouncementController@students` | role+campus |
+| PUT | `api/v1/announcements/{announcement}` | `AnnouncementController@update` | role+campus |
+| POST | `api/v1/announcements/{announcement}/activate` | `AnnouncementController@activate` | role+campus |
+| POST | `api/v1/announcements/{announcement}/deactivate` | `AnnouncementController@deactivate` | role+campus |
+
 ## /api/v1/api-clients
 
 | Method | URI | Action | Auth |
@@ -180,6 +191,12 @@
 |--------|-----|--------|------|
 | GET | `api/v1/branches` | `CampusController@listPublic` | public |
 
+## /api/v1/bug-reports
+
+| Method | URI | Action | Auth |
+|--------|-----|--------|------|
+| GET | `api/v1/bug-reports/{bugReport}/attachments/{attachment}` | `BugReportController@showAttachment` | public |
+
 ## /api/v1/bugs
 
 | Method | URI | Action | Auth |
@@ -218,6 +235,8 @@
 | DELETE | `api/v1/chat/threads/{threadId}/members/{userId}` | `ChatController@removeMember` | role+campus |
 | GET | `api/v1/chat/threads/{threadId}/messages` | `ChatController@messages` | role+campus |
 | POST | `api/v1/chat/threads/{threadId}/messages` | `ChatController@sendMessage` | role+campus |
+| GET | `api/v1/chat/threads/{threadId}/messages/{messageId}/attachment` | `ChatController@showAttachment` | public |
+| GET | `api/v1/chat/threads/{threadId}/messages/{messageId}/attachment-url` | `ChatController@attachmentUrl` | role+campus |
 | POST | `api/v1/chat/threads/{threadId}/pin` | `ChatController@pinThread` | role+campus |
 | POST | `api/v1/chat/threads/{threadId}/read` | `ChatController@markRead` | role+campus |
 | POST | `api/v1/chat/threads/{threadId}/transfer-owner` | `ChatController@transferOwner` | role+campus |
@@ -595,6 +614,7 @@
 | GET | `api/v1/parent/billing-history` | `ParentPortalController@billingHistory` | public |
 | GET | `api/v1/parent/dashboard` | `ParentPortalController@dashboard` | public |
 | POST | `api/v1/parent/events` | `ParentPortalController@recordParentEvent` | public |
+| GET | `api/v1/parent/exam-results` | `ParentExamResultController@index` | public |
 | POST | `api/v1/parent/feedback` | `ParentFeedbackController@store` | public |
 | GET | `api/v1/parent/learning-records/{learningRecord}/feedback` | `LearningRecordFeedbackController@parentShow` | public |
 | PUT | `api/v1/parent/learning-records/{learningRecord}/feedback` | `LearningRecordFeedbackController@parentUpsert` | public |
@@ -894,6 +914,8 @@
 
 | Method | URI | Action | Auth |
 |--------|-----|--------|------|
+| GET | `api/v1/system/settings/campus-partners` | `CampusPartnerSettingController@show` | role |
+| PUT | `api/v1/system/settings/campus-partners` | `CampusPartnerSettingController@update` | role |
 | GET | `api/v1/system/settings/substitute-undo` | `SubstituteController@getUndoSetting` | role+campus |
 | PUT | `api/v1/system/settings/substitute-undo` | `SubstituteController@setUndoSetting` | role+campus |
 | GET | `api/v1/system/trust-summary` | `SystemTrustController@summary` | role+campus |
@@ -966,6 +988,7 @@
 | GET | `api/v1/triage/db/{table}` | `TriageDbReadController@rows` | auth |
 | GET | `api/v1/triage/fulltime-campus-hours` | `TriageFulltimePayrollController@campusHours` | auth |
 | GET | `api/v1/triage/fulltime-payroll` | `TriageFulltimePayrollController@show` | auth |
+| GET | `api/v1/triage/school-names` | `TriageSchoolNamesController@show` | auth |
 | GET | `api/v1/triage/student-classes/{id}/billing-snapshot` | `TriageBillingSnapshotController@show` | auth |
 
 ## /api/v1/trial-holds

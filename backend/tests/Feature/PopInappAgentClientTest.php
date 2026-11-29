@@ -78,9 +78,11 @@ final class PopInappAgentClientTest extends TestCase
         $id = $this->client('k-existing')->id;
         $suspended = $this->user('S', 'suspended');
         foreach ([$this->user('A'), $this->user('T'), $suspended] as $user) {
-            $this->postJson('/api/v1/admin/pop-inapp-agent-clients', ['name' => 'x', 'campus_ids' => [$this->campus]], $this->as($user))->assertForbidden();
-            $this->getJson('/api/v1/admin/pop-inapp-agent-clients', $this->as($user))->assertForbidden();
-            $this->deleteJson("/api/v1/admin/pop-inapp-agent-clients/{$id}", [], $this->as($user))->assertForbidden();
+            // A suspended account is signed out before authorization (#888), so it gets 401, not 403.
+            $denied = $user === $suspended ? 401 : 403;
+            $this->postJson('/api/v1/admin/pop-inapp-agent-clients', ['name' => 'x', 'campus_ids' => [$this->campus]], $this->as($user))->assertStatus($denied);
+            $this->getJson('/api/v1/admin/pop-inapp-agent-clients', $this->as($user))->assertStatus($denied);
+            $this->deleteJson("/api/v1/admin/pop-inapp-agent-clients/{$id}", [], $this->as($user))->assertStatus($denied);
         }
         foreach ([[], [0], [999999], 'all', null] as $campusIds) {
             $this->postJson('/api/v1/admin/pop-inapp-agent-clients', ['name' => 'x', 'campus_ids' => $campusIds], $this->as($this->admin))

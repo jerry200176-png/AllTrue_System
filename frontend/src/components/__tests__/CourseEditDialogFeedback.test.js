@@ -1,0 +1,74 @@
+import { readFileSync } from 'node:fs';
+import { mount, flushPromises } from '@vue/test-utils';
+import { describe, expect, it, vi } from 'vitest';
+import CourseEditStatus from '../CourseEditStatus.vue';
+import CourseEditForm from '../CourseEditForm.vue';
+import { courseSaveResultTitle } from '../../lib/coursePricing.js';
+
+vi.mock('../../lib/substituteApi.js', () => ({ fetchTeacherAvailability: vi.fn(async () => []) }));
+
+const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
+const hourCourse = { Charge: 18000, TotalHours: 12, Rate: 1500, rate_unit: 'hour' };
+
+describe('edit-course dialog feedback', () => {
+  it('(a) shows the stored breakdown for an hour-priced course, and only the total otherwise', () => {
+    expect(mount(CourseEditStatus, { props: { course: hourCourse } }).get('[data-testid="course-edit-breakdown"]').text())
+      .toBe('目前金額 NT$18,000（12 小時 × NT$1,500）');
+    const adjusted = mount(CourseEditStatus, { props: { course: { ...hourCourse, Charge: 13500 } } });
+    expect(adjusted.get('[data-testid="course-edit-breakdown"]').text()).toBe('目前金額 NT$13,500');
+    const session = mount(CourseEditStatus, { props: { course: { Charge: 9600, rate_unit: 'session' } } });
+    expect(session.get('[data-testid="course-edit-breakdown"]').text()).toBe('目前金額 NT$9,600');
+    expect(mount(CourseEditStatus, { props: { course: { Charge: 0 } } }).find('[data-testid="course-edit-breakdown"]').exists()).toBe(false);
+  });
+
+  it('(b) save result comes from the server amount; unchanged says only 已儲存', () => {
+    expect(courseSaveResultTitle(18000, { Charge: 21000 })).toBe('已儲存：金額 NT$18,000 → NT$21,000');
+    expect(courseSaveResultTitle(18000, { Charge: 18000 })).toBe('已儲存');
+    expect(courseSaveResultTitle(null, {})).toBe('已儲存');
+  });
+
+  it('(c) a server error is shown as an alert; a blocked save explains why', () => {
+    const failed = mount(CourseEditStatus, { props: { course: hourCourse, error: '這個時段已被占用' } });
+    expect(failed.get('[role="alert"]').text()).toBe('這個時段已被占用');
+    const blocked = mount(CourseEditStatus, { props: { blockedReason: '還不能儲存：老師為必填' } });
+    expect(blocked.get('[data-testid="course-edit-blocked"]').text()).toContain('老師為必填');
+  });
+
+  it('chips: the chosen billing unit is marked at once (aria-pressed + check mark)', async () => {
+    const w = mount(CourseEditForm, {
+      props: { modelValue: { subject: 'Math', teacher_id: 1, payment_type: 'session', rate_unit: 'session' } },
+      global: { stubs: { TeacherAvailabilityPlanner: true, CoursePaymentDateField: true } },
+    });
+    await flushPromises();
+    const [session, hour] = w.findAll('.rate-unit-btn');
+    expect(session.attributes('aria-pressed')).toBe('true');
+    expect(hour.attributes('aria-pressed')).toBe('false');
+    await hour.trigger('click');
+    expect(hour.attributes('aria-pressed')).toBe('true');
+    expect(hour.find('.rate-unit-check').exists()).toBe(true);
+    expect(session.find('.rate-unit-check').exists()).toBe(false);
+  });
+
+  it('layout: the body is the scroll container (a div, not a fieldset) and the footer cannot be overlapped', () => {
+    const src = read('../../pages/StudentsList.vue');
+    expect(src).toMatch(/STUDENT_TOOL_BODY = '[^']*tw:min-h-0[^']*tw:overflow-y-auto/);
+    expect(src).toMatch(/STUDENT_TOOL_FOOTER = '[^']*tw:shrink-0/);
+    expect(src).toContain('<div :class="STUDENT_TOOL_BODY" data-testid="course-edit-body">');
+    expect(src).not.toMatch(/<fieldset :class="\[STUDENT_TOOL_BODY/);
+  });
+
+  it('save button: disabled with a spinner while saving, and double clicks are ignored', () => {
+    const src = read('../../pages/StudentsList.vue');
+    expect(src).toContain(':disabled="courseEditSaving || editFormRef?.hasErrors"');
+    expect(src).toMatch(/<Loader2 v-if="courseEditSaving"[^>]*tw:motion-reduce:animate-none/);
+    expect(src).toContain("courseEditSaving ? '儲存中…' : '儲存'");
+    expect(src).toMatch(/if \(!courseEditorOpen\.value \|\| courseEditSaving\.value/);
+  });
+
+  it('shared buttons have a pressed state that respects reduced motion', () => {
+    const btn = read('../ui/button/index.js');
+    expect(btn).toContain('tw:active:scale-[0.97]');
+    expect(btn).toContain('tw:motion-reduce:active:scale-100');
+    expect(btn).toContain('tw:active:bg-primary/75');
+  });
+});

@@ -113,6 +113,21 @@ class SecurityHardeningTest extends TestCase
         $this->assertDatabaseMissing('auth_tokens', ['id' => $record->id]);
     }
 
+    public function test_suspended_or_inactive_account_token_stops_working(): void
+    {
+        foreach (['suspended', 'inactive'] as $status) {
+            [$token, $user] = $this->makeDirectorToken();
+            $this->withHeaders(['Authorization' => "Bearer {$token}"])->getJson('/api/v1/me')->assertOk();
+
+            $user->forceFill(['status' => $status])->save();
+            $this->withHeaders(['Authorization' => "Bearer {$token}"])
+                ->getJson('/api/v1/me')
+                ->assertStatus(401)
+                ->assertJsonPath('message', 'Account disabled');
+            $this->assertDatabaseMissing('auth_tokens', ['user_id' => $user->id]);
+        }
+    }
+
     public function test_future_and_legacy_null_expiry_bearer_tokens_remain_valid(): void
     {
         foreach ([now()->addDay(), null] as $expiresAt) {
@@ -342,6 +357,45 @@ class SecurityHardeningTest extends TestCase
         $this->assertNull(\Illuminate\Support\Facades\DB::table('UserCampus')->where('UserID', $teacher->id)->where('CampusID', $this->campus->id)->value('RFID'));
     }
 
+    /** @test #3758: a card refused at one campus leaves the teacher's other campus cards as they were. */
+    public function profile_update_writes_no_teacher_card_when_one_campus_is_refused(): void
+    {
+        [$token, $director] = $this->makeDirectorToken();
+        $otherCampusId = (int) $this->campus->id + 2000;
+        UserCampus::create(['CampusID' => $otherCampusId, 'UserID' => $director->id, 'Admin' => 1, 'Approved' => 1]);
+        $teacher = User::create([
+            'LoginName' => 'teacher-atomic@x.com', 'Name' => 'TeacherAtomic',
+            'PSW' => password_hash('Password1!', PASSWORD_DEFAULT), 'type' => 'T',
+        ]);
+        UserCampus::create(['CampusID' => $this->campus->id, 'UserID' => $teacher->id, 'Admin' => 0, 'Approved' => 1, 'RFID' => 'KEEP-1']);
+        UserCampus::create(['CampusID' => $otherCampusId, 'UserID' => $teacher->id, 'Admin' => 0, 'Approved' => 1, 'RFID' => 'KEEP-2']);
+        // The second campus fails the uniqueness check inside applyTeacherRfidInput (a too-long value would be
+        // stopped earlier by request validation and prove nothing).
+        $holder = User::create([
+            'LoginName' => 'teacher-holder@x.com', 'Name' => 'TeacherHolder',
+            'PSW' => password_hash('Password1!', PASSWORD_DEFAULT), 'type' => 'T',
+        ]);
+        UserCampus::create(['CampusID' => $otherCampusId, 'UserID' => $holder->id, 'Admin' => 0, 'Approved' => 1, 'RFID' => 'TAKEN-2']);
+        $rfid = fn ($cid) => \Illuminate\Support\Facades\DB::table('UserCampus')->where('UserID', $teacher->id)->where('CampusID', $cid)->value('RFID');
+
+        $refused = $this->withHeaders(['Authorization' => "Bearer {$token}"])
+            ->putJson("/api/v1/profiles/{$teacher->id}", ['username' => 'RenamedAtomic', 'rfid_by_branch' => [
+                (string) $this->campus->id => 'NEW-1', (string) $otherCampusId => 'TAKEN-2',
+            ]])->assertStatus(422);
+        $this->assertStringContainsString('已被其他老師使用', (string) $refused->json('message'));
+        // #3758: the whole save is one transaction, so the name sent with the refused card is not saved either.
+        $this->assertSame('TeacherAtomic', $teacher->fresh()->Name);
+        $this->assertSame('KEEP-1', $rfid($this->campus->id));
+        $this->assertSame('KEEP-2', $rfid($otherCampusId));
+
+        $this->withHeaders(['Authorization' => "Bearer {$token}"])
+            ->putJson("/api/v1/profiles/{$teacher->id}", ['rfid_by_branch' => [
+                (string) $this->campus->id => 'NEW-1', (string) $otherCampusId => '',
+            ]])->assertOk();
+        $this->assertSame('NEW-1', $rfid($this->campus->id));
+        $this->assertNull($rfid($otherCampusId));
+    }
+
     /** @test #3740 review: a campus-A director cannot clear (or set) a teacher's campus-B card. */
     public function profile_update_cannot_touch_teacher_card_of_another_campus(): void
     {
@@ -560,6 +614,37 @@ class SecurityHardeningTest extends TestCase
         $this->assertSame($logins + 1, $get('sign_ins_today'));
     }
 
+    public function test_delayed_business_probe_counts_only_the_requested_taipei_day_and_campus(): void
+    {
+        $friday = \Illuminate\Support\Carbon::parse('2026-11-27 23:59:59', 'Asia/Taipei');
+        $this->travelTo($friday);
+        [$token] = $this->makeDirectorToken();
+        $campusB = Campus::factory()->create();
+        foreach ([$this->campus->id, $campusB->id] as $campusId) {
+            $this->todaySessionOnCampus($campusId);
+            $this->todayInvoiceOnCampus($campusId);
+            $this->loginOnCampus($campusId);
+        }
+        $this->todaySessionOnCampus($this->campus->id, '');
+        $this->travelTo($friday->copy()->addSecond());
+        $this->todaySessionOnCampus($this->campus->id);
+        $this->todayInvoiceOnCampus($this->campus->id);
+        $this->loginOnCampus($this->campus->id);
+
+        $url = '/api/v1/health/detailed?business_date=';
+        $this->withToken($token)->getJson($url.'2026-11-27')->assertOk()
+            ->assertJsonPath('business_day.date', '2026-11-27')
+            ->assertJsonPath('business_day.lessons_written', 1)
+            ->assertJsonPath('business_day.bills_created', 1)
+            ->assertJsonPath('business_day.sign_ins', 1);
+        $this->withToken($token)->getJson($url.'2026-11-28')->assertOk()
+            ->assertJsonPath('business_day.date', '2026-11-28')
+            ->assertJsonPath('business_day.lessons_written', 1);
+        foreach (['2026-11-26', '2026-11-29', 'bad-date', ''] as $unavailable) {
+            $this->withToken($token)->getJson($url.$unavailable)->assertStatus(422);
+        }
+    }
+
     /** @test */
     public function health_detailed_omits_business_today_for_teachers(): void
     {
@@ -570,5 +655,7 @@ class SecurityHardeningTest extends TestCase
 
         $this->withHeaders(['Authorization' => "Bearer {$token}"])->getJson('/api/v1/health/detailed')
             ->assertStatus(200)->assertJsonMissingPath('business_today');
+        $this->withToken($token)->getJson('/api/v1/health/detailed?business_date='.now()->toDateString())
+            ->assertOk()->assertJsonMissingPath('business_day')->assertJsonMissingPath('business_today');
     }
 }

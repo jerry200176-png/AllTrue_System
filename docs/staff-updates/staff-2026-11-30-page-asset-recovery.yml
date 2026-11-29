@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-11-30-page-asset-recovery
+    published_at: "2026-11-30"
+    audiences:
+      - director
+      - teacher
+    importance: digest
+    title: 頁面載入失敗時可手動重試
+    summary: 如果頁面自動重新整理後仍無法載入，會顯示重新整理按鈕。
+    items:
+      - category: fixed
+        text: 網路恢復後按「重新整理」即可重試。
+    source_refs:
+      - "changelog:2026-11-30:page-asset-recovery"

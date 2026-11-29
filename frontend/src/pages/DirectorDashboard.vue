@@ -293,7 +293,7 @@
                     <TeacherAssessmentFillRateCard
                       :branch-id="branchId"
                       :fetch-report="fetchTeacherAssessmentFillRates"
-                      @view-learning="emit('navigate', { target: 'learning' })"
+                      @view-learning="(scope) => emit('navigate', { target: 'learning', ...scope })"
                     />
                   </div>
                   <section v-if="bugSlaSummary" class="surface-panel director-bug-sla-panel" aria-labelledby="director-bug-sla-title">

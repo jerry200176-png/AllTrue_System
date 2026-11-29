@@ -54,6 +54,7 @@ use Illuminate\Support\Facades\DB;
  * @property string|null $PackageName
  * @property int|null $LearnTimeID
  * @property int|null $room_id
+ * @property int|null $teaching_campus_id #5776: NULL = taught at the student's campus; never in $fillable (validated writers only)
  * @property int|null $settlement_day
  * @property int|null $monthly_sessions
  * @property string $MDate
@@ -318,6 +319,27 @@ class StudentClass extends Model
     public function paymentReports()
     {
         return $this->hasMany(PaymentReport::class, 'StudentClassID', 'ID');
+    }
+
+    /**
+     * #5776: the campus this course is taught at: its teaching_campus_id, else the student's (billing) campus.
+     * Billing, invoices, revenue and the parent portal stay on the student's campus; do not use this for them.
+     */
+    public function teachingCampusId(): int
+    {
+        $own = (int) ($this->getAttribute('teaching_campus_id') ?? 0);
+
+        return $own > 0 ? $own : (int) (DB::table('Student')->where('id', (int) $this->getAttribute('StudentID'))->value('CampusID') ?? 0);
+    }
+
+    /** #5776: the same rule in SQL for queries joining StudentClass ($course) and Student ($student). */
+    public static function teachingCampusSql(string $course = 'sc', string $student = 'st'): string
+    {
+        if (!preg_match('/^\w+$/', $course) || !preg_match('/^\w+$/', $student)) {
+            throw new \InvalidArgumentException('teachingCampusSql takes table aliases only');
+        }
+
+        return "COALESCE({$course}.teaching_campus_id, {$student}.CampusID)";
     }
 
     /** @return \Illuminate\Database\Eloquent\Relations\BelongsTo<Room, $this> */

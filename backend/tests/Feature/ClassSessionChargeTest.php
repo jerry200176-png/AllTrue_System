@@ -320,7 +320,7 @@ class ClassSessionChargeTest extends TestCase
         $this->assertSame(1500, (int) $fridaySession->session_charge);
     }
 
-    public function test_course_rate_update_preserves_hour_mode_session_charge_delta(): void
+    public function test_course_rate_update_preserves_the_shortened_duration_at_the_new_hourly_rate(): void
     {
         // hour mode：Rate=750/hr × TotalHours=8 → Charge=6000
         [$token, $courseId, $session] = $this->setupCourseWithSession(750, 120, 'hour');
@@ -349,8 +349,9 @@ class ClassSessionChargeTest extends TestCase
             'rate_unit' => 'hour',
         ])->assertOk();
 
-        // new_base = 1000 × 8 = 8000；preserved_delta = 5625 − 6000 = −375；new_Charge = 7625
-        $this->assertSame(7625, (int) StudentClass::find($courseId)->Charge);
+        // 7.5 billable hours at the new rate, including the shortened lesson.
+        $this->assertSame(7500, (int) StudentClass::find($courseId)->Charge);
+        $this->assertSame(1500, (int) $session->fresh()->session_charge);
     }
 
     public function test_session_mode_corrects_stale_scaled_session_charge_without_new_duration_delta(): void

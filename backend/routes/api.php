@@ -22,6 +22,7 @@ use App\Http\Controllers\BindingController;
 use App\Http\Controllers\ParentFeedbackController;
 use App\Http\Controllers\ParentPortalController;
 use App\Http\Controllers\ParentStudyTaskController;
+use App\Http\Controllers\ParentExamResultController;
 use App\Http\Controllers\StudentClassController;
 use App\Http\Controllers\StudentClassLookupController;
 use App\Http\Controllers\StudentController;
@@ -232,6 +233,16 @@ Route::prefix('v1')->group(function () {
         ->whereNumber('campus')
         ->where('file', '[0-9a-f-]{36}\.(jpg|png)')
         ->name('swipe-photo.show');
+    // 公開但需相對簽章（30 分鐘過期），供錯誤回報截圖／附件私有讀取（#889）。
+    Route::get('bug-reports/{bugReport}/attachments/{attachment}', [BugReportController::class, 'showAttachment'])
+        ->whereNumber(['bugReport', 'attachment'])
+        ->middleware('throttle:120,1')
+        ->name('bug-reports.attachment.show');
+    // 公開但需相對簽章（30 分鐘過期），供聊天室附件私有讀取（#889）。
+    Route::get('chat/threads/{threadId}/messages/{messageId}/attachment', [ChatController::class, 'showAttachment'])
+        ->whereNumber(['threadId', 'messageId'])
+        ->middleware('throttle:120,1')
+        ->name('chat.attachment.show');
     // SEC-002: 10 req/IP/10 min — prevents bulk account creation.
     Route::post('auth/register', [AuthController::class, 'register'])
         ->middleware('throttle:10,10');
@@ -285,29 +296,50 @@ Route::prefix('v1')->group(function () {
         $sentryDsn = config('sentry.dsn') ?: env('SENTRY_LARAVEL_DSN');
         // #5070 gap 3: aggregate business counts for the daily health workflow. Numbers only.
         // super_admin sees all campuses; a director only their own campuses (auth_campus_ids); others get nothing.
-        $business = null;
+        $business = [];
         $role = request()->attributes->get('auth_role');
         $campusIds = array_map('intval', (array) request()->attributes->get('auth_campus_ids', []));
         if ($role === 'super_admin' || ($role === 'director' && $campusIds !== [])) {
-            $today = now()->startOfDay();
+            $start = now('Asia/Taipei')->startOfDay();
+            $hasRequestedDate = request()->query->has('business_date');
+            $requestedDate = request()->query('business_date');
+            if ($hasRequestedDate && $requestedDate !== $start->toDateString()) {
+                $start->subDay();
+                if ($requestedDate !== $start->toDateString()) {
+                    return response()->json(['message' => 'Business date must be today or yesterday in Asia/Taipei.'], 422);
+                }
+            }
+            $end = $start->copy()->addDay();
             $db = \Illuminate\Support\Facades\DB::class;
             $scoped = $role !== 'super_admin';
-            // Authored today = filled-in content saved today. Attendance auto-creates an empty pending form
+            // Count filled-in content last saved on the sampled date. Attendance auto-creates an empty pending form
             // (LearningRecordBackfillService), so created_at alone would hide a broken submission flow.
-            $records = $db::table('LearningRecord as lr')->where('lr.updated_at', '>=', $today)
+            $records = $db::table('LearningRecord as lr')->where('lr.updated_at', '>=', $start)->where('lr.updated_at', '<', $end)
                 ->whereNull('lr.VoidedAt')->whereRaw("TRIM(COALESCE(lr.Content, '')) <> ''");
-            $bills = $db::table('Invoice as i')->where('i.created_at', '>=', $today);
-            $logins = $db::table('user_login_activities as l')->where('l.login_at', '>=', $today)->where('l.success', 1);
+            $bills = $db::table('Invoice as i')->where('i.created_at', '>=', $start)->where('i.created_at', '<', $end);
+            $logins = $db::table('user_login_activities as l')->where('l.login_at', '>=', $start)->where('l.login_at', '<', $end)->where('l.success', 1);
             if ($scoped) {
                 $records->join('StudentClass as sc', 'sc.ID', '=', 'lr.StudentClassID')->join('Student as st', 'st.id', '=', 'sc.StudentID')->whereIn('st.CampusID', $campusIds);
                 $bills->join('Student as st', 'st.id', '=', 'i.StudentID')->whereIn('st.CampusID', $campusIds);
                 $logins->whereIn('l.user_id', $db::table('UserCampus')->whereIn('CampusID', $campusIds)->where(fn ($q) => $q->where('Approved', true)->orWhereNull('Approved'))->select('UserID'));
             }
-            $business = [
-                'lessons_written_today' => $records->count(),
-                'bills_created_today'   => $bills->count(),
-                'sign_ins_today'        => $logins->count(),
-            ];
+            $lessons = $records->count();
+            $invoices = $bills->count();
+            $signIns = $logins->count();
+            if (!$hasRequestedDate) {
+                $business['business_today'] = [
+                    'lessons_written_today' => $lessons,
+                    'bills_created_today' => $invoices,
+                    'sign_ins_today' => $signIns,
+                ];
+            } else {
+                $business['business_day'] = [
+                    'date' => $start->toDateString(),
+                    'lessons_written' => $lessons,
+                    'bills_created' => $invoices,
+                    'sign_ins' => $signIns,
+                ];
+            }
         }
         return response()->json([
             'status'    => 'ok',
@@ -321,7 +353,7 @@ Route::prefix('v1')->group(function () {
             'log_pipeline' => $logPipeline,
             'sentry' => ['configured' => !empty($sentryDsn), 'sdk_bound' => app()->bound('sentry')],
             'security' => ['debug_mode' => config('app.debug')],
-        ] + ($business === null ? [] : ['business_today' => $business]));
+        ] + $business);
     });
 
     // ── Engagement / Gamification ──
@@ -356,6 +388,9 @@ Route::prefix('v1')->group(function () {
         Route::post('admin/campuses', [AdminCampusController::class, 'store']);
         Route::put('admin/campuses/{id}', [AdminCampusController::class, 'update'])->whereNumber('id');
         Route::delete('admin/campuses/{id}', [AdminCampusController::class, 'destroy'])->whereNumber('id');
+        // #5776: partner campuses (a course billed at one may be taught at the other); super_admin only, audited.
+        Route::get('system/settings/campus-partners', [\App\Http\Controllers\CampusPartnerSettingController::class, 'show']);
+        Route::put('system/settings/campus-partners', [\App\Http\Controllers\CampusPartnerSettingController::class, 'update']);
 
         // CRDE Phase 4 — immutable versioned routing store (create-version-only, never overwrite).
         Route::get('admin/routing-rules', [AdminRoutingRuleController::class, 'index']);
@@ -407,6 +442,13 @@ Route::prefix('v1')->group(function () {
         Route::post('trial-holds', [TrialHoldController::class, 'store']);
         Route::post('trial-holds/{trialHold}/cancel', [TrialHoldController::class, 'cancel'])->whereNumber('trialHold');
         Route::post('admission-inquiries/{admissionInquiry}/lost', [AdmissionInquiryController::class, 'markLost'])->whereNumber('admissionInquiry');
+        // 公告發布 (#3922 item 5): staff write what the parent portal dashboard already reads. No hard delete.
+        Route::get('announcements', [\App\Http\Controllers\AnnouncementController::class, 'index']);
+        Route::get('announcements/students', [\App\Http\Controllers\AnnouncementController::class, 'students']);
+        Route::post('announcements', [\App\Http\Controllers\AnnouncementController::class, 'store']);
+        Route::put('announcements/{announcement}', [\App\Http\Controllers\AnnouncementController::class, 'update'])->whereNumber('announcement');
+        Route::post('announcements/{announcement}/deactivate', [\App\Http\Controllers\AnnouncementController::class, 'deactivate'])->whereNumber('announcement');
+        Route::post('announcements/{announcement}/activate', [\App\Http\Controllers\AnnouncementController::class, 'activate'])->whereNumber('announcement');
     });
 
     Route::middleware(['role:director', 'require_campus', 'require_password_change'])->group(function () {
@@ -965,6 +1007,9 @@ Route::prefix('v1')->group(function () {
     // ── Parent: this week's study tasks, read only (#5269 step 4; scoping in the controller docblock) ──
     Route::get('parent/study-tasks', [ParentStudyTaskController::class, 'week'])->middleware('throttle:60,1');
 
+    // ── Parent: 段考分數和老師的話, closed rounds only, read only (scoping in the controller docblock) ──
+    Route::get('parent/exam-results', [ParentExamResultController::class, 'index'])->middleware('throttle:60,1');
+
     // ── Parent: 家長建議回饋（parent token 驗證在 Controller 內）────────────────
     Route::post('parent/feedback', [ParentFeedbackController::class, 'store'])
         ->middleware('throttle:20,1');
@@ -1008,6 +1053,8 @@ Route::prefix('v1')->group(function () {
         Route::get('chat/threads/{threadId}/messages', [ChatController::class, 'messages']);
         Route::post('chat/threads/{threadId}/messages', [ChatController::class, 'sendMessage']);
         Route::post('chat/threads/{threadId}/attachments', [ChatController::class, 'uploadAttachment']);
+        Route::get('chat/threads/{threadId}/messages/{messageId}/attachment-url', [ChatController::class, 'attachmentUrl'])
+            ->whereNumber(['threadId', 'messageId']);
         Route::post('chat/threads/{threadId}/read', [ChatController::class, 'markRead']);
         Route::delete('chat/threads/{threadId}', [ChatController::class, 'deleteThread']);
         Route::get('chat/threads/{threadId}/members', [ChatController::class, 'getMembers']);
@@ -1073,6 +1120,8 @@ Route::prefix('v1')->group(function () {
         Route::get('fulltime-campus-hours', [TriageFulltimePayrollController::class, 'campusHours'])->middleware('throttle:20,1,triage-payroll')->name('triage.fulltime-payroll.campus-hours');
         // Founder GO 2026-11-16: rows of the business tables, numbers / dates / status codes only (no names, phones, notes or
         // credentials; sign-in tables unreachable); triage_tokens.db_read_enabled. Own, lower rate limit.
+        // Founder GO 2026-11-27: school names + head counts of ONE campus and its 段考 periods; triage_tokens.school_names_enabled.
+        Route::get('school-names', [\App\Http\Controllers\TriageSchoolNamesController::class, 'show'])->middleware('throttle:20,1,triage-schools')->name('triage.school-names');
         Route::middleware('throttle:60,1,triage-db')->group(function () {
             Route::get('db', [\App\Http\Controllers\TriageDbReadController::class, 'tables'])->name('triage.db.tables');
             Route::get('db/{table}', [\App\Http\Controllers\TriageDbReadController::class, 'rows'])->where('table', '[A-Za-z0-9_]+')->name('triage.db.rows');

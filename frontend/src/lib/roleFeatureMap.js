@@ -27,6 +27,7 @@ const FEATURE_USAGES = {
     'line-integration': '設定 LINE 官方帳號推播、訊息範本與學生到離班即時推播狀態。',
     'binding-management': '家長綁不上 LINE 時，查綁定狀態、對照處理方式。',
     'binding-conflicts': '當多位家長綁定同一電話或資料衝突時，核對身分並排除衝突。',
+    'announcements': '發公告給家長：選分校、可只給一位學生，停用後家長就看不到。',
     'binding-health': '查看全校學生家長 LINE 綁定覆蓋率與推播送達成效指標。',
     'director-accounts': '總部專用：審核各分校新註冊之主任帳號權限。',
     'branch-management': '總部專用：維護各校區據點資料與營業狀態。',

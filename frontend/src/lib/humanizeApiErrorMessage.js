@@ -6,6 +6,7 @@ const EXACT = {
   Forbidden: '沒有權限執行此操作',
   Unauthorized: '請重新登入',
   'User not found': '找不到使用者',
+  'Account disabled': '此帳號已停用，請聯絡主任',
   'Student not found': '找不到學生',
   'Student class not found': '找不到課程',
   'Course not found': '找不到課程',

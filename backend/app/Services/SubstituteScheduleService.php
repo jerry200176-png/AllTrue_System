@@ -70,8 +70,47 @@ class SubstituteScheduleService
         foreach ($occurrences as $o) $items[self::occurrenceKey((int) $o['course_id'], (string) $o['date'], $o['start_time'] ?? null)] ??= $o;
         if ($items === []) return [];
         $ids = array_values(array_unique(array_column($items, 'course_id')));
-        $v2 = [];
-        $contracts = [];
+        [$v2, $contracts] = self::routeCourses($ids, $lock);
+        $readTeachers = !$lock ? self::readOnlyV2Teachers(array_filter($items, fn ($o) => $v2[(int) $o['course_id']] ?? false), $contracts) : [];
+        $latest = self::legacyLatest($items, array_values(array_filter($ids, fn ($id) => !($v2[$id] ?? false))), $lock);
+        $out = [];
+        foreach ($items as $key => $o) {
+            $out[$key] = ($v2[(int) $o['course_id']] ?? false)
+                ? ($lock ? self::teacherForOccurrence((int) $o['course_id'], $o['date'], (int) $o['contract_teacher_id'], $o['start_time'] ?? null, true) : $readTeachers[$key])
+                : (($latest[$key] ?? 0) > 0 ? $latest[$key] : max(0, (int) $o['contract_teacher_id']));
+        }
+        return $out;
+    }
+
+    /**
+     * Read-only resolveSubstituteUserId() for many occurrences (#5061 list N+1): same routing and rows as teachersForOccurrences().
+     * Flag on: the occurrence teacher when it is not the contract teacher (isSubstitutedAway()); flag off: the latest legacy row.
+     *
+     * @param  iterable<array{course_id:int, date:string, start_time:?string}>  $occurrences  date already Y-m-d
+     * @return array<string, int|null> occurrenceKey() => substitute teacher id, null where resolveSubstituteUserId() gives null
+     */
+    public static function substitutesForOccurrences(iterable $occurrences): array
+    {
+        $items = [];
+        foreach ($occurrences as $o) $items[self::occurrenceKey((int) $o['course_id'], (string) $o['date'], $o['start_time'] ?? null)] ??= $o + ['contract_teacher_id' => 0];
+        if ($items === []) return [];
+        $ids = array_values(array_unique(array_column($items, 'course_id')));
+        [$v2, $contracts] = self::routeCourses($ids, false);
+        $read = self::readOnlyV2Teachers(array_filter($items, fn ($o) => $v2[(int) $o['course_id']] ?? false), $contracts);
+        $latest = self::legacyLatest($items, array_values(array_filter($ids, fn ($id) => !($v2[$id] ?? false))), false);
+        $out = [];
+        foreach ($items as $key => $o) {
+            $id = (int) $o['course_id'];
+            $teacher = ($v2[$id] ?? false) ? ($read[$key] !== $contracts[$id] ? $read[$key] : 0) : ($latest[$key] ?? 0);
+            $out[$key] = $teacher > 0 ? $teacher : null;
+        }
+        return $out;
+    }
+
+    /** @return array{0: array<int, bool>, 1: array<int, int>} course id => occurrence() applies (flag on), course id => contract teacher */
+    private static function routeCourses(array $ids, bool $lock): array
+    {
+        $v2 = $contracts = [];
         if (self::anyCampusOn()) {
             $courses = DB::table('StudentClass as sc')->join('Student as s', 's.id', '=', 'sc.StudentID')
                 ->whereIn('sc.ID', $ids)->when($lock, fn ($q) => $q->sharedLock())->get(['sc.ID', 's.CampusID', 'sc.TeacherID']);
@@ -80,29 +119,26 @@ class SubstituteScheduleService
                 $contracts[(int) $course->ID] = (int) $course->TeacherID;
             }
         }
-        $readTeachers = !$lock ? self::readOnlyV2Teachers(array_filter($items, fn ($o) => $v2[(int) $o['course_id']] ?? false), $contracts) : [];
-        $legacyIds = array_values(array_filter($ids, fn ($id) => !($v2[$id] ?? false)));
+        return [$v2, $contracts];
+    }
+
+    /** legacySubstituteUserId() for many occurrences: occurrenceKey() (slot, and null start = any slot) => latest owned row's teacher. */
+    private static function legacyLatest(array $items, array $legacyIds, bool $lock): array
+    {
         $latest = [];
-        if ($legacyIds !== []) {
-            $query = DB::table($lock ? DB::raw('schedules FORCE INDEX (idx_sched_course_date_time_status)') : 'schedules')
-                ->whereIn('student_course_id', $legacyIds)->whereIn('schedule_date', array_unique(array_column($items, 'date')))
-                ->where('status', 'scheduled')->whereNotNull('original_schedule_id');
-            self::ownedByTeacher($query); // #4835: same owner rule as occurrence() and the derived table
-            $rows = $query->orderByDesc('id')
-                ->when($lock, fn ($q) => $q->lockForUpdate())->get(['student_course_id', 'schedule_date', 'start_time', 'teacher_id']);
-            foreach ($rows as $row) {
-                $teacher = (int) $row->teacher_id;
-                $latest[self::occurrenceKey((int) $row->student_course_id, (string) $row->schedule_date, (string) $row->start_time)] ??= $teacher;
-                $latest[self::occurrenceKey((int) $row->student_course_id, (string) $row->schedule_date, null)] ??= $teacher;
-            }
+        if ($legacyIds === []) return $latest;
+        $query = DB::table($lock ? DB::raw('schedules FORCE INDEX (idx_sched_course_date_time_status)') : 'schedules')
+            ->whereIn('student_course_id', $legacyIds)->whereIn('schedule_date', array_unique(array_column($items, 'date')))
+            ->where('status', 'scheduled')->whereNotNull('original_schedule_id');
+        self::ownedByTeacher($query); // #4835: same owner rule as occurrence() and the derived table
+        $rows = $query->orderByDesc('id')
+            ->when($lock, fn ($q) => $q->lockForUpdate())->get(['student_course_id', 'schedule_date', 'start_time', 'teacher_id']);
+        foreach ($rows as $row) {
+            $teacher = (int) $row->teacher_id;
+            $latest[self::occurrenceKey((int) $row->student_course_id, (string) $row->schedule_date, (string) $row->start_time)] ??= $teacher;
+            $latest[self::occurrenceKey((int) $row->student_course_id, (string) $row->schedule_date, null)] ??= $teacher;
         }
-        $out = [];
-        foreach ($items as $key => $o) {
-            $out[$key] = ($v2[(int) $o['course_id']] ?? false)
-                ? ($lock ? self::teacherForOccurrence((int) $o['course_id'], $o['date'], (int) $o['contract_teacher_id'], $o['start_time'] ?? null, true) : $readTeachers[$key])
-                : (($latest[$key] ?? 0) > 0 ? $latest[$key] : max(0, (int) $o['contract_teacher_id']));
-        }
-        return $out;
+        return $latest;
     }
 
     /** Read-only counterpart of occurrence(); reuse the canonical owned-row/precedence SQL, never cache across requests. */

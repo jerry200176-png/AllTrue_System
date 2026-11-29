@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-11-29-hourly-lesson-repricing
+    published_at: "2026-11-29"
+    audiences:
+      - director
+    importance: digest
+    title: 改時薪時同步更新預排堂次費用
+    summary: 調整課程時薪時，已縮短或延長的預排堂次依實際時長重新計價。
+    items:
+      - category: fixed
+        text: 修改時薪後，課程總額會反映預排堂次的時長差異。
+    source_refs:
+      - "changelog:2026-11-29:hourly-lesson-repricing"
