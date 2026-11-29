@@ -45,6 +45,7 @@ use App\Services\LearningRecordResurrectionPolicy;
 use App\Services\ApprovalSessionSyncService;
 use App\Services\SessionDeductionService;
 use App\Services\StudentClassActivity;
+use App\Services\StudentClassPricingService;
 use App\Services\SessionContractRecoveryService;
 use App\Exceptions\SessionContractRecoveryException;
 use App\Services\ScheduleGuardService;
@@ -225,7 +226,7 @@ class StudentClassController extends Controller
             static fn (array $diagnostic): int => (int) $diagnostic['observed_used'],
             $usageDiagnosticsByClass
         );
-        $pricingToday = app(\App\Services\StudentClassPricingService::class);
+        $pricingToday = app(StudentClassPricingService::class);
         $todayTaipei = now('Asia/Taipei')->toDateString();
         $paidAtMap = ContractMoneyState::lastPaidAtByStudentClassIds($classIds);
         // A contract with any Payment row never falls back to the legacy PayDate: a fully reversed receipt has no date (#4150).
@@ -2261,7 +2262,7 @@ class StudentClassController extends Controller
             if ($newBase > 0 && $lockedCourse->ScheduleMode === 'count' && $studentClass->ScheduleMode === 'count'
                 && $oldRateUnitSnapshot === 'hour' && $rateUnit === 'hour' && $oldRateSnapshot > 0
                 && (float) $studentClass->Rate > 0 && $oldRateSnapshot !== (float) $studentClass->Rate) {
-                $lessonAdjustment = $this->repriceScheduledHourlyLessons($lockedCourse, $studentClass);
+                $lessonAdjustment = app(StudentClassPricingService::class)->repriceScheduledHourlyLessons($lockedCourse, $studentClass);
             }
             $newCharge = StudentClass::chargeAfterChange((int) $studentClass->getKey(), $oldChargeSnapshot + $lessonAdjustment, $oldBase, $newBase);
             // in-app #551 (Founder 2026-11-16, choice A): the unit price was changed to 0 on a contract with no money
@@ -6774,35 +6775,6 @@ class StudentClassController extends Controller
         $course->update(['TotalHours' => $hours]);
 
         return true;
-    }
-
-    /** Reconcile duration-derived overrides inside the locked contract edit transaction. */
-    private function repriceScheduledHourlyLessons(StudentClass $previous, StudentClass $current): int
-    {
-        $lessons = DB::table('ClassSession')->where('StudentClassID', $current->getKey())
-            ->where('Status', 'scheduled')->whereNotNull('session_charge')
-            ->select('id', 'session_charge')
-            ->selectRaw('WEEKDAY(SessionDate) + 1 AS weekday, TIMESTAMPDIFF(MINUTE, StartTime, EndTime) AS minutes')
-            ->orderBy('id')->lockForUpdate()->get();
-        $difference = 0;
-        foreach ($lessons as $lesson) {
-            $minutes = (int) $lesson->minutes;
-            $oldFee = (int) $lesson->session_charge;
-            $oldStandard = $previous->resolveSessionDurationForWeekday((int) $lesson->weekday);
-            $newStandard = $current->resolveSessionDurationForWeekday((int) $lesson->weekday);
-            // Preserve explicit prices that cannot be attributed to an edit of lesson length.
-            if ($minutes <= 0 || $oldStandard <= 0 || $newStandard <= 0
-                || $oldFee !== (int) round($previous->Rate * $minutes / 60)) {
-                continue;
-            }
-            $newFee = (int) round($current->Rate * $minutes / 60);
-            $oldAdjustment = $oldFee - (int) round($previous->Rate * $oldStandard / 60);
-            $newAdjustment = $newFee - (int) round($current->Rate * $newStandard / 60);
-            $difference += $newAdjustment - $oldAdjustment;
-            DB::table('ClassSession')->where('id', $lesson->id)->update(['session_charge' => $newFee]);
-        }
-
-        return $difference;
     }
 
     private function calculateCourseChargeFromRate(

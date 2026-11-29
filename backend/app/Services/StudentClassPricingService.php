@@ -2,9 +2,11 @@
 
 namespace App\Services;
 
+use App\Models\StudentClass;
 use App\Models\StudentClassPricingAmendment;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\DB;
 
 /** Resolve effective pricing without rewriting the legacy course Rate. */
 class StudentClassPricingService
@@ -78,6 +80,40 @@ class StudentClassPricingService
         $single = $first['rate'] > 0 && $first['rate'] === $last['rate'] && $first['rate_unit'] === $last['rate_unit'];
 
         return ['unit_price' => $single ? $first['rate'] : null, 'unit_price_unit' => $first['rate_unit']];
+    }
+
+    /** Reconcile duration-derived overrides inside the locked contract edit transaction. */
+    public function repriceScheduledHourlyLessons(StudentClass $previous, StudentClass $current): int
+    {
+        $lessons = DB::table('ClassSession')->where('StudentClassID', $current->getKey())
+            ->where('Status', 'scheduled')->whereNotNull('session_charge')
+            ->select('id', 'session_charge')
+            ->selectRaw('WEEKDAY(SessionDate) + 1 AS weekday, TIMESTAMPDIFF(MINUTE, StartTime, EndTime) AS minutes')
+            ->orderBy('id')->lockForUpdate()->get();
+        $difference = 0;
+        foreach ($lessons as $lesson) {
+            $minutes = (int) $lesson->minutes;
+            $oldFee = (int) $lesson->session_charge;
+            $oldStandard = $previous->resolveSessionDurationForWeekday((int) $lesson->weekday);
+            $newStandard = $current->resolveSessionDurationForWeekday((int) $lesson->weekday);
+            // Preserve explicit prices that cannot be attributed to an edit of lesson length.
+            if ($minutes <= 0 || $oldStandard <= 0 || $newStandard <= 0
+                || $oldFee !== self::hourlyLessonCharge((float) $previous->Rate, $minutes)) {
+                continue;
+            }
+            $newFee = self::hourlyLessonCharge((float) $current->Rate, $minutes);
+            $oldAdjustment = $oldFee - self::hourlyLessonCharge((float) $previous->Rate, $oldStandard);
+            $newAdjustment = $newFee - self::hourlyLessonCharge((float) $current->Rate, $newStandard);
+            $difference += $newAdjustment - $oldAdjustment;
+            DB::table('ClassSession')->where('id', $lesson->id)->update(['session_charge' => $newFee]);
+        }
+
+        return $difference;
+    }
+
+    public static function hourlyLessonCharge(float $rate, int $minutes): int
+    {
+        return (int) round($rate * ($minutes / 60));
     }
 
     private function normalizeRateUnit(string $rateUnit): string
