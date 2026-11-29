@@ -580,3 +580,50 @@ for (const width of [375, 1280]) {
   });
 }
 }
+
+test('616 ledger opens in front of the course and returns to its billing tab', async ({ page }) => {
+  const { writes } = await installCourseLinkMocks(page);
+  await page.goto('/app-pilot-mount.html?app_page=course-mgmt&branch_id=1&student_id=7201&course_id=7101');
+  const manager = page.getByTestId('course-manager');
+  const tab = manager.getByRole('tab', { name: '帳務', exact: true });
+  await tab.click();
+  const opener = manager.getByTestId('course-manager-invoice');
+  await opener.click();
+  await expect(manager).toBeHidden();
+  const close = page.getByRole('button', { name: '關閉學生帳務' });
+  await close.click();
+  await expect(tab).toHaveAttribute('aria-selected', 'true');
+  await expect(opener).toBeFocused();
+  expect(writes).toEqual([]);
+});
+
+test('615 course settings keep the original editor locked until its save returns', async ({ page }) => {
+  const { target } = await installCourseLinkMocks(page);
+  target.teacher_id = target.TeacherID;
+  let release;
+  const delayed = new Promise(resolve => { release = resolve; });
+  await page.route('**/api/v1/student-classes/7101', async route => {
+    if (route.request().method() !== 'PUT') return route.fallback();
+    await delayed;
+    await route.fulfill({ json: { id: 7101, Charge: 4200 } });
+  });
+  await page.goto('/app-pilot-mount.html?app_page=course-mgmt&branch_id=1&student_id=7201&course_id=7101');
+  const manager = page.getByTestId('course-manager');
+  await manager.getByRole('tab', { name: '設定' }).click();
+  const memo = manager.locator('textarea').first();
+  await memo.fill('尚未儲存的課程備註');
+  await expect(manager.getByText(/修改尚未儲存/)).toBeVisible();
+  const saving = page.waitForRequest(req => req.method() === 'PUT' && req.url().endsWith('/student-classes/7101'));
+  await manager.getByRole('button', { name: '儲存課程設定' }).click();
+  await saving;
+  try {
+    await expect(manager).toHaveAttribute('inert', '');
+    await page.keyboard.press('Escape');
+    await expect(manager).toBeVisible();
+    await expect(memo).toHaveValue('尚未儲存的課程備註');
+  } finally {
+    release();
+  }
+  await expect(manager).not.toHaveAttribute('inert', '');
+  await expect(manager.getByText(/修改尚未儲存/)).toHaveCount(0);
+});

@@ -473,11 +473,11 @@
                       <div class="student-course-card__actions-body">
                         <StatusBadge class="payment-status-badge tw:max-w-full tw:whitespace-normal" :tone="coursePaymentStatusTone(course)" role="status" :title="paymentStatusHelpTitle(course)" :aria-label="paymentStatusButtonLabel(course)">{{ paymentStatusChipText(course) }}</StatusBadge>
                         <span v-if="isTutoringBillingAnomaly(course)" class="payment-anomaly-hint" role="alert">帳務資料需由主任檢查，暫不提供付款操作。</span>
-                        <button v-if="shouldShowPaymentAction(course)" type="button" class="small ghost" @click="goToTuitionBilling(course)">{{ paymentNextActionLabel(course) }}</button>
-                        <button type="button" class="small ghost" @click="openAddSessionsForCourse(course)">{{ isTutoringCourse(course) ? '延續輔導課（不收費）' : isTrialCourse(course) ? '轉為正式課程' : course.payment_type === 'monthly' ? '結算 / 續約下月' : RENEW_LESSONS_LABEL }}</button>
+                        <button v-if="getCoursePrimaryAction(course).key !== 'payment' && shouldShowPaymentAction(course)" type="button" class="small ghost" @click="goToTuitionBilling(course)">{{ paymentNextActionLabel(course) }}</button>
+                        <button v-if="getCoursePrimaryAction(course).key !== 'renew'" type="button" class="small ghost" @click="openAddSessionsForCourse(course)">{{ isTutoringCourse(course) ? '延續輔導課（不收費）' : isTrialCourse(course) ? '轉為正式課程' : course.payment_type === 'monthly' ? '結算 / 續約下月' : RENEW_LESSONS_LABEL }}</button>
                         <button v-if="course.payment_type === 'monthly'" type="button" class="small ghost" title="打開這位學生的帳務" @click="openTuitionLedger(course)">學生帳務</button>
                         <button type="button" class="small ghost" title="這位學生所有課程中還沒寫內容的評量（含已核准但空白的）" data-testid="student-unfilled-evaluations" @click="$emit('navigate', studentUnfilledNav(student, getStudentAllCourses(student.id)))">待補評量</button>
-                        <button v-if="isSessionPaymentLow(course)" type="button" class="small ghost" @click="editCourse(course)">編輯課程</button>
+                        <button v-if="getCoursePrimaryAction(course).key !== 'edit'" type="button" class="small ghost" @click="editCourse(course)">編輯課程</button>
                         <button v-if="canCloseCourse(course)" type="button" class="small close-btn" @click="closeCourseNoRenew(course, student.name)">結案</button>
                         <button type="button" class="small danger" @click="deleteCourse(course)">刪除</button>
                       </div>
@@ -770,7 +770,9 @@
           <DialogTitle class="tw:text-tpl-list"><span id="course-modal-title">編輯課程</span></DialogTitle>
           <DialogDescription class="tw:sr-only">編輯目前選取的課程設定。</DialogDescription>
         </header>
-        <fieldset :class="[STUDENT_TOOL_BODY, 'tw:min-w-0']" :disabled="courseEditSaving">
+        <!-- The scroll container is a plain div: a <fieldset> ignores min-height:0 as a flex item, so the form pushed the footer over itself. -->
+        <div :class="STUDENT_TOOL_BODY" data-testid="course-edit-body">
+        <fieldset class="tw:m-0 tw:min-w-0 tw:space-y-4 tw:border-0 tw:p-0" :disabled="courseEditSaving">
           <CourseEditForm
             ref="editFormRef"
             v-model="courseForm"
@@ -792,10 +794,12 @@
             <button type="button" :class="rowAction.secondaryWrap" @click="goToCourseMgmtOps({ id: editingCourseId, student_id: courseForm.student_id }, selectedStudent?.name)">補課／補登請至課程管理 →</button>
           </div>
         </fieldset>
-        <p v-if="courseEditError" role="alert" :class="[toneText.danger, 'tw:shrink-0 tw:px-4 tw:py-2 tw:sm:px-6']">{{ courseEditError }}</p>
+        </div>
+        <CourseEditStatus :course="editingCourseRaw" :dirty="courseFormDirty" :error="courseEditError" :blocked-reason="courseEditBlockedReason" />
         <DialogFooter :class="STUDENT_TOOL_FOOTER">
           <Button type="button" variant="outline" :class="control.row" :disabled="courseEditSaving" @click="closeCourseModal">取消</Button>
           <Button type="button" :class="control.row" :disabled="courseEditSaving || editFormRef?.hasErrors" @click="submitCourse">
+            <Loader2 v-if="courseEditSaving" class="tw:animate-spin tw:motion-reduce:animate-none" aria-hidden="true" />
             {{ courseEditSaving ? '儲存中…' : '儲存' }}
           </Button>
         </DialogFooter>
@@ -1088,6 +1092,9 @@ import {
 import { createUniversalClassSchedule } from '../lib/universalSchedulerApi';
 import { updatePackage } from '../lib/coursePackagesApi';
 import CourseEditForm from '../components/CourseEditForm.vue';
+import CourseEditStatus from '../components/CourseEditStatus.vue';
+import { Loader2 } from 'lucide-vue-next';
+import { courseSaveResultTitle } from '../lib/coursePricing.js';
 import { buildEditTeacherOptions, isAssignableTeacher } from '../lib/courseTeacherOptions.js';
 import UniversalClassScheduler from '../components/UniversalClassScheduler.vue';
 import AtNumberStepper from '../components/design-system/AtNumberStepper.vue';
@@ -1280,6 +1287,7 @@ const isLaravelCourse = (course) => (
   || course?.settlement_day != null
 );
 const courseFormSnapshot = ref('');
+const courseFormDirty = computed(() => Boolean(courseEditorOpen.value && courseFormSnapshot.value && JSON.stringify(courseForm.value) !== courseFormSnapshot.value));
 const courseForm = ref({
   subject: 'Math',
   teacher_id: '',
@@ -2191,6 +2199,9 @@ const loadStudentCourses = async (studentId) => {
         paid_at: c.paid_at ?? null,
         last_paid_at: c.last_paid_at ?? null,
         Charge: c.Charge ?? c.charge ?? 0,
+        TotalHours: c.TotalHours ?? c.total_hours ?? null,
+        Rate: c.Rate ?? null,
+        rate_unit: c.rate_unit ?? null,
         charge: c.charge ?? c.Charge ?? 0,
         data_source: 'laravel'
       }));
@@ -2270,6 +2281,9 @@ const loadAllStudentCourses = async () => {
             memo: c.memo ?? c.Memo,
             Paid: c.Paid,
             Charge: c.Charge,
+            TotalHours: c.TotalHours ?? c.total_hours ?? null,
+            Rate: c.Rate ?? null,
+            rate_unit: c.rate_unit ?? null,
             Pay: c.Pay,
             PackageID: c.PackageID ?? c.package_id ?? null,
             PackageName: c.PackageName ?? c.package_name ?? null,
@@ -3113,7 +3127,10 @@ const resetCourseModal = () => {
 };
 
 const closeCourseModal = () => {
-  if (!courseEditSaving.value) resetCourseModal();
+  if (courseEditSaving.value) return false;
+  if (courseFormDirty.value && !window.confirm('課程設定還沒儲存，要放棄修改嗎？')) return false;
+  resetCourseModal();
+  return true;
 };
 
 const guardCourseDismissal = (event) => {
@@ -3124,12 +3141,7 @@ const handleOpenBillingFromEdit = () => {
   if (courseEditSaving.value) return;
   const course = editingCourseRaw.value;
   if (!course) return;
-  if (courseFormSnapshot.value && JSON.stringify(courseForm.value) !== courseFormSnapshot.value) {
-    if (typeof window !== 'undefined' && window.confirm && !window.confirm('編輯內容尚未儲存，前往帳務更正將捨棄目前的修改，確定要前往嗎？')) {
-      return;
-    }
-  }
-  closeCourseModal();
+  if (!closeCourseModal()) return;
   goToTuitionBilling(course);
 };
 
@@ -3381,11 +3393,12 @@ const persistCourse = async () => {
         if (payload?.scope_warning) {
           successMsg += `\n\n⚠️ 學段提示：${payload.scope_warning}`;
         }
+        const savedTitle = courseSaveResultTitle(rawCourse?.Charge ?? rawCourse?.charge, payload);
         if (editingCourseId.value === courseId) resetCourseModal();
         if (sync?.warning) {
           toastRef.value?.show?.({ title: '部分堂次未同步', description: sync.warning, variant: 'warning', durationMs: 8000 });
         } else {
-          toastRef.value?.show?.({ title: '已儲存', description: successMsg, variant: 'success', durationMs: 4000 });
+          toastRef.value?.show?.({ title: savedTitle, description: successMsg, variant: 'success', durationMs: 4000 });
         }
         await loadAllStudentCourses();
         await loadStudentCourses(student.id);
@@ -3431,6 +3444,12 @@ const persistCourse = async () => {
   alert('課程已更新。');
   await loadAllStudentCourses();
 };
+
+// Why 儲存 is disabled: the first form error, so the button never fails without a reason.
+const courseEditBlockedReason = computed(() => {
+  const first = Object.values(editFormRef.value?.fieldErrors || {})[0];
+  return first ? `還不能儲存：${first}` : '';
+});
 
 const submitCourse = async () => {
   if (!courseEditorOpen.value || courseEditSaving.value || editFormRef.value?.hasErrors) return;

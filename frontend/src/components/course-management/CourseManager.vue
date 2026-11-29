@@ -218,7 +218,7 @@ export default {
           </h2>
           <p class="tw:mt-1 tw:text-tpl-secondary">{{ course.teacher_name || '待指派' }} · {{ classTypeLabel }}<template v-if="course.room_name"> · {{ course.room_name }}</template></p>
         </div>
-        <div v-if="actionModel?.primary || actionModel?.groups?.length || courseLink" class="tw:mt-3 tw:flex tw:flex-wrap tw:items-center tw:gap-3">
+        <div v-if="activeTab !== 'settings' && (actionModel?.primary || actionModel?.groups?.length || courseLink)" class="tw:mt-3 tw:flex tw:flex-wrap tw:items-center tw:gap-3">
           <Button v-if="actionModel?.primary" :class="cls.primary" class="tw:flex-1 tw:sm:flex-none" data-testid="course-manager-primary" @click="act(actionModel.primary.id)">{{ actionModel.primary.label }}</Button>
           <ActionMenu
             v-if="actionModel?.groups?.length"
@@ -230,7 +230,7 @@ export default {
           <Button v-if="courseLink" type="button" variant="secondary" :class="cls.second" :disabled="copyLinkBusy" data-testid="copy-course-link" @click="copyCourseLink">{{ copyLinkSucceeded ? '已複製' : '複製課程連結' }}</Button>
           <span class="tw:sr-only" aria-live="polite">{{ copyLinkSucceeded ? '已複製課程連結' : '' }}</span>
         </div>
-        <div v-if="copyLinkFailed && courseLink" class="tw:mt-2 tw:min-w-0">
+        <div v-if="activeTab !== 'settings' && copyLinkFailed && courseLink" class="tw:mt-2 tw:min-w-0">
           <p class="tw:text-tpl-caption tw:text-tpl-secondary" role="alert">未能複製，請選取下方連結複製。</p>
           <input :value="courseLink" readonly aria-label="課程連結" class="tw:h-11 tw:w-full tw:rounded-lg tw:border tw:border-input tw:bg-background tw:px-3 tw:text-tpl-body" @focus="$event.target.select()" />
         </div>

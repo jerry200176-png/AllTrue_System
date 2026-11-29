@@ -106,15 +106,21 @@
               type="button"
               class="rate-unit-btn"
               :class="{ active: effectiveRateUnit === 'session' }"
+              :aria-pressed="effectiveRateUnit === 'session'"
               @click="form.rate_unit = 'session'"
               :disabled="hasPerDayDuration"
-            >按堂計費</button>
+            >
+              <Check v-if="effectiveRateUnit === 'session'" class="rate-unit-check" aria-hidden="true" />按堂計費
+            </button>
             <button
               type="button"
               class="rate-unit-btn"
               :class="{ active: effectiveRateUnit === 'hour' }"
+              :aria-pressed="effectiveRateUnit === 'hour'"
               @click="form.rate_unit = 'hour'"
-            >按時計費</button>
+            >
+              <Check v-if="effectiveRateUnit === 'hour'" class="rate-unit-check" aria-hidden="true" />按時計費
+            </button>
           </div>
           <span v-if="hasPerDayDuration" class="rate-unit-hint">不同時段時長不一，自動切換為按時計費</span>
         </div>
@@ -352,6 +358,7 @@ import TeacherAvailabilityPlanner from './TeacherAvailabilityPlanner.vue';
 import CoursePaymentDateField from './CoursePaymentDateField.vue';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
+import { Check } from '@lucide/vue';
 import { rowAction } from '@/components/ui/page';
 import { monthlyScheduleEstimate } from '../lib/monthlyScheduleEstimate.js';
 import { TRIAL_TARGET_CLASS_TYPE_OPTIONS } from '../lib/trialTarget.js';
@@ -789,16 +796,29 @@ function computeEndTime(startRaw, durHours) {
   width: fit-content;
 }
 .rate-unit-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 44px;
   padding: 5px 14px;
-  font-size: 0.85rem;
+  font-size: var(--tpl-text-caption);
   border: none;
   background: var(--ds-canvas);
   cursor: pointer;
   color: var(--ds-ink);
-  transition: background 0.15s, color 0.15s;
+  transition: background 0.1s, color 0.1s, transform 0.1s;
   &:first-child { border-right: 1px solid var(--border-main, var(--ds-canvas-soft)); }
-  &.active { background: var(--ds-ink); color: var(--ds-canvas); }
+  &:hover:not(.active):not(:disabled) { background: var(--ds-canvas-soft); }
+  &:active:not(:disabled) { transform: scale(0.97); background: var(--ds-canvas-soft); }
+  &.active { background: var(--ds-ink); color: var(--ds-canvas); font-weight: 600; }
+  &:focus-visible { outline: 2px solid var(--ds-primary); outline-offset: -2px; }
   &:disabled { opacity: 0.5; cursor: default; }
+}
+.rate-unit-check { width: 1em; height: 1em; }
+@media (prefers-reduced-motion: reduce) {
+  .rate-unit-btn, .monthly-plan-action { transition: background 0.1s, color 0.1s; }
+  .rate-unit-btn:active:not(:disabled), .monthly-plan-action:active { transform: none; }
 }
 .rate-unit-hint {
   font-size: 0.75rem;
@@ -877,7 +897,11 @@ function computeEndTime(startRaw, durHours) {
   padding: 5px 10px;
   font: inherit;
   cursor: pointer;
+  min-height: 44px;
+  transition: background 0.1s, transform 0.1s;
 }
+.monthly-plan-action:hover { background: var(--ds-canvas-soft); }
+.monthly-plan-action:active { transform: scale(0.97); background: var(--ds-canvas-soft); }
 .monthly-plan-action:focus-visible { outline: 2px solid var(--ds-primary); outline-offset: 2px; }
 
 @media (max-width: 720px) {
