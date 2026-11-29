@@ -180,17 +180,24 @@ class BillingPayableResolver
             ->selectRaw('course.ID AS course_id, Invoice.id, Invoice.TotalAmount <= ' . Invoice::netPaidSql() . ' AS covered')
             ->distinct()->get()->groupBy('course_id');
 
+        // #5061 (Sentry PHP-LARAVEL-3R/40): courseStatus() resolves each monthly bill from its period lessons; read them
+        // once for the batch, as byStudentClassIds() does. Same rows, filtered in memory.
+        $this->invoiceAmounts->preloadSessions($ids->filter(fn (int $id) => (string) ($courseMap[$id]->ScheduleMode ?? '') === 'date')->values()->all());
         $out = [];
-        foreach ($ids as $classId) {
-            if (!isset($courseMap[$classId])) {
-                continue; // unknown course: never classify missing authoritative data as free
+        try {
+            foreach ($ids as $classId) {
+                if (!isset($courseMap[$classId])) {
+                    continue; // unknown course: never classify missing authoritative data as free
+                }
+                $out[$classId] = $this->courseStatus(
+                    $courseMap[$classId],
+                    $invoicesByClass->get($classId, collect()),
+                    $monthlyByClass[$classId] ?? [],
+                    $sharedBills->get($classId, collect()),
+                );
             }
-            $out[$classId] = $this->courseStatus(
-                $courseMap[$classId],
-                $invoicesByClass->get($classId, collect()),
-                $monthlyByClass[$classId] ?? [],
-                $sharedBills->get($classId, collect()),
-            );
+        } finally {
+            $this->invoiceAmounts->forgetPreloadedSessions();
         }
 
         return $out;

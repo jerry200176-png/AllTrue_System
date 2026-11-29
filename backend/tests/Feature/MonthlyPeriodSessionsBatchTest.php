@@ -54,23 +54,14 @@ class MonthlyPeriodSessionsBatchTest extends TestCase
     private function assertBatched(string $url, \Closure $amountOf, array $extra = []): void
     {
         $token = $this->token();
-        [$small, $smallIds, $smallJson] = $this->periodReads($url, $token, 3, $extra);
-        [$large, $largeIds, $largeJson] = $this->periodReads($url, $token, 9, $extra);
+        $small = $this->periodReads($url, $token, 3, $extra, $amountOf);
+        $large = $this->periodReads($url, $token, 9, $extra, $amountOf);
 
         $this->assertSame($small, $large, "per-course period lesson reads grew: 3={$small}, 9={$large}");
-        foreach ([[$smallIds, $smallJson], [$largeIds, $largeJson]] as [$ids, $json]) {
-            foreach ($ids as $courseId) {
-                $invoice = Invoice::with(['items', 'payments'])->where('StudentClassID', $courseId)->firstOrFail();
-                // A fresh service is never preloaded: this is the per-course query path.
-                $perCourse = app(InvoiceAmountReconciliationService::class)->resolve($invoice, StudentClass::findOrFail($courseId));
-                $this->assertNotNull($perCourse['computed_total_amount'], 'fixture: the bill is priced from its period lessons');
-                $this->assertSame($perCourse['total_amount'], $amountOf($json, $courseId), "course {$courseId} amount");
-            }
-        }
     }
 
-    /** @return array{0:int, 1:int[], 2:array} per-course period lesson queries, seeded course ids, response */
-    private function periodReads(string $url, string $token, int $count, array $extra): array
+    /** Seeds $count courses, calls $url once, checks each amount against the per-course path; returns the per-course reads. */
+    private function periodReads(string $url, string $token, int $count, array $extra, \Closure $amountOf): int
     {
         $ids = $this->seedCourses($count, $extra);
         DB::flushQueryLog();
@@ -78,10 +69,17 @@ class MonthlyPeriodSessionsBatchTest extends TestCase
         $json = $this->getJson($url, ['Authorization' => "Bearer {$token}"])->assertOk()->json();
         $log = DB::getQueryLog();
         DB::disableQueryLog();
-        $reads = count(array_filter($log, fn ($q) => preg_match(
-            '/from [`"]?ClassSession[`"]? where [`"]?StudentClassID[`"]? = \? and [`"]?SessionDate[`"]? between/i', (string) $q['query']) === 1));
+        // Checked before the next seed deletes these courses.
+        foreach ($ids as $courseId) {
+            $invoice = Invoice::with(['items', 'payments'])->where('StudentClassID', $courseId)->firstOrFail();
+            // A fresh service is never preloaded: this is the per-course query path.
+            $perCourse = app(InvoiceAmountReconciliationService::class)->resolve($invoice, StudentClass::findOrFail($courseId));
+            $this->assertNotNull($perCourse['computed_total_amount'], 'fixture: the bill is priced from its period lessons');
+            $this->assertSame($perCourse['total_amount'], $amountOf($json, $courseId), "course {$courseId} amount");
+        }
 
-        return [$reads, $ids, $json];
+        return count(array_filter($log, fn ($q) => preg_match(
+            '/from [`"]?ClassSession[`"]? where [`"]?StudentClassID[`"]? = \? and [`"]?SessionDate[`"]? between/i', (string) $q['query']) === 1));
     }
 
     /** @return int[] date-mode courses, each with an unpaid 2026-09 bill of 1000 and two attended September lessons */
