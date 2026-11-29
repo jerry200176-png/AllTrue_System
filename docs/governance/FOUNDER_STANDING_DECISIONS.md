@@ -3,16 +3,6 @@
 > 本 repo 對 Founder 常設決定的**唯一**定義。`AGENTS.md`、`CLAUDE.md` 只放指向本檔的連結，不得另寫摘要或複本。
 > 艦隊層權威表：portfolio-ops `governance/AUTONOMY_POLICY.md`（portfolio-ops#134）。兩者不一致時開 PR 修正本檔；**較嚴格的規則優先**：艦隊層只能放寬本檔未另加限制之處，不得削弱本 repo 較嚴格的本地規則或安全規則（例如聚焦回歸測試、權威紀錄核對、產品 P0／紅線）。
 
-<a id="agent-dry-run-and-deploy-rerun"></a>
-## 2026-11-29（日）（agent 可自己跑 POP 試跑、重跑因暫時連線失敗的自動上線）
-
-Founder 在對話中選「A」。提問：今天 5 次要 Founder 出手，其中 3 次只是試跑（不寫資料）和重跑一次「讀不到正式版本」就停下的上線。選項 A（推薦）：放寬這兩件並讓上線讀版本時自動重試；選項 B：只加重試。
-
-1. **POP 試跑由 agent 執行**：`.github/workflows/pop-*.yml` 的 `mode=dry-run` 不改業務資料（只留一筆 POP 請求紀錄），agent 可自己 dispatch、讀結果、把清單和 digest 交給 Founder。`mode=approve` 與 `production-activation` 環境核准**仍由 Founder**（艦隊規則 F2）。
-2. **重跑失敗的自動上線由 agent 執行**：只限 `Deploy to Pi` 的 run、同一個目標 SHA、失敗原因是暫時性的（例如 `production deployment identity unavailable`、網路逾時），用 `gh run rerun <id> --failed`。重跑仍走同一套分類與核准關卡；需要 Founder 按的照舊要按。**不得**重跑 POP 的 run（approve 已核准過的 run 重跑會跳過核准）。
-3. **讀正式版本時重試**：`deploy.yml` 讀 `deployment.json` 時重試 3 次（間隔 5 秒），仍讀不到才照舊停下。
-4. 其餘不變：正式資料修復、非只新增的 migration、憑證、登入／權限／路由授權、上線流程本身的變更，仍需 Founder。
-
 <a id="patchless-exam-data-file"></a>
 ## 2026-11-28（六）（段考參考日期資料檔不因缺少 patch 而卡住上線）
 
