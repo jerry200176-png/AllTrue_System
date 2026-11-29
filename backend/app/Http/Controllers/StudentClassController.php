@@ -1737,7 +1737,7 @@ class StudentClassController extends Controller
         // must not validate a retained locked occurrence as a new booking.
         $previousScheduleSlots = ContractSessionSchedule::resolveScheduleSlotsForRebuild($studentClass);
         // With the pre-edit SessionDuration, so a duration-only edit also counts as a slot change (#4435).
-        $previousRecurringSlots = $this->recurringSlotsFor($previousScheduleSlots, $studentClass);
+        $previousRecurringSlots = ContractSessionSchedule::recurringSlotsFor($previousScheduleSlots, $studentClass);
         if (($rawInput['payment_status'] ?? null) === 'paid'
             && (!array_key_exists('paid_at', $rawInput) || empty($rawInput['paid_at']))) {
             return response()->json([
@@ -2008,23 +2008,7 @@ class StudentClassController extends Controller
                 $candidate = clone $studentClass;
                 $candidate->fill($mapped);
                 $slots = ContractSessionSchedule::resolveScheduleSlotsForRebuild($candidate, $scheduleSlotsForRebuild);
-                $recurringSlots = [];
-                foreach ($slots as $slot) {
-                    $weekday = (int) data_get($slot, 'weekday', 0);
-                    $start = substr((string) data_get($slot, 'time', ''), 0, 5);
-                    $duration = max(30, (int) data_get($slot, 'duration_minutes', $candidate->getAttribute('SessionDuration') ?: 120));
-                    if ($weekday < 1 || $weekday > 7 || $start === '') {
-                        continue;
-                    }
-                    $end = Carbon::createFromFormat('H:i', $start)
-                        ->addMinutes($duration)
-                        ->format('H:i');
-                    $recurringSlots[] = [
-                        'day_of_week' => $weekday,
-                        'start_time' => $start,
-                        'end_time' => $end,
-                    ];
-                }
+                $recurringSlots = ContractSessionSchedule::recurringSlotsFor($slots, $candidate);
                 // An edit that keeps the teacher, class type, room and weekly slots and only
                 // narrows (or keeps) the active window adds no seat, so it cannot create an
                 // over-capacity state; capacity conflicts from existing occupancy must not block
@@ -2045,7 +2029,7 @@ class StudentClassController extends Controller
                     && $newClassType === $oldClassType
                     && $newRoomId === $oldRoomId
                     && $this->sameRecurringSlots(
-                        $this->recurringSlotsFor(ContractSessionSchedule::resolveScheduleSlotsForRebuild($studentClass), $studentClass),
+                        ContractSessionSchedule::recurringSlotsFor(ContractSessionSchedule::resolveScheduleSlotsForRebuild($studentClass), $studentClass),
                         $recurringSlots
                     )
                     && $this->activeWindowWithin($studentClass, $candidate);
@@ -2403,7 +2387,7 @@ class StudentClassController extends Controller
             } elseif (($sessionSync['reason'] ?? '') === 'history_exists'
                 && !$this->sameRecurringSlots(
                     $previousRecurringSlots,
-                    $this->recurringSlotsFor(ContractSessionSchedule::resolveScheduleSlotsForRebuild($studentClass), $studentClass)
+                    ContractSessionSchedule::recurringSlotsFor(ContractSessionSchedule::resolveScheduleSlotsForRebuild($studentClass), $studentClass)
                 )
             ) {
                 // #4435: zero rows moved is not a lock. Re-sending an unchanged
@@ -5527,32 +5511,6 @@ class StudentClassController extends Controller
         ];
     }
     /**
-     * Weekly slots in the same shape update() hands the recurring guard.
-     *
-     * @param  array<int, mixed>  $slots
-     * @return array<int, array{day_of_week: int, start_time: string, end_time: string}>
-     */
-    private function recurringSlotsFor(array $slots, StudentClass $course): array
-    {
-        $recurring = [];
-        foreach ($slots as $slot) {
-            $weekday = (int) data_get($slot, 'weekday', 0);
-            $start = substr((string) data_get($slot, 'time', ''), 0, 5);
-            $duration = max(30, (int) data_get($slot, 'duration_minutes', $course->getAttribute('SessionDuration') ?: 120));
-            if ($weekday < 1 || $weekday > 7 || $start === '') {
-                continue;
-            }
-            $recurring[] = [
-                'day_of_week' => $weekday,
-                'start_time' => $start,
-                'end_time' => Carbon::createFromFormat('H:i', $start)->addMinutes($duration)->format('H:i'),
-            ];
-        }
-
-        return $recurring;
-    }
-
-    /**
      * Order-independent equality for weekly slots (#4098).
      * A resubmit of the same Mon/Sun pair as Sun/Mon must still count as no added load.
      *
@@ -6931,10 +6889,10 @@ class StudentClassController extends Controller
         if (ContractSessionSchedule::scheduleFieldsPresentInMapped($mapped)) {
             $candidate = clone $c;
             $candidate->fill($mapped);
-            $before = $this->recurringSlotsFor(ContractSessionSchedule::resolveScheduleSlotsForRebuild($c), $c);
+            $before = ContractSessionSchedule::recurringSlotsFor(ContractSessionSchedule::resolveScheduleSlotsForRebuild($c), $c);
             $slotsAfter = array_map(fn ($x) => $x + ['duration_minutes' => (int) ($candidate->getAttribute('SessionDuration') ?: 120)],
                 ContractSessionSchedule::resolveScheduleSlotsForRebuild($candidate, $providedSlots));
-            if (!$this->sameRecurringSlots($before, $this->recurringSlotsFor($slotsAfter, $candidate))) {
+            if (!$this->sameRecurringSlots($before, ContractSessionSchedule::recurringSlotsFor($slotsAfter, $candidate))) {
                 $changes[] = 'slots';
             }
         }

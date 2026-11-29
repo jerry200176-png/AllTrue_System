@@ -1459,6 +1459,10 @@ class LearningRecordController extends Controller
         return DB::transaction(function () use ($request, $learningRecord, $newTeacherId, $oldTeacherId, $data, $updateClass, $targetCampusId) {
             DB::table('User')->where('id', $newTeacherId)->lockForUpdate()->value('id');
             $course = StudentClass::whereKey($learningRecord->StudentClassID)->lockForUpdate()->firstOrFail();
+            $contractTeacherChanged = $updateClass && (int) $course->TeacherID !== $newTeacherId;
+            if ($contractTeacherChanged && $course->room_id) {
+                app(\App\Services\ScheduleGuardService::class)->lockRoomForBooking((int) $course->room_id);
+            }
             $sessionId = (int) $learningRecord->ClassSessionID;
             $session = $sessionId ? ClassSession::whereKey($sessionId)->lockForUpdate()->first() : null;
             $learningRecord = LearningRecord::whereKey($learningRecord->id)->lockForUpdate()->firstOrFail();
@@ -1497,7 +1501,7 @@ class LearningRecordController extends Controller
             // A director comment follows the record's teacher, or the new teacher gets 403 marking it read.
             DB::table('learning_record_teacher_comments')->where('learning_record_id', (int) $learningRecord->id)->update(['teacher_id' => $newTeacherId]);
 
-            if ($updateClass && (int) $course->TeacherID !== $newTeacherId) {
+            if ($contractTeacherChanged) {
                 $course->TeacherID = $newTeacherId;
                 $course->save();
             }
@@ -1520,6 +1524,11 @@ class LearningRecordController extends Controller
             if ($occurrenceV2 && $session && !OccurrenceAssignmentService::onLeave($session) && \App\Services\Scheduling\ContractTeacherChangeCascade::isPinnableOccurrence($session)) {
                 // The occurrence row agrees with the corrected LR (also for update_class=true, after its pin pass).
                 app(OccurrenceAssignmentService::class)->assignTeacher($session, $newTeacherId, (int) ($request->attributes->get('auth_user')->id ?? 0) ?: null);
+            }
+
+            if ($contractTeacherChanged) {
+                app(\App\Services\Scheduling\TeachingCampusScheduleService::class)
+                    ->validateUpcomingLessons($course, [], campusChanged: false, contractTeacherChanged: true);
             }
 
             LearningRecordTeacherChange::create([

@@ -34,7 +34,7 @@ final class TeachingCampusScheduleService
     }
 
     /** Called inside the course edit transaction after its final timetable is known. */
-    public function validateUpcomingLessons(StudentClass $course, array $reservedTeachers, bool $campusChanged): void
+    public function validateUpcomingLessons(StudentClass $course, array $reservedTeachers, bool $campusChanged, bool $contractTeacherChanged = false): void
     {
         $now = Carbon::now();
         $campusId = $course->teachingCampusId();
@@ -77,7 +77,29 @@ final class TeachingCampusScheduleService
                 'code' => 'course_schedule_changed', 'message' => '課程的授課老師剛剛有異動，請重新整理後再試。',
             ], 409));
         }
+        if ($contractTeacherChanged && StudentClass::whereKey($courseId)->holdsTemplateSeat()->exists()) {
+            $coveredBySubstitute = [];
+            foreach ($byTeacher as $assigned => $lessons) {
+                if ((int) $assigned !== (int) $course->TeacherID) {
+                    foreach ($lessons as $lesson) {
+                        $coveredBySubstitute[substr($lesson['start_time'], 0, 5)][$lesson['date']] = true;
+                    }
+                }
+            }
+            $slots = ContractSessionSchedule::resolveScheduleSlotsForRebuild($course);
+            $this->refuseConflicts($this->guard->validateRecurringCourse([
+                'branch_id' => $campusId, 'teacher_id' => (int) $course->TeacherID, 'class_type' => $course->ClassType,
+                'room_id' => $course->room_id, 'trial_target_class_type' => $course->trial_target_class_type,
+                'exclude_student_class_id' => $courseId, 'exclude_student_id' => (int) $course->StudentID,
+                'start_date' => ContractSessionSchedule::normalizeDateString($course->StartDate),
+                'end_date' => $course->ScheduleMode === 'date' ? ContractSessionSchedule::normalizeDateString($course->EndDate) : null,
+                'slots' => ContractSessionSchedule::recurringSlotsFor($slots, $course),
+            ], $coveredBySubstitute));
+        }
         foreach ($byTeacher as $teacherId => $slots) {
+            if ($contractTeacherChanged && (int) $teacherId !== (int) $course->TeacherID) {
+                continue;
+            }
             if ($campusChanged && ($refusal = TeachingCampus::teacherRefusal($teacherId, $campusId))) {
                 throw new HttpResponseException(response()->json([
                     'code' => 'teaching_campus_teacher_not_bound', 'message' => $refusal,
@@ -90,15 +112,20 @@ final class TeachingCampusScheduleService
                 'room_id' => $course->room_id, 'exclude_course_id' => $courseId,
                 'exclude_student_id' => (int) $course->StudentID,
             ], $slots, true, true);
-            if (!$campusChanged) {
+            if (!$campusChanged && !$contractTeacherChanged) {
                 $conflicts = array_values(array_filter($conflicts, fn ($conflict) => $conflict['type'] === 'room_capacity'));
             }
-            if ($conflicts) {
-                throw new HttpResponseException(response()->json([
-                    'code' => 'teacher_schedule_conflict', 'message' => $conflicts[0]['message'],
-                    'conflicts' => $conflicts, 'suggested_actions' => $conflicts[0]['suggested_actions'] ?? [],
-                ], 409));
-            }
+            $this->refuseConflicts($conflicts);
+        }
+    }
+
+    private function refuseConflicts(array $conflicts): void
+    {
+        if ($conflicts) {
+            throw new HttpResponseException(response()->json([
+                'code' => 'teacher_schedule_conflict', 'message' => $conflicts[0]['message'],
+                'conflicts' => $conflicts, 'suggested_actions' => $conflicts[0]['suggested_actions'] ?? [],
+            ], 409));
         }
     }
 

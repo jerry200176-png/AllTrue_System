@@ -28,10 +28,11 @@ class ScheduleGuardService
     /**
      * Validate recurring course slots against existing teacher/room load.
      *
+     * @param  array<string, array<string, bool>>  $substitutedDatesByStart  Existing lessons staying with a substitute, keyed by HH:MM and date.
      * @param  array<string, mixed>  $payload
      * @return array<int, array<string, mixed>>
      */
-    public function validateRecurringCourse(array $payload): array
+    public function validateRecurringCourse(array $payload, array $substitutedDatesByStart = []): array
     {
         $teacherId = (int) ($payload['teacher_id'] ?? 0);
         $branchId = (int) ($payload['branch_id'] ?? 0);
@@ -96,7 +97,8 @@ class ScheduleGuardService
         }
 
         foreach ($slots as $slot) {
-            if ($cross = $this->crossCampusRecurringConflict($elsewhere, $slot, $teacherId, $branchId, $startDate, $endDate, $excludeStudentId)) {
+            $substitutedDates = $substitutedDatesByStart[$slot['start_time']] ?? [];
+            if ($cross = $this->crossCampusRecurringConflict($elsewhere, $slot, $teacherId, $branchId, $startDate, $endDate, $excludeStudentId, $substitutedDates)) {
                 $conflicts[] = $cross;
             }
             $recurringOverlaps = $this->collectRecurringOverlaps($teacherCourses, $slot);
@@ -120,7 +122,9 @@ class ScheduleGuardService
             // Occupancy is per concrete date, not pooled across dates (in-app #347).
             $byDate = [];
             foreach ($concreteOverlaps as $o) {
-                $byDate[(string) ($o['schedule_date'] ?? '')][] = $o;
+                if (!isset($substitutedDates[$o['schedule_date']])) {
+                    $byDate[(string) $o['schedule_date']][] = $o;
+                }
             }
             $teacherConflict = null;
             $teacherDates = [];
@@ -148,7 +152,7 @@ class ScheduleGuardService
                 $entries = $this->collectConcreteRecurringOverlaps($roomTeacher, $branchId, $slot,
                     null, $startDate, $endDate, $excludeStudentId, onlyRoom: $roomId);
                 foreach ($entries as $entry) {
-                    if ($entry['room_id'] === $roomId && (!$excludeStudentClassId || ($entry['course_id'] ?? $entry['source_id']) !== $excludeStudentClassId)) {
+                    if (!isset($substitutedDates[$entry['schedule_date']]) && $entry['room_id'] === $roomId && (!$excludeStudentClassId || ($entry['course_id'] ?? $entry['source_id']) !== $excludeStudentClassId)) {
                         $byDate[$entry['schedule_date']][] = $entry;
                     }
                 }
@@ -392,7 +396,7 @@ class ScheduleGuardService
      * A weekly slot that overlaps the teacher at another campus: a weekly course still running in the edited window,
      * or a concrete future booking there (substitute, makeup, extra lesson, trial hold).
      */
-    private function crossCampusRecurringConflict(array $elsewhere, array $slot, int $teacherId, int $branchId, ?string $startDate, ?string $endDate, ?int $excludeStudentId): ?array
+    private function crossCampusRecurringConflict(array $elsewhere, array $slot, int $teacherId, int $branchId, ?string $startDate, ?string $endDate, ?int $excludeStudentId, array $substitutedDates = []): ?array
     {
         $day = '每週' . mb_substr('一二三四五六日', (int) $slot['day_of_week'] - 1, 1);
         $campusOf = [];
@@ -405,7 +409,7 @@ class ScheduleGuardService
         foreach ($this->otherCampusesOf($teacherId, $branchId) as $campusId) {
             $unused = [];
             foreach ($this->collectConcreteRecurringOverlaps($teacherId, $campusId, $slot, null, $startDate, $endDate, $excludeStudentId, [], [], $unused) as $hit) {
-                if ($hit['teacher_occupancy'] ?? true) {
+                if (!isset($substitutedDates[$hit['schedule_date']]) && ($hit['teacher_occupancy'] ?? true)) {
                     return $this->crossCampusPayload($campusId, (string) $hit['schedule_date'], (string) $hit['start_time'], (string) $hit['end_time'], (string) $hit['schedule_date']);
                 }
             }

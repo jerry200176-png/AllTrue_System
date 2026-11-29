@@ -99,13 +99,16 @@ class OccurrenceAssignmentService
     public static function futureConflicts(ClassSession $session, int $teacherId, bool $lock = false): array
     {
         $course = StudentClass::query()->where('ID', (int) $session->StudentClassID)->first();
-        if (!$course || $teacherId === (int) $course->TeacherID) {
+        if (!$course) {
             return [];
         }
         $date = Carbon::parse((string) $session->SessionDate)->toDateString();
         $start = substr((string) $session->StartTime, 0, 5);
         $end = substr((string) $session->EndTime, 0, 5);
         if (Carbon::parse($date . ' ' . ($end ?: '23:59'))->lte(Carbon::now())) {
+            return [];
+        }
+        if ($teacherId === SubstituteScheduleService::teacherForOccurrence((int) $course->ID, $date, (int) $course->TeacherID, $start, $lock)) {
             return [];
         }
         $live = self::at((int) $course->ID, $date, $start, 'scheduled')->orderByDesc('id')->first();
