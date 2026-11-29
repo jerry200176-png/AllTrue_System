@@ -845,6 +845,7 @@
 
     <CourseManager
       v-if="courseManagerOpen && courseManagerCourse"
+      v-show="!ledgerOpen"
       :course="courseManagerCourse" :tab="courseManagerTab" :focus-fallback="focusCourseListAfterDrawerClose"
       :student-name="courseManagerCourse.student_name || ''"
       :subject-label="getSubjectLabel(courseManagerCourse.subject)"
@@ -1394,7 +1395,7 @@
       :initial-action="ledgerInitialAction"
       :sheet-entry="ledgerSheetEntry"
       :branch-id="props.branchId"
-      @close="ledgerOpen = false"
+      @close="closeCourseLedger"
       @changed="reloadCoursesQuietly"
     />
 
@@ -5609,8 +5610,20 @@ const studentBillingAnchorCourse = (group) => {
     || null;
 };
 
+let ledgerCourseOpener = null;
+const closeCourseLedger = async () => {
+  ledgerOpen.value = false;
+  const opener = ledgerCourseOpener;
+  ledgerCourseOpener = null;
+  if (opener) {
+    await nextTick();
+    if (opener.isConnected) opener.focus();
+  }
+};
 const openLedgerForCourse = (course, initialAction = null) => {
   if (!course?.id) return;
+  ledgerCourseOpener = courseManagerOpen.value && document.activeElement instanceof HTMLElement
+    ? document.activeElement : null;
   ledgerStudentClassId.value = course.id;
   ledgerInitialAction.value = initialAction;
   // Step 3 of #4659: 登記收款/補登收款 open the entry form in a right-side sheet over the list (no ledger, no page switch).

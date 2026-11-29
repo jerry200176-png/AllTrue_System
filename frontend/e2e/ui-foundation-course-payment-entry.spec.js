@@ -580,3 +580,19 @@ for (const width of [375, 1280]) {
   });
 }
 }
+
+test('616 ledger opens in front of the course and returns to its billing tab', async ({ page }) => {
+  const { writes } = await installCourseLinkMocks(page);
+  await page.goto('/app-pilot-mount.html?app_page=course-mgmt&branch_id=1&student_id=7201&course_id=7101');
+  const manager = page.getByTestId('course-manager');
+  const tab = manager.getByRole('tab', { name: '帳務', exact: true });
+  await tab.click();
+  const opener = manager.getByTestId('course-manager-invoice');
+  await opener.click();
+  await expect(manager).toBeHidden();
+  const close = page.getByRole('button', { name: '關閉學生帳務' });
+  await close.click();
+  await expect(tab).toHaveAttribute('aria-selected', 'true');
+  await expect(opener).toBeFocused();
+  expect(writes).toEqual([]);
+});
