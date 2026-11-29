@@ -168,10 +168,14 @@ class OccurrenceAssignmentFlagOnTest extends TestCase
         $friday = ['SessionDate' => '2026-04-24', 'StartTime' => '13:00', 'EndTime' => '15:00', 'Status' => 'scheduled'];
         $covered = ClassSession::create($friday + ['StudentClassID' => $this->sc->ID]);
         $this->postSubstitute($covered, teacherId: (int) $sub->id)->assertOk();
+        // Cover at the same time on a different weekday must not introduce Monday as a sample of a Friday template.
+        $monday = ClassSession::create(['StudentClassID' => $this->sc->ID, 'SessionDate' => '2026-04-20',
+            'StartTime' => '13:00', 'EndTime' => '15:00', 'Status' => 'scheduled']);
+        $this->postSubstitute($monday, teacherId: (int) $sub->id)->assertOk();
         $other = $this->otherCourse($this->bId);
         if ($weekly) {
             $other->update(['week' => 5, 'time' => '13:00', 'ScheduleMode' => 'date',
-                'StartDate' => '2026-04-24', 'EndDate' => $continues ? '2026-05-01' : '2026-04-24']);
+                'StartDate' => '2026-04-24', 'EndDate' => $continues ? '2026-05-01' : '2026-04-29']);
             Student::whereKey($other->StudentID)->update(['CampusID' => $campus]);
         } else {
             ClassSession::create($friday + ['StudentClassID' => $other->ID]);

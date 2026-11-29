@@ -18,6 +18,16 @@ class ScheduleGuardCrossCampusTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_guard_scopes_student_campus_only_to_courses_without_an_explicit_teaching_campus(): void
+    {
+        $source = file_get_contents(app_path('Services/ScheduleGuardService.php'));
+        // Locked queries use disjoint indexed reads instead of COALESCE.
+        $paired = "->where('st.CampusID', ".'$branchId'.")->whereNull('sc.teaching_campus_id')";
+        $remaining = str_replace($paired, '', $source, $count);
+        $this->assertSame(1, $count);
+        $this->assertStringNotContainsString('st.campusid', strtolower($remaining));
+    }
+
     public function test_a_future_lesson_at_another_campus_blocks_an_overlapping_lesson(): void
     {
         $teacher = $this->teacher();

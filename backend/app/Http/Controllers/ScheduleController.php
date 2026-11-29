@@ -18,6 +18,7 @@ use App\Services\ScheduleGuardService;
 use App\Services\Scheduling\ContractSlotParser;
 use App\Services\SessionDeductionService;
 use App\Services\StaleScheduleExceptionFilter;
+use App\Support\TeachingCampus;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -133,6 +134,35 @@ class ScheduleController extends Controller
         DB::table('Student')->where('id', $studentId)->lockForUpdate()->value('id');
     }
 
+    private static function scheduleCourse(int $courseId, bool $lock = false): ?object
+    {
+        if (!$courseId) {
+            return null;
+        }
+        return DB::table('StudentClass as sc')->join('Student as st', 'st.id', '=', 'sc.StudentID')
+            ->where('sc.ID', $courseId)->when($lock, fn ($q) => $q->sharedLock())
+            ->first(['sc.ID', 'sc.StudentID', 'sc.TeacherID', 'sc.ClassType', 'sc.room_id', 'sc.ScheduleMode',
+                'sc.StartDate', 'sc.EndDate', 'sc.trial_target_class_type', 'sc.teaching_campus_id', 'st.CampusID',
+                DB::raw(StudentClass::teachingCampusSql().' as teachingCampus')]);
+    }
+
+    /** Recheck the metadata used for campus access, occupancy and date boundaries before writing. */
+    private static function checkScheduleCourse(?object $preview): void
+    {
+        if ($preview && self::scheduleCourse((int) $preview->ID, true) != $preview) {
+            abort(response()->json(['message' => '課程設定已變動，請重新整理後再排課。', 'code' => 'schedule_course_changed'], 409));
+        }
+    }
+
+    private static function assignmentRefusal(?object $course, int $teacher, array $campusIds): ?array
+    {
+        if ($course && $course->teaching_campus_id) {
+            $message = TeachingCampus::partnerTeacherRefusal($teacher, (int) $course->CampusID, (int) $course->teachingCampus);
+            return $message ? ['message' => $message, 'code' => 'teacher_not_assignable'] : null;
+        }
+        return app(\App\Services\SubstituteService::class)->assignableTeacherRefusal($teacher, (int) ($course->TeacherID ?? 0), $campusIds);
+    }
+
     public function store(Request $request)
     {
         // Defensive unwrap: older frontend sends JSON array [{...}] instead of object.
@@ -166,7 +196,10 @@ class ScheduleController extends Controller
             : 0;
         $campusIds = $role === 'super_admin' ? [] : $request->attributes->get('auth_campus_ids', []);
         $branchId = (int) ($data['branch_id'] ?? 0);
-        if ($role !== 'super_admin' && !empty($campusIds) && !in_array($branchId, $campusIds, true)) {
+        $courseId = (int) ($data['student_course_id'] ?? 0);
+        $courseMeta = self::scheduleCourse($courseId);
+        $ownerCampus = (int) ($courseMeta->CampusID ?? $branchId);
+        if ($role !== 'super_admin' && !in_array($ownerCampus, $campusIds, true)) {
             return response()->json(['message' => 'Forbidden'], 403);
         }
 
@@ -184,7 +217,7 @@ class ScheduleController extends Controller
         }
 
         $studentCampusId = (int) (Student::where('id', (int) $data['student_id'])->value('CampusID') ?? 0);
-        if ($studentCampusId > 0 && $studentCampusId !== $branchId) {
+        if ($studentCampusId > 0 && $studentCampusId !== $ownerCampus) {
             return response()->json(['message' => '學生不屬於該分校，無法建立調課紀錄'], 422);
         }
 
@@ -192,28 +225,19 @@ class ScheduleController extends Controller
         $effectiveClassType = (string) ($data['class_type'] ?? 'one_on_one');
         $effectiveRoomId = null;
 
-        $courseId = (int) ($data['student_course_id'] ?? 0);
         $ownerStudentId = (int) $data['student_id'];
         if ($courseId > 0) {
-            $courseMeta = DB::table('StudentClass as sc')
-                ->join('Student as st', 'st.id', '=', 'sc.StudentID')
-                ->where('sc.ID', $courseId)
-                ->select([
-                    'sc.ID', 'sc.StudentID', 'sc.TeacherID', 'sc.ClassType', 'sc.room_id', 'st.CampusID',
-                    'sc.ScheduleMode', 'sc.StartDate', 'sc.EndDate',
-                ])
-                ->first();
-
             if (!$courseMeta) {
                 return response()->json(['message' => '找不到對應課程，無法調課'], 422);
             }
-            if ((int) $courseMeta->CampusID !== $branchId) {
+            if (!in_array($branchId, [$ownerCampus, (int) $courseMeta->teachingCampus], true)) {
                 return response()->json(['message' => '課程不屬於該分校，無法調課'], 422);
             }
             // #4001: the payload student must be the course owner; the write lock below is taken on that student.
             if ((int) $courseMeta->StudentID !== (int) $data['student_id']) {
                 return response()->json(['message' => '學生與課程不符，無法建立調課紀錄', 'code' => 'student_course_mismatch'], 422);
             }
+            $branchId = $data['branch_id'] = (int) $courseMeta->teachingCampus;
             $ownerStudentId = (int) $courseMeta->StudentID;
 
             if ($effectiveTeacherId <= 0) {
@@ -227,9 +251,8 @@ class ScheduleController extends Controller
             }
         }
 
-        // In-app #441: the teacher a row names must be a teacher of the caller's campuses (a teacher token is already pinned to self).
-        if ($role !== 'teacher' && $effectiveTeacherId > 0
-            && ($refusal = app(\App\Services\SubstituteService::class)->assignableTeacherRefusal($effectiveTeacherId, (int) ($courseMeta->TeacherID ?? 0), $campusIds))) {
+        if (!$courseMeta?->teaching_campus_id && $role !== 'teacher' && $effectiveTeacherId > 0
+            && ($refusal = self::assignmentRefusal($courseMeta, $effectiveTeacherId, $campusIds))) {
             return response()->json($refusal, 422);
         }
         if ($effectiveTeacherId > 0) {
@@ -371,6 +394,11 @@ class ScheduleController extends Controller
             }
         }
 
+        if ($effectiveTeacherId > 0 && $courseMeta?->teaching_campus_id
+            && ($refusal = self::assignmentRefusal($courseMeta, $effectiveTeacherId, $campusIds))) {
+            return response()->json($refusal, 422);
+        }
+
         // #3824: a filled+approved occurrence keeps its teacher and its live row. Checked after the campus check and
         // after every teacher redirect above, so the teacher actually written is compared; any other status
         // (e.g. a rescheduled anchor) would delete the pin row.
@@ -429,7 +457,8 @@ class ScheduleController extends Controller
             }
 
             try {
-                return DB::transaction(function () use ($data, $courseId, $recordedByUserId) {
+                return DB::transaction(function () use ($data, $courseId, $recordedByUserId, $courseMeta) {
+                    self::checkScheduleCourse($courseMeta);
                     $schedule = Schedule::create($data);
                     // #3914: the calendar row's start time names the lesson when the date holds two.
                     [$rows, $extendedEndDate, $leaveSessionDate, $leaveSessionId] = CourseLeaveCascadeService::applyLeaveCascade((int) $courseId, (string) $data['schedule_date'],
@@ -483,7 +512,7 @@ class ScheduleController extends Controller
         // marker. Exact-slot duplicate history is collapsed while distinct
         // same-day lessons remain untouched.
         if ($status === 'rescheduled' && !$standaloneMakeup && $courseId > 0 && !empty($data['schedule_date'])) {
-            return DB::transaction(function () use ($courseId, $data) {
+            return DB::transaction(function () use ($courseId, $data, $courseMeta) {
                 $lockedCourse = DB::table('StudentClass')
                     ->where('ID', $courseId)
                     ->lockForUpdate()
@@ -491,6 +520,7 @@ class ScheduleController extends Controller
                 if (!$lockedCourse) {
                     return response()->json(['message' => '找不到對應課程，無法調課'], 422);
                 }
+                self::checkScheduleCourse($courseMeta);
                 $startHm = substr((string) ($data['start_time'] ?? ''), 0, 5);
 
                 Schedule::query()->where('student_course_id', $courseId)
@@ -537,24 +567,26 @@ class ScheduleController extends Controller
         }
 
         // Student mutex -> current covering metadata -> occupancy -> row write/projection, under one retry boundary.
-        $courseMeta = $courseMeta ?? null;
         return DB::transaction(function () use ($status, $courseId, $origId, $data, $ownerStudentId, $courseMeta, $capacityPayload, $standaloneMakeup) {
             self::lockStudentForWrite($ownerStudentId);
             if (strtolower((string) $data['status']) === 'scheduled') {
                 // Repeat the native capacity decision inside the write transaction. Student locks alone do not
                 // serialize different students taking the same teacher slot; metadata precedes occupancy/course X.
                 if ($courseMeta) {
-                    $current = DB::table(DB::raw('StudentClass FORCE INDEX (idx_sc_current_metadata)'))->where('ID', $data['student_course_id'])
-                        ->select(['ID', 'StudentID', 'TeacherID', 'ClassType', 'room_id'])->sharedLock()->first();
+                    $current = DB::table(DB::raw('StudentClass FORCE INDEX (idx_sc_current_metadata)'))
+                        ->where('ID', $courseMeta->ID)->sharedLock()->first(['ID', 'StudentID', 'TeacherID', 'ClassType', 'room_id']);
                     foreach (['StudentID', 'TeacherID', 'ClassType', 'room_id'] as $field) {
-                        if (!$current || (string) $current->$field !== (string) $courseMeta->$field)
+                        if (!$current || (string) $current->$field !== (string) $courseMeta->$field) {
                             abort(response()->json(['message' => '課程設定已變動，請重新整理後再排課。', 'code' => 'schedule_course_changed'], 409));
+                        }
                     }
                 }
                 $conflicts = $this->scheduleGuardService->validateScheduleOccurrence($capacityPayload, true);
                 if ($conflicts !== []) abort(response()->json(['message' => $conflicts[0]['message'], 'conflicts' => $conflicts,
                     'suggested_actions' => $conflicts[0]['suggested_actions'] ?? []], 409));
             }
+
+            self::checkScheduleCourse($courseMeta);
 
             if ($standaloneMakeup) {
                 $this->ensureStandaloneMakeupIsNew($data);
@@ -659,9 +691,10 @@ class ScheduleController extends Controller
             return response()->json(['message' => '僅主任/管理員可撤銷請假'], 403);
         }
 
+        $courseMeta = self::scheduleCourse((int) $schedule->student_course_id);
         $campusIds = $role === 'super_admin' ? [] : $request->attributes->get('auth_campus_ids', []);
-        $branchId = (int) ($schedule->branch_id ?? 0);
-        if ($role !== 'super_admin' && !empty($campusIds) && !in_array($branchId, $campusIds, true)) {
+        $branchId = (int) ($courseMeta->CampusID ?? $schedule->branch_id);
+        if ($role !== 'super_admin' && !in_array($branchId, $campusIds, true)) {
             return response()->json(['message' => 'Forbidden'], 403);
         }
 
@@ -680,7 +713,8 @@ class ScheduleController extends Controller
         // 撤銷安全性由 CourseLeaveCascadeService::undoLeaveCascade 的「下游已上課堂次」護欄把關，
         // 與請假建立時間無關，主任因此可隨時取消尚未產生後續上課記錄的請假。
         try {
-            return DB::transaction(function () use ($schedule, $courseId, $scheduleDate) {
+            return DB::transaction(function () use ($schedule, $courseId, $scheduleDate, $courseMeta) {
+                self::checkScheduleCourse($courseMeta);
                 [$rows, $extendedEndDate, $leaveSessionDate, $recoveryWarning] = CourseLeaveCascadeService::undoLeaveCascade($courseId, $scheduleDate,
                     CourseLeaveCascadeService::sessionIdAt($courseId, $scheduleDate, $schedule->start_time ?? null)); // #3914
                 $schedule->delete();
@@ -1190,8 +1224,11 @@ class ScheduleController extends Controller
     {
         $role = $request->attributes->get('auth_role');
         $campusIds = $role === 'super_admin' ? [] : $request->attributes->get('auth_campus_ids', []);
-        $branchId = (int) ($schedule->branch_id ?? 0);
-        if ($role !== 'super_admin' && !empty($campusIds) && !in_array($branchId, $campusIds, true)) {
+        $courseId = (int) $schedule->student_course_id;
+        $courseMeta = self::scheduleCourse($courseId);
+        $ownerCampus = (int) ($courseMeta->CampusID ?? $schedule->branch_id);
+        $branchId = (int) ($courseMeta->teachingCampus ?? $schedule->branch_id);
+        if ($role !== 'super_admin' && !in_array($ownerCampus, $campusIds, true)) {
             return response()->json(['message' => 'Forbidden'], 403);
         }
 
@@ -1238,25 +1275,14 @@ class ScheduleController extends Controller
         $effectiveTeacherId = (int) ($merged['teacher_id'] ?? 0);
         $effectiveClassType = (string) ($merged['class_type'] ?? 'one_on_one');
         $effectiveRoomId = null;
-        $courseId = (int) ($merged['student_course_id'] ?? 0);
-        if ($courseId > 0) {
-            $courseMeta = DB::table('StudentClass')
-                ->where('ID', $courseId)
-                ->select(['StudentID', 'TeacherID', 'ClassType', 'room_id', 'ScheduleMode', 'StartDate', 'EndDate', 'trial_target_class_type'])
-                ->first();
-            if ($courseMeta) {
-                if (empty($merged['class_type'])) {
-                    $effectiveClassType = (string) ($courseMeta->ClassType ?: 'one_on_one');
-                }
-                if (!empty($courseMeta->room_id)) {
-                    $effectiveRoomId = (int) $courseMeta->room_id;
-                }
-            }
+        if ($courseMeta) {
+            $effectiveClassType = $merged['class_type'] ?: ($courseMeta->ClassType ?: 'one_on_one');
+            $effectiveRoomId = $courseMeta->room_id ? (int) $courseMeta->room_id : null;
+            $data['branch_id'] = $branchId;
         }
-
-        // In-app #441: a changed owner must be a teacher of the caller's campuses; the row's current owner and the contract teacher stay valid.
-        if ($role !== 'teacher' && isset($data['teacher_id']) && (int) $data['teacher_id'] !== (int) $schedule->teacher_id
-            && ($refusal = app(\App\Services\SubstituteService::class)->assignableTeacherRefusal((int) $data['teacher_id'], (int) ($courseMeta->TeacherID ?? 0), $campusIds))) {
+        if (isset($data['teacher_id']) && (int) $data['teacher_id'] !== (int) $schedule->teacher_id
+            && ($role !== 'teacher' || $courseMeta?->teaching_campus_id)
+            && ($refusal = self::assignmentRefusal($courseMeta, (int) $data['teacher_id'], $campusIds))) {
             return response()->json($refusal, 422);
         }
 
@@ -1277,7 +1303,7 @@ class ScheduleController extends Controller
             return response()->json(['message' => '已請假的課表不能直接改到另一堂；請先取消這次請假，再到要請假的那一堂請假。', 'code' => 'leave_row_retarget_forbidden'], 422);
         }
         if (strtolower((string) ($merged['status'] ?? 'scheduled')) === 'leave' && $courseId > 0) {
-            return $this->applyLeaveScheduleUpdate($schedule, $data, $courseId, $merged, $request);
+            return $this->applyLeaveScheduleUpdate($schedule, $data, $courseId, $merged, $request, $courseMeta);
         }
 
         $conflict = fn (bool $lock = false) => $this->scheduleUpdateConflict($schedule, $merged, $effectiveTeacherId, $effectiveClassType, $courseMeta ?? null, $effectiveRoomId, $branchId, $courseId, $lock);
@@ -1290,7 +1316,7 @@ class ScheduleController extends Controller
         $hook = self::$beforeStudentLockForTests;
         $hook && $hook();
 
-        return DB::transaction(function () use ($schedule, $data, $conflict, $ownerId) {
+        return DB::transaction(function () use ($schedule, $data, $conflict, $ownerId, $courseMeta) {
             self::lockStudentForWrite($ownerId);
             // Locked recheck (current reads + gap locks), as in store(): the student lock alone does not stop two
             // students being moved into one teacher slot at once. Locked reads can deadlock, so the transaction
@@ -1299,6 +1325,7 @@ class ScheduleController extends Controller
             if ($late = $conflict(true)) {
                 return $late;
             }
+            self::checkScheduleCourse($courseMeta);
             $schedule->fill(array_filter($data, fn ($v) => $v !== null));
             $schedule->save();
             $this->ensureClassSessionForScheduleData($schedule->toArray());
@@ -1471,10 +1498,12 @@ class ScheduleController extends Controller
         array $data,
         int $courseId,
         array $merged,
-        Request $request
+        Request $request,
+        ?object $courseMeta
     ) {
         DB::beginTransaction();
         try {
+            self::checkScheduleCourse($courseMeta);
             $schedule->fill(array_filter($data, fn ($v) => $v !== null));
             $schedule->save();
             $leaveDate = (string) ($merged['schedule_date'] ?? $schedule->getAttribute('schedule_date'));
@@ -1529,8 +1558,9 @@ class ScheduleController extends Controller
         if (!in_array($role, ['director', 'super_admin'], true)) {
             return response()->json(['error' => 'Forbidden'], 403);
         }
+        $courseMeta = self::scheduleCourse((int) $schedule->student_course_id);
         $campusIds = array_map('intval', (array) $request->attributes->get('auth_campus_ids', []));
-        if ($role !== 'super_admin' && !in_array((int) ($schedule->branch_id ?? 0), $campusIds, true)) {
+        if ($role !== 'super_admin' && !in_array((int) ($courseMeta->CampusID ?? $schedule->branch_id), $campusIds, true)) {
             return response()->json(['error' => 'Forbidden'], 403);
         }
         // #3824: the pin row of a protected occurrence cannot be deleted (review r4247040009).
@@ -1540,21 +1570,25 @@ class ScheduleController extends Controller
         if ($locked && ($schedule->type === 'extra' || (int) $locked->TeacherID === (int) $schedule->teacher_id)) {
             return \App\Support\LearningRecordMutableOwnership::lockedResponse();
         }
-        $schedule->delete();
+        DB::transaction(function () use ($schedule, $courseMeta) {
+            self::checkScheduleCourse($courseMeta);
+            $schedule->delete();
+        });
         return response()->json(['message' => 'Deleted']);
     }
 
     public function cancelMakeup(Request $request, Schedule $schedule)
     {
         $role = $request->attributes->get('auth_role');
+        $courseMeta = self::scheduleCourse((int) $schedule->student_course_id);
         $campusIds = $role === 'super_admin' ? [] : $request->attributes->get('auth_campus_ids', []);
 
         if (!in_array($role, ['director', 'super_admin', 'admin'], true)) {
             return response()->json(['error' => 'Forbidden'], 403);
         }
 
-        $branchId = (int) ($schedule->branch_id ?? 0);
-        if ($role !== 'super_admin' && !empty($campusIds) && !in_array($branchId, $campusIds, true)) {
+        $branchId = (int) ($courseMeta->CampusID ?? $schedule->branch_id);
+        if ($role !== 'super_admin' && !in_array($branchId, $campusIds, true)) {
             return response()->json(['error' => 'Forbidden'], 403);
         }
 
@@ -1570,7 +1604,8 @@ class ScheduleController extends Controller
             return \App\Support\LearningRecordMutableOwnership::lockedResponse(); // #3824: an approved makeup cannot be cancelled
         }
 
-        DB::transaction(function () use ($schedule) {
+        DB::transaction(function () use ($schedule, $courseMeta) {
+            self::checkScheduleCourse($courseMeta);
             $schedule->update(['status' => 'cancelled']);
 
             if ($schedule->student_course_id && $schedule->schedule_date && $schedule->start_time) {
