@@ -15,6 +15,20 @@ class SessionProjectionReadService
 
     public const KIND_PROJECTED = 'projected';
 
+    /** @var array{from: string, to: string, ids: array<int, true>, rows: array<int, list<object>>|null}|null #5061: see preloadScheduledRows() */
+    private ?array $scheduledRows = null;
+
+    /**
+     * #5061: one list's courses share one off-contract time query (loaded on first need) instead of one per course.
+     * Courses outside $classIds, or dates outside [from, to], keep the per-course query.
+     *
+     * @param  list<int>  $classIds
+     */
+    public function preloadScheduledRows(array $classIds, string $from, string $to): void
+    {
+        $this->scheduledRows = ['from' => $from, 'to' => $to, 'ids' => array_fill_keys(array_map('intval', $classIds), true), 'rows' => null];
+    }
+
     public function slotKey(string $sessionDate, string $startTime): string
     {
         return substr($sessionDate, 0, 10) . '|' . substr($startTime, 0, 5);
@@ -255,14 +269,11 @@ class SessionProjectionReadService
         }
 
         $times = [];
-        \App\Models\Schedule::query()
-            ->where('student_course_id', $classId)
-            ->where('status', 'scheduled')
-            ->where(fn ($q) => $q->whereNull('type')->orWhere('type', '!=', 'extra'))
-            ->whereDate('schedule_date', '>=', min($off))
-            ->whereDate('schedule_date', '<=', max($off))
-            ->orderBy('start_time')
-            ->get(['schedule_date', 'start_time', 'end_time'])
+        $pre = $this->scheduledRows;
+        $rows = $pre !== null && isset($pre['ids'][$classId]) && min($off) >= $pre['from'] && max($off) <= $pre['to']
+            ? ($this->preloadedRows()[$classId] ?? [])
+            : $this->scheduledRowsQuery([$classId], min($off), max($off))->get(['schedule_date', 'start_time', 'end_time']);
+        collect($rows)
             ->each(function ($row) use (&$times, $off) {
                 $d = Carbon::parse($row->schedule_date)->toDateString();
                 if (!in_array($d, $off, true)) {
@@ -276,6 +287,34 @@ class SessionProjectionReadService
             });
 
         return $times;
+    }
+
+    /** Scheduled, non-makeup rows of these courses in [from, to], earliest start first (the per-course order). */
+    private function scheduledRowsQuery(array $classIds, string $from, string $to)
+    {
+        return \App\Models\Schedule::query()
+            ->whereIn('student_course_id', $classIds)
+            ->where('status', 'scheduled')
+            ->where(fn ($q) => $q->whereNull('type')->orWhere('type', '!=', 'extra'))
+            ->whereDate('schedule_date', '>=', $from)
+            ->whereDate('schedule_date', '<=', $to)
+            ->orderBy('start_time');
+    }
+
+    /** @return array<int, list<object>> course id => its rows in preloadScheduledRows()' window, per-course order kept */
+    private function preloadedRows(): array
+    {
+        if ($this->scheduledRows['rows'] === null) {
+            $rows = [];
+            $this->scheduledRowsQuery(array_keys($this->scheduledRows['ids']), $this->scheduledRows['from'], $this->scheduledRows['to'])
+                ->get(['student_course_id', 'schedule_date', 'start_time', 'end_time'])
+                ->each(function ($row) use (&$rows) {
+                    $rows[(int) $row->student_course_id][] = $row;
+                });
+            $this->scheduledRows['rows'] = $rows;
+        }
+
+        return $this->scheduledRows['rows'];
     }
 
     /**

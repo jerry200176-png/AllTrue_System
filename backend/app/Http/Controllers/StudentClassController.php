@@ -905,6 +905,7 @@ class StudentClassController extends Controller
                     $sessionDatesByClass[$id][] = $d;
                 }
                 $projectionReader = app(SessionProjectionReadService::class);
+                $projectionReader->preloadScheduledRows($courseIds, $rangeStart, $rangeEnd);
                 foreach ($bodyCourses as $c) {
                     $cid = $c['id'] ?? null;
                     $startDate = isset($c['first_class_date']) ? Carbon::parse($c['first_class_date'])->toDateString() : null;
@@ -1106,6 +1107,7 @@ class StudentClassController extends Controller
             }
 
             $projectionReader = app(SessionProjectionReadService::class);
+            $projectionReader->preloadScheduledRows($classIds, $rangeStart, $rangeEnd);
 
             $leaveByClass = [];
             $scheduledByClass = [];
