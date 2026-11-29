@@ -742,9 +742,9 @@ final class ContractRenewal
      * @param array<string, mixed>|null $discountInput
      * @return array{status: int, body: array<string, mixed>}
      */
-    public function purchaseBatch(StudentClass $studentClass, int $sessions, string $startDate, string $mode, string $newClassType, ?array $discountInput, int $actorId, string $actorRole): array
+    public function purchaseBatch(StudentClass $studentClass, int $sessions, string $startDate, string $mode, string $newClassType, ?array $discountInput, int $actorId, string $actorRole, ?float $pricePerSession = null): array
     {
-        return DB::transaction(function () use ($studentClass, $sessions, $startDate, $mode, $newClassType, $discountInput, $actorId, $actorRole) {
+        return DB::transaction(function () use ($studentClass, $sessions, $startDate, $mode, $newClassType, $discountInput, $actorId, $actorRole, $pricePerSession) {
             // Fail closed until the key migration has run: an unkeyed batch could be duplicated by a later retry.
             if (! self::hasPurchaseRequestKeyColumn()) {
                 return $this->reply(['message' => '系統更新中，請稍後再試續報。', 'errors' => ['maintenance' => ['續報功能正在更新，請稍後再試。']]], 503);
@@ -781,6 +781,17 @@ final class ContractRenewal
             $rate = (float) ($studentClass->Rate ?? 0);
             $rateUnit = (string) ($studentClass->rate_unit ?? 'session');
             $globalDur = (int) ($studentClass->SessionDuration ?? 120);
+
+            if ($pricePerSession !== null) {
+                if ($rateUnit !== 'session' || $rate <= 0 || (int) $studentClass->PackageID > 0 || $newClassType === 'tutoring') {
+                    return $this->reply(['message' => '這門課目前不能在續課時更改單堂費用。'], 422);
+                }
+                // StudentClass.Charge is a signed 32-bit amount.
+                if (round($pricePerSession * $sessions) > 2147483647) {
+                    return $this->reply(['message' => '單堂費用乘以續課堂數超出可儲存的金額。'], 422);
+                }
+                $rate = $pricePerSession;
+            }
 
             $totalHours = 0;
             $charge = 0;

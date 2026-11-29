@@ -3863,6 +3863,7 @@ class StudentClassController extends Controller
             'start_date' => 'required|date',
             'mode' => 'nullable|in:new_purchase',
             'class_type' => 'nullable|in:one_on_one,one_on_two,one_on_three,tutoring',
+            'price_per_session' => 'nullable|numeric|min:0',
             'discount' => 'nullable|array',
             'discount.type' => 'required_with:discount|in:NONE,FIXED_AMOUNT,PERCENTAGE',
             'discount.value' => 'required_with:discount|string',
@@ -3892,7 +3893,10 @@ class StudentClassController extends Controller
         $actorId = (int) ($actor->id ?? 0);
         $actorRole = (string) $request->attributes->get('auth_role');
 
-        $result = app(ContractRenewal::class)->purchaseBatch($studentClass, $sessions, $startDate, $mode, $newClassType, $discountInput, $actorId, $actorRole);
+        $pricePerSession = isset($data['price_per_session']) ? (float) $data['price_per_session'] : null;
+        $result = app(ContractRenewal::class)->purchaseBatch(
+            $studentClass, $sessions, $startDate, $mode, $newClassType, $discountInput, $actorId, $actorRole, $pricePerSession
+        );
 
         return response()->json($result['body'], $result['status']);
     }

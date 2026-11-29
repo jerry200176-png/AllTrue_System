@@ -84,6 +84,59 @@ class StudentClassPurchaseBatchTest extends TestCase
         $this->assertStringStartsWith('20:00', (string) $sessionRows[0]->StartTime);
     }
 
+    public function test_explicit_price_applies_only_to_the_new_standalone_batch(): void
+    {
+        $token = $this->createDirectorToken([1], 'director-renewal-price@example.com');
+        $student = Student::create([
+            'name' => '續課計價測試學生',
+            'CampusID' => 1,
+            'ClassID' => 1,
+            'enable' => 1,
+            'MDT' => now(),
+            'Notify_Token' => '',
+        ]);
+        $source = $this->createStudentClass($student->id, [
+            'SessionCount' => 8,
+            'RemainingSessions' => 1,
+            'UsedSessions' => 7,
+            'Paid' => 1,
+            'Rate' => 1000,
+            'rate_unit' => 'session',
+            'Charge' => 8000,
+            'StartDate' => '2026-03-01',
+            'week' => 2,
+            'time' => '20:00:00',
+        ]);
+        $endpoint = "/api/v1/student-classes/{$source->ID}/purchase-batch";
+        $payload = ['sessions' => 6, 'start_date' => '2026-04-07', 'mode' => 'new_purchase'];
+
+        $response = $this->withToken($token)->postJson($endpoint, $payload + ['price_per_session' => 1200])
+            ->assertCreated();
+        $newCourse = StudentClass::findOrFail($response->json('new_course.id'));
+        $this->assertSame(1200.0, (float) $newCourse->Rate);
+        $this->assertSame(7200, (int) $newCourse->Charge);
+        $this->assertSame(0, (int) $newCourse->Paid);
+        $source->refresh();
+        $this->assertSame(1000.0, (float) $source->Rate);
+        $this->assertSame(8000, (int) $source->Charge);
+        $this->assertSame(1, (int) $source->Paid);
+
+        $this->withToken($token)->postJson($endpoint, $payload + ['price_per_session' => 1500])
+            ->assertConflict()
+            ->assertJsonPath('duplicate_course.id', $newCourse->ID);
+    }
+
+    public function test_hourly_batch_rejects_a_per_session_price(): void
+    {
+        [$token, $source] = $this->hourlySource([]);
+        $this->withToken($token)->postJson("/api/v1/student-classes/{$source->ID}/purchase-batch", [
+            'sessions' => 3,
+            'start_date' => '2026-05-25',
+            'price_per_session' => 1200,
+        ])->assertUnprocessable();
+        $this->assertSame(1, StudentClass::where('StudentID', $source->StudentID)->count());
+    }
+
     public function test_purchase_batch_rejects_split_mode(): void
     {
         $token = $this->createDirectorToken([1], 'director-repair@example.com');

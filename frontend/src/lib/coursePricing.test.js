@@ -1,10 +1,18 @@
 import assert from 'node:assert/strict';
 import {
   courseUnitPrice,
+  renewalSessionPrice,
   estimateCreateCharge,
   getCourseTotalFee,
   getRateUnitDisplayLabel,
 } from './coursePricing.js';
+
+const priorContract = { Rate: 1000, rate_unit: 'session', payment_type: 'session', class_type: 'one_on_one' };
+assert.equal(renewalSessionPrice(priorContract), 1200);
+assert.equal(renewalSessionPrice({ ...priorContract, Rate: 950 }), 950);
+for (const override of [{ Rate: 0 }, { rate_unit: 'hour' }, { package_id: 123 }, { payment_type: 'monthly' }, { class_type: 'trial' }, { class_type: 'tutoring' }]) {
+  assert.equal(renewalSessionPrice({ ...priorContract, ...override }), null);
+}
 
 // session 模式：Charge = round(price × sessions)
 assert.deepEqual(

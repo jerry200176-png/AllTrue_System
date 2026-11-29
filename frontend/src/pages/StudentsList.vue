@@ -890,6 +890,10 @@
             <Label for="student-renew-start">{{ isTutoringCourse(selectedCourse) ? '下一期開始日期（須在原課程最後堂次之後）' : '新批次開始日期' }}</Label>
             <Input id="student-renew-start" v-model="addSessionStartDate" type="date" :class="STUDENT_EDITOR_INPUT" />
           </div>
+          <div v-if="addSessionPrice != null" class="tw:grid tw:gap-1.5">
+            <Label for="student-renewal-session-price">新批次單堂費用</Label>
+            <Input id="student-renewal-session-price" v-model.number="addSessionPrice" type="number" min="0" step="any" :class="STUDENT_EDITOR_INPUT" />
+          </div>
           <div v-if="isTutoringCourse(selectedCourse) && selectedCourse?.payment_type === 'monthly'" class="tw:grid tw:gap-1.5">
             <Label for="student-renew-end">下一期結束日期</Label>
             <Input id="student-renew-end" v-model="tutoringEndDate" type="date" :min="addSessionStartDate" :class="STUDENT_EDITOR_INPUT" />
@@ -1066,6 +1070,7 @@ import { useMonthlyRenewal, RENEW_NEED_PREVIEW_ALERT } from '../composables/cour
 import {
   estimateMonthlyRenewalCharge,
   courseUnitPrice,
+  renewalSessionPrice,
 } from '../lib/coursePricing';
 import { formatDuplicatePurchaseHint, formatRenewSuccessMessage } from '../lib/studentClassDisplay.js';
 import {
@@ -1362,6 +1367,7 @@ const tutoringEndDate = ref('');
 const addSessionsSubmitting = ref(false);
 const addSessionsError = ref('');
 const addSessionCount = ref(8);
+const addSessionPrice = ref(null);
 const selectedCourse = ref(null);
 const addSessionStartDate = ref(ymdInTaipei());
 const showRenewMonthlyModal = ref(false);
@@ -3545,7 +3551,8 @@ const openAddSessionsForCourse = (course) => {
   selectedStudent.value = students.value.find(s => s.id === course.student_id);
   selectedCourse.value = course;
   addSessionsError.value = '';
-    addSessionCount.value = 8;
+  addSessionCount.value = 8;
+  addSessionPrice.value = renewalSessionPrice(course);
   addSessionStartDate.value = ymdInTaipei();
   tutoringEndDate.value = '';
   if (isTutoringCourse(course)) {
@@ -3575,6 +3582,7 @@ const submitAddSessions = async () => {
   const submittedStudent = selectedStudent.value ? { ...selectedStudent.value } : null;
   const submittedBranch = props.branchId;
   const submittedCount = Number(addSessionCount.value);
+  const submittedPrice = addSessionPrice.value;
   const submittedStart = addSessionStartDate.value;
   const submittedEnd = tutoringEndDate.value;
   const tutoring = isTutoringCourse(course);
@@ -3588,6 +3596,10 @@ const submitAddSessions = async () => {
   }
   if (!isPackageMember(course) && !submittedStart) {
     alert('請選擇新批次開始日期');
+    return;
+  }
+  if (submittedPrice != null && (!Number.isFinite(submittedPrice) || submittedPrice < 0)) {
+    addSessionsError.value = '請輸入有效的單堂費用';
     return;
   }
 
@@ -3640,6 +3652,7 @@ const submitAddSessions = async () => {
           ? (course.payment_type === 'monthly' ? { end_date: submittedEnd } : {})
           : {
             mode: 'new_purchase',
+            ...(submittedPrice == null ? {} : { price_per_session: submittedPrice }),
           })
       })
     }, token);

@@ -1512,7 +1512,7 @@ import { SUBJECTS, getSubjectLabel as getSubjectText } from '../lib/constants';
 import { fetchSubjectOptions } from '../lib/subjectsApi';
 import { fetchClassSessions, normalizeClassSessionsPayload, sessionViewModelPatchFromApi } from '../lib/classSessionsApi';
 import { getPerSessionFee, getCourseTotalFee, getRateUnitDisplayLabel } from '../lib/coursePricing';
-import { courseUnitPrice, courseSaveResultTitle } from '../lib/coursePricing';
+import { courseUnitPrice, courseSaveResultTitle, renewalSessionPrice } from '../lib/coursePricing';
 import {
   estimateMonthlyRenewalCharge,
 } from '../lib/coursePricing';
@@ -3210,6 +3210,7 @@ function openPurchaseModal(course) {
     student_name: course?.student_name || '—',
     subject: course?.subject || 'Math',
     package_op: 'add',
+    price_per_session: renewalSessionPrice(course),
   };
   if (course?.class_type === 'trial') {
     purchaseForm.value.start_date = nextManualSessionDate(course) || localTodayYmd();
@@ -3277,6 +3278,11 @@ async function submitPurchaseSessions() {
   }
   if (!isPackage && !purchaseForm.value.start_date) {
     alert('請選擇新批次開始日期');
+    return;
+  }
+  const pricePerSession = purchaseForm.value.price_per_session;
+  if (pricePerSession != null && (!Number.isFinite(pricePerSession) || pricePerSession < 0)) {
+    alert('請輸入有效的單堂費用');
     return;
   }
   purchaseSubmitting.value = true;
@@ -3375,6 +3381,7 @@ async function submitPurchaseSessions() {
         sessions: Number(purchaseForm.value.sessions),
         start_date: purchaseForm.value.start_date,
         mode: 'new_purchase',
+        ...(pricePerSession == null ? {} : { price_per_session: pricePerSession }),
       }),
     }, token);
     const json = await res.json().catch(() => ({}));
