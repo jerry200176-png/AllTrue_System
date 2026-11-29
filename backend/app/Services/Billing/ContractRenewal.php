@@ -15,6 +15,7 @@ use App\Services\SessionDeductionService;
 use App\Services\StaleScheduleExceptionFilter;
 use App\Services\TransactionDiscountCalculator;
 use App\Support\SessionStatus;
+use App\Support\TeachingCampus;
 use Carbon\Carbon;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Support\Facades\DB;
@@ -850,8 +851,12 @@ final class ContractRenewal
             ];
             $newPayload['purchase_request_key'] = $requestKey;
 
+            if ($teachingRefusal = $this->teachingCampusRefusal($studentClass)) {
+                return $teachingRefusal;
+            }
             $newCourse = $this->createCourseRecord($newPayload);
             $newCourse->initializePricingSnapshot($discountSnapshot);
+            $this->carryTeachingCampus($studentClass, $newCourse);
 
             // A paid count source with no sessions left is settled by this purchase. As in renewMonthly(), close
             // it and cancel its future scheduled rows BEFORE materializing the batch: while it is still open, the
@@ -1141,6 +1146,25 @@ final class ContractRenewal
         }
     }
 
+    /**
+     * #5776: a renewal keeps the source's teaching campus (it is not in $fillable, so the payload drops it). Refused,
+     * never silently reset, when the partner pair or the teacher's binding no longer holds. NULL: nothing to check.
+     *
+     * @return array{status: int, body: array<string, mixed>}|null
+     */
+    private function teachingCampusRefusal(StudentClass $source): ?array
+    {
+        $message = TeachingCampus::successorRefusal($source);
+
+        return $message === null ? null
+            : $this->reply(['message' => $message, 'code' => 'teaching_campus_refused', 'errors' => ['teaching_campus_id' => [$message]]], 422);
+    }
+
+    private function carryTeachingCampus(StudentClass $source, StudentClass $newCourse): void
+    {
+        TeachingCampus::carry($source, $newCourse);
+    }
+
     private function saveNewCourse(array $payload): StudentClass
     {
         $course = new StudentClass($payload);
@@ -1254,8 +1278,12 @@ final class ContractRenewal
                 'pricing_snapshot' => $discountSnapshot,
             ];
 
+            if ($teachingRefusal = $this->teachingCampusRefusal($studentClass)) {
+                return $teachingRefusal;
+            }
             $newCourse = $this->createCourseRecord($newPayload);
             $newCourse->initializePricingSnapshot($discountSnapshot);
+            $this->carryTeachingCampus($studentClass, $newCourse);
             $newCourse->refresh();
             $adopted = app(MonthlyRenewalPeriodService::class)->adopt($studentClass, $newCourse, $periodReview['adoptable'], $actorId, $newEndDate);
             $studentClass->refresh(); // recomputeCounters may have changed the source's Stop
