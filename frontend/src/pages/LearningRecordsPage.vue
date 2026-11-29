@@ -207,6 +207,15 @@
 
     <div v-if="isTeacher || isDirectorRole" class="lr-filters-bar card">
       <div class="lr-filters-quick">
+        <button
+          v-if="targetStudentClassIds.length"
+          type="button"
+          class="lr-feedback-filter-chip lr-target-scope-chip active"
+          data-testid="lr-target-student-scope"
+          :aria-label="`取消只看${targetStudentLabel || '這位學生'}的課程`"
+          title="按一下改看全分校"
+          @click="clearTargetStudentClasses()"
+        >只看{{ targetStudentLabel || '這位學生' }}的課程 · 取消</button>
         <template v-if="pageMode === 'parent_messages'">
           <button
             type="button"
@@ -226,7 +235,7 @@
             :aria-pressed="feedbackFilter === 'has' ? 'true' : 'false'"
             @click="feedbackFilter = 'has'"
           >全部留言</button>
-          <span class="lr-feedback-filter-label">{{ isTeacher ? '查看範圍：我的所有分校' : '查看範圍：目前分校' }}</span>
+          <span v-if="!targetStudentClassIds.length" class="lr-feedback-filter-label">{{ isTeacher ? '查看範圍：我的所有分校' : '查看範圍：目前分校' }}</span>
         </template>
         <template v-else>
           <button
@@ -1592,7 +1601,7 @@ import { createLearningRecordSaver } from '../composables/useLearningRecordSave'
 import { useSelection } from '../composables/useSelection';
 import { createLearningRecordReadLane, useLearningRecordRollback } from '../composables/useLearningRecordRollback';
 
-const props = defineProps(['branchId', 'userRole', 'userId', 'targetRecordId', 'targetSession', 'targetStudentName', 'targetOnlyUnfilled', 'feedbackFocusToken']);
+const props = defineProps(['branchId', 'userRole', 'userId', 'targetRecordId', 'targetSession', 'targetStudentName', 'targetUnfilled', 'feedbackFocusToken']);
 const emit = defineEmits(['feedback-read', 'clear-target-student']);
 
 const feedbackPreviewOpen = ref(new Set());
@@ -1754,9 +1763,15 @@ const loadedOldestDate = computed(() => {
   return dates.reduce((min, d) => (d < min ? d : min));
 });
 
+// #4529 A: 待補評量's course-id scope (declared before hasActiveFilters, which counts it).
+const unfilledTarget = props.targetUnfilled || null;
+const targetStudentClassIds = ref(unfilledTarget?.studentClassIds?.length ? [...unfilledTarget.studentClassIds] : []);
+const fillRateAttendance = ref(Boolean(unfilledTarget?.startDate && unfilledTarget?.endDate));
+const targetStudentLabel = ref(targetStudentClassIds.value.length ? String(unfilledTarget.label || '') : '');
 /** 是否有啟用中的篩選條件，供空狀態 CTA 與清除按鈕用。 */
 const hasActiveFilters = computed(() =>
-  !!(filters.student_name || filters.teacher_name.trim() || filters.start_date || filters.end_date || filters.subject)
+  !!(filters.student_name || filters.teacher_name.trim() || filters.start_date || filters.end_date || filters.subject
+    || targetStudentClassIds.value.length)
 );
 
 /** 啟用中的篩選項目數，顯示在標題列 badge（不計 status，已由上方 tab 處理）。 */
@@ -1785,10 +1800,18 @@ if (openedForStudent) {
   reviewTab.value = 'all';
   emit('clear-target-student'); // consumed once: a later plain visit to 學習日誌 must not keep this filter
 }
+// #4529 A: opened from 待補評量 (a student's course ids, whole history) or the dashboard's 看未填評量 (this campus,
+// the card's window) = 未填 on every status, the same scope the entry point counted. Consumed once, like the student name.
+if (unfilledTarget) {
+  filters.start_date = unfilledTarget.startDate || '';
+  filters.end_date = unfilledTarget.endDate || '';
+  if (targetStudentClassIds.value.length) defaultWindowDisabled.value = true;
+  reviewTab.value = 'all';
+  emit('clear-target-student');
+}
 const replyMode = ref(false);
 const feedbackReplyTextareaEl = ref(null);
-// #4529 A: opened from the student list's 待補評量 = that student's evaluations still to fill (待審／需修改, body empty).
-const onlyUnfilled = ref(openedForStudent && props.targetOnlyUnfilled === true);
+const onlyUnfilled = ref(Boolean(unfilledTarget));
 // #199: symmetric "only filled" lens so directors/super-admins can review completed
 // assessments — every other filter here is unfilled/to-do oriented. Client-side display
 // only (no API/data/permission change); mutually exclusive with onlyUnfilled below.
@@ -1831,7 +1854,10 @@ watch(reviewTab, (t) => {
   if (t === 'rejected' && onlyUnfilled.value) onlyUnfilled.value = false;
 });
 // #199: the two "only" lenses are mutually exclusive.
-watch(onlyUnfilled, (v) => { if (v) onlyFilled.value = false; });
+watch(onlyUnfilled, (v) => {
+  if (v) onlyFilled.value = false;
+  if (fillRateAttendance.value) fetchRecords();
+});
 watch(onlyFilled, (v) => { if (v) onlyUnfilled.value = false; });
 // Bulk-approve is opt-in (Gmail/Files-style "Select" mode) rather than always-on
 // checkboxes on every row/card — the checkbox only appears once the director
@@ -1958,6 +1984,8 @@ const filteredRecords = computed(() => {
       if (r.Status === 'approved') {
         return reviewTab.value === 'approved' || reviewTab.value === 'all';
       }
+      // #4529 A: a rejected record can be edited again, so an empty one is still to fill (the fill-rate card counts it).
+      if (r.Status === 'rejected') return reviewTab.value === 'all';
       return false;
     });
   }
@@ -2017,7 +2045,7 @@ const filteredGroupedRecords = computed(() => {
     else if (s === 'rejected') c.rejected += 1;
     else if (s === 'changes_requested') c.changes_requested += 1;
     else if (s === 'pending') c.pending += 1;
-    if (!hasBody(record) && (s === 'pending' || s === 'changes_requested' || s === 'approved')) c.unfilled += 1;
+    if (!hasBody(record) && (s === 'pending' || s === 'changes_requested' || s === 'approved' || s === 'rejected')) c.unfilled += 1;
   }
 
   for (const record of filteredRecords.value) {
@@ -2134,7 +2162,7 @@ const serverApprovedBadge = computed(() => {
 const kpiUnfilledCount = computed(() =>
   (records.value || []).filter((r) => {
     if (hasLearningRecordBody(r)) return false;
-    return r.Status === 'pending' || r.Status === 'changes_requested' || r.Status === 'approved';
+    return r.Status === 'pending' || r.Status === 'changes_requested' || r.Status === 'approved' || r.Status === 'rejected';
   }).length
 );
 const directorReviewHint = computed(() => ({
@@ -3445,6 +3473,8 @@ const _buildRecordsParams = (page = 1, { beforeId = null } = {}) => {
   const params = new URLSearchParams();
   if (props.branchId) params.set('branch_id', props.branchId);
   if (filters.student_name) params.set('student_name', filters.student_name);
+  if (targetStudentClassIds.value.length) params.set('student_class_ids', targetStudentClassIds.value.join(','));
+  if (fillRateAttendance.value && onlyUnfilled.value) params.set('fill_rate_attendance', '1');
   if (filters.teacher_name.trim()) params.set('teacher_name', filters.teacher_name.trim());
   // 起始 > 結束時不送 API，由 dateRangeError 顯示 inline 錯誤
   if (!dateRangeError.value) {
@@ -3494,10 +3524,20 @@ const clearAllFilters = () => {
   filters.start_date = '';
   filters.end_date = '';
   filters.subject = '';
+  clearTargetStudentClasses(false);
+  fillRateAttendance.value = false;
   teacherPriorityFilter.value = 'all';
   defaultWindowDisabled.value = false;
   fetchRecords();
 };
+
+/** Drop the 待補評量 course-id scope (its chip's ✕, or 清除篩選). */
+function clearTargetStudentClasses(refetch = true) {
+  if (!targetStudentClassIds.value.length) return;
+  targetStudentClassIds.value = [];
+  targetStudentLabel.value = '';
+  if (refetch) fetchRecords();
+}
 
 // 抓主任審核分頁 badge 用的伺服器端全量 per-status 計數（#139/#595）。
 // 與列表查詢分離，不帶 status/feedback，故得到該分校全量、權威的各狀態總數。
@@ -4767,6 +4807,7 @@ async function applyFeedbackFocus() {
 }
 
 function setPageMode(mode) {
+  fillRateAttendance.value = false;
   pageMode.value = mode === 'parent_messages' ? 'parent_messages' : 'records';
   if (pageMode.value === 'parent_messages') {
     defaultWindowDisabled.value = true;
@@ -5016,7 +5057,8 @@ onMounted(async () => {
   nextTick(() => openTargetRecord());
   // 首次掛載即帶有回饋 focus（從其他頁點 CTA 切過來）→ 套用回饋篩選。(#138)
   // App keeps the feedback-focus token after a past 家長回饋 jump; a 學習日誌 entry for one student wins over it (Codex r4430425687).
-  if (props.feedbackFocusToken && !openedForStudent) nextTick(() => applyFeedbackFocus());
+  // A student entry or a 未填 target wins over a 家長回饋 focus token left in App (Codex r4430425687, PR 5774 P2).
+  if (props.feedbackFocusToken && !openedForStudent && !unfilledTarget) nextTick(() => applyFeedbackFocus());
 });
 
 onBeforeUnmount(() => {
@@ -5199,6 +5241,10 @@ watch([reviewTab, resolvedDefaultWindowStart], ([rt, win], [prt, pwin]) => {
   font-size: 12px;
   cursor: pointer;
   transition: all 0.15s ease;
+}
+
+.lr-target-scope-chip {
+  min-height: 44px;
 }
 
 .lr-feedback-filter-chip:hover {

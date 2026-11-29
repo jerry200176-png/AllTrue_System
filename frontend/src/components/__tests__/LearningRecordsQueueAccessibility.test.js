@@ -56,12 +56,19 @@ describe('LearningRecords review queue accessibility', () => {
     const filterButtons = [...source.matchAll(/<button[\s\S]*?>/g)]
       .map((match) => match[0])
       .filter((openingTag) => openingTag.includes('lr-feedback-filter-chip'));
+    // #4529 A: the 只看…的課程 chip removes a scope (one click, gone); it is not a toggle. Checked on its own below.
+    const scopeChip = filterButtons.filter((openingTag) => openingTag.includes('data-testid="lr-target-student-scope"'));
+    const toggles = filterButtons.filter((openingTag) => !scopeChip.includes(openingTag));
 
-    expect(filterButtons.length).toBeGreaterThan(0);
-    for (const openingTag of filterButtons) {
+    expect(scopeChip).toHaveLength(1);
+    expect(toggles.length).toBeGreaterThan(0);
+    for (const openingTag of toggles) {
       expect(openingTag).toContain('type="button"');
       expect(openingTag).toContain(':aria-pressed=');
     }
+    expect(scopeChip[0]).toContain('type="button"');
+    expect(scopeChip[0]).toContain(':aria-label="`取消只看');
+    expect(scopeChip[0]).not.toContain('aria-pressed');
   });
 
   it('makes parent-feedback preview chips keyboard-operable disclosures', () => {
