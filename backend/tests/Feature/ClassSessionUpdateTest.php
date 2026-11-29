@@ -135,18 +135,23 @@ class ClassSessionUpdateTest extends TestCase
         ]);
     }
 
-    public function test_restore_and_retime_refuse_an_occupied_partner_room_or_teacher(): void
+    public static function partnerBookingOrder(): array { return [[true], [false]]; }
+
+    /** @dataProvider partnerBookingOrder */
+    public function test_restore_and_retime_refuse_an_occupied_partner_room_or_teacher(bool $incomingPartner): void
     {
         [$token, $courseId, $session] = $this->setupCourseWithSession('scheduled');
         $course = StudentClass::findOrFail($courseId);
-        $room = DB::table('rooms')->insertGetId(['name' => 'Small room', 'capacity' => 2, 'campus_id' => 3, 'is_active' => true]);
-        $course->forceFill(['teaching_campus_id' => 3, 'room_id' => $room])->save();
+        $location = $incomingPartner ? 3 : 1;
+        $room = DB::table('rooms')->insertGetId(['name' => 'Small room', 'capacity' => 2, 'campus_id' => $location, 'is_active' => true]);
+        $course->forceFill(['teaching_campus_id' => $incomingPartner ? 3 : null, 'room_id' => $room])->save();
         $this->patchSession($token, $session->id, ['status' => 'cancelled'])->assertOk();
         $path = "/api/v1/class-sessions/{$session->id}";
         $audit = $this->withToken($token)->getJson("$path/recovery")->assertOk()->json('audit_id');
         $other = $course->replicate();
         $other->StudentID = $this->createStudent(3, 'Other student')->id;
-        $other->TeacherID = $this->createTeacher(3, 'room-owner@example.test');
+        $other->TeacherID = $this->createTeacher($location, 'room-owner@example.test');
+        $other->teaching_campus_id = $incomingPartner ? null : 1;
         foreach (['week', 'week1', 'week2', 'week3', 'week4', 'week5', 'week6'] as $day) {
             $other->{$day} = null;
         }

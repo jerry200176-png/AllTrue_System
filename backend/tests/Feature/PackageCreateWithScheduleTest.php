@@ -168,6 +168,34 @@ class PackageCreateWithScheduleTest extends TestCase
         $this->assertSame(0, StudentClass::where('StudentID', $payload['student_id'])->count());
     }
 
+    public function test_local_package_respects_incoming_partner_weekly_capacity_before_lessons_are_generated(): void
+    {
+        $this->seedSubjects();
+        $teacher = $this->makeTeacher();
+        UserCampus::create(['CampusID' => 13, 'UserID' => $teacher->id, 'Approved' => 1]);
+        $start = Carbon::today()->addWeek();
+        $subject = ['subject_id' => 1, 'teacher_id' => $teacher->id, 'days_of_week' => [$start->dayOfWeekIso],
+            'start_date' => $start->toDateString(), 'start_time' => '16:00'];
+        $payload = ['student_id' => $this->makeStudent(11)->id, 'branch_id' => 11, 'name' => '跨校課',
+            'total_sessions' => 2, 'rate' => 500, 'class_type' => 'one_on_one',
+            'subjects' => [$subject + ['teaching_campus_id' => 13]]];
+        $partner = $this->postCreate($this->createDirectorToken([11]), $payload)->assertCreated();
+        $course = StudentClass::where('PackageID', $partner->json('package_id'))->firstOrFail();
+        $local = $this->createDirectorToken([13]);
+        $payload['branch_id'] = 13;
+        $payload['student_id'] = $this->makeStudent(13)->id;
+        $payload['subjects'] = [$subject];
+        $this->postCreate($local, $payload)->assertConflict()->assertJsonPath('conflicts.0.type', 'teacher_capacity');
+        ClassSession::where('StudentClassID', $course->ID)->delete();
+        $this->postCreate($local, $payload)->assertConflict()->assertJsonPath('conflicts.0.type', 'teacher_capacity');
+        $this->assertSame(0, CoursePackage::where('student_id', $payload['student_id'])->count());
+
+        $course->update(['week' => ($start->dayOfWeekIso % 7) + 1]);
+        $this->postCreate($local, $payload)->assertCreated();
+        $payload['student_id'] = $this->makeStudent(13)->id;
+        $this->postCreate($local, $payload)->assertCreated();
+    }
+
     public function test_package_members_cannot_send_the_student_to_two_campuses_at_once(): void
     {
         $this->seedSubjects();

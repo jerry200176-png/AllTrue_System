@@ -1429,7 +1429,7 @@ class ClassSessionController extends Controller
 
             if ($previousStatus === 'scheduled') {
                 app(ScheduleGuardService::class)->checkBookingChange($studentClass, $session, 'teacher_schedule_conflict',
-                    crossCampusOnly: !$studentClass->teaching_campus_id);
+                    partnerCapacityOnly: !$studentClass->teaching_campus_id);
             }
             $before = $this->sessionSnapshot($session);
             $session->setAttribute('Status', $previousStatus);
