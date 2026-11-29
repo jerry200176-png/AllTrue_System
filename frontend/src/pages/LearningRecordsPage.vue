@@ -4586,7 +4586,8 @@ const formatDraftTime = (ts) => {
   return `${d.getMonth()+1}/${d.getDate()} ${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`;
 };
 
-const initialRecordsLoaded = ref(false);
+let markInitialRecordsLoaded;
+const initialRecordsReady = new Promise(resolve => { markInitialRecordsLoaded = resolve; });
 const targetRecordUnavailable = ref(false);
 
 const openTargetRecord = async (recordId, target, signal) => {
@@ -4771,22 +4772,30 @@ watch(
   { deep: false }
 );
 
-watch([initialRecordsLoaded, () => props.targetRecordId, () => props.targetSession], ([ready, recordId, target], _, onCleanup) => {
+watch([() => props.targetRecordId, () => props.targetSession], async ([recordId, target], _, onCleanup) => {
   targetRecordUnavailable.value = false;
-  if (!ready || (!recordId && !target?.classSessionId)) return;
+  if (!recordId && !target?.classSessionId) return;
   const controller = new AbortController();
-  onCleanup(() => {
+  const invalidate = () => {
     controller.abort();
     activeSessionHandoff = null;
     _pendingTargetSession.value = null;
+    targetRecordUnavailable.value = false;
+  };
+  const stopOwnerWatch = watch(ownerEpoch, invalidate, { flush: 'sync' });
+  onCleanup(() => {
+    stopOwnerWatch();
+    invalidate();
   });
+  await initialRecordsReady;
+  if (controller.signal.aborted) return;
   if (recordId) {
     void openTargetRecord(recordId, target, controller.signal);
   } else {
     activeSessionHandoff = { target, signal: controller.signal };
     void openTargetSession(target);
   }
-}, { flush: 'post' });
+}, { immediate: true, flush: 'post' });
 
 /**
  * 從「家長回饋待看」CTA 導入時，把資料集放到最大並切到未讀回饋，確保有回饋的紀錄一定被載入並列出。
@@ -5052,7 +5061,7 @@ onMounted(async () => {
     .catch(() => null);
 
   await recordsPromise;
-  initialRecordsLoaded.value = true;
+  markInitialRecordsLoaded();
 
   // Secondary data: fire in parallel, don't block TTI except cheap filter lists.
   const secondaryLoads = [

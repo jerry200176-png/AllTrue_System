@@ -420,3 +420,35 @@ test('614 an existing assessment outside page one opens by its exact record and 
   await expect(form.getByRole('heading', { name: '編輯評量' })).toBeVisible();
   await expect(form.getByPlaceholder('紀錄本次上課內容...')).toHaveValue('原本的進度');
 });
+
+test('614 switching campuses invalidates an outstanding exact assessment lookup', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await installTeacherWorkbenchMocks(page);
+  await page.route('**/api/v1/me', route => route.fulfill({ json: { ...session.user, campuses: [1, 2], branch_ids: [1, 2] } }));
+  await page.route('**/api/v1/branches', route => route.fulfill({ json: [{ id: 1, name: '甲校' }, { id: 2, name: '乙校' }] }));
+  let releaseLookup;
+  const gate = new Promise(resolve => { releaseLookup = resolve; });
+  const isLookup = req => new URL(req.url()).searchParams.has('for_conflict_lookup');
+  await page.route('**/api/v1/learning-records?**', async route => {
+    const lookup = isLookup(route.request());
+    if (lookup) await gate;
+    const data = lookup ? [{ id: 301, ClassSessionID: 101, StudentClassID: 201, TeacherID: 9001,
+      student_id: 401, SessionDate: '2026-11-24', Status: 'changes_requested', Progress: '甲校原評量' }] : [];
+    await route.fulfill({ json: { data, current_page: 1, last_page: 1 } });
+  });
+  await page.goto('/app-pilot-mount.html?app_page=teacher-home&role=teacher&branch_id=1');
+  const lookupStarted = page.waitForRequest(isLookup);
+  await page.getByRole('button', { name: '修改評量', exact: true }).first().click();
+  const lookup = await lookupStarted;
+  const settled = Promise.race([
+    page.waitForEvent('requestfinished', req => req === lookup),
+    page.waitForEvent('requestfailed', req => req === lookup),
+  ]);
+  await page.locator('#sidebar-branch-select').selectOption('2');
+  releaseLookup();
+  await settled;
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await expect(page.locator('#sidebar-branch-select')).toHaveValue('2');
+  await expect(page.locator('.lr-modal--learning-form')).toHaveCount(0);
+  await expect(page.getByRole('alert').filter({ hasText: '無法開啟所選評量' })).toHaveCount(0);
+});
