@@ -589,7 +589,7 @@
         @navigate-learning="onNavigateLearningFromTeacherHome"
         @navigate-context="onNavigateFromNotifications"
       />
-      <LearningRecordsPage v-if="!isPasswordChangeLocked && (!isDirector || directorBranchReady) && active === 'learning'" :branch-id="currentBranch" :user-role="role" :user-id="session.user.id" :target-record-id="learningTargetRecordId" :target-session="learningTargetSession" :target-student-name="learningTargetStudentName" :target-only-unfilled="learningTargetOnlyUnfilled" :feedback-focus-token="learningFeedbackFocusToken" @feedback-read="onFeedbackQueueChanged" @clear-target-student="learningTargetStudentName = ''" />
+      <LearningRecordsPage v-if="!isPasswordChangeLocked && (!isDirector || directorBranchReady) && active === 'learning'" :branch-id="currentBranch" :user-role="role" :user-id="session.user.id" :target-record-id="learningTargetRecordId" :target-session="learningTargetSession" :target-student-name="learningTargetStudentName" :target-unfilled="learningTargetUnfilled" :feedback-focus-token="learningFeedbackFocusToken" @feedback-read="onFeedbackQueueChanged" @clear-target-student="learningTargetStudentName = ''; learningTargetUnfilled = null" />
       <ExamGradesPage v-if="!isPasswordChangeLocked && (!isDirector || directorBranchReady) && (isDirector || isTeacher) && active === 'exam-grades'" :branch-id="currentBranch" :user-role="role" :focus-round-id="examFocusRoundId" />
       <ProfileCenterPage
         v-if="(isTeacher || isDirector) && active === 'profile'"
@@ -969,6 +969,7 @@ import {
 } from './lib/staffActingContext';
 import { parseTrueFitRoute, buildTrueFitWorkspaceUrl, buildAdminReturnUrl } from './lib/truefitRoute.js';
 import { isTrueFitHost } from './lib/truefitHost.js';
+import { unfilledTargetFromNav } from './lib/learningUnfilledTarget.js';
 import { isTrueFitFeatureEnabled, loadTrueFitBackendFlag } from './lib/truefitFlags.js';
 
 installActingAsFetchBridge();
@@ -1422,7 +1423,7 @@ const currentBranchName = computed(() => {
 const learningTargetRecordId = ref(null);
 const learningTargetSession = ref(null);
 const learningTargetStudentName = ref('');
-const learningTargetOnlyUnfilled = ref(false); // #4529 A: the student list's 待補評量 opens that student's unfilled evaluations
+const learningTargetUnfilled = ref(null); // #4529 A: 待補評量 / 看未填評量 open 未填 on the scope their count used
 const learningFeedbackFocusToken = ref(0);
 
 // Sidebar collapse state (desktop)
@@ -1864,7 +1865,6 @@ function onNavigateFromNotifications(payload = {}) {
     intent,
     studentName,
     teacherId,
-    onlyUnfilled,
   } = payload;
   if (isPasswordChangeLocked.value) {
     active.value = 'profile';
@@ -1902,7 +1902,9 @@ function onNavigateFromNotifications(payload = {}) {
     learningTargetRecordId.value = null;
   }
   learningTargetStudentName.value = target === 'learning' ? String(studentName || '').trim() : '';
-  learningTargetOnlyUnfilled.value = target === 'learning' && onlyUnfilled === true;
+  learningTargetUnfilled.value = unfilledTargetFromNav(payload, currentBranch.value);
+  // An explicit 未填 request (dashboard card, student shortcut) drops a stale 家長回饋 intent (Codex #5774 P2).
+  if (learningTargetUnfilled.value) learningFeedbackFocusToken.value = 0;
   if (target === 'students') {
     const normalizedStudentId = Number(studentId);
     const normalizedCourseId = Number(courseId);

@@ -476,7 +476,7 @@
                         <button v-if="getCoursePrimaryAction(course).key !== 'payment' && shouldShowPaymentAction(course)" type="button" class="small ghost" @click="goToTuitionBilling(course)">{{ paymentNextActionLabel(course) }}</button>
                         <button v-if="getCoursePrimaryAction(course).key !== 'renew'" type="button" class="small ghost" @click="openAddSessionsForCourse(course)">{{ isTutoringCourse(course) ? '延續輔導課（不收費）' : isTrialCourse(course) ? '轉為正式課程' : course.payment_type === 'monthly' ? '結算 / 續約下月' : RENEW_LESSONS_LABEL }}</button>
                         <button v-if="course.payment_type === 'monthly'" type="button" class="small ghost" title="打開這位學生的帳務" @click="openTuitionLedger(course)">學生帳務</button>
-                        <button type="button" class="small ghost" title="這位學生還沒填的評量（所有科目）" data-testid="student-unfilled-evaluations" @click="$emit('navigate', { target: 'learning', studentName: student.name, onlyUnfilled: true })">待補評量</button>
+                        <button type="button" class="small ghost" title="這位學生所有課程中還沒寫內容的評量（含已核准但空白的）" data-testid="student-unfilled-evaluations" @click="$emit('navigate', studentUnfilledNav(student, getStudentAllCourses(student.id)))">待補評量</button>
                         <button v-if="getCoursePrimaryAction(course).key !== 'edit'" type="button" class="small ghost" @click="editCourse(course)">編輯課程</button>
                         <button v-if="canCloseCourse(course)" type="button" class="small close-btn" @click="closeCourseNoRenew(course, student.name)">結案</button>
                         <button type="button" class="small danger" @click="deleteCourse(course)">刪除</button>
@@ -1081,6 +1081,7 @@ import {
 import { courseBadgeSessionLabel, poolOverusedSessions, sharedPackageSummaries } from '../lib/courseBadgeDisplay.js';
 import { fetchAllPages } from '../lib/pagedFetchAll';
 import { fetchClassSessions } from '../lib/classSessionsApi.js';
+import { studentUnfilledNav } from '../lib/learningUnfilledTarget.js';
 import {
   buildStudentCourseSessionPreview,
   formatStudentCourseSessionDate,
@@ -2141,77 +2142,72 @@ const loadStudentCourses = async (studentId) => {
   try {
     const token = await getAccessToken();
     if (token) {
-      const res = await authedFetch(`/api/v1/student-classes?student_id=${laravelId}&per_page=100`, {
-        credentials: 'include',
-        headers: {}
-      }, token);
-      if (res.ok) {
-        const json = await res.json();
-        const list = json?.data ?? json;
-        const arr = Array.isArray(list) ? list : (list?.data ?? []);
-        const courses = arr.map(c => ({
-          id: c.id,
-          student_id: studentId,
-          subject: c.subject,
-          subject_name: c.subject_name ?? null,
-          teacher_id: c.teacher_id,
-          teacher_name: c.teacher_name,
-          class_type: c.class_type,
-          tutoring_billing_anomaly: c.tutoring_billing_anomaly === true,
-          tutoring_billing_anomaly_reasons: c.tutoring_billing_anomaly_reasons || [],
-          payment_status: c.payment_status ?? null,
-          billing_verdict: c.billing_verdict ?? null,
-          ScheduleMode: c.ScheduleMode ?? c.schedule_mode ?? null,
-          monthly_payment: c.monthly_payment ?? null,
-          rate_per_30min: c.rate_per_30min,
-          current_unit_price: c.current_unit_price ?? null,
-          current_unit_price_unit: c.current_unit_price_unit ?? null,
-          duration_hours: c.duration_hours,
-          payment_type: c.payment_type,
-          end_date: c.end_date || (c.EndDate ? String(c.EndDate).slice(0, 10) : ''),
-          sessions_purchased: c.sessions_purchased,
-          remaining_sessions: c.remaining_sessions ?? c.RemainingSessions ?? null,
-          sessions_used: c.sessions_used ?? c.UsedSessions ?? null,
-          start_time: c.start_time,
-          end_time: c.end_time,
-          days_of_week: c.days_of_week,
-          day_time_slots: c.day_time_slots,
-          day_of_week: c.day_of_week,
-          first_class_date: c.first_class_date,
-          branch_id: c.branch_id,
-          branch_name: c.branch_name,
-          room_name: c.room_name,
-          room_id: c.room_id,
-          trial_target_class_type: c.trial_target_class_type ?? null,
-          settlement_day: c.settlement_day,
-          monthly_sessions: c.monthly_sessions,
-          memo: c.memo ?? c.Memo,
-          PackageID: c.PackageID ?? c.package_id ?? null,
-          PackageName: c.PackageName ?? c.package_name ?? null,
-          package_remaining_sessions: c.package_remaining_sessions ?? null,
-          package_total_sessions: c.package_total_sessions ?? null,
-          package_used_sessions: c.package_used_sessions ?? null,
-          package_future_planned_sessions: c.package_future_planned_sessions ?? 0,
-          package_overage_sessions: c.package_overage_sessions ?? 0,
-          package_renewal_warning: c.package_renewal_warning ?? false,
-          package_renewal_message: c.package_renewal_message ?? null,
-          status: c.status ?? null,
-          closed_reason: c.closed_reason ?? null,
-          history_reason: c.history_reason ?? null,
-          is_active_course: c.is_active_course ?? null,
-          paid_at: c.paid_at ?? null,
-          last_paid_at: c.last_paid_at ?? null,
-          Charge: c.Charge ?? c.charge ?? 0,
-          TotalHours: c.TotalHours ?? c.total_hours ?? null,
-          Rate: c.Rate ?? null,
-          rate_unit: c.rate_unit ?? null,
-          charge: c.charge ?? c.Charge ?? 0,
-          data_source: 'laravel'
-        }));
-        studentCourses.value = { ...studentCourses.value, [studentId]: courses };
-        await loadStudentCourseSessions(studentId, courses);
-        return;
-      }
+      const { data: arr } = await fetchAllPages(`/api/v1/student-classes?student_id=${laravelId}`, token, {
+        perPage: 100,
+        fetcher: (url, options) => authedFetch(url, { ...options, credentials: 'include' }, token),
+      });
+      const courses = arr.map(c => ({
+        id: c.id,
+        student_id: studentId,
+        subject: c.subject,
+        subject_name: c.subject_name ?? null,
+        teacher_id: c.teacher_id,
+        teacher_name: c.teacher_name,
+        class_type: c.class_type,
+        tutoring_billing_anomaly: c.tutoring_billing_anomaly === true,
+        tutoring_billing_anomaly_reasons: c.tutoring_billing_anomaly_reasons || [],
+        payment_status: c.payment_status ?? null,
+        billing_verdict: c.billing_verdict ?? null,
+        ScheduleMode: c.ScheduleMode ?? c.schedule_mode ?? null,
+        monthly_payment: c.monthly_payment ?? null,
+        rate_per_30min: c.rate_per_30min,
+        current_unit_price: c.current_unit_price ?? null,
+        current_unit_price_unit: c.current_unit_price_unit ?? null,
+        duration_hours: c.duration_hours,
+        payment_type: c.payment_type,
+        end_date: c.end_date || (c.EndDate ? String(c.EndDate).slice(0, 10) : ''),
+        sessions_purchased: c.sessions_purchased,
+        remaining_sessions: c.remaining_sessions ?? c.RemainingSessions ?? null,
+        sessions_used: c.sessions_used ?? c.UsedSessions ?? null,
+        start_time: c.start_time,
+        end_time: c.end_time,
+        days_of_week: c.days_of_week,
+        day_time_slots: c.day_time_slots,
+        day_of_week: c.day_of_week,
+        first_class_date: c.first_class_date,
+        branch_id: c.branch_id,
+        branch_name: c.branch_name,
+        room_name: c.room_name,
+        room_id: c.room_id,
+        trial_target_class_type: c.trial_target_class_type ?? null,
+        settlement_day: c.settlement_day,
+        monthly_sessions: c.monthly_sessions,
+        memo: c.memo ?? c.Memo,
+        PackageID: c.PackageID ?? c.package_id ?? null,
+        PackageName: c.PackageName ?? c.package_name ?? null,
+        package_remaining_sessions: c.package_remaining_sessions ?? null,
+        package_total_sessions: c.package_total_sessions ?? null,
+        package_used_sessions: c.package_used_sessions ?? null,
+        package_future_planned_sessions: c.package_future_planned_sessions ?? 0,
+        package_overage_sessions: c.package_overage_sessions ?? 0,
+        package_renewal_warning: c.package_renewal_warning ?? false,
+        package_renewal_message: c.package_renewal_message ?? null,
+        status: c.status ?? null,
+        closed_reason: c.closed_reason ?? null,
+        history_reason: c.history_reason ?? null,
+        is_active_course: c.is_active_course ?? null,
+        paid_at: c.paid_at ?? null,
+        last_paid_at: c.last_paid_at ?? null,
+        Charge: c.Charge ?? c.charge ?? 0,
+        TotalHours: c.TotalHours ?? c.total_hours ?? null,
+        Rate: c.Rate ?? null,
+        rate_unit: c.rate_unit ?? null,
+        charge: c.charge ?? c.Charge ?? 0,
+        data_source: 'laravel'
+      }));
+      studentCourses.value = { ...studentCourses.value, [studentId]: courses };
+      await loadStudentCourseSessions(studentId, courses);
+      return;
     }
   } catch (_) {}
   const { data } = await supabase

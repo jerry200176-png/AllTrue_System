@@ -19,7 +19,8 @@ describe('Course drawer 學習日誌 entry (#4541)', () => {
   it('App hands the name to the learning page once and clears it when consumed', () => {
     expect(app).toContain("learningTargetStudentName.value = target === 'learning' ? String(studentName || '').trim() : '';");
     expect(app).toContain(':target-student-name="learningTargetStudentName"');
-    expect(app).toContain('@clear-target-student="learningTargetStudentName = \'\'"');
+    // Consumed once: the name and the #4529 A 未填 target are both cleared.
+    expect(app).toContain('@clear-target-student="learningTargetStudentName = \'\'; learningTargetUnfilled = null"');
   });
 
   it('the learning page filters to that student, lifts the 90-day window and shows every status before the first fetch', () => {
@@ -32,7 +33,7 @@ describe('Course drawer 學習日誌 entry (#4541)', () => {
 
   it('a stale 家長回饋 focus token does not switch the student entry to parent messages (Codex r4430425687)', () => {
     expect(lr).toContain("const openedForStudent = Boolean(String(props.targetStudentName || '').trim());");
-    expect(lr).toContain('if (props.feedbackFocusToken && !openedForStudent) nextTick(() => applyFeedbackFocus());');
+    expect(lr).toContain('if (props.feedbackFocusToken && !openedForStudent && !unfilledTarget) nextTick(() => applyFeedbackFocus());');
     expect(lr).not.toContain('  if (props.feedbackFocusToken) nextTick(() => applyFeedbackFocus());');
   });
 });
