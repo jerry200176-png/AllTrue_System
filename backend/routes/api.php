@@ -367,6 +367,9 @@ Route::prefix('v1')->group(function () {
         Route::post('admin/campuses', [AdminCampusController::class, 'store']);
         Route::put('admin/campuses/{id}', [AdminCampusController::class, 'update'])->whereNumber('id');
         Route::delete('admin/campuses/{id}', [AdminCampusController::class, 'destroy'])->whereNumber('id');
+        // #5776: partner campuses (a course billed at one may be taught at the other); super_admin only, audited.
+        Route::get('system/settings/campus-partners', [\App\Http\Controllers\CampusPartnerSettingController::class, 'show']);
+        Route::put('system/settings/campus-partners', [\App\Http\Controllers\CampusPartnerSettingController::class, 'update']);
 
         // CRDE Phase 4 — immutable versioned routing store (create-version-only, never overwrite).
         Route::get('admin/routing-rules', [AdminRoutingRuleController::class, 'index']);

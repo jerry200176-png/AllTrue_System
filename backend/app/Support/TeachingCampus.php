@@ -1,0 +1,147 @@
+<?php
+
+namespace App\Support;
+
+use App\Models\Student;
+use App\Models\SystemSetting;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+
+/**
+ * #5776 cross-campus teaching. A course is billed at the student's campus and may be taught at a partner campus
+ * (StudentClass.teaching_campus_id; NULL = the student's campus). Partners are a super_admin setting in
+ * SystemSetting (key campus_partners, JSON list of id pairs, symmetric). The pair is checked only when the column is
+ * written; SQL never joins the setting. PR-A: validation and pickers only; the schedule guard does not read it yet.
+ */
+final class TeachingCampus
+{
+    public const SETTING_KEY = 'campus_partners';
+
+    /** Founder 2026-11-29: start with campus 11 <-> 13. */
+    public const DEFAULT_PAIRS = [[11, 13]];
+
+    /** Roles that may set a teaching campus (the course's billing-campus staff). */
+    private const WRITER_ROLES = ['director', 'super_admin'];
+
+    /** @return array<int, array{0:int,1:int}> sorted, de-duplicated pairs; no setting row = DEFAULT_PAIRS */
+    public static function pairs(): array
+    {
+        $raw = SystemSetting::get(self::SETTING_KEY);
+        $decoded = $raw === null ? self::DEFAULT_PAIRS : json_decode((string) $raw, true);
+
+        return self::normalizePairs(is_array($decoded) ? $decoded : []) ?? [];
+    }
+
+    /**
+     * @param  array<int, mixed>  $pairs
+     * @return array<int, array{0:int,1:int}>|null null when any entry is not two distinct positive ids
+     */
+    public static function normalizePairs(array $pairs): ?array
+    {
+        $out = [];
+        foreach ($pairs as $pair) {
+            if (!is_array($pair) || count($pair) !== 2) {
+                return null;
+            }
+            [$a, $b] = array_map(fn ($v) => filter_var($v, FILTER_VALIDATE_INT), array_values($pair));
+            if (!is_int($a) || !is_int($b) || $a <= 0 || $b <= 0 || $a === $b) {
+                return null;
+            }
+            $out[min($a, $b) . '-' . max($a, $b)] = [min($a, $b), max($a, $b)];
+        }
+        ksort($out);
+
+        return array_values($out);
+    }
+
+    public static function arePartners(int $a, int $b): bool
+    {
+        return $a > 0 && $b > 0 && $a !== $b && in_array([min($a, $b), max($a, $b)], self::pairs(), true);
+    }
+
+    /**
+     * The teaching campus a write asks for, checked against the billing campus.
+     *
+     * @return array{0: ?int, 1: ?string} [value to store (NULL = the student's campus), refusal message]
+     */
+    public static function requested(mixed $raw, int $studentCampusId, ?string $role): array
+    {
+        if ($raw === null || $raw === '') {
+            return [null, null];
+        }
+        $id = filter_var($raw, FILTER_VALIDATE_INT);
+        if (!is_int($id) || $id <= 0) {
+            return [null, '上課分校格式不正確。沒有變更任何資料。'];
+        }
+        if ($id === $studentCampusId) {
+            return [null, null]; // one fact, one form: the student's own campus is stored as NULL
+        }
+        if (!in_array($role, self::WRITER_ROLES, true)) {
+            return [null, '只有主任可以設定上課分校。沒有變更任何資料。'];
+        }
+        if (!self::arePartners($studentCampusId, $id)) {
+            return [null, '這個分校不是學生所屬分校的合作分校，不能設為上課分校。沒有變更任何資料。'];
+        }
+
+        return [$id, null];
+    }
+
+    public static function teacherRefusal(int $teacherId, int $teachingCampusId): ?string
+    {
+        $bound = $teacherId > 0 && DB::table('UserCampus')->where('UserID', $teacherId)->where('CampusID', $teachingCampusId)->exists();
+
+        return $bound ? null : '所選老師沒有綁定上課分校。沒有變更任何資料。';
+    }
+
+    public static function roomRefusal(?int $roomId, int $teachingCampusId): ?string
+    {
+        if (!$roomId) {
+            return null;
+        }
+        $roomCampusId = DB::table('rooms')->where('id', $roomId)->value('campus_id');
+
+        return $roomCampusId !== null && (int) $roomCampusId !== $teachingCampusId
+            ? '所選教室不在上課分校。沒有變更任何資料。'
+            : null;
+    }
+
+    /**
+     * Picker widening: the partner campus a teacher/room picker may list for ?teaching_campus_id=&student_id=, or null
+     * when the caller may not (no writer role, student outside the caller's campuses, or not a partner). The student's
+     * campus is re-derived here; the client's word for it is never used.
+     */
+    public static function pickerCampus(Request $request): ?int
+    {
+        $role = $request->attributes->get('auth_role');
+        $campusId = filter_var($request->input('teaching_campus_id'), FILTER_VALIDATE_INT);
+        $studentId = filter_var($request->input('student_id'), FILTER_VALIDATE_INT);
+        if (!in_array($role, self::WRITER_ROLES, true) || !is_int($campusId) || !is_int($studentId) || $studentId <= 0) {
+            return null;
+        }
+        $studentCampusId = (int) (Student::where('id', $studentId)->value('CampusID') ?? 0);
+        $callerCampusIds = array_map('intval', (array) $request->attributes->get('auth_campus_ids', []));
+        if ($studentCampusId <= 0 || ($role !== 'super_admin' && !in_array($studentCampusId, $callerCampusIds, true))) {
+            return null;
+        }
+
+        return $campusId === $studentCampusId || self::arePartners($studentCampusId, $campusId) ? $campusId : null;
+    }
+
+    /** @return array<int, array{id:int, name:string}> active teachers bound to the campus; id and name only */
+    public static function teacherOptions(int $campusId): array
+    {
+        return DB::table('User')->where('type', 'T')
+            ->where(fn ($q) => $q->whereNull('status')->orWhere('status', 'active'))
+            ->whereIn('id', DB::table('UserCampus')->select('UserID')->where('CampusID', $campusId))
+            ->orderBy('Name')->get(['id', 'Name'])
+            ->map(fn ($t) => ['id' => (int) $t->id, 'name' => (string) $t->Name])->all();
+    }
+
+    /** @return array<int, array{id:int, name:string, capacity:int}> active rooms of the campus */
+    public static function roomOptions(int $campusId): array
+    {
+        return DB::table('rooms')->where('campus_id', $campusId)->where('is_active', true)
+            ->orderBy('name')->get(['id', 'name', 'capacity'])
+            ->map(fn ($r) => ['id' => (int) $r->id, 'name' => (string) $r->name, 'capacity' => (int) $r->capacity])->all();
+    }
+}

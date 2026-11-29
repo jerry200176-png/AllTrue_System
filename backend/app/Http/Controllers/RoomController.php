@@ -9,6 +9,15 @@ class RoomController extends Controller
 {
     public function index(Request $request)
     {
+        // #5776: rooms of a partner teaching campus for the course form (same check as the teacher picker).
+        if ($request->has('teaching_campus_id')) {
+            $campusId = \App\Support\TeachingCampus::pickerCampus($request);
+
+            return $campusId === null
+                ? response()->json(['message' => 'Forbidden'], 403)
+                : response()->json(\App\Support\TeachingCampus::roomOptions($campusId));
+        }
+
         $query = Room::query();
 
         // SEC R-10 (#979): constrain non-super_admin to their own campuses so

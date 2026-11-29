@@ -23,6 +23,16 @@ class ProfileController extends Controller
      */
     public function index(Request $request)
     {
+        // #5776: the course form's teacher picker for a partner teaching campus. Widened to that one campus only when
+        // the server confirms the partner pair for the student's campus; id and name only.
+        if ($request->has('teaching_campus_id')) {
+            $campusId = \App\Support\TeachingCampus::pickerCampus($request);
+
+            return $campusId === null
+                ? response()->json(['message' => 'Forbidden'], 403)
+                : response()->json(\App\Support\TeachingCampus::teacherOptions($campusId));
+        }
+
         $role = $request->attributes->get('auth_role');
         $campusIds = $role === 'super_admin' ? [] : $request->attributes->get('auth_campus_ids', []);
 

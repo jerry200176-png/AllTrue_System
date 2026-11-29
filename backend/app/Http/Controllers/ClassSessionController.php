@@ -100,6 +100,7 @@ class ClassSessionController extends Controller
             'settlement_day' => 'nullable|integer|min:1|max:31',
             'monthly_sessions' => 'nullable|integer|min:1|max:500',
             'room_id' => 'nullable|integer|exists:rooms,id',
+            'teaching_campus_id' => 'nullable|integer|min:1', // #5776: partner check in EnrollmentService::store
             'memo' => 'nullable|string|max:' . StudentClass::MEMO_MAX_LENGTH,
             'paid_at' => 'nullable|date',
             'branch_id' => 'nullable|integer|min:1',

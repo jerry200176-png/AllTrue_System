@@ -1,0 +1,305 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\AuthToken;
+use App\Models\Campus;
+use App\Models\Student;
+use App\Models\StudentClass;
+use App\Models\SystemSetting;
+use App\Models\User;
+use App\Models\UserCampus;
+use App\Support\TeachingCampus;
+use Carbon\Carbon;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Tests\TestCase;
+
+/**
+ * #5776 PR-A: a course billed at the student's campus may be taught at a partner campus (StudentClass.teaching_campus_id,
+ * NULL = the student's campus). Only a partner is accepted; the teacher and room must then belong to the teaching campus;
+ * the pickers widen to that one partner campus with id/name only; the partner list is a super_admin setting.
+ * Campus 1 bills, campus 3 is its partner, campus 2 is not.
+ */
+class TeachingCampusPartnerTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private const BILLING = 1;
+    private const PARTNER = 3;
+    private const OTHER = 2;
+
+    private string $directorToken;
+    private int $studentId;
+    private int $homeTeacherId;     // bound to campus 1 only
+    private int $partnerTeacherId;  // bound to campus 3 only
+    private int $dualTeacherId;     // bound to 1 and 3 (28 such teachers today)
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        SystemSetting::set(TeachingCampus::SETTING_KEY, json_encode([[self::BILLING, self::PARTNER]]));
+
+        $this->homeTeacherId = $this->teacherAt([self::BILLING]);
+        $this->partnerTeacherId = $this->teacherAt([self::PARTNER]);
+        $this->dualTeacherId = $this->teacherAt([self::BILLING, self::PARTNER]);
+        $directorId = $this->mkUser('A');
+        UserCampus::create(['CampusID' => self::BILLING, 'UserID' => $directorId, 'Admin' => 1, 'Approved' => 1]);
+        $this->directorToken = $this->tokenFor($directorId);
+        $this->studentId = $this->studentAt(self::BILLING);
+    }
+
+    // ── create (POST class-sessions/batch → EnrollmentService::store) ──
+
+    public function test_create_accepts_a_partner_teaching_campus_with_its_teacher(): void
+    {
+        $this->create(['teacher_id' => $this->partnerTeacherId, 'teaching_campus_id' => self::PARTNER])->assertCreated();
+
+        $course = StudentClass::where('StudentID', $this->studentId)->firstOrFail();
+        $this->assertSame(self::PARTNER, (int) $course->teaching_campus_id);
+        $this->assertSame(self::PARTNER, $course->teachingCampusId());
+    }
+
+    public function test_create_refuses_a_non_partner_campus(): void
+    {
+        $this->teacherBind($this->partnerTeacherId, self::OTHER);
+        $this->create(['teacher_id' => $this->partnerTeacherId, 'teaching_campus_id' => self::OTHER])
+            ->assertStatus(422)->assertJsonPath('code', 'teaching_campus_refused');
+        $this->assertSame(0, StudentClass::where('StudentID', $this->studentId)->count());
+    }
+
+    public function test_create_refuses_a_forged_value(): void
+    {
+        foreach (['abc', 0, -3, 99999] as $forged) {
+            $this->create(['teacher_id' => $this->homeTeacherId, 'teaching_campus_id' => $forged])->assertStatus(422);
+        }
+        $this->assertSame(0, StudentClass::where('StudentID', $this->studentId)->count());
+    }
+
+    public function test_create_requires_the_teacher_at_the_teaching_campus(): void
+    {
+        $this->create(['teacher_id' => $this->homeTeacherId, 'teaching_campus_id' => self::PARTNER])
+            ->assertStatus(422)->assertJsonPath('errors.teacher_id.0', '所選老師未綁定此分校。');
+        $this->assertSame(0, StudentClass::where('StudentID', $this->studentId)->count());
+    }
+
+    public function test_create_refuses_a_room_outside_the_teaching_campus(): void
+    {
+        $homeRoom = $this->room(self::BILLING);
+        $this->create(['teacher_id' => $this->partnerTeacherId, 'teaching_campus_id' => self::PARTNER, 'room_id' => $homeRoom])
+            ->assertStatus(422)->assertJsonPath('message', '所選教室不在上課分校。沒有變更任何資料。');
+        $this->assertSame(0, StudentClass::where('StudentID', $this->studentId)->count());
+    }
+
+    public function test_create_without_a_teaching_campus_keeps_the_old_rules(): void
+    {
+        // The student's own campus, sent explicitly, is stored as NULL.
+        $this->create(['teacher_id' => $this->homeTeacherId, 'teaching_campus_id' => self::BILLING])->assertCreated();
+        $this->assertNull(StudentClass::where('StudentID', $this->studentId)->value('teaching_campus_id'));
+
+        // No field: a partner-only teacher is still refused at the billing campus, with the old message.
+        $other = $this->studentAt(self::BILLING);
+        $this->create(['student_id' => $other, 'teacher_id' => $this->partnerTeacherId])
+            ->assertStatus(422)->assertJsonPath('message', 'Teacher is not assigned to the target campus.');
+        $this->create(['student_id' => $other, 'teacher_id' => $this->homeTeacherId, 'room_id' => $this->room(self::PARTNER)])
+            ->assertStatus(422)->assertJsonPath('message', '所選教室不屬於學生所在分校');
+    }
+
+    // ── update (PUT student-classes/{id}) ──
+
+    public function test_update_sets_and_clears_a_partner_teaching_campus(): void
+    {
+        $course = $this->course($this->dualTeacherId);
+
+        $this->update($course, ['teaching_campus_id' => self::PARTNER])->assertOk();
+        $this->assertSame(self::PARTNER, (int) $course->fresh()->teaching_campus_id);
+
+        $this->update($course, ['teaching_campus_id' => self::BILLING])->assertOk();
+        $this->assertNull($course->fresh()->teaching_campus_id);
+    }
+
+    public function test_update_refuses_non_partner_forged_teacher_and_room_mismatches(): void
+    {
+        $course = $this->course($this->homeTeacherId);
+
+        $this->update($course, ['teaching_campus_id' => self::OTHER])->assertStatus(422)->assertJsonPath('code', 'teaching_campus_refused');
+        $this->update($course, ['teaching_campus_id' => 'x1'])->assertStatus(422)->assertJsonPath('code', 'teaching_campus_refused');
+        // The course's teacher is not at the partner campus.
+        $this->update($course, ['teaching_campus_id' => self::PARTNER])
+            ->assertStatus(422)->assertJsonPath('code', 'teaching_campus_teacher_not_bound');
+        // A partner teacher with a room of the billing campus.
+        $this->update($course, ['teaching_campus_id' => self::PARTNER, 'teacher_id' => $this->partnerTeacherId, 'room_id' => $this->room(self::BILLING)])
+            ->assertStatus(422)->assertJsonPath('code', 'teaching_campus_room_mismatch');
+        $this->assertNull($course->fresh()->teaching_campus_id);
+        $this->assertSame($this->homeTeacherId, (int) $course->fresh()->TeacherID);
+
+        // Once taught at the partner, a new teacher must be at the partner too.
+        $dual = $this->course($this->dualTeacherId);
+        $this->update($dual, ['teaching_campus_id' => self::PARTNER])->assertOk();
+        $this->update($dual, ['teacher_id' => $this->homeTeacherId])
+            ->assertStatus(422)->assertJsonPath('code', 'teaching_campus_teacher_not_bound');
+        $this->assertSame($this->dualTeacherId, (int) $dual->fresh()->TeacherID);
+    }
+
+    public function test_update_without_the_field_keeps_old_behaviour(): void
+    {
+        $course = $this->course($this->homeTeacherId);
+        // Old rule: a teacher outside the caller's campuses is refused, a room outside them too.
+        $this->update($course, ['teacher_id' => $this->partnerTeacherId])->assertStatus(422)->assertJsonPath('code', 'teacher_not_assignable');
+        $this->update($course, ['room_id' => $this->room(self::PARTNER)])->assertStatus(422)->assertJsonPath('message', '所選教室不屬於您可存取的分校');
+        $this->update($course, ['room_id' => $this->room(self::BILLING)])->assertOk();
+        $this->assertNull($course->fresh()->teaching_campus_id);
+    }
+
+    // ── pickers ──
+
+    public function test_pickers_widen_to_the_partner_only_with_minimal_fields(): void
+    {
+        $partnerRoom = $this->room(self::PARTNER, 'P-room', 4);
+        $this->room(self::OTHER, 'X-room');
+
+        $teachers = $this->auth($this->directorToken)
+            ->getJson('/api/v1/teachers?teaching_campus_id=' . self::PARTNER . '&student_id=' . $this->studentId)->assertOk()->json();
+        $ids = array_column($teachers, 'id');
+        $this->assertContains($this->partnerTeacherId, $ids);
+        $this->assertContains($this->dualTeacherId, $ids);
+        $this->assertNotContains($this->homeTeacherId, $ids);
+        foreach ($teachers as $row) {
+            $this->assertSame(['id', 'name'], array_keys($row));
+        }
+
+        $rooms = $this->auth($this->directorToken)
+            ->getJson('/api/v1/rooms?teaching_campus_id=' . self::PARTNER . '&student_id=' . $this->studentId)->assertOk()->json();
+        $this->assertSame([['id' => $partnerRoom, 'name' => 'P-room', 'capacity' => 4]], $rooms);
+    }
+
+    public function test_pickers_refuse_a_non_partner_or_a_student_outside_the_callers_campuses(): void
+    {
+        $this->teacherAt([self::OTHER]);
+        $foreignStudent = $this->studentAt(self::OTHER);
+        foreach (['/api/v1/teachers', '/api/v1/rooms'] as $path) {
+            $this->auth($this->directorToken)->getJson("{$path}?teaching_campus_id=" . self::OTHER . "&student_id={$this->studentId}")->assertForbidden();
+            // A student of another campus: the server re-derives the billing campus and refuses.
+            $this->auth($this->directorToken)->getJson("{$path}?teaching_campus_id=" . self::PARTNER . "&student_id={$foreignStudent}")->assertForbidden();
+            $this->auth($this->directorToken)->getJson("{$path}?teaching_campus_id=" . self::PARTNER)->assertForbidden();
+        }
+        // A teacher may not widen a picker.
+        $teacherToken = $this->tokenFor($this->homeTeacherId);
+        $this->auth($teacherToken)->getJson('/api/v1/teachers?teaching_campus_id=' . self::PARTNER . '&student_id=' . $this->studentId)->assertForbidden();
+    }
+
+    // ── partner setting (super_admin only, audited) ──
+
+    public function test_partner_setting_is_super_admin_only_and_audited(): void
+    {
+        $this->auth($this->directorToken)->getJson('/api/v1/system/settings/campus-partners')->assertForbidden();
+        $this->auth($this->directorToken)->putJson('/api/v1/system/settings/campus-partners', ['pairs' => []])->assertForbidden();
+        $this->assertSame(json_encode([[self::BILLING, self::PARTNER]]), SystemSetting::get(TeachingCampus::SETTING_KEY));
+
+        $super = $this->tokenFor($this->mkUser('S'));
+        $a = Campus::factory()->create()->id;
+        $b = Campus::factory()->create()->id;
+        $this->auth($super)->putJson('/api/v1/system/settings/campus-partners', ['pairs' => [[$b, $a], [$a, $b]]])
+            ->assertOk()->assertJsonPath('pairs', [[min($a, $b), max($a, $b)]]);
+        $this->assertSame([[min($a, $b), max($a, $b)]], TeachingCampus::pairs());
+        $this->assertTrue(DB::table('security_audit_events')->where('event_type', 'settings.campus_partners_changed')->exists());
+        $this->auth($super)->getJson('/api/v1/system/settings/campus-partners')->assertOk()->assertJsonPath('pairs', [[min($a, $b), max($a, $b)]]);
+
+        $this->auth($super)->putJson('/api/v1/system/settings/campus-partners', ['pairs' => [[$a, $a]]])->assertStatus(422);
+        $this->auth($super)->putJson('/api/v1/system/settings/campus-partners', ['pairs' => [[$a, 999999]]])->assertStatus(422);
+        $this->assertSame([[min($a, $b), max($a, $b)]], TeachingCampus::pairs());
+    }
+
+    public function test_default_pairs_and_resolver(): void
+    {
+        DB::table('system_settings')->where('key', TeachingCampus::SETTING_KEY)->delete();
+        $this->assertSame([[11, 13]], TeachingCampus::pairs());
+        $this->assertTrue(TeachingCampus::arePartners(13, 11));
+        $this->assertFalse(TeachingCampus::arePartners(11, 12));
+
+        $course = $this->course($this->homeTeacherId);
+        $this->assertSame(self::BILLING, $course->teachingCampusId());
+        $this->assertSame('COALESCE(sc.teaching_campus_id, st.CampusID)', StudentClass::teachingCampusSql());
+        $this->expectException(\InvalidArgumentException::class);
+        StudentClass::teachingCampusSql('sc; DROP', 'st');
+    }
+
+    // ── helpers ──
+
+    private function create(array $over)
+    {
+        $plan = [['session_date' => Carbon::now()->addDays(7)->toDateString(), 'start_time' => '14:00', 'kind' => 'future', 'duration_minutes' => 120]];
+        $payload = array_merge([
+            'branch_id' => self::BILLING, 'confirmed_dates' => [], 'future_dates' => [], 'student_id' => $this->studentId,
+            'subject' => 'Math', 'class_type' => 'one_on_one', 'payment_type' => 'session',
+            'price_per_session' => 500, 'duration_minutes' => 120, 'start_time' => '14:00', 'days_of_week' => [1, 2, 3, 4, 5, 6, 7],
+            'course_start_date' => Carbon::now()->addDays(7)->toDateString(), 'total_classes' => 1, 'session_plan' => $plan,
+        ], $over);
+
+        return $this->auth($this->directorToken)->postJson('/api/v1/class-sessions/batch', $payload);
+    }
+
+    private function update(StudentClass $course, array $payload)
+    {
+        return $this->auth($this->directorToken)->putJson('/api/v1/student-classes/' . $course->ID, $payload);
+    }
+
+    private function course(int $teacherId): StudentClass
+    {
+        return StudentClass::create([
+            'StudentID' => $this->studentAt(self::BILLING), 'TeacherID' => $teacherId, 'GradeID' => 1, 'SubjectID' => 1,
+            'ClassType' => 'one_on_one', 'ScheduleMode' => 'count', 'SessionCount' => 8, 'SessionDuration' => 120,
+            'RemainingSessions' => 8, 'UsedSessions' => 0, 'Rate' => 500, 'TotalHours' => 16, 'Charge' => 4000, 'Pay' => 4000, 'Paid' => 0,
+            'Stop' => 0, 'by1' => 0, 'MDate' => now(),
+            'StartDate' => Carbon::now()->subMonth()->toDateString(), 'EndDate' => Carbon::now()->addMonths(3)->toDateString(),
+        ]);
+    }
+
+    private function auth(string $token)
+    {
+        return $this->withHeaders(['Authorization' => "Bearer {$token}", 'Accept' => 'application/json']);
+    }
+
+    /** @param int[] $campusIds */
+    private function teacherAt(array $campusIds): int
+    {
+        $id = $this->mkUser('T');
+        foreach ($campusIds as $campusId) {
+            $this->teacherBind($id, $campusId);
+        }
+
+        return $id;
+    }
+
+    private function teacherBind(int $teacherId, int $campusId): void
+    {
+        UserCampus::create(['CampusID' => $campusId, 'UserID' => $teacherId, 'Admin' => 0, 'Approved' => 1]);
+    }
+
+    private function studentAt(int $campusId): int
+    {
+        return (int) Student::create([
+            'name' => 'tc' . uniqid(), 'CampusID' => $campusId, 'ClassID' => 1, 'enable' => 1, 'MDT' => now(), 'Notify_Token' => '',
+        ])->id;
+    }
+
+    private function room(int $campusId, ?string $name = null, int $capacity = 3): int
+    {
+        return (int) DB::table('rooms')->insertGetId(['campus_id' => $campusId, 'name' => $name ?? 'r' . uniqid(), 'capacity' => $capacity,
+            'is_active' => true, 'created_at' => now(), 'updated_at' => now()]);
+    }
+
+    private function tokenFor(int $userId): string
+    {
+        $token = bin2hex(random_bytes(16));
+        AuthToken::create(['user_id' => $userId, 'token' => $token, 'expires_at' => now()->addDay()]);
+
+        return $token;
+    }
+
+    private function mkUser(string $type): int
+    {
+        return (int) User::create(['LoginName' => strtolower($type) . uniqid() . '@e.com', 'Name' => $type . uniqid(), 'PSW' => 'secret',
+            'type' => $type, 'phone' => '0900000000', 'MustChangePassword' => false])->id;
+    }
+}

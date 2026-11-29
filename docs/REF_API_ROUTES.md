@@ -903,6 +903,8 @@
 
 | Method | URI | Action | Auth |
 |--------|-----|--------|------|
+| GET | `api/v1/system/settings/campus-partners` | `CampusPartnerSettingController@show` | role |
+| PUT | `api/v1/system/settings/campus-partners` | `CampusPartnerSettingController@update` | role |
 | GET | `api/v1/system/settings/substitute-undo` | `SubstituteController@getUndoSetting` | role+campus |
 | PUT | `api/v1/system/settings/substitute-undo` | `SubstituteController@setUndoSetting` | role+campus |
 | GET | `api/v1/system/trust-summary` | `SystemTrustController@summary` | role+campus |

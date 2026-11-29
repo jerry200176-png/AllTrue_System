@@ -14,6 +14,7 @@ use App\Services\Scheduling\LessonEntitlementCoverageCalculator;
 use App\Services\ScheduleGuardService;
 use App\Services\TeacherScopeService;
 use App\Support\MysqlCharsetRejection;
+use App\Support\TeachingCampus;
 use App\Services\StudentIdentityService;
 use Carbon\Carbon;
 use Illuminate\Database\QueryException;
@@ -502,8 +503,16 @@ class EnrollmentService
             ], 422);
         }
 
+        // #5776: a course billed here may be taught at a partner campus; its teacher and room then belong to that campus.
+        [$teachingCampusId, $teachingRefusal] = TeachingCampus::requested($data['teaching_campus_id'] ?? null, $targetCampusId, $role);
+        if ($teachingRefusal !== null) {
+            return response()->json(['message' => $teachingRefusal, 'code' => 'teaching_campus_refused',
+                'errors' => ['teaching_campus_id' => [$teachingRefusal]]], 422);
+        }
+        $teachingCampusForChecks = $teachingCampusId ?? $targetCampusId;
+
         $teacherHasCampus = UserCampus::where('UserID', (int) $data['teacher_id'])
-            ->where('CampusID', $targetCampusId)
+            ->where('CampusID', $teachingCampusForChecks)
             ->exists();
         if (!$teacherHasCampus) {
             return response()->json([
@@ -516,8 +525,8 @@ class EnrollmentService
 
         if (!empty($data['room_id'])) {
             $roomCampusId = DB::table('rooms')->where('id', (int) $data['room_id'])->value('campus_id');
-            if ($roomCampusId !== null && (int) $roomCampusId !== $targetCampusId) {
-                return response()->json(['message' => '所選教室不屬於學生所在分校'], 422);
+            if ($roomCampusId !== null && (int) $roomCampusId !== $teachingCampusForChecks) {
+                return response()->json(['message' => $teachingCampusId === null ? '所選教室不屬於學生所在分校' : '所選教室不在上課分校。沒有變更任何資料。'], 422);
             }
         }
 
@@ -705,6 +714,7 @@ class EnrollmentService
             $request,
             $data,
             $targetCampusId,
+            $teachingCampusId,
             $startTime,
             $isSessionMode,
             $isManualOccurrence,
@@ -961,6 +971,10 @@ class EnrollmentService
                     'MDate' => now(),
                 ], $weekFields);
                 $studentClass = $this->createStudentClassResilient($studentClassPayload);
+                if ($teachingCampusId !== null) {
+                    // #5776: not in $fillable; set only after the partner/teacher/room checks above.
+                    $studentClass->forceFill(['teaching_campus_id' => $teachingCampusId])->save();
+                }
                 $createdStudentClasses[] = $studentClass;
 
                 if ($firstStudentClassId === null) {
