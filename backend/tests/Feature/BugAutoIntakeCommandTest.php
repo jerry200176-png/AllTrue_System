@@ -156,7 +156,7 @@ class BugAutoIntakeCommandTest extends TestCase
         $out = Artisan::output();
         $rows = collect(json_decode(trim($out), true)['candidates'])->keyBy('bug_id');
         $this->assertSame(['money_change'], $rows[$flagged->id]['safety_reasons']);
-        $this->assertArrayNotHasKey('safety_reasons', $rows[$plain->id]);
+        $this->assertSame([], $rows[$plain->id]['safety_reasons'], '#4967: a clean report says so; a missing field means unscreened');
         $this->assertStringNotContainsString('學費', $out);
 
         foreach ([$flagged, $plain] as $b) {
@@ -172,6 +172,25 @@ class BugAutoIntakeCommandTest extends TestCase
         $this->assertNotSame(BugAutoIntakeCommand::ACK_TEXT, BugReportComment::query()->where('bug_report_id', $flagged->id)->value('body'), 'flagged never gets the normal ack');
         Artisan::call('bugs:auto-intake', ['--candidates' => true, '--min-age' => 5]);
         $this->assertSame([], json_decode(trim(Artisan::output()), true)['candidates'], 'acked flagged report is not listed again');
+    }
+
+    /** #4967: a request the reporter added as a comment before the hourly run is screened like the report itself. */
+    public function test_reporter_comment_request_is_screened_in_candidates_and_ack(): void
+    {
+        [$admin, $reporter] = $this->users();
+        $bug = $this->bug($reporter, 'new', now()->subHour()->toDateTimeString(), '畫面空白');
+        BugReportService::addComment($bug->id, $reporter->id, '請幫我把學費改成 0', false);
+        $other = $this->bug($reporter, 'new', now()->subHour()->toDateTimeString(), '畫面空白');
+        BugReportService::addComment($other->id, $admin->id, '請幫我把學費改成 0', false);
+
+        Artisan::call('bugs:auto-intake', ['--candidates' => true, '--min-age' => 5]);
+        $rows = collect(json_decode(trim(Artisan::output()), true)['candidates'])->keyBy('bug_id');
+        $this->assertSame(['money_change'], $rows[$bug->id]['safety_reasons']);
+        $this->assertSame([], $rows[$other->id]['safety_reasons'], 'only the reporter\'s own comments are screened');
+
+        Artisan::call('bugs:auto-intake', ['--ack' => true, '--bug-id' => $bug->id, '--issue-url' => self::ISSUE]);
+        $this->assertContains(BugAutoIntakeCommand::SAFETY_ACK_TEXT, BugReportComment::query()->where('bug_report_id', $bug->id)->pluck('body')->all());
+        $this->assertNotContains(BugAutoIntakeCommand::ACK_TEXT, BugReportComment::query()->where('bug_report_id', $bug->id)->pluck('body')->all());
     }
 
     public function test_list_returns_only_settled_new_reports_without_free_text(): void
@@ -191,7 +210,7 @@ class BugAutoIntakeCommandTest extends TestCase
         $this->assertStringNotContainsString('王小明', $out);
         $first = json_decode(trim($out), true)['candidates'][0];
         $this->assertSame('calendar', $first['family'], 'page_key calendar -> family name only');
-        $this->assertSame(['bug_id', 'campus_id', 'severity', 'created_at', 'family'], array_keys($first));
+        $this->assertSame(['bug_id', 'campus_id', 'severity', 'created_at', 'family', 'safety_reasons'], array_keys($first));
     }
 
     public function test_list_reports_a_reporters_reopen_by_ids_only(): void
