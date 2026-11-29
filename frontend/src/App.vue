@@ -3335,6 +3335,14 @@ async function mergeChatUnreadBadge() {
   }
 }
 
+// Teacher task targets are one visit only, including visits ended by browser Back.
+watch(active, (page, previous) => {
+  if (previous === 'learning' && page !== 'learning') {
+    learningTargetSession.value = null;
+    learningTargetRecordId.value = null;
+  }
+});
+
 // Per-page usage in Sentry: pages switch by ?app_page on one path, and Sentry's history hook starts the
 // navigation span before the URL changes, so name the active root span after the page once it has switched.
 watch(active, (p) => {

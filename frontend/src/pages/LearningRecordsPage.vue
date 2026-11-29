@@ -4660,7 +4660,11 @@ const fetchTargetSessionEvent = async ({ classSessionId, sessionDate, branchId }
   }
 };
 
-const openTargetSession = async ({ classSessionId, sessionDate, branchId } = {}) => {
+// A later handoff or leaving the page invalidates any outstanding lookup.
+let activeSessionTarget = null;
+const openTargetSession = async (target) => {
+  if (target !== activeSessionTarget) return;
+  const { classSessionId, sessionDate, branchId } = target;
   if (!classSessionId || !sessionDate) return;
   const dateStr = String(sessionDate).slice(0, 10);
 
@@ -4674,7 +4678,7 @@ const openTargetSession = async ({ classSessionId, sessionDate, branchId } = {})
   thisMonday.setDate(today.getDate() + mondayOffset);
   thisMonday.setHours(0, 0, 0, 0);
   const diffDays = Math.round((sessionDateObj.getTime() - thisMonday.getTime()) / 86400000);
-  weekOffset.value = diffDays >= 0 ? Math.floor(diffDays / 7) : Math.ceil(diffDays / 7);
+  weekOffset.value = Math.floor(diffDays / 7);
   scheduleView.value = 'week';
 
   // 找到對應的 event 並直接開 modal
@@ -4685,6 +4689,7 @@ const openTargetSession = async ({ classSessionId, sessionDate, branchId } = {})
     _pendingTargetSession.value = null;
   } else {
     const fetchedEvent = await fetchTargetSessionEvent({ classSessionId, sessionDate: dateStr, branchId });
+    if (target !== activeSessionTarget) return;
     if (fetchedEvent?.skip) {
       _pendingTargetSession.value = null;
       return;
@@ -4695,7 +4700,7 @@ const openTargetSession = async ({ classSessionId, sessionDate, branchId } = {})
       return;
     }
     // sessionDatesByClassId 可能還沒載入，先暫存等資料到齊後觸發（保留目標分校）
-    _pendingTargetSession.value = { classSessionId, sessionDate, branchId };
+    _pendingTargetSession.value = target;
   }
 };
 
@@ -4755,11 +4760,17 @@ watch(() => props.targetRecordId, (newId) => {
   }
 });
 
-watch(() => props.targetSession, (newSession) => {
-  if (newSession?.classSessionId) {
-    nextTick(() => openTargetSession(newSession));
-  }
-});
+watch(() => props.targetSession, (target, previous, onCleanup) => {
+  // Initial record links are opened after the record list loads.
+  if (previous === undefined && props.targetRecordId) return;
+  if (!target?.classSessionId) return;
+  activeSessionTarget = target;
+  onCleanup(() => {
+    activeSessionTarget = null;
+    _pendingTargetSession.value = null;
+  });
+  nextTick(() => openTargetSession(target));
+}, { immediate: true });
 
 /**
  * 從「家長回饋待看」CTA 導入時，把資料集放到最大並切到未讀回饋，確保有回饋的紀錄一定被載入並列出。

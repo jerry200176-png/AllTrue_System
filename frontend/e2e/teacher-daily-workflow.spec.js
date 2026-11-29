@@ -293,3 +293,60 @@ test.describe('Teacher daily workflow real Vue page', () => {
     await expect(page.getByText('今天的工作清單尚未完整載入')).toHaveCount(0);
   });
 });
+
+async function installTeacherWorkbenchMocks(page) {
+  await page.clock.setFixedTime(new Date(2026, 10, 24, 16));
+  await installTeacherMocks(page);
+  await page.route('**/api/v1/me', route => route.fulfill({ json: { ...session.user, campuses: [1] } }));
+  await page.route('**/api/v1/branches', route => route.fulfill({ json: { data: [{ id: 1, name: '測試分校' }] } }));
+}
+
+test('614 teacher opens the selected missing assessment on first entry and can return to the list', async ({ page }) => {
+  await installTeacherWorkbenchMocks(page);
+  await page.goto('/app-pilot-mount.html?app_page=teacher-home&role=teacher&branch_id=1');
+  const fill = page.getByRole('button', { name: '填寫評量', exact: true }).first();
+  await fill.click();
+  await expect(page).toHaveURL(/app_page=learning/);
+  const form = page.locator('.lr-modal--learning-form');
+  await expect(form.getByRole('heading', { name: '新增學習評量' })).toBeVisible();
+  await expect(form.locator('.lr-readonly-field').filter({ hasText: '英文' })).toBeVisible();
+  await form.locator('.lr-modal-close').click();
+  await page.goBack();
+  await expect(fill).toBeVisible();
+  await page.getByRole('button', { name: /課表與評量/ }).first().click();
+  await expect(page.getByRole('heading', { name: '評量待辦' })).toBeVisible();
+  await expect(form).toHaveCount(0);
+});
+
+for (const status of ['attended', 'cancelled']) {
+  test(`614 overdue task opens its own week and respects current session status: ${status}`, async ({ page }) => {
+    await installTeacherWorkbenchMocks(page);
+    const date = '2026-11-20';
+    let checkedSession = false;
+    await page.route('**/api/v1/class-sessions?**', async route => {
+      const params = new URL(route.request().url()).searchParams;
+      const isTaskList = params.get('end') === '2026-11-23';
+      const isTarget = params.get('start') === date && params.get('end') === date;
+      if (!isTaskList && !isTarget) return route.fallback();
+      if (isTarget) checkedSession = true;
+      await route.fulfill({ json: { data: [{
+        id: 901, student_id: 401, student_class_id: 201, branch_id: 1,
+        session_date: date, start_time: '09:00', end_time: '10:00',
+        student_name: '測試學生', subject_name: '物理',
+        status: isTaskList ? 'attended' : status, learning_record_status: 'missing',
+      }], last_page: 1 } });
+    });
+    await page.goto('/app-pilot-mount.html?app_page=teacher-home&role=teacher&branch_id=1');
+    const task = page.locator('.th-work-task, .th-next-action').filter({ hasText: '補填過期評量' });
+    await task.getByRole('button', { name: '填寫評量' }).click();
+    await expect.poll(() => checkedSession).toBe(true);
+    await expect(page.locator('.ts-week-label')).toHaveText('11/16 — 11/22');
+    const form = page.locator('.lr-modal--learning-form');
+    if (status === 'cancelled') {
+      await expect(form).toHaveCount(0);
+    } else {
+      await expect(form.locator('.lr-readonly-field').filter({ hasText: date })).toBeVisible();
+      await expect(form.locator('.lr-readonly-field').filter({ hasText: '物理' })).toBeVisible();
+    }
+  });
+}
