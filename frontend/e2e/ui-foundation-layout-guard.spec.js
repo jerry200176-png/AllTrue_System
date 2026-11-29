@@ -550,6 +550,12 @@ const SCHOOL_PERIOD_SCHOOLS = [
   { key: '新北市立板橋國民中學', school_name: '新北市立板橋國民中學', student_count: 3, variants: ['新北市立板橋國民中學'] },
 ];
 
+const CURRICULUM_TEMPLATES = [
+  { id: 1, title: '七年級上學期數學（康軒）', subject: 'Math', grade: 'J1', publisher: '康軒', status: 'active', units_count: 11 },
+  { id: 2, title: '歐陽子安的自編英文講義暫存範本', subject: 'English', grade: 'J2', publisher: null, status: 'draft', units_count: 0 },
+  { id: 3, title: '八年級下學期自然（南一）', subject: 'Science', grade: 'J2', publisher: '南一', status: 'archived', units_count: 8 },
+];
+
 const PAGES = [
   {
     // 段考成績 (issue 4989): header actions, the round list card (one row per round, status badge, row actions) and the score dialog.
@@ -639,6 +645,24 @@ const PAGES = [
       });
     },
     setup: async (page) => { await page.getByRole('tab', { name: '各校段考日期' }).click(); await expect(page.locator('.sep-card').first()).toBeVisible(); },
+  },
+  {
+    // 段考成績 tab 教材範本庫 (slice 3b): one list card, one row per template (title, facts, one status badge, 編輯 / 封存).
+    // The two short titles stay on one line (the long one is the wrap stress case); row buttons are 44px targets; the body never scrolls sideways.
+    key: 'exam-grades-curriculum',
+    url: '/pilot-mount.html?page=exam-grades',
+    names: ['七年級上學期數學（康軒）', '八年級下學期自然（南一）'],
+    allNames: true,
+    rows: ['.ctp-card .ctp-title'],
+    touch: ['.ctp-card button'],
+    mock: async (page) => {
+      await page.route('**/api/v1/**', (r) => {
+        const path = new URL(r.request().url()).pathname;
+        if (path === '/api/v1/curriculum-templates') return json(r, { data: CURRICULUM_TEMPLATES });
+        return json(r, path === '/api/v1/exam-rounds' ? { data: EXAM_ROUNDS } : { data: [] });
+      });
+    },
+    setup: async (page) => { await page.getByRole('tab', { name: '教材範本庫' }).click(); await expect(page.locator('.ctp-card').first()).toBeVisible(); },
   },
   {
     // 學生管理, slice 1 (issue 4989): header with four actions, the filter toolbar and the student list card. The header actions are the

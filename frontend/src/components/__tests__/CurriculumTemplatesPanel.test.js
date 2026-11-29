@@ -4,6 +4,7 @@ import { flushPromises, mount } from '@vue/test-utils';
 vi.mock('../../supabase', () => ({
   supabase: { auth: { getSession: async () => ({ data: { session: { access_token: 't' } } }) } },
 }));
+import axe from 'axe-core';
 import Panel from '../CurriculumTemplatesPanel.vue';
 
 afterEach(() => {
@@ -352,5 +353,30 @@ describe('教材範本庫 panel', () => {
     release();
     await flushPromises();
     expect(w.find('.ctp-editor').exists()).toBe(false);
+  });
+
+  it('has no axe violations in the list and in the open editor', async () => {
+    stub();
+    const w = mount(Panel, { props: { branchId: 1, isDirector: true }, attachTo: document.body });
+    await flushPromises();
+    await btn(w, '編輯').trigger('click');
+    await flushPromises();
+    const res = await axe.run(w.element, { rules: { 'color-contrast': { enabled: false } } });
+    expect(res.violations.map((v) => v.id)).toEqual([]);
+    w.unmount();
+  });
+
+  it('trims names before validating and saving', async () => {
+    const f = stub();
+    const w = mount(Panel, { props: { branchId: 1, isDirector: true } });
+    await flushPromises();
+    await btn(w, '新增範本').trigger('click');
+    await w.find('input[placeholder^="例如"]').setValue('   ');
+    await btn(w, '儲存').trigger('click');
+    expect(w.text()).toContain('請填範本名稱');
+    await w.find('input[placeholder^="例如"]').setValue('  某範本  ');
+    await btn(w, '儲存').trigger('click');
+    await flushPromises();
+    expect(bodyOf(f, 'POST').title).toBe('某範本');
   });
 });
