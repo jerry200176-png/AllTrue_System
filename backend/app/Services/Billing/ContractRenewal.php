@@ -16,6 +16,7 @@ use App\Services\StaleScheduleExceptionFilter;
 use App\Services\TransactionDiscountCalculator;
 use App\Support\SessionStatus;
 use App\Support\TeachingCampus;
+use App\Services\StudentClassPricingService;
 use Carbon\Carbon;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Support\Facades\DB;
@@ -448,8 +449,7 @@ final class ContractRenewal
             ];
         }
 
-        $rate = (float) ($studentClass->Rate ?? 0);
-        $rateUnit = (string) ($studentClass->rate_unit ?? 'session');
+        [$rate, $rateUnit] = $this->purchaseBatchRate($studentClass);
         $globalDur = max(30, (int) ($studentClass->SessionDuration ?? 120));
         $slots = ContractSessionSchedule::resolveScheduleSlotsForRebuild($studentClass);
         $totalHours = 0;
@@ -526,6 +526,19 @@ final class ContractRenewal
             'billing' => $billing,
             'schedule' => $schedule,
         ];
+    }
+
+    /** @return array{float, string} */
+    private function purchaseBatchRate(StudentClass $course): array
+    {
+        if (!$course->PackageID && !in_array($course->ClassType, ['trial', 'tutoring'], true)) {
+            $price = app(StudentClassPricingService::class)->forDate($course, now('Asia/Taipei'));
+            if ($price['source'] === 'pricing_amendment') {
+                return [(float) $price['rate'], $price['rate_unit']];
+            }
+        }
+
+        return [(float) $course->Rate, (string) ($course->rate_unit ?? 'session')];
     }
 
     /**
@@ -778,8 +791,7 @@ final class ContractRenewal
                 return $this->reply($this->priorFeeRefusal($priorFee), 422);
             }
 
-            $rate = (float) ($studentClass->Rate ?? 0);
-            $rateUnit = (string) ($studentClass->rate_unit ?? 'session');
+            [$rate, $rateUnit] = $this->purchaseBatchRate($studentClass);
             $globalDur = (int) ($studentClass->SessionDuration ?? 120);
 
             if ($pricePerSession !== null) {

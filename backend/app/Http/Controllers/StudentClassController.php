@@ -431,6 +431,7 @@ class StudentClassController extends Controller
             $class->unsetRelation('pricingAmendments'); // loaded only to price the row: the amendment rows never go into the response
             $class->setAttribute('current_unit_price', $priceToday['rate']);
             $class->setAttribute('current_unit_price_unit', $priceToday['rate_unit']);
+            $class->setAttribute('current_unit_price_source', $priceToday['source']);
             $class->setAttribute('total_hours', (int) ($class->TotalHours ?? 0));
             $class->setAttribute('duration_hours', $class->SessionDuration ? round($class->SessionDuration / 60, 1) : 2);
             // 固定排課多日（如 一四）：從 week + week1..week6 彙總成 days_of_week（寫入時第一日在 week，其餘在 week1..week6）

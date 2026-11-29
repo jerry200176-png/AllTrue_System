@@ -6,8 +6,10 @@ use App\Models\AuthToken;
 use App\Models\ClassSession;
 use App\Models\Student;
 use App\Models\StudentClass;
+use App\Models\StudentClassPricingAmendment;
 use App\Models\User;
 use App\Models\UserCampus;
+use App\Services\Billing\ContractRenewal;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -124,6 +126,31 @@ class StudentClassPurchaseBatchTest extends TestCase
         $this->withToken($token)->postJson($endpoint, $payload + ['price_per_session' => 1500])
             ->assertConflict()
             ->assertJsonPath('duplicate_course.id', $newCourse->ID);
+    }
+
+    public function test_renewal_preview_and_purchase_use_the_effective_agreement(): void
+    {
+        [$token, $source] = $this->hourlySource(['rate_unit' => 'session']);
+        StudentClassPricingAmendment::create(['student_class_id' => $source->ID, 'effective_from' => '2025-01-01',
+            'rate' => 1450, 'rate_unit' => 'session', 'source_reference' => 'fixture', 'reason' => 'fixture']);
+        $payload = ['sessions' => 6, 'start_date' => '2026-06-01', 'mode' => 'new_purchase'];
+        $plan = app(ContractRenewal::class)->previewPurchaseBatch($source, $payload, 1, 'director');
+        $this->assertEquals(8700, $plan['proposed_course']['charge']);
+        $res = $this->withToken($token)->postJson("/api/v1/student-classes/{$source->ID}/purchase-batch", $payload)->assertCreated();
+        $course = StudentClass::findOrFail($res->json('new_course.id'));
+        $this->assertEquals(1450, $course->Rate);
+        $this->assertEquals(8700, $course->Charge);
+        $this->assertEquals(1000, $source->fresh()->Rate);
+    }
+
+    public function test_effective_hourly_agreement_rejects_a_per_lesson_price(): void
+    {
+        [$token, $source] = $this->hourlySource(['rate_unit' => 'session']);
+        StudentClassPricingAmendment::create(['student_class_id' => $source->ID, 'effective_from' => '2025-01-01',
+            'rate' => 800, 'rate_unit' => 'hour', 'source_reference' => 'fixture', 'reason' => 'fixture']);
+        $this->withToken($token)->postJson("/api/v1/student-classes/{$source->ID}/purchase-batch",
+            ['sessions' => 6, 'start_date' => '2026-06-01', 'price_per_session' => 1200])->assertUnprocessable();
+        $this->assertSame(1, StudentClass::where('StudentID', $source->StudentID)->count());
     }
 
     public function test_hourly_batch_rejects_a_per_session_price(): void

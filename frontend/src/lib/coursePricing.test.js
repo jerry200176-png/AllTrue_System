@@ -10,6 +10,12 @@ import {
 const priorContract = { Rate: 1000, rate_unit: 'session', payment_type: 'session', class_type: 'one_on_one' };
 assert.equal(renewalSessionPrice(priorContract), 1200);
 assert.equal(renewalSessionPrice({ ...priorContract, Rate: 950 }), 950);
+assert.equal(renewalSessionPrice({ ...priorContract, Rate: 999.75, current_unit_price: 1000, current_unit_price_source: 'student_class_rate' }), 999.75);
+const agreement = { ...priorContract, current_unit_price_source: 'pricing_amendment', current_unit_price_unit: 'session' };
+assert.equal(renewalSessionPrice({ ...agreement, current_unit_price: 1450 }), 1450);
+assert.equal(renewalSessionPrice({ ...agreement, current_unit_price: 1000 }), 1000);
+assert.equal(renewalSessionPrice({ ...agreement, current_unit_price: 0 }), null);
+assert.equal(renewalSessionPrice({ ...agreement, current_unit_price: 1450, current_unit_price_unit: 'hour' }), null);
 for (const override of [{ Rate: 0 }, { rate_unit: 'hour' }, { package_id: 123 }, { payment_type: 'monthly' }, { class_type: 'trial' }, { class_type: 'tutoring' }]) {
   assert.equal(renewalSessionPrice({ ...priorContract, ...override }), null);
 }
