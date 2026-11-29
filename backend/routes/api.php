@@ -421,6 +421,13 @@ Route::prefix('v1')->group(function () {
         Route::post('trial-holds', [TrialHoldController::class, 'store']);
         Route::post('trial-holds/{trialHold}/cancel', [TrialHoldController::class, 'cancel'])->whereNumber('trialHold');
         Route::post('admission-inquiries/{admissionInquiry}/lost', [AdmissionInquiryController::class, 'markLost'])->whereNumber('admissionInquiry');
+        // 公告發布 (#3922 item 5): staff write what the parent portal dashboard already reads. No hard delete.
+        Route::get('announcements', [\App\Http\Controllers\AnnouncementController::class, 'index']);
+        Route::get('announcements/students', [\App\Http\Controllers\AnnouncementController::class, 'students']);
+        Route::post('announcements', [\App\Http\Controllers\AnnouncementController::class, 'store']);
+        Route::put('announcements/{announcement}', [\App\Http\Controllers\AnnouncementController::class, 'update'])->whereNumber('announcement');
+        Route::post('announcements/{announcement}/deactivate', [\App\Http\Controllers\AnnouncementController::class, 'deactivate'])->whereNumber('announcement');
+        Route::post('announcements/{announcement}/activate', [\App\Http\Controllers\AnnouncementController::class, 'activate'])->whereNumber('announcement');
     });
 
     Route::middleware(['role:director', 'require_campus', 'require_password_change'])->group(function () {
