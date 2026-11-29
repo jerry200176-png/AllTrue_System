@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-11-29-clash-early-date
+    published_at: "2026-11-29"
+    audiences:
+      - director
+    importance: digest
+    title: 衝堂訊息寫清楚是哪幾天
+    summary: 只撞一天的日子會單獨列出，不再寫成每週都撞。
+    items:
+      - category: fixed
+        text: 排課衝堂訊息：只有某一天撞課時，會先列那一天，再寫每週從哪天開始滿。
+    source_refs:
+      - "changelog:2026-11-29:clash-early-date"
