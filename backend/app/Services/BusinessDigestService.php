@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Support\AppClockSql;
 use App\Support\AttendanceStatus;
 use Illuminate\Support\Facades\DB;
 
@@ -250,7 +251,7 @@ class BusinessDigestService
             ->whereNotExists(function ($e) {
                 $e->select(DB::raw(1))->from('ClassSession as cs')
                     ->whereColumn('cs.StudentClassID', 'sc.ID')
-                    ->whereRaw('cs.SessionDate >= CURDATE()')
+                    ->whereRaw(...AppClockSql::bind('cs.SessionDate >= :app_today'))
                     ->whereRaw("LOWER(cs.Status) NOT IN ('cancelled','voided')");
             })
             ->orderByDesc('sc.RemainingSessions')
@@ -305,7 +306,7 @@ class BusinessDigestService
                 $e->select(DB::raw(1))->from('StudentClass as sc2')
                     ->join('ClassSession as cs', 'cs.StudentClassID', '=', 'sc2.ID')
                     ->whereColumn('sc2.StudentID', 's.id')
-                    ->whereRaw('cs.SessionDate BETWEEN CURDATE() AND DATE_ADD(CURDATE(), INTERVAL 14 DAY)')
+                    ->whereRaw(...AppClockSql::bind('cs.SessionDate BETWEEN :app_today AND DATE_ADD(:app_today, INTERVAL 14 DAY)'))
                     ->whereRaw("LOWER(cs.Status) NOT IN ('cancelled','voided')");
             })
             ->orderByDesc('sc.RemainingSessions')
@@ -380,7 +381,7 @@ class BusinessDigestService
             ->whereNotExists(function ($e) {
                 $e->select(DB::raw(1))->from('ClassSession as cs')
                     ->whereColumn('cs.StudentClassID', 'sc.ID')
-                    ->whereRaw('cs.SessionDate >= CURDATE()')
+                    ->whereRaw(...AppClockSql::bind('cs.SessionDate >= :app_today'))
                     ->whereRaw("LOWER(cs.Status) NOT IN ('cancelled','voided')");
             });
         $exhaustedCourseIds = $this->canonicallyExhaustedCourseIds($campusId);
@@ -419,7 +420,7 @@ class BusinessDigestService
             ->whereNotExists(function ($e) {
                 $e->select(DB::raw(1))->from('ClassSession as cs')
                     ->whereColumn('cs.StudentClassID', 'sc.ID')
-                    ->whereRaw('cs.SessionDate >= CURDATE()')
+                    ->whereRaw(...AppClockSql::bind('cs.SessionDate >= :app_today'))
                     ->whereRaw("LOWER(cs.Status) NOT IN ('cancelled','voided')");
             });
         if ($campusId !== null && $campusId > 0) {
@@ -484,7 +485,7 @@ class BusinessDigestService
                 $e->select(DB::raw(1))->from('StudentClass as sc2')
                     ->join('ClassSession as cs', 'cs.StudentClassID', '=', 'sc2.ID')
                     ->whereColumn('sc2.StudentID', 's.id')
-                    ->whereRaw('cs.SessionDate BETWEEN CURDATE() AND DATE_ADD(CURDATE(), INTERVAL 14 DAY)')
+                    ->whereRaw(...AppClockSql::bind('cs.SessionDate BETWEEN :app_today AND DATE_ADD(:app_today, INTERVAL 14 DAY)'))
                     ->whereRaw("LOWER(cs.Status) NOT IN ('cancelled','voided')");
             });
         if ($campusId !== null && $campusId > 0) {
@@ -516,7 +517,7 @@ class BusinessDigestService
         $q = DB::table('ClassSession as cs')
             ->join('StudentClass as sc', 'sc.ID', '=', 'cs.StudentClassID')
             ->whereIn(DB::raw('LOWER(cs.Status)'), AttendanceStatus::requiresLogSessionStatuses())
-            ->whereRaw("CONCAT(cs.SessionDate, ' ', COALESCE(cs.StartTime, '00:00:00')) <= NOW()")
+            ->whereRaw(...AppClockSql::bind("CONCAT(cs.SessionDate, ' ', COALESCE(cs.StartTime, '00:00:00')) <= :app_now"))
             ->whereNotExists(function ($e) {
                 $e->select(DB::raw(1))->from('LearningRecord as lr')
                     ->whereColumn('lr.ClassSessionID', 'cs.id')->whereNull('lr.VoidedAt');
@@ -652,16 +653,18 @@ class BusinessDigestService
             ? ' AND s.CampusID = ' . (int) $campusId
             : '';
 
-        return (int) DB::table(DB::raw('(
+        [$sql, $bindings] = AppClockSql::bind('(
             SELECT 1 FROM ClassSession cs
             JOIN StudentClass sc ON sc.ID = cs.StudentClassID
             JOIN Student s ON s.id = sc.StudentID
             WHERE LOWER(cs.Status) = \'scheduled\'
-              AND cs.SessionDate >= CURDATE()
+              AND cs.SessionDate >= :app_today
             ' . $campusFilter . '
             GROUP BY sc.StudentID, cs.SessionDate, SUBSTRING(cs.StartTime,1,5)
             HAVING COUNT(DISTINCT cs.StudentClassID) > 1
-        ) d'))->count();
+        ) d');
+
+        return (int) DB::query()->fromRaw($sql, $bindings)->count();
     }
 
     /** Stop=1 courses that still have today/future scheduled sessions (TD-016 orphans). */
@@ -712,7 +715,7 @@ class BusinessDigestService
     private function sessionsNext7d(?int $campusId): int
     {
         $q = DB::table('ClassSession as cs')
-            ->whereRaw('cs.SessionDate BETWEEN CURDATE() AND DATE_ADD(CURDATE(), INTERVAL 7 DAY)')
+            ->whereRaw(...AppClockSql::bind('cs.SessionDate BETWEEN :app_today AND DATE_ADD(:app_today, INTERVAL 7 DAY)'))
             ->whereRaw("LOWER(cs.Status) NOT IN ('cancelled','voided')");
         if ($campusId !== null && $campusId > 0) {
             $q->join('StudentClass as sc', 'sc.ID', '=', 'cs.StudentClassID')
