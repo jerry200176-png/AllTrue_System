@@ -1890,10 +1890,14 @@ class StudentClassController extends Controller
             return $this->withTransferHint($contractError, $studentClass, $mapped, $scheduleSlotsForRebuild);
         }
 
+        $campusSchedule = app(TeachingCampusScheduleService::class);
+        $reservedTeachers = $request->has('teaching_campus_id') ? $campusSchedule->teacherIdsForTransfer($studentClass, $mapped) : [];
         try {
         [$sessionSync, $billingModeConversion, $earlyResponse] = DB::transaction(function () use (
             &$studentClass,
             $mapped,
+            $reservedTeachers,
+            $campusSchedule,
             $role,
             $campusIds,
             $oldScheduleMode,
@@ -1907,6 +1911,11 @@ class StudentClassController extends Controller
             $guardContractDates,
             $dateOf
         ) {
+        // Enrollment acquires these same teacher rows in id order. Serialize a transfer
+        // before its first consistent read so it sees bookings that won the teacher lock.
+        if ($reservedTeachers) {
+            DB::table('User')->whereIn('id', $reservedTeachers)->orderBy('id')->lockForUpdate()->pluck('id');
+        }
         // Lock before the teacher-change branch's first plain read can pin an old RR view.
         // InvoiceIssuer / payment writers use this same course mutex. Never lock Student after it.
         $lockedCourse = StudentClass::query()->whereKey($studentClass->getKey())->lockForUpdate()->firstOrFail();
@@ -2280,9 +2289,9 @@ class StudentClassController extends Controller
             }
         }
 
-        $finishCourseEdit = function () use ($studentClass, $teachingCampusChanged, $guardContractDates, $dateOf, $previousLessonAdjustments, $unclampedCharge): void {
+        $finishCourseEdit = function () use ($studentClass, $teachingCampusChanged, $campusSchedule, $reservedTeachers, $guardContractDates, $dateOf, $previousLessonAdjustments, $unclampedCharge): void {
             if ($teachingCampusChanged) {
-                app(TeachingCampusScheduleService::class)->moveUpcomingLessons($studentClass);
+                $campusSchedule->moveUpcomingLessons($studentClass, $reservedTeachers);
             }
             if ($guardContractDates) {
                 $studentClass->refresh();

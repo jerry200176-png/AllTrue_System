@@ -19,8 +19,22 @@ final class TeachingCampusScheduleService
         private StaleScheduleExceptionFilter $exceptions
     ) {}
 
+    /** Discover the participating teachers before opening the write transaction's RR snapshot. */
+    public function teacherIdsForTransfer(StudentClass $course, array $patch): array
+    {
+        $today = Carbon::today()->toDateString();
+        $scheduled = DB::table('schedules')->where('student_course_id', $course->getKey())
+            ->where('status', 'scheduled')->where('schedule_date', '>=', $today)->distinct()->pluck('teacher_id');
+        $recorded = DB::table('LearningRecord as lr')->join('ClassSession as cs', 'cs.id', '=', 'lr.ClassSessionID')
+            ->where('cs.StudentClassID', $course->getKey())->where('cs.SessionDate', '>=', $today)
+            ->whereNull('lr.VoidedAt')->distinct()->pluck('lr.TeacherID');
+
+        return $scheduled->merge($recorded)->push($course->TeacherID, $patch['TeacherID'] ?? null)
+            ->map(fn ($id) => (int) $id)->filter(fn ($id) => $id > 0)->unique()->sort()->values()->all();
+    }
+
     /** Called inside the course edit transaction after its final timetable is known. */
-    public function moveUpcomingLessons(StudentClass $course): void
+    public function moveUpcomingLessons(StudentClass $course, array $reservedTeachers): void
     {
         $now = Carbon::now();
         $campusId = $course->teachingCampusId();
@@ -56,6 +70,11 @@ final class TeachingCampusScheduleService
                 'date' => $row->date, 'start_time' => $row->start_time, 'end_time' => $row->end_time,
             ];
         }
+        if (array_diff(array_keys($byTeacher), $reservedTeachers)) {
+            throw new HttpResponseException(response()->json([
+                'code' => 'course_schedule_changed', 'message' => '課程的授課老師剛剛有異動，請重新整理後再試。',
+            ], 409));
+        }
         foreach ($byTeacher as $teacherId => $slots) {
             if ($refusal = TeachingCampus::teacherRefusal($teacherId, $campusId)) {
                 throw new HttpResponseException(response()->json([
@@ -68,7 +87,7 @@ final class TeachingCampusScheduleService
                 'class_type' => $course->ClassType, 'trial_target_class_type' => $course->trial_target_class_type,
                 'room_id' => $course->room_id, 'exclude_course_id' => $courseId,
                 'exclude_student_id' => (int) $course->StudentID,
-            ], $slots, true);
+            ], $slots, true, true);
             if ($conflicts) {
                 throw new HttpResponseException(response()->json([
                     'code' => 'teacher_schedule_conflict', 'message' => $conflicts[0]['message'],
