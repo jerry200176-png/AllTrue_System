@@ -149,7 +149,13 @@ class OccurrenceAssignmentFlagOnTest extends TestCase
         $this->api()->patchJson($path, ['TeacherID' => $this->aId])->assertOk();
     }
 
-    public function test_whole_contract_change_preserves_the_existing_substitute_on_one_weekly_lesson(): void
+    public static function substituteCoverage(): array
+    {
+        return [[false, 1, false], [true, 1, false], [true, 2, false], [true, 1, true], [true, 2, true]];
+    }
+
+    /** @dataProvider substituteCoverage */
+    public function test_whole_contract_change_preserves_the_existing_substitute_on_one_weekly_lesson(bool $weekly, int $campus, bool $continues): void
     {
         $this->seedWorld();
         $this->flag(true);
@@ -162,8 +168,21 @@ class OccurrenceAssignmentFlagOnTest extends TestCase
         $friday = ['SessionDate' => '2026-04-24', 'StartTime' => '13:00', 'EndTime' => '15:00', 'Status' => 'scheduled'];
         $covered = ClassSession::create($friday + ['StudentClassID' => $this->sc->ID]);
         $this->postSubstitute($covered, teacherId: (int) $sub->id)->assertOk();
-        ClassSession::create($friday + ['StudentClassID' => $this->otherCourse($this->bId)->ID]);
-        $this->api()->patchJson("/api/v1/learning-records/{$record->id}/teacher", ['TeacherID' => $this->bId, 'update_class' => true])->assertOk();
+        $other = $this->otherCourse($this->bId);
+        if ($weekly) {
+            $other->update(['week' => 5, 'time' => '13:00', 'ScheduleMode' => 'date',
+                'StartDate' => '2026-04-24', 'EndDate' => $continues ? '2026-05-01' : '2026-04-24']);
+            Student::whereKey($other->StudentID)->update(['CampusID' => $campus]);
+        } else {
+            ClassSession::create($friday + ['StudentClassID' => $other->ID]);
+        }
+        $response = $this->api()->patchJson("/api/v1/learning-records/{$record->id}/teacher", ['TeacherID' => $this->bId, 'update_class' => true]);
+        if ($continues) {
+            $response->assertConflict();
+            $this->assertNotSame($this->bId, (int) $this->sc->fresh()->TeacherID);
+            return;
+        }
+        $response->assertOk();
         $this->assertSame($this->bId, (int) $this->sc->fresh()->TeacherID);
         $this->assertSame((int) $sub->id, (int) Schedule::where('student_course_id', $this->sc->ID)
             ->where('schedule_date', '2026-04-24')->where('status', 'scheduled')->sole()->teacher_id);

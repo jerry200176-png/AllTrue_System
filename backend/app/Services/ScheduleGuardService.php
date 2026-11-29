@@ -97,7 +97,8 @@ class ScheduleGuardService
         }
 
         foreach ($slots as $slot) {
-            $substitutedDates = $substitutedDatesByStart[$slot['start_time']] ?? [];
+            $substitutedDates = array_filter($substitutedDatesByStart[$slot['start_time']] ?? [],
+                fn ($date) => Carbon::parse($date)->dayOfWeekIso === (int) $slot['day_of_week'], ARRAY_FILTER_USE_KEY);
             if ($cross = $this->crossCampusRecurringConflict($elsewhere, $slot, $teacherId, $branchId, $startDate, $endDate, $excludeStudentId, $substitutedDates)) {
                 $conflicts[] = $cross;
             }
@@ -128,8 +129,12 @@ class ScheduleGuardService
             }
             $teacherConflict = null;
             $teacherDates = [];
-            foreach ($byDate ?: [[]] as $conflictDate => $dateOverlaps) {
-                $overlaps = array_merge($recurringOverlaps, $dateOverlaps);
+            $teacherSamples = $substitutedDates
+                ? $this->weeklySampleDates($slot, $recurringOverlaps, $byDate, $startDate, $endDate, $substitutedDates)
+                : array_keys($byDate ?: [[]]);
+            foreach ($teacherSamples as $conflictDate) {
+                $templates = $substitutedDates ? $this->templatesOnDate($recurringOverlaps, $conflictDate) : $recurringOverlaps;
+                $overlaps = array_merge($templates, $byDate[$conflictDate] ?? []);
                 $tc = $this->buildTeacherCapacityConflict($classType, $slot, $overlaps, $trialTarget);
                 if ($tc) {
                     $tc = $this->nameOwnRetainedLesson($tc, $classType, $slot, $overlaps, $excludeStudentClassId, $excludeStudentId, $trialTarget);
@@ -143,7 +148,7 @@ class ScheduleGuardService
             // The prefix starts at the earlier of the first dated clash and the first start at which they fill it.
             if ($teacherConflict) {
                 $teacherTemplates = array_values(array_filter($recurringOverlaps, fn ($e) => $e['teacher_occupancy'] ?? true));
-                $from = $this->firstFullWeek($startDate, $teacherTemplates, fn (array $t) => !$this->teacherCapacityDecision($classType, $slot, $this->withTrialTargets($t), $trialTarget)['allowed']);
+                $from = $substitutedDates ? null : $this->firstFullWeek($startDate, $teacherTemplates, fn (array $t) => !$this->teacherCapacityDecision($classType, $slot, $this->withTrialTargets($t), $trialTarget)['allowed']);
                 $conflicts[] = $from === null
                     ? $this->withConflictDates($teacherConflict, $teacherDates, $slot, $startDate)
                     : $this->withConflictDates($teacherConflict, [], $slot, $from, $teacherDates);
@@ -158,7 +163,7 @@ class ScheduleGuardService
                 }
             }
             if ($roomId && ($roomConflict = $this->recurringRoomConflict($roomId, $teacherId, $slot,
-                $roomTemplates, $byDate, $startDate, $endDate, $classType, $excludeStudentClassId, $excludeStudentId, $trialTarget))) {
+                $roomTemplates, $byDate, $startDate, $endDate, $classType, $excludeStudentClassId, $excludeStudentId, $trialTarget, $substitutedDates))) {
                 $conflicts[] = $roomConflict;
             }
         }
@@ -176,15 +181,14 @@ class ScheduleGuardService
         return $conflicts;
     }
 
-    /** Weekly occupancy can increase only on a template's first matching weekday or a dated lesson. */
-    private function recurringRoomConflict(int $roomId, int $teacherId, array $slot, array $templates,
-        array $byDate, ?string $startDate, ?string $endDate, string $classType, ?int $courseId,
-        ?int $studentId, ?string $trialTarget): ?array
+    /** Check when a weekly template starts, a dated lesson changes occupancy, or substitute cover ends. */
+    private function weeklySampleDates(array $slot, array $templates, array $byDate, ?string $startDate,
+        ?string $endDate, array $substitutedDates): array
     {
         $windowStart = max(Carbon::today()->toDateString(), (string) $startDate);
         $starts = array_unique(array_merge([$windowStart], array_column($templates, 'course_start_date')));
         $dates = array_keys($byDate);
-        foreach (array_keys($byDate) as $date) {
+        foreach (array_merge(array_keys($byDate), array_keys($substitutedDates)) as $date) {
             $dates[] = Carbon::parse($date)->addWeek()->toDateString();
         }
         foreach ($starts as $start) {
@@ -192,15 +196,28 @@ class ScheduleGuardService
             $dates[] = $day->addDays(($slot['day_of_week'] - $day->dayOfWeekIso + 7) % 7)->toDateString();
         }
         $dates = array_unique($dates);
+        $dates = array_values(array_filter($dates, fn ($date) => $date >= $windowStart
+            && (!$endDate || $date <= $endDate) && !isset($substitutedDates[$date])));
         sort($dates);
+        return $dates;
+    }
+
+    private function templatesOnDate(array $templates, string $date): array
+    {
+        return array_values(array_filter($templates, fn ($t) => $t['course_start_date'] <= $date
+            && (!$t['course_end_date'] || $t['course_end_date'] >= $date)));
+    }
+
+    /** Weekly occupancy can increase only on a template's first matching weekday or a dated lesson. */
+    private function recurringRoomConflict(int $roomId, int $teacherId, array $slot, array $templates,
+        array $byDate, ?string $startDate, ?string $endDate, string $classType, ?int $courseId,
+        ?int $studentId, ?string $trialTarget, array $substitutedDates): ?array
+    {
+        $dates = $this->weeklySampleDates($slot, $templates, $byDate, $startDate, $endDate, $substitutedDates);
         $datedClashes = [];
         $firstConflict = null;
         foreach ($dates as $date) {
-            if ($endDate && $date > $endDate) {
-                break;
-            }
-            $active = array_values(array_filter($templates, fn ($t) => $t['course_start_date'] <= $date
-                && (!$t['course_end_date'] || $t['course_end_date'] >= $date)));
+            $active = $this->templatesOnDate($templates, $date);
             // A dated lesson replaces the contract slot, including the identity of its teacher.
             $datedEntries = $byDate[$date] ?? [];
             $represented = [];
@@ -404,6 +421,12 @@ class ScheduleGuardService
             $campusOf[(int) $course->ID] = (int) $course->CampusID;
         }
         foreach ($this->collectRecurringOverlaps($elsewhere, $slot) as $hit) {
+            if ($substitutedDates) {
+                $dates = $this->weeklySampleDates($slot, [$hit], [], $startDate, $endDate, $substitutedDates);
+                if (!array_filter($dates, fn ($date) => $this->templatesOnDate([$hit], $date))) {
+                    continue;
+                }
+            }
             return $this->crossCampusPayload($campusOf[$hit['source_id']] ?? 0, null, $hit['start_time'], $hit['end_time'], $day);
         }
         foreach ($this->otherCampusesOf($teacherId, $branchId) as $campusId) {
