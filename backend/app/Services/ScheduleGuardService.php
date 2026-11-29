@@ -1114,7 +1114,7 @@ class ScheduleGuardService
         if ($endDate) {
             $scheduleRowsQuery->whereDate('schedule_date', '<=', $endDate);
         }
-        $this->excludeLeaveAnchors($scheduleRowsQuery);
+        SubstituteScheduleService::excludeLeaveAnchors($scheduleRowsQuery);
         $scheduleRows = $scheduleRowsQuery->select(['id', 'student_id', 'schedule_date', 'status', 'start_time', 'end_time', 'class_type', 'student_course_id', 'original_schedule_id', 'type'])->get();
 
         $leaveOrRescheduled = [];
@@ -1628,17 +1628,6 @@ class ScheduleGuardService
         }
 
         return ['allowed' => true, 'distinct_students' => $existingCount, 'conflict' => null];
-    }
-
-    /** A linked row for a lesson on leave cannot reserve the original slot for its substitute. */
-    private function excludeLeaveAnchors(\Illuminate\Database\Query\Builder $rows, bool $lock = false): void
-    {
-        $rows->whereNotExists(fn ($q) => $q->selectRaw('1')->from('schedules as leave_anchor')
-            ->whereColumn('leave_anchor.id', 'schedules.original_schedule_id')
-            ->whereColumn('leave_anchor.student_course_id', 'schedules.student_course_id')
-            ->whereColumn('leave_anchor.schedule_date', 'schedules.schedule_date')
-            ->whereRaw('LEFT(leave_anchor.start_time, 5) = LEFT(schedules.start_time, 5)')
-            ->where('leave_anchor.status', 'leave')->when($lock, fn ($q) => $q->sharedLock()));
     }
 
     /** Contract teachers cover materialized lessons, while dated makeup rows can carry their own teacher. */
@@ -2211,7 +2200,7 @@ class ScheduleGuardService
         if ($excludeCourseId && ($targetStartTime === null || $targetEndTime === null)) {
             $scheduleRowsQuery->where('student_course_id', '!=', $excludeCourseId);
         }
-        $this->excludeLeaveAnchors($scheduleRowsQuery, $lock);
+        SubstituteScheduleService::excludeLeaveAnchors($scheduleRowsQuery, $lock);
         $scheduleRows = $scheduleRowsQuery->when($lock, fn ($q) => $q->lockForUpdate())->get();
 
         $leaveOrRescheduled = [];

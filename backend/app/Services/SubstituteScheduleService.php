@@ -18,6 +18,17 @@ class SubstituteScheduleService
 {
     private const FLAG_KEY = 'FEATURE_SCHEDULE_OCCURRENCE_V2';
 
+    /** A linked row for a lesson on leave cannot reserve the original slot for its substitute. */
+    public static function excludeLeaveAnchors(Builder $rows, bool $lock = false): void
+    {
+        $rows->whereNotExists(fn ($q) => $q->selectRaw('1')->from('schedules as leave_anchor')
+            ->whereColumn('leave_anchor.id', 'schedules.original_schedule_id')
+            ->whereColumn('leave_anchor.student_course_id', 'schedules.student_course_id')
+            ->whereColumn('leave_anchor.schedule_date', 'schedules.schedule_date')
+            ->whereRaw('LEFT(leave_anchor.start_time, 5) = LEFT(schedules.start_time, 5)')
+            ->where('leave_anchor.status', 'leave')->when($lock, fn ($q) => $q->sharedLock()));
+    }
+
     public static function resolveSubstituteUserId(int $studentClassId, $sessionDate, ?string $startTime = null): ?int
     {
         if ($studentClassId <= 0) {

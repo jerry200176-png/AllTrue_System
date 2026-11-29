@@ -59,6 +59,7 @@ class SubstituteService
             });
         }
         // #1296：ClassSession 已全數取消的 scheduled 例外 row 不再佔用時段
+        SubstituteScheduleService::excludeLeaveAnchors($scheduleQuery);
         $scheduleRows = app(StaleScheduleExceptionFilter::class)
             ->rejectStale($scheduleQuery->get(), $ymd);
 
@@ -223,6 +224,7 @@ class SubstituteService
             });
         }
         // #1296：ClassSession 已全數取消的 scheduled 例外 row 不再佔用時段
+        SubstituteScheduleService::excludeLeaveAnchors($scheduleQuery);
         $scheduleRows = app(StaleScheduleExceptionFilter::class)
             ->rejectStale($scheduleQuery->get(), $ymd);
 
