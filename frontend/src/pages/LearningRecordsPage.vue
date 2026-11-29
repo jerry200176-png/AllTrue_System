@@ -32,6 +32,9 @@
         <AtButton v-if="isTeacher && pageMode !== 'parent_messages'" variant="primary" shape="rect" icon="edit_note" @click="focusTeacherSchedule">從課表填寫</AtButton>
       </template>
     </AtPageHeader>
+    <p v-if="targetRecordUnavailable" role="alert" class="lr-field-hint">
+      無法開啟所選評量。請回教學工作台重新整理，再選一次。
+    </p>
 
     <AtTabs
       v-if="isTeacher || isDirectorRole"
@@ -1566,7 +1569,6 @@ import { createPerfTracker } from '../lib/usePerformanceMetrics';
 import perfFlags, { loadRemoteFlags } from '../lib/perfFlags';
 import {
   buildTeacherClassParams,
-  learningSessionStatusLabel,
   resolveLearningSessionState,
 } from '../lib/sessionConsistency';
 import { resolveLearningRecordsDefaultWindowStart } from '../lib/learningRecordsWindow';
@@ -3017,13 +3019,6 @@ const scheduleStatusPriority = (status) => {
   return 0;
 };
 
-const scheduleStatusLabel = learningSessionStatusLabel;
-
-// 與 SmartCalendar.vue 的 LEAVE_STATUSES 保持一致（請假類堂次不需填評量）。
-// 若未來新增請假類 ClassSession.Status，前後端（LearningRecord::scopeExcludeLeaveSessionPendingReview）
-// 必須同步更新，避免語意漂移。
-const LEAVE_STATUSES = new Set(['leave', 'leave_adjusted', 'excused']);
-
 const recordLookup = computed(() => {
   const map = new Map();
   for (const record of records.value || []) {
@@ -3325,7 +3320,7 @@ const resolveTeacherFormDefaults = ({ studentId = '', dateStr = localTodayYmd() 
 };
 
 const applyTeacherFormDefaults = ({ studentId = '', preserveStudent = false } = {}) => {
-  if (!isTeacher.value || isEditing.value) return;
+  if (!isTeacher.value || isEditing.value || _openedFromScheduleSession.value > 0) return;
   const defaults = resolveTeacherFormDefaults({
     studentId: preserveStudent ? (studentId || form.StudentID) : studentId,
     dateStr: form.SessionDate || localTodayYmd(),
@@ -3442,7 +3437,7 @@ const openFromSchedule = async (ev) => {
   }
 };
 
-const openFromScheduleMaybe = (ev) => {
+const openFromScheduleMaybe = (ev, handoff) => {
   if (ev?.isSubstituted) {
     alert('此堂已由代課老師處理');
     return;
@@ -3453,6 +3448,10 @@ const openFromScheduleMaybe = (ev) => {
   }
   if (!ev?.recordId && ev?.fillLocked) {
     alert(ev.fillLockReason || '上課開始後開放填寫');
+    return;
+  }
+  if (ev?.recordId && handoff) {
+    void openTargetRecord(ev.recordId, handoff.target, handoff.signal);
     return;
   }
   openFromSchedule(ev);
@@ -4587,13 +4586,31 @@ const formatDraftTime = (ts) => {
   return `${d.getMonth()+1}/${d.getDate()} ${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`;
 };
 
-const openTargetRecord = () => {
-  const targetId = Number(props.targetRecordId || 0);
-  if (!targetId) return;
-  const record = records.value.find(r => Number(r.id) === targetId);
-  if (record) {
-    openRecordAction(record);
+let markInitialRecordsLoaded;
+const initialRecordsReady = new Promise(resolve => { markInitialRecordsLoaded = resolve; });
+const targetRecordUnavailable = ref(false);
+
+const openTargetRecord = async (recordId, target, signal) => {
+  const recordMatches = row => Number(row.id) === Number(recordId) && !row.VoidedAt
+    && (!target?.classSessionId || Number(row.ClassSessionID) === Number(target.classSessionId));
+  let record = records.value.find(recordMatches);
+  if (!record && target?.classSessionId) {
+    try {
+      const token = await getToken();
+      if (token && !signal.aborted) {
+        const params = new URLSearchParams({ for_conflict_lookup: '1', class_session_id: String(target.classSessionId) });
+        const branch = resolveDeepLinkBranchId({ targetBranchId: target.branchId, currentBranchId: props.branchId });
+        if (branch) params.set('branch_id', String(branch));
+        const response = await fetch(`/api/v1/learning-records?${params}`, { headers: { Authorization: `Bearer ${token}` }, signal });
+        if (response.ok) record = (await response.json()).data?.find(recordMatches);
+      }
+    } catch {
+      // A stale or inaccessible existing assessment must never become a new one.
+    }
   }
+  if (signal.aborted) return;
+  if (record) openRecordAction(record);
+  else if (target?.classSessionId) targetRecordUnavailable.value = true;
 };
 
 /**
@@ -4622,17 +4639,17 @@ const fetchTargetSessionEvent = async ({ classSessionId, sessionDate, branchId }
     });
     const row = (items || []).find((s) => Number(s?.id || 0) === targetId);
     if (!row) return null;
-    const status = String(row?.status || '').toLowerCase();
-    const isLeaveSession = LEAVE_STATUSES.has(status);
-    const isLeaveRequestedSession = status === 'leave_requested';
-    const isCancelledSession = status === 'cancelled';
-    if (isTeacher.value && isCancelledSession) return { skip: true };
-    const fillLocked = isLeaveRequestedSession || !isSessionStarted(dateStr, row?.startTime);
-    let fillLockReason = '';
-    if (isLeaveSession) fillLockReason = '此堂為請假，無需填寫評量';
-    else if (isLeaveRequestedSession) fillLockReason = '請假申請審核中，暫不需填寫評量';
-    else if (isCancelledSession) fillLockReason = '此堂已取消，無需填寫評量';
-    else if (fillLocked) fillLockReason = '上課開始後開放填寫';
+    const recordTeacherId = Number(row.learningRecordTeacherId || 0);
+    const teacherId = Number(props.userId || 0);
+    const isSubstituted = teacherId > 0 && recordTeacherId > 0 && recordTeacherId !== teacherId;
+    const state = resolveLearningSessionState({
+      sessionStatus: row.status,
+      learningRecordStatus: row.learningRecordStatus,
+      learningRecordBodyFilled: row.learningRecordBodyFilled,
+      isSubstituted,
+      sessionStarted: isSessionStarted(dateStr, row.startTime),
+    });
+    if (isTeacher.value && state.isCancelled) return { skip: true };
     return {
       key: `target-${targetId}`,
       classSessionId: targetId,
@@ -4645,14 +4662,15 @@ const fetchTargetSessionEvent = async ({ classSessionId, sessionDate, branchId }
       startTime: normalizeTime(row?.startTime) || String(row?.startTime || '').slice(0, 5),
       endTime: normalizeTime(row?.endTime) || String(row?.endTime || '').slice(0, 5),
       timeRange: `${String(row?.startTime || '').slice(0, 5)}~${String(row?.endTime || '').slice(0, 5)}`,
-      recordId: (isLeaveSession || isLeaveRequestedSession || isCancelledSession) ? null : (row?.learningRecordId || null),
-      formStatus: isLeaveSession ? 'leave' : (isLeaveRequestedSession ? 'leave_requested' : (isCancelledSession ? 'cancelled' : (row?.learningRecordStatus || 'missing'))),
-      formStatusLabel: isLeaveRequestedSession ? '請假(待審)' : scheduleStatusLabel(isLeaveSession ? 'leave' : (isCancelledSession ? 'cancelled' : (row?.learningRecordStatus || 'missing'))),
-      fillLocked,
-      fillLockReason,
-      isSubstituted: false,
-      isLeave: isLeaveSession,
-      isCancelled: isCancelledSession,
+      recordId: state.recordIdAllowed ? (row.learningRecordId || null) : null,
+      formStatus: state.formStatus,
+      formStatusLabel: state.label,
+      fillLocked: state.fillLocked,
+      fillLockReason: state.fillLockReason,
+      isSubstituted,
+      isLeave: state.isLeave,
+      isCancelled: state.isCancelled,
+      isAbsent: state.isAbsent,
     };
   } catch (e) {
     console.warn('fetchTargetSessionEvent failed', e);
@@ -4660,7 +4678,11 @@ const fetchTargetSessionEvent = async ({ classSessionId, sessionDate, branchId }
   }
 };
 
-const openTargetSession = async ({ classSessionId, sessionDate, branchId } = {}) => {
+// A later handoff or leaving the page invalidates any outstanding lookup.
+let activeSessionHandoff = null;
+const openTargetSession = async (target) => {
+  if (target !== activeSessionHandoff?.target) return;
+  const { classSessionId, sessionDate, branchId } = target;
   if (!classSessionId || !sessionDate) return;
   const dateStr = String(sessionDate).slice(0, 10);
 
@@ -4674,28 +4696,29 @@ const openTargetSession = async ({ classSessionId, sessionDate, branchId } = {})
   thisMonday.setDate(today.getDate() + mondayOffset);
   thisMonday.setHours(0, 0, 0, 0);
   const diffDays = Math.round((sessionDateObj.getTime() - thisMonday.getTime()) / 86400000);
-  weekOffset.value = diffDays >= 0 ? Math.floor(diffDays / 7) : Math.ceil(diffDays / 7);
+  weekOffset.value = Math.floor(diffDays / 7);
   scheduleView.value = 'week';
 
   // 找到對應的 event 並直接開 modal
   const dayEvents = buildEvents([dateStr]);
   const targetEv = dayEvents.find(ev => ev.classSessionId === Number(classSessionId));
   if (targetEv) {
-    openFromScheduleMaybe(targetEv);
+    openFromScheduleMaybe(targetEv, activeSessionHandoff);
     _pendingTargetSession.value = null;
   } else {
     const fetchedEvent = await fetchTargetSessionEvent({ classSessionId, sessionDate: dateStr, branchId });
+    if (target !== activeSessionHandoff?.target) return;
     if (fetchedEvent?.skip) {
       _pendingTargetSession.value = null;
       return;
     }
     if (fetchedEvent) {
-      openFromScheduleMaybe(fetchedEvent);
+      openFromScheduleMaybe(fetchedEvent, activeSessionHandoff);
       _pendingTargetSession.value = null;
       return;
     }
     // sessionDatesByClassId 可能還沒載入，先暫存等資料到齊後觸發（保留目標分校）
-    _pendingTargetSession.value = { classSessionId, sessionDate, branchId };
+    _pendingTargetSession.value = target;
   }
 };
 
@@ -4713,7 +4736,7 @@ watch(
     if (!showModal.value || isEditing.value || forceReadOnly.value) return;
     if (isTeacher.value) {
       if (!form.StudentID) return;
-      if (_openedFromScheduleSession.value !== 0) {
+      if (_openedFromScheduleSession.value === -1) {
         _openedFromScheduleSession.value = 0;
         return;
       }
@@ -4749,17 +4772,30 @@ watch(
   { deep: false }
 );
 
-watch(() => props.targetRecordId, (newId) => {
-  if (newId) {
-    nextTick(() => openTargetRecord());
+watch([() => props.targetRecordId, () => props.targetSession], async ([recordId, target], _, onCleanup) => {
+  targetRecordUnavailable.value = false;
+  if (!recordId && !target?.classSessionId) return;
+  const controller = new AbortController();
+  const invalidate = () => {
+    controller.abort();
+    activeSessionHandoff = null;
+    _pendingTargetSession.value = null;
+    targetRecordUnavailable.value = false;
+  };
+  const stopOwnerWatch = watch(ownerEpoch, invalidate, { flush: 'sync' });
+  onCleanup(() => {
+    stopOwnerWatch();
+    invalidate();
+  });
+  await initialRecordsReady;
+  if (controller.signal.aborted) return;
+  if (recordId) {
+    void openTargetRecord(recordId, target, controller.signal);
+  } else {
+    activeSessionHandoff = { target, signal: controller.signal };
+    void openTargetSession(target);
   }
-});
-
-watch(() => props.targetSession, (newSession) => {
-  if (newSession?.classSessionId) {
-    nextTick(() => openTargetSession(newSession));
-  }
-});
+}, { immediate: true, flush: 'post' });
 
 /**
  * 從「家長回饋待看」CTA 導入時，把資料集放到最大並切到未讀回饋，確保有回饋的紀錄一定被載入並列出。
@@ -5025,6 +5061,7 @@ onMounted(async () => {
     .catch(() => null);
 
   await recordsPromise;
+  markInitialRecordsLoaded();
 
   // Secondary data: fire in parallel, don't block TTI except cheap filter lists.
   const secondaryLoads = [
@@ -5054,7 +5091,6 @@ onMounted(async () => {
   }
   ensurePastPromise.catch(() => {});
 
-  nextTick(() => openTargetRecord());
   // 首次掛載即帶有回饋 focus（從其他頁點 CTA 切過來）→ 套用回饋篩選。(#138)
   // App keeps the feedback-focus token after a past 家長回饋 jump; a 學習日誌 entry for one student wins over it (Codex r4430425687).
   // A student entry or a 未填 target wins over a 家長回饋 focus token left in App (Codex r4430425687, PR 5774 P2).
