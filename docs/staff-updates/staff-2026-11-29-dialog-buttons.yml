@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-11-29-dialog-buttons
+    published_at: "2026-11-29"
+    audiences:
+      - director
+      - teacher
+    importance: digest
+    title: 彈出視窗按鈕變大
+    summary: 確認和表單視窗底下的按鈕在手機上變大，比較好按。
+    items:
+      - category: fixed
+        text: 確認視窗、表單視窗：底部按鈕在手機上變大，不容易按錯。
+    source_refs:
+      - "changelog:2026-11-29:dialog-buttons"
