@@ -27,6 +27,10 @@ final class MonthlyPeriodPaymentService
             ->whereNotIn('Status', ['cancelled', 'voided', 'leave', 'rescheduled'])
             ->orderBy('SessionDate')->get(['id', 'StudentClassID', 'SessionDate', 'StartTime', 'EndTime', 'Status', 'session_charge'])->groupBy('StudentClassID');
         $amendments = StudentClassPricingAmendment::query()->whereIn('student_class_id', $ids)->get()->groupBy('student_class_id');
+        // #5061 (Sentry PHP-LARAVEL-3R/40/4S): resolve() and summarizePeriod() below read each bill's period lessons;
+        // one read for every course instead of one per bill. Both services filter it exactly as their own query would.
+        $this->amounts->preloadSessions($ids);
+        $this->billing->preloadSessions($ids);
         $result = [];
         foreach ($courses as $course) {
             $hadPricing = $course->relationLoaded('pricingAmendments');
@@ -36,6 +40,8 @@ final class MonthlyPeriodPaymentService
             if ($hadPricing) $course->setRelation('pricingAmendments', $originalPricing);
             else $course->unsetRelation('pricingAmendments');
         }
+        $this->amounts->forgetPreloadedSessions();
+        $this->billing->forgetPreloadedSessions();
         return $result;
     }
 

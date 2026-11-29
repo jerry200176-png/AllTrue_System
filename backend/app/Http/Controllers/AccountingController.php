@@ -187,6 +187,9 @@ class AccountingController extends Controller
             $request->attributes->get('auth_role') === 'super_admin' ? null : array_map('intval', (array) $request->attributes->get('auth_campus_ids', [])),
         );
 
+        // #5061 (Sentry PHP-LARAVEL-4S): invoiceTotals() / waivableAmount() price each monthly bill from its period lessons;
+        // read every monthly course's lessons once instead of once per bill. Same rows, filtered in memory.
+        $this->invoiceAmounts->preloadSessions($courses->filter(fn ($c) => (string) ($c->ScheduleMode ?? '') === 'date')->pluck('ID')->all());
         $rows = $courses->map(function (StudentClass $course) use ($invoiceMap, $reportMap, $stoppedStatuses, $evidence) {
             $invoices = $invoiceMap->get((int) $course->ID, collect());
             $reports = $reportMap->get((int) $course->ID, collect());
@@ -245,6 +248,7 @@ class AccountingController extends Controller
                 'closed_reason' => $course->getAttribute('closed_reason'),
             ];
         })->values();
+        $this->invoiceAmounts->forgetPreloadedSessions();
 
         return response()->json([
             'data' => $rows,
