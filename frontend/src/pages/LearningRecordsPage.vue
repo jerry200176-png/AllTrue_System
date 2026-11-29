@@ -1766,6 +1766,7 @@ const loadedOldestDate = computed(() => {
 // #4529 A: 待補評量's course-id scope (declared before hasActiveFilters, which counts it).
 const unfilledTarget = props.targetUnfilled || null;
 const targetStudentClassIds = ref(unfilledTarget?.studentClassIds?.length ? [...unfilledTarget.studentClassIds] : []);
+const fillRateAttendance = ref(Boolean(unfilledTarget?.startDate && unfilledTarget?.endDate));
 const targetStudentLabel = ref(targetStudentClassIds.value.length ? String(unfilledTarget.label || '') : '');
 /** 是否有啟用中的篩選條件，供空狀態 CTA 與清除按鈕用。 */
 const hasActiveFilters = computed(() =>
@@ -1837,6 +1838,10 @@ const activeSecondaryFilterCount = computed(() => {
   return n;
 });
 function toggleUnfilledShortcut() {
+  if (fillRateAttendance.value) {
+    fillRateAttendance.value = false;
+    nextTick(fetchRecords);
+  }
   if (isTeacher.value) {
     const on = teacherPriorityFilter.value === 'unfilled';
     teacherFilterTab.value = 'all';
@@ -3470,6 +3475,7 @@ const _buildRecordsParams = (page = 1, { beforeId = null } = {}) => {
   if (props.branchId) params.set('branch_id', props.branchId);
   if (filters.student_name) params.set('student_name', filters.student_name);
   if (targetStudentClassIds.value.length) params.set('student_class_ids', targetStudentClassIds.value.join(','));
+  if (fillRateAttendance.value && onlyUnfilled.value) params.set('fill_rate_attendance', '1');
   if (filters.teacher_name.trim()) params.set('teacher_name', filters.teacher_name.trim());
   // 起始 > 結束時不送 API，由 dateRangeError 顯示 inline 錯誤
   if (!dateRangeError.value) {
@@ -3520,6 +3526,7 @@ const clearAllFilters = () => {
   filters.end_date = '';
   filters.subject = '';
   clearTargetStudentClasses(false);
+  fillRateAttendance.value = false;
   teacherPriorityFilter.value = 'all';
   defaultWindowDisabled.value = false;
   fetchRecords();
@@ -4801,6 +4808,7 @@ async function applyFeedbackFocus() {
 }
 
 function setPageMode(mode) {
+  fillRateAttendance.value = false;
   pageMode.value = mode === 'parent_messages' ? 'parent_messages' : 'records';
   if (pageMode.value === 'parent_messages') {
     defaultWindowDisabled.value = true;

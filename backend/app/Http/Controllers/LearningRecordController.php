@@ -334,6 +334,14 @@ class LearningRecordController extends Controller
             }
         }
 
+        if ($request->boolean('fill_rate_attendance')) {
+            // The director card counts the latest active evaluation of each attended lesson.
+            $query->whereHas('classSession', fn ($session) => $session
+                ->whereIn(DB::raw('LOWER(Status)'), AttendanceStatus::requiresLogSessionStatuses()))
+                ->whereNotExists(fn ($newer) => $newer->selectRaw('1')->from('LearningRecord as newer')
+                    ->whereColumn('newer.ClassSessionID', 'LearningRecord.ClassSessionID')
+                    ->whereColumn('newer.id', '>', 'LearningRecord.id')->whereNull('newer.VoidedAt'));
+        }
         if ($request->filled('student_class_ids')) {
             $scIds = array_filter(array_map('intval', explode(',', $request->input('student_class_ids'))));
             if (!empty($scIds)) {
