@@ -814,7 +814,7 @@
         </div>
       </SectionCard>
       <div v-if="pagination.lastPage > 1" class="pagination-bar tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-x-4 tw:gap-y-2 tw:px-1 tw:pt-4 tw:text-tpl-caption tw:text-tpl-secondary">
-        <span class="pagination-info tw:tabular-nums tw:text-pretty">第 {{ (pagination.page - 1) * pagination.perPage + 1 }}–{{ Math.min(pagination.page * pagination.perPage, pagination.total) }} 筆，共 {{ pagination.total }} 筆</span>
+        <span class="pagination-info tw:tabular-nums tw:text-pretty">第 {{ (pagination.page - 1) * pagination.perPage + 1 }}–{{ Math.min(pagination.page * pagination.perPage, pagination.total) }} {{ pagination.byStudent ? '位學生' : '筆課程' }}，共 {{ pagination.total }} {{ pagination.byStudent ? '位學生' : '筆課程' }}</span>
         <div class="pagination-controls tw:flex tw:items-center tw:gap-2">
           <button :class="[rowAction.secondary, 'pagination-btn tw:disabled:cursor-default tw:disabled:opacity-40']" :disabled="pagination.page <= 1" @click="goToPage(pagination.page - 1)">‹ 上一頁</button>
           <span class="pagination-current tw:min-w-14 tw:text-center tw:font-semibold tw:tabular-nums tw:whitespace-nowrap tw:text-foreground">{{ pagination.page }} / {{ pagination.lastPage }}</span>
@@ -822,7 +822,7 @@
         </div>
       </div>
       <div v-else-if="pagination.total > 0" class="pagination-bar tw:px-1 tw:pt-4 tw:text-tpl-caption tw:text-tpl-secondary">
-        <span class="pagination-info tw:tabular-nums">共 {{ pagination.total }} 筆課程</span>
+        <span class="pagination-info tw:tabular-nums">共 {{ pagination.total }} {{ pagination.byStudent ? '位學生' : '筆課程' }}</span>
       </div>
     </div>
 
@@ -4589,7 +4589,7 @@ const courseLensMetrics = computed(() => {
       key: 'students',
       label: '本頁學生',
       value: groupedCourses.value.length,
-      hint: pagination.value.total ? `篩選結果 ${pagination.value.total} 筆課程` : '目前沒有篩選結果',
+      hint: pagination.value.total ? `篩選結果 ${pagination.value.total} ${pagination.value.byStudent ? '位學生' : '筆課程'}` : '目前沒有篩選結果',
       tone: 'neutral',
     },
     {
@@ -4740,6 +4740,7 @@ const loadCourses = async (page = 1) => {
     if (token) {
       const params = new URLSearchParams({
         branch_id: String(props.branchId),
+        page_by: 'student',
         per_page: String(pagination.value.perPage),
         page: String(page),
       });
@@ -4781,6 +4782,7 @@ const loadCourses = async (page = 1) => {
           page: Number(json?.current_page ?? page),
           lastPage: Number(json?.last_page ?? 1),
           total: Number(json?.total ?? arr.length),
+          byStudent: json?.page_by === 'student',
           perPage: pagination.value.perPage,
         };
         courseListSource = 'primary';

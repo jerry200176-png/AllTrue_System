@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-11-29-student-course-pages
+    published_at: "2026-11-29"
+    audiences:
+      - director
+    importance: digest
+    title: 同一位學生的課程集中在同一頁
+    summary: 打開課程查找就能看齊該生符合篩選的課程，頁尾可依學生人數翻頁。
+    items:
+      - category: fixed
+        text: 同一位學生的課程集中顯示，搜尋姓名和各項篩選仍可照常使用。
+    source_refs:
+      - "changelog:2026-11-29:student-course-pages"

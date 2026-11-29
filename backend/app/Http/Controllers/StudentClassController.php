@@ -200,7 +200,18 @@ class StudentClassController extends Controller
         }
 
         $perPage = min((int) $request->input('per_page', 20), 1000);
-        $classes = $query->orderBy('ID', 'desc')->paginate($perPage);
+        $studentPage = null;
+        if ($request->input('page_by') === 'student') {
+            // Page after applying every existing search and access filter. A student's
+            // contracts belong to the same card even when their IDs are far apart.
+            $classes = (clone $query)->toBase()->select('StudentID')->groupBy('StudentID')
+                ->orderByRaw('MAX(ID) DESC')->paginate(max(1, min($perPage, 50)))->withQueryString();
+            $studentPage = ['page_by' => 'student', 'from' => $classes->firstItem(), 'to' => $classes->lastItem()];
+            $ids = $classes->getCollection()->pluck('StudentID');
+            $classes->setCollection($query->whereIn('StudentID', $ids)->orderByDesc('ID')->get());
+        } else {
+            $classes = $query->orderBy('ID', 'desc')->paginate($perPage);
+        }
 
         $courseNames = DB::table('BaseData')
             ->where('Name', '課程')
@@ -702,7 +713,7 @@ class StudentClassController extends Controller
             return $class;
         });
 
-        return response()->json($classes);
+        return response()->json($studentPage === null ? $classes : array_replace($classes->toArray(), $studentPage));
     }
 
     /**
