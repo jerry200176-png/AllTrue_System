@@ -47,8 +47,6 @@ class AppClockSqlTest extends TestCase
 
     public function test_nightly_command_and_support_sql_never_use_the_database_clock(): void
     {
-        // Allowlist: transactional code, tracked as a follow-up (not a read-only invariant).
-        $allow = ['Console/Commands/GenerateForwardSessions.php'];
         $root = dirname(__DIR__, 2) . '/app';
         $hits = [];
         foreach (['Console/Commands', 'Support'] as $dir) {
@@ -58,7 +56,7 @@ class AppClockSqlTest extends TestCase
                     continue;
                 }
                 $rel = ltrim(substr($file->getPathname(), strlen($root)), '/');
-                if (in_array($rel, $allow, true) || $rel === 'Support/AppClockSql.php') {
+                if ($rel === 'Support/AppClockSql.php') {
                     continue;
                 }
                 // SQL `NOW()` is matched in upper case only: PHP's own now() / Carbon::now() is the app clock and is fine.
