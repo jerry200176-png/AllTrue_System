@@ -301,8 +301,9 @@ Route::prefix('v1')->group(function () {
         $campusIds = array_map('intval', (array) request()->attributes->get('auth_campus_ids', []));
         if ($role === 'super_admin' || ($role === 'director' && $campusIds !== [])) {
             $start = now('Asia/Taipei')->startOfDay();
+            $hasRequestedDate = request()->query->has('business_date');
             $requestedDate = request()->query('business_date');
-            if ($requestedDate !== null && $requestedDate !== $start->toDateString()) {
+            if ($hasRequestedDate && $requestedDate !== $start->toDateString()) {
                 $start->subDay();
                 if ($requestedDate !== $start->toDateString()) {
                     return response()->json(['message' => 'Business date must be today or yesterday in Asia/Taipei.'], 422);
@@ -325,7 +326,7 @@ Route::prefix('v1')->group(function () {
             $lessons = $records->count();
             $invoices = $bills->count();
             $signIns = $logins->count();
-            if ($requestedDate === null) {
+            if (!$hasRequestedDate) {
                 $business['business_today'] = [
                     'lessons_written_today' => $lessons,
                     'bills_created_today' => $invoices,
