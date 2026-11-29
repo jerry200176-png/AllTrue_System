@@ -180,6 +180,8 @@ class ScheduleGuardSummaryTest extends TestCase
             // TD-100: a dated clash before the weekly start is named on its own, not folded into the weekly text.
             self::assertStringStartsWith('11/28，從 1/9 起每週六 13:00–15:00 老師', $dates->invoke($svc, $conflict, [], $saturday, '2027-01-09', ['2026-11-28', '', '2027-01-16'])['message']);
             self::assertStringStartsWith('從 12/5 起每週六', $dates->invoke($svc, $conflict, [], $saturday, '2026-12-05', ['2026-12-12'])['message']);
+            // The weekly-only path passes the placeholder date '0': no prefix, no crash.
+            self::assertStringStartsWith('從 12/5 起每週六', $dates->invoke($svc, $conflict, [], $saturday, '2026-12-05', ['0'])['message']);
         } finally {
             Carbon::setTestNow();
         }

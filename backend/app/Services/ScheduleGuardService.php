@@ -1664,7 +1664,8 @@ class ScheduleGuardService
                 $from->addDay();
             }
             $when = sprintf('從 %s 起每%s %s', $from->format('n/j'), $weekday, $time);
-            $early = array_values(array_unique(array_filter($before, fn ($d) => $d !== '' && $d < $from->toDateString())));
+            // array_filter() first: the no-dated-clash placeholder key arrives as '0' (reviewer P1).
+            $early = array_values(array_unique(array_filter(array_filter($before), fn ($d) => $d < $from->toDateString())));
             sort($early);
             if ($early !== []) {
                 $n = count($early);
