@@ -208,6 +208,54 @@ class StudentClassRateUnitUpdateTest extends TestCase
         }
     }
 
+    public function test_hourly_rate_edit_reprices_shortened_sessions_and_the_contract_together(): void
+    {
+        [$token, $course] = $this->makeDirectorAndCourse([
+            'Rate' => 750, 'rate_unit' => 'hour', 'SessionCount' => 9,
+            'RemainingSessions' => 9, 'TotalHours' => 18, 'SessionDuration' => 120,
+            'Charge' => 12000,
+        ]);
+        $ids = [];
+        foreach (['2030-01-07', '2030-01-14'] as $date) {
+            $ids[] = DB::table('ClassSession')->insertGetId([
+                'StudentClassID' => $course->ID, 'SessionDate' => $date,
+                'StartTime' => '18:00', 'EndTime' => '19:00',
+                'Status' => 'scheduled', 'session_charge' => 750,
+            ]);
+        }
+
+        $edit = $this->authJson('PUT', "/api/v1/student-classes/{$course->ID}", $token, ['rate_per_30min' => 825])
+            ->assertOk();
+        foreach ($ids as $id) {
+            $this->authJson('PATCH', "/api/v1/class-sessions/{$id}", $token, [
+                'status' => 'scheduled', 'end_time' => '19:00',
+            ])->assertOk();
+        }
+        $this->assertSame(13200, (int) $course->refresh()->Charge);
+        $edit->assertJsonPath('Charge', 13200);
+        $this->assertSame([825, 825], DB::table('ClassSession')->where('StudentClassID', $course->ID)
+            ->orderBy('SessionDate')->pluck('session_charge')->map(fn ($charge) => (int) $charge)->all());
+    }
+
+    public function test_rate_change_keeps_fixed_overrides_and_completed_lesson_prices(): void
+    {
+        [$token, $course] = $this->makeDirectorAndCourse([
+            'Rate' => 750, 'rate_unit' => 'hour', 'SessionCount' => 4, 'TotalHours' => 8,
+            'Charge' => 4500, 'SessionDuration' => 120,
+        ]);
+        foreach ([['scheduled', 900], ['completed', 750]] as $index => [$status, $fee]) {
+            DB::table('ClassSession')->insert([
+                'StudentClassID' => $course->ID, 'SessionDate' => '2030-01-' . (14 + $index),
+                'StartTime' => '18:00', 'EndTime' => '19:00', 'Status' => $status, 'session_charge' => $fee,
+            ]);
+        }
+
+        $this->authJson('PUT', "/api/v1/student-classes/{$course->ID}", $token, ['rate_per_30min' => 825])
+            ->assertOk()->assertJsonPath('Charge', 5100);
+        $this->assertSame([900, 750], DB::table('ClassSession')->where('StudentClassID', $course->ID)
+            ->orderBy('SessionDate')->pluck('session_charge')->map(fn ($charge) => (int) $charge)->all());
+    }
+
     public function test_hourly_quantity_edit_keeps_a_real_per_lesson_adjustment(): void
     {
         [$token, $course] = $this->makeDirectorAndCourse([
