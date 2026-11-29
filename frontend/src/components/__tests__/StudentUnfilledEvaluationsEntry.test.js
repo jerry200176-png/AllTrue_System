@@ -68,6 +68,20 @@ describe('Student list 待補評量 entry (#4529 A)', () => {
     expect(page).toContain("s === 'approved' || s === 'rejected')) c.unfilled += 1;");
   });
 
+  it('a stale 家長回饋 focus token plus a 未填 target opens 未填, not parent messages (Codex #5774 P2)', () => {
+    const app = read('../../App.vue');
+    const page = read('../../pages/LearningRecordsPage.vue');
+    // App drops the stale intent on an explicit 未填 request ...
+    const nav = app.indexOf('learningTargetUnfilled.value = unfilledTargetFromNav(payload, currentBranch.value);');
+    expect(nav).toBeGreaterThan(-1);
+    expect(app.slice(nav, nav + 300)).toContain('if (learningTargetUnfilled.value) learningFeedbackFocusToken.value = 0;');
+    // ... and the page lets any 未填 target win over a token it still receives.
+    expect(page).toContain('if (props.feedbackFocusToken && !openedForStudent && !unfilledTarget) nextTick(() => applyFeedbackFocus());');
+    expect(page.indexOf('const unfilledTarget = props.targetUnfilled || null;'))
+      .toBeLessThan(page.indexOf('if (props.feedbackFocusToken && !openedForStudent && !unfilledTarget)'));
+    expect(page).toContain('const onlyUnfilled = ref(Boolean(unfilledTarget));');
+  });
+
   it('the fallback window is today and the days before it, like the fill-rate report', () => {
     expect(fillRateWindow(14, new Date(2026, 10, 29, 9))).toEqual({ startDate: '2026-11-16', endDate: '2026-11-29' });
     expect(fillRateWindow(7, new Date(2026, 0, 3, 9))).toEqual({ startDate: '2025-12-28', endDate: '2026-01-03' });

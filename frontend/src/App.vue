@@ -1901,6 +1901,8 @@ function onNavigateFromNotifications(payload = {}) {
   }
   learningTargetStudentName.value = target === 'learning' ? String(studentName || '').trim() : '';
   learningTargetUnfilled.value = unfilledTargetFromNav(payload, currentBranch.value);
+  // An explicit 未填 request (dashboard card, student shortcut) drops a stale 家長回饋 intent (Codex #5774 P2).
+  if (learningTargetUnfilled.value) learningFeedbackFocusToken.value = 0;
   if (target === 'students') {
     const normalizedStudentId = Number(studentId);
     const normalizedCourseId = Number(courseId);

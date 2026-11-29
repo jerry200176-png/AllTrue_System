@@ -5050,7 +5050,8 @@ onMounted(async () => {
   nextTick(() => openTargetRecord());
   // 首次掛載即帶有回饋 focus（從其他頁點 CTA 切過來）→ 套用回饋篩選。(#138)
   // App keeps the feedback-focus token after a past 家長回饋 jump; a 學習日誌 entry for one student wins over it (Codex r4430425687).
-  if (props.feedbackFocusToken && !openedForStudent) nextTick(() => applyFeedbackFocus());
+  // A student entry or a 未填 target wins over a 家長回饋 focus token left in App (Codex r4430425687, #5774 P2).
+  if (props.feedbackFocusToken && !openedForStudent && !unfilledTarget) nextTick(() => applyFeedbackFocus());
 });
 
 onBeforeUnmount(() => {
