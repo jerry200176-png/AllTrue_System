@@ -84,10 +84,16 @@ class BackfillLegacyPayments extends Command
                     }
 
                     try {
-                        DB::transaction(function () use ($sc, $payDate, $note, &$backfilled) {
+                        DB::transaction(function () use ($sc, $payDate, $note, &$backfilled, &$skipped) {
                             // Course row first, like InvoiceIssuer::issue(): a POP repair holding it (at READ COMMITTED, so
                             // without gap locks) must not see these rows land between its checks and its commit (#5739).
                             StudentClass::query()->whereKey($sc->ID)->lockForUpdate()->first();
+                            // Re-check under the lock (TD-103): a concurrent run or a POP repair may have written the receipt since
+                            // the IDs were collected.
+                            if (PaymentReport::where('StudentClassID', $sc->ID)->where('status', 'confirmed')->exists()) {
+                                $skipped++;
+                                return;
+                            }
 
                             // 1. Invoice
                             $invoice = Invoice::create([
