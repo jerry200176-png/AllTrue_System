@@ -9,7 +9,7 @@ updates:
     summary: 從主任總覽或學生名單點進學習評量，看到的就是那個數字算的範圍。
     items:
       - category: improved
-        text: 「前往評量審核」會帶入同一分校、同一統計區間，並只看未填。
+        text: 評量完成率卡片的「看未填評量」會帶入同一分校、同一統計區間，並只看未填。
       - category: improved
         text: 學生名單的「待補評量」只列這位學生自己的課程，不會混到名字相近的學生。
     source_refs:

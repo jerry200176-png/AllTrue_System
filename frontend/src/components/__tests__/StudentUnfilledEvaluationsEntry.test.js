@@ -1,4 +1,4 @@
-// #4529 A (competitor gap #3922 item 3): 待補評量 and 前往評量審核 open the learning page on 未填, on the same scope
+// #4529 A (competitor gap #3922 item 3): 待補評量 and 看未填評量 open the learning page on 未填, on the same scope
 // their count used (#571 lesson): a student's course ids (not a name search), or the card's campus and window.
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
@@ -50,6 +50,22 @@ describe('Student list 待補評量 entry (#4529 A)', () => {
     const page = read('../../pages/LearningRecordsPage.vue');
     expect(page).toContain("if (targetStudentClassIds.value.length) params.set('student_class_ids', targetStudentClassIds.value.join(','));");
     expect(page).toContain('data-testid="lr-target-student-scope"');
+  });
+
+  it('the scope chip is a 44px target with a cancel label and counts as an active filter', () => {
+    const page = read('../../pages/LearningRecordsPage.vue');
+    const chip = page.slice(page.indexOf('v-if="targetStudentClassIds.length"'), page.indexOf('的課程 ✕</button>'));
+    expect(chip).toContain(":aria-label=\"`取消只看${targetStudentLabel || '這位學生'}的課程`\"");
+    expect(chip).not.toContain('aria-pressed');
+    expect(page).toMatch(/\.lr-target-scope-chip \{\s*min-height: 44px;/);
+    expect(page).toContain("|| filters.subject\n    || targetStudentClassIds.value.length)");
+  });
+
+  it('未填 also lists empty rejected records on 全部, which can be edited again (the card counts them)', () => {
+    const page = read('../../pages/LearningRecordsPage.vue');
+    expect(page).toContain("if (r.Status === 'rejected') return reviewTab.value === 'all';");
+    expect(page).toContain("r.Status === 'approved' || r.Status === 'rejected';\n  }).length");
+    expect(page).toContain("s === 'approved' || s === 'rejected')) c.unfilled += 1;");
   });
 
   it('the fallback window is today and the days before it, like the fill-rate report', () => {

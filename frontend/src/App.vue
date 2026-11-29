@@ -1421,7 +1421,7 @@ const currentBranchName = computed(() => {
 const learningTargetRecordId = ref(null);
 const learningTargetSession = ref(null);
 const learningTargetStudentName = ref('');
-const learningTargetUnfilled = ref(null); // #4529 A: 待補評量 / 前往評量審核 open 未填 on the scope their count used
+const learningTargetUnfilled = ref(null); // #4529 A: 待補評量 / 看未填評量 open 未填 on the scope their count used
 const learningFeedbackFocusToken = ref(0);
 
 // Sidebar collapse state (desktop)

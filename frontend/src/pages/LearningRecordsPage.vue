@@ -232,9 +232,9 @@
           <button
             v-if="targetStudentClassIds.length"
             type="button"
-            class="lr-feedback-filter-chip active"
-            aria-pressed="true"
+            class="lr-feedback-filter-chip lr-target-scope-chip active"
             data-testid="lr-target-student-scope"
+            :aria-label="`取消只看${targetStudentLabel || '這位學生'}的課程`"
             title="按一下改看全分校"
             @click="clearTargetStudentClasses()"
           >只看{{ targetStudentLabel || '這位學生' }}的課程 ✕</button>
@@ -1763,9 +1763,14 @@ const loadedOldestDate = computed(() => {
   return dates.reduce((min, d) => (d < min ? d : min));
 });
 
+// #4529 A: 待補評量's course-id scope (declared before hasActiveFilters, which counts it).
+const unfilledTarget = props.targetUnfilled || null;
+const targetStudentClassIds = ref(unfilledTarget?.studentClassIds?.length ? [...unfilledTarget.studentClassIds] : []);
+const targetStudentLabel = ref(targetStudentClassIds.value.length ? String(unfilledTarget.label || '') : '');
 /** 是否有啟用中的篩選條件，供空狀態 CTA 與清除按鈕用。 */
 const hasActiveFilters = computed(() =>
-  !!(filters.student_name || filters.teacher_name.trim() || filters.start_date || filters.end_date || filters.subject)
+  !!(filters.student_name || filters.teacher_name.trim() || filters.start_date || filters.end_date || filters.subject
+    || targetStudentClassIds.value.length)
 );
 
 /** 啟用中的篩選項目數，顯示在標題列 badge（不計 status，已由上方 tab 處理）。 */
@@ -1794,11 +1799,8 @@ if (openedForStudent) {
   reviewTab.value = 'all';
   emit('clear-target-student'); // consumed once: a later plain visit to 學習日誌 must not keep this filter
 }
-// #4529 A: opened from 待補評量 (a student's course ids, whole history) or the dashboard's 前往評量審核 (this campus,
+// #4529 A: opened from 待補評量 (a student's course ids, whole history) or the dashboard's 看未填評量 (this campus,
 // the card's window) = 未填 on every status, the same scope the entry point counted. Consumed once, like the student name.
-const unfilledTarget = props.targetUnfilled || null;
-const targetStudentClassIds = ref(unfilledTarget?.studentClassIds?.length ? [...unfilledTarget.studentClassIds] : []);
-const targetStudentLabel = ref(targetStudentClassIds.value.length ? String(unfilledTarget.label || '') : '');
 if (unfilledTarget) {
   filters.start_date = unfilledTarget.startDate || '';
   filters.end_date = unfilledTarget.endDate || '';
@@ -1978,6 +1980,8 @@ const filteredRecords = computed(() => {
       if (r.Status === 'approved') {
         return reviewTab.value === 'approved' || reviewTab.value === 'all';
       }
+      // #4529 A: a rejected record can be edited again, so an empty one is still to fill (the fill-rate card counts it).
+      if (r.Status === 'rejected') return reviewTab.value === 'all';
       return false;
     });
   }
@@ -2037,7 +2041,7 @@ const filteredGroupedRecords = computed(() => {
     else if (s === 'rejected') c.rejected += 1;
     else if (s === 'changes_requested') c.changes_requested += 1;
     else if (s === 'pending') c.pending += 1;
-    if (!hasBody(record) && (s === 'pending' || s === 'changes_requested' || s === 'approved')) c.unfilled += 1;
+    if (!hasBody(record) && (s === 'pending' || s === 'changes_requested' || s === 'approved' || s === 'rejected')) c.unfilled += 1;
   }
 
   for (const record of filteredRecords.value) {
@@ -2154,7 +2158,7 @@ const serverApprovedBadge = computed(() => {
 const kpiUnfilledCount = computed(() =>
   (records.value || []).filter((r) => {
     if (hasLearningRecordBody(r)) return false;
-    return r.Status === 'pending' || r.Status === 'changes_requested' || r.Status === 'approved';
+    return r.Status === 'pending' || r.Status === 'changes_requested' || r.Status === 'approved' || r.Status === 'rejected';
   }).length
 );
 const directorReviewHint = computed(() => ({
@@ -5229,6 +5233,10 @@ watch([reviewTab, resolvedDefaultWindowStart], ([rt, win], [prt, pwin]) => {
   font-size: 12px;
   cursor: pointer;
   transition: all 0.15s ease;
+}
+
+.lr-target-scope-chip {
+  min-height: 44px;
 }
 
 .lr-feedback-filter-chip:hover {

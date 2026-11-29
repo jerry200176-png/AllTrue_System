@@ -34,7 +34,7 @@
       </div>
       <div class="tafr-guidance" :class="{ 'tafr-guidance--alert': overall.missing > 0 }" role="status">
         <strong>主任下一步</strong>
-        <span v-if="overall.missing > 0">有 {{ overall.missing }} 堂已上課但沒有評量表，這是資料一致性異常；先按「前往評量審核」確認，勿要求家長重新操作。</span>
+        <span v-if="overall.missing > 0">有 {{ overall.missing }} 堂已上課但沒有評量表，這是資料一致性異常；先按「看未填評量」確認，勿要求家長重新操作。</span>
         <span v-else-if="overall.pending > 0">評量表都有建立，但仍有 {{ overall.pending }} 堂尚未完成；請依老師列出的狀態提醒或協助。</span>
         <span v-else>目前已上課堂次都有評量表，且沒有待完成項目；持續維持即可。</span>
       </div>
@@ -54,8 +54,8 @@
       </div>
       <p class="tafr-note">口徑：已到班、遲到、已完成與其他「有到課」堂次；缺席、取消與請假不列入。完成率只代表有有效進度文字，主任仍應查看內容品質。</p>
       <footer class="tafr-card__footer">
-        <small v-if="overall.missing > 0" class="tafr-footnote">打開後會先補上空白評量</small>
-        <button type="button" class="text-action" data-testid="tafr-view-learning" @click="viewLearning">前往評量審核</button>
+        <small v-if="overall.missing > 0" class="tafr-footnote">打開後會先建立空白評量，再列出還沒寫的</small>
+        <button type="button" class="text-action" data-testid="tafr-view-learning" @click="viewLearning">看未填評量</button>
       </footer>
     </template>
   </section>
