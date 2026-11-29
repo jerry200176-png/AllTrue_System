@@ -148,11 +148,13 @@ class OccurrenceAssignmentService
                 ? Schedule::where('id', (int) $live->original_schedule_id)->lockForUpdate()->first()
                 : null;
             $anchor ??= self::at((int) $course->ID, $date, $start, 'rescheduled')->lockForUpdate()->orderByDesc('id')->first();
-            $anchor ??= $this->createRow($course, 'rescheduled', $contractTeacherId, $date, $start, $end, null);
+            $historicalCampus = in_array($reason, ['pin', 'pin_conflict'], true)
+                ? ($live->branch_id ?? $anchor->branch_id ?? null) : null;
+            $anchor ??= $this->createRow($course, 'rescheduled', $contractTeacherId, $date, $start, $end, null, $historicalCampus);
             $fromTeacherId = $live ? (int) $live->teacher_id : $contractTeacherId;
             $fromStatus = $live ? (string) $live->status : null;
 
-            $live ??= $this->createRow($course, 'scheduled', $newTeacherId, $date, $start, $end, (int) $anchor->id);
+            $live ??= $this->createRow($course, 'scheduled', $newTeacherId, $date, $start, $end, (int) $anchor->id, $historicalCampus);
             $live->original_schedule_id = (int) $anchor->id;
             [$frozenDate, $frozenTime] = RescheduleSessionService::freezeOccurrenceIdentity(
                 $live,
@@ -279,7 +281,7 @@ class OccurrenceAssignmentService
     }
 
     private function createRow(StudentClass $course, string $status, int $teacherId,
-        string $date, string $start, string $end, ?int $anchorId): Schedule {
+        string $date, string $start, string $end, ?int $anchorId, ?int $historicalCampus = null): Schedule {
         $row = new Schedule([
             'student_id' => (int) $course->StudentID,
             'teacher_id' => $teacherId > 0 ? $teacherId : null,
@@ -288,7 +290,7 @@ class OccurrenceAssignmentService
             'status' => $status,
             'type' => 'normal',
             'deduction' => $status === 'scheduled' ? 1 : 0,
-            'branch_id' => $course->teachingCampusId(),
+            'branch_id' => $historicalCampus ?: $course->teachingCampusId(),
             'student_course_id' => (int) $course->ID,
             'original_schedule_id' => $anchorId,
         ]);

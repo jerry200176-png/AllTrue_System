@@ -86,6 +86,26 @@ class LockedLessonTeacherGuardTest extends TestCase
         $this->assertSame($this->sub, (int) Schedule::where('status', 'scheduled')->whereNotNull('original_schedule_id')->value('teacher_id'));
     }
 
+    public function test_historical_teacher_pins_keep_the_pretransfer_campus_or_the_recorded_lesson_location(): void
+    {
+        $session = $this->taughtSession($this->sub, null);
+        // Course is now at 13, it was at 11 immediately before the simultaneous teacher/campus edit.
+        $this->course->forceFill(['teaching_campus_id' => 13])->save();
+        $pin = fn () => ContractTeacherChangeCascade::pinPastSessionsToFormerTeacherAfterContractTeacherChange(
+            (int) $this->course->ID, $this->old, $this->new, '2026-11-01', 11);
+        $pin();
+        $rows = Schedule::where('student_course_id', $this->course->ID)->orderBy('id')->get();
+        $this->assertSame([11, 11], $rows->pluck('branch_id')->map(fn ($id) => (int) $id)->all());
+        $rows->last()->delete();
+        $rows->first()->update(['branch_id' => 3]); // this occurrence has a location from an earlier transfer
+        $pin();
+        $this->assertSame([3, 3, 3], Schedule::where('student_course_id', $this->course->ID)->orderBy('id')
+            ->pluck('branch_id')->map(fn ($id) => (int) $id)->all());
+        Schedule::where('student_course_id', $this->course->ID)->where('status', 'scheduled')->delete();
+        $live = app(OccurrenceAssignmentService::class)->pinTaughtTeacher($session, $this->sub, null);
+        $this->assertSame(3, (int) $live->branch_id);
+    }
+
     public function test_an_unapproved_filled_author_is_pinned_and_a_system_backfill_or_voided_row_is_not(): void
     {
         $s = $this->taughtSession($this->old, $this->sub);

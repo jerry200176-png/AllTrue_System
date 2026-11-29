@@ -2185,7 +2185,8 @@ class StudentClassController extends Controller
                         $courseIdForTeacherSync,
                         $oldTeacherSnapshot,
                         $newTeacherId,
-                        $teacherEffectiveDate
+                        $teacherEffectiveDate,
+                        $oldTeachingCampusId ?? $billingCampusId
                     );
                 }
                 ContractTeacherChangeCascade::syncFutureScheduleTeachersAfterContractTeacherChange(

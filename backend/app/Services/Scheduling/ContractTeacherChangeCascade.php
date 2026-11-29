@@ -167,7 +167,8 @@ final class ContractTeacherChangeCascade
         int $courseId,
         int $oldTeacherId,
         int $newTeacherId,
-        ?string $effectiveDate = null
+        ?string $effectiveDate = null,
+        ?int $previousTeachingCampus = null
     ): void {
         if ($courseId <= 0 || $oldTeacherId <= 0 || $newTeacherId <= 0 || $oldTeacherId === $newTeacherId) {
             return;
@@ -175,22 +176,19 @@ final class ContractTeacherChangeCascade
         // Sessions before this date keep the former teacher (default: today).
         $effectiveDate = $effectiveDate ?: Carbon::today()->toDateString();
 
-        $course = DB::table('StudentClass')->where('ID', $courseId)->first();
+        $course = StudentClass::find($courseId);
         if (!$course) {
             return;
         }
 
         $studentId = (int) ($course->StudentID ?? 0);
-        $campusId = $studentId > 0
-            ? (int) (DB::table('Student')->where('id', $studentId)->value('CampusID') ?? 0)
-            : 0;
-        if ($studentId <= 0 || $campusId <= 0) {
+        $previousTeachingCampus ??= $course->teachingCampusId();
+        if ($studentId <= 0 || $previousTeachingCampus <= 0) {
             return;
         }
 
-        $today = Carbon::today()->toDateString();
         $subject = (string) (DB::table('Subject')->where('id', $course->SubjectID)->value('Subject_Name') ?? '');
-        $classType = (string) ($course->class_type ?? $course->ClassType ?? 'one_on_one');
+        $classType = (string) ($course->ClassType ?: 'one_on_one');
 
         // in-app #207: only pin sessions with teaching evidence so calendar history
         // stays on the former teacher. Past rows that are still merely `scheduled`
@@ -230,6 +228,12 @@ final class ContractTeacherChangeCascade
                 continue;
             }
 
+            // A marker at this exact lesson can predate more than one campus transfer.
+            $campusId = (int) DB::table('schedules')->where('student_course_id', $courseId)
+                ->where('schedule_date', $sessionDate)->whereRaw('LEFT(start_time, 5) = ?', [$startTime])
+                ->whereIn('status', ['scheduled', 'rescheduled'])->where('branch_id', '>', 0)
+                ->orderByRaw("CASE WHEN status = 'scheduled' THEN 0 ELSE 1 END")->orderByDesc('id')
+                ->value('branch_id') ?: $previousTeachingCampus;
             $dayOfWeek = (int) Carbon::parse($sessionDate)->dayOfWeekIso;
             $startM = ((int) substr($startTime, 0, 2)) * 60 + (int) substr($startTime, 3, 2);
             $endM = ((int) substr($endTime, 0, 2)) * 60 + (int) substr($endTime, 3, 2);
