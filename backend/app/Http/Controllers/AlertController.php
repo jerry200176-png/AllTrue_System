@@ -387,6 +387,12 @@ class AlertController extends Controller
         // #5721: why 改成不收 would be refused, from the waive endpoint's own checks (WaiveGate, batched over these rows).
         $waiveBlocks = (new \App\Services\Billing\WaiveGate())->refusals($pendingSettlementResults);
 
+        // #5061 (Sentry PHP-LARAVEL-40): the rows below price each monthly course (resolve() / summarize()) from its
+        // period lessons; read every monthly course's lessons once instead of once per row. Same rows, read in memory.
+        $monthlyIds = $allResults->filter(fn ($c) => (string) ($c->ScheduleMode ?? '') === 'date')->keys()->all();
+        $this->monthlyBilling->preloadSessions($monthlyIds);
+        $this->invoiceAmounts->preloadSessions($monthlyIds);
+
         $rows = collect()
             ->merge(
                 $countResults
@@ -539,6 +545,8 @@ class AlertController extends Controller
             })
             ->filter(fn ($row) => ($row['charge'] ?? 0) > 0)
             ->values();
+        $this->monthlyBilling->forgetPreloadedSessions();
+        $this->invoiceAmounts->forgetPreloadedSessions();
 
         $rows = $this->suppressRenewedLowSessionAlerts($rows);
 
