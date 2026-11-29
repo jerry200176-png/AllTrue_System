@@ -14,6 +14,7 @@ use App\Services\EnrollmentService;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Tests\TestCase;
 
 /**
@@ -213,6 +214,47 @@ class EnrollmentConfirmedAttendancePayrollTest extends TestCase
         $this->assertTrue(\App\Services\SessionDeductionService::reverseForSession((int) $course->ID, (int) $session->id));
         $this->assertNotEmpty(array_filter($queries, fn ($q) => str_contains($q, "event_type") && str_contains($q, 'order by `id` desc') && str_contains($q, 'for update')),
             'the matching-deduct minutes lookup must be FOR UPDATE too');
+    }
+
+    public function test_duplicate_payable_signins_count_once_in_draft_and_still_block_lock(): void
+    {
+        // The legacy schema permits two sign-ins for a lesson. Restore the fresh-schema index after the test.
+        $this->assertSame('testing', app()->environment());
+        $this->assertStringContainsString('test', strtolower(DB::connection()->getDatabaseName()));
+        while (DB::transactionLevel() > 0) {
+            DB::rollBack();
+        }
+        Schema::table('StudentSingIn', fn ($table) => $table->dropUnique(['ClassSessionID']));
+        DB::beginTransaction();
+        try {
+            DB::table('Subject')->insertOrIgnore(['id' => 1, 'School_id' => 1, 'Grade_no' => 0, 'Subject_Name' => 'Math']);
+            [$token, $teacherId, $course, $session] = $this->pastScheduledLesson('duplicate');
+            $this->patchStatus($token, $session, 'attended');
+            $this->signIn($course, $session, $teacherId, 'present');
+            $query = '?month=2026-04&branch_id=1';
+            $url = '/api/v1/finance/parttime-payroll';
+            $summary = $this->withToken($token)->getJson($url . $query)->assertOk();
+            $summary->assertJsonPath('teachers.0.session_count', 1)->assertJsonPath('teachers.0.total_salary', 700);
+            $this->assertContains('duplicate_attendance', array_column($summary->json('summary.anomalies'), 'code'));
+
+            $this->withToken($token)->getJson("{$url}/{$teacherId}/sessions{$query}")->assertOk()
+                ->assertJsonCount(1, 'sessions')->assertJsonPath('teacher.total_salary', 700);
+            $csv = $this->withToken($token)->get($url . '/export' . $query)->assertOk()->streamedContent();
+            $lines = array_map('str_getcsv', preg_split('/\R/u', trim($csv)));
+            $this->assertSame(['700', '1'], array_slice($lines[1], 6, 2));
+            $lessonLines = array_values(array_filter($lines, fn ($line) => ($line[0] ?? '') === '2026-04-13'));
+            $this->assertCount(1, $lessonLines);
+            $this->assertSame('700', $lessonLines[0][11]);
+
+            $lock = $this->withToken($token)->postJson($url . '/lock', ['month' => '2026-04', 'branch_id' => 1]);
+            $lock->assertStatus(422);
+            $this->assertContains('duplicate_attendance', array_column($lock->json('anomalies'), 'code'));
+            $this->assertDatabaseMissing('payroll_runs', ['month' => '2026-04', 'branch_id' => 1]);
+        } finally {
+            DB::rollBack();
+            Schema::table('StudentSingIn', fn ($table) => $table->unique(['ClassSessionID']));
+            DB::beginTransaction();
+        }
     }
 
     /** @return array{0: string, 1: int, 2: StudentClass, 3: ClassSession} a 2026-04-13 lesson still 未上 on 2026-04-14 */

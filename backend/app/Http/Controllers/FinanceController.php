@@ -1095,7 +1095,7 @@ class FinanceController extends Controller
         $classIds   = !empty($studentIds) ? StudentClass::whereIn('StudentID', $studentIds)->pluck('ID')->all() : [];
 
         // 薪資以「有效到班點名」為準，不再依賴評量表是否填寫或核准。
-        // StudentSingIn 對 ClassSession 有唯一約束，因此每個已點名堂次只會計一次。
+        // 舊版資料允許同一堂次有多筆有效點名，鎖帳前需逐筆檢查異常。
         // 兼職歸屬老師於 parttimePayrollRecords() 依代課課表解析，不在 SQL 層過濾 TeacherID。
         $query = ClassSession::query()
             ->select('ClassSession.*', 'StudentSingIn.id as StudentSignInID', 'StudentSingIn.Status as AttendanceStatus', 'StudentSingIn.TeacherID as TeacherID')
@@ -1170,6 +1170,7 @@ class FinanceController extends Controller
                 return $record;
             })
             ->filter(fn ($record) => isset($partTimeTeacherIds[(int) $record->TeacherID]))
+            ->keyBy(fn ($record) => $record->id . ':' . $record->TeacherID)
             ->values();
     }
 
