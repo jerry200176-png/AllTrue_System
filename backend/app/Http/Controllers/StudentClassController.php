@@ -906,14 +906,20 @@ class StudentClassController extends Controller
                 }
                 $projectionReader = app(SessionProjectionReadService::class);
                 $projectionReader->preloadScheduledRows($courseIds, $rangeStart, $rangeEnd);
+                // Y10: only courses that passed the branch filter above. A package sibling on another campus
+                // is in $bodyClasses for the weekday fallback, but must not get its own entry.
+                $authorized = array_fill_keys($courseIds, true);
                 foreach ($bodyCourses as $c) {
                     $cid = $c['id'] ?? null;
+                    if ($cid === null || !isset($authorized[(int) $cid])) {
+                        continue;
+                    }
                     $startDate = isset($c['first_class_date']) ? Carbon::parse($c['first_class_date'])->toDateString() : null;
                     $n = (int) ($c['sessions_purchased'] ?? 0);
                     $daysOfWeek = isset($c['days_of_week']) && is_array($c['days_of_week'])
                         ? array_values(array_unique(array_map('intval', array_filter($c['days_of_week'], function ($d) { return $d >= 1 && $d <= 7; }))))
                         : [];
-                    if (empty($daysOfWeek) && $cid !== null) {
+                    if (empty($daysOfWeek)) {
                         $daysOfWeek = $bodyPackageFallbackDays[(int) $cid] ?? [];
                     }
                     // Bug #497 / in-app #126：當 bodyCourses 未夾帶 days_of_week，且 package fallback
@@ -924,7 +930,7 @@ class StudentClassController extends Controller
                     // 注意：上方 `$bodyClasses = $bodyClasses->merge($packageSiblings)` 因 array_merge
                     // 行為會把整數鍵重新索引，不能再用 `$bodyClasses[(int) $cid]`；
                     // 用 firstWhere('ID', ...) 才能精確命中該課。
-                    if (empty($daysOfWeek) && $cid !== null) {
+                    if (empty($daysOfWeek)) {
                         $self = $bodyClasses->firstWhere('ID', (int) $cid);
                         if ($self) {
                             $selfDays = [];
@@ -941,13 +947,13 @@ class StudentClassController extends Controller
                         }
                     }
                     $actualSessionSet = [];
-                    if ($cid !== null && isset($sessionDatesByClass[(string) $cid])) {
+                    if (isset($sessionDatesByClass[(string) $cid])) {
                         foreach ($sessionDatesByClass[(string) $cid] as $date) {
                             $actualSessionSet[(string) $date] = true;
                         }
                     }
 
-                    if ($cid !== null && isset($fullCountCourseIds[(string) $cid])) {
+                    if (isset($fullCountCourseIds[(string) $cid])) {
                         $list = array_keys($actualSessionSet);
                         sort($list);
                         $result[(string) $cid] = $this->buildSessionDatesSplit(
@@ -962,7 +968,7 @@ class StudentClassController extends Controller
                         continue;
                     }
 
-                    if ($cid !== null && $startDate && $n > 0 && !empty($daysOfWeek)) {
+                    if ($startDate && $n > 0 && !empty($daysOfWeek)) {
                         // Cancelled dates are skipped by the walk so N contract dates remain after capping.
                         $leaveSet = $leaveByClass[$cid] ?? [];
                         $scheduledSet = $scheduledByClass[$cid] ?? [];
@@ -1013,7 +1019,7 @@ class StudentClassController extends Controller
                         continue;
                     }
 
-                    if ($cid !== null && !empty($actualSessionSet)) {
+                    if (!empty($actualSessionSet)) {
                         $list = array_keys($actualSessionSet);
                         sort($list);
                         $result[(string) $cid] = $this->buildSessionDatesSplit(
