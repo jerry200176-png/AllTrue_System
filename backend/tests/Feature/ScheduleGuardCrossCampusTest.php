@@ -79,6 +79,64 @@ class ScheduleGuardCrossCampusTest extends TestCase
         $this->assertSame($partnerCourse->teachingCampusId(), $other[0]['campus_id']);
     }
 
+    public function test_weekly_room_counts_other_teachers_at_the_partner_campus(): void
+    {
+        $roomId = DB::table('rooms')->insertGetId(['campus_id' => 2, 'name' => 'Shared room',
+            'capacity' => 3, 'is_active' => true, 'created_at' => now(), 'updated_at' => now()]);
+        $this->course($this->teacher(), 1, '他班學生', extra: [
+            'teaching_campus_id' => 2, 'week' => 7, 'time' => '10:00', 'room_id' => $roomId,
+        ]);
+        $proposal = ['teacher_id' => $this->teacher('second-room@example.test'), 'branch_id' => 2, 'room_id' => $roomId,
+            'slots' => [['day_of_week' => 7, 'start_time' => '10:00', 'end_time' => '12:00']]];
+        $guard = app(ScheduleGuardService::class);
+        $conflicts = $guard->validateRecurringCourse($proposal);
+        $this->assertSame(['room_capacity'], array_column($conflicts, 'type'));
+        $this->assertSame(1, $conflicts[0]['current_students']);
+        $this->assertStringNotContainsString('他班學生', json_encode($conflicts, JSON_UNESCAPED_UNICODE));
+        $proposal['slots'][0] = ['day_of_week' => 7, 'start_time' => '12:00', 'end_time' => '14:00'];
+        $this->assertSame([], $guard->validateRecurringCourse($proposal));
+    }
+
+    public function test_weekly_room_conflict_names_the_other_teachers_one_off_date(): void
+    {
+        $date = Carbon::today()->next(Carbon::SUNDAY);
+        $roomId = DB::table('rooms')->insertGetId(['campus_id' => 2, 'name' => 'Shared room',
+            'capacity' => 3, 'is_active' => true, 'created_at' => now(), 'updated_at' => now()]);
+        $course = $this->course($this->teacher(), 1, '別班', extra: ['teaching_campus_id' => 2, 'room_id' => $roomId]);
+        $this->lesson($course, $date->toDateString(), '10:00', '12:00');
+        $proposal = ['teacher_id' => $this->teacher('weekly-room@example.test'), 'branch_id' => 2,
+            'room_id' => $roomId, 'slots' => [['day_of_week' => 7, 'start_time' => '10:00', 'end_time' => '12:00']]];
+        $guard = app(ScheduleGuardService::class);
+        $conflicts = $guard->validateRecurringCourse($proposal);
+        $this->assertSame(['room_capacity'], array_column($conflicts, 'type'));
+        $this->assertStringContainsString($date->format('n/j'), $conflicts[0]['message']);
+        $this->assertStringNotContainsString('每週', $conflicts[0]['message']);
+        $this->assertSame([], $guard->validateRecurringCourse($proposal + ['start_date' => $date->addDay()->toDateString()]));
+    }
+
+    public function test_room_does_not_pool_weekly_classes_from_separate_contract_windows(): void
+    {
+        $sunday = Carbon::today()->next(Carbon::SUNDAY);
+        $roomId = DB::table('rooms')->insertGetId(['campus_id' => 2, 'name' => 'Four seats',
+            'capacity' => 4, 'is_active' => true, 'created_at' => now(), 'updated_at' => now()]);
+        $weekly = ['teaching_campus_id' => 2, 'week' => 7, 'time' => '10:00',
+            'ScheduleMode' => 'date', 'room_id' => $roomId];
+        $this->course($this->teacher(), 1, '第一班', extra: $weekly + [
+            'StartDate' => $sunday->toDateString(), 'EndDate' => $sunday->toDateString(),
+        ]);
+        $later = $this->course($this->teacher('later@example.test'), 1, '第二班', extra: $weekly + [
+            'StartDate' => $sunday->copy()->addWeek()->toDateString(),
+        ]);
+        $proposal = ['teacher_id' => $this->teacher('proposed@example.test'), 'branch_id' => 2,
+            'room_id' => $roomId, 'slots' => [['day_of_week' => 7, 'start_time' => '10:00', 'end_time' => '12:00']]];
+        $guard = app(ScheduleGuardService::class);
+        $this->assertSame([], $guard->validateRecurringCourse($proposal));
+        $later->update(['StartDate' => $sunday->toDateString()]);
+        $conflicts = $guard->validateRecurringCourse($proposal);
+        $this->assertSame(['room_capacity'], array_column($conflicts, 'type'));
+        $this->assertStringContainsString($sunday->format('n/j'), $conflicts[0]['message']);
+    }
+
     public function test_locked_lesson_check_uses_the_latest_teaching_campus_after_a_course_move(): void
     {
         $teacher = $this->teacher();
