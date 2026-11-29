@@ -53,7 +53,10 @@
         </table>
       </div>
       <p class="tafr-note">口徑：已到班、遲到、已完成與其他「有到課」堂次；缺席、取消與請假不列入。完成率只代表有有效進度文字，主任仍應查看內容品質。</p>
-      <footer class="tafr-card__footer"><button type="button" class="text-action" @click="$emit('view-learning')">前往評量審核</button></footer>
+      <footer class="tafr-card__footer">
+        <small v-if="overall.missing > 0" class="tafr-footnote">打開後會先補上空白評量</small>
+        <button type="button" class="text-action" data-testid="tafr-view-learning" @click="viewLearning">前往評量審核</button>
+      </footer>
     </template>
   </section>
 </template>
@@ -65,18 +68,20 @@ import {
   normalizeTeacherAssessmentFillRate,
   sortTeacherAssessmentFillRates,
 } from '../lib/teacherAssessmentFillRate.js';
+import { fillRateWindow } from '../lib/learningUnfilledTarget.js';
 
 const props = defineProps({
   branchId: { type: [Number, String], default: null },
   fetchReport: { type: Function, required: true },
 });
 
-defineEmits(['view-learning']);
+const emit = defineEmits(['view-learning']);
 
 const selectedDays = ref(14);
 const loading = ref(false);
 const error = ref('');
 const rows = ref([]);
+const reportWindow = ref(null);
 
 const followUpCount = computed(() => rows.value.filter((row) => row.status === 'follow_up').length);
 const periodLabel = computed(() => `近 ${selectedDays.value} 天`);
@@ -117,12 +122,23 @@ async function load() {
       ? report.teachers.map((row) => normalizeTeacherAssessmentFillRate(row))
       : [];
     rows.value = sortTeacherAssessmentFillRates(normalized);
+    reportWindow.value = report?.start && report?.end ? { startDate: report.start, endDate: report.end } : null;
   } catch (e) {
     rows.value = [];
+    reportWindow.value = null;
     error.value = e?.message || '評量完成率暫時無法載入。';
   } finally {
     loading.value = false;
   }
+}
+
+// #4529 A follow-up: open the learning page on the same scope as these counts (this campus, this window, 未填, all statuses).
+function viewLearning() {
+  emit('view-learning', {
+    onlyUnfilled: true,
+    branchId: Number(props.branchId) || null,
+    ...(reportWindow.value || fillRateWindow(selectedDays.value)),
+  });
 }
 
 watch(() => props.branchId, load, { immediate: true });
@@ -164,7 +180,8 @@ defineExpose({ reload: load });
 .tafr-guidance { display: flex; align-items: baseline; gap: 8px; padding: 10px 12px; border-left: 3px solid var(--ds-primary); background: var(--ds-canvas-soft); color: var(--ds-ink-secondary); font-size: 12px; line-height: 1.5; }
 .tafr-guidance strong { flex: 0 0 auto; color: var(--ds-ink); }
 .tafr-guidance--alert { border-left-color: var(--ds-danger); background: var(--ds-danger-wash); }
-.tafr-card__footer { display: flex; justify-content: flex-end; }
+.tafr-card__footer { display: flex; justify-content: flex-end; align-items: center; gap: 10px; }
+.tafr-footnote { color: var(--ds-ink-mute); font-size: 11px; }
 .tafr-state { display: flex; align-items: center; gap: 8px; min-height: 80px; color: var(--ds-ink-secondary); font-size: 13px; }
 .tafr-state--error { justify-content: space-between; color: var(--ds-danger); }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }

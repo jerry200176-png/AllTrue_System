@@ -1,24 +1,59 @@
-// #4529 A (competitor gap #3922 item 3): from the student list straight to that student's unfilled evaluations.
+// #4529 A (competitor gap #3922 item 3): 待補評量 and 前往評量審核 open the learning page on 未填, on the same scope
+// their count used (#571 lesson): a student's course ids (not a name search), or the card's campus and window.
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { fillRateWindow, studentUnfilledNav, unfilledTargetFromNav } from '../../lib/learningUnfilledTarget.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const read = (p) => readFileSync(resolve(__dirname, p), 'utf8');
 
 describe('Student list 待補評量 entry (#4529 A)', () => {
-  it('each course menu navigates to the learning page with the student and the unfilled lens', () => {
-    expect(read('../../pages/StudentsList.vue')).toContain("@click=\"$emit('navigate', { target: 'learning', studentName: student.name, onlyUnfilled: true })\">待補評量</button>");
+  it('the shortcut sends the student course ids, not a name', () => {
+    const list = read('../../pages/StudentsList.vue');
+    expect(list).toContain("@click=\"$emit('navigate', studentUnfilledNav(student, getStudentAllCourses(student.id)))\">待補評量</button>");
+    expect(list).not.toContain("studentName: student.name, onlyUnfilled: true");
+    const nav = studentUnfilledNav({ id: 7, name: '學生甲' }, [{ id: 31 }, { id: '42' }, { id: 31 }, { id: null }]);
+    expect(nav).toEqual({ target: 'learning', onlyUnfilled: true, studentClassIds: [31, 42], label: '學生甲' });
+    expect(nav).not.toHaveProperty('studentName');
   });
 
-  it('App passes the lens only for an explicit learning-page request', () => {
+  it('the tooltip says approved-but-empty evaluations are included, as the page 未填 on every status lists them', () => {
+    expect(read('../../pages/StudentsList.vue')).toContain('title="這位學生所有課程中還沒寫內容的評量（含已核准但空白的）"');
+  });
+
+  it('App keeps the ids, or a campus window only for the campus the page opens on', () => {
     const app = read('../../App.vue');
-    expect(app).toContain("learningTargetOnlyUnfilled.value = target === 'learning' && onlyUnfilled === true;");
-    expect(app).toContain(':target-only-unfilled="learningTargetOnlyUnfilled"');
+    expect(app).toContain('learningTargetUnfilled.value = unfilledTargetFromNav(payload, currentBranch.value);');
+    expect(app).toContain(':target-unfilled="learningTargetUnfilled"');
+    expect(unfilledTargetFromNav({ target: 'learning', onlyUnfilled: true, studentClassIds: [31, '42'], label: 'x' }, 3))
+      .toEqual({ studentClassIds: [31, 42], label: 'x', startDate: '', endDate: '' });
+    const campus = { target: 'learning', onlyUnfilled: true, branchId: 3, startDate: '2026-11-16', endDate: '2026-11-29' };
+    expect(unfilledTargetFromNav(campus, 3)).toEqual({ studentClassIds: [], label: '', startDate: '2026-11-16', endDate: '2026-11-29' });
+    expect(unfilledTargetFromNav(campus, 4)).toBeNull();
+    expect(unfilledTargetFromNav({ target: 'learning' }, 3)).toBeNull();
+    expect(unfilledTargetFromNav({ ...campus, target: 'students' }, 3)).toBeNull();
   });
 
-  it('the learning page turns 未填 on only when it was opened for that student', () => {
-    expect(read('../../pages/LearningRecordsPage.vue')).toContain('const onlyUnfilled = ref(openedForStudent && props.targetOnlyUnfilled === true);');
+  it('the page applies the campus-wide 未填 filter with the card date range, on every status', () => {
+    const page = read('../../pages/LearningRecordsPage.vue');
+    expect(page).toContain("'targetStudentName', 'targetUnfilled', 'feedbackFocusToken'");
+    expect(page).toContain("filters.start_date = unfilledTarget.startDate || '';");
+    expect(page).toContain("filters.end_date = unfilledTarget.endDate || '';");
+    expect(page).toContain("if (targetStudentClassIds.value.length) defaultWindowDisabled.value = true;\n  reviewTab.value = 'all';");
+    expect(page).toContain('const onlyUnfilled = ref(Boolean(unfilledTarget));');
+    expect(page).not.toContain('openedForStudent && props.targetOnlyUnfilled');
+  });
+
+  it('the page asks the server for the student course ids', () => {
+    const page = read('../../pages/LearningRecordsPage.vue');
+    expect(page).toContain("if (targetStudentClassIds.value.length) params.set('student_class_ids', targetStudentClassIds.value.join(','));");
+    expect(page).toContain('data-testid="lr-target-student-scope"');
+  });
+
+  it('the fallback window is today and the days before it, like the fill-rate report', () => {
+    expect(fillRateWindow(14, new Date(2026, 10, 29, 9))).toEqual({ startDate: '2026-11-16', endDate: '2026-11-29' });
+    expect(fillRateWindow(7, new Date(2026, 0, 3, 9))).toEqual({ startDate: '2025-12-28', endDate: '2026-01-03' });
   });
 });

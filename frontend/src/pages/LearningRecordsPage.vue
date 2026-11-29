@@ -230,6 +230,15 @@
         </template>
         <template v-else>
           <button
+            v-if="targetStudentClassIds.length"
+            type="button"
+            class="lr-feedback-filter-chip active"
+            aria-pressed="true"
+            data-testid="lr-target-student-scope"
+            title="按一下改看全分校"
+            @click="clearTargetStudentClasses()"
+          >只看{{ targetStudentLabel || '這位學生' }}的課程 ✕</button>
+          <button
             v-if="(isTeacher ? weekTotalMissingCount : kpiUnfilledCount) > 0"
             type="button"
             :class="['lr-feedback-filter-chip', 'lr-unfilled-shortcut', { active: isTeacher ? teacherPriorityFilter === 'unfilled' : onlyUnfilled }]"
@@ -1592,7 +1601,7 @@ import { createLearningRecordSaver } from '../composables/useLearningRecordSave'
 import { useSelection } from '../composables/useSelection';
 import { createLearningRecordReadLane, useLearningRecordRollback } from '../composables/useLearningRecordRollback';
 
-const props = defineProps(['branchId', 'userRole', 'userId', 'targetRecordId', 'targetSession', 'targetStudentName', 'targetOnlyUnfilled', 'feedbackFocusToken']);
+const props = defineProps(['branchId', 'userRole', 'userId', 'targetRecordId', 'targetSession', 'targetStudentName', 'targetUnfilled', 'feedbackFocusToken']);
 const emit = defineEmits(['feedback-read', 'clear-target-student']);
 
 const feedbackPreviewOpen = ref(new Set());
@@ -1785,10 +1794,21 @@ if (openedForStudent) {
   reviewTab.value = 'all';
   emit('clear-target-student'); // consumed once: a later plain visit to 學習日誌 must not keep this filter
 }
+// #4529 A: opened from 待補評量 (a student's course ids, whole history) or the dashboard's 前往評量審核 (this campus,
+// the card's window) = 未填 on every status, the same scope the entry point counted. Consumed once, like the student name.
+const unfilledTarget = props.targetUnfilled || null;
+const targetStudentClassIds = ref(unfilledTarget?.studentClassIds?.length ? [...unfilledTarget.studentClassIds] : []);
+const targetStudentLabel = ref(targetStudentClassIds.value.length ? String(unfilledTarget.label || '') : '');
+if (unfilledTarget) {
+  filters.start_date = unfilledTarget.startDate || '';
+  filters.end_date = unfilledTarget.endDate || '';
+  if (targetStudentClassIds.value.length) defaultWindowDisabled.value = true;
+  reviewTab.value = 'all';
+  emit('clear-target-student');
+}
 const replyMode = ref(false);
 const feedbackReplyTextareaEl = ref(null);
-// #4529 A: opened from the student list's 待補評量 = that student's evaluations still to fill (待審／需修改, body empty).
-const onlyUnfilled = ref(openedForStudent && props.targetOnlyUnfilled === true);
+const onlyUnfilled = ref(Boolean(unfilledTarget));
 // #199: symmetric "only filled" lens so directors/super-admins can review completed
 // assessments — every other filter here is unfilled/to-do oriented. Client-side display
 // only (no API/data/permission change); mutually exclusive with onlyUnfilled below.
@@ -3445,6 +3465,7 @@ const _buildRecordsParams = (page = 1, { beforeId = null } = {}) => {
   const params = new URLSearchParams();
   if (props.branchId) params.set('branch_id', props.branchId);
   if (filters.student_name) params.set('student_name', filters.student_name);
+  if (targetStudentClassIds.value.length) params.set('student_class_ids', targetStudentClassIds.value.join(','));
   if (filters.teacher_name.trim()) params.set('teacher_name', filters.teacher_name.trim());
   // 起始 > 結束時不送 API，由 dateRangeError 顯示 inline 錯誤
   if (!dateRangeError.value) {
@@ -3494,10 +3515,19 @@ const clearAllFilters = () => {
   filters.start_date = '';
   filters.end_date = '';
   filters.subject = '';
+  clearTargetStudentClasses(false);
   teacherPriorityFilter.value = 'all';
   defaultWindowDisabled.value = false;
   fetchRecords();
 };
+
+/** Drop the 待補評量 course-id scope (its chip's ✕, or 清除篩選). */
+function clearTargetStudentClasses(refetch = true) {
+  if (!targetStudentClassIds.value.length) return;
+  targetStudentClassIds.value = [];
+  targetStudentLabel.value = '';
+  if (refetch) fetchRecords();
+}
 
 // 抓主任審核分頁 badge 用的伺服器端全量 per-status 計數（#139/#595）。
 // 與列表查詢分離，不帶 status/feedback，故得到該分校全量、權威的各狀態總數。

@@ -25,6 +25,34 @@ describe('TeacherAssessmentFillRateCard', () => {
     expect(wrapper.text()).toContain('待完成評量');
   });
 
+  it('前往評量審核 carries the unfilled filter, the report window and the campus (#4529 A)', async () => {
+    const fetchReport = vi.fn().mockResolvedValue({
+      start: '2026-11-16',
+      end: '2026-11-29',
+      days: 14,
+      teachers: [
+        { teacher_id: 2, teacher_name: '待跟進老師', sessions_attended: 10, learning_records_filled: 2, missing_evaluations: 3, fill_rate_pct: 20 },
+      ],
+    });
+    const wrapper = mount(TeacherAssessmentFillRateCard, { props: { branchId: 9, fetchReport } });
+    await flushPromises();
+
+    await wrapper.get('[data-testid="tafr-view-learning"]').trigger('click');
+
+    expect(wrapper.emitted('view-learning')).toEqual([[
+      { onlyUnfilled: true, branchId: 9, startDate: '2026-11-16', endDate: '2026-11-29' },
+    ]]);
+  });
+
+  it('says missing evaluations appear once the page fills in blanks', async () => {
+    const fetchReport = vi.fn().mockResolvedValue({
+      teachers: [{ teacher_id: 2, teacher_name: '待跟進老師', sessions_attended: 10, learning_records_filled: 2, missing_evaluations: 3 }],
+    });
+    const wrapper = mount(TeacherAssessmentFillRateCard, { props: { branchId: 9, fetchReport } });
+    await flushPromises();
+    expect(wrapper.text()).toContain('打開後會先補上空白評量');
+  });
+
   it('shows a retry state when the report endpoint fails', async () => {
     const fetchReport = vi.fn().mockRejectedValue(new Error('服務暫時忙碌'));
     const wrapper = mount(TeacherAssessmentFillRateCard, {
