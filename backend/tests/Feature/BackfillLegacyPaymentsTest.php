@@ -145,6 +145,30 @@ class BackfillLegacyPaymentsTest extends TestCase
         $this->assertNull(PaymentReport::where('StudentClassID', $sc->ID)->value('backfill_note'), 'Existing report backfill_note must remain null');
     }
 
+    public function test_receipt_written_after_selection_is_rechecked_under_the_lock(): void
+    {
+        // TD-103: the IDs are collected first, so a receipt written in between (a concurrent run, a POP repair) must stop it.
+        $student = $this->createStudent(1);
+        $sc = $this->createLegacyPaidClass($student->id, ['Charge' => 8000, 'PayDate' => '2025-05-01']);
+        $written = false;
+        StudentClass::retrieved(function (StudentClass $row) use (&$written, $student, $sc) {
+            if ($written || (int) $row->ID !== (int) $sc->ID) {
+                return;
+            }
+            $written = true;
+            PaymentReport::create([
+                'StudentID' => $student->id, 'StudentClassID' => $sc->ID, 'reported_by_name' => $student->name,
+                'payment_date' => '2025-05-01', 'payment_method' => 'cash', 'reported_amount' => 8000, 'status' => 'confirmed',
+                'confirmed_at' => Carbon::now(), 'report_token_hash' => hash('sha256', 'late-' . $sc->ID), 'token_expires_at' => Carbon::now()->addDay(),
+            ]);
+        });
+
+        $this->assertSame(0, Artisan::call('payments:backfill-legacy'));
+        $this->assertStringContainsString('Backfill complete: 0 backfilled, 1 skipped', Artisan::output());
+        $this->assertSame(0, Invoice::where('StudentClassID', $sc->ID)->count());
+        $this->assertSame(1, PaymentReport::where('StudentClassID', $sc->ID)->count());
+    }
+
     // ── Test 6: payDate 來源為 StartDate（無 PayDate）────────────────
 
     public function test_uses_start_date_when_pay_date_is_null(): void

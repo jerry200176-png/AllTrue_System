@@ -466,8 +466,10 @@ class PackageDeductionService
         }
 
         $rebuiltRows = DB::transaction(function () use ($packageId, $buildRows): array {
-            // Package row first, like deductForSession()/reverseForSession(): a POP ledger repair holding it (at READ COMMITTED,
-            // so without gap locks on the ledger) must not see new ledger rows land between its sums and its commit (#5739).
+            // Member courses (ID order), then the package, the same order as deductForSession()/reverseForSession() and the
+            // POP ledger repair (TD-102), so a rebuild and a deduction cannot deadlock. The package lock still comes before the
+            // reads below, so a repair holding it at READ COMMITTED never sees new ledger rows land mid-check (#5739).
+            StudentClass::where('PackageID', $packageId)->orderBy('ID')->lockForUpdate()->pluck('ID');
             $locked = CoursePackage::lockForUpdate()->find($packageId);
             $rebuiltRows = $buildRows();
             PackageSessionLedger::where('package_id', $packageId)->delete();
