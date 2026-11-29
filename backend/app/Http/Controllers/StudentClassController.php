@@ -2067,6 +2067,8 @@ class StudentClassController extends Controller
         [$sessionSync, $billingModeConversion, $earlyResponse] = DB::transaction(function () use (
             $studentClass,
             $mapped,
+            $teachingCampusChanged,
+            $newTeachingCampusId,
             $oldScheduleMode,
             $request,
             $oldTeacherSnapshot,
