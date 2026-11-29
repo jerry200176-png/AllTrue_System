@@ -200,6 +200,9 @@ class ScheduleController extends Controller
         $courseMeta = self::scheduleCourse($courseId);
         $ownerCampus = (int) ($courseMeta->CampusID ?? $branchId);
         if ($role !== 'super_admin' && !in_array($ownerCampus, $campusIds, true)) {
+            if ($courseMeta && in_array($branchId, $campusIds, true) && $branchId !== (int) $courseMeta->teachingCampus) {
+                return response()->json(['message' => '課程不屬於該分校，無法調課'], 422);
+            }
             return response()->json(['message' => 'Forbidden'], 403);
         }
 
