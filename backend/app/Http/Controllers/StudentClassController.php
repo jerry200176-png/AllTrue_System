@@ -1922,13 +1922,14 @@ class StudentClassController extends Controller
         // A rolled-back attempt may already have marked the edited Eloquent attributes clean.
         $studentClass = clone $lockedCourse;
         $newRoomId = (int) (array_key_exists('room_id', $mapped) ? $mapped['room_id'] : $lockedCourse->room_id) ?: null;
+        $roomChanged = (int) $newRoomId !== (int) $lockedCourse->room_id;
+        $takesRoom = $roomChanged && $newRoomId !== null;
         // Weekly templates reserve seats even without materialized lessons. Different teachers
         // share this room mutex before the first consistent read establishes the booking snapshot.
-        if ($newRoomId && ($request->has('teaching_campus_id') || ContractSessionSchedule::scheduleFieldsPresentInMapped($mapped)
+        if ($newRoomId && ($takesRoom || $request->has('teaching_campus_id') || ContractSessionSchedule::scheduleFieldsPresentInMapped($mapped)
             || array_key_exists('trial_target_class_type', $mapped))) {
-            DB::table('rooms')->where('id', $newRoomId)->lockForUpdate()->value('id');
+            $this->scheduleGuardService->lockRoomForBooking($newRoomId);
         }
-
 
         // #5776: the teaching campus (NULL = the student's campus). Only a partner of the student's campus; the
         // teacher and room must then belong to it. NULL and unchanged = every check below runs as before.
@@ -1953,8 +1954,6 @@ class StudentClassController extends Controller
             }
         }
         if ($teachingCampusRules) {
-            $roomChanged = array_key_exists('room_id', $mapped)
-                && (int) ($mapped['room_id'] ?? 0) !== (int) ($studentClass->getAttribute('room_id') ?? 0);
             $teacherChanged = array_key_exists('TeacherID', $mapped)
                 && (int) ($mapped['TeacherID'] ?? 0) !== (int) ($studentClass->getAttribute('TeacherID') ?? 0);
             // A kept teaching campus whose partner pair was removed since: no new teacher or room on it.
@@ -1965,10 +1964,8 @@ class StudentClassController extends Controller
                 return [[], null, response()->json(['message' => $pairRefusal, 'code' => 'teaching_campus_refused',
                     'errors' => ['teaching_campus_id' => [$pairRefusal]]], 422)];
             }
-            $effectiveRoomId = array_key_exists('room_id', $mapped) ? ((int) ($mapped['room_id'] ?? 0) ?: null)
-                : ((int) ($studentClass->getAttribute('room_id') ?? 0) ?: null);
             if (($roomChanged || $teachingCampusChanged)
-                && ($roomRefusal = TeachingCampus::roomRefusal($effectiveRoomId, $effectiveTeachingCampusId))) {
+                && ($roomRefusal = TeachingCampus::roomRefusal($newRoomId, $effectiveTeachingCampusId))) {
                 return [[], null, response()->json(['message' => $roomRefusal, 'code' => 'teaching_campus_room_mismatch',
                     'errors' => ['room_id' => [$roomRefusal]]], 422)];
             }
@@ -2007,7 +2004,7 @@ class StudentClassController extends Controller
 
         if ($newTeacherId > 0 && $effectiveTeachingCampusId > 0) {
             $checkWeeklySlots = $scheduleFieldsPresent || $trialTargetChanged;
-            if ($checkWeeklySlots || $teachingCampusChanged) {
+            if ($checkWeeklySlots || $teachingCampusChanged || $takesRoom) {
                 $candidate = clone $studentClass;
                 $candidate->fill($mapped);
                 $slots = ContractSessionSchedule::resolveScheduleSlotsForRebuild($candidate, $scheduleSlotsForRebuild);
@@ -2068,6 +2065,9 @@ class StudentClassController extends Controller
                     // Same inputs syncFutureScheduledSessionTimes() gets, so the guard predicts its remap (#3502).
                     'contract_sync' => ['slots' => $slots, 'duration' => max(30, (int) ($candidate->getAttribute('SessionDuration') ?? 120))],
                 ]);
+                if ($takesRoom && !$teachingCampusChanged && !$checkWeeklySlots && $newTeacherId === $oldTeacherSnapshot && $newClassType === $oldClassType) {
+                    $recurringConflicts = array_values(array_filter($recurringConflicts, fn ($c) => $c['type'] === 'room_capacity'));
+                }
                 if ($addsNoLoad) {
                     // No new seat: keep the course's own self-overlap check (a save can still
                     // materialize sessions), but don't block on occupancy that already exists.
@@ -2294,9 +2294,9 @@ class StudentClassController extends Controller
             }
         }
 
-        $finishCourseEdit = function () use ($studentClass, $teachingCampusChanged, $campusSchedule, $reservedTeachers, $guardContractDates, $dateOf, $previousLessonAdjustments, $unclampedCharge): void {
-            if ($teachingCampusChanged) {
-                $campusSchedule->moveUpcomingLessons($studentClass, $reservedTeachers);
+        $finishCourseEdit = function () use ($studentClass, $teachingCampusChanged, $takesRoom, $campusSchedule, $reservedTeachers, $guardContractDates, $dateOf, $previousLessonAdjustments, $unclampedCharge): void {
+            if ($teachingCampusChanged || $takesRoom) {
+                $campusSchedule->validateUpcomingLessons($studentClass, $reservedTeachers, $teachingCampusChanged);
             }
             if ($guardContractDates) {
                 $studentClass->refresh();

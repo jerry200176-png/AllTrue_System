@@ -208,6 +208,35 @@ class TeachingCampusPartnerTest extends TestCase
         $this->assertNull($course->fresh()->teaching_campus_id);
     }
 
+    public static function occupiedRoomSlots(): array
+    {
+        return ['weekly template' => [true], 'single dated lesson' => [false]];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('occupiedRoomSlots')]
+    public function test_room_only_edit_respects_capacity_at_partner_campus(bool $weekly): void
+    {
+        $moving = $this->course($this->dualTeacherId);
+        $occupied = $this->course($this->partnerTeacherId);
+        $room = $this->room(self::PARTNER, capacity: 3);
+        foreach ([$moving, $occupied] as $course) {
+            $course->forceFill(['teaching_campus_id' => self::PARTNER])->save();
+            if ($weekly) {
+                $course->update(['week' => 7, 'time' => '14:00']);
+            } else {
+                DB::table('ClassSession')->insert(['StudentClassID' => $course->ID,
+                    'SessionDate' => Carbon::today()->addWeek()->toDateString(), 'Status' => 'scheduled',
+                    'StartTime' => '14:00', 'EndTime' => '16:00']);
+            }
+        }
+        $occupied->update(['room_id' => $room]);
+        $this->update($moving, ['room_id' => $room])->assertConflict()->assertJsonPath('conflicts.0.type', 'room_capacity');
+        $this->assertNull($moving->fresh()->room_id);
+        DB::table('rooms')->where('id', $room)->update(['capacity' => 4]);
+        $this->update($moving, ['room_id' => $room])->assertOk();
+        $this->assertSame($room, (int) $moving->fresh()->room_id);
+    }
+
     public function test_moving_a_course_checks_its_existing_lessons_at_the_destination(): void
     {
         $moving = $this->course($this->dualTeacherId);
