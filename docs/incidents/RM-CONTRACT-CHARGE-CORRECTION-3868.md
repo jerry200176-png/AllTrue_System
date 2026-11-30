@@ -20,3 +20,9 @@ The campus-2 director entered the per-lesson price 455 as the total. StudentClas
 調整總堂數 cut StudentClass 2525 from 80 to 76 lessons before #4846, so its Charge stayed 88000 instead of Rate 1100 × 76 = 83600. The contract's bill is already right: Invoice 2466 totals 83600 and is paid by Payment 2423 (read-only dump, 2026-11-04). Only Charge changes, 88000 → 83600; the bill, payment and report are read, never written.
 
 This is the one case that allows existing bills (`BILLED_AT_RATE_TIMES_QUANTITY`). The plan fails unless every live bill is paid, bills and non-void payments both total exactly Rate × quantity, and no payment report is pending. All other guards above still apply. Run the workflow with `contract_case=472`, confirm `DRY_RUN_CONTRACT_CHARGE_472_REPAIR`, then `APPROVE_CONTRACT_CHARGE_472_REPAIR` (Founder click). Rollback is `rollback-contract-charge-472-20261104` (83600 back to 88000), via `direction=rollback`.
+
+## Case 5153 (GitHub #5162, #5782)
+
+One unpaid hourly contract stores 13,500. Seven two-hour lessons and two one-hour lessons at 825 total 13,200. The nominal 18 hours and the two existing lesson charges are retained. The plan checks the active course, all nine unused scheduled lessons, the absence of sign-ins, invoices, payments and amendments, and the exact stored total. The transaction rechecks the lesson fingerprint under lock and writes only the contract total, with an audit record.
+
+Select case 5153 and direction repair for the dry-run. Expect one course, one change, 960 minutes and a 300 decrease. Actual execution requires the case-specific Founder approval. The reverse direction restores 13,500 after the same evidence checks. If the plan reports new attendance or billing activity, review the new state before attempting a repair.

@@ -21,6 +21,9 @@ final class ContractChargeCorrectionStrategy
 {
     /** @var array<string,array<int,array{int,int,int}>> decision_reference => course id => [Charge from, Charge to, Rate x quantity] */
     public const MANIFESTS = [
+        // The third value is the *nominal* base. Nine scheduled lessons represent only sixteen hours.
+        'repair-contract-charge-5153-20261130' => [5153 => [13500, 13200, 14850]],
+        'rollback-contract-charge-5153-20261130' => [5153 => [13200, 13500, 14850]],
         'repair-contract-charge-3868-20261029' => [2569 => [8000, 4000, 4000], 3288 => [8800, 1100, 1100]],
         'rollback-contract-charge-3868-20261029' => [2569 => [4000, 8000, 4000], 3288 => [1100, 8800, 1100]],
         // #4138 item 4 (Founder 2026-10-29): campus-2 director keyed the per-lesson price 455 into the total; Rate x 20 = 9100.
@@ -52,7 +55,7 @@ final class ContractChargeCorrectionStrategy
         return ['ok' => $errors === [], 'errors' => array_values(array_unique($errors)), 'state' => $state,
             'counts' => ['courses' => count($manifest), 'to_change' => $state === 'before' ? count($manifest) : 0],
             'courses' => $courses, 'digest' => hash('sha256', json_encode([$state, $courses], JSON_THROW_ON_ERROR)),
-            'snapshot' => $errors === [] ? ['reference' => (string) $parameters['decision_reference'], 'manifest' => $manifest] : []];
+            'snapshot' => $errors === [] ? ['reference' => (string) $parameters['decision_reference'], 'manifest' => $manifest] + (isset($live[5153]['lesson_digest']) ? ['lesson_digest' => $live[5153]['lesson_digest']] : []) : []];
     }
 
     public function execute(array $plan, array $context): array
@@ -62,6 +65,9 @@ final class ContractChargeCorrectionStrategy
         }
         $snapshot = (array) $plan['snapshot'];
         $manifest = (array) $snapshot['manifest'];
+        if ($manifest !== (self::MANIFESTS[$snapshot['reference'] ?? ''] ?? null)) {
+            throw new RuntimeException('contract_charge_manifest_mismatch');
+        }
         if ($plan['state'] === 'after') {
             return ['ok' => true, 'already_applied' => true, 'updated' => 0, 'snapshot' => $snapshot];
         }
@@ -70,8 +76,11 @@ final class ContractChargeCorrectionStrategy
 
         return DB::transaction(function () use ($manifest, $snapshot, $ids, $context): array {
             DB::table('StudentClass')->whereIn('ID', $ids)->orderBy('ID')->lockForUpdate()->get(['ID']); // first statement: locks
-            $live = $this->inspect($manifest);
+            $live = $this->inspect($manifest, true);
             $errors = array_merge(...array_column($live, 'errors'));
+            if (isset($manifest[5153]) && ($live[5153]['lesson_digest'] ?? null) !== ($snapshot['lesson_digest'] ?? '')) {
+                $errors[] = 'course_5153_lessons_changed';
+            }
             if ($errors !== [] || array_values(array_unique(array_column($live, 'state'))) !== ['before']) {
                 throw new RuntimeException('contract_charge_drift:' . implode(',', array_slice($errors ?: ['not_before'], 0, 20)));
             }
@@ -92,6 +101,9 @@ final class ContractChargeCorrectionStrategy
         $manifest = (array) ($result['snapshot']['manifest'] ?? $plan['snapshot']['manifest'] ?? []);
         $live = $manifest === [] ? [] : $this->inspect($manifest);
         if ($manifest === []) $errors[] = 'manifest_missing';
+        if (isset($manifest[5153]) && ($live[5153]['lesson_digest'] ?? null) !== ($result['snapshot']['lesson_digest'] ?? $plan['snapshot']['lesson_digest'] ?? '')) {
+            $errors[] = 'course_5153_lessons_changed';
+        }
         foreach ($live as $id => $l) {
             if ($l['state'] !== 'after') $errors[] = "course_{$id}_charge_not_applied";
             array_push($errors, ...$l['errors']);
@@ -114,8 +126,9 @@ final class ContractChargeCorrectionStrategy
             $ids = array_keys($manifest);
             sort($ids);
             DB::table('StudentClass')->whereIn('ID', $ids)->orderBy('ID')->lockForUpdate()->get(['ID']);
-            $live = $this->inspect($manifest);
-            if (array_values(array_unique(array_column($live, 'state'))) !== ['after']
+            $live = $this->inspect($manifest, true);
+            if ((isset($manifest[5153]) && ($live[5153]['lesson_digest'] ?? null) !== ($snapshot['lesson_digest'] ?? ''))
+                || array_values(array_unique(array_column($live, 'state'))) !== ['after']
                 || array_merge(...array_column($live, 'errors')) !== []) {
                 return ['ok' => false, 'restored' => 0, 'skipped' => 'values_moved_on'];
             }
@@ -129,7 +142,7 @@ final class ContractChargeCorrectionStrategy
     }
 
     /** @param array<int,array{int,int,int}> $manifest @return array<int,array<string,mixed>> per course: facts, state and error codes */
-    private function inspect(array $manifest): array
+    private function inspect(array $manifest, bool $lock = false): array
     {
         $out = [];
         foreach ($manifest as $id => [$from, $to, $expectedBase]) {
@@ -174,8 +187,25 @@ final class ContractChargeCorrectionStrategy
             if ($payments > 0) $errors[] = "course_{$id}_payment_evidence";
             if ($paidFlag) $errors[] = "course_{$id}_paid_flag";
             if ($amendments > 0) $errors[] = "course_{$id}_pricing_amendment_active";
-            if ($sessionCharges > 0) $errors[] = "course_{$id}_session_charge_adjustments";
-            $out[$id] = ['state' => $charge === $from ? 'before' : ($charge === $to ? 'after' : 'drift'),
+            $lessonEvidence = [];
+            if ((int) $id === 5153) {
+                $query = DB::table('ClassSession')->where('StudentClassID', $id)->orderBy('id')
+                    ->select(['id', 'SessionDate', 'StartTime', 'EndTime', 'Status', 'session_charge'])
+                    ->selectRaw('TIME_TO_SEC(TIMEDIFF(EndTime, StartTime)) AS seconds');
+                if ($lock) $query->lockForUpdate();
+                $lessons = $query->get();
+                $hours = $lessons->where('seconds', 3600)->filter(fn ($l) => $l->session_charge !== null && (int) $l->session_charge === 825)->count();
+                $doubles = $lessons->where('seconds', 7200)->whereNull('session_charge')->count();
+                $signins = DB::table('StudentSingIn')->where('StudentClassID', $id)->orWhereIn('ClassSessionID', $lessons->pluck('id'))->exists();
+                if ((float) $c->Rate !== 825.0 || $c->rate_unit !== 'hour' || (int) $c->TotalHours !== 18
+                    || (int) $c->SessionCount !== 9 || (int) $c->RemainingSessions !== 9 || (int) $c->UsedSessions !== 0
+                    || (int) $c->Stop !== 0 || $c->closed_reason !== null || $voided || $signins
+                    || $lessons->count() !== 9 || $hours !== 2 || $doubles !== 7 || $lessons->where('Status', 'scheduled')->count() !== 9) {
+                    $errors[] = 'course_5153_hourly_evidence_changed';
+                }
+                $lessonEvidence = ['lesson_digest' => hash('sha256', $lessons->toJson()), 'scheduled_minutes' => (int) ($lessons->sum('seconds') / 60)];
+            } elseif ($sessionCharges > 0) $errors[] = "course_{$id}_session_charge_adjustments";
+            $out[$id] = $lessonEvidence + ['state' => $charge === $from ? 'before' : ($charge === $to ? 'after' : 'drift'),
                 'charge' => $charge, 'charge_target' => [$from, $to], 'rate_times_quantity' => $base,
                 'preserved_delta_if_applied' => $to - $base, 'schedule_mode' => (string) $c->ScheduleMode,
                 'package' => (int) ($c->PackageID ?? 0) > 0, 'stop' => (int) ($c->Stop ?? 0), 'paid_flag' => $paidFlag,

@@ -32,6 +32,45 @@ final class ContractChargeCorrectionStrategyTest extends TestCase
             'Stop' => 1, 'Paid' => 0, 'Charge' => $charge, 'closed_reason' => 'contract_amended']);
     }
 
+    public function test_hourly_case_rechecks_lessons_and_preserves_the_existing_lesson_fees(): void
+    {
+        $this->course(5153, 5153, 825, 9, 13500);
+        $course = DB::table('StudentClass')->where('ID', 5153);
+        $course->update(['rate_unit' => 'hour', 'TotalHours' => 18, 'Stop' => 0, 'closed_reason' => null, 'RemainingSessions' => 9, 'UsedSessions' => 0]);
+        foreach (range(1, 9) as $i) {
+            DB::table('ClassSession')->insert(['id' => 9000 + $i, 'StudentClassID' => 5153,
+                'SessionDate' => "2026-09-0$i", 'StartTime' => '12:00', 'EndTime' => $i <= 2 ? '13:00' : '14:00',
+                'session_charge' => $i <= 2 ? 825 : null, 'Status' => 'scheduled', 'created_at' => now(), 'updated_at' => now()]);
+        }
+        $strategy = new ContractChargeCorrectionStrategy();
+        $parameters = ['decision_reference' => 'repair-contract-charge-5153-20261130'];
+        $plan = $strategy->plan($parameters);
+        self::assertTrue($plan['ok'], implode(',', $plan['errors']));
+        self::assertEquals(960, $plan['courses'][5153]['scheduled_minutes']);
+        $lesson = DB::table('ClassSession')->where('id', 9001);
+        $lesson->update(['session_charge' => 824]);
+        self::assertFalse($strategy->plan($parameters)['ok']);
+        $lesson->update(['session_charge' => 825, 'SessionDate' => '2026-09-10']);
+        try {
+            $strategy->execute($plan, []);
+            self::fail('A rescheduled lesson must invalidate the confirmed plan.');
+        } catch (RuntimeException $e) {
+            self::assertStringContainsString('lessons_changed', $e->getMessage());
+        }
+        self::assertEquals(13500, $course->value('Charge'));
+        $lesson->update(['SessionDate' => '2026-09-01']);
+        $result = $strategy->execute($plan, []);
+        self::assertTrue($strategy->verify($plan, $result)['ok']);
+        self::assertEquals(13200, $course->value('Charge'));
+        self::assertTrue($strategy->execute($strategy->plan($parameters), [])['already_applied']);
+        self::assertEquals(825, $lesson->value('session_charge'));
+        self::assertEquals(18, $course->value('TotalHours'));
+        $rollback = $strategy->plan(['decision_reference' => 'rollback-contract-charge-5153-20261130']);
+        self::assertTrue($rollback['ok']);
+        self::assertSame(1, $strategy->execute($rollback, [])['updated']);
+        self::assertEquals(13500, $course->value('Charge'));
+    }
+
     private function charges(): array
     {
         return DB::table('StudentClass')->whereIn('ID', [2569, 3288])->orderBy('ID')->pluck('Charge', 'ID')->map(fn ($c) => (int) $c)->all();
