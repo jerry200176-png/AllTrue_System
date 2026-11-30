@@ -371,18 +371,18 @@ class ScheduleGuardCrossCampusTest extends TestCase
 
     public function test_updating_partner_one_on_three_course_via_api_does_not_raise_false_cross_campus_conflict(): void
     {
-        $teacher = $this->teacher([11, 13]);
+        \App\Models\SystemSetting::set(\App\Support\TeachingCampus::SETTING_KEY, json_encode([[1, 2]]));
+        $teacher = $this->teacher('t-xc-api', [1, 2]);
         $director = \App\Models\User::create([
             'LoginName' => 'dir-xc-api@example.com', 'PSW' => 'x', 'Name' => '新莊主任', 'type' => 'A',
             'phone' => '0912345679', 'MustChangePassword' => false,
         ]);
-        UserCampus::create(['UserID' => $director->id, 'CampusID' => 11, 'Admin' => 1, 'Approved' => 1]);
+        UserCampus::create(['UserID' => $director->id, 'CampusID' => 1, 'Admin' => 1, 'Approved' => 1]);
         $token = bin2hex(random_bytes(16));
         \App\Models\AuthToken::create(['user_id' => $director->id, 'token' => $token, 'expires_at' => now()->addDay()]);
 
-        $slot = json_encode([['day_of_week' => 1, 'start_time' => '18:00', 'duration_minutes' => 120]]);
-        $c1 = $this->course($teacher, 11, 'A生', 'one_on_three', ['teaching_campus_id' => 13, 'ScheduleSlots' => $slot]);
-        $c2 = $this->course($teacher, 11, 'B生', 'one_on_three', ['teaching_campus_id' => 13, 'ScheduleSlots' => $slot]);
+        $c1 = $this->course($teacher, 1, 'A生', 'one_on_three', ['teaching_campus_id' => 2, 'week' => 1, 'time' => '18:00']);
+        $c2 = $this->course($teacher, 1, 'B生', 'one_on_three', ['teaching_campus_id' => 2, 'week' => 1, 'time' => '18:00']);
 
         $this->withHeaders(['Authorization' => 'Bearer ' . $token])
             ->putJson("/api/v1/student-classes/{$c2->ID}", [
@@ -390,7 +390,7 @@ class ScheduleGuardCrossCampusTest extends TestCase
                 'session_duration' => 120,
             ])
             ->assertOk();
-        $this->assertSame(13, $c1->fresh()->teachingCampusId());
+        $this->assertSame(2, $c1->fresh()->teachingCampusId());
     }
 
     private function lesson(StudentClass $course, string $date, string $start, string $end, string $status = 'scheduled'): void
