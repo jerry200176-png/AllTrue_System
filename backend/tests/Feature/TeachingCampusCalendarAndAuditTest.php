@@ -214,13 +214,33 @@ class TeachingCampusCalendarAndAuditTest extends TestCase
         $partnerRow = collect($teachingRows)->firstWhere('ID', $course->ID);
         $this->assertNull($partnerRow['Charge'] ?? null);
         $this->assertNull($partnerRow['Rate'] ?? null);
+        $this->assertNull($partnerRow['rate_per_30min'] ?? null);
+        $this->assertNull($partnerRow['PayDate'] ?? null);
+        $this->assertNull($partnerRow['Disconunt'] ?? null);
+        $this->assertNull($partnerRow['current_unit_price_unit'] ?? null);
         $this->assertNull($partnerRow['billing_verdict'] ?? null);
         $this->assertNull($partnerRow['latest_payment_summary'] ?? null);
         $this->assertArrayNotHasKey('pricing_snapshot', $partnerRow);
+        $this->assertArrayNotHasKey('settlement_snapshot', $partnerRow);
         $this->assertArrayNotHasKey('Phone', $partnerRow['student'] ?? []);
         $this->assertArrayNotHasKey('TelegramID', $partnerRow['student'] ?? []);
         $this->assertArrayNotHasKey('RFID', $partnerRow['student'] ?? []);
         $this->assertSame('行事曆模板學生', $partnerRow['student']['name'] ?? null);
+
+        // ClassSession read for teaching-campus-only director also redacts billing-campus session_charge & contract_rate.
+        $partnerSession = ClassSession::create([
+            'StudentClassID' => $course->ID, 'SessionDate' => '2026-08-12',
+            'StartTime' => '18:00:00', 'EndTime' => '20:00:00', 'Status' => 'scheduled', 'session_charge' => 900,
+        ]);
+        $csRes = $this->withHeaders(['Authorization' => 'Bearer ' . $teachToken])
+            ->getJson("/api/v1/class-sessions?branch_id={$this->teachingCampus->id}&start=2026-08-10&end=2026-08-16")
+            ->assertOk();
+        $csRows = $csRes->json('data') ?? $csRes->json();
+        $csRow = collect($csRows)->firstWhere('id', $partnerSession->id);
+        $this->assertNotNull($csRow);
+        $this->assertNull($csRow['session_charge'] ?? null);
+        $this->assertNull($csRow['contract_rate'] ?? null);
+        $this->assertNull($csRow['contract_rate_unit'] ?? null);
 
         $resBillingCalendar = $this->withHeaders(['Authorization' => 'Bearer ' . $this->superToken])
             ->getJson("/api/v1/student-classes?branch_id={$this->billingCampus->id}&start=2026-08-10&end=2026-08-16")

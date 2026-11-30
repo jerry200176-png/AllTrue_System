@@ -741,14 +741,16 @@ class StudentClassController extends Controller
             $ownerCampusId = (int) ($class->student->CampusID ?? 0);
             if (!empty($campusIds) && $ownerCampusId > 0 && !in_array($ownerCampusId, $campusIds, true)) {
                 foreach ([
-                    'Rate', 'Charge', 'Pay', 'Paid', 'charge', 'effective_charge', 'current_unit_price',
-                    'agreed_renewal_price', 'pricing_snapshot', 'billing_verdict', 'latest_payment_summary',
-                    'latest_payment_report_id', 'monthly_payment', 'held_lessons_amount',
-                    'payment_status', 'paid_at', 'last_paid_at',
+                    'Rate', 'Charge', 'Pay', 'Paid', 'PayDate', 'Disconunt', 'charge', 'effective_charge',
+                    'rate_per_30min', 'current_unit_price', 'current_unit_price_unit', 'current_unit_price_source',
+                    'agreed_renewal_price', 'pricing_snapshot', 'settlement_snapshot', 'billing_verdict',
+                    'latest_payment_summary', 'latest_payment_report_id', 'monthly_payment',
+                    'held_lessons_amount', 'payment_status', 'paid_at', 'last_paid_at',
                 ] as $redactedField) {
                     $class->setAttribute($redactedField, null);
                 }
-                $class->makeHidden(['pricing_snapshot']);
+                $class->makeHidden(['pricing_snapshot', 'settlement_snapshot']);
+                $class->setAttribute('charge_is_fallback', false);
                 $class->setAttribute('legacy_paid_flag_only', false);
                 $class->setAttribute('tutoring_billing_anomaly', false);
                 $class->setAttribute('tutoring_billing_anomaly_reasons', []);

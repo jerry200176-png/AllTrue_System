@@ -65,7 +65,10 @@ class ClassSessionIndexReadService
             ->limit($limit)
             ->get();
 
-        return $rows->map(fn ($row) => $this->transformRow($row))->all();
+        $role = $request->attributes->get('auth_role');
+        $authCampusIds = $role === 'super_admin' ? [] : $request->attributes->get('auth_campus_ids', []);
+
+        return $rows->map(fn ($row) => $this->transformRow($row, is_array($authCampusIds) ? $authCampusIds : []))->all();
     }
 
     public function buildQuery(Request $request)
@@ -264,8 +267,15 @@ class ClassSessionIndexReadService
         return $query;
     }
 
-    public function transformRow($row)
+    /** @param array<int, int>|null $authCampusIds */
+    public function transformRow($row, ?array $authCampusIds = null)
     {
+        if ($authCampusIds === null && app()->bound('request')) {
+            $req = request();
+            $role = $req->attributes->get('auth_role');
+            $rawCampusIds = $role === 'super_admin' ? [] : $req->attributes->get('auth_campus_ids', []);
+            $authCampusIds = is_array($rawCampusIds) ? array_map('intval', $rawCampusIds) : [];
+        }
         $row->id = (int) $row->id;
         $row->student_class_id = (int) $row->StudentClassID;
         $row->student_id = (int) $row->StudentID;
@@ -315,6 +325,11 @@ class ClassSessionIndexReadService
             ? (int) $row->sc_session_duration : null;
         $row->contract_rate_unit = isset($row->sc_rate_unit) && $row->sc_rate_unit !== null
             ? (string) $row->sc_rate_unit : null;
+        if (!empty($authCampusIds) && $row->branch_id > 0 && !in_array($row->branch_id, $authCampusIds, true)) {
+            $row->session_charge = null;
+            $row->contract_rate = null;
+            $row->contract_rate_unit = null;
+        }
         unset(
             $row->StudentClassID,
             $row->StudentID,
