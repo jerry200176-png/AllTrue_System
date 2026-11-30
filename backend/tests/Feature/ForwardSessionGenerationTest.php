@@ -150,6 +150,36 @@ class ForwardSessionGenerationTest extends TestCase
         $this->assertCount(1, $this->gen->planCourse($sc, 4, $this->today)['slots']);
     }
 
+    public function test_command_after_taipei_midnight_recognizes_yesterdays_last_lesson(): void
+    {
+        $instant = Carbon::parse('2026-07-14 03:45:00', 'Asia/Taipei');
+        $previousZone = DB::selectOne('SELECT @@session.time_zone AS zone')->zone;
+        $this->travelTo($instant);
+        try {
+            DB::statement("SET SESSION time_zone = '+00:00'");
+            DB::statement('SET SESSION timestamp = ' . $instant->timestamp);
+            $course = $this->course(remaining: 1);
+            foreach (['2026-06-29', '2026-07-06', '2026-07-13'] as $date) {
+                $this->sess($course, $date, '16:00:00', '18:00:00', 'attended');
+            }
+
+            $generated = DB::table('ClassSession')->where('StudentClassID', $course)
+                ->where('Note', '系統向前生成 #1062');
+            $this->assertSame(0, Artisan::call('sessions:generate-forward'));
+            $this->assertStringContainsString('slots_planned=1', Artisan::output());
+            $this->assertSame(0, $generated->count());
+
+            $this->assertSame(0, Artisan::call('sessions:generate-forward', ['--execute' => true]));
+            $this->assertSame(['2026-07-20'], $generated->pluck('SessionDate')->all());
+            $this->assertSame(0, Artisan::call('sessions:generate-forward', ['--execute' => true]));
+            $this->assertSame(1, $generated->count());
+        } finally {
+            DB::statement('SET SESSION timestamp = DEFAULT');
+            DB::statement('SET SESSION time_zone = ?', [$previousZone]);
+            $this->travelBack();
+        }
+    }
+
     public function test_command_dry_run_is_read_only(): void
     {
         $sc = $this->course(remaining: 4);

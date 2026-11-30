@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-11-30-digest-teaching-date
+    published_at: "2026-11-30"
+    audiences:
+      - director
+    importance: digest
+    title: 凌晨的主任日報與排課依台北日期計算
+    summary: 台北凌晨查看日報時，可看到有剩餘堂數、卻沒有未來課表的課程。
+    items:
+      - category: fixed
+        text: 夜間排課也依台北日期判斷最後一堂是否已過，符合條件的每週課程會排入下一堂。
+    source_refs:
+      - "changelog:2026-11-30:digest-teaching-date"
