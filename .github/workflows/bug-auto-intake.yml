@@ -7,6 +7,7 @@ name: Bug auto-intake (hourly)
 # Each issue also gets an area:<family> label and an advisory cross-link (config/bug_families.php).
 # L4 safety screen (#4957): the backend flags sensitive or AI-directed report text (codes only, BugSafetyScreen). A flagged
 # issue gets the `safety:review` label and no family clustering; --ack answers it with the neutral reply. Nothing auto-acts on it.
+# #4967: a candidate without `safety_reasons` (a backend that predates the screen) is unscreened, not safe: held as `unscreened`.
 # Logs carry IDs only (public repo); report text never leaves production.
 on:
   schedule:
@@ -74,7 +75,7 @@ jobs:
           json="$(printf '%s\n' "$raw" | grep -m1 '^{"candidates"' || true)"
           [ -n "$json" ] || { echo "::error::bugs:auto-intake --candidates returned no JSON (command not deployed yet?)"; exit 1; }
           # Keep only the whitelisted ID fields before anything is printed or passed on.
-          json="$(printf '%s' "$json" | jq -c '[.candidates[] | {bug_id: (.bug_id|tonumber), campus_id: (.campus_id|tonumber), severity: (.severity|tostring|ascii_downcase|gsub("[^a-z]";"")), family: ((.family // "")|tostring|ascii_downcase|gsub("[^a-z-]";"")), safety: [(.safety_reasons // [])[] | tostring | ascii_downcase | gsub("[^a-z_]";"")]}]')"
+          json="$(printf '%s' "$json" | jq -c '[.candidates[] | {bug_id: (.bug_id|tonumber), campus_id: (.campus_id|tonumber), severity: (.severity|tostring|ascii_downcase|gsub("[^a-z]";"")), family: ((.family // "")|tostring|ascii_downcase|gsub("[^a-z-]";"")), safety: (if (.safety_reasons | type) == "array" then [.safety_reasons[] | tostring | ascii_downcase | gsub("[^a-z_]";"") | if . == "" then "unscreened" else . end] else ["unscreened"] end)}]')"
           echo "json=$json" >> "$GITHUB_OUTPUT"
           echo "count=$(printf '%s' "$json" | jq 'length')" >> "$GITHUB_OUTPUT"
           echo "candidates: $(printf '%s' "$json" | jq -c '[.[].bug_id]')"
