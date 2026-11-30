@@ -265,15 +265,35 @@ class EnrollmentConfirmedAttendancePayrollTest extends TestCase
                 $this->withToken($token)->postJson($url . '/lock', ['month' => '2026-04', 'branch_id' => 1])
                     ->assertStatus(422)->assertJsonPath('anomalies.0.class_session_id', $session->id);
             }
-            $duplicate->update(['VoidedAt' => now()]);
-            $this->assertPaid($token, $teacherId);
+            $other->update(['employment_type' => 'part_time']);
+            // Either attribution can be confirmed through the director's normal attendance action.
+            DB::beginTransaction();
+            try {
+                $this->withToken($token)->deleteJson('/api/v1/attendance/' . $duplicate->id, ['void_reason' => '保留原點名'])
+                    ->assertOk()->assertJsonPath('class_session_reverted', false);
+                $this->assertPaid($token, $teacherId);
+                $this->assertSame(1, (int) $course->refresh()->UsedSessions);
+                $this->withToken($token)->postJson($url . '/lock', ['month' => '2026-04', 'branch_id' => 1])->assertOk();
+                $this->withToken($token)->getJson($url . $query)->assertOk()
+                    ->assertJsonPath('summary.lock_status', 'locked')->assertJsonPath('teachers.0.total_salary', 700);
+            } finally {
+                DB::rollBack();
+            }
+            $original = StudentSignIn::where('ClassSessionID', $session->id)->where('TeacherID', $teacherId)->firstOrFail();
+            $this->withToken($token)->deleteJson('/api/v1/attendance/' . $original->id, ['void_reason' => '主任核對授課歸屬'])
+                ->assertOk()->assertJsonPath('session_reversed', false)->assertJsonPath('class_session_reverted', false);
+            $this->assertTrue((bool) $duplicate->refresh()->SessionDeducted);
+            $this->assertSame(1, (int) $course->refresh()->UsedSessions);
+            $this->assertPaid($token, $other->id);
+            $this->withToken($token)->getJson($url . $query)->assertOk()->assertJsonPath('summary.anomaly_count', 0);
 
             // Reintroduce the anomaly as the lock transaction acquires the month row.
+            $original->refresh();
             $restored = false;
-            DB::listen(function ($event) use ($duplicate, &$restored) {
+            DB::listen(function ($event) use ($original, &$restored) {
                 if (!$restored && str_contains($event->sql, 'payroll_month_status') && str_contains(strtolower($event->sql), 'for update')) {
                     $restored = true;
-                    $duplicate->update(['VoidedAt' => null]);
+                    $original->update(['VoidedAt' => null]);
                 }
             });
             $lock = $this->withToken($token)->postJson($url . '/lock', ['month' => '2026-04', 'branch_id' => 1]);

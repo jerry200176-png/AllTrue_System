@@ -1029,11 +1029,41 @@ class AttendanceController extends Controller
 
         try {
             DB::transaction(function () use ($signin, $authUser, $voidReason, &$sessionReversed, &$classSessionReverted) {
+                $session = $signin->ClassSessionID
+                    ? ClassSession::whereKey($signin->ClassSessionID)->lockForUpdate()->first()
+                    : null;
+                $signin = StudentSignIn::whereKey($signin->id)->whereNull('VoidedAt')->lockForUpdate()->first();
+                if (!$signin) {
+                    return;
+                }
                 // ① Soft-delete
                 $signin->VoidedAt        = now();
                 $signin->VoidedByUserID  = $authUser?->id;
                 $signin->VoidReason      = $voidReason;
                 $signin->save();
+
+                // Legacy duplicate sign-ins can share a single lesson debit. Keep it with the surviving attendance.
+                if ($session && (int) $session->StudentClassID === (int) $signin->StudentClassID
+                    && AttendanceStatus::isDeductible((string) $signin->Status)
+                    && in_array($session->Status, ['attended', 'completed', 'late'], true)) {
+                    $survivors = StudentSignIn::where('ClassSessionID', $session->id)
+                        ->where('StudentClassID', $signin->StudentClassID)->where('StudentID', $signin->StudentID)
+                        ->where('CampusID', $signin->CampusID)->whereNull('VoidedAt')
+                        ->whereIn('Status', AttendanceStatus::deductibleCodes())->orderBy('id')->lockForUpdate()->get();
+                    if ($survivors->isNotEmpty()) {
+                        $survivor = $survivors->first();
+                        if ($signin->SessionDeducted && !$survivors->contains('SessionDeducted', true)) {
+                            $survivor->SessionDeducted = true;
+                            $survivor->save();
+                        }
+                        $statuses = $survivors->map(fn ($row) => AttendanceStatus::sessionStatus($row->Status))->unique();
+                        if ($statuses->count() === 1 && !($session->Status === 'completed' && $statuses->first() === 'attended')) {
+                            $session->Status = $statuses->first();
+                            $session->save();
+                        }
+                        return;
+                    }
+                }
 
                 // ② 若已扣堂，沖回堂數
                 $wasPaused = $signin->StudentClassID && (int) StudentClass::where('ID', $signin->StudentClassID)->value('Stop') === 1;
@@ -1055,7 +1085,6 @@ class AttendanceController extends Controller
 
                 // ③ 若 ClassSession 為出勤狀態，退回 scheduled
                 if ($signin->ClassSessionID) {
-                    $session = ClassSession::find($signin->ClassSessionID);
                     // in-app #512: a lesson marked 'completed' (taught, no sign-in) that this sign-in debited has no
                     // basis left once the debit is reversed. A 'completed' lesson nobody debited stays as it was.
                     $stillSignedIn = StudentSignIn::where('ClassSessionID', $signin->ClassSessionID)->whereNull('VoidedAt')->exists();
