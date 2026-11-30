@@ -403,6 +403,7 @@ class TeachingCampusRfidSwipeTest extends TestCase
 
     public function test_swipe_photo_succeeds_for_accepted_partner_swipe_and_rejects_unswiped(): void
     {
+        \Illuminate\Support\Facades\Storage::fake('local');
         $student = $this->makeStudent($this->billingCampus, 'CARD-P3-PHOTO');
         $partnerCourse = $this->makeCourse($student, $this->partnerCampus->id);
         $this->makeSession($partnerCourse, '18:00:00', '20:00:00');
