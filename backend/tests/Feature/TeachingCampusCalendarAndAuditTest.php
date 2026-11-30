@@ -116,6 +116,13 @@ class TeachingCampusCalendarAndAuditTest extends TestCase
         $this->assertNotContains($partnerSession->id, array_column($billingRows, 'id'));
         $matched = collect($teachingRows)->firstWhere('id', $partnerSession->id);
         $this->assertSame($this->teachingCampus->id, $matched['teaching_campus_id'] ?? null);
+
+        // Explicit contract-detail load (`student_class_id`) preserves billing-campus access to partner sessions.
+        $detailRes = $this->withHeaders($headers)
+            ->getJson("/api/v1/class-sessions?branch_id={$this->billingCampus->id}&student_class_id={$partnerCourse->ID}")
+            ->assertOk();
+        $detailRows = $detailRes->json('data') ?? $detailRes->json();
+        $this->assertContains($partnerSession->id, array_column($detailRows, 'id'));
     }
 
     public function test_nightly_audit_command_passes_when_clean_and_reports_all_four_violations(): void
