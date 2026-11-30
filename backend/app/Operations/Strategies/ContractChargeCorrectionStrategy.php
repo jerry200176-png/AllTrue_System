@@ -88,7 +88,7 @@ final class ContractChargeCorrectionStrategy
                 if (DB::table('StudentClass')->where('ID', $id)->where('Charge', $from)->update(['Charge' => $to]) !== 1) {
                     throw new RuntimeException("contract_charge_update_{$id}");
                 }
-                $this->audit((int) $id, $from, $to, (string) $snapshot['reference'], (string) ($context['operation_id'] ?? ''));
+                $this->audit((int) $id, $from, $to, (string) $snapshot['reference'], (string) ($context['operation_id'] ?? ''), '', $snapshot['lesson_digest'] ?? null);
             }
 
             return ['ok' => true, 'updated' => count($manifest), 'snapshot' => $snapshot];
@@ -122,7 +122,7 @@ final class ContractChargeCorrectionStrategy
         $reverse = array_map(fn (array $m): array => [$m[1], $m[0], $m[2]], $manifest);
         $reference = (string) ($snapshot['reference'] ?? '');
 
-        return DB::transaction(function () use ($manifest, $reverse, $reference, $context): array {
+        return DB::transaction(function () use ($manifest, $reverse, $reference, $context, $snapshot): array {
             $ids = array_keys($manifest);
             sort($ids);
             DB::table('StudentClass')->whereIn('ID', $ids)->orderBy('ID')->lockForUpdate()->get(['ID']);
@@ -134,7 +134,7 @@ final class ContractChargeCorrectionStrategy
             }
             foreach ($reverse as $id => [$from, $to, $_]) {
                 DB::table('StudentClass')->where('ID', $id)->where('Charge', $from)->update(['Charge' => $to]);
-                $this->audit((int) $id, $from, $to, $reference, (string) ($context['operation_id'] ?? ''), '.rollback');
+                $this->audit((int) $id, $from, $to, $reference, (string) ($context['operation_id'] ?? ''), '.rollback', $snapshot['lesson_digest'] ?? null);
             }
 
             return ['ok' => true, 'restored' => count($reverse)];
@@ -204,6 +204,18 @@ final class ContractChargeCorrectionStrategy
                     $errors[] = 'course_5153_hourly_evidence_changed';
                 }
                 $lessonEvidence = ['lesson_digest' => hash('sha256', $lessons->toJson()), 'scheduled_minutes' => (int) ($lessons->sum('seconds') / 60)];
+                if ($charge === 13200) {
+                    $audit = DB::table('security_audit_events')->whereIn('event_type', ['pop.contract_charge_correction', 'pop.contract_charge_correction.rollback'])
+                        ->where('subject_ref', SecurityAuditEvent::ref('student_class', $id))->where('outcome', 'success')
+                        ->orderByDesc('id')->first(['event_type', 'metadata']);
+                    $receipt = json_decode($audit->metadata ?? '{}', true);
+                    if (($audit->event_type ?? null) !== 'pop.contract_charge_correction'
+                        || ($receipt['reason_code'] ?? null) !== 'repair-contract-charge-5153-20261130'
+                        || ($receipt['old_charge'] ?? null) !== 13500 || ($receipt['new_charge'] ?? null) !== 13200
+                        || ($receipt['reason_hash'] ?? null) !== $lessonEvidence['lesson_digest']) {
+                        $errors[] = 'course_5153_repair_receipt_mismatch';
+                    }
+                }
             } elseif ($sessionCharges > 0) $errors[] = "course_{$id}_session_charge_adjustments";
             $out[$id] = $lessonEvidence + ['state' => $charge === $from ? 'before' : ($charge === $to ? 'after' : 'drift'),
                 'charge' => $charge, 'charge_target' => [$from, $to], 'rate_times_quantity' => $base,
@@ -216,13 +228,13 @@ final class ContractChargeCorrectionStrategy
         return $out;
     }
 
-    private function audit(int $id, int $from, int $to, string $reference, string $operationId, string $suffix = ''): void
+    private function audit(int $id, int $from, int $to, string $reference, string $operationId, string $suffix = '', ?string $lessonDigest = null): void
     {
         $correlationId = (string) Str::uuid();
         $campusId = DB::table('Student')->where('id', DB::table('StudentClass')->where('ID', $id)->value('StudentID'))->value('CampusID');
         SecurityAuditEvent::append('pop.contract_charge_correction' . $suffix, 'success', ['campus_id' => $campusId === null ? null : (int) $campusId,
             'actor_type' => 'pop-runner', 'subject_type' => 'student_class', 'subject_id' => $id, 'correlation_id' => $correlationId],
-            ['reason_code' => $reference, 'old_charge' => $from, 'new_charge' => $to, 'operation_id' => $operationId,
+            ['reason_code' => $reference, 'old_charge' => $from, 'new_charge' => $to, 'pop_operation_id' => $operationId, 'reason_hash' => $lessonDigest,
                 'outcome' => 'success'], true);
         if (!DB::table('security_audit_events')->where('correlation_id', $correlationId)->exists()) {
             throw new RuntimeException('contract_charge_audit_not_persisted');

@@ -532,6 +532,14 @@ final class PopOperationService
             return $existing;
         }
         $plan = $this->safePlan($entry, $parameters, (string) $request->id);
+        if ($phase === 'execute' && $this->isExactContractChargeCorrection($entry)
+            && in_array($parameters['decision_reference'] ?? null, ['repair-contract-charge-5153-20261130', 'rollback-contract-charge-5153-20261130'], true)) {
+            $reviewed = $this->existing($request, 'dry-run')['plan']['digest'] ?? null;
+            if (!$reviewed || $reviewed !== ($plan['digest'] ?? null)) {
+                $plan['ok'] = false;
+                $plan['errors'][] = 'course_5153_approved_dry_run_changed';
+            }
+        }
         // After a successful execute, later drift (new work arriving) must not make the repair unverifiable or un-rollbackable.
         $executed = in_array($phase, ['verify', 'rollback'], true) && (DB::table('pop_execution_records')
             ->where('operation_id', $request->id)->where('phase', 'execute')->where('result', 'succeeded')->exists()
