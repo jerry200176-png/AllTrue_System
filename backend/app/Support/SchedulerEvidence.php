@@ -58,6 +58,7 @@ final class SchedulerEvidence
         'learning-records-void-stale-leave' => ['command' => 'learning-records:void-stale-leave', 'time' => '03:55'],
         'bugs-verify-reproductions' => ['command' => 'bugs:verify-reproductions --json', 'time' => '04:00'],
         'ops-business-digest' => ['command' => 'ops:business-digest', 'time' => '04:10'],
+        'teaching-campus-audit' => ['command' => 'teaching-campus:audit --json --fail-on-findings', 'time' => '04:20'],
         'bindings-cleanup-orphans' => ['command' => 'bindings:cleanup-orphans', 'time' => '04:30'],
         'grade-promotion-scheduled-preview' => [
             'command' => 'grade-promotion:scheduled-preview',

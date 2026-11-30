@@ -174,4 +174,46 @@ class TeachingCampusCalendarAndAuditTest extends TestCase
         $this->assertSame([$brokenCourse->ID], $report['teacher_unbound_at_teaching_campus']['ids']);
         $this->assertSame([$doubleSession->id], $report['double_payroll_sessions']['ids']);
     }
+
+    public function test_calendar_course_index_and_nightly_scheduler_align_with_teaching_campus(): void
+    {
+        $student = Student::create(['name' => '行事曆模板學生', 'CampusID' => $this->billingCampus->id, 'ClassID' => 1, 'enable' => 1]);
+        $course = StudentClass::create([
+            'StudentID' => $student->id, 'GradeID' => 1, 'SubjectID' => 1, 'TeacherID' => $this->teacher->id,
+            'by1' => 0, 'TotalHours' => 2, 'StartDate' => '2026-08-01', 'Stop' => 0,
+            'SessionCount' => 4, 'RemainingSessions' => 4, 'ScheduleMode' => 'monthly', 'room_id' => null,
+        ]);
+        $course->forceFill(['teaching_campus_id' => $this->teachingCampus->id])->save();
+
+        // Teaching-campus director sees the roomless partner course when querying branch_id=teachingCampus;
+        // billing-campus query branch_id=billingCampus does NOT return it (preventing ghost template occurrences).
+        $teachingDirector = User::create([
+            'LoginName' => 'dir-teach-p5@example.com', 'PSW' => 'x', 'Name' => '中平主任', 'type' => 'A',
+            'phone' => '0912345614', 'MustChangePassword' => false,
+        ]);
+        UserCampus::create(['UserID' => $teachingDirector->id, 'CampusID' => $this->teachingCampus->id, 'Admin' => 1, 'Approved' => 1]);
+        $teachToken = bin2hex(random_bytes(16));
+        AuthToken::create(['user_id' => $teachingDirector->id, 'token' => $teachToken, 'expires_at' => now()->addDay()]);
+
+        $resTeaching = $this->withHeaders(['Authorization' => 'Bearer ' . $teachToken])
+            ->getJson("/api/v1/student-classes?branch_id={$this->teachingCampus->id}")
+            ->assertOk();
+        $teachingRows = $resTeaching->json('data') ?? $resTeaching->json();
+        $this->assertContains($course->ID, array_column($teachingRows, 'ID'));
+
+        $resBilling = $this->withHeaders(['Authorization' => 'Bearer ' . $this->superToken])
+            ->getJson("/api/v1/student-classes?branch_id={$this->billingCampus->id}")
+            ->assertOk();
+        $billingRows = $resBilling->json('data') ?? $resBilling->json();
+        $this->assertNotContains($course->ID, array_column($billingRows, 'ID'));
+
+        // Nightly audit job is registered in SchedulerEvidence and Kernel schedule.
+        $this->assertArrayHasKey('teaching-campus-audit', \App\Support\SchedulerEvidence::jobs());
+        $events = app(\Illuminate\Console\Scheduling\Schedule::class)->events();
+        $commands = array_map(fn ($e) => (string) $e->command, $events);
+        $this->assertTrue(
+            collect($commands)->contains(fn ($c) => str_contains($c, 'teaching-campus:audit')),
+            'teaching-campus:audit must be scheduled in Console Kernel'
+        );
+    }
 }
