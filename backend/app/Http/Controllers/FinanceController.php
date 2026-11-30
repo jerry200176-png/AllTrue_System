@@ -1104,7 +1104,7 @@ class FinanceController extends Controller
             ]);
 
             return response()->json(['ok' => true, 'status' => 'locked']);
-        });
+        }, 3);
     }
 
     /**
