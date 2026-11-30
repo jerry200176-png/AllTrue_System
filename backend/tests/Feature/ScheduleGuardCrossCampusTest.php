@@ -18,6 +18,16 @@ class ScheduleGuardCrossCampusTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_guard_scopes_student_campus_only_to_courses_without_an_explicit_teaching_campus(): void
+    {
+        $source = file_get_contents(app_path('Services/ScheduleGuardService.php'));
+        // Locked queries use disjoint indexed reads instead of COALESCE.
+        $paired = "->where('st.CampusID', ".'$branchId'.")->whereNull('sc.teaching_campus_id')";
+        $remaining = str_replace($paired, '', $source, $count);
+        $this->assertSame(1, $count);
+        $this->assertStringNotContainsString('st.campusid', strtolower($remaining));
+    }
+
     public function test_a_future_lesson_at_another_campus_blocks_an_overlapping_lesson(): void
     {
         $teacher = $this->teacher();
@@ -36,6 +46,120 @@ class ScheduleGuardCrossCampusTest extends TestCase
 
         // Back to back is fine.
         $this->assertSame([], $guard->validateCourseOccurrence($mine, 1, $date, '20:00', '22:00'));
+    }
+
+    public function test_partner_lesson_occupies_only_the_teaching_campus_on_preview_and_locked_reads(): void
+    {
+        $teacher = $this->teacher();
+        foreach ([11, 13] as $campusId) {
+            UserCampus::create(['CampusID' => $campusId, 'UserID' => $teacher, 'Admin' => 0, 'Approved' => 1]);
+        }
+        $course = $this->course($teacher, 11, '跨校生', extra: ['teaching_campus_id' => 13]);
+        $date = Carbon::today()->addDays(7)->toDateString();
+        $this->lesson($course, $date, '18:00', '20:00');
+        $guard = app(ScheduleGuardService::class);
+
+        foreach ([false, true] as $lock) {
+            $atTeachingCampus = $guard->buildTeacherDateOccupancyEntries($teacher, 13, $date, lock: $lock);
+            $atBillingCampus = $guard->buildTeacherDateOccupancyEntries($teacher, 11, $date, lock: $lock);
+            $this->assertSame([(int) $course->ID], array_column($atTeachingCampus, 'source_id'));
+            $this->assertSame([], $atBillingCampus);
+        }
+    }
+
+    public function test_partner_weekly_slot_uses_teaching_campus_for_local_capacity_and_other_campus_conflict(): void
+    {
+        $teacher = $this->teacher();
+        $partnerCourse = $this->course($teacher, 1, '跨校生', extra: [
+            'teaching_campus_id' => 2, 'week' => 7, 'time' => '10:00',
+        ]);
+        $guard = app(ScheduleGuardService::class);
+        $proposal = [
+            'teacher_id' => $teacher, 'class_type' => 'one_on_one',
+            'start_date' => Carbon::today()->toDateString(),
+            'slots' => [['day_of_week' => 7, 'start_time' => '10:00', 'end_time' => '12:00']],
+        ];
+
+        $same = $guard->validateRecurringCourse($proposal + ['branch_id' => 2]);
+        $this->assertContains('teacher_capacity', array_column($same, 'type'));
+        $this->assertNotContains('cross_campus', array_column($same, 'type'));
+
+        $other = $guard->validateRecurringCourse($proposal + ['branch_id' => 1]);
+        $this->assertSame(['cross_campus'], array_column($other, 'type'));
+        $this->assertSame($partnerCourse->teachingCampusId(), $other[0]['campus_id']);
+    }
+
+    public function test_weekly_room_counts_other_teachers_at_the_partner_campus(): void
+    {
+        $roomId = DB::table('rooms')->insertGetId(['campus_id' => 2, 'name' => 'Shared room',
+            'capacity' => 3, 'is_active' => true, 'created_at' => now(), 'updated_at' => now()]);
+        $this->course($this->teacher(), 1, '他班學生', extra: [
+            'teaching_campus_id' => 2, 'week' => 7, 'time' => '10:00', 'room_id' => $roomId,
+        ]);
+        $proposal = ['teacher_id' => $this->teacher('second-room@example.test'), 'branch_id' => 2, 'room_id' => $roomId,
+            'slots' => [['day_of_week' => 7, 'start_time' => '10:00', 'end_time' => '12:00']]];
+        $guard = app(ScheduleGuardService::class);
+        $conflicts = $guard->validateRecurringCourse($proposal);
+        $this->assertSame(['room_capacity'], array_column($conflicts, 'type'));
+        $this->assertSame(1, $conflicts[0]['current_students']);
+        $this->assertStringNotContainsString('他班學生', json_encode($conflicts, JSON_UNESCAPED_UNICODE));
+        $proposal['slots'][0] = ['day_of_week' => 7, 'start_time' => '12:00', 'end_time' => '14:00'];
+        $this->assertSame([], $guard->validateRecurringCourse($proposal));
+    }
+
+    public function test_weekly_room_conflict_names_the_other_teachers_one_off_date(): void
+    {
+        $date = Carbon::today()->next(Carbon::SUNDAY);
+        $roomId = DB::table('rooms')->insertGetId(['campus_id' => 2, 'name' => 'Shared room',
+            'capacity' => 3, 'is_active' => true, 'created_at' => now(), 'updated_at' => now()]);
+        $course = $this->course($this->teacher(), 1, '別班', extra: ['teaching_campus_id' => 2, 'room_id' => $roomId]);
+        $this->lesson($course, $date->toDateString(), '10:00', '12:00');
+        $proposal = ['teacher_id' => $this->teacher('weekly-room@example.test'), 'branch_id' => 2,
+            'room_id' => $roomId, 'slots' => [['day_of_week' => 7, 'start_time' => '10:00', 'end_time' => '12:00']]];
+        $guard = app(ScheduleGuardService::class);
+        $conflicts = $guard->validateRecurringCourse($proposal);
+        $this->assertSame(['room_capacity'], array_column($conflicts, 'type'));
+        $this->assertStringContainsString($date->format('n/j'), $conflicts[0]['message']);
+        $this->assertStringNotContainsString('每週', $conflicts[0]['message']);
+        $this->assertSame([], $guard->validateRecurringCourse($proposal + ['start_date' => $date->addDay()->toDateString()]));
+    }
+
+    public function test_room_does_not_pool_weekly_classes_from_separate_contract_windows(): void
+    {
+        $sunday = Carbon::today()->next(Carbon::SUNDAY);
+        $roomId = DB::table('rooms')->insertGetId(['campus_id' => 2, 'name' => 'Four seats',
+            'capacity' => 4, 'is_active' => true, 'created_at' => now(), 'updated_at' => now()]);
+        $weekly = ['teaching_campus_id' => 2, 'week' => 7, 'time' => '10:00',
+            'ScheduleMode' => 'date', 'room_id' => $roomId];
+        $this->course($this->teacher(), 1, '第一班', extra: $weekly + [
+            'StartDate' => $sunday->toDateString(), 'EndDate' => $sunday->toDateString(),
+        ]);
+        $later = $this->course($this->teacher('later@example.test'), 1, '第二班', extra: $weekly + [
+            'StartDate' => $sunday->copy()->addWeek()->toDateString(),
+        ]);
+        $proposal = ['teacher_id' => $this->teacher('proposed@example.test'), 'branch_id' => 2,
+            'room_id' => $roomId, 'slots' => [['day_of_week' => 7, 'start_time' => '10:00', 'end_time' => '12:00']]];
+        $guard = app(ScheduleGuardService::class);
+        $this->assertSame([], $guard->validateRecurringCourse($proposal));
+        $later->update(['StartDate' => $sunday->toDateString()]);
+        $conflicts = $guard->validateRecurringCourse($proposal);
+        $this->assertSame(['room_capacity'], array_column($conflicts, 'type'));
+        $this->assertStringContainsString($sunday->format('n/j'), $conflicts[0]['message']);
+    }
+
+    public function test_locked_lesson_check_uses_the_latest_teaching_campus_after_a_course_move(): void
+    {
+        $teacher = $this->teacher();
+        $moving = $this->course($teacher, 1, '轉校生');
+        $stale = $moving->fresh();
+        $date = Carbon::today()->addWeek()->toDateString();
+        $this->lesson($this->course($teacher, 2, '原校生'), $date, '18:00', '20:00');
+        $moving->forceFill(['teaching_campus_id' => 2])->save();
+        $guard = app(ScheduleGuardService::class);
+
+        $this->assertSame(['cross_campus'], array_column($guard->validateCourseOccurrence($stale, 1, $date, '18:00', '20:00'), 'type'));
+        $this->assertSame(['teacher_capacity'], array_column($guard->validateCourseOccurrence($moving, 1, $date, '18:00', '20:00'), 'type'));
+        $this->assertSame(['teacher_capacity'], array_column($guard->validateCourseOccurrence($stale, 1, $date, '18:00', '20:00', true), 'type'));
     }
 
     public function test_freed_or_past_lessons_never_block(): void
@@ -137,6 +261,25 @@ class ScheduleGuardCrossCampusTest extends TestCase
         $message = (string) $conflicts[0]['message'];
         $this->assertStringStartsWith($first->format('n/j') . '，從 ' . $weeklyFrom->format('n/j') . ' 起每週日 10:00–12:00 老師', $message);
         $this->assertStringContainsString('（到 ' . $end->format('n/j') . '）', $message);
+    }
+
+    public function test_weekly_room_counts_one_teacher_for_a_substituted_lesson(): void
+    {
+        $owner = $this->teacher();
+        $sub = $this->teacher('sub-room@example.test');
+        $new = $this->teacher('new-room@example.test');
+        $date = Carbon::today()->next(Carbon::SUNDAY)->toDateString();
+        $roomId = DB::table('rooms')->insertGetId(['campus_id' => 2, 'name' => 'Four seats', 'capacity' => 4, 'is_active' => true]);
+        $course = $this->course($owner, 1, '原班', extra: ['teaching_campus_id' => 2, 'room_id' => $roomId, 'week' => 7, 'time' => '17:00']);
+        $this->lesson($course, $date, '17:00', '19:00');
+        $row = ['student_id' => $course->StudentID, 'student_course_id' => $course->ID, 'teacher_id' => $owner,
+            'branch_id' => 2, 'schedule_date' => $date, 'day_of_week' => 7, 'start_time' => '17:00', 'end_time' => '19:00',
+            'class_type' => 'one_on_one', 'status' => 'scheduled', 'type' => 'normal', 'deduction' => 0];
+        $anchor = DB::table('schedules')->insertGetId($row);
+        DB::table('schedules')->insert(array_replace($row, ['teacher_id' => $sub, 'original_schedule_id' => $anchor]));
+        $proposal = ['teacher_id' => $new, 'branch_id' => 2, 'room_id' => $roomId,
+            'slots' => [['day_of_week' => 7, 'start_time' => '17:00', 'end_time' => '19:00']]];
+        $this->assertSame([], app(ScheduleGuardService::class)->validateRecurringCourse($proposal));
     }
 
     public function test_a_substituted_away_lesson_frees_the_contract_teacher_but_busies_the_substitute(): void

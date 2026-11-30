@@ -393,6 +393,7 @@ class AvailabilityCapacityTest extends TestCase
     public function test_moved_back_lesson_stays_busy_and_stopped_planned_row_is_free(): void
     {
         $teacher = $this->createTeacher('teacher-moveback@example.com');
+        $this->travelTo(\Carbon\Carbon::parse('2026-05-19 09:00'));
         $date = '2026-05-20';
         $sched = fn (int $courseId, int $studentId, string $start, string $status) => \Illuminate\Support\Facades\DB::table('schedules')->insertGetId([
             'student_id' => $studentId, 'teacher_id' => $teacher->id, 'subject' => '數學', 'day_of_week' => 3,
@@ -406,6 +407,14 @@ class AvailabilityCapacityTest extends TestCase
         ClassSession::create(['StudentClassID' => $back->ID, 'SessionDate' => $date, 'StartTime' => '10:00:00', 'EndTime' => '11:00:00', 'Status' => 'scheduled']);
         $sched($back->ID, $back->StudentID, '10:00', 'rescheduled');
         $sched($back->ID, $back->StudentID, '10:00', 'scheduled');
+
+        $guard = app(\App\Services\ScheduleGuardService::class);
+        $payload = ['teacher_id' => $teacher->id, 'branch_id' => 1, 'class_type' => 'one_on_one',
+            'start_time' => '10:00', 'end_time' => '11:00', 'schedule_date' => $date];
+        $weekly = $payload + ['start_date' => $date, 'end_date' => $date,
+            'slots' => [['day_of_week' => 3, 'start_time' => '10:00', 'end_time' => '11:00']]];
+        $this->assertSame('teacher_capacity', $guard->validateScheduleOccurrence($payload)[0]['type'] ?? null);
+        $this->assertSame('teacher_capacity', $guard->validateRecurringCourse($weekly)[0]['type'] ?? null);
 
         // A planned (schedules) row of a stopped course: free.
         $stopped = $this->createStudentClass($this->createStudent('stoppedplan')->id, $teacher->id, 'one_on_one');
@@ -421,6 +430,11 @@ class AvailabilityCapacityTest extends TestCase
         $svc = app(\App\Services\SubstituteService::class);
         $this->assertCount(1, $svc->detectCrossCampusConflict($teacher->id, $date, '10:00', '11:00'));
         $this->assertSame([], $svc->detectCrossCampusConflict($teacher->id, $date, '14:00', '15:00'));
+
+        // A later leave releases the same slot again, even with the older scheduled row still present.
+        $sched($back->ID, $back->StudentID, '10:00', 'leave');
+        $this->assertSame([], $guard->validateScheduleOccurrence($payload));
+        $this->assertSame([], $guard->validateRecurringCourse($weekly));
     }
 
     public function test_availability_live_row_rules_add_at_most_one_query(): void
