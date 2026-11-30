@@ -453,7 +453,7 @@ final class ContractRenewal
         [$rate, $rateUnit] = $this->purchaseBatchRate($studentClass);
         if (isset($data['price_per_session'])) {
             $override = (float) $data['price_per_session'];
-            if ($reason = $this->priceOverrideRefusal($studentClass, (string) $studentClass->ClassType, $rate, $rateUnit, $override, $sessions)) {
+            if ($reason = $this->priceOverrideRefusal($studentClass, (string) $studentClass->ClassType, $rate, $rateUnit)) {
                 $blockers[] = ['code' => 'invalid_session_price', 'message' => $reason];
             } else {
                 $rate = $override;
@@ -469,11 +469,16 @@ final class ContractRenewal
                 // Billed hours = the lessons the batch will actually create (#4344), planned from the real start; until a
                 // start date is chosen (a blocker anyway) the hours stay 0.
                 $totalHours = $plan !== null ? $this->plannedBatchHours($studentClass, (string) $plan['start'], $sessions, $slots, $globalDur) : 0;
-                $charge = (int) round($rate * $totalHours);
+                $charge = round($rate * $totalHours);
             } else {
                 $totalHours = (int) round(($sessions * $globalDur) / 60);
-                $charge = (int) round($rate * $sessions);
+                $charge = round($rate * $sessions);
             }
+        }
+
+        if ($charge > 2147483647) {
+            $blockers[] = ['code' => 'charge_overflow', 'message' => '續課總額超出可儲存的金額。'];
+            $charge = 0;
         }
 
         // Same start purchaseBatch() writes as the new course's StartDate.
@@ -517,7 +522,7 @@ final class ContractRenewal
             'start_date' => $planStart,
             'end_date' => $schedule['last_session_date'],
             'charge' => ($discountSnapshot = app(TransactionDiscountCalculator::class)->calculate(
-                max(0, $charge), $data['discount'] ?? null,
+                max(0, (int) $charge), $data['discount'] ?? null,
                 $actorId, $role
             ))['final_amount'],
             'paid' => 0,
@@ -537,13 +542,10 @@ final class ContractRenewal
         ];
     }
 
-    private function priceOverrideRefusal(StudentClass $course, string $classType, float $rate, string $unit, float $override, int $sessions): ?string
+    private function priceOverrideRefusal(StudentClass $course, string $classType, float $rate, string $unit): ?string
     {
         if ($unit !== 'session' || $rate <= 0 || $course->PackageID || $classType === 'tutoring') {
             return '這門課目前不能在續課時更改單堂費用。';
-        }
-        if (round($override * $sessions) > 2147483647) {
-            return '單堂費用乘以續課堂數超出可儲存的金額。';
         }
         return null;
     }
@@ -558,7 +560,7 @@ final class ContractRenewal
             }
         }
 
-        $agreedRate = $course->agreedRenewalPrice();
+        $agreedRate = $course->agreed_renewal_price;
         return [(float) ($agreedRate ?? $course->Rate), (string) ($course->rate_unit ?? 'session'), $agreedRate !== null];
     }
 
@@ -816,7 +818,7 @@ final class ContractRenewal
             $globalDur = (int) ($studentClass->SessionDuration ?? 120);
 
             if ($pricePerSession !== null) {
-                if ($reason = $this->priceOverrideRefusal($studentClass, $newClassType, $rate, $rateUnit, $pricePerSession, $sessions)) {
+                if ($reason = $this->priceOverrideRefusal($studentClass, $newClassType, $rate, $rateUnit)) {
                     return $this->reply(['message' => $reason], 422);
                 }
                 $rate = $pricePerSession;
@@ -828,14 +830,18 @@ final class ContractRenewal
                 $totalHours = $this->plannedBatchHours(
                     $studentClass, $planStart, $sessions, ContractSessionSchedule::resolveScheduleSlotsForRebuild($studentClass), $globalDur
                 );
-                $charge = (int) round($rate * $totalHours);
+                $charge = round($rate * $totalHours);
             } else {
                 $totalHours = (int) ($studentClass->SessionDuration ? round(($sessions * $globalDur) / 60) : ($studentClass->TotalHours ?? 0));
-                $charge = (int) round($rate * $sessions);
+                $charge = round($rate * $sessions);
+            }
+
+            if ($charge > 2147483647) {
+                return $this->reply(['message' => '續課總額超出可儲存的金額。'], 422);
             }
 
             $discountSnapshot = app(TransactionDiscountCalculator::class)->calculate(
-                max(0, $charge), $discountInput, $actorId, $actorRole
+                max(0, (int) $charge), $discountInput, $actorId, $actorRole
             );
             if ($rateUnit === 'session' && ($agreedRate || $pricePerSession !== null)) {
                 $discountSnapshot['agreed_session_rate'] = $rate;
@@ -899,7 +905,7 @@ final class ContractRenewal
             }
             $newCourse = $this->createCourseRecord($newPayload);
             if (isset($discountSnapshot['agreed_session_rate'])) {
-                $discountSnapshot['stored_session_rate'] = (float) StudentClass::whereKey($newCourse->getKey())->value('Rate');
+                $newCourse->agreed_renewal_price = $rate;
             }
             $newCourse->initializePricingSnapshot($discountSnapshot);
             $this->carryTeachingCampus($studentClass, $newCourse);

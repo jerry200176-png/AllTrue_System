@@ -129,6 +129,9 @@ class StudentClass extends Model
     protected static function booted(): void
     {
         static::saving(function (StudentClass $course): void {
+            if ($course->exists && $course->agreed_renewal_price !== null && $course->isDirty(['Rate', 'rate_unit'])) {
+                $course->agreed_renewal_price = null;
+            }
             if ($course->exists && $course->isDirty('pricing_snapshot') && !$course->allowPricingSnapshotInitialization) {
                 throw new \LogicException('pricing_snapshot is immutable');
             }
@@ -240,18 +243,6 @@ class StudentClass extends Model
         $reason = $id > 0 ? DB::table('StudentClass')->where('ID', $id)->lockForUpdate()->value('closed_reason') : null;
 
         return in_array($reason, self::TERMINAL_MONEY_CLOSURES, true) ? $reason : null;
-    }
-
-    /** Use the exact agreed price while the legacy FLOAT field still holds the original batch rate. */
-    public function agreedRenewalPrice(): ?float
-    {
-        $snapshot = $this->pricing_snapshot;
-        if ($this->rate_unit !== 'session' || !isset($snapshot['agreed_session_rate'], $snapshot['stored_session_rate'])
-            || (float) $this->Rate !== (float) $snapshot['stored_session_rate']) {
-            return null;
-        }
-
-        return (float) $snapshot['agreed_session_rate'];
     }
 
     /** Initialize the immutable snapshot exactly once, immediately after creation. */

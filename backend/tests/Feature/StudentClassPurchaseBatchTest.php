@@ -180,7 +180,18 @@ class StudentClassPurchaseBatchTest extends TestCase
             ['sessions' => 1, 'start_date' => '2026-08-03'])->assertCreated();
         $this->assertEquals(1000, StudentClass::findOrFail($second->json('new_course.id'))->Charge);
         $batch->update(['Rate' => 1100]);
-        $this->assertNull($batch->fresh()->agreedRenewalPrice());
+        $batch->update(['Rate' => 1000.5]);
+        $this->assertNull($batch->fresh()->agreed_renewal_price);
+    }
+
+    public function test_inherited_price_cannot_overflow_the_new_batch_charge(): void
+    {
+        [$token, $source] = $this->hourlySource(['rate_unit' => 'session', 'Rate' => 5000000]);
+        $base = "/api/v1/student-classes/{$source->ID}";
+        $payload = ['sessions' => 500, 'start_date' => '2026-06-01'];
+        $this->withToken($token)->postJson("$base/renewal-preview", $payload + ['mode' => 'purchase_batch'])->assertUnprocessable();
+        $this->withToken($token)->postJson("$base/purchase-batch", $payload)->assertUnprocessable();
+        $this->assertSame(1, StudentClass::where('StudentID', $source->StudentID)->count());
     }
 
     public function test_effective_hourly_agreement_rejects_a_per_lesson_price(): void
