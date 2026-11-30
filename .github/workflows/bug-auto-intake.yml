@@ -75,7 +75,7 @@ jobs:
           json="$(printf '%s\n' "$raw" | grep -m1 '^{"candidates"' || true)"
           [ -n "$json" ] || { echo "::error::bugs:auto-intake --candidates returned no JSON (command not deployed yet?)"; exit 1; }
           # Keep only the whitelisted ID fields before anything is printed or passed on.
-          json="$(printf '%s' "$json" | jq -c '[.candidates[] | {bug_id: (.bug_id|tonumber), campus_id: (.campus_id|tonumber), severity: (.severity|tostring|ascii_downcase|gsub("[^a-z]";"")), family: ((.family // "")|tostring|ascii_downcase|gsub("[^a-z-]";"")), safety: (if has("safety_reasons") then [(.safety_reasons // [])[] | tostring | ascii_downcase | gsub("[^a-z_]";"")] else ["unscreened"] end)}]')"
+          json="$(printf '%s' "$json" | jq -c '[.candidates[] | {bug_id: (.bug_id|tonumber), campus_id: (.campus_id|tonumber), severity: (.severity|tostring|ascii_downcase|gsub("[^a-z]";"")), family: ((.family // "")|tostring|ascii_downcase|gsub("[^a-z-]";"")), safety: (if (.safety_reasons | type) == "array" then [.safety_reasons[] | tostring | ascii_downcase | gsub("[^a-z_]";"") | if . == "" then "unscreened" else . end] else ["unscreened"] end)}]')"
           echo "json=$json" >> "$GITHUB_OUTPUT"
           echo "count=$(printf '%s' "$json" | jq 'length')" >> "$GITHUB_OUTPUT"
           echo "candidates: $(printf '%s' "$json" | jq -c '[.[].bug_id]')"

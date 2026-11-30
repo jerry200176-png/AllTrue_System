@@ -13,9 +13,9 @@ assert.match(fn, /for who in "\$\{GITHUB_REPOSITORY_OWNER\}" app\/github-actions
 assert.match(fn, /select\(\. != \$\{num\}\)/, 'never links an issue to itself');
 assert.doesNotMatch(fn, /issue close|gh issue reopen|--state closed/, 'advisory only: never closes duplicates');
 // L4 safety screen (#4957): codes are sanitised, flagged issues get the label before the ack, and clustering is skipped.
-assert.match(wf, /\[\(\.safety_reasons \/\/ \[\]\)\[\] \| tostring \| ascii_downcase \| gsub\("\[\^a-z_\]";""\)\]/, 'safety codes are sanitised');
-// #4967: a missing field is unscreened (older backend), so it is held, never read as safe.
-assert.match(wf, /safety: \(if has\("safety_reasons"\) then .* else \["unscreened"\] end\)/, 'missing safety_reasons is held as unscreened');
+assert.match(wf, /\[\.safety_reasons\[\] \| tostring \| ascii_downcase \| gsub\("\[\^a-z_\]";""\) \| if \. == "" then "unscreened" else \. end\]/, 'safety codes are sanitised and empty sanitized codes fail closed');
+// #4967: missing or non-array safety_reasons is unscreened (fail-closed), never read as safe.
+assert.match(wf, /safety: \(if \(\.safety_reasons \| type\) == "array" then .* else \["unscreened"\] end\)/, 'missing or non-array safety_reasons is held as unscreened');
 const jqMatch = wf.match(/jq -c '(\[\.candidates\[\][\s\S]*?\])'/);
 assert.ok(jqMatch, 'candidates jq transform present');
 const sample = JSON.stringify({
@@ -23,10 +23,19 @@ const sample = JSON.stringify({
     { bug_id: 1, campus_id: 2, severity: 'Low', family: 'UI', safety_reasons: [] },
     { bug_id: 2, campus_id: 2, severity: 'High', family: 'Billing', safety_reasons: ['Secret_Token!'] },
     { bug_id: 3, campus_id: 2, severity: 'Low', family: 'UI' },
+    { bug_id: 4, campus_id: 2, severity: 'Low', family: 'UI', safety_reasons: null },
+    { bug_id: 5, campus_id: 2, severity: 'Low', family: 'UI', safety_reasons: false },
+    { bug_id: 6, campus_id: 2, severity: 'Low', family: 'UI', safety_reasons: {} },
+    { bug_id: 7, campus_id: 2, severity: 'Low', family: 'UI', safety_reasons: 'money_change' },
+    { bug_id: 8, campus_id: 2, severity: 'Low', family: 'UI', safety_reasons: ['!!!'] },
   ],
 });
 const transformed = JSON.parse(execFileSync('jq', ['-c', jqMatch[1]], { input: sample, encoding: 'utf8' }));
-assert.deepEqual(transformed.map((c) => c.safety), [[], ['secret_token'], ['unscreened']], 'screened-safe stays empty, flagged sanitised, missing held as unscreened');
+assert.deepEqual(
+  transformed.map((c) => c.safety),
+  [[], ['secret_token'], ['unscreened'], ['unscreened'], ['unscreened'], ['unscreened'], ['unscreened'], ['unscreened']],
+  'screened-safe stays empty, flagged sanitised, and missing/non-array/empty-sanitized all fail closed as unscreened'
+);
 assert.match(wf, /gh issue edit "\$url" --add-label "safety:review"/, 'flagged issue is labelled safety:review');
 assert.match(wf, /safety_line=.*codes: \$\(jq -r '\(\.safety \/\/ \[\]\) \| join/, 'issue body shows codes only');
 assert.match(wf, /fam=""\n\s+fi/, 'flagged reports skip family clustering');
