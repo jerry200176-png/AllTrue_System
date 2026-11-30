@@ -136,6 +136,7 @@ class ClassSessionIndexReadService
                 'cs.session_charge',
                 'sc.StudentID',
                 'sc.TeacherID',
+                'sc.teaching_campus_id',
                 'sc.Stop as course_stop',
                 'sc.SessionCount as course_session_count',
                 'sc.Rate as sc_rate',
@@ -276,6 +277,7 @@ class ClassSessionIndexReadService
         $row->contract_teacher_id = (int) ($row->TeacherID ?? 0) ?: null;
         $row->substitute_notice = (bool) ($row->substitute_notice ?? false);
         $row->branch_id = (int) ($row->CampusID ?? 0);
+        $row->teaching_campus_id = isset($row->teaching_campus_id) ? (int) $row->teaching_campus_id : null;
         $row->session_date = $row->SessionDate ? substr((string) $row->SessionDate, 0, 10) : null;
         $row->start_time = $row->StartTime ? substr((string) $row->StartTime, 0, 5) : null;
         $row->end_time = $row->EndTime ? substr((string) $row->EndTime, 0, 5) : null;
@@ -338,14 +340,22 @@ class ClassSessionIndexReadService
     private function applyClassSessionCampusBranchFilter($query, array $campusIds): void
     {
         $query->leftJoin('rooms as cs_branch_room', 'cs_branch_room.id', '=', 'sc.room_id');
+        // #5776 Phase 5: partner-taught courses appear on their teaching campus's calendar even when room_id is null.
+        // Courses with teaching_campus_id IS NULL preserve the existing room-campus -> student-campus fallback.
         $query->where(function ($q) use ($campusIds) {
-            $q->where(function ($inner) use ($campusIds) {
-                $inner->whereNotNull('sc.room_id')
-                    ->whereIn('cs_branch_room.campus_id', $campusIds);
-            })->orWhere(function ($inner) use ($campusIds) {
-                $inner->whereNull('sc.room_id')
-                    ->whereIn('s.CampusID', $campusIds);
-            });
+            $q->whereIn('sc.teaching_campus_id', $campusIds)
+                ->orWhere(function ($own) use ($campusIds) {
+                    $own->whereNull('sc.teaching_campus_id')
+                        ->where(function ($legacy) use ($campusIds) {
+                            $legacy->where(function ($inner) use ($campusIds) {
+                                $inner->whereNotNull('sc.room_id')
+                                    ->whereIn('cs_branch_room.campus_id', $campusIds);
+                            })->orWhere(function ($inner) use ($campusIds) {
+                                $inner->whereNull('sc.room_id')
+                                    ->whereIn('s.CampusID', $campusIds);
+                            });
+                        });
+                });
         });
     }
 
