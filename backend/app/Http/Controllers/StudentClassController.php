@@ -397,7 +397,7 @@ class StudentClassController extends Controller
             }
         }
 
-        $classes->getCollection()->transform(function ($class) use ($pricingToday, $todayTaipei, $monthlyPayments, $courseNames, $subjectNames, $teacherNames, $userStatuses, $observedUsedByClass, $usageDiagnosticsByClass, $sessionSlotsByClassId, $contractExceptionCountByClassId, $paidAtMap, $paymentHistoryMap, $invoiceAggMap, $pendingReportByClassId, $latestPaymentSummaryByClassId, $packageMap, $packagePlanningMap, $role, $courseStatuses, $paymentEvidence, $arCandidates) {
+        $classes->getCollection()->transform(function ($class) use ($pricingToday, $todayTaipei, $monthlyPayments, $courseNames, $subjectNames, $teacherNames, $userStatuses, $observedUsedByClass, $usageDiagnosticsByClass, $sessionSlotsByClassId, $contractExceptionCountByClassId, $paidAtMap, $paymentHistoryMap, $invoiceAggMap, $pendingReportByClassId, $latestPaymentSummaryByClassId, $packageMap, $packagePlanningMap, $role, $campusIds, $courseStatuses, $paymentEvidence, $arCandidates) {
             $class->setAttribute('subject_name', $courseNames[$class->SubjectID]
                 ?? $subjectNames[$class->SubjectID]
                 ?? null);
@@ -735,6 +735,34 @@ class StudentClassController extends Controller
                 ? (int) $class->trial_converted_to_id
                 : null;
             $class->setAttribute('first_class_date', $class->StartDate ? (\Carbon\Carbon::parse($class->StartDate)->toDateString()) : null);
+
+            // #5776 Phase 5 security: when a teaching-campus-only director views partner-taught courses
+            // on their calendar, redact billing-campus financials and L4 student PII.
+            $ownerCampusId = (int) ($class->student->CampusID ?? 0);
+            if (!empty($campusIds) && $ownerCampusId > 0 && !in_array($ownerCampusId, $campusIds, true)) {
+                foreach ([
+                    'Rate', 'Charge', 'Pay', 'Paid', 'charge', 'effective_charge', 'current_unit_price',
+                    'agreed_renewal_price', 'pricing_snapshot', 'billing_verdict', 'latest_payment_summary',
+                    'latest_payment_report_id', 'monthly_payment', 'held_lessons_amount',
+                    'payment_status', 'paid_at', 'last_paid_at',
+                ] as $redactedField) {
+                    $class->setAttribute($redactedField, null);
+                }
+                $class->makeHidden(['pricing_snapshot']);
+                $class->setAttribute('legacy_paid_flag_only', false);
+                $class->setAttribute('tutoring_billing_anomaly', false);
+                $class->setAttribute('tutoring_billing_anomaly_reasons', []);
+                if ($class->relationLoaded('student') && $class->student) {
+                    $safeStudent = new Student();
+                    $safeStudent->forceFill([
+                        'id' => (int) $class->student->id,
+                        'name' => (string) $class->student->name,
+                        'CampusID' => $ownerCampusId,
+                        'ClassID' => $class->student->ClassID,
+                    ]);
+                    $class->setRelation('student', $safeStudent);
+                }
+            }
 
             return $class;
         });

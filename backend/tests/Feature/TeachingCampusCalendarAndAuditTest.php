@@ -177,10 +177,13 @@ class TeachingCampusCalendarAndAuditTest extends TestCase
 
     public function test_calendar_course_index_and_nightly_scheduler_align_with_teaching_campus(): void
     {
-        $student = Student::create(['name' => '行事曆模板學生', 'CampusID' => $this->billingCampus->id, 'ClassID' => 1, 'enable' => 1]);
+        $student = Student::create([
+            'name' => '行事曆模板學生', 'CampusID' => $this->billingCampus->id, 'ClassID' => 1, 'enable' => 1,
+            'Phone' => '0988111222', 'TelegramID' => 'tg-secret-11', 'RFID' => 'RFID-SECRET-11',
+        ]);
         $course = StudentClass::create([
             'StudentID' => $student->id, 'GradeID' => 1, 'SubjectID' => 1, 'TeacherID' => $this->teacher->id,
-            'by1' => 0, 'TotalHours' => 2, 'StartDate' => '2026-08-01', 'Stop' => 0,
+            'by1' => 0, 'TotalHours' => 2, 'StartDate' => '2026-08-01', 'Stop' => 0, 'Rate' => 900, 'Charge' => 3600,
             'SessionCount' => 4, 'RemainingSessions' => 4, 'ScheduleMode' => 'monthly', 'room_id' => null,
         ]);
         $course->forceFill(['teaching_campus_id' => $this->teachingCampus->id])->save();
@@ -201,6 +204,16 @@ class TeachingCampusCalendarAndAuditTest extends TestCase
             ->assertOk();
         $teachingRows = $resTeaching->json('data') ?? $resTeaching->json();
         $this->assertContains($course->ID, array_column($teachingRows, 'ID'));
+        $partnerRow = collect($teachingRows)->firstWhere('ID', $course->ID);
+        $this->assertNull($partnerRow['Charge'] ?? null);
+        $this->assertNull($partnerRow['Rate'] ?? null);
+        $this->assertNull($partnerRow['billing_verdict'] ?? null);
+        $this->assertNull($partnerRow['latest_payment_summary'] ?? null);
+        $this->assertArrayNotHasKey('pricing_snapshot', $partnerRow);
+        $this->assertArrayNotHasKey('Phone', $partnerRow['student'] ?? []);
+        $this->assertArrayNotHasKey('TelegramID', $partnerRow['student'] ?? []);
+        $this->assertArrayNotHasKey('RFID', $partnerRow['student'] ?? []);
+        $this->assertSame('行事曆模板學生', $partnerRow['student']['name'] ?? null);
 
         $resBillingCalendar = $this->withHeaders(['Authorization' => 'Bearer ' . $this->superToken])
             ->getJson("/api/v1/student-classes?branch_id={$this->billingCampus->id}&start=2026-08-10&end=2026-08-16")
