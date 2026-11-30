@@ -172,7 +172,7 @@ class ScheduleGuardService
                     }
                 }
             }
-            $roomPartners = $partnerOnly
+            $roomPartners = $roomId && $partnerOnly
                 ? $this->partnerCourseIds(array_merge($roomTemplates, ...array_values($byDate)), $branchId, false)
                 : [];
             if ($roomId && ($roomConflict = $this->recurringRoomConflict($roomId, $teacherId, $slot,
@@ -693,9 +693,12 @@ class ScheduleGuardService
                 'code' => $responseCode, 'message' => $conflicts[0]['message'], 'conflicts' => $conflicts,
             ], 409));
         }
-        $lockedCampus = ($course->fresh() ?? $course)->teachingCampusId();
+        // Current locking read (zero wait: validateCourseOccurrence holds X-lock on $course) so REPEATABLE READ sees latest teaching_campus_id.
+        $locked = $course->exists
+            ? (StudentClass::query()->whereKey($course->getKey())->lockForUpdate()->first() ?? $course)
+            : $course;
         $studentConflict = app(ClassSessionMaterializationService::class)->findStudentSlotConflict(
-            $course, $date, $start, $end, lock: true, outsideCampus: $lockedCampus
+            $locked, $date, $start, $end, lock: true, outsideCampus: $locked->teachingCampusId()
         );
         if ($studentConflict) {
             throw $studentConflict;
