@@ -982,20 +982,62 @@ class FinanceController extends Controller
             $sessionIds = $records->pluck('id')->map(fn ($id) => (int) $id)->filter(fn ($id) => $id > 0)->unique()->values()->all();
             sort($sessionIds);
             if ($sessionIds !== []) {
-                // Serialize concurrent campus locks per ClassSession PK (ordered ascending to avoid deadlocks
-                // and avoid unindexed table-wide shared locks on payroll_run_lines).
-                ClassSession::query()->whereIn('id', $sessionIds)->orderBy('id')->lockForUpdate()->get(['id']);
+                // Serialize concurrent campus locks per ClassSession PK (ascending order avoids deadlocks)
+                // and perform InnoDB current reads (bypassing REPEATABLE READ stale snapshots) on
+                // ClassSession, StudentClass, Student, and other campuses' locked/paid runs via run_id index.
+                $currentSessions = ClassSession::query()
+                    ->whereIn('id', $sessionIds)
+                    ->orderBy('id')
+                    ->lockForUpdate()
+                    ->get(['id', 'StudentClassID', 'Status'])
+                    ->keyBy('id');
+                $classIds = $currentSessions->pluck('StudentClassID')->map(fn ($id) => (int) $id)->filter(fn ($id) => $id > 0)->unique()->values()->all();
+                sort($classIds);
+                $currentClasses = $classIds === [] ? collect() : StudentClass::query()
+                    ->whereIn('ID', $classIds)
+                    ->orderBy('ID')
+                    ->lockForUpdate()
+                    ->get(['ID', 'StudentID', 'teaching_campus_id'])
+                    ->keyBy('ID');
+                $studentIds = $currentClasses->pluck('StudentID')->map(fn ($id) => (int) $id)->filter(fn ($id) => $id > 0)->unique()->values()->all();
+                sort($studentIds);
+                $studentCampuses = $studentIds === [] ? [] : DB::table('Student')
+                    ->whereIn('id', $studentIds)
+                    ->orderBy('id')
+                    ->sharedLock()
+                    ->pluck('CampusID', 'id')
+                    ->map(fn ($cid) => (int) $cid)
+                    ->all();
 
-                // Re-read records after acquiring session row locks so any mid-flight teaching_campus_id
-                // change or concurrent other-campus lock is observed deterministically.
-                $records = $this->parttimePayrollRecords($campusIds, $startDate, $endDate);
-                $lockedIds = $records->pluck('id')->map(fn ($id) => (int) $id)->filter(fn ($id) => $id > 0)->unique()->values()->all();
-                $conflictingSessionIds = $lockedIds === [] ? [] : DB::table('payroll_run_lines as prl')
-                    ->join('payroll_runs as pr', 'pr.id', '=', 'prl.run_id')
-                    ->whereIn('prl.class_session_id', $lockedIds)
-                    ->whereIn('pr.status', ['locked', 'paid'])
-                    ->where('pr.branch_id', '!=', $branchId)
-                    ->pluck('prl.class_session_id')
+                $allowedCampusSet = array_flip(array_values(array_unique(array_filter(array_map('intval', $campusIds ?: [$branchId]), fn ($id) => $id > 0))));
+                foreach ($sessionIds as $sid) {
+                    $cs = $currentSessions->get($sid);
+                    $sc = $cs ? $currentClasses->get((int) $cs->StudentClassID) : null;
+                    $effectiveCampus = $sc
+                        ? ((int) ($sc->teaching_campus_id ?? 0) ?: ($studentCampuses[(int) $sc->StudentID] ?? 0))
+                        : 0;
+                    if (!$cs || (string) $cs->Status === 'cancelled' || $effectiveCampus <= 0 || !isset($allowedCampusSet[$effectiveCampus])) {
+                        return response()->json([
+                            'error' => '部分堂次的授課分校或狀態已變更，請重新整理後再鎖帳。',
+                            'conflicting_session_ids' => [$sid],
+                        ], 409);
+                    }
+                }
+
+                $otherLockedRunIds = PayrollRun::query()
+                    ->where('month', $month)
+                    ->whereIn('status', ['locked', 'paid'])
+                    ->where('branch_id', '!=', $branchId)
+                    ->orderBy('id')
+                    ->sharedLock()
+                    ->pluck('id')
+                    ->map(fn ($id) => (int) $id)
+                    ->all();
+                $conflictingSessionIds = $otherLockedRunIds === [] ? [] : PayrollRunLine::query()
+                    ->whereIn('run_id', $otherLockedRunIds)
+                    ->whereIn('class_session_id', $sessionIds)
+                    ->sharedLock()
+                    ->pluck('class_session_id')
                     ->map(fn ($id) => (int) $id)
                     ->unique()
                     ->values()
