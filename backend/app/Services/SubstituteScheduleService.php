@@ -551,7 +551,7 @@ class SubstituteScheduleService
             $q->whereRaw('COALESCE(m.student_id, sc.StudentID) <> ?', [$excludeStudentId]);
         }
         if ($branchId) {
-            $q->where('m.branch_id', $branchId)->whereRaw(StudentClass::teachingCampusSql().' = ?', [$branchId]);
+            $q->whereRaw(StudentClass::teachingCampusSql().' = ?', [$branchId]);
         }
         $rows = $q->when($lock, fn ($q) => $q->lockForUpdate())->get([$lock ? DB::raw('STRAIGHT_JOIN m.id') : 'm.id', 'm.schedule_date', 'm.start_time', 'm.end_time', 'm.branch_id', 'm.student_course_id', 'sc.room_id', 'sc.TeacherID as contract_teacher_id',
             DB::raw('COALESCE(m.student_id, sc.StudentID) as student_id'), DB::raw("COALESCE(sc.ClassType, 'one_on_one') as class_type")]);

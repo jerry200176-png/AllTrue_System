@@ -47,16 +47,16 @@ class SubstituteService
         // 來源 1：schedules 內正班 / 代課 / 加課 (status=scheduled)
         $scheduleQuery = DB::table('schedules')
             ->leftJoin('StudentClass as sc2', 'sc2.ID', '=', 'schedules.student_course_id')
-            ->where('schedules.teacher_id', $teacherId)
-            ->whereDate('schedules.schedule_date', $ymd)
-            ->where('schedules.status', 'scheduled')
-            ->select('schedules.id', 'schedules.start_time', 'schedules.end_time', DB::raw('COALESCE(sc2.teaching_campus_id, schedules.branch_id) as branch_id'), 'schedules.student_course_id', 'schedules.student_id');
+            ->where('teacher_id', $teacherId)
+            ->whereDate('schedule_date', $ymd)
+            ->where('status', 'scheduled')
+            ->select('schedules.id', 'start_time', 'end_time', DB::raw('COALESCE(sc2.teaching_campus_id, schedules.branch_id) as branch_id'), 'student_course_id', 'student_id');
         if (!empty($excludeScheduleIds)) {
             $scheduleQuery->whereNotIn('schedules.id', $excludeScheduleIds);
         }
         if ($excludeStudentId) {
             $scheduleQuery->where(function ($q) use ($excludeStudentId) {
-                $q->whereNull('schedules.student_id')->orWhere('schedules.student_id', '!=', $excludeStudentId);
+                $q->whereNull('student_id')->orWhere('student_id', '!=', $excludeStudentId);
             });
         }
         // #1296：ClassSession 已全數取消的 scheduled 例外 row 不再佔用時段

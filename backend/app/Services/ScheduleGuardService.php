@@ -204,58 +204,39 @@ class ScheduleGuardService
     }
 
     /** Weekly occupancy can increase only on a template's first matching weekday or a dated lesson. */
-    private function recurringRoomConflict(int $roomId, int $teacherId, array $slot, array $templates,
-        array $byDate, ?string $startDate, ?string $endDate, string $classType, ?int $courseId,
-        ?int $studentId, ?string $trialTarget, array $substitutedDates, bool $partnerOnly = false, array $partners = []): ?array
+    private function recurringRoomConflict(int $roomId, int $teacherId, array $slot, array $templates, array $byDate, ?string $startDate, ?string $endDate, string $classType, ?int $courseId, ?int $studentId, ?string $trialTarget, array $substitutedDates, bool $partnerOnly = false, array $partners = []): ?array
     {
-        $dates = $this->weeklySampleDates($slot, $templates, $byDate, $startDate, $endDate, $substitutedDates);
         $datedClashes = [];
         $firstConflict = null;
-        foreach ($dates as $date) {
-            $active = $this->templatesOnDate($templates, $date);
-            // A dated lesson replaces the contract slot, including the identity of its teacher.
-            $datedEntries = $byDate[$date] ?? [];
+        foreach ($this->weeklySampleDates($slot, $templates, $byDate, $startDate, $endDate, $substitutedDates) as $date) {
             $represented = [];
-            foreach ($datedEntries as $entry) {
+            foreach ($byDate[$date] ?? [] as $entry) {
                 $id = $entry['course_id'] ?? $entry['source_id'];
-                if ($id && $entry['room_id'] === $roomId) {
-                    $represented[$id.'|'.$entry['start_time']] = true;
-                }
+                if ($id && $entry['room_id'] === $roomId) $represented[$id.'|'.$entry['start_time']] = true;
             }
-            $active = array_values(array_filter($active, fn ($template) =>
-                !isset($represented[$template['source_id'].'|'.$template['start_time']])));
-            $weeklyGroups = $partnerOnly ? $this->partnerOccupancyGroups($active, $slot, $partners) : [$active];
+            $active = array_values(array_filter($this->templatesOnDate($templates, $date), fn ($t) => !isset($represented[$t['source_id'].'|'.$t['start_time']])));
             $weekly = null;
-            foreach ($weeklyGroups as $group) {
-                $weekly = $this->buildRoomCapacityConflict($roomId, $slot, $group, proposedTeacher: $teacherId);
-                if ($weekly) {
-                    break;
-                }
+            foreach (($partnerOnly ? $this->partnerOccupancyGroups($active, $slot, $partners) : [$active]) as $group) {
+                if ($weekly = $this->buildRoomCapacityConflict($roomId, $slot, $group, proposedTeacher: $teacherId)) break;
             }
             if ($weekly) {
-                $openEnded = array_filter($active, fn ($entry) => !$entry['course_end_date']);
-                if (!$endDate && !$partnerOnly && $this->buildRoomCapacityConflict($roomId, $slot, $openEnded, proposedTeacher: $teacherId)) {
+                if (!$endDate && !$partnerOnly && $this->buildRoomCapacityConflict($roomId, $slot, array_filter($active, fn ($e) => !$e['course_end_date']), proposedTeacher: $teacherId)) {
                     return $this->withConflictDates($weekly, [], $slot, $date, $datedClashes);
                 }
                 $datedClashes[] = $date;
                 $firstConflict ??= $weekly;
                 continue;
             }
-            if (empty($byDate[$date])) {
-                continue;
-            }
+            if (empty($byDate[$date])) continue;
             $entries = array_merge($active, $byDate[$date]);
-            $entryGroups = $partnerOnly ? $this->partnerOccupancyGroups($entries, $slot, $partners) : [$entries];
-            foreach ($entryGroups as $group) {
-                $conflict = $this->buildRoomCapacityConflict($roomId, $slot, $group, proposedTeacher: $teacherId);
-                if ($conflict) {
+            foreach (($partnerOnly ? $this->partnerOccupancyGroups($entries, $slot, $partners) : [$entries]) as $group) {
+                if ($conflict = $this->buildRoomCapacityConflict($roomId, $slot, $group, proposedTeacher: $teacherId)) {
                     $datedClashes[] = $date;
                     $firstConflict ??= $this->nameOwnRetainedLesson($conflict, $classType, $slot, $group, $courseId, $studentId, $trialTarget);
                     break;
                 }
             }
         }
-
         return $firstConflict ? $this->withConflictDates($firstConflict, $datedClashes, $slot) : null;
     }
 
@@ -372,30 +353,21 @@ class ScheduleGuardService
         $ids = [];
         foreach ($entries as $row) {
             $id = (int) ($row['course_id'] ?? $row['source_id'] ?? 0);
-            if ($id > 0) {
-                $ids[$id] = $id;
-            }
+            if ($id > 0) $ids[$id] = $id;
         }
-        if (!$ids) {
-            return [];
-        }
-        return DB::table('StudentClass')->whereIntegerInRaw('ID', $ids)->where('teaching_campus_id', $campus)
-            ->when($lock, fn ($q) => $q->sharedLock())->pluck('ID')->flip()->all();
+        return $ids ? DB::table('StudentClass')->whereIntegerInRaw('ID', $ids)->where('teaching_campus_id', $campus)
+            ->when($lock, fn ($q) => $q->sharedLock())->pluck('ID')->flip()->all() : [];
     }
 
     /** Legacy local edits enforce capacity at the instants when a partner lesson shares the teacher or room. */
     private function partnerOccupancyGroups(array $entries, array $slot, array $partners): array
     {
-        if (!$partners) {
-            return [];
-        }
+        if (!$partners) return [];
         $groups = [];
         foreach (array_unique(array_merge([$slot['start_time']], array_column($entries, 'start_time'))) as $start) {
             $time = max($slot['start_time'], $start);
             $present = array_filter($entries, fn ($row) => $row['start_time'] <= $time && $time < $row['end_time']);
-            if (array_filter($present, fn ($row) => isset($partners[$row['course_id'] ?? $row['source_id']]))) {
-                $groups[] = array_values($present);
-            }
+            if (array_filter($present, fn ($row) => isset($partners[$row['course_id'] ?? $row['source_id']]))) $groups[] = array_values($present);
         }
         return $groups;
     }
@@ -564,8 +536,9 @@ class ScheduleGuardService
             ->merge(DB::table('StudentClass as sc')->join('Student as st', 'st.id', '=', 'sc.StudentID')
                 ->where('sc.TeacherID', $teacherId)->where(fn ($q) => $q->where('sc.Stop', 0)->orWhereNull('sc.Stop'))
                 ->selectRaw(StudentClass::teachingCampusSql().' as teaching_campus')->distinct()->pluck('teaching_campus'))
-            ->merge(DB::table('schedules')->where('teacher_id', $teacherId)->where('status', 'scheduled')
-                ->where('schedule_date', '>=', $today)->distinct()->pluck('branch_id'))
+            ->merge(DB::table('schedules as s')->leftJoin('StudentClass as sc', 'sc.ID', '=', 's.student_course_id')
+                ->where('s.teacher_id', $teacherId)->where('s.status', 'scheduled')->where('s.schedule_date', '>=', $today)
+                ->selectRaw('COALESCE(sc.teaching_campus_id, s.branch_id) as tc')->distinct()->pluck('tc'))
             ->merge(DB::table('trial_holds')->where('teacher_id', $teacherId)->where('status', \App\Models\TrialHold::HELD)
                 ->where('hold_date', '>=', $today)->distinct()->pluck('campus_id'))
             ->map(fn ($id) => (int) $id)->filter(fn ($id) => $id > 0 && $id !== $branchId)->unique()->sort()->values()->all();
@@ -1213,15 +1186,17 @@ class ScheduleGuardService
             return [];
         }
 
-        $scheduleRowsQuery = DB::table('schedules')->where('branch_id', $branchId)->where('teacher_id', $teacherId)->whereDate('schedule_date', '>=', $horizonStart);
+        $scheduleRowsQuery = DB::table('schedules')->leftJoin('StudentClass as sc_tc', 'sc_tc.ID', '=', 'schedules.student_course_id')
+            ->whereRaw('COALESCE(sc_tc.teaching_campus_id, schedules.branch_id) = ?', [$branchId])
+            ->where('schedules.teacher_id', $teacherId)->whereDate('schedules.schedule_date', '>=', $horizonStart);
         if ($onlyRoom) {
-            $scheduleRowsQuery->whereIn('student_course_id', DB::table('StudentClass')->select('ID')->where('room_id', $onlyRoom));
+            $scheduleRowsQuery->where('sc_tc.room_id', $onlyRoom);
         }
         if ($endDate) {
-            $scheduleRowsQuery->whereDate('schedule_date', '<=', $endDate);
+            $scheduleRowsQuery->whereDate('schedules.schedule_date', '<=', $endDate);
         }
         SubstituteScheduleService::excludeLeaveAnchors($scheduleRowsQuery);
-        $scheduleRows = $scheduleRowsQuery->select(['id', 'student_id', 'schedule_date', 'status', 'start_time', 'end_time', 'class_type', 'student_course_id', 'original_schedule_id', 'type'])->get();
+        $scheduleRows = $scheduleRowsQuery->select(['schedules.id', 'schedules.student_id', 'schedules.schedule_date', 'schedules.status', 'schedules.start_time', 'schedules.end_time', 'schedules.class_type', 'schedules.student_course_id', 'schedules.original_schedule_id', 'schedules.type'])->get();
 
         $freed = SubstituteScheduleService::freedOccurrences($scheduleRows);
         $scheduledByDate = [];
@@ -2282,21 +2257,10 @@ class ScheduleGuardService
         bool $includeSubstitutedForRoom = false,
         ?int $excludeTrialHoldId = null
     ): array {
+        $scheduleBranches = array_values(array_unique(array_merge([$branchId], ...array_map(fn ($p) => $p[0] === $branchId ? [$p[1]] : ($p[1] === $branchId ? [$p[0]] : []), \App\Support\TeachingCampus::pairs()))));
         $scheduleRowsQuery = DB::table($lock ? DB::raw('schedules FORCE INDEX (idx_schedules_teacher_day)') : 'schedules')
-            ->where('branch_id', $branchId)
-            ->where('teacher_id', $teacherId)
-            ->where('schedule_date', $date)
-            ->select([
-                'id',
-                'student_id',
-                'status',
-                'start_time',
-                'end_time',
-                'class_type',
-                'student_course_id',
-                'original_schedule_id',
-                'type',
-            ]);
+            ->whereIn('branch_id', $scheduleBranches)->where('teacher_id', $teacherId)->where('schedule_date', $date)
+            ->select(['id', 'branch_id', 'student_id', 'status', 'start_time', 'end_time', 'class_type', 'student_course_id', 'original_schedule_id', 'type']);
 
         if ($excludeScheduleId) {
             $scheduleRowsQuery->where('id', '!=', $excludeScheduleId);
@@ -2305,7 +2269,14 @@ class ScheduleGuardService
             $scheduleRowsQuery->where('student_course_id', '!=', $excludeCourseId);
         }
         SubstituteScheduleService::excludeLeaveAnchors($scheduleRowsQuery, $lock);
-        $scheduleRows = $scheduleRowsQuery->when($lock, fn ($q) => $q->lockForUpdate())->get();
+        $rawScheduleRows = $scheduleRowsQuery->when($lock, fn ($q) => $q->lockForUpdate())->get();
+        $courseMeta = $this->loadCourseTeacherMeta($rawScheduleRows->pluck('student_course_id')->map(fn ($id) => (int) $id)->all(), $lock);
+        $scheduleRows = $rawScheduleRows->filter(function ($r) use ($courseMeta, $branchId): bool {
+            $cid = (int) ($r->student_course_id ?? 0);
+            $effective = ($cid > 0 && isset($courseMeta[$cid]) && (int) ($courseMeta[$cid]->teaching_campus_id ?? 0) > 0)
+                ? (int) $courseMeta[$cid]->teaching_campus_id : (int) ($r->branch_id ?? 0);
+            return $effective === $branchId;
+        })->values();
 
         $freed = SubstituteScheduleService::freedOccurrences($scheduleRows, $date);
         $scheduledRows = $scheduleRows->where('status', 'scheduled')->values();
@@ -2366,10 +2337,6 @@ class ScheduleGuardService
                 $classSessionCourseIds[$courseId] = true;
             }
         }
-
-        $courseMeta = $this->loadCourseTeacherMeta(array_map(static function ($row) {
-            return (int) ($row->student_course_id ?? 0);
-        }, $scheduledRows), $lock);
 
         $scheduleTeachers = $this->scheduleTeachers($scheduledRows, $courseMeta, $teacherId, $date, $lock);
         foreach ($scheduledRows as $row) {
@@ -2528,7 +2495,7 @@ class ScheduleGuardService
             return [];
         }
         $courseMeta = [];
-        foreach (DB::table('StudentClass')->whereIn('ID', $ids)->select(['ID', 'ClassType', 'room_id', 'TeacherID', 'Stop', 'trial_target_class_type'])->when($lock, fn ($q) => $q->lockForUpdate())->get() as $meta) {
+        foreach (DB::table('StudentClass')->whereIn('ID', $ids)->select(['ID', 'ClassType', 'room_id', 'TeacherID', 'Stop', 'trial_target_class_type', 'teaching_campus_id'])->when($lock, fn ($q) => $q->lockForUpdate())->get() as $meta) {
             $courseMeta[(int) $meta->ID] = $meta;
         }
 

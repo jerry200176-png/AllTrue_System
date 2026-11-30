@@ -301,7 +301,7 @@ class ClassSessionMaterializationService
         $scheduleConflicts = DB::table('schedules as s')
             ->leftJoin('StudentClass as sc', 'sc.ID', '=', 's.student_course_id')
             ->leftJoin('Student as st', 'st.id', '=', 's.student_id')
-            ->tap(fn ($q) => $occupiesStudent($q, 's.branch_id'))
+            ->tap(fn ($q) => $occupiesStudent($q, 'COALESCE(sc.teaching_campus_id, s.branch_id)'))
             ->where('s.student_id', $studentId)
             ->whereDate('s.schedule_date', $sessionDate)
             ->where('s.status', 'scheduled')

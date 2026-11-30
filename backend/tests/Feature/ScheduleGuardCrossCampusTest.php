@@ -444,9 +444,10 @@ class ScheduleGuardCrossCampusTest extends TestCase
             ])
             ->assertOk();
 
-        // Substitution schedule rows must persist teaching campus 2 so assigning a second partner student
-        // to subTeacher in the same one_on_three slot does not raise a false cross_campus conflict.
-        $this->assertSame(2, (int) DB::table('schedules')->where('student_course_id', $c2->ID)->where('status', 'scheduled')->orderByDesc('id')->value('branch_id'));
+        // Substitution schedule rows keep billing campus 1 as branch_id (preserving ScheduleController authz),
+        // while occupancy classifies them by teaching_campus_id 2 so assigning a second partner student
+        // to subTeacher in the same one_on_three slot succeeds without a false cross_campus conflict.
+        $this->assertSame(1, (int) DB::table('schedules')->where('student_course_id', $c2->ID)->where('status', 'scheduled')->orderByDesc('id')->value('branch_id'));
         $c3 = $this->course($teacher, 1, '同校生C', 'one_on_three', ['teaching_campus_id' => 2]);
         $this->lesson($c3, $targetDate, '18:00', '20:00');
         $c3Session = ClassSession::where('StudentClassID', $c3->ID)->firstOrFail();
