@@ -164,19 +164,14 @@ class ScheduleGuardService
                     : $this->withConflictDates($teacherConflict, [], $slot, $from, $teacherDates);
             }
             foreach (array_diff($roomTeachers, [$teacherId]) as $roomTeacher) {
-                $entries = $this->collectConcreteRecurringOverlaps($roomTeacher, $branchId, $slot,
-                    null, $startDate, $endDate, $excludeStudentId, onlyRoom: $roomId);
-                foreach ($entries as $entry) {
+                foreach ($this->collectConcreteRecurringOverlaps($roomTeacher, $branchId, $slot, null, $startDate, $endDate, $excludeStudentId, onlyRoom: $roomId) as $entry) {
                     if (!isset($substitutedDates[$entry['schedule_date']]) && $entry['room_id'] === $roomId && (!$excludeStudentClassId || ($entry['course_id'] ?? $entry['source_id']) !== $excludeStudentClassId)) {
                         $byDate[$entry['schedule_date']][] = $entry;
                     }
                 }
             }
-            $roomPartners = $roomId && $partnerOnly
-                ? $this->partnerCourseIds(array_merge($roomTemplates, ...array_values($byDate)), $branchId, false)
-                : [];
-            if ($roomId && ($roomConflict = $this->recurringRoomConflict($roomId, $teacherId, $slot,
-                $roomTemplates, $byDate, $startDate, $endDate, $classType, $excludeStudentClassId, $excludeStudentId, $trialTarget, $substitutedDates, $partnerOnly, $roomPartners))) {
+            $roomPartners = $roomId && $partnerOnly ? $this->partnerCourseIds(array_merge($roomTemplates, ...array_values($byDate)), $branchId, false) : [];
+            if ($roomId && ($roomConflict = $this->recurringRoomConflict($roomId, $teacherId, $slot, $roomTemplates, $byDate, $startDate, $endDate, $classType, $excludeStudentClassId, $excludeStudentId, $trialTarget, $substitutedDates, $partnerOnly, $roomPartners))) {
                 $conflicts[] = $roomConflict;
             }
         }
@@ -195,32 +190,24 @@ class ScheduleGuardService
     }
 
     /** Check when a weekly template starts, a dated lesson changes occupancy, or substitute cover ends. */
-    private function weeklySampleDates(array $slot, array $templates, array $byDate, ?string $startDate,
-        ?string $endDate, array $substitutedDates): array
+    private function weeklySampleDates(array $slot, array $templates, array $byDate, ?string $startDate, ?string $endDate, array $substitutedDates): array
     {
-        $startDay = $startDate ? substr((string) $startDate, 0, 10) : '';
         $endDay = $endDate ? substr((string) $endDate, 0, 10) : null;
-        $windowStart = max(Carbon::today()->toDateString(), $startDay);
-        $starts = array_unique(array_merge([$windowStart], array_column($templates, 'course_start_date')));
+        $windowStart = max(Carbon::today()->toDateString(), $startDate ? substr((string) $startDate, 0, 10) : '');
         $dates = array_keys($byDate);
-        foreach (array_merge(array_keys($byDate), array_keys($substitutedDates)) as $date) {
-            $dates[] = Carbon::parse($date)->addWeek()->toDateString();
-        }
-        foreach ($starts as $start) {
+        foreach (array_merge($dates, array_keys($substitutedDates)) as $date) $dates[] = Carbon::parse($date)->addWeek()->toDateString();
+        foreach (array_unique(array_merge([$windowStart], array_column($templates, 'course_start_date'))) as $start) {
             $day = Carbon::parse(max($windowStart, (string) $start));
             $dates[] = $day->addDays(($slot['day_of_week'] - $day->dayOfWeekIso + 7) % 7)->toDateString();
         }
-        $dates = array_unique($dates);
-        $dates = array_values(array_filter($dates, fn ($date) => $date >= $windowStart
-            && (!$endDay || $date <= $endDay) && !isset($substitutedDates[$date])));
+        $dates = array_values(array_filter(array_unique($dates), fn ($d) => $d >= $windowStart && (!$endDay || $d <= $endDay) && !isset($substitutedDates[$d])));
         sort($dates);
         return $dates;
     }
 
     private function templatesOnDate(array $templates, string $date): array
     {
-        return array_values(array_filter($templates, fn ($t) => $t['course_start_date'] <= $date
-            && (!$t['course_end_date'] || $t['course_end_date'] >= $date)));
+        return array_values(array_filter($templates, fn ($t) => $t['course_start_date'] <= $date && (!$t['course_end_date'] || $t['course_end_date'] >= $date)));
     }
 
     /** Weekly occupancy can increase only on a template's first matching weekday or a dated lesson. */
@@ -2469,50 +2456,27 @@ class ScheduleGuardService
 
     private function teacherSessionsAtCampus(int $teacherId, int $branchId, string $date, bool $lock): \Illuminate\Support\Collection
     {
-        // Current reads lock two disjoint sets in the same order. For legacy courses,
-        // start with students at this campus. For explicit teaching assignments, use
-        // the campus/teacher index so unrelated campuses' lessons are never scanned.
-        if ($lock) {
-            $queries = [
-                DB::table(DB::raw('Student as st FORCE INDEX (idx_student_campus_name)'))
-                    ->join(DB::raw('StudentClass as sc FORCE INDEX (idx_sc_student_teacher)'), 'sc.StudentID', '=', 'st.id')
-                    ->join(DB::raw('ClassSession as cs FORCE INDEX (cs_scid_sessiondate_idx)'), 'cs.StudentClassID', '=', 'sc.ID')
-                    ->where('st.CampusID', $branchId)->whereNull('sc.teaching_campus_id'),
-                DB::table(DB::raw('StudentClass as sc FORCE INDEX (sc_teaching_campus_teacher_idx)'))
-                    ->join(DB::raw('ClassSession as cs FORCE INDEX (cs_scid_sessiondate_idx)'), 'cs.StudentClassID', '=', 'sc.ID')
-                    ->where('sc.teaching_campus_id', $branchId),
-            ];
-        } else {
-            $queries = [DB::table('ClassSession as cs')
-                ->join('StudentClass as sc', 'sc.ID', '=', 'cs.StudentClassID')
-                ->join('Student as st', 'st.id', '=', 'sc.StudentID')
-                ->whereRaw(StudentClass::teachingCampusSql().' = ?', [$branchId])];
-        }
-
+        $queries = $lock ? [
+            DB::table(DB::raw('Student as st FORCE INDEX (idx_student_campus_name)'))
+                ->join(DB::raw('StudentClass as sc FORCE INDEX (idx_sc_student_teacher)'), 'sc.StudentID', '=', 'st.id')
+                ->join(DB::raw('ClassSession as cs FORCE INDEX (cs_scid_sessiondate_idx)'), 'cs.StudentClassID', '=', 'sc.ID')
+                ->where('st.CampusID', $branchId)->whereNull('sc.teaching_campus_id'),
+            DB::table(DB::raw('StudentClass as sc FORCE INDEX (sc_teaching_campus_teacher_idx)'))
+                ->join(DB::raw('ClassSession as cs FORCE INDEX (cs_scid_sessiondate_idx)'), 'cs.StudentClassID', '=', 'sc.ID')
+                ->where('sc.teaching_campus_id', $branchId),
+        ] : [DB::table('ClassSession as cs')
+            ->join('StudentClass as sc', 'sc.ID', '=', 'cs.StudentClassID')
+            ->join('Student as st', 'st.id', '=', 'sc.StudentID')
+            ->whereRaw(StudentClass::teachingCampusSql().' = ?', [$branchId])];
         $sessions = collect();
         foreach ($queries as $query) {
-            $rows = $query
-                ->where('sc.TeacherID', $teacherId)
-                ->where('sc.Stop', 0)
+            $sessions = $sessions->concat($query->where('sc.TeacherID', $teacherId)->where('sc.Stop', 0)
                 ->when($lock, fn ($q) => $q->where('cs.SessionDate', $date), fn ($q) => $q->whereDate('cs.SessionDate', $date))
-                // Leave-type sessions free up the slot, matching the frontend capacity
-                // badge (LEAVE_STATUSES) and LearningRecordController's skip set. (#557)
                 ->whereNotIn('cs.Status', SessionStatus::futureReservationExclusionStatuses())
-                ->select([
-                    $lock ? DB::raw('STRAIGHT_JOIN cs.StudentClassID') : 'cs.StudentClassID',
-                    'cs.StartTime',
-                    'cs.EndTime',
-                    'sc.StudentID',
-                    'sc.ClassType',
-                    'sc.room_id',
-                    // Read with the occupancy row: under $lock this is a current read, while withTrialTargets()'
-                    // plain lookup would read the transaction's older snapshot (TD-094 review).
-                    'sc.trial_target_class_type',
-                ])
-                ->when($lock, fn ($q) => $q->lockForUpdate())->get();
-            $sessions = $sessions->concat($rows);
+                ->select([$lock ? DB::raw('STRAIGHT_JOIN cs.StudentClassID') : 'cs.StudentClassID',
+                    'cs.StartTime', 'cs.EndTime', 'sc.StudentID', 'sc.ClassType', 'sc.room_id', 'sc.trial_target_class_type'])
+                ->when($lock, fn ($q) => $q->lockForUpdate())->get());
         }
-
         return $sessions;
     }
 

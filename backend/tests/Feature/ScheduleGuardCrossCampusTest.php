@@ -393,6 +393,58 @@ class ScheduleGuardCrossCampusTest extends TestCase
         $this->assertSame(2, $c1->fresh()->teachingCampusId());
     }
 
+    public function test_rescheduling_and_substituting_partner_one_on_three_lessons_use_teaching_campus(): void
+    {
+        \App\Models\SystemSetting::set(\App\Support\TeachingCampus::SETTING_KEY, json_encode([[1, 2]]));
+        $teacher = $this->teacher('t-xc-resched@example.com');
+        $subTeacher = $this->teacher('t-xc-sub@example.com');
+        $director = User::create([
+            'LoginName' => 'dir-xc-resched@example.com', 'PSW' => 'x', 'Name' => '新莊調課主任', 'type' => 'A',
+            'phone' => '0912345680', 'MustChangePassword' => false,
+        ]);
+        UserCampus::create(['UserID' => $director->id, 'CampusID' => 1, 'Admin' => 1, 'Approved' => 1]);
+        UserCampus::create(['UserID' => $director->id, 'CampusID' => 2, 'Admin' => 1, 'Approved' => 1]);
+        $token = bin2hex(random_bytes(16));
+        \App\Models\AuthToken::create(['user_id' => $director->id, 'token' => $token, 'expires_at' => now()->addDay()]);
+
+        $targetDate = Carbon::today()->addDays(7)->toDateString();
+        $oldDate = Carbon::today()->addDays(8)->toDateString();
+
+        // Both courses are billed at campus 1 and taught at campus 2 (one_on_three).
+        $c1 = $this->course($teacher, 1, '同校生A', 'one_on_three', ['teaching_campus_id' => 2]);
+        $c2 = $this->course($teacher, 1, '同校生B', 'one_on_three', ['teaching_campus_id' => 2]);
+        $this->lesson($c1, $targetDate, '18:00', '20:00');
+        $this->lesson($c2, $oldDate, '14:00', '16:00');
+
+        // 1) Rescheduling c2 into c1's slot at teaching campus 2 must succeed (not false cross_campus 409).
+        $this->withHeaders(['Authorization' => 'Bearer ' . $token])
+            ->postJson('/api/v1/learning-records/reschedule-session', [
+                'student_class_id' => (int) $c2->ID,
+                'ensure_schedule_exception' => true,
+                'old_date' => $oldDate,
+                'old_start_time' => '14:00:00',
+                'new_date' => $targetDate,
+                'start_time' => '18:00:00',
+                'end_time' => '20:00:00',
+            ])
+            ->assertOk();
+
+        // 2) OccurrenceAssignmentService::futureConflicts() and substitute API for a partner one_on_three
+        //    must check occupancy at teaching campus 2 (where subTeacher already has a one_on_three at campus 2).
+        $cSubExisting = $this->course($subTeacher, 1, '代課同校生', 'one_on_three', ['teaching_campus_id' => 2]);
+        $this->lesson($cSubExisting, $targetDate, '18:00', '20:00');
+        $c2Session = ClassSession::where('StudentClassID', $c2->ID)->firstOrFail();
+
+        $this->assertSame([], \App\Services\OccurrenceAssignmentService::futureConflicts($c2Session, $subTeacher));
+
+        $this->withHeaders(['Authorization' => 'Bearer ' . $token])
+            ->postJson("/api/v1/class-sessions/{$c2Session->id}/substitute", [
+                'substitute_teacher_id' => $subTeacher,
+                'reason' => '跨校合作分校代課測試',
+            ])
+            ->assertOk();
+    }
+
     private function lesson(StudentClass $course, string $date, string $start, string $end, string $status = 'scheduled'): void
     {
         ClassSession::create([
