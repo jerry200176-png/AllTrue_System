@@ -8,6 +8,6 @@ updates:
     summary: 其他人先更改綁定時，主任可在原頁看到更新後的清單。
     items:
       - category: fixed
-        text: 請核對最新資料，再按解除並確認。若清單讀取失敗，畫面會提示重新載入。
+        text: 請核對最新資料，再按解除並確認。若清單讀取失敗，畫面會提示稍後再試。
     source_refs:
       - "changelog:2026-11-30:telegram-binding-refresh"
