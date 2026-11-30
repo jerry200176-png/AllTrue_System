@@ -2018,7 +2018,7 @@ class StudentClassController extends Controller
                     'class_type' => $newClassType,
                     'trial_target_class_type' => $newTrialTarget,
                     'room_id' => $newRoomId,
-                    'branch_id' => $studentCampusId,
+                    'branch_id' => $candidate->teachingCampusId(),
                     'slots' => $recurringSlots,
                     'exclude_student_class_id' => (int) $studentClass->getAttribute('ID'),
                     'exclude_student_id' => (int) ($studentClass->getAttribute('StudentID') ?? 0) ?: null,
@@ -5585,7 +5585,7 @@ class StudentClassController extends Controller
             return [];
         }
         $teacherId = (int) ($plan['teacher_id'] ?? $source->getAttribute('TeacherID'));
-        $campusId = (int) (DB::table('Student')->where('id', (int) $source->getAttribute('StudentID'))->value('CampusID') ?? 0);
+        $campusId = $source->teachingCampusId();
         $slots = $plan['slots'] ?: ContractSessionSchedule::resolveScheduleSlotsForRebuild($source);
         $recurring = [];
         foreach ($slots as $slot) {

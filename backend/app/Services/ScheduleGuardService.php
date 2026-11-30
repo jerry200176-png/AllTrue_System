@@ -328,10 +328,8 @@ class ScheduleGuardService
         // 試聽暫留 (in-app #575): converting a hold into its trial must not collide with the hold itself.
         $excludeTrialHoldId = !empty($payload['exclude_trial_hold_id']) ? (int) $payload['exclude_trial_hold_id'] : null;
 
-        // Serialize same-room writers on rooms(id) before locking per-teacher rows to prevent AB-BA deadlocks.
-        if ($lock && $roomId) {
-            $this->loadRoom($roomId, true);
-        }
+        // Serialize same-room writers on rooms(id) before per-teacher rows to prevent AB-BA deadlocks.
+        if ($lock && $roomId) { $this->loadRoom($roomId, true); }
 
         $entries = $this->buildTeacherDateOccupancyEntries(
             $teacherId,
@@ -493,7 +491,7 @@ class ScheduleGuardService
         foreach ($this->collectRecurringOverlaps($elsewhere, $slot) as $hit) {
             if ($substitutedDates) {
                 $dates = $this->weeklySampleDates($slot, [$hit], [], $startDate, $endDate, $substitutedDates);
-                if (!array_filter($dates, fn ($date) => $this->templatesOnDate([$hit], $date))) {
+                if (!array_filter($dates, fn ($date) => $this->templatesOnDate([$hit], $date) !== [])) {
                     continue;
                 }
             }
@@ -693,13 +691,8 @@ class ScheduleGuardService
                 'code' => $responseCode, 'message' => $conflicts[0]['message'], 'conflicts' => $conflicts,
             ], 409));
         }
-        // Current locking read (zero wait: validateCourseOccurrence holds X-lock on $course) so REPEATABLE READ sees latest teaching_campus_id.
-        $locked = $course->exists
-            ? (StudentClass::query()->whereKey($course->getKey())->lockForUpdate()->first() ?? $course)
-            : $course;
-        $studentConflict = app(ClassSessionMaterializationService::class)->findStudentSlotConflict(
-            $locked, $date, $start, $end, lock: true, outsideCampus: $locked->teachingCampusId()
-        );
+        $locked = $course->exists ? (StudentClass::query()->whereKey($course->getKey())->lockForUpdate()->first() ?? $course) : $course;
+        $studentConflict = app(ClassSessionMaterializationService::class)->findStudentSlotConflict($locked, $date, $start, $end, lock: true, outsideCampus: $locked->teachingCampusId());
         if ($studentConflict) {
             throw $studentConflict;
         }
