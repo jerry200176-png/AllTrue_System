@@ -979,6 +979,26 @@ class FinanceController extends Controller
 
             $ruleCtx = $this->resolvePayrollRule($branchId, $row, $month);
             $records = $this->parttimePayrollRecords($campusIds, $startDate, $endDate);
+            $sessionIds = $records->pluck('id')->map(fn ($id) => (int) $id)->filter(fn ($id) => $id > 0)->values()->all();
+            if ($sessionIds !== []) {
+                $conflictingSessionIds = DB::table('payroll_run_lines as prl')
+                    ->join('payroll_runs as pr', 'pr.id', '=', 'prl.run_id')
+                    ->whereIn('prl.class_session_id', $sessionIds)
+                    ->whereIn('pr.status', ['locked', 'paid'])
+                    ->where('pr.branch_id', '!=', $branchId)
+                    ->sharedLock()
+                    ->pluck('prl.class_session_id')
+                    ->map(fn ($id) => (int) $id)
+                    ->unique()
+                    ->values()
+                    ->all();
+                if ($conflictingSessionIds !== []) {
+                    return response()->json([
+                        'error' => '部分堂次已於其他分校完成薪資鎖帳，請先核對或重開原分校薪資單後再鎖帳。',
+                        'conflicting_session_ids' => $conflictingSessionIds,
+                    ], 409);
+                }
+            }
             $rateMap = $this->buildRateMap($records, $ruleCtx);
             $segments = [];
             $bonusMap = $this->buildConcurrencyBonusMap($records, $rateMap, $ruleCtx, $segments);
@@ -1127,6 +1147,28 @@ class FinanceController extends Controller
         });
     }
 
+    /**
+     * #5776 Phase 4: preserve immutable attribution of sessions already locked/paid under another campus's run,
+     * so switching attribution from billing campus to teaching campus can never double-pay a pre-locked month.
+     *
+     * @param  array<int, int>  $campusIds
+     */
+    private function excludeLockedInOtherCampuses(mixed $query, string $sessionIdColumn, array $campusIds): void
+    {
+        $ids = array_values(array_unique(array_filter(array_map('intval', $campusIds), fn ($id) => $id > 0)));
+        if ($ids === []) {
+            return;
+        }
+        $query->whereNotExists(function ($sub) use ($sessionIdColumn, $ids) {
+            $sub->select(DB::raw(1))
+                ->from('payroll_run_lines as prl_other')
+                ->join('payroll_runs as pr_other', 'pr_other.id', '=', 'prl_other.run_id')
+                ->whereColumn('prl_other.class_session_id', $sessionIdColumn)
+                ->whereIn('pr_other.status', ['locked', 'paid'])
+                ->whereNotIn('pr_other.branch_id', $ids);
+        });
+    }
+
     private function parttimeBaseQuery(array $campusIds, string $startDate, string $endDate)
     {
         $branchFiltered = !empty($campusIds);
@@ -1147,6 +1189,8 @@ class FinanceController extends Controller
 
         if ($branchFiltered && empty($ids)) {
             $query->whereRaw('1=0');
+        } elseif ($branchFiltered) {
+            $this->excludeLockedInOtherCampuses($query, 'ClassSession.id', $ids);
         }
 
         $query->whereHas('studentClass', function ($q) use ($branchFiltered, $ids) {
@@ -1256,6 +1300,7 @@ class FinanceController extends Controller
 
         if (!empty($campusIds)) {
             $this->scopeJoinedCoursesToTeachingCampuses($query, $campusIds);
+            $this->excludeLockedInOtherCampuses($query, 'cs.id', $campusIds);
         }
 
         $rows = $query->get();

@@ -203,4 +203,117 @@ class TeachingCampusPayrollTest extends TestCase
         $this->assertSame(-1, $byCampus[$this->billingCampus->id]['delta_sessions']);
         $this->assertSame(1, $byCampus[$this->teachingCampus->id]['delta_sessions']);
     }
+
+    public function test_existing_billing_campus_locked_snapshot_prevents_double_payroll_at_teaching_campus(): void
+    {
+        [, , $session] = $this->seedPartnerCourseWithSession('2026-08-15', $this->teachingCampus->id, '14:00:00', '16:00:00', true);
+
+        // Simulate billing campus having locked 2026-08 BEFORE Phase 4 attribution change.
+        $billingRun = \App\Models\PayrollRun::create([
+            'branch_id' => $this->billingCampus->id, 'month' => '2026-08', 'status' => 'locked', 'locked_at' => now(),
+        ]);
+        \App\Models\PayrollMonthStatus::create([
+            'branch_id' => $this->billingCampus->id, 'month' => '2026-08', 'status' => 'locked', 'current_run_id' => $billingRun->id,
+        ]);
+        PayrollRunLine::create([
+            'run_id' => $billingRun->id, 'class_session_id' => $session->id, 'teacher_id' => $this->partTimeTeacher->id,
+            'session_date' => '2026-08-15', 'hours' => 2, 'base_rate' => 500, 'effective_rate' => 500,
+            'session_salary' => 1000, 'payload' => ['learning_record_id' => $session->id],
+        ]);
+
+        // Teaching campus draft must NOT include the already-locked billing-campus session.
+        $teachingDraft = $this->withHeaders($this->headers())
+            ->getJson("/api/v1/finance/parttime-payroll?month=2026-08&branch_id={$this->teachingCampus->id}")
+            ->assertOk();
+        $this->assertSame([], $teachingDraft->json('teachers'));
+
+        // Teaching campus locking 2026-08 must NOT create a second PayrollRunLine for the same session.
+        $this->withHeaders($this->headers())
+            ->postJson('/api/v1/finance/parttime-payroll/lock', ['month' => '2026-08', 'branch_id' => $this->teachingCampus->id])
+            ->assertOk();
+        $this->assertSame(1, PayrollRunLine::where('class_session_id', $session->id)->count());
+
+        // Dry-run also pins the locked session to billing campus (0 moved, 1 locked_pinned).
+        Artisan::call('payroll:compare-teaching-campus', ['--month' => '2026-08', '--json' => true]);
+        $cmp = json_decode(trim(Artisan::output()), true);
+        $this->assertSame(1, $cmp['total_sessions']);
+        $this->assertSame(0, $cmp['moved_sessions']);
+        $this->assertSame(1, $cmp['locked_pinned_sessions']);
+
+        // Once billing campus reopens, the session moves cleanly to teaching campus draft!
+        $billingRun->update(['status' => 'reopened']);
+        $teachingDraftAfterReopen = $this->withHeaders($this->headers())
+            ->getJson("/api/v1/finance/parttime-payroll?month=2026-08&branch_id={$this->teachingCampus->id}")
+            ->assertOk();
+        // Teaching campus already locked above, so reopen teaching campus to verify draft sees it.
+        \App\Models\PayrollMonthStatus::where('branch_id', $this->teachingCampus->id)->where('month', '2026-08')->update(['status' => 'draft', 'current_run_id' => null]);
+        \App\Models\PayrollRun::where('branch_id', $this->teachingCampus->id)->where('month', '2026-08')->update(['status' => 'reopened']);
+        $teachingDraftAfterReopen = $this->withHeaders($this->headers())
+            ->getJson("/api/v1/finance/parttime-payroll?month=2026-08&branch_id={$this->teachingCampus->id}")
+            ->assertOk();
+        $this->assertSame([$this->partTimeTeacher->id], array_column($teachingDraftAfterReopen->json('teachers'), 'teacher_id'));
+    }
+
+    public function test_dry_run_excludes_full_time_and_conflicting_payees_and_resolves_substitute_part_time(): void
+    {
+        $fullTimeTeacher = User::create([
+            'LoginName' => 'ft-payroll@example.com', 'PSW' => 'x', 'Name' => '正職老師', 'type' => 'T',
+            'employment_type' => 'full_time', 'phone' => '0912345688', 'MustChangePassword' => false,
+        ]);
+        $secondPartTime = User::create([
+            'LoginName' => 'pt2-payroll@example.com', 'PSW' => 'x', 'Name' => '兼職老師B', 'type' => 'T',
+            'employment_type' => 'part_time', 'phone' => '0912345689', 'MustChangePassword' => false,
+        ]);
+
+        // 1) Full-time teacher session on partner course -> MUST be excluded from dry-run!
+        $studentFt = Student::create(['name' => '正職學生', 'CampusID' => $this->billingCampus->id, 'ClassID' => 1, 'enable' => 1]);
+        $courseFt = StudentClass::create([
+            'StudentID' => $studentFt->id, 'GradeID' => 1, 'SubjectID' => 1, 'TeacherID' => $fullTimeTeacher->id,
+            'by1' => 0, 'TotalHours' => 2, 'StartDate' => '2026-08-01', 'Stop' => 0,
+            'SessionCount' => 4, 'RemainingSessions' => 4, 'ScheduleMode' => 'count', 'ClassType' => 'one_on_one',
+        ]);
+        $courseFt->forceFill(['teaching_campus_id' => $this->teachingCampus->id])->save();
+        $sessionFt = ClassSession::create([
+            'StudentClassID' => $courseFt->ID, 'SessionDate' => '2026-08-16',
+            'StartTime' => '14:00:00', 'EndTime' => '16:00:00', 'Status' => 'attended',
+        ]);
+        StudentSignIn::create([
+            'StudentClassID' => $courseFt->ID, 'ClassSessionID' => $sessionFt->id, 'StudentID' => $studentFt->id,
+            'TeacherID' => $fullTimeTeacher->id, 'CampusID' => $this->teachingCampus->id,
+            'SignInDT' => '2026-08-16 14:00:00', 'MDT' => '2026-08-16 14:00:00', 'Status' => 'present', 'PersonType' => 'student',
+        ]);
+
+        // 2) Full-time contract course substituted by part-time teacher via Schedule -> MUST be included!
+        $sessionSub = ClassSession::create([
+            'StudentClassID' => $courseFt->ID, 'SessionDate' => '2026-08-17',
+            'StartTime' => '14:00:00', 'EndTime' => '16:00:00', 'Status' => 'attended',
+        ]);
+        \App\Models\Schedule::create([
+            'student_id' => $studentFt->id, 'student_course_id' => $courseFt->ID,
+            'teacher_id' => $this->partTimeTeacher->id, 'branch_id' => $this->teachingCampus->id,
+            'day_of_week' => 1, 'schedule_date' => '2026-08-17',
+            'start_time' => '14:00:00', 'end_time' => '16:00:00', 'duration_hours' => 2,
+            'class_type' => 'one_on_one', 'status' => 'scheduled', 'type' => 'normal', 'deduction' => 0,
+        ]);
+        StudentSignIn::create([
+            'StudentClassID' => $courseFt->ID, 'ClassSessionID' => $sessionSub->id, 'StudentID' => $studentFt->id,
+            'TeacherID' => $fullTimeTeacher->id, 'CampusID' => $this->teachingCampus->id,
+            'SignInDT' => '2026-08-17 14:00:00', 'MDT' => '2026-08-17 14:00:00', 'Status' => 'present', 'PersonType' => 'student',
+        ]);
+
+        // 3) Part-time contract course substituted by full-time teacher -> MUST be excluded!
+        [$studentSubFt, $courseSubFt, $sessionSubFt] = $this->seedPartnerCourseWithSession('2026-08-18', $this->teachingCampus->id, '14:00:00', '16:00:00', true);
+        \App\Models\Schedule::create([
+            'student_id' => $studentSubFt->id, 'student_course_id' => $courseSubFt->ID,
+            'teacher_id' => $fullTimeTeacher->id, 'branch_id' => $this->teachingCampus->id,
+            'day_of_week' => 2, 'schedule_date' => '2026-08-18',
+            'start_time' => '14:00:00', 'end_time' => '16:00:00', 'duration_hours' => 2,
+            'class_type' => 'one_on_one', 'status' => 'scheduled', 'type' => 'normal', 'deduction' => 0,
+        ]);
+
+        Artisan::call('payroll:compare-teaching-campus', ['--month' => '2026-08', '--json' => true]);
+        $data = json_decode(trim(Artisan::output()), true);
+        $this->assertSame(1, $data['total_sessions']);
+        $this->assertSame(1, $data['moved_sessions']);
+    }
 }
