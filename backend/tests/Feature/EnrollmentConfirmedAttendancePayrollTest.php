@@ -246,8 +246,29 @@ class EnrollmentConfirmedAttendancePayrollTest extends TestCase
             $this->assertCount(1, $lessonLines);
             $this->assertSame('700', $lessonLines[0][11]);
 
-            // Reintroduce the anomaly as the lock transaction acquires the month row.
+            $other = User::findOrFail($teacherId)->replicate();
+            $other->LoginName = 'other-payee@example.test';
+            $other->phone = '0900009999';
+            $other->save();
+            $duplicate->update(['TeacherID' => $other->id]);
+            foreach (['part_time', 'full_time'] as $employmentType) {
+                $other->update(['employment_type' => $employmentType]);
+                $pending = $this->withToken($token)->getJson($url . $query)->assertOk();
+                $pending->assertJsonCount(0, 'teachers');
+                $this->assertStringContainsString('授課老師待確認', $pending->json('summary.anomalies.0.message'));
+                foreach ([$teacherId, $other->id] as $payee) {
+                    $this->withToken($token)->getJson("{$url}/{$payee}/sessions{$query}")
+                        ->assertOk()->assertJsonCount(0, 'sessions')->assertJsonPath('teacher.total_salary', 0);
+                }
+                $csv = $this->withToken($token)->get($url . '/export' . $query)->assertOk()->streamedContent();
+                $this->assertStringNotContainsString('2026-04-13', $csv);
+                $this->withToken($token)->postJson($url . '/lock', ['month' => '2026-04', 'branch_id' => 1])
+                    ->assertStatus(422)->assertJsonPath('anomalies.0.class_session_id', $session->id);
+            }
             $duplicate->update(['VoidedAt' => now()]);
+            $this->assertPaid($token, $teacherId);
+
+            // Reintroduce the anomaly as the lock transaction acquires the month row.
             $restored = false;
             DB::listen(function ($event) use ($duplicate, &$restored) {
                 if (!$restored && str_contains($event->sql, 'payroll_month_status') && str_contains(strtolower($event->sql), 'for update')) {

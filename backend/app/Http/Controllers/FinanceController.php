@@ -800,7 +800,7 @@ class FinanceController extends Controller
             return $this->parttimePayrollSnapshotSessions($lockedRun, $teacherId, $perPage, $page);
         }
 
-        $allTeacherRecords = $this->draftParttimePayrollRecords($campusIds, $startDate, $endDate)
+        $allTeacherRecords = $this->parttimePayrollRecords($campusIds, $startDate, $endDate)
             ->filter(fn ($r) => (int) $r->TeacherID === $teacherId)
             ->sortBy(fn ($r) => (string) $r->SessionDate)
             ->values();
@@ -886,7 +886,7 @@ class FinanceController extends Controller
             return $this->exportPayrollSnapshot($lockedRun, $branchName, $month);
         }
 
-        $allRecords = $this->draftParttimePayrollRecords($campusIds, $startDate, $endDate);
+        $allRecords = $this->parttimePayrollRecords($campusIds, $startDate, $endDate);
         $totalRows = $allRecords->count();
         $maxExport = config('payroll.max_export_rows', 5000);
         if ($totalRows > $maxExport) {
@@ -1165,14 +1165,11 @@ class FinanceController extends Controller
 
                 return $record;
             })
+            ->toBase()
+            ->groupBy('id')
+            ->filter(fn ($lesson) => $lesson->pluck('TeacherID')->unique()->count() === 1)
+            ->map(fn ($lesson) => $lesson->last())
             ->filter(fn ($record) => isset($partTimeTeacherIds[(int) $record->TeacherID]))
-            ->values();
-    }
-
-    private function draftParttimePayrollRecords(array $campusIds, string $startDate, string $endDate)
-    {
-        return $this->parttimePayrollRecords($campusIds, $startDate, $endDate)
-            ->keyBy(fn ($record) => $record->id . ':' . $record->TeacherID)
             ->values();
     }
 
@@ -1220,6 +1217,7 @@ class FinanceController extends Controller
         $rows = $query->get();
         $anomalies = [];
         $seen = [];
+        $teachersByLesson = [];
         $rowOf = [];
 
         foreach ($rows as $row) {
@@ -1234,11 +1232,12 @@ class FinanceController extends Controller
                 'TeacherID' => $row->TeacherID,
                 'studentClass' => (object) ['TeacherID' => $row->ContractTeacherID ?? 0],
             ]);
+            $key = (int) $row->class_session_id;
+            $teachersByLesson[$key][$effectiveTeacherId] = true;
             if ($effectiveTeacherId <= 0 || !isset($partTimeIdSet[$effectiveTeacherId])) {
                 continue;
             }
 
-            $key = (int) $row->class_session_id;
             $seen[$key][] = (int) $row->student_sign_in_id;
             $rowOf[$key] = $row;
             $add = function (string $code, string $message) use (&$anomalies, $row, $key): void {
@@ -1267,10 +1266,13 @@ class FinanceController extends Controller
         }
 
         foreach ($seen as $sessionId => $signInIds) {
-            if (count($signInIds) > 1) {
+            $conflictingTeachers = count($teachersByLesson[$sessionId]) > 1;
+            if ($conflictingTeachers || count($signInIds) > 1) {
                 $anomalies[] = [
                     'code' => 'duplicate_attendance',
-                    'message' => '同一堂存在多筆有效點名',
+                    'message' => $conflictingTeachers
+                        ? '授課老師待確認：同一堂的有效點名對應不同老師，請核對並更正點名後再計薪。'
+                        : '同一堂存在多筆有效點名',
                     'class_session_id' => (int) $sessionId,
                     'student_sign_in_id' => null,
                     'session_date' => $rowOf[$sessionId]->SessionDate ? substr((string) $rowOf[$sessionId]->SessionDate, 0, 10) : null,
@@ -1483,7 +1485,7 @@ class FinanceController extends Controller
         $startDate = $month . '-01';
         $endDate   = date('Y-m-t', strtotime($startDate));
 
-        $records = $this->draftParttimePayrollRecords($campusIds, $startDate, $endDate);
+        $records = $this->parttimePayrollRecords($campusIds, $startDate, $endDate);
         $rateMap  = $this->buildRateMap($records, $ruleCtx);
         $bonusMap = $this->buildConcurrencyBonusMap($records, $rateMap, $ruleCtx);
 
