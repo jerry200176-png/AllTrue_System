@@ -487,6 +487,7 @@ class MonthlyBillingService
         return $all->filter(fn (ClassSession $session) => substr((string) $session->SessionDate, 0, 10) >= $from && substr((string) $session->SessionDate, 0, 10) <= $to)->values();
     }
 
+    /** @return Builder<ClassSession> */
     private function periodSessionQuery(Model $course, string $billingPeriod, ?string $serviceStart = null, ?string $serviceEnd = null): Builder
     {
         return ClassSession::query()->where('StudentClassID', (int) $course->getKey())
