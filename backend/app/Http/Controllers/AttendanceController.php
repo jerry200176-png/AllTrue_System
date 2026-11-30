@@ -763,6 +763,10 @@ class AttendanceController extends Controller
                     foreach ($partnerCandidates as $candidate) {
                         $candidateSessions = ClassSession::with('studentClass')
                             ->whereDate('SessionDate', $swipeAt->toDateString())
+                            ->whereNotIn(DB::raw('LOWER(Status)'), array_merge(
+                                [\App\Support\SessionStatus::CANCELLED],
+                                \App\Support\SessionStatus::leaveFamily()
+                            ))
                             ->whereHas('studentClass', function ($query) use ($candidate, $apiCampusId) {
                                 $query->where('StudentID', $candidate->id)->where('Stop', 0);
                                 TeachingCampus::scopeStudentCourseToCampus($query, (int) $candidate->CampusID, (int) $apiCampusId);

@@ -519,4 +519,59 @@ class TeachingCampusRfidSwipeTest extends TestCase
         $this->assertSame(4, (int) $courseA->fresh()->RemainingSessions);
         $this->assertSame(4, (int) $courseB->fresh()->RemainingSessions);
     }
+
+    public function test_photo_ignores_derived_backfill_collision_ignores_cancelled_and_temp_rfid_captured_on_no_partner_session(): void
+    {
+        \Illuminate\Support\Facades\Storage::fake('local');
+        $secondPartner = $this->makeCampus('第二合作校回補', 'xz2-bf', 'tok-xz2-bf');
+        SystemSetting::set(TeachingCampus::SETTING_KEY, json_encode([
+            [$this->billingCampus->id, $this->partnerCampus->id],
+            [$secondPartner->id, $this->partnerCampus->id],
+        ]));
+        $this->makeApiKey($this->partnerCampus, 'key-xzjp-bf');
+
+        // 1) TempRfid captured even when partner student has no eligible session at reader campus
+        $noLessonStudent = $this->makeStudent($this->billingCampus, 'CARD-TMP-P3');
+        $this->withHeaders(['Authorization' => 'Bearer tok-xzjp'])
+            ->postJson('/api/v1/swipe-rfid', ['branch_code' => 'xzjp-p3', 'rfid' => 'CARD-TMP-P3'])
+            ->assertStatus(422)
+            ->assertJsonPath('error', 'no_partner_session');
+        $this->assertSame('CARD-TMP-P3', \App\Models\TempRfid::where('CampusID', $this->partnerCampus->id)->value('RFID'));
+
+        // 2) Cancelled/leave session for A does not block B on /attendance/swipe, and derived presence-window
+        //    backfill for A with later SignOutDT does not hijack B's photo upload.
+        $studentA = $this->makeStudent($this->billingCampus, 'CARD-BF-P3');
+        $studentB = $this->makeStudent($secondPartner, 'CARD-BF-P3');
+        $courseA = $this->makeCourse($studentA, $this->partnerCampus->id);
+        $courseB = $this->makeCourse($studentB, $this->partnerCampus->id);
+        $cancelledA = $this->makeSession($courseA, '11:15:00', '12:15:00', 'cancelled');
+        $backfilledA = $this->makeSession($courseA, '10:00:00', '11:30:00', 'attended');
+        $sessionB = $this->makeSession($courseB, '11:15:00', '12:15:00');
+        StudentSignIn::create([
+            'StudentClassID' => $courseA->ID, 'ClassSessionID' => $backfilledA->id, 'StudentID' => $studentA->id,
+            'CampusID' => $this->partnerCampus->id, 'SignInDT' => '2026-08-10 10:00:00',
+            'SignOutDT' => '2026-08-10 11:30:00', 'MDT' => '2026-08-10 11:00:00',
+            'Status' => 'present', 'PersonType' => 'student', 'Memo' => 'presence-window', 'SessionDeducted' => true,
+        ]);
+
+        Carbon::setTestNow(Carbon::parse('2026-08-10 11:15:00', 'Asia/Taipei'));
+        $this->withHeaders(['X-API-KEY' => 'key-xzjp-bf'])
+            ->postJson('/api/v1/attendance/swipe', ['RFID' => 'CARD-BF-P3', 'SwipeAt' => '2026-08-10 11:15:00'])
+            ->assertCreated();
+        $this->assertSame(1, StudentSignIn::where('ClassSessionID', $sessionB->id)->where('StudentID', $studentB->id)->count());
+        $this->assertSame(0, StudentSignIn::where('ClassSessionID', $cancelledA->id)->count());
+
+        $this->mock(\App\Services\Line\SwipePhotoDelivery::class, function ($mock) use ($studentB) {
+            $mock->shouldReceive('fitForFlex')->once()->andReturn('1:1');
+            $mock->shouldReceive('pushToParents')
+                ->once()
+                ->withArgs(fn ($s) => (int) $s->id === (int) $studentB->id)
+                ->andReturn(1);
+        });
+        $fakePhoto = \Illuminate\Http\UploadedFile::fake()->image('bf.jpg', 200, 200);
+        $this->withHeaders(['Authorization' => 'Bearer tok-xzjp'])
+            ->post('/api/v1/swipe-photo', ['branch_code' => 'xzjp-p3', 'rfid' => 'CARD-BF-P3', 'photo' => $fakePhoto])
+            ->assertOk()
+            ->assertJsonPath('sent', 1);
+    }
 }

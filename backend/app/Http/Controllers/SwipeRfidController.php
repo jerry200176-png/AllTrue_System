@@ -119,6 +119,12 @@ class SwipeRfidController extends Controller
                         ], 422);
                     }
 
+                    // Preserve temporary-card capture so reader-campus staff can still bind this RFID locally.
+                    TempRfid::updateOrCreate(
+                        ['CampusID' => $campusId],
+                        ['RFID' => $rfid, 'created_at' => now()]
+                    );
+
                     return response()->json([
                         'ok'      => false,
                         'error'   => 'no_partner_session',
@@ -224,6 +230,7 @@ class SwipeRfidController extends Controller
                     ->where('si.CampusID', $campusId)
                     ->whereDate('si.SignInDT', $today)
                     ->whereNull('si.VoidedAt')
+                    ->whereIn('si.Memo', ['swipe-rfid', 'self_study', 'swipe'])
                     ->where('s.RFID', $rfid)
                     ->whereIn('s.CampusID', $partnerIds)
                     ->where('s.enable', 1)
