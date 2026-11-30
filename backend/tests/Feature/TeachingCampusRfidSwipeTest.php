@@ -490,4 +490,33 @@ class TeachingCampusRfidSwipeTest extends TestCase
         $this->assertSame(4, (int) $course->fresh()->RemainingSessions);
         $this->assertNull(PendingSwipe::where('RFID', 'CARD-DIS-P3')->value('StudentID'));
     }
+
+    public function test_shared_rfid_with_one_session_ambiguous_and_one_matched_partner_student_fails_closed(): void
+    {
+        $secondPartner = $this->makeCampus('第二合作校歧義', 'xz2-amb', 'tok-xz2-amb');
+        SystemSetting::set(TeachingCampus::SETTING_KEY, json_encode([
+            [$this->billingCampus->id, $this->partnerCampus->id],
+            [$secondPartner->id, $this->partnerCampus->id],
+        ]));
+        $this->makeApiKey($this->partnerCampus, 'key-xzjp-amb');
+
+        $studentA = $this->makeStudent($this->billingCampus, 'CARD-AMB-P3');
+        $studentB = $this->makeStudent($secondPartner, 'CARD-AMB-P3');
+        $courseA = $this->makeCourse($studentA, $this->partnerCampus->id);
+        $courseB = $this->makeCourse($studentB, $this->partnerCampus->id);
+        // Student A has two equidistant in-window sessions (17:30 and 18:30 -> matchClosestSession = 'ambiguous');
+        // Student B has one session at 18:00 ('matched'). At 18:00 BOTH students are in-window -> must fail closed!
+        $this->makeSession($courseA, '17:30:00', '18:00:00');
+        $this->makeSession($courseA, '18:30:00', '19:30:00');
+        $sessionB = $this->makeSession($courseB, '18:00:00', '20:00:00');
+
+        $this->withHeaders(['X-API-KEY' => 'key-xzjp-amb'])
+            ->postJson('/api/v1/attendance/swipe', ['RFID' => 'CARD-AMB-P3', 'SwipeAt' => '2026-08-10 18:00:00'])
+            ->assertStatus(202)
+            ->assertJsonPath('reason', 'ambiguous_student');
+
+        $this->assertSame(0, StudentSignIn::where('ClassSessionID', $sessionB->id)->count());
+        $this->assertSame(4, (int) $courseA->fresh()->RemainingSessions);
+        $this->assertSame(4, (int) $courseB->fresh()->RemainingSessions);
+    }
 }

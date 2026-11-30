@@ -772,12 +772,15 @@ class AttendanceController extends Controller
                             continue;
                         }
                         [$candidateMatched, $candidateStatus] = $this->matchClosestSession($candidateSessions, $swipeAt, $partnerWindowMinutes);
-                        if ($candidateStatus === 'matched' && $candidateMatched) {
-                            $inWindowMatches[] = [$candidate, $candidateSessions];
+                        if (($candidateStatus === 'matched' && $candidateMatched) || $candidateStatus === 'ambiguous_session') {
+                            $inWindowMatches[] = [$candidate, $candidateSessions, $candidateStatus];
                         }
                     }
                     if (count($inWindowMatches) === 1) {
-                        [$student, $matchedPartnerSessions] = $inWindowMatches[0];
+                        if ($inWindowMatches[0][2] === 'ambiguous_session') {
+                            return response()->json(['status' => 'pending', 'reason' => 'ambiguous_session'], 202);
+                        }
+                        [$student, $matchedPartnerSessions] = [$inWindowMatches[0][0], $inWindowMatches[0][1]];
                     } elseif (count($inWindowMatches) > 1) {
                         // Multiple partner students share this RFID and both have in-window classes: fail closed.
                         return response()->json(['status' => 'pending', 'reason' => 'ambiguous_student'], 202);
