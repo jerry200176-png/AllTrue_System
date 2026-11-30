@@ -60,6 +60,41 @@ final class TeachingCampus
         return $a > 0 && $b > 0 && $a !== $b && in_array([min($a, $b), max($a, $b)], self::pairs(), true);
     }
 
+    /** @return list<int> distinct partner campus IDs for $campusId */
+    public static function partnerIds(int $campusId): array
+    {
+        if ($campusId <= 0) {
+            return [];
+        }
+        $partners = [];
+        foreach (self::pairs() as [$a, $b]) {
+            if ($a === $campusId) {
+                $partners[] = $b;
+            } elseif ($b === $campusId) {
+                $partners[] = $a;
+            }
+        }
+
+        return array_values(array_unique($partners));
+    }
+
+    public static function effectiveCampusId(StudentClass $course, int $studentCampusId): int
+    {
+        $teaching = (int) ($course->getAttribute('teaching_campus_id') ?? 0);
+
+        return $teaching > 0 ? $teaching : $studentCampusId;
+    }
+
+    /** Scope a StudentClass query to courses taught at $teachingCampusId for a student billed at $studentCampusId. */
+    public static function scopeStudentCourseToCampus(mixed $query, int $studentCampusId, int $teachingCampusId): void
+    {
+        if ($studentCampusId === $teachingCampusId) {
+            $query->where(fn ($loc) => $loc->whereNull('teaching_campus_id')->orWhere('teaching_campus_id', $teachingCampusId));
+        } else {
+            $query->where('teaching_campus_id', $teachingCampusId);
+        }
+    }
+
     /**
      * The teaching campus a write asks for, checked against the billing campus.
      *

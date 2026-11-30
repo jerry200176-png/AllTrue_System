@@ -6,6 +6,7 @@ use App\Models\ClassSession;
 use App\Models\StudentSignIn;
 use App\Models\Student;
 use App\Services\StudentPresenceBackfillService;
+use App\Support\TeachingCampus;
 use Carbon\Carbon;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
@@ -44,12 +45,17 @@ class CloseOrphanStudentSignIns extends Command
         foreach ($orphans as $orphan) {
             $signInDate = Carbon::parse($orphan->SignInDT)->toDateString();
             $signInDT   = Carbon::parse($orphan->SignInDT);
+            $student    = Student::find($orphan->StudentID);
+            $orphanCampusId = (int) ($orphan->CampusID ?: ($student ? $student->CampusID : 0));
 
-            // 找當日最後一堂課的 EndTime（依此學生的 StudentClass 關聯）
+            // 找當日於同一授課分校的最後一堂課 EndTime，避免他校合作課拉長原校簽退窗口誤補登扣堂
             $lastSession = ClassSession::query()
-                ->whereHas('studentClass', fn ($q) =>
-                    $q->where('StudentID', $orphan->StudentID)->where('Stop', 0)
-                )
+                ->whereHas('studentClass', function ($q) use ($orphan, $student, $orphanCampusId) {
+                    $q->where('StudentID', $orphan->StudentID)->where('Stop', 0);
+                    if ($student && $orphanCampusId > 0) {
+                        TeachingCampus::scopeStudentCourseToCampus($q, (int) $student->CampusID, $orphanCampusId);
+                    }
+                })
                 ->whereDate('SessionDate', $signInDate)
                 ->whereNotNull('EndTime')
                 ->orderByRaw("TIME(EndTime) DESC")

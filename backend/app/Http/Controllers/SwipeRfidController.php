@@ -11,6 +11,7 @@ use App\Models\Student;
 use App\Models\TempRfid;
 use App\Models\StudentClass;
 use App\Support\LineNotifySettings;
+use App\Support\TeachingCampus;
 use App\Models\StudentSignIn;
 use App\Models\TeacherSignIn;
 use App\Models\User;
@@ -89,6 +90,48 @@ class SwipeRfidController extends Controller
             $student = Student::where('RFID', $rfid)->where('CampusID', $campusId)->where('enable', 1)->first();
             if ($student) {
                 return $this->handleStudentSwipe($student, $campus, $swipeAt);
+            }
+
+            // #5776 Phase 3: allow a partner-campus student to sign in/out at their teaching campus
+            // only when they have an open sign-in or an in-window lesson taught at this campus.
+            // Evaluate every partner candidate to fail closed on cross-partner RFID collisions.
+            $partnerIds = TeachingCampus::partnerIds((int) $campusId);
+            if ($partnerIds !== []) {
+                $partnerStudents = Student::where('RFID', $rfid)
+                    ->whereIn('CampusID', $partnerIds)
+                    ->where('enable', 1)
+                    ->orderBy('id')
+                    ->get();
+                if ($partnerStudents->isNotEmpty()) {
+                    $recorder = app(RecordStudentSwipe::class);
+                    $eligible = $partnerStudents->filter(
+                        fn (Student $candidate) => $recorder->hasEligibleTeachingCampusSwipe($candidate, (int) $campusId, $swipeAt)
+                    )->values();
+                    if ($eligible->count() === 1) {
+                        return $this->handleStudentSwipe($eligible->first(), $campus, $swipeAt);
+                    }
+                    if ($eligible->count() > 1) {
+                        return response()->json([
+                            'ok'      => false,
+                            'error'   => 'ambiguous_partner_rfid',
+                            'message' => '多間合作分校學生共用此卡號且同時符合簽到條件，請由分校主任手動點名',
+                            'campus'  => ['TelegramToken' => $campus->TelegramToken ?? null],
+                        ], 422);
+                    }
+
+                    // Preserve temporary-card capture so reader-campus staff can still bind this RFID locally.
+                    TempRfid::updateOrCreate(
+                        ['CampusID' => $campusId],
+                        ['RFID' => $rfid, 'created_at' => now()]
+                    );
+
+                    return response()->json([
+                        'ok'      => false,
+                        'error'   => 'no_partner_session',
+                        'message' => '今日在本分校沒有可簽到的跨校課程',
+                        'campus'  => ['TelegramToken' => $campus->TelegramToken ?? null],
+                    ], 422);
+                }
             }
 
             // 每分校僅一筆：更新 RFID 時必須刷新 created_at，否則效期仍沿用舊時間，
@@ -170,10 +213,45 @@ class SwipeRfidController extends Controller
             return $campus;
         }
 
-        $student = Student::query()->where('RFID', trim($data['rfid']))
-            ->where('CampusID', $campus->getKey())
+        $rfid = trim($data['rfid']);
+        $campusId = (int) $campus->getKey();
+        $student = Student::query()->where('RFID', $rfid)
+            ->where('CampusID', $campusId)
             ->where('enable', 1)
             ->first();
+        if (!$student) {
+            // #5776 Phase 3: correlate partner photo upload to the most recent swipe event at this campus today
+            // (so two partner students sharing an RFID at non-overlapping times do not collide; ties fail closed).
+            $partnerIds = TeachingCampus::partnerIds($campusId);
+            if ($partnerIds !== []) {
+                $today = now()->toDateString();
+                $recentSwipes = DB::table('StudentSingIn as si')
+                    ->join('Student as s', 's.id', '=', 'si.StudentID')
+                    ->where('si.CampusID', $campusId)
+                    ->whereDate('si.SignInDT', $today)
+                    ->whereNull('si.VoidedAt')
+                    ->whereIn('si.Memo', ['swipe-rfid', 'self_study', 'swipe'])
+                    ->where('s.RFID', $rfid)
+                    ->whereIn('s.CampusID', $partnerIds)
+                    ->where('s.enable', 1)
+                    ->selectRaw('si.StudentID, COALESCE(si.SignOutDT, si.SignInDT) as event_dt, si.id')
+                    ->orderByRaw('COALESCE(si.SignOutDT, si.SignInDT) DESC, si.id DESC')
+                    ->limit(10)
+                    ->get();
+                if ($recentSwipes->isNotEmpty()) {
+                    $latestTs = (string) $recentSwipes->first()->event_dt;
+                    $tiedStudentIds = $recentSwipes
+                        ->filter(fn ($row) => (string) $row->event_dt === $latestTs)
+                        ->pluck('StudentID')
+                        ->map(fn ($id) => (int) $id)
+                        ->unique()
+                        ->values();
+                    if ($tiedStudentIds->count() === 1) {
+                        $student = Student::query()->find($tiedStudentIds->first());
+                    }
+                }
+            }
+        }
         if (!$student) {
             return response()->json(['ok' => false, 'error' => 'student_not_found'], 404);
         }
@@ -234,7 +312,7 @@ class SwipeRfidController extends Controller
                 'type'    => 'student',
                 'action'  => $result['action'],
                 'record'  => $result['record'],
-                'student' => $this->studentPayload($student),
+                'student' => $this->studentPayload($student, (int) $campus->getKey()),
             ];
             if ($result['action'] === 'sign_in') {
                 $body['class'] = $result['class']; // null = 自習（沒有符合的課堂）
@@ -249,20 +327,20 @@ class SwipeRfidController extends Controller
      * 刷卡回應的學生資訊。LineIDs = 已驗證綁定的家長 LINE userId，供讀卡機用 LINE Bot 推播。
      * 分校關掉刷卡 LINE 通知時回空陣列，讀卡機就沒有對象可推。
      */
-    private function studentPayload(Student $student): array
+    private function studentPayload(Student $student, int $swipeCampusId): array
     {
-        $campusId = (int) $student->getAttribute('CampusID');
+        $sameCampus = (int) $student->getAttribute('CampusID') === $swipeCampusId;
 
         return [
             'id'          => $student->id,
             'name'        => $student->name,
-            'TelegramID'  => $student->TelegramID,
-            'TelegramID1' => $student->TelegramID1,
-            'TelegramID2' => $student->TelegramID2,
-            'LineIDs'     => !LineNotifySettings::enabled($campusId, 'swipe') ? [] : app(ParentLinePush::class)
-                // 只給刷卡分校頻道的綁定：學生是以 CampusID = 刷卡分校查出來的，所以等於刷卡分校；
-                // 轉校殘留／舊匯入的別校綁定不能交給這台讀卡機（跨分校）。
-                ->bindings((int) $student->id, $campusId)
+            // TelegramID* 綁定在原校 Bot（L4 PII），跨校刷卡時不交給合作校讀卡機避免外洩與錯 Bot 推播。
+            'TelegramID'  => $sameCampus ? $student->TelegramID : null,
+            'TelegramID1' => $sameCampus ? $student->TelegramID1 : null,
+            'TelegramID2' => $sameCampus ? $student->TelegramID2 : null,
+            'LineIDs'     => !LineNotifySettings::enabled($swipeCampusId, 'swipe') ? [] : app(ParentLinePush::class)
+                // 只給刷卡分校頻道的綁定：跨校刷卡時不將他校 LINE 頻道的 userId 交給這台讀卡機。
+                ->bindings((int) $student->id, $swipeCampusId)
                 ->pluck('line_user_id')
                 ->values()
                 ->all(),

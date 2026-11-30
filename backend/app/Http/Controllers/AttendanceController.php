@@ -6,6 +6,7 @@ use App\Models\Campus;
 use App\Models\ClassSession;
 use App\Models\LearningRecord;
 use App\Support\AttendanceStatus;
+use App\Support\TeachingCampus;
 use App\Support\DeadlockRetry;
 use App\Models\PendingSwipe;
 use App\Models\Schedule;
@@ -742,7 +743,60 @@ class AttendanceController extends Controller
 
         $swipeAt = !empty($data['SwipeAt']) ? Carbon::parse($data['SwipeAt']) : now();
         $apiCampusId = $request->attributes->get('api_campus_id');
-        $student = Student::where('RFID', $data['RFID'])->first();
+        $student = null;
+        $matchedPartnerSessions = null;
+        if ($apiCampusId) {
+            $student = Student::where('RFID', $data['RFID'])
+                ->where('CampusID', (int) $apiCampusId)
+                ->where('enable', 1)
+                ->first();
+            if (!$student) {
+                $partnerIds = TeachingCampus::partnerIds((int) $apiCampusId);
+                if ($partnerIds !== []) {
+                    $partnerCandidates = Student::where('RFID', $data['RFID'])
+                        ->whereIn('CampusID', $partnerIds)
+                        ->where('enable', 1)
+                        ->orderBy('id')
+                        ->get();
+                    $partnerWindowMinutes = $this->resolveSwipeWindowMinutes((int) $apiCampusId);
+                    $inWindowMatches = [];
+                    foreach ($partnerCandidates as $candidate) {
+                        $candidateSessions = ClassSession::with('studentClass')
+                            ->whereDate('SessionDate', $swipeAt->toDateString())
+                            ->whereNotIn(DB::raw('LOWER(Status)'), array_merge(
+                                [\App\Support\SessionStatus::CANCELLED],
+                                \App\Support\SessionStatus::leaveFamily()
+                            ))
+                            ->whereHas('studentClass', function ($query) use ($candidate, $apiCampusId) {
+                                $query->where('StudentID', $candidate->id)->where('Stop', 0);
+                                TeachingCampus::scopeStudentCourseToCampus($query, (int) $candidate->CampusID, (int) $apiCampusId);
+                            })
+                            ->get();
+                        if ($candidateSessions->isEmpty()) {
+                            continue;
+                        }
+                        [$candidateMatched, $candidateStatus] = $this->matchClosestSession($candidateSessions, $swipeAt, $partnerWindowMinutes);
+                        if (($candidateStatus === 'matched' && $candidateMatched) || $candidateStatus === 'ambiguous_session') {
+                            $inWindowMatches[] = [$candidate, $candidateSessions, $candidateStatus];
+                        }
+                    }
+                    if (count($inWindowMatches) === 1) {
+                        if ($inWindowMatches[0][2] === 'ambiguous_session') {
+                            return response()->json(['status' => 'pending', 'reason' => 'ambiguous_session'], 202);
+                        }
+                        [$student, $matchedPartnerSessions] = [$inWindowMatches[0][0], $inWindowMatches[0][1]];
+                    } elseif (count($inWindowMatches) > 1) {
+                        // Multiple partner students share this RFID and both have in-window classes: fail closed.
+                        return response()->json(['status' => 'pending', 'reason' => 'ambiguous_student'], 202);
+                    } elseif ($partnerCandidates->isNotEmpty()) {
+                        // Partner student(s) exist but none has an in-window lesson at this campus:
+                        // fail closed without exposing a billing-campus StudentID in partner PendingSwipe.
+                        return response()->json(['status' => 'pending', 'reason' => 'no_session'], 202);
+                    }
+                }
+            }
+        }
+        $student ??= Student::where('RFID', $data['RFID'])->first();
 
         if (!$student) {
             $this->recordPendingSwipe($data['RFID'], $swipeAt, null, $apiCampusId, 'student_not_found', $request->all());
@@ -750,17 +804,24 @@ class AttendanceController extends Controller
         }
 
         if ($apiCampusId && (int) $student->CampusID !== (int) $apiCampusId) {
-            $this->recordPendingSwipe($data['RFID'], $swipeAt, $student->id, $apiCampusId, 'campus_mismatch', $request->all());
-            return response()->json(['status' => 'pending', 'reason' => 'campus_mismatch'], 202);
+            if (!TeachingCampus::arePartners((int) $student->CampusID, (int) $apiCampusId)) {
+                $this->recordPendingSwipe($data['RFID'], $swipeAt, $student->id, $apiCampusId, 'campus_mismatch', $request->all());
+                return response()->json(['status' => 'pending', 'reason' => 'campus_mismatch'], 202);
+            }
+            if ((int) ($student->enable ?? 0) !== 1) {
+                $this->recordPendingSwipe($data['RFID'], $swipeAt, null, $apiCampusId, 'student_not_found', $request->all());
+                return response()->json(['status' => 'pending', 'reason' => 'student_not_found'], 202);
+            }
         }
 
-        $campusId = $apiCampusId ?: $student->CampusID;
+        $campusId = (int) ($apiCampusId ?: $student->CampusID);
         $windowMinutes = $this->resolveSwipeWindowMinutes($campusId);
-        $sessions = ClassSession::with('studentClass')
+        $sessions = $matchedPartnerSessions ?? ClassSession::with('studentClass')
             ->whereDate('SessionDate', $swipeAt->toDateString())
-            ->whereHas('studentClass', function ($query) use ($student) {
+            ->whereHas('studentClass', function ($query) use ($student, $campusId) {
                 $query->where('StudentID', $student->id)
                     ->where('Stop', 0);
+                TeachingCampus::scopeStudentCourseToCampus($query, (int) $student->CampusID, $campusId);
             })
             ->get();
 
@@ -786,6 +847,9 @@ class AttendanceController extends Controller
                     ->lockForUpdate()->first();
                 if (!$studentClass) {
                     throw new \InvalidArgumentException('找不到原本的課程，請重新確認堂次。');
+                }
+                if (TeachingCampus::effectiveCampusId($studentClass, (int) $student->CampusID) !== $campusId) {
+                    throw new \InvalidArgumentException('課程上課分校已變更，無法完成簽到。');
                 }
                 $matchedSessionId = $matchedSession->id;
                 $matchedSession = ClassSession::query()->where('StudentClassID', $studentClass->ID)
