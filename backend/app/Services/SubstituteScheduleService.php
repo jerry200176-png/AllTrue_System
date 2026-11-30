@@ -553,7 +553,7 @@ class SubstituteScheduleService
         if ($branchId) {
             $q->whereRaw(StudentClass::teachingCampusSql().' = ?', [$branchId]);
         }
-        $rows = $q->when($lock, fn ($q) => $q->lockForUpdate())->get([$lock ? DB::raw('STRAIGHT_JOIN m.id') : 'm.id', 'm.schedule_date', 'm.start_time', 'm.end_time', 'm.branch_id', 'm.student_course_id', 'sc.room_id', 'sc.TeacherID as contract_teacher_id',
+        $rows = $q->when($lock, fn ($q) => $q->lockForUpdate())->get([$lock ? DB::raw('STRAIGHT_JOIN m.id') : 'm.id', 'm.schedule_date', 'm.start_time', 'm.end_time', DB::raw('COALESCE(sc.teaching_campus_id, m.branch_id) as branch_id'), 'm.student_course_id', 'sc.room_id', 'sc.TeacherID as contract_teacher_id',
             DB::raw('COALESCE(m.student_id, sc.StudentID) as student_id'), DB::raw("COALESCE(sc.ClassType, 'one_on_one') as class_type")]);
 
         // A surviving LearningRecord assigns an instructor, but only a live occurrence reserves their time.
