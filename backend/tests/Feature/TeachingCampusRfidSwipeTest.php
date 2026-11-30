@@ -82,14 +82,14 @@ class TeachingCampusRfidSwipeTest extends TestCase
         return $course->fresh();
     }
 
-    private function makeSession(StudentClass $course, string $start = '18:00:00', string $end = '20:00:00'): ClassSession
+    private function makeSession(StudentClass $course, string $start = '18:00:00', string $end = '20:00:00', string $status = 'scheduled'): ClassSession
     {
         return ClassSession::create([
             'StudentClassID' => $course->ID,
             'SessionDate' => '2026-08-10',
             'StartTime' => $start,
             'EndTime' => $end,
-            'Status' => 'scheduled',
+            'Status' => $status,
         ]);
     }
 
@@ -182,7 +182,7 @@ class TeachingCampusRfidSwipeTest extends TestCase
             ->assertStatus(422)
             ->assertJsonPath('error', 'no_partner_session');
         $this->assertSame(0, StudentSignIn::where('StudentID', $student->id)->count());
-        $this->assertSame(0, TempRfid::where('CampusID', $this->partnerCampus->id)->count());
+        $this->assertSame('CARD-P3-002', TempRfid::where('CampusID', $this->partnerCampus->id)->value('RFID'));
         $this->assertSame(4, (int) $partnerCourse->fresh()->RemainingSessions);
 
         // Non-partner campus returns 404 and never deducts
