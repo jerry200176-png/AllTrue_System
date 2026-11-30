@@ -106,8 +106,10 @@ test.describe('one existing entry for renewal (#429)', () => {
         const writes = [];
         const errors = [];
         const course = {
+          agreed_renewal_price: width === 1440 ? 1000 : null,
           id: 9101, student_id: 2000, subject: 'Math', subject_name: '數學',
           class_type: classType, payment_type: 'session', payment_status: 'paid',
+          rate_per_30min: classType === 'tutoring' ? 0 : 1000, rate_unit: 'session',
           sessions_purchased: 8, sessions_used: 7, remaining_sessions: 1,
           status: 'active', stop: 0, branch_id: 1, teacher_id: 3000,
           teacher_name: '合成測試老師', days_of_week: [1], start_time: '14:00', end_time: '16:00',
@@ -120,6 +122,10 @@ test.describe('one existing entry for renewal (#429)', () => {
           if (!url.pathname.startsWith('/api/')) return route.continue();
           if (request.method() === 'POST' && url.pathname.endsWith('/session-dates')) {
             return route.fulfill({ json: { data: [] } }); // Existing read-only batch query.
+          }
+          if (request.method() === 'POST' && url.pathname === '/api/v1/student-classes/9101/purchase-batch') {
+            writes.push(request.postDataJSON());
+            return route.fulfill({ status: 201, json: { new_course: { id: 9102, created_sessions: 8 } } });
           }
           if (request.method() !== 'GET') {
             writes.push({ method: request.method(), path: url.pathname });
@@ -152,11 +158,22 @@ test.describe('one existing entry for renewal (#429)', () => {
         await expect(renewal).toBeVisible();
         await expect(page.getByRole('dialog')).toHaveCount(1);
         await expect(renewal).toContainText(classType === 'tutoring' ? '費用 0 元' : '新的未繳課程批次');
-        await expect(renewal.getByRole('button', {
+        const submit = renewal.getByRole('button', {
           name: classType === 'tutoring' ? '確認建立下一期輔導課' : '確認續課', exact: true,
-        })).toBeVisible();
+        });
+        await expect(submit).toBeVisible();
+        const price = renewal.getByRole('spinbutton', { name: '新批次單堂費用', exact: true });
+        if (classType === 'one_on_one') {
+          await expect(price).toHaveValue(width === 1440 ? '1000' : '1200');
+          if (width === 1440) await price.fill('1500');
+          await submit.click();
+          await expect(renewal).toHaveCount(0);
+          expect(writes).toEqual([expect.objectContaining({ sessions: 8, price_per_session: width === 1440 ? 1500 : 1200 })]);
+        } else {
+          await expect(price).toHaveCount(0);
+          expect(writes).toEqual([]);
+        }
         expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
-        expect(writes).toEqual([]);
         expect(errors).toEqual([]);
         await page.screenshot({ path: testInfo.outputPath(`renewal-${classType}-${width}.png`), fullPage: true, animations: 'disabled' });
       });

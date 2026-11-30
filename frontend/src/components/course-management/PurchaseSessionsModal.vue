@@ -12,6 +12,10 @@
       <label>新批次開始日期</label>
       <input v-model="form.start_date" type="date" />
     </div>
+    <div v-if="form.price_per_session != null" class="form-group">
+      <label for="purchase-sheet-session-price">新批次單堂費用</label>
+      <input id="purchase-sheet-session-price" v-model.number="form.price_per_session" type="number" min="0" step="any" />
+    </div>
     <template #actions>
       <button class="ghost" :disabled="submitting" @click="$emit('close')">取消</button>
       <AtSubmitButton shape="rect" :pending="submitting" pending-text="處理中…" @click="$emit('submit')">{{ submitLabel }}</AtSubmitButton>
@@ -56,6 +60,10 @@
       <div v-if="!isPackageMode" class="form-group">
         <label>新批次開始日期</label>
         <input v-model="form.start_date" type="date" />
+      </div>
+      <div v-if="form.price_per_session != null" class="form-group">
+        <label for="purchase-modal-session-price">新批次單堂費用</label>
+        <input id="purchase-modal-session-price" v-model.number="form.price_per_session" type="number" min="0" step="any" />
       </div>
       <div class="actions">
         <button class="ghost" :disabled="submitting" @click="$emit('close')">取消</button>

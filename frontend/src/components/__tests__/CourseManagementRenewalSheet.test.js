@@ -15,7 +15,7 @@ async function open() {
   await flushPromises();
   return wrapper.vm.$.setupState;
 }
-const session = { id: 810001, student_id: 810001, student_name: 'S', subject: 'math', class_type: 'regular', payment_type: 'session', sessions_purchased: 8, sessions_used: 8 };
+const session = { id: 810001, student_id: 810001, student_name: 'S', subject: 'math', class_type: 'regular', payment_type: 'session', sessions_purchased: 8, sessions_used: 8, rate_per_30min: 1000, rate_unit: 'session' };
 
 describe('row 續課 opens in the side sheet', () => {
   it('plain session course: sheet placement, no navigate emit', async () => {
@@ -23,6 +23,7 @@ describe('row 續課 opens in the side sheet', () => {
     s.openCommercialPurchaseEntry(session);
     expect(s.showPurchaseModal).toBe(true);
     expect(s.purchaseAsSheet).toBe(true);
+    expect(s.purchaseForm.price_per_session).toBe(1200);
     expect(wrapper.emitted('navigate')).toBeUndefined();
   });
 
@@ -56,7 +57,7 @@ describe('sheet submit', () => {
     await flushPromises();
     const urls = authed.authedFetch.mock.calls.map((c) => c[0]);
     expect(urls[0]).toBe('/api/v1/student-classes/810001/purchase-batch');
-    expect(JSON.parse(authed.authedFetch.mock.calls[0][1].body)).toMatchObject({ sessions: 8, mode: 'new_purchase' });
+    expect(JSON.parse(authed.authedFetch.mock.calls[0][1].body)).toMatchObject({ sessions: 8, mode: 'new_purchase', price_per_session: 1200 });
     expect(s.showPurchaseModal).toBe(false);
     expect(wrapper.emitted('navigate')).toBeUndefined();
   });
