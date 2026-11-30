@@ -180,7 +180,7 @@ class CourseLeaveCascadeSuccessorShiftService
             if (!StudentSignIn::query()->where('ClassSessionID', $leaveSessionId)->whereNull('VoidedAt')->exists()) {
                 $this->leaveAttendance->createClosedForSession($leave, $old, $actorUserId ?: null, null, $campusId ?: null);
             }
-            CourseLeaveCascadeService::recordLeaveMarker($old, $leave); // the same marker as leaveBySession (#4210 P2-3)
+            CourseLeaveCascadeService::recordLeaveMarker($old, $leave, $campusId); // the same marker as leaveBySession (#4210 P2-3)
 
             // Last lesson first, so each row moves into a slot its successor has already left.
             foreach (array_reverse($plan['moves']) as $move) {
