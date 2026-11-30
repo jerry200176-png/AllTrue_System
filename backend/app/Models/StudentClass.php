@@ -129,7 +129,9 @@ class StudentClass extends Model
     protected static function booted(): void
     {
         static::saving(function (StudentClass $course): void {
-            if ($course->exists && $course->agreed_renewal_price !== null && $course->isDirty(['Rate', 'rate_unit', 'PackageID', 'ClassType', 'ScheduleMode'])) {
+            if ($course->exists && $course->agreed_renewal_price !== null
+                && ($course->isDirty(['Rate', 'rate_unit']) || $course->PackageID
+                    || $course->ScheduleMode === 'date' || in_array($course->ClassType, ['trial', 'tutoring'], true))) {
                 $course->agreed_renewal_price = null;
             }
             if ($course->exists && $course->isDirty('pricing_snapshot') && !$course->allowPricingSnapshotInitialization) {

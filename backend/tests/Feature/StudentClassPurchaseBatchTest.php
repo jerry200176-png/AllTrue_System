@@ -190,6 +190,8 @@ class StudentClassPurchaseBatchTest extends TestCase
         $receipt = $this->withToken($token)->postJson("/api/v1/student-classes/{$source->ID}/purchase-batch",
             ['sessions' => 1, 'start_date' => '2026-06-01', 'price_per_session' => 1000])->assertCreated();
         $batch = StudentClass::findOrFail($receipt->json('new_course.id'));
+        $batch->update(['ClassType' => 'one_on_two']);
+        $this->assertEquals(1000, $batch->fresh()->agreed_renewal_price);
         $batch->PackageID = 5;
         $batch->save();
         $this->assertNull($batch->fresh()->agreed_renewal_price);
