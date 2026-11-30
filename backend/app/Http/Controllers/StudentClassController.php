@@ -432,6 +432,7 @@ class StudentClassController extends Controller
             $class->setAttribute('current_unit_price', $priceToday['rate']);
             $class->setAttribute('current_unit_price_unit', $priceToday['rate_unit']);
             $class->setAttribute('current_unit_price_source', $priceToday['source']);
+            $class->setAttribute('agreed_renewal_price', $class->agreedRenewalPrice());
             $class->setAttribute('total_hours', (int) ($class->TotalHours ?? 0));
             $class->setAttribute('duration_hours', $class->SessionDuration ? round($class->SessionDuration / 60, 1) : 2);
             // 固定排課多日（如 一四）：從 week + week1..week6 彙總成 days_of_week（寫入時第一日在 week，其餘在 week1..week6）
@@ -3517,6 +3518,7 @@ class StudentClassController extends Controller
         $data = $request->validate([
             'mode'       => 'required|in:purchase_batch,renew_monthly',
             'sessions'   => 'nullable|integer|min:1|max:500',
+            'price_per_session' => 'nullable|numeric|min:0|prohibited_unless:mode,purchase_batch',
             'start_date' => 'nullable|date',
             'end_date'   => 'nullable|date',
             'months'     => 'nullable|integer|min:1|max:24',
@@ -3572,6 +3574,9 @@ class StudentClassController extends Controller
             'mode'       => 'required|in:purchase_batch,renew_monthly',
             'payload'    => 'required|array',
         ]);
+        $request->validate([
+            'payload.price_per_session' => 'nullable|numeric|min:0|prohibited_unless:mode,purchase_batch',
+        ]);
 
         if (!empty($data['payload']['discount']) && !$this->canApplyTransactionDiscount($request)) {
             return response()->json(['message' => 'Only financial-authorized staff may set transaction discounts.'], 403);
@@ -3584,6 +3589,7 @@ class StudentClassController extends Controller
                     'sessions'   => $payload['sessions'] ?? null,
                     'start_date' => $payload['start_date'] ?? null,
                     'mode'       => 'new_purchase',
+                    'price_per_session' => $payload['price_per_session'] ?? null,
                     'discount'   => $payload['discount'] ?? null,
                 ]);
                 try {

@@ -9,6 +9,7 @@ import {
 
 const priorContract = { Rate: 1000, rate_unit: 'session', payment_type: 'session', class_type: 'one_on_one' };
 assert.equal(renewalSessionPrice(priorContract), 1200);
+assert.equal(renewalSessionPrice({ ...priorContract, agreed_renewal_price: 1000 }), 1000);
 assert.equal(renewalSessionPrice({ ...priorContract, Rate: 950 }), 950);
 assert.equal(renewalSessionPrice({ ...priorContract, Rate: 999.75, current_unit_price: 1000, current_unit_price_source: 'student_class_rate' }), 999.75);
 const agreement = { ...priorContract, current_unit_price_source: 'pricing_amendment', current_unit_price_unit: 'session' };

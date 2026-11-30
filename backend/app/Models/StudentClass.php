@@ -242,6 +242,18 @@ class StudentClass extends Model
         return in_array($reason, self::TERMINAL_MONEY_CLOSURES, true) ? $reason : null;
     }
 
+    /** Use the exact agreed price while the legacy FLOAT field still holds the original batch rate. */
+    public function agreedRenewalPrice(): ?float
+    {
+        $snapshot = $this->pricing_snapshot;
+        if ($this->rate_unit !== 'session' || !isset($snapshot['agreed_session_rate'], $snapshot['stored_session_rate'])
+            || (float) $this->Rate !== (float) $snapshot['stored_session_rate']) {
+            return null;
+        }
+
+        return (float) $snapshot['agreed_session_rate'];
+    }
+
     /** Initialize the immutable snapshot exactly once, immediately after creation. */
     public function initializePricingSnapshot(array $snapshot): void
     {

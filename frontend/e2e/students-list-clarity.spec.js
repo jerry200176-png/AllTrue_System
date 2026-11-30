@@ -106,6 +106,7 @@ test.describe('one existing entry for renewal (#429)', () => {
         const writes = [];
         const errors = [];
         const course = {
+          agreed_renewal_price: width === 1440 ? 1000 : null,
           id: 9101, student_id: 2000, subject: 'Math', subject_name: '數學',
           class_type: classType, payment_type: 'session', payment_status: 'paid',
           rate_per_30min: classType === 'tutoring' ? 0 : 1000, rate_unit: 'session',
@@ -163,7 +164,7 @@ test.describe('one existing entry for renewal (#429)', () => {
         await expect(submit).toBeVisible();
         const price = renewal.getByRole('spinbutton', { name: '新批次單堂費用', exact: true });
         if (classType === 'one_on_one') {
-          await expect(price).toHaveValue('1200');
+          await expect(price).toHaveValue(width === 1440 ? '1000' : '1200');
           if (width === 1440) await price.fill('1500');
           await submit.click();
           await expect(renewal).toHaveCount(0);

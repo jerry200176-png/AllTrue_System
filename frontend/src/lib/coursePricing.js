@@ -82,7 +82,7 @@ export const getRateUnit = (course) => {
 /** Initial price for a new standalone renewal billed per lesson. */
 export const renewalSessionPrice = (course) => {
   const amended = course?.current_unit_price_source === 'pricing_amendment';
-  const baseRate = course?.rate_per_30min ?? course?.Rate;
+  const baseRate = course?.agreed_renewal_price ?? course?.rate_per_30min ?? course?.Rate;
   // The display resolver rounds the base rate. Use the stored amount for an unamended contract.
   const effectiveRate = course?.current_unit_price_source === 'student_class_rate' ? baseRate : course?.current_unit_price;
   const rate = toNumber(effectiveRate ?? baseRate);
@@ -92,7 +92,7 @@ export const renewalSessionPrice = (course) => {
     || Number(course?.PackageID ?? course?.package_id) > 0
     || course?.payment_type === 'monthly' || course?.class_type === 'trial' || course?.class_type === 'tutoring'
   ) return null;
-  return !amended && rate === PREVIOUS_DEFAULT_PRICE_PER_SESSION ? DEFAULT_PRICE_PER_SESSION : rate;
+  return !amended && course?.agreed_renewal_price == null && rate === PREVIOUS_DEFAULT_PRICE_PER_SESSION ? DEFAULT_PRICE_PER_SESSION : rate;
 };
 
 export const getRateLabel = (course) => {

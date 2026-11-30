@@ -138,9 +138,49 @@ class StudentClassPurchaseBatchTest extends TestCase
         $this->assertEquals(8700, $plan['proposed_course']['charge']);
         $res = $this->withToken($token)->postJson("/api/v1/student-classes/{$source->ID}/purchase-batch", $payload)->assertCreated();
         $course = StudentClass::findOrFail($res->json('new_course.id'));
+        $this->assertEquals(1450, $course->pricing_snapshot['agreed_session_rate']);
         $this->assertEquals(1450, $course->Rate);
         $this->assertEquals(8700, $course->Charge);
         $this->assertEquals(1000, $source->fresh()->Rate);
+    }
+
+    public function test_preview_confirm_preserves_override_and_agreement_on_the_next_batch(): void
+    {
+        [$token, $source] = $this->hourlySource(['rate_unit' => 'session', 'Rate' => 950]);
+        $base = "/api/v1/student-classes/{$source->ID}";
+        $payload = ['mode' => 'purchase_batch', 'sessions' => 6, 'start_date' => '2026-06-01', 'price_per_session' => 1200];
+        $preview = $this->withToken($token)->postJson("$base/renewal-preview", $payload)->assertOk();
+        $preview->assertJsonPath('proposed_course.charge', 7200);
+        $confirmation = ['mode' => 'purchase_batch', 'preview_id' => $preview->json('preview_id'), 'state_hash' => $preview->json('state_hash')];
+        $payload['price_per_session'] = 1000;
+        $this->withToken($token)->postJson("$base/renewal-confirm", $confirmation + ['payload' => $payload])->assertConflict();
+        $preview = $this->withToken($token)->postJson("$base/renewal-preview", $payload)->assertOk();
+        $receipt = $this->withToken($token)->postJson("$base/renewal-confirm", [
+            'mode' => 'purchase_batch', 'preview_id' => $preview->json('preview_id'), 'state_hash' => $preview->json('state_hash'), 'payload' => $payload,
+        ])->assertCreated();
+        $first = StudentClass::findOrFail($receipt->json('new_course.id'));
+        $this->assertEquals(6000, $first->Charge);
+        $this->assertEquals(1000, $first->pricing_snapshot['agreed_session_rate']);
+        $receipt = $this->withToken($token)->postJson("/api/v1/student-classes/{$first->ID}/purchase-batch",
+            ['sessions' => 3, 'start_date' => '2026-08-03'])->assertCreated();
+        $second = StudentClass::findOrFail($receipt->json('new_course.id'));
+        $this->assertEquals(3000, $second->Charge);
+        $this->assertEquals(1000, $second->pricing_snapshot['agreed_session_rate']);
+    }
+
+    public function test_next_batch_uses_the_exact_price_even_when_the_legacy_float_rounds_it(): void
+    {
+        [$token, $source] = $this->hourlySource(['rate_unit' => 'session']);
+        $first = $this->withToken($token)->postJson("/api/v1/student-classes/{$source->ID}/purchase-batch",
+            ['sessions' => 1, 'start_date' => '2026-06-01', 'price_per_session' => 1000.49999])->assertCreated();
+        $batch = StudentClass::findOrFail($first->json('new_course.id'));
+        $this->assertEquals(1000, $batch->Charge);
+        $this->assertEquals(1000.49999, $batch->pricing_snapshot['agreed_session_rate']);
+        $second = $this->withToken($token)->postJson("/api/v1/student-classes/{$batch->ID}/purchase-batch",
+            ['sessions' => 1, 'start_date' => '2026-08-03'])->assertCreated();
+        $this->assertEquals(1000, StudentClass::findOrFail($second->json('new_course.id'))->Charge);
+        $batch->update(['Rate' => 1100]);
+        $this->assertNull($batch->fresh()->agreedRenewalPrice());
     }
 
     public function test_effective_hourly_agreement_rejects_a_per_lesson_price(): void
