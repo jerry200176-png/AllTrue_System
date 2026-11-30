@@ -553,15 +553,18 @@ final class ContractRenewal
     /** @return array{float, string, bool} */
     private function purchaseBatchRate(StudentClass $course): array
     {
-        if (!$course->PackageID && !in_array($course->ClassType, ['trial', 'tutoring'], true)) {
-            $price = app(StudentClassPricingService::class)->forDate($course, now('Asia/Taipei'));
-            if ($price['source'] === 'pricing_amendment') {
-                return [(float) $price['rate'], $price['rate_unit'], true];
-            }
+        $unit = (string) ($course->rate_unit ?? 'session');
+        if ($course->PackageID || in_array($course->ClassType, ['trial', 'tutoring'], true)) {
+            return [(float) $course->Rate, $unit, false];
         }
 
-        $agreedRate = $course->agreed_renewal_price;
-        return [(float) ($agreedRate ?? $course->Rate), (string) ($course->rate_unit ?? 'session'), $agreedRate !== null];
+        $price = app(StudentClassPricingService::class)->forDate($course, now('Asia/Taipei'));
+        if ($price['source'] === 'pricing_amendment') {
+            return [(float) $price['rate'], $price['rate_unit'], true];
+        }
+
+        $agreedRate = $unit === 'session' ? $course->agreed_renewal_price : null;
+        return [(float) ($agreedRate ?? $course->Rate), $unit, $agreedRate !== null];
     }
 
     /**
