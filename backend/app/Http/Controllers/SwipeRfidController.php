@@ -278,12 +278,15 @@ class SwipeRfidController extends Controller
      */
     private function studentPayload(Student $student, int $swipeCampusId): array
     {
+        $sameCampus = (int) $student->getAttribute('CampusID') === $swipeCampusId;
+
         return [
             'id'          => $student->id,
             'name'        => $student->name,
-            'TelegramID'  => $student->TelegramID,
-            'TelegramID1' => $student->TelegramID1,
-            'TelegramID2' => $student->TelegramID2,
+            // TelegramID* 綁定在原校 Bot（L4 PII），跨校刷卡時不交給合作校讀卡機避免外洩與錯 Bot 推播。
+            'TelegramID'  => $sameCampus ? $student->TelegramID : null,
+            'TelegramID1' => $sameCampus ? $student->TelegramID1 : null,
+            'TelegramID2' => $sameCampus ? $student->TelegramID2 : null,
             'LineIDs'     => !LineNotifySettings::enabled($swipeCampusId, 'swipe') ? [] : app(ParentLinePush::class)
                 // 只給刷卡分校頻道的綁定：跨校刷卡時不將他校 LINE 頻道的 userId 交給這台讀卡機。
                 ->bindings((int) $student->id, $swipeCampusId)

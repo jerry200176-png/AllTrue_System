@@ -43,6 +43,7 @@ class RecordStudentSwipe
             ->where('CampusID', $campusId)
             ->whereDate('SignInDT', $swipeAt->toDateString())
             ->whereNull('SignOutDT')
+            ->whereNull('VoidedAt')
             ->exists();
         if ($hasOpen) {
             return true;
@@ -65,6 +66,7 @@ class RecordStudentSwipe
             ->where('CampusID', $campusId)
             ->whereDate('SignInDT', $today)
             ->whereNull('SignOutDT')
+            ->whereNull('VoidedAt')
             ->orderBy('id', 'desc')
             ->first();
 

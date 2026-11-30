@@ -11,6 +11,7 @@ use App\Models\StudentSignIn;
 use App\Services\ClassSessionMaterializationService;
 use App\Services\AttendanceEffectsService;
 use App\Services\SessionDeductionService;
+use App\Support\TeachingCampus;
 use App\Services\StudentPresenceBackfillService;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
@@ -95,6 +96,13 @@ class PendingSwipeController extends Controller
             $studentClass = StudentClass::findOrFail($data['StudentClassID']);
             if ((int) $studentClass->StudentID !== (int) $pendingSwipe->StudentID) {
                 return response()->json(['message' => 'Class does not match student'], 422);
+            }
+            $pendingCampusId = (int) ($pendingSwipe->CampusID ?? 0);
+            if ($pendingCampusId > 0) {
+                $studentCampusId = (int) (DB::table('Student')->where('id', (int) $pendingSwipe->StudentID)->value('CampusID') ?? 0);
+                if (TeachingCampus::effectiveCampusId($studentClass, $studentCampusId) !== $pendingCampusId) {
+                    return response()->json(['message' => 'Class is not taught at this campus'], 403);
+                }
             }
 
             $swipeAt = Carbon::parse($pendingSwipe->SwipeAt);

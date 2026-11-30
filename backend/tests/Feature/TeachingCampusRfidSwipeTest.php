@@ -3,18 +3,24 @@
 namespace Tests\Feature;
 
 use App\Models\ApiClient;
+use App\Models\AuthToken;
 use App\Models\Campus;
 use App\Models\ClassSession;
+use App\Models\PendingSwipe;
 use App\Models\SessionDeductionLedger;
 use App\Models\Student;
 use App\Models\StudentClass;
+use App\Models\StudentLineBinding;
 use App\Models\StudentSignIn;
 use App\Models\SystemSetting;
 use App\Models\TempRfid;
+use App\Models\User;
+use App\Models\UserCampus;
+use App\Support\LineNotifySettings;
 use App\Support\TeachingCampus;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Artisan;
 use Tests\TestCase;
 
 /**
@@ -54,12 +60,12 @@ class TeachingCampusRfidSwipeTest extends TestCase
         ]);
     }
 
-    private function makeStudent(Campus $campus, string $rfid): Student
+    private function makeStudent(Campus $campus, string $rfid, array $extra = []): Student
     {
-        return Student::create([
+        return Student::create(array_merge([
             'name' => '跨校學生', 'CampusID' => $campus->id, 'ClassID' => 1,
             'RFID' => $rfid, 'enable' => 1,
-        ]);
+        ], $extra));
     }
 
     private function makeCourse(Student $student, ?int $teachingCampusId = null): StudentClass
@@ -100,7 +106,9 @@ class TeachingCampusRfidSwipeTest extends TestCase
 
     public function test_swipe_rfid_at_partner_teaching_campus_records_attendance_and_deducts_once(): void
     {
-        $student = $this->makeStudent($this->billingCampus, 'CARD-P3-001');
+        $student = $this->makeStudent($this->billingCampus, 'CARD-P3-001', [
+            'TelegramID' => 'TG_SECRET_0', 'TelegramID1' => 'TG_SECRET_1', 'TelegramID2' => 'TG_SECRET_2',
+        ]);
         $partnerCourse = $this->makeCourse($student, $this->partnerCampus->id);
         $partnerSession = $this->makeSession($partnerCourse, '18:00:00', '19:30:00');
         // Second partner lesson + non-overlapping own-campus lesson both starting inside the 18:00..20:30 presence window.
@@ -108,27 +116,36 @@ class TeachingCampusRfidSwipeTest extends TestCase
         $billingCourse = $this->makeCourse($student, null);
         $billingSession = $this->makeSession($billingCourse, '20:00:00', '21:00:00');
 
-        // Seed a billing-campus LINE binding to verify partner reader payload never leaks it.
-        if (DB::getSchemaBuilder()->hasTable('line_parent_bindings')) {
-            DB::table('line_parent_bindings')->insert([
-                'student_id' => $student->id,
-                'campus_id' => $this->billingCampus->id,
-                'line_user_id' => 'U_BILLING_ONLY_SECRET',
-                'status' => 'active',
-                'created_at' => now(),
-                'updated_at' => now(),
-            ]);
-        }
+        // Seed real verified LINE bindings on both campuses + enable swipe notifications to prove strict channel isolation.
+        LineNotifySettings::set($this->billingCampus->id, ['swipe' => true]);
+        LineNotifySettings::set($this->partnerCampus->id, ['swipe' => true]);
+        StudentLineBinding::create([
+            'student_id' => $student->id,
+            'campus_id' => $this->billingCampus->id,
+            'line_user_id' => 'U_BILLING_ONLY_SECRET',
+            'bound_at' => now(),
+            'verified_at' => now(),
+        ]);
+        StudentLineBinding::create([
+            'student_id' => $student->id,
+            'campus_id' => $this->partnerCampus->id,
+            'line_user_id' => 'U_PARTNER_ALLOWED',
+            'bound_at' => now(),
+            'verified_at' => now(),
+        ]);
 
-        // 1) Sign in at partner campus reader -> 201, deducts once, CampusID = partnerCampus
+        // 1) Sign in at partner campus reader -> 201, deducts once, CampusID = partnerCampus, billing LINE/Telegram suppressed
         $res = $this->withHeaders(['Authorization' => 'Bearer tok-xzjp'])
             ->postJson('/api/v1/swipe-rfid', ['branch_code' => 'xzjp-p3', 'rfid' => 'CARD-P3-001']);
         $res->assertCreated()
             ->assertJsonPath('ok', true)
             ->assertJsonPath('action', 'sign_in')
             ->assertJsonPath('class.id', $partnerCourse->ID)
-            ->assertJsonPath('record.CampusID', $this->partnerCampus->id);
-        $this->assertNotContains('U_BILLING_ONLY_SECRET', $res->json('student.LineIDs') ?? []);
+            ->assertJsonPath('record.CampusID', $this->partnerCampus->id)
+            ->assertJsonPath('student.TelegramID', null)
+            ->assertJsonPath('student.TelegramID1', null)
+            ->assertJsonPath('student.TelegramID2', null);
+        $this->assertSame(['U_PARTNER_ALLOWED'], $res->json('student.LineIDs'));
         $this->assertSame(1, StudentSignIn::where('ClassSessionID', $partnerSession->id)->count());
         $this->assertSame(1, SessionDeductionLedger::where('class_session_id', $partnerSession->id)->count());
         $this->assertSame(3, (int) $partnerCourse->fresh()->RemainingSessions);
@@ -230,5 +247,85 @@ class TeachingCampusRfidSwipeTest extends TestCase
             ->assertJsonPath('reason', 'no_session');
         $this->assertSame(0, StudentSignIn::where('ClassSessionID', $session->id)->count());
         $this->assertSame(4, (int) $course->fresh()->RemainingSessions);
+        $this->assertSame(0, PendingSwipe::where('CampusID', $this->partnerCampus->id)->count());
+    }
+
+    public function test_partner_director_cannot_match_pending_swipe_to_billing_only_course(): void
+    {
+        $student = $this->makeStudent($this->billingCampus, 'CARD-P3-005');
+        $billingCourse = $this->makeCourse($student, null);
+        $billingSession = $this->makeSession($billingCourse, '18:00:00', '20:00:00');
+        $director = User::create([
+            'LoginName' => 'dir_p3@example.com', 'PSW' => 'x', 'Name' => '中平主任', 'type' => 'A',
+            'phone' => '0912345678', 'MustChangePassword' => false,
+        ]);
+        UserCampus::create(['UserID' => $director->id, 'CampusID' => $this->partnerCampus->id, 'Admin' => 1, 'Approved' => 1]);
+        $token = bin2hex(random_bytes(16));
+        AuthToken::create(['user_id' => $director->id, 'token' => $token, 'expires_at' => now()->addDay()]);
+
+        $pending = PendingSwipe::create([
+            'RFID' => 'CARD-P3-005',
+            'StudentID' => $student->id,
+            'CampusID' => $this->partnerCampus->id,
+            'SwipeAt' => '2026-08-10 18:00:00',
+            'Reason' => 'no_session',
+            'Status' => 'pending',
+        ]);
+
+        $this->withHeaders(['Authorization' => 'Bearer ' . $token])
+            ->postJson("/api/v1/pending-swipes/{$pending->id}/match", [
+                'StudentClassID' => $billingCourse->ID,
+                'ClassSessionID' => $billingSession->id,
+            ])
+            ->assertForbidden();
+        $this->assertSame(0, StudentSignIn::where('ClassSessionID', $billingSession->id)->count());
+        $this->assertSame(4, (int) $billingCourse->fresh()->RemainingSessions);
+    }
+
+    public function test_voided_partner_open_signin_does_not_allow_signout_or_backfill(): void
+    {
+        $student = $this->makeStudent($this->billingCampus, 'CARD-P3-006');
+        $partnerCourse = $this->makeCourse($student, $this->partnerCampus->id);
+        $otherSession = $this->makeSession($partnerCourse, '19:00:00', '20:00:00');
+        $voided = StudentSignIn::create([
+            'StudentID' => $student->id, 'CampusID' => $this->partnerCampus->id,
+            'SignInDT' => '2026-08-10 17:00:00', 'SignOutDT' => null, 'MDT' => '2026-08-10 17:00:00',
+            'Status' => 'present', 'PersonType' => 'student', 'Memo' => 'swipe-rfid',
+            'VoidedAt' => '2026-08-10 17:05:00',
+        ]);
+
+        // Swipe at 20:30 (outside otherSession window): voided open sign-in must NOT trigger sign-out or backfill!
+        Carbon::setTestNow(Carbon::parse('2026-08-10 20:30:00', 'Asia/Taipei'));
+        $this->withHeaders(['Authorization' => 'Bearer tok-xzjp'])
+            ->postJson('/api/v1/swipe-rfid', ['branch_code' => 'xzjp-p3', 'rfid' => 'CARD-P3-006'])
+            ->assertStatus(422)
+            ->assertJsonPath('error', 'no_partner_session');
+        $this->assertNull($voided->fresh()->SignOutDT);
+        $this->assertSame('scheduled', (string) $otherSession->fresh()->Status);
+        $this->assertSame(4, (int) $partnerCourse->fresh()->RemainingSessions);
+    }
+
+    public function test_orphan_close_does_not_extend_billing_signout_using_partner_lesson(): void
+    {
+        $student = $this->makeStudent($this->billingCampus, 'CARD-P3-007');
+        $billingCourse = $this->makeCourse($student, null);
+        $billingFirst = $this->makeSession($billingCourse, '14:00:00', '15:00:00');
+        $partnerCourse = $this->makeCourse($student, $this->partnerCampus->id);
+        $partnerEvening = $this->makeSession($partnerCourse, '18:00:00', '20:00:00');
+
+        // Student swiped in at billingCampus for 14:00-15:00 and forgot to swipe out.
+        $orphan = StudentSignIn::create([
+            'StudentClassID' => $billingCourse->ID, 'ClassSessionID' => $billingFirst->id,
+            'StudentID' => $student->id, 'CampusID' => $this->billingCampus->id,
+            'SignInDT' => '2026-08-10 14:00:00', 'SignOutDT' => null, 'MDT' => '2026-08-10 14:00:00',
+            'Status' => 'present', 'PersonType' => 'student', 'Memo' => 'swipe-rfid', 'SessionDeducted' => true,
+        ]);
+
+        // CloseOrphanStudentSignIns must close at billing campus's last lesson (15:00), NOT partner's 20:00.
+        Carbon::setTestNow(Carbon::parse('2026-08-11 02:00:00', 'Asia/Taipei'));
+        Artisan::call('student-signin:close-orphans');
+        $this->assertSame('2026-08-10 15:00:00', (string) $orphan->fresh()->SignOutDT);
+        $this->assertSame('scheduled', (string) $partnerEvening->fresh()->Status);
+        $this->assertSame(4, (int) $partnerCourse->fresh()->RemainingSessions);
     }
 }

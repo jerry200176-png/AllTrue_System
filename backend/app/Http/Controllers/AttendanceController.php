@@ -744,12 +744,39 @@ class AttendanceController extends Controller
         $swipeAt = !empty($data['SwipeAt']) ? Carbon::parse($data['SwipeAt']) : now();
         $apiCampusId = $request->attributes->get('api_campus_id');
         $student = null;
+        $matchedPartnerSessions = null;
         if ($apiCampusId) {
-            $student = Student::where('RFID', $data['RFID'])->where('CampusID', (int) $apiCampusId)->first();
+            $student = Student::where('RFID', $data['RFID'])
+                ->where('CampusID', (int) $apiCampusId)
+                ->where('enable', 1)
+                ->first();
             if (!$student) {
                 $partnerIds = TeachingCampus::partnerIds((int) $apiCampusId);
                 if ($partnerIds !== []) {
-                    $student = Student::where('RFID', $data['RFID'])->whereIn('CampusID', $partnerIds)->first();
+                    $partnerCandidates = Student::where('RFID', $data['RFID'])
+                        ->whereIn('CampusID', $partnerIds)
+                        ->where('enable', 1)
+                        ->orderBy('id')
+                        ->get();
+                    foreach ($partnerCandidates as $candidate) {
+                        $candidateSessions = ClassSession::with('studentClass')
+                            ->whereDate('SessionDate', $swipeAt->toDateString())
+                            ->whereHas('studentClass', function ($query) use ($candidate, $apiCampusId) {
+                                $query->where('StudentID', $candidate->id)->where('Stop', 0);
+                                TeachingCampus::scopeStudentCourseToCampus($query, (int) $candidate->CampusID, (int) $apiCampusId);
+                            })
+                            ->get();
+                        if ($candidateSessions->isNotEmpty()) {
+                            $student = $candidate;
+                            $matchedPartnerSessions = $candidateSessions;
+                            break;
+                        }
+                    }
+                    // Partner student exists but has no course taught at this campus today:
+                    // fail closed without exposing the billing-campus StudentID in partner PendingSwipe.
+                    if (!$student && $partnerCandidates->isNotEmpty()) {
+                        return response()->json(['status' => 'pending', 'reason' => 'no_session'], 202);
+                    }
                 }
             }
         }
@@ -769,7 +796,7 @@ class AttendanceController extends Controller
 
         $campusId = (int) ($apiCampusId ?: $student->CampusID);
         $windowMinutes = $this->resolveSwipeWindowMinutes($campusId);
-        $sessions = ClassSession::with('studentClass')
+        $sessions = $matchedPartnerSessions ?? ClassSession::with('studentClass')
             ->whereDate('SessionDate', $swipeAt->toDateString())
             ->whereHas('studentClass', function ($query) use ($student, $campusId) {
                 $query->where('StudentID', $student->id)
