@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-11-30-teaching-campus-payroll
+    published_at: "2026-11-30"
+    audiences:
+      - director
+    importance: digest
+    title: 跨校課程兼職薪資改由實際上課分校核算
+    summary: 設定合作上課分校的課程，兼職老師授課堂次會計入上課分校的兼職薪資，不重複計入學生原校。
+    items:
+      - category: improved
+        text: 兼職薪資草稿、明細、匯出、鎖帳與未點名／異常提醒皆依實際上課分校歸屬，學生帳單與收款仍維持原校。
+    source_refs:
+      - "changelog:2026-11-30:teaching-campus-payroll"
