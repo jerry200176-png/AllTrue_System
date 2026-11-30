@@ -979,14 +979,22 @@ class FinanceController extends Controller
 
             $ruleCtx = $this->resolvePayrollRule($branchId, $row, $month);
             $records = $this->parttimePayrollRecords($campusIds, $startDate, $endDate);
-            $sessionIds = $records->pluck('id')->map(fn ($id) => (int) $id)->filter(fn ($id) => $id > 0)->values()->all();
+            $sessionIds = $records->pluck('id')->map(fn ($id) => (int) $id)->filter(fn ($id) => $id > 0)->unique()->values()->all();
+            sort($sessionIds);
             if ($sessionIds !== []) {
-                $conflictingSessionIds = DB::table('payroll_run_lines as prl')
+                // Serialize concurrent campus locks per ClassSession PK (ordered ascending to avoid deadlocks
+                // and avoid unindexed table-wide shared locks on payroll_run_lines).
+                ClassSession::query()->whereIn('id', $sessionIds)->orderBy('id')->lockForUpdate()->get(['id']);
+
+                // Re-read records after acquiring session row locks so any mid-flight teaching_campus_id
+                // change or concurrent other-campus lock is observed deterministically.
+                $records = $this->parttimePayrollRecords($campusIds, $startDate, $endDate);
+                $lockedIds = $records->pluck('id')->map(fn ($id) => (int) $id)->filter(fn ($id) => $id > 0)->unique()->values()->all();
+                $conflictingSessionIds = $lockedIds === [] ? [] : DB::table('payroll_run_lines as prl')
                     ->join('payroll_runs as pr', 'pr.id', '=', 'prl.run_id')
-                    ->whereIn('prl.class_session_id', $sessionIds)
+                    ->whereIn('prl.class_session_id', $lockedIds)
                     ->whereIn('pr.status', ['locked', 'paid'])
                     ->where('pr.branch_id', '!=', $branchId)
-                    ->sharedLock()
                     ->pluck('prl.class_session_id')
                     ->map(fn ($id) => (int) $id)
                     ->unique()
