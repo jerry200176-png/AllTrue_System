@@ -183,7 +183,8 @@ class ClassSessionIndexReadService
         }
 
         if (!empty($campusIds)) {
-            $this->applyClassSessionCampusBranchFilter($query, $campusIds);
+            $includeBillingCampus = $request->filled('student_class_id') || $request->filled('student_class_ids');
+            $this->applyClassSessionCampusBranchFilter($query, $campusIds, $includeBillingCampus);
         }
 
         if ($request->filled('teacher_id')) {
@@ -337,13 +338,14 @@ class ClassSessionIndexReadService
         return $row;
     }
 
-    private function applyClassSessionCampusBranchFilter($query, array $campusIds): void
+    private function applyClassSessionCampusBranchFilter($query, array $campusIds, bool $includeBillingCampus = false): void
     {
         $query->leftJoin('rooms as cs_branch_room', 'cs_branch_room.id', '=', 'sc.room_id');
         // #5776 Phase 5: partner-taught courses appear on their teaching campus's calendar even when room_id is null.
-        // Courses with teaching_campus_id IS NULL preserve the existing room-campus -> student-campus fallback.
-        $query->where(function ($q) use ($campusIds) {
+        // Explicit contract-detail loads (student_class_id / student_class_ids) also preserve billing-campus access.
+        $query->where(function ($q) use ($campusIds, $includeBillingCampus) {
             $q->whereIn('sc.teaching_campus_id', $campusIds)
+                ->when($includeBillingCampus, fn ($b) => $b->orWhereIn('s.CampusID', $campusIds))
                 ->orWhere(function ($own) use ($campusIds) {
                     $own->whereNull('sc.teaching_campus_id')
                         ->where(function ($legacy) use ($campusIds) {
