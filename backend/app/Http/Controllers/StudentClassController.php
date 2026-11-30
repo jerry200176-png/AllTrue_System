@@ -88,8 +88,12 @@ class StudentClassController extends Controller
             $this->applyTeacherOrSubstituteStudentClassScope($query, $teacherId);
             // Teachers see their courses + 單堂代課（schedules）之契約，不限分校 — auth_teacher_id 已範圍化
         } else {
+            // #5776 Phase 5: only calendar-window loads (`start` + `end`) filter by teaching_campus_id so
+            // CourseManagement (`branch_id` + `page_by=student`) keeps showing billing-campus contracts.
+            $isCalendarBranchRequest = $request->filled('branch_id') && $request->filled('start') && $request->filled('end');
+
             if (!empty($campusIds)) {
-                if ($request->filled('branch_id')) {
+                if ($isCalendarBranchRequest) {
                     $query->where(function ($scope) use ($campusIds) {
                         $scope->whereIn('teaching_campus_id', $campusIds)
                             ->orWhereHas('student', fn ($sub) => $sub->whereIn('CampusID', $campusIds));
@@ -109,26 +113,33 @@ class StudentClassController extends Controller
 
             if ($request->filled('branch_id')) {
                 $branchId = (int) $request->input('branch_id');
-                $query->where(function ($q) use ($branchId) {
-                    // #5776 Phase 5: 跨校授課課程一律歸屬實際授課分校，避免無教室課程殘留在繳費分校行事曆模板
-                    $q->where('teaching_campus_id', $branchId)
-                        ->orWhere(function ($own) use ($branchId) {
-                            $own->whereNull('teaching_campus_id')
-                                ->where(function ($legacy) use ($branchId) {
-                                    // 有教室：依教室所屬校區判斷
-                                    $legacy->whereHas('room', function ($sub) use ($branchId) {
-                                        $sub->where('campus_id', $branchId);
-                                    })
-                                    // 無教室（room_id 為 null）：退而依學生 CampusID 判斷
-                                    ->orWhere(function ($q2) use ($branchId) {
-                                        $q2->whereNull('room_id')
-                                           ->whereHas('student', function ($sub) use ($branchId) {
-                                               $sub->where('CampusID', $branchId);
-                                           });
+                if ($isCalendarBranchRequest) {
+                    $query->where(function ($q) use ($branchId) {
+                        $q->where('teaching_campus_id', $branchId)
+                            ->orWhere(function ($own) use ($branchId) {
+                                $own->whereNull('teaching_campus_id')
+                                    ->where(function ($legacy) use ($branchId) {
+                                        $legacy->whereHas('room', fn ($sub) => $sub->where('campus_id', $branchId))
+                                            ->orWhere(fn ($q2) => $q2->whereNull('room_id')
+                                                ->whereHas('student', fn ($sub) => $sub->where('CampusID', $branchId)));
                                     });
-                                });
+                            });
+                    });
+                } else {
+                    $query->where(function ($q) use ($branchId) {
+                        // 有教室：依教室所屬校區判斷
+                        $q->whereHas('room', function ($sub) use ($branchId) {
+                            $sub->where('campus_id', $branchId);
+                        })
+                        // 無教室（room_id 為 null）：退而依學生 CampusID 判斷
+                        ->orWhere(function ($q2) use ($branchId) {
+                            $q2->whereNull('room_id')
+                               ->whereHas('student', function ($sub) use ($branchId) {
+                                   $sub->where('CampusID', $branchId);
+                               });
                         });
-                });
+                    });
+                }
             }
         }
 

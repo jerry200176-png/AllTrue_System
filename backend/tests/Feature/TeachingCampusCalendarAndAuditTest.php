@@ -195,17 +195,25 @@ class TeachingCampusCalendarAndAuditTest extends TestCase
         $teachToken = bin2hex(random_bytes(16));
         AuthToken::create(['user_id' => $teachingDirector->id, 'token' => $teachToken, 'expires_at' => now()->addDay()]);
 
+        // Calendar window requests (`start` + `end`) filter by teaching_campus_id:
         $resTeaching = $this->withHeaders(['Authorization' => 'Bearer ' . $teachToken])
-            ->getJson("/api/v1/student-classes?branch_id={$this->teachingCampus->id}")
+            ->getJson("/api/v1/student-classes?branch_id={$this->teachingCampus->id}&start=2026-08-10&end=2026-08-16")
             ->assertOk();
         $teachingRows = $resTeaching->json('data') ?? $resTeaching->json();
         $this->assertContains($course->ID, array_column($teachingRows, 'ID'));
 
-        $resBilling = $this->withHeaders(['Authorization' => 'Bearer ' . $this->superToken])
-            ->getJson("/api/v1/student-classes?branch_id={$this->billingCampus->id}")
+        $resBillingCalendar = $this->withHeaders(['Authorization' => 'Bearer ' . $this->superToken])
+            ->getJson("/api/v1/student-classes?branch_id={$this->billingCampus->id}&start=2026-08-10&end=2026-08-16")
             ->assertOk();
-        $billingRows = $resBilling->json('data') ?? $resBilling->json();
-        $this->assertNotContains($course->ID, array_column($billingRows, 'ID'));
+        $billingCalRows = $resBillingCalendar->json('data') ?? $resBillingCalendar->json();
+        $this->assertNotContains($course->ID, array_column($billingCalRows, 'ID'));
+
+        // CourseManagement list (`branch_id` + `page_by=student`, without calendar window) still shows billing-campus contract:
+        $resCourseMgmt = $this->withHeaders(['Authorization' => 'Bearer ' . $this->superToken])
+            ->getJson("/api/v1/student-classes?branch_id={$this->billingCampus->id}&page_by=student")
+            ->assertOk();
+        $mgmtRows = $resCourseMgmt->json('data') ?? $resCourseMgmt->json();
+        $this->assertContains($course->ID, array_column($mgmtRows, 'ID'));
 
         // Nightly audit job is registered in SchedulerEvidence and Kernel schedule.
         $this->assertArrayHasKey('teaching-campus-audit', \App\Support\SchedulerEvidence::jobs());
