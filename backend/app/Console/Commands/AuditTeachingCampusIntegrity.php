@@ -25,13 +25,20 @@ class AuditTeachingCampusIntegrity extends Command
     public function handle(): int
     {
         $unpartneredCourseIds = [];
+        $partnerSet = [];
+        foreach (TeachingCampus::pairs() as [$a, $b]) {
+            $partnerSet["{$a}:{$b}"] = true;
+            $partnerSet["{$b}:{$a}"] = true;
+        }
         $partnerRows = DB::table('StudentClass as sc')
             ->join('Student as st', 'st.id', '=', 'sc.StudentID')
             ->where(fn ($q) => $q->where('sc.Stop', 0)->orWhereNull('sc.Stop'))
             ->whereNotNull('sc.teaching_campus_id')
             ->get(['sc.ID', 'st.CampusID as billing', 'sc.teaching_campus_id as teaching']);
         foreach ($partnerRows as $row) {
-            if (!TeachingCampus::arePartners((int) $row->billing, (int) $row->teaching)) {
+            $b = (int) $row->billing;
+            $t = (int) $row->teaching;
+            if ($b !== $t && !isset($partnerSet["{$b}:{$t}"])) {
                 $unpartneredCourseIds[] = (int) $row->ID;
             }
         }
@@ -66,7 +73,7 @@ class AuditTeachingCampusIntegrity extends Command
         if (Schema::hasTable('payroll_run_lines') && Schema::hasTable('payroll_runs')) {
             $doublePayrollSessionIds = DB::table('payroll_run_lines as l')
                 ->join('payroll_runs as pr', 'pr.id', '=', 'l.run_id')
-                ->where('pr.status', 'locked')
+                ->whereIn('pr.status', ['locked', 'paid'])
                 ->whereNotNull('l.class_session_id')
                 ->groupBy('l.class_session_id')
                 ->havingRaw('COUNT(DISTINCT pr.branch_id) > 1')
