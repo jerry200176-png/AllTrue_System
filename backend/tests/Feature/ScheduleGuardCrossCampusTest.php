@@ -443,6 +443,20 @@ class ScheduleGuardCrossCampusTest extends TestCase
                 'reason' => '跨校合作分校代課測試',
             ])
             ->assertOk();
+
+        // Substitution schedule rows must persist teaching campus 2 so assigning a second partner student
+        // to subTeacher in the same one_on_three slot does not raise a false cross_campus conflict.
+        $this->assertSame(2, (int) DB::table('schedules')->where('student_course_id', $c2->ID)->where('status', 'scheduled')->orderByDesc('id')->value('branch_id'));
+        $c3 = $this->course($teacher, 1, '同校生C', 'one_on_three', ['teaching_campus_id' => 2]);
+        $this->lesson($c3, $targetDate, '18:00', '20:00');
+        $c3Session = ClassSession::where('StudentClassID', $c3->ID)->firstOrFail();
+        $this->assertSame([], \App\Services\OccurrenceAssignmentService::futureConflicts($c3Session, $subTeacher));
+        $this->withHeaders(['Authorization' => 'Bearer ' . $token])
+            ->postJson("/api/v1/class-sessions/{$c3Session->id}/substitute", [
+                'substitute_teacher_id' => $subTeacher,
+                'reason' => '第二位跨校學生同槽代課',
+            ])
+            ->assertOk();
     }
 
     private function lesson(StudentClass $course, string $date, string $start, string $end, string $status = 'scheduled'): void

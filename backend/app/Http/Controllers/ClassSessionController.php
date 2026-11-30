@@ -2703,7 +2703,7 @@ class ClassSessionController extends Controller
                 $subject,
                 $classType,
                 $dayOfWeek,
-                $campusId,
+                $teachingCampusId,
                 $roomId,
                 $existingRescheduled,
                 $existingScheduled,

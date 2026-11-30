@@ -286,7 +286,7 @@ class OccurrenceAssignmentService
             'status' => $status,
             'type' => 'normal',
             'deduction' => $status === 'scheduled' ? 1 : 0,
-            'branch_id' => (int) Student::where('id', $course->StudentID)->value('CampusID'),
+            'branch_id' => $course->teachingCampusId(),
             'student_course_id' => (int) $course->ID,
             'original_schedule_id' => $anchorId,
         ]);

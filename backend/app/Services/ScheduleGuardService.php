@@ -135,22 +135,15 @@ class ScheduleGuardService
             $partnerOnly = !empty($payload['partner_capacity_only']);
             $partners = $partnerOnly ? $this->partnerCourseIds(array_merge($recurringOverlaps, $concreteOverlaps), $branchId, false) : [];
             $sampleWindows = $substitutedDates || $partnerOnly;
-            $teacherSamples = $sampleWindows
-                ? $this->weeklySampleDates($slot, $recurringOverlaps, $byDate, $startDate, $endDate, $substitutedDates)
-                : array_keys($byDate ?: [[]]);
+            $teacherSamples = $sampleWindows ? $this->weeklySampleDates($slot, $recurringOverlaps, $byDate, $startDate, $endDate, $substitutedDates) : array_keys($byDate ?: [[]]);
             foreach ($teacherSamples as $conflictDate) {
-                $templates = $sampleWindows ? $this->templatesOnDate($recurringOverlaps, $conflictDate) : $recurringOverlaps;
-                $overlaps = array_merge($templates, $byDate[$conflictDate] ?? []);
-                $teacherEntries = array_filter($overlaps, fn ($entry) => $entry['teacher_occupancy'] ?? true);
-                $groups = $partnerOnly ? $this->partnerOccupancyGroups($teacherEntries, $slot, $partners) : [$overlaps];
+                $overlaps = array_merge($sampleWindows ? $this->templatesOnDate($recurringOverlaps, $conflictDate) : $recurringOverlaps, $byDate[$conflictDate] ?? []);
+                $groups = $partnerOnly ? $this->partnerOccupancyGroups(array_filter($overlaps, fn ($e) => $e['teacher_occupancy'] ?? true), $slot, $partners) : [$overlaps];
                 foreach ($groups as $group) {
-                    $tc = $this->buildTeacherCapacityConflict($classType, $slot, $group, $trialTarget);
-                    if ($tc) {
+                    if ($tc = $this->buildTeacherCapacityConflict($classType, $slot, $group, $trialTarget)) {
                         $tc = $this->nameOwnRetainedLesson($tc, $classType, $slot, $group, $excludeStudentClassId, $excludeStudentId, $trialTarget);
                         $teacherDates[] = (string) $conflictDate;
-                    }
-                    if ($tc && (!$teacherConflict || ($tc['current_students'] ?? 0) > ($teacherConflict['current_students'] ?? 0))) {
-                        $teacherConflict = $tc;
+                        if (!$teacherConflict || ($tc['current_students'] ?? 0) > ($teacherConflict['current_students'] ?? 0)) $teacherConflict = $tc;
                     }
                 }
             }
