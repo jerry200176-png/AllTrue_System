@@ -1029,6 +1029,8 @@ class AttendanceController extends Controller
 
         try {
             $voided = DB::transaction(function () use ($signin, $authUser, $voidReason, &$sessionReversed, &$classSessionReverted) {
+                $sessionReversed = false;
+                $classSessionReverted = false;
                 $course = $signin->StudentClassID
                     ? StudentClass::whereKey($signin->StudentClassID)->lockForUpdate()->first()
                     : null;
@@ -1112,8 +1114,7 @@ class AttendanceController extends Controller
                                 $lr->VoidedByUserID = $authUser?->id;
                                 $lr->VoidReason = LearningRecordResurrectionPolicy::VOID_REASON_STATUS_ADJUST; // system reason, so re-marking restores it
                                 $lr->save();
-                                return true;
-            });
+                            });
                         }
                         $revertedCompleted = $session->Status === 'completed';
                         $session->Status = 'scheduled';
@@ -1129,7 +1130,7 @@ class AttendanceController extends Controller
                     }
                 }
                 return true;
-            });
+            }, DeadlockRetry::ATTEMPTS);
             if ($voided === false) {
                 return response()->json(['message' => '這筆點名已變更，請重新整理後確認。'], 409);
             }
