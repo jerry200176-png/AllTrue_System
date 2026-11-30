@@ -1028,13 +1028,18 @@ class AttendanceController extends Controller
         $classSessionReverted  = false;
 
         try {
-            DB::transaction(function () use ($signin, $authUser, $voidReason, &$sessionReversed, &$classSessionReverted) {
+            $voided = DB::transaction(function () use ($signin, $authUser, $voidReason, &$sessionReversed, &$classSessionReverted) {
+                $course = $signin->StudentClassID
+                    ? StudentClass::whereKey($signin->StudentClassID)->lockForUpdate()->first()
+                    : null;
                 $session = $signin->ClassSessionID
                     ? ClassSession::whereKey($signin->ClassSessionID)->lockForUpdate()->first()
                     : null;
-                $signin = StudentSignIn::whereKey($signin->id)->whereNull('VoidedAt')->lockForUpdate()->first();
+                $signin = StudentSignIn::whereKey($signin->id)->where('StudentClassID', $signin->StudentClassID)
+                    ->where('ClassSessionID', $signin->ClassSessionID)->where('StudentID', $signin->StudentID)
+                    ->where('CampusID', $signin->CampusID)->whereNull('VoidedAt')->lockForUpdate()->first();
                 if (!$signin) {
-                    return;
+                    return false;
                 }
                 // ① Soft-delete
                 $signin->VoidedAt        = now();
@@ -1043,25 +1048,29 @@ class AttendanceController extends Controller
                 $signin->save();
 
                 // Legacy duplicate sign-ins can share a single lesson debit. Keep it with the surviving attendance.
-                if ($session && (int) $session->StudentClassID === (int) $signin->StudentClassID
-                    && AttendanceStatus::isDeductible((string) $signin->Status)
-                    && in_array($session->Status, ['attended', 'completed', 'late'], true)) {
+                $survivingPayable = false;
+                if ($session && $course && (int) $session->StudentClassID === (int) $course->ID
+                    && (int) $course->StudentID === (int) $signin->StudentID
+                    && in_array($signin->Status, AttendanceStatus::payableCodes(), true)
+                    && $session->Status !== 'cancelled') {
                     $survivors = StudentSignIn::where('ClassSessionID', $session->id)
                         ->where('StudentClassID', $signin->StudentClassID)->where('StudentID', $signin->StudentID)
                         ->where('CampusID', $signin->CampusID)->whereNull('VoidedAt')
-                        ->whereIn('Status', AttendanceStatus::deductibleCodes())->orderBy('id')->lockForUpdate()->get();
+                        ->whereIn('Status', AttendanceStatus::payableCodes())->orderBy('id')->lockForUpdate()->get();
                     if ($survivors->isNotEmpty()) {
-                        $survivor = $survivors->first();
-                        if ($signin->SessionDeducted && !$survivors->contains('SessionDeducted', true)) {
-                            $survivor->SessionDeducted = true;
-                            $survivor->save();
+                        $survivingPayable = true;
+                        $deductible = $survivors->filter(fn ($row) => AttendanceStatus::isDeductible($row->Status));
+                        if ($signin->SessionDeducted && $deductible->isNotEmpty() && !$deductible->contains('SessionDeducted', true)) {
+                            $deductible->first()->update(['SessionDeducted' => true]);
                         }
                         $statuses = $survivors->map(fn ($row) => AttendanceStatus::sessionStatus($row->Status))->unique();
                         if ($statuses->count() === 1 && !($session->Status === 'completed' && $statuses->first() === 'attended')) {
                             $session->Status = $statuses->first();
                             $session->save();
                         }
-                        return;
+                        if ($deductible->isNotEmpty() || !$signin->SessionDeducted) {
+                            return true;
+                        }
                     }
                 }
 
@@ -1071,7 +1080,8 @@ class AttendanceController extends Controller
                     SessionDeductionService::reverseForSession(
                         (int) $signin->StudentClassID,
                         $signin->ClassSessionID ? (int) $signin->ClassSessionID : null,
-                        'void_attendance',
+                        // A remaining duty entry changes the lesson status and must reverse its prior teaching debit.
+                        $survivingPayable ? 'status_adjust' : 'void_attendance',
                         $authUser?->id,
                         $voidReason
                     );
@@ -1081,6 +1091,10 @@ class AttendanceController extends Controller
                         // A manual pause survives the recompute (it resets Stop for a date-mode course).
                         StudentClass::where('ID', $signin->StudentClassID)->update(['Stop' => 1]);
                     }
+                }
+
+                if ($survivingPayable) {
+                    return true;
                 }
 
                 // ③ 若 ClassSession 為出勤狀態，退回 scheduled
@@ -1098,7 +1112,8 @@ class AttendanceController extends Controller
                                 $lr->VoidedByUserID = $authUser?->id;
                                 $lr->VoidReason = LearningRecordResurrectionPolicy::VOID_REASON_STATUS_ADJUST; // system reason, so re-marking restores it
                                 $lr->save();
-                            });
+                                return true;
+            });
                         }
                         $revertedCompleted = $session->Status === 'completed';
                         $session->Status = 'scheduled';
@@ -1113,7 +1128,11 @@ class AttendanceController extends Controller
                         }
                     }
                 }
+                return true;
             });
+            if ($voided === false) {
+                return response()->json(['message' => '這筆點名已變更，請重新整理後確認。'], 409);
+            }
         } catch (\Throwable $e) {
             Log::error('[attendance-void] transaction failed', ['id' => $id, 'error' => $e->getMessage()]);
             return response()->json(['message' => '刪除失敗，請稍後再試'], 500);

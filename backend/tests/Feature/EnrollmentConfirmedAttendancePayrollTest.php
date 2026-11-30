@@ -266,6 +266,25 @@ class EnrollmentConfirmedAttendancePayrollTest extends TestCase
                     ->assertStatus(422)->assertJsonPath('anomalies.0.class_session_id', $session->id);
             }
             $other->update(['employment_type' => 'part_time']);
+            foreach ([true, false] as $keepDuty) {
+                DB::beginTransaction();
+                try {
+                    $duplicate->refresh()->update(['Status' => 'duty']);
+                    $removed = $keepDuty
+                        ? StudentSignIn::where('ClassSessionID', $session->id)->where('TeacherID', $teacherId)->firstOrFail()
+                        : $duplicate;
+                    $this->withToken($token)->deleteJson('/api/v1/attendance/' . $removed->id, ['void_reason' => '核對值班紀錄'])
+                        ->assertOk()->assertJsonPath('session_reversed', $keepDuty);
+                    $this->assertSame($keepDuty ? 'duty' : 'attended', $session->refresh()->Status);
+                    $this->assertSame($keepDuty ? 0 : 1, (int) $course->refresh()->UsedSessions);
+                    $this->withToken($token)->getJson($url . $query)->assertOk()
+                        ->assertJsonPath('summary.anomaly_count', 0)
+                        ->assertJsonPath('teachers.0.teacher_id', $keepDuty ? $other->id : $teacherId);
+                } finally {
+                    DB::rollBack();
+                }
+            }
+            $duplicate->refresh();
             // Either attribution can be confirmed through the director's normal attendance action.
             DB::beginTransaction();
             try {
