@@ -32,6 +32,9 @@
         <AtButton v-if="isTeacher && pageMode !== 'parent_messages'" variant="primary" shape="rect" icon="edit_note" @click="focusTeacherSchedule">從課表填寫</AtButton>
       </template>
     </AtPageHeader>
+    <p v-if="targetRecordUnavailable" role="alert" class="lr-field-hint">
+      無法開啟所選評量。請回教學工作台重新整理，再選一次。
+    </p>
 
     <AtTabs
       v-if="isTeacher || isDirectorRole"
@@ -207,6 +210,15 @@
 
     <div v-if="isTeacher || isDirectorRole" class="lr-filters-bar card">
       <div class="lr-filters-quick">
+        <button
+          v-if="targetStudentClassIds.length"
+          type="button"
+          class="lr-feedback-filter-chip lr-target-scope-chip active"
+          data-testid="lr-target-student-scope"
+          :aria-label="`取消只看${targetStudentLabel || '這位學生'}的課程`"
+          title="按一下改看全分校"
+          @click="clearTargetStudentClasses()"
+        >只看{{ targetStudentLabel || '這位學生' }}的課程 · 取消</button>
         <template v-if="pageMode === 'parent_messages'">
           <button
             type="button"
@@ -226,7 +238,7 @@
             :aria-pressed="feedbackFilter === 'has' ? 'true' : 'false'"
             @click="feedbackFilter = 'has'"
           >全部留言</button>
-          <span class="lr-feedback-filter-label">{{ isTeacher ? '查看範圍：我的所有分校' : '查看範圍：目前分校' }}</span>
+          <span v-if="!targetStudentClassIds.length" class="lr-feedback-filter-label">{{ isTeacher ? '查看範圍：我的所有分校' : '查看範圍：目前分校' }}</span>
         </template>
         <template v-else>
           <button
@@ -1557,7 +1569,6 @@ import { createPerfTracker } from '../lib/usePerformanceMetrics';
 import perfFlags, { loadRemoteFlags } from '../lib/perfFlags';
 import {
   buildTeacherClassParams,
-  learningSessionStatusLabel,
   resolveLearningSessionState,
 } from '../lib/sessionConsistency';
 import { resolveLearningRecordsDefaultWindowStart } from '../lib/learningRecordsWindow';
@@ -1592,7 +1603,7 @@ import { createLearningRecordSaver } from '../composables/useLearningRecordSave'
 import { useSelection } from '../composables/useSelection';
 import { createLearningRecordReadLane, useLearningRecordRollback } from '../composables/useLearningRecordRollback';
 
-const props = defineProps(['branchId', 'userRole', 'userId', 'targetRecordId', 'targetSession', 'targetStudentName', 'targetOnlyUnfilled', 'feedbackFocusToken']);
+const props = defineProps(['branchId', 'userRole', 'userId', 'targetRecordId', 'targetSession', 'targetStudentName', 'targetUnfilled', 'feedbackFocusToken']);
 const emit = defineEmits(['feedback-read', 'clear-target-student']);
 
 const feedbackPreviewOpen = ref(new Set());
@@ -1754,9 +1765,15 @@ const loadedOldestDate = computed(() => {
   return dates.reduce((min, d) => (d < min ? d : min));
 });
 
+// #4529 A: 待補評量's course-id scope (declared before hasActiveFilters, which counts it).
+const unfilledTarget = props.targetUnfilled || null;
+const targetStudentClassIds = ref(unfilledTarget?.studentClassIds?.length ? [...unfilledTarget.studentClassIds] : []);
+const fillRateAttendance = ref(Boolean(unfilledTarget?.startDate && unfilledTarget?.endDate));
+const targetStudentLabel = ref(targetStudentClassIds.value.length ? String(unfilledTarget.label || '') : '');
 /** 是否有啟用中的篩選條件，供空狀態 CTA 與清除按鈕用。 */
 const hasActiveFilters = computed(() =>
-  !!(filters.student_name || filters.teacher_name.trim() || filters.start_date || filters.end_date || filters.subject)
+  !!(filters.student_name || filters.teacher_name.trim() || filters.start_date || filters.end_date || filters.subject
+    || targetStudentClassIds.value.length)
 );
 
 /** 啟用中的篩選項目數，顯示在標題列 badge（不計 status，已由上方 tab 處理）。 */
@@ -1785,10 +1802,18 @@ if (openedForStudent) {
   reviewTab.value = 'all';
   emit('clear-target-student'); // consumed once: a later plain visit to 學習日誌 must not keep this filter
 }
+// #4529 A: opened from 待補評量 (a student's course ids, whole history) or the dashboard's 看未填評量 (this campus,
+// the card's window) = 未填 on every status, the same scope the entry point counted. Consumed once, like the student name.
+if (unfilledTarget) {
+  filters.start_date = unfilledTarget.startDate || '';
+  filters.end_date = unfilledTarget.endDate || '';
+  if (targetStudentClassIds.value.length) defaultWindowDisabled.value = true;
+  reviewTab.value = 'all';
+  emit('clear-target-student');
+}
 const replyMode = ref(false);
 const feedbackReplyTextareaEl = ref(null);
-// #4529 A: opened from the student list's 待補評量 = that student's evaluations still to fill (待審／需修改, body empty).
-const onlyUnfilled = ref(openedForStudent && props.targetOnlyUnfilled === true);
+const onlyUnfilled = ref(Boolean(unfilledTarget));
 // #199: symmetric "only filled" lens so directors/super-admins can review completed
 // assessments — every other filter here is unfilled/to-do oriented. Client-side display
 // only (no API/data/permission change); mutually exclusive with onlyUnfilled below.
@@ -1831,7 +1856,10 @@ watch(reviewTab, (t) => {
   if (t === 'rejected' && onlyUnfilled.value) onlyUnfilled.value = false;
 });
 // #199: the two "only" lenses are mutually exclusive.
-watch(onlyUnfilled, (v) => { if (v) onlyFilled.value = false; });
+watch(onlyUnfilled, (v) => {
+  if (v) onlyFilled.value = false;
+  if (fillRateAttendance.value) fetchRecords();
+});
 watch(onlyFilled, (v) => { if (v) onlyUnfilled.value = false; });
 // Bulk-approve is opt-in (Gmail/Files-style "Select" mode) rather than always-on
 // checkboxes on every row/card — the checkbox only appears once the director
@@ -1958,6 +1986,8 @@ const filteredRecords = computed(() => {
       if (r.Status === 'approved') {
         return reviewTab.value === 'approved' || reviewTab.value === 'all';
       }
+      // #4529 A: a rejected record can be edited again, so an empty one is still to fill (the fill-rate card counts it).
+      if (r.Status === 'rejected') return reviewTab.value === 'all';
       return false;
     });
   }
@@ -2017,7 +2047,7 @@ const filteredGroupedRecords = computed(() => {
     else if (s === 'rejected') c.rejected += 1;
     else if (s === 'changes_requested') c.changes_requested += 1;
     else if (s === 'pending') c.pending += 1;
-    if (!hasBody(record) && (s === 'pending' || s === 'changes_requested' || s === 'approved')) c.unfilled += 1;
+    if (!hasBody(record) && (s === 'pending' || s === 'changes_requested' || s === 'approved' || s === 'rejected')) c.unfilled += 1;
   }
 
   for (const record of filteredRecords.value) {
@@ -2134,7 +2164,7 @@ const serverApprovedBadge = computed(() => {
 const kpiUnfilledCount = computed(() =>
   (records.value || []).filter((r) => {
     if (hasLearningRecordBody(r)) return false;
-    return r.Status === 'pending' || r.Status === 'changes_requested' || r.Status === 'approved';
+    return r.Status === 'pending' || r.Status === 'changes_requested' || r.Status === 'approved' || r.Status === 'rejected';
   }).length
 );
 const directorReviewHint = computed(() => ({
@@ -2989,13 +3019,6 @@ const scheduleStatusPriority = (status) => {
   return 0;
 };
 
-const scheduleStatusLabel = learningSessionStatusLabel;
-
-// 與 SmartCalendar.vue 的 LEAVE_STATUSES 保持一致（請假類堂次不需填評量）。
-// 若未來新增請假類 ClassSession.Status，前後端（LearningRecord::scopeExcludeLeaveSessionPendingReview）
-// 必須同步更新，避免語意漂移。
-const LEAVE_STATUSES = new Set(['leave', 'leave_adjusted', 'excused']);
-
 const recordLookup = computed(() => {
   const map = new Map();
   for (const record of records.value || []) {
@@ -3297,7 +3320,7 @@ const resolveTeacherFormDefaults = ({ studentId = '', dateStr = localTodayYmd() 
 };
 
 const applyTeacherFormDefaults = ({ studentId = '', preserveStudent = false } = {}) => {
-  if (!isTeacher.value || isEditing.value) return;
+  if (!isTeacher.value || isEditing.value || _openedFromScheduleSession.value > 0) return;
   const defaults = resolveTeacherFormDefaults({
     studentId: preserveStudent ? (studentId || form.StudentID) : studentId,
     dateStr: form.SessionDate || localTodayYmd(),
@@ -3414,7 +3437,7 @@ const openFromSchedule = async (ev) => {
   }
 };
 
-const openFromScheduleMaybe = (ev) => {
+const openFromScheduleMaybe = (ev, handoff) => {
   if (ev?.isSubstituted) {
     alert('此堂已由代課老師處理');
     return;
@@ -3425,6 +3448,10 @@ const openFromScheduleMaybe = (ev) => {
   }
   if (!ev?.recordId && ev?.fillLocked) {
     alert(ev.fillLockReason || '上課開始後開放填寫');
+    return;
+  }
+  if (ev?.recordId && handoff) {
+    void openTargetRecord(ev.recordId, handoff.target, handoff.signal);
     return;
   }
   openFromSchedule(ev);
@@ -3445,6 +3472,8 @@ const _buildRecordsParams = (page = 1, { beforeId = null } = {}) => {
   const params = new URLSearchParams();
   if (props.branchId) params.set('branch_id', props.branchId);
   if (filters.student_name) params.set('student_name', filters.student_name);
+  if (targetStudentClassIds.value.length) params.set('student_class_ids', targetStudentClassIds.value.join(','));
+  if (fillRateAttendance.value && onlyUnfilled.value) params.set('fill_rate_attendance', '1');
   if (filters.teacher_name.trim()) params.set('teacher_name', filters.teacher_name.trim());
   // 起始 > 結束時不送 API，由 dateRangeError 顯示 inline 錯誤
   if (!dateRangeError.value) {
@@ -3494,10 +3523,20 @@ const clearAllFilters = () => {
   filters.start_date = '';
   filters.end_date = '';
   filters.subject = '';
+  clearTargetStudentClasses(false);
+  fillRateAttendance.value = false;
   teacherPriorityFilter.value = 'all';
   defaultWindowDisabled.value = false;
   fetchRecords();
 };
+
+/** Drop the 待補評量 course-id scope (its chip's ✕, or 清除篩選). */
+function clearTargetStudentClasses(refetch = true) {
+  if (!targetStudentClassIds.value.length) return;
+  targetStudentClassIds.value = [];
+  targetStudentLabel.value = '';
+  if (refetch) fetchRecords();
+}
 
 // 抓主任審核分頁 badge 用的伺服器端全量 per-status 計數（#139/#595）。
 // 與列表查詢分離，不帶 status/feedback，故得到該分校全量、權威的各狀態總數。
@@ -4547,13 +4586,31 @@ const formatDraftTime = (ts) => {
   return `${d.getMonth()+1}/${d.getDate()} ${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`;
 };
 
-const openTargetRecord = () => {
-  const targetId = Number(props.targetRecordId || 0);
-  if (!targetId) return;
-  const record = records.value.find(r => Number(r.id) === targetId);
-  if (record) {
-    openRecordAction(record);
+let markInitialRecordsLoaded;
+const initialRecordsReady = new Promise(resolve => { markInitialRecordsLoaded = resolve; });
+const targetRecordUnavailable = ref(false);
+
+const openTargetRecord = async (recordId, target, signal) => {
+  const recordMatches = row => Number(row.id) === Number(recordId) && !row.VoidedAt
+    && (!target?.classSessionId || Number(row.ClassSessionID) === Number(target.classSessionId));
+  let record = records.value.find(recordMatches);
+  if (!record && target?.classSessionId) {
+    try {
+      const token = await getToken();
+      if (token && !signal.aborted) {
+        const params = new URLSearchParams({ for_conflict_lookup: '1', class_session_id: String(target.classSessionId) });
+        const branch = resolveDeepLinkBranchId({ targetBranchId: target.branchId, currentBranchId: props.branchId });
+        if (branch) params.set('branch_id', String(branch));
+        const response = await fetch(`/api/v1/learning-records?${params}`, { headers: { Authorization: `Bearer ${token}` }, signal });
+        if (response.ok) record = (await response.json()).data?.find(recordMatches);
+      }
+    } catch {
+      // A stale or inaccessible existing assessment must never become a new one.
+    }
   }
+  if (signal.aborted) return;
+  if (record) openRecordAction(record);
+  else if (target?.classSessionId) targetRecordUnavailable.value = true;
 };
 
 /**
@@ -4582,17 +4639,17 @@ const fetchTargetSessionEvent = async ({ classSessionId, sessionDate, branchId }
     });
     const row = (items || []).find((s) => Number(s?.id || 0) === targetId);
     if (!row) return null;
-    const status = String(row?.status || '').toLowerCase();
-    const isLeaveSession = LEAVE_STATUSES.has(status);
-    const isLeaveRequestedSession = status === 'leave_requested';
-    const isCancelledSession = status === 'cancelled';
-    if (isTeacher.value && isCancelledSession) return { skip: true };
-    const fillLocked = isLeaveRequestedSession || !isSessionStarted(dateStr, row?.startTime);
-    let fillLockReason = '';
-    if (isLeaveSession) fillLockReason = '此堂為請假，無需填寫評量';
-    else if (isLeaveRequestedSession) fillLockReason = '請假申請審核中，暫不需填寫評量';
-    else if (isCancelledSession) fillLockReason = '此堂已取消，無需填寫評量';
-    else if (fillLocked) fillLockReason = '上課開始後開放填寫';
+    const recordTeacherId = Number(row.learningRecordTeacherId || 0);
+    const teacherId = Number(props.userId || 0);
+    const isSubstituted = teacherId > 0 && recordTeacherId > 0 && recordTeacherId !== teacherId;
+    const state = resolveLearningSessionState({
+      sessionStatus: row.status,
+      learningRecordStatus: row.learningRecordStatus,
+      learningRecordBodyFilled: row.learningRecordBodyFilled,
+      isSubstituted,
+      sessionStarted: isSessionStarted(dateStr, row.startTime),
+    });
+    if (isTeacher.value && state.isCancelled) return { skip: true };
     return {
       key: `target-${targetId}`,
       classSessionId: targetId,
@@ -4605,14 +4662,15 @@ const fetchTargetSessionEvent = async ({ classSessionId, sessionDate, branchId }
       startTime: normalizeTime(row?.startTime) || String(row?.startTime || '').slice(0, 5),
       endTime: normalizeTime(row?.endTime) || String(row?.endTime || '').slice(0, 5),
       timeRange: `${String(row?.startTime || '').slice(0, 5)}~${String(row?.endTime || '').slice(0, 5)}`,
-      recordId: (isLeaveSession || isLeaveRequestedSession || isCancelledSession) ? null : (row?.learningRecordId || null),
-      formStatus: isLeaveSession ? 'leave' : (isLeaveRequestedSession ? 'leave_requested' : (isCancelledSession ? 'cancelled' : (row?.learningRecordStatus || 'missing'))),
-      formStatusLabel: isLeaveRequestedSession ? '請假(待審)' : scheduleStatusLabel(isLeaveSession ? 'leave' : (isCancelledSession ? 'cancelled' : (row?.learningRecordStatus || 'missing'))),
-      fillLocked,
-      fillLockReason,
-      isSubstituted: false,
-      isLeave: isLeaveSession,
-      isCancelled: isCancelledSession,
+      recordId: state.recordIdAllowed ? (row.learningRecordId || null) : null,
+      formStatus: state.formStatus,
+      formStatusLabel: state.label,
+      fillLocked: state.fillLocked,
+      fillLockReason: state.fillLockReason,
+      isSubstituted,
+      isLeave: state.isLeave,
+      isCancelled: state.isCancelled,
+      isAbsent: state.isAbsent,
     };
   } catch (e) {
     console.warn('fetchTargetSessionEvent failed', e);
@@ -4620,7 +4678,11 @@ const fetchTargetSessionEvent = async ({ classSessionId, sessionDate, branchId }
   }
 };
 
-const openTargetSession = async ({ classSessionId, sessionDate, branchId } = {}) => {
+// A later handoff or leaving the page invalidates any outstanding lookup.
+let activeSessionHandoff = null;
+const openTargetSession = async (target) => {
+  if (target !== activeSessionHandoff?.target) return;
+  const { classSessionId, sessionDate, branchId } = target;
   if (!classSessionId || !sessionDate) return;
   const dateStr = String(sessionDate).slice(0, 10);
 
@@ -4634,28 +4696,29 @@ const openTargetSession = async ({ classSessionId, sessionDate, branchId } = {})
   thisMonday.setDate(today.getDate() + mondayOffset);
   thisMonday.setHours(0, 0, 0, 0);
   const diffDays = Math.round((sessionDateObj.getTime() - thisMonday.getTime()) / 86400000);
-  weekOffset.value = diffDays >= 0 ? Math.floor(diffDays / 7) : Math.ceil(diffDays / 7);
+  weekOffset.value = Math.floor(diffDays / 7);
   scheduleView.value = 'week';
 
   // 找到對應的 event 並直接開 modal
   const dayEvents = buildEvents([dateStr]);
   const targetEv = dayEvents.find(ev => ev.classSessionId === Number(classSessionId));
   if (targetEv) {
-    openFromScheduleMaybe(targetEv);
+    openFromScheduleMaybe(targetEv, activeSessionHandoff);
     _pendingTargetSession.value = null;
   } else {
     const fetchedEvent = await fetchTargetSessionEvent({ classSessionId, sessionDate: dateStr, branchId });
+    if (target !== activeSessionHandoff?.target) return;
     if (fetchedEvent?.skip) {
       _pendingTargetSession.value = null;
       return;
     }
     if (fetchedEvent) {
-      openFromScheduleMaybe(fetchedEvent);
+      openFromScheduleMaybe(fetchedEvent, activeSessionHandoff);
       _pendingTargetSession.value = null;
       return;
     }
     // sessionDatesByClassId 可能還沒載入，先暫存等資料到齊後觸發（保留目標分校）
-    _pendingTargetSession.value = { classSessionId, sessionDate, branchId };
+    _pendingTargetSession.value = target;
   }
 };
 
@@ -4673,7 +4736,7 @@ watch(
     if (!showModal.value || isEditing.value || forceReadOnly.value) return;
     if (isTeacher.value) {
       if (!form.StudentID) return;
-      if (_openedFromScheduleSession.value !== 0) {
+      if (_openedFromScheduleSession.value === -1) {
         _openedFromScheduleSession.value = 0;
         return;
       }
@@ -4709,17 +4772,30 @@ watch(
   { deep: false }
 );
 
-watch(() => props.targetRecordId, (newId) => {
-  if (newId) {
-    nextTick(() => openTargetRecord());
+watch([() => props.targetRecordId, () => props.targetSession], async ([recordId, target], _, onCleanup) => {
+  targetRecordUnavailable.value = false;
+  if (!recordId && !target?.classSessionId) return;
+  const controller = new AbortController();
+  const invalidate = () => {
+    controller.abort();
+    activeSessionHandoff = null;
+    _pendingTargetSession.value = null;
+    targetRecordUnavailable.value = false;
+  };
+  const stopOwnerWatch = watch(ownerEpoch, invalidate, { flush: 'sync' });
+  onCleanup(() => {
+    stopOwnerWatch();
+    invalidate();
+  });
+  await initialRecordsReady;
+  if (controller.signal.aborted) return;
+  if (recordId) {
+    void openTargetRecord(recordId, target, controller.signal);
+  } else {
+    activeSessionHandoff = { target, signal: controller.signal };
+    void openTargetSession(target);
   }
-});
-
-watch(() => props.targetSession, (newSession) => {
-  if (newSession?.classSessionId) {
-    nextTick(() => openTargetSession(newSession));
-  }
-});
+}, { immediate: true, flush: 'post' });
 
 /**
  * 從「家長回饋待看」CTA 導入時，把資料集放到最大並切到未讀回饋，確保有回饋的紀錄一定被載入並列出。
@@ -4767,6 +4843,7 @@ async function applyFeedbackFocus() {
 }
 
 function setPageMode(mode) {
+  fillRateAttendance.value = false;
   pageMode.value = mode === 'parent_messages' ? 'parent_messages' : 'records';
   if (pageMode.value === 'parent_messages') {
     defaultWindowDisabled.value = true;
@@ -4984,6 +5061,7 @@ onMounted(async () => {
     .catch(() => null);
 
   await recordsPromise;
+  markInitialRecordsLoaded();
 
   // Secondary data: fire in parallel, don't block TTI except cheap filter lists.
   const secondaryLoads = [
@@ -5013,10 +5091,10 @@ onMounted(async () => {
   }
   ensurePastPromise.catch(() => {});
 
-  nextTick(() => openTargetRecord());
   // 首次掛載即帶有回饋 focus（從其他頁點 CTA 切過來）→ 套用回饋篩選。(#138)
   // App keeps the feedback-focus token after a past 家長回饋 jump; a 學習日誌 entry for one student wins over it (Codex r4430425687).
-  if (props.feedbackFocusToken && !openedForStudent) nextTick(() => applyFeedbackFocus());
+  // A student entry or a 未填 target wins over a 家長回饋 focus token left in App (Codex r4430425687, PR 5774 P2).
+  if (props.feedbackFocusToken && !openedForStudent && !unfilledTarget) nextTick(() => applyFeedbackFocus());
 });
 
 onBeforeUnmount(() => {
@@ -5199,6 +5277,10 @@ watch([reviewTab, resolvedDefaultWindowStart], ([rt, win], [prt, pwin]) => {
   font-size: 12px;
   cursor: pointer;
   transition: all 0.15s ease;
+}
+
+.lr-target-scope-chip {
+  min-height: 44px;
 }
 
 .lr-feedback-filter-chip:hover {

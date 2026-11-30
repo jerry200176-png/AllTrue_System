@@ -83,6 +83,25 @@ afterEach(() => {
   vi.restoreAllMocks(); vi.unstubAllGlobals(); document.body.innerHTML = '';
 });
 
+it('refreshes dashboard attendance scope when the director changes the fill lens', async () => {
+  wrapper = mount(LearningRecordsPage, { props: {
+    branchId: 1, userRole: 'director', userId: 9001,
+    targetUnfilled: { startDate: '2026-11-01', endDate: '2026-11-07' },
+  }, attachTo: document.body });
+  await flushPromises();
+  const latestScope = () => {
+    const lists = fetchMock.mock.calls.map(([url]) => String(url)).filter(url => url.includes('/learning-records?') && url.includes('sort=session_date'));
+    return new URL(lists.at(-1), 'http://local').searchParams.get('fill_rate_attendance');
+  };
+  expect(latestScope()).toBe('1');
+  for (const label of ['全部', '未填', '已填', '未填']) {
+    fetchMock.mockClear();
+    await click(wrapper.find('.lr-fill-segment'), label);
+    expect(latestScope()).toBe(label === '未填' ? '1' : null);
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/learning-records?'))).toBe(true);
+  }
+});
+
 describe.each([1440, 390])('approval rollback through real page @%i', width => {
   it.each([false, true])('recovers a pending record intentionally hidden by a leave session (lost response=%s)', async lost => {
     hiddenPending.add(501);

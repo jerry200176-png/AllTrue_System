@@ -38,10 +38,10 @@ class GenerateForwardSessions extends Command
             return self::FAILURE;
         }
 
-        $courseIds = $this->strandedCourseIds($branchId, (int) $this->option('limit'));
+        $today = Carbon::today(config('app.timezone'));
+        $courseIds = $this->strandedCourseIds($branchId, (int) $this->option('limit'), $today);
         $this->line(($execute ? '=== EXECUTE' : '=== DRY RUN') . " sessions:generate-forward (horizon={$horizon}w, courses=" . count($courseIds) . ') ===');
 
-        $today = Carbon::today();
         $planned = 0; $skipped = 0; $createdTotal = 0; $slotsTotal = 0;
         $skipReasons = [];
 
@@ -77,8 +77,9 @@ class GenerateForwardSessions extends Command
     }
 
     /** @return list<int> */
-    private function strandedCourseIds(int $branchId, int $limit): array
+    private function strandedCourseIds(int $branchId, int $limit, Carbon $today): array
     {
+        $recentSince = $today->copy()->subWeeks(3)->toDateString();
         $q = DB::table('StudentClass as sc')
             ->join('Student as s', 's.id', '=', 'sc.StudentID')
             ->where(fn ($w) => $w->where('sc.Stop', 0)->orWhereNull('sc.Stop'))
@@ -88,26 +89,26 @@ class GenerateForwardSessions extends Command
             })
             // A shared-package member's own counter is not what its pool has left (in-app #530): a recently taught member
             // is a candidate whatever its counter says, and planCourse() reads the pool.
-            ->where(function ($w) {
+            ->where(function ($w) use ($recentSince) {
                 $w->where('sc.RemainingSessions', '>', 0)
-                    ->orWhere(function ($member) {
+                    ->orWhere(function ($member) use ($recentSince) {
                         // Only while the pool ledger still has lessons: a used-up pool's members would otherwise be
                         // candidates every night and use up --limit ahead of real candidates.
                         $member->where('sc.PackageID', '>', 0)->whereRaw(
                             '(SELECT CAST(p.total_sessions AS SIGNED) + COALESCE((SELECT SUM(l.delta) FROM package_session_ledger l'
                             . ' WHERE l.package_id = p.id), 0) FROM course_packages p WHERE p.id = sc.PackageID) > 0'
-                        )->whereExists(function ($e) {
+                        )->whereExists(function ($e) use ($recentSince) {
                             $e->select(DB::raw(1))->from('ClassSession as recent')
                                 ->whereColumn('recent.StudentClassID', 'sc.ID')
-                                ->whereRaw('recent.SessionDate >= ?', [Carbon::today()->subWeeks(3)->toDateString()])
+                                ->where('recent.SessionDate', '>=', $recentSince)
                                 ->whereRaw("LOWER(recent.Status) NOT IN ('cancelled','voided')");
                         });
                     });
             })
-            ->whereNotExists(function ($e) {
+            ->whereNotExists(function ($e) use ($today) {
                 $e->select(DB::raw(1))->from('ClassSession as cs')
                     ->whereColumn('cs.StudentClassID', 'sc.ID')
-                    ->whereRaw('cs.SessionDate >= CURDATE()')
+                    ->where('cs.SessionDate', '>=', $today->toDateString())
                     ->whereRaw("LOWER(cs.Status) NOT IN ('cancelled','voided')");
             });
         if ($branchId > 0) {

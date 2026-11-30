@@ -1,5 +1,6 @@
 // New-contract default for the fee field (#5158). Existing contracts keep their own rate.
 export const DEFAULT_PRICE_PER_SESSION = 1200;
+const PREVIOUS_DEFAULT_PRICE_PER_SESSION = 1000;
 
 const toNumber = (value) => {
   const n = Number(value);
@@ -76,6 +77,22 @@ export const getPerSessionFee = (course) => {
 
 export const getRateUnit = (course) => {
   return String(course?.rate_unit || 'session').toLowerCase() === 'hour' ? 'hour' : 'session';
+};
+
+/** Initial price for a new standalone renewal billed per lesson. */
+export const renewalSessionPrice = (course) => {
+  const amended = course?.current_unit_price_source === 'pricing_amendment';
+  const baseRate = course?.agreed_renewal_price ?? course?.rate_per_30min ?? course?.Rate;
+  // The display resolver rounds the base rate. Use the stored amount for an unamended contract.
+  const effectiveRate = course?.current_unit_price_source === 'student_class_rate' ? baseRate : course?.current_unit_price;
+  const rate = toNumber(effectiveRate ?? baseRate);
+  const unit = course?.current_unit_price_unit ?? course?.rate_unit ?? 'session';
+  if (
+    rate == null || rate <= 0 || unit !== 'session'
+    || Number(course?.PackageID ?? course?.package_id) > 0
+    || course?.payment_type === 'monthly' || course?.class_type === 'trial' || course?.class_type === 'tutoring'
+  ) return null;
+  return !amended && course?.agreed_renewal_price == null && rate === PREVIOUS_DEFAULT_PRICE_PER_SESSION ? DEFAULT_PRICE_PER_SESSION : rate;
 };
 
 export const getRateLabel = (course) => {
@@ -232,4 +249,28 @@ export const getCourseTotalFee = (course) => {
 
   const perSession = getPerSessionFee(course);
   return perSession * purchased;
+};
+
+const ntd = (n) => `NT$${Math.round(n).toLocaleString('en-US')}`;
+
+/** Stored figures only (Charge, TotalHours, Rate from the server); no new formula. '' when there is no stored charge. */
+export const courseStoredBreakdown = (course) => {
+  const charge = toNumber(course?.Charge ?? course?.charge);
+  if (charge == null || charge <= 0) return '';
+  const hours = toNumber(course?.TotalHours ?? course?.total_hours);
+  const rate = toNumber(course?.Rate);
+  if (course?.rate_unit === 'hour' && hours > 0 && Number.isInteger(rate) && rate > 0
+      && Math.round(hours * rate) === Math.round(charge)) {
+    return `目前金額 ${ntd(charge)}（${hours} 小時 × ${ntd(rate)}）`;
+  }
+  return `目前金額 ${ntd(charge)}`;
+};
+
+/** Save result from the server response: only the amount the server returned is shown. */
+export const courseSaveResultTitle = (oldCharge, payload) => {
+  if (oldCharge == null || oldCharge === '') return '已儲存';
+  const before = toNumber(oldCharge);
+  const after = toNumber(payload?.Charge ?? payload?.charge);
+  if (before == null || after == null || Math.round(before) === Math.round(after)) return '已儲存';
+  return `已儲存：金額 ${ntd(before)} → ${ntd(after)}`;
 };

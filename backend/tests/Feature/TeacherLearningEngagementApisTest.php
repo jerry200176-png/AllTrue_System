@@ -284,6 +284,37 @@ class TeacherLearningEngagementApisTest extends TestCase
         Carbon::setTestNow();
     }
 
+    public function test_fill_rate_record_list_uses_the_same_attendance_scope_as_the_card(): void
+    {
+        $campus = CampusFactory::new()->create();
+        [, $token] = $this->directorWithToken($campus->id);
+        [$teacher] = $this->teacherWithToken($campus->id);
+        $student = StudentFactory::new()->create(['CampusID' => $campus->id]);
+        $courseId = $this->insertCourse($student->id, $teacher->id);
+        $ids = [];
+        foreach (['attended', 'scheduled', 'completed'] as $offset => $status) {
+            if ($status === 'completed') {
+                $courseId = $this->insertCourse($student->id, $teacher->id, ['Stop' => 1]);
+            }
+            $day = now()->subDays($offset)->toDateString();
+            $session = DB::table('ClassSession')->insertGetId([
+                'StudentClassID' => $courseId, 'SessionDate' => $day,
+                'StartTime' => '10:00', 'EndTime' => '11:00', 'Status' => $status,
+            ]);
+            $ids[] = DB::table('LearningRecord')->insertGetId([
+                'StudentID' => $student->id, 'StudentClassID' => $courseId, 'ClassSessionID' => $session,
+                'TeacherID' => $teacher->id, 'Subject' => 'Math', 'SessionDate' => $day,
+                'StartTime' => '10:00', 'EndTime' => '11:00', 'Status' => 'pending',
+                'Content' => '', 'Progress' => '', 'created_at' => now(), 'updated_at' => now(),
+            ]);
+        }
+        $url = "/api/v1/learning-records?branch_id={$campus->id}";
+        $this->getJson($url . '&fill_rate_attendance=1', $this->bearer($token))
+            ->assertOk()->assertJsonCount(2, 'data')->assertJsonFragment(['id' => $ids[0]])
+            ->assertJsonFragment(['id' => $ids[2]]);
+        $this->getJson($url, $this->bearer($token))->assertOk()->assertJsonCount(2, 'data');
+    }
+
     public function test_teacher_cannot_hit_director_fill_rates(): void
     {
         $campus = CampusFactory::new()->create();

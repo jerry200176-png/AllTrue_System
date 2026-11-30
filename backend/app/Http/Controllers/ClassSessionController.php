@@ -15,6 +15,7 @@ use App\Models\StudentClass;
 use App\Models\StudentSignIn;
 use App\Models\User;
 use App\Models\UserCampus;
+use App\Services\StudentClassPricingService;
 use App\Services\ApprovalSessionSyncService;
 use App\Services\ClassSessionMaterializationService;
 use App\Services\ContractScheduleMatcher;
@@ -100,6 +101,7 @@ class ClassSessionController extends Controller
             'settlement_day' => 'nullable|integer|min:1|max:31',
             'monthly_sessions' => 'nullable|integer|min:1|max:500',
             'room_id' => 'nullable|integer|exists:rooms,id',
+            'teaching_campus_id' => 'nullable|integer|min:1', // #5776: partner check in EnrollmentService::store
             'memo' => 'nullable|string|max:' . StudentClass::MEMO_MAX_LENGTH,
             'paid_at' => 'nullable|date',
             'branch_id' => 'nullable|integer|min:1',
@@ -1811,7 +1813,8 @@ class ClassSessionController extends Controller
      */
     private function syncSessionChargeForTimeChange(ClassSession $session, $oldSessionCharge): void
     {
-        $sc = StudentClass::where('ID', $session->StudentClassID)->first();
+        // Serialize the rate and total with concurrent course edits and edits to another lesson.
+        $sc = StudentClass::where('ID', $session->StudentClassID)->lockForUpdate()->first();
         if (!$sc) {
             return;
         }
@@ -1851,7 +1854,7 @@ class ClassSessionController extends Controller
         // 按時（hour）：依實際分鐘比例計費，並把差額同步到 StudentClass.Charge。
         // 禁止把兩種公式合併（見 docs/archive AI_REGRESSION §2026-04-17 單堂費用固定）。
         if ($rateUnit === 'hour') {
-            $newSessionCharge = (int) round($rate * ($actualMinutes / 60));
+            $newSessionCharge = StudentClassPricingService::hourlyLessonCharge($rate, $actualMinutes);
         } else {
             $newSessionCharge = (int) round($rate);
         }
@@ -1859,7 +1862,7 @@ class ClassSessionController extends Controller
         $baseline = $oldSessionCharge !== null ? (int) $oldSessionCharge : null;
         if ($baseline === null) {
             if ($rateUnit === 'hour') {
-                $baseline = (int) round($rate * ($standardDuration / 60));
+                $baseline = StudentClassPricingService::hourlyLessonCharge($rate, $standardDuration);
             } else {
                 $baseline = (int) round($rate);
             }

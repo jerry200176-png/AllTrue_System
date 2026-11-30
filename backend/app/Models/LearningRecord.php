@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Services\UserEngagementXpAwardService;
+use App\Support\AttendanceStatus;
 use App\Support\LearningRecordMutableOwnership;
 use App\Support\SessionStatus;
 use Carbon\Carbon;
@@ -133,15 +134,18 @@ class LearningRecord extends Model
      * 例外：課程已 Stop、但連結的 ClassSession 仍為 scheduled 且堂次結束時間已過（未及時點名／狀態未回寫）
      * 時，待審評量仍應出現在清單，否則會發生「最後一堂／結束後評量永遠載不出」且主任無法退回／審核。
      */
-    public function scopeExcludePausedCoursePendingReview($query)
+    public function scopeExcludePausedCoursePendingReview($query, bool $includeFillRateLessons = false)
     {
         $t = $query->getModel()->getTable();
         $now = Carbon::now()->format('Y-m-d H:i:s');
 
-        return $query->where(function ($outer) use ($t, $now) {
+        return $query->where(function ($outer) use ($t, $now, $includeFillRateLessons) {
             $outer->whereNotIn("{$t}.Status", ['pending', 'changes_requested'])
-                ->orWhereHas('classSession', function ($cs) {
-                    $cs->whereIn('Status', ['attended', 'late', 'absent']);
+                ->orWhereHas('classSession', function ($cs) use ($includeFillRateLessons) {
+                    $statuses = $includeFillRateLessons
+                        ? [...AttendanceStatus::requiresLogSessionStatuses(), 'absent']
+                        : ['attended', 'late', 'absent'];
+                    $cs->whereIn('Status', $statuses);
                 })
                 ->orWhereHas('studentClass', function ($sc) {
                     $sc->where(function ($w) {

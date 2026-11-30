@@ -14,6 +14,7 @@ use App\Services\EnrollmentService;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Tests\TestCase;
 
 /**
@@ -213,6 +214,117 @@ class EnrollmentConfirmedAttendancePayrollTest extends TestCase
         $this->assertTrue(\App\Services\SessionDeductionService::reverseForSession((int) $course->ID, (int) $session->id));
         $this->assertNotEmpty(array_filter($queries, fn ($q) => str_contains($q, "event_type") && str_contains($q, 'order by `id` desc') && str_contains($q, 'for update')),
             'the matching-deduct minutes lookup must be FOR UPDATE too');
+    }
+
+    public function test_duplicate_payable_signins_count_once_in_draft_and_still_block_lock(): void
+    {
+        // The legacy schema permits two sign-ins for a lesson. Restore the fresh-schema index after the test.
+        $this->assertSame('testing', app()->environment());
+        $this->assertStringContainsString('test', strtolower(DB::connection()->getDatabaseName()));
+        while (DB::transactionLevel() > 0) {
+            DB::rollBack();
+        }
+        Schema::table('StudentSingIn', fn ($table) => $table->dropUnique(['ClassSessionID']));
+        DB::beginTransaction();
+        try {
+            DB::table('Subject')->insertOrIgnore(['id' => 1, 'School_id' => 1, 'Grade_no' => 0, 'Subject_Name' => 'Math']);
+            [$token, $teacherId, $course, $session] = $this->pastScheduledLesson('duplicate');
+            $this->patchStatus($token, $session, 'attended');
+            $duplicate = $this->signIn($course, $session, $teacherId, 'present');
+            $query = '?month=2026-04&branch_id=1';
+            $url = '/api/v1/finance/parttime-payroll';
+            $summary = $this->withToken($token)->getJson($url . $query)->assertOk();
+            $summary->assertJsonPath('teachers.0.session_count', 1)->assertJsonPath('teachers.0.total_salary', 700);
+            $this->assertContains('duplicate_attendance', array_column($summary->json('summary.anomalies'), 'code'));
+
+            $this->withToken($token)->getJson("{$url}/{$teacherId}/sessions{$query}")->assertOk()
+                ->assertJsonCount(1, 'sessions')->assertJsonPath('teacher.total_salary', 700);
+            $csv = $this->withToken($token)->get($url . '/export' . $query)->assertOk()->streamedContent();
+            $lines = array_map('str_getcsv', preg_split('/\R/u', trim($csv)));
+            $this->assertSame(['700', '1'], array_slice($lines[1], 6, 2));
+            $lessonLines = array_values(array_filter($lines, fn ($line) => ($line[0] ?? '') === '2026-04-13'));
+            $this->assertCount(1, $lessonLines);
+            $this->assertSame('700', $lessonLines[0][11]);
+
+            $other = User::findOrFail($teacherId)->replicate();
+            $other->LoginName = 'other-payee@example.test';
+            $other->phone = '0900009999';
+            $other->save();
+            $duplicate->update(['TeacherID' => $other->id]);
+            foreach (['part_time', 'full_time'] as $employmentType) {
+                $other->update(['employment_type' => $employmentType]);
+                $pending = $this->withToken($token)->getJson($url . $query)->assertOk();
+                $pending->assertJsonCount(0, 'teachers');
+                $this->assertStringContainsString('授課老師待確認', $pending->json('summary.anomalies.0.message'));
+                foreach ([$teacherId, $other->id] as $payee) {
+                    $this->withToken($token)->getJson("{$url}/{$payee}/sessions{$query}")
+                        ->assertOk()->assertJsonCount(0, 'sessions')->assertJsonPath('teacher.total_salary', 0);
+                }
+                $csv = $this->withToken($token)->get($url . '/export' . $query)->assertOk()->streamedContent();
+                $this->assertStringNotContainsString('2026-04-13', $csv);
+                $this->withToken($token)->postJson($url . '/lock', ['month' => '2026-04', 'branch_id' => 1])
+                    ->assertStatus(422)->assertJsonPath('anomalies.0.class_session_id', $session->id);
+            }
+            $other->update(['employment_type' => 'part_time']);
+            foreach ([true, false] as $keepDuty) {
+                DB::beginTransaction();
+                try {
+                    $duplicate->refresh()->update(['Status' => 'duty']);
+                    $removed = $keepDuty
+                        ? StudentSignIn::where('ClassSessionID', $session->id)->where('TeacherID', $teacherId)->firstOrFail()
+                        : $duplicate;
+                    $this->withToken($token)->deleteJson('/api/v1/attendance/' . $removed->id, ['void_reason' => '核對值班紀錄'])
+                        ->assertOk()->assertJsonPath('session_reversed', $keepDuty);
+                    $this->assertSame($keepDuty ? 'duty' : 'attended', $session->refresh()->Status);
+                    $this->assertSame($keepDuty ? 0 : 1, (int) $course->refresh()->UsedSessions);
+                    $this->withToken($token)->getJson($url . $query)->assertOk()
+                        ->assertJsonPath('summary.anomaly_count', 0)
+                        ->assertJsonPath('teachers.0.teacher_id', $keepDuty ? $other->id : $teacherId);
+                } finally {
+                    DB::rollBack();
+                }
+            }
+            $duplicate->refresh();
+            // Either attribution can be confirmed through the director's normal attendance action.
+            DB::beginTransaction();
+            try {
+                $this->withToken($token)->deleteJson('/api/v1/attendance/' . $duplicate->id, ['void_reason' => '保留原點名'])
+                    ->assertOk()->assertJsonPath('class_session_reverted', false);
+                $this->assertPaid($token, $teacherId);
+                $this->assertSame(1, (int) $course->refresh()->UsedSessions);
+                $this->withToken($token)->postJson($url . '/lock', ['month' => '2026-04', 'branch_id' => 1])->assertOk();
+                $this->withToken($token)->getJson($url . $query)->assertOk()
+                    ->assertJsonPath('summary.lock_status', 'locked')->assertJsonPath('teachers.0.total_salary', 700);
+            } finally {
+                DB::rollBack();
+            }
+            $original = StudentSignIn::where('ClassSessionID', $session->id)->where('TeacherID', $teacherId)->firstOrFail();
+            $this->withToken($token)->deleteJson('/api/v1/attendance/' . $original->id, ['void_reason' => '主任核對授課歸屬'])
+                ->assertOk()->assertJsonPath('session_reversed', false)->assertJsonPath('class_session_reverted', false);
+            $this->assertTrue((bool) $duplicate->refresh()->SessionDeducted);
+            $this->assertSame(1, (int) $course->refresh()->UsedSessions);
+            $this->assertPaid($token, $other->id);
+            $this->withToken($token)->getJson($url . $query)->assertOk()->assertJsonPath('summary.anomaly_count', 0);
+
+            // Reintroduce the anomaly as the lock transaction acquires the month row.
+            $original->refresh();
+            $restored = false;
+            DB::listen(function ($event) use ($original, &$restored) {
+                if (!$restored && str_contains($event->sql, 'payroll_month_status') && str_contains(strtolower($event->sql), 'for update')) {
+                    $restored = true;
+                    $original->update(['VoidedAt' => null]);
+                }
+            });
+            $lock = $this->withToken($token)->postJson($url . '/lock', ['month' => '2026-04', 'branch_id' => 1]);
+            $this->assertTrue($restored);
+            $lock->assertStatus(422);
+            $this->assertContains('duplicate_attendance', array_column($lock->json('anomalies'), 'code'));
+            $this->assertDatabaseMissing('payroll_runs', ['month' => '2026-04', 'branch_id' => 1]);
+        } finally {
+            DB::rollBack();
+            Schema::table('StudentSingIn', fn ($table) => $table->unique(['ClassSessionID']));
+            DB::beginTransaction();
+        }
     }
 
     /** @return array{0: string, 1: int, 2: StudentClass, 3: ClassSession} a 2026-04-13 lesson still 未上 on 2026-04-14 */

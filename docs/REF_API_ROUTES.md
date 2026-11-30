@@ -116,6 +116,17 @@
 | GET | `api/v1/alerts/tuition` | `AlertController@tuition` | role+campus |
 | GET | `api/v1/alerts/tuition-slip/{studentClassId}` | `AlertController@tuitionSlipData` | role+campus |
 
+## /api/v1/announcements
+
+| Method | URI | Action | Auth |
+|--------|-----|--------|------|
+| GET | `api/v1/announcements` | `AnnouncementController@index` | role+campus |
+| POST | `api/v1/announcements` | `AnnouncementController@store` | role+campus |
+| GET | `api/v1/announcements/students` | `AnnouncementController@students` | role+campus |
+| PUT | `api/v1/announcements/{announcement}` | `AnnouncementController@update` | role+campus |
+| POST | `api/v1/announcements/{announcement}/activate` | `AnnouncementController@activate` | role+campus |
+| POST | `api/v1/announcements/{announcement}/deactivate` | `AnnouncementController@deactivate` | role+campus |
+
 ## /api/v1/api-clients
 
 | Method | URI | Action | Auth |
@@ -903,6 +914,8 @@
 
 | Method | URI | Action | Auth |
 |--------|-----|--------|------|
+| GET | `api/v1/system/settings/campus-partners` | `CampusPartnerSettingController@show` | role |
+| PUT | `api/v1/system/settings/campus-partners` | `CampusPartnerSettingController@update` | role |
 | GET | `api/v1/system/settings/substitute-undo` | `SubstituteController@getUndoSetting` | role+campus |
 | PUT | `api/v1/system/settings/substitute-undo` | `SubstituteController@setUndoSetting` | role+campus |
 | GET | `api/v1/system/trust-summary` | `SystemTrustController@summary` | role+campus |

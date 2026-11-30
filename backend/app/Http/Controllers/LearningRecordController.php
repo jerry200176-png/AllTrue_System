@@ -334,6 +334,15 @@ class LearningRecordController extends Controller
             }
         }
 
+        $fillRateAttendance = in_array($role, ['director', 'super_admin'], true) && $request->boolean('fill_rate_attendance');
+        if ($fillRateAttendance) {
+            // The director card counts the latest active evaluation of each attended lesson.
+            $query->whereHas('classSession', fn ($session) => $session
+                ->whereIn(DB::raw('LOWER(Status)'), AttendanceStatus::requiresLogSessionStatuses()))
+                ->whereNotExists(fn ($newer) => $newer->selectRaw('1')->from('LearningRecord as newer')
+                    ->whereColumn('newer.ClassSessionID', 'LearningRecord.ClassSessionID')
+                    ->whereColumn('newer.id', '>', 'LearningRecord.id')->whereNull('newer.VoidedAt'));
+        }
         if ($request->filled('student_class_ids')) {
             $scIds = array_filter(array_map('intval', explode(',', $request->input('student_class_ids'))));
             if (!empty($scIds)) {
@@ -484,7 +493,7 @@ class LearningRecordController extends Controller
             $query->whereRaw("CONCAT(SessionDate, ' ', COALESCE(StartTime, '00:00:00')) <= ?", [$now]);
         }
 
-        $query->excludePausedCoursePendingReview();
+        $query->excludePausedCoursePendingReview(includeFillRateLessons: $fillRateAttendance);
         $query->excludeLeaveSessionPendingReview();
 
         // Optional: per-status totals over the full filtered scope (#139/#595). The eval page
@@ -1706,7 +1715,7 @@ class LearningRecordController extends Controller
             ->whereIn('id', $data['ids'])
             ->whereIn('StudentClassID', $classIds)
             ->whereIn('Status', ['pending', 'changes_requested'])
-            ->excludePausedCoursePendingReview()
+            ->excludePausedCoursePendingReview(includeFillRateLessons: true)
             ->excludeLeaveSessionPendingReview();
 
         if (!empty($data['teacher_id'])) {

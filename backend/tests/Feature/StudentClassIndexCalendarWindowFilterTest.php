@@ -83,6 +83,28 @@ class StudentClassIndexCalendarWindowFilterTest extends TestCase
         ], $extra));
     }
 
+    public function test_student_pages_keep_matching_contracts_together_across_course_id_boundaries(): void
+    {
+        $token = $this->makeToken();
+        $first = $this->makeStudent();
+        $old = $this->makeCourse($first);
+        $other = $this->makeCourse($this->makeStudent());
+        $recent = $this->makeCourse($first);
+        $this->makeCourse($first, ['Stop' => 1]);
+        $foreign = $this->makeStudent();
+        $foreign->update(['CampusID' => 2]);
+        $this->makeCourse($foreign);
+        $url = '/api/v1/student-classes?branch_id=1&status=active&per_page=1';
+        $firstPage = $this->withToken($token)->getJson($url . '&page_by=student')
+            ->assertOk()->assertJsonPath('total', 2)->assertJsonPath('last_page', 2)->assertJsonPath('to', 1)
+            ->assertJsonCount(2, 'data')->assertJsonPath('data.0.id', $recent->ID)->assertJsonPath('data.1.id', $old->ID);
+        $secondPage = $this->withToken($token)->getJson($firstPage->json('next_page_url'))
+            ->assertOk()->assertJsonPath('page_by', 'student')->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $other->ID);
+        $this->withToken($token)->getJson($secondPage->json('prev_page_url'))
+            ->assertOk()->assertJsonCount(2, 'data')->assertJsonPath('data.0.id', $recent->ID);
+        $this->withToken($token)->getJson($url)->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('total', 3);
+    }
+
     public function test_without_window_returns_all_branch_courses(): void
     {
         $token = $this->makeToken();

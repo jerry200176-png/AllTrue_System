@@ -589,7 +589,7 @@
         @navigate-learning="onNavigateLearningFromTeacherHome"
         @navigate-context="onNavigateFromNotifications"
       />
-      <LearningRecordsPage v-if="!isPasswordChangeLocked && (!isDirector || directorBranchReady) && active === 'learning'" :branch-id="currentBranch" :user-role="role" :user-id="session.user.id" :target-record-id="learningTargetRecordId" :target-session="learningTargetSession" :target-student-name="learningTargetStudentName" :target-only-unfilled="learningTargetOnlyUnfilled" :feedback-focus-token="learningFeedbackFocusToken" @feedback-read="onFeedbackQueueChanged" @clear-target-student="learningTargetStudentName = ''" />
+      <LearningRecordsPage v-if="!isPasswordChangeLocked && (!isDirector || directorBranchReady) && active === 'learning'" :branch-id="currentBranch" :user-role="role" :user-id="session.user.id" :target-record-id="learningTargetRecordId" :target-session="learningTargetSession" :target-student-name="learningTargetStudentName" :target-unfilled="learningTargetUnfilled" :feedback-focus-token="learningFeedbackFocusToken" @feedback-read="onFeedbackQueueChanged" @clear-target-student="learningTargetStudentName = ''; learningTargetUnfilled = null" />
       <ExamGradesPage v-if="!isPasswordChangeLocked && (!isDirector || directorBranchReady) && (isDirector || isTeacher) && active === 'exam-grades'" :branch-id="currentBranch" :user-role="role" :focus-round-id="examFocusRoundId" />
       <ProfileCenterPage
         v-if="(isTeacher || isDirector) && active === 'profile'"
@@ -603,6 +603,7 @@
       <LineIntegration v-if="!isPasswordChangeLocked && directorBranchReady && active === 'line-integration'" :branch-id="currentBranch" />
       <BindingManagementPage v-if="!isPasswordChangeLocked && directorBranchReady && active === 'binding-management'" :branch-id="currentBranch" :user-role="role" :initial-student-name="bindingMgmtFocusStudentName" @clear-initial-student="bindingMgmtFocusStudentName = ''" />
       <BindingConflictReviewPage v-if="!isPasswordChangeLocked && directorBranchReady && active === 'binding-conflicts'" :branch-id="currentBranch" :user-role="role" />
+      <AnnouncementsPage v-if="!isPasswordChangeLocked && directorBranchReady && active === 'announcements'" :user-role="role" />
       <BindingHealthDashboard v-if="!isPasswordChangeLocked && directorBranchReady && active === 'binding-health'" :branch-id="currentBranch" :user-role="role" />
       <DirectorAccountsPage v-if="!isPasswordChangeLocked && role === 'super_admin' && active === 'director-accounts'" :token="session?.access_token ?? ''" />
       <BranchManagementPage v-if="!isPasswordChangeLocked && role === 'super_admin' && active === 'branch-management'" :token="session?.access_token ?? ''" />
@@ -900,6 +901,7 @@ const DirectorDashboard     = asyncPage(() => import('./pages/DirectorDashboard.
 const LineIntegration       = asyncPage(() => import('./pages/LineIntegration.vue'));
 const BindingManagementPage = asyncPage(() => import('./pages/BindingManagementPage.vue'));
 const BindingConflictReviewPage = asyncPage(() => import('./pages/BindingConflictReviewPage.vue'));
+const AnnouncementsPage = asyncPage(() => import('./pages/AnnouncementsPage.vue'));
 const BindingHealthDashboard = asyncPage(() => import('./pages/BindingHealthDashboard.vue'));
 const CourseManagement      = asyncPage(() => import('./pages/CourseManagement.vue'));
 const ClassroomManagement   = asyncPage(() => import('./pages/ClassroomManagement.vue'));
@@ -967,6 +969,7 @@ import {
 } from './lib/staffActingContext';
 import { parseTrueFitRoute, buildTrueFitWorkspaceUrl, buildAdminReturnUrl } from './lib/truefitRoute.js';
 import { isTrueFitHost } from './lib/truefitHost.js';
+import { unfilledTargetFromNav } from './lib/learningUnfilledTarget.js';
 import { isTrueFitFeatureEnabled, loadTrueFitBackendFlag } from './lib/truefitFlags.js';
 
 installActingAsFetchBridge();
@@ -1062,7 +1065,7 @@ const directorBranchScopedPages = new Set([
   'parttime-payroll', 'teacher-eligibility', 'teachers', 'course-mgmt', 'admission-inquiries',
   'classroom', 'subject-settings', 'subject-units', 'attendance', 'learning',
   'exam-grades', 'line-integration', 'binding-management', 'binding-conflicts',
-  'binding-health', 'chat', 'bugs', 'schedule-discrepancy', 'duplicate-review',
+  'binding-health', 'announcements', 'chat', 'bugs', 'schedule-discrepancy', 'duplicate-review',
 ]);
 let authRevision = 0;
 const beginAuthRevision = () => ++authRevision;
@@ -1420,7 +1423,7 @@ const currentBranchName = computed(() => {
 const learningTargetRecordId = ref(null);
 const learningTargetSession = ref(null);
 const learningTargetStudentName = ref('');
-const learningTargetOnlyUnfilled = ref(false); // #4529 A: the student list's 待補評量 opens that student's unfilled evaluations
+const learningTargetUnfilled = ref(null); // #4529 A: 待補評量 / 看未填評量 open 未填 on the scope their count used
 const learningFeedbackFocusToken = ref(0);
 
 // Sidebar collapse state (desktop)
@@ -1862,7 +1865,6 @@ function onNavigateFromNotifications(payload = {}) {
     intent,
     studentName,
     teacherId,
-    onlyUnfilled,
   } = payload;
   if (isPasswordChangeLocked.value) {
     active.value = 'profile';
@@ -1900,7 +1902,9 @@ function onNavigateFromNotifications(payload = {}) {
     learningTargetRecordId.value = null;
   }
   learningTargetStudentName.value = target === 'learning' ? String(studentName || '').trim() : '';
-  learningTargetOnlyUnfilled.value = target === 'learning' && onlyUnfilled === true;
+  learningTargetUnfilled.value = unfilledTargetFromNav(payload, currentBranch.value);
+  // An explicit 未填 request (dashboard card, student shortcut) drops a stale 家長回饋 intent (Codex #5774 P2).
+  if (learningTargetUnfilled.value) learningFeedbackFocusToken.value = 0;
   if (target === 'students') {
     const normalizedStudentId = Number(studentId);
     const normalizedCourseId = Number(courseId);
@@ -3330,6 +3334,14 @@ async function mergeChatUnreadBadge() {
     badgeByType.value = next;
   }
 }
+
+// Teacher task targets are one visit only, including visits ended by browser Back.
+watch(active, (page, previous) => {
+  if (previous === 'learning' && page !== 'learning') {
+    learningTargetSession.value = null;
+    learningTargetRecordId.value = null;
+  }
+});
 
 // Per-page usage in Sentry: pages switch by ?app_page on one path, and Sentry's history hook starts the
 // navigation span before the URL changes, so name the active root span after the page once it has switched.

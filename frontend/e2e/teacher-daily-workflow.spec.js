@@ -293,3 +293,162 @@ test.describe('Teacher daily workflow real Vue page', () => {
     await expect(page.getByText('今天的工作清單尚未完整載入')).toHaveCount(0);
   });
 });
+
+async function installTeacherWorkbenchMocks(page) {
+  await page.clock.setFixedTime(new Date(2026, 10, 24, 16));
+  await installTeacherMocks(page);
+  await page.route('**/api/v1/me', route => route.fulfill({ json: { ...session.user, campuses: [1] } }));
+  await page.route('**/api/v1/branches', route => route.fulfill({ json: { data: [{ id: 1, name: '測試分校' }] } }));
+}
+
+test('614 teacher opens the selected missing assessment on first entry and can return to the list', async ({ page }) => {
+  await installTeacherWorkbenchMocks(page);
+  await page.goto('/app-pilot-mount.html?app_page=teacher-home&role=teacher&branch_id=1');
+  const fill = page.getByRole('button', { name: '填寫評量', exact: true }).first();
+  await fill.click();
+  await expect(page).toHaveURL(/app_page=learning/);
+  const form = page.locator('.lr-modal--learning-form');
+  await expect(form.getByRole('heading', { name: '新增學習評量' })).toBeVisible();
+  await expect(form.locator('.lr-readonly-field').filter({ hasText: '英文' })).toBeVisible();
+  await form.locator('.lr-modal-close').click();
+  await page.goBack();
+  await expect(fill).toBeVisible();
+  await page.getByRole('button', { name: /課表與評量/ }).first().click();
+  await expect(page.getByRole('heading', { name: '評量待辦' })).toBeVisible();
+  await expect(form).toHaveCount(0);
+});
+
+for (const status of ['attended', 'cancelled', 'absent', 'already-assessed', 'assessment-inaccessible']) {
+  test(`614 overdue task opens its own week and respects current session status: ${status}`, async ({ page }) => {
+    await installTeacherWorkbenchMocks(page);
+    const date = '2026-11-20';
+    const hasAssessment = ['already-assessed', 'assessment-inaccessible'].includes(status);
+    if (hasAssessment) {
+      await page.route('**/api/v1/learning-records?**', route => {
+        const params = new URL(route.request().url()).searchParams;
+        const exact = params.get('for_conflict_lookup') === '1' && params.get('class_session_id') === '901';
+        if (exact && status === 'assessment-inaccessible') return route.fulfill({ status: 403, json: {} });
+        const record = { id: 309, ClassSessionID: 901, StudentClassID: 201, TeacherID: 9001,
+          student_id: 401, SessionDate: date, Subject: '物理', Status: 'changes_requested', Progress: '已填的物理進度' };
+        return route.fulfill({ json: { data: exact ? [record] : [], current_page: 1, last_page: 1 } });
+      });
+    }
+    let checkedSession = false;
+    await page.route('**/api/v1/class-sessions?**', async route => {
+      const params = new URL(route.request().url()).searchParams;
+      const isTaskList = params.get('end') === '2026-11-23';
+      const isTarget = params.get('start') === date && params.get('end') === date;
+      if (!isTaskList && !isTarget) return route.fallback();
+      if (isTarget) checkedSession = true;
+      await route.fulfill({ json: { data: [{
+        id: 901, student_id: 401, student_class_id: 201, branch_id: 1,
+        session_date: date, start_time: '09:00', end_time: '10:00',
+        student_name: '測試學生', subject_name: '物理',
+        status: isTaskList || hasAssessment ? 'attended' : status,
+        learning_record_status: isTarget && hasAssessment ? 'changes_requested' : 'missing',
+        learning_record_id: isTarget && hasAssessment ? 309 : null,
+      }], last_page: 1 } });
+    });
+    await page.goto('/app-pilot-mount.html?app_page=teacher-home&role=teacher&branch_id=1');
+    const task = page.locator('.th-work-task, .th-next-action').filter({ hasText: '補填過期評量' });
+    const absentDialog = status === 'absent' ? page.waitForEvent('dialog').then(async dialog => {
+      const message = dialog.message();
+      await dialog.dismiss();
+      return message;
+    }) : null;
+    await task.getByRole('button', { name: '填寫評量' }).click();
+    await expect.poll(() => checkedSession).toBe(true);
+    await expect(page.locator('.ts-week-label')).toHaveText('11/16 — 11/22');
+    const form = page.locator('.lr-modal--learning-form');
+    if (status === 'already-assessed') {
+      await expect(form.getByPlaceholder('紀錄本次上課內容...')).toHaveValue('已填的物理進度');
+    } else if (status === 'assessment-inaccessible') {
+      await expect(page.getByRole('alert').filter({ hasText: '無法開啟所選評量' })).toBeVisible();
+      await expect(form).toHaveCount(0);
+    } else if (status === 'absent' || status === 'cancelled') {
+      if (absentDialog) expect(await absentDialog).toContain('缺席');
+      await expect(form).toHaveCount(0);
+    } else {
+      await expect(form.locator('.lr-readonly-field').filter({ hasText: date })).toBeVisible();
+      await expect(form.locator('.lr-readonly-field').filter({ hasText: '物理' })).toBeVisible();
+    }
+  });
+}
+
+test('614 delayed course loading keeps the submitted assessment on the later selected lesson', async ({ page }) => {
+  await installTeacherWorkbenchMocks(page);
+  let release;
+  const coursesReady = new Promise(resolve => { release = resolve; });
+  await page.route('**/api/v1/student-classes?**', async route => {
+    await coursesReady;
+    await route.fulfill({ json: { data: [{ ID: 201, StudentID: 401, Subject: '數學', student_name: '測試學生' }] } });
+  });
+  const lesson = { student_id: 401, student_class_id: 201, teacher_id: 9001, branch_id: 1,
+    session_date: '2026-11-24', student_name: '測試學生', subject_name: '數學', status: 'attended' };
+  await page.route('**/api/v1/class-sessions?**', route => route.fulfill({ json: { data: [
+    { ...lesson, id: 101, start_time: '09:00', end_time: '10:00', learning_record_status: 'approved' },
+    { ...lesson, id: 102, start_time: '14:00', end_time: '15:00', learning_record_status: 'missing' },
+  ] } }));
+  await page.goto('/app-pilot-mount.html?app_page=teacher-home&role=teacher&branch_id=1');
+  await page.getByRole('button', { name: '填寫評量', exact: true }).first().click();
+  const form = page.locator('.lr-modal--learning-form');
+  await expect(form).toBeVisible();
+  const hydrated = page.waitForResponse(r => new URL(r.url()).searchParams.get('student_class_ids') === '201'
+    && new URL(r.url()).pathname.endsWith('/class-sessions'));
+  release();
+  await (await hydrated).finished();
+  await form.getByPlaceholder('紀錄本次上課內容...').fill('合成進度');
+  const submission = page.waitForRequest(r => r.method() === 'POST' && new URL(r.url()).pathname.endsWith('/learning-records'));
+  await form.locator('button[type=submit]').click();
+  const body = (await submission).postDataJSON();
+  expect(Number(body.ClassSessionID)).toBe(102);
+  expect(body.StartTime).toMatch(/^14:00/);
+});
+
+test('614 an existing assessment outside page one opens by its exact record and session', async ({ page }) => {
+  await installTeacherWorkbenchMocks(page);
+  const existing = { id: 301, ClassSessionID: 101, StudentClassID: 201, TeacherID: 9001, student_id: 401,
+    SessionDate: '2026-11-24', StartTime: '09:00', EndTime: '10:00', Subject: '數學', Status: 'changes_requested', Progress: '原本的進度' };
+  await page.route('**/api/v1/learning-records?**', route => {
+    const params = new URL(route.request().url()).searchParams;
+    const matches = params.get('for_conflict_lookup') === '1' && params.get('class_session_id') === '101';
+    return route.fulfill({ json: { data: matches ? [existing] : [], current_page: 1, last_page: 1 } });
+  });
+  await page.goto('/app-pilot-mount.html?app_page=teacher-home&role=teacher&branch_id=1');
+  await page.getByRole('button', { name: '修改評量', exact: true }).first().click();
+  const form = page.locator('.lr-modal--learning-form');
+  await expect(form.getByRole('heading', { name: '編輯評量' })).toBeVisible();
+  await expect(form.getByPlaceholder('紀錄本次上課內容...')).toHaveValue('原本的進度');
+});
+
+test('614 switching campuses invalidates an outstanding exact assessment lookup', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await installTeacherWorkbenchMocks(page);
+  await page.route('**/api/v1/me', route => route.fulfill({ json: { ...session.user, campuses: [1, 2], branch_ids: [1, 2] } }));
+  await page.route('**/api/v1/branches', route => route.fulfill({ json: [{ id: 1, name: '甲校' }, { id: 2, name: '乙校' }] }));
+  let releaseLookup;
+  const gate = new Promise(resolve => { releaseLookup = resolve; });
+  const isLookup = req => new URL(req.url()).searchParams.has('for_conflict_lookup');
+  await page.route('**/api/v1/learning-records?**', async route => {
+    const lookup = isLookup(route.request());
+    if (lookup) await gate;
+    const data = lookup ? [{ id: 301, ClassSessionID: 101, StudentClassID: 201, TeacherID: 9001,
+      student_id: 401, SessionDate: '2026-11-24', Status: 'changes_requested', Progress: '甲校原評量' }] : [];
+    await route.fulfill({ json: { data, current_page: 1, last_page: 1 } });
+  });
+  await page.goto('/app-pilot-mount.html?app_page=teacher-home&role=teacher&branch_id=1');
+  const lookupStarted = page.waitForRequest(isLookup);
+  await page.getByRole('button', { name: '修改評量', exact: true }).first().click();
+  const lookup = await lookupStarted;
+  const settled = Promise.race([
+    page.waitForEvent('requestfinished', req => req === lookup),
+    page.waitForEvent('requestfailed', req => req === lookup),
+  ]);
+  await page.locator('#sidebar-branch-select').selectOption('2');
+  releaseLookup();
+  await settled;
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await expect(page.locator('#sidebar-branch-select')).toHaveValue('2');
+  await expect(page.locator('.lr-modal--learning-form')).toHaveCount(0);
+  await expect(page.getByRole('alert').filter({ hasText: '無法開啟所選評量' })).toHaveCount(0);
+});

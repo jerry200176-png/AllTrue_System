@@ -26,6 +26,7 @@
 @source "./pages/StudentsList.vue";
 @source "./components/SchoolNameInput.vue";
 @source "./components/CourseEditForm.vue";
+@source "./components/CourseEditStatus.vue";
 @source "./components/students/StudentLearningTimeline.vue";
 @source "./components/students/StudentLearningPlanGantt.vue";
 @source "./components/students/StudentStudyWeek.vue";
@@ -39,6 +40,7 @@
 @source "./pages/ClassroomManagement.vue";
 @source "./pages/BindingConflictReviewPage.vue";
 @source "./pages/BindingHealthDashboard.vue";
+@source "./pages/AnnouncementsPage.vue";
 @source "./pages/TuitionCollectionPage.vue";
 @source "./components/tuition/BillList.vue";
 @source "./components/tuition/BillingGuide.vue";
