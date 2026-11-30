@@ -758,6 +758,8 @@ class AttendanceController extends Controller
                         ->where('enable', 1)
                         ->orderBy('id')
                         ->get();
+                    $partnerWindowMinutes = $this->resolveSwipeWindowMinutes((int) $apiCampusId);
+                    $inWindowMatches = [];
                     foreach ($partnerCandidates as $candidate) {
                         $candidateSessions = ClassSession::with('studentClass')
                             ->whereDate('SessionDate', $swipeAt->toDateString())
@@ -766,15 +768,22 @@ class AttendanceController extends Controller
                                 TeachingCampus::scopeStudentCourseToCampus($query, (int) $candidate->CampusID, (int) $apiCampusId);
                             })
                             ->get();
-                        if ($candidateSessions->isNotEmpty()) {
-                            $student = $candidate;
-                            $matchedPartnerSessions = $candidateSessions;
-                            break;
+                        if ($candidateSessions->isEmpty()) {
+                            continue;
+                        }
+                        [$candidateMatched, $candidateStatus] = $this->matchClosestSession($candidateSessions, $swipeAt, $partnerWindowMinutes);
+                        if ($candidateStatus === 'matched' && $candidateMatched) {
+                            $inWindowMatches[] = [$candidate, $candidateSessions];
                         }
                     }
-                    // Partner student exists but has no course taught at this campus today:
-                    // fail closed without exposing the billing-campus StudentID in partner PendingSwipe.
-                    if (!$student && $partnerCandidates->isNotEmpty()) {
+                    if (count($inWindowMatches) === 1) {
+                        [$student, $matchedPartnerSessions] = $inWindowMatches[0];
+                    } elseif (count($inWindowMatches) > 1) {
+                        // Multiple partner students share this RFID and both have in-window classes: fail closed.
+                        return response()->json(['status' => 'pending', 'reason' => 'ambiguous_student'], 202);
+                    } elseif ($partnerCandidates->isNotEmpty()) {
+                        // Partner student(s) exist but none has an in-window lesson at this campus:
+                        // fail closed without exposing a billing-campus StudentID in partner PendingSwipe.
                         return response()->json(['status' => 'pending', 'reason' => 'no_session'], 202);
                     }
                 }

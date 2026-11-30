@@ -94,6 +94,7 @@ class SwipeRfidController extends Controller
 
             // #5776 Phase 3: allow a partner-campus student to sign in/out at their teaching campus
             // only when they have an open sign-in or an in-window lesson taught at this campus.
+            // Evaluate every partner candidate to fail closed on cross-partner RFID collisions.
             $partnerIds = TeachingCampus::partnerIds((int) $campusId);
             if ($partnerIds !== []) {
                 $partnerStudents = Student::where('RFID', $rfid)
@@ -103,10 +104,19 @@ class SwipeRfidController extends Controller
                     ->get();
                 if ($partnerStudents->isNotEmpty()) {
                     $recorder = app(RecordStudentSwipe::class);
-                    foreach ($partnerStudents as $partnerStudent) {
-                        if ($recorder->hasEligibleTeachingCampusSwipe($partnerStudent, (int) $campusId, $swipeAt)) {
-                            return $this->handleStudentSwipe($partnerStudent, $campus, $swipeAt);
-                        }
+                    $eligible = $partnerStudents->filter(
+                        fn (Student $candidate) => $recorder->hasEligibleTeachingCampusSwipe($candidate, (int) $campusId, $swipeAt)
+                    )->values();
+                    if ($eligible->count() === 1) {
+                        return $this->handleStudentSwipe($eligible->first(), $campus, $swipeAt);
+                    }
+                    if ($eligible->count() > 1) {
+                        return response()->json([
+                            'ok'      => false,
+                            'error'   => 'ambiguous_partner_rfid',
+                            'message' => '多間合作分校學生共用此卡號且同時符合簽到條件，請由分校主任手動點名',
+                            'campus'  => ['TelegramToken' => $campus->TelegramToken ?? null],
+                        ], 422);
                     }
 
                     return response()->json([
@@ -197,10 +207,35 @@ class SwipeRfidController extends Controller
             return $campus;
         }
 
-        $student = Student::query()->where('RFID', trim($data['rfid']))
-            ->where('CampusID', $campus->getKey())
+        $rfid = trim($data['rfid']);
+        $campusId = (int) $campus->getKey();
+        $student = Student::query()->where('RFID', $rfid)
+            ->where('CampusID', $campusId)
             ->where('enable', 1)
             ->first();
+        if (!$student) {
+            // #5776 Phase 3: extend photo delivery to an unambiguous partner student who swiped at this campus today.
+            $partnerIds = TeachingCampus::partnerIds($campusId);
+            if ($partnerIds !== []) {
+                $today = now()->toDateString();
+                $partnerMatches = Student::query()->where('RFID', $rfid)
+                    ->whereIn('CampusID', $partnerIds)
+                    ->where('enable', 1)
+                    ->whereExists(function ($q) use ($campusId, $today) {
+                        $q->select(DB::raw(1))->from('StudentSingIn as si')
+                            ->whereColumn('si.StudentID', 'Student.id')
+                            ->where('si.CampusID', $campusId)
+                            ->whereDate('si.SignInDT', $today)
+                            ->whereNull('si.VoidedAt');
+                    })
+                    ->orderBy('id')
+                    ->limit(2)
+                    ->get();
+                if ($partnerMatches->count() === 1) {
+                    $student = $partnerMatches->first();
+                }
+            }
+        }
         if (!$student) {
             return response()->json(['ok' => false, 'error' => 'student_not_found'], 404);
         }

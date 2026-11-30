@@ -328,4 +328,99 @@ class TeachingCampusRfidSwipeTest extends TestCase
         $this->assertSame('scheduled', (string) $partnerEvening->fresh()->Status);
         $this->assertSame(4, (int) $partnerCourse->fresh()->RemainingSessions);
     }
+
+    public function test_partner_swipe_closes_prior_campus_open_signin_so_orphan_close_cannot_backfill_later_lessons(): void
+    {
+        $student = $this->makeStudent($this->billingCampus, 'CARD-P3-008');
+        $billingCourse = $this->makeCourse($student, null);
+        $billingMorning = $this->makeSession($billingCourse, '14:00:00', '15:00:00');
+        $billingLaterSkipped = $this->makeSession($billingCourse, '19:00:00', '20:00:00');
+        $partnerCourse = $this->makeCourse($student, $this->partnerCampus->id);
+        $partnerSession = $this->makeSession($partnerCourse, '18:00:00', '19:00:00');
+
+        // Student signed in at billing campus at 14:00 and forgot to swipe out.
+        $priorOpen = StudentSignIn::create([
+            'StudentClassID' => $billingCourse->ID, 'ClassSessionID' => $billingMorning->id,
+            'StudentID' => $student->id, 'CampusID' => $this->billingCampus->id,
+            'SignInDT' => '2026-08-10 14:00:00', 'SignOutDT' => null, 'MDT' => '2026-08-10 14:00:00',
+            'Status' => 'present', 'PersonType' => 'student', 'Memo' => 'swipe-rfid', 'SessionDeducted' => true,
+        ]);
+
+        // Student arrives at partner campus at 18:00 for partnerSession -> closes priorOpen at 18:00.
+        Carbon::setTestNow(Carbon::parse('2026-08-10 18:00:00', 'Asia/Taipei'));
+        $this->withHeaders(['Authorization' => 'Bearer tok-xzjp'])
+            ->postJson('/api/v1/swipe-rfid', ['branch_code' => 'xzjp-p3', 'rfid' => 'CARD-P3-008'])
+            ->assertCreated()
+            ->assertJsonPath('action', 'sign_in');
+        $this->assertSame('2026-08-10 18:00:00', (string) $priorOpen->fresh()->SignOutDT);
+        $this->assertSame('attended', (string) $partnerSession->fresh()->Status);
+
+        // Next morning orphan close runs -> priorOpen is already closed, so billingLaterSkipped is NOT touched!
+        Carbon::setTestNow(Carbon::parse('2026-08-11 02:00:00', 'Asia/Taipei'));
+        Artisan::call('student-signin:close-orphans');
+        $this->assertSame('scheduled', (string) $billingLaterSkipped->fresh()->Status);
+        $this->assertSame(4, (int) $billingCourse->fresh()->RemainingSessions);
+    }
+
+    public function test_multi_partner_shared_rfid_resolves_unique_in_window_and_rejects_collision(): void
+    {
+        $secondPartner = $this->makeCampus('第二合作校', 'xz2-p3', 'tok-xz2');
+        SystemSetting::set(TeachingCampus::SETTING_KEY, json_encode([
+            [$this->billingCampus->id, $this->partnerCampus->id],
+            [$secondPartner->id, $this->partnerCampus->id],
+        ]));
+        $this->makeApiKey($this->partnerCampus, 'key-xzjp-multi');
+
+        $studentA = $this->makeStudent($this->billingCampus, 'SHARED-RFID');
+        $studentB = $this->makeStudent($secondPartner, 'SHARED-RFID');
+        $courseA = $this->makeCourse($studentA, $this->partnerCampus->id);
+        $courseB = $this->makeCourse($studentB, $this->partnerCampus->id);
+        // A has morning class (10:00), B has evening class (18:00). At 18:00 only B is in-window -> must pick B!
+        $this->makeSession($courseA, '10:00:00', '11:00:00');
+        $sessionB = $this->makeSession($courseB, '18:00:00', '20:00:00');
+
+        $this->withHeaders(['X-API-KEY' => 'key-xzjp-multi'])
+            ->postJson('/api/v1/attendance/swipe', ['RFID' => 'SHARED-RFID', 'SwipeAt' => '2026-08-10 18:00:00'])
+            ->assertCreated();
+        $this->assertSame(1, StudentSignIn::where('ClassSessionID', $sessionB->id)->where('StudentID', $studentB->id)->count());
+        $this->assertSame(4, (int) $courseA->fresh()->RemainingSessions);
+        $this->assertSame(3, (int) $courseB->fresh()->RemainingSessions);
+
+        // Now both A and B have in-window classes at 20:00 -> both endpoints must fail closed as ambiguous!
+        $sessionA2 = $this->makeSession($courseA, '20:00:00', '21:00:00');
+        $sessionB2 = $this->makeSession($courseB, '20:00:00', '21:00:00');
+        Carbon::setTestNow(Carbon::parse('2026-08-10 20:00:00', 'Asia/Taipei'));
+        $this->withHeaders(['X-API-KEY' => 'key-xzjp-multi'])
+            ->postJson('/api/v1/attendance/swipe', ['RFID' => 'SHARED-RFID', 'SwipeAt' => '2026-08-10 20:00:00'])
+            ->assertStatus(202)
+            ->assertJsonPath('reason', 'ambiguous_student');
+        $this->withHeaders(['Authorization' => 'Bearer tok-xzjp'])
+            ->postJson('/api/v1/swipe-rfid', ['branch_code' => 'xzjp-p3', 'rfid' => 'SHARED-RFID'])
+            ->assertStatus(422)
+            ->assertJsonPath('error', 'ambiguous_partner_rfid');
+        $this->assertSame(0, StudentSignIn::whereIn('ClassSessionID', [$sessionA2->id, $sessionB2->id])->count());
+    }
+
+    public function test_swipe_photo_succeeds_for_accepted_partner_swipe_and_rejects_unswiped(): void
+    {
+        $student = $this->makeStudent($this->billingCampus, 'CARD-P3-PHOTO');
+        $partnerCourse = $this->makeCourse($student, $this->partnerCampus->id);
+        $this->makeSession($partnerCourse, '18:00:00', '20:00:00');
+        $fakePhoto = \Illuminate\Http\UploadedFile::fake()->image('swipe.jpg', 200, 200);
+
+        // Before swiping at partner campus -> 404
+        $this->withHeaders(['Authorization' => 'Bearer tok-xzjp'])
+            ->post('/api/v1/swipe-photo', ['branch_code' => 'xzjp-p3', 'rfid' => 'CARD-P3-PHOTO', 'photo' => $fakePhoto])
+            ->assertStatus(404);
+
+        // Swipe in at partner campus -> then swipe-photo succeeds (200)
+        $this->withHeaders(['Authorization' => 'Bearer tok-xzjp'])
+            ->postJson('/api/v1/swipe-rfid', ['branch_code' => 'xzjp-p3', 'rfid' => 'CARD-P3-PHOTO'])
+            ->assertCreated();
+        $fakePhoto2 = \Illuminate\Http\UploadedFile::fake()->image('swipe2.jpg', 200, 200);
+        $this->withHeaders(['Authorization' => 'Bearer tok-xzjp'])
+            ->post('/api/v1/swipe-photo', ['branch_code' => 'xzjp-p3', 'rfid' => 'CARD-P3-PHOTO', 'photo' => $fakePhoto2])
+            ->assertOk()
+            ->assertJsonPath('ok', true);
+    }
 }

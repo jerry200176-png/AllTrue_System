@@ -46,7 +46,7 @@ class CloseOrphanStudentSignIns extends Command
             $signInDate = Carbon::parse($orphan->SignInDT)->toDateString();
             $signInDT   = Carbon::parse($orphan->SignInDT);
             $student    = Student::find($orphan->StudentID);
-            $orphanCampusId = (int) ($orphan->CampusID ?: ($student?->CampusID ?? 0));
+            $orphanCampusId = (int) ($orphan->CampusID ?: ($student ? $student->CampusID : 0));
 
             // 找當日於同一授課分校的最後一堂課 EndTime，避免他校合作課拉長原校簽退窗口誤補登扣堂
             $lastSession = ClassSession::query()

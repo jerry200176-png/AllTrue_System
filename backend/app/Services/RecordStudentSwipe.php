@@ -153,6 +153,23 @@ class RecordStudentSwipe
             }
         }
 
+        // #5776 Phase 3: student is confirmed physically present at $campusId; close any open sign-in
+        // left at another campus earlier today at $swipeAt (without backfilling unverified presence) so
+        // CloseOrphanStudentSignIns cannot extend that prior campus past the campus switch.
+        $otherCampusOpens = StudentSignIn::where('StudentID', $student->id)
+            ->where('CampusID', '!=', $campusId)
+            ->whereDate('SignInDT', $today)
+            ->whereNull('SignOutDT')
+            ->whereNull('VoidedAt')
+            ->lockForUpdate()
+            ->get();
+        foreach ($otherCampusOpens as $priorOpen) {
+            $priorSignInDT = Carbon::parse($priorOpen->SignInDT);
+            $priorOpen->SignOutDT = $swipeAt->gt($priorSignInDT) ? $swipeAt : $priorSignInDT;
+            $priorOpen->MDT = $swipeAt;
+            $priorOpen->save();
+        }
+
         $signIn = StudentSignIn::create([
             'StudentClassID'   => $studentClass?->ID,
             'StudentID'        => $student->id,
