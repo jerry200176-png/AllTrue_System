@@ -424,4 +424,70 @@ class TeachingCampusRfidSwipeTest extends TestCase
             ->assertOk()
             ->assertJsonPath('ok', true);
     }
+
+    public function test_shared_rfid_partner_photo_resolves_latest_swipe_after_earlier_student_signed_out(): void
+    {
+        \Illuminate\Support\Facades\Storage::fake('local');
+        $secondPartner = $this->makeCampus('第二合作校照片', 'xz2-photo', 'tok-xz2-photo');
+        SystemSetting::set(TeachingCampus::SETTING_KEY, json_encode([
+            [$this->billingCampus->id, $this->partnerCampus->id],
+            [$secondPartner->id, $this->partnerCampus->id],
+        ]));
+        $studentA = $this->makeStudent($this->billingCampus, 'PHOTO-SHARED');
+        $studentB = $this->makeStudent($secondPartner, 'PHOTO-SHARED');
+        $courseA = $this->makeCourse($studentA, $this->partnerCampus->id);
+        $courseB = $this->makeCourse($studentB, $this->partnerCampus->id);
+        $this->makeSession($courseA, '09:00:00', '11:00:00');
+        $this->makeSession($courseB, '18:00:00', '20:00:00');
+
+        // Morning student A signs in at 09:00 and signs out at 11:00.
+        Carbon::setTestNow(Carbon::parse('2026-08-10 09:00:00', 'Asia/Taipei'));
+        $this->withHeaders(['Authorization' => 'Bearer tok-xzjp'])
+            ->postJson('/api/v1/swipe-rfid', ['branch_code' => 'xzjp-p3', 'rfid' => 'PHOTO-SHARED'])
+            ->assertCreated();
+        Carbon::setTestNow(Carbon::parse('2026-08-10 11:00:00', 'Asia/Taipei'));
+        $this->withHeaders(['Authorization' => 'Bearer tok-xzjp'])
+            ->postJson('/api/v1/swipe-rfid', ['branch_code' => 'xzjp-p3', 'rfid' => 'PHOTO-SHARED'])
+            ->assertOk()
+            ->assertJsonPath('action', 'sign_out');
+
+        // Evening student B signs in at 18:00 -> photo upload must resolve to B (not fail 404).
+        Carbon::setTestNow(Carbon::parse('2026-08-10 18:00:00', 'Asia/Taipei'));
+        $this->withHeaders(['Authorization' => 'Bearer tok-xzjp'])
+            ->postJson('/api/v1/swipe-rfid', ['branch_code' => 'xzjp-p3', 'rfid' => 'PHOTO-SHARED'])
+            ->assertCreated()
+            ->assertJsonPath('student.id', $studentB->id);
+
+        $this->mock(\App\Services\Line\SwipePhotoDelivery::class, function ($mock) use ($studentB) {
+            $mock->shouldReceive('fitForFlex')->once()->andReturn('1:1');
+            $mock->shouldReceive('pushToParents')
+                ->once()
+                ->withArgs(fn ($s) => (int) $s->id === (int) $studentB->id)
+                ->andReturn(1);
+        });
+
+        $fakePhoto = \Illuminate\Http\UploadedFile::fake()->image('evening.jpg', 200, 200);
+        $this->withHeaders(['Authorization' => 'Bearer tok-xzjp'])
+            ->post('/api/v1/swipe-photo', ['branch_code' => 'xzjp-p3', 'rfid' => 'PHOTO-SHARED', 'photo' => $fakePhoto])
+            ->assertOk()
+            ->assertJsonPath('sent', 1);
+    }
+
+    public function test_disabled_partner_student_with_active_course_is_rejected_on_attendance_swipe(): void
+    {
+        $this->makeApiKey($this->partnerCampus, 'key-xzjp-disabled');
+        $student = $this->makeStudent($this->billingCampus, 'CARD-DIS-P3');
+        $course = $this->makeCourse($student, $this->partnerCampus->id);
+        $session = $this->makeSession($course, '18:00:00', '20:00:00');
+        $student->update(['enable' => 0]);
+
+        $this->withHeaders(['X-API-KEY' => 'key-xzjp-disabled'])
+            ->postJson('/api/v1/attendance/swipe', ['RFID' => 'CARD-DIS-P3', 'SwipeAt' => '2026-08-10 18:00:00'])
+            ->assertStatus(202)
+            ->assertJsonPath('reason', 'student_not_found');
+
+        $this->assertSame(0, StudentSignIn::where('ClassSessionID', $session->id)->count());
+        $this->assertSame(4, (int) $course->fresh()->RemainingSessions);
+        $this->assertNull(PendingSwipe::where('RFID', 'CARD-DIS-P3')->value('StudentID'));
+    }
 }

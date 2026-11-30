@@ -796,11 +796,15 @@ class AttendanceController extends Controller
             return response()->json(['status' => 'pending', 'reason' => 'student_not_found'], 202);
         }
 
-        if ($apiCampusId
-            && (int) $student->CampusID !== (int) $apiCampusId
-            && !TeachingCampus::arePartners((int) $student->CampusID, (int) $apiCampusId)) {
-            $this->recordPendingSwipe($data['RFID'], $swipeAt, $student->id, $apiCampusId, 'campus_mismatch', $request->all());
-            return response()->json(['status' => 'pending', 'reason' => 'campus_mismatch'], 202);
+        if ($apiCampusId && (int) $student->CampusID !== (int) $apiCampusId) {
+            if (!TeachingCampus::arePartners((int) $student->CampusID, (int) $apiCampusId)) {
+                $this->recordPendingSwipe($data['RFID'], $swipeAt, $student->id, $apiCampusId, 'campus_mismatch', $request->all());
+                return response()->json(['status' => 'pending', 'reason' => 'campus_mismatch'], 202);
+            }
+            if ((int) ($student->enable ?? 0) !== 1) {
+                $this->recordPendingSwipe($data['RFID'], $swipeAt, null, $apiCampusId, 'student_not_found', $request->all());
+                return response()->json(['status' => 'pending', 'reason' => 'student_not_found'], 202);
+            }
         }
 
         $campusId = (int) ($apiCampusId ?: $student->CampusID);

@@ -214,25 +214,34 @@ class SwipeRfidController extends Controller
             ->where('enable', 1)
             ->first();
         if (!$student) {
-            // #5776 Phase 3: extend photo delivery to an unambiguous partner student who swiped at this campus today.
+            // #5776 Phase 3: correlate partner photo upload to the most recent swipe event at this campus today
+            // (so two partner students sharing an RFID at non-overlapping times do not collide; ties fail closed).
             $partnerIds = TeachingCampus::partnerIds($campusId);
             if ($partnerIds !== []) {
                 $today = now()->toDateString();
-                $partnerMatches = Student::query()->where('RFID', $rfid)
-                    ->whereIn('CampusID', $partnerIds)
-                    ->where('enable', 1)
-                    ->whereExists(function ($q) use ($campusId, $today) {
-                        $q->select(DB::raw(1))->from('StudentSingIn as si')
-                            ->whereColumn('si.StudentID', 'Student.id')
-                            ->where('si.CampusID', $campusId)
-                            ->whereDate('si.SignInDT', $today)
-                            ->whereNull('si.VoidedAt');
-                    })
-                    ->orderBy('id')
-                    ->limit(2)
+                $recentSwipes = DB::table('StudentSingIn as si')
+                    ->join('Student as s', 's.id', '=', 'si.StudentID')
+                    ->where('si.CampusID', $campusId)
+                    ->whereDate('si.SignInDT', $today)
+                    ->whereNull('si.VoidedAt')
+                    ->where('s.RFID', $rfid)
+                    ->whereIn('s.CampusID', $partnerIds)
+                    ->where('s.enable', 1)
+                    ->selectRaw('si.StudentID, COALESCE(si.SignOutDT, si.SignInDT) as event_dt, si.id')
+                    ->orderByRaw('COALESCE(si.SignOutDT, si.SignInDT) DESC, si.id DESC')
+                    ->limit(10)
                     ->get();
-                if ($partnerMatches->count() === 1) {
-                    $student = $partnerMatches->first();
+                if ($recentSwipes->isNotEmpty()) {
+                    $latestTs = (string) $recentSwipes->first()->event_dt;
+                    $tiedStudentIds = $recentSwipes
+                        ->filter(fn ($row) => (string) $row->event_dt === $latestTs)
+                        ->pluck('StudentID')
+                        ->map(fn ($id) => (int) $id)
+                        ->unique()
+                        ->values();
+                    if ($tiedStudentIds->count() === 1) {
+                        $student = Student::query()->find($tiedStudentIds->first());
+                    }
                 }
             }
         }
