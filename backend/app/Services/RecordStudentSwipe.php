@@ -8,6 +8,7 @@ use App\Models\Student;
 use App\Models\StudentClass;
 use App\Models\StudentSignIn;
 use App\Support\DeadlockRetry;
+use App\Support\TeachingCampus;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -35,14 +36,33 @@ class RecordStudentSwipe
         }, DeadlockRetry::ATTEMPTS); // record() re-reads everything it writes, so a deadlocked swipe re-runs whole (#4470)
     }
 
+    /** #5776 Phase 3: a partner-campus student may swipe here only for an open sign-in or an in-window lesson at $campusId. */
+    public function hasEligibleTeachingCampusSwipe(Student $student, int $campusId, Carbon $swipeAt): bool
+    {
+        $hasOpen = StudentSignIn::where('StudentID', $student->id)
+            ->where('CampusID', $campusId)
+            ->whereDate('SignInDT', $swipeAt->toDateString())
+            ->whereNull('SignOutDT')
+            ->exists();
+        if ($hasOpen) {
+            return true;
+        }
+
+        [, , $classSessionId] = $this->findMatchingClass($student, $swipeAt, $campusId);
+
+        return $classSessionId !== null;
+    }
+
     /**
      * @return array{status:int, action:string, record:StudentSignIn, class:?array{id:mixed, teacher_id:mixed}}
      */
     private function record(Student $student, int $campusId, Carbon $swipeAt): array
     {
         $today = $swipeAt->toDateString();
+        $isPartnerSwipe = (int) $student->CampusID !== $campusId;
 
         $openRecord = StudentSignIn::where('StudentID', $student->id)
+            ->where('CampusID', $campusId)
             ->whereDate('SignInDT', $today)
             ->whereNull('SignOutDT')
             ->orderBy('id', 'desc')
@@ -69,7 +89,7 @@ class RecordStudentSwipe
             return ['status' => 200, 'action' => 'sign_out', 'record' => $openRecord, 'class' => null];
         }
 
-        [$studentClass, $hours, $classSessionId] = $this->findMatchingClass($student, $swipeAt);
+        [$studentClass, $hours, $classSessionId] = $this->findMatchingClass($student, $swipeAt, $campusId);
         $classSession = null;
         if ($studentClass && $classSessionId !== null) {
             // #4192: match selection is only a snapshot. Serialize with cancellation
@@ -78,6 +98,16 @@ class RecordStudentSwipe
             if (!$studentClass) {
                 throw new \InvalidArgumentException('找不到原本的課程，請重新確認堂次。');
             }
+            if (TeachingCampus::effectiveCampusId($studentClass, (int) $student->CampusID) !== $campusId) {
+                if ($isPartnerSwipe) {
+                    throw new \InvalidArgumentException('課程上課分校已變更，本次不予扣堂。');
+                }
+                $studentClass = null;
+                $classSessionId = null;
+                $hours = null;
+            }
+        }
+        if ($studentClass && $classSessionId !== null) {
             $classSession = ClassSession::query()->where('StudentClassID', $studentClass->ID)
                 ->where('id', $classSessionId)->lockForUpdate()->first();
             if (!$classSession) {
@@ -86,6 +116,9 @@ class RecordStudentSwipe
             $classSession->setRelation('studentClass', $studentClass);
             AttendanceEffectsService::assertCanRecordAttendance($classSession, 'present');
             $hours = $studentClass->TotalHours ? (int) $studentClass->TotalHours : null;
+        }
+        if ($isPartnerSwipe && $classSessionId === null) {
+            throw new \InvalidArgumentException('今日在本分校沒有可簽到的跨校課程。');
         }
 
         // TD-007: duplicate sign-in guard — 若同一個 ClassSession 當天已有未作廢的記錄則不重複建立
@@ -167,7 +200,7 @@ class RecordStudentSwipe
      * 無符合的 ClassSession → self_study（不扣堂）。不再依 StudentClass week/time 回退：
      * 沒有真實 ClassSession 就不得標記出席或扣堂（#2809 Founder 2026-09-29）。
      */
-    private function findMatchingClass(Student $student, Carbon $swipeAt): array
+    private function findMatchingClass(Student $student, Carbon $swipeAt, int $campusId): array
     {
         $sessions = ClassSession::with('studentClass')
             ->whereDate('SessionDate', $swipeAt->toDateString())
@@ -175,8 +208,9 @@ class RecordStudentSwipe
                 [\App\Support\SessionStatus::CANCELLED],
                 \App\Support\SessionStatus::leaveFamily()
             ))
-            ->whereHas('studentClass', function ($q) use ($student) {
+            ->whereHas('studentClass', function ($q) use ($student, $campusId) {
                 $q->where('StudentID', $student->id)->where('Stop', 0);
+                TeachingCampus::scopeStudentCourseToCampus($q, (int) $student->CampusID, $campusId);
             })
             ->get();
 

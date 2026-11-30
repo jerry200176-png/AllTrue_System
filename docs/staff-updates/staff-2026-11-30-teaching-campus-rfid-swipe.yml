@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-11-30-teaching-campus-rfid-swipe
+    published_at: "2026-11-30"
+    audiences:
+      - director
+    importance: digest
+    title: 跨校課程可在實際上課分校刷卡簽到
+    summary: 設定合作上課分校的課程，學生可直接於該分校讀卡機刷卡簽到與簽退。
+    items:
+      - category: improved
+        text: 刷卡只會比對該分校當日堂次並扣堂；非合作分校、當日無課或已改回原校的課程不會誤扣堂。
+    source_refs:
+      - "changelog:2026-11-30:teaching-campus-rfid-swipe"

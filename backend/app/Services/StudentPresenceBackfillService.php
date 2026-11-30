@@ -8,6 +8,7 @@ use App\Models\Student;
 use App\Models\StudentClass;
 use App\Models\StudentSignIn;
 use App\Support\SessionStatus;
+use App\Support\TeachingCampus;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -43,10 +44,10 @@ class StudentPresenceBackfillService
 
         $sessions = ClassSession::query()
             ->with('studentClass')
-            ->whereHas('studentClass', fn ($q) => $q
-                ->where('StudentID', $student->id)
-                ->where('Stop', 0)
-            )
+            ->whereHas('studentClass', function ($q) use ($student, $campusId) {
+                $q->where('StudentID', $student->id)->where('Stop', 0);
+                TeachingCampus::scopeStudentCourseToCampus($q, (int) $student->CampusID, $campusId);
+            })
             ->whereDate('SessionDate', $today)
             ->whereTime('StartTime', '>=', $signInDT->format('H:i:s'))
             ->whereTime('StartTime', '<=', $signOutDT->format('H:i:s'))
@@ -68,11 +69,12 @@ class StudentPresenceBackfillService
                 ? ClassSession::query()->where('StudentClassID', $sc->ID)
                     ->where('id', $candidate->id)->lockForUpdate()->first()
                 : null;
-            // Current read: a cancel/leave/teacher decision or a sign-in committed
+            // Current read: a cancel/leave/teacher decision, campus move, or sign-in committed
             // after the candidate snapshot wins; skip, never overwrite.
             if (!$sc || !$session
                 || (int) $sc->StudentID !== (int) $student->id
                 || (int) $sc->Stop !== 0
+                || TeachingCampus::effectiveCampusId($sc, (int) $student->CampusID) !== $campusId
                 || strtolower((string) $session->Status) !== SessionStatus::SCHEDULED
                 || StudentSignIn::query()->where('ClassSessionID', $session->id)->lockForUpdate()->exists()) {
                 Log::info('presence_window_skip_changed_after_candidate', [

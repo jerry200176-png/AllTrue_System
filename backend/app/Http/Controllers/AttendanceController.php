@@ -6,6 +6,7 @@ use App\Models\Campus;
 use App\Models\ClassSession;
 use App\Models\LearningRecord;
 use App\Support\AttendanceStatus;
+use App\Support\TeachingCampus;
 use App\Support\DeadlockRetry;
 use App\Models\PendingSwipe;
 use App\Models\Schedule;
@@ -742,25 +743,38 @@ class AttendanceController extends Controller
 
         $swipeAt = !empty($data['SwipeAt']) ? Carbon::parse($data['SwipeAt']) : now();
         $apiCampusId = $request->attributes->get('api_campus_id');
-        $student = Student::where('RFID', $data['RFID'])->first();
+        $student = null;
+        if ($apiCampusId) {
+            $student = Student::where('RFID', $data['RFID'])->where('CampusID', (int) $apiCampusId)->first();
+            if (!$student) {
+                $partnerIds = TeachingCampus::partnerIds((int) $apiCampusId);
+                if ($partnerIds !== []) {
+                    $student = Student::where('RFID', $data['RFID'])->whereIn('CampusID', $partnerIds)->first();
+                }
+            }
+        }
+        $student ??= Student::where('RFID', $data['RFID'])->first();
 
         if (!$student) {
             $this->recordPendingSwipe($data['RFID'], $swipeAt, null, $apiCampusId, 'student_not_found', $request->all());
             return response()->json(['status' => 'pending', 'reason' => 'student_not_found'], 202);
         }
 
-        if ($apiCampusId && (int) $student->CampusID !== (int) $apiCampusId) {
+        if ($apiCampusId
+            && (int) $student->CampusID !== (int) $apiCampusId
+            && !TeachingCampus::arePartners((int) $student->CampusID, (int) $apiCampusId)) {
             $this->recordPendingSwipe($data['RFID'], $swipeAt, $student->id, $apiCampusId, 'campus_mismatch', $request->all());
             return response()->json(['status' => 'pending', 'reason' => 'campus_mismatch'], 202);
         }
 
-        $campusId = $apiCampusId ?: $student->CampusID;
+        $campusId = (int) ($apiCampusId ?: $student->CampusID);
         $windowMinutes = $this->resolveSwipeWindowMinutes($campusId);
         $sessions = ClassSession::with('studentClass')
             ->whereDate('SessionDate', $swipeAt->toDateString())
-            ->whereHas('studentClass', function ($query) use ($student) {
+            ->whereHas('studentClass', function ($query) use ($student, $campusId) {
                 $query->where('StudentID', $student->id)
                     ->where('Stop', 0);
+                TeachingCampus::scopeStudentCourseToCampus($query, (int) $student->CampusID, $campusId);
             })
             ->get();
 
@@ -786,6 +800,9 @@ class AttendanceController extends Controller
                     ->lockForUpdate()->first();
                 if (!$studentClass) {
                     throw new \InvalidArgumentException('找不到原本的課程，請重新確認堂次。');
+                }
+                if (TeachingCampus::effectiveCampusId($studentClass, (int) $student->CampusID) !== $campusId) {
+                    throw new \InvalidArgumentException('課程上課分校已變更，無法完成簽到。');
                 }
                 $matchedSessionId = $matchedSession->id;
                 $matchedSession = ClassSession::query()->where('StudentClassID', $studentClass->ID)

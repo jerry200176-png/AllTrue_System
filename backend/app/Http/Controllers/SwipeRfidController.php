@@ -11,6 +11,7 @@ use App\Models\Student;
 use App\Models\TempRfid;
 use App\Models\StudentClass;
 use App\Support\LineNotifySettings;
+use App\Support\TeachingCampus;
 use App\Models\StudentSignIn;
 use App\Models\TeacherSignIn;
 use App\Models\User;
@@ -89,6 +90,32 @@ class SwipeRfidController extends Controller
             $student = Student::where('RFID', $rfid)->where('CampusID', $campusId)->where('enable', 1)->first();
             if ($student) {
                 return $this->handleStudentSwipe($student, $campus, $swipeAt);
+            }
+
+            // #5776 Phase 3: allow a partner-campus student to sign in/out at their teaching campus
+            // only when they have an open sign-in or an in-window lesson taught at this campus.
+            $partnerIds = TeachingCampus::partnerIds((int) $campusId);
+            if ($partnerIds !== []) {
+                $partnerStudents = Student::where('RFID', $rfid)
+                    ->whereIn('CampusID', $partnerIds)
+                    ->where('enable', 1)
+                    ->orderBy('id')
+                    ->get();
+                if ($partnerStudents->isNotEmpty()) {
+                    $recorder = app(RecordStudentSwipe::class);
+                    foreach ($partnerStudents as $partnerStudent) {
+                        if ($recorder->hasEligibleTeachingCampusSwipe($partnerStudent, (int) $campusId, $swipeAt)) {
+                            return $this->handleStudentSwipe($partnerStudent, $campus, $swipeAt);
+                        }
+                    }
+
+                    return response()->json([
+                        'ok'      => false,
+                        'error'   => 'no_partner_session',
+                        'message' => '今日在本分校沒有可簽到的跨校課程',
+                        'campus'  => ['TelegramToken' => $campus->TelegramToken ?? null],
+                    ], 422);
+                }
             }
 
             // 每分校僅一筆：更新 RFID 時必須刷新 created_at，否則效期仍沿用舊時間，
@@ -234,7 +261,7 @@ class SwipeRfidController extends Controller
                 'type'    => 'student',
                 'action'  => $result['action'],
                 'record'  => $result['record'],
-                'student' => $this->studentPayload($student),
+                'student' => $this->studentPayload($student, (int) $campus->getKey()),
             ];
             if ($result['action'] === 'sign_in') {
                 $body['class'] = $result['class']; // null = 自習（沒有符合的課堂）
@@ -249,20 +276,17 @@ class SwipeRfidController extends Controller
      * 刷卡回應的學生資訊。LineIDs = 已驗證綁定的家長 LINE userId，供讀卡機用 LINE Bot 推播。
      * 分校關掉刷卡 LINE 通知時回空陣列，讀卡機就沒有對象可推。
      */
-    private function studentPayload(Student $student): array
+    private function studentPayload(Student $student, int $swipeCampusId): array
     {
-        $campusId = (int) $student->getAttribute('CampusID');
-
         return [
             'id'          => $student->id,
             'name'        => $student->name,
             'TelegramID'  => $student->TelegramID,
             'TelegramID1' => $student->TelegramID1,
             'TelegramID2' => $student->TelegramID2,
-            'LineIDs'     => !LineNotifySettings::enabled($campusId, 'swipe') ? [] : app(ParentLinePush::class)
-                // 只給刷卡分校頻道的綁定：學生是以 CampusID = 刷卡分校查出來的，所以等於刷卡分校；
-                // 轉校殘留／舊匯入的別校綁定不能交給這台讀卡機（跨分校）。
-                ->bindings((int) $student->id, $campusId)
+            'LineIDs'     => !LineNotifySettings::enabled($swipeCampusId, 'swipe') ? [] : app(ParentLinePush::class)
+                // 只給刷卡分校頻道的綁定：跨校刷卡時不將他校 LINE 頻道的 userId 交給這台讀卡機。
+                ->bindings((int) $student->id, $swipeCampusId)
                 ->pluck('line_user_id')
                 ->values()
                 ->all(),
