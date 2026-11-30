@@ -196,8 +196,7 @@ class FinanceController extends Controller
     {
         $campusIds      = $this->getCampusIds($request);
         $branchFiltered = !empty($campusIds);
-        $studentIds     = $branchFiltered ? Student::whereIn('CampusID', $campusIds)->pluck('id')->all() : [];
-        $classIds       = !empty($studentIds) ? StudentClass::whereIn('StudentID', $studentIds)->pluck('ID')->all() : [];
+        $classIds       = $branchFiltered ? $this->teachingCampusClassIds($campusIds) : [];
 
         if ($branchFiltered && empty($classIds)) {
             return response()->json([]);
@@ -1084,15 +1083,59 @@ class FinanceController extends Controller
 
     // ── Parttime Payroll helpers ─────────────────────────────────────
 
+    /**
+     * #5776 Phase 4: part-time / teacher payroll follows the course's effective teaching campus
+     * (COALESCE(teaching_campus_id, Student.CampusID)), while billing/revenue stays at Student.CampusID.
+     *
+     * @param  array<int, int>  $campusIds
+     * @return list<int>
+     */
+    private function teachingCampusClassIds(array $campusIds): array
+    {
+        $ids = array_values(array_unique(array_filter(array_map('intval', $campusIds), fn ($id) => $id > 0)));
+        if ($ids === []) {
+            return [];
+        }
+
+        return DB::table('StudentClass as sc')
+            ->join('Student as st', 'st.id', '=', 'sc.StudentID')
+            ->where(function ($q) use ($ids) {
+                $q->whereIn('sc.teaching_campus_id', $ids)
+                    ->orWhere(fn ($own) => $own->whereNull('sc.teaching_campus_id')->whereIn('st.CampusID', $ids));
+            })
+            ->pluck('sc.ID')
+            ->map(fn ($id) => (int) $id)
+            ->all();
+    }
+
+    /**
+     * Scope a StudentClass+Student joined query (`sc` and `st`) to courses taught at $campusIds.
+     *
+     * @param  array<int, int>  $campusIds
+     */
+    private function scopeJoinedCoursesToTeachingCampuses(mixed $query, array $campusIds): void
+    {
+        $ids = array_values(array_unique(array_filter(array_map('intval', $campusIds), fn ($id) => $id > 0)));
+        if ($ids === []) {
+            $query->whereRaw('1=0');
+
+            return;
+        }
+        $query->where(function ($q) use ($ids) {
+            $q->whereIn('sc.teaching_campus_id', $ids)
+                ->orWhere(fn ($own) => $own->whereNull('sc.teaching_campus_id')->whereIn('st.CampusID', $ids));
+        });
+    }
+
     private function parttimeBaseQuery(array $campusIds, string $startDate, string $endDate)
     {
         $branchFiltered = !empty($campusIds);
-        $studentIds = $branchFiltered ? Student::whereIn('CampusID', $campusIds)->pluck('id')->all() : [];
-        $classIds   = !empty($studentIds) ? StudentClass::whereIn('StudentID', $studentIds)->pluck('ID')->all() : [];
+        $ids = array_values(array_unique(array_filter(array_map('intval', $campusIds), fn ($id) => $id > 0)));
 
         // 薪資以「有效到班點名」為準，不再依賴評量表是否填寫或核准。
         // 舊版資料允許同一堂次有多筆有效點名，鎖帳前需逐筆檢查異常。
         // 兼職歸屬老師於 parttimePayrollRecords() 依代課課表解析，不在 SQL 層過濾 TeacherID。
+        // #5776 Phase 4: 兼職薪資依實際授課分校（COALESCE(teaching_campus_id, Student.CampusID)）歸屬。
         $query = ClassSession::query()
             ->select('ClassSession.*', 'StudentSingIn.id as StudentSignInID', 'StudentSingIn.Status as AttendanceStatus', 'StudentSingIn.TeacherID as TeacherID')
             ->join('StudentSingIn', 'StudentSingIn.ClassSessionID', '=', 'ClassSession.id')
@@ -1102,16 +1145,23 @@ class FinanceController extends Controller
             ->whereBetween('ClassSession.SessionDate', [$startDate, $endDate])
             ->with(['studentClass.student', 'subject']);
 
-        if ($branchFiltered && empty($classIds)) {
+        if ($branchFiltered && empty($ids)) {
             $query->whereRaw('1=0');
-        } elseif (!empty($classIds)) {
-            $query->whereIn('ClassSession.StudentClassID', $classIds);
         }
 
-        $query->whereHas('studentClass', function ($q) {
+        $query->whereHas('studentClass', function ($q) use ($branchFiltered, $ids) {
             $q->where(function ($w) {
                 $w->where('ClassType', '!=', 'trial')->orWhereNull('ClassType');
             });
+            if ($branchFiltered && !empty($ids)) {
+                $q->where(function ($loc) use ($ids) {
+                    $loc->whereIn('teaching_campus_id', $ids)
+                        ->orWhere(function ($own) use ($ids) {
+                            $own->whereNull('teaching_campus_id')
+                                ->whereHas('student', fn ($st) => $st->whereIn('CampusID', $ids));
+                        });
+                });
+            }
         });
 
         return $query;
@@ -1188,10 +1238,6 @@ class FinanceController extends Controller
     /** @return array<int, array<string, mixed>> */
     private function parttimePayrollAnomalies(array $campusIds, string $startDate, string $endDate): array
     {
-        $studentIds = !empty($campusIds)
-            ? Student::whereIn('CampusID', $campusIds)->pluck('id')->all()
-            : [];
-
         $partTimeIdSet = array_flip($this->partTimeTeacherUserIds());
         $query = DB::table('ClassSession as cs')
             ->join('StudentSingIn as si', 'si.ClassSessionID', '=', 'cs.id')
@@ -1208,10 +1254,8 @@ class FinanceController extends Controller
                 'st.name as student_name', 'su.Subject_Name as subject_name',
             ]);
 
-        if (!empty($campusIds) && empty($studentIds)) {
-            $query->whereRaw('1=0'); // campus scope with no students must fail closed
-        } elseif (!empty($studentIds)) {
-            $query->whereIn('sc.StudentID', $studentIds);
+        if (!empty($campusIds)) {
+            $this->scopeJoinedCoursesToTeachingCampuses($query, $campusIds);
         }
 
         $rows = $query->get();
@@ -1304,10 +1348,7 @@ class FinanceController extends Controller
 
     private function parttimeUnmarkedLessons(array $campusIds, string $startDate, string $endDate): array
     {
-                $partTimeIdSet = array_flip($this->partTimeTeacherUserIds());
-        $studentIds = !empty($campusIds)
-            ? Student::whereIn('CampusID', $campusIds)->pluck('id')->all()
-            : [];
+        $partTimeIdSet = array_flip($this->partTimeTeacherUserIds());
         $lessons = [];
         $unmarked = DB::table('ClassSession as cs')
             ->join('StudentClass as sc', 'sc.ID', '=', 'cs.StudentClassID')
@@ -1322,10 +1363,8 @@ class FinanceController extends Controller
                 ->whereColumn('si.ClassSessionID', 'cs.id')->whereNull('si.VoidedAt'))
             ->select(['cs.id', 'cs.StudentClassID', 'cs.SessionDate', 'cs.StartTime', 'cs.EndTime', 'sc.TeacherID as ContractTeacherID',
                 'st.name as student_name', 'su.Subject_Name as subject_name']);
-        if (!empty($campusIds) && empty($studentIds)) {
-            $unmarked->whereRaw('1=0'); // campus scope with no students must fail closed
-        } elseif (!empty($studentIds)) {
-            $unmarked->whereIn('sc.StudentID', $studentIds);
+        if (!empty($campusIds)) {
+            $this->scopeJoinedCoursesToTeachingCampuses($unmarked, $campusIds);
         }
 
         // ponytail: per-row payee lookup, same cost model as the sign-in loop above; batch if month volume grows.
