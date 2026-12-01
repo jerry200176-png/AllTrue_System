@@ -73,7 +73,12 @@ class RescheduleSessionPrecisionTest extends TestCase
 
         $rows = Schedule::where('student_course_id', $courseId)->orderBy('id')->get();
         $this->assertSame(['rescheduled', 'scheduled'], $rows->pluck('status')->all());
-        $this->assertSame([3, 3], $rows->pluck('branch_id')->map(fn ($id) => (int) $id)->all());
+        // Unified #5776 invariant: schedules.branch_id stays billing campus (1), while occupancy resolves at teaching campus (3).
+        $this->assertSame([1, 1], $rows->pluck('branch_id')->map(fn ($id) => (int) $id)->all());
+        $this->assertNotEmpty(app(\App\Services\ScheduleGuardService::class)->validateScheduleOccurrence([
+            'teacher_id' => $course->TeacherID, 'branch_id' => 3, 'class_type' => 'one_on_one',
+            'schedule_date' => '2026-06-02', 'start_time' => '17:00', 'end_time' => '19:00',
+        ]));
     }
 
     public function test_reschedule_preserves_whole_minute_duration_with_seconds(): void

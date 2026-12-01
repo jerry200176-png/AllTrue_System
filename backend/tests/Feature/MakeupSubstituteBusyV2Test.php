@@ -98,7 +98,6 @@ class MakeupSubstituteBusyV2Test extends TestCase
         $this->flag(true); // Course ownership and its assignment rollout remain at the student's campus.
         $courseId = DB::table('schedules')->where('id', 9)->value('student_course_id');
         DB::table('StudentClass')->where('ID', $courseId)->update(['teaching_campus_id' => 2]);
-        DB::table('schedules')->where('id', 9)->update(['branch_id' => 2]);
         foreach ([false, true] as $lock) {
             $this->assertSame([9], array_column(SubstituteScheduleService::makeupOccurrencesTaughtBy(
                 $this->bId, self::DATE, branchId: 2, lock: $lock), 'id'));

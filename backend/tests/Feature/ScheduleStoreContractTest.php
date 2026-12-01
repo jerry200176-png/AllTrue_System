@@ -66,6 +66,19 @@ class ScheduleStoreContractTest extends TestCase
             ->getJson('/api/v1/schedules?branch_id=13')
             ->assertOk()->json('data');
         $this->assertContains($id, array_column($teachingRows, 'id'));
+        $billingCourseRows = $this->withHeaders(['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'])
+            ->getJson("/api/v1/schedules?student_course_id={$course->ID}&status=scheduled")
+            ->assertOk()->json('data');
+        $this->assertContains($id, array_column($billingCourseRows, 'id'));
+        $billingCalendarRows = $this->withHeaders(['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'])
+            ->getJson('/api/v1/schedules?branch_id=11')
+            ->assertOk()->json('data');
+        $this->assertNotContains($id, array_column($billingCalendarRows, 'id'));
+        $unrelatedDirToken = $this->createDirectorToken([12], 'unrelated-schedule@example.test');
+        $unrelatedRows = $this->withHeaders(['Authorization' => "Bearer {$unrelatedDirToken}", 'Accept' => 'application/json'])
+            ->getJson("/api/v1/schedules?student_course_id={$course->ID}")
+            ->assertOk()->json('data');
+        $this->assertSame([], $unrelatedRows);
         $this->withHeaders(['Authorization' => "Bearer {$token}", 'Accept' => 'application/json']);
         ScheduleController::$beforeStudentLockForTests = fn () => Schedule::whereKey($id)->update(['start_time' => '14:30']);
         try {

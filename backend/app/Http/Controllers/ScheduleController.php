@@ -18,6 +18,7 @@ use App\Services\ScheduleGuardService;
 use App\Services\Scheduling\ContractSlotParser;
 use App\Services\SessionDeductionService;
 use App\Services\StaleScheduleExceptionFilter;
+use App\Support\DeadlockRetry;
 use App\Support\TeachingCampus;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
@@ -52,7 +53,14 @@ class ScheduleController extends Controller
         } elseif (!empty($campusIds)) {
             $cids = array_values(array_map('intval', $campusIds));
             $placeholders = implode(',', array_fill(0, count($cids), '?'));
-            $query->whereRaw("COALESCE(sched_sc.teaching_campus_id, schedules.branch_id) IN ({$placeholders})", $cids);
+            if ($request->filled('student_course_id') || $request->filled('student_id')) {
+                $query->where(function ($q) use ($cids, $placeholders) {
+                    $q->whereIn('schedules.branch_id', $cids)
+                      ->orWhereRaw("COALESCE(sched_sc.teaching_campus_id, schedules.branch_id) IN ({$placeholders})", $cids);
+                });
+            } else {
+                $query->whereRaw("COALESCE(sched_sc.teaching_campus_id, schedules.branch_id) IN ({$placeholders})", $cids);
+            }
         }
 
         if ($request->filled('student_id')) {
@@ -740,7 +748,7 @@ class ScheduleController extends Controller
                     'extended_end_date' => $extendedEndDate,
                     'class_sessions' => $rows,
                 ]);
-            });
+            }, DeadlockRetry::ATTEMPTS);
         } catch (SuccessorShiftRefused $e) {
             return response()->json(['message' => $e->getMessage(),
                 'code' => 'undo_leave_successor_shift_active',
@@ -799,7 +807,7 @@ class ScheduleController extends Controller
 
                 $campusIds = $role === 'super_admin' ? [] : $request->attributes->get('auth_campus_ids', []);
                 $studentCampusId = (int) (Student::where('id', (int) $course->StudentID)->value('CampusID') ?? 0);
-                if ($role !== 'super_admin' && !empty($campusIds) && !in_array($studentCampusId, $campusIds, true)) {
+                if ($role !== 'super_admin' && !in_array($studentCampusId, $campusIds, true)) {
                     return response()->json(['message' => 'Forbidden'], 403);
                 }
 
@@ -840,7 +848,7 @@ class ScheduleController extends Controller
                     'extended_end_date' => $extendedEndDate,
                     'class_sessions' => $rows,
                 ]);
-            });
+            }, DeadlockRetry::ATTEMPTS);
         } catch (SuccessorShiftRefused $e) {
             return response()->json(['message' => $e->getMessage(),
                 'code' => 'undo_leave_successor_shift_active',
@@ -883,7 +891,7 @@ class ScheduleController extends Controller
 
                 $campusIds = $role === 'super_admin' ? [] : $request->attributes->get('auth_campus_ids', []);
                 $studentCampusId = (int) (Student::where('id', (int) $course->StudentID)->value('CampusID') ?? 0);
-                if ($role !== 'super_admin' && !empty($campusIds) && !in_array($studentCampusId, $campusIds, true)) {
+                if ($role !== 'super_admin' && !in_array($studentCampusId, $campusIds, true)) {
                     return response()->json(['message' => 'Forbidden'], 403);
                 }
 
@@ -1076,7 +1084,7 @@ class ScheduleController extends Controller
                 $role      = $request->attributes->get('auth_role');
                 $campusIds = $role === 'super_admin' ? [] : $request->attributes->get('auth_campus_ids', []);
                 $studentCampusId = (int) (Student::where('id', (int) $course->StudentID)->value('CampusID') ?? 0);
-                if ($role !== 'super_admin' && !empty($campusIds) && !in_array($studentCampusId, $campusIds, true)) {
+                if ($role !== 'super_admin' && !in_array($studentCampusId, $campusIds, true)) {
                     return response()->json(['message' => 'Forbidden'], 403);
                 }
 

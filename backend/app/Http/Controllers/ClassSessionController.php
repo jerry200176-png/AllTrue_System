@@ -2792,6 +2792,9 @@ class ClassSessionController extends Controller
         ) {
             if ($capacityPayload !== null) {
                 DB::table('User')->where('id', $newTeacherId)->lockForUpdate()->value('id');
+                if ($roomId) {
+                    DB::table('rooms')->where('id', $roomId)->lockForUpdate()->value('id');
+                }
             }
             $currentCourse = StudentClass::query()->whereKey($courseId)->lockForUpdate()->firstOrFail();
             $currentSession = ClassSession::query()->whereKey($session->id)->lockForUpdate()->first();
@@ -3235,7 +3238,7 @@ class ClassSessionController extends Controller
                 'undo_deadline_ms' => (int) round(microtime(true) * 1000)
                     + \App\Http\Controllers\SubstituteController::resolveServerUndoWindow() * 1000,
             ], 200, [], $jsonFlags);
-        });
+        }, DeadlockRetry::ATTEMPTS);
     }
 
     /**
