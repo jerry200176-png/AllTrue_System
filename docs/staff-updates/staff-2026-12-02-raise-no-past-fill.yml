@@ -1,0 +1,15 @@
+updates:
+  - id: staff-2026-12-02-raise-no-past-fill
+    published_at: "2026-12-02"
+    audiences:
+      - director
+    importance: major
+    title: 加購堂數不再補出舊課
+    summary: 加購堂數後，系統不會再把以前的空時段補成已上的課、吃掉新買的堂數。
+    items:
+      - category: fixed
+        text: 加購堂數只會往今天以後排課，不再補以前的日期。
+      - category: fixed
+        text: 之前被補錯的堂次，總部會另外修正，請先不要自行取消。
+    source_refs:
+      - "changelog:2026-12-02:raise-no-past-fill"

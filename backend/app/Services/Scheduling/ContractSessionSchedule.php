@@ -593,6 +593,11 @@ class ContractSessionSchedule
 
         $newSessions = [];
         $quotaShortfall = max(0, $newCount - $currentCount);
+        // In-app #619 (#5803): a course that already has lessons never gets an ended slot filled in. An empty weekly
+        // slot in its past is a lesson that was moved or skipped, not one that was taught; filling it as `completed`
+        // used up bought lessons nobody took. Only a course with no rows yet (created with a past start date) backfills.
+        $hasHistory = $existingSessions->isNotEmpty();
+        $now = Carbon::now();
         foreach ($expectedSessions as $session) {
             $date = self::normalizeDateString($session['SessionDate'] ?? null);
             $start = substr((string) ($session['StartTime'] ?? ''), 0, 5);
@@ -601,6 +606,9 @@ class ContractSessionSchedule
             }
             $key = $date . '|' . $start;
             if (isset($existingQuotaKeys[$key]) || isset($occupiedKeys[$key])) {
+                continue;
+            }
+            if ($hasHistory && self::sessionEndedByEndTime($date, (string) ($session['EndTime'] ?? '18:00:00'), $now)) {
                 continue;
             }
             $newSessions[] = $session;
@@ -623,6 +631,9 @@ class ContractSessionSchedule
             $appendFromDate = $lastSession
                 ? Carbon::parse($lastSession->SessionDate)->addDay()->startOfDay()
                 : Carbon::parse($startFrom)->startOfDay();
+            if ($hasHistory && $appendFromDate->lt(Carbon::today())) {
+                $appendFromDate = Carbon::today(); // the tail goes after today, not into the weeks since the last lesson
+            }
             $validWeekdays = array_map(
                 fn (array $slot): int => self::isoWeekday((int) $slot['weekday']),
                 $slots
@@ -645,7 +656,10 @@ class ContractSessionSchedule
             );
         }
 
-        $now = Carbon::now();
+        if ($hasHistory) { // today's slot may already be over
+            $newSessions = array_values(array_filter($newSessions, static fn (array $s): bool => !self::sessionEndedByEndTime(
+                (string) ($s['SessionDate'] ?? ''), (string) ($s['EndTime'] ?? '18:00:00'), $now)));
+        }
         // Shared pool: auto-fill never pre-plans past what was bought; a director can still add by hand.
         $futureCap ??= self::sharedPoolUnplanned($studentClass);
         if ($futureCap !== null) {
