@@ -82,7 +82,7 @@
           <li v-for="pair in partnerPairs" :key="`${pair[0]}-${pair[1]}`" class="partner-list__item" data-testid="campus-partner-row">
             <span class="partner-list__label">
               <strong>{{ campusNameById(pair[0]) }}</strong>
-              <span class="partner-list__arrow" aria-hidden="true">↔</span>
+              <span class="partner-list__arrow" aria-hidden="true">與</span>
               <strong>{{ campusNameById(pair[1]) }}</strong>
             </span>
             <AtButton shape="rect" size="sm" variant="ghost" @click="removePartnerPair(pair)">移除</AtButton>
@@ -95,7 +95,7 @@
             <option :value="0">選擇分校 A</option>
             <option v-for="c in campuses" :key="c.id" :value="c.id">{{ c.name }}</option>
           </select>
-          <span class="partner-list__arrow" aria-hidden="true">↔</span>
+          <span class="partner-list__arrow" aria-hidden="true">與</span>
           <select v-model.number="newPairB" aria-label="合作分校 B" class="form-input partner-adder__select" data-testid="partner-select-b">
             <option :value="0">選擇分校 B</option>
             <option v-for="c in campuses" :key="c.id" :value="c.id">{{ c.name }}</option>
@@ -686,7 +686,7 @@ onMounted(load);
   margin-top: 24px;
   padding: 20px;
   border: 1px solid var(--ds-hairline);
-  border-radius: var(--ds-radius-lg, 12px);
+  border-radius: var(--ds-radius-lg);
   background: var(--ds-canvas);
 }
 .partner-card__header {
@@ -698,39 +698,39 @@ onMounted(load);
 }
 .partner-card__title {
   margin: 0 0 4px;
-  font-size: 16px;
+  font-size: var(--ds-font-size-lg);
   font-weight: 700;
   color: var(--ds-ink);
 }
 .partner-card__desc {
   margin: 0;
-  font-size: 13px;
+  font-size: var(--ds-font-size-md);
   color: var(--ds-ink-mute);
   line-height: 1.5;
 }
 .partner-card__status,
 .partner-card__empty {
   margin: 0 0 12px;
-  font-size: 13px;
+  font-size: var(--ds-font-size-md);
   color: var(--ds-ink-mute);
 }
 .partner-card__alert { margin-bottom: 12px; }
 .partner-card__success {
   margin-bottom: 12px;
   padding: 10px 12px;
-  border-radius: 8px;
-  background: color-mix(in srgb, #15803d 10%, transparent);
-  color: #166534;
-  font-size: 13px;
+  border-radius: var(--ds-radius-lg);
+  background: var(--ds-success-wash);
+  color: var(--ds-success-text);
+  font-size: var(--ds-font-size-md);
   font-weight: 600;
 }
 .partner-card__warning {
   margin-bottom: 12px;
   padding: 10px 12px;
-  border-radius: 8px;
-  background: color-mix(in srgb, #b45309 10%, transparent);
-  color: #92400e;
-  font-size: 13px;
+  border-radius: var(--ds-radius-lg);
+  background: var(--ds-warning-wash);
+  color: var(--ds-warning-text);
+  font-size: var(--ds-font-size-md);
 }
 .partner-list {
   list-style: none;
@@ -747,13 +747,13 @@ onMounted(load);
   gap: 12px;
   padding: 10px 14px;
   border: 1px solid var(--ds-hairline);
-  border-radius: 8px;
+  border-radius: var(--ds-radius-lg);
 }
 .partner-list__label {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  font-size: 14px;
+  font-size: var(--ds-font-size-base);
   color: var(--ds-ink);
 }
 .partner-list__arrow {
