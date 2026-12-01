@@ -197,9 +197,10 @@ class TeachingCampusCalendarAndAuditTest extends TestCase
             'StudentID' => $student->id, 'GradeID' => 1, 'SubjectID' => 1, 'TeacherID' => $this->teacher->id,
             'by1' => 0, 'TotalHours' => 2, 'StartDate' => '2026-08-01', 'Stop' => 0, 'Rate' => 900, 'Charge' => 3600,
             'SessionCount' => 4, 'RemainingSessions' => 4, 'ScheduleMode' => 'monthly', 'room_id' => null,
-            'course_package_id' => $package->id,
+            'PackageID' => $package->id,
         ]);
         $course->forceFill(['teaching_campus_id' => $this->teachingCampus->id])->save();
+        $this->assertSame($package->id, (int) $course->fresh()->PackageID);
 
         // Teaching-campus director sees the roomless partner course when querying branch_id=teachingCampus;
         // billing-campus query branch_id=billingCampus does NOT return it (preventing ghost template occurrences).
@@ -230,6 +231,7 @@ class TeachingCampusCalendarAndAuditTest extends TestCase
         $this->assertArrayNotHasKey('settlement_snapshot', $partnerRow);
         $this->assertArrayNotHasKey('course_package', $partnerRow);
         $this->assertArrayNotHasKey('coursePackage', $partnerRow);
+        $this->assertStringNotContainsString('1250', (string) json_encode($partnerRow));
         $this->assertArrayNotHasKey('Phone', $partnerRow['student'] ?? []);
         $this->assertArrayNotHasKey('TelegramID', $partnerRow['student'] ?? []);
         $this->assertArrayNotHasKey('RFID', $partnerRow['student'] ?? []);
