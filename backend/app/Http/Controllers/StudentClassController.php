@@ -2045,7 +2045,8 @@ class StudentClassController extends Controller
                         'suggested_actions' => $recurringConflicts[0]['suggested_actions'] ?? [],
                     ], 409);
                 }
-            } elseif ($newTeacherId !== $oldTeacherSnapshot) {
+            }
+            if ($newTeacherId !== $oldTeacherSnapshot || $teachingCampusChanged) {
                 $futureSessions = DB::table('ClassSession')->where('StudentClassID', (int) $studentClass->getAttribute('ID'))
                     ->where('Status', 'scheduled')
                     ->whereDate('SessionDate', '>=', Carbon::today()->toDateString())

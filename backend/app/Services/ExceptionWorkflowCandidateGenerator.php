@@ -42,8 +42,9 @@ class ExceptionWorkflowCandidateGenerator
         $durationMinutes = $this->durationMinutes($sourceSession, $course);
         $durationSlots = max(1, (int) ceil($durationMinutes / 30));
         $teacherId = (int) ($course->TeacherID ?? 0);
+        $teachingCampusId = (int) ($course->teaching_campus_id ?? 0) ?: (int) $workflow->campus_id;
         $guard = app(ScheduleGuardService::class);
-        $occupancy = $this->buildOccupancy($workflow, $teacherId, $start, $end, $guard);
+        $occupancy = $this->buildOccupancy($workflow, $teacherId, $teachingCampusId, $start, $end, $guard);
         // Candidate generation is only a recommendation, but it must not offer
         // a slot that the final ClassSession guard will reject for this student
         // under another contract. Keep this read-side snapshot aligned with
@@ -126,9 +127,9 @@ class ExceptionWorkflowCandidateGenerator
                 }
                 while ($dayCandidates !== []) {
                     $candidate = array_shift($dayCandidates);
-                    if ($teacherId > 0 && (int) $workflow->campus_id > 0 && Carbon::parse($date . ' ' . $candidate['end_time'])->gt($now)) {
+                    if ($teacherId > 0 && $teachingCampusId > 0 && Carbon::parse($date . ' ' . $candidate['end_time'])->gt($now)) {
                         $otherCampusBusy[$date] ??= $guard->otherCampusBusyIntervals(
-                            $teacherId, (int) $workflow->campus_id, $date, (int) $workflow->student_id ?: null
+                            $teacherId, $teachingCampusId, $date, (int) $workflow->student_id ?: null
                         );
                         foreach ($otherCampusBusy[$date] as [$otherStart, $otherEnd]) {
                             if ($this->overlaps($candidate['start_time'], $candidate['end_time'], $otherStart, $otherEnd)) {
@@ -155,7 +156,7 @@ class ExceptionWorkflowCandidateGenerator
     /**
      * @return array{entries_by_date: array<string, array<int, array<string, mixed>>>, names: array<int, string>, incoming_trial_target: ?string}
      */
-    private function buildOccupancy(ExceptionWorkflow $workflow, int $teacherId, Carbon $start, Carbon $end, ScheduleGuardService $guard): array
+    private function buildOccupancy(ExceptionWorkflow $workflow, int $teacherId, int $teachingCampusId, Carbon $start, Carbon $end, ScheduleGuardService $guard): array
     {
         if ($teacherId <= 0) {
             return [
@@ -176,7 +177,7 @@ class ExceptionWorkflowCandidateGenerator
             $date = $cursor->toDateString();
             $entriesByDate[$date] = $guard->buildTeacherDateOccupancyEntries(
                 $teacherId,
-                (int) $workflow->campus_id,
+                $teachingCampusId,
                 $date,
                 null,
                 $studentId ?: null,
@@ -186,11 +187,13 @@ class ExceptionWorkflowCandidateGenerator
                 $studentIds[(int) ($entry['student_id'] ?? 0)] = true;
             }
         }
-        $names = DB::table('Student')->whereIn('id', array_keys($studentIds))->pluck('name', 'id');
+        $isSuper = app()->bound('request') && request()->attributes->get('auth_role') === 'super_admin';
+        $visible = $isSuper ? [] : (array_map('intval', (array) (app()->bound('request') ? request()->attributes->get('auth_campus_ids', []) : [])) ?: ((int) $workflow->campus_id > 0 ? [(int) $workflow->campus_id] : []));
+        $names = DB::table('Student')->whereIn('id', array_keys($studentIds))->get(['id', 'name', 'CampusID'])->mapWithKeys(fn ($s) => [(int) $s->id => ($visible && !in_array((int) $s->CampusID, $visible, true)) ? '合作分校學生' : (string) $s->name])->all();
 
         $context = $guard->prepareTeacherCapacityContext($entriesByDate, $courseId ?: null);
 
-        return [...$context, 'names' => $names->all()];
+        return [...$context, 'names' => $names];
     }
 
     private function overlaps(string $startA, string $endA, string $startB, string $endB): bool

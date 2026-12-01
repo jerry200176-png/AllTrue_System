@@ -469,9 +469,10 @@ class ScheduleGuardCrossCampusTest extends TestCase
         $this->lesson($partnerCourse, $targetDate, '14:00', '16:00');
         $this->withHeaders(['Authorization' => 'Bearer ' . $token])
             ->putJson("/api/v1/student-classes/{$partnerCourse->ID}", [
-                'TeacherID' => $targetTeacher,
+                'teacher_id' => $targetTeacher,
             ])
             ->assertOk();
+        $this->assertSame($targetTeacher, (int) $partnerCourse->fresh()->TeacherID);
 
         // 4) Removing the campus partnership later must NOT hide existing schedule-only occupancy at teaching campus 2.
         \App\Models\SystemSetting::set(\App\Support\TeachingCampus::SETTING_KEY, json_encode([]));
@@ -535,6 +536,68 @@ class ScheduleGuardCrossCampusTest extends TestCase
         $this->assertSame(0, $overlap['student_id'] ?? null);
         $this->assertSame(0, $overlap['course_id'] ?? null);
         $this->assertNotSame($partnerSecret->ID, $overlap['course_id'] ?? null);
+
+        // 7) Manual-occurrence course (no weekly template, future ClassSession) changing TeacherID + teaching_campus_id
+        //    must still run concrete-occurrence conflict validation and return 409 when new teacher is busy at target campus.
+        $manualNewTeacher = $this->teacher('manual-xc-teacher@example.com');
+        $blockingC2 = $this->course($manualNewTeacher, 2, '中平佔位生', 'one_on_one');
+        $this->lesson($blockingC2, $targetDate, '16:00', '18:00');
+        $manualCourse = $this->course($teacher, 1, '手動堂次生', 'one_on_one');
+        $this->lesson($manualCourse, $targetDate, '16:00', '18:00');
+        $this->withHeaders(['Authorization' => 'Bearer ' . $token])
+            ->putJson("/api/v1/student-classes/{$manualCourse->ID}", [
+                'teacher_id' => $manualNewTeacher,
+                'teaching_campus_id' => 2,
+            ])
+            ->assertStatus(409);
+
+        // 8) ExceptionWorkflow generate-candidates:
+        //    (a) Campus-2-only director generating candidates for a local one_on_three course sees the partner-occupied
+        //        slot as available-with-warning, with the campus-1 partner student's name redacted to '合作分校學生'.
+        //    (b) Partner-taught one_on_three workflow (billed at 1, taught at 2) evaluates occupancy at campus 2
+        //        so a slot shared with another campus-2 partner student is offered rather than discarded as cross-campus.
+        $candTeacher = $this->teacher('cand-xc-teacher@example.com');
+        $candDate = Carbon::today()->addDays(10)->toDateString();
+        $partnerPeer = $this->course($candTeacher, 1, '新莊機密補課生', 'one_on_three', ['teaching_campus_id' => 2]);
+        $this->lesson($partnerPeer, $candDate, '09:00', '11:00');
+
+        $localC2Makeup = $this->course($candTeacher, 2, '中平補課生', 'one_on_three');
+        $missedC2 = ClassSession::create([
+            'StudentClassID' => $localC2Makeup->ID, 'SessionDate' => Carbon::today()->addDays(9)->toDateString(),
+            'StartTime' => '10:00:00', 'EndTime' => '12:00:00', 'Status' => 'leave',
+        ]);
+        $wfLocal = \App\Models\ExceptionWorkflow::create([
+            'source_key' => "test:local:{$missedC2->id}", 'campus_id' => 2,
+            'student_id' => $localC2Makeup->StudentID, 'student_class_id' => $localC2Makeup->ID,
+            'class_session_id' => $missedC2->id, 'type' => 'student_leave', 'status' => 'open',
+        ]);
+        $genRes = $this->withHeaders(['Authorization' => 'Bearer ' . $token2])
+            ->postJson("/api/v1/exception-workflows/{$wfLocal->id}/generate-candidates", [
+                'start_date' => $candDate, 'end_date' => $candDate, 'limit' => 20,
+            ])
+            ->assertOk();
+        $this->assertStringNotContainsString('新莊機密補課生', $genRes->getContent());
+        $slot09 = collect($genRes->json('data.candidates') ?? [])->firstWhere('start_time', '09:00');
+        $this->assertNotNull($slot09);
+        $this->assertStringContainsString('合作分校學生', implode(' ', $slot09['reasons'] ?? []));
+
+        $partnerMakeup = $this->course($candTeacher, 1, '新莊跨校補課生', 'one_on_three', ['teaching_campus_id' => 2]);
+        $missedPartner = ClassSession::create([
+            'StudentClassID' => $partnerMakeup->ID, 'SessionDate' => Carbon::today()->addDays(9)->toDateString(),
+            'StartTime' => '10:00:00', 'EndTime' => '12:00:00', 'Status' => 'leave',
+        ]);
+        $wfPartner = \App\Models\ExceptionWorkflow::create([
+            'source_key' => "test:partner:{$missedPartner->id}", 'campus_id' => 1,
+            'student_id' => $partnerMakeup->StudentID, 'student_class_id' => $partnerMakeup->ID,
+            'class_session_id' => $missedPartner->id, 'type' => 'student_leave', 'status' => 'open',
+        ]);
+        $partnerGen = $this->withHeaders(['Authorization' => 'Bearer ' . $token])
+            ->postJson("/api/v1/exception-workflows/{$wfPartner->id}/generate-candidates", [
+                'start_date' => $candDate, 'end_date' => $candDate, 'limit' => 20,
+            ])
+            ->assertOk();
+        $partnerSlot09 = collect($partnerGen->json('data.candidates') ?? [])->firstWhere('start_time', '09:00');
+        $this->assertNotNull($partnerSlot09, 'Partner-taught one_on_three makeup must offer shared slot at teaching campus 2');
     }
 
     private function lesson(StudentClass $course, string $date, string $start, string $end, string $status = 'scheduled'): void
