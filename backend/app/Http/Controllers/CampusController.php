@@ -35,13 +35,21 @@ class CampusController extends Controller
         }
 
         $campuses = $query->orderBy('id', 'asc')->get();
+        $pairs = $campuses->isEmpty() ? [] : TeachingCampus::pairs();
+        $campusIdSet = [];
+        foreach ($campuses as $campus) {
+            $campusIdSet[(int) $campus->id] = true;
+        }
         $partnersByCampus = [];
         $allPartnerIds = [];
-        foreach ($campuses as $campus) {
-            $pids = TeachingCampus::partnerIds((int) $campus->id);
-            $partnersByCampus[(int) $campus->id] = $pids;
-            foreach ($pids as $pid) {
-                $allPartnerIds[$pid] = true;
+        foreach ($pairs as [$a, $b]) {
+            if (isset($campusIdSet[$a])) {
+                $partnersByCampus[$a][] = $b;
+                $allPartnerIds[$b] = true;
+            }
+            if (isset($campusIdSet[$b])) {
+                $partnersByCampus[$b][] = $a;
+                $allPartnerIds[$a] = true;
             }
         }
         $partnerNames = $allPartnerIds === []

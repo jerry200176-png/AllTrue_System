@@ -72,9 +72,20 @@ class SubstituteController extends Controller
             ? []
             : array_map('intval', $request->attributes->get('auth_campus_ids', []));
 
-        // 授權：對象老師必須綁定任一 operator 管理分校
-        if (!empty($managedCampusIds)) {
+        // 授權：對象老師必須綁定任一 operator 管理分校；或透過已驗證的合作上課分校查詢（#5776）
+        if ($request->filled('teaching_campus_id')) {
+            $partnerCampusId = \App\Support\TeachingCampus::pickerCampus($request);
+            if ($partnerCampusId === null) {
+                return response()->json(['message' => 'Forbidden'], 403);
+            }
             $bound = UserCampus::where('UserID', $teacherId)
+                ->where('CampusID', $partnerCampusId)
+                ->exists();
+            if (!$bound) {
+                return response()->json(['message' => 'Forbidden'], 403);
+            }
+        } elseif ($role !== 'super_admin') {
+            $bound = !empty($managedCampusIds) && UserCampus::where('UserID', $teacherId)
                 ->whereIn('CampusID', $managedCampusIds)
                 ->exists();
             if (!$bound) {

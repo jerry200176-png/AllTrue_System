@@ -2457,21 +2457,28 @@ const partnerEditTeachers = ref([]);
 const partnerEditRooms = ref([]);
 const partnerEditLoading = ref(false);
 let partnerPickerReqId = 0;
+let partnerCampusReqId = 0;
 
 const loadPartnerCampuses = async () => {
-  if (!props.branchId) { partnerCampuses.value = []; currentBranchName.value = ''; return; }
+  const reqId = ++partnerCampusReqId;
+  partnerCampuses.value = [];
+  currentBranchName.value = '';
+  if (!props.branchId) return;
   try {
     const token = await getAccessToken();
-    if (!token) { partnerCampuses.value = []; return; }
+    if (!token || reqId !== partnerCampusReqId) return;
     const res = await authedFetch('/api/v1/campuses', { headers: { Accept: 'application/json' } }, token);
-    if (!res.ok) return;
+    if (!res.ok || reqId !== partnerCampusReqId) return;
     const rows = await res.json().catch(() => []);
+    if (reqId !== partnerCampusReqId) return;
     const match = (Array.isArray(rows) ? rows : []).find((r) => Number(r.id) === Number(props.branchId));
     currentBranchName.value = match?.name || '';
     partnerCampuses.value = Array.isArray(match?.partner_campuses)
       ? match.partner_campuses.map((p) => ({ id: Number(p.id), name: String(p.name || `分校 #${p.id}`) }))
       : [];
-  } catch {}
+  } catch {
+    if (reqId === partnerCampusReqId) { partnerCampuses.value = []; currentBranchName.value = ''; }
+  }
 };
 
 const editTeachingCampusOptions = computed(() => {
@@ -2488,58 +2495,9 @@ const editTeachingCampusOptions = computed(() => {
 const editRoomOptions = computed(() => (editForm.value?.teaching_campus_id ? partnerEditRooms.value : rooms.value));
 const editTeacherOptions = computed(() => {
   const source = editForm.value?.teaching_campus_id ? partnerEditTeachers.value : teachers.value;
-  return buildEditTeacherOptions(source, editingCourseRaw.value);
+  const keepCourseFallback = String(editForm.value?.teaching_campus_id ?? '') === String(editForm.value?.original_teaching_campus_id ?? '');
+  return buildEditTeacherOptions(source, keepCourseFallback ? editingCourseRaw.value : null);
 });
-
-watch(
-  () => [editForm.value?.teaching_campus_id ?? null, editForm.value?.student_id ?? null, showEditModal.value || courseManagerOpen.value],
-  async ([tcId, studentId, open], [prevTcId] = []) => {
-    const reqId = ++partnerPickerReqId;
-    const numericTc = tcId ? Number(tcId) : null;
-    if (!open || !numericTc || numericTc === Number(props.branchId) || !studentId) {
-      partnerEditTeachers.value = [];
-      partnerEditRooms.value = [];
-      partnerEditLoading.value = false;
-      if (open && prevTcId && !numericTc && editForm.value) {
-        if (editForm.value.room_id && !rooms.value.some((r) => Number(r.id) === Number(editForm.value.room_id))) {
-          editForm.value = { ...editForm.value, room_id: null };
-        }
-      }
-      return;
-    }
-    partnerEditLoading.value = true;
-    try {
-      const token = await getAccessToken();
-      if (!token || reqId !== partnerPickerReqId) return;
-      const qs = `teaching_campus_id=${numericTc}&student_id=${Number(studentId)}`;
-      const [tRes, rRes] = await Promise.all([
-        authedFetch(`/api/v1/teachers?${qs}`, { headers: { Accept: 'application/json' } }, token),
-        authedFetch(`/api/v1/rooms?${qs}`, { headers: { Accept: 'application/json' } }, token),
-      ]);
-      if (reqId !== partnerPickerReqId) return;
-      const tList = tRes.ok ? await tRes.json().catch(() => []) : [];
-      const rList = rRes.ok ? await rRes.json().catch(() => []) : [];
-      partnerEditTeachers.value = (Array.isArray(tList) ? tList : []).map((t) => ({
-        id: t.id, username: t.name || t.username || `老師 #${t.id}`,
-      }));
-      partnerEditRooms.value = Array.isArray(rList) ? rList : [];
-      if (prevTcId !== undefined && String(prevTcId ?? '') !== String(tcId ?? '') && editForm.value) {
-        const patch = {};
-        if (editForm.value.room_id && !partnerEditRooms.value.some((r) => Number(r.id) === Number(editForm.value.room_id))) {
-          patch.room_id = null;
-        }
-        if (editForm.value.teacher_id && !partnerEditTeachers.value.some((t) => Number(t.id) === Number(editForm.value.teacher_id))) {
-          patch.teacher_id = '';
-        }
-        if (Object.keys(patch).length > 0) editForm.value = { ...editForm.value, ...patch };
-      }
-    } catch {
-      if (reqId === partnerPickerReqId) { partnerEditTeachers.value = []; partnerEditRooms.value = []; }
-    } finally {
-      if (reqId === partnerPickerReqId) partnerEditLoading.value = false;
-    }
-  }
-);
 const editabilityAffectedFields = computed(() => (
   (editability.value?.locked_fields || []).map(editabilityFieldLabel).filter(Boolean)
 ));
@@ -5404,7 +5362,7 @@ const editCourse = (c, options = {}) => {
 
 const courseEditSaving = ref(false);
 const submitEdit = async () => {
-  if (courseEditSaving.value || editFormRef.value?.hasErrors || editabilityLoading.value) return;
+  if (courseEditSaving.value || partnerEditLoading.value || editFormRef.value?.hasErrors || editabilityLoading.value) return;
   courseEditSaving.value = true;
   try {
     await persistEdit();
@@ -6000,6 +5958,66 @@ const submitBackfill = async () => {
   };
   loadCourses();
 };
+
+watch(
+  () => [editForm.value?.teaching_campus_id ?? null, editForm.value?.student_id ?? null, showEditModal.value || courseManagerOpen.value, editingId.value ?? null],
+  async ([tcId, studentId, open, curEditingId], [prevTcId, , prevOpen, prevEditingId] = []) => {
+    const reqId = ++partnerPickerReqId;
+    const numericTc = tcId ? Number(tcId) : null;
+    const userSwitchedCampus = prevOpen === true && prevEditingId != null && prevEditingId === curEditingId
+      && String(prevTcId ?? '') !== String(tcId ?? '');
+    if (!open || !numericTc || numericTc === Number(props.branchId) || !studentId) {
+      partnerEditTeachers.value = [];
+      partnerEditRooms.value = [];
+      partnerEditLoading.value = false;
+      if (userSwitchedCampus && open && !numericTc && editForm.value) {
+        const patch = {};
+        if (editForm.value.room_id && !rooms.value.some((r) => Number(r.id) === Number(editForm.value.room_id))) {
+          patch.room_id = null;
+        }
+        if (editForm.value.teacher_id && !teachers.value.some((t) => Number(t.id) === Number(editForm.value.teacher_id))) {
+          patch.teacher_id = '';
+        }
+        if (Object.keys(patch).length > 0) editForm.value = { ...editForm.value, ...patch };
+      }
+      return;
+    }
+    partnerEditLoading.value = true;
+    try {
+      const token = await getAccessToken();
+      if (!token || reqId !== partnerPickerReqId) {
+        if (reqId === partnerPickerReqId) { partnerEditTeachers.value = []; partnerEditRooms.value = []; }
+        return;
+      }
+      const qs = `teaching_campus_id=${numericTc}&student_id=${Number(studentId)}`;
+      const [tRes, rRes] = await Promise.all([
+        authedFetch(`/api/v1/teachers?${qs}`, { headers: { Accept: 'application/json' } }, token),
+        authedFetch(`/api/v1/rooms?${qs}`, { headers: { Accept: 'application/json' } }, token),
+      ]);
+      if (reqId !== partnerPickerReqId) return;
+      const tList = tRes.ok ? await tRes.json().catch(() => []) : [];
+      const rList = rRes.ok ? await rRes.json().catch(() => []) : [];
+      partnerEditTeachers.value = (Array.isArray(tList) ? tList : []).map((t) => ({
+        id: t.id, username: t.name || t.username || `老師 #${t.id}`,
+      }));
+      partnerEditRooms.value = Array.isArray(rList) ? rList : [];
+      if (userSwitchedCampus && editForm.value) {
+        const patch = {};
+        if (rRes.ok && editForm.value.room_id && !partnerEditRooms.value.some((r) => Number(r.id) === Number(editForm.value.room_id))) {
+          patch.room_id = null;
+        }
+        if (tRes.ok && editForm.value.teacher_id && !partnerEditTeachers.value.some((t) => Number(t.id) === Number(editForm.value.teacher_id))) {
+          patch.teacher_id = '';
+        }
+        if (Object.keys(patch).length > 0) editForm.value = { ...editForm.value, ...patch };
+      }
+    } catch {
+      if (reqId === partnerPickerReqId) { partnerEditTeachers.value = []; partnerEditRooms.value = []; }
+    } finally {
+      if (reqId === partnerPickerReqId) partnerEditLoading.value = false;
+    }
+  }
+);
 
 watch(() => props.branchId, () => { courseListBranchId = null; loadCourses(); loadStudents(); loadTeachers(); loadPartnerCampuses(); });
 watch(

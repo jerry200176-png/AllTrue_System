@@ -567,6 +567,7 @@
               :teacher-branch-label="selectedTeacherBranchSummary"
               :student-id="form.student_id"
               :branch-id="effectiveBranchId"
+              :teaching-campus-id="form.teaching_campus_id ? Number(form.teaching_campus_id) : null"
               :class-type="form.class_type"
               :payment-type="form.payment_type"
               :start-date="form.course_start_date"
@@ -1358,20 +1359,30 @@ watch(
   async ([tcId, studentId], [prevTcId] = []) => {
     const seq = ++partnerFetchSeq;
     const numericTc = tcId ? Number(tcId) : 0;
+    const reconcileSlots = (validIds) => {
+      for (const slot of form.day_time_slots || []) {
+        if (slot.teacher_id && !validIds.has(String(slot.teacher_id))) slot.teacher_id = null;
+      }
+    };
     if (!numericTc || numericTc === Number(props.branchId) || !studentId) {
       partnerTeachers.value = [];
       partnerRooms.value = [];
       partnerPickersLoading.value = false;
       if (prevTcId && !numericTc) {
+        const homeTeachers = new Set((props.teachers || []).map((t) => String(t.id)));
         if (form.room_id && !(props.rooms || []).some((r) => Number(r.id) === Number(form.room_id))) form.room_id = '';
-        if (form.teacher_id && !(props.teachers || []).some((t) => Number(t.id) === Number(form.teacher_id))) form.teacher_id = '';
+        if (form.teacher_id && !homeTeachers.has(String(form.teacher_id))) form.teacher_id = '';
+        reconcileSlots(homeTeachers);
       }
       return;
     }
     partnerPickersLoading.value = true;
     try {
       const token = JSON.parse(localStorage.getItem('alltrue_session') || 'null')?.access_token;
-      if (!token || seq !== partnerFetchSeq) return;
+      if (!token || seq !== partnerFetchSeq) {
+        if (seq === partnerFetchSeq) { partnerTeachers.value = []; partnerRooms.value = []; }
+        return;
+      }
       const qs = `teaching_campus_id=${numericTc}&student_id=${Number(studentId)}`;
       const headers = { Authorization: `Bearer ${token}`, Accept: 'application/json' };
       const [tRes, rRes] = await Promise.all([
@@ -1385,8 +1396,12 @@ watch(
         id: t.id, name: t.name || t.username || `老師#${t.id}`, branch_ids: [numericTc],
       }));
       partnerRooms.value = Array.isArray(rList) ? rList : [];
-      if (form.room_id && !partnerRooms.value.some((r) => Number(r.id) === Number(form.room_id))) form.room_id = '';
-      if (form.teacher_id && !partnerTeachers.value.some((t) => Number(t.id) === Number(form.teacher_id))) form.teacher_id = '';
+      if (rRes.ok && form.room_id && !partnerRooms.value.some((r) => Number(r.id) === Number(form.room_id))) form.room_id = '';
+      if (tRes.ok) {
+        const partnerIds = new Set(partnerTeachers.value.map((t) => String(t.id)));
+        if (form.teacher_id && !partnerIds.has(String(form.teacher_id))) form.teacher_id = '';
+        reconcileSlots(partnerIds);
+      }
     } catch {
       if (seq === partnerFetchSeq) { partnerTeachers.value = []; partnerRooms.value = []; }
     } finally {

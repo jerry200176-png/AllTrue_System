@@ -333,6 +333,7 @@
               :teacher="selectedTeacher"
               :student-id="form.student_id"
               :branch-id="effectiveBranchId"
+              :teaching-campus-id="form.teaching_campus_id || null"
               :class-type="form.class_type"
               :payment-type="form.payment_type"
               :start-date="form.first_class_date"

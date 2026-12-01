@@ -517,6 +517,11 @@ class TeachingCampusPartnerTest extends TestCase
     {
         $partnerName = (string) DB::table('Campus')->where('id', self::PARTNER)->value('name');
         $this->assertNotSame('', $partnerName);
+        $inactivePartner = Campus::factory()->create(['name' => '停用分校', 'active' => false]);
+        SystemSetting::set(TeachingCampus::SETTING_KEY, json_encode([
+            [self::BILLING, self::PARTNER],
+            [self::BILLING, $inactivePartner->id],
+        ]));
 
         $rows = $this->auth($this->directorToken)->getJson('/api/v1/campuses')->assertOk()->json();
         $this->assertCount(1, $rows);
@@ -528,6 +533,19 @@ class TeachingCampusPartnerTest extends TestCase
         foreach ($publicRows as $row) {
             $this->assertArrayNotHasKey('partner_campuses', $row);
         }
+
+        // Availability for a partner-only teacher requires validated teaching_campus_id + student_id context.
+        $date = Carbon::now()->addDays(7)->toDateString();
+        $this->auth($this->directorToken)
+            ->getJson("/api/v1/teachers/{$this->partnerTeacherId}/availability?date={$date}")
+            ->assertForbidden();
+        $this->auth($this->directorToken)
+            ->getJson("/api/v1/teachers/{$this->partnerTeacherId}/availability?date={$date}&teaching_campus_id=" . self::PARTNER . "&student_id={$this->studentId}")
+            ->assertOk();
+        $foreignStudent = $this->studentAt(self::OTHER);
+        $this->auth($this->directorToken)
+            ->getJson("/api/v1/teachers/{$this->partnerTeacherId}/availability?date={$date}&teaching_campus_id=" . self::PARTNER . "&student_id={$foreignStudent}")
+            ->assertForbidden();
     }
 
     public function test_a_malformed_stored_setting_means_no_partners(): void
