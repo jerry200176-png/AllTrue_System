@@ -1,0 +1,13 @@
+# Repair Manifest — 補建的過去堂次移除（#5803 / #5804）
+
+Status: POP operation `backfilled-past-lessons-removal-5803`; nothing runs until the Founder approves one dry-run digest. Risk R3/T3. Prevention: #5821.
+
+**What.** Before #5821, raising a course's or shared package's bought count back-filled empty PAST weekly slots of a course that already had lessons: `ClassSession` `Status=completed`, note `系統補建堂次（增加已購堂數）`, plus one blank `pending` LearningRecord. They never happened, yet `completed` is payable. The operation deletes them and their blank records, selected by shape on the server (no id list).
+
+**Guards** (`BackfilledPastLessonsRemovalStrategy::build`; any miss = `review` with that reason, listed, never written): `touched` (updated_at ≠ created_at); `not_backfilled_later` (created on or before its date); `no_older_history` (no other lesson of the course created ≥ 60 s earlier: a new course's create-time back-fill, #4757, stays); `course_settled`; `referenced` (`ClassSessionDeleteGuard::referencedSessionIds` minus its own LearningRecord, a dated `schedules` row that day, a legacy record or unbound sign-in that course and day, a completed plan unit); `record_not_blank` (a record not `pending`, approved, voided, deducted, any `LearningRecord::BODY_FIELDS` filled, or a feedback / teacher comment / edit history / author snapshot / plan unit row).
+
+**Run** `pop-backfilled-past-lessons-5803.yml`: (1) `mode=dry-run`, `attempt=1`, empty `expected_digest`, `confirm=DRY_RUN_BACKFILLED_PAST_LESSONS_5803`, deployed backend SHA; no click, read-only. (2) Read `totals` (rows, delete, review, courses, packages, `by_reason`, `by_month`) and the ids-only rows. (3) `mode=approve` with that digest and `confirm=APPROVE_BACKFILLED_PAST_LESSONS_5803`; the Founder clicks `production-activation`, the Pi scheduler executes and verifies. Drift refuses (`backfilled_past_lessons_digest_drift`): dry-run again.
+
+**Execute** (one transaction, co-committed with the POP receipt): lock courses → packages → lessons, recompute and compare the digest, snapshot lessons and records whole plus course/package counters, delete records then lessons through the models (`schedule_audit_logs`), audit `pop.backfilled_past_lessons_removal`. **Verify**: ids gone, no `delete` left, `UsedSessions`/`RemainingSessions` and package `used_sessions`/`remaining_sessions` unchanged. **Not written:** any counter, ledger, `Charge`, `Paid`, `SessionCount`, invoice or payment.
+
+**Rollback.** In request, POP `rollback` re-inserts lessons, then their records, from the snapshot; a lesson whose id or slot is taken since is skipped and reported (`skipped_ids`). Later: a new Founder-reviewed operation reading the stored execute snapshot (`pop_execution_records.snapshot`).

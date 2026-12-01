@@ -80,14 +80,14 @@ final class ClassSessionDeleteGuard
      * @param  bool  $lock  Server-owned current read for transactional financial eligibility; normal callers stay read-only.
      * @return array<int, true> class_session_id => true
      */
-    public static function referencedSessionIds(array $sessionIds, bool $lock = false): array
+    public static function referencedSessionIds(array $sessionIds, bool $lock = false, array $exceptTables = []): array
     {
         if ($lock && DB::transactionLevel() < 1) {
             throw new \LogicException('Current reference checks require a transaction.');
         }
         $ids = array_values(array_unique(array_filter(array_map('intval', $sessionIds), fn (int $id) => $id > 0)));
         $out = [];
-        foreach (self::REFERENCES as $table => $columns) {
+        foreach (array_diff_key(self::REFERENCES, array_flip($exceptTables)) as $table => $columns) {
             foreach ($columns as $column) {
                 if ($ids === [] || !Schema::hasColumn($table, $column)) {
                     continue;

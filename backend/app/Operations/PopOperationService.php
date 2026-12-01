@@ -205,6 +205,7 @@ final class PopOperationService
             && !$this->isExactUnbilledBacklogCatchup($entry)
             && !$this->isExactBillingPeriodRekey($entry)
             && !$this->isExactSharedPoolTrim($entry)
+            && !$this->isExactBackfilledPastLessonsRemoval($entry)
             && !$this->isExactForwardExtraCancel($entry)
             && !$this->isExactDuplicateHistoryPinRepair($entry)
             && !$this->isExactTaughtLessonSignInRepair($entry)
@@ -633,6 +634,7 @@ final class PopOperationService
             Strategies\SharedPoolTrimStrategy::class, Strategies\DuplicateHistoryPinRepairStrategy::class,
             Strategies\TaughtLessonSignInRepairStrategy::class, Strategies\ForwardExtraCancelStrategy::class,
             Strategies\ForwardOverdeductReassignStrategy::class, Strategies\DuplicateAttendedCancelStrategy::class,
+            Strategies\BackfilledPastLessonsRemovalStrategy::class,
         ], true);
     }
 
@@ -1053,6 +1055,21 @@ final class PopOperationService
             return $roles;
         }
 
+        if ($this->isExactBackfilledPastLessonsRemoval($entry)
+            && ($entry['founder_approval_required'] ?? false) === true
+            && ($entry['risk'] ?? null) === 'critical'
+            && ($entry['blast_radius'] ?? null) === 'systemwide_untouched_backfilled_past_lessons_and_blank_records_deleted'
+            && ($entry['reversible'] ?? false) === true
+            && ($entry['snapshot_required'] ?? false) === true
+            && ($entry['transaction_required'] ?? false) === true
+            && ($entry['rollback_supported'] ?? false) === true
+            && ($entry['verification_required'] ?? false) === true
+            && ($entry['approval_required'] ?? false) === true
+            && ($entry['execution_authority'] ?? null) === 'pop-pi-local'
+            && $roles === ['super_admin']) {
+            return $roles;
+        }
+
         if ($this->isExactForwardExtraCancel($entry)
             && ($entry['founder_approval_required'] ?? false) === true
             && ($entry['risk'] ?? null) === 'critical'
@@ -1428,6 +1445,15 @@ final class PopOperationService
         return ($entry['id'] ?? null) === 'muzha-chen-billing-catchup-20261005'
             && ($entry['strategy_class'] ?? null) === \App\Operations\Strategies\MuzhaChenBillingCatchupStrategy::class
             && ($entry['approval_policy'] ?? null) === 'founder-exact-muzha-chen-billing-catchup';
+    }
+
+    /** #5803: expected_digest pins each run to its dry-run (Td076 pattern); system-wide, no campus parameter. */
+    private function isExactBackfilledPastLessonsRemoval(array $entry): bool
+    {
+        return ($entry['id'] ?? null) === 'backfilled-past-lessons-removal-5803'
+            && ($entry['strategy_class'] ?? null) === \App\Operations\Strategies\BackfilledPastLessonsRemovalStrategy::class
+            && ($entry['approval_policy'] ?? null) === 'founder-exact-backfilled-past-lessons-removal'
+            && ($entry['parameter_keys'] ?? null) === ['decision_reference', 'expected_digest'];
     }
 
     /** #4734: campus_ids + expected_digest pin each run to its dry-run (Td076 pattern). */
