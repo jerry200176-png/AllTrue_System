@@ -79,6 +79,7 @@ const props = defineProps({
   teacherBranchLabel: { type: String, default: '' },
   studentId: { type: [Number, String], default: '' },
   branchId: { type: [Number, String], default: 0 },
+  teachingCampusId: { type: [Number, String], default: null },
   classType: { type: String, default: '' },
   paymentType: { type: String, default: 'session' },
   startDate: { type: String, default: '' },
@@ -226,9 +227,12 @@ async function findSlots() {
     const dates = selectedDays.value.flatMap((day) => datesForDay(day));
     const results = await Promise.all(dates.map(async (date) => {
       try {
-        const response = await props.fetchAvailability(teacherId, date, {
-          excludeStudentId: Number(props.studentId || 0) || undefined,
-        });
+        const opts = { excludeStudentId: Number(props.studentId || 0) || undefined };
+        if (Number(props.teachingCampusId || 0) > 0) {
+          opts.teachingCampusId = Number(props.teachingCampusId);
+          opts.studentId = Number(props.studentId || 0) || undefined;
+        }
+        const response = await props.fetchAvailability(teacherId, date, opts);
         return { date, busySlots: Array.isArray(response?.busy_slots) ? response.busy_slots : [] };
       } catch {
         return { date, error: true };

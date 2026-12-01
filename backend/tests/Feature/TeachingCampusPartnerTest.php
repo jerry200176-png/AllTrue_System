@@ -513,6 +513,41 @@ class TeachingCampusPartnerTest extends TestCase
         $this->assertSame([[min($a, $b), max($a, $b)]], TeachingCampus::pairs());
     }
 
+    public function test_campuses_index_exposes_only_active_partner_campuses_for_authorized_campuses(): void
+    {
+        $partnerName = (string) DB::table('Campus')->where('id', self::PARTNER)->value('name');
+        $this->assertNotSame('', $partnerName);
+        $inactivePartner = Campus::factory()->create(['name' => '停用分校', 'active' => false]);
+        SystemSetting::set(TeachingCampus::SETTING_KEY, json_encode([
+            [self::BILLING, self::PARTNER],
+            [self::BILLING, $inactivePartner->id],
+        ]));
+
+        $rows = $this->auth($this->directorToken)->getJson('/api/v1/campuses')->assertOk()->json();
+        $this->assertCount(1, $rows);
+        $this->assertSame(self::BILLING, (int) $rows[0]['id']);
+        $this->assertSame([['id' => self::PARTNER, 'name' => $partnerName]], $rows[0]['partner_campuses']);
+
+        // Public /api/v1/branches never exposes partner_campuses.
+        $publicRows = $this->getJson('/api/v1/branches')->assertOk()->json();
+        foreach ($publicRows as $row) {
+            $this->assertArrayNotHasKey('partner_campuses', $row);
+        }
+
+        // Availability for a partner-only teacher requires validated teaching_campus_id + student_id context.
+        $date = Carbon::now()->addDays(7)->toDateString();
+        $this->auth($this->directorToken)
+            ->getJson("/api/v1/teachers/{$this->partnerTeacherId}/availability?date={$date}")
+            ->assertForbidden();
+        $this->auth($this->directorToken)
+            ->getJson("/api/v1/teachers/{$this->partnerTeacherId}/availability?date={$date}&teaching_campus_id=" . self::PARTNER . "&student_id={$this->studentId}")
+            ->assertOk();
+        $foreignStudent = $this->studentAt(self::OTHER);
+        $this->auth($this->directorToken)
+            ->getJson("/api/v1/teachers/{$this->partnerTeacherId}/availability?date={$date}&teaching_campus_id=" . self::PARTNER . "&student_id={$foreignStudent}")
+            ->assertForbidden();
+    }
+
     public function test_a_malformed_stored_setting_means_no_partners(): void
     {
         foreach (['not json', '{"a":1}', '[[1,1]]', '[[1,3],[2]]', '[["x",3]]', '"11-13"'] as $raw) {

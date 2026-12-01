@@ -84,6 +84,22 @@
           </select>
         </div>
 
+        <div v-if="teachingCampusOptions.length > 1" class="form-group span-full">
+          <label for="cef-teaching-campus">上課分校</label>
+          <select
+            id="cef-teaching-campus"
+            v-model="form.teaching_campus_id"
+            aria-label="上課分校"
+            data-testid="teaching-campus-select"
+            :disabled="teachingCampusLoading"
+          >
+            <option v-for="opt in teachingCampusOptions" :key="String(opt.id)" :value="opt.id">{{ opt.name }}</option>
+          </select>
+          <span class="field-hint field-hint--info">
+            {{ teachingCampusLoading ? '載入合作分校老師與教室中…' : '學費與帳單仍留在原報名分校；排課、老師、教室、刷卡與兼職薪資會依上課分校計算。' }}
+          </span>
+        </div>
+
         <div class="form-group span-full">
           <label>教室</label>
           <select v-model="form.room_id" aria-label="教室">
@@ -316,7 +332,8 @@
               :teacher-id="form.teacher_id"
               :teacher="selectedTeacher"
               :student-id="form.student_id"
-              :branch-id="branchId"
+              :branch-id="effectiveBranchId"
+              :teaching-campus-id="form.teaching_campus_id || null"
               :class-type="form.class_type"
               :payment-type="form.payment_type"
               :start-date="form.first_class_date"
@@ -383,6 +400,8 @@ const props = defineProps({
   paymentStateUnavailable: { type: Boolean, default: false },
   // Schedule conflicts from the last failed save (`conflicts` of the 409); each shows under the row it is about.
   slotConflicts: { type: Array, default: () => [] },
+  teachingCampusOptions: { type: Array, default: () => [] },
+  teachingCampusLoading: { type: Boolean, default: false },
 });
 
 const emit = defineEmits(['update:modelValue', 'open-billing']);
@@ -407,6 +426,7 @@ const defaultForm = {
   end_time: '18:00',
   first_class_date: '',
   end_date: '',
+  teaching_campus_id: null,
   room_id: null,
   memo: '',
   remaining_sessions: 0,
@@ -417,6 +437,7 @@ const defaultForm = {
 };
 
 const form = reactive({ ...defaultForm, ...(props.modelValue || {}) });
+const effectiveBranchId = computed(() => form.teaching_campus_id || props.branchId);
 // 剩餘堂數 −/+ : one tap, step 1, never below 0 (same as the old AtNumberStepper).
 const bumpRemaining = (d) => { form.remaining_sessions = Math.max(0, (Number(form.remaining_sessions) || 0) + d); };
 const monthlyOverride = ref(false);
