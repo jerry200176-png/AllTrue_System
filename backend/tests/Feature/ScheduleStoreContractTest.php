@@ -241,6 +241,36 @@ class ScheduleStoreContractTest extends TestCase
         $this->assertSame($keptAnchor->id, (int) $destination->fresh()->original_schedule_id);
     }
 
+    public function test_undo_leave_legacy_marker_ignores_cancelled_same_day_session(): void
+    {
+        $token = $this->createDirectorToken([11], 'undo-leave-legacy@example.test');
+        $teacher = $this->createTeacher(11, 'undo-leave-teacher@example.test');
+        $student = $this->createStudent(11, '歷史取消');
+        $course = $this->createCourse($student, $teacher);
+        $date = now()->addWeek()->toDateString();
+
+        \App\Models\ClassSession::create([
+            'StudentClassID' => $course->ID, 'SessionDate' => $date,
+            'StartTime' => '10:00:00', 'EndTime' => '12:00:00', 'Status' => 'cancelled',
+        ]);
+        $leaveSession = \App\Models\ClassSession::create([
+            'StudentClassID' => $course->ID, 'SessionDate' => $date,
+            'StartTime' => '14:00:00', 'EndTime' => '16:00:00', 'Status' => 'leave',
+        ]);
+        // Legacy leave marker with stale start_time -> sessionIdAt() returns null, must ignore cancelled history row.
+        $marker = Schedule::create([
+            'student_id' => $student->id, 'teacher_id' => $teacher, 'subject' => 'Math',
+            'day_of_week' => now()->addWeek()->dayOfWeekIso, 'start_time' => '09:00', 'end_time' => '11:00',
+            'duration_hours' => 2, 'class_type' => 'one_on_one', 'status' => 'leave', 'type' => 'normal',
+            'deduction' => 0, 'branch_id' => 11, 'schedule_date' => $date, 'student_course_id' => $course->ID,
+        ]);
+
+        $this->withHeaders(['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'])
+            ->postJson("/api/v1/schedules/{$marker->id}/undo-leave")
+            ->assertOk();
+        $this->assertSame('scheduled', strtolower((string) $leaveSession->fresh()->Status));
+    }
+
     private function createDirectorToken(array $campusIds, string $loginName): string
     {
         $user = User::create([

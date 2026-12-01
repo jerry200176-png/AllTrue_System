@@ -734,8 +734,9 @@ class ScheduleController extends Controller
                 $lessonId = CourseLeaveCascadeService::sessionIdAt($courseId, $scheduleDate, $schedule->start_time ?? null);
                 [$rows, $extendedEndDate, $leaveSessionDate, $recoveryWarning] = CourseLeaveCascadeService::undoLeaveCascade($courseId, $scheduleDate, $lessonId);
                 $schedule->delete();
-                // Legacy leave markers can lack a start time when the day has a single lesson.
+                // Legacy leave markers can lack a start time when the day has a single active lesson.
                 $restored = ClassSession::where('StudentClassID', $courseId)->where('SessionDate', $leaveSessionDate)
+                    ->whereRaw("LOWER(COALESCE(Status, '')) != 'cancelled'")
                     ->when($lessonId, fn ($q) => $q->whereKey($lessonId))->sole();
                 $this->scheduleGuardService->checkBookingChange(StudentClass::findOrFail($courseId), $restored, 'undo_leave_schedule_conflict');
 
