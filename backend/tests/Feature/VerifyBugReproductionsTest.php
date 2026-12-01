@@ -524,4 +524,24 @@ class VerifyBugReproductionsTest extends TestCase
         $this->course(['Rate' => 500, 'SessionCount' => 10, 'Charge' => 500, 'Paid' => 0]); // new drift
         $this->assertSame(1, Artisan::call('bugs:verify-reproductions'));
     }
+
+    /** in-app #619 (#5803): only an unmarked back-fill on a course that had lessons before the batch is counted. */
+    public function test_backfilled_past_lesson_counts_only_unmarked_rows_on_a_course_with_older_lessons(): void
+    {
+        $fill = fn (int $course, string $date, string $at, ?string $edited = null) => DB::table('ClassSession')->insertGetId([
+            'StudentClassID' => $course, 'SessionDate' => $date, 'StartTime' => '10:00', 'EndTime' => '12:00', 'Status' => 'completed',
+            'Note' => '系統補建堂次（增加已購堂數）', 'created_at' => $at, 'updated_at' => $edited ?? $at,
+        ]);
+        $old = $this->course();
+        DB::table('ClassSession')->where('id', $this->classSession($old, 'attended', '2026-09-02'))
+            ->update(['created_at' => '2026-08-30 10:00:00', 'updated_at' => '2026-08-30 10:00:00']);
+        $fill($old, '2026-09-09', '2026-11-30 19:00:00');                        // counted
+        $fill($old, '2026-09-16', '2026-11-30 19:00:00', '2026-12-01 09:00:00'); // someone marked it since
+        $fresh = $this->course();
+        $fill($fresh, '2026-09-09', '2026-11-30 19:00:00');                      // back-filled when the course was created
+        $fill($fresh, '2026-09-16', '2026-11-30 19:00:00');
+
+        $row = $this->condition('backfilled_past_lesson_unmarked');
+        $this->assertSame([1, false, 'OPEN'], [$row['count'], $row['enforced'], $row['state']]);
+    }
 }
