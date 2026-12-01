@@ -26,8 +26,10 @@ use App\Services\SessionDeductionService;
 use App\Services\RescheduleSessionService;
 use App\Services\SubstituteScheduleService;
 use App\Support\AttendanceStatus;
+use App\Support\DeadlockRetry;
 use App\Support\LearningRecordMutableOwnership;
 use App\Support\TeacherProfileDirectory;
+use App\Support\TeachingCampus;
 use App\Support\Utf8mb3SearchSanitizer;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
@@ -1453,56 +1455,60 @@ class LearningRecordController extends Controller
             ], 422);
         }
 
-        $teacherHasCampus = UserCampus::where('UserID', $newTeacherId)
-            ->where('CampusID', $targetCampusId)
-            ->exists();
-        if (!$teacherHasCampus) {
-            return response()->json([
-                'message' => 'Teacher is not assigned to the target campus.',
-                'errors' => [
-                    'TeacherID' => ['所選老師未綁定此分校。'],
-                ],
-            ], 422);
-        }
-
         $updateClass = (bool) ($data['update_class'] ?? false);
+        $preRoomId = $updateClass ? (int) (StudentClass::whereKey($learningRecord->StudentClassID)->value('room_id') ?? 0) : 0;
 
-        // TD-076 B1 (flag on): a future occurrence gets the same conflict check as substitute, before any write.
-        if (OccurrenceAssignmentService::enabledFor($targetCampusId) && $learningRecord->ClassSessionID) {
-            $guardSession = ClassSession::query()->where('id', (int) $learningRecord->ClassSessionID)->first();
-            if ($guardSession && !OccurrenceAssignmentService::onLeave($guardSession)
-                && \App\Services\Scheduling\ContractTeacherChangeCascade::isPinnableOccurrence($guardSession)) {
-                $conflicts = OccurrenceAssignmentService::futureConflicts($guardSession, $newTeacherId);
+        return DB::transaction(function () use ($request, $learningRecord, $newTeacherId, $oldTeacherId, $data, $updateClass, $targetCampusId, $preRoomId) {
+            DB::table('User')->where('id', $newTeacherId)->lockForUpdate()->value('id');
+            if ($preRoomId > 0) {
+                app(\App\Services\ScheduleGuardService::class)->lockRoomForBooking($preRoomId);
+            }
+            $course = StudentClass::whereKey($learningRecord->StudentClassID)->lockForUpdate()->firstOrFail();
+            $contractTeacherChanged = $updateClass && (int) $course->TeacherID !== $newTeacherId;
+            if ($contractTeacherChanged && (int) ($course->room_id ?? 0) !== $preRoomId) {
+                return response()->json(['code' => 'course_schedule_changed', 'message' => '評量或課程剛剛異動，請重新整理後再試。'], 409);
+            }
+            $sessionId = (int) $learningRecord->ClassSessionID;
+            $session = $sessionId ? ClassSession::whereKey($sessionId)->lockForUpdate()->first() : null;
+            $learningRecord = LearningRecord::whereKey($learningRecord->id)->lockForUpdate()->firstOrFail();
+            if ((int) $learningRecord->StudentClassID !== (int) $course->ID || (int) $learningRecord->ClassSessionID !== $sessionId
+                || (int) $learningRecord->TeacherID !== $oldTeacherId || ($session && (int) $session->StudentClassID !== (int) $course->ID)
+                || (int) Student::whereKey($course->StudentID)->value('CampusID') !== $targetCampusId) {
+                return response()->json(['code' => 'course_schedule_changed', 'message' => '評量或課程剛剛異動，請重新整理後再試。'], 409);
+            }
+            if ($course->teaching_campus_id) {
+                $refusal = TeachingCampus::partnerTeacherRefusal($newTeacherId, $targetCampusId, $course->teachingCampusId());
+                if ($refusal) {
+                    return response()->json(['message' => $refusal, 'errors' => ['TeacherID' => [$refusal]]], 422);
+                }
+            } elseif (!UserCampus::where('UserID', $newTeacherId)->where('CampusID', $targetCampusId)->exists()) {
+                return response()->json(['message' => 'Teacher is not assigned to the target campus.',
+                    'errors' => ['TeacherID' => ['所選老師未綁定此分校。']]], 422);
+            }
+            LearningRecordMutableOwnership::assertTeacherChangeAllowed($sessionId);
+            $occurrenceV2 = OccurrenceAssignmentService::enabledFor($targetCampusId);
+            if ($occurrenceV2 && $session && !OccurrenceAssignmentService::onLeave($session)
+                && \App\Services\Scheduling\ContractTeacherChangeCascade::isPinnableOccurrence($session)) {
+                $conflicts = OccurrenceAssignmentService::futureConflicts($session, $newTeacherId, true);
                 if ($conflicts) {
                     return response()->json(['message' => $conflicts[0]['message'] ?? '老師此時段與既有課程衝突', 'conflicts' => $conflicts], 409);
                 }
             }
-        }
-
-        return DB::transaction(function () use ($request, $learningRecord, $newTeacherId, $oldTeacherId, $data, $updateClass, $targetCampusId) {
-            LearningRecordMutableOwnership::assertTeacherChangeAllowed((int) $learningRecord->ClassSessionID); // #3824
-            // TD-076 B2 (flag on): pin taught occurrences while the old contract/LR evidence is still intact.
-            $occurrenceV2 = OccurrenceAssignmentService::enabledFor($targetCampusId);
             if ($occurrenceV2 && $updateClass) {
-                $course = StudentClass::find($learningRecord->StudentClassID);
-                if ($course && (int) $course->TeacherID > 0 && (int) $course->TeacherID !== $newTeacherId) {
+                if ((int) $course->TeacherID > 0 && (int) $course->TeacherID !== $newTeacherId) {
                     \App\Services\Scheduling\ContractTeacherChangeCascade::pinTaughtOccurrencesBeforeContractTeacherChange(
                         $course, $newTeacherId, null, (int) ($request->attributes->get('auth_user')->id ?? 0) ?: null
                     );
                 }
             }
-            $learningRecord->refresh();
             $learningRecord->TeacherID = $newTeacherId;
             $learningRecord->save();
             // A director comment follows the record's teacher, or the new teacher gets 403 marking it read.
             DB::table('learning_record_teacher_comments')->where('learning_record_id', (int) $learningRecord->id)->update(['teacher_id' => $newTeacherId]);
 
-            if ($updateClass) {
-                $studentClass = StudentClass::find($learningRecord->StudentClassID);
-                if ($studentClass && (int) $studentClass->TeacherID !== $newTeacherId) {
-                    $studentClass->TeacherID = $newTeacherId;
-                    $studentClass->save();
-                }
+            if ($contractTeacherChanged) {
+                $course->TeacherID = $newTeacherId;
+                $course->save();
             }
 
             if ((string) $learningRecord->Status === 'approved') {
@@ -1520,10 +1526,14 @@ class LearningRecordController extends Controller
                 $changedBy = (int) ($request->attributes->get('auth_teacher_id') ?? 0);
             }
 
-            $session = $occurrenceV2 && $learningRecord->ClassSessionID ? ClassSession::find($learningRecord->ClassSessionID) : null;
-            if ($session && !OccurrenceAssignmentService::onLeave($session) && \App\Services\Scheduling\ContractTeacherChangeCascade::isPinnableOccurrence($session)) {
+            if ($occurrenceV2 && $session && !OccurrenceAssignmentService::onLeave($session) && \App\Services\Scheduling\ContractTeacherChangeCascade::isPinnableOccurrence($session)) {
                 // The occurrence row agrees with the corrected LR (also for update_class=true, after its pin pass).
                 app(OccurrenceAssignmentService::class)->assignTeacher($session, $newTeacherId, (int) ($request->attributes->get('auth_user')->id ?? 0) ?: null);
+            }
+
+            if ($contractTeacherChanged) {
+                app(\App\Services\Scheduling\TeachingCampusScheduleService::class)
+                    ->validateUpcomingLessons($course, [], campusChanged: false, contractTeacherChanged: true);
             }
 
             LearningRecordTeacherChange::create([
@@ -1539,7 +1549,7 @@ class LearningRecordController extends Controller
                 $response['class_teacher_updated'] = true;
             }
             return response()->json($response);
-        });
+        }, DeadlockRetry::ATTEMPTS);
     }
 
     public function destroy(Request $request, LearningRecord $learningRecord)

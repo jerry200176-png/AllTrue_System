@@ -41,6 +41,190 @@ class OccurrenceAssignmentFlagOnTest extends TestCase
         parent::tearDown();
     }
 
+    public static function assignmentModes(): array
+    {
+        return ['legacy' => [false], 'course owner enabled' => [true]];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('assignmentModes')]
+    public function test_billing_director_assigns_partner_teacher_and_books_both_rows_at_teaching_campus(bool $v2): void
+    {
+        $this->seedWorld();
+        $this->flag($v2);
+        \App\Models\SystemSetting::set(\App\Support\TeachingCampus::SETTING_KEY, '[[1,3]]');
+        $this->sc->forceFill(['teaching_campus_id' => 3])->save();
+        UserCampus::where('UserID', $this->bId)->update(['CampusID' => 3]);
+        UserCampus::create(['CampusID' => 3, 'UserID' => $this->aId, 'Admin' => 0, 'Approved' => 1]);
+        $session = $this->plainSession();
+        $busy = app(SubstituteService::class);
+        $this->assertSame([3], array_column($busy->collectTeacherBusySlots($this->aId, '2026-04-19'), 'campus_id'));
+        $this->assertSame([3], array_column($busy->collectTeacherBusySlotsWithCapacity($this->aId, '2026-04-19'), 'campus_id'));
+        $response = $this->postSubstitute($session)->assertOk();
+        $this->assertSame(1, (int) Notification::findOrFail($response->json('notification_id'))->CampusID);
+        $rows = Schedule::where('student_course_id', $this->sc->ID)->orderBy('id')->get();
+        $this->assertSame(['rescheduled', 'scheduled'], $rows->pluck('status')->all());
+        $this->assertSame([1, 1], $rows->pluck('branch_id')->map(fn ($id) => (int) $id)->all());
+        $this->assertSame($v2 ? 1 : 0, ScheduleChangeLog::count());
+        $this->assertSame(1, (int) Student::findOrFail($this->sc->StudentID)->CampusID);
+    }
+
+    public static function correctionScopes(): array
+    {
+        return ['one lesson' => [false], 'lesson and contract' => [true]];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('correctionScopes')]
+    public function test_learning_record_correction_accepts_the_partner_teacher(bool $updateClass): void
+    {
+        $this->seedWorld();
+        $this->flag(true);
+        \App\Models\SystemSetting::set(\App\Support\TeachingCampus::SETTING_KEY, '[[1,3]]');
+        $this->sc->forceFill(['teaching_campus_id' => 3])->save();
+        UserCampus::where('UserID', $this->bId)->update(['CampusID' => 3]);
+        $session = $this->plainSession();
+        $record = LearningRecord::where('ClassSessionID', $session->id)->sole();
+        $this->api()->patchJson("/api/v1/learning-records/{$record->id}/teacher", [
+            'TeacherID' => $this->bId, 'update_class' => $updateClass,
+        ])->assertOk();
+        $this->assertSame($this->bId, (int) $record->fresh()->TeacherID);
+        $this->assertSame($updateClass ? $this->bId : $this->aId, (int) $this->sc->fresh()->TeacherID);
+        $live = Schedule::where('student_course_id', $this->sc->ID)->where('status', 'scheduled')->sole();
+        $this->assertSame([1, $this->bId], [(int) $live->branch_id, (int) $live->teacher_id]);
+    }
+
+    public static function laterConflicts(): array
+    {
+        return ['an individual future lesson' => [false, false], 'a weekly template without dated lessons' => [true, false],
+            'a correction made from a past lesson' => [false, true]];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('laterConflicts')]
+    public function test_whole_contract_teacher_correction_checks_the_rest_of_the_timetable(bool $weekly, bool $past): void
+    {
+        $this->seedWorld();
+        $this->flag(true);
+        $session = $this->plainSession();
+        $record = LearningRecord::where('ClassSessionID', $session->id)->sole();
+        $other = $this->otherCourse($this->bId);
+        \App\Models\SystemSetting::set(\App\Support\TeachingCampus::SETTING_KEY, '[[1,3]]');
+        UserCampus::create(['CampusID' => 3, 'UserID' => $this->bId, 'Admin' => 0, 'Approved' => 1]);
+        if ($past) {
+            $session->update(['SessionDate' => '2026-04-17']);
+            $record->update(['SessionDate' => '2026-04-17']);
+        }
+        foreach ([$this->sc, $other] as $course) {
+            $course->forceFill(['teaching_campus_id' => 3])->save();
+            if ($weekly) {
+                $course->update(['week' => 5, 'time' => '13:00']);
+            } else {
+                ClassSession::create(['StudentClassID' => $course->ID, 'SessionDate' => '2026-04-24',
+                    'StartTime' => '13:00', 'EndTime' => '15:00', 'Status' => 'scheduled']);
+            }
+        }
+        $path = "/api/v1/learning-records/{$record->id}/teacher";
+        $this->api()->patchJson($path, ['TeacherID' => $this->bId, 'update_class' => true])
+            ->assertConflict()->assertJsonPath('conflicts.0.type', 'teacher_capacity');
+        $this->assertSame($this->aId, (int) $record->fresh()->TeacherID);
+        $this->assertSame($this->aId, (int) $this->sc->fresh()->TeacherID);
+        $this->assertSame(0, Schedule::count());
+        $this->assertSame(0, ScheduleChangeLog::count());
+        $this->api()->patchJson($path, ['TeacherID' => $this->bId])->assertOk();
+        $this->assertSame($this->aId, (int) $this->sc->fresh()->TeacherID);
+    }
+
+    public function test_restoring_contract_teacher_refuses_their_new_booking(): void
+    {
+        $this->seedWorld();
+        $this->flag(true);
+        $session = $this->plainSession();
+        $this->postSubstitute($session)->assertOk();
+        $record = LearningRecord::where('ClassSessionID', $session->id)->sole();
+        $other = $this->otherCourse($this->aId);
+        $otherLesson = ClassSession::create(['StudentClassID' => $other->ID, 'SessionDate' => '2026-04-19',
+            'StartTime' => '13:00', 'EndTime' => '15:00', 'Status' => 'scheduled']);
+        $path = "/api/v1/learning-records/{$record->id}/teacher";
+        $this->api()->patchJson($path, ['TeacherID' => $this->aId])->assertConflict()->assertJsonPath('conflicts.0.type', 'teacher_capacity');
+        $this->assertSame($this->bId, (int) $record->fresh()->TeacherID);
+        $otherLesson->update(['Status' => 'cancelled']);
+        $this->api()->patchJson($path, ['TeacherID' => $this->aId])->assertOk();
+    }
+
+    public static function substituteCoverage(): array
+    {
+        return [[false, 1, false], [true, 1, false], [true, 2, false], [true, 1, true], [true, 2, true]];
+    }
+
+    /** @dataProvider substituteCoverage */
+    public function test_whole_contract_change_preserves_the_existing_substitute_on_one_weekly_lesson(bool $weekly, int $campus, bool $continues): void
+    {
+        $this->seedWorld();
+        $this->flag(true);
+        $session = $this->plainSession();
+        $record = LearningRecord::where('ClassSessionID', $session->id)->sole();
+        $this->sc->update(['week' => 5, 'time' => '13:00']);
+        $sub = User::create(['LoginName' => 'friday@example.test', 'Name' => 'Friday teacher',
+            'PSW' => 'x', 'type' => 'T', 'phone' => '0900000000', 'MustChangePassword' => false]);
+        UserCampus::create(['CampusID' => 1, 'UserID' => $sub->id, 'Admin' => 0, 'Approved' => 1]);
+        $friday = ['SessionDate' => '2026-04-24', 'StartTime' => '13:00', 'EndTime' => '15:00', 'Status' => 'scheduled'];
+        $covered = ClassSession::create($friday + ['StudentClassID' => $this->sc->ID]);
+        $this->postSubstitute($covered, teacherId: (int) $sub->id)->assertOk();
+        // Cover at the same time on a different weekday must not introduce Monday as a sample of a Friday template.
+        $monday = ClassSession::create(['StudentClassID' => $this->sc->ID, 'SessionDate' => '2026-04-20',
+            'StartTime' => '13:00', 'EndTime' => '15:00', 'Status' => 'scheduled']);
+        $this->postSubstitute($monday, teacherId: (int) $sub->id)->assertOk();
+        $other = $this->otherCourse($this->bId);
+        if ($weekly) {
+            $other->update(['week' => 5, 'time' => '13:00', 'ScheduleMode' => 'date',
+                'StartDate' => '2026-04-24', 'EndDate' => $continues ? '2026-05-01' : '2026-04-29']);
+            Student::whereKey($other->StudentID)->update(['CampusID' => $campus]);
+        } else {
+            ClassSession::create($friday + ['StudentClassID' => $other->ID]);
+        }
+        $response = $this->api()->patchJson("/api/v1/learning-records/{$record->id}/teacher", ['TeacherID' => $this->bId, 'update_class' => true]);
+        if ($continues) {
+            $response->assertConflict();
+            $this->assertNotSame($this->bId, (int) $this->sc->fresh()->TeacherID);
+            return;
+        }
+        $response->assertOk();
+        $this->assertSame($this->bId, (int) $this->sc->fresh()->TeacherID);
+        $this->assertSame((int) $sub->id, (int) Schedule::where('student_course_id', $this->sc->ID)
+            ->where('schedule_date', '2026-04-24')->where('status', 'scheduled')->sole()->teacher_id);
+    }
+
+    private function otherCourse(int $teacher): StudentClass
+    {
+        $otherStudent = Student::create(['name' => 'Other student', 'CampusID' => 1, 'ClassID' => 1, 'enable' => 1,
+            'MDT' => now(), 'Notify_Token' => '']);
+        $other = $this->sc->replicate();
+        $other->week = null;
+        $other->time = null;
+        $other->TeacherID = $teacher;
+        $other->StudentID = $otherStudent->id;
+        $other->save();
+        return $other;
+    }
+
+    public function test_substitute_refuses_a_lesson_moved_after_preview(): void
+    {
+        $this->seedWorld();
+        $this->flag(true);
+        $session = $this->plainSession();
+        $moved = false;
+        DB::connection()->beforeExecuting(function (string $sql) use (&$moved, $session): void {
+            $sql = strtolower($sql);
+            if (!$moved && str_contains($sql, 'from `studentclass`') && str_contains($sql, 'for update')) {
+                $moved = true;
+                ClassSession::whereKey($session->id)->update(['StartTime' => '16:00', 'EndTime' => '18:00']);
+            }
+        });
+        $this->postSubstitute($session)->assertConflict()->assertJsonPath('code', 'course_schedule_changed');
+        $this->assertTrue($moved);
+        $this->assertSame('16:00', substr((string) $session->fresh()->StartTime, 0, 5));
+        $this->assertSame(0, Schedule::where('student_course_id', $this->sc->ID)->count());
+        $this->assertSame(0, Notification::count());
+    }
+
     public function test_substitute_after_cross_date_reschedule_reuses_the_live_row_flag_on(): void
     {
         $this->seedWorld();

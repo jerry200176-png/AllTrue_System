@@ -144,8 +144,8 @@ final class LearningRecordMutableOwnership
         if ($courseId <= 0 || !$date || !$start) {
             return null;
         }
-        $ids = ClassSession::query()->where('StudentClassID', $courseId)->whereDate('SessionDate', substr($date, 0, 10))
-            ->whereRaw('SUBSTRING(StartTime, 1, 5) = ?', [substr($start, 0, 5)])->pluck('id');
+        $ids = ClassSession::query()->where('StudentClassID', $courseId)->where('SessionDate', substr($date, 0, 10))
+            ->whereRaw('SUBSTRING(StartTime, 1, 5) = ?', [substr($start, 0, 5)])->orderBy('id')->when($lock, fn ($q) => $q->lockForUpdate())->pluck('id');
         foreach ($ids as $id) {
             if ($lr = self::protectedRecordForSession((int) $id, $lock)) {
                 return $lr;

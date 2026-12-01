@@ -1,0 +1,18 @@
+updates:
+  - id: staff-2026-12-01-teaching-campus-scheduling
+    published_at: "2026-12-01"
+    audiences:
+      - director
+      - teacher
+    importance: major
+    title: 合作分校可跨校上課與續課
+    summary: 學生可在原報名分校繳費，到合作分校上課；課表、續課、補代課、刷卡與薪資皆會自動對齊。
+    items:
+      - category: added
+        text: 主任建立或編輯課程時可選擇合作的上課分校，續課、調課、補課與代課皆不會誤擋跨校撞期。
+      - category: added
+        text: 學生可在上課分校刷卡簽到，老師在課表與點名頁也能正常看到並填寫合作分校的課程紀錄。
+      - category: action_required
+        text: 合作分校配對由總部在系統設定維護，學費與帳單仍留在原報名分校管理。
+    source_refs:
+      - "changelog:2026-12-01:teaching-campus-scheduling"
