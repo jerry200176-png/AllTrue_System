@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Campus;
+use App\Support\TeachingCampus;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Schema;
 
@@ -20,10 +21,11 @@ class CampusController extends Controller
             return response()->json([]);
         }
 
+        $hasActive = Schema::hasColumn('Campus', 'active');
         $query = Campus::query()->select(['id', 'name', 'code']);
 
         // Filter by active flag when column exists
-        if (Schema::hasColumn('Campus', 'active')) {
+        if ($hasActive) {
             $query->where('active', true);
         }
 
@@ -32,7 +34,33 @@ class CampusController extends Controller
             $query->whereIn('id', $campusIds);
         }
 
-        return response()->json($query->orderBy('id', 'asc')->get());
+        $campuses = $query->orderBy('id', 'asc')->get();
+        $partnersByCampus = [];
+        $allPartnerIds = [];
+        foreach ($campuses as $campus) {
+            $pids = TeachingCampus::partnerIds((int) $campus->id);
+            $partnersByCampus[(int) $campus->id] = $pids;
+            foreach ($pids as $pid) {
+                $allPartnerIds[$pid] = true;
+            }
+        }
+        $partnerNames = $allPartnerIds === []
+            ? []
+            : Campus::query()
+                ->whereIn('id', array_keys($allPartnerIds))
+                ->when($hasActive, fn ($q) => $q->where('active', true))
+                ->pluck('name', 'id')
+                ->all();
+
+        return response()->json($campuses->map(function (Campus $campus) use ($partnersByCampus, $partnerNames) {
+            $partners = [];
+            foreach ($partnersByCampus[(int) $campus->id] ?? [] as $pid) {
+                if (isset($partnerNames[$pid])) {
+                    $partners[] = ['id' => (int) $pid, 'name' => (string) $partnerNames[$pid]];
+                }
+            }
+            return array_merge($campus->toArray(), ['partner_campuses' => $partners]);
+        })->values());
     }
 
     /**

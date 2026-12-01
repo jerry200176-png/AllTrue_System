@@ -831,6 +831,8 @@
       :title="schedulerMode === 'create' ? '新增排課（統一排課介面）' : '新增課程（統一排課介面）'"
       :submit-label="schedulerMode === 'create' ? '建立課程並寫入堂次' : '建立課程'"
       :branch-id="props.branchId"
+      :branch-name="currentBranchName"
+      :partner-campuses="partnerCampuses"
       :students="schedulerStudents"
       :teachers="schedulerTeachers"
       :rooms="rooms"
@@ -894,7 +896,7 @@
             <button v-if="canOpenEditabilityAction(reason.next_step)" type="button" class="ghost small editability-action-row__button" @click="openEditabilityAction(reason.next_step)">{{ editabilityActionLabel(reason.next_step) }} <span aria-hidden="true">→</span></button>
           </div>
         </section>
-        <CourseEditForm ref="editFormRef" v-model="editForm" :branch-id="props.branchId" :teachers="editTeacherOptions" :rooms="rooms" :subjects="subjectOptions" :day-options="DAY_OPTIONS" :time-options="TIME_OPTIONS_30" :settlement-day-options="settlementDayOptions" :show-remaining="true" :schedule-only="editScheduleOnly" :package-info="editPackageInfo" :context-title="editContextTitle" :editability="editability" :payment-state-unavailable="editabilityLoading || !!editabilityError" :slot-conflicts="editSaveError?.conflicts || []" @open-billing="openEditabilityAction('void_payment')" />
+        <CourseEditForm ref="editFormRef" v-model="editForm" :branch-id="props.branchId" :teachers="editTeacherOptions" :rooms="editRoomOptions" :teaching-campus-options="editTeachingCampusOptions" :teaching-campus-loading="partnerEditLoading" :subjects="subjectOptions" :day-options="DAY_OPTIONS" :time-options="TIME_OPTIONS_30" :settlement-day-options="settlementDayOptions" :show-remaining="true" :schedule-only="editScheduleOnly" :package-info="editPackageInfo" :context-title="editContextTitle" :editability="editability" :payment-state-unavailable="editabilityLoading || !!editabilityError" :slot-conflicts="editSaveError?.conflicts || []" @open-billing="openEditabilityAction('void_payment')" />
         <CourseEditStatus :course="editingCourseRaw" :dirty="editFormDirty" />
         <div class="cm-settings-footer">
           <div class="cm-settings-footer__primary form-actions">
@@ -967,7 +969,9 @@
               v-model="editForm"
               :branch-id="props.branchId"
               :teachers="editTeacherOptions"
-              :rooms="rooms"
+              :rooms="editRoomOptions"
+              :teaching-campus-options="editTeachingCampusOptions"
+              :teaching-campus-loading="partnerEditLoading"
               :subjects="subjectOptions"
               :day-options="DAY_OPTIONS"
               :time-options="TIME_OPTIONS_30"
@@ -2447,7 +2451,95 @@ const editContextTitle = computed(() => {
   const studentName = c.student_name || '';
   return studentName ? `正在編輯：${subjectLabel} ／ ${studentName}` : `正在編輯：${subjectLabel}`;
 });
-const editTeacherOptions = computed(() => buildEditTeacherOptions(teachers.value, editingCourseRaw.value));
+const partnerCampuses = ref([]);
+const currentBranchName = ref('');
+const partnerEditTeachers = ref([]);
+const partnerEditRooms = ref([]);
+const partnerEditLoading = ref(false);
+let partnerPickerReqId = 0;
+
+const loadPartnerCampuses = async () => {
+  if (!props.branchId) { partnerCampuses.value = []; currentBranchName.value = ''; return; }
+  try {
+    const token = await getAccessToken();
+    if (!token) { partnerCampuses.value = []; return; }
+    const res = await authedFetch('/api/v1/campuses', { headers: { Accept: 'application/json' } }, token);
+    if (!res.ok) return;
+    const rows = await res.json().catch(() => []);
+    const match = (Array.isArray(rows) ? rows : []).find((r) => Number(r.id) === Number(props.branchId));
+    currentBranchName.value = match?.name || '';
+    partnerCampuses.value = Array.isArray(match?.partner_campuses)
+      ? match.partner_campuses.map((p) => ({ id: Number(p.id), name: String(p.name || `分校 #${p.id}`) }))
+      : [];
+  } catch {}
+};
+
+const editTeachingCampusOptions = computed(() => {
+  const currentTc = editForm.value?.teaching_campus_id ? Number(editForm.value.teaching_campus_id) : null;
+  if (partnerCampuses.value.length === 0 && !currentTc) return [];
+  const opts = [{ id: null, name: `${currentBranchName.value || '原報名分校'}（原分校）` }];
+  partnerCampuses.value.forEach((p) => opts.push({ id: p.id, name: p.name }));
+  if (currentTc && !opts.some((o) => Number(o.id) === currentTc)) {
+    opts.push({ id: currentTc, name: `分校 #${currentTc}（已解除合作）` });
+  }
+  return opts;
+});
+
+const editRoomOptions = computed(() => (editForm.value?.teaching_campus_id ? partnerEditRooms.value : rooms.value));
+const editTeacherOptions = computed(() => {
+  const source = editForm.value?.teaching_campus_id ? partnerEditTeachers.value : teachers.value;
+  return buildEditTeacherOptions(source, editingCourseRaw.value);
+});
+
+watch(
+  () => [editForm.value?.teaching_campus_id ?? null, editForm.value?.student_id ?? null, showEditModal.value || courseManagerOpen.value],
+  async ([tcId, studentId, open], [prevTcId] = []) => {
+    const reqId = ++partnerPickerReqId;
+    const numericTc = tcId ? Number(tcId) : null;
+    if (!open || !numericTc || numericTc === Number(props.branchId) || !studentId) {
+      partnerEditTeachers.value = [];
+      partnerEditRooms.value = [];
+      partnerEditLoading.value = false;
+      if (open && prevTcId && !numericTc && editForm.value) {
+        if (editForm.value.room_id && !rooms.value.some((r) => Number(r.id) === Number(editForm.value.room_id))) {
+          editForm.value = { ...editForm.value, room_id: null };
+        }
+      }
+      return;
+    }
+    partnerEditLoading.value = true;
+    try {
+      const token = await getAccessToken();
+      if (!token || reqId !== partnerPickerReqId) return;
+      const qs = `teaching_campus_id=${numericTc}&student_id=${Number(studentId)}`;
+      const [tRes, rRes] = await Promise.all([
+        authedFetch(`/api/v1/teachers?${qs}`, { headers: { Accept: 'application/json' } }, token),
+        authedFetch(`/api/v1/rooms?${qs}`, { headers: { Accept: 'application/json' } }, token),
+      ]);
+      if (reqId !== partnerPickerReqId) return;
+      const tList = tRes.ok ? await tRes.json().catch(() => []) : [];
+      const rList = rRes.ok ? await rRes.json().catch(() => []) : [];
+      partnerEditTeachers.value = (Array.isArray(tList) ? tList : []).map((t) => ({
+        id: t.id, username: t.name || t.username || `老師 #${t.id}`,
+      }));
+      partnerEditRooms.value = Array.isArray(rList) ? rList : [];
+      if (prevTcId !== undefined && String(prevTcId ?? '') !== String(tcId ?? '') && editForm.value) {
+        const patch = {};
+        if (editForm.value.room_id && !partnerEditRooms.value.some((r) => Number(r.id) === Number(editForm.value.room_id))) {
+          patch.room_id = null;
+        }
+        if (editForm.value.teacher_id && !partnerEditTeachers.value.some((t) => Number(t.id) === Number(editForm.value.teacher_id))) {
+          patch.teacher_id = '';
+        }
+        if (Object.keys(patch).length > 0) editForm.value = { ...editForm.value, ...patch };
+      }
+    } catch {
+      if (reqId === partnerPickerReqId) { partnerEditTeachers.value = []; partnerEditRooms.value = []; }
+    } finally {
+      if (reqId === partnerPickerReqId) partnerEditLoading.value = false;
+    }
+  }
+);
 const editabilityAffectedFields = computed(() => (
   (editability.value?.locked_fields || []).map(editabilityFieldLabel).filter(Boolean)
 ));
@@ -5189,7 +5281,7 @@ const loadTeachers = async () => {
     if (shouldClearTeacherSelection(backfillForm.value.teacher_id, teachers.value)) {
       backfillForm.value.teacher_id = '';
     }
-    if (shouldClearTeacherSelection(editForm.value?.teacher_id, teachers.value, { isEditing: showEditModal.value })) {
+    if (!editForm.value?.teaching_campus_id && shouldClearTeacherSelection(editForm.value?.teacher_id, teachers.value, { isEditing: showEditModal.value })) {
       editForm.value.teacher_id = '';
     }
   } catch (_) {
@@ -5291,6 +5383,8 @@ const editCourse = (c, options = {}) => {
     first_class_date: c.first_class_date || '',
     end_date: c.end_date || (c.EndDate ? String(c.EndDate).slice(0, 10) : ''),
     scheduling_policy: c.scheduling_policy || 'auto_recurrence',
+    teaching_campus_id: c.teaching_campus_id ? Number(c.teaching_campus_id) : null,
+    original_teaching_campus_id: c.teaching_campus_id ? Number(c.teaching_campus_id) : null,
     room_id: c.room_id ?? null,
     memo: c.memo ?? c.Memo ?? '',
     paid_at: c.paid_at || c.last_paid_at || '',
@@ -5377,6 +5471,9 @@ const persistEdit = async () => {
           scheduling_policy: form.scheduling_policy || 'auto_recurrence',
           settlement_day: form.payment_type === 'monthly' ? form.settlement_day : null,
           monthly_sessions: form.payment_type === 'monthly' ? form.monthly_sessions : null,
+          ...(String(form.teaching_campus_id ?? '') !== String(form.original_teaching_campus_id ?? '')
+            ? { teaching_campus_id: form.teaching_campus_id || null }
+            : {}),
           room_id: form.room_id || null,
           Memo: form.memo || null,
           ...scheduleFields,
@@ -5904,7 +6001,7 @@ const submitBackfill = async () => {
   loadCourses();
 };
 
-watch(() => props.branchId, () => { courseListBranchId = null; loadCourses(); loadStudents(); loadTeachers(); });
+watch(() => props.branchId, () => { courseListBranchId = null; loadCourses(); loadStudents(); loadTeachers(); loadPartnerCampuses(); });
 watch(
   () => [props.initialTeacherId, teachers.value],
   () => {
@@ -6036,7 +6133,7 @@ onMounted(() => {
   unregisterDiagnostics = registerPageDiagnostics('course-mgmt', () => (courseListBranchId === props.branchId
     ? buildCourseListSnapshot({ source: courseListSource, courses: courses.value })
     : buildCourseListSnapshot({ source: null, courses: [] })));
-  loadCourses(); loadStudents(); loadTeachers(); loadSubjects();
+  loadCourses(); loadStudents(); loadTeachers(); loadSubjects(); loadPartnerCampuses();
   document.addEventListener('click', closeActionMenu);
 });
 // Kept alive by App.vue: a hidden page must not listen to the document or hold the body scroll lock.
@@ -6054,6 +6151,7 @@ onActivated(() => {
   pageVisible = true;
   syncScrollLock();
   document.addEventListener('click', closeActionMenu);
+  void loadPartnerCampuses();
   if (consumeTrustFocus()) { void loadCourses(1); return; }
   if (!coursesLoading.value) { quietRefreshNext = true; void loadCourses(pagination.value.page); } // stale-while-revalidate, rows stay on screen
 });

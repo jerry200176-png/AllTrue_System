@@ -372,6 +372,23 @@
                 />
               </div>
 
+              <div v-if="partnerCampuses.length > 0" class="form-group">
+                <label for="ucs-teaching-campus">上課分校</label>
+                <select
+                  id="ucs-teaching-campus"
+                  v-model="form.teaching_campus_id"
+                  aria-label="上課分校"
+                  data-testid="scheduler-teaching-campus"
+                  :disabled="!form.student_id || partnerPickersLoading"
+                >
+                  <option value="">{{ (branchName || getBranchName(props.branchId) || '原報名分校') }}（原分校）</option>
+                  <option v-for="p in partnerCampuses" :key="p.id" :value="Number(p.id)">{{ p.name }}</option>
+                </select>
+                <p class="field-note">
+                  {{ !form.student_id ? '請先選擇學生，再切換合作上課分校。' : (partnerPickersLoading ? '載入合作分校老師與教室中…' : '學費與帳單留在原分校；排課、老師與教室依上課分校。') }}
+                </p>
+              </div>
+
               <div class="form-group">
                 <label>老師 *</label>
                 <SearchableSelect
@@ -508,7 +525,7 @@
                 <label>上課教室</label>
                 <select v-model="form.room_id">
                   <option value="">未指定</option>
-                  <option v-for="r in rooms" :key="r.id" :value="r.id">{{ r.name }}</option>
+                  <option v-for="r in activeRooms" :key="r.id" :value="r.id">{{ r.name }}</option>
                 </select>
               </div>
 
@@ -549,7 +566,7 @@
               :teacher="selectedTeacher"
               :teacher-branch-label="selectedTeacherBranchSummary"
               :student-id="form.student_id"
-              :branch-id="props.branchId"
+              :branch-id="effectiveBranchId"
               :class-type="form.class_type"
               :payment-type="form.payment_type"
               :start-date="form.course_start_date"
@@ -888,6 +905,7 @@ import perfFlags from '../lib/perfFlags';
 import { DEFAULT_PRICE_PER_SESSION, estimateCreateCharge } from '../lib/coursePricing';
 import { fetchTeacherAvailability } from '../lib/substituteApi.js';
 import { getBranchName } from '../lib/useBranches.js';
+import { trackedFetch } from '../lib/loadingBar';
 import {
   countSessionsForDates,
   expandManualDatesToSessionPlan,
@@ -930,6 +948,8 @@ const props = defineProps({
   title: { type: String, default: '通用排課' },
   submitLabel: { type: String, default: '儲存排課' },
   branchId: { type: [Number, String], default: null },
+  branchName: { type: String, default: '' },
+  partnerCampuses: { type: Array, default: () => [] },
   students: { type: Array, default: () => [] },
   teachers: { type: Array, default: () => [] },
   rooms: { type: Array, default: () => [] },
@@ -1007,6 +1027,7 @@ const form = reactive({
   price_per_session: DEFAULT_PRICE_PER_SESSION,
   payment_type: 'session',
   scheduling_policy: 'auto_recurrence',
+  teaching_campus_id: '',
   room_id: '',
   memo: '',
   paid_at: '',
@@ -1116,6 +1137,7 @@ function resetForm() {
   form.duration_hours = 2;
   form.price_per_session = DEFAULT_PRICE_PER_SESSION;
   form.payment_type = 'session';
+  form.teaching_campus_id = '';
   form.room_id = '';
   form.memo = '';
   form.paid_at = '';
@@ -1322,8 +1344,59 @@ const studentOptions = computed(() => (
     label: student?.name || `#${student?.id ?? ''}`,
   })).filter((student) => Number.isFinite(student.value) && student.value > 0)
 ));
+const partnerTeachers = ref([]);
+const partnerRooms = ref([]);
+const partnerPickersLoading = ref(false);
+let partnerFetchSeq = 0;
+
+const effectiveBranchId = computed(() => (form.teaching_campus_id ? Number(form.teaching_campus_id) : props.branchId));
+const activeTeachers = computed(() => (form.teaching_campus_id ? partnerTeachers.value : (props.teachers || [])));
+const activeRooms = computed(() => (form.teaching_campus_id ? partnerRooms.value : (props.rooms || [])));
+
+watch(
+  () => [form.teaching_campus_id, form.student_id],
+  async ([tcId, studentId], [prevTcId] = []) => {
+    const seq = ++partnerFetchSeq;
+    const numericTc = tcId ? Number(tcId) : 0;
+    if (!numericTc || numericTc === Number(props.branchId) || !studentId) {
+      partnerTeachers.value = [];
+      partnerRooms.value = [];
+      partnerPickersLoading.value = false;
+      if (prevTcId && !numericTc) {
+        if (form.room_id && !(props.rooms || []).some((r) => Number(r.id) === Number(form.room_id))) form.room_id = '';
+        if (form.teacher_id && !(props.teachers || []).some((t) => Number(t.id) === Number(form.teacher_id))) form.teacher_id = '';
+      }
+      return;
+    }
+    partnerPickersLoading.value = true;
+    try {
+      const token = JSON.parse(localStorage.getItem('alltrue_session') || 'null')?.access_token;
+      if (!token || seq !== partnerFetchSeq) return;
+      const qs = `teaching_campus_id=${numericTc}&student_id=${Number(studentId)}`;
+      const headers = { Authorization: `Bearer ${token}`, Accept: 'application/json' };
+      const [tRes, rRes] = await Promise.all([
+        trackedFetch(`/api/v1/teachers?${qs}`, { credentials: 'include', headers }),
+        trackedFetch(`/api/v1/rooms?${qs}`, { credentials: 'include', headers }),
+      ]);
+      if (seq !== partnerFetchSeq) return;
+      const tList = tRes.ok ? await tRes.json().catch(() => []) : [];
+      const rList = rRes.ok ? await rRes.json().catch(() => []) : [];
+      partnerTeachers.value = (Array.isArray(tList) ? tList : []).map((t) => ({
+        id: t.id, name: t.name || t.username || `老師#${t.id}`, branch_ids: [numericTc],
+      }));
+      partnerRooms.value = Array.isArray(rList) ? rList : [];
+      if (form.room_id && !partnerRooms.value.some((r) => Number(r.id) === Number(form.room_id))) form.room_id = '';
+      if (form.teacher_id && !partnerTeachers.value.some((t) => Number(t.id) === Number(form.teacher_id))) form.teacher_id = '';
+    } catch {
+      if (seq === partnerFetchSeq) { partnerTeachers.value = []; partnerRooms.value = []; }
+    } finally {
+      if (seq === partnerFetchSeq) partnerPickersLoading.value = false;
+    }
+  }
+);
+
 const teacherOptions = computed(() => (
-  (props.teachers || []).map((teacher) => {
+  activeTeachers.value.map((teacher) => {
     const id = Number(teacher?.id ?? 0);
     const label = String(
       teacher?.name
@@ -1340,9 +1413,11 @@ const teacherOptions = computed(() => (
 
 watch(() => props.teachers, (teachers) => {
   const available = new Set((teachers || []).map((teacher) => String(teacher.id)));
-  if (form.teacher_id && !available.has(String(form.teacher_id))) form.teacher_id = '';
-  for (const slot of form.day_time_slots || []) {
-    if (slot.teacher_id && !available.has(String(slot.teacher_id))) slot.teacher_id = null;
+  if (!form.teaching_campus_id) {
+    if (form.teacher_id && !available.has(String(form.teacher_id))) form.teacher_id = '';
+    for (const slot of form.day_time_slots || []) {
+      if (slot.teacher_id && !available.has(String(slot.teacher_id))) slot.teacher_id = null;
+    }
   }
   for (const subject of pkgForm.subjects || []) {
     if (subject.teacher_id && !available.has(String(subject.teacher_id))) subject.teacher_id = '';
@@ -1363,7 +1438,7 @@ function teacherBranchSummary(teacher) {
 
 const selectedTeacher = computed(() => {
   const tid = Number(form.teacher_id);
-  return tid > 0 ? (props.teachers || []).find((t) => Number(t.id) === tid) : null;
+  return tid > 0 ? activeTeachers.value.find((t) => Number(t.id) === tid) : null;
 });
 
 // Keep the existing exposed summary for integrations/tests; the shared planner
@@ -2351,7 +2426,8 @@ async function submit() {
     alert('請選擇老師');
     return;
   }
-  const selectedTeacher = (props.teachers || []).find((teacher) => String(teacher.id) === String(form.teacher_id || ''));
+  const effectiveCampusId = form.teaching_campus_id ? Number(form.teaching_campus_id) : branchId;
+  const selectedTeacher = activeTeachers.value.find((teacher) => String(teacher.id) === String(form.teacher_id || ''));
   if (!selectedTeacher) {
     alert('所選老師已無法指派，請重新選擇');
     return;
@@ -2360,7 +2436,7 @@ async function submit() {
     ? selectedTeacher.branch_ids.map((id) => Number(id)).filter((id) => Number.isFinite(id) && id > 0)
     : [];
   const teacherBranch = Number(selectedTeacher.branch_id || 0);
-  if (branchIds.length > 0 && !branchIds.includes(branchId) && teacherBranch !== branchId) {
+  if (branchIds.length > 0 && !branchIds.includes(effectiveCampusId) && teacherBranch !== effectiveCampusId) {
     alert('所選老師未綁定目前分校，請改選其他老師');
     return;
   }
@@ -2410,6 +2486,7 @@ async function submit() {
         payment_type: 'session',
         scheduling_policy: 'manual_occurrence',
         total_classes: manualTotal,
+        ...(form.teaching_campus_id ? { teaching_campus_id: Number(form.teaching_campus_id) } : {}),
         room_id: form.room_id ? Number(form.room_id) : null,
         memo: form.memo || null,
         ...(!isTutoring.value ? { paid_at: form.paid_at || null } : {}),
@@ -2606,6 +2683,7 @@ async function submit() {
       monthly_sessions: form.payment_type === 'monthly'
         ? (useMonthlyExplicitPlan ? sessionPlan.length : safePlannedSessions.value)
         : null,
+      ...(form.teaching_campus_id ? { teaching_campus_id: Number(form.teaching_campus_id) } : {}),
       room_id: form.room_id ? Number(form.room_id) : null,
       memo: form.memo || null,
       ...(!isTutoring.value ? { paid_at: form.paid_at || null } : {}),
