@@ -653,7 +653,7 @@ class ContractSessionSchedule
             $newSessions = array_merge($newSessions, self::buildSessionsForCount(
                 $classId,
                 $appendFromDate->toDateString(),
-                $missing + ($hasHistory ? 1 : 0), // one spare: today's slot may already be over (dropped just below)
+                $missing + ($hasHistory ? count($slots) : 0), // spares: each of today's slots may already be over (dropped just below)
                 $slots,
                 $globalDur
             ));
