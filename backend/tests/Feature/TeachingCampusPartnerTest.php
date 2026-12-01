@@ -68,6 +68,103 @@ class TeachingCampusPartnerTest extends TestCase
         $this->assertSame(0, StudentClass::where('StudentID', $this->studentId)->count());
     }
 
+    public function test_enrollment_uses_the_teaching_campus_to_classify_overlapping_lessons(): void
+    {
+        $partner = ['teacher_id' => $this->dualTeacherId, 'teaching_campus_id' => self::PARTNER];
+        $this->create($partner)->assertCreated();
+
+        $secondStudent = $this->studentAt(self::BILLING);
+        $this->create($partner + ['student_id' => $secondStudent])
+            ->assertConflict()->assertJsonPath('conflicts.0.type', 'teacher_capacity');
+        $this->create(['teacher_id' => $this->dualTeacherId, 'student_id' => $secondStudent])
+            ->assertConflict()->assertJsonPath('conflicts.0.type', 'cross_campus')
+            ->assertJsonPath('conflicts.0.campus_id', self::PARTNER);
+        $this->assertSame(0, StudentClass::where('StudentID', $secondStudent)->count());
+    }
+
+    public function test_enrollment_api_persists_the_selected_partner_and_rejects_an_unrelated_campus(): void
+    {
+        $date = Carbon::today()->addWeek();
+        $payload = ['student_id' => $this->studentId, 'branch_id' => self::BILLING, 'teacher_id' => $this->dualTeacherId,
+            'teaching_campus_id' => self::OTHER, 'subject' => 'Math', 'class_type' => 'one_on_one',
+            'confirmed_dates' => [], 'future_dates' => [$date->toDateString()], 'days_of_week' => [$date->dayOfWeekIso],
+            'duration_minutes' => 120, 'start_time' => '14:00', 'payment_type' => 'session', 'price_per_session' => 500,
+            'total_classes' => 1];
+        $post = fn ($data) => $this->auth($this->directorToken)->postJson('/api/v1/enrollments', $data);
+        $post($payload)->assertUnprocessable()->assertJsonPath('code', 'teaching_campus_refused');
+        $this->assertSame(0, StudentClass::where('StudentID', $this->studentId)->count());
+        $payload['teaching_campus_id'] = self::PARTNER;
+        $payload['teacher_id'] = $this->partnerTeacherId;
+        $enrollment = $post($payload)->assertCreated();
+        $course = StudentClass::findOrFail($enrollment->json('student_class_id'));
+        $this->assertSame(self::PARTNER, $course->teachingCampusId());
+        $this->assertSame(self::BILLING, (int) Student::findOrFail($this->studentId)->CampusID);
+    }
+
+    public function test_forced_partner_trial_conflict_rolls_back_the_course_and_its_earlier_lesson(): void
+    {
+        $this->create(['teacher_id' => $this->homeTeacherId])->assertCreated();
+        $day = Carbon::today()->addWeek();
+        $slot = ['start_time' => '14:00', 'kind' => 'future', 'duration_minutes' => 120];
+        $payload = ['teacher_id' => $this->partnerTeacherId, 'teaching_campus_id' => self::PARTNER,
+            'class_type' => 'trial', 'trial_target_class_type' => 'one_on_one', 'force' => true, 'force_reason' => 'create_trial',
+            'course_start_date' => $day->copy()->subDay()->toDateString(), 'total_classes' => 2,
+            'session_plan' => [
+                ['session_date' => $day->copy()->subDay()->toDateString()] + $slot,
+                ['session_date' => $day->toDateString()] + $slot,
+            ]];
+        $sessionsBefore = DB::table('ClassSession')->count();
+        $this->create($payload)->assertUnprocessable()->assertJsonPath('code', 'student_slot_conflict');
+        $this->assertSame(1, StudentClass::where('StudentID', $this->studentId)->count());
+        $this->assertSame($sessionsBefore, DB::table('ClassSession')->count());
+        $payload['session_plan'][1]['start_time'] = '16:00';
+        $this->create($payload)->assertCreated()->assertJsonPath('created_future_sessions', 2);
+    }
+
+    public function test_partner_room_counts_each_enrolled_student_once(): void
+    {
+        $roomId = $this->room(self::PARTNER, capacity: 3);
+        $group = [
+            'teacher_id' => $this->dualTeacherId, 'teaching_campus_id' => self::PARTNER,
+            'room_id' => $roomId, 'class_type' => 'one_on_three',
+        ];
+        $this->create($group)->assertCreated();
+        $this->create($group + ['student_id' => $this->studentAt(self::BILLING)])->assertCreated();
+        $third = $this->studentAt(self::BILLING);
+        $this->create($group + ['student_id' => $third])->assertConflict()
+            ->assertJsonPath('conflicts.0.type', 'room_capacity')
+            ->assertJsonPath('conflicts.0.current_students', 2);
+        $this->assertSame(0, StudentClass::where('StudentID', $third)->count());
+    }
+
+    public static function sharedRoomBookings(): array
+    {
+        return [
+            'full before the second teacher arrives' => [2, '14:00', 409],
+            'two teachers and two students need four seats' => [3, '14:00', 409],
+            'four seats available' => [4, '14:00', 201],
+            'back to back' => [2, '16:00', 201],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('sharedRoomBookings')]
+    public function test_room_capacity_includes_other_teachers_at_the_time_of_the_lesson(int $capacity, string $start, int $expected): void
+    {
+        $roomId = $this->room(self::PARTNER, capacity: $capacity);
+        $seat = ['room_id' => $roomId, 'teaching_campus_id' => self::PARTNER];
+        $this->create($seat + ['teacher_id' => $this->partnerTeacherId])->assertCreated();
+        $result = $this->create($seat + [
+            'teacher_id' => $this->dualTeacherId, 'student_id' => $this->studentAt(self::BILLING),
+            'start_time' => $start, 'session_plan' => [[
+                'session_date' => Carbon::today()->addWeek()->toDateString(), 'start_time' => $start,
+                'kind' => 'future', 'duration_minutes' => 120,
+            ]],
+        ])->assertStatus($expected);
+        if ($expected === 409) {
+            $result->assertJsonPath('conflicts.0.type', 'room_capacity');
+        }
+    }
+
     public function test_create_refuses_a_forged_value(): void
     {
         foreach (['abc', 0, -3, 99999] as $forged) {
@@ -148,6 +245,140 @@ class TeachingCampusPartnerTest extends TestCase
 
         $this->update($course, ['teaching_campus_id' => self::BILLING])->assertOk();
         $this->assertNull($course->fresh()->teaching_campus_id);
+    }
+
+    public static function occupiedRoomSlots(): array
+    {
+        return ['weekly template' => [true], 'single dated lesson' => [false]];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('occupiedRoomSlots')]
+    public function test_room_only_edit_respects_capacity_at_partner_campus(bool $weekly): void
+    {
+        $moving = $this->course($this->dualTeacherId);
+        $occupied = $this->course($this->partnerTeacherId);
+        $room = $this->room(self::PARTNER, capacity: 3);
+        foreach ([$moving, $occupied] as $course) {
+            $course->forceFill(['teaching_campus_id' => self::PARTNER])->save();
+            if ($weekly) {
+                $course->update(['week' => 7, 'time' => '14:00']);
+            } else {
+                DB::table('ClassSession')->insert(['StudentClassID' => $course->ID,
+                    'SessionDate' => Carbon::today()->addWeek()->toDateString(), 'Status' => 'scheduled',
+                    'StartTime' => '14:00', 'EndTime' => '16:00']);
+            }
+        }
+        $occupied->update(['room_id' => $room]);
+        $this->update($moving, ['room_id' => $room])->assertConflict()->assertJsonPath('conflicts.0.type', 'room_capacity');
+        $this->assertNull($moving->fresh()->room_id);
+        DB::table('rooms')->where('id', $room)->update(['capacity' => 4]);
+        $this->update($moving, ['room_id' => $room])->assertOk();
+        $this->assertSame($room, (int) $moving->fresh()->room_id);
+    }
+
+    public function test_moving_a_course_checks_its_existing_lessons_at_the_destination(): void
+    {
+        $moving = $this->course($this->dualTeacherId);
+        $occupied = $this->course($this->dualTeacherId);
+        $occupied->forceFill(['teaching_campus_id' => self::PARTNER])->save();
+        $date = Carbon::today()->addWeek()->toDateString();
+        foreach ([$moving, $occupied] as $course) {
+            DB::table('ClassSession')->insert([
+                'StudentClassID' => $course->ID, 'SessionDate' => $date,
+                'StartTime' => '14:00:00', 'EndTime' => '16:00:00', 'Status' => 'scheduled',
+            ]);
+        }
+
+        $this->update($moving, ['teaching_campus_id' => self::PARTNER])
+            ->assertConflict()->assertJsonPath('conflicts.0.type', 'teacher_capacity');
+        $this->assertNull($moving->fresh()->teaching_campus_id);
+
+        DB::table('ClassSession')->where('StudentClassID', $occupied->ID)->update(['Status' => 'cancelled']);
+        $this->update($moving, ['teaching_campus_id' => self::PARTNER])->assertOk();
+        $this->assertSame(self::PARTNER, $moving->fresh()->teachingCampusId());
+    }
+
+    public function test_transfer_uses_the_current_teacher_when_the_bound_course_is_stale(): void
+    {
+        $course = $this->course($this->dualTeacherId);
+        $previous = $course->fresh();
+        $course->update(['TeacherID' => $this->homeTeacherId]);
+        $request = \Illuminate\Http\Request::create('/course', 'PUT', ['teaching_campus_id' => self::PARTNER]);
+        $request->attributes->set('auth_role', 'director');
+        $request->attributes->set('auth_campus_ids', [self::BILLING]);
+
+        $response = app(\App\Http\Controllers\StudentClassController::class)->update($request, $previous);
+        $this->assertSame(422, $response->getStatusCode());
+        $this->assertSame('teaching_campus_teacher_not_bound', $response->getData(true)['code']);
+        $this->assertNull($course->fresh()->teaching_campus_id);
+    }
+
+    public function test_partner_move_and_rebuild_check_the_new_timetable(): void
+    {
+        $monday = Carbon::today()->next(Carbon::MONDAY);
+        $moving = $this->course($this->homeTeacherId);
+        $moving->forceFill(['week' => 1, 'time' => '15:00', 'duration1' => 120])->save();
+        $occupied = $this->course($this->partnerTeacherId);
+        $occupied->forceFill(['teaching_campus_id' => self::PARTNER])->save();
+        foreach ([$moving, $occupied] as $course) {
+            DB::table('ClassSession')->insert([
+                'StudentClassID' => $course->ID, 'SessionDate' => $monday->toDateString(),
+                'StartTime' => '15:00:00', 'EndTime' => '17:00:00', 'Status' => 'scheduled',
+            ]);
+        }
+        $this->update($moving, [
+            'teaching_campus_id' => self::PARTNER, 'teacher_id' => $this->partnerTeacherId,
+            'days_of_week' => [2], 'start_time' => '15:00',
+            'day_time_slots' => [['day' => 2, 'start_time' => '15:00']],
+            'duration_hours' => 2, 'force_partial_rebuild' => true,
+        ])->assertOk();
+        $this->assertDatabaseHas('ClassSession', [
+            'StudentClassID' => $moving->ID, 'SessionDate' => $monday->copy()->addDay()->toDateString(),
+            'StartTime' => '15:00:00', 'Status' => 'scheduled',
+        ]);
+        $this->assertSame(self::PARTNER, $moving->fresh()->teachingCampusId());
+    }
+
+    public function test_changing_teaching_campus_moves_upcoming_schedule_rows_and_preserves_history(): void
+    {
+        $course = $this->course($this->dualTeacherId);
+        $row = [
+            'student_id' => $course->StudentID, 'student_course_id' => $course->ID,
+            'teacher_id' => $course->TeacherID, 'branch_id' => self::BILLING,
+            'status' => 'scheduled', 'type' => 'extra', 'class_type' => 'one_on_one',
+            'start_time' => '10:00', 'end_time' => '12:00', 'day_of_week' => 1, 'deduction' => 1,
+        ];
+        $past = DB::table('schedules')->insertGetId($row + ['schedule_date' => Carbon::yesterday()->toDateString()]);
+        $future = DB::table('schedules')->insertGetId($row + ['schedule_date' => Carbon::today()->addWeek()->toDateString()]);
+        $this->update($course, ['teaching_campus_id' => self::PARTNER])->assertOk();
+        // Unified #5776 invariant: schedules.branch_id stays billing campus (preserving ScheduleController authz),
+        // while guard occupancy resolves the schedule row at the course's effective teaching campus (PARTNER).
+        $this->assertDatabaseHas('schedules', ['id' => $future, 'branch_id' => self::BILLING]);
+        $this->assertDatabaseHas('schedules', ['id' => $past, 'branch_id' => self::BILLING]);
+        $this->assertNotEmpty(app(\App\Services\ScheduleGuardService::class)->validateScheduleOccurrence([
+            'teacher_id' => $course->TeacherID, 'branch_id' => self::PARTNER,
+            'schedule_date' => Carbon::today()->addWeek()->toDateString(),
+            'start_time' => '10:00', 'end_time' => '12:00', 'class_type' => 'one_on_one',
+        ]));
+        $this->update($course, ['teaching_campus_id' => self::BILLING])->assertOk();
+        $this->assertDatabaseHas('schedules', ['id' => $future, 'branch_id' => self::BILLING]);
+    }
+
+    public function test_transfer_keeps_the_old_campus_when_an_upcoming_teacher_only_teaches_there(): void
+    {
+        $course = $this->course($this->dualTeacherId);
+        $row = DB::table('schedules')->insertGetId([
+            'student_id' => $course->StudentID, 'student_course_id' => $course->ID,
+            'teacher_id' => $this->homeTeacherId, 'branch_id' => self::BILLING,
+            'status' => 'scheduled', 'type' => 'extra', 'class_type' => 'one_on_one',
+            'schedule_date' => Carbon::today()->addWeek()->toDateString(),
+            'start_time' => '10:00', 'end_time' => '12:00', 'day_of_week' => 1, 'deduction' => 1,
+        ]);
+
+        $this->update($course, ['teaching_campus_id' => self::PARTNER])->assertUnprocessable()
+            ->assertJsonPath('code', 'teaching_campus_teacher_not_bound');
+        $this->assertNull($course->fresh()->teaching_campus_id);
+        $this->assertDatabaseHas('schedules', ['id' => $row, 'branch_id' => self::BILLING]);
     }
 
     public function test_update_refuses_non_partner_forged_teacher_and_room_mismatches(): void
@@ -303,6 +534,60 @@ class TeachingCampusPartnerTest extends TestCase
         $this->assertSame('COALESCE(sc.teaching_campus_id, st.CampusID)', StudentClass::teachingCampusSql());
         $this->expectException(\InvalidArgumentException::class);
         StudentClass::teachingCampusSql('sc; DROP', 'st');
+    }
+
+    public function test_partner_classmate_can_renew_and_convert_trial_when_peer_is_taught_at_same_teaching_campus(): void
+    {
+        // Reproduces 興隆 (BILLING) student taught at 木柵 (PARTNER) alongside a 木柵 native classmate:
+        // neither count renewal, monthly renewal, nor partner trial conversion may hit false cross_campus 409.
+        $slotDate = Carbon::now()->addDays(14);
+        $weekday = $slotDate->dayOfWeekIso;
+        $partnerDirector = $this->mkUser('A');
+        UserCampus::create(['CampusID' => self::PARTNER, 'UserID' => $partnerDirector, 'Admin' => 1, 'Approved' => 1]);
+        $partnerToken = $this->tokenFor($partnerDirector);
+
+        // 1) Peer course: billed at BILLING (興隆), taught at PARTNER (木柵), one_on_three.
+        $peer = StudentClass::create([
+            'StudentID' => $this->studentAt(self::BILLING), 'TeacherID' => $this->dualTeacherId, 'GradeID' => 1, 'SubjectID' => 1,
+            'ClassType' => 'one_on_three', 'ScheduleMode' => 'count', 'SessionCount' => 8, 'SessionDuration' => 120,
+            'RemainingSessions' => 8, 'UsedSessions' => 0, 'Rate' => 500, 'TotalHours' => 16, 'Charge' => 4000, 'Pay' => 0, 'Paid' => 0,
+            'Stop' => 0, 'by1' => 0, 'MDate' => now(), 'week' => $weekday, 'time' => '18:00:00',
+            'StartDate' => Carbon::now()->subMonth()->toDateString(), 'EndDate' => Carbon::now()->addMonths(3)->toDateString(),
+        ]);
+        $peer->forceFill(['teaching_campus_id' => self::PARTNER])->save();
+        \App\Models\ClassSession::create([
+            'StudentClassID' => $peer->ID, 'SessionDate' => $slotDate->toDateString(),
+            'StartTime' => '18:00:00', 'EndTime' => '20:00:00', 'Status' => 'scheduled',
+        ]);
+
+        // 2) Native PARTNER (木柵) classmate renews count course in the exact same slot -> succeeds (not cross_campus 409).
+        $nativeCount = StudentClass::create([
+            'StudentID' => $this->studentAt(self::PARTNER), 'TeacherID' => $this->dualTeacherId, 'GradeID' => 1, 'SubjectID' => 1,
+            'ClassType' => 'one_on_three', 'ScheduleMode' => 'count', 'SessionCount' => 8, 'SessionDuration' => 120,
+            'RemainingSessions' => 1, 'UsedSessions' => 7, 'Rate' => 500, 'TotalHours' => 16, 'Charge' => 4000, 'Pay' => 4000, 'Paid' => 1,
+            'Stop' => 0, 'by1' => 0, 'MDate' => now(), 'week' => $weekday, 'time' => '18:00:00',
+            'StartDate' => Carbon::now()->subMonth()->toDateString(), 'EndDate' => Carbon::now()->addDays(7)->toDateString(),
+        ]);
+        $this->auth($partnerToken)->postJson("/api/v1/student-classes/{$nativeCount->ID}/purchase-batch", [
+            'sessions' => 4, 'start_date' => $slotDate->toDateString(), 'mode' => 'new_purchase',
+        ])->assertSuccessful();
+
+        // 3) Partner trial (billed at BILLING, taught at PARTNER) converts to formal one_on_three in the same slot -> succeeds & preserves teaching_campus_id.
+        $partnerTrial = StudentClass::create([
+            'StudentID' => $this->studentAt(self::BILLING), 'TeacherID' => $this->dualTeacherId, 'GradeID' => 1, 'SubjectID' => 1,
+            'ClassType' => 'trial', 'trial_target_class_type' => 'one_on_three', 'ScheduleMode' => 'count',
+            'SessionCount' => 1, 'SessionDuration' => 120, 'RemainingSessions' => 0, 'UsedSessions' => 1,
+            'Rate' => 500, 'TotalHours' => 2, 'Charge' => 500, 'Pay' => 0, 'Paid' => 0,
+            'Stop' => 0, 'by1' => 0, 'MDate' => now(), 'week' => $weekday, 'time' => '18:00:00',
+            'StartDate' => Carbon::now()->subWeek()->toDateString(), 'EndDate' => Carbon::now()->addMonth()->toDateString(),
+        ]);
+        $partnerTrial->forceFill(['teaching_campus_id' => self::PARTNER])->save();
+        $convRes = $this->auth($this->directorToken)->postJson("/api/v1/student-classes/{$partnerTrial->ID}/convert-trial", [
+            'sessions' => 4, 'start_date' => $slotDate->toDateString(), 'class_type' => 'one_on_three',
+        ])->assertSuccessful();
+        $convertedId = (int) ($convRes->json('new_course.id') ?? 0);
+        $this->assertGreaterThan(0, $convertedId);
+        $this->assertSame(self::PARTNER, (int) DB::table('StudentClass')->where('ID', $convertedId)->value('teaching_campus_id'));
     }
 
     // ── helpers ──

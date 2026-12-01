@@ -763,7 +763,7 @@ class EnrollmentService
             ))));
             sort($teacherIds);
             DB::table('User')->whereIn('id', $teacherIds)->orderBy('id')->lockForUpdate()->pluck('id');
-            $capacityConflicts = $this->capacityConflicts($data, $subjectGroups, $globalTeacherId, $targetCampusId, $studentId);
+            $capacityConflicts = $this->capacityConflicts($data, $subjectGroups, $globalTeacherId, $teachingCampusId ?? $targetCampusId, $studentId);
             if ($capacityConflicts !== []) {
                 throw new HttpResponseException(response()->json([
                     'message' => $capacityConflicts[0]['message'] ?? '老師此時段已有其他課程或已達人數上限，無法排課。',
@@ -1879,7 +1879,7 @@ class EnrollmentService
      * @param  array<string, array<int, array<string, mixed>>>  $subjectGroups
      * @return array<int, array<string, mixed>>
      */
-    private function capacityConflicts(array $data, array $subjectGroups, int $globalTeacherId, int $targetCampusId, int $studentId): array
+    private function capacityConflicts(array $data, array $subjectGroups, int $globalTeacherId, int $teachingCampusId, int $studentId): array
     {
         $conflicts = [];
         $classType = (string) ($data['class_type'] ?? 'one_on_one');
@@ -1901,7 +1901,7 @@ class EnrollmentService
                 'class_type' => $classType,
                 'trial_target_class_type' => $data['trial_target_class_type'] ?? null,
                 'room_id' => $roomId,
-                'branch_id' => $targetCampusId,
+                'branch_id' => $teachingCampusId,
                 'exclude_student_id' => $studentId > 0 ? $studentId : null,
                 // Only AdmissionInquiryController::scheduleTrial sets this, after locking the hold it converts;
                 // the HTTP callers pass validated arrays, so a request cannot inject it.

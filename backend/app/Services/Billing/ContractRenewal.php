@@ -1056,13 +1056,13 @@ final class ContractRenewal
             $source->setAttribute('closed_reason', 'converted_trial');
             $source->save();
 
-            $studentCampusId = (int) (optional($source->student)->getAttribute('CampusID') ?: 0);
+            $teachingCampusId = $source->teachingCampusId();
             $conflicts = $detectTeacherConflicts(
                 (int) ($source->getAttribute('TeacherID') ?? 0),
                 $previewSessions,
                 $newClassType,
                 $source->getAttribute('room_id') ? (int) $source->getAttribute('room_id') : null,
-                $studentCampusId,
+                $teachingCampusId,
                 (int) ($source->getAttribute('ID') ?? 0) ?: null,
                 (int) ($source->getAttribute('StudentID') ?? 0) ?: null
             );

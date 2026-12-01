@@ -47,6 +47,7 @@ class EnrollmentController extends Controller
             'payment_type' => 'required|in:session,monthly',
             'settlement_day' => 'nullable|integer|min:1|max:31',
             'monthly_sessions' => 'nullable|integer|min:1|max:500',
+            'teaching_campus_id' => 'nullable|integer|min:1',
             'room_id' => 'nullable|integer|exists:rooms,id',
             'memo' => 'nullable|string|max:' . StudentClass::MEMO_MAX_LENGTH,
             'branch_id' => 'required|integer|min:1',
