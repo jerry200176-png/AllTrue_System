@@ -65,7 +65,11 @@ class ClassSessionIndexReadService
             ->limit($limit)
             ->get();
 
-        return $rows->map(fn ($row) => $this->transformRow($row))->all();
+        $role = $request->attributes->get('auth_role');
+        $rawCampusIds = $role === 'super_admin' ? [] : $request->attributes->get('auth_campus_ids', []);
+        $authCampusIds = is_array($rawCampusIds) ? array_map('intval', $rawCampusIds) : [];
+
+        return $rows->map(fn ($row) => $this->transformRow($row, $authCampusIds))->all();
     }
 
     public function buildQuery(Request $request)
@@ -136,6 +140,7 @@ class ClassSessionIndexReadService
                 'cs.session_charge',
                 'sc.StudentID',
                 'sc.TeacherID',
+                'sc.teaching_campus_id',
                 'sc.Stop as course_stop',
                 'sc.SessionCount as course_session_count',
                 'sc.Rate as sc_rate',
@@ -182,7 +187,8 @@ class ClassSessionIndexReadService
         }
 
         if (!empty($campusIds)) {
-            $this->applyClassSessionCampusBranchFilter($query, $campusIds);
+            $includeBillingCampus = $request->filled('student_class_id') || $request->filled('student_class_ids');
+            $this->applyClassSessionCampusBranchFilter($query, $campusIds, $includeBillingCampus);
         }
 
         if ($request->filled('teacher_id')) {
@@ -262,8 +268,15 @@ class ClassSessionIndexReadService
         return $query;
     }
 
-    public function transformRow($row)
+    /** @param array<int, int>|null $authCampusIds */
+    public function transformRow($row, ?array $authCampusIds = null)
     {
+        if ($authCampusIds === null && app()->bound('request')) {
+            $req = request();
+            $role = $req->attributes->get('auth_role');
+            $rawCampusIds = $role === 'super_admin' ? [] : $req->attributes->get('auth_campus_ids', []);
+            $authCampusIds = is_array($rawCampusIds) ? array_map('intval', $rawCampusIds) : [];
+        }
         $row->id = (int) $row->id;
         $row->student_class_id = (int) $row->StudentClassID;
         $row->student_id = (int) $row->StudentID;
@@ -276,6 +289,7 @@ class ClassSessionIndexReadService
         $row->contract_teacher_id = (int) ($row->TeacherID ?? 0) ?: null;
         $row->substitute_notice = (bool) ($row->substitute_notice ?? false);
         $row->branch_id = (int) ($row->CampusID ?? 0);
+        $row->teaching_campus_id = isset($row->teaching_campus_id) ? (int) $row->teaching_campus_id : null;
         $row->session_date = $row->SessionDate ? substr((string) $row->SessionDate, 0, 10) : null;
         $row->start_time = $row->StartTime ? substr((string) $row->StartTime, 0, 5) : null;
         $row->end_time = $row->EndTime ? substr((string) $row->EndTime, 0, 5) : null;
@@ -312,6 +326,11 @@ class ClassSessionIndexReadService
             ? (int) $row->sc_session_duration : null;
         $row->contract_rate_unit = isset($row->sc_rate_unit) && $row->sc_rate_unit !== null
             ? (string) $row->sc_rate_unit : null;
+        if (!empty($authCampusIds) && $row->branch_id > 0 && !in_array($row->branch_id, $authCampusIds, true)) {
+            $row->session_charge = null;
+            $row->contract_rate = null;
+            $row->contract_rate_unit = null;
+        }
         unset(
             $row->StudentClassID,
             $row->StudentID,
@@ -335,17 +354,26 @@ class ClassSessionIndexReadService
         return $row;
     }
 
-    private function applyClassSessionCampusBranchFilter($query, array $campusIds): void
+    private function applyClassSessionCampusBranchFilter($query, array $campusIds, bool $includeBillingCampus = false): void
     {
         $query->leftJoin('rooms as cs_branch_room', 'cs_branch_room.id', '=', 'sc.room_id');
-        $query->where(function ($q) use ($campusIds) {
-            $q->where(function ($inner) use ($campusIds) {
-                $inner->whereNotNull('sc.room_id')
-                    ->whereIn('cs_branch_room.campus_id', $campusIds);
-            })->orWhere(function ($inner) use ($campusIds) {
-                $inner->whereNull('sc.room_id')
-                    ->whereIn('s.CampusID', $campusIds);
-            });
+        // #5776 Phase 5: partner-taught courses appear on their teaching campus's calendar even when room_id is null.
+        // Explicit contract-detail loads (student_class_id / student_class_ids) also preserve billing-campus access.
+        $query->where(function ($q) use ($campusIds, $includeBillingCampus) {
+            $q->whereIn('sc.teaching_campus_id', $campusIds)
+                ->when($includeBillingCampus, fn ($b) => $b->orWhereIn('s.CampusID', $campusIds))
+                ->orWhere(function ($own) use ($campusIds) {
+                    $own->whereNull('sc.teaching_campus_id')
+                        ->where(function ($legacy) use ($campusIds) {
+                            $legacy->where(function ($inner) use ($campusIds) {
+                                $inner->whereNotNull('sc.room_id')
+                                    ->whereIn('cs_branch_room.campus_id', $campusIds);
+                            })->orWhere(function ($inner) use ($campusIds) {
+                                $inner->whereNull('sc.room_id')
+                                    ->whereIn('s.CampusID', $campusIds);
+                            });
+                        });
+                });
         });
     }
 

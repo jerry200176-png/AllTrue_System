@@ -222,3 +222,19 @@ console.log('classSessionsApi.test.js ✅ all assertions passed');
   assert.equal(byId[2].substituteNotice, false, 'history pin: teacher differs but no substitute notice');
   assert.equal(byId[1].contractTeacherId, 168);
 }
+
+// #5776 Phase 5: cross-campus sessions prefer teaching_campus_id as display/navigation branchId while retaining billingCampusId.
+{
+  const { items } = normalizeClassSessionsPayload({ data: [
+    { id: 10, student_class_id: 99, session_date: '2026-12-01', start_time: '15:00', end_time: '17:00', branch_id: 11, teaching_campus_id: 13 },
+    { id: 11, student_class_id: 99, session_date: '2026-12-02', start_time: '15:00', end_time: '17:00', branch_id: 11, teaching_campus_id: null },
+  ] });
+  const byId = Object.fromEntries(items.map((r) => [r.id, r]));
+  assert.equal(byId[10].branchId, 13);
+  assert.equal(byId[10].branch_id, 13);
+  assert.equal(byId[10].teachingCampusId, 13);
+  assert.equal(byId[10].billingCampusId, 11);
+  assert.equal(byId[11].branchId, 11);
+  assert.equal(byId[11].teachingCampusId, undefined);
+  assert.equal(byId[11].billingCampusId, 11);
+}

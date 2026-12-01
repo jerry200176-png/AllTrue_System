@@ -931,7 +931,7 @@ function openTeacherTask(task) {
   if (task.type === 'learning') {
     const row = task.source || {};
     goFillRecord({
-      branchId: row.branch_id ?? row.branchId,
+      branchId: row.teaching_campus_id ?? row.teachingCampusId ?? row.branch_id ?? row.branchId,
       recordId: row.learning_record_id ?? row.record_id ?? row.recordId ?? null,
       classSessionId: row.class_session_id ?? row.session_id ?? row.id,
       sessionDate: row.session_date ?? row.date,
