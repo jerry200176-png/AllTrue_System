@@ -23,7 +23,7 @@ describe('SmartCalendar has-course filter', () => {
   // one who still holds a course or a substitute lesson keeps it.
   it('seeds teacher columns with active teachers plus deactivated teachers who still have lessons', () => {
     const fn = source.slice(source.indexOf('const filterTeacherOptions'), source.indexOf('// Add any teachers found in courses'));
-    expect(fn).toContain('[...courses.value, ...filteredCourses.value]');
+    expect(fn).toContain('[...courses.value, ...filteredCourses.value, ...trialHolds.value]'); // a held 試聽暫留 keeps the column too
     expect(fn).toContain('.filter(t => isAssignableTeacher(t) || busyIds.has(Number(t.id)))');
     expect(fn).not.toContain('teachers.value.forEach(t => map.set(t.id, t.username));');
   });

@@ -1648,7 +1648,8 @@ const filterTeacherOptions = computed(() => {
   const map = new Map();
   // Add active teachers first. in-app #624: a deactivated (離職) teacher keeps a column only while they
   // still hold a course or a (substitute) lesson in the loaded week, so those lessons stay handleable.
-  const busyIds = new Set([...courses.value, ...filteredCourses.value].map(c => Number(c.teacher_id || 0)));
+  // A 試聽暫留 counts too: the hold button lives in the teacher's column, so without it the hold could not be cancelled.
+  const busyIds = new Set([...courses.value, ...filteredCourses.value, ...trialHolds.value].map(c => Number(c.teacher_id || 0)));
   teachers.value
     .filter(t => isAssignableTeacher(t) || busyIds.has(Number(t.id)))
     .forEach(t => map.set(t.id, t.username));
