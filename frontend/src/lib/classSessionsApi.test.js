@@ -5,6 +5,7 @@ import {
   mergeSessionViewModels,
   mergeSessionsByCourse,
   normalizeClassSessionsPayload,
+  normalizeSessionDatesPayload,
   createSessionViewModel,
   sessionViewModelFromSessionDatesSlot,
   sessionViewModelWithLegacyFields,
@@ -237,4 +238,29 @@ console.log('classSessionsApi.test.js ✅ all assertions passed');
   assert.equal(byId[11].branchId, 11);
   assert.equal(byId[11].teachingCampusId, undefined);
   assert.equal(byId[11].billingCampusId, 11);
+}
+
+// in-app #626: 課程管理 loads class-sessions, then merges the session-dates slots. A slot carries only
+// date/time/status, so it must not blank the substitute teacher (單堂檢視 fell back to the course teacher).
+{
+  const { byClass: full } = normalizeClassSessionsPayload({ data: [
+    { id: 50, student_class_id: 7, session_date: '2026-11-20', start_time: '18:00', end_time: '20:00', status: 'attended',
+      teacher_id: 22, teacher_name: '代課老師', contract_teacher_id: 11, learning_record_id: 3, learning_record_status: 'approved' },
+  ] });
+  const { byClass: slots } = normalizeSessionDatesPayload({ 7: { materialized: [
+    { kind: 'materialized', id: 50, student_class_id: 7, session_date: '2026-11-20', start_time: '18:00', end_time: '20:00', status: 'attended' },
+    { kind: 'materialized', id: 51, student_class_id: 7, session_date: '2026-11-27', start_time: '18:00', end_time: '20:00', status: 'scheduled' },
+  ], projected: [] } });
+  const merged = mergeSessionsByCourse(full, slots)[7];
+  const row = merged.find((r) => r.id === 50);
+  assert.equal(row.teacherId, 22, 'session-dates slot must keep the lesson teacher');
+  assert.equal(row.teacherName, '代課老師');
+  assert.equal(row.teacher_name, '代課老師');
+  assert.equal(row.learningRecordStatus, 'approved');
+  assert.equal(row.slotOnly, undefined);
+  assert.equal(merged.find((r) => r.id === 51)?.status, 'scheduled', 'a slot the index did not return is still added');
+
+  const [upgraded] = mergeSessionViewModels(slots[7].slice(0, 1), full[7]);
+  assert.equal(upgraded.teacherName, '代課老師', 'a full row still replaces a slot-only row');
+  assert.equal(upgraded.slotOnly, undefined);
 }

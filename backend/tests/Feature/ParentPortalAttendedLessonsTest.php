@@ -172,4 +172,25 @@ class ParentPortalAttendedLessonsTest extends TestCase
         $this->assertSame([$m2, $m1], array_column($mathCard['attended_lessons'], 'date'));
         $this->assertSame([$p1], array_column($sciCard['attended_lessons'], 'date'));
     }
+
+    /** In-app #625: the 學習 list follows the lesson date even when a late batch approval stamps the records out of order. */
+    public function test_learning_records_are_listed_by_lesson_date_not_by_approval_time(): void
+    {
+        $s = $this->makeStudent('0911000625');
+        $course = $this->makeCourse($s, 3, 10);
+        $dates = [now()->subDays(20)->toDateString(), now()->subDays(13)->toDateString(), now()->subDays(6)->toDateString()];
+        foreach ($dates as $i => $date) {
+            $cs = $this->makeSession($course, $date, 'attended');
+            \App\Models\LearningRecord::create([
+                'StudentClassID' => $course->ID, 'ClassSessionID' => $cs->id, 'TeacherID' => 1, 'Subject' => '英文', 'Content' => '',
+                'SessionDate' => $date, 'StartTime' => '16:00:00', 'EndTime' => '17:30:00', 'Status' => 'approved',
+                'ApprovedAt' => now()->subMinutes($i), // the oldest lesson was approved last
+            ]);
+        }
+
+        $rows = $this->dashboard($s)->assertOk()->json('learning_records');
+
+        $this->assertSame(array_reverse($dates), array_map(fn ($r) => substr((string) $r['SessionDate'], 0, 10), $rows));
+        $this->assertSame([3, 2, 1], array_column($rows, 'session_number'));
+    }
 }

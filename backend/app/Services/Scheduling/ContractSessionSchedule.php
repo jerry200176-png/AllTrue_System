@@ -593,6 +593,11 @@ class ContractSessionSchedule
 
         $newSessions = [];
         $quotaShortfall = max(0, $newCount - $currentCount);
+        // In-app #619 (#5803): a course that already has lessons never gets an ended slot filled in. An empty weekly
+        // slot in its past is a lesson that was moved or skipped, not one that was taught; filling it as `completed`
+        // used up bought lessons nobody took. Only a course with no rows yet (created with a past start date) backfills.
+        $hasHistory = $existingSessions->isNotEmpty();
+        $now = Carbon::now();
         foreach ($expectedSessions as $session) {
             $date = self::normalizeDateString($session['SessionDate'] ?? null);
             $start = substr((string) ($session['StartTime'] ?? ''), 0, 5);
@@ -603,6 +608,9 @@ class ContractSessionSchedule
             if (isset($existingQuotaKeys[$key]) || isset($occupiedKeys[$key])) {
                 continue;
             }
+            if ($hasHistory && self::sessionEndedByEndTime($date, (string) ($session['EndTime'] ?? '18:00:00'), $now)) {
+                continue;
+            }
             $newSessions[] = $session;
             // Never plan more than was bought (shortfall) or than the swapped-out future rows (in-app #524).
             if (count($newSessions) >= ($quotaShortfall > 0 ? $quotaShortfall : $replaceableOutside)) {
@@ -610,7 +618,9 @@ class ContractSessionSchedule
             }
         }
 
-        if ($currentCount < $newCount && empty($newSessions)) {
+        // With the ended gaps skipped, the contract dates may hold fewer free slots than were bought: the rest goes on the tail.
+        $missing = $quotaShortfall - count($newSessions);
+        if ($currentCount < $newCount && (empty($newSessions) || ($hasHistory && $missing > 0))) {
             // No contract gap was found; append after the last row as the legacy extension path.
             // The first item in buildSessionsForCount is intentionally allowed to be the
             // supplied start date (that is required for a course's首堂日).  That behaviour
@@ -623,6 +633,10 @@ class ContractSessionSchedule
             $appendFromDate = $lastSession
                 ? Carbon::parse($lastSession->SessionDate)->addDay()->startOfDay()
                 : Carbon::parse($startFrom)->startOfDay();
+            if ($hasHistory) { // the tail goes after today and after the gaps just picked, not into the weeks since the last lesson
+                $picked = $newSessions === [] ? null : max(array_map(fn (array $s): string => (string) self::normalizeDateString($s['SessionDate'] ?? null), $newSessions));
+                $appendFromDate = $appendFromDate->max(Carbon::today())->max($picked ? Carbon::parse($picked)->addDay() : Carbon::today())->startOfDay();
+            }
             $validWeekdays = array_map(
                 fn (array $slot): int => self::isoWeekday((int) $slot['weekday']),
                 $slots
@@ -636,16 +650,22 @@ class ContractSessionSchedule
             if ($appendGuard >= 14) {
                 return;
             }
-            $newSessions = self::buildSessionsForCount(
+            $newSessions = array_merge($newSessions, self::buildSessionsForCount(
                 $classId,
                 $appendFromDate->toDateString(),
-                $newCount - $currentCount,
+                $missing + ($hasHistory ? count($slots) : 0), // spares: each of today's slots may already be over (dropped just below)
                 $slots,
                 $globalDur
-            );
+            ));
         }
 
-        $now = Carbon::now();
+        if ($hasHistory) { // today's slot may already be over
+            $newSessions = array_values(array_filter($newSessions, static fn (array $s): bool => !self::sessionEndedByEndTime(
+                (string) ($s['SessionDate'] ?? ''), (string) ($s['EndTime'] ?? '18:00:00'), $now)));
+            if ($quotaShortfall > 0) {
+                $newSessions = array_slice($newSessions, 0, $quotaShortfall);
+            }
+        }
         // Shared pool: auto-fill never pre-plans past what was bought; a director can still add by hand.
         $futureCap ??= self::sharedPoolUnplanned($studentClass);
         if ($futureCap !== null) {

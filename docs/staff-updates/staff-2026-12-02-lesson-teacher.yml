@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-02-lesson-teacher
+    published_at: "2026-12-02"
+    audiences:
+      - director
+    importance: digest
+    title: 單堂檢視顯示代課老師
+    summary: 課程管理打開某一堂時，老師欄改成顯示那堂實際上課的老師，代課的堂次不再寫成原本的老師。
+    items:
+      - category: fixed
+        text: 單堂檢視的老師欄顯示實際上課的老師；代課的堂次會寫代課老師。
+    source_refs:
+      - "changelog:2026-12-02:lesson-teacher"

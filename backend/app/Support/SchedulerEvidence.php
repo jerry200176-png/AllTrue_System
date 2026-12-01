@@ -39,6 +39,7 @@ final class SchedulerEvidence
         'seat_held_by_finished_contract',
         'monthly_period_billed_twice', 'monthly_lessons_without_bill',
         'lesson_before_start_unbilled', 'lesson_uncovered_in_billed_month',
+        'backfilled_past_lesson_unmarked',
     ];
     public const BUG_CONDITION_STATES = [
         'FIXED-OK', 'BASELINE-PENDING', 'REGRESSED', 'WITHIN-BASELINE', 'OPEN-CLEARED', 'OPEN', 'INCOMPLETE',

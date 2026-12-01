@@ -320,6 +320,20 @@ class VerifyBugReproductions extends Command
                               OR EXISTS (SELECT 1 FROM InvoiceItem ii JOIN Invoice i ON i.id = ii.InvoiceID WHERE {$liveBill} AND {$ownLine}
                                 AND DATE(ii.PeriodStart) <= LAST_DAY(cs.SessionDate) AND DATE(ii.PeriodEnd) >= DATE_FORMAT(cs.SessionDate, '%Y-%m-01')))",
             ],
+            [
+                // in-app #619 (#5803): a raise of a package total or lesson count filled the empty past weekly slots of a course
+                // that already had lessons as `completed` lessons nobody took (a payable status; they also make the course look
+                // full). #5821 stops new ones; this counts the rows still there and unmarked. A course created with a past start
+                // date back-fills on purpose (#4757): there no lesson row is older than the batch. Observe-only.
+                'key' => 'backfilled_past_lesson_unmarked',
+                'label' => 'Completed lessons the system back-filled into the past of a course that already had lessons, still unmarked',
+                'issue' => '#5803', 'enforced' => false,
+                'sql' => "SELECT COUNT(*) AS c FROM ClassSession cs
+                          WHERE cs.Status = 'completed' AND cs.Note = '系統補建堂次（增加已購堂數）'
+                            AND cs.updated_at = cs.created_at AND DATE(cs.created_at) > DATE(cs.SessionDate)
+                            AND EXISTS (SELECT 1 FROM ClassSession o WHERE o.StudentClassID = cs.StudentClassID AND o.id <> cs.id
+                                        AND o.created_at < DATE_SUB(cs.created_at, INTERVAL 60 SECOND))",
+            ],
         ];
     }
 

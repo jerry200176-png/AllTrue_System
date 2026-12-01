@@ -546,7 +546,7 @@ async function confirmDeleteRound() {
     if (/需填寫原因/.test(e.message || '') && !deleteNeedsReason.value) {
       deleteNeedsReason.value = true;
       deleteError.value = '';
-      setTimeout(() => document.getElementById('exam-delete-reason')?.focus(), 100);
+      nextTick(() => document.getElementById('exam-delete-reason')?.focus()); // no timer: it outlived the page (and the test's DOM)
     } else {
       deleteError.value = e.message || '刪除失敗';
     }

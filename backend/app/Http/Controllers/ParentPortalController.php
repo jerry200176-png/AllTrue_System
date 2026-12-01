@@ -701,8 +701,11 @@ class ParentPortalController extends Controller
                 ->whereIn('StudentClassID', $classIds)
                 ->where('Status', 'approved');
             $lrTotal = $lrQuery->count();
+            // In-app #625: by lesson date, not by when it was approved; a batch approval shuffled the parent's list.
             $recordsRaw = $lrQuery
-                ->orderBy('ApprovedAt', 'desc')
+                ->orderBy('SessionDate', 'desc')
+                ->orderBy('StartTime', 'desc')
+                ->orderBy('id', 'desc')
                 ->skip(($lrPage - 1) * $lrPerPage)
                 ->take($lrPerPage)
                 ->get();

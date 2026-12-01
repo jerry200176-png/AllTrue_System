@@ -35,6 +35,7 @@
  * @property {string|null} [contractRateUnit]
  * @property {string} [subject]
  * @property {string} [subjectName]
+ * @property {boolean} [slotOnly] session-dates slot: date/time/status only, no teacher or record fields
  */
 
 import { trackedFetch as fetch } from './loadingBar.js';
@@ -309,7 +310,10 @@ export function mergeSessionViewModels(existing = [], incoming = []) {
       snapshots.push(vm);
       continue;
     }
+    // in-app #626: a bare session-dates slot must not wipe the full row's teacher / record fields.
+    if (vm.slotOnly && !snapshots[index].slotOnly) continue;
     const latest = { ...snapshots[index], ...vm };
+    if (!vm.slotOnly) delete latest.slotOnly;
     // Calendar caches also carry legacy aliases; keep them on the same slot.
     snapshots[index] = 'session_date' in latest || 'start_time' in latest || 'end_time' in latest
       ? sessionViewModelWithLegacyFields(latest)
@@ -421,7 +425,7 @@ export function normalizeSessionDatesPayload(json) {
     if (entry && typeof entry === 'object' && (Array.isArray(entry.materialized) || Array.isArray(entry.projected))) {
       for (const raw of entry.materialized || []) {
         const vm = sessionViewModelFromSessionDatesSlot(raw, Number(key));
-        if (vm && !vm.isProjected) rows.push(vm);
+        if (vm && !vm.isProjected) rows.push({ ...vm, slotOnly: true });
       }
       for (const raw of entry.projected || []) {
         const vm = sessionViewModelFromSessionDatesSlot(raw, Number(key));
