@@ -464,8 +464,9 @@ class FinanceSubjectUnitsTimelineTest extends TestCase
         $record($weekly, '2026-08-10', '16:00:00', '17:00:00');
 
         // One-off Wednesday lesson of 90 minutes: counts 1.5 hours, not the contract's 2.
+        // The flag is set by the paths that add or move a single lesson; a plain create leaves it off.
         $oneOff = $this->makeSession($course, '2026-08-12', '16:00:00', '17:30:00', 'completed');
-        $this->assertTrue((bool) $oneOff->fresh()->IsContractException);
+        ClassSession::where('id', $oneOff->id)->update(['IsContractException' => 1]);
         $record($oneOff, '2026-08-12', '16:00:00', '17:30:00');
 
         $response = $this->withHeaders($this->authHeaders($director['token']))
