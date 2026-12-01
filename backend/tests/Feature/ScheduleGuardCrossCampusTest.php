@@ -386,8 +386,9 @@ class ScheduleGuardCrossCampusTest extends TestCase
 
         $this->withHeaders(['Authorization' => 'Bearer ' . $token])
             ->putJson("/api/v1/student-classes/{$c2->ID}", [
-                'schedule_slots' => [['day_of_week' => 1, 'start_time' => '18:00', 'duration_minutes' => 120]],
-                'session_duration' => 120,
+                'days_of_week' => [1], 'start_time' => '18:00',
+                'day_time_slots' => [['day' => 1, 'start_time' => '18:00']],
+                'duration_hours' => 2,
             ])
             ->assertOk();
         $this->assertSame(2, $c1->fresh()->teachingCampusId());
@@ -487,6 +488,48 @@ class ScheduleGuardCrossCampusTest extends TestCase
             'start_time' => '10:00', 'end_time' => '12:00', 'class_type' => 'one_on_one',
         ]);
         $this->assertNotEmpty($conflictsAfterUnpair, 'Existing teaching_campus_id schedule occupancy must remain enforced even after partnership is removed');
+
+        // 5) Clearing teaching_campus_id (back to billing campus 1) together with weekly slot must validate
+        //    against the requested campus (1), catching a cross-campus conflict with teacher's campus-2 lesson.
+        \App\Models\SystemSetting::set(\App\Support\TeachingCampus::SETTING_KEY, json_encode([[1, 2]]));
+        $moveTeacher = $this->teacher('move-back@example.com');
+        $stayAt2 = $this->course($moveTeacher, 1, '留中平秘密生', 'one_on_three', ['teaching_campus_id' => 2, 'week' => 3, 'time' => '18:00']);
+        $moveBack = $this->course($moveTeacher, 1, '回新莊生', 'one_on_three', ['teaching_campus_id' => 2, 'week' => 3, 'time' => '18:00']);
+        $this->withHeaders(['Authorization' => 'Bearer ' . $token])
+            ->putJson("/api/v1/student-classes/{$moveBack->ID}", [
+                'teaching_campus_id' => null,
+                'days_of_week' => [3], 'start_time' => '18:00',
+                'day_time_slots' => [['day' => 3, 'start_time' => '18:00']],
+                'duration_hours' => 2,
+            ])
+            ->assertStatus(409);
+
+        // 6) Campus-2-only director hitting a capacity conflict involving campus-1 partner students taught at campus 2
+        //    must have campus-1 student/course identifiers redacted in the 409 overlap payload.
+        $dir2 = User::create([
+            'LoginName' => 'dir2-redact@example.com', 'PSW' => 'x', 'Name' => '中平獨管主任', 'type' => 'A',
+            'phone' => '0912345689', 'MustChangePassword' => false,
+        ]);
+        UserCampus::create(['UserID' => $dir2->id, 'CampusID' => 2, 'Admin' => 1, 'Approved' => 1]);
+        $token2 = bin2hex(random_bytes(16));
+        \App\Models\AuthToken::create(['user_id' => $dir2->id, 'token' => $token2, 'expires_at' => now()->addDay()]);
+        $capTeacher = $this->teacher('cap-redact@example.com');
+        $partnerSecret = $this->course($capTeacher, 1, '新莊機密學生', 'one_on_one', ['teaching_campus_id' => 2, 'week' => 4, 'time' => '18:00']);
+        $localC2 = $this->course($capTeacher, 2, '中平本生', 'one_on_one', ['week' => 5, 'time' => '18:00']);
+        $conflictRes = $this->withHeaders(['Authorization' => 'Bearer ' . $token2])
+            ->putJson("/api/v1/student-classes/{$localC2->ID}", [
+                'days_of_week' => [4], 'start_time' => '18:00',
+                'day_time_slots' => [['day' => 4, 'start_time' => '18:00']],
+                'duration_hours' => 2,
+            ])
+            ->assertStatus(409);
+        $rawBody = $conflictRes->getContent();
+        $this->assertStringNotContainsString('新莊機密學生', $rawBody);
+        $overlap = $conflictRes->json('conflicts.0.overlap_details.0');
+        $this->assertSame('合作分校學生', $overlap['student_name'] ?? null);
+        $this->assertSame(0, $overlap['student_id'] ?? null);
+        $this->assertSame(0, $overlap['course_id'] ?? null);
+        $this->assertNotSame($partnerSecret->ID, $overlap['course_id'] ?? null);
     }
 
     private function lesson(StudentClass $course, string $date, string $start, string $end, string $status = 'scheduled'): void

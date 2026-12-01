@@ -2004,7 +2004,7 @@ class StudentClassController extends Controller
                 $oldHoldsSeat = (int) ($studentClass->getAttribute('Stop') ?? 0) === 0
                     && ($oldMode === null || $oldMode !== 'count' || $oldRemaining === null || (int) $oldRemaining > 0);
                 $addsNoLoad = $oldHoldsSeat
-                    && !$trialTargetChanged
+                    && !$trialTargetChanged && !$teachingCampusChanged
                     && $newTeacherId === $oldTeacherSnapshot
                     && $newClassType === $oldClassType
                     && $newRoomId === $oldRoomId
@@ -2018,7 +2018,7 @@ class StudentClassController extends Controller
                     'class_type' => $newClassType,
                     'trial_target_class_type' => $newTrialTarget,
                     'room_id' => $newRoomId,
-                    'branch_id' => $candidate->teachingCampusId(),
+                    'branch_id' => $effectiveTeachingCampusId,
                     'slots' => $recurringSlots,
                     'exclude_student_class_id' => (int) $studentClass->getAttribute('ID'),
                     'exclude_student_id' => (int) ($studentClass->getAttribute('StudentID') ?? 0) ?: null,
@@ -2061,7 +2061,7 @@ class StudentClassController extends Controller
                     $futureSessions,
                     $newClassType,
                     $newRoomId,
-                    $studentClass->teachingCampusId(),
+                    $effectiveTeachingCampusId,
                     (int) $studentClass->getAttribute('ID'),
                     (int) ($studentClass->getAttribute('StudentID') ?? 0) ?: null
                 );

@@ -2105,6 +2105,8 @@ class ScheduleGuardService
 
         $details = [];
         $seen = [];
+        $authCids = app()->bound('request') && request()->attributes->get('auth_role') !== 'super_admin' ? array_map('intval', (array) request()->attributes->get('auth_campus_ids', [])) : [];
+        $studentCampusMap = ($authCids && $studentIds) ? DB::table('Student')->whereIn('id', $studentIds)->pluck('CampusID', 'id')->all() : [];
         foreach ($entries as $entry) {
             $studentId = (int) ($entry['student_id'] ?? 0);
             $courseId = (int) ($entry['course_id'] ?? $entry['source_id'] ?? 0);
@@ -2149,6 +2151,7 @@ class ScheduleGuardService
                 'course_end_date' => $isTemplate && $meta && $meta->EndDate && trim((string) ($meta->ScheduleMode ?? '')) === 'date'
                     ? substr((string) $meta->EndDate, 0, 10) : null,
             ];
+            if ($authCids && $studentId > 0 && !in_array((int) ($studentCampusMap[$studentId] ?? 0), $authCids, true)) { $details[array_key_last($details)] = array_merge($details[array_key_last($details)], ['source_id' => 0, 'course_id' => 0, 'student_id' => 0, 'student_name' => '合作分校學生', 'subject_name' => '', 'course_period' => '', 'course_end_date' => null]); }
         }
 
         return $details;
