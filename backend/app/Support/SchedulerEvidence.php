@@ -350,6 +350,9 @@ final class SchedulerEvidence
         if (isset($parsed['actionable'])) {
             return (int) $parsed['actionable'];
         }
+        if (isset($parsed['total_findings'])) {
+            return (int) $parsed['total_findings'];
+        }
         if ($job === 'ops-business-digest' && isset($parsed['revenue_at_risk_sessions'])) {
             return (int) $parsed['revenue_at_risk_sessions'];
         }
@@ -600,6 +603,21 @@ final class SchedulerEvidence
                 'scheduler_status' => $decoded['status'],
                 'season_year' => isset($decoded['season_year']) ? (int) $decoded['season_year'] : null,
                 'actionable' => $actionable,
+            ];
+        }
+
+        if ($job === 'teaching-campus-audit') {
+            $decoded = json_decode(trim($output), true);
+            if (!is_array($decoded) || !isset($decoded['total_findings']) || !is_numeric($decoded['total_findings'])) {
+                return null;
+            }
+            return [
+                'ok' => (bool) ($decoded['ok'] ?? ((int) $decoded['total_findings'] === 0)),
+                'total_findings' => (int) $decoded['total_findings'],
+                'unpartnered_courses' => (int) ($decoded['unpartnered_courses']['count'] ?? 0),
+                'room_campus_mismatch' => (int) ($decoded['room_campus_mismatch']['count'] ?? 0),
+                'teacher_unbound_at_teaching_campus' => (int) ($decoded['teacher_unbound_at_teaching_campus']['count'] ?? 0),
+                'double_payroll_sessions' => (int) ($decoded['double_payroll_sessions']['count'] ?? 0),
             ];
         }
 
