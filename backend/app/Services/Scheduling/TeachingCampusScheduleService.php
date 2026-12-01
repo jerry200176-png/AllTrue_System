@@ -23,8 +23,7 @@ final class TeachingCampusScheduleService
     public function teacherIdsForTransfer(StudentClass $course, array $patch): array
     {
         $today = Carbon::today()->toDateString();
-        $scheduled = DB::table('schedules')->where('student_course_id', $course->getKey())
-            ->where('status', 'scheduled')->where('schedule_date', '>=', $today)->distinct()->pluck('teacher_id');
+        $scheduled = SubstituteScheduleService::scheduledTeacherIdsSince((int) $course->getKey(), $today);
         $recorded = DB::table('LearningRecord as lr')->join('ClassSession as cs', 'cs.id', '=', 'lr.ClassSessionID')
             ->where('cs.StudentClassID', $course->getKey())->where('cs.SessionDate', '>=', $today)
             ->whereNull('lr.VoidedAt')->distinct()->pluck('lr.TeacherID');
@@ -39,15 +38,11 @@ final class TeachingCampusScheduleService
         $now = Carbon::now();
         $campusId = $course->teachingCampusId();
         $courseId = (int) $course->getKey();
-        $schedules = DB::table('schedules')->where('student_course_id', $courseId);
-        $this->upcoming($schedules, 'schedule_date', 'start_time', $now);
 
         $sessions = DB::table('ClassSession')->where('StudentClassID', $courseId)->where('Status', 'scheduled');
         $this->upcoming($sessions, 'SessionDate', 'StartTime', $now);
         $rows = $sessions->get(['SessionDate as date', 'StartTime as start_time', 'EndTime as end_time']);
-        $extras = $schedules->where('status', 'scheduled')
-            ->get(['student_course_id', 'schedule_date', 'start_time', 'end_time', 'teacher_id'])
-            ->groupBy('schedule_date')->map(fn ($g) => $g->values()->all())->all();
+        $extras = SubstituteScheduleService::upcomingScheduledRowsByDate($courseId, $now);
         foreach ($this->exceptions->rejectStaleBatch($extras) as $day => $live) {
             foreach ($live as $row) {
                 $row->date = $day;

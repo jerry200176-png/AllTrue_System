@@ -47,6 +47,25 @@ class SubstituteScheduleService
             ->where('leave_anchor.status', 'leave')->when($lock, fn ($q) => $q->sharedLock()));
     }
 
+    /** @return \Illuminate\Support\Collection<int, mixed> */
+    public static function scheduledTeacherIdsSince(int $courseId, string $sinceYmd): \Illuminate\Support\Collection
+    {
+        return DB::table('schedules')->where('student_course_id', $courseId)
+            ->where('status', 'scheduled')->where('schedule_date', '>=', $sinceYmd)->distinct()->pluck('teacher_id');
+    }
+
+    /** @return array<string, list<object>> */
+    public static function upcomingScheduledRowsByDate(int $courseId, Carbon $now): array
+    {
+        $today = $now->toDateString();
+
+        return DB::table('schedules')->where('student_course_id', $courseId)->where('status', 'scheduled')
+            ->where(fn ($q) => $q->where('schedule_date', '>', $today)
+                ->orWhere(fn ($q) => $q->where('schedule_date', $today)->where('start_time', '>=', $now->toTimeString())))
+            ->get(['student_course_id', 'schedule_date', 'start_time', 'end_time', 'teacher_id'])
+            ->groupBy('schedule_date')->map(fn ($g) => $g->values()->all())->all();
+    }
+
     public static function resolveSubstituteUserId(int $studentClassId, $sessionDate, ?string $startTime = null): ?int
     {
         if ($studentClassId <= 0) {
