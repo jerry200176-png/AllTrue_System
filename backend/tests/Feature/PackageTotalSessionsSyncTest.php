@@ -261,10 +261,14 @@ class PackageTotalSessionsSyncTest extends TestCase
         foreach ($members as $m) {
             $m->refresh();
             $this->assertEquals(7, (int) $m->SessionCount);
-            $activeCount = ClassSession::where('StudentClassID', $m->ID)
-                ->whereNotIn('Status', ['cancelled', 'leave', 'leave_adjusted'])
-                ->count();
-            $this->assertEquals(7, $activeCount, 'all three subjects extended');
+            // in-app #619 (#5803): the raise used to reach 7 rows per subject by filling the empty past weeks as `completed`
+            // lessons nobody took (21 lessons on a pool of 7). Past weeks stay empty now; what is added is future, and the
+            // shared pool caps it, so a subject keeps its 4 rows and gets at most 3 more.
+            $rows = ClassSession::where('StudentClassID', $m->ID)->whereNotIn('Status', ['cancelled', 'leave', 'leave_adjusted'])->get();
+            $this->assertSame(0, $rows->where('Status', 'completed')->count(), 'no lesson is back-filled into the past');
+            $this->assertGreaterThanOrEqual(4, $rows->count());
+            $this->assertLessThanOrEqual(7, $rows->count());
+            $this->assertSame(0, $rows->filter(fn ($r) => (string) $r->Note === '系統補建堂次（增加已購堂數）')->count());
         }
     }
 
