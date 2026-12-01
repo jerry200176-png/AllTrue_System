@@ -590,6 +590,82 @@ class TeachingCampusPartnerTest extends TestCase
         $this->assertSame(self::PARTNER, (int) DB::table('StudentClass')->where('ID', $convertedId)->value('teaching_campus_id'));
     }
 
+    public function test_multi_subject_package_rejects_cross_campus_clash_on_shared_off_pattern_opening_date(): void
+    {
+        DB::table('Subject')->insertOrIgnore([
+            ['id' => 1, 'Subject_Name' => 'Math', 'School_id' => 1, 'Grade_no' => 1],
+            ['id' => 2, 'Subject_Name' => 'English', 'School_id' => 1, 'Grade_no' => 1],
+        ]);
+        $studentId = $this->studentAt(self::BILLING);
+        $openingFriday = Carbon::today()->addDays(7)->next(Carbon::FRIDAY)->toDateString();
+
+        // Different teachers & different weekly weekdays (Mon vs Wed) in a group package, but shared off-pattern
+        // Friday opening date with overlapping times across home (BILLING) and partner (PARTNER) campuses -> 409 + rollback.
+        $res = $this->auth($this->directorToken)->postJson('/api/v1/course-packages/create-multi-subject', [
+            'student_id' => $studentId, 'branch_id' => self::BILLING, 'name' => '跨校首堂撞期方案',
+            'total_sessions' => 4, 'rate' => 500, 'class_type' => 'one_on_three',
+            'subjects' => [
+                ['subject_id' => 1, 'teacher_id' => $this->homeTeacherId, 'duration_hours' => 2,
+                    'days_of_week' => [1], 'start_time' => '16:00', 'start_date' => $openingFriday],
+                ['subject_id' => 2, 'teacher_id' => $this->partnerTeacherId, 'teaching_campus_id' => self::PARTNER,
+                    'duration_hours' => 2, 'days_of_week' => [3], 'start_time' => '17:00', 'start_date' => $openingFriday],
+            ],
+        ]);
+        $this->assertSame(409, $res->status(), $res->getContent());
+        $res->assertJsonPath('conflicts.0.type', 'cross_campus')
+            ->assertJsonPath('conflicts.0.schedule_date', $openingFriday);
+        $this->assertSame(0, StudentClass::where('StudentID', $studentId)->count());
+        $this->assertSame(0, DB::table('course_packages')->where('student_id', $studentId)->count());
+
+        // Non-overlapping times on the same off-pattern opening date succeed.
+        $this->auth($this->directorToken)->postJson('/api/v1/course-packages/create-multi-subject', [
+            'student_id' => $studentId, 'branch_id' => self::BILLING, 'name' => '跨校錯開方案',
+            'total_sessions' => 4, 'rate' => 500, 'class_type' => 'one_on_three',
+            'subjects' => [
+                ['subject_id' => 1, 'teacher_id' => $this->homeTeacherId, 'duration_hours' => 2,
+                    'days_of_week' => [1], 'start_time' => '14:00', 'start_date' => $openingFriday],
+                ['subject_id' => 2, 'teacher_id' => $this->partnerTeacherId, 'teaching_campus_id' => self::PARTNER,
+                    'duration_hours' => 2, 'days_of_week' => [3], 'start_time' => '16:00', 'start_date' => $openingFriday],
+            ],
+        ])->assertCreated();
+    }
+
+    public function test_force_partial_rebuild_still_rejects_teacher_conflict_on_locked_regular_session(): void
+    {
+        $monday = Carbon::today()->addDays(7)->next(Carbon::MONDAY)->toDateString();
+        $moving = $this->course($this->homeTeacherId);
+        $moving->forceFill(['week' => 1, 'time' => '15:00', 'duration1' => 120])->save();
+        $lockedSessionId = (int) DB::table('ClassSession')->insertGetId([
+            'StudentClassID' => $moving->ID, 'SessionDate' => $monday,
+            'StartTime' => '15:00:00', 'EndTime' => '17:00:00', 'Status' => 'scheduled',
+            'IsContractException' => 0,
+        ]);
+        // Reference the regular Monday session in StudentSignIn so lockedClassSessionIds() pins it in place.
+        \App\Models\StudentSignIn::create([
+            'StudentID' => $moving->StudentID, 'StudentClassID' => $moving->ID,
+            'ClassSessionID' => $lockedSessionId, 'SignInDT' => now(),
+            'Status' => 'present', 'MDT' => now(),
+        ]);
+
+        // New teacher is free on Tuesday, but already booked on Monday 15:00 at the same campus.
+        $occupied = $this->course($this->dualTeacherId);
+        DB::table('ClassSession')->insert([
+            'StudentClassID' => $occupied->ID, 'SessionDate' => $monday,
+            'StartTime' => '15:00:00', 'EndTime' => '17:00:00', 'Status' => 'scheduled',
+        ]);
+
+        $this->update($moving, [
+            'teacher_id' => $this->dualTeacherId,
+            'days_of_week' => [2], 'start_time' => '15:00',
+            'day_time_slots' => [['day' => 2, 'start_time' => '15:00']],
+            'duration_hours' => 2, 'force_partial_rebuild' => true,
+        ])->assertConflict()->assertJsonPath('code', 'teacher_schedule_conflict');
+        $this->assertSame($this->homeTeacherId, (int) $moving->fresh()->TeacherID);
+        $this->assertDatabaseHas('ClassSession', [
+            'id' => $lockedSessionId, 'SessionDate' => $monday, 'StartTime' => '15:00:00', 'Status' => 'scheduled',
+        ]);
+    }
+
     // ── helpers ──
 
     private function create(array $over)

@@ -381,7 +381,15 @@ class CoursePackageController extends Controller
             $usesPartnerCampus = collect($data['subjects'])->contains(fn ($subject) =>
                 !empty($subject['teaching_campus_id']) && (int) $subject['teaching_campus_id'] !== $branchId);
             $locationMembers = [];
+            $memberCampuses = [];
             $packageSlots = [];
+            $packageOpenings = [];
+            $rejectCrossCampus = static function (string $date, int $campusId): never {
+                $message = '同一位學生的方案科目不能在同一時段排在兩個分校。';
+                throw new HttpResponseException(response()->json(['message' => $message,
+                    'conflicts' => [['type' => 'cross_campus', 'message' => $message,
+                        'schedule_date' => $date, 'campus_id' => $campusId]]], 409));
+            };
             $scController = app(\App\Services\Scheduling\ContractSessionSchedule::class);
             $materializer = app(ClassSessionMaterializationService::class);
 
@@ -463,13 +471,44 @@ class CoursePackageController extends Controller
                                 $first->addWeek();
                             }
                             if (!$isMonthly || !$pkgEndDate || $first->toDateString() <= $pkgEndDate) {
-                                $message = '同一位學生的方案科目不能在同一時段排在兩個分校。';
-                                throw new HttpResponseException(response()->json(['message' => $message,
-                                    'conflicts' => [['type' => 'cross_campus', 'message' => $message,
-                                        'schedule_date' => $first->toDateString(), 'campus_id' => $prior['campus']]]], 409));
+                                $rejectCrossCampus($first->toDateString(), $prior['campus']);
+                            }
+                        }
+                        foreach ($packageOpenings as $openDate => $priors) {
+                            if ($openDate < $startDate || Carbon::parse($openDate)->dayOfWeekIso !== $slot['day_of_week']
+                                || ($isMonthly && $pkgEndDate && $openDate > $pkgEndDate)) {
+                                continue;
+                            }
+                            foreach ($priors as $prior) {
+                                if ($location !== $prior['campus'] && $slot['start_time'] < $prior['end_time']
+                                    && $slot['end_time'] > $prior['start_time']) {
+                                    $rejectCrossCampus($openDate, $prior['campus']);
+                                }
                             }
                         }
                         $packageSlots[$slot['day_of_week']][] = $slot + ['campus' => $location, 'start_date' => $startDate];
+                    }
+                    if (!$isMonthly && $startDate >= Carbon::today()->toDateString()) {
+                        $openDow = Carbon::parse($startDate)->dayOfWeekIso;
+                        $openSlots = array_values(array_filter($slots, fn ($s) => $s['day_of_week'] === $openDow)) ?: [$slots[0]];
+                        foreach ($openSlots as $open) {
+                            if ($startDate === Carbon::today()->toDateString() && $open['end_time'] <= Carbon::now()->format('H:i')) {
+                                continue;
+                            }
+                            foreach ($packageOpenings[$startDate] ?? [] as $prior) {
+                                if ($location !== $prior['campus'] && $open['start_time'] < $prior['end_time']
+                                    && $open['end_time'] > $prior['start_time']) {
+                                    $rejectCrossCampus($startDate, $prior['campus']);
+                                }
+                            }
+                            foreach ($packageSlots[$openDow] ?? [] as $prior) {
+                                if ($location !== $prior['campus'] && $prior['start_date'] <= $startDate
+                                    && $open['start_time'] < $prior['end_time'] && $open['end_time'] > $prior['start_time']) {
+                                    $rejectCrossCampus($startDate, $prior['campus']);
+                                }
+                            }
+                            $packageOpenings[$startDate][] = $open + ['campus' => $location];
+                        }
                     }
                     $guard = app(ScheduleGuardService::class);
                     if ($teachingCampus || $roomId || $hostsPartnerCourses) {
@@ -540,6 +579,7 @@ class CoursePackageController extends Controller
 
                 $sc = new StudentClass($createPayload);
                 $sc->forceFill(['teaching_campus_id' => $teachingCampus])->save();
+                $memberCampuses[(int) $sc->ID] = $location;
 
                 if ($teachingCampus || $roomId || $hostsPartnerCourses) {
                     $locationMembers[] = $sc;
@@ -620,6 +660,27 @@ class CoursePackageController extends Controller
 
             if ($poolMembers !== []) {
                 $scController->fillSharedPool($pkg->fresh(), $poolMembers, $totalSessions);
+            }
+            if (count(array_unique($memberCampuses)) > 1) {
+                $now = Carbon::now();
+                $byDate = [];
+                $materialized = ClassSession::whereIn('StudentClassID', array_keys($memberCampuses))
+                    ->where('Status', 'scheduled')
+                    ->where(fn ($q) => $q->where('SessionDate', '>', $now->toDateString())
+                        ->orWhere(fn ($q) => $q->where('SessionDate', $now->toDateString())->where('EndTime', '>', $now->toTimeString())))
+                    ->toBase()->get(['StudentClassID', 'SessionDate', 'StartTime', 'EndTime']);
+                foreach ($materialized as $session) {
+                    $d = substr((string) $session->SessionDate, 0, 10);
+                    $st = substr((string) $session->StartTime, 0, 5);
+                    $et = substr((string) $session->EndTime, 0, 5);
+                    $campus = $memberCampuses[(int) $session->StudentClassID];
+                    foreach ($byDate[$d] ?? [] as $prior) {
+                        if ($prior['campus'] !== $campus && $st < $prior['end'] && $et > $prior['start']) {
+                            $rejectCrossCampus($d, $prior['campus']);
+                        }
+                    }
+                    $byDate[$d][] = ['campus' => $campus, 'start' => $st, 'end' => $et];
+                }
             }
             foreach ($locationMembers as $course) {
                 $now = Carbon::now();

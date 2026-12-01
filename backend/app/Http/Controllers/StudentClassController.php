@@ -2136,11 +2136,17 @@ class StudentClassController extends Controller
                 }
             }
             if ($newTeacherId !== $oldTeacherSnapshot || $teachingCampusChanged) {
+                $willForcePartialRebuild = $request->boolean('force_partial_rebuild', false)
+                    && (string) ($mapped['scheduling_policy'] ?? $studentClass->getAttribute('scheduling_policy') ?? 'auto_recurrence') !== ManualSessionBookingService::POLICY;
+                $lockedIds = $willForcePartialRebuild && $scheduleFieldsPresent && $recurringWeekdays !== []
+                    ? array_keys(ContractSessionSchedule::lockedClassSessionIds((int) $studentClass->getAttribute('ID')))
+                    : [];
                 $futureSessions = DB::table('ClassSession')->where('StudentClassID', (int) $studentClass->getAttribute('ID'))
                     ->where('Status', 'scheduled')
                     ->whereDate('SessionDate', '>=', Carbon::today()->toDateString())
-                    ->when($scheduleFieldsPresent && $recurringWeekdays !== [], fn ($q) => $request->boolean('force_partial_rebuild', false)
-                        ? $q->where('IsContractException', 1)
+                    ->when($scheduleFieldsPresent && $recurringWeekdays !== [], fn ($q) => $willForcePartialRebuild
+                        ? $q->where(fn ($sub) => $sub->where('IsContractException', 1)
+                            ->when($lockedIds !== [], fn ($lockedQuery) => $lockedQuery->orWhereIn('id', $lockedIds)))
                         : $q->where(fn ($sub) => $sub->where('IsContractException', 1)->orWhereNotIn(DB::raw('WEEKDAY(SessionDate) + 1'), $recurringWeekdays)))
                     ->get(['SessionDate', 'StartTime', 'EndTime'])
                     ->map(fn ($session) => [
@@ -2417,6 +2423,22 @@ class StudentClassController extends Controller
                     $durationMinutes,
                     $previousScheduleSlots
                 );
+                if ($newTeacherId !== $oldTeacherSnapshot) {
+                    $remaining = DB::table('ClassSession')->where('StudentClassID', (int) $studentClass->ID)
+                        ->where('Status', 'scheduled')->whereDate('SessionDate', '>=', Carbon::today()->toDateString())
+                        ->get(['SessionDate', 'StartTime', 'EndTime'])->map(fn ($s) => (array) $s)->all();
+                    if ($postSyncConflicts = $this->detectTeacherConflicts(
+                        $newTeacherId, $remaining, $newClassType, $newRoomId, $effectiveTeachingCampusId,
+                        (int) $studentClass->ID, (int) ($studentClass->StudentID ?? 0) ?: null
+                    )) {
+                        throw new \Illuminate\Http\Exceptions\HttpResponseException(response()->json([
+                            'message' => $postSyncConflicts[0]['message'] ?? '更換的新老師在該時段已有其他課程或已達人數上限',
+                            'code' => 'teacher_schedule_conflict',
+                            'conflicts' => $postSyncConflicts,
+                            'suggested_actions' => $postSyncConflicts[0]['suggested_actions'] ?? [],
+                        ], 409));
+                    }
+                }
                 $finishCourseEdit(); // after the sync: it may remap lessons into the new dates
                 return [null, null, response()->json(array_merge($studentClass->fresh()->toArray(), [
                     'session_sync' => [
