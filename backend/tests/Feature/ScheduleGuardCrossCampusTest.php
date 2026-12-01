@@ -663,6 +663,24 @@ class ScheduleGuardCrossCampusTest extends TestCase
             collect($pkgGen->json('data.candidates') ?? [])->firstWhere('start_time', '09:00'),
             'Cross-campus sibling package lesson at 09:00 must be excluded from makeup candidates'
         );
+
+        // 11) Weekly course with a retained exception ClassSession on another day: changing teacher_id + teaching_campus_id
+        //     must still validate that retained exception against the new teacher at the requested teaching campus (409).
+        $excTeacher = $this->teacher('exc-retained@example.com');
+        $excDay = Carbon::today()->next('Tuesday')->addWeek()->toDateString();
+        $excBlocker = $this->course($excTeacher, 2, '中平週二生', 'one_on_one');
+        $this->lesson($excBlocker, $excDay, '15:00', '17:00');
+        $weeklyWithExc = $this->course($teacher, 1, '週一含例外生', 'one_on_one', ['week' => 1, 'time' => '18:00']);
+        ClassSession::create([
+            'StudentClassID' => $weeklyWithExc->ID, 'SessionDate' => $excDay,
+            'StartTime' => '15:00:00', 'EndTime' => '17:00:00', 'Status' => 'scheduled', 'IsContractException' => 1,
+        ]);
+        $this->withHeaders(['Authorization' => 'Bearer ' . $token])
+            ->putJson("/api/v1/student-classes/{$weeklyWithExc->ID}", [
+                'teacher_id' => $excTeacher,
+                'teaching_campus_id' => 2,
+            ])
+            ->assertStatus(409);
     }
 
     private function lesson(StudentClass $course, string $date, string $start, string $end, string $status = 'scheduled'): void

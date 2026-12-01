@@ -1969,7 +1969,7 @@ class StudentClassController extends Controller
         $trialTargetChanged = $newClassType === 'trial' && $newTrialTarget !== $oldTrialTarget;
 
         if ($newTeacherId > 0 && $studentCampusId > 0) {
-            $ranRecurring = false;
+            $recurringWeekdays = [];
             if ($scheduleFieldsPresent || $trialTargetChanged || $teachingCampusChanged) {
                 $candidate = clone $studentClass;
                 $candidate->fill($mapped);
@@ -1991,7 +1991,7 @@ class StudentClassController extends Controller
                         'end_time' => $end,
                     ];
                 }
-                $ranRecurring = !empty($recurringSlots);
+                $recurringWeekdays = array_values(array_unique(array_column($recurringSlots, 'day_of_week')));
                 // An edit that keeps the teacher, class type, room and weekly slots and only
                 // narrows (or keeps) the active window adds no seat, so it cannot create an
                 // over-capacity state; capacity conflicts from existing occupancy must not block
@@ -2048,10 +2048,11 @@ class StudentClassController extends Controller
                     ], 409);
                 }
             }
-            if (!$ranRecurring && ($newTeacherId !== $oldTeacherSnapshot || $teachingCampusChanged)) {
+            if ($newTeacherId !== $oldTeacherSnapshot || $teachingCampusChanged) {
                 $futureSessions = DB::table('ClassSession')->where('StudentClassID', (int) $studentClass->getAttribute('ID'))
                     ->where('Status', 'scheduled')
                     ->whereDate('SessionDate', '>=', Carbon::today()->toDateString())
+                    ->when($scheduleFieldsPresent && $recurringWeekdays !== [], fn ($q) => $q->where(fn ($sub) => $sub->where('IsContractException', 1)->orWhereNotIn(DB::raw('WEEKDAY(SessionDate) + 1'), $recurringWeekdays)))
                     ->get(['SessionDate', 'StartTime', 'EndTime'])
                     ->map(fn ($session) => [
                         'SessionDate' => $session->SessionDate,
