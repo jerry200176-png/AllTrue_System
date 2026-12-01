@@ -618,7 +618,9 @@ class ContractSessionSchedule
             }
         }
 
-        if ($currentCount < $newCount && empty($newSessions)) {
+        // With the ended gaps skipped, the contract dates may hold fewer free slots than were bought: the rest goes on the tail.
+        $missing = $quotaShortfall - count($newSessions);
+        if ($currentCount < $newCount && (empty($newSessions) || ($hasHistory && $missing > 0))) {
             // No contract gap was found; append after the last row as the legacy extension path.
             // The first item in buildSessionsForCount is intentionally allowed to be the
             // supplied start date (that is required for a course's首堂日).  That behaviour
@@ -631,8 +633,9 @@ class ContractSessionSchedule
             $appendFromDate = $lastSession
                 ? Carbon::parse($lastSession->SessionDate)->addDay()->startOfDay()
                 : Carbon::parse($startFrom)->startOfDay();
-            if ($hasHistory && $appendFromDate->lt(Carbon::today())) {
-                $appendFromDate = Carbon::today(); // the tail goes after today, not into the weeks since the last lesson
+            if ($hasHistory) { // the tail goes after today and after the gaps just picked, not into the weeks since the last lesson
+                $picked = $newSessions === [] ? null : max(array_map(fn (array $s): string => (string) self::normalizeDateString($s['SessionDate'] ?? null), $newSessions));
+                $appendFromDate = $appendFromDate->max(Carbon::today())->max($picked ? Carbon::parse($picked)->addDay() : Carbon::today())->startOfDay();
             }
             $validWeekdays = array_map(
                 fn (array $slot): int => self::isoWeekday((int) $slot['weekday']),
@@ -647,13 +650,13 @@ class ContractSessionSchedule
             if ($appendGuard >= 14) {
                 return;
             }
-            $newSessions = self::buildSessionsForCount(
+            $newSessions = array_merge($newSessions, self::buildSessionsForCount(
                 $classId,
                 $appendFromDate->toDateString(),
-                $newCount - $currentCount,
+                $missing,
                 $slots,
                 $globalDur
-            );
+            ));
         }
 
         if ($hasHistory) { // today's slot may already be over

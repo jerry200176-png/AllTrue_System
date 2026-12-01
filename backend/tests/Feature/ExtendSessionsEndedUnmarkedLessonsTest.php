@@ -77,4 +77,18 @@ class ExtendSessionsEndedUnmarkedLessonsTest extends TestCase
         $this->assertSame(['2026-11-11', '2026-11-18'], $added->map(fn ($r) => substr((string) $r->SessionDate, 0, 10))->all());
         $this->assertSame(['scheduled', 'scheduled'], $added->pluck('Status')->all());
     }
+
+    /** #5821 review: the contract dates straddle today, so the lessons the skipped past gaps would have held go on the tail. */
+    public function test_a_raise_whose_contract_dates_straddle_today_still_plans_every_bought_lesson(): void
+    {
+        $course = $this->course('2026-09-02', ['2026-09-02', '2026-09-10']);
+
+        app(ContractSessionSchedule::class)->extendSessionsIfNeeded($course, 12);
+
+        $rows = ClassSession::where('StudentClassID', $course->ID)->orderBy('SessionDate')->get();
+        $this->assertCount(12, $rows);
+        $this->assertSame(0, $rows->where('Status', 'completed')->count());
+        $this->assertSame(10, $rows->filter(fn ($r) => substr((string) $r->SessionDate, 0, 10) > '2026-11-08')->count());
+        $this->assertSame(12, $rows->map(fn ($r) => substr((string) $r->SessionDate, 0, 10))->unique()->count());
+    }
 }
