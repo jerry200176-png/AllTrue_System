@@ -8,10 +8,8 @@ use App\Models\SecurityAuditEvent;
 use App\Models\StudentClass;
 use App\Services\Scheduling\ClassSessionDeleteGuard;
 use Carbon\Carbon;
-use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
-use Illuminate\Validation\ValidationException;
 use RuntimeException;
 
 /**
@@ -20,13 +18,12 @@ use RuntimeException;
  * needs every guard of build() (untouched, created on a later day, older course history, not settled, nothing points at it, blank
  * records); any other candidate is `review`: listed, never written. Execute is pinned to the dry run by `expected_digest`, deletes
  * records then lessons through the models and writes no counter, ledger or billing value (verify checks the counters did not move).
- * Rollback re-inserts the snapshot in request; a later undo is a new reviewed operation reading the stored snapshot (runbook).
+ * No production rollback adapter: the execute snapshot keeps lessons and records whole; undo is a new reviewed operation (runbook).
  */
 final class BackfilledPastLessonsRemovalStrategy
 {
     private const REF = 'remove-backfilled-past-lessons-5803-20261202';
     private const NOTE = '系統補建堂次（增加已購堂數）';
-    private const GENERATED = ['StartTimeHM' => true, 'ActiveSlotFlag' => true];
     private const COURSE_COLUMNS = ['ID', 'UsedSessions', 'RemainingSessions'];
     private const PACKAGE_COLUMNS = ['id', 'used_sessions', 'remaining_sessions'];
     /** Rows hanging off a learning record: a feedback, a teacher comment, an edit history, an author snapshot, a plan unit. */
@@ -61,10 +58,12 @@ final class BackfilledPastLessonsRemovalStrategy
         }
 
         return DB::transaction(function () use ($plan, $context): array {
-            // Courses (ID order) before packages (TD-102/TD-104), then the reviewed lessons; a concurrent sign-in or edit waits or is seen.
+            // Courses (ID order) before packages (TD-102/TD-104), then the reviewed lessons and their records (a teacher's save locks only
+            // its record): a concurrent sign-in, edit or assessment save waits for this transaction or is seen by the rebuild.
             DB::table('StudentClass')->whereIn('ID', array_column($plan['manifest'], 'course_id'))->orderBy('ID')->lockForUpdate()->get();
             DB::table('course_packages')->whereIn('id', array_filter(array_column($plan['manifest'], 'package_id')))->orderBy('id')->lockForUpdate()->get();
             ClassSession::query()->whereIn('id', array_column($plan['manifest'], 'session_id'))->orderBy('id')->lockForUpdate()->get();
+            DB::table('LearningRecord')->whereIn('ClassSessionID', array_column($plan['manifest'], 'session_id'))->orderBy('id')->lockForUpdate()->get();
             [$rows] = $this->build();
             if (hash('sha256', json_encode($rows, JSON_THROW_ON_ERROR)) !== $plan['digest']) {
                 throw new RuntimeException('backfilled_past_lessons_digest_drift');
@@ -108,39 +107,6 @@ final class BackfilledPastLessonsRemovalStrategy
         }
 
         return ['ok' => $errors === [], 'errors' => array_values(array_unique($errors)), 'checks' => ['deleted', 'no_delete_candidate_left', 'counters_unchanged']];
-    }
-
-    /** Re-inserts the deleted lessons, then their records; a lesson whose id or slot is taken since is skipped (with its records) and reported. */
-    public function rollback(array $snapshot, array $context): array
-    {
-        if (($snapshot['incomplete'] ?? false) === true) {
-            return ['ok' => false, 'partial' => true, 'restored' => 0, 'errors' => ['snapshot_incomplete_manual_resolution']];
-        }
-        if (!is_array($snapshot['rows'] ?? null) || !is_array($snapshot['records'] ?? null)) {
-            throw new RuntimeException('backfilled_past_lessons_rollback_snapshot_invalid');
-        }
-
-        return DB::transaction(function () use ($snapshot): array {
-            ClassSession::resetSettlementLockCache();
-            [$restored, $skipped] = [[], []];
-            foreach ($snapshot['rows'] as $r) {
-                try {
-                    $present = DB::table('ClassSession')->where('id', $r['id'])->lockForUpdate()->exists();
-                    $present || (new ClassSession())->forceFill(array_diff_key($r, self::GENERATED))->save(); // creating guard: settled course, student slot
-                } catch (ValidationException|HttpResponseException) {
-                    $present = true;
-                }
-                $present ? ($skipped[] = (int) $r['id']) : ($restored[(int) $r['id']] = true);
-            }
-            $records = array_filter($snapshot['records'], fn ($r) => isset($restored[(int) $r['ClassSessionID']]));
-            foreach ($records as $r) {
-                (new LearningRecord())->forceFill($r)->save();
-            }
-            $this->audit(['reason_code' => self::REF, 'row_count' => count($restored), 'record_count' => count($records),
-                'skipped' => count($skipped), 'outcome' => 'success'], '.rollback');
-
-            return ['ok' => $skipped === [], 'partial' => $skipped !== [], 'restored' => count($restored), 'records_restored' => count($records), 'skipped_ids' => $skipped];
-        }, 3);
     }
 
     private function counters(string $table, array $columns, array $ids): array

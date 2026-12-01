@@ -108,7 +108,7 @@ final class ClassSessionDeleteGuard
      * Lessons whose course has a dated `schedules` row on that day: a substitute (ClassSessionController::substitute writes
      * the substitute and the original teacher's rows by course and date, not by lesson id), a move or a make-up.
      *
-     * @param  iterable<\App\Models\ClassSession>  $sessions
+     * @param  iterable<object>  $sessions  ClassSession models or rows (id, StudentClassID, SessionDate)
      * @param  bool  $lock  Current read plus gap locks; the caller must hold its course mutex in the same transaction.
      * @return array<int, true> class_session_id => true
      */

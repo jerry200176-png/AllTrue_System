@@ -1059,10 +1059,11 @@ final class PopOperationService
             && ($entry['founder_approval_required'] ?? false) === true
             && ($entry['risk'] ?? null) === 'critical'
             && ($entry['blast_radius'] ?? null) === 'systemwide_untouched_backfilled_past_lessons_and_blank_records_deleted'
-            && ($entry['reversible'] ?? false) === true
+            // No production rollback adapter (nativeSnapshotRecovery() does not cover it): undo is a new reviewed operation.
+            && ($entry['reversible'] ?? null) === false
             && ($entry['snapshot_required'] ?? false) === true
             && ($entry['transaction_required'] ?? false) === true
-            && ($entry['rollback_supported'] ?? false) === true
+            && ($entry['rollback_supported'] ?? null) === false
             && ($entry['verification_required'] ?? false) === true
             && ($entry['approval_required'] ?? false) === true
             && ($entry['execution_authority'] ?? null) === 'pop-pi-local'

@@ -262,7 +262,7 @@ final class PopOperationCatalogTest extends TestCase
         $service = new PopOperationService($catalog);
         $roles = new ReflectionMethod($service, 'approvalRoles');
         $entry = $catalog->operation('backfilled-past-lessons-removal-5803');
-        self::assertSame([true, true, ['decision_reference', 'expected_digest']], [$entry['founder_approval_required'], $entry['rollback_supported'], $entry['parameter_keys']]);
+        self::assertSame([true, false, false, ['decision_reference', 'expected_digest']], [$entry['founder_approval_required'], $entry['reversible'], $entry['rollback_supported'], $entry['parameter_keys']]);
         self::assertSame(['super_admin'], $roles->invoke($service, $entry));
         self::assertTrue((new ReflectionMethod($service, 'dbOnlyExactRepair'))->invoke($service, $entry['strategy_class']));
         $entry['blast_radius'] = 'global';

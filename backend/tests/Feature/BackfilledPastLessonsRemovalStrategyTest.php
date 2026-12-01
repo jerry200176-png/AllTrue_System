@@ -110,15 +110,4 @@ final class BackfilledPastLessonsRemovalStrategyTest extends TestCase
         $this->expectExceptionObject(new RuntimeException('backfilled_past_lessons_digest_drift'));
         (new BackfilledPastLessonsRemovalStrategy())->execute($plan, []);
     }
-
-    public function test_rollback_restores_the_lessons_and_their_records(): void
-    {
-        $s = new BackfilledPastLessonsRemovalStrategy();
-        $before = (array) DB::table('LearningRecord')->where('ClassSessionID', $this->phantom)->first();
-        $result = $s->execute($this->plan(null), []);
-        $back = $s->rollback($result['snapshot'], []);
-        $this->assertSame([true, 1, 1, []], [$back['ok'], $back['restored'], $back['records_restored'], $back['skipped_ids']]);
-        $this->assertSame($before, (array) DB::table('LearningRecord')->where('ClassSessionID', $this->phantom)->first());
-        $this->assertSame('delete', $this->plan()['manifest'][0]['action'], 'the restored row is untouched again');
-    }
 }
