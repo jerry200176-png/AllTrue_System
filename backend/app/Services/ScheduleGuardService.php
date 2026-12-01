@@ -2270,13 +2270,12 @@ class ScheduleGuardService
         }
         SubstituteScheduleService::excludeLeaveAnchors($scheduleRowsQuery, $lock);
         $rawScheduleRows = $scheduleRowsQuery->when($lock, fn ($q) => $q->lockForUpdate())->get();
+        $classSessions = $this->teacherSessionsAtCampus($teacherId, $branchId, $date, $lock);
         $courseMeta = $this->loadCourseTeacherMeta($rawScheduleRows->pluck('student_course_id')->map(fn ($id) => (int) $id)->all(), $lock);
-        $scheduleRows = $rawScheduleRows->filter(function ($r) use ($courseMeta, $branchId): bool {
-            $cid = (int) ($r->student_course_id ?? 0);
-            $effective = ($cid > 0 && isset($courseMeta[$cid]) && (int) ($courseMeta[$cid]->teaching_campus_id ?? 0) > 0)
-                ? (int) $courseMeta[$cid]->teaching_campus_id : (int) ($r->branch_id ?? 0);
-            return $effective === $branchId;
-        })->values();
+        $scheduleRows = $rawScheduleRows->filter(fn ($r): bool => (
+            ($cid = (int) ($r->student_course_id ?? 0)) > 0 && (int) ($courseMeta[$cid]->teaching_campus_id ?? 0) > 0
+                ? (int) $courseMeta[$cid]->teaching_campus_id : (int) ($r->branch_id ?? 0)
+        ) === $branchId)->values();
 
         $freed = SubstituteScheduleService::freedOccurrences($scheduleRows, $date);
         $scheduledRows = $scheduleRows->where('status', 'scheduled')->values();
@@ -2285,8 +2284,6 @@ class ScheduleGuardService
         // 不可再計入老師佔用（否則代課挑選會出現假衝堂／假已滿）。
         $scheduledRows = app(StaleScheduleExceptionFilter::class)
             ->rejectStale($scheduledRows, $date, $lock);
-
-        $classSessions = $this->teacherSessionsAtCampus($teacherId, $branchId, $date, $lock);
 
         $sessionTeachers = SubstituteScheduleService::teachersForOccurrences(array_map(fn ($row) => [
             'course_id' => (int) $row->StudentClassID, 'date' => $date,
@@ -2495,7 +2492,7 @@ class ScheduleGuardService
             return [];
         }
         $courseMeta = [];
-        foreach (DB::table('StudentClass')->whereIn('ID', $ids)->select(['ID', 'ClassType', 'room_id', 'TeacherID', 'Stop', 'trial_target_class_type', 'teaching_campus_id'])->when($lock, fn ($q) => $q->lockForUpdate())->get() as $meta) {
+        foreach (DB::table('StudentClass')->whereIn('ID', $ids)->select(['ID', 'ClassType', 'room_id', 'TeacherID', 'Stop', 'trial_target_class_type', 'teaching_campus_id'])->orderBy('ID')->when($lock, fn ($q) => $q->sharedLock())->get() as $meta) {
             $courseMeta[(int) $meta->ID] = $meta;
         }
 
