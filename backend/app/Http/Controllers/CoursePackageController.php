@@ -345,16 +345,16 @@ class CoursePackageController extends Controller
         }
 
         return DB::transaction(function () use ($data, $branchId, $isMonthly, $totalSessions, $pkgEndDate, $role) {
-            $owner = Student::whereKey($data['student_id'])->lockForUpdate()->value('CampusID');
-            if ((int) $owner !== $branchId || !$owner) {
-                return response()->json(['message' => '學生不屬於該分校'], 422);
-            }
             $subjects = collect($data['subjects']);
             DB::table('User')->whereIn('id', $subjects->pluck('teacher_id')->unique())
                 ->orderBy('id')->lockForUpdate()->get(['id']);
             $rooms = $subjects->pluck('room_id')->filter()->unique();
             if ($rooms->isNotEmpty()) {
                 DB::table('rooms')->whereIn('id', $rooms)->orderBy('id')->lockForUpdate()->get(['id']);
+            }
+            $owner = Student::whereKey($data['student_id'])->lockForUpdate()->value('CampusID');
+            if ((int) $owner !== $branchId || !$owner) {
+                return response()->json(['message' => '學生不屬於該分校'], 422);
             }
             $pkg = CoursePackage::create([
                 'student_id'         => (int) $data['student_id'],

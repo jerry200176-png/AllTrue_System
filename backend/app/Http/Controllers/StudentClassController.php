@@ -1973,23 +1973,25 @@ class StudentClassController extends Controller
             $guardContractDates,
             $dateOf
         ) {
-        // Enrollment acquires these same teacher rows in id order. Serialize a transfer
-        // before its first consistent read so it sees bookings that won the teacher lock.
+        // Enrollment & package writers acquire teacher/room locks in id order before StudentClass.
         if ($reservedTeachers) {
             DB::table('User')->whereIn('id', $reservedTeachers)->orderBy('id')->lockForUpdate()->pluck('id');
         }
-        // Lock before the teacher-change branch's first plain read can pin an old RR view.
-        // InvoiceIssuer / payment writers use this same course mutex. Never lock Student after it.
+        $needsRoomLock = $request->has('teaching_campus_id') || ContractSessionSchedule::scheduleFieldsPresentInMapped($mapped)
+            || array_key_exists('trial_target_class_type', $mapped) || array_key_exists('room_id', $mapped);
+        $preRoomId = (int) (array_key_exists('room_id', $mapped) ? $mapped['room_id'] : $studentClass->room_id) ?: null;
+        if ($preRoomId && $needsRoomLock) {
+            $this->scheduleGuardService->lockRoomForBooking($preRoomId);
+        }
+        // Lock course before the teacher-change branch's first plain read can pin an old RR view.
+        // Wrapped in DeadlockRetry::ATTEMPTS together with validateUpcomingLessons() current-read locks.
         $lockedCourse = StudentClass::query()->whereKey($studentClass->getKey())->lockForUpdate()->firstOrFail();
         // A rolled-back attempt may already have marked the edited Eloquent attributes clean.
         $studentClass = clone $lockedCourse;
         $newRoomId = (int) (array_key_exists('room_id', $mapped) ? $mapped['room_id'] : $lockedCourse->room_id) ?: null;
         $roomChanged = (int) $newRoomId !== (int) $lockedCourse->room_id;
         $takesRoom = $roomChanged && $newRoomId !== null;
-        // Weekly templates reserve seats even without materialized lessons. Different teachers
-        // share this room mutex before the first consistent read establishes the booking snapshot.
-        if ($newRoomId && ($takesRoom || $request->has('teaching_campus_id') || ContractSessionSchedule::scheduleFieldsPresentInMapped($mapped)
-            || array_key_exists('trial_target_class_type', $mapped))) {
+        if ($newRoomId && $newRoomId !== $preRoomId && ($takesRoom || $needsRoomLock)) {
             $this->scheduleGuardService->lockRoomForBooking($newRoomId);
         }
 
