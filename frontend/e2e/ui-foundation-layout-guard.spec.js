@@ -691,17 +691,19 @@ const PAGES = [
   },
   {
     // 學生管理, slice 11 (issue 4989): the opened course panel (overview strip, course picker, course cards with their date lists and the
-    // 更多操作 menu). Default fixture student 2000 has two active courses and one history course. Every card action is a 44px pill, the
+    // 更多操作 menu). The first default fixture student has two active courses and one history course. Every card action is a 44px pill, the
     // card holds no horizontal overflow, and the card rows share one left edge.
     key: 'students-course-panel',
     url: '/pilot-mount.html?page=students&mode=normal',
-    names: ['測試學生甲'],
+    names: ['測試學生01'],
     allNames: false,
     rows: ['.student-course-card', '.student-course-card > header'],
     touch: ['.student-course-card__primary', '.student-course-card__actions > summary', '.student-course-card__actions-body button', '.student-course-detail__bulk-toggle', '[data-testid="course-picker-item"] button'],
     mock: async (page) => { await installApiMocks(page, 'normal', 'students'); },
     setup: async (page) => {
-      await page.locator('[data-testid="student-row"]').first().locator('[data-testid="student-course-disclosure"]').click();
+      const row = page.locator('[data-testid="student-row"]').first();
+      await row.focus();
+      await row.press('Enter');
       await expect(page.getByTestId('student-course-workspace')).toBeVisible({ timeout: 10_000 });
       for (const summary of await page.locator('.student-course-card__actions > summary').all()) await summary.click();
     },
