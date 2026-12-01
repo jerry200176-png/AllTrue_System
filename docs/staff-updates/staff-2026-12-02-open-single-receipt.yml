@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-02-open-single-receipt
+    published_at: "2026-12-02"
+    audiences:
+      - director
+    importance: digest
+    title: 查看收據會直接打開
+    summary: 合約卡按「查看帳單與收據」，只有一張收據時會直接打開，不用再往下找。
+    items:
+      - category: fixed
+        text: 帳單只有一張收據時，按「查看帳單與收據」直接打開收據。
+    source_refs:
+      - "changelog:2026-12-02:open-single-receipt"

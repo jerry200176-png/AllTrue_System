@@ -810,13 +810,16 @@ async function showInvoiceDocuments(courseId) {
   fold.inv = true;
   if (!isExpanded(invoice.id)) toggleExpand(invoice.id);
   await focusInvoiceToggle(invoice.id);
+  // In-app #618: with one receipt on the bill there is nothing to choose, so open it; the expanded row alone read as "nothing happened".
+  const withReceipt = (invoice.payments || []).filter(paymentHasReceipt);
+  if (withReceipt.length === 1) viewReceipt(Number(withReceipt[0].report_id));
 }
 
 async function focusInvoiceToggle(invoiceId) {
   await nextTick();
   const rowToggle = modalEl.value?.querySelector(`[data-testid="ledger-invoice-toggle-${Number(invoiceId)}"]`);
   rowToggle?.focus({ preventScroll: true });
-  rowToggle?.scrollIntoView?.({ block: 'nearest' });
+  rowToggle?.scrollIntoView?.({ block: 'center' });
 }
 
 // 開啟的是單一課程時，列表裡別的課程的帳單要標「其他課程」（#3894）。
