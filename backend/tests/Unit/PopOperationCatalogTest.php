@@ -256,6 +256,20 @@ final class PopOperationCatalogTest extends TestCase
         $roles->invoke($service, $entry);
     }
 
+    public function test_backfilled_past_lessons_removal_requires_the_exact_founder_shape_and_co_commits(): void
+    {
+        $catalog = new PopOperationCatalog(dirname(__DIR__, 3) . '/operations/catalog.yaml');
+        $service = new PopOperationService($catalog);
+        $roles = new ReflectionMethod($service, 'approvalRoles');
+        $entry = $catalog->operation('backfilled-past-lessons-removal-5803');
+        self::assertSame([true, false, false, ['decision_reference', 'expected_digest']], [$entry['founder_approval_required'], $entry['reversible'], $entry['rollback_supported'], $entry['parameter_keys']]);
+        self::assertSame(['super_admin'], $roles->invoke($service, $entry));
+        self::assertTrue((new ReflectionMethod($service, 'dbOnlyExactRepair'))->invoke($service, $entry['strategy_class']));
+        $entry['blast_radius'] = 'global';
+        $this->expectException(RuntimeException::class);
+        $roles->invoke($service, $entry);
+    }
+
     public function test_unused_lessons_closeout_requires_founder_approval_and_exact_pop_policy_shape(): void
     {
         $catalog = new PopOperationCatalog(dirname(__DIR__, 3) . '/operations/catalog.yaml');

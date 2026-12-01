@@ -999,6 +999,35 @@ operations:
     tags: [repair, billing, contract, session, issue-5617]
     notes: Exact manifest of GitHub #5617 (in-app #594, Founder 2026-11-25). StudentClass 2201 keeps the 2 lessons it used. Six past, never-attended scheduled lessons are cancelled; SessionCount 8 to 2, RemainingSessions 0, Charge Rate x 2, closed_reason contract_amended; the one header-only bill 2821 follows the Charge, and its Status and the course Paid flag come from the canonical projection. Payments, reports, receipts and taught lessons are not written. Any other drift fails the whole plan. No production rollback adapter: the execute snapshot records the before values, and undoing is a new Founder-reviewed operation (runbook). Pi-local POP only.
 
+  backfilled-past-lessons-removal-5803:
+    lifecycle: active
+    domain: session
+    business_owner: director-scheduling
+    technical_owner: platform-scheduling
+    owner: platform-ops
+    approver_roles: [super_admin]
+    approval_policy: founder-exact-backfilled-past-lessons-removal
+    founder_approval_required: true
+    runbook: docs/incidents/RM-BACKFILLED-PAST-LESSONS-5803.md
+    alert_group: LINE:ops-scheduling
+    escalation_policy: session-critical-escalation
+    capabilities: [repair, plan, dry_run, verify, snapshot, audit]
+    risk: critical
+    reversible: false
+    snapshot_required: true
+    transaction_required: true
+    rollback_supported: false
+    verification_required: true
+    approval_required: true
+    execution_authority: pop-pi-local
+    blast_radius: systemwide_untouched_backfilled_past_lessons_deleted_open_course_counters_recomputed
+    estimated_duration: 5m
+    invariant_packs: [session-pack@1.0.0]
+    strategy_class: App\Operations\Strategies\BackfilledPastLessonsRemovalStrategy
+    parameter_keys: [decision_reference, expected_digest]
+    tags: [repair, session, backfill, issue-5803]
+    notes: GitHub #5803/#5804 (in-app #619/#620). Deletes the `completed` lessons carrying the bought-count back-fill note that a raise back-filled into past slots before #5821, with their blank pending learning records. Only untouched rows on an open course with older non-back-fill lessons and nothing pointing at them; every other candidate (closed course included) is listed as review, never written. After the delete the canonical recompute runs for each affected course and package, so remaining lessons rise by the deleted count and an active count-mode course may then get that many future lessons planned by the normal projection. No ledger or billing value is written. Execute is pinned to the dry-run digest (rows and course counters); no production rollback adapter, the execute snapshot keeps rows and counters whole and undoing is a new Founder-reviewed operation (runbook). Pi-local POP only.
+
   shared-pool-trim-overplan-20261101:
     lifecycle: active
     domain: session
