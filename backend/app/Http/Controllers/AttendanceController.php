@@ -24,6 +24,7 @@ use App\Services\SharedPackagePlanningService;
 use App\Services\SubstituteScheduleService;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
+use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
@@ -274,7 +275,7 @@ class AttendanceController extends Controller
 
         if ($request->filled('branch_id')) {
             $bid = (int) $request->input('branch_id');
-            if ($role !== 'super_admin' && !empty($campusIds) && !in_array($bid, $campusIds, true)) {
+            if ($role !== 'super_admin' && !in_array($bid, $campusIds, true)) {
                 return response()->json(['message' => 'Forbidden'], 403);
             }
             $campusIds = [$bid];
@@ -284,78 +285,57 @@ class AttendanceController extends Controller
 
         $startDate = $request->input('start_date', Carbon::now()->subDays(7)->toDateString());
         $endDate = $request->input('end_date', Carbon::now()->toDateString());
-        $perPage = min((int) ($request->input('per_page', 50)), 200);
-
-        $studentIds = Student::whereIn('CampusID', $campusIds)->pluck('id');
-        $allClassIdsInCampus = StudentClass::whereIn('StudentID', $studentIds)->where('Stop', 0)->pluck('ID');
-        if ($role === 'teacher') {
-            $teacherId = (int) ($request->attributes->get('auth_teacher_id') ?? 0);
-            if ($teacherId > 0) {
-                $contractClassIds = StudentClass::whereIn('StudentID', $studentIds)
-                    ->where('TeacherID', $teacherId)
-                    ->where('Stop', 0)
-                    ->pluck('ID');
-                $subClassIds = DB::table('schedules')
-                    ->where('status', 'scheduled')
-                    ->whereNotNull('original_schedule_id')
-                    ->where('teacher_id', $teacherId)
-                    ->whereBetween(DB::raw('DATE(schedule_date)'), [$startDate, $endDate])
-                    ->whereIn('student_course_id', $allClassIdsInCampus)
-                    ->pluck('student_course_id')
-                    ->unique();
-                $classIds = $contractClassIds->merge($subClassIds)->unique()->values();
-            } else {
-                $classIds = collect();
-            }
-        } else {
-            $classIds = $allClassIdsInCampus;
-        }
-
+        $perPage = max(1, min((int) $request->input('per_page', 50), 200));
         $now = Carbon::now()->format('Y-m-d H:i:s');
-        $sessionsBuilder = ClassSession::with(['studentClass.student'])
-            ->whereIn('StudentClassID', $classIds)
-            ->whereBetween('SessionDate', [$startDate, $endDate])
-            ->endedUnmarked($now);
+        $query = ClassSession::query()->join('StudentClass as sc', 'sc.ID', '=', 'ClassSession.StudentClassID')
+            ->join('Student as st', 'st.id', '=', 'sc.StudentID')->where('sc.Stop', 0)
+            ->select('ClassSession.*', 'sc.TeacherID as contract_teacher')
+            ->whereBetween('ClassSession.SessionDate', [$startDate, $endDate])->endedUnmarked($now)
+            ->orderByDesc('ClassSession.SessionDate')->orderByDesc('ClassSession.StartTime')->orderByDesc('ClassSession.id');
 
-        // Bug fix (2026-04-21)：堂次級精確過濾——代課後原老師不應在補點名看到被代課堂
-        // classIds 是保守超集合（課程級）；此處補做堂次級（session × date × time）確認
-        if ($role === 'teacher' && isset($teacherId) && $teacherId > 0) {
-            $sessionsBuilder->where(function ($outer) use ($teacherId) {
-                $outer->whereExists(function ($q) use ($teacherId) {
-                    $q->select(DB::raw(1))
-                        ->from('schedules as sub_s')
-                        ->whereColumn('sub_s.student_course_id', 'ClassSession.StudentClassID')
-                        ->whereColumn('sub_s.schedule_date', 'ClassSession.SessionDate')
-                        ->whereRaw('sub_s.start_time = SUBSTRING(ClassSession.StartTime, 1, 5)')
-                        ->where('sub_s.status', 'scheduled')
-                        ->whereNotNull('sub_s.original_schedule_id')
-                        ->where('sub_s.teacher_id', $teacherId);
-                });
-                $outer->orWhere(function ($noSub) use ($teacherId) {
-                    $noSub->whereNotExists(function ($q) {
-                        $q->select(DB::raw(1))
-                            ->from('schedules as sub_s2')
-                            ->whereColumn('sub_s2.student_course_id', 'ClassSession.StudentClassID')
-                            ->whereColumn('sub_s2.schedule_date', 'ClassSession.SessionDate')
-                            ->whereRaw('sub_s2.start_time = SUBSTRING(ClassSession.StartTime, 1, 5)')
-                            ->where('sub_s2.status', 'scheduled')
-                            ->whereNotNull('sub_s2.original_schedule_id');
-                    })->whereExists(function ($q) use ($teacherId) {
-                        $q->select(DB::raw(1))
-                            ->from('StudentClass as sc_self')
-                            ->whereColumn('sc_self.ID', 'ClassSession.StudentClassID')
-                            ->where('sc_self.TeacherID', $teacherId);
+        if ($role === 'teacher') {
+            $teacher = (int) $request->attributes->get('auth_teacher_id', 0);
+            $query->whereIn(DB::raw(StudentClass::teachingCampusSql()), $campusIds)
+                ->where(function ($q) use ($teacher) {
+                    $q->where('sc.TeacherID', $teacher)->orWhereExists(function ($rows) use ($teacher) {
+                        $rows->selectRaw('1')->from('schedules as sched')->whereColumn('sched.student_course_id', 'sc.ID')
+                            ->whereColumn('sched.schedule_date', 'ClassSession.SessionDate')
+                            ->where('sched.teacher_id', $teacher)->whereIn('sched.status', ['scheduled', 'leave']);
+                    })->orWhereExists(function ($rows) use ($teacher) {
+                        $rows->selectRaw('1')->from('LearningRecord as lr')->whereColumn('lr.ClassSessionID', 'ClassSession.id')
+                            ->whereNull('lr.VoidedAt')->where('lr.TeacherID', $teacher);
                     });
                 });
-            });
+            // Only the effective teacher at each date/start may see the student. Count after resolving
+            // assignments, and retain just the requested page before loading student names.
+            $page = LengthAwarePaginator::resolveCurrentPage();
+            $offset = ($page - 1) * $perPage;
+            $count = 0;
+            $items = (new ClassSession)->newCollection();
+            if ($teacher > 0) {
+                $query->chunk(250, function ($chunk) use ($teacher, $offset, $perPage, &$count, $items) {
+                    $assigned = $this->effectiveTeachersForSessions($chunk);
+                    foreach ($chunk as $session) {
+                        if ($assigned[$session->id] === $teacher) {
+                            if ($count >= $offset && $items->count() < $perPage) {
+                                $session->setAttribute('effective_teacher', $teacher);
+                                $items->push($session);
+                            }
+                            $count++;
+                        }
+                    }
+                });
+            }
+            $sessions = new LengthAwarePaginator($items, $count, $perPage, $page, ['path' => $request->url()]);
+        } else {
+            $sessions = $query->whereIn('st.CampusID', $campusIds)->paginate($perPage);
+            $items = $sessions->getCollection();
+            $assigned = $this->effectiveTeachersForSessions($items);
+            foreach ($items as $session) {
+                $session->setAttribute('effective_teacher', $assigned[$session->id]);
+            }
         }
-
-        $sessions = $sessionsBuilder
-            ->orderBy('SessionDate', 'desc')
-            ->orderBy('StartTime', 'desc')
-            ->paginate($perPage);
-
-        $items = $sessions->getCollection();
+        $items->load('studentClass.student');
 
         $subjectIds = $items->pluck('studentClass.SubjectID')->filter()->unique()->values();
         $subjectNames = [];
@@ -366,24 +346,17 @@ class AttendanceController extends Controller
                 ->all();
         }
 
-        $substituteBySession = $this->batchSubstituteTeacherIdsForClassSessions($items);
-
-        $teacherIds = $items->pluck('studentClass.TeacherID')->filter()->unique()->values()
-            ->merge(collect($substituteBySession)->filter()->values())
-            ->unique()
-            ->values();
+        $teacherIds = $items->pluck('effective_teacher')->filter()->unique()->values();
         $teacherNames = [];
         if ($teacherIds->isNotEmpty()) {
             $teacherNames = DB::table('User')->whereIn('id', $teacherIds)->pluck('Name', 'id')->all();
         }
 
-        $sessions->getCollection()->transform(function (ClassSession $cs) use ($subjectNames, $teacherNames, $substituteBySession) {
+        $sessions->getCollection()->transform(function (ClassSession $cs) use ($subjectNames, $teacherNames) {
             $sc = $cs->studentClass;
             $student = $sc ? $sc->student : null;
             $subjectId = $sc ? ($sc->SubjectID ?? 0) : 0;
-            $contractTeacherId = $sc ? (int) ($sc->TeacherID ?? 0) : 0;
-            $subId = (int) ($substituteBySession[$cs->id] ?? 0);
-            $teacherId = $subId > 0 ? $subId : $contractTeacherId;
+            $teacherId = (int) $cs->getAttribute('effective_teacher');
             $sessionStatus = strtolower(trim((string) ($cs->Status ?? 'scheduled')));
             return [
                 'id' => $cs->id,
@@ -470,13 +443,11 @@ class AttendanceController extends Controller
                 }
             }
 
-            if (!empty($campusIds)) {
-                $allowed = Student::whereIn('CampusID', $campusIds)
-                    ->where('id', $studentClass->StudentID)
-                    ->exists();
-                if (!$allowed) {
-                    return response()->json(['message' => 'Forbidden'], 403);
-                }
+            $student = Student::find($data['StudentID']);
+            $teachingCampus = $studentClass->teaching_campus_id;
+            $requiredCampus = $role === 'teacher' && $teachingCampus ? $teachingCampus : $student?->CampusID;
+            if ($role !== 'super_admin' && !in_array((int) $requiredCampus, $campusIds, true)) {
+                return response()->json(['message' => 'Forbidden'], 403);
             }
             $classSession = null;
 
@@ -491,6 +462,9 @@ class AttendanceController extends Controller
                     ->whereRaw('SUBSTRING(StartTime, 1, 5) = ?', [substr((string) $data['StartTime'], 0, 5)])
                     ->orderBy('id')
                     ->first();
+                if (!$classSession && $role === 'teacher' && $teachingCampus && !in_array((int) $student->CampusID, $campusIds, true)) {
+                    return response()->json(['message' => '找不到已安排的跨校堂次。'], 422);
+                }
                 if (!$classSession) {
                     $classSession = app(ClassSessionMaterializationService::class)->upsertSlot([
                         'StudentClassID' => $studentClass->ID,
@@ -521,8 +495,6 @@ class AttendanceController extends Controller
             if ($authTeacherId > 0) {
                 $effectiveTeacherId = $authTeacherId;
             }
-
-            $student = Student::find($data['StudentID']);
 
             if ($status === 'excused') {
                 $status = 'leave';
@@ -1410,66 +1382,19 @@ class AttendanceController extends Controller
         return SubstituteScheduleService::resolveSubstituteUserId($studentClassId, $sessionDate, $startTime);
     }
 
-    /**
-     * @param  \Illuminate\Support\Collection<int, ClassSession>  $items
-     * @return array<int, int>  class_session_id => substitute teacher user id
-     */
-    private function batchSubstituteTeacherIdsForClassSessions($items): array
+    /** @return array<int, int> session id => effective teacher, using the same precedence as attendance writes */
+    private function effectiveTeachersForSessions($items): array
     {
-        if ($items->isEmpty()) {
-            return [];
-        }
-        $courseIds = $items->pluck('StudentClassID')->unique()->filter()->values()->all();
-        if ($courseIds === []) {
-            return [];
-        }
-        $rows = DB::table('schedules')
-            ->whereIn('student_course_id', $courseIds)
-            ->where('status', 'scheduled')
-            ->whereNotNull('original_schedule_id')
-            ->orderByDesc('id')
-            ->get(['student_course_id', 'schedule_date', 'start_time', 'teacher_id']);
-
-        $byCourseDateStart = [];
-        foreach ($rows as $r) {
-            try {
-                $d = Carbon::parse((string) $r->schedule_date)->toDateString();
-            } catch (\Throwable) {
-                continue;
-            }
-            $cid = (int) ($r->student_course_id ?? 0);
-            $tid = (int) ($r->teacher_id ?? 0);
-            $start = substr((string) ($r->start_time ?? ''), 0, 5);
-            if ($cid <= 0 || $tid <= 0 || $start === '') {
-                continue;
-            }
-            $key = $cid . '|' . $d . '|' . $start;
-            if (!isset($byCourseDateStart[$key])) {
-                $byCourseDateStart[$key] = $tid;
-            }
-        }
-
+        $slots = $items->map(fn ($session) => [
+            'course_id' => (int) $session->StudentClassID, 'date' => substr((string) $session->SessionDate, 0, 10),
+            'start_time' => $session->StartTime, 'contract_teacher_id' => (int) $session->contract_teacher,
+        ]);
+        $assigned = SubstituteScheduleService::teachersForOccurrences($slots);
         $out = [];
-        foreach ($items as $cs) {
-            try {
-                $d = Carbon::parse((string) $cs->SessionDate)->toDateString();
-            } catch (\Throwable) {
-                continue;
-            }
-            $start = substr((string) ($cs->StartTime ?? ''), 0, 5);
-            $key = (int) $cs->StudentClassID . '|' . $d . '|' . $start;
-            if (!empty($byCourseDateStart[$key])) {
-                $out[(int) $cs->id] = (int) $byCourseDateStart[$key];
-            }
-            // TD-076 flag on: the resolver (one live row / makeup LearningRecord) overrides the MAX(id) pick.
-            if (SubstituteScheduleService::anyCampusOn() && ($o = SubstituteScheduleService::occurrence((int) $cs->StudentClassID, $d, $start)) !== null) {
-                unset($out[(int) $cs->id]);
-                if ($o[0] > 0 && $o[0] !== $o[1]) {
-                    $out[(int) $cs->id] = $o[0];
-                }
-            }
+        foreach ($items as $session) {
+            $key = SubstituteScheduleService::occurrenceKey($session->StudentClassID, (string) $session->SessionDate, $session->StartTime);
+            $out[$session->id] = $assigned[$key];
         }
-
         return $out;
     }
 }
