@@ -189,6 +189,9 @@ jobs:
                     for k, v in (plan.get('totals') or {}).items() if key(k) and isinstance(v, (int, dict))}
           digest = str(plan.get('digest') or '')
           print('digest=%s totals=%s' % (digest if re.fullmatch(r'[0-9a-f]{64}', digest) else '-', json.dumps(totals, sort_keys=True)))
+          for c in (plan.get('totals') or {}).get('by_course') or []:
+              print('course id=%s delete=%s bought=%s used=%s remaining=%s (counters now; remaining rises after the recompute)' % tuple(
+                  re.sub(r'[^0-9-]', '?', str(c.get(k))) for k in ('course_id', 'delete', 'bought', 'used', 'remaining')))
           for r in plan.get('manifest') or []:
               print('row session=%s course=%s package=%s action=%s reason=%s' % tuple(
                   re.sub(r'[^0-9a-z_-]', '?', str(r.get(k)).lower()) for k in ('session_id', 'course_id', 'package_id', 'action', 'reason')))

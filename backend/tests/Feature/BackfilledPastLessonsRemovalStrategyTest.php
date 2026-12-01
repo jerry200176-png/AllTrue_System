@@ -27,7 +27,7 @@ final class BackfilledPastLessonsRemovalStrategyTest extends TestCase
         foreach ([100 => $package, 101 => null] as $id => $pkg) {
             DB::table('StudentClass')->insert(['ID' => $id, 'StudentID' => 1, 'GradeID' => 1, 'SubjectID' => $id, 'TeacherID' => 1, 'by1' => 1, 'Period' => 4,
                 'Pay' => 0, 'Rate' => 500, 'TotalHours' => 8, 'StartDate' => now()->subMonths(2)->toDateString(), 'ClassType' => 'one_on_one',
-                'ScheduleMode' => 'count', 'SessionCount' => 8, 'UsedSessions' => 1, 'RemainingSessions' => 7, 'Stop' => 0, 'Paid' => 0, 'Charge' => 0, 'PackageID' => $pkg]);
+                'ScheduleMode' => 'count', 'SessionCount' => 8, 'UsedSessions' => 2, 'RemainingSessions' => 6, 'Stop' => 0, 'Paid' => 0, 'Charge' => 0, 'PackageID' => $pkg]);
         }
         $this->lesson(100, 40, now()->subDays(40), 'attended', '');           // the course's real history
         $this->phantom = $this->lesson(100, 14, now());                          // raised count back-filled a past slot
@@ -61,13 +61,15 @@ final class BackfilledPastLessonsRemovalStrategyTest extends TestCase
         ], $plan['manifest']);
         $this->assertSame([2, 1, 1, 1, 1], [$plan['totals']['rows'], $plan['totals']['delete'], $plan['totals']['review'], $plan['totals']['courses'], $plan['totals']['packages']]);
         $this->assertSame([now()->subDays(14)->format('Y-m') => 1], $plan['totals']['by_month']);
+        $this->assertSame([['course_id' => 100, 'delete' => 1, 'bought' => 8, 'used' => 2, 'remaining' => 6]], $plan['totals']['by_course']);
         $this->assertFalse($this->plan('x')['ok']);
     }
 
     public static function guards(): array
     {
         return ['touched' => ['touched', 'touched'], 'live sign-in' => ['signin', 'referenced'], 'ledger row' => ['ledger', 'referenced'],
-            'filled record' => ['filled', 'record_not_blank'], 'approved record' => ['approved', 'record_not_blank']];
+            'filled record' => ['filled', 'record_not_blank'], 'approved record' => ['approved', 'record_not_blank'],
+            're-saved record' => ['resaved', 'record_not_blank'], 'closed course' => ['closed', 'course_closed']];
     }
 
     #[DataProvider('guards')]
@@ -82,9 +84,19 @@ final class BackfilledPastLessonsRemovalStrategyTest extends TestCase
                 'class_session_id' => $id, 'created_at' => now(), 'updated_at' => now()]),
             'filled' => DB::table('LearningRecord')->where('ClassSessionID', $id)->update(['Progress' => 'unit 3']),
             'approved' => DB::table('LearningRecord')->where('ClassSessionID', $id)->update(['ApprovedAt' => now()]),
+            'resaved' => DB::table('LearningRecord')->where('ClassSessionID', $id)->update(['updated_at' => now()->addMinute()]),
+            'closed' => DB::table('StudentClass')->where('ID', 100)->update(['closed_reason' => 'completed']),
         };
         $row = collect($this->plan()['manifest'])->firstWhere('session_id', $id);
         $this->assertSame(['review', $reason], [$row['action'], $row['reason']]);
+    }
+
+    public function test_older_untouched_backfill_rows_are_not_course_history(): void
+    {
+        // A course created with a past start (create-time back-fill, untouched) was raised later: its new rows stay review.
+        DB::table('ClassSession')->where('id', $this->newCourseFill)->update(['created_at' => now()->subDays(10), 'updated_at' => now()->subDays(10)]);
+        $raised = $this->lesson(101, 7, now());
+        $this->assertSame('older_only_backfill', collect($this->plan()['manifest'])->firstWhere('session_id', $raised)['reason']);
     }
 
     public function test_execute_deletes_only_delete_rows_and_their_records_and_verify_holds(): void
@@ -96,7 +108,9 @@ final class BackfilledPastLessonsRemovalStrategyTest extends TestCase
         $this->assertFalse(DB::table('ClassSession')->where('id', $this->phantom)->exists());
         $this->assertFalse(DB::table('LearningRecord')->where('ClassSessionID', $this->phantom)->exists());
         $this->assertTrue(DB::table('LearningRecord')->where('ClassSessionID', $this->newCourseFill)->exists(), 'a review row is never written');
-        $this->assertEquals(['UsedSessions' => 1, 'RemainingSessions' => 7], (array) DB::table('StudentClass')->where('ID', 100)->first(['UsedSessions', 'RemainingSessions']));
+        // The canonical recompute stops counting the deleted `completed` lesson: used 2 -> 1, remaining 6 -> 7.
+        $this->assertEquals([[['ID' => 100, 'UsedSessions' => 2, 'RemainingSessions' => 6]], [['ID' => 100, 'UsedSessions' => 1, 'RemainingSessions' => 7]]],
+            [$result['snapshot']['courses'], $result['snapshot']['courses_after']]);
         $this->assertSame(1, DB::table('security_audit_events')->where('event_type', 'pop.backfilled_past_lessons_removal')->count());
         $this->assertSame(1, DB::table('schedule_audit_logs')->where('action_type', 'delete')->count());
         $this->assertSame(['ok' => true, 'errors' => []], array_intersect_key($s->verify($plan, $result), ['ok' => 0, 'errors' => 0]));

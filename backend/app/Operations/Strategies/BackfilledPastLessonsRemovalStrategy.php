@@ -5,8 +5,9 @@ namespace App\Operations\Strategies;
 use App\Models\ClassSession;
 use App\Models\LearningRecord;
 use App\Models\SecurityAuditEvent;
-use App\Models\StudentClass;
+use App\Services\PackageDeductionService;
 use App\Services\Scheduling\ClassSessionDeleteGuard;
+use App\Services\SessionDeductionService;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -15,9 +16,11 @@ use RuntimeException;
 /**
  * GitHub #5803 / #5804 (in-app #619, #620): before #5821 a bought-count raise back-filled empty PAST weekly slots of a course that
  * already had lessons with payable `completed` lessons (NOTE) plus one blank pending record each; they never happened. `delete`
- * needs every guard of build() (untouched, created on a later day, older course history, not settled, nothing points at it, blank
- * records); any other candidate is `review`: listed, never written. Execute is pinned to the dry run by `expected_digest`, deletes
- * records then lessons through the models and writes no counter, ledger or billing value (verify checks the counters did not move).
+ * needs every guard of build() (untouched, created on a later day, older non-back-fill course history, course open, nothing points at
+ * it, blank untouched records); any other candidate is `review`: listed, never written. Execute is pinned to the dry run (rows and the
+ * affected courses' counters) by `expected_digest`, deletes records then lessons through the models, then runs the canonical counter
+ * recompute of each affected course and package (the deleted `completed` lessons stop counting as used); no ledger or billing value is
+ * written. Verify checks each stored counter equals a fresh recompute.
  * No production rollback adapter: the execute snapshot keeps lessons and records whole; undo is a new reviewed operation (runbook).
  */
 final class BackfilledPastLessonsRemovalStrategy
@@ -26,9 +29,11 @@ final class BackfilledPastLessonsRemovalStrategy
     private const NOTE = '系統補建堂次（增加已購堂數）';
     private const COURSE_COLUMNS = ['ID', 'UsedSessions', 'RemainingSessions'];
     private const PACKAGE_COLUMNS = ['id', 'used_sessions', 'remaining_sessions'];
-    /** Rows hanging off a learning record: a feedback, a teacher comment, an edit history, an author snapshot, a plan unit. */
-    private const RECORD_CHILDREN = ['learning_record_feedbacks' => 'learning_record_id', 'learning_record_teacher_comments' => 'learning_record_id', 'learning_record_teacher_changes' => 'learning_record_id',
-        'learning_record_author_snapshots' => 'learning_record_id', 'student_plan_units' => 'completed_record_id'];
+    /** Rows hanging off a learning record: feedback, teacher comment, edit history, author snapshot, plan unit, push, XP, correction. */
+    private const RECORD_CHILDREN = [['learning_record_feedbacks', 'learning_record_id'], ['learning_record_teacher_comments', 'learning_record_id'],
+        ['learning_record_teacher_changes', 'learning_record_id'], ['learning_record_author_snapshots', 'learning_record_id'], ['student_plan_units', 'completed_record_id'],
+        ['feedback_push_log', 'learning_record_id'], ['user_engagement_xp_events', 'learning_record_id'], ['session_corrections', 'keeper_learning_record_id'],
+        ['session_corrections', 'preserved_learning_record_id']];
 
     public function plan(array $parameters): array
     {
@@ -40,7 +45,7 @@ final class BackfilledPastLessonsRemovalStrategy
             return ['ok' => false, 'errors' => $errors, 'state' => 'invalid'];
         }
         [$rows, $totals] = $this->build();
-        $digest = hash('sha256', json_encode($rows, JSON_THROW_ON_ERROR));
+        $digest = $this->digest($rows, $totals);
         $state = $want === '' ? 'unpinned' : (!in_array('delete', array_column($rows, 'action'), true) ? 'after' : ($want === $digest ? 'pinned' : 'digest_mismatch'));
 
         return ['ok' => $state !== 'digest_mismatch', 'errors' => $state === 'digest_mismatch' ? ['digest_mismatch'] : [],
@@ -64,22 +69,26 @@ final class BackfilledPastLessonsRemovalStrategy
             DB::table('course_packages')->whereIn('id', array_filter(array_column($plan['manifest'], 'package_id')))->orderBy('id')->lockForUpdate()->get();
             ClassSession::query()->whereIn('id', array_column($plan['manifest'], 'session_id'))->orderBy('id')->lockForUpdate()->get();
             DB::table('LearningRecord')->whereIn('ClassSessionID', array_column($plan['manifest'], 'session_id'))->orderBy('id')->lockForUpdate()->get();
-            [$rows] = $this->build();
-            if (hash('sha256', json_encode($rows, JSON_THROW_ON_ERROR)) !== $plan['digest']) {
+            [$rows, $totals] = $this->build();
+            if ($this->digest($rows, $totals) !== $plan['digest']) {
                 throw new RuntimeException('backfilled_past_lessons_digest_drift');
             }
             $todo = array_values(array_filter($rows, fn ($r) => $r['action'] === 'delete'));
-            $ids = array_column($todo, 'session_id');
+            [$ids, $courses, $packages] = [array_column($todo, 'session_id'), array_column($todo, 'course_id'), array_filter(array_column($todo, 'package_id'))];
             $whole = fn (string $table, string $column) => DB::table($table)->whereIn($column, $ids)->orderBy('id')->get()->map(fn ($r) => (array) $r)->all();
             $snapshot = ['rows' => $whole('ClassSession', 'id'), 'records' => $whole('LearningRecord', 'ClassSessionID'),
-                'courses' => $this->counters('StudentClass', self::COURSE_COLUMNS, array_column($todo, 'course_id')),
-                'packages' => $this->counters('course_packages', self::PACKAGE_COLUMNS, array_filter(array_column($todo, 'package_id')))];
+                'courses' => $this->counters('StudentClass', self::COURSE_COLUMNS, $courses), 'packages' => $this->counters('course_packages', self::PACKAGE_COLUMNS, $packages)];
             LearningRecord::query()->whereIn('ClassSessionID', $ids)->orderBy('id')->get()->each->delete(); // one by one: the deleting hook runs
             ClassSession::query()->whereIn('id', $ids)->orderBy('id')->get()->each->delete(); // ClassSessionObserver::deleted audits each row
             if (count($snapshot['rows']) !== count($ids) || DB::table('ClassSession')->whereIn('id', $ids)->exists()
                 || DB::table('LearningRecord')->whereIn('ClassSessionID', $ids)->exists()) {
                 throw new RuntimeException('backfilled_past_lessons_delete_incomplete');
             }
+            // The same recompute an attendance mark runs (course, then package); no counter is written by hand.
+            array_map(fn ($c) => SessionDeductionService::recomputeCounters((int) $c), array_values(array_unique($courses)));
+            array_map(fn ($p) => PackageDeductionService::recomputeCounters((int) $p), array_values(array_unique($packages)));
+            $snapshot += ['courses_after' => $this->counters('StudentClass', self::COURSE_COLUMNS, $courses),
+                'packages_after' => $this->counters('course_packages', self::PACKAGE_COLUMNS, $packages)];
             $this->audit(['reason_code' => self::REF, 'operation_id' => (string) ($context['operation_id'] ?? ''), 'row_count' => count($ids),
                 'record_count' => count($snapshot['records']), 'review_count' => count($rows) - count($ids), 'outcome' => 'success']);
 
@@ -96,17 +105,41 @@ final class BackfilledPastLessonsRemovalStrategy
         foreach ($this->build()[0] as $r) {
             if ($r['action'] === 'delete') $errors[] = "still_deletable_{$r['session_id']}";
         }
-        // No counter may move (the removed lessons carried no ledger row); name the column and both values (numbers only).
-        foreach (['courses' => ['StudentClass', self::COURSE_COLUMNS], 'packages' => ['course_packages', self::PACKAGE_COLUMNS]] as $key => [$table, $columns]) {
-            foreach ($result['snapshot'][$key] ?? [] as $before) {
-                $now = (array) DB::table($table)->where($columns[0], $before[$columns[0]])->first($columns);
+        // Each affected counter as stored equals what the canonical recompute gives now (stable if another recompute ran since).
+        foreach ([['courses', 'StudentClass', self::COURSE_COLUMNS, [SessionDeductionService::class, 'recomputeCounters']],
+            ['packages', 'course_packages', self::PACKAGE_COLUMNS, [PackageDeductionService::class, 'recomputeCounters']]] as [$key, $table, $columns, $recompute]) {
+            foreach (array_column($result['snapshot'][$key] ?? [], $columns[0]) as $id) {
+                $stored = (array) DB::table($table)->where($columns[0], $id)->first($columns);
+                $fresh = $this->dryRecompute(fn () => $recompute((int) $id), fn () => (array) DB::table($table)->where($columns[0], $id)->first($columns));
                 foreach ($columns as $col) {
-                    if ((string) ($now[$col] ?? '') !== (string) ($before[$col] ?? '')) $errors[] = "{$key}_changed_{$before[$columns[0]]}:{$col}:" . ($before[$col] ?? 'null') . '->' . ($now[$col] ?? 'null');
+                    if ((string) ($stored[$col] ?? '') !== (string) ($fresh[$col] ?? '')) $errors[] = "{$key}_not_recomputed_{$id}:{$col}:" . ($stored[$col] ?? 'null') . '->' . ($fresh[$col] ?? 'null');
                 }
             }
         }
 
-        return ['ok' => $errors === [], 'errors' => array_values(array_unique($errors)), 'checks' => ['deleted', 'no_delete_candidate_left', 'counters_unchanged']];
+        return ['ok' => $errors === [], 'errors' => array_values(array_unique($errors)), 'checks' => ['deleted', 'no_delete_candidate_left', 'counters_recomputed']];
+    }
+
+    /** Runs $recompute and reads $read inside a savepoint that is always rolled back: what a recompute would store, nothing kept. */
+    private function dryRecompute(callable $recompute, callable $read): array
+    {
+        $fresh = [];
+        try {
+            DB::transaction(function () use ($recompute, $read, &$fresh): void {
+                $recompute();
+                $fresh = $read();
+                throw new \LogicException('backfilled_dry_recompute');
+            });
+        } catch (\LogicException $e) {
+            if ($e->getMessage() !== 'backfilled_dry_recompute') throw $e;
+        }
+
+        return $fresh;
+    }
+
+    private function digest(array $rows, array $totals): string
+    {
+        return hash('sha256', json_encode([$rows, $totals['by_course']], JSON_THROW_ON_ERROR));
     }
 
     private function counters(string $table, array $columns, array $ids): array
@@ -130,7 +163,7 @@ final class BackfilledPastLessonsRemovalStrategy
         $sessions = DB::table('ClassSession as cs')->leftJoin('StudentClass as sc', 'sc.ID', '=', 'cs.StudentClassID')
             ->where('cs.Note', self::NOTE)->where('cs.Status', 'completed')->orderBy('cs.id')
             ->get(['cs.id', 'cs.StudentClassID', 'cs.SessionDate', 'cs.StartTime', 'cs.created_at', 'cs.updated_at', 'sc.PackageID',
-                'sc.settlement_locked_at', 'sc.closed_reason']);
+                'sc.settlement_locked_at', 'sc.closed_reason', 'sc.Stop']);
         $ids = $sessions->pluck('id')->all();
         // LearningRecord is judged below (each lesson has its own blank one); every other pointer protects the lesson.
         $referenced = ClassSessionDeleteGuard::referencedSessionIds($ids, false, ['LearningRecord'])
@@ -139,17 +172,20 @@ final class BackfilledPastLessonsRemovalStrategy
         $records = DB::table('LearningRecord')->whereIn('ClassSessionID', $ids)->get()->groupBy('ClassSessionID');
         $recordIds = $records->flatten(1)->pluck('id')->all();
         $withChild = [];
-        foreach (self::RECORD_CHILDREN as $table => $column) {
+        foreach (self::RECORD_CHILDREN as [$table, $column]) {
             $withChild += array_fill_keys(DB::table($table)->whereIn($column, $recordIds)->pluck($column)->all(), true);
         }
-        $blank = fn (object $lr): bool => strtolower((string) $lr->Status) === 'pending' && $lr->ApprovedAt === null && $lr->VoidedAt === null
-            && !$lr->SessionDeducted && !isset($withChild[$lr->id])
-            && collect(LearningRecord::BODY_FIELDS)->every(fn ($f) => trim((string) ($lr->{$f} ?? '')) === '');
+        // Never saved again, pending, unapproved, not voided or deducted, counted by default, and blank in every written field.
+        $blank = fn (object $lr): bool => strtolower((string) $lr->Status) === 'pending' && (string) $lr->updated_at === (string) $lr->created_at
+            && $lr->ApprovedAt === null && empty($lr->ApprovedBy) && $lr->VoidedAt === null && !$lr->SessionDeducted && empty($lr->ExcludeFromSubjectCount)
+            && !isset($withChild[$lr->id]) && collect([...LearningRecord::BODY_FIELDS, 'ReviewNote', 'VoidReason'])->every(fn ($f) => trim((string) ($lr->{$f} ?? '')) === '');
         $rows = [];
         foreach ($sessions as $s) {
             $date = substr((string) $s->SessionDate, 0, 10);
-            $older = $s->created_at !== null && DB::table('ClassSession')->where('StudentClassID', $s->StudentClassID)->where('id', '<>', $s->id)
-                ->where('created_at', '<=', Carbon::parse($s->created_at)->subSeconds(60))->exists();
+            // Same boundary as the nightly census (VerifyBugReproductions backfilled_past_lesson_unmarked); `$real` skips other untouched back-fills.
+            $older = fn (bool $real) => $s->created_at !== null && DB::table('ClassSession')->where('StudentClassID', $s->StudentClassID)->where('id', '<>', $s->id)
+                ->where('created_at', '<', Carbon::parse($s->created_at)->subSeconds(60))->when($real, fn ($q) => $q->where(fn ($w) => $w
+                    ->where('Note', '<>', self::NOTE)->orWhereNull('Note')->orWhereColumn('updated_at', '<>', 'created_at')))->exists();
             // A legacy record with no lesson id, or a sign-in bound to no lesson, on that course and day counts as usage (ForwardExtraCancel).
             $loose = DB::table('LearningRecord')->where('StudentClassID', $s->StudentClassID)->whereNull('VoidedAt')
                 ->where(fn ($q) => $q->whereNull('ClassSessionID')->orWhere('ClassSessionID', '<=', 0))->whereDate('SessionDate', $date)->exists()
@@ -158,8 +194,9 @@ final class BackfilledPastLessonsRemovalStrategy
             $reason = match (true) {
                 (string) $s->updated_at !== (string) $s->created_at => 'touched',
                 substr((string) $s->created_at, 0, 10) <= $date => 'not_backfilled_later',
-                !$older => 'no_older_history',
-                $s->settlement_locked_at !== null || in_array($s->closed_reason, StudentClass::USAGE_LOCK_CLOSURES, true) => 'course_settled',
+                !$older(false) => 'no_older_history',
+                !$older(true) => 'older_only_backfill',
+                (int) $s->Stop === 1 || (string) $s->closed_reason !== '' || $s->settlement_locked_at !== null => 'course_closed',
                 isset($referenced[(int) $s->id]) || $loose => 'referenced',
                 !($records[$s->id] ?? collect())->every($blank) => 'record_not_blank',
                 default => null,
@@ -168,7 +205,13 @@ final class BackfilledPastLessonsRemovalStrategy
                 'action' => $reason === null ? 'delete' : 'review', 'reason' => $reason ?? 'backfilled_phantom', 'month' => substr($date, 0, 7)];
         }
         $delete = array_filter($rows, fn ($r) => $r['action'] === 'delete');
-        $totals = ['rows' => count($rows), 'delete' => count($delete), 'review' => count($rows) - count($delete),
+        $byCourse = [];
+        foreach (DB::table('StudentClass')->whereIn('ID', array_unique(array_column($delete, 'course_id')))->orderBy('ID')->get(['ID', 'SessionCount', ...array_slice(self::COURSE_COLUMNS, 1)]) as $c) {
+            // Counters now; the recompute after the delete stops counting these lessons as used (remaining rises by up to `delete`).
+            $byCourse[] = ['course_id' => (int) $c->ID, 'delete' => count(array_keys(array_column($delete, 'course_id'), (int) $c->ID)),
+                'bought' => (int) $c->SessionCount, 'used' => (int) $c->UsedSessions, 'remaining' => (int) $c->RemainingSessions];
+        }
+        $totals = ['rows' => count($rows), 'delete' => count($delete), 'review' => count($rows) - count($delete), 'by_course' => $byCourse,
             'courses' => count(array_unique(array_column($delete, 'course_id'))), 'packages' => count(array_filter(array_unique(array_column($delete, 'package_id')))),
             'by_reason' => array_count_values(array_column($rows, 'reason')), 'by_month' => array_count_values(array_column($delete, 'month'))];
         ksort($totals['by_month']); ksort($totals['by_reason']);

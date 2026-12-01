@@ -1058,7 +1058,7 @@ final class PopOperationService
         if ($this->isExactBackfilledPastLessonsRemoval($entry)
             && ($entry['founder_approval_required'] ?? false) === true
             && ($entry['risk'] ?? null) === 'critical'
-            && ($entry['blast_radius'] ?? null) === 'systemwide_untouched_backfilled_past_lessons_and_blank_records_deleted'
+            && ($entry['blast_radius'] ?? null) === 'systemwide_untouched_backfilled_past_lessons_deleted_open_course_counters_recomputed'
             // No production rollback adapter (nativeSnapshotRecovery() does not cover it): undo is a new reviewed operation.
             && ($entry['reversible'] ?? null) === false
             && ($entry['snapshot_required'] ?? false) === true

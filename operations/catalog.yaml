@@ -1020,13 +1020,13 @@ operations:
     verification_required: true
     approval_required: true
     execution_authority: pop-pi-local
-    blast_radius: systemwide_untouched_backfilled_past_lessons_and_blank_records_deleted
+    blast_radius: systemwide_untouched_backfilled_past_lessons_deleted_open_course_counters_recomputed
     estimated_duration: 5m
     invariant_packs: [session-pack@1.0.0]
     strategy_class: App\Operations\Strategies\BackfilledPastLessonsRemovalStrategy
     parameter_keys: [decision_reference, expected_digest]
     tags: [repair, session, backfill, issue-5803]
-    notes: GitHub #5803/#5804 (in-app #619/#620). Deletes the `completed` lessons carrying the bought-count back-fill note that a bought-count raise back-filled into past slots before #5821, with their blank pending learning records. Only untouched rows on a course with older lessons and nothing pointing at them; every other candidate is listed as review, never written. No counter, ledger or billing value is written. Execute is pinned to the dry-run digest; the execute snapshot keeps lessons and records whole; there is no production rollback adapter, so undoing is a new Founder-reviewed operation (runbook). Pi-local POP only.
+    notes: GitHub #5803/#5804 (in-app #619/#620). Deletes the `completed` lessons carrying the bought-count back-fill note that a raise back-filled into past slots before #5821, with their blank pending learning records. Only untouched rows on an open course with older non-back-fill lessons and nothing pointing at them; every other candidate (closed course included) is listed as review, never written. After the delete the canonical recompute runs for each affected course and package, so remaining lessons rise by the deleted count and an active count-mode course may then get that many future lessons planned by the normal projection. No ledger or billing value is written. Execute is pinned to the dry-run digest (rows and course counters); no production rollback adapter, the execute snapshot keeps rows and counters whole and undoing is a new Founder-reviewed operation (runbook). Pi-local POP only.
 
   shared-pool-trim-overplan-20261101:
     lifecycle: active
