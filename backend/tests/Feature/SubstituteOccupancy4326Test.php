@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\{Campus, Student, StudentClass};
 use App\Services\ScheduleGuardService;
+use App\Services\SubstituteService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
@@ -158,9 +159,15 @@ class SubstituteOccupancy4326Test extends TestCase
         $this->assertSame('room_capacity', $guard->validateScheduleOccurrence($payload)[0]['type'] ?? null);
         $this->assertSame('room_capacity', $guard->validateRecurringCourse($payload + ['start_date' => '2026-12-29', 'end_date' => '2026-12-29',
             'slots' => [['day_of_week' => 2, 'start_time' => '17:00', 'end_time' => '19:00']]])[0]['type'] ?? null);
+        $substitutes = app(SubstituteService::class);
+        $this->assertNotEmpty($substitutes->collectTeacherBusySlots(78172, '2026-12-29'));
+        $this->assertNotEmpty($substitutes->collectTeacherBusySlotsWithCapacity(78172, '2026-12-29'));
         // A real leave still releases the room, even if a stale linked assignment remains.
         DB::table('schedules')->where('id', $id)->update(['status' => 'leave']);
+        $this->assertSame([], $substitutes->collectTeacherBusySlots(78172, '2026-12-29'));
+        $this->assertSame([], $substitutes->collectTeacherBusySlotsWithCapacity(78172, '2026-12-29'));
         $this->assertSame([], $guard->validateScheduleOccurrence($payload));
+        $this->assertSame([], $guard->validateScheduleOccurrence($payload, true));
         $this->assertSame([], $guard->validateRecurringCourse($payload + ['start_date' => '2026-12-29', 'end_date' => '2026-12-29',
             'slots' => [['day_of_week' => 2, 'start_time' => '17:00', 'end_time' => '19:00']]]));
     }

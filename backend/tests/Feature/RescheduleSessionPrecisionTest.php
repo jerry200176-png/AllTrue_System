@@ -58,6 +58,29 @@ class RescheduleSessionPrecisionTest extends TestCase
         $this->assertSame('17:00', substr((string) $afternoonDestination->start_time, 0, 5));
     }
 
+    public function test_partner_course_reschedule_writes_both_schedule_rows_at_the_teaching_campus(): void
+    {
+        [$token, $courseId] = $this->seedTwoSameDaySessions();
+        $course = StudentClass::findOrFail($courseId);
+        $course->forceFill(['teaching_campus_id' => 3])->save();
+        UserCampus::create(['CampusID' => 3, 'UserID' => $course->TeacherID, 'Admin' => 0, 'Approved' => 1]);
+
+        $this->postReschedule($token, [
+            'student_class_id' => $courseId, 'ensure_schedule_exception' => true,
+            'old_date' => '2026-06-01', 'old_start_time' => '14:00',
+            'new_date' => '2026-06-02', 'start_time' => '17:00', 'end_time' => '19:00',
+        ])->assertOk();
+
+        $rows = Schedule::where('student_course_id', $courseId)->orderBy('id')->get();
+        $this->assertSame(['rescheduled', 'scheduled'], $rows->pluck('status')->all());
+        // Unified #5776 invariant: schedules.branch_id stays billing campus (1), while occupancy resolves at teaching campus (3).
+        $this->assertSame([1, 1], $rows->pluck('branch_id')->map(fn ($id) => (int) $id)->all());
+        $this->assertNotEmpty(app(\App\Services\ScheduleGuardService::class)->validateScheduleOccurrence([
+            'teacher_id' => $course->TeacherID, 'branch_id' => 3, 'class_type' => 'one_on_one',
+            'schedule_date' => '2026-06-02', 'start_time' => '17:00', 'end_time' => '19:00',
+        ]));
+    }
+
     public function test_reschedule_preserves_whole_minute_duration_with_seconds(): void
     {
         [$token, $courseId, , $afternoon] = $this->seedTwoSameDaySessions();

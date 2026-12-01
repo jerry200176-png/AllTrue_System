@@ -429,7 +429,8 @@ class RescheduleSessionService
         ?string $subject
     ): array {
         $classId = (int) $course->ID;
-        $branchId = (int) $student->CampusID;
+        $billingBranchId = (int) ($student->CampusID ?? 0);
+        $teachingCampusId = $course->teachingCampusId();
         $contractTeacherId = (int) ($course->TeacherID ?? 0);
         // In-app #611: who teaches the occurrence being moved (ADR-EFFECTIVE-TEACHER), read before the #2001 fallback
         // below turns its live row into the anchor. A lesson moved, then substituted, has no anchor at its current slot.
@@ -474,7 +475,7 @@ class RescheduleSessionService
                 'status' => 'rescheduled',
                 'type' => 'normal',
                 'deduction' => 0,
-                'branch_id' => $branchId,
+                'branch_id' => $billingBranchId,
                 'student_course_id' => $classId,
                 'schedule_date' => $oldDate,
             ]);
@@ -498,7 +499,7 @@ class RescheduleSessionService
             'class_type' => (string) ($course->ClassType ?: 'one_on_one'),
             'trial_target_class_type' => $course->trial_target_class_type,
             'room_id' => $course->room_id ?: null,
-            'branch_id' => (int) ($course->teaching_campus_id ?? 0) ?: $branchId,
+            'branch_id' => $teachingCampusId,
             'schedule_date' => $newDate,
             'start_time' => $newStartTime,
             'end_time' => $newEndTime,
@@ -526,7 +527,7 @@ class RescheduleSessionService
             'status' => 'scheduled',
             'type' => 'normal',
             'deduction' => 1,
-            'branch_id' => $branchId,
+            'branch_id' => $billingBranchId,
             'student_course_id' => $classId,
             'schedule_date' => $newDate,
             'original_schedule_id' => (int) $anchor->id,

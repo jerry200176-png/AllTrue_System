@@ -4,6 +4,8 @@ namespace Tests\Feature;
 
 use App\Models\AuthToken;
 use App\Models\ClassSession;
+use App\Models\LearningRecord;
+use Illuminate\Support\Facades\DB;
 use App\Models\Schedule;
 use App\Models\Student;
 use App\Models\StudentClass;
@@ -105,6 +107,35 @@ class CancelMakeupScheduleTest extends TestCase
             'student_course_id' => $this->courseId,
             'class_type'        => 'one_on_one',
         ]);
+    }
+
+    public static function removalRoutes(): array
+    {
+        return [['cancel'], ['delete']];
+    }
+
+    /** @dataProvider removalRoutes */
+    public function test_removal_rechecks_the_assessment_at_the_write_lock(string $action): void
+    {
+        $row = $this->makeExtraSchedule();
+        $session = ClassSession::create(['StudentClassID' => $this->courseId, 'SessionDate' => '2026-06-15',
+            'StartTime' => '23:00', 'EndTime' => '23:30', 'Status' => 'scheduled']);
+        $record = LearningRecord::create(['ClassSessionID' => $session->id, 'StudentClassID' => $this->courseId,
+            'TeacherID' => $this->teacherId, 'Status' => 'pending', 'Content' => '']);
+        $filled = false;
+        DB::connection()->beforeExecuting(function ($sql) use (&$filled, $record) {
+            if (!$filled && str_contains($sql, 'from `schedules`') && str_contains($sql, 'for update')) {
+                $filled = true;
+                LearningRecord::whereKey($record->id)->update(['Content' => 'Completed assessment', 'Status' => 'approved']);
+            }
+        });
+        $api = $this->withHeaders(['Authorization' => 'Bearer '.$this->dirToken]);
+        $response = $action === 'cancel' ? $api->postJson("/api/v1/schedules/{$row->id}/cancel-makeup")
+            : $api->deleteJson("/api/v1/schedules/{$row->id}");
+        $this->assertTrue($filled);
+        $response->assertConflict()->assertJsonPath('code', 'approved_assessment_teacher_locked');
+        $this->assertSame('scheduled', $row->fresh()->status);
+        $this->assertSame('scheduled', $session->fresh()->Status);
     }
 
     public function test_director_can_cancel_extra_scheduled_makeup(): void

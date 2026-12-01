@@ -148,12 +148,6 @@ parameters:
 			path: app/Http/Controllers/ClassSessionController.php
 
 		-
-			message: '#^Anonymous function has an unused use \$roomId\.$#'
-			identifier: closure.unusedUse
-			count: 1
-			path: app/Http/Controllers/ClassSessionController.php
-
-		-
 			message: '#^Method App\\Http\\Controllers\\ClassSessionController\:\:createStudentClassResilient\(\) is unused\.$#'
 			identifier: method.unused
 			count: 1
