@@ -377,6 +377,24 @@ class ContractSessionSchedule
     }
 
     /**
+     * @param  array<int, mixed>  $slots
+     * @return array<int, array{day_of_week: int, start_time: string, end_time: string}>
+     */
+    public static function recurringSlotsFor(array $slots, StudentClass $course): array
+    {
+        $recurring = [];
+        foreach ($slots as $slot) {
+            $weekday = (int) data_get($slot, 'weekday', 0);
+            $start = substr((string) data_get($slot, 'time', ''), 0, 5);
+            $duration = max(30, (int) data_get($slot, 'duration_minutes', $course->getAttribute('SessionDuration') ?: 120));
+            if ($weekday >= 1 && $weekday <= 7 && $start !== '') {
+                $recurring[] = ['day_of_week' => $weekday, 'start_time' => $start, 'end_time' => Carbon::createFromFormat('H:i', $start)->addMinutes($duration)->format('H:i')];
+            }
+        }
+        return $recurring;
+    }
+
+    /**
      * @param  array<int, array<string, mixed>>  $providedSlots
      * @return array<int, array{weekday:int,time:string,duration_minutes?:int}>
      */

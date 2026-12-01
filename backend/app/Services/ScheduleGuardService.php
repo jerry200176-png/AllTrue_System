@@ -1865,6 +1865,12 @@ class ScheduleGuardService
         return $conflict;
     }
 
+    /** Reserve the room and use its current capacity for this edit's weekly checks. */
+    public function lockRoomForBooking(int $roomId): void
+    {
+        $this->roomCache[$roomId] = $this->loadRoom($roomId, true);
+    }
+
     private function loadRoom(int $roomId, bool $lock = false): ?object
     {
         if ($lock) {
