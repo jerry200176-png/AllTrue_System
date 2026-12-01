@@ -42,13 +42,14 @@ class ExceptionWorkflowCandidateGenerator
         $durationMinutes = $this->durationMinutes($sourceSession, $course);
         $durationSlots = max(1, (int) ceil($durationMinutes / 30));
         $teacherId = (int) ($course->TeacherID ?? 0);
+        $teachingCampusId = (int) ($course->teaching_campus_id ?? 0) ?: (int) $workflow->campus_id;
         $guard = app(ScheduleGuardService::class);
-        $occupancy = $this->buildOccupancy($workflow, $teacherId, $start, $end, $guard);
+        $occupancy = $this->buildOccupancy($workflow, $teacherId, $teachingCampusId, $start, $end, $guard);
         // Candidate generation is only a recommendation, but it must not offer
         // a slot that the final ClassSession guard will reject for this student
         // under another contract. Keep this read-side snapshot aligned with
         // the write boundary while the confirmation path remains authoritative.
-        $studentBusySlots = $this->buildStudentBusySlots($workflow, $start, $end);
+        $studentBusySlots = $this->buildStudentBusySlots($workflow, $start, $end, $teachingCampusId);
         // Keep the candidate set flexible across the whole window. A simple
         // date-first limit can fill every result with one morning's slots,
         // which makes a multi-day makeup window look artificially narrow.
@@ -126,9 +127,9 @@ class ExceptionWorkflowCandidateGenerator
                 }
                 while ($dayCandidates !== []) {
                     $candidate = array_shift($dayCandidates);
-                    if ($teacherId > 0 && (int) $workflow->campus_id > 0 && Carbon::parse($date . ' ' . $candidate['end_time'])->gt($now)) {
+                    if ($teacherId > 0 && $teachingCampusId > 0 && Carbon::parse($date . ' ' . $candidate['end_time'])->gt($now)) {
                         $otherCampusBusy[$date] ??= $guard->otherCampusBusyIntervals(
-                            $teacherId, (int) $workflow->campus_id, $date, (int) $workflow->student_id ?: null
+                            $teacherId, $teachingCampusId, $date, (int) $workflow->student_id ?: null
                         );
                         foreach ($otherCampusBusy[$date] as [$otherStart, $otherEnd]) {
                             if ($this->overlaps($candidate['start_time'], $candidate['end_time'], $otherStart, $otherEnd)) {
@@ -155,7 +156,7 @@ class ExceptionWorkflowCandidateGenerator
     /**
      * @return array{entries_by_date: array<string, array<int, array<string, mixed>>>, names: array<int, string>, incoming_trial_target: ?string}
      */
-    private function buildOccupancy(ExceptionWorkflow $workflow, int $teacherId, Carbon $start, Carbon $end, ScheduleGuardService $guard): array
+    private function buildOccupancy(ExceptionWorkflow $workflow, int $teacherId, int $teachingCampusId, Carbon $start, Carbon $end, ScheduleGuardService $guard): array
     {
         if ($teacherId <= 0) {
             return [
@@ -176,7 +177,7 @@ class ExceptionWorkflowCandidateGenerator
             $date = $cursor->toDateString();
             $entriesByDate[$date] = $guard->buildTeacherDateOccupancyEntries(
                 $teacherId,
-                (int) $workflow->campus_id,
+                $teachingCampusId,
                 $date,
                 null,
                 $studentId ?: null,
@@ -186,11 +187,13 @@ class ExceptionWorkflowCandidateGenerator
                 $studentIds[(int) ($entry['student_id'] ?? 0)] = true;
             }
         }
-        $names = DB::table('Student')->whereIn('id', array_keys($studentIds))->pluck('name', 'id');
+        $isSuper = app()->bound('request') && request()->attributes->get('auth_role') === 'super_admin';
+        $visible = $isSuper ? [] : (array_map('intval', (array) (app()->bound('request') ? request()->attributes->get('auth_campus_ids', []) : [])) ?: ((int) $workflow->campus_id > 0 ? [(int) $workflow->campus_id] : []));
+        $names = DB::table('Student')->whereIn('id', array_keys($studentIds))->get(['id', 'name', 'CampusID'])->mapWithKeys(fn ($s) => [(int) $s->id => ($visible && !in_array((int) $s->CampusID, $visible, true)) ? '合作分校學生' : (string) $s->name])->all();
 
         $context = $guard->prepareTeacherCapacityContext($entriesByDate, $courseId ?: null);
 
-        return [...$context, 'names' => $names->all()];
+        return [...$context, 'names' => $names];
     }
 
     private function overlaps(string $startA, string $endA, string $startB, string $endB): bool
@@ -213,7 +216,7 @@ class ExceptionWorkflowCandidateGenerator
      *
      * @return array<string, array<int, true>>
      */
-    private function buildStudentBusySlots(ExceptionWorkflow $workflow, Carbon $start, Carbon $end): array
+    private function buildStudentBusySlots(ExceptionWorkflow $workflow, Carbon $start, Carbon $end, int $teachingCampusId = 0): array
     {
         $workflow->loadMissing('studentClass');
         $course = $workflow->relationLoaded('studentClass')
@@ -231,11 +234,14 @@ class ExceptionWorkflowCandidateGenerator
         if ($studentId <= 0 || $courseId <= 0) {
             return [];
         }
+        $trial = $course instanceof StudentClass && strtolower(trim((string) $course->ClassType)) === 'trial';
+        $targetCampus = $teachingCampusId > 0 ? $teachingCampusId : ($course instanceof StudentClass ? $course->teachingCampusId() : (int) $workflow->campus_id);
 
         $busy = [];
         $sessions = ClassSession::query()
             ->from('ClassSession as cs')
             ->join('StudentClass as sc', 'sc.ID', '=', 'cs.StudentClassID')
+            ->leftJoin('Student as st', 'st.id', '=', 'sc.StudentID')
             ->where('sc.StudentID', $studentId)
             ->where('cs.StudentClassID', '!=', $courseId)
             ->where(function ($query) {
@@ -247,11 +253,12 @@ class ExceptionWorkflowCandidateGenerator
                     });
             })
             ->whereNotIn('cs.Status', SessionStatus::futureReservationExclusionStatuses())
-            ->whereRaw("LOWER(COALESCE(sc.ClassType, '')) <> ?", ['trial'])
-            ->when($packageId > 0, function ($query) use ($packageId) {
-                $query->where(function ($packageQuery) use ($packageId) {
+            ->where(fn ($q) => $q->whereRaw(StudentClass::teachingCampusSql().' <> ?', [$targetCampus])->when(!$trial, fn ($l) => $l->orWhereRaw("LOWER(COALESCE(sc.ClassType, '')) <> ?", ['trial'])))
+            ->when($packageId > 0, function ($query) use ($packageId, $targetCampus) {
+                $query->where(function ($packageQuery) use ($packageId, $targetCampus) {
                     $packageQuery->whereNull('sc.PackageID')
-                        ->orWhere('sc.PackageID', '!=', $packageId);
+                        ->orWhere('sc.PackageID', '!=', $packageId)
+                        ->orWhereRaw(StudentClass::teachingCampusSql().' <> ?', [$targetCampus]);
                 });
             })
             ->whereDate('cs.SessionDate', '>=', $start->toDateString())
@@ -272,6 +279,7 @@ class ExceptionWorkflowCandidateGenerator
         // still a reservation and must not be offered as a makeup candidate.
         $schedules = DB::table('schedules as s')
             ->leftJoin('StudentClass as sc', 'sc.ID', '=', 's.student_course_id')
+            ->leftJoin('Student as st', 'st.id', '=', 's.student_id')
             ->where('s.student_id', $studentId)
             ->where('s.status', 'scheduled')
             ->whereNull('s.original_schedule_id')
@@ -288,14 +296,15 @@ class ExceptionWorkflowCandidateGenerator
                             ->where('sc.RemainingSessions', '>', 0);
                     });
             })
-            ->where(function ($query) {
-                $query->whereNull('sc.ClassType')
-                    ->orWhereRaw("LOWER(sc.ClassType) <> ?", ['trial']);
+            ->where(function ($query) use ($trial, $targetCampus) {
+                $query->whereRaw('COALESCE(sc.teaching_campus_id, st.CampusID, s.branch_id) <> ?', [$targetCampus])
+                    ->when(!$trial, fn ($l) => $l->orWhereNull('sc.ClassType')->orWhereRaw("LOWER(sc.ClassType) <> ?", ['trial']));
             })
-            ->when($packageId > 0, function ($query) use ($packageId) {
-                $query->where(function ($packageQuery) use ($packageId) {
+            ->when($packageId > 0, function ($query) use ($packageId, $targetCampus) {
+                $query->where(function ($packageQuery) use ($packageId, $targetCampus) {
                     $packageQuery->whereNull('sc.PackageID')
-                        ->orWhere('sc.PackageID', '!=', $packageId);
+                        ->orWhere('sc.PackageID', '!=', $packageId)
+                        ->orWhereRaw('COALESCE(sc.teaching_campus_id, st.CampusID, s.branch_id) <> ?', [$targetCampus]);
                 });
             })
             ->whereDate('s.schedule_date', '>=', $start->toDateString())

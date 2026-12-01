@@ -46,12 +46,13 @@ class SubstituteService
 
         // 來源 1：schedules 內正班 / 代課 / 加課 (status=scheduled)
         $scheduleQuery = DB::table('schedules')
+            ->leftJoin('StudentClass as sc2', 'sc2.ID', '=', 'schedules.student_course_id')
             ->where('teacher_id', $teacherId)
             ->whereDate('schedule_date', $ymd)
             ->where('status', 'scheduled')
-            ->select('id', 'start_time', 'end_time', 'branch_id', 'student_course_id', 'student_id');
+            ->select('schedules.id', 'start_time', 'end_time', DB::raw('COALESCE(sc2.teaching_campus_id, schedules.branch_id) as branch_id'), 'student_course_id', 'student_id');
         if (!empty($excludeScheduleIds)) {
-            $scheduleQuery->whereNotIn('id', $excludeScheduleIds);
+            $scheduleQuery->whereNotIn('schedules.id', $excludeScheduleIds);
         }
         if ($excludeStudentId) {
             $scheduleQuery->where(function ($q) use ($excludeStudentId) {
@@ -92,7 +93,7 @@ class SubstituteService
                 'sc.ID as course_id',
                 'cs.StartTime as start_time',
                 'cs.EndTime as end_time',
-                'st.CampusID as campus_id'
+                DB::raw('COALESCE(sc.teaching_campus_id, st.CampusID) as campus_id')
             )
             ->get()
             ->reject(fn ($r) => $this->substitutedAway($r, $ymd));
@@ -193,7 +194,7 @@ class SubstituteService
                 'sc.ID as course_id',
                 'sc.StudentID as student_id',
                 'sc.ClassType as class_type',
-                'st.CampusID as campus_id'
+                DB::raw('COALESCE(sc.teaching_campus_id, st.CampusID) as campus_id')
             )
             ->get()
             ->reject(fn ($r) => $this->substitutedAway($r, $ymd));
@@ -209,7 +210,7 @@ class SubstituteService
                 'schedules.id',
                 'schedules.start_time',
                 'schedules.end_time',
-                'schedules.branch_id',
+                DB::raw('COALESCE(sc2.teaching_campus_id, schedules.branch_id) as branch_id'),
                 'schedules.student_course_id',
                 DB::raw('COALESCE(schedules.student_id, sc2.StudentID) as student_id'),
                 DB::raw("COALESCE(sc2.ClassType, 'one_on_one') as class_type")

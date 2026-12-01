@@ -199,7 +199,7 @@ class ScheduleController extends Controller
                 ->join('Student as st', 'st.id', '=', 'sc.StudentID')
                 ->where('sc.ID', $courseId)
                 ->select([
-                    'sc.ID', 'sc.StudentID', 'sc.TeacherID', 'sc.ClassType', 'sc.room_id', 'st.CampusID',
+                    'sc.ID', 'sc.StudentID', 'sc.TeacherID', 'sc.ClassType', 'sc.room_id', 'st.CampusID', 'sc.teaching_campus_id',
                     'sc.ScheduleMode', 'sc.StartDate', 'sc.EndDate',
                 ])
                 ->first();
@@ -388,7 +388,7 @@ class ScheduleController extends Controller
                 ? DB::table('StudentClass')->where('ID', $courseId)->value('trial_target_class_type')
                 : null,
             'room_id'             => $effectiveRoomId,
-            'branch_id'           => $branchId,
+            'branch_id'           => (int) ($courseMeta->teaching_campus_id ?? 0) ?: $branchId,
             'schedule_date'       => $data['schedule_date'] ?? null,
             'start_time'          => $data['start_time'] ?? null,
             'end_time'            => $data['end_time'] ?? null,
@@ -1258,7 +1258,7 @@ class ScheduleController extends Controller
         if ($courseId > 0) {
             $courseMeta = DB::table('StudentClass')
                 ->where('ID', $courseId)
-                ->select(['StudentID', 'TeacherID', 'ClassType', 'room_id', 'ScheduleMode', 'StartDate', 'EndDate', 'trial_target_class_type'])
+                ->select(['StudentID', 'TeacherID', 'ClassType', 'room_id', 'teaching_campus_id', 'ScheduleMode', 'StartDate', 'EndDate', 'trial_target_class_type'])
                 ->first();
             if ($courseMeta) {
                 if (empty($merged['class_type'])) {
@@ -1334,7 +1334,7 @@ class ScheduleController extends Controller
             'class_type' => $effectiveClassType,
             'trial_target_class_type' => $courseMeta->trial_target_class_type ?? null,
             'room_id' => $effectiveRoomId,
-            'branch_id' => $branchId,
+            'branch_id' => (int) ($courseMeta->teaching_campus_id ?? 0) ?: $branchId,
             'schedule_date' => $merged['schedule_date'] ?? null,
             'start_time' => $merged['start_time'] ?? null,
             'end_time' => $merged['end_time'] ?? null,

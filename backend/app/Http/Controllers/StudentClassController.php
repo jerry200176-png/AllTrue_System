@@ -1727,7 +1727,7 @@ class StudentClassController extends Controller
                     $sessions,
                     (string) ($data['ClassType'] ?? 'one_on_one'),
                     !empty($data['room_id']) ? (int) $data['room_id'] : null,
-                    $studentCampusId,
+                    $studentClass->teachingCampusId(),
                     (int) ($studentClass->ID ?? 0) ?: null,
                     (int) ($studentClass->StudentID ?? $data['StudentID'] ?? 0) ?: null
                 );
@@ -2031,7 +2031,8 @@ class StudentClassController extends Controller
         $trialTargetChanged = $newClassType === 'trial' && $newTrialTarget !== $oldTrialTarget;
 
         if ($newTeacherId > 0 && $studentCampusId > 0) {
-            if ($scheduleFieldsPresent || $trialTargetChanged) {
+            $recurringWeekdays = [];
+            if ($scheduleFieldsPresent || $trialTargetChanged || $teachingCampusChanged) {
                 $candidate = clone $studentClass;
                 $candidate->fill($mapped);
                 $slots = ContractSessionSchedule::resolveScheduleSlotsForRebuild($candidate, $scheduleSlotsForRebuild);
@@ -2052,6 +2053,7 @@ class StudentClassController extends Controller
                         'end_time' => $end,
                     ];
                 }
+                $recurringWeekdays = array_values(array_unique(array_column($recurringSlots, 'day_of_week')));
                 // An edit that keeps the teacher, class type, room and weekly slots and only
                 // narrows (or keeps) the active window adds no seat, so it cannot create an
                 // over-capacity state; capacity conflicts from existing occupancy must not block
@@ -2066,7 +2068,7 @@ class StudentClassController extends Controller
                 $oldHoldsSeat = (int) ($studentClass->getAttribute('Stop') ?? 0) === 0
                     && ($oldMode === null || $oldMode !== 'count' || $oldRemaining === null || (int) $oldRemaining > 0);
                 $addsNoLoad = $oldHoldsSeat
-                    && !$trialTargetChanged
+                    && !$trialTargetChanged && !$teachingCampusChanged
                     && $newTeacherId === $oldTeacherSnapshot
                     && $newClassType === $oldClassType
                     && $newRoomId === $oldRoomId
@@ -2080,7 +2082,7 @@ class StudentClassController extends Controller
                     'class_type' => $newClassType,
                     'trial_target_class_type' => $newTrialTarget,
                     'room_id' => $newRoomId,
-                    'branch_id' => $studentCampusId,
+                    'branch_id' => $effectiveTeachingCampusId,
                     'slots' => $recurringSlots,
                     'exclude_student_class_id' => (int) $studentClass->getAttribute('ID'),
                     'exclude_student_id' => (int) ($studentClass->getAttribute('StudentID') ?? 0) ?: null,
@@ -2107,10 +2109,12 @@ class StudentClassController extends Controller
                         'suggested_actions' => $recurringConflicts[0]['suggested_actions'] ?? [],
                     ], 409);
                 }
-            } elseif ($newTeacherId !== $oldTeacherSnapshot) {
+            }
+            if ($newTeacherId !== $oldTeacherSnapshot || $teachingCampusChanged) {
                 $futureSessions = DB::table('ClassSession')->where('StudentClassID', (int) $studentClass->getAttribute('ID'))
                     ->where('Status', 'scheduled')
                     ->whereDate('SessionDate', '>=', Carbon::today()->toDateString())
+                    ->when($scheduleFieldsPresent && $recurringWeekdays !== [], fn ($q) => $q->where(fn ($sub) => $sub->where('IsContractException', 1)->orWhereNotIn(DB::raw('WEEKDAY(SessionDate) + 1'), $recurringWeekdays)))
                     ->get(['SessionDate', 'StartTime', 'EndTime'])
                     ->map(fn ($session) => [
                         'SessionDate' => $session->SessionDate,
@@ -2123,7 +2127,7 @@ class StudentClassController extends Controller
                     $futureSessions,
                     $newClassType,
                     $newRoomId,
-                    $studentCampusId,
+                    $effectiveTeachingCampusId,
                     (int) $studentClass->getAttribute('ID'),
                     (int) ($studentClass->getAttribute('StudentID') ?? 0) ?: null
                 );
@@ -5656,7 +5660,7 @@ class StudentClassController extends Controller
             return [];
         }
         $teacherId = (int) ($plan['teacher_id'] ?? $source->getAttribute('TeacherID'));
-        $campusId = (int) (DB::table('Student')->where('id', (int) $source->getAttribute('StudentID'))->value('CampusID') ?? 0);
+        $campusId = $source->teachingCampusId();
         $slots = $plan['slots'] ?: ContractSessionSchedule::resolveScheduleSlotsForRebuild($source);
         $recurring = [];
         foreach ($slots as $slot) {
