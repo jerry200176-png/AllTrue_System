@@ -66,4 +66,35 @@ describe('BranchManagementPage campus partners (#5776)', () => {
     expect(JSON.parse(putCall[1].body)).toEqual({ pairs: [[5, 6], [11, 13]] });
     expect(w.get('[data-testid="campus-partners-section"]').text()).toContain('已更新合作分校');
   });
+
+  it('blocks editing and saving until initial partner read succeeds, and allows retry', async () => {
+    let attempts = 0;
+    fetchMock.mockImplementation(async (url) => {
+      if (url === '/api/v1/admin/campuses') {
+        return jsonResp([
+          { id: 11, name: '新莊分校', code: 'xinzhuang', active: true, SwipeWindowMinutes: 30 },
+          { id: 13, name: '新莊中平分校', code: 'zhongping', active: true, SwipeWindowMinutes: 30 },
+        ]);
+      }
+      if (url === '/api/v1/system/settings/campus-partners') {
+        attempts += 1;
+        if (attempts === 1) return jsonResp({ message: '載入失敗' }, false);
+        return jsonResp({ pairs: [[11, 13]], default: [[11, 13]] });
+      }
+      return jsonResp({}, false);
+    });
+
+    const w = mount(BranchManagementPage, { props: { token: 'super-tok' } });
+    await flushPromises();
+
+    expect(w.find('[data-testid="add-campus-partner"]').exists()).toBe(false);
+    expect(w.get('[data-testid="save-campus-partners"]').attributes('disabled')).toBeDefined();
+    expect(w.get('[role="alert"]').text()).toContain('載入失敗');
+
+    await w.get('[data-testid="retry-campus-partners"]').trigger('click');
+    await flushPromises();
+
+    expect(w.findAll('[data-testid="campus-partner-row"]')).toHaveLength(1);
+    expect(w.find('[data-testid="add-campus-partner"]').exists()).toBe(true);
+  });
 });

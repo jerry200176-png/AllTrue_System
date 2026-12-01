@@ -62,7 +62,7 @@
           variant="primary"
           size="sm"
           :loading="partnersSaving"
-          :disabled="partnersLoading || !partnersDirty"
+          :disabled="partnersLoading || !partnersLoaded || !partnersDirty"
           data-testid="save-campus-partners"
           @click="savePartners"
         >
@@ -71,6 +71,12 @@
       </div>
 
       <div v-if="partnersLoading" class="partner-card__status" role="status">載入合作分校設定中…</div>
+      <div v-else-if="!partnersLoaded" class="partner-card__retry">
+        <div v-if="partnerError" class="form-error partner-card__alert" role="alert">{{ partnerError }}</div>
+        <AtButton type="button" shape="rect" size="sm" variant="secondary" data-testid="retry-campus-partners" @click="loadPartners">
+          重新載入合作分校
+        </AtButton>
+      </div>
       <div v-else>
         <div v-if="partnerError" class="form-error partner-card__alert" role="alert">{{ partnerError }}</div>
         <div v-if="partnerSuccess" class="partner-card__success" role="status">{{ partnerSuccess }}</div>
@@ -230,6 +236,7 @@ const error    = ref('');
 
 const partnerPairs = ref([]);
 const savedPartnerSnapshot = ref('[]');
+const partnersLoaded = ref(false);
 const partnersLoading = ref(false);
 const partnersSaving = ref(false);
 const partnerError = ref('');
@@ -270,6 +277,7 @@ const api = (path, opts = {}) => fetch(`/api/v1${path}`, {
 
 const loadPartners = async () => {
   partnersLoading.value = true;
+  partnersLoaded.value = false;
   partnerError.value = '';
   try {
     const res = await api('/system/settings/campus-partners');
@@ -278,6 +286,7 @@ const loadPartners = async () => {
     const pairs = Array.isArray(body?.pairs) ? body.pairs.map((p) => [Number(p[0]), Number(p[1])]) : [];
     partnerPairs.value = pairs;
     savedPartnerSnapshot.value = JSON.stringify(pairs);
+    partnersLoaded.value = true;
   } catch (e) {
     partnerError.value = e?.message || '合作分校設定暫時無法載入';
   } finally {
@@ -286,6 +295,7 @@ const loadPartners = async () => {
 };
 
 const addPartnerPair = () => {
+  if (!partnersLoaded.value) return;
   partnerError.value = '';
   partnerSuccess.value = '';
   const a = Number(newPairA.value || 0);
@@ -303,12 +313,14 @@ const addPartnerPair = () => {
 };
 
 const removePartnerPair = (pair) => {
+  if (!partnersLoaded.value) return;
   partnerError.value = '';
   partnerSuccess.value = '';
   partnerPairs.value = partnerPairs.value.filter((p) => !(p[0] === pair[0] && p[1] === pair[1]));
 };
 
 const savePartners = async () => {
+  if (!partnersLoaded.value) return;
   partnersSaving.value = true;
   partnerError.value = '';
   partnerSuccess.value = '';
