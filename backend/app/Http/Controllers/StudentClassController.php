@@ -1969,7 +1969,7 @@ class StudentClassController extends Controller
         $trialTargetChanged = $newClassType === 'trial' && $newTrialTarget !== $oldTrialTarget;
 
         if ($newTeacherId > 0 && $studentCampusId > 0) {
-            if ($scheduleFieldsPresent || $trialTargetChanged) {
+            if ($scheduleFieldsPresent || $trialTargetChanged || $teachingCampusChanged) {
                 $candidate = clone $studentClass;
                 $candidate->fill($mapped);
                 $slots = ContractSessionSchedule::resolveScheduleSlotsForRebuild($candidate, $scheduleSlotsForRebuild);

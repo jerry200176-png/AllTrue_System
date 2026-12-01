@@ -489,12 +489,17 @@ class ScheduleGuardCrossCampusTest extends TestCase
         ]);
         $this->assertNotEmpty($conflictsAfterUnpair, 'Existing teaching_campus_id schedule occupancy must remain enforced even after partnership is removed');
 
-        // 5) Clearing teaching_campus_id (back to billing campus 1) together with weekly slot must validate
-        //    against the requested campus (1), catching a cross-campus conflict with teacher's campus-2 lesson.
+        // 5) Clearing teaching_campus_id (back to billing campus 1) — both alone AND together with weekly slot —
+        //    must validate against the requested campus (1), catching a cross-campus conflict with campus-2 lesson.
         \App\Models\SystemSetting::set(\App\Support\TeachingCampus::SETTING_KEY, json_encode([[1, 2]]));
         $moveTeacher = $this->teacher('move-back@example.com');
         $stayAt2 = $this->course($moveTeacher, 1, '留中平秘密生', 'one_on_three', ['teaching_campus_id' => 2, 'week' => 3, 'time' => '18:00']);
         $moveBack = $this->course($moveTeacher, 1, '回新莊生', 'one_on_three', ['teaching_campus_id' => 2, 'week' => 3, 'time' => '18:00']);
+        $this->withHeaders(['Authorization' => 'Bearer ' . $token])
+            ->putJson("/api/v1/student-classes/{$moveBack->ID}", [
+                'teaching_campus_id' => null,
+            ])
+            ->assertStatus(409);
         $this->withHeaders(['Authorization' => 'Bearer ' . $token])
             ->putJson("/api/v1/student-classes/{$moveBack->ID}", [
                 'teaching_campus_id' => null,
