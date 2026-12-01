@@ -2257,7 +2257,7 @@ class ScheduleGuardService
         bool $includeSubstitutedForRoom = false,
         ?int $excludeTrialHoldId = null
     ): array {
-        $scheduleBranches = array_values(array_unique(array_merge([$branchId], ...array_map(fn ($p) => $p[0] === $branchId ? [$p[1]] : ($p[1] === $branchId ? [$p[0]] : []), \App\Support\TeachingCampus::pairs()))));
+        $scheduleBranches = array_values(array_unique(array_merge([$branchId], DB::table('StudentClass as sc')->join('Student as owner_s', 'owner_s.id', '=', 'sc.StudentID')->where('sc.teaching_campus_id', $branchId)->distinct()->pluck('owner_s.CampusID')->map(fn ($id) => (int) $id)->all())));
         $scheduleRowsQuery = DB::table($lock ? DB::raw('schedules FORCE INDEX (idx_schedules_teacher_day)') : 'schedules')
             ->when(count($scheduleBranches) === 1, fn ($q) => $q->where('branch_id', $scheduleBranches[0]), fn ($q) => $q->whereIn('branch_id', $scheduleBranches))->where('teacher_id', $teacherId)->where('schedule_date', $date)
             ->select(['id', 'branch_id', 'student_id', 'status', 'start_time', 'end_time', 'class_type', 'student_course_id', 'original_schedule_id', 'type']);

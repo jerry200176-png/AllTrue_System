@@ -458,6 +458,35 @@ class ScheduleGuardCrossCampusTest extends TestCase
                 'reason' => '第二位跨校學生同槽代課',
             ])
             ->assertOk();
+
+        // 3) Teacher-only update on a partner one_on_three course must pass teaching campus (2), not billing campus (1),
+        //    so switching to a teacher already teaching another campus-2 student in the same slot succeeds.
+        $targetTeacher = $this->teacher('teacher-only-upd@example.com');
+        $otherC2 = $this->course($targetTeacher, 2, '中平原生生', 'one_on_three');
+        $this->lesson($otherC2, $targetDate, '14:00', '16:00');
+        $partnerCourse = $this->course($teacher, 1, '跨校轉師生', 'one_on_three', ['teaching_campus_id' => 2]);
+        $this->lesson($partnerCourse, $targetDate, '14:00', '16:00');
+        $this->withHeaders(['Authorization' => 'Bearer ' . $token])
+            ->putJson("/api/v1/student-classes/{$partnerCourse->ID}", [
+                'TeacherID' => $targetTeacher,
+            ])
+            ->assertOk();
+
+        // 4) Removing the campus partnership later must NOT hide existing schedule-only occupancy at teaching campus 2.
+        \App\Models\SystemSetting::set(\App\Support\TeachingCampus::SETTING_KEY, json_encode([]));
+        $schedOnlyCourse = $this->course($targetTeacher, 1, '舊合作排程生', 'one_on_one', ['teaching_campus_id' => 2]);
+        DB::table('schedules')->insert([
+            'branch_id' => 1, 'student_id' => $schedOnlyCourse->StudentID, 'teacher_id' => $targetTeacher,
+            'student_course_id' => $schedOnlyCourse->ID, 'schedule_date' => $targetDate,
+            'day_of_week' => Carbon::parse($targetDate)->dayOfWeekIso,
+            'start_time' => '10:00:00', 'end_time' => '12:00:00', 'status' => 'scheduled',
+            'type' => 'extra', 'class_type' => 'one_on_one', 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $conflictsAfterUnpair = app(ScheduleGuardService::class)->validateScheduleOccurrence([
+            'teacher_id' => $targetTeacher, 'branch_id' => 2, 'schedule_date' => $targetDate,
+            'start_time' => '10:00', 'end_time' => '12:00', 'class_type' => 'one_on_one',
+        ]);
+        $this->assertNotEmpty($conflictsAfterUnpair, 'Existing teaching_campus_id schedule occupancy must remain enforced even after partnership is removed');
     }
 
     private function lesson(StudentClass $course, string $date, string $start, string $end, string $status = 'scheduled'): void

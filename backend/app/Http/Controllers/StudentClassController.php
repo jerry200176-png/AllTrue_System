@@ -1665,7 +1665,7 @@ class StudentClassController extends Controller
                     $sessions,
                     (string) ($data['ClassType'] ?? 'one_on_one'),
                     !empty($data['room_id']) ? (int) $data['room_id'] : null,
-                    $studentCampusId,
+                    $studentClass->teachingCampusId(),
                     (int) ($studentClass->ID ?? 0) ?: null,
                     (int) ($studentClass->StudentID ?? $data['StudentID'] ?? 0) ?: null
                 );
@@ -2061,7 +2061,7 @@ class StudentClassController extends Controller
                     $futureSessions,
                     $newClassType,
                     $newRoomId,
-                    $studentCampusId,
+                    $studentClass->teachingCampusId(),
                     (int) $studentClass->getAttribute('ID'),
                     (int) ($studentClass->getAttribute('StudentID') ?? 0) ?: null
                 );
