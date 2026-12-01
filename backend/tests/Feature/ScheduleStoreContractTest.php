@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\AuthToken;
+use App\Http\Controllers\ScheduleController;
 use App\Models\Schedule;
 use App\Models\Student;
 use App\Models\StudentClass;
@@ -39,6 +40,51 @@ class ScheduleStoreContractTest extends TestCase
             'branch_id' => 1,
             'schedule_date' => '2026-04-15',
         ])->assertCreated();
+    }
+
+    public function test_billing_director_can_manage_a_course_schedule_at_its_teaching_campus(): void
+    {
+        $token = $this->createDirectorToken([11], 'billing-schedule@example.test');
+        $teacher = $this->createTeacher(13, 'partner-owner@example.test');
+        $sub = $this->createTeacher(13, 'partner-sub@example.test');
+        $student = $this->createStudent(11, '跨校');
+        $course = $this->createCourse($student, $teacher);
+        $course->forceFill(['teaching_campus_id' => 13])->save();
+        $date = now()->addWeek();
+        $payload = ['student_id' => $student->id, 'teacher_id' => $teacher, 'subject' => 'Math',
+            'day_of_week' => $date->dayOfWeekIso, 'start_time' => '14:00', 'end_time' => '16:00', 'duration_hours' => 2,
+            'class_type' => 'one_on_one', 'status' => 'scheduled', 'type' => 'normal', 'deduction' => 0,
+            'branch_id' => 11, 'schedule_date' => $date->toDateString(), 'student_course_id' => $course->ID];
+        $this->withHeaders(['Authorization' => "Bearer {$token}", 'Accept' => 'application/json']);
+        $row = $this->postJson('/api/v1/schedules', $payload)->assertCreated()->json();
+        $this->assertSame(11, (int) $row['branch_id']);
+        $id = $row['id'];
+        $this->putJson("/api/v1/schedules/{$id}", ['teacher_id' => $sub])->assertOk();
+        $this->assertDatabaseHas('schedules', ['id' => $id, 'branch_id' => 11, 'teacher_id' => $sub]);
+        $teachingDirToken = $this->createDirectorToken([13], 'teaching-schedule@example.test');
+        $teachingRows = $this->withHeaders(['Authorization' => "Bearer {$teachingDirToken}", 'Accept' => 'application/json'])
+            ->getJson('/api/v1/schedules?branch_id=13')
+            ->assertOk()->json('data');
+        $this->assertContains($id, array_column($teachingRows, 'id'));
+        $this->withHeaders(['Authorization' => "Bearer {$token}", 'Accept' => 'application/json']);
+        ScheduleController::$beforeStudentLockForTests = fn () => Schedule::whereKey($id)->update(['start_time' => '14:30']);
+        try {
+            $this->putJson("/api/v1/schedules/{$id}", ['teacher_id' => $teacher])->assertConflict()
+                ->assertJsonPath('code', 'schedule_row_changed');
+        } finally {
+            ScheduleController::$beforeStudentLockForTests = null;
+        }
+        $this->assertDatabaseHas('schedules', ['id' => $id, 'teacher_id' => $sub]);
+        ScheduleController::$beforeStudentLockForTests = fn () => $course->forceFill(['teaching_campus_id' => null])->save();
+        try {
+            $this->putJson("/api/v1/schedules/{$id}", ['start_time' => '15:00'])->assertConflict()
+                ->assertJsonPath('code', 'schedule_course_changed');
+        } finally {
+            ScheduleController::$beforeStudentLockForTests = null;
+        }
+        $this->assertSame('14:30', substr((string) Schedule::findOrFail($id)->start_time, 0, 5));
+        $this->deleteJson("/api/v1/schedules/{$id}")->assertOk();
+        $this->assertDatabaseMissing('schedules', ['id' => $id]);
     }
 
     public function test_post_schedules_with_array_body_unwraps_and_succeeds(): void

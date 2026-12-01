@@ -206,11 +206,13 @@ class ManualSessionBookingService
             ]);
         }
 
-        $studentBranch = (int) (Student::where('id', (int) $course->StudentID)->value('CampusID') ?? 0);
-        if ($branchId !== null && $branchId > 0 && $studentBranch > 0 && $branchId !== $studentBranch) {
-            return $this->blocked($base, 'cross_branch', '課程分校與預約分校不同，無法建立手動堂次');
+        if ($branchId !== null && $branchId > 0) {
+            $studentBranch = (int) Student::where('id', (int) $course->StudentID)->value('CampusID');
+            if ($studentBranch > 0 && $branchId !== $studentBranch) {
+                return $this->blocked($base, 'cross_branch', '課程分校與預約分校不同，無法建立手動堂次');
+            }
         }
-        $branch = $studentBranch;
+        $branch = $course->teachingCampusId();
         if ((int) $course->TeacherID <= 0 || $branch <= 0) {
             return $this->blocked($base, 'course_configuration_missing', '課程缺少老師或分校設定，暫時不能排課');
         }

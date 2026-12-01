@@ -90,6 +90,20 @@ class ManualSessionBookingTest extends TestCase
         return ClassSession::create(['StudentClassID' => $course->ID, 'SessionDate' => Carbon::today()->addDays($days)->toDateString(), 'StartTime' => '16:00:00', 'EndTime' => '17:00:00', 'Status' => $status]);
     }
 
+    public function test_billing_director_can_book_a_partner_lesson_with_the_partner_teacher(): void
+    {
+        $this->course->forceFill(['teaching_campus_id' => 3])->save();
+        UserCampus::where('UserID', $this->course->TeacherID)->where('CampusID', 1)->update(['CampusID' => 3]);
+        $payload = ['session_date' => Carbon::today()->addWeek()->toDateString(), 'start_time' => '16:00'];
+        $url = "/api/v1/student-classes/{$this->course->ID}/manual-sessions";
+
+        $this->withHeaders($this->headers())->postJson($url.'/check', $payload)
+            ->assertOk()->assertJsonPath('can_add', true);
+        $this->withHeaders($this->headers())->postJson($url, $payload)
+            ->assertCreated()->assertJsonPath('created', true);
+        $this->assertDatabaseHas('ClassSession', ['StudentClassID' => $this->course->ID, 'SessionDate' => $payload['session_date']]);
+    }
+
     public function test_manual_booking_is_one_at_a_time_idempotent_and_does_not_deduct(): void
     {
         $date = Carbon::today()->addDays(7)->toDateString();

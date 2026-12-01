@@ -135,6 +135,57 @@ class ClassSessionUpdateTest extends TestCase
         ]);
     }
 
+    public static function partnerBookingOrder(): array { return [[true], [false]]; }
+
+    /** @dataProvider partnerBookingOrder */
+    public function test_restore_and_retime_refuse_an_occupied_partner_room_or_teacher(bool $incomingPartner): void
+    {
+        [$token, $courseId, $session] = $this->setupCourseWithSession('scheduled');
+        $course = StudentClass::findOrFail($courseId);
+        $location = $incomingPartner ? 3 : 1;
+        $room = DB::table('rooms')->insertGetId(['name' => 'Small room', 'capacity' => 2, 'campus_id' => $location, 'is_active' => true]);
+        $course->forceFill(['teaching_campus_id' => $incomingPartner ? 3 : null, 'room_id' => $room])->save();
+        $this->patchSession($token, $session->id, ['status' => 'cancelled'])->assertOk();
+        $path = "/api/v1/class-sessions/{$session->id}";
+        $audit = $this->withToken($token)->getJson("$path/recovery")->assertOk()->json('audit_id');
+        $other = $course->replicate();
+        $other->StudentID = $this->createStudent(3, 'Other student')->id;
+        $other->TeacherID = $this->createTeacher($location, 'room-owner@example.test');
+        $other->teaching_campus_id = $incomingPartner ? null : 1;
+        foreach (['week', 'week1', 'week2', 'week3', 'week4', 'week5', 'week6'] as $day) {
+            $other->{$day} = null;
+        }
+        $other->save();
+        $busy = ClassSession::create(['StudentClassID' => $other->ID, 'SessionDate' => $session->SessionDate,
+            'StartTime' => $session->StartTime, 'EndTime' => $session->EndTime, 'Status' => 'scheduled']);
+        $payload = ['expected_audit_id' => $audit, 'reason' => '恢復原排課'];
+        $this->withToken($token)->postJson("$path/restore", $payload)->assertConflict()->assertJsonPath('conflicts.0.type', 'room_capacity');
+        $this->assertSame('cancelled', $session->fresh()->Status);
+        $busy->update(['StartTime' => '18:00', 'EndTime' => '20:00']);
+        $result = $this->withToken($token)->postJson("$path/restore", $payload);
+        $this->assertSame(200, $result->status(), $result->getContent());
+        $other->update(['TeacherID' => $course->TeacherID]);
+        // A different lesson of this course was on leave that morning. The evening teacher is still occupied.
+        DB::table('schedules')->insert([
+            'student_id' => $other->StudentID, 'student_course_id' => $other->ID,
+            'teacher_id' => $course->TeacherID, 'branch_id' => $location,
+            'schedule_date' => substr((string) $session->SessionDate, 0, 10), 'day_of_week' => 1, 'subject' => 'synthetic',
+            'start_time' => '10:00', 'end_time' => '12:00', 'duration_hours' => 2, 'class_type' => 'one_on_one',
+            'status' => 'leave', 'type' => 'normal', 'deduction' => 0,
+        ]);
+        $date = Carbon::parse($session->SessionDate);
+        $conflicts = app(\App\Services\ScheduleGuardService::class)->validateRecurringCourse([
+            'teacher_id' => $course->TeacherID, 'branch_id' => $location, 'class_type' => 'one_on_one',
+            'start_date' => $date->toDateString(), 'end_date' => $date->toDateString(),
+            'partner_capacity_only' => !$incomingPartner, 'exclude_student_id' => $course->StudentID,
+            'slots' => [['day_of_week' => $date->dayOfWeekIso, 'start_time' => '18:00', 'end_time' => '20:00']],
+        ]);
+        $this->assertSame('teacher_capacity', $conflicts[0]['type'] ?? null);
+        $this->patchSession($token, $session->id, ['status' => 'scheduled', 'start_time' => '18:00', 'end_time' => '20:00'])
+            ->assertConflict()->assertJsonPath('conflicts.0.type', 'teacher_capacity');
+        $this->assertSame('16:00', substr((string) $session->fresh()->StartTime, 0, 5));
+    }
+
     /** Restore is offered to directors only (CalendarSessionEditModal); the course's own teacher cannot call it either. */
     public function test_a_teacher_cannot_restore_a_cancelled_session(): void
     {

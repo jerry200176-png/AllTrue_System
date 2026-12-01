@@ -6,7 +6,6 @@ use App\Helpers\FeatureFlag;
 use App\Models\ClassSession;
 use App\Models\Schedule;
 use App\Models\ScheduleChangeLog;
-use App\Models\Student;
 use App\Models\StudentClass;
 use App\Models\StudentSignIn;
 use App\Support\LearningRecordMutableOwnership;
@@ -97,16 +96,19 @@ class OccurrenceAssignmentService
      *
      * @return array<int, array<string, mixed>>
      */
-    public static function futureConflicts(ClassSession $session, int $teacherId): array
+    public static function futureConflicts(ClassSession $session, int $teacherId, bool $lock = false): array
     {
         $course = StudentClass::query()->where('ID', (int) $session->StudentClassID)->first();
-        if (!$course || $teacherId === (int) $course->TeacherID) {
+        if (!$course) {
             return [];
         }
         $date = Carbon::parse((string) $session->SessionDate)->toDateString();
         $start = substr((string) $session->StartTime, 0, 5);
         $end = substr((string) $session->EndTime, 0, 5);
         if (Carbon::parse($date . ' ' . ($end ?: '23:59'))->lte(Carbon::now())) {
+            return [];
+        }
+        if ($teacherId === SubstituteScheduleService::teacherForOccurrence((int) $course->ID, $date, (int) $course->TeacherID, $start, $lock)) {
             return [];
         }
         $live = self::at((int) $course->ID, $date, $start, 'scheduled')->orderByDesc('id')->first();
@@ -122,7 +124,7 @@ class OccurrenceAssignmentService
             'end_time' => $end,
             'exclude_schedule_id' => $live ? (int) $live->id : null,
             'exclude_student_id' => (int) $course->StudentID > 0 ? (int) $course->StudentID : null,
-        ]);
+        ], $lock);
     }
 
     /**
@@ -136,7 +138,7 @@ class OccurrenceAssignmentService
         ?array $newSlot = null
     ): Schedule {
         return DB::transaction(function () use ($session, $newTeacherId, $actorId, $reason, $newSlot): Schedule {
-            $this->lockOccurrence($session);
+            $session = $this->lockOccurrence($session);
             [$course, $date, $start, $end] = $this->slotOf($session);
             $contractTeacherId = (int) ($course->TeacherID ?? 0);
             LearningRecordMutableOwnership::assertLessonTeacherUnlocked((int) $session->id, $newTeacherId); // in-app #499
@@ -146,11 +148,13 @@ class OccurrenceAssignmentService
                 ? Schedule::where('id', (int) $live->original_schedule_id)->lockForUpdate()->first()
                 : null;
             $anchor ??= self::at((int) $course->ID, $date, $start, 'rescheduled')->lockForUpdate()->orderByDesc('id')->first();
-            $anchor ??= $this->createRow($course, 'rescheduled', $contractTeacherId, $date, $start, $end, null);
+            $historicalCampus = in_array($reason, ['pin', 'pin_conflict'], true)
+                ? ($live->branch_id ?? $anchor->branch_id ?? null) : null;
+            $anchor ??= $this->createRow($course, 'rescheduled', $contractTeacherId, $date, $start, $end, null, $historicalCampus);
             $fromTeacherId = $live ? (int) $live->teacher_id : $contractTeacherId;
             $fromStatus = $live ? (string) $live->status : null;
 
-            $live ??= $this->createRow($course, 'scheduled', $newTeacherId, $date, $start, $end, (int) $anchor->id);
+            $live ??= $this->createRow($course, 'scheduled', $newTeacherId, $date, $start, $end, (int) $anchor->id, $historicalCampus);
             $live->original_schedule_id = (int) $anchor->id;
             [$frozenDate, $frozenTime] = RescheduleSessionService::freezeOccurrenceIdentity(
                 $live,
@@ -195,7 +199,7 @@ class OccurrenceAssignmentService
     public function restoreContractTeacher(ClassSession $session, ?int $actorId, ?array $restoreSlot = null): ?Schedule
     {
         return DB::transaction(function () use ($session, $actorId, $restoreSlot): ?Schedule {
-            $this->lockOccurrence($session);
+            $session = $this->lockOccurrence($session);
             [$course, $date, $start] = $this->slotOf($session);
             $contractTeacherId = (int) ($course->TeacherID ?? 0);
             $live = $this->findLive((int) $course->ID, $date, $start, $contractTeacherId);
@@ -242,9 +246,9 @@ class OccurrenceAssignmentService
     }
 
     /** Serialize writers on one occurrence: no unique index yet, so two first writes must not both create a chain. */
-    private function lockOccurrence(ClassSession $session): void
+    private function lockOccurrence(ClassSession $session): ClassSession
     {
-        ClassSession::query()->where('id', (int) $session->id)->lockForUpdate()->first();
+        return ClassSession::query()->whereKey($session->id)->lockForUpdate()->firstOrFail();
     }
 
     /** @return array{0: StudentClass, 1: string, 2: string, 3: string} */
@@ -277,7 +281,7 @@ class OccurrenceAssignmentService
     }
 
     private function createRow(StudentClass $course, string $status, int $teacherId,
-        string $date, string $start, string $end, ?int $anchorId): Schedule {
+        string $date, string $start, string $end, ?int $anchorId, ?int $historicalCampus = null): Schedule {
         $row = new Schedule([
             'student_id' => (int) $course->StudentID,
             'teacher_id' => $teacherId > 0 ? $teacherId : null,
@@ -286,7 +290,7 @@ class OccurrenceAssignmentService
             'status' => $status,
             'type' => 'normal',
             'deduction' => $status === 'scheduled' ? 1 : 0,
-            'branch_id' => (int) Student::where('id', $course->StudentID)->value('CampusID'),
+            'branch_id' => $historicalCampus ?: (int) \App\Models\Student::where('id', $course->StudentID)->value('CampusID'),
             'student_course_id' => (int) $course->ID,
             'original_schedule_id' => $anchorId,
         ]);
