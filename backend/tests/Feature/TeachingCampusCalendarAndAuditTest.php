@@ -188,10 +188,16 @@ class TeachingCampusCalendarAndAuditTest extends TestCase
             'name' => '行事曆模板學生', 'CampusID' => $this->billingCampus->id, 'ClassID' => 1, 'enable' => 1,
             'Phone' => '0988111222', 'TelegramID' => 'tg-secret-11', 'RFID' => 'RFID-SECRET-11',
         ]);
+        $package = \App\Models\CoursePackage::create([
+            'student_id' => $student->id, 'campus_id' => $this->billingCampus->id, 'name' => '共享方案',
+            'billing_mode' => 'count', 'total_sessions' => 8, 'remaining_sessions' => 8,
+            'rate' => 1250, 'rate_unit' => 'session', 'paid' => true, 'paid_at' => '2026-08-01', 'enabled' => true,
+        ]);
         $course = StudentClass::create([
             'StudentID' => $student->id, 'GradeID' => 1, 'SubjectID' => 1, 'TeacherID' => $this->teacher->id,
             'by1' => 0, 'TotalHours' => 2, 'StartDate' => '2026-08-01', 'Stop' => 0, 'Rate' => 900, 'Charge' => 3600,
             'SessionCount' => 4, 'RemainingSessions' => 4, 'ScheduleMode' => 'monthly', 'room_id' => null,
+            'course_package_id' => $package->id,
         ]);
         $course->forceFill(['teaching_campus_id' => $this->teachingCampus->id])->save();
 
@@ -222,6 +228,8 @@ class TeachingCampusCalendarAndAuditTest extends TestCase
         $this->assertNull($partnerRow['latest_payment_summary'] ?? null);
         $this->assertArrayNotHasKey('pricing_snapshot', $partnerRow);
         $this->assertArrayNotHasKey('settlement_snapshot', $partnerRow);
+        $this->assertArrayNotHasKey('course_package', $partnerRow);
+        $this->assertArrayNotHasKey('coursePackage', $partnerRow);
         $this->assertArrayNotHasKey('Phone', $partnerRow['student'] ?? []);
         $this->assertArrayNotHasKey('TelegramID', $partnerRow['student'] ?? []);
         $this->assertArrayNotHasKey('RFID', $partnerRow['student'] ?? []);

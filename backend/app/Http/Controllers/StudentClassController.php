@@ -739,7 +739,7 @@ class StudentClassController extends Controller
             // #5776 Phase 5 security: when a teaching-campus-only director views partner-taught courses
             // on their calendar, redact billing-campus financials and L4 student PII.
             $ownerCampusId = (int) ($class->student->CampusID ?? 0);
-            if (!empty($campusIds) && $ownerCampusId > 0 && !in_array($ownerCampusId, $campusIds, true)) {
+            if (!empty($campusIds) && ($ownerCampusId <= 0 || !in_array($ownerCampusId, $campusIds, true))) {
                 foreach ([
                     'Rate', 'Charge', 'Pay', 'Paid', 'PayDate', 'Disconunt', 'charge', 'effective_charge',
                     'rate_per_30min', 'current_unit_price', 'current_unit_price_unit', 'current_unit_price_source',
@@ -749,7 +749,13 @@ class StudentClassController extends Controller
                 ] as $redactedField) {
                     $class->setAttribute($redactedField, null);
                 }
-                $class->makeHidden(['pricing_snapshot', 'settlement_snapshot']);
+                $class->unsetRelation('coursePackage');
+                $class->unsetRelation('pricingAmendments');
+                $class->makeHidden([
+                    'pricing_snapshot', 'settlement_snapshot',
+                    'coursePackage', 'course_package',
+                    'pricingAmendments', 'pricing_amendments',
+                ]);
                 $class->setAttribute('charge_is_fallback', false);
                 $class->setAttribute('legacy_paid_flag_only', false);
                 $class->setAttribute('tutoring_billing_anomaly', false);

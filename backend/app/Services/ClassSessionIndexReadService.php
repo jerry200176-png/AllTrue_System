@@ -66,9 +66,10 @@ class ClassSessionIndexReadService
             ->get();
 
         $role = $request->attributes->get('auth_role');
-        $authCampusIds = $role === 'super_admin' ? [] : $request->attributes->get('auth_campus_ids', []);
+        $rawCampusIds = $role === 'super_admin' ? [] : $request->attributes->get('auth_campus_ids', []);
+        $authCampusIds = is_array($rawCampusIds) ? array_map('intval', $rawCampusIds) : [];
 
-        return $rows->map(fn ($row) => $this->transformRow($row, is_array($authCampusIds) ? $authCampusIds : []))->all();
+        return $rows->map(fn ($row) => $this->transformRow($row, $authCampusIds))->all();
     }
 
     public function buildQuery(Request $request)
