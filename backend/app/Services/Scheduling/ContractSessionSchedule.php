@@ -653,7 +653,7 @@ class ContractSessionSchedule
             $newSessions = array_merge($newSessions, self::buildSessionsForCount(
                 $classId,
                 $appendFromDate->toDateString(),
-                $missing,
+                $missing + ($hasHistory ? 1 : 0), // one spare: today's slot may already be over (dropped just below)
                 $slots,
                 $globalDur
             ));
@@ -662,6 +662,9 @@ class ContractSessionSchedule
         if ($hasHistory) { // today's slot may already be over
             $newSessions = array_values(array_filter($newSessions, static fn (array $s): bool => !self::sessionEndedByEndTime(
                 (string) ($s['SessionDate'] ?? ''), (string) ($s['EndTime'] ?? '18:00:00'), $now)));
+            if ($quotaShortfall > 0) {
+                $newSessions = array_slice($newSessions, 0, $quotaShortfall);
+            }
         }
         // Shared pool: auto-fill never pre-plans past what was bought; a director can still add by hand.
         $futureCap ??= self::sharedPoolUnplanned($studentClass);

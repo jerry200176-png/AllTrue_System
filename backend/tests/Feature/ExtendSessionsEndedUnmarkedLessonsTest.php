@@ -91,4 +91,17 @@ class ExtendSessionsEndedUnmarkedLessonsTest extends TestCase
         $this->assertSame(10, $rows->filter(fn ($r) => substr((string) $r->SessionDate, 0, 10) > '2026-11-08')->count());
         $this->assertSame(12, $rows->map(fn ($r) => substr((string) $r->SessionDate, 0, 10))->unique()->count());
     }
+
+    /** #5821 review: raised after today's lesson time is over, the bought lesson lands on next week, not nowhere. */
+    public function test_a_raise_after_todays_slot_ended_plans_the_lesson_next_week(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-11-11 21:30:00', 'Asia/Taipei'));
+        $course = $this->course('2026-09-02', ['2026-09-02', '2026-09-10']);
+
+        app(ContractSessionSchedule::class)->extendSessionsIfNeeded($course, 3);
+
+        $dates = ClassSession::where('StudentClassID', $course->ID)->orderBy('SessionDate')->get()
+            ->map(fn ($r) => substr((string) $r->SessionDate, 0, 10))->all();
+        $this->assertSame(['2026-09-02', '2026-09-10', '2026-11-18'], $dates);
+    }
 }
