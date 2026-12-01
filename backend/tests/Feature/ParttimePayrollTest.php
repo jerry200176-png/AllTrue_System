@@ -45,6 +45,26 @@ class ParttimePayrollTest extends TestCase
         $this->assertEquals(2, $teacher['high_hours']);
     }
 
+    // in-app #627: a one-off lesson pays its own scheduled length; a weekly lesson keeps the contract length.
+    public function test_one_off_lesson_pays_its_own_length(): void
+    {
+        $dir = $this->createDirector('dir-payroll-oneoff@test.com', [1]);
+        $tid = $this->createPartTimeTeacher(1, 'pt-oneoff@test.com', '兼職單次');
+        $sc = $this->makeStudentClass($this->createStudent(1, '高中生單次'), $tid, 10, 'one_on_one');
+
+        // Weekly lesson, the teacher wrote down one hour: still pays the contract's two (FR-005).
+        $this->makeApprovedLR($sc, $tid, '2026-04-07', '16:00', '17:00');
+        // One-off 90-minute lesson.
+        $oneOff = $this->makeApprovedLR($sc, $tid, '2026-04-09', '16:00', '17:30');
+        ClassSession::where('id', $oneOff->ClassSessionID)->update(['IsContractException' => 1]);
+
+        $teacher = $this->withHeaders($this->authHeaders($dir['token']))
+            ->getJson('/api/v1/finance/parttime-payroll?month=2026-04&branch_id=1')
+            ->assertOk()->json('teachers.0');
+        $this->assertEquals(3.5, $teacher['total_hours']);   // 2 + 1.5
+        $this->assertEquals(1400, $teacher['total_salary']); // 400/h * 3.5h
+    }
+
     // ──────────────────────────────────────────
     // Golden: one-on-two junior high
     // ──────────────────────────────────────────

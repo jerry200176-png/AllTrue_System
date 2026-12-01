@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Support\AttendanceStatus;
+use App\Support\LessonHours;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -58,6 +59,7 @@ final class SubjectUnitsTimelineService
                 'sc.week1', 'sc.week2', 'sc.week3', 'sc.week4', 'sc.week5', 'sc.week6',
                 'sc.duration1', 'sc.duration2', 'sc.duration3', 'sc.duration4', 'sc.duration5', 'sc.duration6',
                 'sc.SubjectID as course_subject_id', 'cs.SubjectID as session_subject_id',
+                'cs.IsContractException as one_off', 'cs.StartTime as session_start', 'cs.EndTime as session_end',
                 's.CampusID as campus_id', 's.name as student_name',
             ]);
 
@@ -102,6 +104,7 @@ final class SubjectUnitsTimelineService
                 'sc.week1', 'sc.week2', 'sc.week3', 'sc.week4', 'sc.week5', 'sc.week6',
                 'sc.duration1', 'sc.duration2', 'sc.duration3', 'sc.duration4', 'sc.duration5', 'sc.duration6',
                 'sc.SubjectID as course_subject_id', 'cs.SubjectID as session_subject_id',
+                'cs.IsContractException as one_off', 'cs.StartTime as session_start', 'cs.EndTime as session_end',
                 's.CampusID as campus_id', 's.name as student_name', 'si.Status as attendance_status',
                 'cs.StudentClassID as course_id', 'sc.TeacherID as contract_teacher_id',
             ]);
@@ -157,6 +160,7 @@ final class SubjectUnitsTimelineService
                 'sc.week1', 'sc.week2', 'sc.week3', 'sc.week4', 'sc.week5', 'sc.week6',
                 'sc.duration1', 'sc.duration2', 'sc.duration3', 'sc.duration4', 'sc.duration5', 'sc.duration6',
                 'sc.SubjectID as course_subject_id', 'cs.SubjectID as session_subject_id',
+                'cs.IsContractException as one_off', 'cs.StartTime as session_start', 'cs.EndTime as session_end',
                 's.CampusID as campus_id', 's.name as student_name', 'cs.StudentClassID as course_id', 'sc.TeacherID as contract_teacher_id',
             ])->get()->unique('class_session_id');
 
@@ -319,6 +323,9 @@ final class SubjectUnitsTimelineService
 
     private function hours(object $row): float
     {
+        // in-app #627: a one-off lesson counts its own scheduled length.
+        $oneOff = LessonHours::oneOffMinutes($row->one_off ?? null, $row->session_start ?? null, $row->session_end ?? null);
+        if ($oneOff !== null) return $oneOff / 60;
         try {
             $weekday = Carbon::parse((string) $row->event_date)->isoWeekday();
             $weekField = 'week' . $weekday;
