@@ -1,0 +1,15 @@
+updates:
+  - id: staff-2026-12-02-teacher-color
+    published_at: "2026-12-02"
+    audiences:
+      - director
+    importance: digest
+    title: 行事曆老師顏色固定
+    summary: 每位老師的顏色改成固定不變；這次更新後會再換一次，之後就不會再變。
+    items:
+      - category: fixed
+        text: 老師顏色不再因為載入順序改變；相近的兩個綠色不會排在一起。
+      - category: improved
+        text: 已停用的老師這週沒有課時，行事曆不再顯示那一欄；還有課的仍會顯示。
+    source_refs:
+      - "changelog:2026-12-02:teacher-color"

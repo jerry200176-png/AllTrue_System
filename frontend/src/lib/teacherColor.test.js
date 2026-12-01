@@ -1,5 +1,5 @@
 // 純 Node 單元測試（#740 Step 3）— 無 Vue test-utils / jsdom。
-// getTeacherColor 是有狀態 (memoized) 函式，重點測 Cache Hit / Cache Miss 與 palette 輪替。
+// getTeacherColor 由老師 id 決定顏色（in-app #624），memo 只是快取。
 import assert from 'node:assert/strict';
 import {
   getTeacherColor,
@@ -15,47 +15,46 @@ function test(name, fn) {
   console.log(`  ✓ ${name}`);
 }
 
-console.log('teacherColor — 有狀態配色快取');
+console.log('teacherColor — 依老師 id 固定配色');
 
 test('falsy teacherId → 灰色 #90A4AE，且不寫入快取', () => {
   assert.equal(getTeacherColor(0), '#90A4AE');
   assert.equal(getTeacherColor(null), '#90A4AE');
   assert.equal(getTeacherColor(''), '#90A4AE');
-  // 灰色 fallback 不應佔用 palette 名額：接著第一個真實 teacher 仍拿 palette[0]
-  assert.equal(getTeacherColor(101), '#1E88E5');
+  assert.equal(getTeacherColor(105), '#1E88E5'); // 105 % 15 = 0 → palette[0]
 });
 
-test('Cache Miss：不同 teacher 依序拿 palette 前幾色', () => {
-  assert.equal(getTeacherColor(1), '#1E88E5'); // palette[0]
-  assert.equal(getTeacherColor(2), '#43A047'); // palette[1]
-  assert.equal(getTeacherColor(3), '#7CB342'); // palette[2]
+test('顏色只看老師 id：id 1、2、3 拿 palette[1]、[2]、[3]', () => {
+  assert.equal(getTeacherColor(1), '#43A047');
+  assert.equal(getTeacherColor(2), '#8E24AA');
+  assert.equal(getTeacherColor(3), '#FB8C00');
+  assert.equal(getTeacherColor('3'), '#FB8C00', '字串 id 與數字 id 同色');
 });
 
-test('Cache Hit：同一 teacherId 第二次回傳相同顏色（走快取）', () => {
+test('in-app #624：載入順序改變，每位老師的顏色不變', () => {
+  const ids = [168, 81, 205, 12, 47, 300];
+  const first = Object.fromEntries(ids.map((id) => [id, getTeacherColor(id)]));
+  __resetTeacherColorCache();
+  getTeacherColor(999); // 多載入一位新老師也不能推動其他人的顏色
+  for (const id of [...ids].reverse()) assert.equal(getTeacherColor(id), first[id], `teacher ${id}`);
+});
+
+test('Cache Hit：同一 teacherId 第二次回傳相同顏色', () => {
   const first = getTeacherColor(7);
-  const second = getTeacherColor(7);
-  assert.equal(second, first);
-  // 中間插入別的 teacher 也不影響原本的快取色
   getTeacherColor(8);
   assert.equal(getTeacherColor(7), first);
 });
 
-test('Cache Hit：重複呼叫不會推進 palette 索引（不浪費顏色）', () => {
-  getTeacherColor(1);            // palette[0]
-  getTeacherColor(1);            // hit，不前進
-  getTeacherColor(1);            // hit，不前進
-  assert.equal(getTeacherColor(2), '#43A047'); // 仍是 palette[1]，證明索引沒被重複呼叫推進
-});
-
-test('palette 耗盡 → 輪替回頭（不崩潰、不溢位 undefined）', () => {
-  // 指派 palette 長度 + 1 個 teacher，最後一個應 wrap 回 palette[0]
-  let lastColor = '';
-  for (let id = 1; id <= __paletteSize + 1; id++) {
-    lastColor = getTeacherColor(id);
-    assert.ok(typeof lastColor === 'string' && lastColor.startsWith('#'), `id=${id} 顏色應為合法 hex`);
+test('相鄰 id 顏色不同，且兩個相近的綠色不相鄰；超過 palette 長度輪替回頭', () => {
+  const greens = new Set(['#43A047', '#7CB342']);
+  for (let id = 1; id <= __paletteSize * 2; id++) {
+    const a = getTeacherColor(id);
+    const b = getTeacherColor(id + 1);
+    assert.ok(/^#[0-9A-F]{6}$/.test(a), `id=${id} 顏色應為合法 hex`);
+    assert.notEqual(a, b, `id ${id} / ${id + 1}`);
+    assert.ok(!(greens.has(a) && greens.has(b)), `id ${id} / ${id + 1} 都是綠色`);
   }
-  // 第 (size+1) 個：idx = size % size = 0 → 回到 palette[0]
-  assert.equal(lastColor, '#1E88E5');
+  assert.equal(getTeacherColor(__paletteSize), '#1E88E5', 'id = palette 長度 → 回到 palette[0]');
 });
 
 test('字串型別 teacherId 也能穩定快取', () => {
