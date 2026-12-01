@@ -954,6 +954,7 @@
 | Method | URI | Action | Auth |
 |--------|-----|--------|------|
 | GET | `api/v1/teachers` | `Closure` | role+campus |
+| GET | `api/v1/teachers/availability` | `SubstituteController@availabilityBatch` | role+campus |
 | GET | `api/v1/teachers/{id}/availability` | `SubstituteController@availability` | role+campus |
 
 ## /api/v1/teaching-logs
