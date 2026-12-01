@@ -1969,6 +1969,7 @@ class StudentClassController extends Controller
         $trialTargetChanged = $newClassType === 'trial' && $newTrialTarget !== $oldTrialTarget;
 
         if ($newTeacherId > 0 && $studentCampusId > 0) {
+            $ranRecurring = false;
             if ($scheduleFieldsPresent || $trialTargetChanged || $teachingCampusChanged) {
                 $candidate = clone $studentClass;
                 $candidate->fill($mapped);
@@ -1990,6 +1991,7 @@ class StudentClassController extends Controller
                         'end_time' => $end,
                     ];
                 }
+                $ranRecurring = !empty($recurringSlots);
                 // An edit that keeps the teacher, class type, room and weekly slots and only
                 // narrows (or keeps) the active window adds no seat, so it cannot create an
                 // over-capacity state; capacity conflicts from existing occupancy must not block
@@ -2046,7 +2048,7 @@ class StudentClassController extends Controller
                     ], 409);
                 }
             }
-            if ($newTeacherId !== $oldTeacherSnapshot || $teachingCampusChanged) {
+            if (!$ranRecurring && ($newTeacherId !== $oldTeacherSnapshot || $teachingCampusChanged)) {
                 $futureSessions = DB::table('ClassSession')->where('StudentClassID', (int) $studentClass->getAttribute('ID'))
                     ->where('Status', 'scheduled')
                     ->whereDate('SessionDate', '>=', Carbon::today()->toDateString())

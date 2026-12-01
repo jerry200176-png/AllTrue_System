@@ -620,37 +620,6 @@ class ScheduleGuardService
         ];
     }
 
-    /** In the write transaction, verify the teacher, room and student can occupy the resulting slot. */
-    public function checkBookingChange(StudentClass $course, ClassSession $session, string $responseCode,
-        ?string $previousStart = null, bool $partnerCapacityOnly = false): void
-    {
-        $date = Carbon::parse($session->SessionDate)->toDateString();
-        $start = (string) $session->StartTime;
-        $end = (string) $session->EndTime;
-        if (!$start || !$end) {
-            return;
-        }
-        $ended = Carbon::parse($date.' '.$end)->lte(now());
-        if ($ended) {
-            $this->crossCampusConflictForLesson($course, $date, $start, $end, $previousStart);
-            return;
-        }
-        $campus = $course->teachingCampusId();
-        $conflicts = $this->validateCourseOccurrence(
-            $course, $campus, $date, $start, $end, true, ['date' => $date, 'start_time' => $previousStart ?? $start], $partnerCapacityOnly
-        );
-        if ($conflicts) {
-            throw new \Illuminate\Http\Exceptions\HttpResponseException(response()->json([
-                'code' => $responseCode, 'message' => $conflicts[0]['message'], 'conflicts' => $conflicts,
-            ], 409));
-        }
-        $locked = $course->exists ? (StudentClass::query()->whereKey($course->getKey())->lockForUpdate()->first() ?? $course) : $course;
-        $studentConflict = app(ClassSessionMaterializationService::class)->findStudentSlotConflict($locked, $date, $start, $end, lock: true, outsideCampus: $locked->teachingCampusId());
-        if ($studentConflict) {
-            throw $studentConflict;
-        }
-    }
-
     /**
      * Teacher/room conflicts for one new session of an existing course: the course
      * supplies teacher, class type, room, and the self-exclusions (same course and
@@ -1894,12 +1863,6 @@ class ScheduleGuardService
         $conflict['message'] = $when . ' ' . $message;
 
         return $conflict;
-    }
-
-    /** Reserve the room and use its current capacity for this edit's weekly checks. */
-    public function lockRoomForBooking(int $roomId): void
-    {
-        $this->roomCache[$roomId] = $this->loadRoom($roomId, true);
     }
 
     private function loadRoom(int $roomId, bool $lock = false): ?object

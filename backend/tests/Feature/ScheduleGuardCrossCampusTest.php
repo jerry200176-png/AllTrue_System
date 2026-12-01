@@ -598,6 +598,71 @@ class ScheduleGuardCrossCampusTest extends TestCase
             ->assertOk();
         $partnerSlot09 = collect($partnerGen->json('data.candidates') ?? [])->firstWhere('start_time', '09:00');
         $this->assertNotNull($partnerSlot09, 'Partner-taught one_on_three makeup must offer shared slot at teaching campus 2');
+
+        // 9) Combined teacher + weekly time change (18:00 -> 20:00) where the new teacher is busy ONLY at 18:00
+        //    must validate the remapped 20:00 slot instead of falsely failing on the old 18:00 session time.
+        $remapTeacher = $this->teacher('remap-teacher@example.com');
+        $remapBusy = $this->course($remapTeacher, 1, '舊時段生', 'one_on_one');
+        $remapDate = Carbon::today()->addDays(12);
+        $this->lesson($remapBusy, $remapDate->toDateString(), '18:00', '20:00');
+        $movingCourse = $this->course($teacher, 1, '改師改時生', 'one_on_one', ['week' => $remapDate->dayOfWeekIso, 'time' => '18:00']);
+        $this->lesson($movingCourse, $remapDate->toDateString(), '18:00', '20:00');
+        $this->withHeaders(['Authorization' => 'Bearer ' . $token])
+            ->putJson("/api/v1/student-classes/{$movingCourse->ID}", [
+                'teacher_id' => $remapTeacher,
+                'days_of_week' => [$remapDate->dayOfWeekIso],
+                'start_time' => '20:00',
+                'day_time_slots' => [['day' => $remapDate->dayOfWeekIso, 'start_time' => '20:00']],
+                'duration_hours' => 2,
+            ])
+            ->assertOk();
+
+        // 10) Shared-package student with sibling courses at different teaching campuses (campus 1 vs campus 2)
+        //     must NOT be offered an overlapping cross-campus makeup candidate slot that confirm would reject.
+        $pkgTeacherA = $this->teacher('pkg-ta@example.com');
+        $pkgTeacherB = $this->teacher('pkg-tb@example.com');
+        $pkgStudent = Student::create([
+            'name' => '共享方案跨校生', 'CampusID' => 1, 'ClassID' => 1, 'enable' => 1, 'MDT' => now(), 'Notify_Token' => '',
+        ]);
+        $pkgId = (int) \App\Models\CoursePackage::create([
+            'student_id' => $pkgStudent->id, 'campus_id' => 1, 'name' => '雙科共享',
+            'billing_mode' => 'count', 'total_sessions' => 8, 'remaining_sessions' => 8,
+            'rate' => 500, 'rate_unit' => 'session', 'paid' => false, 'enabled' => true,
+        ])->id;
+        $pkgCourseHome = StudentClass::create([
+            'StudentID' => $pkgStudent->id, 'TeacherID' => $pkgTeacherA, 'ClassType' => 'one_on_one',
+            'GradeID' => 1, 'SubjectID' => 1, 'by1' => 1, 'Period' => 4, 'StartDate' => Carbon::today()->subMonth()->toDateString(),
+            'TotalHours' => 16, 'SessionCount' => 8, 'SessionDuration' => 120, 'RemainingSessions' => 8,
+            'UsedSessions' => 0, 'Charge' => 500, 'Pay' => 0, 'Paid' => 0, 'Rate' => 500, 'Stop' => 0,
+            'MDate' => now(), 'ScheduleMode' => 'count', 'PackageID' => $pkgId,
+        ]);
+        $pkgCoursePartner = StudentClass::create([
+            'StudentID' => $pkgStudent->id, 'TeacherID' => $pkgTeacherB, 'ClassType' => 'one_on_one',
+            'GradeID' => 1, 'SubjectID' => 2, 'by1' => 1, 'Period' => 4, 'StartDate' => Carbon::today()->subMonth()->toDateString(),
+            'TotalHours' => 16, 'SessionCount' => 8, 'SessionDuration' => 120, 'RemainingSessions' => 8,
+            'UsedSessions' => 0, 'Charge' => 500, 'Pay' => 0, 'Paid' => 0, 'Rate' => 500, 'Stop' => 0,
+            'MDate' => now(), 'ScheduleMode' => 'count', 'PackageID' => $pkgId,
+        ]);
+        $pkgCoursePartner->forceFill(['teaching_campus_id' => 2])->save();
+        $this->lesson($pkgCoursePartner, $candDate, '09:00', '11:00');
+        $missedPkg = ClassSession::create([
+            'StudentClassID' => $pkgCourseHome->ID, 'SessionDate' => Carbon::today()->addDays(9)->toDateString(),
+            'StartTime' => '10:00:00', 'EndTime' => '12:00:00', 'Status' => 'leave',
+        ]);
+        $wfPkg = \App\Models\ExceptionWorkflow::create([
+            'source_key' => "test:pkg:{$missedPkg->id}", 'campus_id' => 1,
+            'student_id' => $pkgStudent->id, 'student_class_id' => $pkgCourseHome->ID,
+            'class_session_id' => $missedPkg->id, 'type' => 'student_leave', 'status' => 'open',
+        ]);
+        $pkgGen = $this->withHeaders(['Authorization' => 'Bearer ' . $token])
+            ->postJson("/api/v1/exception-workflows/{$wfPkg->id}/generate-candidates", [
+                'start_date' => $candDate, 'end_date' => $candDate, 'limit' => 20,
+            ])
+            ->assertOk();
+        $this->assertNull(
+            collect($pkgGen->json('data.candidates') ?? [])->firstWhere('start_time', '09:00'),
+            'Cross-campus sibling package lesson at 09:00 must be excluded from makeup candidates'
+        );
     }
 
     private function lesson(StudentClass $course, string $date, string $start, string $end, string $status = 'scheduled'): void
