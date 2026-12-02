@@ -109,6 +109,11 @@ class MonthlyPeriodPaymentTest extends TestCase
         \Carbon\Carbon::setTestNow('2026-09-03 10:00:00'); // month over: one held lesson x 1000
         $this->assertSame(1000, app(MonthlyPeriodPaymentService::class)->batch(collect([$course->fresh()]))[$course->ID]['periods'][0]['charge']);
         $this->assertSame(['unbilled', 1000], [$owed()['status'], $owed()['outstanding']]);
+        // No held lesson in the ended month: reviewed at the planned amount, never read as settled (0 paid of 0).
+        ClassSession::where('StudentClassID', $course->ID)->update(['Status' => 'leave']);
+        $summary = app(MonthlyPeriodPaymentService::class)->batch(collect([$course->fresh()]))[$course->ID];
+        $this->assertSame(['review_required', ['no_held_lesson']], [$summary['payment_status'], $summary['review_reasons']]);
+        $this->assertSame('review_required', $owed()['status']);
         \Carbon\Carbon::setTestNow();
     }
 

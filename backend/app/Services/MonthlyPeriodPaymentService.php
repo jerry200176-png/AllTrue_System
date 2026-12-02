@@ -157,6 +157,12 @@ final class MonthlyPeriodPaymentService
                 && !$course->isEffectivelyPaid() && $end < Carbon::now('Asia/Taipei')->toDateString());
             $charge = $priceFromLessons
                 ? (int) $this->billing->summarizePeriod($course, $period)['charge'] : max(0, (int) $course->getAttribute('Charge'));
+            // Founder 2026-11-19: an ended month with no held lesson (NT$0) is reviewed, never read as settled (0 paid of 0).
+            if ($charge <= 0 && (int) $course->getAttribute('PackageID') <= 0 && (int) $course->getAttribute('Charge') > 0) {
+                $charge = (int) $course->getAttribute('Charge');
+                $ambiguous = true;
+                $reasons[] = 'no_held_lesson';
+            }
             $periods[$period] = ['billing_period' => $period, 'period_start' => $start, 'period_end' => $end,
                 'charge' => $charge, 'paid_amount' => $course->isEffectivelyPaid() ? $charge : 0, // a package marked paid counts (Codex P2 on #4867)
                 'invoice_ids' => [], 'source' => 'single_period_legacy'];
