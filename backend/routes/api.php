@@ -314,7 +314,7 @@ Route::prefix('v1')->group(function () {
             $scoped = $role !== 'super_admin';
             // Count filled-in forms last saved on the sampled date. Attendance auto-creates an empty pending form
             // (LearningRecordBackfillService), so created_at alone would hide a broken submission flow. Any written field counts:
-            // the form saves `Content` empty unless the teacher types a comment (#5380 alerted on days with approved records).
+            // the save form has no `Content` field, so an attendance-created form keeps it empty after the teacher saves (#5380).
             $records = $db::table('LearningRecord as lr')->where('lr.updated_at', '>=', $start)->where('lr.updated_at', '<', $end)
                 ->whereNull('lr.VoidedAt')->where(function ($q) {
                     foreach (\App\Models\LearningRecord::BODY_FIELDS as $field) {
