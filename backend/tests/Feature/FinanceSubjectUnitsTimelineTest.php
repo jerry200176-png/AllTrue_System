@@ -444,6 +444,39 @@ class FinanceSubjectUnitsTimelineTest extends TestCase
         $this->assertSame(1, $response->json('entries.0.regular_session_count'));
     }
 
+    public function test_one_off_lesson_counts_its_own_length_and_weekly_lesson_keeps_the_contract_length(): void
+    {
+        // in-app #627. Course: Mondays 16:00, 120 minutes.
+        $campus = Campus::factory()->create(['name' => '單次課時數分校']);
+        $director = $this->createUser('director-oneoff@example.com', 'A', [$campus->id]);
+        $teacher = $this->createUser('teacher-oneoff@example.com', 'T', [$campus->id]);
+        $course = $this->course($campus->id, $teacher['user_id'], 'one_on_one', 1);
+        $record = fn (ClassSession $session, string $date, string $start, string $end) => LearningRecord::create([
+            'StudentClassID' => $course->ID, 'ClassSessionID' => $session->id,
+            'TeacherID' => $teacher['user_id'], 'Content' => '單次課', 'Subject' => 'Math',
+            'Status' => 'approved', 'ApprovedBy' => $director['user_id'], 'ApprovedAt' => now(),
+            'SessionDate' => $date, 'StartTime' => $start, 'EndTime' => $end, 'SessionDeducted' => true,
+        ]);
+
+        // Weekly Monday lesson: the teacher wrote down a shorter time, pay still follows the contract (FR-005).
+        $weekly = $this->makeSession($course, '2026-08-10', '16:00:00', '18:00:00', 'completed');
+        $this->assertFalse((bool) $weekly->fresh()->IsContractException);
+        $record($weekly, '2026-08-10', '16:00:00', '17:00:00');
+
+        // One-off Wednesday lesson of 90 minutes: counts 1.5 hours, not the contract's 2.
+        // The flag is set by the paths that add or move a single lesson; a plain create leaves it off.
+        $oneOff = $this->makeSession($course, '2026-08-12', '16:00:00', '17:30:00', 'completed');
+        ClassSession::where('id', $oneOff->id)->update(['IsContractException' => 1]);
+        $record($oneOff, '2026-08-12', '16:00:00', '17:30:00');
+
+        $response = $this->withHeaders($this->authHeaders($director['token']))
+            ->getJson('/api/v1/finance/subject-units/timeline?start=2026-08-10&end=2026-08-12')
+            ->assertOk();
+        $entries = collect($response->json('entries'));
+        $this->assertEqualsWithDelta(2.0, $entries->firstWhere('date', '2026-08-10')['regular_hours'], 0.000001);
+        $this->assertEqualsWithDelta(1.5, $entries->firstWhere('date', '2026-08-12')['regular_hours'], 0.000001);
+    }
+
     private function course(int $campusId, int $teacherId, string $type, int $subjectId): StudentClass
     {
         $student = Student::create([

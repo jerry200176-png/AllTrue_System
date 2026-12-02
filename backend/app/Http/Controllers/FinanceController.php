@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\ClassSession;
 use App\Models\LearningRecord;
 use App\Support\AttendanceStatus;
+use App\Support\LessonHours;
 use App\Models\PayrollAuditLog;
 use App\Models\PayrollBranchRule;
 use App\Models\PayrollMonthStatus;
@@ -272,7 +273,7 @@ class FinanceController extends Controller
         }
 
         $query = LearningRecord::active()->where('Status', 'approved')
-            ->with('studentClass');
+            ->with(['studentClass', 'classSession']);
 
         // #137/#575：主任補登的空白評量（ExcludeFromSubjectCount=1）不計入科目數。
         // 以 hasColumn 防呆（部分環境可能尚未有此欄位）。
@@ -313,7 +314,7 @@ class FinanceController extends Controller
             if (!isset($buckets[$tid])) {
                 $buckets[$tid] = ['one_on_one' => 0, 'one_on_two' => 0, 'one_on_three' => 0, 'tutoring' => 0];
             }
-            $hours     = $this->calcHours($r->StartTime, $r->EndTime, $r->studentClass, $r->SessionDate ? substr((string) $r->SessionDate, 0, 10) : null);
+            $hours     = $this->calcHours($r->StartTime, $r->EndTime, $r->studentClass, $r->SessionDate ? substr((string) $r->SessionDate, 0, 10) : null, $r->classSession);
             $key       = in_array($classType, ['one_on_one', 'one_on_two', 'one_on_three'])
                          ? $classType : 'one_on_one';
             $buckets[$tid][$key] += $hours;
@@ -350,7 +351,7 @@ class FinanceController extends Controller
                 if (!isset($buckets[$tid])) {
                     $buckets[$tid] = ['one_on_one' => 0, 'one_on_two' => 0, 'one_on_three' => 0, 'tutoring' => 0];
                 }
-                $hours = $this->calcHours($cs->StartTime, $cs->EndTime, $sc, $cs->SessionDate ? substr((string) $cs->SessionDate, 0, 10) : null);
+                $hours = $this->calcHours($cs->StartTime, $cs->EndTime, $sc, $cs->SessionDate ? substr((string) $cs->SessionDate, 0, 10) : null, $cs);
                 $buckets[$tid]['tutoring'] += $hours;
 
                 if ($includeLevel) {
@@ -640,8 +641,13 @@ class FinanceController extends Controller
      * Priority: per-weekday contract > SessionDuration default > null (unknown).
      * Returns null when no contract data is available (caller should then fall back to actual times).
      */
-    private function contractedDurationMinutes($studentClass, ?string $sessionDate): ?int
+    private function contractedDurationMinutes($studentClass, ?string $sessionDate, $session = null): ?int
     {
+        // in-app #627: a one-off lesson counts its own scheduled length.
+        $oneOff = LessonHours::oneOffMinutes($session?->IsContractException, $session?->StartTime, $session?->EndTime);
+        if ($oneOff !== null) {
+            return $oneOff;
+        }
         if (!$studentClass) {
             return null;
         }
@@ -664,10 +670,10 @@ class FinanceController extends Controller
      * annotation adjustments (e.g. 20:00 → 19:30) do not affect teacher pay.
      * Priority: per-weekday contracted duration > SessionDuration > actual times > 2h default.
      */
-    private function calcHours(?string $startTime, ?string $endTime, $studentClass = null, ?string $sessionDate = null): float
+    private function calcHours(?string $startTime, ?string $endTime, $studentClass = null, ?string $sessionDate = null, $session = null): float
     {
         // FR-005: contracted duration takes precedence — see AI_REGRESSION_LESSONS §2026-04-17.
-        $contracted = $this->contractedDurationMinutes($studentClass, $sessionDate);
+        $contracted = $this->contractedDurationMinutes($studentClass, $sessionDate, $session);
         if ($contracted !== null) {
             return $contracted / 60.0;
         }
@@ -1681,7 +1687,7 @@ class FinanceController extends Controller
         $sc        = $r->studentClass;
         $classType = $sc->ClassType ?? 'one_on_one';
         $gradeId   = (int) ($sc->GradeID ?? 0);
-        $hours     = round($this->calcHours($r->StartTime, $r->EndTime, $sc, $r->SessionDate ? substr((string) $r->SessionDate, 0, 10) : null), 2);
+        $hours     = round($this->calcHours($r->StartTime, $r->EndTime, $sc, $r->SessionDate ? substr((string) $r->SessionDate, 0, 10) : null, $r), 2);
 
         $levelMap = config('payroll.grade_level_map', []);
         $level    = $levelMap[$gradeId] ?? 'unknown';
@@ -1836,7 +1842,7 @@ class FinanceController extends Controller
 
                 $sessionDate = $r->SessionDate ? substr((string) $r->SessionDate, 0, 10) : null;
                 $sc = $r->studentClass;
-                $contracted = $this->contractedDurationMinutes($sc, $sessionDate);
+                $contracted = $this->contractedDurationMinutes($sc, $sessionDate, $r);
                 if ($contracted !== null) {
                     $endMin = $startMin + $contracted;
                 } else {
