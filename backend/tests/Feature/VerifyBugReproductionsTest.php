@@ -312,6 +312,11 @@ class VerifyBugReproductionsTest extends TestCase
         $this->assertSame(1, $row['count']);
         $this->assertFalse($row['enforced']);
         $this->assertSame('OPEN', $row['state']);
+        // in-app #635: the unpaid monthly package member above (taught 10-03, no bill) is counted by its own check; a paid package is not.
+        $paidPackage = $this->package();
+        DB::table('course_packages')->where('id', $paidPackage)->update(['paid' => 1]);
+        $this->classSession($this->course($monthly + ['PackageID' => $paidPackage]), 'attended', '2026-10-03');
+        $this->assertSame(1, $this->condition('monthly_package_lessons_without_bill')['count']);
     }
 
     /** in-app #607 / #608: nightly counts of the two lesson-vs-bill shapes, so a recurrence shows up without a report. */

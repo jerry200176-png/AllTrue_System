@@ -148,6 +148,22 @@ class AccountingWaiveCourseTest extends TestCase
             ->assertStatus(422);
     }
 
+    /** in-app #635: an ended unbilled monthly contract writes off what 待收 shows (held lessons), not the planned Charge. */
+    public function test_waiving_an_unbilled_ended_month_records_the_held_lesson_amount(): void
+    {
+        $token = $this->createToken([1]);
+        $course = $this->createStudentClass($this->createStudent()->id, ['ScheduleMode' => 'date', 'Charge' => 4000, 'Rate' => 1000,
+            'StartDate' => '2026-08-01', 'EndDate' => '2026-08-31', 'Stop' => 1, 'closed_reason' => 'settled_pending']);
+        DB::table('ClassSession')->insert(['StudentClassID' => $course->ID, 'SessionDate' => '2026-08-15', 'StartTime' => '18:00',
+            'EndTime' => '20:00', 'Status' => 'attended']);
+        $headers = ['Authorization' => "Bearer {$token}"];
+
+        $this->postJson("/api/v1/accounting/courses/{$course->ID}/waive", ['reason' => '不收了', 'expected_amount' => 4000], $headers)
+            ->assertStatus(409)->assertJsonPath('waivable_amount', 1000);
+        $this->postJson("/api/v1/accounting/courses/{$course->ID}/waive", ['reason' => '不收了', 'expected_amount' => 1000], $headers)
+            ->assertOk()->assertJsonPath('outstanding_amount', 1000);
+    }
+
     public function test_confirmed_report_blocks_waiver(): void
     {
         $token = $this->createToken([1]);
