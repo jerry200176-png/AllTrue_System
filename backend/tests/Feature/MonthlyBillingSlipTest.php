@@ -852,6 +852,18 @@ class MonthlyBillingSlipTest extends TestCase
             ->assertJsonPath('sessions.*.date', ['2026-11-08']);
 
         $this->assertDatabaseHas('Invoice', ['id' => $invoice->id, 'billing_period' => '2026-13', 'TotalAmount' => 2500]);
+
+        $this->postJson("/api/v1/invoices/{$invoice->id}/payments", ['Amount' => 2501, 'Method' => 'cash'])
+            ->assertUnprocessable()
+            ->assertJsonPath('expected_amount', 2500);
+
+        // A corrupt month cannot turn an unpriced legacy bill into a new liability or accept a payment.
+        $invoice->update(['TotalAmount' => 0]);
+        $this->postJson("/api/v1/invoices/{$invoice->id}/payments", ['Amount' => 100, 'Method' => 'cash'])
+            ->assertUnprocessable()
+            ->assertJsonPath('code', 'billing_period_invalid');
+        $this->assertDatabaseMissing('Payment', ['InvoiceID' => $invoice->id]);
+        $this->assertDatabaseHas('Invoice', ['id' => $invoice->id, 'billing_period' => '2026-13', 'TotalAmount' => 0, 'PaidAmount' => 0]);
     }
 
     public function test_monthly_split_cross_month_and_missing_rate_invoices_keep_their_amount(): void

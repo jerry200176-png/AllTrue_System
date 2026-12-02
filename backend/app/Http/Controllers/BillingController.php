@@ -237,6 +237,15 @@ class BillingController extends Controller
             // A bill spanning several courses cannot be priced from its anchor course's lessons alone.
             $multiCourse = count($route['courses']) > 1;
             $before = $this->lockedInvoiceProjection($invoice, $multiCourse);
+            $billingMonth = $invoice->billing_period;
+            if ((int) $before['total_amount'] === 0 && $billingMonth !== null && $billingMonth !== ''
+                && !MonthlyBillingService::isCalendarBillingMonth($billingMonth)
+                && ($invoice->studentClass?->ScheduleMode ?? $invoice->ScheduleModeAtIssue) === 'date') {
+                return response()->json([
+                    'message' => '這張帳單的月份與收款金額需先核對。沒有登記任何款項。',
+                    'code' => 'billing_period_invalid',
+                ], 422);
+            }
             $repriced = $before['amount_source'] === 'billable_sessions';
             if ((int) $before['total_amount'] > 0 && (int) $before['outstanding_amount'] <= 0) {
                 return response()->json([
