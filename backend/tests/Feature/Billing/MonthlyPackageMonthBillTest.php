@@ -104,6 +104,15 @@ class MonthlyPackageMonthBillTest extends TestCase
         $invoice->update(['Status' => 'paid', 'PaidAmount' => 4950]);
         $this->assertSame(['paid', 0], $this->verdict($a));
         $this->assertSame(['paid', 0], $this->verdict($b));
+
+        // Collecting marks the header member paid; that mark has a bill behind it, so the package's next month still bills.
+        $a->update(['Paid' => 1]);
+        $c = StudentClass::create(array_merge($b->fresh()->only(['StudentID', 'GradeID', 'SubjectID', 'TeacherID', 'by1', 'Period', 'TotalHours', 'Charge',
+            'Paid', 'Rate', 'rate_unit', 'Stop', 'closed_reason', 'ScheduleMode', 'SessionCount', 'ClassType', 'PackageID', 'settlement_day']),
+            ['StartDate' => '2026-11-01', 'EndDate' => '2026-11-30', 'MDate' => now()]));
+        ClassSession::create(['StudentClassID' => $c->ID, 'SessionDate' => '2026-11-05', 'StartTime' => '18:00', 'EndTime' => '20:00', 'Status' => 'attended']);
+        $this->postJson("/api/v1/course-packages/{$package->id}/month-bill", ['billing_period' => '2026-11'], $headers)
+            ->assertStatus(201)->assertJsonPath('total_amount', 1650)->assertJsonPath('student_class_id', (int) $c->ID);
     }
 
     public function test_a_one_member_bill_repriced_before_payment_keeps_its_lessons_in_step(): void

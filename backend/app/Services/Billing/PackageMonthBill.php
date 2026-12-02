@@ -113,7 +113,7 @@ final class PackageMonthBill
             }
             // Marked paid with no bill (the old paid flag on the package or a member): that settlement stands, so a new bill
             // would be fresh debt on lessons already paid. Refuse; the campus clears the mark first if it was wrong.
-            if ($locked->paid || StudentClass::query()->whereIn('ID', $memberIds)->where('Paid', 1)->exists()) {
+            if ($locked->paid) { // never set by collecting a monthly bill, so it is always the old manual mark
                 return ['code' => 'package_marked_paid', 'message' => '這個方案或成員課程已標記為已繳，不能再開整包帳單。若標記有誤，請先回報給總部處理。'];
             }
             $month = Carbon::createFromFormat('!Y-m', $period);
@@ -144,6 +144,13 @@ final class PackageMonthBill
             $quote = $this->quote($locked, $period);
             if ($quote['total'] <= 0 || $quote['anchor_id'] === null) {
                 return ['code' => 'nothing_to_bill', 'message' => '這個月沒有已上課的堂數，不需要開帳單。'];
+            }
+            // Same for a member that would get a line: its paid flag with no live bill behind it is the old mark. (A flag set by
+            // collecting an earlier package month bill has that bill behind it and does not block later months.)
+            $markedPaid = StudentClass::query()->whereIn('ID', array_column($quote['lines'], 'StudentClassID'))->where('Paid', 1)->pluck('ID')
+                ->contains(fn ($id) => !Invoice::courseHasLiveBill((int) $id));
+            if ($markedPaid) {
+                return ['code' => 'package_marked_paid', 'message' => '這個方案或成員課程已標記為已繳，不能再開整包帳單。若標記有誤，請先回報給總部處理。'];
             }
             $invoice = $this->issuer->issue([
                 'StudentID' => (int) $locked->student_id,
