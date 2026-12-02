@@ -85,13 +85,12 @@ const attendanceTone = (status) => {
               <StatusBadge :tone="attendanceTone(a.Status)">{{ lessonStatusLabel(a.Status) }}</StatusBadge>
             </li>
           </ul>
-          <Button
+          <button
             v-if="attendanceHistory.length > 10 && !showAllAttendance"
             type="button"
-            variant="secondary"
-            class="pp-attendance-more tw:min-h-11 tw:w-full tw:rounded-full tw:text-[length:var(--tpl-text-caption)] tw:shadow-none"
+            class="pp-attendance-more tw:inline-flex tw:min-h-11 tw:w-full tw:cursor-pointer tw:items-center tw:justify-center tw:rounded-full tw:border-0 tw:bg-secondary tw:px-4 tw:text-tpl-caption tw:font-semibold tw:text-foreground tw:transition-colors tw:hover:bg-muted"
             @click="emit('show-all-attendance')"
-          >顯示更多（共 {{ attendanceHistory.length }} 筆）</Button>
+          >顯示更多（共 {{ attendanceHistory.length }} 筆）</button>
         </template>
         <div v-else class="tw:flex tw:flex-col tw:items-center tw:gap-1 tw:py-4 tw:text-center" role="status">
           <p class="tw:m-0 tw:text-tpl-body tw:font-medium tw:text-tpl-secondary">目前無出缺勤記錄</p>
