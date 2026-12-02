@@ -991,7 +991,7 @@ for (const width of [375, 1280]) {
     await expect(single.getByRole('button', { name: '回報給總部' })).toHaveCount(0);
     await single.getByRole('button', { name: '合成單科 的更多操作', exact: true }).click();
     await page.getByRole('menuitem', { name: '結案（不續報）', exact: true }).click();
-    await expect(page.locator('.tc-overlay')).toContainText('合成單科');
+    await expect(page.getByRole('dialog')).toContainText('合成單科');
 
     // #573: reflect the next backend read after retiring a settled package.
     packageRetired = true;
@@ -1063,7 +1063,7 @@ for (const width of [375, 1280]) {
     const settle = step.getByRole('button', { name: '結案（不續報）', exact: true });
     await expect(settle).toBeVisible();
     await step.screenshot({ path: info.outputPath('renewal-actions.png') });
-    const dialog = page.locator('.tc-dialog').filter({ hasText: '確認結案此課程' });
+    const dialog = page.getByRole('dialog').filter({ hasText: '確認結案此課程' });
     await settle.click();
     await expect(dialog).toContainText('合成單科');
     await expect(dialog).toContainText('還有 1 堂未上');
