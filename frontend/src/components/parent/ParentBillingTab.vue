@@ -34,7 +34,7 @@ const isPaidInvoice = (inv) => inv?.Status === 'paid' || inv?.status === 'paid';
               </p>
             </div>
             <StatusBadge v-if="!alert.paid" tone="warning">待繳費</StatusBadge>
-            <StatusBadge v-else tone="neutral">{{ outOfLessonsLabel() }}</StatusBadge>
+            <StatusBadge v-else-if="alert.remaining_sessions <= 0" tone="neutral">{{ outOfLessonsLabel() }}</StatusBadge>
           </li>
         </ul>
         <p class="tw:m-0 tw:mt-3 tw:border-t tw:border-border tw:pt-3 tw:text-tpl-caption tw:text-tpl-secondary">

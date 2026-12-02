@@ -62,20 +62,20 @@
     <!-- Skeleton loader while dashboard is loading (token exists but no data yet) -->
     <template v-if="token && !dashboard && !dashboardError && !liffLoading">
       <div class="tw:flex tw:flex-col tw:gap-4" aria-busy="true" aria-label="載入家長資料中">
-        <Card class="tw:gap-3 tw:py-5 tw:shadow-none">
+        <Card class="pp-skeleton-card tw:gap-3 tw:py-5 tw:shadow-none">
           <CardContent class="tw:flex tw:flex-col tw:gap-3 tw:px-5">
             <Skeleton class="tw:h-7 tw:w-1/2 tw:rounded-lg" />
             <Skeleton class="tw:h-4 tw:w-2/3 tw:rounded-md" />
           </CardContent>
         </Card>
-        <Card class="tw:gap-3 tw:py-5 tw:shadow-none">
+        <Card class="pp-skeleton-card tw:gap-3 tw:py-5 tw:shadow-none">
           <CardContent class="tw:flex tw:flex-col tw:gap-3 tw:px-5">
             <Skeleton class="tw:h-4 tw:w-1/4 tw:rounded-md" />
             <Skeleton class="tw:h-8 tw:w-3/4 tw:rounded-lg" />
             <Skeleton class="tw:h-12 tw:w-full tw:rounded-full" />
           </CardContent>
         </Card>
-        <Card class="tw:gap-3 tw:py-5 tw:shadow-none">
+        <Card class="pp-skeleton-card tw:gap-3 tw:py-5 tw:shadow-none">
           <CardContent class="tw:flex tw:flex-col tw:gap-3 tw:px-5">
             <Skeleton class="tw:h-4 tw:w-1/3 tw:rounded-md" />
             <Skeleton class="tw:h-10 tw:w-1/2 tw:rounded-lg" />
@@ -105,7 +105,7 @@
             </div>
             <button
               type="button"
-              class="pp-btn-logout tw:inline-flex tw:size-11 tw:shrink-0 tw:cursor-pointer tw:items-center tw:justify-center tw:rounded-full tw:border-0 tw:transition-colors tw:focus-visible:outline-none tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50"
+              class="pp-btn-logout tw:inline-flex tw:size-11 tw:shrink-0 tw:cursor-pointer tw:items-center tw:justify-center tw:rounded-full tw:border-0 tw:transition-colors"
               :class="activeTab === 'settings' ? 'active tw:bg-primary tw:text-primary-foreground' : 'tw:bg-secondary tw:text-foreground tw:hover:bg-muted'"
               data-guide="parent-settings-button"
               aria-label="設定"
@@ -124,8 +124,8 @@
                 v-for="s in students"
                 :key="s.id"
                 type="button"
-                class="tw:inline-flex tw:min-h-11 tw:cursor-pointer tw:items-center tw:rounded-full tw:border-0 tw:px-4 tw:text-tpl-caption tw:font-semibold tw:transition-colors tw:disabled:opacity-60 tw:focus-visible:outline-none tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50"
-                :class="s.id === dashboard.student?.id ? 'tw:bg-primary tw:text-primary-foreground' : 'tw:bg-secondary tw:text-foreground tw:hover:bg-muted'"
+                class="pp-chip tw:inline-flex tw:min-h-11 tw:cursor-pointer tw:items-center tw:rounded-full tw:border-0 tw:px-4 tw:text-tpl-caption tw:font-semibold tw:transition-colors tw:disabled:opacity-60"
+                :class="s.id === dashboard.student?.id ? 'active tw:bg-primary tw:text-primary-foreground' : 'tw:bg-secondary tw:text-foreground tw:hover:bg-muted'"
                 :aria-pressed="s.id === dashboard.student?.id"
                 :disabled="switchingStudent"
                 @click="switchStudent(s.id)"
@@ -142,7 +142,7 @@
             <select
               id="parent-campus-scope"
               v-model="campusScope"
-              class="tw:min-h-11 tw:w-full tw:rounded-xl tw:border tw:border-border tw:bg-card tw:px-3 tw:text-tpl-body tw:text-foreground tw:focus-visible:outline-none tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50"
+              class="pp-campus-select tw:min-h-11 tw:w-full tw:rounded-xl tw:border tw:border-border tw:bg-card tw:px-3 tw:text-tpl-body tw:text-foreground"
               :disabled="switchingCampus"
               @change="switchCampusScope"
             >
@@ -553,7 +553,6 @@
         :classes="dashboard.classes || []"
         :lesson-views="lessonViews"
         :current-month-label="dashboard.current_month_label || '本月'"
-        :cross-campus-actions-enabled="crossCampusActionsEnabled"
         :can-request-leave="canRequestLeave"
         :leave-session-id="leaveSessionId"
         v-model:leave-reason="leaveReason"
@@ -1604,18 +1603,13 @@ onMounted(async () => {
   font-weight: 700; cursor: pointer;
 }
 .pp-btn-logout {
-  background: none; border: 1px solid var(--ds-canvas-soft); border-radius: 8px;
-  min-width: 44px; min-height: 44px; padding: 6px; cursor: pointer; color: var(--ds-ink-mute);
-  display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+  min-width: 44px; min-height: 44px;
 }
-.pp-btn-logout:hover, .pp-btn-logout.active { background: var(--ds-canvas); }
-.pp-profile-info { flex: 1; min-width: 0; }
 .pp-btn-logout:focus-visible,
 .pp-chip:focus-visible,
 .pp-campus-select:focus-visible {
   outline: 3px solid var(--ds-focus-ring);
   outline-offset: 2px;
-  border-color: var(--ds-primary);
 }
 .pp-btn-more {
   display: flex; align-items: center; justify-content: center; gap: 4px;
@@ -1653,18 +1647,7 @@ onMounted(async () => {
 .pp-student-switcher { padding: 10px 0 4px; border-top: 1px solid var(--ds-canvas-soft); margin-top: 4px; }
 .pp-switcher-label { display: flex; align-items: center; gap: 4px; font-size: 0.82em; color: var(--ds-ink-mute); margin-bottom: 8px; }
 .pp-switcher-chips { display: flex; gap: 8px; flex-wrap: wrap; }
-.pp-campus-switcher { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--ds-border); }
-.pp-campus-select { width: 100%; min-height: 44px; border: 1px solid var(--ds-hairline-input); border-radius: 8px; background: var(--ds-canvas); color: var(--ds-ink); padding: 0 10px; font-size: 1rem; }
-.pp-switcher-hint { margin: 6px 0 0; font-size: 0.78em; color: var(--ds-ink-mute); }
 .pp-campus-label { display: inline-flex; align-items: center; margin-left: 6px; padding: 2px 7px; border-radius: 999px; background: var(--ds-success-wash); color: var(--ds-success); font-size: 0.75em; white-space: nowrap; }
-.pp-chip {
-  min-height: 44px; max-width: 100%; padding: 8px 14px; border-radius: 20px; border: 1.5px solid var(--ds-canvas-soft);
-  background: var(--ds-canvas); font-size: 0.88em; line-height: 1.25; overflow-wrap: anywhere;
-  text-align: left; cursor: pointer; transition: all 0.2s; color: var(--ds-ink); font-weight: 500;
-}
-.pp-chip:hover:not(.active):not(:disabled) { border-color: var(--ds-primary); color: var(--ds-primary-text); background: var(--ds-warning-wash); }
-.pp-chip.active { background: var(--ds-primary); color: var(--ds-canvas); border-color: var(--ds-primary); cursor: default; }
-.pp-chip:disabled { opacity: 0.6; cursor: wait; }
 
 .pp-sessions-summary { display: flex; align-items: center; gap: 16px; padding: 12px 0 4px; }
 .pp-ring-container { position: relative; width: 80px; height: 80px; flex-shrink: 0; }
@@ -2625,25 +2608,6 @@ onMounted(async () => {
 .pp-timeline-sub span { display: inline-flex; align-items: center; gap: 3px; min-width: 0; overflow-wrap: anywhere; }
 .pp-mini-icon { font-size: 13px !important; vertical-align: middle; }
 .pp-empty-hint { font-size: 0.78em !important; color: var(--ds-ink-mute); margin-top: 4px; }
-
-/* ═══ Skeleton Loader ═══ */
-.pp-skeleton-card { padding: 18px; }
-.pp-skel {
-  background: linear-gradient(90deg, var(--ds-canvas-soft) 0%, var(--ds-canvas-soft) 50%, var(--ds-canvas-soft) 100%);
-  background-size: 200% 100%;
-  animation: pp-skel-shimmer 1.4s ease-in-out infinite;
-  border-radius: 4px;
-}
-.pp-skel--circle { width: 48px; height: 48px; border-radius: 50%; }
-.pp-skel-row { display: flex; align-items: center; gap: 12px; }
-@keyframes pp-skel-shimmer {
-  0% { background-position: 200% 0; }
-  100% { background-position: -200% 0; }
-}
-
-/* ═══ Fade In Animation on dashboard render ═══ */
-.pp-profile-card, .pp-alert-card { animation: pp-card-fade-in 0.25s ease-out; }
-@keyframes pp-card-fade-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
 
 /* ═══ Announcements ═══ */
 .pp-announcement {

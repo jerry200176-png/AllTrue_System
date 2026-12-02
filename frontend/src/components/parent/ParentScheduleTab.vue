@@ -16,7 +16,6 @@ const props = defineProps({
   classes: { type: Array, default: () => [] },
   lessonViews: { type: Object, default: () => ({}) },
   currentMonthLabel: { type: String, default: '本月' },
-  crossCampusActionsEnabled: { type: Boolean, default: true },
   canRequestLeave: { type: Function, required: true },
   leaveSessionId: { type: [Number, String, null], default: null },
   leaveReason: { type: String, default: '' },
@@ -97,7 +96,7 @@ const courseStatusBadge = (c) => {
     return { tone: 'success', label: c.payment_status_label || '已繳費' };
   }
   if (['partial', 'review_required'].includes(c.payment_status)) {
-    return { tone: 'warning', label: c.payment_status_label };
+    return { tone: 'warning', label: c.payment_status_label || '待繳費' };
   }
   return { tone: 'warning', label: '待繳費' };
 };
