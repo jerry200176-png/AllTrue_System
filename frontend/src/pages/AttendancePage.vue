@@ -833,7 +833,7 @@
         </div>
         <div class="form-group att-submit-wrap">
           <label>&nbsp;</label>
-          <button type="button" class="primary" :disabled="makeupLoading" @click="fetchMakeupSessions">查詢</button>
+          <button type="button" class="primary" :disabled="makeupLoading" @click="fetchMakeupSessions()">查詢</button>
         </div>
       </div>
       <div v-if="!isTeacher && !branchId" class="att-empty enterprise-empty">請先選擇分校</div>
