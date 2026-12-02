@@ -1384,7 +1384,9 @@ class ScheduleGuardService
 
         // Makeup substitutes can be recorded only on LearningRecord. Their rows use
         // the same overlap, self-exclusion and deduplication rules as other bookings.
-        $makeups = SubstituteScheduleService::makeupOccurrencesInWindow($teacherId, $branchId, $horizonStart, $endDate, $excludeStudentClassId ? null : $excludeStudentId);
+        // #5855: read per campus of the site (the rollout flag in loadMakeupOccurrences is per campus), then pool.
+        $makeups = array_merge(...array_map(fn (int $campus) => SubstituteScheduleService::makeupOccurrencesInWindow($teacherId, $campus, $horizonStart, $endDate, $excludeStudentClassId ? null : $excludeStudentId),
+            \App\Support\TeachingCampus::sameSiteIds($branchId)));
         foreach (array_merge($filteredScheduledRows, $makeups) as $row) {
             $scheduleDate = substr((string) ($row->schedule_date ?? ''), 0, 10);
             if (!$scheduleDate) {
@@ -2394,7 +2396,7 @@ class ScheduleGuardService
         }
 
         // #3590 item 9 (flag on): a substitute on a makeup occurrence is busy too.
-        foreach (SubstituteScheduleService::makeupOccurrencesTaughtBy($teacherId, $date, $excludeScheduleId ? [$excludeScheduleId] : [], $excludeStudentId, $branchId, $lock) as $row) {
+        foreach (array_merge(...array_map(fn (int $campus) => SubstituteScheduleService::makeupOccurrencesTaughtBy($teacherId, $date, $excludeScheduleId ? [$excludeScheduleId] : [], $excludeStudentId, $campus, $lock), $site)) as $row) {
             $start = $this->normalizeTime($row->start_time);
             $end = $this->normalizeTime($row->end_time);
             $courseId = (int) $row->student_course_id;
