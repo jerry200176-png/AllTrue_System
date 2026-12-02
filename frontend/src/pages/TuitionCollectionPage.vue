@@ -110,9 +110,9 @@
       force-mount
       as="section"
       value="payments"
-      class="acct-panel tw:flex tw:flex-col tw:gap-4"
+      class="acct-panel"
     >
-      <template v-if="activeAccountingTab === 'payments'">
+      <div v-if="activeAccountingTab === 'payments'" class="tw:flex tw:flex-col tw:gap-4">
       <Alert v-if="accountingError" tone="danger" title="收據紀錄載入失敗" class="tw:text-tpl-body">
         <div class="tw:flex tw:flex-wrap tw:items-center tw:gap-3">
           <span class="tw:min-w-0 tw:flex-1 tw:text-tpl-body">{{ accountingError }}</span>
@@ -361,7 +361,7 @@
           </Table>
         </SectionCard>
       </template>
-      </template>
+      </div>
     </TabsContent>
     </Tabs>
     </section>
