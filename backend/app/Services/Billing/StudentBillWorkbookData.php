@@ -193,7 +193,8 @@ final class StudentBillWorkbookData
 
     public static function key(array $row): string
     {
-        return !empty($row['package_id']) ? 'package:' . (int) $row['package_id'] : 'course:' . (int) ($row['id'] ?? 0);
+        return !empty($row['package_id']) ? 'package:' . (int) $row['package_id'] . (empty($row['package_month_period']) ? '' : ':' . $row['package_month_period'])
+            : 'course:' . (int) ($row['id'] ?? 0);
     }
 
     private function invoice(array $invoice): array

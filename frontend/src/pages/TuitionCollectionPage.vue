@@ -1209,7 +1209,26 @@ function onBillAction(b, action) {
   } else if (action === 'confirm') onBillQuick(b);
   else if (action === 'record' || action === 'record-unbilled') openBillSheet(b, action);
   else if (action === 'slip') openBillSlip(b);
+  else if (action === 'package-month-bill') issuePackageMonthBill(b);
   else openBillLedger(b, BILL_LEDGER_ACTION[action]);
+}
+// #5866: one bill for a finished month of a monthly package. The server prices it (held lessons) and says why when it refuses.
+async function issuePackageMonthBill(b) {
+  const period = b.src.package_month_period;
+  if (!await askConfirm({ title: '開整包帳單？', message: `${b.student_name}「${b.subject}」會開成一張帳單（${b.hint}）。開好後在同一個清單登記收款。`, confirmLabel: '開帳單' })) return;
+  try {
+    const resp = await authedFetch(`/api/v1/course-packages/${b.package_id}/month-bill`, {
+      method: 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ billing_period: period }),
+    }, getToken());
+    const json = await resp.json().catch(() => ({}));
+    if (!resp.ok) { showToast(json.message || '開帳單失敗，請稍後再試。', 'error'); return; }
+    showToast('帳單開好了，可以登記收款。');
+    await loadAlerts({ quiet: true });
+  } catch {
+    showToast('開帳單失敗，請稍後再試。', 'error');
+  }
 }
 function openBillSlip(b) {
   if (!slipAvailability({ ...b.src, id: b.class_id }, canWaive.value).ok) return;

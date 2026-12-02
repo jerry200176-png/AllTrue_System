@@ -311,6 +311,41 @@ class AlertController extends Controller
             }
         }
 
+        // Founder 2026-12-03 (#5866, in-app #635): a FINISHED month of a monthly package that held lessons and has no bill is one
+        // row of its own, whatever the package's stop flag: the list's 開整包帳單 issues the bill (POST course-packages/{id}/month-bill).
+        // After that the bill's header member is an ordinary owed contract (a stopped one via the stopped rows, a running one
+        // via the monthly rows, where heading an open package month bill lifts the package-member exclusion); this row disappears.
+        $owedPkgMonths = \App\Services\Billing\PackageMonthBill::owedMonths($studentIds?->all());
+        $owedPkgs = CoursePackage::query()->with('student')->whereIn('id', $owedPkgMonths->pluck('package_id')->unique()->all())->get()->keyBy('id');
+        // One session read for every offered month (Sentry #5061 family): the quotes below price from the preloaded lessons.
+        $packageMonthBill = new \App\Services\Billing\PackageMonthBill($this->monthlyBilling, app(\App\Services\Billing\InvoiceIssuer::class));
+        if ($owedPkgs->isNotEmpty()) {
+            $this->monthlyBilling->preloadSessions(StudentClass::query()->whereIn('PackageID', $owedPkgs->keys()->all())->pluck('ID')->all());
+        }
+        foreach ($owedPkgMonths as $owed) {
+            $pkg = $owedPkgs->get((int) $owed->package_id);
+            $quote = $pkg ? $packageMonthBill->quote($pkg, (string) $owed->ym, false) : ['total' => 0, 'lines' => []];
+            if ($quote['total'] <= 0) {
+                continue;
+            }
+            [$y, $m] = array_map('intval', explode('-', (string) $owed->ym));
+            $monthlyPkgAlerts->push([
+                'id' => null, 'package_id' => (int) $pkg->id, 'package_month_period' => (string) $owed->ym,
+                'student_id' => (int) $pkg->student_id, 'student_name' => $pkg->student->name ?? 'Unknown',
+                'campus_id' => (int) ($pkg->student->CampusID ?? 0), 'subject' => sprintf('%s %d 年 %d 月整包', $pkg->name, $y, $m),
+                'schedule_mode' => 'date', 'remaining_sessions' => 0, 'sessions_purchased' => 0, 'alert_type' => 'unpaid',
+                'days_until_settlement' => null, 'settlement_day' => $pkg->settlement_day !== null ? (int) $pkg->settlement_day : null, 'due_date' => null,
+                'monthly_sessions' => (int) array_sum(array_column($quote['lines'], 'sessions')), 'rate' => round((float) $pkg->rate, 2),
+                'charge' => $quote['total'], 'estimated_amount' => $quote['total'], 'charge_semantics' => 'estimate_only',
+                'payable_amount' => null, 'payable_outstanding' => null, 'payable_status' => 'unbilled', 'payable_source' => null,
+                'payable_invoice_id' => null, 'billing_period' => (string) $owed->ym, 'outstanding' => $quote['total'],
+                'paid' => false, 'paid_at' => null, 'last_paid_at' => null, 'paid_amount' => 0, 'payment_status' => 'unpaid',
+                'latest_payment_report_id' => null, 'has_newer_course' => false, 'newer_course_id' => null,
+                'newer_course_remaining' => null, 'newer_course_start_date' => null,
+            ]);
+        }
+        $this->monthlyBilling->forgetPreloadedSessions();
+
         $countPkgAlerts = $countPkgs->map(function (CoursePackage $pkg) use (
             $countPkgAnchorById,
             $countPkgMembersByPkgId,
@@ -401,7 +436,9 @@ class AlertController extends Controller
             )
             ->merge(
                 // Exclude monthly-package members from individual date-mode alerts
-                $dateResults->filter(fn ($c) => !$monthlyPkgMemberIds->contains($c->ID) && !isset($closedMonthlyReminderIds[(int) $c->ID]))
+                $dateResults->filter(fn ($c) => (!$monthlyPkgMemberIds->contains($c->ID)
+                        || \App\Services\Billing\PackageMonthBill::isOf($openMonthlyInvoiceMap[(int) $c->ID]['invoice'] ?? new Invoice())) // #5866: its open package month bill is collected here
+                    && !isset($closedMonthlyReminderIds[(int) $c->ID]))
                     ->map(fn ($c) => $this->mapMonthlyAlert(
                         $c,
                         $today,
@@ -836,7 +873,7 @@ class AlertController extends Controller
             ->whereIn('Status', ['unpaid', 'partial'])
             ->orderBy('DueDate')
             ->orderBy('id')
-            ->get(['id', 'StudentClassID', 'DueDate', 'billing_period', 'IssueDate', 'TotalAmount', 'Status']);
+            ->get(['id', 'StudentClassID', 'DueDate', 'billing_period', 'billing_snapshot', 'IssueDate', 'TotalAmount', 'Status']);
 
         $map = [];
         foreach ($rows as $invoice) {

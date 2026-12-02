@@ -101,6 +101,15 @@ describe('billRows 已收 regressions (#4114)', () => {
   });
 });
 
+describe('finished package month with no bill (#5866)', () => {
+  it('is its own 要開帳單 row per month, saying what will be billed', () => {
+    const month = (ym) => r({ id: null, package_id: 7, package_month_period: ym, schedule_mode: 'date', payable_status: 'unbilled', payable_outstanding: null, monthly_sessions: 3, estimated_amount: 4950 });
+    const out = billRows([month('2026-10'), month('2026-09')], T);
+    expect(out.map((b) => [b.key, b.kind, b.owed])).toEqual([['p7-2026-10', 'issue', 0], ['p7-2026-09', 'issue', 0]]);
+    expect(out[0].hint).toBe('3 堂，應收 NT$ 4,950');
+  });
+});
+
 describe('billMenuGroups 改成不收 (#5721)', () => {
   it('shows a refused waive as a disabled item with the server reason, and a clear one as enabled', () => {
     const b = billRows([r({ id: 5, payment_status: 'pending_reconciliation', closed_reason: 'settled_pending', stop: 1 })], T)[0];

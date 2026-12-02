@@ -1,0 +1,15 @@
+updates:
+  - id: staff-2026-12-03-package-month-bill
+    published_at: "2026-12-03"
+    audiences:
+      - director
+    importance: digest
+    title: 月結共用方案可以整包開一張帳單
+    summary: 月結共用方案上完的月份若還沒收款，待收清單會多一列，按「開整包帳單」就能收。
+    items:
+      - category: added
+        text: 待收清單會多一列「某月整包」，寫出堂數與金額。按「開整包帳單」合成一張帳單，再照平常登記收款。
+      - category: action_required
+        text: 若被擋下，畫面會寫原因（例如堂次排在合約日期外），請照提示處理後再開。
+    source_refs:
+      - "changelog:2026-12-03:package-month-bill-list"

@@ -264,6 +264,8 @@ const PRIMARY = { confirm: ['確認入帳', 'confirm'], owing: ['登記收款', 
 function primaryOf(b) {
   if (PRIMARY[b.kind]) return { label: PRIMARY[b.kind][0], action: PRIMARY[b.kind][1] };
   if (b.kind !== 'issue') return null;
+  // #5866: a finished month of a monthly package is billed as one bill for the whole package.
+  if (b.package_id && b.src.package_month_period) return { label: '開整包帳單', action: 'package-month-bill' };
   // #4919: a package row has no contract to issue against (class_id null), so it only opens the billing.
   if (b.class_id == null) return { label: '看帳務', action: 'open' };
   if (props.canDocs && isPaidCountRenewal(b)) return { label: '續課', action: 'renew' };
@@ -365,7 +367,7 @@ const visibleOwed = computed(() => sumOwed(visible.value));
 const exportPayload = () => ({
   filter: activeFilter.value,
   search: query.value.trim(),
-  items: visible.value.map((b) => ({ id: b.class_id, package_id: b.package_id })),
+  items: visible.value.map((b) => ({ id: b.class_id, package_id: b.package_id, ...(b.src.package_month_period ? { package_month_period: b.src.package_month_period } : {}) })),
 });
 
 const menuGroups = (b) => billMenuGroups(b, props);
