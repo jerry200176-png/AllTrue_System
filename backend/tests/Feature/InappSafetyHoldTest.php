@@ -51,6 +51,17 @@ final class InappSafetyHoldTest extends TestCase
         $this->assertTrue(InappSafetyHold::held($this->bug));
     }
 
+    public function test_an_automated_reply_under_the_reporters_account_is_not_screened_as_the_reporters_text(): void
+    {
+        $this->bug->update(['description' => '堂數顯示怪怪的', 'reporter_user_id' => $this->admin]);
+        $this->assertFalse(InappSafetyHold::held($this->bug));
+        \Illuminate\Support\Facades\DB::transaction(fn () => \App\Operations\Inapp\NativeInappCommentOrigin::recordAck($this->bug,
+            $this->note($this->admin, '請先不要調整方案總堂數', false)));
+        $this->assertFalse(InappSafetyHold::held($this->bug), 'our own receipt-proven reply');
+        $this->note($this->admin, '請先不要調整方案總堂數', false);
+        $this->assertTrue(InappSafetyHold::held($this->bug), 'the same words typed by the reporter');
+    }
+
     public function test_only_a_super_admins_internal_release_note_lifts_the_hold(): void
     {
         $this->assertTrue(InappSafetyHold::held($this->bug));

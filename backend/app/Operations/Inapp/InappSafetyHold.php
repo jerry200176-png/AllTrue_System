@@ -25,7 +25,11 @@ final class InappSafetyHold
     {
         $seen = self::releasedThroughCommentId($bug);
         $own = BugReportComment::query()->where('bug_report_id', $bug->getKey())->where('author_user_id', $bug->getAttribute('reporter_user_id'))
-            ->when($seen !== null, fn ($q) => $q->where('id', '>', $seen))->pluck('body')->all();
+            ->when($seen !== null, fn ($q) => $q->where('id', '>', $seen))->get();
+        // A reply automation wrote under the same account (a super admin reporting through the shared support user) is not the reporter's
+        // text: in-app #619/#620 were held by our own "please do not adjust the lesson count" reply. Only receipt-proven comments are dropped.
+        $ours = InappSupportCommentOrigin::ids($bug, $own);
+        $own = $own->reject(fn (BugReportComment $c) => isset($ours[(int) $c->id]))->pluck('body')->all();
 
         return BugSafetyScreen::screenReport($seen === null ? $bug->title : null, $seen === null ? $bug->description : null, $own)['flagged'];
     }
