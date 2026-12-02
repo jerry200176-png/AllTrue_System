@@ -218,6 +218,44 @@ class AttendanceVoidTest extends TestCase
 
     // ── helpers ───────────────────────────────────────────────────────────────
 
+    /** In-app #631: the debit was written to the ledger (the real flow); voiding must hand the lesson back in the counter too. */
+    public function test_void_of_a_ledger_backed_debit_no_longer_counts_as_used(): void
+    {
+        [$token, $student] = $this->scaffold();
+        [$session, $signin] = $this->completedSessionWithSignIn($student, true);
+        \App\Models\SessionDeductionLedger::create([
+            'student_class_id' => $session->StudentClassID, 'class_session_id' => $session->id, 'event_type' => 'deduct', 'source' => 'attendance',
+        ]);
+
+        $this->withHeaders(['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'])
+            ->deleteJson("/api/v1/attendance/{$signin->id}", ['void_reason' => '誤登'])->assertOk();
+
+        $this->assertSame(['deduct', 'reverse'], \App\Models\SessionDeductionLedger::where('class_session_id', $session->id)->orderBy('id')->pluck('event_type')->all());
+        $this->assertSame(0, (int) StudentClass::find($session->StudentClassID)->UsedSessions);
+    }
+
+    /** A debit and the void that reverses it are netted together, whatever wrote the debit (minute-counted course: no other evidence caps it). */
+    public function test_a_voided_self_study_conversion_nets_to_zero_minutes(): void
+    {
+        [, $student] = $this->scaffold();
+        $class = StudentClass::create([
+            'StudentID' => $student->id, 'GradeID' => 1, 'SubjectID' => 1, 'TeacherID' => 99, 'by1' => 1, 'Period' => 1,
+            'StartDate' => '2026-11-01', 'TotalHours' => 16, 'Charge' => 0, 'Paid' => 0, 'Rate' => 500, 'MDate' => now(), 'Stop' => 0,
+            'ScheduleMode' => 'count', 'SessionCount' => 8, 'RemainingSessions' => 8, 'UsedSessions' => 0, 'SessionDuration' => 120, 'ClassType' => 'one_on_one',
+        ]);
+        $row = fn (string $event, string $source, int $minutes) => \App\Models\SessionDeductionLedger::create([
+            'student_class_id' => $class->ID, 'event_type' => $event, 'source' => $source, 'minutes' => $minutes,
+        ]);
+        $row('deduct', 'attendance', 45); // a partial lesson: minutes decide the counter from here on
+        $row('deduct', 'convert_self_study', 120);
+        $row('reverse', 'void_attendance', 120);
+
+        \App\Services\SessionDeductionService::recomputeCounters((int) $class->ID);
+
+        $class->refresh();
+        $this->assertSame(45, (int) $class->PurchasedMinutes - (int) $class->RemainingMinutes);
+    }
+
     private function completedSessionWithSignIn(Student $student, bool $deducted): array
     {
         $class = StudentClass::create([
