@@ -7,7 +7,8 @@ const here = dirname(fileURLToPath(import.meta.url));
 const source = readFileSync(resolve(here, '../../pages/ParentPortal.vue'), 'utf8');
 const scheduleSource = readFileSync(resolve(here, '../parent/ParentScheduleTab.vue'), 'utf8');
 const billingSource = readFileSync(resolve(here, '../parent/ParentBillingTab.vue'), 'utf8');
-const allSources = `${source}\n${scheduleSource}\n${billingSource}`;
+const learningRecordsSource = readFileSync(resolve(here, '../parent/ParentLearningRecordsCard.vue'), 'utf8');
+const allSources = `${source}\n${scheduleSource}\n${billingSource}\n${learningRecordsSource}`;
 
 describe('parent portal navigation accessibility contract', () => {
   it('associates login labels with their controls and exposes errors', () => {
@@ -55,7 +56,7 @@ describe('parent portal navigation accessibility contract', () => {
     expect(source).toContain('const requestId = ++dashboardRequestSequence.value;');
     expect(source).toContain('if (isUnauthorized) {');
     expect(source).toContain('回覆已送出，但最新對話暫時載入失敗');
-    expect(source).toContain('重試載入');
+    expect(learningRecordsSource).toContain('重試載入');
   });
 
   it('renders tutoring cards as free and never as unpaid', () => {
@@ -78,13 +79,13 @@ describe('parent portal navigation accessibility contract', () => {
   });
 
   it('makes learning records and their truthful empty state operable', () => {
-    expect(source).toContain('class="pp-expand-icon"');
-    expect(source).toContain(':aria-expanded="expandedRecords.has(record.id ?? record.ID) ? \'true\' : \'false\'"');
-    expect(source).toContain('@click.stop="toggleRecord(record.id ?? record.ID)"');
-    expect(source).toContain('data-guide="parent-learning-empty"');
-    expect(source).toContain('v-if="!lrError && !allLearningRecords.length"');
-    expect(source).toContain('老師完成複核後，這裡會顯示每堂課的進度、作業與建議。');
-    expect(source).toContain("@click=\"gotoParentTarget('schedule', 'learning_empty')\"");
+    expect(learningRecordsSource).toContain('class="pp-expand-icon');
+    expect(learningRecordsSource).toContain(':aria-expanded="expandedRecords.has(record.id ?? record.ID) ? \'true\' : \'false\'"');
+    expect(learningRecordsSource).toContain("@click.stop=\"emit('toggle-record', record.id ?? record.ID)\"");
+    expect(learningRecordsSource).toContain('data-guide="parent-learning-empty"');
+    expect(learningRecordsSource).toContain('v-if="!lrError && !allLearningRecords.length"');
+    expect(learningRecordsSource).toContain('老師完成複核後，這裡會顯示每堂課的進度、作業與建議。');
+    expect(source).toContain("@goto-schedule=\"gotoParentTarget('schedule', 'learning_empty')\"");
   });
 
   it('routes 首頁 buttons to the existing leave box, 繳費 and 學習', () => {

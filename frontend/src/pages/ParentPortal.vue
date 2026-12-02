@@ -188,237 +188,34 @@
         <ParentStudyWeek :key="token" :token="token" class="tw:mb-3" />
         <ParentExamResults :key="`exam-${token}`" :token="token" class="tw:mb-3" />
 
-        <!-- Learning Records — Report Card Style (paginated) -->
-        <div class="pp-card" data-guide="parent-learning-card">
-        <div class="pp-section-header">
-          <span class="material-symbols-outlined pp-section-icon" style="color:var(--ds-ink-mute);">assignment</span>
-          <h3>學習評量</h3>
-          <span v-if="lrTotal > 0" class="pp-section-count">共 {{ lrTotal }} 筆</span>
-        </div>
-        <div v-if="allLearningRecords.length" class="pp-lr-engage-strip">
-          <p class="pp-lr-engage-copy">
-            <span class="material-symbols-outlined pp-lr-engage-ic" aria-hidden="true">forum</span>
-            <span>點開任一堂課後，在<strong>「給老師的回饋」</strong>留言即可與老師互動（主任同步可見）。不會填？可先點下方捷徑。</span>
-          </p>
-          <button type="button" class="pp-lr-engage-jump" @click="jumpToFirstFeedbackSlot">
-            <span class="material-symbols-outlined" style="font-size:18px;">edit_note</span>
-            {{ lrRecordsMissingFeedbackCount > 0 ? `前往留言（尚有 ${lrRecordsMissingFeedbackCount} 堂未留）` : '前往補充／更新留言' }}
-          </button>
-        </div>
-        <div v-if="allLearningRecords.length && learningRecordsBySubject.length > 1" class="pp-lr-filter-row">
-          <button
-            type="button"
-            class="pp-lr-chip"
-            :class="{ active: !lrSubjectFilter }"
-            @click="lrSubjectFilter = ''"
-          >全部</button>
-          <button
-            v-for="[subj] in learningRecordsBySubject"
-            :key="'chip-' + subj"
-            type="button"
-            class="pp-lr-chip"
-            :class="{ active: lrSubjectFilter === subj }"
-            @click="lrSubjectFilter = subj"
-          >{{ subj }}</button>
-        </div>
-        <template v-if="allLearningRecords.length">
-          <template v-for="[lrSubject, lrGroup] in visibleLearningRecordGroups" :key="'grp-' + lrSubject">
-            <section class="pp-lr-subject-block">
-            <h4 class="pp-lr-subject-heading">{{ lrSubject }}</h4>
-            <div v-for="record in lrGroup" :key="record.id ?? record.ID"
-                 class="pp-report" @click="toggleRecord(record.id ?? record.ID)">
-            <!-- Report Header -->
-            <div class="pp-report-head">
-              <div class="pp-report-head-left">
-                <div class="pp-report-subject">
-                  {{ record.Subject || '課程' }}
-                  <span v-if="record.session_number" class="pp-session-num">第{{ record.session_number }}堂</span>
-                  <span v-if="!record.parent_feedback" class="pp-fb-badge pp-fb-badge--open">可留言</span>
-                  <span v-else class="pp-fb-badge pp-fb-badge--done">已回饋</span>
-                </div>
-                <div class="pp-report-meta">
-                  <span class="material-symbols-outlined" style="font-size:14px;">calendar_today</span>
-                  {{ record.SessionDate }}
-                  <template v-if="record.StartTime">
-                    <span class="material-symbols-outlined" style="font-size:14px;margin-left:6px;">schedule</span>
-                    {{ record.StartTime?.substring(0,5) }}–{{ record.EndTime?.substring(0,5) }}
-                  </template>
-                  <span v-if="record.campus_name" class="pp-campus-label">{{ record.campus_name }}</span>
-                </div>
-              </div>
-              <div class="pp-report-score-ring" v-if="record.QuizScore != null && record.QuizScore !== ''">
-                <span class="pp-report-score-val">{{ record.QuizScore }}</span>
-                <span class="pp-report-score-unit">分</span>
-              </div>
-              <button
-                type="button"
-                class="pp-expand-icon"
-                :class="{ expanded: expandedRecords.has(record.id ?? record.ID) }"
-                :aria-expanded="expandedRecords.has(record.id ?? record.ID) ? 'true' : 'false'"
-                :aria-label="expandedRecords.has(record.id ?? record.ID) ? '收合學習評量' : '展開學習評量'"
-                @click.stop="toggleRecord(record.id ?? record.ID)"
-              >
-                <span class="material-symbols-outlined" aria-hidden="true">expand_more</span>
-              </button>
-            </div>
-
-            <!-- Quick Indicators -->
-            <div class="pp-report-indicators">
-              <div class="pp-indicator" v-if="record.Performance">
-                <span class="material-symbols-outlined pp-indicator-icon" :style="{ color: perfColor(record.Performance) }">{{ perfIcon(record.Performance) }}</span>
-                <span class="pp-indicator-text">{{ perfLabel(record.Performance) }}</span>
-              </div>
-              <div class="pp-indicator" v-if="record.HomeworkStatus">
-                <span class="material-symbols-outlined pp-indicator-icon" :style="{ color: hwColor(record.HomeworkStatus) }">{{ hwIcon(record.HomeworkStatus) }}</span>
-                <span class="pp-indicator-text">作業{{ hwLabel(record.HomeworkStatus) }}</span>
-              </div>
-              <div class="pp-indicator" v-if="record.teacher_name">
-                <span class="material-symbols-outlined pp-indicator-icon" style="color:var(--ds-ink-mute);">person</span>
-                <span class="pp-indicator-text">{{ record.teacher_name }}</span>
-              </div>
-              <button v-if="crossCampusActionsEnabled" type="button" class="pp-fb-quick" @click.stop="openFeedbackForRecord(record)">
-                <span class="material-symbols-outlined" style="font-size:16px;">chat</span>
-                {{ record.parent_feedback ? '更新給老師的留言' : '留言給老師' }}
-              </button>
-            </div>
-
-            <!-- Expanded Detail -->
-            <div class="pp-report-body" v-if="expandedRecords.has(record.id ?? record.ID)">
-              <div class="pp-report-field" v-if="record.Progress || record.Content">
-                <div class="pp-report-field-label">
-                  <span class="material-symbols-outlined">trending_up</span>
-                  授課進度
-                </div>
-                <div class="pp-report-field-value">{{ record.Progress || record.Content }}</div>
-              </div>
-              <div class="pp-report-field" v-if="record.NextHomework">
-                <div class="pp-report-field-label">
-                  <span class="material-symbols-outlined">edit_note</span>
-                  本次作業
-                </div>
-                <div class="pp-report-field-value">{{ record.NextHomework }}</div>
-              </div>
-              <div class="pp-report-field" v-if="record.NextWeekTestScope">
-                <div class="pp-report-field-label">
-                  <span class="material-symbols-outlined">quiz</span>
-                  下次週考範圍
-                </div>
-                <div class="pp-report-field-value">{{ record.NextWeekTestScope }}</div>
-              </div>
-              <div class="pp-report-field" v-if="record.Comment">
-                <div class="pp-report-field-label">
-                  <span class="material-symbols-outlined">chat</span>
-                  學習建議與家長溝通
-                </div>
-                <div class="pp-report-field-value pp-report-comment">{{ record.Comment }}</div>
-              </div>
-              <div class="pp-feedback-box" :id="'pp-fb-' + (record.id ?? record.ID)" @click.stop="onFeedbackBoxOpen(record)">
-                <div class="pp-feedback-title">
-                  <span class="material-symbols-outlined">rate_review</span>
-                  給老師的回饋
-                  <span v-if="record.parent_feedback?.has_unread_reply" class="pp-feedback-newdot">老師回覆了</span>
-                </div>
-                <p class="pp-feedback-hint">
-                  {{ record.parent_feedback ? '已送出給老師與主任查看。' : '有想補充給老師的嗎？可留下問題、觀察或鼓勵。' }}
-                </p>
-                <div class="pp-feedback-quick" role="group" aria-label="快速帶入開頭">
-                  <button
-                    v-for="(line, idx) in parentFeedbackStarters"
-                    :key="'pfs-' + idx"
-                    type="button"
-                    class="pp-feedback-chip"
-                    @click.stop="appendFeedbackStarter(record, line)"
-                  >{{ line }}</button>
-                </div>
-                <textarea
-                  :id="'pp-fb-ta-' + (record.id ?? record.ID)"
-                  v-model="record._feedbackDraft"
-                  class="pp-feedback-textarea"
-                  :disabled="!crossCampusActionsEnabled"
-                  maxlength="500"
-                  aria-label="給老師的回饋"
-                  :placeholder="record.parent_feedback?.content || '例如：孩子回家說這個單元還不太熟，想請老師下次協助加強。'"
-                  @focus="prepareFeedbackDraft(record)"
-                ></textarea>
-                <div class="pp-feedback-actions">
-                  <span :class="['pp-feedback-count', { warn: feedbackLength(record) >= 480 }]">{{ feedbackLength(record) }}/500</span>
-                  <button type="button" class="pp-btn pp-btn-primary pp-feedback-submit" :disabled="record._feedbackSaving || !canSubmitFeedback(record)" @click="submitFeedback(record)">
-                    {{ record._feedbackSaving ? '送出中...' : (record.parent_feedback ? '更新回饋' : '送出回饋') }}
-                  </button>
-                </div>
-                <p v-if="record._feedbackError" class="pp-error pp-feedback-error">{{ record._feedbackError }}</p>
-                <p v-if="record.parent_feedback?.updated_at" class="pp-feedback-time">上次更新：{{ formatFeedbackTime(record.parent_feedback.updated_at) }}</p>
-
-                <!-- 雙向對話串：老師/主任回覆 + 家長追問 -->
-                <div v-if="record.parent_feedback?.replies?.length" class="pp-feedback-thread">
-                  <div class="pp-feedback-thread-title">
-                    <span class="material-symbols-outlined">forum</span>
-                    對話紀錄
-                  </div>
-                  <div
-                    v-for="rep in record.parent_feedback.replies"
-                    :key="'pfr-' + rep.id"
-                    :class="['pp-feedback-reply', rep.author_role === 'parent' ? 'is-parent' : 'is-staff']"
-                  >
-                    <div class="pp-feedback-reply-who">
-                      {{ rep.author_role === 'parent' ? '我（家長）' : (rep.author_name || (rep.author_role === 'director' ? '主任' : '老師')) }}
-                      <span class="pp-feedback-reply-time">{{ formatFeedbackTime(rep.created_at) }}</span>
-                    </div>
-                    <div class="pp-feedback-reply-body">{{ rep.content }}</div>
-                  </div>
-                </div>
-                <p v-if="record._threadError" class="pp-error pp-feedback-error" role="alert">
-                  {{ record._threadError }}
-                  <button type="button" class="pp-btn-small" @click.stop="loadFeedbackThread(record)">重試載入對話</button>
-                </p>
-                <div v-if="record.parent_feedback" class="pp-feedback-followup">
-                  <textarea
-                    v-model="record._replyDraft"
-                    class="pp-feedback-textarea"
-                    maxlength="500"
-                    aria-label="回覆老師"
-                    placeholder="想再回覆老師嗎？例如：謝謝老師，孩子這週有按進度複習。"
-                    @click.stop
-                  ></textarea>
-                  <div class="pp-feedback-actions">
-                    <span :class="['pp-feedback-count', { warn: (record._replyDraft || '').length >= 480 }]">{{ (record._replyDraft || '').length }}/500</span>
-                    <button type="button" class="pp-btn pp-btn-primary pp-feedback-submit" :disabled="!crossCampusActionsEnabled || record._replySaving || !(record._replyDraft || '').trim()" @click.stop="submitParentReply(record)">
-                      {{ record._replySaving ? '送出中...' : '回覆老師' }}
-                    </button>
-                  </div>
-                  <p v-if="record._replyError" class="pp-error pp-feedback-error">{{ record._replyError }}</p>
-                  <p v-if="record._replyRefreshError" class="pp-error pp-feedback-error" role="alert">
-                    {{ record._replyRefreshError }}
-                    <button type="button" class="pp-btn-small" @click.stop="loadFeedbackThread(record)">重試載入對話</button>
-                  </p>
-                </div>
-              </div>
-            </div>
-            </div>
-            </section>
-          </template>
-        </template>
-        <button v-if="lrHasMore" type="button" class="pp-btn-more" @click="loadMoreRecords" :disabled="lrLoading">
-          <template v-if="lrLoading">
-            <div class="pp-spinner-inline"></div>
-            載入中…
-          </template>
-          <template v-else>
-            <span class="material-symbols-outlined">expand_more</span>
-            載入更多（已顯示 {{ allLearningRecords.length }} / {{ lrTotal }} 筆）
-          </template>
-        </button>
-        <p v-if="lrError" class="pp-error pp-load-more-error" role="alert">
-          {{ lrError }}
-          <button type="button" class="pp-btn-small" @click="loadMoreRecords">重試載入</button>
-        </p>
-        <div class="pp-empty enterprise-empty pp-learning-empty" v-if="!lrError && !allLearningRecords.length" role="status" data-guide="parent-learning-empty">
-          <span class="material-symbols-outlined">description</span>
-          <p class="pp-empty-title">目前沒有已核准的學習評量</p>
-          <p class="pp-empty-hint">老師完成複核後，這裡會顯示每堂課的進度、作業與建議。</p>
-          <button type="button" class="pp-btn pp-btn-ghost pp-btn-small" @click="gotoParentTarget('schedule', 'learning_empty')">查看課表</button>
-        </div>
-      </div>
+        <!-- Learning Records — Apple Card -->
+        <ParentLearningRecordsCard
+          :all-learning-records="allLearningRecords"
+          :learning-records-by-subject="learningRecordsBySubject"
+          :visible-learning-record-groups="visibleLearningRecordGroups"
+          :lr-total="lrTotal"
+          :lr-has-more="lrHasMore"
+          :lr-loading="lrLoading"
+          :lr-error="lrError"
+          v-model:lr-subject-filter="lrSubjectFilter"
+          :lr-records-missing-feedback-count="lrRecordsMissingFeedbackCount"
+          :expanded-records="expandedRecords"
+          :cross-campus-actions-enabled="crossCampusActionsEnabled"
+          :parent-feedback-starters="parentFeedbackStarters"
+          :feedback-length="feedbackLength"
+          :can-submit-feedback="canSubmitFeedback"
+          :format-feedback-time="formatFeedbackTime"
+          @jump-feedback="jumpToFirstFeedbackSlot"
+          @toggle-record="toggleRecord"
+          @feedback-box-open="onFeedbackBoxOpen"
+          @append-starter="appendFeedbackStarter"
+          @prepare-draft="prepareFeedbackDraft"
+          @submit-feedback="submitFeedback"
+          @load-thread="loadFeedbackThread"
+          @submit-reply="submitParentReply"
+          @load-more="loadMoreRecords"
+          @goto-schedule="gotoParentTarget('schedule', 'learning_empty')"
+        />
 
         <!-- Attendance Timeline (FR-B-003) -->
         <section class="pp-card" id="pp-attendance-section" aria-labelledby="parent-attendance-title">
@@ -673,6 +470,7 @@ import { notesForRole } from '../lib/releaseNotes';
 import ParentHome from '../components/parent/ParentHome.vue';
 import ParentScheduleTab from '../components/parent/ParentScheduleTab.vue';
 import ParentBillingTab from '../components/parent/ParentBillingTab.vue';
+import ParentLearningRecordsCard from '../components/parent/ParentLearningRecordsCard.vue';
 import ParentStudyWeek from '../components/parent/ParentStudyWeek.vue';
 import ParentExamResults from '../components/parent/ParentExamResults.vue';
 import TextSizeToggle from '../components/TextSizeToggle.vue';
@@ -1134,16 +932,6 @@ const formatDateTime = (dt) => {
   if (!dt) return '';
   return dt.length > 16 ? dt.substring(0, 16).replace('T', ' ') : dt;
 };
-
-// Performance helpers for learning record report card
-const perfColor = (v) => ({ good: 'var(--ds-success)', average: 'var(--ds-warning)', bad: 'var(--ds-danger)' }[v] || 'var(--ds-ink-mute)');
-const perfIcon = (v) => ({ good: 'sentiment_satisfied', average: 'sentiment_neutral', bad: 'sentiment_dissatisfied' }[v] || 'help');
-const perfLabel = (v) => ({ good: '表現優良', average: '表現普通', bad: '需加強' }[v] || v || '—');
-
-// Homework status helpers
-const hwColor = (v) => ({ completed: 'var(--ds-success)', partial: 'var(--ds-warning)', incomplete: 'var(--ds-warning)', missing: 'var(--ds-danger)' }[v] || 'var(--ds-ink-mute)');
-const hwIcon = (v) => ({ completed: 'task_alt', partial: 'pending', incomplete: 'warning', missing: 'cancel' }[v] || 'help');
-const hwLabel = (v) => ({ completed: '已完成', partial: '部分完成', incomplete: '未完成', missing: '未繳交' }[v] || v || '—');
 
 // ── LIFF deep-link tab parameter ─────────────────────────────────────
 // Reads ?tab= from URL to support Flex Message LIFF endpoint deep-links:
