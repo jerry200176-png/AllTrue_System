@@ -2,9 +2,10 @@
 
 namespace App\Operations\Strategies;
 
+use App\Operations\Inapp\InappSafetyHold;
 use App\Models\{BugReport, BugReportComment};
 use App\Operations\Inapp\{InappReportReplyGuard, InappReportResolveEvidence, InappStandingPolicy};
-use App\Services\{BugReportService, BugReportWritebackEvidence, BugSafetyScreen};
+use App\Services\{BugReportService, BugReportWritebackEvidence};
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
 
@@ -90,8 +91,7 @@ final class InappReportFollowupCommentStrategy
         if ($status !== $p['expected_status']) $errors[] = 'status_mismatch';
         if (BugReportComment::where('bug_report_id', $bug->id)->where('is_internal_note', false)->where('body', $p['public_reply'])->exists())
             $errors[] = 'reply_already_posted';
-        $own = BugReportComment::where('bug_report_id', $bug->id)->where('author_user_id', $bug->reporter_user_id)->pluck('body')->all();
-        if (BugSafetyScreen::screenReport($bug->title, $bug->description, $own)['flagged']) $errors[] = 'safety_review_required';
+        if (InappSafetyHold::held($bug)) $errors[] = 'safety_review_required';
         return $errors;
     }
 

@@ -2,6 +2,7 @@
 
 namespace App\Operations\Strategies;
 
+use App\Operations\Inapp\InappSafetyHold;
 use App\Models\BugReport;
 use App\Models\BugReportComment;
 use App\Models\BugReportEvidence;
@@ -13,7 +14,6 @@ use App\Operations\Inapp\InappStandingPolicy;
 use App\Operations\Inapp\InappSupportCommentOrigin;
 use App\Services\BugReportService;
 use App\Services\BugReportWritebackEvidence;
-use App\Services\BugSafetyScreen;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
 
@@ -66,8 +66,7 @@ final class InappReportResolveAfterDeployStrategy
         array_push($errors, ...InappReportReplyGuard::violations($p['public_reply'], $url, $logged === null && $answered === null));
         // Automation never resolves a report the safety screen flags (its text or the reporter's own comments); a person handles it
         // in the app. A comment that arrives after this plan makes the write-back proof stale, which execute() re-checks under the lock.
-        $own = BugReportComment::query()->where('bug_report_id', $bugId)->where('author_user_id', $bug->getAttribute('reporter_user_id'))->pluck('body')->all();
-        if (BugSafetyScreen::screenReport($bug->title, $bug->description, $own)['flagged']) $errors[] = 'safety_review_required';
+        if (InappSafetyHold::held($bug)) $errors[] = 'safety_review_required';
         if ($errors !== []) return $this->result($errors, $p, $status, null, null, $logged, $answered);
 
         // Remote evidence before the proof check, so no report row is locked while waiting on the network.

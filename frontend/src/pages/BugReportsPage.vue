@@ -429,6 +429,11 @@
 
           <!-- 回覆／留言：移到描述下方、截圖與歷程之上，讓回報者（多為手機）
                點開即可讀開發者回覆，免往下長滑（in-app 166）。 -->
+          <div v-if="isSuperAdmin && detail.safety_hold" class="evidence-hint" role="status" data-testid="safety-hold">
+            這則回報的用字像是要求改金額、權限或資料，系統已暫停自動回覆，等你確認。看過內容沒問題，就解除鎖定，後續由系統代為回覆。
+            <button class="btn-sm btn-primary" @click="releaseSafetyHold">我看過了，解除鎖定</button>
+          </div>
+
           <div class="comments-section">
             <strong>留言（{{ detail.comments?.length || 0 }}）</strong>
             <div v-for="c in detail.comments" :key="c.id" class="comment-item" :class="{ internal: c.is_internal_note }">
@@ -446,7 +451,7 @@
                   {{ c.is_internal_note ? '給回報者看' : '設為內部' }}
                 </button>
               </div>
-              <div class="comment-body">{{ c.body }}</div>
+              <div class="comment-body">{{ c.is_internal_note && c.body === SAFETY_RELEASE_NOTE ? '已確認內容沒問題，解除安全鎖定。' : c.body }}</div>
             </div>
 
             <div class="comment-form">
@@ -1015,6 +1020,18 @@ async function doAddComment() {
     loadBugs();
   } catch (e) {
     actionFeedback.value = { tone: 'error', text: '留言失敗：' + e.message };
+  }
+}
+
+// Must equal InappSafetyHold::RELEASE_NOTE: an internal note with exactly this body lets automation reply again.
+const SAFETY_RELEASE_NOTE = '[safety_release]';
+async function releaseSafetyHold() {
+  if (!activeBug.value) return;
+  try {
+    await addBugComment(activeBug.value.id, SAFETY_RELEASE_NOTE, true);
+    await selectBug(activeBug.value, null, { keepActionForm: true });
+  } catch (e) {
+    actionFeedback.value = { tone: 'error', text: '解除鎖定失敗：' + e.message };
   }
 }
 
