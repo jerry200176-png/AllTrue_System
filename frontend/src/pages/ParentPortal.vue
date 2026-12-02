@@ -1,63 +1,26 @@
 <template>
   <div class="pp" data-guide="parent-portal-root">
-    <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200&display=swap" rel="stylesheet" />
-
     <!-- LIFF auto-login loading -->
-    <div class="pp-card pp-loading-card enterprise-loading" v-if="liffLoading" role="status" aria-live="polite">
-      <div class="pp-spinner"></div>
-      <p class="pp-loading-text">正在透過 LINE 驗證身分…</p>
-    </div>
+    <Card v-if="liffLoading" class="tw:mx-auto tw:mt-10 tw:py-10 tw:shadow-none" role="status" aria-live="polite">
+      <CardContent class="tw:flex tw:flex-col tw:items-center tw:gap-3 tw:px-5 tw:text-center">
+        <Loader2 class="tw:size-8 tw:animate-spin tw:text-[var(--ds-success)] tw:motion-reduce:animate-none" aria-hidden="true" />
+        <p class="tw:m-0 tw:text-tpl-body tw:font-medium tw:text-tpl-secondary">正在透過 LINE 驗證身分…</p>
+      </CardContent>
+    </Card>
 
     <!-- Login -->
-    <div class="pp-card pp-login-card" v-else-if="!token" data-guide="parent-login-card">
-      <div class="pp-login-header">
-        <div class="pp-login-icon">
-          <span class="material-symbols-outlined">family_restroom</span>
-        </div>
-        <h2>家長 / 學生入口</h2>
-        <p class="pp-hint pp-hint-bind" v-if="autoLineNotBound">
-          此 LINE 帳號尚未綁定學生。請用下方「學生姓名 + 手機號碼」登入；或在本官方帳號輸入「綁定 學生姓名 手機號碼」完成綁定後，再從選單開啟。
-        </p>
-        <p class="pp-hint" v-else-if="autoLineMode">已嘗試透過 LINE 自動登入；若未進入，請用下方學生資料登入。</p>
-        <p class="pp-hint" v-else>請輸入學生資料以查看學習狀況</p>
-        <ul v-if="!autoLineMode || autoLineNotBound" class="pp-login-benefits" aria-label="登入後可使用">
-          <li><strong>逐堂留言給老師</strong>：在「學習評量」展開任一堂課，於底部填寫（老師與主任同步可看）</li>
-          <li>課表、出缺勤、繳費提醒集中在一處，不必再逐則訊息翻找</li>
-        </ul>
-      </div>
-      <div class="pp-login-form">
-        <div class="pp-field">
-          <label for="parent-login-name">
-            <span class="material-symbols-outlined pp-field-icon">person</span>
-            學生姓名
-          </label>
-          <input id="parent-login-name" v-model="loginForm.Name" type="text" placeholder="請輸入學生姓名" />
-        </div>
-        <div class="pp-field">
-          <label for="parent-login-phone">
-            <span class="material-symbols-outlined pp-field-icon">phone</span>
-            聯絡手機號碼
-          </label>
-          <input id="parent-login-phone" v-model="loginForm.Phone" type="tel" placeholder="請輸入手機號碼" />
-        </div>
-      </div>
-      <div class="pp-login-actions">
-        <button type="button" class="pp-btn pp-btn-primary" @click="login" :disabled="loginLoading">
-          <template v-if="loginLoading">
-            <div class="pp-spinner-inline"></div>
-            登入中…
-          </template>
-          <template v-else>
-            <span class="material-symbols-outlined">login</span>
-            登入
-          </template>
-        </button>
-        <button type="button" class="pp-btn pp-btn-line" @click="loginWithLine" v-if="liffAvailable">
-          <span style="font-weight:700;">LINE 登入</span>
-        </button>
-      </div>
-      <p class="pp-error" v-if="loginError" role="alert">{{ loginError }}</p>
-    </div>
+    <ParentLoginCard
+      v-else-if="!token"
+      v-model:name="loginForm.Name"
+      v-model:phone="loginForm.Phone"
+      :auto-line-not-bound="autoLineNotBound"
+      :auto-line-mode="autoLineMode"
+      :liff-available="liffAvailable"
+      :login-loading="loginLoading"
+      :login-error="loginError"
+      @login="login"
+      @login-line="loginWithLine"
+    />
 
     <!-- Skeleton loader while dashboard is loading (token exists but no data yet) -->
     <template v-if="token && !dashboard && !dashboardError && !liffLoading">
@@ -257,67 +220,21 @@
       />
       <!-- ／帳務 Tab -->
 
-      <!-- ═══ Settings (⚙): old cards move to step 5 ═══ -->
-      <div v-if="activeTab === 'settings'" id="parent-panel-settings" class="pp-tab-panel" role="region" aria-label="設定">
-        <Card class="pp-display-settings">
-          <CardHeader>
-            <CardTitle>顯示設定</CardTitle>
-            <CardDescription>選擇適合您的字級，這台裝置會記住您的選擇。</CardDescription>
-          </CardHeader>
-          <CardContent><TextSizeToggle /></CardContent>
-        </Card>
-        <!-- LINE Binding Info -->
-        <div class="pp-card">
-          <div class="pp-section-header">
-            <span class="material-symbols-outlined pp-section-icon" style="color:var(--ds-success);">link</span>
-            <h3>LINE 綁定</h3>
-          </div>
-          <div v-if="lineLinked" class="pp-line-bound">
-            <span class="material-symbols-outlined" style="color:var(--ds-success);">verified</span>
-            <span>已綁定 LINE，可直接從 LINE 官方帳號進入查看</span>
-          </div>
-          <div v-else class="pp-line-unbound">
-            <p>尚未綁定 LINE。請加入補習班 LINE 官方帳號，並輸入：</p>
-            <code class="pp-bind-code">綁定 {{ dashboard.student?.name || '學生姓名' }} 手機號碼</code>
-            <p class="pp-hint">綁定後即可透過 LINE 查看剩餘堂數與學習評量。</p>
-          </div>
-        </div>
-
-        <!-- Notification preferences (TD-063 / issue 1051) -->
-        <div class="pp-card">
-          <div class="pp-section-header">
-            <span class="material-symbols-outlined pp-section-icon" style="color:var(--ds-ink-mute);">notifications</span>
-            <h3>通知設定</h3>
-          </div>
-          <p v-if="notificationPrefsError" class="pp-error">{{ notificationPrefsError }}</p>
-          <div v-else-if="notificationPrefsLoading" class="pp-hint">載入通知設定…</div>
-          <label v-else class="pp-notif-toggle">
-            <input
-              type="checkbox"
-              :checked="learningFeedbackPush"
-              :disabled="notificationPrefsSaving || !lineLinked"
-              @change="onLearningFeedbackPushToggle"
-            />
-            <span class="pp-notif-toggle__text">
-              <strong>學習回饋通知</strong>
-              <small v-if="lineLinked">老師回覆您的留言時，透過 LINE 提醒您</small>
-              <small v-else>綁定 LINE 後才可開啟推播通知</small>
-            </span>
-          </label>
-          <ParentTelegramBind v-if="dashboard?.student?.telegram_bind_available" :token="token" />
-        </div>
-
-        <div v-if="parentReleaseNotes.length" class="pp-card" data-guide="parent-updates">
-          <h3>與您有關的更新</h3>
-          <div v-for="note in parentReleaseNotes" :key="note.id">
-            <strong>{{ note.title }}</strong>
-            <p class="pp-hint">{{ note.summary }}</p>
-          </div>
-        </div>
-        <div class="pp-card">
-          <button type="button" class="pp-btn pp-btn-ghost" style="width:100%;min-height:44px;" @click="logout">登出</button>
-        </div>
-      </div>
+      <!-- ═══ Settings (⚙) ═══ -->
+      <ParentSettingsTab
+        v-if="activeTab === 'settings'"
+        :student-name="dashboard.student?.name || ''"
+        :line-linked="lineLinked"
+        :notification-prefs-loading="notificationPrefsLoading"
+        :notification-prefs-saving="notificationPrefsSaving"
+        :notification-prefs-error="notificationPrefsError"
+        :learning-feedback-push="learningFeedbackPush"
+        :telegram-bind-available="Boolean(dashboard?.student?.telegram_bind_available)"
+        :token="token"
+        :parent-release-notes="parentReleaseNotes"
+        @toggle-feedback-push="onLearningFeedbackPushToggle"
+        @logout="logout"
+      />
 
       <!-- ═══ Bottom tab bar ═══ -->
       <SlidingIndicator class="pp-tab-bar" role="tablist" aria-label="家長入口分頁" :active="activeTab">
@@ -346,8 +263,7 @@
 </template>
 
 <script setup>
-import { BookOpen, CalendarDays, Home, ReceiptText, Settings } from 'lucide-vue-next';
-import ParentTelegramBind from '../components/ParentTelegramBind.vue';
+import { BookOpen, CalendarDays, Home, Loader2, ReceiptText, Settings } from 'lucide-vue-next';
 import { onMounted, ref, computed, reactive, nextTick, watch } from 'vue';
 import { getParentDashboard, parentLogin, parentLoginLine, parentSwitchStudent, upsertParentLearningRecordFeedback, parentReplyLearningRecordFeedback, getParentLearningRecordFeedback, submitParentFeedback, parentRequestLeave, getParentNotificationPreferences, setParentNotificationPreferences } from '../api';
 import { trackParentPortalEvent } from '../lib/adoptionTelemetry';
@@ -357,12 +273,13 @@ import ParentScheduleTab from '../components/parent/ParentScheduleTab.vue';
 import ParentBillingTab from '../components/parent/ParentBillingTab.vue';
 import ParentLearningRecordsCard from '../components/parent/ParentLearningRecordsCard.vue';
 import ParentLearningExtras from '../components/parent/ParentLearningExtras.vue';
+import ParentLoginCard from '../components/parent/ParentLoginCard.vue';
+import ParentSettingsTab from '../components/parent/ParentSettingsTab.vue';
 import ParentStudyWeek from '../components/parent/ParentStudyWeek.vue';
 import ParentExamResults from '../components/parent/ParentExamResults.vue';
-import TextSizeToggle from '../components/TextSizeToggle.vue';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
-import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '@/components/ui/card';
+import { Card, CardContent } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { SlidingIndicator } from '../components/motion';
 import { pickNextLesson, pickAmountDue, pickLatestFeedback } from '../lib/parentHome';

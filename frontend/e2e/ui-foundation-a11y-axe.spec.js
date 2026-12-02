@@ -28,7 +28,7 @@ const BASELINE = {
   admissions: {},
   calendar: { 'color-contrast': 8 },
   chat: { 'color-contrast': 1 },
-  parent: { 'color-contrast': 1 },
+  parent: {},
   attendance: { 'color-contrast': 2 },
   profile: {},
   login: {},
