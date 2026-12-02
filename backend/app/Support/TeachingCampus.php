@@ -70,7 +70,10 @@ final class TeachingCampus
             }
         }
 
-        return array_values(array_unique($ids));
+        $ids = array_values(array_unique($ids));
+        sort($ids); // one order for every caller: the locked per-campus reads take their locks in the same order from both campuses
+
+        return $ids;
     }
 
     /**
