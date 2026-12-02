@@ -196,7 +196,10 @@ class LineWebhookController extends Controller
         $obs = app(ParentBindingObservability::class);
         $cid = $obs->newCorrelationId();
         $normalized = preg_replace('/[^0-9]/', '', $phone) ?? '';
-        $candidates = Student::whereRaw('TRIM(name) = ?', [$name])->where('CampusID', $campus->id)->get();
+        // #5572 sibling: a 4-byte character can never be in the 3-byte name column and makes MySQL fail with error 1267;
+        // answer as "no such student". Never strip it: the remainder could be another student's name.
+        $candidates = \App\Support\Utf8mb3SearchSanitizer::hasFourByte($name) ? collect()
+            : Student::whereRaw('TRIM(name) = ?', [$name])->where('CampusID', $campus->id)->get();
         $c = $obs->classifier()->classifyLineNameCandidates($candidates, $normalized, (int) $campus->id, fn (int $sid) => $this->isAlreadyBound($sid, $lineUserId, (int) $campus->id));
         $obs->observe($cid, ParentBindingCodes::CHANNEL_LINE, ParentBindingCodes::METHOD_NAME, $c, $normalized !== '' ? $normalized : null);
         if ($c['outcome'] === ParentBindingCodes::OUTCOME_FAILURE) {

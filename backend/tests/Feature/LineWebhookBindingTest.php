@@ -133,6 +133,20 @@ class LineWebhookBindingTest extends TestCase
         );
     }
 
+    /** #5572 sibling: a 4-byte character in the name answers not-found and never binds the student named by the remainder. */
+    public function test_binding_by_a_name_with_a_four_byte_character_binds_no_one(): void
+    {
+        Http::fake(['https://api.line.me/v2/bot/message/reply' => Http::response(['ok' => true], 200)]);
+        $campus = Campus::factory()->create();
+        $lineUserId = 'U' . str_repeat('c', 32);
+        Student::create(['name' => '王小', 'CampusID' => $campus->id, 'ClassID' => 1, 'enable' => 1, 'MDT' => now(), 'Notify_Token' => '',
+            'Phone' => '0911222333', 'parent_phone' => '0911222333']);
+
+        $this->postBindingMessage($campus, $lineUserId, '綁定 王小𠮷 0911222333')->assertOk();
+
+        $this->assertFalse(StudentLineBinding::where('line_user_id', $lineUserId)->exists());
+    }
+
     public function test_binding_by_name_without_phone_is_rejected(): void
     {
         Http::fake([
