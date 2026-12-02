@@ -49,8 +49,10 @@ class AuditTeachingCampusIntegrity extends Command
             ->where(fn ($q) => $q->where('sc.Stop', 0)->orWhereNull('sc.Stop'))
             ->whereNotNull('sc.room_id')
             ->whereRaw('r.campus_id != COALESCE(sc.teaching_campus_id, st.CampusID)')
-            ->pluck('sc.ID')
-            ->map(fn ($id) => (int) $id)
+            ->get(['sc.ID', 'r.campus_id as room_campus', DB::raw('COALESCE(sc.teaching_campus_id, st.CampusID) as location')])
+            // #5855: campuses of one site share rooms, so a same-site room is no mismatch.
+            ->reject(fn ($row) => in_array((int) $row->room_campus, \App\Support\TeachingCampus::sameSiteIds((int) $row->location), true))
+            ->map(fn ($row) => (int) $row->ID)
             ->values()
             ->all();
 

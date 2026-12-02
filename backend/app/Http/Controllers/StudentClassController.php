@@ -1600,7 +1600,7 @@ class StudentClassController extends Controller
 
         if (!empty($campusIds) && !empty($data['room_id'])) {
             $roomCampusId = DB::table('rooms')->where('id', (int) $data['room_id'])->value('campus_id');
-            if ($roomCampusId !== null && !in_array((int) $roomCampusId, TeachingCampus::withSameSite($campusIds), true)) {
+            if ($roomCampusId !== null && !in_array((int) $roomCampusId, array_merge($campusIds, TeachingCampus::sameSiteIds($studentCampusId)), true)) { // #5855: the student's site shares rooms
                 return response()->json(['message' => '所選教室不屬於您可存取的分校'], 422);
             }
         }
@@ -1995,7 +1995,7 @@ class StudentClassController extends Controller
 
         if (!$teachingCampusRules && !empty($campusIds) && !empty($mapped['room_id'])) {
             $roomCampusId = DB::table('rooms')->where('id', (int) $mapped['room_id'])->value('campus_id');
-            if ($roomCampusId !== null && !in_array((int) $roomCampusId, TeachingCampus::withSameSite($campusIds), true)) {
+            if ($roomCampusId !== null && !in_array((int) $roomCampusId, array_merge($campusIds, TeachingCampus::sameSiteIds($billingCampusId)), true)) { // #5855: the student's site shares rooms
                 return [[], null, response()->json(['message' => '所選教室不屬於您可存取的分校'], 422)];
             }
         }
