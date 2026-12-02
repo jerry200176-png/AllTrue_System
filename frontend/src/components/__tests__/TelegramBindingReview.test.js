@@ -53,6 +53,17 @@ describe('Telegram 綁定確認', () => {
     w.unmount();
   });
 
+  it('#5029: a failed 解除 shows the error and keeps the table so the director can retry', async () => {
+    const list = { ok: true, json: async () => ({ data: [{ student_id: 5, student_name: '合成學生', bindings: [{ slot: 0, fp: 'aaaaaaaaaaaaaaaa', telegram_name: 'Parent X' }] }] }) };
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(list).mockResolvedValueOnce({ ok: false, status: 500 }));
+    const w = mount(TelegramBindingReview, { props: { branchId: 1 }, global: { stubs: { Teleport: true } } });
+    await flushPromises();
+    await w.find('[data-testid="tg-unbind"]').trigger('click');
+    await w.find('[data-testid="tg-confirm"]').trigger('click');
+    await flushPromises();
+    expect(w.text()).toContain('解除失敗');
+    expect(w.find('[data-testid="tg-unbind"]').exists()).toBe(true);
+  });
   it('retains the selected campus when a previous conflict refresh returns late', async () => {
     const list = (name) => ({ ok: true, json: async () => ({ data: [
       { student_id: 5, student_name: name, bindings: [{ slot: 0, fp: 'aaaaaaaaaaaaaaaa', telegram_name: '家長' }] },
