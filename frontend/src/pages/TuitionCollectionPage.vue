@@ -427,7 +427,7 @@
           </p>
         </div>
 
-        <SectionCard v-if="settledLoading && !settledRows.length" role="status" aria-label="載入已結清課程中">
+        <SectionCard v-if="settledLoading && !settledRows.length" role="status" aria-label="載入已結清課程中" data-testid="at-skeleton">
           <div class="tw:flex tw:flex-col tw:gap-3 tw:p-5">
             <Skeleton v-for="n in 4" :key="n" class="tw:h-14 tw:w-full" />
           </div>

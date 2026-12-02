@@ -793,7 +793,7 @@ test.describe('production acceptance — calendar/course parity', () => {
       expect((await loaded).status(), `帳務中心 ${view.where} loads`).toBe(200);
       const panel = view.panel;
       await expect(panel).toBeVisible({ timeout: 15_000 });
-      await expect(panel.locator('.tc-skeleton-area')).toHaveCount(0, { timeout: 15_000 });
+      await expect(panel.getByTestId('at-skeleton')).toHaveCount(0, { timeout: 15_000 });
       await expect(panel.getByText(view.failed, { exact: true }), `帳務中心 ${view.where} shows no load error`).toHaveCount(0);
       await expectNoRetiredBillingLabels(center, `帳務中心 ${view.where}`);
     }
