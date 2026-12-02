@@ -70,7 +70,40 @@ final class TeachingCampus
             }
         }
 
-        return array_values(array_unique($ids));
+        $ids = array_values(array_unique($ids));
+        sort($ids); // one order for every caller: the locked per-campus reads take their locks in the same order from both campuses
+
+        return $ids;
+    }
+
+    /**
+     * @param  array<int, int|string>  $campusIds
+     * @return list<int> the campuses plus every campus on the same site as one of them
+     */
+    public static function withSameSite(array $campusIds): array
+    {
+        return array_values(array_unique(array_merge([], ...array_map(fn ($id) => self::sameSiteIds((int) $id), array_values($campusIds)))));
+    }
+
+    /**
+     * #5855: the campus whose lists (calendar, course management) show a course with no teaching campus. A room decides it
+     * (room-first rule), except a room at another campus of the student's own site: rooms are shared there, so the
+     * course stays at the student's campus. Arguments are SQL column references (alias.column), never user input.
+     */
+    public static function listCampusSql(string $roomCampus, string $studentCampus): string
+    {
+        foreach ([$roomCampus, $studentCampus] as $column) {
+            if (!preg_match('/^\w+\.\w+$/', $column)) {
+                throw new \InvalidArgumentException('listCampusSql takes alias.column references only');
+            }
+        }
+        $sameSite = array_map(
+            fn (array $p): string => "({$roomCampus} IN ({$p[0]}, {$p[1]}) AND {$studentCampus} IN ({$p[0]}, {$p[1]}))",
+            self::clashExemptPairs()
+        );
+
+        return "CASE WHEN {$roomCampus} IS NULL" . ($sameSite ? ' OR ' . implode(' OR ', $sameSite) : '')
+            . " THEN {$studentCampus} ELSE {$roomCampus} END";
     }
 
     /** @return list<array{0:int,1:int}> perfflags.clash_exempt_campus_pairs ("11-13,2-5"); malformed entries are ignored */
@@ -141,8 +174,8 @@ final class TeachingCampus
         if (!is_int($id) || $id <= 0) {
             return [null, '上課分校格式不正確。沒有變更任何資料。'];
         }
-        if ($id === $studentCampusId) {
-            return [null, null]; // one fact, one form: the student's own campus is stored as NULL
+        if (in_array($id, self::sameSiteIds($studentCampusId), true)) {
+            return [null, null]; // one fact, one form: the student's own campus (or its site, #5855) is stored as NULL
         }
         if (!in_array($role, self::WRITER_ROLES, true)) {
             return [null, '只有主任可以設定上課分校。沒有變更任何資料。'];
@@ -224,7 +257,7 @@ final class TeachingCampus
         }
         $roomCampusId = DB::table('rooms')->where('id', $roomId)->value('campus_id');
 
-        return $roomCampusId !== null && (int) $roomCampusId !== $teachingCampusId
+        return $roomCampusId !== null && !in_array((int) $roomCampusId, self::sameSiteIds($teachingCampusId), true) // #5855: one site shares rooms
             ? '所選教室不在上課分校。沒有變更任何資料。'
             : null;
     }

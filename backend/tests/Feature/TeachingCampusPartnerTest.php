@@ -444,6 +444,21 @@ class TeachingCampusPartnerTest extends TestCase
         $this->assertNull($course->fresh()->teaching_campus_id);
     }
 
+    /** #5855: a room of the student's own site is accepted; a director's other campus does not lend its site to this student. */
+    public function test_update_accepts_a_room_of_the_students_site_only(): void
+    {
+        $course = $this->course($this->homeTeacherId);
+        $directorId = (int) DB::table('auth_tokens')->where('token', $this->directorToken)->value('user_id');
+        DB::table('UserCampus')->insert(['UserID' => $directorId, 'CampusID' => self::OTHER, 'Admin' => 1, 'Approved' => 1]);
+
+        config(['perfflags.clash_exempt_campus_pairs' => self::OTHER . '-' . self::PARTNER]);
+        $this->update($course, ['room_id' => $this->room(self::PARTNER)])->assertStatus(422)->assertJsonPath('message', '所選教室不屬於您可存取的分校');
+
+        config(['perfflags.clash_exempt_campus_pairs' => self::BILLING . '-' . self::PARTNER]);
+        $this->update($course, ['room_id' => $this->room(self::PARTNER)])->assertOk();
+        $this->assertNull($course->fresh()->teaching_campus_id);
+    }
+
     // ── pickers ──
 
     public function test_pickers_widen_to_the_partner_only_with_minimal_fields(): void
@@ -527,6 +542,12 @@ class TeachingCampusPartnerTest extends TestCase
         $this->assertCount(1, $rows);
         $this->assertSame(self::BILLING, (int) $rows[0]['id']);
         $this->assertSame([['id' => self::PARTNER, 'name' => $partnerName]], $rows[0]['partner_campuses']);
+
+        // #5855: campuses of one site need no 上課分校 choice, so the pair is not offered to the form.
+        config(['perfflags.clash_exempt_campus_pairs' => self::BILLING . '-' . self::PARTNER]);
+        $this->assertSame([], $this->auth($this->directorToken)->getJson('/api/v1/campuses')->assertOk()->json('0.partner_campuses'));
+        $this->assertSame([null, null], TeachingCampus::requested(self::PARTNER, self::BILLING, 'director'));
+        config(['perfflags.clash_exempt_campus_pairs' => '']);
 
         // Public /api/v1/branches never exposes partner_campuses.
         $publicRows = $this->getJson('/api/v1/branches')->assertOk()->json();

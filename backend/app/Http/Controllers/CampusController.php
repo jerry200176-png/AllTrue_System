@@ -43,6 +43,9 @@ class CampusController extends Controller
         $partnersByCampus = [];
         $allPartnerIds = [];
         foreach ($pairs as [$a, $b]) {
+            if (in_array($b, TeachingCampus::sameSiteIds($a), true)) {
+                continue; // #5855: one site needs no 上課分校 choice; its rooms and teachers are already shared
+            }
             if (isset($campusIdSet[$a])) {
                 $partnersByCampus[$a][] = $b;
                 $allPartnerIds[$b] = true;

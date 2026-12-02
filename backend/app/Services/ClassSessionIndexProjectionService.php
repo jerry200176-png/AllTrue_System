@@ -67,13 +67,7 @@ class ClassSessionIndexProjectionService
                     });
                 });
             if (!empty($campusIds)) {
-                $candidateQuery->where(function ($q) use ($campusIds) {
-                    $q->whereHas('room', fn ($room) => $room->whereIn('campus_id', $campusIds))
-                        ->orWhere(function ($noRoom) use ($campusIds) {
-                            $noRoom->whereNull('room_id')
-                                ->whereHas('student', fn ($student) => $student->whereIn('CampusID', $campusIds));
-                        });
-                });
+                $candidateQuery->whereIn(\Illuminate\Support\Facades\DB::raw(StudentClass::listCampusSubquery()), $campusIds);
             }
             $classIds = array_values(array_unique(array_merge(
                 $classIds,

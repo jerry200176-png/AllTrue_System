@@ -125,6 +125,46 @@ class TeachingCampusCalendarAndAuditTest extends TestCase
         $this->assertContains($partnerSession->id, array_column($detailRows, 'id'));
     }
 
+    /** #5855: campuses of one site share rooms; a course in the other campus's room stays on the student's campus lists. */
+    public function test_a_course_in_a_same_site_room_stays_on_the_students_campus(): void
+    {
+        config(['perfflags.clash_exempt_campus_pairs' => $this->billingCampus->id . '-' . $this->teachingCampus->id]);
+        $student = Student::create(['name' => '同地點學生', 'CampusID' => $this->billingCampus->id, 'ClassID' => 1, 'enable' => 1]);
+        $session = function (int $roomCampusId, string $date) use ($student): ClassSession {
+            $room = \App\Models\Room::create(['name' => '教室' . $roomCampusId, 'campus_id' => $roomCampusId, 'capacity' => 4, 'is_active' => true]);
+            $course = StudentClass::create([
+                'StudentID' => $student->id, 'GradeID' => 1, 'SubjectID' => 1, 'TeacherID' => $this->teacher->id,
+                'by1' => 0, 'TotalHours' => 2, 'StartDate' => '2026-08-01', 'Stop' => 0,
+                'SessionCount' => 4, 'RemainingSessions' => 4, 'ScheduleMode' => 'count', 'room_id' => $room->id,
+            ]);
+
+            return ClassSession::create([
+                'StudentClassID' => $course->ID, 'SessionDate' => $date, 'StartTime' => '18:00:00', 'EndTime' => '20:00:00', 'Status' => 'scheduled',
+            ]);
+        };
+        $sameSite = $session($this->teachingCampus->id, '2026-08-12');
+        $elsewhere = $session($this->foreignCampus->id, '2026-08-13');
+
+        $headers = ['Authorization' => 'Bearer ' . $this->superToken, 'Accept' => 'application/json'];
+        $ids = function (Campus $campus) use ($headers): array {
+            $res = $this->withHeaders($headers)
+                ->getJson("/api/v1/class-sessions?branch_id={$campus->id}&start=2026-08-10&end=2026-08-16")->assertOk();
+
+            return array_column($res->json('data') ?? $res->json(), 'id');
+        };
+        $courseIds = fn (Campus $campus): array => array_map('intval', array_column(
+            $this->withHeaders($headers)->getJson("/api/v1/student-classes?branch_id={$campus->id}")->assertOk()->json('data'),
+            'ID'
+        ));
+
+        $this->assertContains($sameSite->id, $ids($this->billingCampus));
+        $this->assertNotContains($sameSite->id, $ids($this->teachingCampus));
+        $this->assertContains($elsewhere->id, $ids($this->foreignCampus), 'a room outside the site still decides the campus');
+        $this->assertNotContains($elsewhere->id, $ids($this->billingCampus));
+        $this->assertContains((int) $sameSite->StudentClassID, $courseIds($this->billingCampus));
+        $this->assertNotContains((int) $sameSite->StudentClassID, $courseIds($this->teachingCampus));
+    }
+
     public function test_nightly_audit_command_passes_when_clean_and_reports_all_four_violations(): void
     {
         $student = Student::create([

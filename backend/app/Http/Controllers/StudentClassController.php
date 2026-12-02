@@ -118,28 +118,12 @@ class StudentClassController extends Controller
                     $query->where(function ($q) use ($branchId) {
                         $q->where('teaching_campus_id', $branchId)
                             ->orWhere(function ($own) use ($branchId) {
-                                $own->whereNull('teaching_campus_id')
-                                    ->where(function ($legacy) use ($branchId) {
-                                        $legacy->whereHas('room', fn ($sub) => $sub->where('campus_id', $branchId))
-                                            ->orWhere(fn ($q2) => $q2->whereNull('room_id')
-                                                ->whereHas('student', fn ($sub) => $sub->where('CampusID', $branchId)));
-                                    });
+                                $own->whereNull('teaching_campus_id')->whereRaw(StudentClass::listCampusSubquery() . ' = ?', [$branchId]);
                             });
                     });
                 } else {
-                    $query->where(function ($q) use ($branchId) {
-                        // 有教室：依教室所屬校區判斷
-                        $q->whereHas('room', function ($sub) use ($branchId) {
-                            $sub->where('campus_id', $branchId);
-                        })
-                        // 無教室（room_id 為 null）：退而依學生 CampusID 判斷
-                        ->orWhere(function ($q2) use ($branchId) {
-                            $q2->whereNull('room_id')
-                               ->whereHas('student', function ($sub) use ($branchId) {
-                                   $sub->where('CampusID', $branchId);
-                               });
-                        });
-                    });
+                    // 有教室：依教室所屬校區判斷；無教室或同一地點的另一校教室：依學生 CampusID（#5855）
+                    $query->whereRaw(StudentClass::listCampusSubquery() . ' = ?', [$branchId]);
                 }
             }
         }
@@ -1405,9 +1389,7 @@ class StudentClassController extends Controller
      */
     private static function applyBranchCampusScope(\Illuminate\Database\Eloquent\Builder $q, int $branchId): void
     {
-        $q->whereHas('room', fn ($sub) => $sub->where('campus_id', $branchId))
-            ->orWhere(fn ($q2) => $q2->whereNull('room_id')
-                ->whereHas('student', fn ($sub) => $sub->where('CampusID', $branchId)));
+        $q->whereRaw(StudentClass::listCampusSubquery() . ' = ?', [$branchId]);
     }
 
     /**
@@ -1618,7 +1600,7 @@ class StudentClassController extends Controller
 
         if (!empty($campusIds) && !empty($data['room_id'])) {
             $roomCampusId = DB::table('rooms')->where('id', (int) $data['room_id'])->value('campus_id');
-            if ($roomCampusId !== null && !in_array((int) $roomCampusId, $campusIds, true)) {
+            if ($roomCampusId !== null && !in_array((int) $roomCampusId, array_merge($campusIds, TeachingCampus::sameSiteIds($studentCampusId)), true)) { // #5855: the student's site shares rooms
                 return response()->json(['message' => '所選教室不屬於您可存取的分校'], 422);
             }
         }
@@ -2013,7 +1995,7 @@ class StudentClassController extends Controller
 
         if (!$teachingCampusRules && !empty($campusIds) && !empty($mapped['room_id'])) {
             $roomCampusId = DB::table('rooms')->where('id', (int) $mapped['room_id'])->value('campus_id');
-            if ($roomCampusId !== null && !in_array((int) $roomCampusId, $campusIds, true)) {
+            if ($roomCampusId !== null && !in_array((int) $roomCampusId, array_merge($campusIds, TeachingCampus::sameSiteIds($billingCampusId)), true)) { // #5855: the student's site shares rooms
                 return [[], null, response()->json(['message' => '所選教室不屬於您可存取的分校'], 422)];
             }
         }

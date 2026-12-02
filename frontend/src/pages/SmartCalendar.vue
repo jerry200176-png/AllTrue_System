@@ -898,6 +898,8 @@ function clearTeacherSelection() {
 
 // Room management
 const roomList = ref([]);
+// #5855: the pickers also offer the rooms of the same site (named with their campus); the room editor keeps roomList.
+const pickerRoomList = ref([]);
 const showRoomManager = ref(false);
 const roomForm = ref({ name: '', capacity: 1 });
 const editingRoomId = ref(null);
@@ -924,7 +926,7 @@ const schedulerTeachers = computed(() => buildCreateTeacherOptions(teachers.valu
 const createTeacherSeedOptions = () => ({ loaded: teachersLoaded.value });
 const schedulerInitialTeacherId = computed(() => resolveCreateTeacherId(modalForm.value.teacher_id, schedulerTeachers.value, createTeacherSeedOptions()));
 const schedulerRooms = computed(() => (
-  (roomList.value || []).map((r) => ({
+  (pickerRoomList.value.length ? pickerRoomList.value : roomList.value || []).map((r) => ({
     id: Number(r?.id ?? 0),
     name: r?.name || `#${r?.id ?? ''}`,
   })).filter((r) => Number.isFinite(r.id) && r.id > 0)
@@ -1975,6 +1977,15 @@ const loadRooms = async () => {
     if (res.ok) {
       const json = await res.json();
       roomList.value = Array.isArray(json) ? json : (json?.data || []);
+    }
+    if (props.branchId) {
+      const shared = await trackedFetch(`${baseUrl}/v1/rooms?${roomParams}&shared=1`, {
+        headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' }
+      });
+      if (shared.ok) {
+        const json = await shared.json();
+        pickerRoomList.value = Array.isArray(json) ? json : [];
+      }
     }
   } catch (e) {
     // Keep UI usable even if room options fail to load.

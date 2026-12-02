@@ -44,6 +44,25 @@ class RoomControllerTest extends TestCase
         $this->assertNotContains('教室B', $names);
     }
 
+    /** #5855: campuses of one site list each other's rooms (named with their campus); a room elsewhere stays hidden. */
+    public function test_index_lists_rooms_of_the_same_site(): void
+    {
+        $campus = Campus::factory()->create();
+        $sameSite = Campus::factory()->create(['name' => '隔壁校']);
+        $other = Campus::factory()->create();
+        config(['perfflags.clash_exempt_campus_pairs' => $campus->id . '-' . $sameSite->id]);
+        Room::create(['name' => '教室A', 'campus_id' => $campus->id, 'capacity' => 4, 'is_active' => true]);
+        Room::create(['name' => '教室B', 'campus_id' => $sameSite->id, 'capacity' => 4, 'is_active' => true]);
+        Room::create(['name' => '教室C', 'campus_id' => $other->id, 'capacity' => 4, 'is_active' => true]);
+
+        $token = $this->directorToken($campus->id);
+        $names = fn (string $query): array => collect($this->withToken($token)->getJson("/api/v1/rooms?branch_id={$campus->id}{$query}")->assertOk()->json())
+            ->pluck('name')->all();
+
+        $this->assertSame(['教室A', '教室B（隔壁校）'], $names('&shared=1'));
+        $this->assertSame(['教室A'], $names(''), 'room management lists its own rooms under their stored names');
+    }
+
     public function test_store_creates_room(): void
     {
         $campus = Campus::factory()->create();
