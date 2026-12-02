@@ -157,6 +157,29 @@ final class BackfilledPastLessonsRemovalStrategy
         }
     }
 
+    /**
+     * Candidates whose course and day hold a standing booking (a dated `schedules` row with `deduction`, not moved on again: a make-up,
+     * a move target, a substitute) and no other lesson to carry it (not a candidate, not cancelled or on leave): the candidate may be it.
+     * A leave or move-origin row (`deduction` 0) or a booking moved on again says the slot was vacated, which is what the raise refilled:
+     * all 40 rows the first run (2026-12-02) held for a dated row were such slots, 38 of them released by this rule.
+     *
+     * @return array<int, true> class_session_id => true
+     */
+    private function unbackedBookingSessionIds(\Illuminate\Support\Collection $sessions, array $ids): array
+    {
+        $day = fn (object $r, string $course, string $date): string => (int) $r->{$course} . '|' . substr((string) $r->{$date}, 0, 10);
+        $courses = $sessions->pluck('StudentClassID')->unique()->values()->all();
+        $booked = DB::table('schedules')->whereIn('student_course_id', $courses)->whereNotNull('schedule_date')->where('deduction', '>', 0)
+            ->get(['id', 'student_course_id', 'schedule_date']);
+        $movedOn = array_flip(DB::table('schedules')->whereIn('original_schedule_id', $booked->pluck('id')->all())->pluck('original_schedule_id')->all());
+        $standing = array_flip($booked->reject(fn ($r) => isset($movedOn[$r->id]))->map(fn ($r) => $day($r, 'student_course_id', 'schedule_date'))->all());
+        $carried = array_flip(DB::table('ClassSession')->whereIn('StudentClassID', $courses)->whereNotIn('id', $ids)->whereNotIn('Status', ['cancelled', 'leave'])
+            ->get(['StudentClassID', 'SessionDate'])->map(fn ($r) => $day($r, 'StudentClassID', 'SessionDate'))->all());
+
+        return array_fill_keys($sessions->filter(fn ($s) => isset($standing[$k = $day($s, 'StudentClassID', 'SessionDate')]) && !isset($carried[$k]))
+            ->pluck('id')->map(fn ($id) => (int) $id)->all(), true);
+    }
+
     /** Ids-only rows (no names, no amounts), one per candidate: `delete`, or `review` with the first guard that fails. @return array{0: list<array<string,mixed>>, 1: array<string,mixed>} */
     private function build(): array
     {
@@ -167,7 +190,7 @@ final class BackfilledPastLessonsRemovalStrategy
         $ids = $sessions->pluck('id')->all();
         // LearningRecord is judged below (each lesson has its own blank one); every other pointer protects the lesson.
         $referenced = ClassSessionDeleteGuard::referencedSessionIds($ids, false, ['LearningRecord'])
-            + ClassSessionDeleteGuard::datedScheduleSessionIds($sessions)
+            + $this->unbackedBookingSessionIds($sessions, $ids)
             + array_fill_keys(DB::table('student_plan_units')->whereIn('completed_session_id', $ids)->pluck('completed_session_id')->all(), true);
         $records = DB::table('LearningRecord')->whereIn('ClassSessionID', $ids)->get()->groupBy('ClassSessionID');
         $recordIds = $records->flatten(1)->pluck('id')->all();
