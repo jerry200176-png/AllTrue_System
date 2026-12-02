@@ -288,29 +288,6 @@ class VerifyBugReproductions extends Command
                             GROUP BY cs.StudentClassID, DATE_FORMAT(cs.SessionDate, '%Y-%m')) t",
             ],
             [
-                // in-app #635 (#5866): the same shape for a member of an unpaid monthly package. Its Charge is 0, so closing it
-                // writes `settled`, no bill exists and 待收 never lists it. Observe-only until the collection rule is decided.
-                'key' => 'monthly_package_lessons_without_bill',
-                'label' => 'Monthly package members: finished months with a taught lesson and no live bill (not listed for collection)',
-                'issue' => '#5866', 'enforced' => false,
-                'sql' => "SELECT COUNT(*) AS c FROM (
-                            SELECT cs.StudentClassID, DATE_FORMAT(cs.SessionDate, '%Y-%m') AS ym
-                            FROM ClassSession cs JOIN StudentClass sc ON sc.ID = cs.StudentClassID
-                            JOIN course_packages cp ON cp.id = sc.PackageID
-                            WHERE sc.ScheduleMode = 'date' AND COALESCE(cp.paid, 0) = 0
-                              AND LOWER(TRIM(COALESCE(sc.ClassType, ''))) <> 'tutoring'
-                              AND COALESCE(sc.Rate, 0) > 0 AND COALESCE(sc.Paid, 0) = 0
-                              AND COALESCE(sc.closed_reason, '') NOT IN ('waived', 'refunded')
-                              AND LOWER(COALESCE(cs.Status, '')) IN ('attended', 'completed', 'late')
-                              AND cs.SessionDate >= '2026-08-01'
-                              AND cs.SessionDate < DATE_FORMAT(CAST(:app_today AS DATE), '%Y-%m-01')
-                              AND NOT EXISTS (SELECT 1 FROM Invoice i WHERE (i.StudentClassID = cs.StudentClassID
-                                  OR EXISTS (SELECT 1 FROM InvoiceItem ii WHERE ii.InvoiceID = i.id AND ii.StudentClassID = cs.StudentClassID))
-                                AND (i.Status IS NULL OR i.Status NOT IN ('void', 'cancelled'))
-                                AND i.billing_period = DATE_FORMAT(cs.SessionDate, '%Y-%m'))
-                            GROUP BY cs.StudentClassID, DATE_FORMAT(cs.SessionDate, '%Y-%m')) t",
-            ],
-            [
                 // in-app #607 (#5702): a taught lesson of a monthly contract dated before its StartDate that no live bill's dated
                 // line covers. Billing bounds a month by the contract, so nothing could collect it. Observe-only.
                 'key' => 'lesson_before_start_unbilled',
@@ -356,6 +333,29 @@ class VerifyBugReproductions extends Command
                             AND cs.updated_at = cs.created_at AND DATE(cs.created_at) > DATE(cs.SessionDate)
                             AND EXISTS (SELECT 1 FROM ClassSession o WHERE o.StudentClassID = cs.StudentClassID AND o.id <> cs.id
                                         AND o.created_at < DATE_SUB(cs.created_at, INTERVAL 60 SECOND))",
+            ],
+            [
+                // in-app #635 (#5866): the monthly_lessons_without_bill shape for a member of an unpaid monthly package. Its Charge is 0, so closing it
+                // writes `settled`, no bill exists and 待收 never lists it. Observe-only until the collection rule is decided.
+                'key' => 'monthly_package_lessons_without_bill',
+                'label' => 'Monthly package members: finished months with a taught lesson and no live bill (not listed for collection)',
+                'issue' => '#5866', 'enforced' => false,
+                'sql' => "SELECT COUNT(*) AS c FROM (
+                            SELECT cs.StudentClassID, DATE_FORMAT(cs.SessionDate, '%Y-%m') AS ym
+                            FROM ClassSession cs JOIN StudentClass sc ON sc.ID = cs.StudentClassID
+                            JOIN course_packages cp ON cp.id = sc.PackageID
+                            WHERE sc.ScheduleMode = 'date' AND COALESCE(cp.paid, 0) = 0
+                              AND LOWER(TRIM(COALESCE(sc.ClassType, ''))) <> 'tutoring'
+                              AND COALESCE(sc.Rate, 0) > 0 AND COALESCE(sc.Paid, 0) = 0
+                              AND COALESCE(sc.closed_reason, '') NOT IN ('waived', 'refunded')
+                              AND LOWER(COALESCE(cs.Status, '')) IN ('attended', 'completed', 'late')
+                              AND cs.SessionDate >= '2026-08-01'
+                              AND cs.SessionDate < DATE_FORMAT(CAST(:app_today AS DATE), '%Y-%m-01')
+                              AND NOT EXISTS (SELECT 1 FROM Invoice i WHERE (i.StudentClassID = cs.StudentClassID
+                                  OR EXISTS (SELECT 1 FROM InvoiceItem ii WHERE ii.InvoiceID = i.id AND ii.StudentClassID = cs.StudentClassID))
+                                AND (i.Status IS NULL OR i.Status NOT IN ('void', 'cancelled'))
+                                AND i.billing_period = DATE_FORMAT(cs.SessionDate, '%Y-%m'))
+                            GROUP BY cs.StudentClassID, DATE_FORMAT(cs.SessionDate, '%Y-%m')) t",
             ],
         ];
     }
