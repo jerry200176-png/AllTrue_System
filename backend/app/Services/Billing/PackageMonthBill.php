@@ -111,6 +111,11 @@ final class PackageMonthBill
             if ($existing = $this->find($locked, $period, true)) {
                 return ['invoice' => $existing, 'created' => false];
             }
+            // Marked paid with no bill (the old paid flag on the package or a member): that settlement stands, so a new bill
+            // would be fresh debt on lessons already paid. Refuse; the campus clears the mark first if it was wrong.
+            if ($locked->paid || StudentClass::query()->whereIn('ID', $memberIds)->where('Paid', 1)->exists()) {
+                return ['code' => 'package_marked_paid', 'message' => '這個方案或成員課程已標記為已繳，不能再開整包帳單。若標記有誤，請先回報給總部處理。'];
+            }
             $month = Carbon::createFromFormat('!Y-m', $period);
             [$from, $to] = [$month->copy()->startOfMonth()->toDateString(), $month->copy()->endOfMonth()->toDateString()];
             // "Already billed" = a live bill heading a member OR naming one on a line, that is labelled with the month or

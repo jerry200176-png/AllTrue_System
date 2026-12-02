@@ -135,6 +135,12 @@ class MonthlyPackageMonthBillTest extends TestCase
         $this->postJson("/api/v1/course-packages/{$package->id}/month-bill", ['billing_period' => '2026-07'], $headers)
             ->assertStatus(422)->assertJsonPath('code', 'month_too_old');
 
+        // A member marked paid with no bill keeps that settlement: no fresh debt on it.
+        $a->update(['Paid' => 1]);
+        $this->postJson("/api/v1/course-packages/{$package->id}/month-bill", ['billing_period' => '2026-10'], $headers)
+            ->assertStatus(422)->assertJsonPath('code', 'package_marked_paid');
+        $a->update(['Paid' => 0]);
+
         // A taught lesson before the member's contract start is on no bill line: fix the dates first.
         $early = ClassSession::create(['StudentClassID' => $b->ID, 'SessionDate' => '2026-10-02', 'StartTime' => '18:00', 'EndTime' => '20:00', 'Status' => 'attended']);
         $b->update(['StartDate' => '2026-10-05']);
