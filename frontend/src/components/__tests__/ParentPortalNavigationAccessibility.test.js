@@ -6,7 +6,8 @@ import { describe, expect, it } from 'vitest';
 const here = dirname(fileURLToPath(import.meta.url));
 const source = readFileSync(resolve(here, '../../pages/ParentPortal.vue'), 'utf8');
 const scheduleSource = readFileSync(resolve(here, '../parent/ParentScheduleTab.vue'), 'utf8');
-const allSources = `${source}\n${scheduleSource}`;
+const billingSource = readFileSync(resolve(here, '../parent/ParentBillingTab.vue'), 'utf8');
+const allSources = `${source}\n${scheduleSource}\n${billingSource}`;
 
 describe('parent portal navigation accessibility contract', () => {
   it('associates login labels with their controls and exposes errors', () => {
