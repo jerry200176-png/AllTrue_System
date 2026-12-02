@@ -26,11 +26,12 @@ Leaving `scripts/ui-legacy-pages.json` only means the page no longer imports `At
 | 今日工作台 (`DirectorDashboard.vue`) | the reference page | |
 | 課程查找 (`CourseManagement.vue`) | done, last slice #5295 | |
 | 學生管理 (`StudentsList.vue`) | slices 1-10 merged: list, course cards, history section, student and course dialogs, renewal and promotion dialogs; slice 11 (cleanup: scoped CSS removed, last `At*` import removed, page left `ui-legacy-pages.json`) in review | child modals (`course-management/*`, `UniversalClassScheduler`) belong to 課程查找 and 帳務中心; next page: 帳務中心 |
-| 帳務中心 (`TuitionCollectionPage.vue`) | on the template parts in places (direction A: table with a checkbox column, phone = list rows); still in the legacy list | finish after the billing-guide PR #5510 lands; refresh its visual baseline |
+| 帳務中心 (`TuitionCollectionPage.vue`) | 帳單、月對帳表、登帳引導與收款紀錄分頁已改用 template parts（`StatStrip`、`SectionCard`、`SelectionBar`、`Table` + `dataTable`）；尚餘已結清課程分頁與頁內彈窗 | 完成已結清分頁與 5 個頁內彈窗、移除最後 `At*` import 與舊 CSS、移出 `ui-legacy-pages.json` |
 | 當月學收 | migrated in #5270, page removed in #5464 | |
 | 段考成績 (`ExamGradesPage.vue`) | slices 1-2 done: shell, header, round list, score table; the six `AtDialog` overlays are now `ConfirmDialog` (close, delete, discard unsaved scores), `FormDialog` (create/edit, delete reason) and `components/ui/dialog` (score entry); correction reason and edit history are inline panels in the score dialog (no stacked dialog) | slice 3 split: 3a 各校段考日期 panel done (school cards, slot rows, template controls); 3b 教材範本庫 panel done (one list card, hairline rows with status badge, inline editor card, archive and unit-remove confirms); next: 帳務中心 |
 | 班級行事曆, 出缺勤, 學習評量, 報表與薪資, 設定 | not started | in the order above |
-| Teacher pages, parent pages | not started (parent step 1: #4987) | after the director pages |
+| 家長入口 (`ParentPortal.vue`, #4986) | done (#5840–#5853): Apple-style 5-tab layout (`ParentHome`, `ParentScheduleTab`, `ParentBillingTab`, `ParentLearningRecordsCard`, `ParentLearningExtras`, `ParentLoginCard`, `ParentSettingsTab`), WCAG A/AA 0 violations, retired 1,121 lines of legacy `.pp-*` CSS | |
+| Teacher pages | not started | after the director pages |
 
 Page layout (shell, header, summary strip, cards, list vs table, name cells, required screenshots) is one contract: [`PAGE_TEMPLATE.md`](PAGE_TEMPLATE.md), taken from 今日工作台. A migration that only swaps components without that layout is not done.
 
