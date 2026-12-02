@@ -818,6 +818,42 @@ class MonthlyBillingSlipTest extends TestCase
             ->assertJsonPath('sessions.*.date', ['2026-10-31']);
     }
 
+    public function test_numeric_invalid_legacy_month_cannot_reprice_an_invoice_from_another_month(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2027-02-02 09:00:00', 'Asia/Taipei'));
+        $token = $this->createDirectorToken('director-fixed-malformed-period@example.com');
+        [$student, $course] = $this->makeMonthlyCourse('月份超過十二的舊帳單', '2026-11-01', '2027-01-31');
+        foreach (['2026-11-08', '2027-01-09', '2027-01-16'] as $date) {
+            ClassSession::create([
+                'StudentClassID' => $course->ID, 'SessionDate' => $date,
+                'StartTime' => '18:00', 'EndTime' => '20:00', 'Status' => 'attended',
+            ]);
+        }
+        $invoice = Invoice::create([
+            'StudentID' => $student->id, 'StudentClassID' => $course->ID, 'IssueDate' => '2026-11-01',
+            'DueDate' => '2026-11-30', 'TotalAmount' => 2500, 'PaidAmount' => 0,
+            'Status' => 'unpaid', 'billing_period' => '2026-13',
+        ]);
+        $this->withHeaders(['Authorization' => "Bearer {$token}", 'Accept' => 'application/json']);
+
+        $this->getJson("/api/v1/alerts/tuition-slip/{$course->ID}")
+            ->assertOk()
+            ->assertJsonPath('whole_invoice_total', true)
+            ->assertJsonPath('billing_period', '2026-11')
+            ->assertJsonPath('payable_outstanding', 2500)
+            ->assertJsonPath('period_sessions', null)
+            ->assertJsonPath('sessions.*.date', ['2026-11-08']);
+        $this->getJson("/api/v1/invoices/{$invoice->id}/slip-data")
+            ->assertOk()
+            ->assertJsonPath('whole_invoice_total', true)
+            ->assertJsonPath('billing_period', '2026-11')
+            ->assertJsonPath('computed_total_amount', null)
+            ->assertJsonPath('remaining', 2500)
+            ->assertJsonPath('sessions.*.date', ['2026-11-08']);
+
+        $this->assertDatabaseHas('Invoice', ['id' => $invoice->id, 'billing_period' => '2026-13', 'TotalAmount' => 2500]);
+    }
+
     public function test_monthly_split_cross_month_and_missing_rate_invoices_keep_their_amount(): void
     {
         Carbon::setTestNow(Carbon::parse('2026-09-01 09:00:00', 'Asia/Taipei'));
