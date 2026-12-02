@@ -223,6 +223,7 @@
 
 <script setup>
 import { trackedFetch as fetch } from '../lib/loadingBar';
+import { notifyCampusPartnersUpdated } from '../composables/usePartnerCampuses';
 import AtButton from '../components/design-system/AtButton.vue';
 import AtPageHeader from '../components/design-system/AtPageHeader.vue';
 import AtIconButton from '../components/design-system/AtIconButton.vue';
@@ -339,6 +340,7 @@ const savePartners = async () => {
     savedPartnerSnapshot.value = JSON.stringify(pairs);
     partnerAffectedCourses.value = Number(body?.affected_courses || 0);
     partnerSuccess.value = body?.message || '已更新合作分校';
+    notifyCampusPartnersUpdated();
   } catch {
     partnerError.value = '網路錯誤，請重試';
   } finally {
