@@ -17,8 +17,9 @@ class SessionDeductionService
     /**
      * Ledger sources that count toward UsedSessions (net of deduct - reverse). A voided sign-in reverses its debit
      * with source void_attendance; leaving that out kept the lesson counted as used forever (in-app #631).
+     * convert_self_study is a debit (自修轉到班) that the same void can reverse, so both sides must be in the list.
      */
-    private const USAGE_LEDGER_SOURCES = ['attendance', 'retro_leave', 'status_adjust', 'duplicate_session', 'void_attendance'];
+    private const USAGE_LEDGER_SOURCES = ['attendance', 'retro_leave', 'status_adjust', 'duplicate_session', 'void_attendance', 'convert_self_study'];
 
     /**
      * A date-mode SessionCount describes planned occurrences, not prepaid credit.
