@@ -159,6 +159,8 @@ final class PackageMonthBill
         // A refunded / waived member is closed for money (a bill line on it is refused), so it is never part of a package bill.
         return StudentClass::query()->where('PackageID', $package->id)->where('StudentID', $package->student_id)
             ->where('ScheduleMode', 'date')
+            // A tutoring course has no payment obligation (the resolver reads it `free`), so it never goes on a bill.
+            ->whereRaw("LOWER(TRIM(COALESCE(ClassType, ''))) <> ?", ['tutoring'])
             ->where(fn ($q) => $q->whereNull('closed_reason')->orWhereNotIn('closed_reason', StudentClass::TERMINAL_MONEY_CLOSURES))
             ->orderBy('ID');
     }
