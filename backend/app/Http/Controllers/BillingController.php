@@ -239,8 +239,8 @@ class BillingController extends Controller
             $before = $this->lockedInvoiceProjection($invoice, $multiCourse);
             $billingMonth = $invoice->billing_period;
             if ((int) $before['total_amount'] === 0 && $billingMonth !== null && $billingMonth !== ''
-                && !MonthlyBillingService::isCalendarBillingMonth($billingMonth)
-                && ($invoice->studentClass?->ScheduleMode ?? $invoice->ScheduleModeAtIssue) === 'date') {
+                && !InvoiceAmountReconciliationService::isCalendarBillingMonth($billingMonth)
+                && ($invoice->studentClass->ScheduleMode ?? $invoice->ScheduleModeAtIssue) === 'date') {
                 return response()->json([
                     'message' => '這張帳單的月份與收款金額需先核對。沒有登記任何款項。',
                     'code' => 'billing_period_invalid',

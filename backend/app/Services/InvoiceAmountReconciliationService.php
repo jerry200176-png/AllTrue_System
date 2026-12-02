@@ -20,6 +20,11 @@ class InvoiceAmountReconciliationService
     {
     }
 
+    public static function isCalendarBillingMonth(?string $period): bool
+    {
+        return $period !== null && preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $period) === 1;
+    }
+
     /** Batch the session lookups for a many-invoice response; always pair with forgetPreloadedSessions(). */
     public function preloadSessions(array $courseIds): MonthlyBillingService
     {
@@ -86,7 +91,7 @@ class InvoiceAmountReconciliationService
             ?: substr((string) ($invoice->getAttribute('IssueDate') ?? ''), 0, 7));
         // An invalid legacy month must keep the invoice total. Carbon would
         // otherwise roll it into a different month and price unrelated lessons.
-        $hasBillingMonth = MonthlyBillingService::isCalendarBillingMonth($billingPeriod);
+        $hasBillingMonth = self::isCalendarBillingMonth($billingPeriod);
         $items = $course && (string) $course->ScheduleMode === 'date'
             ? ($invoice->relationLoaded('items') ? $invoice->getRelationValue('items') : $invoice->items()->get())
             : collect();

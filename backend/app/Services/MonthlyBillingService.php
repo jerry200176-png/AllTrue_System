@@ -566,15 +566,10 @@ class MonthlyBillingService
         return $this->sessionDetails($course, $sessions);
     }
 
-    public static function isCalendarBillingMonth(?string $period): bool
-    {
-        return $period !== null && preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $period) === 1;
-    }
-
     public function invoiceSlipBillingPeriod(Invoice $invoice, ?string $projectedPeriod): ?string
     {
         foreach ([$projectedPeriod, $invoice->billing_period, substr((string) $invoice->IssueDate, 0, 7)] as $period) {
-            if (self::isCalendarBillingMonth($period)) {
+            if (InvoiceAmountReconciliationService::isCalendarBillingMonth($period)) {
                 return $period;
             }
         }
