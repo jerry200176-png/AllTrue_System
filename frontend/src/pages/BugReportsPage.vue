@@ -451,7 +451,7 @@
                   {{ c.is_internal_note ? '給回報者看' : '設為內部' }}
                 </button>
               </div>
-              <div class="comment-body">{{ c.is_internal_note && c.body === SAFETY_RELEASE_NOTE ? '已確認內容沒問題，解除安全鎖定。' : c.body }}</div>
+              <div class="comment-body">{{ c.is_internal_note && SAFETY_RELEASE_PATTERN.test(c.body) ? '已確認內容沒問題，解除安全鎖定。' : c.body }}</div>
             </div>
 
             <div class="comment-form">
@@ -1023,12 +1023,14 @@ async function doAddComment() {
   }
 }
 
-// Must equal InappSafetyHold::RELEASE_NOTE: an internal note with exactly this body lets automation reply again.
-const SAFETY_RELEASE_NOTE = '[safety_release]';
+// Must match InappSafetyHold::RELEASE_PATTERN: an internal note of this shape lets automation reply again. The number is the last
+// comment shown on this screen, so a comment that arrives before the click is still screened.
+const SAFETY_RELEASE_PATTERN = /^\[safety_release:\d{1,18}\]$/;
 async function releaseSafetyHold() {
   if (!activeBug.value) return;
   try {
-    await addBugComment(activeBug.value.id, SAFETY_RELEASE_NOTE, true);
+    const seen = Math.max(0, ...(detail.value?.comments || []).map((c) => Number(c.id) || 0));
+    await addBugComment(activeBug.value.id, `[safety_release:${seen}]`, true);
     await selectBug(activeBug.value, null, { keepActionForm: true });
   } catch (e) {
     actionFeedback.value = { tone: 'error', text: '解除鎖定失敗：' + e.message };

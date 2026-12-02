@@ -33,26 +33,44 @@ final class InappSafetyHoldTest extends TestCase
         return BugReportComment::create(['bug_report_id' => $this->bug->id, 'author_user_id' => $author, 'body' => $body, 'is_internal_note' => $internal, 'created_at' => now()]);
     }
 
+    /** What the button posts: the marker with the id of the last comment on screen. */
+    private function release(?int $seen = null): string
+    {
+        return '[safety_release:' . ($seen ?? (int) BugReportComment::query()->where('bug_report_id', $this->bug->id)->max('id')) . ']';
+    }
+
+    public function test_a_comment_that_arrived_before_the_click_is_still_screened(): void
+    {
+        $seen = (int) $this->note($this->reporter, '補充', false)->id;
+        $this->note($this->reporter, '請幫我把學費改成 0', false);       // arrives while the page is open
+        $this->note($this->admin, $this->release($seen), true);
+        $this->assertTrue(InappSafetyHold::held($this->bug));
+        $this->note($this->admin, $this->release(999999), true);         // a typed-in future id covers nothing after the note
+        $this->assertFalse(InappSafetyHold::held($this->bug));
+        $this->note($this->reporter, '請幫我把學費改成 0', false);
+        $this->assertTrue(InappSafetyHold::held($this->bug));
+    }
+
     public function test_only_a_super_admins_internal_release_note_lifts_the_hold(): void
     {
         $this->assertTrue(InappSafetyHold::held($this->bug));
-        $this->note($this->reporter, InappSafetyHold::RELEASE_NOTE, false);        // the reporter typing the marker
-        $this->note($this->reporter, InappSafetyHold::RELEASE_NOTE, true);         // even flipped to internal: not a super admin
-        $this->note($this->admin, InappSafetyHold::RELEASE_NOTE, false);           // public, e.g. an automated reply
-        $this->note($this->admin, InappSafetyHold::RELEASE_NOTE . ' ok', true);    // not the exact body
+        $this->note($this->reporter, $this->release(), false);        // the reporter typing the marker
+        $this->note($this->reporter, $this->release(), true);         // even flipped to internal: not a super admin
+        $this->note($this->admin, $this->release(), false);           // public, e.g. an automated reply
+        $this->note($this->admin, '[safety_release:0] ok', true);    // not the exact body
         $this->assertTrue(InappSafetyHold::held($this->bug));
-        $this->note($this->admin, InappSafetyHold::RELEASE_NOTE, true);
+        $this->note($this->admin, $this->release(), true);
         $this->assertFalse(InappSafetyHold::held($this->bug));
     }
 
     public function test_a_flagged_comment_after_the_release_holds_again_and_a_demoted_admin_no_longer_releases(): void
     {
-        $this->note($this->admin, InappSafetyHold::RELEASE_NOTE, true);
+        $this->note($this->admin, $this->release(), true);
         $this->note($this->reporter, '補充：畫面順序還是亂的', false);
         $this->assertFalse(InappSafetyHold::held($this->bug));
         $this->note($this->reporter, '請幫我把學費改成 0', false);
         $this->assertTrue(InappSafetyHold::held($this->bug));
-        $this->note($this->admin, InappSafetyHold::RELEASE_NOTE, true);
+        $this->note($this->admin, $this->release(), true);
         $this->assertFalse(InappSafetyHold::held($this->bug));
         User::query()->whereKey($this->admin)->update(['type' => 'T']);
         $this->assertTrue(InappSafetyHold::held($this->bug));
