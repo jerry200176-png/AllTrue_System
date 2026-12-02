@@ -91,6 +91,32 @@ final class BackfilledPastLessonsRemovalStrategyTest extends TestCase
         $this->assertSame(['review', $reason], [$row['action'], $row['reason']]);
     }
 
+    /** A dated booking that day holds the row only when it still stands and no real lesson of the course carries it. */
+    public function test_a_dated_booking_protects_only_when_it_stands_with_no_real_lesson_that_day(): void
+    {
+        $reason = fn () => collect($this->plan()['manifest'])->firstWhere('session_id', $this->phantom)['reason'];
+        $row = fn (int $deduction, ?int $from = null, int $daysAgo = 14) => (int) DB::table('schedules')->insertGetId(['student_id' => 1, 'teacher_id' => 1,
+            'branch_id' => 2,
+            'student_course_id' => 100, 'day_of_week' => 1, 'start_time' => '10:00', 'end_time' => '12:00', 'schedule_date' => now()->subDays($daysAgo)->toDateString(), 'deduction' => $deduction,
+            'original_schedule_id' => $from, 'created_at' => now(), 'updated_at' => now()]);
+        $row(0);                                              // leave or move origin: the slot was vacated
+        $this->assertSame('backfilled_phantom', $reason());
+        $booking = $row(1);                                   // a standing make-up that day, no other lesson: the row may be it
+        $this->assertSame('referenced', $reason());
+        $real = $this->lesson(100, 14, now()->subDays(20), 'cancelled', '');
+        foreach (\App\Services\CourseLeaveCascadeService::NON_BILLABLE_STATUSES as $status) {
+            DB::table('ClassSession')->where('id', $real)->update(['Status' => $status]);
+            $this->assertSame('referenced', $reason(), "a {$status} lesson does not carry the booking");
+        }
+        DB::table('ClassSession')->where('id', $real)->update(['Status' => 'attended']);
+        $this->assertSame('backfilled_phantom', $reason(), 'the real lesson that day carries the booking');
+        DB::table('ClassSession')->where('id', $real)->delete();
+        DB::table('LearningRecord')->where('ClassSessionID', $real)->delete();
+        $this->assertSame('referenced', $reason());
+        $row(1, $booking, 7);                                 // the booking was moved on to another day
+        $this->assertSame('backfilled_phantom', $reason());
+    }
+
     public function test_older_untouched_backfill_rows_are_not_course_history(): void
     {
         // A course created with a past start (create-time back-fill, untouched) was raised later: its new rows stay review.
