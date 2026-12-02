@@ -311,6 +311,34 @@ class AlertController extends Controller
             }
         }
 
+        // Founder 2026-12-03 (#5866, in-app #635): a FINISHED month of a monthly package that held lessons and has no bill is one
+        // row of its own, whatever the package's stop flag: the list's 開整包帳單 issues the bill (POST course-packages/{id}/month-bill).
+        // After that the bill's header member is an ordinary owed contract above; this row disappears.
+        $owedPkgMonths = \App\Services\Billing\PackageMonthBill::owedMonths($studentIds);
+        $owedPkgs = CoursePackage::query()->with('student')->whereIn('id', $owedPkgMonths->pluck('package_id')->unique()->all())->get()->keyBy('id');
+        foreach ($owedPkgMonths as $owed) {
+            $pkg = $owedPkgs->get((int) $owed->package_id);
+            $quote = $pkg ? app(\App\Services\Billing\PackageMonthBill::class)->quote($pkg, (string) $owed->ym) : ['total' => 0, 'lines' => []];
+            if ($quote['total'] <= 0) {
+                continue;
+            }
+            [$y, $m] = array_map('intval', explode('-', (string) $owed->ym));
+            $monthlyPkgAlerts->push([
+                'id' => null, 'package_id' => (int) $pkg->id, 'package_month_period' => (string) $owed->ym,
+                'student_id' => (int) $pkg->student_id, 'student_name' => $pkg->student->name ?? 'Unknown',
+                'campus_id' => (int) ($pkg->student->CampusID ?? 0), 'subject' => sprintf('%s %d 年 %d 月整包', $pkg->name, $y, $m),
+                'schedule_mode' => 'date', 'remaining_sessions' => 0, 'sessions_purchased' => 0, 'alert_type' => 'unpaid',
+                'days_until_settlement' => null, 'settlement_day' => $pkg->settlement_day !== null ? (int) $pkg->settlement_day : null, 'due_date' => null,
+                'monthly_sessions' => (int) array_sum(array_column($quote['lines'], 'sessions')), 'rate' => round((float) $pkg->rate, 2),
+                'charge' => $quote['total'], 'estimated_amount' => $quote['total'], 'charge_semantics' => 'estimate_only',
+                'payable_amount' => null, 'payable_outstanding' => null, 'payable_status' => 'unbilled', 'payable_source' => null,
+                'payable_invoice_id' => null, 'billing_period' => (string) $owed->ym, 'outstanding' => $quote['total'],
+                'paid' => false, 'paid_at' => null, 'last_paid_at' => null, 'paid_amount' => 0, 'payment_status' => 'unpaid',
+                'latest_payment_report_id' => null, 'has_newer_course' => false, 'newer_course_id' => null,
+                'newer_course_remaining' => null, 'newer_course_start_date' => null,
+            ]);
+        }
+
         $countPkgAlerts = $countPkgs->map(function (CoursePackage $pkg) use (
             $countPkgAnchorById,
             $countPkgMembersByPkgId,

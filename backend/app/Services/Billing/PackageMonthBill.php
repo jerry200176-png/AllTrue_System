@@ -70,6 +70,33 @@ final class PackageMonthBill
         return ['total' => (int) array_sum(array_column($lines, 'Amount')), 'anchor_id' => $anchor ?? ($lines[0]['StudentClassID'] ?? null), 'lines' => $lines];
     }
 
+    /**
+     * Finished months (2026-08 on) of unpaid monthly packages where a member held a lesson that no live bill is labelled
+     * with: what 待收 offers as 開整包帳單. issue() still decides (it also refuses dated overlaps and out-of-contract lessons).
+     *
+     * @param int[]|null $studentIds null = every student
+     * @return \Illuminate\Support\Collection<int, object{package_id: int, ym: string}>
+     */
+    public static function owedMonths(?array $studentIds): \Illuminate\Support\Collection
+    {
+        return DB::table('ClassSession as cs')->join('StudentClass as sc', 'sc.ID', '=', 'cs.StudentClassID')
+            ->join('course_packages as cp', 'cp.id', '=', 'sc.PackageID')
+            ->where('cp.billing_mode', CoursePackage::BILLING_MODE_MONTHLY)->whereColumn('sc.StudentID', 'cp.student_id')
+            ->whereRaw('COALESCE(cp.paid, 0) = 0')->whereRaw('COALESCE(sc.Paid, 0) = 0')->where('sc.ScheduleMode', 'date')
+            ->whereRaw("LOWER(TRIM(COALESCE(sc.ClassType, ''))) <> ?", ['tutoring'])
+            ->where(fn ($q) => $q->whereNull('sc.closed_reason')->orWhereNotIn('sc.closed_reason', StudentClass::TERMINAL_MONEY_CLOSURES))
+            ->whereIn('cs.Status', MonthlyBillingService::BILLABLE_STATUSES)
+            ->where('cs.SessionDate', '>=', '2026-08-01')->where('cs.SessionDate', '<', Carbon::now('Asia/Taipei')->startOfMonth()->toDateString())
+            ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('Invoice as i')
+                ->where(fn ($o) => $o->whereColumn('i.StudentClassID', 'cs.StudentClassID')
+                    ->orWhereExists(fn ($e) => $e->selectRaw('1')->from('InvoiceItem as ii')->whereColumn('ii.InvoiceID', 'i.id')->whereColumn('ii.StudentClassID', 'cs.StudentClassID')))
+                ->where(fn ($o) => $o->whereNull('i.Status')->orWhereNotIn('i.Status', ['void', 'cancelled']))
+                ->whereRaw("i.billing_period = DATE_FORMAT(cs.SessionDate, '%Y-%m')"))
+            ->when($studentIds !== null, fn ($q) => $q->whereIn('cp.student_id', $studentIds))
+            ->selectRaw("sc.PackageID as package_id, DATE_FORMAT(cs.SessionDate, '%Y-%m') as ym")->distinct()
+            ->orderBy('package_id')->orderBy('ym')->get();
+    }
+
     /** The live package month bill for the month, if one was issued. */
     public function find(CoursePackage $package, string $period, bool $lock = false): ?Invoice
     {

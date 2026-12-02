@@ -40,6 +40,8 @@ function labelOf(kind, r, owedNow) {
 function hintOf(kind, r) {
   if (kind === 'confirm') return '家長已回報';
   if (kind === 'owing' && r.payment_status === 'partial' && Number(r.paid_amount) > 0) return `已收 ${money(r.paid_amount)}`;
+  // #5866: a finished package month with no bill yet; the amount is what 開整包帳單 will bill (held lessons).
+  if (kind === 'issue' && r.package_month_period) return `${Number(r.monthly_sessions) || 0} 堂，應收 ${money(r.estimated_amount)}`;
   return '';
 }
 
@@ -67,7 +69,7 @@ export function billRows(alertRows, today = ymdInTaipei()) {
     const kind = kindOf(r, items);
     const dues = items.filter((it) => it.amount > 0 && it.due_date && !isDueLater(it.due_date, today)).map((it) => String(it.due_date).slice(0, 10)).sort();
     const nextDue = dues[0] || items.filter((it) => it.amount > 0 && it.due_date).map((it) => String(it.due_date).slice(0, 10)).sort()[0] || null;
-    const base = r.id != null ? `c${r.id}` : r.package_id != null ? `p${r.package_id}` : `i${i}`;
+    const base = r.id != null ? `c${r.id}` : r.package_id != null ? `p${r.package_id}${r.package_month_period ? `-${r.package_month_period}` : ''}` : `i${i}`;
     const key = seen.has(base) ? `${base}-${i}` : base;
     seen.add(base);
     const remaining = r.schedule_mode === 'date' || r.remaining_sessions == null ? null : Math.max(0, Number(r.remaining_sessions));

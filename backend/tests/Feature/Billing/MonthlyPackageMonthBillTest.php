@@ -115,6 +115,24 @@ class MonthlyPackageMonthBillTest extends TestCase
             ->assertStatus(201)->assertJsonPath('total_amount', 1650)->assertJsonPath('student_class_id', (int) $c->ID);
     }
 
+    public function test_the_collection_list_offers_the_month_until_its_bill_exists_then_lists_the_bill(): void
+    {
+        Carbon::setTestNow('2026-12-03 10:00:00');
+        [$package, $a] = $this->octoberPackage();
+        $headers = ['Authorization' => 'Bearer ' . $this->token([1]), 'Accept' => 'application/json'];
+        $rows = fn () => collect($this->getJson('/api/v1/alerts/tuition?branch_id=1', $headers)->assertOk()->json());
+
+        $offer = $rows()->where('package_id', $package->id)->values();
+        $this->assertSame([[null, '2026-10', 3, 4950, 'unbilled', 'unpaid']], $offer->map(fn ($r) => [$r['id'], $r['package_month_period'],
+            $r['monthly_sessions'], $r['estimated_amount'], $r['payable_status'], $r['payment_status']])->all());
+
+        $this->postJson("/api/v1/course-packages/{$package->id}/month-bill", ['billing_period' => '2026-10'], $headers)->assertStatus(201);
+
+        $after = $rows();
+        $this->assertSame([], $after->whereNotNull('package_month_period')->values()->all());
+        $this->assertSame(4950, (int) $after->firstWhere('id', $a->ID)['outstanding']);
+    }
+
     public function test_a_one_member_bill_repriced_before_payment_keeps_its_lessons_in_step(): void
     {
         Carbon::setTestNow('2026-12-03 10:00:00');
