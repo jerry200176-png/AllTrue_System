@@ -373,7 +373,8 @@ class ScheduleGuardService
     }
 
     /**
-     * One teacher cannot be at two campuses at once. Same-campus load is a capacity question (a 1-on-3 slot can
+     * One teacher cannot be at two campuses at once (campuses paired in perfflags.clash_exempt_campus_pairs are not
+     * "another campus" to each other: TeachingCampus::sameSiteIds). Same-campus load is a capacity question (a 1-on-3 slot can
      * take more students); another campus at an overlapping time is always a conflict. Each other campus is read
      * with this guard's own live-lesson rules (leave, cancelled, stale and substituted-away rows do not count).
      * A lesson that already ended is never blocked (backfilling attendance, substitutes or bills must work); its clash
@@ -419,7 +420,7 @@ class ScheduleGuardService
             ->join('StudentClass as sc', 'sc.ID', '=', 'cs.StudentClassID')
             ->join('Student as st', 'st.id', '=', 'sc.StudentID')
             ->where('sc.TeacherID', $teacherId)
-            ->whereRaw(StudentClass::teachingCampusSql().' <> ?', [$branchId])
+            ->whereNotIn(DB::raw(StudentClass::teachingCampusSql()), \App\Support\TeachingCampus::sameSiteIds($branchId))
             ->where('cs.SessionDate', $date) // date column: plain equality keeps the (StudentClassID, SessionDate) index
             ->whereNotIn('cs.Status', SessionStatus::futureReservationExclusionStatuses())
             ->where('cs.StartTime', '<', $end . ':00')
@@ -541,7 +542,7 @@ class ScheduleGuardService
                 ->selectRaw('COALESCE(sc.teaching_campus_id, s.branch_id) as tc')->distinct()->pluck('tc'))
             ->merge(DB::table('trial_holds')->where('teacher_id', $teacherId)->where('status', \App\Models\TrialHold::HELD)
                 ->where('hold_date', '>=', $today)->distinct()->pluck('campus_id'))
-            ->map(fn ($id) => (int) $id)->filter(fn ($id) => $id > 0 && $id !== $branchId)->unique()->sort()->values()->all();
+            ->map(fn ($id) => (int) $id)->filter(fn ($id) => $id > 0)->unique()->diff(\App\Support\TeachingCampus::sameSiteIds($branchId))->sort()->values()->all();
     }
 
     /**
@@ -936,7 +937,8 @@ class ScheduleGuardService
             ->join('Student as st', 'st.id', '=', 'sc.StudentID')
             ->where('sc.TeacherID', $otherTeachersInRoom ? '!=' : '=', $teacherId)
             ->when($otherTeachersInRoom, fn ($q) => $q->where('sc.room_id', $otherTeachersInRoom))
-            ->whereRaw(StudentClass::teachingCampusSql().($otherCampuses ? ' <> ?' : ' = ?'), [$branchId])
+            ->when($otherCampuses, fn ($q) => $q->whereNotIn(DB::raw(StudentClass::teachingCampusSql()), \App\Support\TeachingCampus::sameSiteIds($branchId)),
+                fn ($q) => $q->whereRaw(StudentClass::teachingCampusSql().' = ?', [$branchId]))
             // In-app #373: used-up count courses no longer hold a weekly seat (F8 single rule).
             ->tap(fn ($q) => StudentClass::applyHoldsTemplateSeat($q, 'sc'))
             ->select([

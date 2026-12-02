@@ -340,6 +340,35 @@ class ScheduleGuardCrossCampusTest extends TestCase
         $this->assertSame([['cross_campus', 2]], array_map(fn ($c) => [$c['type'], $c['campus_id']], $conflicts));
     }
 
+    /** Founder 2026-12-02: campuses paired in perfflags.clash_exempt_campus_pairs are not "another campus" to each other. */
+    public function test_paired_campuses_do_not_clash_and_an_unrelated_pair_changes_nothing(): void
+    {
+        $teacher = $this->teacher();
+        $date = Carbon::today()->addDays(7)->toDateString();
+        $this->lesson($this->course($teacher, 2, '甲'), $date, '18:00', '20:00');
+        $mine = $this->course($teacher, 1, '乙');
+        // The same student: a trial at campus 1 and a lesson taught at campus 2.
+        $away = $this->course($teacher, 1, '丙', 'one_on_one', ['teaching_campus_id' => 2]);
+        $this->lesson($away, $date, '18:00', '20:00');
+        $trial = $this->course($teacher, 1, '丙試聽', 'trial', ['StudentID' => (int) $away->StudentID]);
+        $students = app(\App\Services\ClassSessionMaterializationService::class);
+        $check = function () use ($mine, $trial, $date, $students): array {
+            $this->app->forgetInstance(ScheduleGuardService::class);
+
+            return [
+                array_column(app(ScheduleGuardService::class)->validateCourseOccurrence($mine, 1, $date, '19:00', '21:00'), 'type'),
+                $students->findStudentSlotConflict($trial, $date, '19:00', '21:00', outsideCampus: 1) !== null,
+                $students->findStudentSlotConflict($trial, $date, '19:00', '21:00') !== null,
+            ];
+        };
+
+        config(['perfflags.clash_exempt_campus_pairs' => '1-9, junk']);
+        $this->assertSame([['cross_campus'], true, true], $check());
+
+        config(['perfflags.clash_exempt_campus_pairs' => '2-1']);
+        $this->assertSame([[], false, false], $check());
+    }
+
     private function teacher(string $login = 'cross-campus-teacher@example.com'): int
     {
         $teacher = User::create([
