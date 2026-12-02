@@ -319,7 +319,8 @@ export function pickerSlotConflict({
   const sessionCampus = Number(sessionCampusId || 0);
   const other = overlappingSlots.find((slot) => {
     const campusId = Number(slot.campus_id || 0);
-    return campusId > 0 && sessionCampus > 0 && campusId !== sessionCampus;
+    return campusId > 0 && sessionCampus > 0 && campusId !== sessionCampus
+      && !(slot.same_site_campus_ids || []).map(Number).includes(sessionCampus);
   });
   // Backend substitute rejects any other-campus overlap regardless of capacity.
   const conflict = Boolean(other) || remaining <= 0 || unique >= TEACHER_SLOT_ABSOLUTE_MAX;

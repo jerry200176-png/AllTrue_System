@@ -2604,7 +2604,7 @@ class ClassSessionController extends Controller
             );
             $crossConflicts = array_values(array_filter(
                 $allBusy,
-                static fn ($c) => (int) ($c['campus_id']) > 0 && (int) $c['campus_id'] !== (int) $teachingCampusId
+                static fn ($c) => (int) ($c['campus_id']) > 0 && !in_array((int) $c['campus_id'], \App\Support\TeachingCampus::sameSiteIds((int) $teachingCampusId), true)
             ));
             if (!empty($crossConflicts)) {
                 Log::info('[substitute] cross_campus_conflict', [
