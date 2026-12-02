@@ -131,6 +131,10 @@ class MonthlyPackageMonthBillTest extends TestCase
         $after = $rows();
         $this->assertSame([], $after->whereNotNull('package_month_period')->values()->all());
         $this->assertSame(4950, (int) $after->firstWhere('id', $a->ID)['outstanding']);
+
+        // A header member whose contract is still running is listed too (package members are otherwise left to the package row).
+        $a->update(['Stop' => 0, 'closed_reason' => null, 'EndDate' => '2026-12-31']);
+        $this->assertSame(4950, (int) $rows()->firstWhere('id', $a->ID)['outstanding']);
     }
 
     public function test_a_one_member_bill_repriced_before_payment_keeps_its_lessons_in_step(): void

@@ -313,8 +313,9 @@ class AlertController extends Controller
 
         // Founder 2026-12-03 (#5866, in-app #635): a FINISHED month of a monthly package that held lessons and has no bill is one
         // row of its own, whatever the package's stop flag: the list's 開整包帳單 issues the bill (POST course-packages/{id}/month-bill).
-        // After that the bill's header member is an ordinary owed contract above; this row disappears.
-        $owedPkgMonths = \App\Services\Billing\PackageMonthBill::owedMonths($studentIds);
+        // After that the bill's header member is an ordinary owed contract (a stopped one via the stopped rows, a running one
+        // via the monthly rows, where heading an open package month bill lifts the package-member exclusion); this row disappears.
+        $owedPkgMonths = \App\Services\Billing\PackageMonthBill::owedMonths($studentIds?->all());
         $owedPkgs = CoursePackage::query()->with('student')->whereIn('id', $owedPkgMonths->pluck('package_id')->unique()->all())->get()->keyBy('id');
         foreach ($owedPkgMonths as $owed) {
             $pkg = $owedPkgs->get((int) $owed->package_id);
@@ -429,7 +430,9 @@ class AlertController extends Controller
             )
             ->merge(
                 // Exclude monthly-package members from individual date-mode alerts
-                $dateResults->filter(fn ($c) => !$monthlyPkgMemberIds->contains($c->ID) && !isset($closedMonthlyReminderIds[(int) $c->ID]))
+                $dateResults->filter(fn ($c) => (!$monthlyPkgMemberIds->contains($c->ID)
+                        || \App\Services\Billing\PackageMonthBill::isOf($openMonthlyInvoiceMap[(int) $c->ID]['invoice'] ?? new Invoice())) // #5866: its open package month bill is collected here
+                    && !isset($closedMonthlyReminderIds[(int) $c->ID]))
                     ->map(fn ($c) => $this->mapMonthlyAlert(
                         $c,
                         $today,
@@ -864,7 +867,7 @@ class AlertController extends Controller
             ->whereIn('Status', ['unpaid', 'partial'])
             ->orderBy('DueDate')
             ->orderBy('id')
-            ->get(['id', 'StudentClassID', 'DueDate', 'billing_period', 'IssueDate', 'TotalAmount', 'Status']);
+            ->get(['id', 'StudentClassID', 'DueDate', 'billing_period', 'billing_snapshot', 'IssueDate', 'TotalAmount', 'Status']);
 
         $map = [];
         foreach ($rows as $invoice) {

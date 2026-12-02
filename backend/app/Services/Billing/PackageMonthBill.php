@@ -82,7 +82,7 @@ final class PackageMonthBill
         return DB::table('ClassSession as cs')->join('StudentClass as sc', 'sc.ID', '=', 'cs.StudentClassID')
             ->join('course_packages as cp', 'cp.id', '=', 'sc.PackageID')
             ->where('cp.billing_mode', CoursePackage::BILLING_MODE_MONTHLY)->whereColumn('sc.StudentID', 'cp.student_id')
-            ->whereRaw('COALESCE(cp.paid, 0) = 0')->whereRaw('COALESCE(sc.Paid, 0) = 0')->where('sc.ScheduleMode', 'date')
+            ->whereRaw('COALESCE(cp.paid, 0) = 0')->where('sc.ScheduleMode', 'date') // a member's own paid flag is issue()'s call (it may have a bill behind it)
             ->whereRaw("LOWER(TRIM(COALESCE(sc.ClassType, ''))) <> ?", ['tutoring'])
             ->where(fn ($q) => $q->whereNull('sc.closed_reason')->orWhereNotIn('sc.closed_reason', StudentClass::TERMINAL_MONEY_CLOSURES))
             ->whereIn('cs.Status', MonthlyBillingService::BILLABLE_STATUSES)
@@ -183,6 +183,7 @@ final class PackageMonthBill
                 'StudentID' => (int) $locked->student_id,
                 'StudentClassID' => $quote['anchor_id'],
                 'IssueDate' => Carbon::today('Asia/Taipei')->toDateString(),
+                'DueDate' => Carbon::today('Asia/Taipei')->toDateString(), // the month is over: owed now (待收 lists a running header member by this date)
                 'TotalAmount' => $quote['total'],
                 'ScheduleModeAtIssue' => 'date',
                 'billing_period' => $period,
