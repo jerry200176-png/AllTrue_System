@@ -237,6 +237,15 @@ class BillingController extends Controller
             // A bill spanning several courses cannot be priced from its anchor course's lessons alone.
             $multiCourse = count($route['courses']) > 1;
             $before = $this->lockedInvoiceProjection($invoice, $multiCourse);
+            $billingMonth = $invoice->billing_period;
+            if ((int) $before['total_amount'] === 0 && $billingMonth !== null && $billingMonth !== ''
+                && !InvoiceAmountReconciliationService::isCalendarBillingMonth($billingMonth)
+                && ($invoice->studentClass->ScheduleMode ?? $invoice->ScheduleModeAtIssue) === 'date') {
+                return response()->json([
+                    'message' => '這張帳單的月份與收款金額需先核對。沒有登記任何款項。',
+                    'code' => 'billing_period_invalid',
+                ], 422);
+            }
             $repriced = $before['amount_source'] === 'billable_sessions';
             if ((int) $before['total_amount'] > 0 && (int) $before['outstanding_amount'] <= 0) {
                 return response()->json([
@@ -625,11 +634,21 @@ class BillingController extends Controller
         $totalAmount = $projection['total_amount'];
         $paidAmount = $projection['net_applied'];
         $remaining = $projection['outstanding_amount'];
-        $sessions = $this->monthlyBilling->invoiceCoveredSessions($invoice, $projection);
+        $singleItem = $invoice->items->count() === 1 ? $invoice->items->first() : null;
+        $coverageCourse = $slipCourse;
+        if (!$slipCourse && !$invoice->StudentClassID) {
+            // A bill can name its only course on the line. Use it for
+            // service coverage, without treating it as a repriceable invoice header.
+            $lineCourse = $singleItem?->getRelationValue('studentClass');
+            if ($lineCourse instanceof StudentClass && $lineCourse->ScheduleMode === 'date'
+                && (int) $lineCourse->StudentID === (int) $invoice->StudentID) {
+                $coverageCourse = $lineCourse;
+            }
+        }
+        $sessions = $this->monthlyBilling->invoiceCoveredSessions($invoice, $projection, $coverageCourse);
+        $wholeInvoiceTotal = $coverageCourse?->ScheduleMode === 'date' && !$projection['repriceable'];
 
-        $singleItem = $invoice->items->first();
-        $singleCourseItem = $invoice->items->count() === 1
-            && $singleItem !== null
+        $singleCourseItem = $singleItem !== null
             && ($invoice->getRelationValue('studentClass') !== null
                 || (int) ($singleItem->StudentClassID ?? 0) > 0);
         $useReconciledItem = $singleCourseItem
@@ -654,7 +673,7 @@ class BillingController extends Controller
             )
         );
 
-        $items = $invoice->items->map(function ($item) use ($invoice, $projection, $useReconciledItem, $alignItemAmount) {
+        $items = $invoice->items->map(function ($item) use ($invoice, $projection, $useReconciledItem, $alignItemAmount, $wholeInvoiceTotal) {
             $itemAmount = $alignItemAmount ? $projection['total_amount'] : (int) $item->Amount;
             $itemDescription = (string) $item->Description;
             $itemPeriodStart = $item->PeriodStart;
@@ -693,7 +712,7 @@ class BillingController extends Controller
                 'period_end'   => $itemPeriodEnd,
                 // 單價 (Founder 2026-11-16), display only: the price of the course this line bills, over the line's dates.
                 // A line with no course of its own on a bill of several lines gets none.
-                ...(($lineCourse = $item->getRelationValue('studentClass') ?? ($invoice->items->count() === 1 ? $invoice->getRelationValue('studentClass') : null)) instanceof StudentClass
+                ...(!$wholeInvoiceTotal && ($lineCourse = $item->getRelationValue('studentClass') ?? ($invoice->items->count() === 1 ? $invoice->getRelationValue('studentClass') : null)) instanceof StudentClass
                     ? app(\App\Services\StudentClassPricingService::class)->slipUnitPrice($lineCourse, $itemPeriodStart ? (string) $itemPeriodStart : null, $itemPeriodEnd ? (string) $itemPeriodEnd : null)
                     : ['unit_price' => null, 'unit_price_unit' => 'session']),
             ];
@@ -718,6 +737,8 @@ class BillingController extends Controller
             'campus_name'  => $campus->name ?? '',
             'issue_date'   => $invoice->IssueDate,
             'due_date'     => $invoice->DueDate,
+            'whole_invoice_total' => $wholeInvoiceTotal,
+            'billing_period' => $this->monthlyBilling->invoiceSlipBillingPeriod($invoice, $projection['billing_period']),
             'amount_pending_confirmation' => $amountPending,
             'total_amount' => $amountPending ? null : $totalAmount,
             'stored_total_amount' => $amountPending ? null : $projection['stored_total_amount'],

@@ -20,6 +20,11 @@ class InvoiceAmountReconciliationService
     {
     }
 
+    public static function isCalendarBillingMonth(?string $period): bool
+    {
+        return $period !== null && preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $period) === 1;
+    }
+
     /** Batch the session lookups for a many-invoice response; always pair with forgetPreloadedSessions(). */
     public function preloadSessions(array $courseIds): MonthlyBillingService
     {
@@ -82,8 +87,11 @@ class InvoiceAmountReconciliationService
         $periodSessions = null;
         $periodStart = null;
         $periodEnd = null;
-        $billingPeriod = $invoice->getAttribute('billing_period')
-            ?: substr((string) ($invoice->getAttribute('IssueDate') ?? ''), 0, 7);
+        $billingPeriod = (string) ($invoice->getAttribute('billing_period')
+            ?: substr((string) ($invoice->getAttribute('IssueDate') ?? ''), 0, 7));
+        // An invalid legacy month must keep the invoice total. Carbon would
+        // otherwise roll it into a different month and price unrelated lessons.
+        $hasBillingMonth = self::isCalendarBillingMonth($billingPeriod);
         $items = $course && (string) $course->ScheduleMode === 'date'
             ? ($invoice->relationLoaded('items') ? $invoice->getRelationValue('items') : $invoice->items()->get())
             : collect();
@@ -110,9 +118,9 @@ class InvoiceAmountReconciliationService
             $course
             && !$hasCrossMonthServiceRange
             && (string) ($course->ScheduleMode ?? 'count') === 'date'
-            && preg_match('/^\d{4}-\d{2}$/', (string) $billingPeriod)
+            && $hasBillingMonth
         ) {
-            $billing = $this->monthlyBilling->summarizePeriod($course, (string) $billingPeriod);
+            $billing = $this->monthlyBilling->summarizePeriod($course, $billingPeriod);
             $computedTotalAmount = (int) $billing['charge'];
             $periodSessions = (int) $billing['period_sessions'];
             $periodStart = $billing['period_start'];
@@ -144,9 +152,7 @@ class InvoiceAmountReconciliationService
             'period_sessions' => $periodSessions,
             'period_start' => $periodStart,
             'period_end' => $periodEnd,
-            'billing_period' => preg_match('/^\d{4}-\d{2}$/', (string) $billingPeriod)
-                ? (string) $billingPeriod
-                : null,
+            'billing_period' => $hasBillingMonth ? $billingPeriod : null,
             'net_applied' => $netApplied,
             'voided_amount' => $voidedTotal,
             // Capped at the total; the excess is overpaid. Void-status handling stays with the caller.

@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-12-03-monthly-slip-billing-basis
+    published_at: "2026-12-03"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 月結繳費單標明整張帳單的服務期間
+    summary: 跨月等按整張帳單計收的繳費單會列出完整服務期間、應繳金額與出席及排課紀錄。
+    items:
+      - category: fixed
+        text: 從課程或帳務中心開啟繳費單、複製成文字時，都能分辨整張帳單的金額和上課紀錄。
+    source_refs:
+      - "changelog:2026-12-03:monthly-slip-billing-basis"

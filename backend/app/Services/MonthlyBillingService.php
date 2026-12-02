@@ -566,6 +566,17 @@ class MonthlyBillingService
         return $this->sessionDetails($course, $sessions);
     }
 
+    public function invoiceSlipBillingPeriod(Invoice $invoice, ?string $projectedPeriod): ?string
+    {
+        foreach ([$projectedPeriod, $invoice->billing_period, substr((string) $invoice->IssueDate, 0, 7)] as $period) {
+            if (InvoiceAmountReconciliationService::isCalendarBillingMonth($period)) {
+                return $period;
+            }
+        }
+
+        return null;
+    }
+
     /**
      * The lessons an invoice covers: what its payment slip lists. Monthly
      * course: the billing period's lessons (plus upcoming ones once the amount
@@ -575,7 +586,7 @@ class MonthlyBillingService
      * @param  array<string,mixed>  $projection  InvoiceAmountReconciliationService::resolve()
      * @return list<array<string,mixed>>
      */
-    public function invoiceCoveredSessions(Invoice $invoice, array $projection): array
+    public function invoiceCoveredSessions(Invoice $invoice, array $projection, ?StudentClass $coverageCourse = null): array
     {
         $studentClassIds = $invoice->loadMissing('items')->getRelationValue('items')
             ->pluck('StudentClassID')
@@ -588,13 +599,18 @@ class MonthlyBillingService
             $studentClassIds[] = (int) $invoice->StudentClassID;
             $studentClassIds = array_values(array_unique($studentClassIds));
         }
-        $monthlyCourse = $invoice->getRelationValue('studentClass');
-        if ($monthlyCourse instanceof StudentClass && $monthlyCourse->getAttribute('ScheduleMode') === 'date' && $projection['billing_period']) {
+        $monthlyCourse = $coverageCourse ?? $invoice->getRelationValue('studentClass');
+        if ($monthlyCourse instanceof StudentClass && $monthlyCourse->getAttribute('ScheduleMode') === 'date') {
             [$serviceStart, $serviceEnd] = $this->serviceRangeForCourse($invoice, (int) $monthlyCourse->getKey());
+            $period = $this->invoiceSlipBillingPeriod($invoice, $projection['billing_period'])
+                ?? ($serviceStart !== null ? substr($serviceStart, 0, 7) : null);
+            if ($period === null) {
+                return [];
+            }
 
             return $this->slipSessionDetailsForPeriod(
                 $monthlyCourse,
-                $projection['billing_period'],
+                $period,
                 $serviceStart,
                 $serviceEnd,
                 // A fixed amount (never repriced from held lessons: paid, partly
