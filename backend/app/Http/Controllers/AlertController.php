@@ -317,9 +317,14 @@ class AlertController extends Controller
         // via the monthly rows, where heading an open package month bill lifts the package-member exclusion); this row disappears.
         $owedPkgMonths = \App\Services\Billing\PackageMonthBill::owedMonths($studentIds?->all());
         $owedPkgs = CoursePackage::query()->with('student')->whereIn('id', $owedPkgMonths->pluck('package_id')->unique()->all())->get()->keyBy('id');
+        // One session read for every offered month (Sentry #5061 family): the quotes below price from the preloaded lessons.
+        $packageMonthBill = new \App\Services\Billing\PackageMonthBill($this->monthlyBilling, app(\App\Services\Billing\InvoiceIssuer::class));
+        if ($owedPkgs->isNotEmpty()) {
+            $this->monthlyBilling->preloadSessions(StudentClass::query()->whereIn('PackageID', $owedPkgs->keys()->all())->pluck('ID')->all());
+        }
         foreach ($owedPkgMonths as $owed) {
             $pkg = $owedPkgs->get((int) $owed->package_id);
-            $quote = $pkg ? app(\App\Services\Billing\PackageMonthBill::class)->quote($pkg, (string) $owed->ym) : ['total' => 0, 'lines' => []];
+            $quote = $pkg ? $packageMonthBill->quote($pkg, (string) $owed->ym, false) : ['total' => 0, 'lines' => []];
             if ($quote['total'] <= 0) {
                 continue;
             }
@@ -339,6 +344,7 @@ class AlertController extends Controller
                 'newer_course_remaining' => null, 'newer_course_start_date' => null,
             ]);
         }
+        $this->monthlyBilling->forgetPreloadedSessions();
 
         $countPkgAlerts = $countPkgs->map(function (CoursePackage $pkg) use (
             $countPkgAnchorById,

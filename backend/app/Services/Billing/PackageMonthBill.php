@@ -38,7 +38,7 @@ final class PackageMonthBill
      *
      * @return array{total: int, anchor_id: int|null, lines: list<array{StudentClassID: int, Description: string, Amount: int, PeriodStart: string, PeriodEnd: string, sessions: int, details: list<array<string, mixed>>}>}
      */
-    public function quote(CoursePackage $package, string $period): array
+    public function quote(CoursePackage $package, string $period, bool $withLessons = true): array
     {
         $month = Carbon::createFromFormat('!Y-m', $period);
         [$monthStart, $monthEnd] = [$month->copy()->startOfMonth()->toDateString(), $month->copy()->endOfMonth()->toDateString()];
@@ -59,7 +59,7 @@ final class PackageMonthBill
                 'PeriodStart' => min($start, $monthEnd),
                 'PeriodEnd' => $contractEnd !== '' ? max(min($monthEnd, $contractEnd), min($start, $monthEnd)) : $monthEnd,
                 'sessions' => (int) $summary['period_sessions'],
-                'details' => $this->billing->billableSessionDetailsForPeriod($member, $period),
+                'details' => $withLessons ? $this->billing->billableSessionDetailsForPeriod($member, $period) : [], // the list only needs the amount
             ];
             // The anchor's own line must lie inside its contract dates (the period engine checks that), so prefer a dated member.
             if ($anchor === null && $contractEnd !== '' && $contractEnd >= $monthEnd) {
