@@ -9,15 +9,17 @@ const scheduleSource = readFileSync(resolve(here, '../parent/ParentScheduleTab.v
 const billingSource = readFileSync(resolve(here, '../parent/ParentBillingTab.vue'), 'utf8');
 const learningRecordsSource = readFileSync(resolve(here, '../parent/ParentLearningRecordsCard.vue'), 'utf8');
 const learningExtrasSource = readFileSync(resolve(here, '../parent/ParentLearningExtras.vue'), 'utf8');
-const allSources = `${source}\n${scheduleSource}\n${billingSource}\n${learningRecordsSource}\n${learningExtrasSource}`;
+const loginSource = readFileSync(resolve(here, '../parent/ParentLoginCard.vue'), 'utf8');
+const settingsSource = readFileSync(resolve(here, '../parent/ParentSettingsTab.vue'), 'utf8');
+const allSources = `${source}\n${scheduleSource}\n${billingSource}\n${learningRecordsSource}\n${learningExtrasSource}\n${loginSource}\n${settingsSource}`;
 
 describe('parent portal navigation accessibility contract', () => {
   it('associates login labels with their controls and exposes errors', () => {
-    expect(source).toMatch(/<label for="parent-login-name">/);
-    expect(source).toMatch(/<input id="parent-login-name"[^>]*v-model="loginForm\.Name"/);
-    expect(source).toMatch(/<label for="parent-login-phone">/);
-    expect(source).toMatch(/<input id="parent-login-phone"[^>]*v-model="loginForm\.Phone"/);
-    expect(source).toMatch(/<p class="pp-error" v-if="loginError" role="alert">/);
+    expect(loginSource).toMatch(/<Label for="parent-login-name"/);
+    expect(loginSource).toMatch(/id="parent-login-name"/);
+    expect(loginSource).toMatch(/<Label for="parent-login-phone"/);
+    expect(loginSource).toMatch(/id="parent-login-phone"/);
+    expect(loginSource).toMatch(/class="pp-error[^"]*"[^>]*role="alert"/);
   });
 
   it('exposes the primary tabs and their panels as a connected tablist', () => {
@@ -46,7 +48,7 @@ describe('parent portal navigation accessibility contract', () => {
     expect(source).toMatch(/@keydown="onParentTabKeydown\(\$event, 'learning'\)"/);
     expect(source).toMatch(/\['ArrowRight', 'ArrowLeft', 'Home', 'End'\]/);
     expect(source).toMatch(/document\.getElementById\(`parent-tab-\$\{nextTab\}`\)\?\.focus\(\)/);
-    expect(source).toMatch(/<button type="button" class="pp-btn pp-btn-primary" @click="login"/);
+    expect(loginSource).toContain("@click=\"emit('login')\"");
   });
 
   it('keeps parent actions aligned with capability and recovery contracts', () => {
@@ -98,8 +100,9 @@ describe('parent portal navigation accessibility contract', () => {
 
   it('keeps the ⚙ settings entry, logout and plain-language labels', () => {
     expect(source).toContain('aria-label="設定"');
-    expect(source).toMatch(/id="parent-panel-settings"[^>]*aria-label="設定"/);
-    expect(source).toContain('@click="logout">登出</button>');
+    expect(settingsSource).toMatch(/id="parent-panel-settings"[^>]*aria-label="設定"/);
+    expect(settingsSource).toContain("@click=\"emit('logout')\"");
+    expect(settingsSource).toContain('>登出</Button>');
     expect(source).toContain('const statusLabel = lessonStatusLabel;');
   });
 });
