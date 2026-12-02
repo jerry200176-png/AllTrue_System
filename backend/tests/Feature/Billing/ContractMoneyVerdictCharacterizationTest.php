@@ -142,7 +142,7 @@ class ContractMoneyVerdictCharacterizationTest extends TestCase
             'recon' => '10000/4000/6000',
         ],
         'ended_monthly_no_invoice' => [
-            'resolver' => 'unbilled/6000/0/6000/none',
+            'resolver' => 'unbilled/3000/0/3000/none', // in-app #635: 2 held lessons x 1500, not the planned Charge
             'payable' => 'unbilled/null/null',
             'alert' => 'unpaid/6000',
             'guard' => 'allow',
