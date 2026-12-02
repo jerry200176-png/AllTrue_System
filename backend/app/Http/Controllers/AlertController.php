@@ -962,13 +962,14 @@ class AlertController extends Controller
                 ->orderByDesc('id')
                 ->first())
             : null;
-        $openBillingPeriod = preg_match('/^\d{4}-\d{2}$/', $payablePeriod)
-            ? $payablePeriod
-            : ($openInvoice ? $openInvoice->getAttribute('billing_period') : null);
+        $invoiceProjection = $payableInvoice
+            ? $this->invoiceAmounts->resolve($payableInvoice->setRelation('studentClass', $sc), $sc)
+            : null;
+        $openBillingPeriod = $openInvoice
+            ? $this->monthlyBilling->invoiceSlipBillingPeriod($openInvoice, $invoiceProjection['billing_period'] ?? $payablePeriod)
+            : null;
         $billingPeriod = $mode === 'date'
-            ? (preg_match('/^\d{4}-\d{2}$/', (string) ($openBillingPeriod ?? ''))
-                ? (string) $openBillingPeriod
-                : $this->monthlyBilling->collectionPeriodFor($sc, $today)) // in-app #432: oldest unbilled month first
+            ? ($openBillingPeriod ?? $this->monthlyBilling->collectionPeriodFor($sc, $today)) // in-app #432: oldest unbilled month first
             : null;
         $billing = $mode === 'date'
             ? $this->monthlyBilling->summarizePeriod($sc, $billingPeriod)
@@ -980,9 +981,6 @@ class AlertController extends Controller
                 'period_end' => null,
                 'source' => 'stored_charge_count_mode',
             ];
-        $invoiceProjection = $payableInvoice
-            ? $this->invoiceAmounts->resolve($payableInvoice->setRelation('studentClass', $sc), $sc)
-            : null;
         $wholeInvoiceTotal = $invoiceProjection !== null && !$invoiceProjection['repriceable'];
         if ($invoiceProjection !== null) {
             $payable['payable_amount'] = $invoiceProjection['total_amount'];
@@ -1074,7 +1072,7 @@ class AlertController extends Controller
             'days_until_settlement' => $daysUntilSettlement,
             'note'             => $sc->Memo ?? '',
             'sessions' => match (true) {
-                ($invoiceProjection['billing_period'] ?? null) !== null => $this->monthlyBilling->invoiceCoveredSessions($payableInvoice, $invoiceProjection),
+                $invoiceProjection !== null => $this->monthlyBilling->invoiceCoveredSessions($payableInvoice, $invoiceProjection),
                 $mode === 'date' => $this->monthlyBilling->slipSessionDetailsForPeriod($sc, $billingPeriod, $priceFrom, $priceTo),
                 default => ClassSession::sessionsForPaymentSlip([$studentClassId], $billing['period_start'], $billing['period_end']),
             },

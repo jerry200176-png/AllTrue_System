@@ -729,7 +729,7 @@ class BillingController extends Controller
             'issue_date'   => $invoice->IssueDate,
             'due_date'     => $invoice->DueDate,
             'whole_invoice_total' => $wholeInvoiceTotal,
-            'billing_period' => $projection['billing_period'],
+            'billing_period' => $this->monthlyBilling->invoiceSlipBillingPeriod($invoice, $projection['billing_period']),
             'amount_pending_confirmation' => $amountPending,
             'total_amount' => $amountPending ? null : $totalAmount,
             'stored_total_amount' => $amountPending ? null : $projection['stored_total_amount'],

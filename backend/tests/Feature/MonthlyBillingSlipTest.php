@@ -783,9 +783,9 @@ class MonthlyBillingSlipTest extends TestCase
     {
         Carbon::setTestNow(Carbon::parse('2026-11-20 09:00:00', 'Asia/Taipei'));
         $token = $this->createDirectorToken('director-fixed-invalid-month@example.com');
-        [$student, $course] = $this->makeMonthlyCourse('帳單月份無效的月結課', '2026-11-01', '2026-11-30');
+        [$student, $course] = $this->makeMonthlyCourse('帳單月份無效的月結課', '2026-10-01', '2026-11-30');
         [, $otherCourse] = $this->makeMonthlyCourse('不同學籍的月結課', '2026-11-01', '2026-11-30');
-        foreach ([[$course, '2026-11-08'], [$otherCourse, '2026-11-09']] as [$lessonCourse, $date]) {
+        foreach ([[$course, '2026-10-31'], [$course, '2026-11-08'], [$otherCourse, '2026-11-09']] as [$lessonCourse, $date]) {
             ClassSession::create([
                 'StudentClassID' => $lessonCourse->ID, 'SessionDate' => $date,
                 'StartTime' => '18:00', 'EndTime' => '20:00', 'Status' => 'attended',
@@ -796,7 +796,7 @@ class MonthlyBillingSlipTest extends TestCase
             'DueDate' => '2026-11-30', 'TotalAmount' => 2500, 'PaidAmount' => 0,
             'Status' => 'unpaid', 'billing_period' => 'legacy',
         ]);
-        InvoiceItem::create([
+        $item = InvoiceItem::create([
             'InvoiceID' => $invoice->id, 'StudentClassID' => $otherCourse->ID, 'Description' => '舊帳單明細',
             'Amount' => 2500,
         ]);
@@ -805,6 +805,17 @@ class MonthlyBillingSlipTest extends TestCase
             ->getJson("/api/v1/alerts/tuition-slip/{$course->ID}")
             ->assertOk()
             ->assertJsonPath('sessions.*.date', ['2026-11-08']);
+
+        // A bounded item identifies the cycle even when the invoice's month is malformed.
+        $item->update(['StudentClassID' => $course->ID, 'PeriodStart' => '2026-10-30', 'PeriodEnd' => '2026-11-02']);
+        $this->getJson("/api/v1/alerts/tuition-slip/{$course->ID}")
+            ->assertOk()
+            ->assertJsonPath('billing_period_start', '2026-10-30')
+            ->assertJsonPath('billing_period_end', '2026-11-02')
+            ->assertJsonPath('sessions.*.date', ['2026-10-31']);
+        $this->getJson("/api/v1/invoices/{$invoice->id}/slip-data")
+            ->assertOk()
+            ->assertJsonPath('sessions.*.date', ['2026-10-31']);
     }
 
     public function test_monthly_split_cross_month_and_missing_rate_invoices_keep_their_amount(): void
