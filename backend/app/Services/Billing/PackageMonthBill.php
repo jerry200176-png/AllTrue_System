@@ -2,6 +2,7 @@
 
 namespace App\Services\Billing;
 
+use App\Models\ClassSession;
 use App\Models\CoursePackage;
 use App\Models\Invoice;
 use App\Models\Student;
@@ -90,6 +91,10 @@ final class PackageMonthBill
         if (!preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $period)) {
             return ['code' => 'invalid_period', 'message' => '月份格式不正確。'];
         }
+        // Bills carry their month only from 2026-08; an older month cannot be checked against what was already billed.
+        if ($period < '2026-08') {
+            return ['code' => 'month_too_old', 'message' => '2026 年 8 月以前的月份不能開整包帳單，請回報給總部處理。'];
+        }
         if ($period >= Carbon::now('Asia/Taipei')->format('Y-m')) {
             return ['code' => 'month_not_finished', 'message' => '這個月還沒結束，月份結束後才能開整包帳單。'];
         }
@@ -105,10 +110,27 @@ final class PackageMonthBill
             if ($existing = $this->find($locked, $period, true)) {
                 return ['invoice' => $existing, 'created' => false];
             }
-            // "Already billed" = a live bill for that month heading a member OR naming one on a line.
-            $billed = Invoice::query()->notVoided()->where('billing_period', $period)
+            $month = Carbon::createFromFormat('!Y-m', $period);
+            [$from, $to] = [$month->copy()->startOfMonth()->toDateString(), $month->copy()->endOfMonth()->toDateString()];
+            // "Already billed" = a live bill heading a member OR naming one on a line, that is labelled with the month or
+            // whose dated line for a member overlaps it (a bill labelled with the next month can cover late-month lessons).
+            $billed = Invoice::query()->notVoided()
                 ->where(fn ($q) => $q->whereIn('StudentClassID', $memberIds)
-                    ->orWhereHas('items', fn ($items) => $items->whereIn('StudentClassID', $memberIds)))->lockForUpdate()->exists();
+                    ->orWhereHas('items', fn ($items) => $items->whereIn('StudentClassID', $memberIds)))
+                ->where(fn ($q) => $q->where('billing_period', $period)
+                    ->orWhereHas('items', fn ($items) => $items->whereIn('StudentClassID', $memberIds)
+                        ->whereDate('PeriodStart', '<=', $to)->whereDate('PeriodEnd', '>=', $from)))
+                ->lockForUpdate()->exists();
+            // A taught lesson outside its contract dates is never priced by a month (in-app #607 / #4765): fix the dates first.
+            $outside = ClassSession::query()->join('StudentClass as sc', 'sc.ID', '=', 'ClassSession.StudentClassID')
+                ->whereIn('sc.ID', $memberIds)->whereBetween('ClassSession.SessionDate', [$from, $to])
+                ->whereIn('ClassSession.Status', MonthlyBillingService::BILLABLE_STATUSES)
+                ->where(fn ($q) => $q->whereColumn('ClassSession.SessionDate', '<', 'sc.StartDate')
+                    ->orWhere(fn ($e) => $e->whereNotNull('sc.EndDate')->whereColumn('ClassSession.SessionDate', '>', 'sc.EndDate')))
+                ->exists();
+            if ($outside) {
+                return ['code' => 'lessons_outside_contract', 'message' => '這個月有已上課的堂次排在合約日期外，請先到課程把日期改正，再開整包帳單。'];
+            }
             if ($billed) {
                 return ['code' => 'package_month_partly_billed', 'message' => '這個月已經有成員課程開過帳單，請先到帳務處理那張帳單。'];
             }
@@ -133,7 +155,10 @@ final class PackageMonthBill
     /** Monthly member contracts of the package that belong to the package's own student. */
     private function members(CoursePackage $package)
     {
+        // A refunded / waived member is closed for money (a bill line on it is refused), so it is never part of a package bill.
         return StudentClass::query()->where('PackageID', $package->id)->where('StudentID', $package->student_id)
-            ->where('ScheduleMode', 'date')->orderBy('ID');
+            ->where('ScheduleMode', 'date')
+            ->where(fn ($q) => $q->whereNull('closed_reason')->orWhereNotIn('closed_reason', StudentClass::TERMINAL_MONEY_CLOSURES))
+            ->orderBy('ID');
     }
 }

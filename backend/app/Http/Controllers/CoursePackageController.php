@@ -801,7 +801,9 @@ class CoursePackageController extends Controller
         }
         if ($role !== 'super_admin') {
             $campusIds = array_map('intval', (array) $request->attributes->get('auth_campus_ids', []));
-            if (!in_array((int) $pkg->campus_id, $campusIds, true)) {
+            // Y10: the package's campus and the student's current campus (collection itself checks the student's).
+            $studentCampus = (int) \App\Models\Student::query()->whereKey($pkg->student_id)->value('CampusID');
+            if (!in_array((int) $pkg->campus_id, $campusIds, true) || !in_array($studentCampus, $campusIds, true)) {
                 return response()->json(['message' => 'Forbidden'], 403);
             }
         }

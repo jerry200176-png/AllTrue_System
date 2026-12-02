@@ -265,7 +265,9 @@ class BillingPayableResolver
             // #5866: this member's months are collected on its package's month bills (amounts stay at each bill's header course).
             // Settled only when every month it has is on such a bill and each of those bills is covered by payments.
             $billedMonths = $packageMonthBills->pluck('billing_period')->all();
-            $allBilled = collect($monthly['periods'] ?? [])->pluck('billing_period')->diff($billedMonths)->isEmpty();
+            // A taught lesson outside the contract dates is on no bill line, so that member stays in review (in-app #607).
+            $allBilled = ($monthly['periods'] ?? []) !== [] && !in_array('outside_contract_sessions', $monthly['review_reasons'] ?? [], true)
+                && collect($monthly['periods'])->pluck('billing_period')->diff($billedMonths)->isEmpty();
             $owes = $packageMonthBills->contains(fn ($bill) => !(bool) $bill->covered);
 
             return $result($allBilled && !$owes ? 'paid' : 'review_required', 0, 0, 0, [], 'invoice', null);

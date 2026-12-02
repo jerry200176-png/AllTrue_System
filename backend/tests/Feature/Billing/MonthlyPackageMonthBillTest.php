@@ -111,6 +111,26 @@ class MonthlyPackageMonthBillTest extends TestCase
         $this->postJson("/api/v1/course-packages/{$package->id}/month-bill", ['billing_period' => '2026-09'], $headers)
             ->assertStatus(422)->assertJsonPath('code', 'nothing_to_bill');
 
+        $this->postJson("/api/v1/course-packages/{$package->id}/month-bill", ['billing_period' => '2026-07'], $headers)
+            ->assertStatus(422)->assertJsonPath('code', 'month_too_old');
+
+        // A taught lesson before the member's contract start is on no bill line: fix the dates first.
+        $early = ClassSession::create(['StudentClassID' => $b->ID, 'SessionDate' => '2026-10-02', 'StartTime' => '18:00', 'EndTime' => '20:00', 'Status' => 'attended']);
+        $b->update(['StartDate' => '2026-10-05']);
+        $this->postJson("/api/v1/course-packages/{$package->id}/month-bill", ['billing_period' => '2026-10'], $headers)
+            ->assertStatus(422)->assertJsonPath('code', 'lessons_outside_contract');
+        $early->delete();
+
+        // A bill labelled with the NEXT month whose dated line covers late-October lessons of a member also blocks it.
+        $next = Invoice::create(['StudentID' => $a->StudentID, 'StudentClassID' => $a->ID, 'IssueDate' => '2026-11-01', 'billing_period' => '2026-11',
+            'TotalAmount' => 1650, 'PaidAmount' => 0, 'Status' => 'unpaid']);
+        $line = InvoiceItem::create(['InvoiceID' => $next->id, 'StudentClassID' => $a->ID, 'Description' => 'x', 'Amount' => 1650,
+            'PeriodStart' => '2026-10-25', 'PeriodEnd' => '2026-11-24']);
+        $this->postJson("/api/v1/course-packages/{$package->id}/month-bill", ['billing_period' => '2026-10'], $headers)
+            ->assertStatus(422)->assertJsonPath('code', 'package_month_partly_billed');
+        $line->delete();
+        $next->delete();
+
         // A member that already has its own live bill for the month (as a line on another bill) blocks the package bill.
         $other = Invoice::create(['StudentID' => $a->StudentID, 'StudentClassID' => null, 'IssueDate' => '2026-11-01', 'billing_period' => '2026-10',
             'TotalAmount' => 1650, 'PaidAmount' => 0, 'Status' => 'unpaid']);
