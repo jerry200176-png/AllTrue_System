@@ -1,8 +1,18 @@
 import { ref, computed, watch, onUnmounted } from 'vue';
-import { authedFetchRetry401 } from '../lib/authedFetch';
+import { authedFetch, getAccessToken } from '../lib/authedFetch';
 import { buildEditTeacherOptions } from '../lib/courseTeacherOptions.js';
 
 export const CAMPUS_PARTNERS_UPDATED_EVENT = 'campus-partners-updated';
+
+async function defaultFetchWithRetry(url, init = {}) {
+  const token = await getAccessToken();
+  if (!token) return null;
+  const res = await authedFetch(url, init, token);
+  if (res?.status !== 401) return res;
+  const refreshed = await getAccessToken();
+  if (!refreshed) return res;
+  return authedFetch(url, init, refreshed);
+}
 
 export function notifyCampusPartnersUpdated() {
   if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
@@ -15,7 +25,7 @@ export function notifyCampusPartnersUpdated() {
  * Clears immediately when branchId changes to prevent cross-branch leakage, but
  * preserves current options during same-branch background refreshes (no flicker).
  */
-export function usePartnerCampuses(getBranchId, { fetchFn = authedFetchRetry401, enabled = null } = {}) {
+export function usePartnerCampuses(getBranchId, { fetchFn = defaultFetchWithRetry, enabled = null } = {}) {
   const partnerCampuses = ref([]);
   const currentBranchName = ref('');
   let reqSeq = 0;
@@ -98,7 +108,7 @@ export function useTeachingCampusEditPickers({
   currentBranchName,
   baseTeachers,
   baseRooms,
-  fetchFn = authedFetchRetry401,
+  fetchFn = defaultFetchWithRetry,
 }) {
   const partnerEditTeachers = ref([]);
   const partnerEditRooms = ref([]);
@@ -166,6 +176,7 @@ export function useTeachingCampusEditPickers({
         if (reqId !== partnerPickerReqId) return;
         const tList = tRes?.ok ? await tRes.json().catch(() => []) : [];
         const rList = rRes?.ok ? await rRes.json().catch(() => []) : [];
+        if (reqId !== partnerPickerReqId) return;
         partnerEditTeachers.value = (Array.isArray(tList) ? tList : []).map((t) => ({
           id: t.id,
           username: t.name || t.username || `老師 #${t.id}`,

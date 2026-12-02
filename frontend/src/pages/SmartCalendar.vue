@@ -700,7 +700,7 @@ const emit = defineEmits(['clear-initial-teacher', 'clear-initial-intent', 'clea
 const isTeacher = computed(() => props.userRole === 'teacher');
 const { partnerCampuses, currentBranchName, loadPartnerCampuses } = usePartnerCampuses(
   () => props.branchId,
-  { enabled: () => !isTeacher.value },
+  { enabled: () => isDirectorRole(props.userRole) },
 );
 const viewTabs = computed(() => [
   { value: 'week', label: '課表', id: 'calendar-tab-week', controls: 'calendar-panel-week' },

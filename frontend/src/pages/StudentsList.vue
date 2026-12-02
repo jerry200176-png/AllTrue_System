@@ -800,7 +800,7 @@
         <CourseEditStatus :course="editingCourseRaw" :dirty="courseFormDirty" :error="courseEditError" :blocked-reason="courseEditBlockedReason" />
         <DialogFooter :class="STUDENT_TOOL_FOOTER">
           <Button type="button" variant="outline" :class="control.row" :disabled="courseEditSaving" @click="closeCourseModal">取消</Button>
-          <Button type="button" :class="control.row" :disabled="courseEditSaving || partnerEditLoading || editFormRef?.hasErrors" @click="submitCourse">
+          <Button type="button" :class="control.row" :disabled="courseEditSaving || editFormRef?.hasErrors" @click="submitCourse">
             <Loader2 v-if="courseEditSaving" class="tw:animate-spin tw:motion-reduce:animate-none" aria-hidden="true" />
             {{ courseEditSaving ? '儲存中…' : '儲存' }}
           </Button>
