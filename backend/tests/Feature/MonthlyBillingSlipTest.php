@@ -637,6 +637,61 @@ class MonthlyBillingSlipTest extends TestCase
             ->assertJsonPath('sessions.*.date', $dates);
     }
 
+    public function test_fixed_monthly_slips_keep_the_same_amount_and_dates_across_entry_points(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-12-02 09:00:00', 'Asia/Taipei'));
+        $token = $this->createDirectorToken('director-fixed-slip-property@example.com');
+        [$student, $course] = $this->makeMonthlyCourse('固定金額跨月繳費單', '2026-10-29', '2026-11-30');
+        $dates = ['2026-10-30', '2026-11-10', '2026-11-13', '2026-11-20'];
+        foreach ($dates as $date) {
+            ClassSession::create([
+                'StudentClassID' => $course->ID, 'SessionDate' => $date,
+                'StartTime' => '18:00', 'EndTime' => '20:00', 'Status' => 'attended',
+            ]);
+        }
+        $invoice = Invoice::create([
+            'StudentID' => $student->id, 'StudentClassID' => $course->ID, 'IssueDate' => '2026-11-01',
+            'DueDate' => '2026-11-30', 'TotalAmount' => 10000, 'PaidAmount' => 0,
+            'Status' => 'unpaid', 'billing_period' => '2026-11',
+        ]);
+        $item = InvoiceItem::create([
+            'InvoiceID' => $invoice->id, 'StudentClassID' => $course->ID, 'Description' => '月結費用',
+            'Amount' => 10000, 'PeriodStart' => '2026-10-31', 'PeriodEnd' => '2026-11-30',
+        ]);
+        $this->withHeaders(['Authorization' => "Bearer {$token}", 'Accept' => 'application/json']);
+
+        $this->seed = (int) (getenv('ERIS_SEED') ?: 5866);
+        $this->limitTo(24)
+            ->forAll(Generators::choose(2500, 25000), Generators::choose(29, 31), Generators::choose(9, 30))
+            ->then(function (int $amount, int $startDay, int $endDay) use ($course, $invoice, $item, $dates): void {
+                $start = sprintf('2026-10-%02d', $startDay);
+                $end = sprintf('2026-11-%02d', $endDay);
+                $covered = array_values(array_filter($dates, fn (string $date) => $date >= $start && $date <= $end));
+                $invoice->update(['TotalAmount' => $amount]);
+                $item->update(['Amount' => $amount, 'PeriodStart' => $start, 'PeriodEnd' => $end]);
+
+                $this->getJson("/api/v1/invoices/{$invoice->id}/slip-data")
+                    ->assertOk()
+                    ->assertJsonPath('remaining', $amount)
+                    ->assertJsonPath('whole_invoice_total', true)
+                    ->assertJsonPath('items.0.unit_price', null)
+                    ->assertJsonPath('sessions.*.date', $covered);
+
+                $this->getJson("/api/v1/alerts/tuition-slip/{$course->ID}")
+                    ->assertOk()
+                    ->assertJsonPath('payable_outstanding', $amount)
+                    ->assertJsonPath('whole_invoice_total', true)
+                    ->assertJsonPath('billing_period_start', $start)
+                    ->assertJsonPath('billing_period_end', $end)
+                    ->assertJsonPath('period_sessions', null)
+                    ->assertJsonPath('unit_price', null)
+                    ->assertJsonPath('sessions.*.date', $covered);
+
+                $this->assertDatabaseHas('Invoice', ['id' => $invoice->id, 'TotalAmount' => $amount, 'Status' => 'unpaid']);
+                $this->assertDatabaseHas('InvoiceItem', ['id' => $item->id, 'Amount' => $amount, 'PeriodStart' => $start, 'PeriodEnd' => $end]);
+            });
+    }
+
     public function test_tuition_slip_with_two_owing_periods_uses_the_payable_period(): void
     {
         // #3888 review (Codex P1 r4254441859): the slip asks for the payable bill's amount, so its period
