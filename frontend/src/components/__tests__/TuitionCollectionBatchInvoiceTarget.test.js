@@ -55,7 +55,7 @@ async function captureBatch({ row: r }) {
   });
   const wrapper = mount(TuitionCollectionPage, {
     props: { branchId: 1, initialTab: 'unpaid' },
-    global: { stubs: { MonthlyBillingReview: true, MonthlyDraftsPanel: true, PaymentSlipModal: true, ReceiptModal: true, AccountingLedgerModal: true, teleport: true } },
+    global: { stubs: { MonthlyBillingReview: true, MonthlyDraftsPanel: true, PaymentSlipModal: true, ReceiptModal: true, AccountingLedgerModal: true, DialogPortal: { template: '<div><slot /></div>' }, teleport: true } },
   });
   await flushPromises();
   // F-5: the batch starts from the student list; the 回報 fields live in the 送出前確認 dialog.

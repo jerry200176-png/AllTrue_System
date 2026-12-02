@@ -513,93 +513,94 @@
     </section>
 
     <!-- Modals -->
-    <Transition name="fade">
-      <div v-if="batchPreviewOpen" class="tc-overlay" @click.self="closeBatchPreview">
-        <div
-          class="tc-dialog tc-dialog--batch-preview"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="batch-preview-title"
-          aria-describedby="batch-preview-description"
-        >
-          <div class="tc-dialog-header">
-            <div>
-              <h3 id="batch-preview-title" class="tc-dialog-title" style="margin-bottom:2px">
-                <span class="material-symbols-outlined" style="font-size:22px;color:var(--ds-primary-text)">fact_check</span>
-                送出前確認
-              </h3>
-              <p id="batch-preview-description" class="tc-dialog-desc">
-                {{ batchPreviewMode === 'confirm' ? '確認後算「已收」。' : '請先核對本批次資料；送出後先列為待確認入帳，不會直接算已收。' }}
-              </p>
-            </div>
-            <button class="tc-dialog-close" type="button" aria-label="關閉確認視窗" @click="closeBatchPreview" :disabled="batchBusy">
-              <span class="material-symbols-outlined">close</span>
-            </button>
-          </div>
+    <Dialog :open="batchPreviewOpen" @update:open="(v) => { if (!v && !batchBusy) closeBatchPreview(); }">
+      <DialogContent
+        v-if="batchPreviewOpen"
+        role="dialog"
+        aria-modal="true"
+        data-testid="tc-batch-preview-dialog"
+        class="tw:flex tw:max-h-[90dvh] tw:flex-col tw:gap-4 tw:sm:max-w-xl"
+      >
+        <DialogHeader>
+          <DialogTitle class="tw:text-tpl-list tw:font-bold">送出前確認</DialogTitle>
+          <DialogDescription class="tw:text-tpl-caption tw:text-tpl-secondary">
+            {{ batchPreviewMode === 'confirm' ? '確認後算「已收」。' : '請先核對本批次資料；送出後先列為待確認入帳，不會直接算已收。' }}
+          </DialogDescription>
+        </DialogHeader>
 
-          <div class="tc-batch-preview-summary" aria-label="批次摘要">
-            <div><strong>{{ batchPreviewRows.length }}</strong><span>筆課程</span></div>
-            <div><strong>{{ formatCurrency(batchPreviewTotal) }}</strong><span>{{ batchPreviewMode === 'confirm' ? '待確認金額' : '回報金額' }}</span></div>
-            <div v-if="batchPreviewMode === 'report'"><strong>{{ batchForm.payment_method === 'transfer' ? '匯款' : '現金' }}</strong><span>付款方式</span></div>
+        <div class="tw:grid tw:grid-cols-2 tw:gap-2 tw:rounded-2xl tw:bg-muted tw:p-3.5 tw:sm:grid-cols-3" aria-label="批次摘要">
+          <div class="tw:flex tw:flex-col">
+            <span class="tw:text-tpl-caption tw:text-tpl-secondary">筆課程</span>
+            <strong class="tw:text-tpl-list tw:font-bold tw:tabular-nums tw:text-foreground">{{ batchPreviewRows.length }}</strong>
           </div>
-
-          <!-- F-5a2: the 回報 fields live here now (they used to be in the table's batch bar). -->
-          <div v-if="batchPreviewMode === 'report'" class="tc-batch-bar" data-testid="batch-report-fields">
-            <label class="tc-batch-field">
-              繳費日
-              <input v-model="batchForm.payment_date" type="date" :max="todayYmd" />
-            </label>
-            <label class="tc-batch-field">
-              方式
-              <select v-model="batchForm.payment_method">
-                <option value="transfer">匯款</option>
-                <option value="cash">現金</option>
-              </select>
-            </label>
-            <label class="tc-batch-field tc-batch-note">
-              備註
-              <input v-model="batchForm.note" type="text" maxlength="500" placeholder="選填" />
-            </label>
+          <div class="tw:flex tw:flex-col">
+            <span class="tw:text-tpl-caption tw:text-tpl-secondary">{{ batchPreviewMode === 'confirm' ? '待確認金額' : '回報金額' }}</span>
+            <strong class="tw:text-tpl-list tw:font-bold tw:tabular-nums tw:text-foreground">{{ formatCurrency(batchPreviewTotal) }}</strong>
           </div>
-
-          <div class="tc-batch-preview-list" role="list" aria-label="選取的課程">
-            <div v-for="row in batchPreviewRows" :key="row.id" class="tc-batch-preview-row" role="listitem">
-              <div>
-                <strong>{{ row.student_name }}</strong>
-                <span>{{ row.subject }}<template v-if="row.course_start_date || row.course_end_date"> · {{ row.course_start_date || '—' }} ~ {{ row.course_end_date || '—' }}</template></span>
-                <input
-                  v-if="batchPreviewMode === 'report' && batchForm.payment_method === 'transfer'"
-                  v-model="batchLast5ById[row.id]"
-                  class="tc-last5-input"
-                  type="text"
-                  inputmode="numeric"
-                  maxlength="5"
-                  placeholder="後5碼"
-                  :aria-label="`${row.student_name} 匯款帳號後5碼`"
-                />
-              </div>
-              <div class="tc-batch-preview-row__amount">
-                <span class="status-tag" :class="statusClass(row)" :title="legacyPaidOnly(row) ? LEGACY_FLAG_UNVERIFIED_HELP : undefined">{{ statusLabel(row) }}</span>
-                <strong>{{ formatCurrency(row.payable_outstanding ?? row.payable_amount ?? 0) }}</strong>
-              </div>
-            </div>
-          </div>
-
-          <div class="tc-batch-preview-note" role="note">
-            <span class="material-symbols-outlined" aria-hidden="true">info</span>
-            <span>{{ batchPreviewMode === 'confirm' ? '只處理上面這幾筆。確認後算「已收」。' : '只會處理上方未繳／繳了一部分的課程；取消後可重新選取。' }}</span>
-          </div>
-
-          <div class="tc-dialog-btns">
-            <button class="tc-btn tc-btn--ghost" type="button" @click="closeBatchPreview" :disabled="batchBusy">返回修改</button>
-            <button class="tc-btn tc-btn--confirm" type="button" @click="confirmBatchPreview" :disabled="batchBusy || (batchPreviewMode === 'report' && !batchForm.payment_date)">
-              <span v-if="batchBusy" class="material-symbols-outlined spin" style="font-size:15px">progress_activity</span>
-              {{ batchPreviewMode === 'confirm' ? '確認入帳' : '確認送出回報' }}
-            </button>
+          <div v-if="batchPreviewMode === 'report'" class="tw:flex tw:flex-col">
+            <span class="tw:text-tpl-caption tw:text-tpl-secondary">付款方式</span>
+            <strong class="tw:text-tpl-list tw:font-bold tw:text-foreground">{{ batchForm.payment_method === 'transfer' ? '匯款' : '現金' }}</strong>
           </div>
         </div>
-      </div>
-    </Transition>
+
+        <!-- F-5a2: the 回報 fields live here now (they used to be in the table's batch bar). -->
+        <div v-if="batchPreviewMode === 'report'" class="tw:grid tw:grid-cols-1 tw:gap-2.5 tw:sm:grid-cols-3" data-testid="batch-report-fields">
+          <label class="tw:flex tw:flex-col tw:gap-1 tw:text-tpl-caption tw:font-medium tw:text-tpl-secondary">
+            繳費日
+            <input v-model="batchForm.payment_date" type="date" :max="todayYmd" class="tw:h-11 tw:rounded-xl tw:border tw:border-border tw:bg-card tw:px-3 tw:text-tpl-body tw:text-foreground tw:outline-none tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50" />
+          </label>
+          <label class="tw:flex tw:flex-col tw:gap-1 tw:text-tpl-caption tw:font-medium tw:text-tpl-secondary">
+            方式
+            <select v-model="batchForm.payment_method" class="tw:h-11 tw:rounded-xl tw:border tw:border-border tw:bg-card tw:px-3 tw:text-tpl-body tw:text-foreground tw:outline-none tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50">
+              <option value="transfer">匯款</option>
+              <option value="cash">現金</option>
+            </select>
+          </label>
+          <label class="tw:flex tw:flex-col tw:gap-1 tw:text-tpl-caption tw:font-medium tw:text-tpl-secondary">
+            備註
+            <input v-model="batchForm.note" type="text" maxlength="500" placeholder="選填" class="tw:h-11 tw:rounded-xl tw:border tw:border-border tw:bg-card tw:px-3 tw:text-tpl-body tw:text-foreground tw:outline-none tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50" />
+          </label>
+        </div>
+
+        <div class="tw:min-h-0 tw:flex-1 tw:divide-y tw:divide-border tw:overflow-y-auto tw:rounded-2xl tw:border tw:border-border" role="list" aria-label="選取的課程">
+          <div v-for="row in batchPreviewRows" :key="row.id" class="tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-2 tw:px-4 tw:py-3" role="listitem">
+            <div class="tw:flex tw:min-w-0 tw:flex-1 tw:flex-col tw:gap-1">
+              <div class="tw:flex tw:flex-wrap tw:items-center tw:gap-1.5">
+                <strong class="tw:text-tpl-body tw:font-semibold tw:text-foreground">{{ row.student_name }}</strong>
+                <span class="tw:text-tpl-caption tw:text-tpl-secondary">{{ row.subject }}<template v-if="row.course_start_date || row.course_end_date"> · {{ row.course_start_date || '—' }} ~ {{ row.course_end_date || '—' }}</template></span>
+              </div>
+              <input
+                v-if="batchPreviewMode === 'report' && batchForm.payment_method === 'transfer'"
+                v-model="batchLast5ById[row.id]"
+                class="tw:h-11 tw:w-32 tw:rounded-xl tw:border tw:border-border tw:bg-card tw:px-3 tw:text-tpl-caption tw:tabular-nums tw:text-foreground tw:outline-none tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50"
+                type="text"
+                inputmode="numeric"
+                maxlength="5"
+                placeholder="後5碼"
+                :aria-label="`${row.student_name} 匯款帳號後5碼`"
+              />
+            </div>
+            <div class="tw:flex tw:shrink-0 tw:items-center tw:gap-2">
+              <StatusBadge :tone="row.payment_status === 'pending_report' ? 'warning' : 'danger'" :title="legacyPaidOnly(row) ? LEGACY_FLAG_UNVERIFIED_HELP : undefined">{{ statusLabel(row) }}</StatusBadge>
+              <strong class="tw:text-tpl-body tw:font-semibold tw:tabular-nums tw:text-foreground">{{ formatCurrency(row.payable_outstanding ?? row.payable_amount ?? 0) }}</strong>
+            </div>
+          </div>
+        </div>
+
+        <div class="tw:flex tw:items-start tw:gap-2 tw:rounded-2xl tw:bg-[var(--ds-warning-wash)] tw:px-4 tw:py-3 tw:text-tpl-caption tw:text-[var(--ds-warning-text)]" role="note">
+          <Info class="tw:mt-0.5 tw:size-4 tw:shrink-0" :stroke-width="2" aria-hidden="true" />
+          <span>{{ batchPreviewMode === 'confirm' ? '只處理上面這幾筆。確認後算「已收」。' : '只會處理上方未繳／繳了一部分的課程；取消後可重新選取。' }}</span>
+        </div>
+
+        <DialogFooter class="tw:gap-2">
+          <Button variant="outline" :class="[control.row, 'tw:text-foreground']" :disabled="batchBusy" @click="closeBatchPreview">返回修改</Button>
+          <Button :class="control.row" :disabled="batchBusy || (batchPreviewMode === 'report' && !batchForm.payment_date)" @click="confirmBatchPreview">
+            <Loader2 v-if="batchBusy" class="tw:size-4 tw:animate-spin" :stroke-width="2" aria-hidden="true" />
+            {{ batchPreviewMode === 'confirm' ? '確認入帳' : '確認送出回報' }}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
 
     <ReceiptModal
       :show="receiptOpen"
@@ -644,97 +645,92 @@
     <RefundDialog v-if="refundCourseId" :open="Boolean(refundCourseId)" :course-id="refundCourseId" @close="refundCourseId = null" @done="onRefundDone" />
 
     <!-- Void Confirmation Dialog -->
-    <Transition name="fade">
-      <div v-if="voidDialogOpen" class="tc-overlay" @click.self="voidDialogOpen = false">
-        <div class="tc-dialog">
-          <h3 class="tc-dialog-title">
-            <span class="material-symbols-outlined" style="font-size:22px;color:var(--danger)">warning</span>
-            撤銷收款確認
-          </h3>
-          <p class="tc-dialog-desc">撤銷後這筆不算已收，紀錄會保留。用於重複、金額錯、誤確認。</p>
-          <div class="tc-dialog-info" v-if="voidTarget">
-            <span>{{ voidTarget.student_name }} — {{ voidTarget.subject }}</span>
-            <small v-if="voidTarget.receipt_no">
-              {{ humanizeDocumentRef(voidTarget.receipt_no) }} · {{ voidTarget.payment_date || '未記錄日期' }} · {{ formatCurrency(voidTarget.total_amount || voidTarget.reported_amount || 0) }}
-            </small>
-          </div>
-          <label class="tc-dialog-label">撤銷原因（必填）</label>
-          <textarea v-model="voidReason" class="tc-dialog-textarea" placeholder="請輸入撤銷原因…" maxlength="500" rows="3"></textarea>
-          <div class="tc-dialog-charcount">{{ voidReason.length }} / 500</div>
-          <div class="tc-dialog-btns">
-            <button class="tc-btn tc-btn--ghost" @click="voidDialogOpen = false" :disabled="voidLoading">取消</button>
-            <button class="tc-btn tc-btn--danger" @click="confirmVoid" :disabled="!voidReason.trim() || voidLoading">
-              <span v-if="voidLoading" class="material-symbols-outlined spin" style="font-size:15px">progress_activity</span>
-              確認撤銷
-            </button>
-          </div>
+    <Dialog :open="voidDialogOpen" @update:open="(v) => { if (!v && !voidLoading) voidDialogOpen = false; }">
+      <DialogContent v-if="voidDialogOpen" data-testid="tc-void-dialog" class="tw:flex tw:flex-col tw:gap-4 tw:sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle class="tw:text-tpl-list tw:font-bold">撤銷收款確認</DialogTitle>
+          <DialogDescription class="tw:text-tpl-caption tw:text-tpl-secondary">撤銷後這筆不算已收，紀錄會保留。用於重複、金額錯、誤確認。</DialogDescription>
+        </DialogHeader>
+        <div v-if="voidTarget" class="tw:flex tw:flex-col tw:gap-1 tw:rounded-2xl tw:bg-muted tw:px-4 tw:py-3">
+          <span class="tw:text-tpl-body tw:font-semibold tw:text-foreground">{{ voidTarget.student_name }} — {{ voidTarget.subject }}</span>
+          <small v-if="voidTarget.receipt_no" class="tw:text-tpl-caption tw:tabular-nums tw:text-tpl-secondary">
+            {{ humanizeDocumentRef(voidTarget.receipt_no) }} · {{ voidTarget.payment_date || '未記錄日期' }} · {{ formatCurrency(voidTarget.total_amount || voidTarget.reported_amount || 0) }}
+          </small>
         </div>
-      </div>
-    </Transition>
+        <div class="tw:flex tw:flex-col tw:gap-1.5">
+          <label class="tw:text-tpl-caption tw:font-semibold tw:text-foreground" for="tc-void-reason">撤銷原因（必填）</label>
+          <textarea id="tc-void-reason" v-model="voidReason" class="tw:w-full tw:rounded-xl tw:border tw:border-border tw:bg-card tw:p-3 tw:text-tpl-body tw:text-foreground tw:outline-none tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50" placeholder="請輸入撤銷原因…" maxlength="500" rows="3"></textarea>
+          <div class="tw:text-right tw:text-tpl-caption tw:tabular-nums tw:text-tpl-secondary">{{ voidReason.length }} / 500</div>
+        </div>
+        <DialogFooter class="tw:gap-2">
+          <Button variant="outline" :class="[control.row, 'tw:text-foreground']" :disabled="voidLoading" @click="voidDialogOpen = false">取消</Button>
+          <Button variant="destructive" :class="control.row" :disabled="!voidReason.trim() || voidLoading" @click="confirmVoid">
+            <Loader2 v-if="voidLoading" class="tw:size-4 tw:animate-spin" :stroke-width="2" aria-hidden="true" />
+            確認撤銷
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
 
     <!-- Waive (確認不收) Dialog -->
-    <Transition name="fade">
-      <div v-if="waiveDialogOpen" class="tc-overlay" @click.self="waiveDialogOpen = false">
-        <div class="tc-dialog">
-          <h3 class="tc-dialog-title">
-            <span class="material-symbols-outlined" style="font-size:22px;color:var(--danger)">money_off</span>
-            改成「{{ WAIVED_LABEL }}」
-          </h3>
-          <p class="tc-dialog-desc">這筆改成「{{ WAIVED_LABEL }}」，不再列入未繳。紀錄會保留。</p>
-          <div class="tc-dialog-info" v-if="waiveTarget">
-            <span>{{ waiveTarget.student_name }} — {{ waiveTarget.subject }}</span>
-            <small>{{ waivableAmount === null ? '金額載入中…' : `不收金額 ${formatCurrency(waivableAmount)}` }}</small>
-          </div>
-          <label class="tc-dialog-label">不收原因（必填）</label>
-          <textarea v-model="waiveReason" class="tc-dialog-textarea" placeholder="請輸入不收原因…" maxlength="200" rows="3"></textarea>
-          <div class="tc-dialog-charcount">{{ waiveReason.length }} / 200</div>
-          <div class="tc-dialog-btns">
-            <button class="tc-btn tc-btn--ghost" @click="waiveDialogOpen = false" :disabled="waiveLoading">取消</button>
-            <button class="tc-btn tc-btn--danger" @click="confirmWaive" :disabled="waiveReason.trim().length < 2 || waiveLoading || waivableAmount === null">
-              <span v-if="waiveLoading" class="material-symbols-outlined spin" style="font-size:15px">progress_activity</span>
-              改成「{{ WAIVED_LABEL }}」
-            </button>
-          </div>
+    <Dialog :open="waiveDialogOpen" @update:open="(v) => { if (!v && !waiveLoading) waiveDialogOpen = false; }">
+      <DialogContent v-if="waiveDialogOpen" data-testid="tc-waive-dialog" class="tw:flex tw:flex-col tw:gap-4 tw:sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle class="tw:text-tpl-list tw:font-bold">改成「{{ WAIVED_LABEL }}」</DialogTitle>
+          <DialogDescription class="tw:text-tpl-caption tw:text-tpl-secondary">這筆改成「{{ WAIVED_LABEL }}」，不再列入未繳。紀錄會保留。</DialogDescription>
+        </DialogHeader>
+        <div v-if="waiveTarget" class="tw:flex tw:flex-col tw:gap-1 tw:rounded-2xl tw:bg-muted tw:px-4 tw:py-3">
+          <span class="tw:text-tpl-body tw:font-semibold tw:text-foreground">{{ waiveTarget.student_name }} — {{ waiveTarget.subject }}</span>
+          <small class="tw:text-tpl-caption tw:tabular-nums tw:text-tpl-secondary">{{ waivableAmount === null ? '金額載入中…' : `不收金額 ${formatCurrency(waivableAmount)}` }}</small>
         </div>
-      </div>
-    </Transition>
+        <div class="tw:flex tw:flex-col tw:gap-1.5">
+          <label class="tw:text-tpl-caption tw:font-semibold tw:text-foreground" for="tc-waive-reason">不收原因（必填）</label>
+          <textarea id="tc-waive-reason" v-model="waiveReason" class="tw:w-full tw:rounded-xl tw:border tw:border-border tw:bg-card tw:p-3 tw:text-tpl-body tw:text-foreground tw:outline-none tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50" placeholder="請輸入不收原因…" maxlength="200" rows="3"></textarea>
+          <div class="tw:text-right tw:text-tpl-caption tw:tabular-nums tw:text-tpl-secondary">{{ waiveReason.length }} / 200</div>
+        </div>
+        <DialogFooter class="tw:gap-2">
+          <Button variant="outline" :class="[control.row, 'tw:text-foreground']" :disabled="waiveLoading" @click="waiveDialogOpen = false">取消</Button>
+          <Button variant="destructive" :class="control.row" :disabled="waiveReason.trim().length < 2 || waiveLoading || waivableAmount === null" @click="confirmWaive">
+            <Loader2 v-if="waiveLoading" class="tw:size-4 tw:animate-spin" :stroke-width="2" aria-hidden="true" />
+            改成「{{ WAIVED_LABEL }}」
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
 
     <!-- Settle (Close) Confirmation Dialog -->
-    <Transition name="fade">
-      <div v-if="settleDialogOpen" class="tc-overlay" @click.self="settleDialogOpen = false">
-        <div class="tc-dialog">
-          <h3 class="tc-dialog-title">
-            <span class="material-symbols-outlined" style="font-size:22px;color:var(--ds-primary-text)">task_alt</span>
-            確認結案此課程
-          </h3>
-          <p class="tc-dialog-desc">結案後此課程將從催繳名單移除，不再追蹤；已收款與已上課紀錄會保留。</p>
-          <div class="tc-dialog-info" v-if="settleTarget">
-            <div style="margin-bottom:4px"><strong>{{ settleTarget.student_name }}</strong> — {{ settleTarget.subject }}</div>
-            <div style="font-size:12px;color:var(--text-light)">{{ settleSummary.primary }}</div>
-            <div v-if="settleSummary.techId" class="tc-tech-id" aria-hidden="true">{{ settleSummary.techId }}</div>
-          </div>
-          <div v-if="settleTargetStillOwesSessions" class="tc-settle-warn-info">
-            <span class="material-symbols-outlined" style="font-size:16px;color:var(--ds-warning)">info</span>
-            <span>還有 {{ Number(settleTarget.remaining_sessions) }} 堂未上；確認結案會取消未來排課並放棄這些剩餘額度。若仍要上課，請先取消並改從課程管理排課。</span>
-          </div>
-          <div v-if="settleTarget?.has_newer_course" class="tc-settle-newer-info">
-            <span class="material-symbols-outlined" style="font-size:16px;color:var(--ds-success)">check_circle</span>
-            <span>{{ settleNewerHint.primary }}</span>
-          </div>
-          <div v-else class="tc-settle-warn-info">
-            <span class="material-symbols-outlined" style="font-size:16px;color:var(--ds-warning)">info</span>
-            <span>未偵測到同科目新課程，關閉後此課程不再追蹤</span>
-          </div>
-          <div class="tc-dialog-btns">
-            <button class="tc-btn tc-btn--ghost" @click="settleDialogOpen = false" :disabled="settleLoading">取消</button>
-            <button class="tc-btn tc-btn--primary" @click="confirmSettle" :disabled="settleLoading">
-              <span v-if="settleLoading" class="material-symbols-outlined spin" style="font-size:15px">progress_activity</span>
-              確認結案
-            </button>
-          </div>
+    <Dialog :open="settleDialogOpen" @update:open="(v) => { if (!v && !settleLoading) settleDialogOpen = false; }">
+      <DialogContent v-if="settleDialogOpen" data-testid="tc-settle-dialog" class="tw:flex tw:flex-col tw:gap-4 tw:sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle class="tw:text-tpl-list tw:font-bold">確認結案此課程</DialogTitle>
+          <DialogDescription class="tw:text-tpl-caption tw:text-tpl-secondary">結案後此課程將從催繳名單移除，不再追蹤；已收款與已上課紀錄會保留。</DialogDescription>
+        </DialogHeader>
+        <div v-if="settleTarget" class="tw:flex tw:flex-col tw:gap-1 tw:rounded-2xl tw:bg-muted tw:px-4 tw:py-3">
+          <div class="tw:text-tpl-body tw:text-foreground"><strong class="tw:font-semibold">{{ settleTarget.student_name }}</strong> — {{ settleTarget.subject }}</div>
+          <div class="tw:text-tpl-caption tw:text-tpl-secondary">{{ settleSummary.primary }}</div>
+          <div v-if="settleSummary.techId" class="tw:text-xs tw:text-tpl-secondary" aria-hidden="true">{{ settleSummary.techId }}</div>
         </div>
-      </div>
-    </Transition>
+        <div v-if="settleTargetStillOwesSessions" class="tw:flex tw:items-start tw:gap-2 tw:rounded-2xl tw:bg-[var(--ds-warning-wash)] tw:px-4 tw:py-3 tw:text-tpl-caption tw:text-[var(--ds-warning-text)]">
+          <Info class="tw:mt-0.5 tw:size-4 tw:shrink-0" :stroke-width="2" aria-hidden="true" />
+          <span>還有 {{ Number(settleTarget.remaining_sessions) }} 堂未上；確認結案會取消未來排課並放棄這些剩餘額度。若仍要上課，請先取消並改從課程管理排課。</span>
+        </div>
+        <div v-if="settleTarget?.has_newer_course" class="tw:flex tw:items-start tw:gap-2 tw:rounded-2xl tw:bg-[var(--ds-success-wash)] tw:px-4 tw:py-3 tw:text-tpl-caption tw:text-[var(--ds-success-text)]">
+          <CheckCircle2 class="tw:mt-0.5 tw:size-4 tw:shrink-0" :stroke-width="2" aria-hidden="true" />
+          <span>{{ settleNewerHint.primary }}</span>
+        </div>
+        <div v-else class="tw:flex tw:items-start tw:gap-2 tw:rounded-2xl tw:bg-[var(--ds-warning-wash)] tw:px-4 tw:py-3 tw:text-tpl-caption tw:text-[var(--ds-warning-text)]">
+          <Info class="tw:mt-0.5 tw:size-4 tw:shrink-0" :stroke-width="2" aria-hidden="true" />
+          <span>未偵測到同科目新課程，關閉後此課程不再追蹤</span>
+        </div>
+        <DialogFooter class="tw:gap-2">
+          <Button variant="outline" :class="[control.row, 'tw:text-foreground']" :disabled="settleLoading" @click="settleDialogOpen = false">取消</Button>
+          <Button :class="control.row" data-testid="tc-settle-confirm" :disabled="settleLoading" @click="confirmSettle">
+            <Loader2 v-if="settleLoading" class="tw:size-4 tw:animate-spin" :stroke-width="2" aria-hidden="true" />
+            確認結案
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
 
     <!-- Session Detail Modal -->
     <Dialog :open="sessionDetailOpen" @update:open="(v) => { if (!v) sessionDetailOpen = false; }">
@@ -828,7 +824,7 @@ import { slipAvailability } from '../lib/billingDocState.js';
 import { useSelection } from '../composables/useSelection';
 import { askConfirm } from '../composables/useConfirmDialog';
 import ConfirmDialogHost from '../components/course-management/ConfirmDialogHost.vue';
-import { ArrowLeft, CalendarCog, CalendarOff, CheckCircle2, CircleHelp, Crosshair, Download, FileText, Headset, Landmark, ReceiptText, RefreshCw, SlidersHorizontal, Undo2 } from '@lucide/vue';
+import { ArrowLeft, CalendarCog, CalendarOff, CheckCircle2, CircleHelp, Crosshair, Download, FileText, Headset, Info, Landmark, Loader2, ReceiptText, RefreshCw, SlidersHorizontal, Undo2 } from '@lucide/vue';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -1885,7 +1881,7 @@ function onLedgerRowAction({ kind, courseId }) {
   else if (kind === 'void') openVoidDialog(row);
   else if (kind === 'settle') openSettleDialog(row);
   // The dialog sits outside the drawer: move the keyboard into it (reason field, or the confirm button).
-  nextTick(() => document.querySelector('.tc-overlay textarea, .tc-overlay .tc-btn--primary')?.focus());
+  nextTick(() => document.querySelector('[data-testid="tc-void-dialog"] textarea, [data-testid="tc-waive-dialog"] textarea, [data-testid="tc-settle-confirm"]')?.focus());
 }
 
 // ═══ Void Dialog ═══
