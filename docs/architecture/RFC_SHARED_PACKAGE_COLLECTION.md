@@ -195,7 +195,7 @@ A：Phase 2 把方案成員自 `unpaid_reminder`／`SendTuitionReminders` 全部
 |---|---|---|
 | Q1 | **C**：有成員帳單時 `X = Σ 非作廢成員帳單 TotalAmount`；若 `X ≠ round(rate × total_sessions)`（或 `rate_unit ≠ session`、費率／堂數缺漏而無法比對）→ 待核對。沒有帳單時 `X = rate × total_sessions`。 | R4；R8.4 依 C 解讀 |
 | Q2 | **A**：只靠 `InvoiceItem` 連到成員的帳單 → 整包待核對。 | R8.1 |
-| Q3 | **A**：月結方案暫不納入本規則；#3892 已讓月結成員各自可收款。 | §3 範圍不變 |
+| Q3 | **A**：月結方案暫不納入本規則；#3892 已讓月結成員各自可收款。 **2026-12-03 Founder 改定（#5866、in-app #635）：月結方案「已結束的月份」改為整包開一張帳單收款**（`Billing/PackageMonthBill`：一張帳單、每位成員一行、金額＝各成員當月實際上課堂數 × 該成員單價）；尚未結束的月份與已各自開過帳單的月份不變。 | §3；`PackageMonthBill` |
 | Q4 | **A**：count 方案的成員完全排除於自動提醒／催繳（`DunningService`、`tuition:send-reminders`、LINE），由人員手動跟進。 | R10 |
 | Q5 | **修**：`PaymentReportController::confirm` 中，方案成員沒有預開帳單、確認的是部分金額時，**不得** `markPackagePaid`；方案維持部分已繳，直到 Payment rows 合計達到 `X`。不改寫既有資料；舊的誤標已繳方案經讀取端規則（旗標已繳但 Payment rows < X）顯示待核對。 | 寫入路徑另一 PR（建於 #3892 合併後） |
 

@@ -784,6 +784,46 @@ class CoursePackageController extends Controller
     }
 
     /**
+     * POST /api/v1/course-packages/{id}/month-bill   { "billing_period": "YYYY-MM" }
+     *
+     * Founder 2026-12-03 (#5866): issue the ONE bill of a finished month of a monthly shared package (PackageMonthBill).
+     * Idempotent; takes no money. Director of the package's campus, admin or super_admin.
+     */
+    public function monthBill(Request $request, int $id): JsonResponse
+    {
+        $role = $request->attributes->get('auth_role');
+        if (!in_array($role, ['director', 'admin', 'super_admin'], true)) {
+            return response()->json(['message' => 'Forbidden'], 403);
+        }
+        $pkg = CoursePackage::find($id);
+        if (!$pkg) {
+            return response()->json(['message' => 'Package not found'], 404);
+        }
+        if ($role !== 'super_admin') {
+            $campusIds = array_map('intval', (array) $request->attributes->get('auth_campus_ids', []));
+            if (!in_array((int) $pkg->campus_id, $campusIds, true)) {
+                return response()->json(['message' => 'Forbidden'], 403);
+            }
+        }
+        $data = $request->validate(['billing_period' => ['required', 'string', 'regex:/^\d{4}-(0[1-9]|1[0-2])$/']]);
+
+        $result = app(\App\Services\Billing\PackageMonthBill::class)->issue($pkg, $data['billing_period']);
+        if (!isset($result['invoice'])) {
+            return response()->json(['message' => $result['message'], 'code' => $result['code']], 422);
+        }
+        Log::info('CoursePackage month bill', ['package_id' => $id, 'invoice_id' => (int) $result['invoice']->id,
+            'created' => $result['created'], 'by_user' => $request->attributes->get('auth_user')?->id ?? 0]);
+
+        return response()->json([
+            'invoice_id' => (int) $result['invoice']->id,
+            'student_class_id' => (int) $result['invoice']->StudentClassID,
+            'billing_period' => (string) $result['invoice']->billing_period,
+            'total_amount' => (int) $result['invoice']->TotalAmount,
+            'created' => (bool) $result['created'],
+        ], $result['created'] ? 201 : 200);
+    }
+
+    /**
      * POST /api/v1/course-packages/{id}/rebuild-ledger
      *
      * FR-005 — Rebuild package_session_ledger from attended ClassSession records.

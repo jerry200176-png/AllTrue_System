@@ -1,0 +1,122 @@
+<?php
+
+namespace Tests\Feature\Billing;
+
+use App\Models\AuthToken;
+use App\Models\ClassSession;
+use App\Models\CoursePackage;
+use App\Models\Invoice;
+use App\Models\InvoiceItem;
+use App\Models\Payment;
+use App\Models\Student;
+use App\Models\StudentClass;
+use App\Models\User;
+use App\Models\UserCampus;
+use App\Services\BillingPayableResolver;
+use Carbon\Carbon;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Tests\TestCase;
+
+/** Founder 2026-12-03 (#5866, in-app #635): a finished month of a monthly shared package is collected as ONE bill. */
+class MonthlyPackageMonthBillTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private function token(array $campusIds): string
+    {
+        $user = User::create(['LoginName' => 'pmb-' . uniqid() . '@test.com', 'Name' => '主任', 'PSW' => 'secret', 'type' => 'A', 'phone' => 900000000]);
+        foreach ($campusIds as $cid) {
+            UserCampus::create(['CampusID' => $cid, 'UserID' => $user->id, 'Admin' => 1, 'Approved' => 1]);
+        }
+        $token = bin2hex(random_bytes(16));
+        AuthToken::create(['user_id' => $user->id, 'token' => $token, 'expires_at' => now()->addDay()]);
+
+        return $token;
+    }
+
+    /** A monthly package of two member contracts that ran in October 2026 and were closed with no bill. @return array{0: CoursePackage, 1: StudentClass, 2: StudentClass} */
+    private function octoberPackage(): array
+    {
+        $student = Student::create(['name' => 'pmb' . uniqid(), 'CampusID' => 1, 'ClassID' => 1, 'enable' => 1, 'MDT' => now(), 'Notify_Token' => '']);
+        $package = CoursePackage::create(['student_id' => $student->id, 'campus_id' => 1, 'name' => '月結方案', 'total_sessions' => 0,
+            'remaining_sessions' => 0, 'used_sessions' => 0, 'rate' => 1650, 'rate_unit' => 'session', 'settlement_day' => 31,
+            'paid' => 0, 'stop' => 0, 'enabled' => 1, 'class_type' => 'one_on_two', 'billing_mode' => CoursePackage::BILLING_MODE_MONTHLY]);
+        $members = [];
+        foreach ([1, 2] as $subject) {
+            $members[] = StudentClass::create(['StudentID' => $student->id, 'GradeID' => 1, 'SubjectID' => $subject, 'TeacherID' => 99, 'by1' => 1,
+                'Period' => 4, 'StartDate' => '2026-10-01', 'EndDate' => '2026-10-31', 'TotalHours' => 8, 'Charge' => 0, 'Paid' => 0, 'Rate' => 1650,
+                'rate_unit' => 'session', 'MDate' => now(), 'Stop' => 1, 'closed_reason' => 'settled', 'ScheduleMode' => 'date', 'SessionCount' => 0,
+                'ClassType' => 'one_on_two', 'PackageID' => $package->id, 'settlement_day' => 31]);
+        }
+        foreach ([[$members[0], '2026-10-06', 'attended'], [$members[0], '2026-10-13', 'attended'], [$members[0], '2026-10-20', 'leave'],
+            [$members[1], '2026-10-08', 'attended']] as [$member, $date, $status]) {
+            ClassSession::create(['StudentClassID' => $member->ID, 'SessionDate' => $date, 'StartTime' => '18:00', 'EndTime' => '20:00', 'Status' => $status]);
+        }
+
+        return [$package, $members[0], $members[1]];
+    }
+
+    private function verdict(StudentClass $course): array
+    {
+        $row = app(BillingPayableResolver::class)->courseStatusesByStudentClassIds([$course->ID], [$course->fresh()])[$course->ID];
+
+        return [$row['status'], $row['outstanding']];
+    }
+
+    public function test_one_bill_for_the_whole_package_month_and_members_follow_it(): void
+    {
+        Carbon::setTestNow('2026-12-03 10:00:00');
+        [$package, $a, $b] = $this->octoberPackage();
+        $headers = ['Authorization' => 'Bearer ' . $this->token([1]), 'Accept' => 'application/json'];
+
+        // The running month is refused; so is a director of another campus.
+        $this->postJson("/api/v1/course-packages/{$package->id}/month-bill", ['billing_period' => '2026-12'], $headers)
+            ->assertStatus(422)->assertJsonPath('code', 'month_not_finished');
+        $this->postJson("/api/v1/course-packages/{$package->id}/month-bill", ['billing_period' => '2026-10'],
+            ['Authorization' => 'Bearer ' . $this->token([2]), 'Accept' => 'application/json'])->assertStatus(403);
+        $this->assertSame(0, Invoice::count());
+
+        // One bill: 2 held lessons + 1 held lesson at 1650; leave is not billed. Headed by the first member, one line per member.
+        $res = $this->postJson("/api/v1/course-packages/{$package->id}/month-bill", ['billing_period' => '2026-10'], $headers)
+            ->assertStatus(201)->assertJsonPath('total_amount', 4950)->assertJsonPath('student_class_id', $a->ID);
+        $invoice = Invoice::findOrFail($res->json('invoice_id'));
+        $this->assertSame(['unpaid', '2026-10', 'date', 4950], [$invoice->Status, $invoice->billing_period, $invoice->ScheduleModeAtIssue, (int) $invoice->TotalAmount]);
+        $this->assertSame([[$a->ID, 3300, '2026-10-01', '2026-10-31'], [$b->ID, 1650, '2026-10-01', '2026-10-31']],
+            InvoiceItem::where('InvoiceID', $invoice->id)->orderBy('StudentClassID')->get()
+                ->map(fn ($i) => [(int) $i->StudentClassID, (int) $i->Amount, substr((string) $i->PeriodStart, 0, 10), substr((string) $i->PeriodEnd, 0, 10)])->all());
+
+        // Asking again returns the same bill.
+        $this->postJson("/api/v1/course-packages/{$package->id}/month-bill", ['billing_period' => '2026-10'], $headers)
+            ->assertStatus(200)->assertJsonPath('invoice_id', $invoice->id)->assertJsonPath('created', false);
+        $this->assertSame(1, Invoice::count());
+
+        // While unpaid: the header member owes the whole bill once; the other member is not owed a second time.
+        $this->assertSame(['unpaid', 4950], $this->verdict($a));
+        $this->assertSame(['review_required', 0], $this->verdict($b));
+
+        // Paid by Payment rows: both members are settled.
+        Payment::create(['InvoiceID' => $invoice->id, 'Amount' => 4950, 'PaidAt' => '2026-12-03', 'Method' => 'cash']);
+        $invoice->update(['Status' => 'paid', 'PaidAmount' => 4950]);
+        $this->assertSame(['paid', 0], $this->verdict($a));
+        $this->assertSame(['paid', 0], $this->verdict($b));
+    }
+
+    public function test_a_month_a_member_already_billed_or_with_no_held_lesson_is_refused(): void
+    {
+        Carbon::setTestNow('2026-12-03 10:00:00');
+        [$package, $a, $b] = $this->octoberPackage();
+        $headers = ['Authorization' => 'Bearer ' . $this->token([1]), 'Accept' => 'application/json'];
+
+        $this->postJson("/api/v1/course-packages/{$package->id}/month-bill", ['billing_period' => '2026-09'], $headers)
+            ->assertStatus(422)->assertJsonPath('code', 'nothing_to_bill');
+
+        // A member that already has its own live bill for the month (as a line on another bill) blocks the package bill.
+        $other = Invoice::create(['StudentID' => $a->StudentID, 'StudentClassID' => null, 'IssueDate' => '2026-11-01', 'billing_period' => '2026-10',
+            'TotalAmount' => 1650, 'PaidAmount' => 0, 'Status' => 'unpaid']);
+        InvoiceItem::create(['InvoiceID' => $other->id, 'StudentClassID' => $b->ID, 'Description' => 'x', 'Amount' => 1650]);
+        $this->postJson("/api/v1/course-packages/{$package->id}/month-bill", ['billing_period' => '2026-10'], $headers)
+            ->assertStatus(422)->assertJsonPath('code', 'package_month_partly_billed');
+        $this->assertSame(1, Invoice::count());
+    }
+}

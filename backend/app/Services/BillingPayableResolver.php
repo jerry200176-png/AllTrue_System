@@ -179,6 +179,16 @@ class BillingPayableResolver
             ->when($activeOwnedOnly, fn ($query) => $query->where(fn ($bill) => $bill->whereNull('Invoice.Status')->orWhere('Invoice.Status', '!=', 'cancelled')))
             ->selectRaw('course.ID AS course_id, Invoice.id, Invoice.TotalAmount <= ' . Invoice::netPaidSql() . ' AS covered')
             ->distinct()->get()->groupBy('course_id');
+        // #5866: the one bill of a monthly package month names its other members on lines only.
+        $packageMonthBills = Invoice::packageMonthLineBills($ids->all())
+            ->selectRaw('course.ID AS course_id, course.PackageID AS package_id, Invoice.id, Invoice.billing_period, Invoice.billing_snapshot, Invoice.TotalAmount <= ' . Invoice::netPaidSql() . ' AS covered')
+            ->distinct()->get()
+            ->filter(function ($bill) {
+                $snapshot = json_decode((string) $bill->billing_snapshot, true);
+
+                return is_array($snapshot) && ($snapshot['source'] ?? null) === \App\Services\Billing\PackageMonthBill::SOURCE
+                    && (int) ($snapshot['package_id'] ?? 0) === (int) $bill->package_id;
+            })->groupBy('course_id');
 
         // #5061 (Sentry PHP-LARAVEL-3R/40): courseStatus() resolves each monthly bill from its period lessons; read them
         // once for the batch, as byStudentClassIds() does. Same rows, filtered in memory.
@@ -194,6 +204,7 @@ class BillingPayableResolver
                     $invoicesByClass->get($classId, collect()),
                     $monthlyByClass[$classId] ?? [],
                     $sharedBills->get($classId, collect()),
+                    $packageMonthBills->get($classId, collect()),
                 );
             }
         } finally {
@@ -210,7 +221,7 @@ class BillingPayableResolver
     }
 
     /** @param Collection<int, Invoice> $invoices */
-    private function courseStatus(StudentClass $course, Collection $invoices, array $monthly, Collection $sharedBills): array
+    private function courseStatus(StudentClass $course, Collection $invoices, array $monthly, Collection $sharedBills, ?Collection $packageMonthBills = null): array
     {
         $result = fn (string $status, int $total, int $applied, int $overpaid, array $periods, string $source, ?int $invoiceId) => [
             'status' => $status, 'payable_total' => $total, 'applied' => $applied,
@@ -249,6 +260,15 @@ class BillingPayableResolver
         if ($invoices->isEmpty() && $sharedBills->isNotEmpty()) {
             // Coverage is a fact about the whole bill. Keep amounts at its header instead of duplicating cash on its item courses.
             return $result($sharedBillOwes ? 'review_required' : 'paid', 0, 0, 0, [], 'invoice', null);
+        }
+        if ($invoices->isEmpty() && $packageMonthBills !== null && $packageMonthBills->isNotEmpty()) {
+            // #5866: this member's months are collected on its package's month bills (amounts stay at each bill's header course).
+            // Settled only when every month it has is on such a bill and each of those bills is covered by payments.
+            $billedMonths = $packageMonthBills->pluck('billing_period')->all();
+            $allBilled = collect($monthly['periods'] ?? [])->pluck('billing_period')->diff($billedMonths)->isEmpty();
+            $owes = $packageMonthBills->contains(fn ($bill) => !(bool) $bill->covered);
+
+            return $result($allBilled && !$owes ? 'paid' : 'review_required', 0, 0, 0, [], 'invoice', null);
         }
         if ($invoices->isEmpty() && ($unattributed !== [] || $monthlyReview)) {
             $periods = array_map(fn ($billingPeriod) => $this->unattributedPeriod($billingPeriod), $unattributed);

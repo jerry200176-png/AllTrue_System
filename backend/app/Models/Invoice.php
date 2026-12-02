@@ -156,6 +156,24 @@ class Invoice extends Model
                 ->whereIn('Student.CampusID', $campusIds));
     }
 
+    /**
+     * #5866: live monthly package month bills (PackageMonthBill) that carry a member on a line, outside its own header.
+     * The JSON source is checked by the caller (PackageMonthBill::isOf) so the query stays portable.
+     */
+    public static function packageMonthLineBills(array $courseIds): Builder
+    {
+        return DB::table('InvoiceItem as line')
+            ->join('Invoice', 'Invoice.id', '=', 'line.InvoiceID')
+            ->join('StudentClass as course', 'course.ID', '=', 'line.StudentClassID')
+            ->whereIn('course.ID', $courseIds)
+            ->whereColumn('Invoice.StudentID', 'course.StudentID')
+            ->whereColumn('Invoice.StudentClassID', '!=', 'course.ID')
+            ->where(fn ($q) => $q->whereNull('Invoice.Status')->orWhere('Invoice.Status', '!=', 'void'))
+            ->where('course.ScheduleMode', 'date')->where('course.PackageID', '>', 0)
+            ->whereNotNull('Invoice.billing_snapshot')
+            ->where('Invoice.TotalAmount', '>', 0);
+    }
+
     /** #4005: priced evidence beyond the course's own columns: a live priced amendment, or a positive live bill (line) naming the course ($openOnly: still owing). */
     public static function courseHasBillEvidence(StudentClass $course, bool $openOnly = false): bool
     {
