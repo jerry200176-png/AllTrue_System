@@ -75,7 +75,7 @@ final class PackageMonthBill
      * with: what 待收 offers as 開整包帳單. issue() still decides (it also refuses dated overlaps and out-of-contract lessons).
      *
      * @param int[]|null $studentIds null = every student
-     * @return \Illuminate\Support\Collection<int, object{package_id: int, ym: string}>
+     * @return \Illuminate\Support\Collection<int, \stdClass> rows of package_id, ym
      */
     public static function owedMonths(?array $studentIds): \Illuminate\Support\Collection
     {

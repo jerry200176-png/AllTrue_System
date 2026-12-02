@@ -367,7 +367,7 @@ const visibleOwed = computed(() => sumOwed(visible.value));
 const exportPayload = () => ({
   filter: activeFilter.value,
   search: query.value.trim(),
-  items: visible.value.map((b) => ({ id: b.class_id, package_id: b.package_id })),
+  items: visible.value.map((b) => ({ id: b.class_id, package_id: b.package_id, ...(b.src.package_month_period ? { package_month_period: b.src.package_month_period } : {}) })),
 });
 
 const menuGroups = (b) => billMenuGroups(b, props);
