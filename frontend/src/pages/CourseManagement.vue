@@ -5234,7 +5234,7 @@ const loadRoomsForBranch = async () => {
     const token = await getAccessToken();
     const headers = { 'Accept': 'application/json' };
     if (token) headers['Authorization'] = `Bearer ${token}`;
-    const res = await trackedFetch(`/api/v1/rooms?branch_id=${props.branchId}`, { credentials: 'include', headers });
+    const res = await trackedFetch(`/api/v1/rooms?branch_id=${props.branchId}&shared=1`, { credentials: 'include', headers });
     if (res.ok) {
       const data = await res.json();
       rooms.value = Array.isArray(data) ? data : [];

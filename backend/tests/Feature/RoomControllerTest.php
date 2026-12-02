@@ -55,10 +55,12 @@ class RoomControllerTest extends TestCase
         Room::create(['name' => '教室B', 'campus_id' => $sameSite->id, 'capacity' => 4, 'is_active' => true]);
         Room::create(['name' => '教室C', 'campus_id' => $other->id, 'capacity' => 4, 'is_active' => true]);
 
-        $names = collect($this->withToken($this->directorToken($campus->id))->getJson("/api/v1/rooms?branch_id={$campus->id}")->assertOk()->json())
+        $token = $this->directorToken($campus->id);
+        $names = fn (string $query): array => collect($this->withToken($token)->getJson("/api/v1/rooms?branch_id={$campus->id}{$query}")->assertOk()->json())
             ->pluck('name')->all();
 
-        $this->assertSame(['教室A', '教室B（隔壁校）'], $names);
+        $this->assertSame(['教室A', '教室B（隔壁校）'], $names('&shared=1'));
+        $this->assertSame(['教室A'], $names(''), 'room management lists its own rooms under their stored names');
     }
 
     public function test_store_creates_room(): void

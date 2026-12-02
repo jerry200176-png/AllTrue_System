@@ -22,23 +22,26 @@ class RoomController extends Controller
 
         // SEC R-10 (#979): constrain non-super_admin to their own campuses so
         // /rooms can never leak or list another campus's rooms.
-        // #5855: campuses of one site share their rooms, so a campus also lists (and may book) its site's rooms.
+        // #5855: campuses of one site share their rooms. Only the course pickers ask for them (?shared=1); the room
+        // management pages keep listing (and editing) one campus's own rooms under their stored names.
+        $requested = (int) ($request->input('branch_id') ?: $request->input('campus_id'));
+        $shared = $requested > 0 && $request->boolean('shared');
         $scoped = $this->scopedCampusIds($request);
         if ($scoped !== null) {
-            $query->whereIn('campus_id', \App\Support\TeachingCampus::withSameSite($scoped) ?: [-1]);
+            $query->whereIn('campus_id', ($shared ? \App\Support\TeachingCampus::withSameSite($scoped) : $scoped) ?: [-1]);
         }
-
-        $requested = (int) ($request->input('branch_id') ?: $request->input('campus_id'));
         if ($requested) {
-            $query->whereIn('campus_id', \App\Support\TeachingCampus::sameSiteIds($requested));
+            $query->whereIn('campus_id', $shared ? \App\Support\TeachingCampus::sameSiteIds($requested) : [$requested]);
         }
         $rooms = $query->orderByRaw('campus_id = ? DESC', [$requested])->orderBy('name')->get();
-        $otherCampuses = \Illuminate\Support\Facades\DB::table('Campus')
-            ->whereIn('id', $requested ? $rooms->pluck('campus_id')->reject(fn ($id) => (int) $id === $requested)->unique()->all() : [])
-            ->pluck('name', 'id');
-        // A room of the other campus says so in its name; the pickers show the name as it is.
-        $rooms->each(fn (Room $room) => isset($otherCampuses[$room->campus_id])
-            ? $room->setAttribute('name', $room->name . '（' . $otherCampuses[$room->campus_id] . '）') : null);
+        if ($shared) {
+            $otherCampuses = \Illuminate\Support\Facades\DB::table('Campus')
+                ->whereIn('id', $rooms->pluck('campus_id')->reject(fn ($id) => (int) $id === $requested)->unique()->all())
+                ->pluck('name', 'id');
+            // A room of the other campus says so in its name; the pickers show the name as it is.
+            $rooms->each(fn (Room $room) => isset($otherCampuses[$room->campus_id])
+                ? $room->setAttribute('name', $room->name . '（' . $otherCampuses[$room->campus_id] . '）') : null);
+        }
 
         return response()->json($rooms);
     }
