@@ -717,6 +717,96 @@ class MonthlyBillingSlipTest extends TestCase
         $this->assertSame([$period, $due[$period] ?? null], [$slip['billing_period'], $slip['due_date']]);
     }
 
+    public function test_fixed_legacy_monthly_slips_keep_the_billing_period_without_item_dates(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-11-20 09:00:00', 'Asia/Taipei'));
+        $token = $this->createDirectorToken('director-fixed-without-item@example.com');
+        [$student, $course] = $this->makeMonthlyCourse('固定月結舊帳單', '2026-11-01', '2026-11-30');
+        $course->forceFill(['Rate' => 0])->save();
+        ClassSession::create([
+            'StudentClassID' => $course->ID, 'SessionDate' => '2026-11-07',
+            'StartTime' => '18:00', 'EndTime' => '20:00', 'Status' => 'attended',
+        ]);
+        $invoice = Invoice::create([
+            'StudentID' => $student->id, 'StudentClassID' => $course->ID, 'IssueDate' => '2026-11-01',
+            'DueDate' => '2026-11-30', 'TotalAmount' => 2500, 'PaidAmount' => 0,
+            'Status' => 'unpaid', 'billing_period' => '2026-11',
+        ]);
+        $this->withHeaders(['Authorization' => "Bearer {$token}", 'Accept' => 'application/json']);
+
+        $this->getJson("/api/v1/alerts/tuition-slip/{$course->ID}")
+            ->assertOk()
+            ->assertJsonPath('whole_invoice_total', true)
+            ->assertJsonPath('billing_period_start', '2026-11-01')
+            ->assertJsonPath('billing_period_end', '2026-11-30')
+            ->assertJsonPath('payable_outstanding', 2500)
+            ->assertJsonPath('sessions.*.date', ['2026-11-07']);
+        $this->getJson("/api/v1/invoices/{$invoice->id}/slip-data")
+            ->assertOk()
+            ->assertJsonPath('whole_invoice_total', true)
+            ->assertJsonPath('billing_period', '2026-11')
+            ->assertJsonPath('remaining', 2500)
+            ->assertJsonPath('sessions.*.date', ['2026-11-07']);
+    }
+
+    public function test_fixed_monthly_invoice_can_take_its_service_range_from_its_only_course_line(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-12-02 09:00:00', 'Asia/Taipei'));
+        $token = $this->createDirectorToken('director-fixed-with-line-course@example.com');
+        [$student, $course] = $this->makeMonthlyCourse('明細綁定課程的月結帳單', '2026-10-28', '2026-11-30');
+        foreach (['2026-10-29', '2026-11-08'] as $date) {
+            ClassSession::create([
+                'StudentClassID' => $course->ID, 'SessionDate' => $date,
+                'StartTime' => '18:00', 'EndTime' => '20:00', 'Status' => 'attended',
+            ]);
+        }
+        $invoice = Invoice::create([
+            'StudentID' => $student->id, 'IssueDate' => '2026-11-01',
+            'DueDate' => '2026-11-30', 'TotalAmount' => 2500, 'PaidAmount' => 0,
+            'Status' => 'unpaid', 'billing_period' => '2026-11',
+        ]);
+        InvoiceItem::create([
+            'InvoiceID' => $invoice->id, 'StudentClassID' => $course->ID, 'Description' => '月結費用',
+            'Amount' => 2500, 'PeriodStart' => '2026-10-31', 'PeriodEnd' => '2026-11-30',
+        ]);
+
+        $this->withHeaders(['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'])
+            ->getJson("/api/v1/invoices/{$invoice->id}/slip-data")
+            ->assertOk()
+            ->assertJsonPath('whole_invoice_total', true)
+            ->assertJsonPath('remaining', 2500)
+            ->assertJsonPath('items.0.unit_price', null)
+            ->assertJsonPath('sessions.*.date', ['2026-11-08']);
+    }
+
+    public function test_course_slip_with_an_invalid_legacy_bill_month_only_shows_its_own_course_sessions(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-11-20 09:00:00', 'Asia/Taipei'));
+        $token = $this->createDirectorToken('director-fixed-invalid-month@example.com');
+        [$student, $course] = $this->makeMonthlyCourse('帳單月份無效的月結課', '2026-11-01', '2026-11-30');
+        [, $otherCourse] = $this->makeMonthlyCourse('不同學籍的月結課', '2026-11-01', '2026-11-30');
+        foreach ([[$course, '2026-11-08'], [$otherCourse, '2026-11-09']] as [$lessonCourse, $date]) {
+            ClassSession::create([
+                'StudentClassID' => $lessonCourse->ID, 'SessionDate' => $date,
+                'StartTime' => '18:00', 'EndTime' => '20:00', 'Status' => 'attended',
+            ]);
+        }
+        $invoice = Invoice::create([
+            'StudentID' => $student->id, 'StudentClassID' => $course->ID, 'IssueDate' => '2026-11-01',
+            'DueDate' => '2026-11-30', 'TotalAmount' => 2500, 'PaidAmount' => 0,
+            'Status' => 'unpaid', 'billing_period' => 'legacy',
+        ]);
+        InvoiceItem::create([
+            'InvoiceID' => $invoice->id, 'StudentClassID' => $otherCourse->ID, 'Description' => '舊帳單明細',
+            'Amount' => 2500,
+        ]);
+
+        $this->withHeaders(['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'])
+            ->getJson("/api/v1/alerts/tuition-slip/{$course->ID}")
+            ->assertOk()
+            ->assertJsonPath('sessions.*.date', ['2026-11-08']);
+    }
+
     public function test_monthly_split_cross_month_and_missing_rate_invoices_keep_their_amount(): void
     {
         Carbon::setTestNow(Carbon::parse('2026-09-01 09:00:00', 'Asia/Taipei'));

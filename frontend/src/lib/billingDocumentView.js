@@ -121,6 +121,7 @@ export function paymentSlipView(raw) {
       unit_price: unitPriceLabel(i.unit_price, i.unit_price_unit),
       amount: formatAmount(i.amount),
     }));
+    const showBillingMonth = wholeInvoiceTotal && raw.billing_period && items.every(item => item.period === '—');
     return {
       tone: 'invoice',
       student_name: raw.student_name,
@@ -136,6 +137,7 @@ export function paymentSlipView(raw) {
       meta: [
         { label: '學生', value: raw.student_name || '—' },
         ...(items.length === 1 && items[0].period !== '—' ? [{ label: '服務期間', value: items[0].period }] : []),
+        ...(showBillingMonth ? [{ label: '帳單期別', value: raw.billing_period.replace('-', '/') }] : []),
         { label: '開立日期', value: formatDate(raw.issue_date) },
       ],
       items,

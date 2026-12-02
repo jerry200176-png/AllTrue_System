@@ -67,6 +67,15 @@ describe('paymentSlipView', () => {
     }
   });
 
+  it('keeps the billing month visible on a legacy fixed invoice without service dates', () => {
+    const doc = paymentSlipView({
+      invoice_id: 22, whole_invoice_total: true, billing_period: '2026-11', remaining: 2500, items: [],
+    });
+    const wrapper = mount(BillingDocument, { props: { doc } });
+    expect(wrapper.get('.slip-meta').text()).toContain('帳單期別2026/11');
+    expect(slipPlainText(doc)).toContain('帳單期別：2026/11');
+  });
+
   it('in-app #553: the slip can be copied as text', () => {
     const text = slipPlainText(paymentSlipView({ ...overplanned, unit_price: 1000, unit_price_unit: 'session', campus_name: '測試分校', due_date: '2026-11-20', sessions: overplanned.sessions.slice(0, 2) }));
     expect(text.split('\n')).toEqual(expect.arrayContaining([

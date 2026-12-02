@@ -625,12 +625,21 @@ class BillingController extends Controller
         $totalAmount = $projection['total_amount'];
         $paidAmount = $projection['net_applied'];
         $remaining = $projection['outstanding_amount'];
-        $sessions = $this->monthlyBilling->invoiceCoveredSessions($invoice, $projection);
-        $wholeInvoiceTotal = $slipCourse?->ScheduleMode === 'date' && !$projection['repriceable'];
+        $singleItem = $invoice->items->count() === 1 ? $invoice->items->first() : null;
+        $coverageCourse = $slipCourse;
+        if (!$slipCourse && !$invoice->StudentClassID) {
+            // A bill can name its only course on the line. Use it for
+            // service coverage, without treating it as a repriceable invoice header.
+            $lineCourse = $singleItem?->getRelationValue('studentClass');
+            if ($lineCourse instanceof StudentClass && $lineCourse->ScheduleMode === 'date'
+                && (int) $lineCourse->StudentID === (int) $invoice->StudentID) {
+                $coverageCourse = $lineCourse;
+            }
+        }
+        $sessions = $this->monthlyBilling->invoiceCoveredSessions($invoice, $projection, $coverageCourse);
+        $wholeInvoiceTotal = $coverageCourse?->ScheduleMode === 'date' && !$projection['repriceable'];
 
-        $singleItem = $invoice->items->first();
-        $singleCourseItem = $invoice->items->count() === 1
-            && $singleItem !== null
+        $singleCourseItem = $singleItem !== null
             && ($invoice->getRelationValue('studentClass') !== null
                 || (int) ($singleItem->StudentClassID ?? 0) > 0);
         $useReconciledItem = $singleCourseItem
@@ -720,6 +729,7 @@ class BillingController extends Controller
             'issue_date'   => $invoice->IssueDate,
             'due_date'     => $invoice->DueDate,
             'whole_invoice_total' => $wholeInvoiceTotal,
+            'billing_period' => $projection['billing_period'],
             'amount_pending_confirmation' => $amountPending,
             'total_amount' => $amountPending ? null : $totalAmount,
             'stored_total_amount' => $amountPending ? null : $projection['stored_total_amount'],

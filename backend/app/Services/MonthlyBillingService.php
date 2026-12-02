@@ -575,7 +575,7 @@ class MonthlyBillingService
      * @param  array<string,mixed>  $projection  InvoiceAmountReconciliationService::resolve()
      * @return list<array<string,mixed>>
      */
-    public function invoiceCoveredSessions(Invoice $invoice, array $projection): array
+    public function invoiceCoveredSessions(Invoice $invoice, array $projection, ?StudentClass $coverageCourse = null): array
     {
         $studentClassIds = $invoice->loadMissing('items')->getRelationValue('items')
             ->pluck('StudentClassID')
@@ -588,7 +588,7 @@ class MonthlyBillingService
             $studentClassIds[] = (int) $invoice->StudentClassID;
             $studentClassIds = array_values(array_unique($studentClassIds));
         }
-        $monthlyCourse = $invoice->getRelationValue('studentClass');
+        $monthlyCourse = $coverageCourse ?? $invoice->getRelationValue('studentClass');
         if ($monthlyCourse instanceof StudentClass && $monthlyCourse->getAttribute('ScheduleMode') === 'date' && $projection['billing_period']) {
             [$serviceStart, $serviceEnd] = $this->serviceRangeForCourse($invoice, (int) $monthlyCourse->getKey());
 
