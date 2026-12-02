@@ -94,6 +94,29 @@ class MonthlyPeriodPaymentTest extends TestCase
         $this->assertSame('paid', app(MonthlyPeriodPaymentService::class)->batch(collect([$course]))[$course->ID]['payment_status']);
     }
 
+    /** in-app #635: the 待收 amount of an ended unbilled month = its held lessons, the only amount 登記收款 accepts. */
+    public function test_an_ended_unbilled_month_is_owed_at_its_held_lessons_not_the_planned_charge(): void
+    {
+        $course = $this->course();
+        ClassSession::where('StudentClassID', $course->ID)->where('SessionDate', '2026-09-02')->delete();
+        $course->update(['EndDate' => '2026-08-31', 'Paid' => 0, 'Stop' => 1, 'closed_reason' => 'settled_pending']);
+        $owed = fn () => app(\App\Services\BillingPayableResolver::class)
+            ->courseStatusesByStudentClassIds([$course->ID], collect([$course->fresh()]))[$course->ID];
+
+        \Carbon\Carbon::setTestNow('2026-08-20 10:00:00'); // month still running: the planned amount
+        $this->assertSame(['unbilled', 4000], [$owed()['status'], $owed()['outstanding']]);
+
+        \Carbon\Carbon::setTestNow('2026-09-03 10:00:00'); // month over: one held lesson x 1000
+        $this->assertSame(1000, app(MonthlyPeriodPaymentService::class)->batch(collect([$course->fresh()]))[$course->ID]['periods'][0]['charge']);
+        $this->assertSame(['unbilled', 1000], [$owed()['status'], $owed()['outstanding']]);
+        // No held lesson in the ended month: reviewed at the planned amount, never read as settled (0 paid of 0).
+        ClassSession::where('StudentClassID', $course->ID)->update(['Status' => 'leave']);
+        $summary = app(MonthlyPeriodPaymentService::class)->batch(collect([$course->fresh()]))[$course->ID];
+        $this->assertSame(['review_required', ['no_held_lesson']], [$summary['payment_status'], $summary['review_reasons']]);
+        $this->assertSame('review_required', $owed()['status']);
+        \Carbon\Carbon::setTestNow();
+    }
+
     public function test_next_period_without_sessions_is_still_not_covered_by_august_payment(): void
     {
         $course = $this->course();

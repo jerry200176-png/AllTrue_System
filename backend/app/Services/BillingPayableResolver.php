@@ -262,6 +262,11 @@ class BillingPayableResolver
             }
             // Charge 0 yet not free: package members (amount authority is the package, S3) or a positive Rate
             // with an empty Charge column. Never report a settled/zero balance for that shape.
+            // in-app #635: an ended unbilled month owes its held lessons (the period engine's amount), not the planned Charge.
+            $legacyMonth = $isPackageMember ? null : collect($monthly['periods'] ?? [])->firstWhere('source', 'single_period_legacy');
+            if ($legacyMonth) {
+                $charge = (int) $legacyMonth['charge'];
+            }
             if ($charge <= 0) {
                 return $result('review_required', 0, 0, 0, [], 'none', null);
             }

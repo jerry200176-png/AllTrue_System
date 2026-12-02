@@ -242,6 +242,7 @@ export const REVIEW_REASON_LABELS = {
   amount_discrepancy: '帳單金額和堂數算出的金額不同',
   outside_contract_sessions: '有課排在合約日期外',
   unbilled_month: '有上課月份還沒開帳單',
+  no_held_lesson: '這個月已結束，但沒有任何一堂點名上課',
 };
 // in-app #469: every reason says what to do next (Stripe Radar style: the reason plus its resolution).
 // `action: 'course'` adds 到課程處理 (course management on this course); the rest use 繳費明細／已核對 on the row.
@@ -257,6 +258,7 @@ export const REVIEW_REASON_FIX = {
   month_double_counted: { text: '這個月有帳單，但有幾堂課不在帳單期間裡（例如帳單寫到 15 號，20 號還有課）。打開「繳費明細」對照帳單期間和上課日期，先確認再處理，不要直接作廢。' },
   amount_discrepancy: { text: '「繳費明細」會列出帳單金額和照堂數算的金額。金額沒錯、也收齊了，就按「已核對」；金額要改，按「回報給總部」請總部更正，不要先作廢（舊月份的帳單還不能自己重開）。', hq: true },
   outside_contract_sessions: { text: '有課排在合約日期外。按「到課程處理」：日期排錯，就把這幾堂改到合約日期內；其實是下一期的課，先「續課」建立下一期，再用「合約／堂次調整」把這幾堂移過去。', action: 'course' },
+  no_held_lesson: { text: '這個月沒有點名紀錄。有上課：按「到課程處理」補點名，金額會照上課堂數計算；真的都沒上：按「確認不收」。', action: 'course' },
   unbilled_month: { text: '這個月有上課卻沒有帳單。舊月份還不能自己補開，按「回報給總部」請總部補開這個月的帳單。', hq: true },
 };
 export const reviewReasonFixes = (codes) => (Array.isArray(codes) ? codes : [])
