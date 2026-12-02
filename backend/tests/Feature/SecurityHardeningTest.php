@@ -640,6 +640,10 @@ class SecurityHardeningTest extends TestCase
         $this->withToken($token)->getJson($url.'2026-11-28')->assertOk()
             ->assertJsonPath('business_day.date', '2026-11-28')
             ->assertJsonPath('business_day.lessons_written', 1);
+        // #5380: a form saved with a field other than `Content` is a written lesson too.
+        $this->todaySessionOnCampus($this->campus->id, '');
+        LearningRecord::query()->latest('id')->first()->forceFill(['Progress' => 'unit 3'])->save();
+        $this->withToken($token)->getJson($url.'2026-11-28')->assertOk()->assertJsonPath('business_day.lessons_written', 2);
         foreach (['2026-11-26', '2026-11-29', 'bad-date', ''] as $unavailable) {
             $this->withToken($token)->getJson($url.$unavailable)->assertStatus(422);
         }
