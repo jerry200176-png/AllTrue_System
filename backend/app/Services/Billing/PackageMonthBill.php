@@ -125,8 +125,9 @@ final class PackageMonthBill
             $outside = ClassSession::query()->join('StudentClass as sc', 'sc.ID', '=', 'ClassSession.StudentClassID')
                 ->whereIn('sc.ID', $memberIds)->whereBetween('ClassSession.SessionDate', [$from, $to])
                 ->whereIn('ClassSession.Status', MonthlyBillingService::BILLABLE_STATUSES)
-                ->where(fn ($q) => $q->whereColumn('ClassSession.SessionDate', '<', 'sc.StartDate')
-                    ->orWhere(fn ($e) => $e->whereNotNull('sc.EndDate')->whereColumn('ClassSession.SessionDate', '>', 'sc.EndDate')))
+                // Dates only: StartDate / EndDate are datetime columns and may carry a time of day.
+                ->where(fn ($q) => $q->whereRaw('DATE(ClassSession.SessionDate) < DATE(sc.StartDate)')
+                    ->orWhere(fn ($e) => $e->whereNotNull('sc.EndDate')->whereRaw('DATE(ClassSession.SessionDate) > DATE(sc.EndDate)')))
                 ->exists();
             if ($outside) {
                 return ['code' => 'lessons_outside_contract', 'message' => '這個月有已上課的堂次排在合約日期外，請先到課程把日期改正，再開整包帳單。'];
