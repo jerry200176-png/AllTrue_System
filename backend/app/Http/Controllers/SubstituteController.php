@@ -116,6 +116,8 @@ class SubstituteController extends Controller
                 'start_time'         => $s['start_time'],
                 'end_time'           => $s['end_time'],
                 'campus_id'          => (int) $s['campus_id'],
+                // Campuses that are not "another campus" to this slot's (perfflags.clash_exempt_campus_pairs); ids only.
+                'same_site_campus_ids' => \App\Support\TeachingCampus::sameSiteIds((int) $s['campus_id']),
                 'class_type'         => (string) ($s['class_type']),
                 'remaining_capacity' => (int) ($s['remaining_capacity']),
                 'one_on_three'       => (bool) $s['one_on_three'],
