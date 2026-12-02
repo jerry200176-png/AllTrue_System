@@ -901,7 +901,7 @@
         <div class="cm-settings-footer">
           <div class="cm-settings-footer__primary form-actions">
             <button type="button" class="ghost" data-testid="course-manager-settings-back" @click="leaveCourseManagerSettings">返回總覽</button>
-            <button type="button" class="primary" :disabled="courseEditSaving || editFormRef?.hasErrors || editabilityLoading" @click="submitEdit">{{ courseEditSaving ? '儲存中…' : '儲存課程設定' }}</button>
+            <button type="button" class="primary" :disabled="courseEditSaving || partnerEditLoading || editFormRef?.hasErrors || editabilityLoading" @click="submitEdit">{{ courseEditSaving ? '儲存中…' : '儲存課程設定' }}</button>
           </div>
           <p v-if="editFormRef?.hasErrors" class="form-hint" role="status">請先修正表單標示的必填欄位，再儲存課程設定。</p>
           <details class="cm-settings-more">
@@ -998,7 +998,7 @@
           <CourseEditStatus :course="editingCourseRaw" :dirty="editFormDirty" />
           <DialogFooter class="tw:max-sm:flex-row">
             <Button type="button" variant="secondary" :class="cn(control.page, 'tw:max-sm:flex-1')" @click="requestCloseEditDialog">取消</Button>
-            <Button type="button" :class="cn(control.page, 'tw:max-sm:flex-1')" :disabled="courseEditSaving || editFormRef?.hasErrors || editabilityLoading" @click="submitEdit">{{ courseEditSaving ? '儲存中…' : '儲存' }}</Button>
+            <Button type="button" :class="cn(control.page, 'tw:max-sm:flex-1')" :disabled="courseEditSaving || partnerEditLoading || editFormRef?.hasErrors || editabilityLoading" @click="submitEdit">{{ courseEditSaving ? '儲存中…' : '儲存' }}</Button>
           </DialogFooter>
         </div>
       </DialogContent>
@@ -1530,7 +1530,8 @@ import {
 } from '../lib/studentClassDisplay.js';
 import { createUniversalClassSchedule } from '../lib/universalSchedulerApi';
 import { convertSingleCourseToPackage, previewSingleCoursePackageConversion, updatePackage } from '../lib/coursePackagesApi';
-import { buildEditTeacherOptions, isAssignableTeacher, shouldClearTeacherSelection } from '../lib/courseTeacherOptions';
+import { isAssignableTeacher, shouldClearTeacherSelection } from '../lib/courseTeacherOptions';
+import { usePartnerCampuses, useTeachingCampusEditPickers } from '../composables/usePartnerCampuses';
 import { computePackageNextTotal, packageMemberSessionSummary } from '../lib/packageSessions';
 import {
   editabilityActionDescription,
@@ -2451,53 +2452,7 @@ const editContextTitle = computed(() => {
   const studentName = c.student_name || '';
   return studentName ? `正在編輯：${subjectLabel} ／ ${studentName}` : `正在編輯：${subjectLabel}`;
 });
-const partnerCampuses = ref([]);
-const currentBranchName = ref('');
-const partnerEditTeachers = ref([]);
-const partnerEditRooms = ref([]);
-const partnerEditLoading = ref(false);
-let partnerPickerReqId = 0;
-let partnerCampusReqId = 0;
-
-const loadPartnerCampuses = async () => {
-  const reqId = ++partnerCampusReqId;
-  partnerCampuses.value = [];
-  currentBranchName.value = '';
-  if (!props.branchId) return;
-  try {
-    const token = await getAccessToken();
-    if (!token || reqId !== partnerCampusReqId) return;
-    const res = await authedFetch('/api/v1/campuses', { headers: { Accept: 'application/json' } }, token);
-    if (!res.ok || reqId !== partnerCampusReqId) return;
-    const rows = await res.json().catch(() => []);
-    if (reqId !== partnerCampusReqId) return;
-    const match = (Array.isArray(rows) ? rows : []).find((r) => Number(r.id) === Number(props.branchId));
-    currentBranchName.value = match?.name || '';
-    partnerCampuses.value = Array.isArray(match?.partner_campuses)
-      ? match.partner_campuses.map((p) => ({ id: Number(p.id), name: String(p.name || `分校 #${p.id}`) }))
-      : [];
-  } catch {
-    if (reqId === partnerCampusReqId) { partnerCampuses.value = []; currentBranchName.value = ''; }
-  }
-};
-
-const editTeachingCampusOptions = computed(() => {
-  const currentTc = editForm.value?.teaching_campus_id ? Number(editForm.value.teaching_campus_id) : null;
-  if (partnerCampuses.value.length === 0 && !currentTc) return [];
-  const opts = [{ id: null, name: `${currentBranchName.value || '原報名分校'}（原分校）` }];
-  partnerCampuses.value.forEach((p) => opts.push({ id: p.id, name: p.name }));
-  if (currentTc && !opts.some((o) => Number(o.id) === currentTc)) {
-    opts.push({ id: currentTc, name: `分校 #${currentTc}（已解除合作）` });
-  }
-  return opts;
-});
-
-const editRoomOptions = computed(() => (editForm.value?.teaching_campus_id ? partnerEditRooms.value : rooms.value));
-const editTeacherOptions = computed(() => {
-  const source = editForm.value?.teaching_campus_id ? partnerEditTeachers.value : teachers.value;
-  const keepCourseFallback = String(editForm.value?.teaching_campus_id ?? '') === String(editForm.value?.original_teaching_campus_id ?? '');
-  return buildEditTeacherOptions(source, keepCourseFallback ? editingCourseRaw.value : null);
-});
+const { partnerCampuses, currentBranchName, loadPartnerCampuses } = usePartnerCampuses(() => props.branchId);
 const editabilityAffectedFields = computed(() => (
   (editability.value?.locked_fields || []).map(editabilityFieldLabel).filter(Boolean)
 ));
@@ -2898,6 +2853,22 @@ const courseManagerEnabled = perfFlags.COURSE_MANAGER_V1 === true;
 const courseManagerOpen = ref(false);
 const courseManagerCourse = ref(null);
 const courseManagerTab = ref('overview');
+const {
+  editTeachingCampusOptions,
+  editRoomOptions,
+  editTeacherOptions,
+  partnerEditLoading,
+} = useTeachingCampusEditPickers({
+  getBranchId: () => props.branchId,
+  form: editForm,
+  isOpen: () => showEditModal.value || courseManagerOpen.value,
+  editingId,
+  editingCourseRaw,
+  partnerCampuses,
+  currentBranchName,
+  baseTeachers: teachers,
+  baseRooms: rooms,
+});
 function courseManagerStatusLabel(c) {
   if (!c) return '';
   if (c.status === 'inactive' && !effectiveClosedReason(c)) return '暫停';
@@ -5351,6 +5322,7 @@ const editCourse = (c, options = {}) => {
   originalFirstClassDate.value = c.first_class_date || '';
   editFormSnapshot.value = JSON.stringify(editForm.value);
   loadRoomsForBranch();
+  void loadPartnerCampuses();
   const openModal = options.openModal !== false;
   showEditModal.value = openModal && !courseManagerOpen.value;
   if (editingCourseFromLaravel.value) void loadCourseEditability(c.id);
@@ -5958,66 +5930,6 @@ const submitBackfill = async () => {
   };
   loadCourses();
 };
-
-watch(
-  () => [editForm.value?.teaching_campus_id ?? null, editForm.value?.student_id ?? null, showEditModal.value || courseManagerOpen.value, editingId.value ?? null],
-  async ([tcId, studentId, open, curEditingId], [prevTcId, , prevOpen, prevEditingId] = []) => {
-    const reqId = ++partnerPickerReqId;
-    const numericTc = tcId ? Number(tcId) : null;
-    const userSwitchedCampus = prevOpen === true && prevEditingId != null && prevEditingId === curEditingId
-      && String(prevTcId ?? '') !== String(tcId ?? '');
-    if (!open || !numericTc || numericTc === Number(props.branchId) || !studentId) {
-      partnerEditTeachers.value = [];
-      partnerEditRooms.value = [];
-      partnerEditLoading.value = false;
-      if (userSwitchedCampus && open && !numericTc && editForm.value) {
-        const patch = {};
-        if (editForm.value.room_id && !rooms.value.some((r) => Number(r.id) === Number(editForm.value.room_id))) {
-          patch.room_id = null;
-        }
-        if (editForm.value.teacher_id && !teachers.value.some((t) => Number(t.id) === Number(editForm.value.teacher_id))) {
-          patch.teacher_id = '';
-        }
-        if (Object.keys(patch).length > 0) editForm.value = { ...editForm.value, ...patch };
-      }
-      return;
-    }
-    partnerEditLoading.value = true;
-    try {
-      const token = await getAccessToken();
-      if (!token || reqId !== partnerPickerReqId) {
-        if (reqId === partnerPickerReqId) { partnerEditTeachers.value = []; partnerEditRooms.value = []; }
-        return;
-      }
-      const qs = `teaching_campus_id=${numericTc}&student_id=${Number(studentId)}`;
-      const [tRes, rRes] = await Promise.all([
-        authedFetch(`/api/v1/teachers?${qs}`, { headers: { Accept: 'application/json' } }, token),
-        authedFetch(`/api/v1/rooms?${qs}`, { headers: { Accept: 'application/json' } }, token),
-      ]);
-      if (reqId !== partnerPickerReqId) return;
-      const tList = tRes.ok ? await tRes.json().catch(() => []) : [];
-      const rList = rRes.ok ? await rRes.json().catch(() => []) : [];
-      partnerEditTeachers.value = (Array.isArray(tList) ? tList : []).map((t) => ({
-        id: t.id, username: t.name || t.username || `老師 #${t.id}`,
-      }));
-      partnerEditRooms.value = Array.isArray(rList) ? rList : [];
-      if (userSwitchedCampus && editForm.value) {
-        const patch = {};
-        if (rRes.ok && editForm.value.room_id && !partnerEditRooms.value.some((r) => Number(r.id) === Number(editForm.value.room_id))) {
-          patch.room_id = null;
-        }
-        if (tRes.ok && editForm.value.teacher_id && !partnerEditTeachers.value.some((t) => Number(t.id) === Number(editForm.value.teacher_id))) {
-          patch.teacher_id = '';
-        }
-        if (Object.keys(patch).length > 0) editForm.value = { ...editForm.value, ...patch };
-      }
-    } catch {
-      if (reqId === partnerPickerReqId) { partnerEditTeachers.value = []; partnerEditRooms.value = []; }
-    } finally {
-      if (reqId === partnerPickerReqId) partnerEditLoading.value = false;
-    }
-  }
-);
 
 watch(() => props.branchId, () => { courseListBranchId = null; loadCourses(); loadStudents(); loadTeachers(); loadPartnerCampuses(); });
 watch(
