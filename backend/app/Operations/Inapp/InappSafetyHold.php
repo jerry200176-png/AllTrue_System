@@ -36,6 +36,6 @@ final class InappSafetyHold
             ->where('body', self::RELEASE_NOTE)->latest('id')->first(['id', 'author_user_id']);
         $author = $note ? User::query()->find($note->author_user_id) : null;
 
-        return $author instanceof User && $author->type === 'S' && !in_array($author->status, ['inactive', 'suspended'], true) ? (int) $note->id : null;
+        return $author instanceof User && $author->type === 'S' && !in_array(strtolower(trim((string) $author->status)), ['inactive', 'suspended'], true) ? (int) $note->id : null;
     }
 }
