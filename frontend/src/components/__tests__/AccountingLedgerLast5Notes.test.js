@@ -94,7 +94,8 @@ describe('AccountingLedgerModal empty state, 後5碼 and 備註', () => {
     const src = readFileSync(resolve(here, '../../pages/TuitionCollectionPage.vue'), 'utf8');
     expect(src).toContain('後5碼 {{ row.account_last5 }}');
     expect(src).toContain('備註：{{ row.note }}');
-    expect(src).toContain('acct-sub--note');
-    expect(src).toContain('overflow-wrap: anywhere');
+    // Long notes wrap inside the cell (template utility classes replaced the scoped .acct-sub--note rule).
+    expect(src).toContain('tw:line-clamp-2 tw:break-words');
+    expect(src).toContain(':title="row.note || undefined"');
   });
 });
