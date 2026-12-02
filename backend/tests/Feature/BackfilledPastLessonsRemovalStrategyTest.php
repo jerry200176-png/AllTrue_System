@@ -104,7 +104,10 @@ final class BackfilledPastLessonsRemovalStrategyTest extends TestCase
         $booking = $row(1);                                   // a standing make-up that day, no other lesson: the row may be it
         $this->assertSame('referenced', $reason());
         $real = $this->lesson(100, 14, now()->subDays(20), 'cancelled', '');
-        $this->assertSame('referenced', $reason(), 'a cancelled lesson does not carry the booking');
+        foreach (\App\Services\CourseLeaveCascadeService::NON_BILLABLE_STATUSES as $status) {
+            DB::table('ClassSession')->where('id', $real)->update(['Status' => $status]);
+            $this->assertSame('referenced', $reason(), "a {$status} lesson does not carry the booking");
+        }
         DB::table('ClassSession')->where('id', $real)->update(['Status' => 'attended']);
         $this->assertSame('backfilled_phantom', $reason(), 'the real lesson that day carries the booking');
         DB::table('ClassSession')->where('id', $real)->delete();
