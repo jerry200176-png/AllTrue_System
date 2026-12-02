@@ -814,7 +814,7 @@ class CoursePackageController extends Controller
             return response()->json(['message' => $result['message'], 'code' => $result['code']], 422);
         }
         Log::info('CoursePackage month bill', ['package_id' => $id, 'invoice_id' => (int) $result['invoice']->id,
-            'created' => $result['created'], 'by_user' => (int) $request->attributes->get('auth_user_id')]);
+            'created' => $result['created'], 'by_user' => (int) data_get($request->attributes->get('auth_user'), 'id')]);
 
         return response()->json([
             'invoice_id' => (int) $result['invoice']->id,
