@@ -218,6 +218,22 @@ class AttendanceVoidTest extends TestCase
 
     // ── helpers ───────────────────────────────────────────────────────────────
 
+    /** In-app #631: the debit was written to the ledger (the real flow); voiding must hand the lesson back in the counter too. */
+    public function test_void_of_a_ledger_backed_debit_no_longer_counts_as_used(): void
+    {
+        [$token, $student] = $this->scaffold();
+        [$session, $signin] = $this->completedSessionWithSignIn($student, true);
+        \App\Models\SessionDeductionLedger::create([
+            'student_class_id' => $session->StudentClassID, 'class_session_id' => $session->id, 'event_type' => 'deduct', 'source' => 'attendance',
+        ]);
+
+        $this->withHeaders(['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'])
+            ->deleteJson("/api/v1/attendance/{$signin->id}", ['void_reason' => '誤登'])->assertOk();
+
+        $this->assertSame(['deduct', 'reverse'], \App\Models\SessionDeductionLedger::where('class_session_id', $session->id)->orderBy('id')->pluck('event_type')->all());
+        $this->assertSame(0, (int) StudentClass::find($session->StudentClassID)->UsedSessions);
+    }
+
     private function completedSessionWithSignIn(Student $student, bool $deducted): array
     {
         $class = StudentClass::create([

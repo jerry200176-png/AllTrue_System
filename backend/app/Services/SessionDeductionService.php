@@ -15,6 +15,12 @@ use Illuminate\Support\Facades\DB;
 class SessionDeductionService
 {
     /**
+     * Ledger sources that count toward UsedSessions (net of deduct - reverse). A voided sign-in reverses its debit
+     * with source void_attendance; leaving that out kept the lesson counted as used forever (in-app #631).
+     */
+    private const USAGE_LEDGER_SOURCES = ['attendance', 'retro_leave', 'status_adjust', 'duplicate_session', 'void_attendance'];
+
+    /**
      * A date-mode SessionCount describes planned occurrences, not prepaid credit.
      * Keep usage evidence checks for both modes; only count contracts have a
      * purchased-minus-used remaining balance.
@@ -299,7 +305,7 @@ class SessionDeductionService
             ->join('StudentClass as sc', 'sc.ID', '=', 'ledger.student_class_id')
             ->leftJoin('ClassSession as ledger_cs', 'ledger_cs.id', '=', 'ledger.class_session_id')
             ->whereIn('ledger.student_class_id', $ids)
-            ->whereIn('ledger.source', ['attendance', 'retro_leave', 'status_adjust', 'duplicate_session'])
+            ->whereIn('ledger.source', self::USAGE_LEDGER_SOURCES)
             ->where(function ($query) use ($today) {
                 $query->whereNull('ledger_cs.id')
                     ->orWhere(function ($linked) use ($today) {
@@ -549,7 +555,7 @@ class SessionDeductionService
             $ledgerUsed = SessionDeductionLedger::query()
                 ->leftJoin('ClassSession as ledger_cs', 'ledger_cs.id', '=', 'session_deduction_ledger.class_session_id')
                 ->where('student_class_id', $studentClassId)
-                ->whereIn('source', ['attendance', 'retro_leave', 'status_adjust', 'duplicate_session'])
+                ->whereIn('source', self::USAGE_LEDGER_SOURCES)
                 ->where(function ($query) use ($today) {
                     $query->whereNull('ledger_cs.id')
                         ->orWhereDate('ledger_cs.SessionDate', '<=', $today);
@@ -572,7 +578,7 @@ class SessionDeductionService
                 $hasPartial = SessionDeductionLedger::query()
                     ->leftJoin('ClassSession as ledger_cs', 'ledger_cs.id', '=', 'session_deduction_ledger.class_session_id')
                     ->where('student_class_id', $studentClassId)
-                    ->whereIn('source', ['attendance', 'retro_leave', 'status_adjust', 'duplicate_session'])
+                    ->whereIn('source', self::USAGE_LEDGER_SOURCES)
                     ->where(function ($query) use ($today) {
                         $query->whereNull('ledger_cs.id')
                             ->orWhereDate('ledger_cs.SessionDate', '<=', $today);
@@ -585,7 +591,7 @@ class SessionDeductionService
                     $netMinutes = (int) (SessionDeductionLedger::query()
                         ->leftJoin('ClassSession as ledger_cs', 'ledger_cs.id', '=', 'session_deduction_ledger.class_session_id')
                         ->where('student_class_id', $studentClassId)
-                        ->whereIn('source', ['attendance', 'retro_leave', 'status_adjust', 'duplicate_session'])
+                        ->whereIn('source', self::USAGE_LEDGER_SOURCES)
                         ->where(function ($query) use ($today) {
                             $query->whereNull('ledger_cs.id')
                                 ->orWhereDate('ledger_cs.SessionDate', '<=', $today);
