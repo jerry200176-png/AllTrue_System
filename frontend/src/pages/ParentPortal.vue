@@ -169,24 +169,13 @@
 
       <!-- ═══ Tab: 學習（預設首頁） ═══ -->
       <template v-if="activeTab === 'learning'">
-        <div id="parent-panel-learning" class="pp-tab-panel" role="tabpanel" aria-labelledby="parent-tab-learning">
+        <div id="parent-panel-learning" class="tw:flex tw:flex-col tw:gap-4" role="tabpanel" aria-labelledby="parent-tab-learning">
 
-        <!-- Announcements -->
-        <div class="pp-card" v-if="(dashboard.announcements || []).length > 0">
-          <div class="pp-section-header">
-            <span class="material-symbols-outlined pp-section-icon" style="color:var(--ds-warning);">campaign</span>
-            <h3>公告</h3>
-          </div>
-          <div v-for="ann in dashboard.announcements" :key="ann.id" class="pp-announcement">
-            <div class="pp-ann-title">{{ ann.Title || ann.title || '公告' }}</div>
-            <div class="pp-ann-body" v-if="ann.Content || ann.content">{{ ann.Content || ann.content }}</div>
-            <div class="pp-ann-date">{{ ann.campus_name || '全校公告' }} · {{ ann.created_at ? ann.created_at.substring(0, 10) : '' }}</div>
-          </div>
-        </div>
+        <ParentLearningExtras section="top" :announcements="dashboard.announcements || []" />
 
         <!-- 這週的讀書任務（唯讀，#5269）：換孩子會換 token，元件跟著重載 -->
-        <ParentStudyWeek :key="token" :token="token" class="tw:mb-3" />
-        <ParentExamResults :key="`exam-${token}`" :token="token" class="tw:mb-3" />
+        <ParentStudyWeek :key="token" :token="token" />
+        <ParentExamResults :key="`exam-${token}`" :token="token" />
 
         <!-- Learning Records — Apple Card -->
         <ParentLearningRecordsCard
@@ -217,126 +206,22 @@
           @goto-schedule="gotoParentTarget('schedule', 'learning_empty')"
         />
 
-        <!-- Attendance Timeline (FR-B-003) -->
-        <section class="pp-card" id="pp-attendance-section" aria-labelledby="parent-attendance-title">
-          <div class="pp-section-header">
-            <span class="material-symbols-outlined pp-section-icon" style="color:var(--ds-success);" aria-hidden="true">fact_check</span>
-            <h3 id="parent-attendance-title">出缺勤紀錄</h3>
-          </div>
-          <template v-if="(dashboard.attendance_history || []).length">
-            <div class="pp-timeline">
-              <div v-for="a in dashboard.attendance_history.slice(0, showAllAttendance ? undefined : 10)"
-                   :key="a.id"
-                   class="pp-timeline-item"
-                   :class="attendanceRowClass(a.Status)">
-                <div class="pp-timeline-dot" :class="attendanceDotClass(a.Status)">
-                  <span class="material-symbols-outlined" aria-hidden="true">{{ attendanceIcon(a.Status) }}</span>
-                </div>
-                <div class="pp-timeline-content">
-                  <div class="pp-timeline-head">
-                    <span class="pp-timeline-date">{{ a.date || (a.SignInDT ? a.SignInDT.substring(0, 10) : '') }}</span>
-                    <span :class="['pp-timeline-status', attendanceStatusClass(a.Status)]">{{ lessonStatusLabel(a.Status) }}</span>
-                  </div>
-                  <div class="pp-timeline-sub" v-if="a.time || a.subject || a.teacher_name">
-                    <span v-if="a.time"><span class="material-symbols-outlined pp-mini-icon" aria-hidden="true">schedule</span>{{ a.time }}</span>
-                    <span v-if="a.subject"><span class="material-symbols-outlined pp-mini-icon" aria-hidden="true">menu_book</span>{{ a.subject }}</span>
-                    <span v-if="a.teacher_name"><span class="material-symbols-outlined pp-mini-icon" aria-hidden="true">person</span>{{ a.teacher_name }}</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-            <button v-if="dashboard.attendance_history.length > 10 && !showAllAttendance" type="button"
-                    class="pp-btn-more" @click="showAllAttendance = true">
-              <span class="material-symbols-outlined">expand_more</span>
-              顯示更多（共 {{ dashboard.attendance_history.length }} 筆）
-            </button>
-          </template>
-          <div class="pp-empty enterprise-empty" v-else role="status">
-            <span class="material-symbols-outlined">event_busy</span>
-            <p>目前無出缺勤記錄</p>
-            <p class="pp-empty-hint">老師完成點名後將自動顯示於此</p>
-          </div>
-        </section>
-
-        <!-- 家長建議回饋卡片（Brand + Mobile-first） — 與「逐堂給老師留言」分區，避免誤以為只能填這一張 -->
-        <div class="pp-card pp-voice-card">
-          <p class="pp-voice-scope-hint">
-            <span class="material-symbols-outlined pp-voice-scope-ic" aria-hidden="true">info</span>
-            此區是給<strong>校方／行政</strong>的意見箱。若要回應<strong>某位老師、某一堂課</strong>，請在上方該堂評量的「給老師的回饋」留言。
-          </p>
-          <div class="pp-voice-brand">
-            <span class="material-symbols-outlined pp-voice-logo">school</span>
-            <div>
-              <div class="pp-voice-brand-name">台北全真一對一補習班</div>
-              <div class="pp-voice-brand-sub">自主研發管理系統 · 您的意見讓我們更好</div>
-            </div>
-          </div>
-
-          <!-- 成功提示 -->
-          <div v-if="fbSuccess" class="pp-voice-success">
-            <span class="material-symbols-outlined">check_circle</span>
-            感謝您的寶貴建議！全真團隊將認真參考。
-          </div>
-
-          <template v-else>
-            <!-- 分類 Chips（手機優先，大觸控目標） -->
-            <div class="pp-voice-label">選擇類型</div>
-            <div class="pp-voice-chips">
-              <button v-for="c in fbCategories" :key="c.key"
-                type="button"
-                :class="['pp-voice-chip', { active: fbCategory === c.key }]"
-                :disabled="!crossCampusActionsEnabled"
-                @click="fbCategory = c.key">
-                {{ c.label }}
-              </button>
-            </div>
-
-            <!-- 星評（選填） -->
-            <div class="pp-voice-label">滿意度 <span class="pp-voice-optional">（選填）</span></div>
-            <div class="pp-voice-stars">
-              <button v-for="n in 5" :key="n" type="button"
-                class="pp-star-btn"
-                :aria-label="`${n} 顆星`"
-                :aria-pressed="fbRating === n ? 'true' : 'false'"
-                :disabled="!crossCampusActionsEnabled"
-                @click="fbRating = fbRating === n ? 0 : n">
-                <span class="material-symbols-outlined"
-                  :style="{ color: n <= fbRating ? 'var(--ds-warning)' : 'var(--ds-canvas-soft)', fontSize: '32px' }">
-                  {{ n <= fbRating ? 'star' : 'star_border' }}
-                </span>
-              </button>
-            </div>
-
-            <!-- 文字輸入 -->
-            <div class="pp-voice-label">您的建議 <span class="pp-voice-required">（最少 10 字）</span></div>
-            <textarea
-              v-model="fbContent"
-              class="pp-voice-textarea"
-              maxlength="500"
-              rows="4"
-              placeholder="例如：孩子對這學期的數學進步很多，希望繼續加強英文…"
-              aria-label="建議內容"
-              :disabled="!crossCampusActionsEnabled"
-            ></textarea>
-            <div class="pp-voice-count" :class="{ warn: fbContent.length >= 480 }">
-              {{ fbContent.length }} / 500
-            </div>
-
-            <p v-if="fbError" class="pp-error" role="alert">{{ fbError }}</p>
-
-            <button
-              type="button"
-              class="pp-voice-submit"
-              :disabled="!fbCanSubmit || !crossCampusActionsEnabled"
-              @click="submitFeedbackForm">
-              <span class="material-symbols-outlined">send</span>
-              {{ fbSubmitting ? '送出中…' : '送出建議' }}
-            </button>
-            <p v-if="!crossCampusActionsEnabled" class="pp-hint pp-readonly-hint" role="status">
-              目前為跨分校唯讀狀態，意見送出功能暫未開放。
-            </p>
-          </template>
-        </div>
+        <ParentLearningExtras
+          section="bottom"
+          :attendance-history="dashboard.attendance_history || []"
+          :show-all-attendance="showAllAttendance"
+          :cross-campus-actions-enabled="crossCampusActionsEnabled"
+          :fb-categories="fbCategories"
+          v-model:fb-category="fbCategory"
+          v-model:fb-rating="fbRating"
+          v-model:fb-content="fbContent"
+          :fb-submitting="fbSubmitting"
+          :fb-success="fbSuccess"
+          :fb-error="fbError"
+          :fb-can-submit="fbCanSubmit"
+          @show-all-attendance="showAllAttendance = true"
+          @submit-voice="submitFeedbackForm"
+        />
 
         </div>
       </template>
@@ -471,6 +356,7 @@ import ParentHome from '../components/parent/ParentHome.vue';
 import ParentScheduleTab from '../components/parent/ParentScheduleTab.vue';
 import ParentBillingTab from '../components/parent/ParentBillingTab.vue';
 import ParentLearningRecordsCard from '../components/parent/ParentLearningRecordsCard.vue';
+import ParentLearningExtras from '../components/parent/ParentLearningExtras.vue';
 import ParentStudyWeek from '../components/parent/ParentStudyWeek.vue';
 import ParentExamResults from '../components/parent/ParentExamResults.vue';
 import TextSizeToggle from '../components/TextSizeToggle.vue';
@@ -1138,28 +1024,6 @@ const loginWithLine = async () => {
       loginError.value = msg;
     }
   }
-};
-
-const attendanceStatusClass = (status) => {
-  const s = String(status || '').toLowerCase();
-  if (s === 'present') return 'present';
-  if (s === 'late') return 'late';
-  if (s === 'absent') return 'absent';
-  if (s === 'leave' || s === 'excused') return 'leave';
-  return 'other';
-};
-
-const attendanceDotClass = (status) => attendanceStatusClass(status);
-const attendanceRowClass = (status) => attendanceStatusClass(status);
-
-const attendanceIcon = (status) => {
-  const s = attendanceStatusClass(status);
-  return ({
-    present: 'check',
-    late: 'schedule',
-    absent: 'close',
-    leave: 'event_busy',
-  })[s] || 'help';
 };
 
 const switchError = ref('');
