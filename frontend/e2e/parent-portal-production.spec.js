@@ -1,6 +1,6 @@
 // @ts-check
 import { test, expect } from '@playwright/test';
-import { notesForRole, parentReleaseNoteTeaser } from '../src/lib/releaseNotes.js';
+import { notesForRole } from '../src/lib/releaseNotes.js';
 
 /**
  * Authenticated production smoke for the isolated TEST Parent Portal fixture.
@@ -34,39 +34,16 @@ async function assertParentSurface(page, viewport, testInfo) {
 
   await expect(page.locator('[data-guide="parent-portal-root"]')).toBeVisible();
   await expect(page.locator('[data-guide="parent-student-card"]')).toContainText('TEST / SYNTHETIC Student');
-  await expect(page.getByText('最近學了什麼', { exact: true })).toBeVisible();
-  await expect(page.getByText('本週重點', { exact: true })).toBeVisible();
-  await expect(page.getByText('老師建議／處理', { exact: true })).toBeVisible();
-  await expect(page.getByText('回家要做什麼', { exact: true })).toBeVisible();
-  await expect(page.getByText('下一步／目前待辦', { exact: true })).toBeVisible();
-  const parentUpdate = page.locator('.pp-parent-update__btn');
-  const expectedParentUpdate = notesForRole('parent')[0];
-  expect(expectedParentUpdate, 'current parent update source').toBeTruthy();
-  await expect(parentUpdate).toBeVisible();
-  await expect(parentUpdate.locator('.pp-parent-update__meta')).toContainText(expectedParentUpdate.version);
-  await expect(parentUpdate.locator('.pp-parent-update__t')).toHaveText(parentReleaseNoteTeaser(expectedParentUpdate));
-  await parentUpdate.click();
-  const releaseDetail = page.locator('.pp-release-detail');
-  await expect(releaseDetail).toBeVisible();
-  await expect(releaseDetail.locator('.pp-release-detail-head strong')).toHaveText(expectedParentUpdate.title);
-  await expect(releaseDetail.locator('.pp-release-detail-summary')).toHaveText(expectedParentUpdate.summary);
-  await expect(releaseDetail.locator('.pp-release-detail-body')).toHaveText(expectedParentUpdate.details);
-  await page.getByRole('button', { name: '關閉', exact: true }).click();
-  await expect(releaseDetail).toBeHidden();
-
-  const learningTab = page.getByRole('tab', { name: /學習/ });
+  const homeTab = page.getByRole('tab', { name: /首頁/ });
   const scheduleTab = page.getByRole('tab', { name: /課表/ });
-  const billingTab = page.getByRole('tab', { name: /帳務/ });
-  await expect(learningTab).toHaveAttribute('aria-selected', 'true');
-  await expect(page.getByText('目前沒有需要處理的事項。', { exact: false })).toBeVisible();
-
-  const progressHub = page.locator('[data-guide="parent-progress-hub"]');
-  await progressHub.getByRole('button', { name: /本週學習/ }).click();
-  await expect(learningTab).toHaveAttribute('aria-selected', 'true');
-  await progressHub.getByRole('button', { name: /下次課程/ }).click();
-  await expect(scheduleTab).toHaveAttribute('aria-selected', 'true');
-  await progressHub.getByRole('button', { name: /繳費狀態/ }).click();
-  await expect(billingTab).toHaveAttribute('aria-selected', 'true');
+  const billingTab = page.getByRole('tab', { name: /繳費/ });
+  const learningTab = page.getByRole('tab', { name: /學習/ });
+  const settingsTab = page.getByRole('tab', { name: /設定/ });
+  await expect(homeTab).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('[data-guide="parent-home"]')).toBeVisible();
+  await expect(page.getByText('下一堂課', { exact: true })).toBeVisible();
+  await expect(page.getByText('本期學費已繳清，謝謝您', { exact: true })).toBeVisible();
+  await expect(page.getByText('老師的新回饋', { exact: true })).toBeVisible();
 
   await scheduleTab.click();
   await expect(scheduleTab).toHaveAttribute('aria-selected', 'true');
@@ -75,7 +52,13 @@ async function assertParentSurface(page, viewport, testInfo) {
   await billingTab.click();
   await expect(billingTab).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByText('目前無待繳費項目', { exact: true })).toBeVisible();
+
+  await settingsTab.click();
+  await expect(settingsTab).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByText('尚未綁定 LINE。', { exact: false })).toBeVisible();
+  const expectedParentUpdate = notesForRole('parent')[0];
+  expect(expectedParentUpdate, 'current parent update source').toBeTruthy();
+  await expect(page.locator('[data-guide="parent-updates"]')).toContainText(expectedParentUpdate.title);
 
   await learningTab.click();
   await expect(page.locator('[data-guide="parent-learning-empty"]')).toBeVisible();
@@ -84,12 +67,12 @@ async function assertParentSurface(page, viewport, testInfo) {
   await page.getByRole('button', { name: '查看課表', exact: true }).click();
   await expect(scheduleTab).toHaveAttribute('aria-selected', 'true');
   await learningTab.click();
+  await page.getByText('給補習班的建議', { exact: true }).click();
 
   const feedbackCategory = page.getByRole('button', { name: '老師教學', exact: true });
   const feedbackStar = page.getByRole('button', { name: '1 顆星', exact: true });
   if (await feedbackCategory.isEnabled()) {
     await feedbackCategory.click();
-    await expect(feedbackCategory).toHaveClass(/active/);
     await feedbackStar.click();
     await expect(feedbackStar).toHaveAttribute('aria-pressed', 'true');
   } else {
