@@ -230,7 +230,7 @@ class AccountingController extends Controller
                 'paid_amount' => $invoices->isEmpty() ? ((int) ($course->Paid ?? 0) === 1 ? (int) ($course->Charge ?? 0) : 0) : $appliedTotal,
                 'invoice_total' => $invoiceTotal,
                 'outstanding_amount' => $outstandingTotal,
-                'waivable_amount' => $this->waivableAmount($course, $invoices),
+                'waivable_amount' => $this->waivableAmount($course, $invoices, $status ?? []),
                 'overpaid_amount' => $overpaidTotal,
                 'invoice_count' => $invoices->count(),
                 'receipt_count' => $reports->count(),
@@ -293,10 +293,19 @@ class AccountingController extends Controller
         return in_array($status['status'], ['unpaid', 'partial', 'unbilled'], true) && (int) $status['outstanding'] > 0 ? 'pending' : null;
     }
 
-    /** 確認不收會沖銷的金額：所有未繳帳單的應收合計；沒有帳單時用 Charge。 */
-    private function waivableAmount(StudentClass $course, $invoices): int
+    /** 確認不收會沖銷的金額：所有未繳帳單的應收合計；沒有帳單時用 Charge（未開單的月結用待收金額）。 */
+    private function waivableAmount(StudentClass $course, $invoices, ?array $status = null): int
     {
         if ($invoices->isEmpty()) {
+            // in-app #635: an unbilled monthly contract owes what 待收 shows (the resolver's amount: held lessons once the
+            // month is over), so the write-off records that figure and not the planned Charge.
+            if ((string) $course->ScheduleMode === 'date') {
+                $status ??= app(BillingPayableResolver::class)->courseStatusesByStudentClassIds([(int) $course->ID], [$course])[(int) $course->ID] ?? [];
+                if (($status['status'] ?? null) === 'unbilled') {
+                    return (int) $status['outstanding'];
+                }
+            }
+
             return (int) ($course->Charge ?? 0);
         }
 
