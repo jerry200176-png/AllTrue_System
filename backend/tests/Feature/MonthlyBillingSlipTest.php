@@ -616,24 +616,25 @@ class MonthlyBillingSlipTest extends TestCase
         ]);
         InvoiceItem::create(['InvoiceID' => $invoice->id, 'StudentClassID' => $course->ID, 'Description' => '月結費用', 'Amount' => 6600, 'PeriodStart' => '2026-08-30', 'PeriodEnd' => '2026-09-28']);
 
-        $this->withHeaders(['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'])
-            ->getJson("/api/v1/invoices/{$invoice->id}/slip-data")
+        $headers = ['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'];
+        $dates = ['2026-08-30', '2026-09-07', '2026-09-14'];
+
+        $this->withHeaders($headers)->getJson("/api/v1/invoices/{$invoice->id}/slip-data")
             ->assertOk()
             ->assertJsonPath('total_amount', 6600)
-            ->assertJsonPath('sessions.*.date', ['2026-08-30', '2026-09-07', '2026-09-14']);
+            ->assertJsonPath('whole_invoice_total', true)
+            ->assertJsonPath('items.0.unit_price', null)
+            ->assertJsonPath('sessions.*.date', $dates);
 
-        // 單價 looks at the bill's own service range (8/30–9/28), not the calendar month. One price throughout: that price.
-        $headers = ['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'];
-        $rate = (int) $course->Rate;
-        $this->assertGreaterThan(0, $rate);
-        $this->assertEquals($rate, $this->withHeaders($headers)->getJson("/api/v1/alerts/tuition-slip/{$course->ID}")->assertOk()->json('unit_price'));
-        // A price change on 9/1 falls inside the range: there is no single price, on either slip.
-        \Illuminate\Support\Facades\DB::table('student_class_pricing_amendments')->insert([
-            'student_class_id' => $course->ID, 'effective_from' => '2026-09-01', 'rate' => $rate + 300, 'rate_unit' => 'session',
-            'source_reference' => 'test-cross-month-price', 'reason' => 'test', 'created_at' => now(),
-        ]);
-        $this->assertNull($this->withHeaders($headers)->getJson("/api/v1/alerts/tuition-slip/{$course->ID}")->assertOk()->json('unit_price'));
-        $this->assertNull($this->withHeaders($headers)->getJson("/api/v1/invoices/{$invoice->id}/slip-data")->assertOk()->json('items.0.unit_price'));
+        $this->withHeaders($headers)->getJson("/api/v1/alerts/tuition-slip/{$course->ID}")
+            ->assertOk()
+            ->assertJsonPath('payable_outstanding', 6600)
+            ->assertJsonPath('whole_invoice_total', true)
+            ->assertJsonPath('billing_period_start', '2026-08-30')
+            ->assertJsonPath('billing_period_end', '2026-09-28')
+            ->assertJsonPath('period_sessions', null)
+            ->assertJsonPath('unit_price', null)
+            ->assertJsonPath('sessions.*.date', $dates);
     }
 
     public function test_tuition_slip_with_two_owing_periods_uses_the_payable_period(): void

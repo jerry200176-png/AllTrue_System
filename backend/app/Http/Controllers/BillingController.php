@@ -626,6 +626,7 @@ class BillingController extends Controller
         $paidAmount = $projection['net_applied'];
         $remaining = $projection['outstanding_amount'];
         $sessions = $this->monthlyBilling->invoiceCoveredSessions($invoice, $projection);
+        $wholeInvoiceTotal = $slipCourse?->ScheduleMode === 'date' && !$projection['repriceable'];
 
         $singleItem = $invoice->items->first();
         $singleCourseItem = $invoice->items->count() === 1
@@ -654,7 +655,7 @@ class BillingController extends Controller
             )
         );
 
-        $items = $invoice->items->map(function ($item) use ($invoice, $projection, $useReconciledItem, $alignItemAmount) {
+        $items = $invoice->items->map(function ($item) use ($invoice, $projection, $useReconciledItem, $alignItemAmount, $wholeInvoiceTotal) {
             $itemAmount = $alignItemAmount ? $projection['total_amount'] : (int) $item->Amount;
             $itemDescription = (string) $item->Description;
             $itemPeriodStart = $item->PeriodStart;
@@ -693,7 +694,7 @@ class BillingController extends Controller
                 'period_end'   => $itemPeriodEnd,
                 // 單價 (Founder 2026-11-16), display only: the price of the course this line bills, over the line's dates.
                 // A line with no course of its own on a bill of several lines gets none.
-                ...(($lineCourse = $item->getRelationValue('studentClass') ?? ($invoice->items->count() === 1 ? $invoice->getRelationValue('studentClass') : null)) instanceof StudentClass
+                ...(!$wholeInvoiceTotal && ($lineCourse = $item->getRelationValue('studentClass') ?? ($invoice->items->count() === 1 ? $invoice->getRelationValue('studentClass') : null)) instanceof StudentClass
                     ? app(\App\Services\StudentClassPricingService::class)->slipUnitPrice($lineCourse, $itemPeriodStart ? (string) $itemPeriodStart : null, $itemPeriodEnd ? (string) $itemPeriodEnd : null)
                     : ['unit_price' => null, 'unit_price_unit' => 'session']),
             ];
@@ -718,6 +719,7 @@ class BillingController extends Controller
             'campus_name'  => $campus->name ?? '',
             'issue_date'   => $invoice->IssueDate,
             'due_date'     => $invoice->DueDate,
+            'whole_invoice_total' => $wholeInvoiceTotal,
             'amount_pending_confirmation' => $amountPending,
             'total_amount' => $amountPending ? null : $totalAmount,
             'stored_total_amount' => $amountPending ? null : $projection['stored_total_amount'],

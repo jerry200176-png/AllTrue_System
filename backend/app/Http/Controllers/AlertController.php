@@ -980,6 +980,14 @@ class AlertController extends Controller
                 'period_end' => null,
                 'source' => 'stored_charge_count_mode',
             ];
+        $invoiceProjection = $payableInvoice
+            ? $this->invoiceAmounts->resolve($payableInvoice->setRelation('studentClass', $sc), $sc)
+            : null;
+        $wholeInvoiceTotal = $invoiceProjection !== null && !$invoiceProjection['repriceable'];
+        if ($invoiceProjection !== null) {
+            $payable['payable_amount'] = $invoiceProjection['total_amount'];
+            $payable['payable_outstanding'] = $invoiceProjection['outstanding_amount'];
+        }
         $charge = (int) $billing['charge'];
         // A multi-course bill is asked for at its stored total, not this course's own lessons (same as the queue and confirm).
         $multiCourseBill = $payableInvoice && $payableInvoice->items()->distinct()->count('StudentClassID') > 1;
@@ -991,9 +999,14 @@ class AlertController extends Controller
         // is the billing period. A bill for several courses is asked for at one total, so one course's price beside
         // it would mislead.
         [$priceFrom, $priceTo] = $openInvoice ? $this->monthlyBilling->serviceRangeForCourse($openInvoice, $studentClassId) : [null, null];
-        $unitPrice = $multiCourseBill
+        // A fixed invoice total is a whole-cycle amount. The attendance list does not establish its priced quantity.
+        $unitPrice = $multiCourseBill || $wholeInvoiceTotal
             ? ['unit_price' => null, 'unit_price_unit' => 'session']
-            : app(\App\Services\StudentClassPricingService::class)->slipUnitPrice($sc, $priceFrom ?? $billing['period_start'], $priceTo ?? $billing['period_end']);
+            : app(\App\Services\StudentClassPricingService::class)->slipUnitPrice(
+                $sc,
+                $invoiceProjection['period_start'] ?? $priceFrom ?? $billing['period_start'],
+                $invoiceProjection['period_end'] ?? $priceTo ?? $billing['period_end'],
+            );
 
         $dueDate = null;
         $daysUntilSettlement = null;
@@ -1043,9 +1056,10 @@ class AlertController extends Controller
             'scheduling_policy' => (string) ($sc->scheduling_policy ?? 'auto_recurrence'),
             'deduction_basis' => $sc->deduction_basis,
             'remaining_sessions' => $remaining,
-            'period_sessions' => $billing['period_sessions'],
-            'billing_period_start' => $billing['period_start'],
-            'billing_period_end' => $billing['period_end'],
+            'whole_invoice_total' => $wholeInvoiceTotal,
+            'period_sessions' => $wholeInvoiceTotal ? null : ($invoiceProjection['period_sessions'] ?? $billing['period_sessions']),
+            'billing_period_start' => $wholeInvoiceTotal ? $priceFrom : $billing['period_start'],
+            'billing_period_end' => $wholeInvoiceTotal ? $priceTo : $billing['period_end'],
             'charge'           => $charge,
             'estimated_amount' => $charge,
             'charge_semantics' => 'estimate_only',
@@ -1059,19 +1073,11 @@ class AlertController extends Controller
             'due_date'         => $dueDate,
             'days_until_settlement' => $daysUntilSettlement,
             'note'             => $sc->Memo ?? '',
-            'sessions' => $mode === 'date'
-                ? $this->monthlyBilling->slipSessionDetailsForPeriod(
-                    $sc,
-                    $billingPeriod,
-                    ...($openInvoice
-                        ? $this->monthlyBilling->serviceRangeForCourse($openInvoice, $studentClassId)
-                        : [null, null]),
-                )
-                : ClassSession::sessionsForPaymentSlip(
-                    [$studentClassId],
-                    $billing['period_start'],
-                    $billing['period_end']
-                ),
+            'sessions' => match (true) {
+                $invoiceProjection !== null => $this->monthlyBilling->invoiceCoveredSessions($payableInvoice, $invoiceProjection),
+                $mode === 'date' => $this->monthlyBilling->slipSessionDetailsForPeriod($sc, $billingPeriod, $priceFrom, $priceTo),
+                default => ClassSession::sessionsForPaymentSlip([$studentClassId], $billing['period_start'], $billing['period_end']),
+            },
         ] + FeeCharge::slipBlock((int) $student->id, (int) $student->CampusID, $billingPeriod)); // #439: beside tuition, never in it
     }
 
