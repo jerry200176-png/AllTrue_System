@@ -38,7 +38,7 @@ async function assertParentSurface(page, viewport, testInfo) {
   const scheduleTab = page.getByRole('tab', { name: /課表/ });
   const billingTab = page.getByRole('tab', { name: /繳費/ });
   const learningTab = page.getByRole('tab', { name: /學習/ });
-  const settingsTab = page.getByRole('tab', { name: /設定/ });
+  const settingsBtn = page.getByRole('button', { name: '設定', exact: true });
   await expect(homeTab).toHaveAttribute('aria-selected', 'true');
   await expect(page.locator('[data-guide="parent-home"]')).toBeVisible();
   await expect(page.getByText('下一堂課', { exact: true })).toBeVisible();
@@ -52,13 +52,6 @@ async function assertParentSurface(page, viewport, testInfo) {
   await billingTab.click();
   await expect(billingTab).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByText('目前無待繳費項目', { exact: true })).toBeVisible();
-
-  await settingsTab.click();
-  await expect(settingsTab).toHaveAttribute('aria-selected', 'true');
-  await expect(page.getByText('尚未綁定 LINE。', { exact: false })).toBeVisible();
-  const expectedParentUpdate = notesForRole('parent')[0];
-  expect(expectedParentUpdate, 'current parent update source').toBeTruthy();
-  await expect(page.locator('[data-guide="parent-updates"]')).toContainText(expectedParentUpdate.title);
 
   await learningTab.click();
   await expect(page.locator('[data-guide="parent-learning-empty"]')).toBeVisible();
@@ -86,6 +79,13 @@ async function assertParentSurface(page, viewport, testInfo) {
     body: screenshot,
     contentType: 'image/png',
   });
+
+  await settingsBtn.click();
+  await expect(settingsBtn).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByText('尚未綁定 LINE。', { exact: false })).toBeVisible();
+  const expectedParentUpdate = notesForRole('parent')[0];
+  expect(expectedParentUpdate, 'current parent update source').toBeTruthy();
+  await expect(page.locator('[data-guide="parent-updates"]')).toContainText(expectedParentUpdate.title);
 
   const layout = await page.evaluate(() => ({
     scrollWidth: document.documentElement.scrollWidth,
