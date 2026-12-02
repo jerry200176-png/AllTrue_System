@@ -151,7 +151,11 @@ final class MonthlyPeriodPaymentService
             && ($uncoveredMonths === [] || isset($uncoveredMonths[substr($start, 0, 7)]))) {
             $period = substr($start, 0, 7);
             // A monthly package member's stored Charge is 0: its month is priced from its own lessons (#3892 D4, in-app #478).
-            $charge = (int) $course->getAttribute('PackageID') > 0
+            // in-app #635: once an unbilled month is over it is worth its held lessons, the only amount 登記收款 accepts
+            // (PaymentReportController::directorRecord); the planned Charge made the list ask for a sum the form refused.
+            $priceFromLessons = (int) $course->getAttribute('PackageID') > 0 || ((string) $course->getAttribute('ScheduleMode') === 'date'
+                && !$course->isEffectivelyPaid() && $end < Carbon::now('Asia/Taipei')->toDateString());
+            $charge = $priceFromLessons
                 ? (int) $this->billing->summarizePeriod($course, $period)['charge'] : max(0, (int) $course->getAttribute('Charge'));
             $periods[$period] = ['billing_period' => $period, 'period_start' => $start, 'period_end' => $end,
                 'charge' => $charge, 'paid_amount' => $course->isEffectivelyPaid() ? $charge : 0, // a package marked paid counts (Codex P2 on #4867)
