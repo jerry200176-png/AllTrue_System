@@ -8,7 +8,8 @@ const source = readFileSync(resolve(here, '../../pages/ParentPortal.vue'), 'utf8
 const scheduleSource = readFileSync(resolve(here, '../parent/ParentScheduleTab.vue'), 'utf8');
 const billingSource = readFileSync(resolve(here, '../parent/ParentBillingTab.vue'), 'utf8');
 const learningRecordsSource = readFileSync(resolve(here, '../parent/ParentLearningRecordsCard.vue'), 'utf8');
-const allSources = `${source}\n${scheduleSource}\n${billingSource}\n${learningRecordsSource}`;
+const learningExtrasSource = readFileSync(resolve(here, '../parent/ParentLearningExtras.vue'), 'utf8');
+const allSources = `${source}\n${scheduleSource}\n${billingSource}\n${learningRecordsSource}\n${learningExtrasSource}`;
 
 describe('parent portal navigation accessibility contract', () => {
   it('associates login labels with their controls and exposes errors', () => {
@@ -50,9 +51,9 @@ describe('parent portal navigation accessibility contract', () => {
 
   it('keeps parent actions aligned with capability and recovery contracts', () => {
     expect(source).toContain('const parentHome = computed(() => {');
-    expect(source).toContain(':disabled="!fbCanSubmit || !crossCampusActionsEnabled"');
-    expect(source).toContain(':disabled="!crossCampusActionsEnabled"');
-    expect(source).toContain(':aria-label="`${n} 顆星`"');
+    expect(learningExtrasSource).toContain(':disabled="!fbCanSubmit || !crossCampusActionsEnabled"');
+    expect(learningExtrasSource).toContain(':disabled="!crossCampusActionsEnabled"');
+    expect(learningExtrasSource).toContain(':aria-label="`${n} 顆星`"');
     expect(source).toContain('const requestId = ++dashboardRequestSequence.value;');
     expect(source).toContain('if (isUnauthorized) {');
     expect(source).toContain('回覆已送出，但最新對話暫時載入失敗');
