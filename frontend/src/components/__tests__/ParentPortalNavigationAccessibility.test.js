@@ -5,6 +5,9 @@ import { describe, expect, it } from 'vitest';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const source = readFileSync(resolve(here, '../../pages/ParentPortal.vue'), 'utf8');
+const scheduleSource = readFileSync(resolve(here, '../parent/ParentScheduleTab.vue'), 'utf8');
+const billingSource = readFileSync(resolve(here, '../parent/ParentBillingTab.vue'), 'utf8');
+const allSources = `${source}\n${scheduleSource}\n${billingSource}`;
 
 describe('parent portal navigation accessibility contract', () => {
   it('associates login labels with their controls and exposes errors', () => {
@@ -21,7 +24,7 @@ describe('parent portal navigation accessibility contract', () => {
       expect(source).toMatch(new RegExp(`id="parent-tab-${tab}"[^>]*type="button"[^>]*role="tab"`));
       expect(source).toMatch(new RegExp(`aria-controls="parent-panel-${tab}"`));
       expect(source).toMatch(new RegExp(`:tabindex="activeTab === '${tab}' \\? 0 : -1"`));
-      expect(source).toMatch(new RegExp(`id="parent-panel-${tab}"[^>]*role="tabpanel"[^>]*aria-labelledby="parent-tab-${tab}"`));
+      expect(allSources).toMatch(new RegExp(`id="parent-panel-${tab}"[^>]*role="tabpanel"[^>]*aria-labelledby="parent-tab-${tab}"`));
     }
   });
 
@@ -56,10 +59,9 @@ describe('parent portal navigation accessibility contract', () => {
   });
 
   it('renders tutoring cards as free and never as unpaid', () => {
-    expect(source).toContain("c.is_tutoring || c.payment_status === 'free'");
-    expect(source).toContain('免費（不適用）');
-    expect(source).toContain("const courseCardClass = (c) => {\n  if (c.is_tutoring || c.payment_status === 'free') return '';");
-    expect(source).toContain("<span v-else class=\"pp-badge pp-badge-warning\">未繳費</span>");
+    expect(scheduleSource).toContain("c.is_tutoring || c.payment_status === 'free'");
+    expect(scheduleSource).toContain('免費（不適用）');
+    expect(scheduleSource).not.toContain('未繳費');
   });
 
   it('首頁 shows exactly 3 cards from the existing dashboard and none of the retired first-load cards', () => {

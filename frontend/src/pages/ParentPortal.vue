@@ -61,92 +61,106 @@
 
     <!-- Skeleton loader while dashboard is loading (token exists but no data yet) -->
     <template v-if="token && !dashboard && !dashboardError && !liffLoading">
-      <div class="pp-card pp-skeleton-card">
-        <div class="pp-skel-row pp-skel-row--avatar">
-          <div class="pp-skel pp-skel--circle"></div>
-          <div style="flex:1; display:flex; flex-direction:column; gap:8px;">
-            <div class="pp-skel" style="height: 18px; width: 55%;"></div>
-            <div class="pp-skel" style="height: 12px; width: 80%;"></div>
-          </div>
-        </div>
-        <div class="pp-skel" style="height: 90px; border-radius: 10px; margin-top: 14px;"></div>
-      </div>
-      <div class="pp-card pp-skeleton-card">
-        <div class="pp-skel" style="height: 16px; width: 30%;"></div>
-        <div class="pp-skel" style="height: 60px; border-radius: 8px; margin-top: 10px;"></div>
-        <div class="pp-skel" style="height: 60px; border-radius: 8px; margin-top: 10px;"></div>
-      </div>
-      <div class="pp-card pp-skeleton-card">
-        <div class="pp-skel" style="height: 16px; width: 25%;"></div>
-        <div class="pp-skel" style="height: 44px; border-radius: 8px; margin-top: 10px;"></div>
-        <div class="pp-skel" style="height: 44px; border-radius: 8px; margin-top: 8px;"></div>
-        <div class="pp-skel" style="height: 44px; border-radius: 8px; margin-top: 8px;"></div>
+      <div class="tw:flex tw:flex-col tw:gap-4" aria-busy="true" aria-label="載入家長資料中">
+        <Card class="tw:gap-3 tw:py-5 tw:shadow-none">
+          <CardContent class="tw:flex tw:flex-col tw:gap-3 tw:px-5">
+            <Skeleton class="tw:h-7 tw:w-1/2 tw:rounded-lg" />
+            <Skeleton class="tw:h-4 tw:w-2/3 tw:rounded-md" />
+          </CardContent>
+        </Card>
+        <Card class="tw:gap-3 tw:py-5 tw:shadow-none">
+          <CardContent class="tw:flex tw:flex-col tw:gap-3 tw:px-5">
+            <Skeleton class="tw:h-4 tw:w-1/4 tw:rounded-md" />
+            <Skeleton class="tw:h-8 tw:w-3/4 tw:rounded-lg" />
+            <Skeleton class="tw:h-12 tw:w-full tw:rounded-full" />
+          </CardContent>
+        </Card>
+        <Card class="tw:gap-3 tw:py-5 tw:shadow-none">
+          <CardContent class="tw:flex tw:flex-col tw:gap-3 tw:px-5">
+            <Skeleton class="tw:h-4 tw:w-1/3 tw:rounded-md" />
+            <Skeleton class="tw:h-10 tw:w-1/2 tw:rounded-lg" />
+            <Skeleton class="tw:h-12 tw:w-full tw:rounded-full" />
+          </CardContent>
+        </Card>
       </div>
     </template>
 
-    <div v-if="token && dashboardError && !dashboard" class="pp-card pp-dashboard-error" role="alert">
-      <strong>目前無法載入家長資料</strong>
-      <p>{{ dashboardError }}</p>
-      <button type="button" class="pp-btn pp-btn-primary" @click="retryDashboard">重新載入</button>
-    </div>
+    <Alert v-if="token && dashboardError && !dashboard" tone="danger" title="目前無法載入家長資料">
+      <p class="tw:m-0 tw:mb-3 tw:text-tpl-caption">{{ dashboardError }}</p>
+      <Button type="button" class="tw:min-h-11 tw:rounded-full tw:px-5 tw:shadow-none" @click="retryDashboard">重新載入</Button>
+    </Alert>
 
     <!-- ═══ Dashboard (logged in) ═══ -->
     <template v-if="token && dashboard">
 
-      <!-- Shell header: who, where, settings (#4986 step 1) -->
-      <div class="pp-card pp-profile-card" data-guide="parent-student-card">
-        <div class="pp-profile-top">
-          <div class="pp-profile-info">
-            <h2 class="pp-student-name">{{ dashboard.student?.name || '學生' }}</h2>
-            <div class="pp-meta-row">
-              <span v-if="dashboard.student?.grade" class="pp-tag pp-tag-grade">{{ dashboard.student.grade }}</span>
-              <span v-if="dashboard.student?.campus_name" class="pp-tag pp-tag-campus">{{ dashboard.student.campus_name }}</span>
+      <!-- Shell header: who, where, settings (#4986) -->
+      <Card class="tw:mb-4 tw:gap-0 tw:py-4 tw:shadow-none" data-guide="parent-student-card">
+        <CardContent class="tw:flex tw:flex-col tw:gap-3 tw:px-5">
+          <div class="tw:flex tw:items-center tw:justify-between tw:gap-3">
+            <div class="tw:min-w-0 tw:flex-1">
+              <h2 class="tw:m-0 tw:truncate tw:text-tpl-page tw:font-bold tw:tracking-tight tw:text-foreground">{{ dashboard.student?.name || '學生' }}</h2>
+              <p v-if="dashboard.student?.grade || dashboard.student?.campus_name" class="tw:m-0 tw:mt-0.5 tw:text-tpl-caption tw:text-tpl-secondary">
+                {{ [dashboard.student?.grade, dashboard.student?.campus_name].filter(Boolean).join('・') }}
+              </p>
             </div>
-          </div>
-          <button type="button" class="pp-btn-logout" :class="{ active: activeTab === 'settings' }" data-guide="parent-settings-button" aria-label="設定" :aria-pressed="activeTab === 'settings'" @click="activeTab = activeTab === 'settings' ? 'home' : 'settings'">
-            <span class="material-symbols-outlined" aria-hidden="true">settings</span>
-          </button>
-        </div>
-        <!-- Student Switcher (multi-child) -->
-        <div class="pp-student-switcher" v-if="students && students.length > 1" role="group" aria-labelledby="parent-student-switcher-label">
-          <div id="parent-student-switcher-label" class="pp-switcher-label">
-            <span class="material-symbols-outlined" style="font-size:16px;">people</span>
-            切換學生
-          </div>
-          <div class="pp-switcher-chips">
-            <button v-for="s in students" :key="s.id"
+            <button
               type="button"
-              class="pp-chip"
-              :class="{ active: s.id === dashboard.student?.id }"
-              :aria-pressed="s.id === dashboard.student?.id"
-              :disabled="switchingStudent"
-              @click="switchStudent(s.id)">
-              {{ s.name }}
+              class="pp-btn-logout tw:inline-flex tw:size-11 tw:shrink-0 tw:cursor-pointer tw:items-center tw:justify-center tw:rounded-full tw:border-0 tw:transition-colors tw:focus-visible:outline-none tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50"
+              :class="activeTab === 'settings' ? 'active tw:bg-primary tw:text-primary-foreground' : 'tw:bg-secondary tw:text-foreground tw:hover:bg-muted'"
+              data-guide="parent-settings-button"
+              aria-label="設定"
+              :aria-pressed="activeTab === 'settings'"
+              @click="activeTab = activeTab === 'settings' ? 'home' : 'settings'"
+            >
+              <Settings class="tw:size-5" aria-hidden="true" />
             </button>
           </div>
-          <p class="pp-error" v-if="switchError" role="alert" style="margin-top:6px;">{{ switchError }}</p>
-        </div>
-        <div class="pp-campus-switcher" v-if="(dashboard.enrollments || []).length > 1" role="group" aria-labelledby="parent-campus-switcher-label">
-          <label id="parent-campus-switcher-label" class="pp-switcher-label" for="parent-campus-scope">
-            <span class="material-symbols-outlined" style="font-size:16px;">account_balance</span>
-            分校範圍
-          </label>
-          <select id="parent-campus-scope" class="pp-campus-select" v-model="campusScope" :disabled="switchingCampus" @change="switchCampusScope">
-            <option value="all">全部分校</option>
-            <option v-for="enrollment in dashboard.enrollments" :key="enrollment.student_id" :value="String(enrollment.campus_id)">
-              {{ enrollment.campus_name || `分校 ${enrollment.campus_id}` }}
-            </option>
-          </select>
-          <p class="pp-switcher-hint">課表與總覽可跨校查看；請假、回饋與帳單仍依指定分校處理。</p>
-          <p v-if="dashboard.cross_campus_access === 'readonly'" class="pp-switcher-hint">目前為唯讀試點，請假與回饋操作暫未開放。</p>
-        </div>
-      </div>
 
-      <div v-if="dashboardError" class="pp-card pp-dashboard-error" role="alert">
-        <strong>目前無法載入家長資料</strong>
-        <p>{{ dashboardError }}</p>
-        <button type="button" class="pp-btn pp-btn-primary" @click="retryDashboard">重新載入</button>
-      </div>
+          <!-- Student Switcher (multi-child) -->
+          <div v-if="students && students.length > 1" class="tw:border-t tw:border-border tw:pt-3" role="group" aria-labelledby="parent-student-switcher-label">
+            <p id="parent-student-switcher-label" class="tw:m-0 tw:mb-2 tw:text-tpl-caption tw:text-tpl-secondary">切換學生</p>
+            <div class="tw:flex tw:flex-wrap tw:gap-2">
+              <button
+                v-for="s in students"
+                :key="s.id"
+                type="button"
+                class="tw:inline-flex tw:min-h-11 tw:cursor-pointer tw:items-center tw:rounded-full tw:border-0 tw:px-4 tw:text-tpl-caption tw:font-semibold tw:transition-colors tw:disabled:opacity-60 tw:focus-visible:outline-none tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50"
+                :class="s.id === dashboard.student?.id ? 'tw:bg-primary tw:text-primary-foreground' : 'tw:bg-secondary tw:text-foreground tw:hover:bg-muted'"
+                :aria-pressed="s.id === dashboard.student?.id"
+                :disabled="switchingStudent"
+                @click="switchStudent(s.id)"
+              >
+                {{ s.name }}
+              </button>
+            </div>
+            <p v-if="switchError" class="tw:m-0 tw:mt-2 tw:text-tpl-caption tw:text-[var(--ds-danger-text)]" role="alert">{{ switchError }}</p>
+          </div>
+
+          <!-- Cross-campus scope selector -->
+          <div v-if="(dashboard.enrollments || []).length > 1" class="tw:border-t tw:border-border tw:pt-3" role="group" aria-labelledby="parent-campus-switcher-label">
+            <label id="parent-campus-switcher-label" class="tw:mb-1.5 tw:block tw:text-tpl-caption tw:text-tpl-secondary" for="parent-campus-scope">分校範圍</label>
+            <select
+              id="parent-campus-scope"
+              v-model="campusScope"
+              class="tw:min-h-11 tw:w-full tw:rounded-xl tw:border tw:border-border tw:bg-card tw:px-3 tw:text-tpl-body tw:text-foreground tw:focus-visible:outline-none tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50"
+              :disabled="switchingCampus"
+              @change="switchCampusScope"
+            >
+              <option value="all">全部分校</option>
+              <option v-for="enrollment in dashboard.enrollments" :key="enrollment.student_id" :value="String(enrollment.campus_id)">
+                {{ enrollment.campus_name || `分校 ${enrollment.campus_id}` }}
+              </option>
+            </select>
+            <p class="tw:m-0 tw:mt-1.5 tw:text-tpl-caption tw:text-tpl-secondary">課表與總覽可跨校查看；請假、回饋與帳單仍依指定分校處理。</p>
+            <p v-if="dashboard.cross_campus_access === 'readonly'" class="tw:m-0 tw:mt-1 tw:text-tpl-caption tw:text-tpl-secondary">目前為唯讀試點，請假與回饋操作暫未開放。</p>
+          </div>
+        </CardContent>
+      </Card>
+
+      <Alert v-if="dashboardError" tone="danger" title="目前無法載入家長資料" class="tw:mb-4">
+        <p class="tw:m-0 tw:mb-3 tw:text-tpl-caption">{{ dashboardError }}</p>
+        <Button type="button" class="tw:min-h-11 tw:rounded-full tw:px-5 tw:shadow-none" @click="retryDashboard">重新載入</Button>
+      </Alert>
 
       <!-- ═══ Tab: 首頁（3 張卡） ═══ -->
       <div v-if="activeTab === 'home'" id="parent-panel-home" class="pp-tab-panel" role="tabpanel" aria-labelledby="parent-tab-home">
@@ -532,226 +546,34 @@
       <!-- ／學習 Tab -->
 
       <!-- ═══ Tab: 課表 ═══ -->
-      <template v-if="activeTab === 'schedule'">
-        <div id="parent-panel-schedule" class="pp-tab-panel" role="tabpanel" aria-labelledby="parent-tab-schedule">
-
-        <!-- Remaining Sessions by Subject -->
-        <div class="pp-card" v-if="dashboard.remaining_by_subject && Object.keys(dashboard.remaining_by_subject).length">
-          <div class="pp-section-header">
-            <span class="material-symbols-outlined pp-section-icon" style="color:var(--ds-ink-mute);">layers</span>
-            <h3>剩餘堂數</h3>
-          </div>
-          <div class="pp-subject-breakdown">
-            <div v-for="(count, subject) in dashboard.remaining_by_subject" :key="subject"
-                 class="pp-subject-pill" :style="{ borderColor: remainingPillColor(count) }">
-              <span class="pp-pill-subject">{{ String(subject).replace('（共用）', '（多科）') }}</span>
-              <span class="pp-pill-count" :style="{ color: remainingPillColor(count) }">{{ count }}堂</span>
-            </div>
-          </div>
-        </div>
-
-        <!-- Upcoming Sessions -->
-        <div class="pp-card" v-if="(dashboard.upcoming_sessions || []).length > 0">
-          <div class="pp-section-header">
-            <span class="material-symbols-outlined pp-section-icon" style="color:var(--ds-ink-mute);">calendar_today</span>
-            <h3>近期課程</h3>
-          </div>
-          <div class="pp-session-list">
-            <div v-for="s in dashboard.upcoming_sessions" :key="s.id" class="pp-session-item">
-              <div class="pp-session-date-col">
-                <div class="pp-session-day">{{ formatDay(s.SessionDate) }}</div>
-                <div class="pp-session-weekday">{{ formatWeekday(s.SessionDate) }}</div>
-              </div>
-                <div class="pp-session-info">
-                  <div class="pp-session-subject">{{ s.Subject || '課程' }}</div>
-                  <div class="pp-session-time">{{ formatHM(s.StartTime) }}~{{ formatHM(s.EndTime) }}</div>
-                  <div v-if="s.campus_name" class="pp-campus-label">{{ s.campus_name }}</div>
-              </div>
-              <div class="pp-session-action">
-                <span :class="['pp-status-dot', s.Status]"></span>
-                <span class="pp-status-text">{{ statusLabel(s.Status) }}</span>
-                <small v-if="s.LeaveWorkflowStatus === 'rejected'" class="pp-leave-rejected">上次請假已退回{{ s.LeaveWorkflowReason ? `：${s.LeaveWorkflowReason}` : '' }}</small>
-                <button
-                  v-if="canRequestLeave(s)"
-                  type="button"
-                  class="pp-link-btn"
-                  :class="{ 'pp-link-btn--late': isLateLeave(s) }"
-                  @click="openLeaveBox(s)"
-                >{{ isLateLeave(s) ? '臨時請假' : '請假' }}</button>
-                <small
-                  v-else-if="isSessionStartedOrPast(s) && ['scheduled', 'rescheduled'].includes(String(s?.Status || '').toLowerCase())"
-                  class="pp-leave-contact-notice"
-                >已超過開課時間，請聯絡分校</small>
-              </div>
-              <div v-if="leaveSessionId === s.id" class="pp-leave-box">
-                <div v-if="isLateLeave(s)" class="pp-late-leave-banner">
-                  <span class="material-symbols-outlined pp-late-icon" aria-hidden="true">warning</span>
-                  <div>
-                    <strong>臨時請假提醒</strong>
-                    <p>已超過一般請假期限（開課前 24 小時），補課／扣堂處理需由分校主任確認。</p>
-                  </div>
-                </div>
-                <label>{{ isLateLeave(s) ? '臨時請假原因' : '請假原因（選填）' }}</label>
-                <textarea v-model="leaveReason" rows="2" maxlength="500" :placeholder="isLateLeave(s) ? '請說明請假原因，供主任審核' : '例如：身體不適、學校活動、臨時有事'"></textarea>
-                <div class="pp-leave-actions">
-                  <button class="pp-btn pp-btn-primary pp-btn-small" type="button" :disabled="leaveSubmitting" @click="submitLeaveRequest(s)">
-                    {{ leaveSubmitting ? '送出中…' : (isLateLeave(s) ? '送出臨時請假' : '送出請假') }}
-                  </button>
-                  <button class="pp-btn pp-btn-ghost pp-btn-small" type="button" :disabled="leaveSubmitting" @click="closeLeaveBox">取消</button>
-                </div>
-                <p v-if="leaveError" class="pp-error pp-leave-msg">{{ leaveError }}</p>
-              </div>
-            </div>
-          </div>
-          <p v-if="leaveSuccess" class="pp-success-msg">{{ leaveSuccess }}</p>
-        </div>
-        <div class="pp-empty enterprise-empty" v-if="!(dashboard.upcoming_sessions || []).length">
-          <span class="material-symbols-outlined">event_available</span>
-          <p>近期無安排課程</p>
-        </div>
-
-        <!-- Courses & Remaining Sessions -->
-        <!-- PRD-H (2026-04-18)：月結制改顯示「本月已上 X 堂 / 預定 Y 堂」＋「月繳 $Z 預估」，
-             堂數制仍維持已用/購買/剩餘；付款狀態 badge 兩種模式共用。 -->
-        <div class="pp-card" v-if="(dashboard.classes || []).length > 0" data-guide="parent-classes-card">
-          <div class="pp-section-header">
-            <span class="material-symbols-outlined pp-section-icon" style="color:var(--ds-success);">menu_book</span>
-            <h3>進行中的課程</h3>
-          </div>
-          <div class="pp-course-grid">
-            <div v-for="c in dashboard.classes" :key="c.id" class="pp-course-card" :class="courseCardClass(c)">
-              <div class="pp-course-top">
-                <span class="pp-course-subject">{{ c.subject || '課程' }}</span>
-                <span v-if="c.campus_name" class="pp-campus-label">{{ c.campus_name }}</span>
-                <span v-if="isMonthlyCourse(c)" class="pp-badge pp-badge-info">{{ courseTypeLabel('monthly') }}</span>
-                <span v-if="c.is_package" class="pp-badge pp-badge-info-soft">{{ courseTypeLabel('package') }}</span>
-                <span v-if="c.is_tutoring || c.payment_status === 'free'" class="pp-badge pp-badge-info-soft">{{ c.payment_status_label || '免費（不適用）' }}</span>
-                <span v-else-if="c.payment_status === 'waived'" class="pp-badge pp-badge-info-soft">{{ c.payment_status_label || '已確認不收' }}</span>
-                <span v-else-if="c.paid" class="pp-badge pp-badge-success">{{ c.payment_status_label || '已繳費' }}</span>
-                <span v-else-if="['partial', 'review_required'].includes(c.payment_status)" class="pp-badge pp-badge-warning">{{ c.payment_status_label }}</span>
-                <span v-else class="pp-badge pp-badge-warning">未繳費</span>
-                <span v-if="c.is_stopped" class="pp-badge pp-badge-neutral">{{ c.lifecycle_status_label || '課程已結束' }}</span>
-              </div>
-              <!-- 堂數制 -->
-              <template v-if="!isMonthlyCourse(c)">
-                <div class="pp-course-progress">
-                  <div class="pp-progress-bar">
-                    <div class="pp-progress-fill" :style="{ width: progressPercent(c) + '%', background: progressColor(c) }"></div>
-                  </div>
-                  <div class="pp-progress-labels">
-                    <span>{{ c.is_package ? '方案已上' : '已上' }} {{ c.used_sessions ?? 0 }}</span>
-                    <span>{{ c.is_package ? '方案共' : '購買' }} {{ c.sessions_purchased ?? 0 }}</span>
-                  </div>
-                </div>
-                <div class="pp-course-remaining" :style="{ color: remainingColor(c) }">
-                  <span class="pp-remaining-number">{{ c.remaining_sessions ?? 0 }}</span>
-                  <span class="pp-remaining-label">堂剩餘</span>
-                </div>
-                <p v-if="c.is_package" class="pp-package-hint">
-                  與其他科目合併計算（共 {{ c.package_total_sessions ?? 0 }} 堂），剩餘堂數一起使用。
-                </p>
-                <!-- in-app #418：這門課自己的上課日期，不必切到「學習」分頁對科目數 -->
-                <details v-if="lessonViews[c.id]?.total" class="pp-lesson-dates">
-                  <summary>{{ lessonViews[c.id].summary }}</summary>
-                  <p class="pp-lesson-hint">依點名與上課紀錄，與「已上」同一來源</p>
-                  <ol class="pp-lesson-list">
-                    <li v-for="row in lessonViews[c.id].rows" :key="row.key">
-                      <span class="pp-lesson-no">第 {{ row.number }} 堂</span>
-                      <span>{{ row.dateLabel }}</span>
-                      <span v-if="row.time" class="pp-lesson-time">{{ row.time }}</span>
-                      <span v-if="row.note" class="pp-lesson-note">{{ row.note }}</span>
-                    </li>
-                  </ol>
-                  <p v-if="lessonViews[c.id].overPurchasedNote" class="pp-lesson-note">{{ lessonViews[c.id].overPurchasedNote }}</p>
-                  <div class="pp-lesson-actions">
-                    <button v-if="lessonViews[c.id].hiddenCount > 0" type="button" class="pp-btn-more" @click="expandLessons(c.id)">
-                      顯示全部（共 {{ lessonViews[c.id].total }} 筆）
-                    </button>
-                    <button type="button" class="pp-link-btn" @click="openAttendanceTimeline">完整出缺勤紀錄</button>
-                  </div>
-                </details>
-              </template>
-              <!-- 月結制 -->
-              <template v-else>
-                <div class="pp-course-progress" v-if="(c.monthly_target || 0) > 0">
-                  <div class="pp-progress-bar">
-                    <div class="pp-progress-fill" :style="{ width: monthlyProgressPercent(c) + '%', background: 'var(--ds-ink-mute)' }"></div>
-                  </div>
-                  <div class="pp-progress-labels">
-                    <span>{{ courseMonthLabel(c) }}已上 {{ c.attended_this_month ?? 0 }}</span>
-                    <span>預定 {{ c.monthly_target }} 堂/月</span>
-                  </div>
-                </div>
-                <div class="pp-monthly-stats">
-                  <div class="pp-monthly-attended">
-                    <span class="pp-remaining-number" style="color:var(--ds-ink-mute);">{{ c.attended_this_month ?? 0 }}</span>
-                    <span class="pp-remaining-label">{{ courseMonthLabel(c) }}已上</span>
-                  </div>
-                  <div v-if="(c.monthly_fee_estimate || 0) > 0" class="pp-monthly-fee">
-                    <span class="pp-monthly-fee-amount">${{ formatMoney(c.monthly_fee_estimate) }}</span>
-                    <span class="pp-monthly-fee-label">月費預估</span>
-                  </div>
-                </div>
-              </template>
-            </div>
-          </div>
-        </div>
-
-        </div>
-      </template>
+      <ParentScheduleTab
+        v-if="activeTab === 'schedule'"
+        :remaining-by-subject="dashboard.remaining_by_subject || {}"
+        :upcoming-sessions="dashboard.upcoming_sessions || []"
+        :classes="dashboard.classes || []"
+        :lesson-views="lessonViews"
+        :current-month-label="dashboard.current_month_label || '本月'"
+        :cross-campus-actions-enabled="crossCampusActionsEnabled"
+        :can-request-leave="canRequestLeave"
+        :leave-session-id="leaveSessionId"
+        v-model:leave-reason="leaveReason"
+        :leave-submitting="leaveSubmitting"
+        :leave-error="leaveError"
+        :leave-success="leaveSuccess"
+        @open-leave="openLeaveBox"
+        @close-leave="closeLeaveBox"
+        @submit-leave="submitLeaveRequest"
+        @expand-lessons="expandLessons"
+        @open-attendance="openAttendanceTimeline"
+      />
       <!-- ／課表 Tab -->
 
       <!-- ═══ Tab: 帳務 ═══ -->
-      <template v-if="activeTab === 'billing'">
-        <div id="parent-panel-billing" class="pp-tab-panel" role="tabpanel" aria-labelledby="parent-tab-billing">
-
-        <!-- Payment Alerts (soft info style, not alarming orange) -->
-        <div class="pp-card pp-info-card" v-if="(dashboard.payment_alerts || []).length > 0">
-          <div class="pp-section-header">
-            <span class="material-symbols-outlined pp-section-icon" style="color:var(--ds-ink-mute);">info</span>
-            <h3>繳費提醒</h3>
-          </div>
-          <div v-for="alert in dashboard.payment_alerts" :key="alert.class_id" class="pp-alert-item">
-            <span class="pp-subject-chip">{{ alert.subject || '課程' }}</span>
-            <div class="pp-alert-badges">
-              <span v-if="alert.remaining_sessions <= 0" class="pp-badge pp-badge-neutral">{{ outOfLessonsLabel() }}</span>
-              <span v-else class="pp-badge pp-badge-info-soft">剩餘 {{ alert.remaining_sessions }} 堂</span>
-              <span v-if="!alert.paid" class="pp-badge pp-badge-info-warn">待繳費</span>
-            </div>
-          </div>
-          <p class="pp-info-hint">如需繳費，請聯絡補習班。</p>
-        </div>
-        <div class="pp-empty enterprise-empty" v-if="!(dashboard.payment_alerts || []).length">
-          <span class="material-symbols-outlined" style="color:var(--ds-success);">check_circle</span>
-          <p>目前無待繳費項目</p>
-        </div>
-
-        <!-- Invoices -->
-        <div class="pp-card" v-if="(dashboard.invoices || []).length > 0">
-          <div class="pp-section-header">
-            <span class="material-symbols-outlined pp-section-icon" style="color:var(--ds-danger);">receipt_long</span>
-            <h3>帳單紀錄</h3>
-          </div>
-          <div v-for="inv in dashboard.invoices" :key="inv.id" class="pp-invoice-item">
-            <div class="pp-invoice-main">
-              <div class="pp-invoice-date">{{ inv.IssueDate || inv.issue_date || '' }}</div>
-              <div class="pp-invoice-amount">${{ inv.TotalAmount || inv.total_amount || 0 }}</div>
-            </div>
-            <div class="pp-invoice-badges">
-              <span v-if="inv.campus_name" class="pp-campus-label">{{ inv.campus_name }}</span>
-              <span :class="['pp-badge', inv.Status === 'paid' || inv.status === 'paid' ? 'pp-badge-success' : 'pp-badge-warning']">
-                {{ moneyStatusLabel(inv.Status === 'paid' || inv.status === 'paid' ? 'paid' : 'unpaid') }}
-              </span>
-              <span v-if="inv.reconciled_at" class="pp-badge pp-badge-reconciled" title="已確認">
-                <span class="material-symbols-outlined" style="font-size:14px;vertical-align:middle">verified</span>
-                已確認
-              </span>
-            </div>
-          </div>
-        </div>
-
-        </div>
-      </template>
+      <ParentBillingTab
+        v-if="activeTab === 'billing'"
+        :payment-alerts="dashboard.payment_alerts || []"
+        :invoices="dashboard.invoices || []"
+      />
       <!-- ／帳務 Tab -->
 
       <!-- ═══ Settings (⚙): old cards move to step 5 ═══ -->
@@ -819,20 +641,20 @@
       <!-- ═══ Bottom tab bar ═══ -->
       <SlidingIndicator class="pp-tab-bar" role="tablist" aria-label="家長入口分頁" :active="activeTab">
         <button id="parent-tab-home" type="button" role="tab" aria-controls="parent-panel-home" :aria-selected="activeTab === 'home'" :tabindex="activeTab === 'home' ? 0 : -1" :class="['pp-tab', { active: activeTab === 'home' }]" @click="activeTab = 'home'" @keydown="onParentTabKeydown($event, 'home')">
-          <span class="material-symbols-outlined" aria-hidden="true">home</span>
+          <Home class="tw:size-5" aria-hidden="true" />
           首頁
         </button>
         <button id="parent-tab-schedule" type="button" role="tab" aria-controls="parent-panel-schedule" :aria-selected="activeTab === 'schedule'" :tabindex="activeTab === 'schedule' ? 0 : -1" :class="['pp-tab', { active: activeTab === 'schedule' }]" @click="activeTab = 'schedule'" @keydown="onParentTabKeydown($event, 'schedule')">
-          <span class="material-symbols-outlined" aria-hidden="true">calendar_today</span>
+          <CalendarDays class="tw:size-5" aria-hidden="true" />
           課表
         </button>
         <button id="parent-tab-learning" type="button" role="tab" aria-controls="parent-panel-learning" :aria-selected="activeTab === 'learning'" :tabindex="activeTab === 'learning' ? 0 : -1" :class="['pp-tab', { active: activeTab === 'learning' }]" @click="activeTab = 'learning'" @keydown="onParentTabKeydown($event, 'learning')">
-          <span class="material-symbols-outlined" aria-hidden="true">assignment</span>
+          <BookOpen class="tw:size-5" aria-hidden="true" />
           學習
           <span v-if="lrRecordsMissingFeedbackCount > 0" class="pp-tab-badge pp-tab-badge--soft" :title="`有 ${lrRecordsMissingFeedbackCount} 堂尚未留言`">{{ lrRecordsMissingFeedbackCount > 9 ? '9+' : lrRecordsMissingFeedbackCount }}</span>
         </button>
         <button id="parent-tab-billing" type="button" role="tab" aria-controls="parent-panel-billing" :aria-selected="activeTab === 'billing'" :tabindex="activeTab === 'billing' ? 0 : -1" :class="['pp-tab', { active: activeTab === 'billing' }]" @click="activeTab = 'billing'" @keydown="onParentTabKeydown($event, 'billing')">
-          <span class="material-symbols-outlined" aria-hidden="true">receipt_long</span>
+          <ReceiptText class="tw:size-5" aria-hidden="true" />
           繳費
           <span v-if="billingBadgeCount > 0" class="pp-tab-badge">{{ billingBadgeCount }}</span>
         </button>
@@ -843,20 +665,25 @@
 </template>
 
 <script setup>
+import { BookOpen, CalendarDays, Home, ReceiptText, Settings } from 'lucide-vue-next';
 import ParentTelegramBind from '../components/ParentTelegramBind.vue';
 import { onMounted, ref, computed, reactive, nextTick, watch } from 'vue';
 import { getParentDashboard, parentLogin, parentLoginLine, parentSwitchStudent, upsertParentLearningRecordFeedback, parentReplyLearningRecordFeedback, getParentLearningRecordFeedback, submitParentFeedback, parentRequestLeave, getParentNotificationPreferences, setParentNotificationPreferences } from '../api';
 import { trackParentPortalEvent } from '../lib/adoptionTelemetry';
 import { notesForRole } from '../lib/releaseNotes';
 import ParentHome from '../components/parent/ParentHome.vue';
+import ParentScheduleTab from '../components/parent/ParentScheduleTab.vue';
+import ParentBillingTab from '../components/parent/ParentBillingTab.vue';
 import ParentStudyWeek from '../components/parent/ParentStudyWeek.vue';
 import ParentExamResults from '../components/parent/ParentExamResults.vue';
 import TextSizeToggle from '../components/TextSizeToggle.vue';
+import { Alert } from '@/components/ui/alert';
+import { Button } from '@/components/ui/button';
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '@/components/ui/card';
+import { Skeleton } from '@/components/ui/skeleton';
 import { SlidingIndicator } from '../components/motion';
 import { pickNextLesson, pickAmountDue, pickLatestFeedback } from '../lib/parentHome';
-import { lessonStatusLabel, courseTypeLabel, moneyStatusLabel, outOfLessonsLabel } from '../lib/parentLabels';
-import { isMonthlyPaymentType, remainingTone } from '../lib/courseMoneyState';
+import { lessonStatusLabel } from '../lib/parentLabels';
 import { isSessionStartedOrPast, isLateLeave, canRequestParentLeave } from '../lib/parentLeavePolicy';
 import { courseLessonView } from '../lib/parentCourseLessons';
 
@@ -1304,57 +1131,10 @@ const toggleRecord = (id) => {
   else expandedRecords.add(id);
 };
 
-const formatDay = (dateStr) => {
-  if (!dateStr) return '';
-  const d = dateStr.split('-');
-  return d.length >= 3 ? `${parseInt(d[1])}/${parseInt(d[2])}` : dateStr;
-};
-
-const formatWeekday = (dateStr) => {
-  if (!dateStr) return '';
-  try {
-    const d = new Date(dateStr);
-    return ['日', '一', '二', '三', '四', '五', '六'][d.getDay()];
-  } catch { return ''; }
-};
-
 const formatDateTime = (dt) => {
   if (!dt) return '';
   return dt.length > 16 ? dt.substring(0, 16).replace('T', ' ') : dt;
 };
-
-const formatHM = (t) => (t || '').substring(0, 5);
-
-const progressPercent = (c) => {
-  const total = c.sessions_purchased || 1;
-  const used = c.used_sessions || 0;
-  return Math.min(100, Math.round((used / total) * 100));
-};
-
-const isMonthlyCourse = isMonthlyPaymentType;
-
-const monthlyProgressPercent = (c) => {
-  const target = c?.monthly_target || 0;
-  const attended = c?.attended_this_month || 0;
-  if (target <= 0) return 0;
-  return Math.min(100, Math.round((attended / target) * 100));
-};
-
-const courseMonthLabel = (c) => c?.display_month_label || dashboard.value?.current_month_label || '本月';
-
-const formatMoney = (v) => {
-  const n = Number(v || 0);
-  if (!Number.isFinite(n)) return '0';
-  return n.toLocaleString('en-US');
-};
-
-const REMAINING_TONE_COLORS = { empty: '#c62828', low: '#e65100', watch: '#f57c00', ok: '#2e7d32' };
-const progressColor = (c) => {
-  const tone = remainingTone(c.remaining_sessions);
-  return tone === 'watch' ? '#f9a825' : REMAINING_TONE_COLORS[tone];
-};
-
-const remainingColor = (c) => REMAINING_TONE_COLORS[remainingTone(c.remaining_sessions)];
 
 // Performance helpers for learning record report card
 const perfColor = (v) => ({ good: 'var(--ds-success)', average: 'var(--ds-warning)', bad: 'var(--ds-danger)' }[v] || 'var(--ds-ink-mute)');
@@ -1365,37 +1145,6 @@ const perfLabel = (v) => ({ good: '表現優良', average: '表現普通', bad: 
 const hwColor = (v) => ({ completed: 'var(--ds-success)', partial: 'var(--ds-warning)', incomplete: 'var(--ds-warning)', missing: 'var(--ds-danger)' }[v] || 'var(--ds-ink-mute)');
 const hwIcon = (v) => ({ completed: 'task_alt', partial: 'pending', incomplete: 'warning', missing: 'cancel' }[v] || 'help');
 const hwLabel = (v) => ({ completed: '已完成', partial: '部分完成', incomplete: '未完成', missing: '未繳交' }[v] || v || '—');
-
-const courseCardClass = (c) => {
-  if (c.is_tutoring || c.payment_status === 'free') return '';
-  if (c.payment_status === 'waived') return '';
-  if (c.is_stopped) return c.paid ? 'settled' : 'stopped';
-  if (isMonthlyCourse(c)) {
-    if (!c.paid) return 'warning';
-    return '';
-  }
-  const tone = remainingTone(c.remaining_sessions);
-  if (tone === 'empty') return 'danger';
-  if (tone === 'low') return 'warning';
-  return '';
-};
-
-// Ring progress for total remaining sessions
-const ringColor = computed(() => {
-  const r = dashboard.value?.remaining_sessions_total ?? 0;
-  if (r <= 0) return '#c62828';
-  if (r <= 4) return '#e65100';
-  if (r <= 8) return '#f9a825';
-  return '#2e7d32';
-});
-
-const ringDash = computed(() => {
-  const total = dashboard.value?.classes?.reduce((s, c) => s + (c.sessions_purchased || 0), 0) || 1;
-  const remaining = dashboard.value?.remaining_sessions_total ?? 0;
-  const pct = Math.min(1, remaining / Math.max(total, 1));
-  const circumference = 2 * Math.PI * 34;
-  return `${pct * circumference} ${circumference}`;
-});
 
 // ── LIFF deep-link tab parameter ─────────────────────────────────────
 // Reads ?tab= from URL to support Flex Message LIFF endpoint deep-links:
@@ -1625,8 +1374,6 @@ const attendanceIcon = (status) => {
     leave: 'event_busy',
   })[s] || 'help';
 };
-
-const remainingPillColor = (count) => REMAINING_TONE_COLORS[remainingTone(count)];
 
 const switchError = ref('');
 
@@ -2159,7 +1906,10 @@ onMounted(async () => {
 .pp-tab-bar {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: var(--ds-z-sticky, 10);
   display: flex; max-width: 520px; margin: 0 auto;
-  background: var(--ds-canvas); border-top: 1px solid var(--ds-canvas-soft);
+  background: var(--tpl-glass-bg, var(--ds-canvas));
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border-top: 1px solid var(--tpl-line, var(--ds-border));
   padding-bottom: env(safe-area-inset-bottom);
 }
 .pp-tab {
