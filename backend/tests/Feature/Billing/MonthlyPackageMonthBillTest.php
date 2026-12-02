@@ -106,6 +106,23 @@ class MonthlyPackageMonthBillTest extends TestCase
         $this->assertSame(['paid', 0], $this->verdict($b));
     }
 
+    public function test_a_one_member_bill_repriced_before_payment_keeps_its_lessons_in_step(): void
+    {
+        Carbon::setTestNow('2026-12-03 10:00:00');
+        [$package, $a, $b] = $this->octoberPackage();
+        ClassSession::where('StudentClassID', $b->ID)->delete();
+        $invoice = app(\App\Services\Billing\PackageMonthBill::class)->issue($package, '2026-10')['invoice'];
+        $this->assertSame([3300, 2], [(int) $invoice->TotalAmount, $invoice->billing_snapshot['period_sessions']]);
+
+        // Attendance corrected after the bill was issued: the single-course repricing step moves the lessons with the price.
+        ClassSession::create(['StudentClassID' => $a->ID, 'SessionDate' => '2026-10-27', 'StartTime' => '18:00', 'EndTime' => '20:00', 'Status' => 'attended']);
+        app(\App\Services\Billing\MonthlyBillFreeze::class)->priceBeforeFirstPayment($invoice, $a->fresh(), null, '2026-12-03');
+
+        $this->assertSame([4950, 4950, 3, ['2026-10-06', '2026-10-13', '2026-10-27']], [(int) $invoice->TotalAmount, $invoice->billing_snapshot['charge'],
+            $invoice->billing_snapshot['period_sessions'], array_column($invoice->billing_snapshot['sessions'], 'date')]);
+        $this->assertTrue(\App\Services\Billing\PackageMonthBill::isOf($invoice, (int) $package->id));
+    }
+
     public function test_a_month_a_member_already_billed_or_with_no_held_lesson_is_refused(): void
     {
         Carbon::setTestNow('2026-12-03 10:00:00');
