@@ -5,14 +5,21 @@ import { describe, expect, it } from 'vitest';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const source = readFileSync(resolve(here, '../../pages/ParentPortal.vue'), 'utf8');
+const scheduleSource = readFileSync(resolve(here, '../parent/ParentScheduleTab.vue'), 'utf8');
+const billingSource = readFileSync(resolve(here, '../parent/ParentBillingTab.vue'), 'utf8');
+const learningRecordsSource = readFileSync(resolve(here, '../parent/ParentLearningRecordsCard.vue'), 'utf8');
+const learningExtrasSource = readFileSync(resolve(here, '../parent/ParentLearningExtras.vue'), 'utf8');
+const loginSource = readFileSync(resolve(here, '../parent/ParentLoginCard.vue'), 'utf8');
+const settingsSource = readFileSync(resolve(here, '../parent/ParentSettingsTab.vue'), 'utf8');
+const allSources = `${source}\n${scheduleSource}\n${billingSource}\n${learningRecordsSource}\n${learningExtrasSource}\n${loginSource}\n${settingsSource}`;
 
 describe('parent portal navigation accessibility contract', () => {
   it('associates login labels with their controls and exposes errors', () => {
-    expect(source).toMatch(/<label for="parent-login-name">/);
-    expect(source).toMatch(/<input id="parent-login-name"[^>]*v-model="loginForm\.Name"/);
-    expect(source).toMatch(/<label for="parent-login-phone">/);
-    expect(source).toMatch(/<input id="parent-login-phone"[^>]*v-model="loginForm\.Phone"/);
-    expect(source).toMatch(/<p class="pp-error" v-if="loginError" role="alert">/);
+    expect(loginSource).toMatch(/<Label for="parent-login-name"/);
+    expect(loginSource).toMatch(/id="parent-login-name"/);
+    expect(loginSource).toMatch(/<Label for="parent-login-phone"/);
+    expect(loginSource).toMatch(/id="parent-login-phone"/);
+    expect(loginSource).toMatch(/class="pp-error[^"]*"[^>]*role="alert"/);
   });
 
   it('exposes the primary tabs and their panels as a connected tablist', () => {
@@ -21,7 +28,7 @@ describe('parent portal navigation accessibility contract', () => {
       expect(source).toMatch(new RegExp(`id="parent-tab-${tab}"[^>]*type="button"[^>]*role="tab"`));
       expect(source).toMatch(new RegExp(`aria-controls="parent-panel-${tab}"`));
       expect(source).toMatch(new RegExp(`:tabindex="activeTab === '${tab}' \\? 0 : -1"`));
-      expect(source).toMatch(new RegExp(`id="parent-panel-${tab}"[^>]*role="tabpanel"[^>]*aria-labelledby="parent-tab-${tab}"`));
+      expect(allSources).toMatch(new RegExp(`id="parent-panel-${tab}"[^>]*role="tabpanel"[^>]*aria-labelledby="parent-tab-${tab}"`));
     }
   });
 
@@ -41,25 +48,25 @@ describe('parent portal navigation accessibility contract', () => {
     expect(source).toMatch(/@keydown="onParentTabKeydown\(\$event, 'learning'\)"/);
     expect(source).toMatch(/\['ArrowRight', 'ArrowLeft', 'Home', 'End'\]/);
     expect(source).toMatch(/document\.getElementById\(`parent-tab-\$\{nextTab\}`\)\?\.focus\(\)/);
-    expect(source).toMatch(/<button type="button" class="pp-btn pp-btn-primary" @click="login"/);
+    expect(loginSource).toContain("@click=\"emit('login')\"");
   });
 
   it('keeps parent actions aligned with capability and recovery contracts', () => {
     expect(source).toContain('const parentHome = computed(() => {');
-    expect(source).toContain(':disabled="!fbCanSubmit || !crossCampusActionsEnabled"');
-    expect(source).toContain(':disabled="!crossCampusActionsEnabled"');
-    expect(source).toContain(':aria-label="`${n} 顆星`"');
+    expect(learningExtrasSource).toContain(':disabled="!fbCanSubmit || !crossCampusActionsEnabled"');
+    expect(learningExtrasSource).toContain(':disabled="!crossCampusActionsEnabled"');
+    expect(learningExtrasSource).toContain(':aria-label="`${n} 顆星`"');
     expect(source).toContain('const requestId = ++dashboardRequestSequence.value;');
     expect(source).toContain('if (isUnauthorized) {');
     expect(source).toContain('回覆已送出，但最新對話暫時載入失敗');
-    expect(source).toContain('重試載入');
+    expect(learningRecordsSource).toContain('重試載入');
   });
 
   it('renders tutoring cards as free and never as unpaid', () => {
-    expect(source).toContain("c.is_tutoring || c.payment_status === 'free'");
-    expect(source).toContain('免費（不適用）');
-    expect(source).toContain("const courseCardClass = (c) => {\n  if (c.is_tutoring || c.payment_status === 'free') return '';");
-    expect(source).toContain("<span v-else class=\"pp-badge pp-badge-warning\">未繳費</span>");
+    expect(scheduleSource).toContain("c.is_tutoring || c.payment_status === 'free'");
+    expect(scheduleSource).toContain('免費（不適用）');
+    expect(scheduleSource).toContain("payment_status_label || '待繳費'");
+    expect(scheduleSource).not.toContain('未繳費');
   });
 
   it('首頁 shows exactly 3 cards from the existing dashboard and none of the retired first-load cards', () => {
@@ -75,13 +82,13 @@ describe('parent portal navigation accessibility contract', () => {
   });
 
   it('makes learning records and their truthful empty state operable', () => {
-    expect(source).toContain('class="pp-expand-icon"');
-    expect(source).toContain(':aria-expanded="expandedRecords.has(record.id ?? record.ID) ? \'true\' : \'false\'"');
-    expect(source).toContain('@click.stop="toggleRecord(record.id ?? record.ID)"');
-    expect(source).toContain('data-guide="parent-learning-empty"');
-    expect(source).toContain('v-if="!lrError && !allLearningRecords.length"');
-    expect(source).toContain('老師完成複核後，這裡會顯示每堂課的進度、作業與建議。');
-    expect(source).toContain("@click=\"gotoParentTarget('schedule', 'learning_empty')\"");
+    expect(learningRecordsSource).toContain('class="pp-expand-icon');
+    expect(learningRecordsSource).toContain(':aria-expanded="expandedRecords.has(record.id ?? record.ID) ? \'true\' : \'false\'"');
+    expect(learningRecordsSource).toContain("@click.stop=\"emit('toggle-record', record.id ?? record.ID)\"");
+    expect(learningRecordsSource).toContain('data-guide="parent-learning-empty"');
+    expect(learningRecordsSource).toContain('v-if="!lrError && !allLearningRecords.length"');
+    expect(learningRecordsSource).toContain('老師完成複核後，這裡會顯示每堂課的進度、作業與建議。');
+    expect(source).toContain("@goto-schedule=\"gotoParentTarget('schedule', 'learning_empty')\"");
   });
 
   it('routes 首頁 buttons to the existing leave box, 繳費 and 學習', () => {
@@ -93,8 +100,9 @@ describe('parent portal navigation accessibility contract', () => {
 
   it('keeps the ⚙ settings entry, logout and plain-language labels', () => {
     expect(source).toContain('aria-label="設定"');
-    expect(source).toMatch(/id="parent-panel-settings"[^>]*aria-label="設定"/);
-    expect(source).toContain('@click="logout">登出</button>');
+    expect(settingsSource).toMatch(/id="parent-panel-settings"[^>]*aria-label="設定"/);
+    expect(settingsSource).toContain("@click=\"emit('logout')\"");
+    expect(settingsSource).toContain('>登出</Button>');
     expect(source).toContain('const statusLabel = lessonStatusLabel;');
   });
 });

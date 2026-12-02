@@ -1,0 +1,15 @@
+updates:
+  - id: staff-2026-12-02-one-site-pooling
+    published_at: "2026-12-02"
+    audiences:
+      - director
+    importance: digest
+    title: 新莊與新莊中平合併檢查撞課
+    summary: 新莊與新莊中平視為同一個上課地點，老師撞課與一對三人數兩校合起來算。
+    items:
+      - category: improved
+        text: 同一位老師同時段在兩校各有一堂一對一會被擋；一對三的座位兩校學生合起來算，滿三人才擋。
+      - category: improved
+        text: 兩校主任在撞課說明中可以看到對方分校學生的姓名，方便調整。
+    source_refs:
+      - "changelog:2026-12-02:one-site-pooling"

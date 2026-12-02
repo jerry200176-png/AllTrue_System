@@ -373,7 +373,8 @@ class ScheduleGuardService
     }
 
     /**
-     * One teacher cannot be at two campuses at once. Same-campus load is a capacity question (a 1-on-3 slot can
+     * One teacher cannot be at two campuses at once (campuses paired in perfflags.clash_exempt_campus_pairs are not
+     * "another campus" to each other: TeachingCampus::sameSiteIds). Same-campus load is a capacity question (a 1-on-3 slot can
      * take more students); another campus at an overlapping time is always a conflict. Each other campus is read
      * with this guard's own live-lesson rules (leave, cancelled, stale and substituted-away rows do not count).
      * A lesson that already ended is never blocked (backfilling attendance, substitutes or bills must work); its clash
@@ -419,7 +420,7 @@ class ScheduleGuardService
             ->join('StudentClass as sc', 'sc.ID', '=', 'cs.StudentClassID')
             ->join('Student as st', 'st.id', '=', 'sc.StudentID')
             ->where('sc.TeacherID', $teacherId)
-            ->whereRaw(StudentClass::teachingCampusSql().' <> ?', [$branchId])
+            ->whereNotIn(DB::raw(StudentClass::teachingCampusSql()), \App\Support\TeachingCampus::sameSiteIds($branchId))
             ->where('cs.SessionDate', $date) // date column: plain equality keeps the (StudentClassID, SessionDate) index
             ->whereNotIn('cs.Status', SessionStatus::futureReservationExclusionStatuses())
             ->where('cs.StartTime', '<', $end . ':00')
@@ -541,7 +542,7 @@ class ScheduleGuardService
                 ->selectRaw('COALESCE(sc.teaching_campus_id, s.branch_id) as tc')->distinct()->pluck('tc'))
             ->merge(DB::table('trial_holds')->where('teacher_id', $teacherId)->where('status', \App\Models\TrialHold::HELD)
                 ->where('hold_date', '>=', $today)->distinct()->pluck('campus_id'))
-            ->map(fn ($id) => (int) $id)->filter(fn ($id) => $id > 0 && $id !== $branchId)->unique()->sort()->values()->all();
+            ->map(fn ($id) => (int) $id)->filter(fn ($id) => $id > 0)->unique()->diff(\App\Support\TeachingCampus::sameSiteIds($branchId))->sort()->values()->all();
     }
 
     /**
@@ -936,7 +937,8 @@ class ScheduleGuardService
             ->join('Student as st', 'st.id', '=', 'sc.StudentID')
             ->where('sc.TeacherID', $otherTeachersInRoom ? '!=' : '=', $teacherId)
             ->when($otherTeachersInRoom, fn ($q) => $q->where('sc.room_id', $otherTeachersInRoom))
-            ->whereRaw(StudentClass::teachingCampusSql().($otherCampuses ? ' <> ?' : ' = ?'), [$branchId])
+            ->when($otherCampuses, fn ($q) => $q->whereNotIn(DB::raw(StudentClass::teachingCampusSql()), \App\Support\TeachingCampus::sameSiteIds($branchId)),
+                fn ($q) => $q->whereIn(DB::raw(StudentClass::teachingCampusSql()), \App\Support\TeachingCampus::sameSiteIds($branchId)))
             // In-app #373: used-up count courses no longer hold a weekly seat (F8 single rule).
             ->tap(fn ($q) => StudentClass::applyHoldsTemplateSeat($q, 'sc'))
             ->select([
@@ -1187,7 +1189,7 @@ class ScheduleGuardService
         }
 
         $scheduleRowsQuery = DB::table('schedules')->leftJoin('StudentClass as sc_tc', 'sc_tc.ID', '=', 'schedules.student_course_id')
-            ->whereRaw('COALESCE(sc_tc.teaching_campus_id, schedules.branch_id) = ?', [$branchId])
+            ->whereIn(DB::raw('COALESCE(sc_tc.teaching_campus_id, schedules.branch_id)'), \App\Support\TeachingCampus::sameSiteIds($branchId))
             ->where('schedules.teacher_id', $teacherId)->whereDate('schedules.schedule_date', '>=', $horizonStart);
         if ($onlyRoom) {
             $scheduleRowsQuery->where('sc_tc.room_id', $onlyRoom);
@@ -1239,7 +1241,7 @@ class ScheduleGuardService
             ->join('Student as st', 'st.id', '=', 'sc.StudentID')
             ->when($onlyRoom, fn ($q) => $q->where('sc.room_id', $onlyRoom))
             ->where('sc.TeacherID', $teacherId)->where(fn ($q) => $q->where('sc.Stop', 0)->orWhereNull('sc.Stop'))
-            ->whereRaw(StudentClass::teachingCampusSql().' = ?', [$branchId])
+            ->whereIn(DB::raw(StudentClass::teachingCampusSql()), \App\Support\TeachingCampus::sameSiteIds($branchId))
             ->whereDate('cs.SessionDate', '>=', $horizonStart)
             ->whereNotIn('cs.Status', SessionStatus::futureReservationExclusionStatuses());
         if ($endDate) {
@@ -1382,7 +1384,9 @@ class ScheduleGuardService
 
         // Makeup substitutes can be recorded only on LearningRecord. Their rows use
         // the same overlap, self-exclusion and deduplication rules as other bookings.
-        $makeups = SubstituteScheduleService::makeupOccurrencesInWindow($teacherId, $branchId, $horizonStart, $endDate, $excludeStudentClassId ? null : $excludeStudentId);
+        // #5855: read per campus of the site (the rollout flag in loadMakeupOccurrences is per campus), then pool.
+        $makeups = array_merge(...array_map(fn (int $campus) => SubstituteScheduleService::makeupOccurrencesInWindow($teacherId, $campus, $horizonStart, $endDate, $excludeStudentClassId ? null : $excludeStudentId),
+            \App\Support\TeachingCampus::sameSiteIds($branchId)));
         foreach (array_merge($filteredScheduledRows, $makeups) as $row) {
             $scheduleDate = substr((string) ($row->schedule_date ?? ''), 0, 10);
             if (!$scheduleDate) {
@@ -1445,7 +1449,7 @@ class ScheduleGuardService
             ];
         }
 
-        foreach (self::heldTrialHolds($teacherId, $branchId, $horizonStart, $endDate) as $hold) {
+        foreach (self::heldTrialHolds($teacherId, \App\Support\TeachingCampus::sameSiteIds($branchId), $horizonStart, $endDate) as $hold) {
             $entry = self::trialHoldEntry($hold);
             if ((int) Carbon::parse($entry['schedule_date'])->dayOfWeekIso === $dow
                 && $this->timesOverlap($slotStart, $slotEnd, $entry['start_time'], $entry['end_time'])) {
@@ -2106,6 +2110,8 @@ class ScheduleGuardService
         $details = [];
         $seen = [];
         $authCids = app()->bound('request') && request()->attributes->get('auth_role') !== 'super_admin' ? array_map('intval', (array) request()->attributes->get('auth_campus_ids', [])) : [];
+        // #5855 (Founder 2026-12-02): campuses of one site see each other's student names in clash details.
+        $authCids = array_values(array_unique(array_merge([], ...array_map(fn ($id) => \App\Support\TeachingCampus::sameSiteIds($id), $authCids))));
         $studentCampusMap = ($authCids && $studentIds) ? DB::table('Student')->whereIn('id', $studentIds)->pluck('CampusID', 'id')->all() : [];
         foreach ($entries as $entry) {
             $studentId = (int) ($entry['student_id'] ?? 0);
@@ -2260,8 +2266,9 @@ class ScheduleGuardService
         bool $includeSubstitutedForRoom = false,
         ?int $excludeTrialHoldId = null
     ): array {
-        $partnerIds = array_merge(...array_map(fn ($p) => $p[0] === $branchId ? [$p[1]] : ($p[1] === $branchId ? [$p[0]] : []), \App\Support\TeachingCampus::pairs()));
-        $scheduleBranches = array_values(array_unique(array_merge([$branchId], $partnerIds, DB::table('StudentClass as sc')->join('Student as owner_s', 'owner_s.id', '=', 'sc.StudentID')->where('sc.teaching_campus_id', $branchId)->distinct()->pluck('owner_s.CampusID')->map(fn ($id) => (int) $id)->all())));
+        $site = \App\Support\TeachingCampus::sameSiteIds($branchId); // #5855: one site = one place; its campuses' lessons are this campus's lessons
+        $partnerIds = array_merge(...array_map(fn ($p) => in_array($p[0], $site, true) ? [$p[1]] : (in_array($p[1], $site, true) ? [$p[0]] : []), \App\Support\TeachingCampus::pairs()));
+        $scheduleBranches = array_values(array_unique(array_merge($site, $partnerIds, DB::table('StudentClass as sc')->join('Student as owner_s', 'owner_s.id', '=', 'sc.StudentID')->whereIn('sc.teaching_campus_id', $site)->distinct()->pluck('owner_s.CampusID')->map(fn ($id) => (int) $id)->all())));
         $scheduleRowsQuery = DB::table($lock ? DB::raw('schedules FORCE INDEX (idx_schedules_teacher_day)') : 'schedules')
             ->when(count($scheduleBranches) === 1, fn ($q) => $q->where('branch_id', $scheduleBranches[0]), fn ($q) => $q->whereIn('branch_id', $scheduleBranches))->where('teacher_id', $teacherId)->where('schedule_date', $date)
             ->select(['id', 'branch_id', 'student_id', 'status', 'start_time', 'end_time', 'class_type', 'student_course_id', 'original_schedule_id', 'type']);
@@ -2276,10 +2283,10 @@ class ScheduleGuardService
         $rawScheduleRows = $scheduleRowsQuery->when($lock, fn ($q) => $q->lockForUpdate())->get();
         $classSessions = $this->teacherSessionsAtCampus($teacherId, $branchId, $date, $lock);
         $courseMeta = $this->loadCourseTeacherMeta($rawScheduleRows->pluck('student_course_id')->map(fn ($id) => (int) $id)->all(), $lock);
-        $scheduleRows = $rawScheduleRows->filter(fn ($r): bool => (
+        $scheduleRows = $rawScheduleRows->filter(fn ($r): bool => in_array(
             ($cid = (int) ($r->student_course_id ?? 0)) > 0 && (int) ($courseMeta[$cid]->teaching_campus_id ?? 0) > 0
                 ? (int) $courseMeta[$cid]->teaching_campus_id : (int) ($r->branch_id ?? 0)
-        ) === $branchId)->values();
+        , $site, true))->values();
 
         $freed = SubstituteScheduleService::freedOccurrences($scheduleRows, $date);
         $scheduledRows = $scheduleRows->where('status', 'scheduled')->values();
@@ -2389,7 +2396,7 @@ class ScheduleGuardService
         }
 
         // #3590 item 9 (flag on): a substitute on a makeup occurrence is busy too.
-        foreach (SubstituteScheduleService::makeupOccurrencesTaughtBy($teacherId, $date, $excludeScheduleId ? [$excludeScheduleId] : [], $excludeStudentId, $branchId, $lock) as $row) {
+        foreach (array_merge(...array_map(fn (int $campus) => SubstituteScheduleService::makeupOccurrencesTaughtBy($teacherId, $date, $excludeScheduleId ? [$excludeScheduleId] : [], $excludeStudentId, $campus, $lock), $site)) as $row) {
             $start = $this->normalizeTime($row->start_time);
             $end = $this->normalizeTime($row->end_time);
             $courseId = (int) $row->student_course_id;
@@ -2408,7 +2415,7 @@ class ScheduleGuardService
             ] + ($includeSubstitutedForRoom ? ['room_teacher_id' => $teacherId] : []);
         }
 
-        foreach (self::heldTrialHolds($teacherId, $branchId, $date, $date, $excludeTrialHoldId, $lock) as $hold) {
+        foreach (self::heldTrialHolds($teacherId, $site, $date, $date, $excludeTrialHoldId, $lock) as $hold) {
             $entries[] = self::trialHoldEntry($hold);
         }
 
@@ -2417,18 +2424,19 @@ class ScheduleGuardService
 
     private function teacherSessionsAtCampus(int $teacherId, int $branchId, string $date, bool $lock): \Illuminate\Support\Collection
     {
+        $site = \App\Support\TeachingCampus::sameSiteIds($branchId); // #5855: campuses of one site are read together
         $queries = $lock ? [
             DB::table(DB::raw('Student as st FORCE INDEX (idx_student_campus_name)'))
                 ->join(DB::raw('StudentClass as sc FORCE INDEX (idx_sc_student_teacher)'), 'sc.StudentID', '=', 'st.id')
                 ->join(DB::raw('ClassSession as cs FORCE INDEX (cs_scid_sessiondate_idx)'), 'cs.StudentClassID', '=', 'sc.ID')
-                ->where('st.CampusID', $branchId)->whereNull('sc.teaching_campus_id'),
+                ->whereIn('st.CampusID', $site)->whereNull('sc.teaching_campus_id'),
             DB::table(DB::raw('StudentClass as sc FORCE INDEX (sc_teaching_campus_teacher_idx)'))
                 ->join(DB::raw('ClassSession as cs FORCE INDEX (cs_scid_sessiondate_idx)'), 'cs.StudentClassID', '=', 'sc.ID')
-                ->where('sc.teaching_campus_id', $branchId),
+                ->whereIn('sc.teaching_campus_id', $site),
         ] : [DB::table('ClassSession as cs')
             ->join('StudentClass as sc', 'sc.ID', '=', 'cs.StudentClassID')
             ->join('Student as st', 'st.id', '=', 'sc.StudentID')
-            ->whereRaw(StudentClass::teachingCampusSql().' = ?', [$branchId])];
+            ->whereIn(DB::raw(StudentClass::teachingCampusSql()), $site)];
         $sessions = collect();
         foreach ($queries as $query) {
             $sessions = $sessions->concat($query->where('sc.TeacherID', $teacherId)->where('sc.Stop', 0)
@@ -2448,14 +2456,14 @@ class ScheduleGuardService
      *
      * @return \Illuminate\Support\Collection<int, \stdClass>
      */
-    public static function heldTrialHolds(int $teacherId, ?int $campusId, string $from, ?string $to = null, ?int $excludeId = null, bool $lock = false): \Illuminate\Support\Collection
+    public static function heldTrialHolds(int $teacherId, int|array|null $campusId, string $from, ?string $to = null, ?int $excludeId = null, bool $lock = false): \Illuminate\Support\Collection
     {
         return DB::table('trial_holds')
             ->where('teacher_id', $teacherId)
             ->where('status', \App\Models\TrialHold::HELD)
             ->where('hold_date', '>=', $from)
             ->when($to !== null, fn ($q) => $q->where('hold_date', '<=', $to))
-            ->when($campusId !== null, fn ($q) => $q->where('campus_id', $campusId))
+            ->when($campusId !== null, fn ($q) => $q->whereIn('campus_id', (array) $campusId))
             ->when($excludeId, fn ($q) => $q->where('id', '!=', $excludeId))
             ->when($lock, fn ($q) => $q->lockForUpdate())
             ->orderBy('id')

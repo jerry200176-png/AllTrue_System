@@ -178,6 +178,11 @@ class BugReportController extends Controller
             BugReportService::markBugRead($userId, $bugId);
         }
 
+        if ($isSuperAdmin && ($bug = \App\Models\BugReport::query()->find($bugId))) {
+            // Automation is paused on this report until a super admin posts the release note (InappSafetyHold).
+            $detail['safety_hold'] = \App\Operations\Inapp\InappSafetyHold::held($bug);
+        }
+
         return response()->json($detail);
     }
 

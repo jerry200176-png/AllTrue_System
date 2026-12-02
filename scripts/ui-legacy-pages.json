@@ -65,6 +65,5 @@
   "src/pages/TrueFitPaperFixturePage.vue",
   "src/pages/TrueFitPrepPlaceholderPage.vue",
   "src/pages/TrueFitRemediationPage.vue",
-  "src/pages/TrueFitWorkspacePage.vue",
-  "src/pages/TuitionCollectionPage.vue"
+  "src/pages/TrueFitWorkspacePage.vue"
 ]

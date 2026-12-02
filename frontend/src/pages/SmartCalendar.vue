@@ -409,6 +409,8 @@
       title="快速排課（統一排課介面）"
       submit-label="建立課程"
       :branch-id="props.branchId"
+      :branch-name="props.branchName || currentBranchName"
+      :partner-campuses="partnerCampuses"
       :students="schedulerStudents"
       :teachers="schedulerTeachers"
       :rooms="schedulerRooms"
@@ -677,6 +679,7 @@ import { useCalendarLeaveExtra } from '../composables/calendar/useCalendarLeaveE
 import { useCalendarSubstitute } from '../composables/calendar/useCalendarSubstitute.js';
 import { useCalendarReschedule } from '../composables/calendar/useCalendarReschedule.js';
 import { useSessionRecovery } from '../composables/useSessionRecovery.js';
+import { usePartnerCampuses } from '../composables/usePartnerCampuses';
 import { courseIdOf, resolveCalendarFocusCourse } from '../lib/workflowNavigationContext.js';
 import { trackedFetch } from '../lib/loadingBar';
 
@@ -695,6 +698,10 @@ const props = defineProps({
 const emit = defineEmits(['clear-initial-teacher', 'clear-initial-intent', 'clear-initial-context', 'navigate']);
 
 const isTeacher = computed(() => props.userRole === 'teacher');
+const { partnerCampuses, currentBranchName, loadPartnerCampuses } = usePartnerCampuses(
+  () => props.branchId,
+  { enabled: () => isDirectorRole(props.userRole) },
+);
 const viewTabs = computed(() => [
   { value: 'week', label: '課表', id: 'calendar-tab-week', controls: 'calendar-panel-week' },
   ...(isTeacher.value ? [] : [{ value: 'teacher', label: '老師清單', id: 'calendar-tab-teacher', controls: 'calendar-panel-teacher' }]),
@@ -2773,7 +2780,7 @@ const getStudentName = (sid) => {
 
 const reloadCalendarData = () => reloadCalendarDataCore(loadRooms, loadSubjects);
 
-watch(() => props.branchId, () => { reloadCalendarData(); });
+watch(() => props.branchId, () => { reloadCalendarData(); void loadPartnerCampuses(); });
 
 watch(
   [displayYear, displayMonth, displayWeek, weekOffset],
@@ -2888,6 +2895,7 @@ function removeContextMenuListeners() {
 }
 onMounted(() => {
   reloadCalendarData();
+  void loadPartnerCampuses();
   // 僅在左鍵點擊時關閉右鍵選單，避免右鍵觸發的後續事件誤關選單
   addContextMenuListeners();
 });
@@ -2896,7 +2904,7 @@ onMounted(() => {
 let calendarActivatedOnce = false;
 onActivated(() => {
   addContextMenuListeners();
-  if (calendarActivatedOnce) { void loadCourses({ quiet: true }); void loadCalendarStudents(); }
+  if (calendarActivatedOnce) { void loadCourses({ quiet: true }); void loadCalendarStudents(); void loadPartnerCampuses(); }
   calendarActivatedOnce = true;
 });
 onDeactivated(() => {

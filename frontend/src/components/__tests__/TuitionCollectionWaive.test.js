@@ -24,13 +24,13 @@ describe('tuition 確認不收 (waive) action', () => {
   });
 
   it('labels waived rows in the settled table instead of 正常', () => {
-    expect(source).toContain(`v-if="row.closed_reason === 'waived'" class="acct-chip">{{ WAIVED_LABEL }}`);
+    expect(source).toContain(`<StatusBadge v-if="row.closed_reason === 'waived'" tone="neutral">{{ WAIVED_LABEL }}</StatusBadge>`);
   });
 
   it('F7 S3a: shows the backend reconciliation label and the review-required state instead of 正常', () => {
-    expect(source).toContain(`row.pending_reconciliation" class="acct-chip acct-chip--pending">{{ row.closed_reason ? ENDED_PENDING_LABEL : PAUSED_PENDING_LABEL }}`);
-    expect(source).toContain(`row.payment_review_required" class="acct-chip acct-chip--pending" :title="REVIEW_REQUIRED_LABEL">{{ REVIEW_REQUIRED_SHORT_LABEL }}`);
-    expect(source).toContain('!row.pending_reconciliation && !row.payment_review_required" class="text-light">正常');
+    expect(source).toContain(`<StatusBadge v-if="row.pending_reconciliation" tone="warning">{{ row.closed_reason ? ENDED_PENDING_LABEL : PAUSED_PENDING_LABEL }}</StatusBadge>`);
+    expect(source).toContain(`<StatusBadge v-if="row.payment_review_required" tone="warning" :title="REVIEW_REQUIRED_LABEL">{{ REVIEW_REQUIRED_SHORT_LABEL }}</StatusBadge>`);
+    expect(source).toContain(`!row.pending_reconciliation && !row.payment_review_required" class="tw:text-tpl-caption tw:text-tpl-secondary">正常`);
     expect(source).toContain('需核對：{{ r.label }}。怎麼處理：{{ r.text }}'); // #4797, in-app #469
   });
 
@@ -60,7 +60,7 @@ describe('tuition 已核對 (#4798)', () => {
 
 describe('tuition 需核對 next steps (in-app #469)', () => {
   it('offers 到課程處理 only for the reasons fixed in course management, and no bill button for old months', () => {
-    expect(source).toContain(`reviewNeeds(row, 'course')" class="tc-btn" :data-testid="\`tc-review-course-\${row.student_class_id}\`" @click="emit('navigate', { target: 'course-mgmt', studentId: row.student_id, courseId: row.student_class_id, studentName: row.student_name })"`);
+    expect(source).toContain(`v-if="row.payment_review_required && reviewNeeds(row, 'course')" variant="outline" :class="[control.row, 'tw:text-foreground']" :data-testid="\`tc-review-course-\${row.student_class_id}\`" @click="emit('navigate', { target: 'course-mgmt', studentId: row.student_id, courseId: row.student_class_id, studentName: row.student_name })"`);
     expect(source).not.toContain('tc-review-drafts-');
   });
 });

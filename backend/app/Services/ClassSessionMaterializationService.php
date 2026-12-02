@@ -237,11 +237,17 @@ class ClassSessionMaterializationService
         $teachingCampus = $studentClass->teaching_campus_id;
         $occupiesStudent = static function ($query, string $locationSql) use ($outsideCampus, $teachingCampus, $packageId, $trial) {
             if ($outsideCampus !== null) {
-                $query->whereRaw($locationSql.' <> ?', [$outsideCampus]);
+                $query->whereNotIn(DB::raw($locationSql), \App\Support\TeachingCampus::sameSiteIds($outsideCampus));
                 return;
             }
             $query->where(function ($scope) use ($locationSql, $teachingCampus, $packageId, $trial) {
-                $scope->whereRaw($locationSql.' <> COALESCE(?, st.CampusID)', [$teachingCampus]);
+                // Another campus, unless the two are paired in perfflags.clash_exempt_campus_pairs (kept in SQL: no extra read).
+                $scope->where(function ($far) use ($locationSql, $teachingCampus) {
+                    $far->whereRaw($locationSql.' <> COALESCE(?, st.CampusID)', [$teachingCampus]);
+                    foreach (\App\Support\TeachingCampus::clashExemptPairs() as [$a, $b]) {
+                        $far->whereRaw("NOT ({$locationSql} IN (?, ?) AND COALESCE(?, st.CampusID) IN (?, ?))", [$a, $b, $teachingCampus, $a, $b]);
+                    }
+                });
                 if (!$trial) {
                     $scope->orWhere(function ($local) use ($packageId) {
                         $local->whereRaw("LOWER(COALESCE(sc.ClassType, '')) <> ?", ['trial']);

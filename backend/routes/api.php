@@ -312,10 +312,15 @@ Route::prefix('v1')->group(function () {
             $end = $start->copy()->addDay();
             $db = \Illuminate\Support\Facades\DB::class;
             $scoped = $role !== 'super_admin';
-            // Count filled-in content last saved on the sampled date. Attendance auto-creates an empty pending form
-            // (LearningRecordBackfillService), so created_at alone would hide a broken submission flow.
+            // Count filled-in forms last saved on the sampled date. Attendance auto-creates an empty pending form
+            // (LearningRecordBackfillService), so created_at alone would hide a broken submission flow. Any written field counts:
+            // the save form has no `Content` field, so an attendance-created form keeps it empty after the teacher saves (#5380).
             $records = $db::table('LearningRecord as lr')->where('lr.updated_at', '>=', $start)->where('lr.updated_at', '<', $end)
-                ->whereNull('lr.VoidedAt')->whereRaw("TRIM(COALESCE(lr.Content, '')) <> ''");
+                ->whereNull('lr.VoidedAt')->where(function ($q) {
+                    foreach (\App\Models\LearningRecord::BODY_FIELDS as $field) {
+                        $q->orWhereRaw("TRIM(COALESCE(lr.{$field}, '')) <> ''");
+                    }
+                });
             $bills = $db::table('Invoice as i')->where('i.created_at', '>=', $start)->where('i.created_at', '<', $end);
             $logins = $db::table('user_login_activities as l')->where('l.login_at', '>=', $start)->where('l.login_at', '<', $end)->where('l.success', 1);
             if ($scoped) {

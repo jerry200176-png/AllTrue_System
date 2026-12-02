@@ -21,25 +21,24 @@
       >{{ tab.label }}</button>
     </div>
 
-    <!-- 帳單 sits straight on the page (strip, toolbar, one card); the other tabs keep their old white panel until their own PRs. -->
-    <div :class="['students', 'roster'].includes(activeTopTab) ? 'tw:contents' : 'tc-page__body'">
-    <div v-if="tuitionFocusMessage" class="tc-focus-context" role="status">
-      <span class="material-symbols-outlined" aria-hidden="true">my_location</span>
-      <span>{{ tuitionFocusMessage }}</span>
-      <button type="button" class="tc-focus-context__clear" @click="clearTuitionFocus">清除定位</button>
+    <!-- 帳單、月對帳表與已結清 sit straight on the page; remaining legacy tabs keep their panel until retired. -->
+    <div :class="['students', 'roster', 'settled'].includes(activeTopTab) ? 'tw:contents' : 'tc-page__body'">
+    <div v-if="tuitionFocusMessage" class="tc-focus-context tw:flex tw:flex-wrap tw:items-center tw:gap-2 tw:rounded-2xl tw:border tw:border-border tw:bg-[var(--ds-primary-wash)] tw:px-4 tw:py-2 tw:text-tpl-caption tw:text-foreground" role="status">
+      <Crosshair class="tw:size-4 tw:shrink-0 tw:text-foreground" :stroke-width="2" aria-hidden="true" />
+      <span class="tw:min-w-0 tw:flex-1">{{ tuitionFocusMessage }}</span>
+      <Button variant="ghost" :class="[control.row, 'tw:ml-auto tw:text-foreground']" @click="clearTuitionFocus">清除定位</Button>
     </div>
 
     <!-- in-app #480: 已結清 is a tuition list; on 收款紀錄 / 代收代付 it read like a status of that page. -->
-    <nav v-if="!['students', 'roster', 'payments', 'fees'].includes(activeAccountingTab)" class="tc-reminders" aria-label="其他清單" data-testid="tc-reminders">
-      <button v-if="!['students', 'monthly', 'payments', 'fees'].includes(activeAccountingTab)" type="button" class="tc-reminder tc-reminder--back" @click="activeAccountingTab = 'students'">← 回帳單清單</button>
-      <button
+    <nav v-if="!['students', 'roster', 'payments', 'fees'].includes(activeAccountingTab)" class="tc-reminders tw:m-0 tw:flex tw:flex-wrap tw:gap-2" aria-label="其他清單" data-testid="tc-reminders">
+      <FilterChip v-if="!['students', 'monthly', 'payments', 'fees'].includes(activeAccountingTab)" :toggle="false" @click="activeAccountingTab = 'students'"><ArrowLeft class="tw:mr-1 tw:size-4" :stroke-width="2" aria-hidden="true" />回帳單清單</FilterChip>
+      <FilterChip
         v-for="v in REMINDER_VIEWS"
         :key="v.key"
-        type="button"
-        :class="['tc-reminder', { 'is-on': activeAccountingTab === v.key }]"
+        :active="activeAccountingTab === v.key"
         :data-testid="`tc-reminder-${v.key}`"
         @click="activeAccountingTab = v.key"
-      >{{ v.label }}</button>
+      >{{ v.label }}</FilterChip>
     </nav>
 
     <section v-if="activeAccountingTab === 'roster'" id="tuition-accounting-panel-roster" role="tabpanel" aria-labelledby="tuition-accounting-tab-roster" tabindex="0">
@@ -111,224 +110,258 @@
       force-mount
       as="section"
       value="payments"
-      class="acct-panel tc-page__body"
+      class="acct-panel"
     >
-      <template v-if="activeAccountingTab === 'payments'">
-      <div class="acct-filter-card">
-        <div class="acct-filter-grid">
-          <label>
-            起日
-            <input v-model="accountingFilters.start" type="date" />
-          </label>
-          <label>
-            迄日
-            <input v-model="accountingFilters.end" type="date" />
-          </label>
+      <div v-if="activeAccountingTab === 'payments'" class="tw:flex tw:flex-col tw:gap-4">
+      <Alert v-if="accountingError" tone="danger" title="收據紀錄載入失敗" class="tw:text-tpl-body">
+        <div class="tw:flex tw:flex-wrap tw:items-center tw:gap-3">
+          <span class="tw:min-w-0 tw:flex-1 tw:text-tpl-body">{{ accountingError }}</span>
+          <Button variant="outline" :class="control.row" :disabled="accountingLoading" @click="loadAccountingPayments">重新載入</Button>
         </div>
-        <details class="acct-more-filters" data-testid="acct-more-filters">
-          <summary>篩選<span v-if="moreFiltersActive" class="acct-more-filters__count">{{ moreFiltersActive }}</span></summary>
-          <div class="acct-filter-grid">
-          <label>
-            學生
-            <input v-model="accountingFilters.student" type="text" placeholder="搜尋學生姓名" />
-          </label>
-          <label>
-            科目
-            <input v-model="accountingFilters.subject" type="text" placeholder="全部科目" />
-          </label>
-          <label>
-            收據狀態
-            <select v-model="accountingFilters.status" aria-label="收據狀態">
-              <option value="confirmed">有效收據</option>
-              <option value="voided">已作廢紀錄</option>
-              <option value="all">全部（含作廢）</option>
-            </select>
-          </label>
-          <label>
-            付款方式
-            <select v-model="accountingFilters.payment_method">
-              <option value="">全部</option>
-              <option value="cash">現金</option>
-              <option value="transfer">匯款</option>
-            </select>
-          </label>
-          </div>
-        </details>
-        <div class="acct-filter-actions">
-          <button class="tc-btn tc-btn--ghost" @click="loadAccountingPayments()" :disabled="accountingLoading">
-            <span class="material-symbols-outlined" :class="{ spin: accountingLoading }" style="font-size:16px">refresh</span>
-            查詢
-          </button>
-          <button class="tc-btn tc-btn--csv" @click="exportAccountingCSV" :disabled="!accountingRows.length || accountingExporting">
-            <span class="material-symbols-outlined" :class="{ spin: accountingExporting }" style="font-size:16px">download</span>
-            匯出 CSV
-          </button>
-          <button class="tc-btn tc-btn--receipt" @click="exportAccountingPDF" :disabled="!accountingRows.length || accountingExporting">
-            <span class="material-symbols-outlined" style="font-size:16px">picture_as_pdf</span>
-            匯出 PDF
-          </button>
+      </Alert>
+
+      <SectionCard v-else-if="accountingLoading && !accountingRows.length" role="status" aria-label="載入收款紀錄中" data-testid="at-skeleton">
+        <div class="tw:flex tw:flex-col tw:gap-3 tw:p-5">
+          <Skeleton v-for="n in 6" :key="n" class="tw:h-14 tw:w-full" />
         </div>
-      </div>
-
-      <AtInlineAlert v-if="accountingError" tone="danger" title="收據紀錄載入失敗">
-        {{ accountingError }}
-        <template #action>
-          <AtButton variant="secondary" size="sm" shape="rect" :loading="accountingLoading" @click="loadAccountingPayments">重新載入</AtButton>
-        </template>
-      </AtInlineAlert>
-
-      <div v-else-if="accountingLoading && !accountingRows.length" class="tc-skeleton-area">
-        <AtSkeleton :rows="6" height="28px" />
-      </div>
+      </SectionCard>
 
       <template v-else>
-        <div class="tc-summary">
-          <div class="tc-card tc-card--success">
-            <span class="tc-card-num">{{ formatCurrency(accountingSummary.cash_total || 0) }}</span>
-            <span class="tc-card-label">現金</span>
-          </div>
-          <div class="tc-card tc-card--info">
-            <span class="tc-card-num">{{ formatCurrency(accountingSummary.transfer_total || 0) }}</span>
-            <span class="tc-card-label">匯款</span>
-          </div>
-          <div class="tc-card tc-card--outstanding">
-            <span class="tc-card-num">{{ formatCurrency(accountingSummary.grand_total || 0) }}</span>
-            <span class="tc-card-label">合計</span>
-          </div>
-        </div>
-        <p class="tc-summary-note" data-testid="acct-count-line">
-          已確認 {{ accountingSummary.total_count || 0 }} 筆收款・涵蓋 {{ accountingSummary.unique_paid_course_count || 0 }} 門課・預收 {{ accountingSummary.prepaid_count || 0 }} 筆<template v-if="(accountingSummary.duplicate_payment_course_count || 0) > 0">・<strong class="acct-warn">同課程多筆收款 {{ accountingSummary.duplicate_payment_course_count }} 門</strong>（請逐筆撤銷錯的那筆，不要刪除原紀錄）</template>。作廢紀錄不計入合計，可開啟繳費明細追蹤。
+        <StatStrip>
+          <StatItem label="現金" :value="formatCurrency(accountingSummary.cash_total || 0)" />
+          <StatItem label="匯款" :value="formatCurrency(accountingSummary.transfer_total || 0)" />
+          <StatItem label="合計" :value="formatCurrency(accountingSummary.grand_total || 0)" tone="success" class="tw:max-md:col-span-2" data-testid="acct-grand-total" />
+        </StatStrip>
+
+        <p class="tw:m-0 tw:text-tpl-caption tw:text-tpl-secondary tw:text-pretty" data-testid="acct-count-line">
+          已確認 {{ accountingSummary.total_count || 0 }} 筆收款・涵蓋 {{ accountingSummary.unique_paid_course_count || 0 }} 門課・預收 {{ accountingSummary.prepaid_count || 0 }} 筆<template v-if="(accountingSummary.duplicate_payment_course_count || 0) > 0">・<strong class="tw:font-semibold tw:text-[var(--ds-danger-text)]">同課程多筆收款 {{ accountingSummary.duplicate_payment_course_count }} 門</strong>（請逐筆撤銷錯的那筆，不要刪除原紀錄）</template>。作廢紀錄不計入合計，可開啟繳費明細追蹤。
         </p>
 
-        <div v-if="!accountingRows.length" class="tc-empty">
-          <AtEmpty icon="receipt_long" :title="accountingFilters.status === 'confirmed' ? '此區間尚無已核帳收款' : '此區間尚無符合狀態的收據紀錄'" description="調整日期或篩選條件，或回到待處理查看尚未完成的收款。">
-            <template #action>
-              <AtButton variant="secondary" shape="rect" @click="activeAccountingTab = 'students'">回學生清單</AtButton>
-            </template>
-          </AtEmpty>
+        <!-- 日期、進階篩選與匯出工具列（與帳單頁一致，直接置於清單卡上方） -->
+        <div class="tw:flex tw:flex-col tw:gap-3">
+          <div class="tw:flex tw:flex-wrap tw:items-end tw:gap-2.5">
+            <label class="tw:flex tw:min-w-0 tw:flex-1 tw:flex-col tw:gap-1 tw:text-tpl-caption tw:font-medium tw:text-tpl-secondary tw:sm:flex-none">
+              起日
+              <input v-model="accountingFilters.start" type="date" class="tw:h-11 tw:w-full tw:rounded-full tw:border tw:border-border tw:bg-card tw:px-3.5 tw:text-tpl-caption tw:text-foreground tw:outline-none tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50 tw:sm:w-40" />
+            </label>
+            <label class="tw:flex tw:min-w-0 tw:flex-1 tw:flex-col tw:gap-1 tw:text-tpl-caption tw:font-medium tw:text-tpl-secondary tw:sm:flex-none">
+              迄日
+              <input v-model="accountingFilters.end" type="date" class="tw:h-11 tw:w-full tw:rounded-full tw:border tw:border-border tw:bg-card tw:px-3.5 tw:text-tpl-caption tw:text-foreground tw:outline-none tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50 tw:sm:w-40" />
+            </label>
+            <div class="acct-filter-actions tw:flex tw:flex-wrap tw:items-center tw:gap-2 tw:sm:ml-auto tw:max-sm:w-full">
+              <Button variant="outline" :class="[control.row, 'tw:text-foreground tw:max-sm:flex-1']" :disabled="accountingLoading" data-testid="acct-query-btn" @click="loadAccountingPayments()">
+                <RefreshCw :class="['tw:size-4', { 'tw:animate-spin': accountingLoading }]" :stroke-width="2" aria-hidden="true" />
+                查詢
+              </Button>
+              <Button variant="outline" :class="[control.row, 'tw:text-foreground tw:max-sm:flex-1']" :disabled="!accountingRows.length || accountingExporting" @click="exportAccountingCSV">
+                <Download class="tw:size-4" :stroke-width="2" aria-hidden="true" />
+                匯出 CSV
+              </Button>
+              <Button variant="outline" :class="[control.row, 'tc-btn--receipt tw:text-foreground tw:max-sm:flex-1']" :disabled="!accountingRows.length || accountingExporting" data-testid="acct-export-pdf" @click="exportAccountingPDF">
+                <FileText class="tw:size-4" :stroke-width="2" aria-hidden="true" />
+                匯出 PDF
+              </Button>
+            </div>
+          </div>
+
+          <details class="tw:group" data-testid="acct-more-filters">
+            <summary class="tw:inline-flex tw:min-h-11 tw:cursor-pointer tw:list-none tw:items-center tw:gap-2 tw:rounded-full tw:border tw:border-border tw:bg-card tw:px-4 tw:text-tpl-caption tw:font-semibold tw:text-foreground tw:transition-colors tw:hover:bg-muted tw:focus-visible:outline-none tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50">
+              <SlidersHorizontal class="tw:size-4 tw:text-tpl-secondary" :stroke-width="2" aria-hidden="true" />
+              <span>篩選</span>
+              <span v-if="moreFiltersActive" class="tw:inline-flex tw:min-w-5 tw:items-center tw:justify-center tw:rounded-full tw:bg-primary tw:px-1.5 tw:text-xs tw:font-bold tw:text-primary-foreground">{{ moreFiltersActive }}</span>
+            </summary>
+            <div class="tw:mt-2.5 tw:grid tw:grid-cols-1 tw:gap-3 tw:rounded-2xl tw:border tw:border-border tw:bg-card tw:p-4 tw:sm:grid-cols-2 tw:lg:grid-cols-4">
+              <label class="tw:flex tw:flex-col tw:gap-1 tw:text-tpl-caption tw:font-medium tw:text-tpl-secondary">
+                學生
+                <input v-model="accountingFilters.student" type="text" placeholder="搜尋學生姓名" class="tw:h-11 tw:rounded-xl tw:border tw:border-border tw:bg-background tw:px-3 tw:text-tpl-body tw:text-foreground tw:outline-none tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50" />
+              </label>
+              <label class="tw:flex tw:flex-col tw:gap-1 tw:text-tpl-caption tw:font-medium tw:text-tpl-secondary">
+                科目
+                <input v-model="accountingFilters.subject" type="text" placeholder="全部科目" class="tw:h-11 tw:rounded-xl tw:border tw:border-border tw:bg-background tw:px-3 tw:text-tpl-body tw:text-foreground tw:outline-none tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50" />
+              </label>
+              <label class="tw:flex tw:flex-col tw:gap-1 tw:text-tpl-caption tw:font-medium tw:text-tpl-secondary">
+                收據狀態
+                <select v-model="accountingFilters.status" aria-label="收據狀態" class="tw:h-11 tw:rounded-xl tw:border tw:border-border tw:bg-background tw:px-3 tw:text-tpl-body tw:text-foreground tw:outline-none tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50">
+                  <option value="confirmed">有效收據</option>
+                  <option value="voided">已作廢紀錄</option>
+                  <option value="all">全部（含作廢）</option>
+                </select>
+              </label>
+              <label class="tw:flex tw:flex-col tw:gap-1 tw:text-tpl-caption tw:font-medium tw:text-tpl-secondary">
+                付款方式
+                <select v-model="accountingFilters.payment_method" class="tw:h-11 tw:rounded-xl tw:border tw:border-border tw:bg-background tw:px-3 tw:text-tpl-body tw:text-foreground tw:outline-none tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50">
+                  <option value="">全部</option>
+                  <option value="cash">現金</option>
+                  <option value="transfer">匯款</option>
+                </select>
+              </label>
+            </div>
+          </details>
         </div>
 
-        <div v-else class="tc-table-wrap">
-          <div class="acct-bulkbar" v-if="receiptSelection.count > 0">
-            <span>已選取 {{ receiptSelection.count }} 筆</span>
-            <button class="tc-btn tc-btn--ghost" @click="receiptSelection.clear()">取消選取</button>
-            <button class="tc-btn tc-btn--csv" @click="exportSelectedAccountingCSV">
-              <span class="material-symbols-outlined" style="font-size:16px">download</span>
-              匯出已選取
-            </button>
+        <SectionCard v-if="!accountingRows.length" data-testid="acct-payments-empty">
+          <div class="tw:flex tw:flex-col tw:items-center tw:gap-2 tw:px-5 tw:py-12 tw:text-center" role="status">
+            <ReceiptText class="tw:size-8 tw:text-tpl-secondary" :stroke-width="1.75" aria-hidden="true" />
+            <p class="tw:m-0 tw:text-tpl-body tw:font-semibold tw:text-foreground tw:text-pretty">
+              {{ accountingFilters.status === 'confirmed' ? '此區間尚無已核帳收款' : '此區間尚無符合狀態的收據紀錄' }}
+            </p>
+            <p class="tw:m-0 tw:text-tpl-caption tw:text-tpl-secondary tw:text-pretty">調整日期或篩選條件，或回到待處理查看尚未完成的收款。</p>
+            <Button variant="outline" :class="[control.row, 'tw:mt-2 tw:text-foreground']" @click="activeAccountingTab = 'students'">回學生清單</Button>
           </div>
-          <div class="tc-mobile-list-controls" aria-label="收據行動版清單控制">
-            <label>
+        </SectionCard>
+
+        <SectionCard v-else>
+          <SelectionBar v-if="receiptSelection.count > 0" :announce="`已選取 ${receiptSelection.count} 筆`">
+            <span>已選取 {{ receiptSelection.count }} 筆</span>
+            <template #actions>
+              <Button variant="ghost" :class="control.row" @click="receiptSelection.clear()">取消選取</Button>
+              <Button :class="control.row" @click="exportSelectedAccountingCSV">
+                <Download class="tw:size-4" :stroke-width="2" aria-hidden="true" />
+                匯出已選取
+              </Button>
+            </template>
+          </SelectionBar>
+
+          <!-- 手機／平板排序與全選列 -->
+          <div class="tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-3 tw:border-b tw:border-border tw:px-4 tw:py-2.5 tw:lg:hidden" aria-label="收據行動版清單控制">
+            <label class="tw:inline-flex tw:items-center tw:gap-1.5 tw:text-tpl-caption tw:whitespace-nowrap tw:text-tpl-secondary">
               排序
-              <select :value="accountingSortKey" aria-label="收據排序" @change="chooseMobileAccountingSort($event.target.value)">
+              <select :value="accountingSortKey" aria-label="收據排序" class="tw:h-11 tw:cursor-pointer tw:rounded-full tw:border-0 tw:bg-transparent tw:pr-2 tw:pl-1 tw:text-tpl-caption tw:font-semibold tw:text-foreground tw:outline-none tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50" @change="chooseMobileAccountingSort($event.target.value)">
                 <option value="payment_date">繳費日期／收據編號</option>
                 <option value="student_name">學生</option>
                 <option value="total_amount">合計</option>
               </select>
             </label>
-            <label>
-              <input type="checkbox" :checked="receiptSelection.all" :indeterminate.prop="receiptSelection.mixed" :disabled="receiptSelection.empty" @change="receiptSelection.toggleAll($event.target.checked)" aria-label="行動版全選收據" />
+            <label class="tw:inline-flex tw:min-h-11 tw:cursor-pointer tw:items-center tw:gap-2 tw:text-tpl-caption tw:font-semibold tw:text-foreground">
+              <Checkbox
+                :model-value="receiptSelection.all ? true : receiptSelection.mixed ? 'indeterminate' : false"
+                :disabled="receiptSelection.empty"
+                class="tw:relative tw:size-5 tw:after:absolute tw:after:-inset-3.5 tw:after:content-['']"
+                aria-label="行動版全選收據"
+                @update:model-value="(v) => receiptSelection.toggleAll(v === true)"
+              />
               全選
             </label>
           </div>
-          <table class="tc-table acct-table acct-table--payments">
-            <thead>
-              <tr>
-                <th class="acct-col-check">
-                  <AtSelectAll :selection="receiptSelection" hide-label :show-count="false" />
-                </th>
-                <th class="acct-th-sortable" role="button" tabindex="0" @click="toggleAccountingSort('payment_date')" @keydown.enter.prevent="toggleAccountingSort('payment_date')" @keydown.space.prevent="toggleAccountingSort('payment_date')">
+
+          <Table :class="[dataTable.table, dataTable.stackTable, 'acct-table acct-table--payments']">
+            <TableCaption class="tw:sr-only">收款紀錄清單</TableCaption>
+            <TableHeader :class="dataTable.stackHead">
+              <TableRow class="tw:hover:bg-transparent">
+                <TableHead scope="col" :class="[dataTable.head, 'tw:w-12 tw:pr-0 tw:pl-4 tw:md:pl-5']">
+                  <Checkbox
+                    :model-value="receiptSelection.all ? true : receiptSelection.mixed ? 'indeterminate' : false"
+                    :disabled="receiptSelection.empty"
+                    class="tw:relative tw:size-5 tw:after:absolute tw:after:-inset-3.5 tw:after:content-['']"
+                    aria-label="全選收據"
+                    @update:model-value="(v) => receiptSelection.toggleAll(v === true)"
+                  />
+                </TableHead>
+                <TableHead scope="col" :class="[dataTable.head, 'tw:cursor-pointer tw:select-none']" role="button" tabindex="0" @click="toggleAccountingSort('payment_date')" @keydown.enter.prevent="toggleAccountingSort('payment_date')" @keydown.space.prevent="toggleAccountingSort('payment_date')">
                   繳費日期／收據編號
-                  <span v-if="accountingSortKey === 'payment_date'" class="acct-sort-arrow">{{ accountingSortDir === 'asc' ? '▲' : '▼' }}</span>
-                </th>
-                <th class="acct-th-sortable" role="button" tabindex="0" @click="toggleAccountingSort('student_name')" @keydown.enter.prevent="toggleAccountingSort('student_name')" @keydown.space.prevent="toggleAccountingSort('student_name')">
+                  <span v-if="accountingSortKey === 'payment_date'" class="tw:ml-1 tw:text-xs">{{ accountingSortDir === 'asc' ? '▲' : '▼' }}</span>
+                </TableHead>
+                <TableHead scope="col" :class="[dataTable.head, 'tw:cursor-pointer tw:select-none']" role="button" tabindex="0" @click="toggleAccountingSort('student_name')" @keydown.enter.prevent="toggleAccountingSort('student_name')" @keydown.space.prevent="toggleAccountingSort('student_name')">
                   學生
-                  <span v-if="accountingSortKey === 'student_name'" class="acct-sort-arrow">{{ accountingSortDir === 'asc' ? '▲' : '▼' }}</span>
-                </th>
-                <th>科目／第一堂課</th>
-                <th class="tc-col-currency">現金</th>
-                <th class="tc-col-currency">匯款</th>
-                <th class="tc-col-currency acct-th-sortable" role="button" tabindex="0" @click="toggleAccountingSort('total_amount')" @keydown.enter.prevent="toggleAccountingSort('total_amount')" @keydown.space.prevent="toggleAccountingSort('total_amount')">
+                  <span v-if="accountingSortKey === 'student_name'" class="tw:ml-1 tw:text-xs">{{ accountingSortDir === 'asc' ? '▲' : '▼' }}</span>
+                </TableHead>
+                <TableHead scope="col" :class="dataTable.head">科目／第一堂課</TableHead>
+                <TableHead scope="col" :class="dataTable.numHead">現金</TableHead>
+                <TableHead scope="col" :class="dataTable.numHead">匯款</TableHead>
+                <TableHead scope="col" :class="[dataTable.numHead, 'tw:cursor-pointer tw:select-none']" role="button" tabindex="0" @click="toggleAccountingSort('total_amount')" @keydown.enter.prevent="toggleAccountingSort('total_amount')" @keydown.space.prevent="toggleAccountingSort('total_amount')">
                   合計
-                  <span v-if="accountingSortKey === 'total_amount'" class="acct-sort-arrow">{{ accountingSortDir === 'asc' ? '▲' : '▼' }}</span>
-                </th>
-                <th>標籤／核帳人</th>
-                <th>操作</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr
+                  <span v-if="accountingSortKey === 'total_amount'" class="tw:ml-1 tw:text-xs">{{ accountingSortDir === 'asc' ? '▲' : '▼' }}</span>
+                </TableHead>
+                <TableHead scope="col" :class="dataTable.head">標籤／核帳人</TableHead>
+                <TableHead scope="col" :class="[dataTable.head, 'tw:pr-4 tw:md:pr-5']"><span class="tw:sr-only">操作</span></TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody :class="dataTable.stackBody">
+              <TableRow
                 v-for="row in sortedAccountingRows"
                 :key="row.report_id"
-                class="acct-row-clickable"
-                :class="{ 'acct-row-selected': receiptSelection.has(row.report_id) }"
+                class="acct-row-clickable tw:cursor-pointer"
+                :class="[dataTable.stackRow, receiptSelection.has(row.report_id) ? 'acct-row-selected tw:bg-[color-mix(in_srgb,var(--ds-primary-wash)_55%,transparent)] tw:hover:bg-[var(--ds-primary-wash)]' : 'tw:hover:bg-muted/60']"
                 @click="row.status === 'voided' ? openLedgerForReport(row) : openReceiptByReport(row.report_id)"
               >
-                <td class="acct-col-check" @click.stop>
-                  <input
-                    type="checkbox"
-                    :checked="receiptSelection.has(row.report_id)"
-                    @change="receiptSelection.toggle(row.report_id)"
+                <TableCell :class="[dataTable.cell, dataTable.stackCell, dataTable.stackBeside, 'tw:w-12 tw:pr-0 tw:pl-4 tw:md:pl-5']" @click.stop>
+                  <Checkbox
+                    :model-value="receiptSelection.has(row.report_id)"
+                    class="tw:relative tw:size-5 tw:after:absolute tw:after:-inset-3.5 tw:after:content-['']"
                     :aria-label="`選取 ${humanizeDocumentRef(row.receipt_no)}`"
+                    @update:model-value="receiptSelection.toggle(row.report_id)"
                   />
-                </td>
-                <td>
-                  <div class="acct-primary">{{ row.payment_date || '—' }}</div>
-                  <div class="acct-sub">{{ humanizeDocumentRef(row.receipt_no) }}</div>
-                  <div v-if="row.account_last5 || row.note" class="acct-sub acct-sub--note" :title="row.note || undefined">
+                </TableCell>
+                <TableCell :class="[dataTable.cell, dataTable.stackCell, dataTable.stackWide]">
+                  <div class="tw:font-semibold tw:tabular-nums tw:text-foreground">{{ row.payment_date || '—' }}</div>
+                  <div :class="dataTable.sub">{{ humanizeDocumentRef(row.receipt_no) }}</div>
+                  <div v-if="row.account_last5 || row.note" :class="[dataTable.sub, 'tw:line-clamp-2 tw:break-words']" :title="row.note || undefined">
                     <template v-if="row.account_last5">後5碼 {{ row.account_last5 }}</template>
                     <template v-if="row.account_last5 && row.note"> · </template>
                     <template v-if="row.note">備註：{{ row.note }}</template>
                   </div>
-                </td>
-                <td class="tc-cell-name">{{ row.student_name }}</td>
-                <td>
+                </TableCell>
+                <TableCell :class="[dataTable.name, dataTable.stackCell, 'tw:max-lg:col-start-1 tw:max-lg:row-start-1 tw:max-lg:whitespace-normal tw:max-lg:break-words']">{{ row.student_name }}</TableCell>
+                <TableCell :class="[dataTable.cell, dataTable.stackCell, dataTable.stackWide, 'tw:min-w-0 tw:break-words']">
                   <div>{{ formatAccountingReceiptSubject(row).primary }}</div>
-                  <div v-if="formatAccountingReceiptSubject(row).secondary" class="acct-sub">{{ formatAccountingReceiptSubject(row).secondary }}</div>
-                  <div v-if="formatAccountingFirstSession(row).date || formatAccountingFirstSession(row).note" class="acct-sub">
+                  <div v-if="formatAccountingReceiptSubject(row).secondary" :class="dataTable.sub">{{ formatAccountingReceiptSubject(row).secondary }}</div>
+                  <div v-if="formatAccountingFirstSession(row).date || formatAccountingFirstSession(row).note" :class="dataTable.sub">
                     {{ formatAccountingFirstSession(row).date || formatAccountingFirstSession(row).note }}
                   </div>
-                </td>
-                <td class="tc-col-currency">{{ formatCurrency(row.cash_amount || 0) }}</td>
-                <td class="tc-col-currency">{{ formatCurrency(row.transfer_amount || 0) }}</td>
-                <td class="tc-col-currency">{{ formatCurrency(row.total_amount || 0) }}</td>
-                <td>
-                  <span v-if="formatAccountingZeroChip(row)" class="acct-chip acct-chip--type">{{ formatAccountingZeroChip(row) }}</span>
-                  <span v-if="row.status === 'voided'" class="acct-chip acct-chip--backfill">已作廢</span>
-                  <span v-if="row.is_prepaid" class="acct-chip acct-chip--prepaid">預收</span>
-                  <span v-if="row.is_backfilled" class="acct-chip acct-chip--backfill">補建</span>
-                  <span v-if="row.course_lifecycle === 'history_completed' || row.course_lifecycle === 'history_settled'" class="acct-chip acct-chip--backfill">{{ row.course_lifecycle_label }}</span>
-                  <span v-if="!formatAccountingTagLine(row)" class="text-light">—</span>
-                  <div class="acct-sub">{{ row.confirmed_by_name || '—' }}</div>
-                </td>
-                <td @click.stop>
-                  <div class="tc-actions">
-                    <button class="tc-btn tc-btn--ledger" @click="openLedgerForReport(row)" :aria-label="`查看繳費明細 ${humanizeDocumentRef(row.receipt_no)}`">
-                      <span class="material-symbols-outlined">account_balance</span>
+                </TableCell>
+                <TableCell :class="[dataTable.num, dataTable.stackCell, 'tw:max-lg:text-left']">
+                  <span :class="dataTable.stackLabel">現金</span>
+                  {{ formatCurrency(row.cash_amount || 0) }}
+                </TableCell>
+                <TableCell :class="[dataTable.num, dataTable.stackCell, 'tw:max-lg:text-left']">
+                  <span :class="dataTable.stackLabel">匯款</span>
+                  {{ formatCurrency(row.transfer_amount || 0) }}
+                </TableCell>
+                <TableCell :class="[dataTable.num, dataTable.stackCell, 'tw:font-semibold tw:max-lg:text-left']">
+                  <span :class="dataTable.stackLabel">合計</span>
+                  {{ formatCurrency(row.total_amount || 0) }}
+                </TableCell>
+                <TableCell :class="[dataTable.cell, dataTable.stackCell]">
+                  <span :class="dataTable.stackLabel">標籤／核帳人</span>
+                  <div class="tw:flex tw:flex-wrap tw:items-center tw:gap-1.5">
+                    <StatusBadge v-if="formatAccountingZeroChip(row)" tone="neutral">{{ formatAccountingZeroChip(row) }}</StatusBadge>
+                    <StatusBadge v-if="row.status === 'voided'" tone="neutral">已作廢</StatusBadge>
+                    <StatusBadge v-if="row.is_prepaid" tone="warning">預收</StatusBadge>
+                    <StatusBadge v-if="row.is_backfilled" tone="neutral">補建</StatusBadge>
+                    <StatusBadge v-if="row.course_lifecycle === 'history_completed' || row.course_lifecycle === 'history_settled'" tone="neutral">{{ row.course_lifecycle_label }}</StatusBadge>
+                    <span v-if="!formatAccountingTagLine(row)" class="tw:text-tpl-caption tw:text-tpl-secondary">—</span>
+                  </div>
+                  <div :class="dataTable.sub">{{ row.confirmed_by_name || '—' }}</div>
+                </TableCell>
+                <TableCell :class="[dataTable.cell, dataTable.stackCell, dataTable.stackWide, 'tw:pr-4 tw:md:pr-5']" @click.stop>
+                  <div class="tw:flex tw:flex-wrap tw:items-center tw:gap-1.5 tw:lg:flex-nowrap tw:lg:justify-end">
+                    <Button variant="outline" :class="[control.row, 'tw:text-foreground']" :aria-label="`查看繳費明細 ${humanizeDocumentRef(row.receipt_no)}`" @click="openLedgerForReport(row)">
+                      <Landmark class="tw:size-4" :stroke-width="2" aria-hidden="true" />
                       繳費明細
-                    </button>
-                    <button v-if="row.status === 'confirmed'" class="tc-btn tc-btn--receipt" @click="openReceiptByReport(row.report_id)" :aria-label="`查看 ${humanizeDocumentRef(row.receipt_no)}`">
-                      <span class="material-symbols-outlined">receipt</span>
+                    </Button>
+                    <Button v-if="row.status === 'confirmed'" variant="outline" :class="[control.row, 'tw:text-foreground']" :aria-label="`查看 ${humanizeDocumentRef(row.receipt_no)}`" @click="openReceiptByReport(row.report_id)">
+                      <ReceiptText class="tw:size-4" :stroke-width="2" aria-hidden="true" />
                       查看收據
-                    </button>
-                    <button
+                    </Button>
+                    <Button
                       v-if="canVoid && row.status === 'confirmed'"
-                      class="tc-btn tc-btn--void"
-                      @click="openVoidDialog(row)"
+                      variant="ghost"
+                      :class="[control.row, 'tw:text-[var(--ds-danger-text)]']"
                       :disabled="voidLoading"
                       :aria-label="`撤銷 ${humanizeDocumentRef(row.receipt_no)}`"
+                      @click="openVoidDialog(row)"
                     >
-                      <span class="material-symbols-outlined">undo</span>
+                      <Undo2 class="tw:size-4" :stroke-width="2" aria-hidden="true" />
                       撤銷
-                    </button>
+                    </Button>
                   </div>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
+                </TableCell>
+              </TableRow>
+            </TableBody>
+          </Table>
+        </SectionCard>
       </template>
-      </template>
+      </div>
     </TabsContent>
     </Tabs>
     </section>
@@ -346,182 +379,228 @@
     <section
       v-if="activeAccountingTab === 'settled'"
       id="tuition-accounting-panel-settled"
-      class="acct-section"
+      class="tw:flex tw:flex-col tw:gap-4"
       role="tabpanel"
       aria-labelledby="tuition-accounting-tab-settled"
       tabindex="0"
     >
-      <div class="acct-filter-bar">
-        <div class="acct-filters">
-          <label>學生<input v-model="accountingFilters.student" type="text" placeholder="搜尋學生姓名" /></label>
-          <label>科目<input v-model="accountingFilters.subject" type="text" placeholder="全部科目" /></label>
-        </div>
-        <div class="acct-filter-actions">
-          <button class="tc-btn tc-btn--ghost" @click="loadSettledCourses()" :disabled="settledLoading">
-            <span class="material-symbols-outlined" :class="{ spin: settledLoading }" style="font-size:16px">refresh</span>
+      <div class="tw:flex tw:flex-wrap tw:items-end tw:gap-2.5">
+        <label class="tw:flex tw:min-w-0 tw:flex-1 tw:flex-col tw:gap-1 tw:text-tpl-caption tw:font-medium tw:text-tpl-secondary tw:sm:flex-none">
+          學生
+          <input v-model="accountingFilters.student" type="text" placeholder="搜尋學生姓名" class="tw:h-11 tw:w-full tw:rounded-full tw:border tw:border-border tw:bg-card tw:px-4 tw:text-tpl-body tw:text-foreground tw:outline-none tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50 tw:sm:w-52" />
+        </label>
+        <label class="tw:flex tw:min-w-0 tw:flex-1 tw:flex-col tw:gap-1 tw:text-tpl-caption tw:font-medium tw:text-tpl-secondary tw:sm:flex-none">
+          科目
+          <input v-model="accountingFilters.subject" type="text" placeholder="全部科目" class="tw:h-11 tw:w-full tw:rounded-full tw:border tw:border-border tw:bg-card tw:px-4 tw:text-tpl-body tw:text-foreground tw:outline-none tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50 tw:sm:w-52" />
+        </label>
+        <div class="tw:flex tw:items-center tw:gap-2 tw:sm:ml-auto tw:max-sm:w-full">
+          <Button variant="outline" :class="[control.row, 'tw:text-foreground tw:max-sm:w-full']" :disabled="settledLoading" @click="loadSettledCourses()">
+            <RefreshCw :class="['tw:size-4', { 'tw:animate-spin': settledLoading }]" :stroke-width="2" aria-hidden="true" />
             查詢
-          </button>
+          </Button>
         </div>
       </div>
 
-      <AtInlineAlert v-if="settledError" tone="danger" title="已結清課程載入失敗">
-        {{ settledError }}
-        <template #action>
-          <AtButton variant="secondary" size="sm" shape="rect" :loading="settledLoading" @click="loadSettledCourses">重新載入</AtButton>
-        </template>
-      </AtInlineAlert>
+      <Alert v-if="settledError" tone="danger" title="已結清課程載入失敗" class="tw:text-tpl-body">
+        <div class="tw:flex tw:flex-wrap tw:items-center tw:gap-3">
+          <span class="tw:min-w-0 tw:flex-1 tw:text-tpl-body">{{ settledError }}</span>
+          <Button variant="outline" :class="control.row" :disabled="settledLoading" @click="loadSettledCourses">重新載入</Button>
+        </div>
+      </Alert>
 
       <template v-else>
-        <div class="tc-summary">
-          <div class="tc-card tc-card--total"><span class="tc-card-num">{{ settledSummary.course_count || 0 }}</span><span class="tc-card-label">已結案課程</span></div>
-          <div class="tc-card tc-card--success"><span class="tc-card-num">{{ formatCurrency(settledSummary.paid_total || 0) }}</span><span class="tc-card-label">已收</span></div>
-          <div class="tc-card" :class="{ 'tc-card--warn': (settledSummary.pending_reconciliation_count || 0) > 0 }"><span class="tc-card-num">{{ settledSummary.pending_reconciliation_count || 0 }}</span><span class="tc-card-label">{{ STATUS_CONFIG.pending_reconciliation.label }}</span></div>
-          <div class="tc-card" :class="{ 'tc-card--warn': (settledSummary.legacy_count || 0) > 0 }"><span class="tc-card-num">{{ settledSummary.legacy_count || 0 }}</span><span class="tc-card-label">舊制無帳單</span></div>
-          <div class="tc-card" :class="{ 'tc-card--warn': (settledSummary.exception_count || 0) > 0 }"><span class="tc-card-num">{{ settledSummary.exception_count || 0 }}</span><span class="tc-card-label">例外待處理</span></div>
-          <div class="tc-card tc-card--outstanding"><span class="tc-card-num">{{ formatCurrency(settledSummary.overpaid_total || 0) }}</span><span class="tc-card-label">多收</span></div>
-        </div>
-        <p class="tc-summary-note">「已結案課程」包含已收與課已結束、尚未收款的結案課程；「收據紀錄」是一筆筆收款與更正紀錄，兩邊統計方式不同。</p>
-        <p class="tc-summary-note" role="note" aria-label="帳務標籤說明">
-          舊制無帳單：課程已標記繳費，但目前沒有有效帳單。例外待處理：至少一張有效帳單的淨收款超過帳單金額。
-          請從同一列的「繳費明細」查看既有紀錄，再與帳務負責人核對；標籤本身不會自動處理款項。
-          確定是舊標記：在繳費明細的課程卡，已收過就按「已收過，補登收款」，其實沒收就按「其實沒收，改成未繳」（月結、共用方案也一樣）。
-        </p>
+        <StatStrip>
+          <StatItem label="已結案課程" :value="settledSummary.course_count || 0" />
+          <StatItem label="已收" :value="formatCurrency(settledSummary.paid_total || 0)" tone="success" />
+          <StatItem :label="STATUS_CONFIG.pending_reconciliation.label" :value="settledSummary.pending_reconciliation_count || 0" :tone="(settledSummary.pending_reconciliation_count || 0) > 0 ? 'warning' : 'neutral'" />
+          <StatItem label="舊制無帳單" :value="settledSummary.legacy_count || 0" :tone="(settledSummary.legacy_count || 0) > 0 ? 'warning' : 'neutral'" />
+          <StatItem label="例外待處理" :value="settledSummary.exception_count || 0" :tone="(settledSummary.exception_count || 0) > 0 ? 'warning' : 'neutral'" />
+          <StatItem label="多收" :value="formatCurrency(settledSummary.overpaid_total || 0)" />
+        </StatStrip>
 
-        <div v-if="settledLoading && !settledRows.length" class="tc-skeleton-area">
-          <AtSkeleton :rows="4" height="28px" />
+        <div class="tw:flex tw:flex-col tw:gap-1">
+          <p class="tw:m-0 tw:text-tpl-caption tw:text-tpl-secondary tw:text-pretty">「已結案課程」包含已收與課已結束、尚未收款的結案課程；「收據紀錄」是一筆筆收款與更正紀錄，兩邊統計方式不同。</p>
+          <p class="tw:m-0 tw:text-tpl-caption tw:text-tpl-secondary tw:text-pretty" role="note" aria-label="帳務標籤說明">
+            舊制無帳單：課程已標記繳費，但目前沒有有效帳單。例外待處理：至少一張有效帳單的淨收款超過帳單金額。
+            請從同一列的「繳費明細」查看既有紀錄，再與帳務負責人核對；標籤本身不會自動處理款項。
+            確定是舊標記：在繳費明細的課程卡，已收過就按「已收過，補登收款」，其實沒收就按「其實沒收，改成未繳」（月結、共用方案也一樣）。
+          </p>
         </div>
-        <div v-else-if="!settledRows.length" class="tc-empty">
-          <AtEmpty icon="task_alt" title="目前查無已結清課程" description="符合目前篩選條件的課程會顯示在這裡。" />
-        </div>
-        <div v-else class="tc-table-wrap">
-          <table class="tc-table acct-table acct-table--settled">
-            <thead>
-              <tr>
-                <th>課程</th><th>學生</th><th>科目</th><th>模式</th><th class="tc-col-currency">已收</th><th>最近付款</th><th>標籤</th><th>操作</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="row in settledRows" :key="row.student_class_id">
-                <td>{{ row.course_ref }}</td>
-                <td class="tc-cell-name">{{ row.student_name }}</td>
-                <td>{{ row.subject }}</td>
-                <td>{{ row.schedule_mode === 'date' ? '月結' : '堂數' }}</td>
-                <td class="tc-col-currency">{{ formatCurrency(row.paid_amount || 0) }}</td>
-                <td>{{ row.last_paid_at || '—' }}</td>
-                <td>
-                  <span v-if="row.legacy_paid_without_invoice" class="acct-chip acct-chip--backfill">舊制無帳單</span>
-                  <span v-if="row.has_exception" class="acct-chip acct-chip--prepaid">例外待處理</span>
-                  <span v-if="row.pending_reconciliation" class="acct-chip acct-chip--pending">{{ row.closed_reason ? ENDED_PENDING_LABEL : PAUSED_PENDING_LABEL }}</span>
-                  <span v-if="row.payment_review_required" class="acct-chip acct-chip--pending" :title="REVIEW_REQUIRED_LABEL">{{ REVIEW_REQUIRED_SHORT_LABEL }}</span>
-                  <template v-if="row.payment_review_required">
-                    <div v-for="r in reviewReasonFixes(row.review_reasons)" :key="r.code" class="text-light" :data-testid="`tc-review-fix-${row.student_class_id}-${r.code}`">需核對：{{ r.label }}。怎麼處理：{{ r.text }}</div>
-                  </template>
-                  <span v-if="row.closed_reason === 'waived'" class="acct-chip">{{ WAIVED_LABEL }}</span>
-                  <span v-else-if="!row.legacy_paid_without_invoice && !row.has_exception && !row.pending_reconciliation && !row.payment_review_required" class="text-light">正常</span>
-                </td>
-                <td>
-                  <div class="tc-actions">
-                    <button class="tc-btn tc-btn--ledger" @click="openLedgerForClass(row)" title="查看學生繳費明細"><span class="material-symbols-outlined">account_balance</span>繳費明細</button>
-                    <button v-if="row.payment_review_required && reviewNeeds(row, 'course')" class="tc-btn" :data-testid="`tc-review-course-${row.student_class_id}`" @click="emit('navigate', { target: 'course-mgmt', studentId: row.student_id, courseId: row.student_class_id, studentName: row.student_name })"><span class="material-symbols-outlined">edit_calendar</span>到課程處理</button>
-                    <button v-if="row.payment_review_required && reviewAsksHq(row)" class="tc-btn" type="button" :data-testid="`tc-review-hq-${row.student_class_id}`" @click="askHq(row)"><span class="material-symbols-outlined">support_agent</span>回報給總部</button>
-                    <button v-if="row.payment_review_required && row.outstanding_amount === 0" class="tc-btn" :data-testid="`tc-review-check-${row.student_class_id}`" @click="checkReviewed(row)"><span class="material-symbols-outlined">task_alt</span>已核對</button>
+
+        <SectionCard v-if="settledLoading && !settledRows.length" role="status" aria-label="載入已結清課程中" data-testid="at-skeleton">
+          <div class="tw:flex tw:flex-col tw:gap-3 tw:p-5">
+            <Skeleton v-for="n in 4" :key="n" class="tw:h-14 tw:w-full" />
+          </div>
+        </SectionCard>
+        <SectionCard v-else-if="!settledRows.length">
+          <div class="tw:flex tw:flex-col tw:items-center tw:gap-2 tw:px-5 tw:py-12 tw:text-center" role="status">
+            <CheckCircle2 class="tw:size-8 tw:text-tpl-secondary" :stroke-width="1.75" aria-hidden="true" />
+            <p class="tw:m-0 tw:text-tpl-body tw:font-semibold tw:text-foreground">目前查無已結清課程</p>
+            <p class="tw:m-0 tw:text-tpl-caption tw:text-tpl-secondary tw:text-pretty">符合目前篩選條件的課程會顯示在這裡。</p>
+          </div>
+        </SectionCard>
+        <SectionCard v-else>
+          <Table :class="[dataTable.table, dataTable.stackTable, 'acct-table acct-table--settled']">
+            <TableCaption class="tw:sr-only">已結清課程清單</TableCaption>
+            <TableHeader :class="dataTable.stackHead">
+              <TableRow class="tw:hover:bg-transparent">
+                <TableHead scope="col" :class="[dataTable.head, 'tw:pl-4 tw:md:pl-5']">課程</TableHead>
+                <TableHead scope="col" :class="dataTable.head">學生</TableHead>
+                <TableHead scope="col" :class="dataTable.head">科目</TableHead>
+                <TableHead scope="col" :class="dataTable.head">模式</TableHead>
+                <TableHead scope="col" :class="dataTable.numHead">已收</TableHead>
+                <TableHead scope="col" :class="dataTable.head">最近付款</TableHead>
+                <TableHead scope="col" :class="dataTable.head">標籤</TableHead>
+                <TableHead scope="col" :class="[dataTable.head, 'tw:pr-4 tw:md:pr-5']"><span class="tw:sr-only">操作</span></TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody :class="dataTable.stackBody">
+              <TableRow v-for="row in settledRows" :key="row.student_class_id" :class="[dataTable.stackRow, 'tw:hover:bg-muted/60']">
+                <TableCell :class="[dataTable.cell, dataTable.stackCell, dataTable.stackBeside, 'tw:pl-4 tw:tabular-nums tw:md:pl-5 tw:max-lg:text-tpl-caption tw:max-lg:text-tpl-secondary']">{{ row.course_ref }}</TableCell>
+                <TableCell :class="[dataTable.name, dataTable.stackCell, 'tw:max-lg:col-start-1 tw:max-lg:row-start-1 tw:max-lg:whitespace-normal tw:max-lg:break-words']">{{ row.student_name }}</TableCell>
+                <TableCell :class="[dataTable.cell, dataTable.stackCell, dataTable.stackWide, 'tw:min-w-0 tw:break-words']">{{ row.subject }}</TableCell>
+                <TableCell :class="[dataTable.cell, dataTable.stackCell]">
+                  <span :class="dataTable.stackLabel">模式</span>
+                  {{ row.schedule_mode === 'date' ? '月結' : '堂數' }}
+                </TableCell>
+                <TableCell :class="[dataTable.num, dataTable.stackCell, 'tw:font-semibold tw:max-lg:text-left']">
+                  <span :class="dataTable.stackLabel">已收</span>
+                  {{ formatCurrency(row.paid_amount || 0) }}
+                </TableCell>
+                <TableCell :class="[dataTable.cell, dataTable.stackCell, dataTable.stackWide, 'tw:tabular-nums']">
+                  <span :class="dataTable.stackLabel">最近付款</span>
+                  {{ row.last_paid_at || '—' }}
+                </TableCell>
+                <TableCell :class="[dataTable.cell, dataTable.stackCell, dataTable.stackWide]">
+                  <span :class="dataTable.stackLabel">標籤</span>
+                  <div class="tw:flex tw:flex-wrap tw:items-center tw:gap-1.5">
+                    <StatusBadge v-if="row.legacy_paid_without_invoice" tone="neutral">舊制無帳單</StatusBadge>
+                    <StatusBadge v-if="row.has_exception" tone="warning">例外待處理</StatusBadge>
+                    <StatusBadge v-if="row.pending_reconciliation" tone="warning">{{ row.closed_reason ? ENDED_PENDING_LABEL : PAUSED_PENDING_LABEL }}</StatusBadge>
+                    <StatusBadge v-if="row.payment_review_required" tone="warning" :title="REVIEW_REQUIRED_LABEL">{{ REVIEW_REQUIRED_SHORT_LABEL }}</StatusBadge>
+                    <StatusBadge v-if="row.closed_reason === 'waived'" tone="neutral">{{ WAIVED_LABEL }}</StatusBadge>
+                    <span v-else-if="!row.legacy_paid_without_invoice && !row.has_exception && !row.pending_reconciliation && !row.payment_review_required" class="tw:text-tpl-caption tw:text-tpl-secondary">正常</span>
                   </div>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
+                  <template v-if="row.payment_review_required">
+                    <div v-for="r in reviewReasonFixes(row.review_reasons)" :key="r.code" :class="[dataTable.sub, 'tw:mt-1']" :data-testid="`tc-review-fix-${row.student_class_id}-${r.code}`">需核對：{{ r.label }}。怎麼處理：{{ r.text }}</div>
+                  </template>
+                </TableCell>
+                <TableCell :class="[dataTable.cell, dataTable.stackCell, dataTable.stackWide, 'tw:pr-4 tw:md:pr-5']">
+                  <div class="tw:flex tw:flex-wrap tw:items-center tw:gap-1.5 tw:lg:flex-nowrap tw:lg:justify-end">
+                    <Button variant="outline" :class="[control.row, 'tw:text-foreground']" title="查看學生繳費明細" @click="openLedgerForClass(row)">
+                      <Landmark class="tw:size-4" :stroke-width="2" aria-hidden="true" />
+                      繳費明細
+                    </Button>
+                    <Button v-if="row.payment_review_required && reviewNeeds(row, 'course')" variant="outline" :class="[control.row, 'tw:text-foreground']" :data-testid="`tc-review-course-${row.student_class_id}`" @click="emit('navigate', { target: 'course-mgmt', studentId: row.student_id, courseId: row.student_class_id, studentName: row.student_name })">
+                      <CalendarCog class="tw:size-4" :stroke-width="2" aria-hidden="true" />
+                      到課程處理
+                    </Button>
+                    <Button v-if="row.payment_review_required && reviewAsksHq(row)" variant="outline" :class="[control.row, 'tw:text-foreground']" :data-testid="`tc-review-hq-${row.student_class_id}`" @click="askHq(row)">
+                      <Headset class="tw:size-4" :stroke-width="2" aria-hidden="true" />
+                      回報給總部
+                    </Button>
+                    <Button v-if="row.payment_review_required && row.outstanding_amount === 0" variant="outline" :class="[control.row, 'tw:text-foreground']" :data-testid="`tc-review-check-${row.student_class_id}`" @click="checkReviewed(row)">
+                      <CheckCircle2 class="tw:size-4" :stroke-width="2" aria-hidden="true" />
+                      已核對
+                    </Button>
+                  </div>
+                </TableCell>
+              </TableRow>
+            </TableBody>
+          </Table>
+        </SectionCard>
       </template>
     </section>
 
     <!-- Modals -->
-    <Transition name="fade">
-      <div v-if="batchPreviewOpen" class="tc-overlay" @click.self="closeBatchPreview">
-        <div
-          class="tc-dialog tc-dialog--batch-preview"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="batch-preview-title"
-          aria-describedby="batch-preview-description"
-        >
-          <div class="tc-dialog-header">
-            <div>
-              <h3 id="batch-preview-title" class="tc-dialog-title" style="margin-bottom:2px">
-                <span class="material-symbols-outlined" style="font-size:22px;color:var(--ds-primary-text)">fact_check</span>
-                送出前確認
-              </h3>
-              <p id="batch-preview-description" class="tc-dialog-desc">
-                {{ batchPreviewMode === 'confirm' ? '確認後算「已收」。' : '請先核對本批次資料；送出後先列為待確認入帳，不會直接算已收。' }}
-              </p>
-            </div>
-            <button class="tc-dialog-close" type="button" aria-label="關閉確認視窗" @click="closeBatchPreview" :disabled="batchBusy">
-              <span class="material-symbols-outlined">close</span>
-            </button>
-          </div>
+    <Dialog :open="batchPreviewOpen" @update:open="(v) => { if (!v && !batchBusy) closeBatchPreview(); }">
+      <DialogContent
+        v-if="batchPreviewOpen"
+        role="dialog"
+        aria-modal="true"
+        data-testid="tc-batch-preview-dialog"
+        class="tw:flex tw:max-h-[90dvh] tw:flex-col tw:gap-4 tw:sm:max-w-xl"
+      >
+        <DialogHeader>
+          <DialogTitle class="tw:text-tpl-list tw:font-bold">送出前確認</DialogTitle>
+          <DialogDescription class="tw:text-tpl-caption tw:text-tpl-secondary">
+            {{ batchPreviewMode === 'confirm' ? '確認後算「已收」。' : '請先核對本批次資料；送出後先列為待確認入帳，不會直接算已收。' }}
+          </DialogDescription>
+        </DialogHeader>
 
-          <div class="tc-batch-preview-summary" aria-label="批次摘要">
-            <div><strong>{{ batchPreviewRows.length }}</strong><span>筆課程</span></div>
-            <div><strong>{{ formatCurrency(batchPreviewTotal) }}</strong><span>{{ batchPreviewMode === 'confirm' ? '待確認金額' : '回報金額' }}</span></div>
-            <div v-if="batchPreviewMode === 'report'"><strong>{{ batchForm.payment_method === 'transfer' ? '匯款' : '現金' }}</strong><span>付款方式</span></div>
+        <div class="tw:grid tw:grid-cols-2 tw:gap-2 tw:rounded-2xl tw:bg-muted tw:p-3.5 tw:sm:grid-cols-3" aria-label="批次摘要">
+          <div class="tw:flex tw:flex-col">
+            <span class="tw:text-tpl-caption tw:text-tpl-secondary">筆課程</span>
+            <strong class="tw:text-tpl-list tw:font-bold tw:tabular-nums tw:text-foreground">{{ batchPreviewRows.length }}</strong>
           </div>
-
-          <!-- F-5a2: the 回報 fields live here now (they used to be in the table's batch bar). -->
-          <div v-if="batchPreviewMode === 'report'" class="tc-batch-bar" data-testid="batch-report-fields">
-            <label class="tc-batch-field">
-              繳費日
-              <input v-model="batchForm.payment_date" type="date" :max="todayYmd" />
-            </label>
-            <label class="tc-batch-field">
-              方式
-              <select v-model="batchForm.payment_method">
-                <option value="transfer">匯款</option>
-                <option value="cash">現金</option>
-              </select>
-            </label>
-            <label class="tc-batch-field tc-batch-note">
-              備註
-              <input v-model="batchForm.note" type="text" maxlength="500" placeholder="選填" />
-            </label>
+          <div class="tw:flex tw:flex-col">
+            <span class="tw:text-tpl-caption tw:text-tpl-secondary">{{ batchPreviewMode === 'confirm' ? '待確認金額' : '回報金額' }}</span>
+            <strong class="tw:text-tpl-list tw:font-bold tw:tabular-nums tw:text-foreground">{{ formatCurrency(batchPreviewTotal) }}</strong>
           </div>
-
-          <div class="tc-batch-preview-list" role="list" aria-label="選取的課程">
-            <div v-for="row in batchPreviewRows" :key="row.id" class="tc-batch-preview-row" role="listitem">
-              <div>
-                <strong>{{ row.student_name }}</strong>
-                <span>{{ row.subject }}<template v-if="row.course_start_date || row.course_end_date"> · {{ row.course_start_date || '—' }} ~ {{ row.course_end_date || '—' }}</template></span>
-                <input
-                  v-if="batchPreviewMode === 'report' && batchForm.payment_method === 'transfer'"
-                  v-model="batchLast5ById[row.id]"
-                  class="tc-last5-input"
-                  type="text"
-                  inputmode="numeric"
-                  maxlength="5"
-                  placeholder="後5碼"
-                  :aria-label="`${row.student_name} 匯款帳號後5碼`"
-                />
-              </div>
-              <div class="tc-batch-preview-row__amount">
-                <span class="status-tag" :class="statusClass(row)" :title="legacyPaidOnly(row) ? LEGACY_FLAG_UNVERIFIED_HELP : undefined">{{ statusLabel(row) }}</span>
-                <strong>{{ formatCurrency(row.payable_outstanding ?? row.payable_amount ?? 0) }}</strong>
-              </div>
-            </div>
-          </div>
-
-          <div class="tc-batch-preview-note" role="note">
-            <span class="material-symbols-outlined" aria-hidden="true">info</span>
-            <span>{{ batchPreviewMode === 'confirm' ? '只處理上面這幾筆。確認後算「已收」。' : '只會處理上方未繳／繳了一部分的課程；取消後可重新選取。' }}</span>
-          </div>
-
-          <div class="tc-dialog-btns">
-            <button class="tc-btn tc-btn--ghost" type="button" @click="closeBatchPreview" :disabled="batchBusy">返回修改</button>
-            <button class="tc-btn tc-btn--confirm" type="button" @click="confirmBatchPreview" :disabled="batchBusy || (batchPreviewMode === 'report' && !batchForm.payment_date)">
-              <span v-if="batchBusy" class="material-symbols-outlined spin" style="font-size:15px">progress_activity</span>
-              {{ batchPreviewMode === 'confirm' ? '確認入帳' : '確認送出回報' }}
-            </button>
+          <div v-if="batchPreviewMode === 'report'" class="tw:flex tw:flex-col">
+            <span class="tw:text-tpl-caption tw:text-tpl-secondary">付款方式</span>
+            <strong class="tw:text-tpl-list tw:font-bold tw:text-foreground">{{ batchForm.payment_method === 'transfer' ? '匯款' : '現金' }}</strong>
           </div>
         </div>
-      </div>
-    </Transition>
+
+        <!-- F-5a2: the 回報 fields live here now (they used to be in the table's batch bar). -->
+        <div v-if="batchPreviewMode === 'report'" class="tw:grid tw:grid-cols-1 tw:gap-2.5 tw:sm:grid-cols-3" data-testid="batch-report-fields">
+          <label class="tw:flex tw:flex-col tw:gap-1 tw:text-tpl-caption tw:font-medium tw:text-tpl-secondary">
+            繳費日
+            <input v-model="batchForm.payment_date" type="date" :max="todayYmd" class="tw:h-11 tw:rounded-xl tw:border tw:border-border tw:bg-card tw:px-3 tw:text-tpl-body tw:text-foreground tw:outline-none tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50" />
+          </label>
+          <label class="tw:flex tw:flex-col tw:gap-1 tw:text-tpl-caption tw:font-medium tw:text-tpl-secondary">
+            方式
+            <select v-model="batchForm.payment_method" class="tw:h-11 tw:rounded-xl tw:border tw:border-border tw:bg-card tw:px-3 tw:text-tpl-body tw:text-foreground tw:outline-none tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50">
+              <option value="transfer">匯款</option>
+              <option value="cash">現金</option>
+            </select>
+          </label>
+          <label class="tw:flex tw:flex-col tw:gap-1 tw:text-tpl-caption tw:font-medium tw:text-tpl-secondary">
+            備註
+            <input v-model="batchForm.note" type="text" maxlength="500" placeholder="選填" class="tw:h-11 tw:rounded-xl tw:border tw:border-border tw:bg-card tw:px-3 tw:text-tpl-body tw:text-foreground tw:outline-none tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50" />
+          </label>
+        </div>
+
+        <div class="tw:min-h-0 tw:flex-1 tw:divide-y tw:divide-border tw:overflow-y-auto tw:rounded-2xl tw:border tw:border-border" role="list" aria-label="選取的課程">
+          <div v-for="row in batchPreviewRows" :key="row.id" class="tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-2 tw:px-4 tw:py-3" role="listitem">
+            <div class="tw:flex tw:min-w-0 tw:flex-1 tw:flex-col tw:gap-1">
+              <div class="tw:flex tw:flex-wrap tw:items-center tw:gap-1.5">
+                <strong class="tw:text-tpl-body tw:font-semibold tw:text-foreground">{{ row.student_name }}</strong>
+                <span class="tw:text-tpl-caption tw:text-tpl-secondary">{{ row.subject }}<template v-if="row.course_start_date || row.course_end_date"> · {{ row.course_start_date || '—' }} ~ {{ row.course_end_date || '—' }}</template></span>
+              </div>
+              <input
+                v-if="batchPreviewMode === 'report' && batchForm.payment_method === 'transfer'"
+                v-model="batchLast5ById[row.id]"
+                class="tw:h-11 tw:w-32 tw:rounded-xl tw:border tw:border-border tw:bg-card tw:px-3 tw:text-tpl-caption tw:tabular-nums tw:text-foreground tw:outline-none tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50"
+                type="text"
+                inputmode="numeric"
+                maxlength="5"
+                placeholder="後5碼"
+                :aria-label="`${row.student_name} 匯款帳號後5碼`"
+              />
+            </div>
+            <div class="tw:flex tw:shrink-0 tw:items-center tw:gap-2">
+              <StatusBadge :tone="row.payment_status === 'pending_report' ? 'warning' : 'danger'" :title="legacyPaidOnly(row) ? LEGACY_FLAG_UNVERIFIED_HELP : undefined">{{ statusLabel(row) }}</StatusBadge>
+              <strong class="tw:text-tpl-body tw:font-semibold tw:tabular-nums tw:text-foreground">{{ formatCurrency(row.payable_outstanding ?? row.payable_amount ?? 0) }}</strong>
+            </div>
+          </div>
+        </div>
+
+        <div class="tw:flex tw:items-start tw:gap-2 tw:rounded-2xl tw:bg-[var(--ds-warning-wash)] tw:px-4 tw:py-3 tw:text-tpl-caption tw:text-[var(--ds-warning-text)]" role="note">
+          <Info class="tw:mt-0.5 tw:size-4 tw:shrink-0" :stroke-width="2" aria-hidden="true" />
+          <span>{{ batchPreviewMode === 'confirm' ? '只處理上面這幾筆。確認後算「已收」。' : '只會處理上方未繳／繳了一部分的課程；取消後可重新選取。' }}</span>
+        </div>
+
+        <DialogFooter class="tw:gap-2">
+          <Button variant="outline" :class="[control.row, 'tw:text-foreground']" :disabled="batchBusy" @click="closeBatchPreview">返回修改</Button>
+          <Button :class="control.row" :disabled="batchBusy || (batchPreviewMode === 'report' && !batchForm.payment_date)" @click="confirmBatchPreview">
+            <Loader2 v-if="batchBusy" class="tw:size-4 tw:animate-spin" :stroke-width="2" aria-hidden="true" />
+            {{ batchPreviewMode === 'confirm' ? '確認入帳' : '確認送出回報' }}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
 
     <ReceiptModal
       :show="receiptOpen"
@@ -566,159 +645,149 @@
     <RefundDialog v-if="refundCourseId" :open="Boolean(refundCourseId)" :course-id="refundCourseId" @close="refundCourseId = null" @done="onRefundDone" />
 
     <!-- Void Confirmation Dialog -->
-    <Transition name="fade">
-      <div v-if="voidDialogOpen" class="tc-overlay" @click.self="voidDialogOpen = false">
-        <div class="tc-dialog">
-          <h3 class="tc-dialog-title">
-            <span class="material-symbols-outlined" style="font-size:22px;color:var(--danger)">warning</span>
-            撤銷收款確認
-          </h3>
-          <p class="tc-dialog-desc">撤銷後這筆不算已收，紀錄會保留。用於重複、金額錯、誤確認。</p>
-          <div class="tc-dialog-info" v-if="voidTarget">
-            <span>{{ voidTarget.student_name }} — {{ voidTarget.subject }}</span>
-            <small v-if="voidTarget.receipt_no">
-              {{ humanizeDocumentRef(voidTarget.receipt_no) }} · {{ voidTarget.payment_date || '未記錄日期' }} · {{ formatCurrency(voidTarget.total_amount || voidTarget.reported_amount || 0) }}
-            </small>
-          </div>
-          <label class="tc-dialog-label">撤銷原因（必填）</label>
-          <textarea v-model="voidReason" class="tc-dialog-textarea" placeholder="請輸入撤銷原因…" maxlength="500" rows="3"></textarea>
-          <div class="tc-dialog-charcount">{{ voidReason.length }} / 500</div>
-          <div class="tc-dialog-btns">
-            <button class="tc-btn tc-btn--ghost" @click="voidDialogOpen = false" :disabled="voidLoading">取消</button>
-            <button class="tc-btn tc-btn--danger" @click="confirmVoid" :disabled="!voidReason.trim() || voidLoading">
-              <span v-if="voidLoading" class="material-symbols-outlined spin" style="font-size:15px">progress_activity</span>
-              確認撤銷
-            </button>
-          </div>
+    <Dialog :open="voidDialogOpen" @update:open="(v) => { if (!v && !voidLoading) voidDialogOpen = false; }">
+      <DialogContent v-if="voidDialogOpen" data-testid="tc-void-dialog" class="tw:flex tw:flex-col tw:gap-4 tw:sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle class="tw:text-tpl-list tw:font-bold">撤銷收款確認</DialogTitle>
+          <DialogDescription class="tw:text-tpl-caption tw:text-tpl-secondary">撤銷後這筆不算已收，紀錄會保留。用於重複、金額錯、誤確認。</DialogDescription>
+        </DialogHeader>
+        <div v-if="voidTarget" class="tw:flex tw:flex-col tw:gap-1 tw:rounded-2xl tw:bg-muted tw:px-4 tw:py-3">
+          <span class="tw:text-tpl-body tw:font-semibold tw:text-foreground">{{ voidTarget.student_name }} — {{ voidTarget.subject }}</span>
+          <small v-if="voidTarget.receipt_no" class="tw:text-tpl-caption tw:tabular-nums tw:text-tpl-secondary">
+            {{ humanizeDocumentRef(voidTarget.receipt_no) }} · {{ voidTarget.payment_date || '未記錄日期' }} · {{ formatCurrency(voidTarget.total_amount || voidTarget.reported_amount || 0) }}
+          </small>
         </div>
-      </div>
-    </Transition>
+        <div class="tw:flex tw:flex-col tw:gap-1.5">
+          <label class="tw:text-tpl-caption tw:font-semibold tw:text-foreground" for="tc-void-reason">撤銷原因（必填）</label>
+          <textarea id="tc-void-reason" v-model="voidReason" class="tw:w-full tw:rounded-xl tw:border tw:border-border tw:bg-card tw:p-3 tw:text-tpl-body tw:text-foreground tw:outline-none tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50" placeholder="請輸入撤銷原因…" maxlength="500" rows="3"></textarea>
+          <div class="tw:text-right tw:text-tpl-caption tw:tabular-nums tw:text-tpl-secondary">{{ voidReason.length }} / 500</div>
+        </div>
+        <DialogFooter class="tw:gap-2">
+          <Button variant="outline" :class="[control.row, 'tw:text-foreground']" :disabled="voidLoading" @click="voidDialogOpen = false">取消</Button>
+          <Button variant="destructive" :class="control.row" :disabled="!voidReason.trim() || voidLoading" @click="confirmVoid">
+            <Loader2 v-if="voidLoading" class="tw:size-4 tw:animate-spin" :stroke-width="2" aria-hidden="true" />
+            確認撤銷
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
 
     <!-- Waive (確認不收) Dialog -->
-    <Transition name="fade">
-      <div v-if="waiveDialogOpen" class="tc-overlay" @click.self="waiveDialogOpen = false">
-        <div class="tc-dialog">
-          <h3 class="tc-dialog-title">
-            <span class="material-symbols-outlined" style="font-size:22px;color:var(--danger)">money_off</span>
-            改成「{{ WAIVED_LABEL }}」
-          </h3>
-          <p class="tc-dialog-desc">這筆改成「{{ WAIVED_LABEL }}」，不再列入未繳。紀錄會保留。</p>
-          <div class="tc-dialog-info" v-if="waiveTarget">
-            <span>{{ waiveTarget.student_name }} — {{ waiveTarget.subject }}</span>
-            <small>{{ waivableAmount === null ? '金額載入中…' : `不收金額 ${formatCurrency(waivableAmount)}` }}</small>
-          </div>
-          <label class="tc-dialog-label">不收原因（必填）</label>
-          <textarea v-model="waiveReason" class="tc-dialog-textarea" placeholder="請輸入不收原因…" maxlength="200" rows="3"></textarea>
-          <div class="tc-dialog-charcount">{{ waiveReason.length }} / 200</div>
-          <div class="tc-dialog-btns">
-            <button class="tc-btn tc-btn--ghost" @click="waiveDialogOpen = false" :disabled="waiveLoading">取消</button>
-            <button class="tc-btn tc-btn--danger" @click="confirmWaive" :disabled="waiveReason.trim().length < 2 || waiveLoading || waivableAmount === null">
-              <span v-if="waiveLoading" class="material-symbols-outlined spin" style="font-size:15px">progress_activity</span>
-              改成「{{ WAIVED_LABEL }}」
-            </button>
-          </div>
+    <Dialog :open="waiveDialogOpen" @update:open="(v) => { if (!v && !waiveLoading) waiveDialogOpen = false; }">
+      <DialogContent v-if="waiveDialogOpen" data-testid="tc-waive-dialog" class="tw:flex tw:flex-col tw:gap-4 tw:sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle class="tw:text-tpl-list tw:font-bold">改成「{{ WAIVED_LABEL }}」</DialogTitle>
+          <DialogDescription class="tw:text-tpl-caption tw:text-tpl-secondary">這筆改成「{{ WAIVED_LABEL }}」，不再列入未繳。紀錄會保留。</DialogDescription>
+        </DialogHeader>
+        <div v-if="waiveTarget" class="tw:flex tw:flex-col tw:gap-1 tw:rounded-2xl tw:bg-muted tw:px-4 tw:py-3">
+          <span class="tw:text-tpl-body tw:font-semibold tw:text-foreground">{{ waiveTarget.student_name }} — {{ waiveTarget.subject }}</span>
+          <small class="tw:text-tpl-caption tw:tabular-nums tw:text-tpl-secondary">{{ waivableAmount === null ? '金額載入中…' : `不收金額 ${formatCurrency(waivableAmount)}` }}</small>
         </div>
-      </div>
-    </Transition>
+        <div class="tw:flex tw:flex-col tw:gap-1.5">
+          <label class="tw:text-tpl-caption tw:font-semibold tw:text-foreground" for="tc-waive-reason">不收原因（必填）</label>
+          <textarea id="tc-waive-reason" v-model="waiveReason" class="tw:w-full tw:rounded-xl tw:border tw:border-border tw:bg-card tw:p-3 tw:text-tpl-body tw:text-foreground tw:outline-none tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50" placeholder="請輸入不收原因…" maxlength="200" rows="3"></textarea>
+          <div class="tw:text-right tw:text-tpl-caption tw:tabular-nums tw:text-tpl-secondary">{{ waiveReason.length }} / 200</div>
+        </div>
+        <DialogFooter class="tw:gap-2">
+          <Button variant="outline" :class="[control.row, 'tw:text-foreground']" :disabled="waiveLoading" @click="waiveDialogOpen = false">取消</Button>
+          <Button variant="destructive" :class="control.row" :disabled="waiveReason.trim().length < 2 || waiveLoading || waivableAmount === null" @click="confirmWaive">
+            <Loader2 v-if="waiveLoading" class="tw:size-4 tw:animate-spin" :stroke-width="2" aria-hidden="true" />
+            改成「{{ WAIVED_LABEL }}」
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
 
     <!-- Settle (Close) Confirmation Dialog -->
-    <Transition name="fade">
-      <div v-if="settleDialogOpen" class="tc-overlay" @click.self="settleDialogOpen = false">
-        <div class="tc-dialog">
-          <h3 class="tc-dialog-title">
-            <span class="material-symbols-outlined" style="font-size:22px;color:var(--ds-primary-text)">task_alt</span>
-            確認結案此課程
-          </h3>
-          <p class="tc-dialog-desc">結案後此課程將從催繳名單移除，不再追蹤；已收款與已上課紀錄會保留。</p>
-          <div class="tc-dialog-info" v-if="settleTarget">
-            <div style="margin-bottom:4px"><strong>{{ settleTarget.student_name }}</strong> — {{ settleTarget.subject }}</div>
-            <div style="font-size:12px;color:var(--text-light)">{{ settleSummary.primary }}</div>
-            <div v-if="settleSummary.techId" class="tc-tech-id" aria-hidden="true">{{ settleSummary.techId }}</div>
-          </div>
-          <div v-if="settleTargetStillOwesSessions" class="tc-settle-warn-info">
-            <span class="material-symbols-outlined" style="font-size:16px;color:var(--ds-warning)">info</span>
-            <span>還有 {{ Number(settleTarget.remaining_sessions) }} 堂未上；確認結案會取消未來排課並放棄這些剩餘額度。若仍要上課，請先取消並改從課程管理排課。</span>
-          </div>
-          <div v-if="settleTarget?.has_newer_course" class="tc-settle-newer-info">
-            <span class="material-symbols-outlined" style="font-size:16px;color:var(--ds-success)">check_circle</span>
-            <span>{{ settleNewerHint.primary }}</span>
-          </div>
-          <div v-else class="tc-settle-warn-info">
-            <span class="material-symbols-outlined" style="font-size:16px;color:var(--ds-warning)">info</span>
-            <span>未偵測到同科目新課程，關閉後此課程不再追蹤</span>
-          </div>
-          <div class="tc-dialog-btns">
-            <button class="tc-btn tc-btn--ghost" @click="settleDialogOpen = false" :disabled="settleLoading">取消</button>
-            <button class="tc-btn tc-btn--primary" @click="confirmSettle" :disabled="settleLoading">
-              <span v-if="settleLoading" class="material-symbols-outlined spin" style="font-size:15px">progress_activity</span>
-              確認結案
-            </button>
-          </div>
+    <Dialog :open="settleDialogOpen" @update:open="(v) => { if (!v && !settleLoading) settleDialogOpen = false; }">
+      <DialogContent v-if="settleDialogOpen" data-testid="tc-settle-dialog" class="tw:flex tw:flex-col tw:gap-4 tw:sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle class="tw:text-tpl-list tw:font-bold">確認結案此課程</DialogTitle>
+          <DialogDescription class="tw:text-tpl-caption tw:text-tpl-secondary">結案後此課程將從催繳名單移除，不再追蹤；已收款與已上課紀錄會保留。</DialogDescription>
+        </DialogHeader>
+        <div v-if="settleTarget" class="tw:flex tw:flex-col tw:gap-1 tw:rounded-2xl tw:bg-muted tw:px-4 tw:py-3">
+          <div class="tw:text-tpl-body tw:text-foreground"><strong class="tw:font-semibold">{{ settleTarget.student_name }}</strong> — {{ settleTarget.subject }}</div>
+          <div class="tw:text-tpl-caption tw:text-tpl-secondary">{{ settleSummary.primary }}</div>
+          <div v-if="settleSummary.techId" class="tw:text-xs tw:text-tpl-secondary" aria-hidden="true">{{ settleSummary.techId }}</div>
         </div>
-      </div>
-    </Transition>
+        <div v-if="settleTargetStillOwesSessions" class="tw:flex tw:items-start tw:gap-2 tw:rounded-2xl tw:bg-[var(--ds-warning-wash)] tw:px-4 tw:py-3 tw:text-tpl-caption tw:text-[var(--ds-warning-text)]">
+          <Info class="tw:mt-0.5 tw:size-4 tw:shrink-0" :stroke-width="2" aria-hidden="true" />
+          <span>還有 {{ Number(settleTarget.remaining_sessions) }} 堂未上；確認結案會取消未來排課並放棄這些剩餘額度。若仍要上課，請先取消並改從課程管理排課。</span>
+        </div>
+        <div v-if="settleTarget?.has_newer_course" class="tw:flex tw:items-start tw:gap-2 tw:rounded-2xl tw:bg-[var(--ds-success-wash)] tw:px-4 tw:py-3 tw:text-tpl-caption tw:text-[var(--ds-success-text)]">
+          <CheckCircle2 class="tw:mt-0.5 tw:size-4 tw:shrink-0" :stroke-width="2" aria-hidden="true" />
+          <span>{{ settleNewerHint.primary }}</span>
+        </div>
+        <div v-else class="tw:flex tw:items-start tw:gap-2 tw:rounded-2xl tw:bg-[var(--ds-warning-wash)] tw:px-4 tw:py-3 tw:text-tpl-caption tw:text-[var(--ds-warning-text)]">
+          <Info class="tw:mt-0.5 tw:size-4 tw:shrink-0" :stroke-width="2" aria-hidden="true" />
+          <span>未偵測到同科目新課程，關閉後此課程不再追蹤</span>
+        </div>
+        <DialogFooter class="tw:gap-2">
+          <Button variant="outline" :class="[control.row, 'tw:text-foreground']" :disabled="settleLoading" @click="settleDialogOpen = false">取消</Button>
+          <Button :class="control.row" data-testid="tc-settle-confirm" :disabled="settleLoading" @click="confirmSettle">
+            <Loader2 v-if="settleLoading" class="tw:size-4 tw:animate-spin" :stroke-width="2" aria-hidden="true" />
+            確認結案
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
 
     <!-- Session Detail Modal -->
-    <AtDialog
-      :open="sessionDetailOpen"
-      panel-class="tc-session-dialog"
-      aria-label="上課紀錄查核"
-      close-label="關閉上課紀錄查核"
-      @close="sessionDetailOpen = false"
-    >
-      <template #header>
-        <h2 class="tc-session-dialog-title">
-          <span class="material-symbols-outlined" aria-hidden="true">history_edu</span>
-          上課紀錄查核
-        </h2>
-        <div v-if="sessionDetailRow" class="tc-session-dialog-subtitle">
-          {{ sessionDetailRow.student_name }} — {{ sessionDetailRow.subject }}
+    <Dialog :open="sessionDetailOpen" @update:open="(v) => { if (!v) sessionDetailOpen = false; }">
+      <DialogContent class="tw:flex tw:max-h-[90dvh] tw:flex-col tw:gap-4 tw:sm:max-w-xl">
+        <DialogHeader>
+          <DialogTitle class="tw:text-tpl-list tw:font-bold">上課紀錄查核</DialogTitle>
+          <DialogDescription v-if="sessionDetailRow" class="tw:text-tpl-caption tw:text-tpl-secondary">
+            {{ sessionDetailRow.student_name }} — {{ sessionDetailRow.subject }}
+          </DialogDescription>
+          <DialogDescription v-else class="tw:sr-only">查看課程上課紀錄明細</DialogDescription>
+        </DialogHeader>
+
+        <!-- Summary bar -->
+        <div v-if="sessionDetailRow" class="tw:flex tw:flex-wrap tw:items-center tw:gap-2 tw:rounded-2xl tw:bg-muted tw:px-4 tw:py-2.5 tw:text-tpl-caption tw:text-tpl-secondary tw:tabular-nums">
+          <span class="tw:font-semibold tw:text-foreground"><strong>{{ sessionDetailAttended }}</strong> 堂已上</span>
+          <span>／</span>
+          <span>購買 <strong class="tw:text-foreground">{{ sessionDetailRow.sessions_purchased }}</strong> 堂</span>
+          <span>·</span>
+          <span>剩餘 <strong class="tw:text-foreground">{{ sessionDetailRow.remaining_sessions }}</strong> 堂</span>
         </div>
-      </template>
 
-          <!-- Summary bar -->
-      <div v-if="sessionDetailRow" class="tc-session-summary">
-            <span class="tc-ss-item tc-ss-attended">
-              <strong>{{ sessionDetailAttended }}</strong> 堂已上
-            </span>
-            <span class="tc-ss-sep">／</span>
-            <span class="tc-ss-item">購買 <strong>{{ sessionDetailRow.sessions_purchased }}</strong> 堂</span>
-            <span class="tc-ss-sep">·</span>
-            <span class="tc-ss-item">剩餘 <strong>{{ sessionDetailRow.remaining_sessions }}</strong> 堂</span>
-      </div>
+        <div class="tw:min-h-0 tw:flex-1 tw:overflow-y-auto">
+          <div v-if="sessionDetailLoading" class="tw:flex tw:flex-col tw:gap-2.5" role="status" aria-label="載入上課紀錄中">
+            <Skeleton v-for="n in 4" :key="n" class="tw:h-11 tw:w-full" />
+          </div>
+          <div v-else-if="!sessionDetailList.length" class="tw:flex tw:flex-col tw:items-center tw:gap-2 tw:py-10 tw:text-center" role="status">
+            <CalendarOff class="tw:size-8 tw:text-tpl-secondary" :stroke-width="1.75" aria-hidden="true" />
+            <p class="tw:m-0 tw:text-tpl-body tw:font-semibold tw:text-foreground">尚無上課紀錄</p>
+          </div>
+          <Table v-else :class="dataTable.table">
+            <TableCaption class="tw:sr-only">上課紀錄明細</TableCaption>
+            <TableHeader>
+              <TableRow class="tw:hover:bg-transparent">
+                <TableHead scope="col" :class="dataTable.head">日期</TableHead>
+                <TableHead scope="col" :class="dataTable.head">時間</TableHead>
+                <TableHead scope="col" :class="dataTable.head">老師</TableHead>
+                <TableHead scope="col" :class="dataTable.head">狀態</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              <TableRow v-for="s in sessionDetailList" :key="s.id" :class="[sessionRowClass(s.status), 'tw:hover:bg-muted/60']">
+                <TableCell :class="[dataTable.cell, 'tw:tabular-nums tw:whitespace-nowrap']">{{ s.session_date }}</TableCell>
+                <TableCell :class="[dataTable.cell, 'tw:tabular-nums tw:whitespace-nowrap']">{{ s.start_time }}–{{ s.end_time }}</TableCell>
+                <TableCell :class="dataTable.name">{{ s.teacher_name || '—' }}</TableCell>
+                <TableCell :class="dataTable.cell">
+                  <StatusBadge :tone="s.status === 'attended' || s.status === 'completed' ? 'success' : s.status === 'absent' ? 'danger' : 'neutral'">{{ sessionStatusLabel(s.status) }}</StatusBadge>
+                </TableCell>
+              </TableRow>
+            </TableBody>
+          </Table>
+        </div>
 
-          <!-- Loading -->
-      <AtSkeleton v-if="sessionDetailLoading" :rows="4" height="24px" />
-
-          <!-- Empty -->
-      <AtEmpty v-else-if="!sessionDetailList.length" icon="event_busy" title="尚無上課紀錄" />
-
-          <!-- Table -->
-      <div v-else class="tc-session-table-wrap">
-            <table class="tc-session-table">
-              <thead>
-                <tr>
-                  <th>日期</th>
-                  <th>時間</th>
-                  <th>老師</th>
-                  <th>狀態</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr v-for="s in sessionDetailList" :key="s.id" :class="sessionRowClass(s.status)">
-                  <td>{{ s.session_date }}</td>
-                  <td class="tc-session-time">{{ s.start_time }}–{{ s.end_time }}</td>
-                  <td>{{ s.teacher_name || '—' }}</td>
-                  <td><span class="tc-session-status" :class="'ss-' + s.status">{{ sessionStatusLabel(s.status) }}</span></td>
-                </tr>
-              </tbody>
-            </table>
-      </div>
-
-      <template #actions>
-        <AtButton class="tc-session-dialog-action" variant="secondary" shape="rect" @click="sessionDetailOpen = false">關閉</AtButton>
-      </template>
-    </AtDialog>
+        <DialogFooter>
+          <Button variant="outline" :class="[control.row, 'tw:text-foreground']" @click="sessionDetailOpen = false">關閉</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
 
     <!-- Toast -->
     <!-- issue 708：本地 toast 已改用全站統一 AtToast（App.vue 掛載），此處移除。 -->
@@ -752,19 +821,18 @@ import { buildStudentsCommercialNav } from '../lib/authoritativeMutationRoutes.j
 import PaymentSlipModal from '../components/PaymentSlipModal.vue';
 import RefundDialog from '../components/tuition/RefundDialog.vue';
 import { slipAvailability } from '../lib/billingDocState.js';
-import AtButton from '../components/design-system/AtButton.vue';
-import AtSelectAll from '../components/design-system/AtSelectAll.vue';
 import { useSelection } from '../composables/useSelection';
-import AtDialog from '../components/design-system/AtDialog.vue';
 import { askConfirm } from '../composables/useConfirmDialog';
 import ConfirmDialogHost from '../components/course-management/ConfirmDialogHost.vue';
-import AtEmpty from '../components/design-system/AtEmpty.vue';
-import AtInlineAlert from '../components/design-system/AtInlineAlert.vue';
-import { CircleHelp, RefreshCw } from '@lucide/vue';
+import { ArrowLeft, CalendarCog, CalendarOff, CheckCircle2, CircleHelp, Crosshair, Download, FileText, Headset, Info, Landmark, Loader2, ReceiptText, RefreshCw, SlidersHorizontal, Undo2 } from '@lucide/vue';
+import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
-import { FilterChip, PageHeader, control, pageShell, pageTabs } from '@/components/ui/page';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Skeleton } from '@/components/ui/skeleton';
+import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { FilterChip, PageHeader, SectionCard, SelectionBar, StatItem, StatStrip, StatusBadge, control, dataTable, pageShell, pageTabs } from '@/components/ui/page';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import AtSkeleton from '../components/design-system/AtSkeleton.vue';
 import { adoptionErrorType, trackWorkflowEvent } from '../lib/adoptionTelemetry.js';
 import {
   formatTuitionSettleSummary,
@@ -1813,7 +1881,7 @@ function onLedgerRowAction({ kind, courseId }) {
   else if (kind === 'void') openVoidDialog(row);
   else if (kind === 'settle') openSettleDialog(row);
   // The dialog sits outside the drawer: move the keyboard into it (reason field, or the confirm button).
-  nextTick(() => document.querySelector('.tc-overlay textarea, .tc-overlay .tc-btn--primary')?.focus());
+  nextTick(() => document.querySelector('[data-testid="tc-void-dialog"] textarea, [data-testid="tc-waive-dialog"] textarea, [data-testid="tc-settle-confirm"]')?.focus());
 }
 
 // ═══ Void Dialog ═══
@@ -2047,32 +2115,6 @@ if (activeAccountingTab.value === 'payments') loadAccountingPayments();
 </script>
 
 <style scoped>
-.tc-reminders{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0 12px}
-.tc-reminder{border:1px solid var(--ds-border);background:var(--ds-canvas);border-radius:999px;padding:4px 12px;font-size:13px;cursor:pointer;min-height:32px}
-.tc-reminder.is-on{font-weight:700;border-color:var(--ds-ink-mute)}
-.tc-reminder--back{font-weight:700}
-.tc-focus-context {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0 0 14px;
-  padding: 9px 12px;
-  border: 1px solid color-mix(in srgb, var(--ds-cta) 35%, var(--ds-hairline));
-  border-radius: var(--ds-radius-sm, 6px);
-  background: var(--ds-primary-wash, var(--ds-canvas-soft));
-  color: var(--ds-ink-secondary);
-  font-size: 12px;
-}
-.tc-focus-context .material-symbols-outlined { color: var(--ds-cta); font-size: 18px; }
-.tc-focus-context__clear {
-  margin-left: auto;
-  border: 0;
-  background: transparent;
-  color: var(--ds-cta);
-  font-size: 12px;
-  font-weight: 800;
-  cursor: pointer;
-}
 .tc-row--focused > td { background: var(--ds-primary-wash, rgba(37, 99, 235, .08)); box-shadow: inset 0 2px 0 var(--ds-cta), inset 0 -2px 0 var(--ds-cta); }
 </style>
 

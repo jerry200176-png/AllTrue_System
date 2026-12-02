@@ -51,11 +51,12 @@ describe('parent course lesson dates (in-app #418)', () => {
 
   it('renders the list under count-mode course cards only', () => {
     const here = dirname(fileURLToPath(import.meta.url));
-    const source = readFileSync(resolve(here, '../../pages/ParentPortal.vue'), 'utf8');
-    const countBlock = source.slice(source.indexOf('<!-- 堂數制 -->'), source.indexOf('<!-- 月結制 -->'));
+    const scheduleSource = readFileSync(resolve(here, '../parent/ParentScheduleTab.vue'), 'utf8');
+    const portalSource = readFileSync(resolve(here, '../../pages/ParentPortal.vue'), 'utf8');
+    const countBlock = scheduleSource.slice(scheduleSource.indexOf('<!-- 堂數制 -->'), scheduleSource.indexOf('<!-- 月結制 -->'));
     expect(countBlock).toContain('lessonViews[c.id]');
     expect(countBlock).toContain('pp-lesson-dates');
     expect(countBlock).toContain('完整出缺勤紀錄');
-    expect(source).toContain("document.getElementById('pp-attendance-section')");
+    expect(portalSource).toContain("document.getElementById('pp-attendance-section')");
   });
 });

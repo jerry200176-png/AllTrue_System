@@ -55,6 +55,38 @@ final class TeachingCampus
         return array_values($out);
     }
 
+    /**
+     * $campusId plus the campuses that count as the same place for the cross-campus clash rule
+     * (perfflags.clash_exempt_campus_pairs). Not the partner list: partners still clash, these do not.
+     *
+     * @return list<int>
+     */
+    public static function sameSiteIds(int $campusId): array
+    {
+        $ids = [$campusId];
+        foreach (self::clashExemptPairs() as [$a, $b]) {
+            if ($a === $campusId || $b === $campusId) {
+                $ids[] = $a === $campusId ? $b : $a;
+            }
+        }
+
+        return array_values(array_unique($ids));
+    }
+
+    /** @return list<array{0:int,1:int}> perfflags.clash_exempt_campus_pairs ("11-13,2-5"); malformed entries are ignored */
+    public static function clashExemptPairs(): array
+    {
+        $pairs = [];
+        foreach (explode(',', (string) config('perfflags.clash_exempt_campus_pairs', '')) as $pair) {
+            $p = array_map('intval', explode('-', trim($pair)));
+            if (count($p) === 2 && $p[0] > 0 && $p[1] > 0 && $p[0] !== $p[1]) {
+                $pairs[] = $p;
+            }
+        }
+
+        return $pairs;
+    }
+
     public static function arePartners(int $a, int $b): bool
     {
         return $a > 0 && $b > 0 && $a !== $b && in_array([min($a, $b), max($a, $b)], self::pairs(), true);

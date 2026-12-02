@@ -777,7 +777,9 @@
             ref="editFormRef"
             v-model="courseForm"
             :teachers="editTeacherOptions"
-            :rooms="rooms"
+            :rooms="editRoomOptions"
+            :teaching-campus-options="editTeachingCampusOptions"
+            :teaching-campus-loading="partnerEditLoading"
             :subjects="subjectOptions"
             :day-options="dayOptions"
             :time-options="TIME_OPTIONS_30"
@@ -822,6 +824,8 @@
       title="新增排課（統一排課介面）"
       submit-label="建立課程並寫入堂次"
       :branch-id="props.branchId"
+      :branch-name="currentBranchName"
+      :partner-campuses="partnerCampuses"
       :students="schedulerStudents"
       :teachers="teachers"
       :rooms="rooms"
@@ -1100,7 +1104,8 @@ import CourseEditForm from '../components/CourseEditForm.vue';
 import CourseEditStatus from '../components/CourseEditStatus.vue';
 import { Loader2 } from 'lucide-vue-next';
 import { courseSaveResultTitle } from '../lib/coursePricing.js';
-import { buildEditTeacherOptions, isAssignableTeacher } from '../lib/courseTeacherOptions.js';
+import { isAssignableTeacher } from '../lib/courseTeacherOptions.js';
+import { usePartnerCampuses, useTeachingCampusEditPickers } from '../composables/usePartnerCampuses';
 import UniversalClassScheduler from '../components/UniversalClassScheduler.vue';
 import AccountingLedgerModal from '../components/AccountingLedgerModal.vue';
 import IdentityLinkModal from '../components/students/IdentityLinkModal.vue';
@@ -1278,7 +1283,6 @@ const courseEditError = ref('');
 const courseEditConflicts = ref([]); // conflicts of the last failed save, shown under the matching slot row (in-app #613)
 const editingCourseFromLaravel = ref(false);
 const editingCourseRaw = ref(null);
-const editTeacherOptions = computed(() => buildEditTeacherOptions(teachers.value, editingCourseRaw.value));
 const editFormRef = ref(null);
 const toastRef = ref(null);
 const selectedStudent = ref(null);
@@ -1308,10 +1312,29 @@ const courseForm = ref({
   start_time: '16:00',
   end_time: '18:00',
   first_class_date: '',
+  teaching_campus_id: null,
+  original_teaching_campus_id: null,
   room_id: null,
   memo: ''
 });
 const rooms = ref([]);
+const { partnerCampuses, currentBranchName, loadPartnerCampuses } = usePartnerCampuses(() => props.branchId);
+const {
+  editTeachingCampusOptions,
+  editRoomOptions,
+  editTeacherOptions,
+  partnerEditLoading,
+} = useTeachingCampusEditPickers({
+  getBranchId: () => props.branchId,
+  form: courseForm,
+  isOpen: () => courseEditorOpen.value,
+  editingId: editingCourseId,
+  editingCourseRaw,
+  partnerCampuses,
+  currentBranchName,
+  baseTeachers: teachers,
+  baseRooms: rooms,
+});
 const schedulerStudents = computed(() => (
   (students.value || []).map((s) => ({
     id: Number(s?._laravelId ?? s?.id ?? 0) || Number(s?.id ?? 0),
@@ -2184,6 +2207,7 @@ const loadStudentCourses = async (studentId) => {
         first_class_date: c.first_class_date,
         branch_id: c.branch_id,
         branch_name: c.branch_name,
+        teaching_campus_id: c.teaching_campus_id ? Number(c.teaching_campus_id) : null,
         room_name: c.room_name,
         room_id: c.room_id,
         trial_target_class_type: c.trial_target_class_type ?? null,
@@ -2282,6 +2306,7 @@ const loadAllStudentCourses = async () => {
             first_class_date: c.first_class_date,
             branch_id: c.branch_id,
             branch_name: c.branch_name,
+            teaching_campus_id: c.teaching_campus_id ? Number(c.teaching_campus_id) : null,
             room_name: c.room_name,
             room_id: c.room_id,
             trial_target_class_type: c.trial_target_class_type ?? null,
@@ -2429,7 +2454,10 @@ onDeactivated(() => { studentsPageActive.value = false; });
 let studentsActivatedOnce = false;
 onActivated(() => {
   studentsPageActive.value = true;
-  if (studentsActivatedOnce) void loadStudents({ quiet: true }); // stale-while-revalidate, list stays on screen
+  if (studentsActivatedOnce) {
+    void loadStudents({ quiet: true }); // stale-while-revalidate, list stays on screen
+    void loadPartnerCampuses();
+  }
   studentsActivatedOnce = true;
 });
 
@@ -2986,9 +3014,10 @@ const proceedOpenAddCourse = (student) => {
     rate_per_30min: 500, duration_hours: 2, payment_type: 'session',
     sessions_purchased: 8, settlement_day: null, monthly_sessions: null,
     day_of_week: 0, days_of_week: [], day_time_slots: [], start_time: '16:00', end_time: '18:00',
-    first_class_date: today, room_id: null, memo: ''
+    first_class_date: today, teaching_campus_id: null, original_teaching_campus_id: null, room_id: null, memo: ''
   };
   loadRoomsForBranch();
+  void loadPartnerCampuses();
   showCourseModal.value = true;
 };
 
@@ -3095,6 +3124,8 @@ const editCourse = (course) => {
     start_time: normalizeTo30Min(course.start_time || '16:00'),
     end_time: course.end_time || '18:00',
     first_class_date: course.first_class_date || '',
+    teaching_campus_id: course.teaching_campus_id ? Number(course.teaching_campus_id) : null,
+    original_teaching_campus_id: course.teaching_campus_id ? Number(course.teaching_campus_id) : null,
     room_id: course.room_id ?? null,
     memo: course.memo || '',
     paid_at: course.paid_at || course.last_paid_at || '',
@@ -3102,6 +3133,7 @@ const editCourse = (course) => {
   };
   courseFormSnapshot.value = JSON.stringify(courseForm.value);
   loadRoomsForBranch();
+  void loadPartnerCampuses();
   showCourseModal.value = true;
 };
 
@@ -3355,6 +3387,9 @@ const persistCourse = async () => {
           first_class_date: form.first_class_date || null,
           force_rebuild_if_mismatch: true,
         } : {}),
+        ...(String(form.teaching_campus_id ?? '') !== String(form.original_teaching_campus_id ?? '')
+          ? { teaching_campus_id: form.teaching_campus_id || null }
+          : {}),
         room_id: form.room_id || null,
         ...trialTargetPayload(form),
         settlement_day: form.payment_type === 'monthly' ? form.settlement_day : null,
@@ -3461,7 +3496,7 @@ const courseEditBlockedReason = computed(() => {
 });
 
 const submitCourse = async () => {
-  if (!courseEditorOpen.value || courseEditSaving.value || editFormRef.value?.hasErrors) return;
+  if (!courseEditorOpen.value || courseEditSaving.value || partnerEditLoading.value || editFormRef.value?.hasErrors) return;
   courseEditError.value = '';
   courseEditConflicts.value = [];
   courseEditSaving.value = true;
@@ -3819,7 +3854,7 @@ const importStudents = async (event) => {
   }
 };
 
-watch(() => props.branchId, () => { loadStudents(); loadTeachers(); loadAllStudentCourses(); });
+watch(() => props.branchId, () => { loadStudents(); loadTeachers(); loadAllStudentCourses(); void loadPartnerCampuses(); });
 watch(() => [props.initialStudentId, props.initialCourseId, props.initialStudentIntent], async () => {
   handledInitialFocusKey.value = null;
   // A kept-alive list may still carry filters/search from before. An explicit jump to a student missing from
@@ -3840,7 +3875,7 @@ watch(displayStudents, () => {
   }
 });
 onMounted(async () => {
-  loadStudents(); loadTeachers(); loadAllStudentCourses();
+  loadStudents(); loadTeachers(); loadAllStudentCourses(); void loadPartnerCampuses();
   try { const opts = await fetchSubjectOptions({ branchId: props.branchId }); if (opts.length > 0) subjectOptions.value = opts; } catch { /* keep defaults */ }
 });
 </script>

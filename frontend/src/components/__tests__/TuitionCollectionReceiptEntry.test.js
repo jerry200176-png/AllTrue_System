@@ -81,15 +81,15 @@ describe('TuitionCollectionPage receipt entry paths', () => {
       ? [{ id: 71, student_id: 81, student_name: '合成月結學生', subject: '合成月結', schedule_mode: 'date', payment_status: 'monthly_due_soon', remaining_sessions: 0 }]
       : [] }));
     vi.stubGlobal('fetch', fetch);
-    const page = shallowMount(TuitionCollectionPage, { props: { branchId: 1 } });
+    const page = shallowMount(TuitionCollectionPage, { props: { branchId: 1 }, global: { renderStubDefaultSlot: true } });
     try {
       await flushPromises();
       const ledger = page.findComponent({ name: 'AccountingLedgerModal' });
       expect(ledger.props('rowActions')[71].settle).toBe(true);
       ledger.vm.$emit('row-action', { kind: 'settle', courseId: 71 });
       await flushPromises();
-      expect(page.find('.tc-overlay').text()).toContain('合成月結');
-      expect(page.find('.tc-overlay').text()).toContain('結案');
+      expect(page.find('[data-testid="tc-settle-dialog"]').text()).toContain('合成月結');
+      expect(page.find('[data-testid="tc-settle-dialog"]').text()).toContain('結案');
       expect(fetch.mock.calls.every(([, options]) => !options?.method || options.method === 'GET')).toBe(true);
     } finally { page.unmount(); vi.unstubAllGlobals(); localStorage.clear(); }
   });

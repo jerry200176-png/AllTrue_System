@@ -22,7 +22,7 @@ class ScheduleGuardCrossCampusTest extends TestCase
     {
         $source = file_get_contents(app_path('Services/ScheduleGuardService.php'));
         // Locked queries use disjoint indexed reads instead of COALESCE.
-        $paired = "->where('st.CampusID', ".'$branchId'.")->whereNull('sc.teaching_campus_id')";
+        $paired = "->whereIn('st.CampusID', ".'$site'.")->whereNull('sc.teaching_campus_id')";
         $remaining = str_replace($paired, '', $source, $count);
         $this->assertSame(1, $count);
         $this->assertStringNotContainsString('st.campusid', strtolower($remaining));
@@ -338,6 +338,63 @@ class ScheduleGuardCrossCampusTest extends TestCase
         $conflicts = app(ScheduleGuardService::class)->validateScheduleOccurrence(['teacher_id' => $substitute->id, 'branch_id' => 1,
             'class_type' => 'one_on_one', 'schedule_date' => $date, 'start_time' => '18:00', 'end_time' => '20:00']);
         $this->assertSame([['cross_campus', 2]], array_map(fn ($c) => [$c['type'], $c['campus_id']], $conflicts));
+    }
+
+    /** #5855: campuses paired in perfflags.clash_exempt_campus_pairs are one place: checked together, never as "another campus". */
+    public function test_paired_campuses_are_checked_as_one_place(): void
+    {
+        $teacher = $this->teacher();
+        $date = Carbon::today()->addDays(7)->toDateString();
+        $this->lesson($this->course($teacher, 2, '甲'), $date, '18:00', '20:00');
+        $mine = $this->course($teacher, 1, '乙');
+        // The same student: a trial at campus 1 and a lesson taught at campus 2.
+        $away = $this->course($teacher, 1, '丙', 'one_on_one', ['teaching_campus_id' => 2]);
+        $this->lesson($away, $date, '18:00', '20:00');
+        $trial = $this->course($teacher, 1, '丙試聽', 'trial', ['StudentID' => (int) $away->StudentID]);
+        $students = app(\App\Services\ClassSessionMaterializationService::class);
+        $check = function () use ($mine, $trial, $date, $students): array {
+            $this->app->forgetInstance(ScheduleGuardService::class);
+
+            return [
+                array_values(array_unique(array_column(app(ScheduleGuardService::class)->validateCourseOccurrence($mine, 1, $date, '19:00', '21:00'), 'type'))),
+                $students->findStudentSlotConflict($trial, $date, '19:00', '21:00', outsideCampus: 1) !== null,
+                $students->findStudentSlotConflict($trial, $date, '19:00', '21:00') !== null,
+            ];
+        };
+
+        config(['perfflags.clash_exempt_campus_pairs' => '1-9, junk']);
+        $this->assertSame([['cross_campus'], true, true], $check());
+
+        // One place: the teacher's 1-on-1 at the other campus is an ordinary clash, no longer "another campus".
+        config(['perfflags.clash_exempt_campus_pairs' => '2-1']);
+        [$types, $studentFar, $studentPooled] = $check();
+        $this->assertNotSame([], $types);
+        $this->assertNotContains('cross_campus', $types);
+        $this->assertSame([false, false], [$studentFar, $studentPooled]);
+    }
+
+    /** #5855 decision 2: a 1-on-3 slot is filled by students of both campuses together. */
+    public function test_one_on_three_capacity_is_pooled_across_paired_campuses(): void
+    {
+        config(['perfflags.clash_exempt_campus_pairs' => '1-2']);
+        $teacher = $this->teacher();
+        $date = Carbon::today()->addDays(7)->toDateString();
+        foreach (['甲', '乙'] as $name) {
+            $this->lesson($this->course($teacher, 2, $name, 'one_on_three'), $date, '18:00', '20:00');
+        }
+        $mine = $this->course($teacher, 1, '丙', 'one_on_three');
+        $guard = function (): ScheduleGuardService {
+            $this->app->forgetInstance(ScheduleGuardService::class);
+
+            return app(ScheduleGuardService::class);
+        };
+
+        $this->assertSame([], $guard()->validateCourseOccurrence($mine, 1, $date, '18:00', '20:00'), 'third seat is free');
+
+        $this->lesson($this->course($teacher, 2, '丁', 'one_on_three'), $date, '18:00', '20:00');
+        $types = array_column($guard()->validateCourseOccurrence($mine, 1, $date, '18:00', '20:00'), 'type');
+        $this->assertNotSame([], $types, 'fourth student is refused');
+        $this->assertNotContains('cross_campus', $types);
     }
 
     private function teacher(string $login = 'cross-campus-teacher@example.com'): int

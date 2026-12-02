@@ -32,6 +32,7 @@
         <env name="DB_PASSWORD" value="ci-ephemeral" force="true"/>
         <env name="MAIL_MAILER" value="array" force="true"/>
         <env name="QUEUE_CONNECTION" value="sync" force="true"/>
+        <env name="CLASH_EXEMPT_CAMPUS_PAIRS" value="" force="true"/>
         <env name="SESSION_DRIVER" value="array" force="true"/>
         <env name="TELESCOPE_ENABLED" value="false" force="true"/>
         <env name="LOG_CHANNEL" value="stack" force="true"/>

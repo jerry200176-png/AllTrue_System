@@ -167,7 +167,7 @@ final class BackfilledPastLessonsRemovalStrategy
         $ids = $sessions->pluck('id')->all();
         // LearningRecord is judged below (each lesson has its own blank one); every other pointer protects the lesson.
         $referenced = ClassSessionDeleteGuard::referencedSessionIds($ids, false, ['LearningRecord'])
-            + ClassSessionDeleteGuard::datedScheduleSessionIds($sessions)
+            + ClassSessionDeleteGuard::unbackedBookingSessionIds($sessions, $ids)
             + array_fill_keys(DB::table('student_plan_units')->whereIn('completed_session_id', $ids)->pluck('completed_session_id')->all(), true);
         $records = DB::table('LearningRecord')->whereIn('ClassSessionID', $ids)->get()->groupBy('ClassSessionID');
         $recordIds = $records->flatten(1)->pluck('id')->all();
