@@ -277,6 +277,7 @@
 | GET | `api/v1/course-packages/{id}` | `CoursePackageController@show` | role+campus |
 | PUT | `api/v1/course-packages/{id}` | `CoursePackageController@update` | role+campus |
 | POST | `api/v1/course-packages/{id}/bind-courses` | `CoursePackageController@bindCourses` | role+campus |
+| POST | `api/v1/course-packages/{id}/month-bill` | `CoursePackageController@monthBill` | role+campus |
 | POST | `api/v1/course-packages/{id}/rebuild-ledger` | `CoursePackageController@rebuildLedger` | role+campus |
 | POST | `api/v1/course-packages/{id}/recompute` | `CoursePackageController@recompute` | role+campus |
 

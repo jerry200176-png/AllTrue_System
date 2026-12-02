@@ -39,6 +39,15 @@ final class MonthlyBillFreeze
             && (!$projection || $projection['repriceable'])
         ) {
             $invoice->TotalAmount = (int) $billing['charge'];
+            // A one-member package month bill is repriced like any single-course bill, so its stored lessons follow the new
+            // price (the receipt reads them); persisted by the same caller save as TotalAmount.
+            if (PackageMonthBill::isOf($invoice)) {
+                $invoice->billing_snapshot = array_merge($invoice->billing_snapshot, [
+                    'final_amount' => (int) $billing['charge'], 'charge' => (int) $billing['charge'],
+                    'period_sessions' => (int) $billing['period_sessions'],
+                    'sessions' => $this->monthlyBilling->billableSessionDetailsForPeriod($sc, $billingPeriod),
+                ]);
+            }
         }
 
         // A fixed (non-repriceable) bill keeps its own evidence: never snapshot today's sessions onto it (#3888 review).

@@ -83,7 +83,10 @@ final class MonthlyPeriodPaymentService
             // #4803 (Founder 2026-11-03): a bill covering several courses or lines is normal once fully paid; only an owing one is reviewed.
             // Payment rows only, like BillingPayableResolver: a legacy PaidAmount alone cannot settle the course, so it keeps the review.
             $fullyPaid = $amount['total_amount'] > 0 && $invoice->payments->isNotEmpty() && $amount['net_applied'] >= $amount['total_amount'];
-            if ($invoice->items->count() !== $items->count() || $items->count() > 1) {
+            // Founder 2026-12-03 (#5866): the one bill of this course's monthly package month. Its header course (the anchor)
+            // owes the whole bill; the other lines are its package siblings, so it is not an ambiguous shared bill.
+            $ownPackageMonth = \App\Services\Billing\PackageMonthBill::isOf($invoice, (int) $course->getAttribute('PackageID') ?: -1);
+            if (!$ownPackageMonth && ($invoice->items->count() !== $items->count() || $items->count() > 1)) {
                 // A paid one is settled, but which month each line belongs to is still unclear to month reports.
                 $attributionAmbiguous = true;
                 // A paid bill still needs its own lines to run without a gap (Aug + Oct lines leave September unbilled).
