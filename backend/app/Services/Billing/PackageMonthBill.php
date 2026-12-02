@@ -36,7 +36,7 @@ final class PackageMonthBill
     /**
      * What the month is worth, read-only.
      *
-     * @return array{total: int, anchor_id: int|null, lines: list<array{StudentClassID: int, Description: string, Amount: int, PeriodStart: string, PeriodEnd: string, sessions: int}>}
+     * @return array{total: int, anchor_id: int|null, lines: list<array{StudentClassID: int, Description: string, Amount: int, PeriodStart: string, PeriodEnd: string, sessions: int, details: list<array<string, mixed>>}>}
      */
     public function quote(CoursePackage $package, string $period): array
     {
@@ -59,6 +59,7 @@ final class PackageMonthBill
                 'PeriodStart' => min($start, $monthEnd),
                 'PeriodEnd' => $contractEnd !== '' ? max(min($monthEnd, $contractEnd), min($start, $monthEnd)) : $monthEnd,
                 'sessions' => (int) $summary['period_sessions'],
+                'details' => $this->billing->billableSessionDetailsForPeriod($member, $period),
             ];
             // The anchor's own line must lie inside its contract dates (the period engine checks that), so prefer a dated member.
             if ($anchor === null && $contractEnd !== '' && $contractEnd >= $monthEnd) {
@@ -146,8 +147,13 @@ final class PackageMonthBill
                 'TotalAmount' => $quote['total'],
                 'ScheduleModeAtIssue' => 'date',
                 'billing_period' => $period,
-                'billing_snapshot' => ['version' => 1, 'source' => self::SOURCE, 'package_id' => (int) $locked->id, 'final_amount' => $quote['total']],
-            ], array_map(fn (array $line) => array_diff_key($line, ['sessions' => true]), $quote['lines']));
+                // The receipt and slip read a monthly bill's lessons from its snapshot (as MonthlyBillFreeze stores them), so the
+                // package bill carries every member's billed lessons; without them a receipt would show no dates and 0 lessons.
+                'billing_snapshot' => ['version' => 1, 'source' => self::SOURCE, 'package_id' => (int) $locked->id, 'final_amount' => $quote['total'],
+                    'billing_period' => $period, 'period_start' => $from, 'period_end' => $to,
+                    'period_sessions' => (int) array_sum(array_column($quote['lines'], 'sessions')), 'charge' => $quote['total'],
+                    'sessions' => array_merge(...array_column($quote['lines'], 'details'))],
+            ], array_map(fn (array $line) => array_diff_key($line, ['sessions' => true, 'details' => true]), $quote['lines']));
 
             return ['invoice' => $invoice, 'created' => true];
         });

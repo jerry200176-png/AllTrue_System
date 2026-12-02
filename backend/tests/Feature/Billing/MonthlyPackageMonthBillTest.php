@@ -86,6 +86,10 @@ class MonthlyPackageMonthBillTest extends TestCase
             InvoiceItem::where('InvoiceID', $invoice->id)->orderBy('StudentClassID')->get()
                 ->map(fn ($i) => [(int) $i->StudentClassID, (int) $i->Amount, substr((string) $i->PeriodStart, 0, 10), substr((string) $i->PeriodEnd, 0, 10)])->all());
 
+        // The bill carries its billed lessons, so a receipt can list the dates and the lesson count.
+        $this->assertSame([3, '2026-10-01', '2026-10-31', ['2026-10-06', '2026-10-13', '2026-10-08']], [$invoice->billing_snapshot['period_sessions'],
+            $invoice->billing_snapshot['period_start'], $invoice->billing_snapshot['period_end'], array_column($invoice->billing_snapshot['sessions'], 'date')]);
+
         // Asking again returns the same bill.
         $this->postJson("/api/v1/course-packages/{$package->id}/month-bill", ['billing_period' => '2026-10'], $headers)
             ->assertStatus(200)->assertJsonPath('invoice_id', $invoice->id)->assertJsonPath('created', false);
