@@ -416,13 +416,13 @@ test('In-App348: settled labels explain existing meaning without adding payment 
     expect(box.x).toBeGreaterThanOrEqual(0);
     expect(box.x + box.width).toBeLessThanOrEqual(width);
     await expect(page.locator('.acct-table--settled:visible tbody tr')).toHaveCount(2);
-    await expect(page.locator('.tc-card').filter({ has: page.getByText('舊制無帳單', { exact: true }) }).locator('.tc-card-num')).toHaveText('1');
-    await expect(page.locator('.tc-card').filter({ has: page.getByText('例外待處理', { exact: true }) }).locator('.tc-card-num')).toHaveText('1');
+    await expect(page.locator('[data-slot="stat-item"]').filter({ has: page.getByText('舊制無帳單', { exact: true }) }).locator('dd')).toHaveText('1');
+    await expect(page.locator('[data-slot="stat-item"]').filter({ has: page.getByText('例外待處理', { exact: true }) }).locator('dd')).toHaveText('1');
     await expect(page.locator('.acct-table--settled:visible tbody tr').first()).toContainText('舊制無帳單');
     await expect(page.locator('.acct-table--settled:visible tbody tr').last()).toContainText('例外待處理');
     await expect(page.locator('.acct-table--settled:visible tbody tr').first()).toContainText('4,200');
     await expect(page.locator('.acct-table--settled:visible tbody tr').last()).toContainText('5,600');
-    await expect(page.locator('.acct-table--settled:visible button')).toHaveText(['account_balance繳費明細', 'account_balance繳費明細']);
+    await expect(page.locator('.acct-table--settled:visible button')).toHaveText(['繳費明細', '繳費明細']);
     await page.screenshot({ path: path.join(outDir, `inapp348-label-help-${width}.png`), fullPage: true });
   }
   expect(writes).toEqual([]);

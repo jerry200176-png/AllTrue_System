@@ -58,7 +58,7 @@ describe('director payment shortcuts', () => {
   it('labels accounting-center ledger actions as payment details', () => {
     expect(tuition).toContain('title="查看學生繳費明細"');
     expect(tuition).toContain('查看繳費明細');
-    expect(tuition).toContain('>繳費明細</button>');
+    expect(tuition).toMatch(/繳費明細\s*<\/Button>/);
   });
 
   it('keeps payment shortcuts visible for contextual workflow entry', () => {
