@@ -528,6 +528,12 @@ class TeachingCampusPartnerTest extends TestCase
         $this->assertSame(self::BILLING, (int) $rows[0]['id']);
         $this->assertSame([['id' => self::PARTNER, 'name' => $partnerName]], $rows[0]['partner_campuses']);
 
+        // #5855: campuses of one site need no 上課分校 choice, so the pair is not offered to the form.
+        config(['perfflags.clash_exempt_campus_pairs' => self::BILLING . '-' . self::PARTNER]);
+        $this->assertSame([], $this->auth($this->directorToken)->getJson('/api/v1/campuses')->assertOk()->json('0.partner_campuses'));
+        $this->assertSame([null, null], TeachingCampus::requested(self::PARTNER, self::BILLING, 'director'));
+        config(['perfflags.clash_exempt_campus_pairs' => '']);
+
         // Public /api/v1/branches never exposes partner_campuses.
         $publicRows = $this->getJson('/api/v1/branches')->assertOk()->json();
         foreach ($publicRows as $row) {

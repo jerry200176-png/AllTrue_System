@@ -337,6 +337,14 @@ class StudentClass extends Model
         return $own > 0 ? $own : (int) (DB::table('Student')->where('id', (int) $this->getAttribute('StudentID'))->value('CampusID') ?? 0);
     }
 
+    /** #5855: TeachingCampus::listCampusSql() as a scalar subquery for queries on this table without joins. */
+    public static function listCampusSubquery(): string
+    {
+        return '(SELECT ' . \App\Support\TeachingCampus::listCampusSql('lc_room.campus_id', 'lc_student.CampusID')
+            . ' FROM Student lc_student LEFT JOIN rooms lc_room ON lc_room.id = StudentClass.room_id'
+            . ' WHERE lc_student.id = StudentClass.StudentID)';
+    }
+
     /** #5776: the same rule in SQL for queries joining StudentClass ($course) and Student ($student). */
     public static function teachingCampusSql(string $course = 'sc', string $student = 'st'): string
     {

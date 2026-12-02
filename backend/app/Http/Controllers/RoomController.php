@@ -22,17 +22,25 @@ class RoomController extends Controller
 
         // SEC R-10 (#979): constrain non-super_admin to their own campuses so
         // /rooms can never leak or list another campus's rooms.
+        // #5855: campuses of one site share their rooms, so a campus also lists (and may book) its site's rooms.
         $scoped = $this->scopedCampusIds($request);
         if ($scoped !== null) {
-            $query->whereIn('campus_id', $scoped ?: [-1]);
+            $query->whereIn('campus_id', \App\Support\TeachingCampus::withSameSite($scoped) ?: [-1]);
         }
 
-        $requested = $request->input('branch_id') ?: $request->input('campus_id');
+        $requested = (int) ($request->input('branch_id') ?: $request->input('campus_id'));
         if ($requested) {
-            $query->where('campus_id', (int) $requested);
+            $query->whereIn('campus_id', \App\Support\TeachingCampus::sameSiteIds($requested));
         }
+        $rooms = $query->orderByRaw('campus_id = ? DESC', [$requested])->orderBy('name')->get();
+        $otherCampuses = \Illuminate\Support\Facades\DB::table('Campus')
+            ->whereIn('id', $requested ? $rooms->pluck('campus_id')->reject(fn ($id) => (int) $id === $requested)->unique()->all() : [])
+            ->pluck('name', 'id');
+        // A room of the other campus says so in its name; the pickers show the name as it is.
+        $rooms->each(fn (Room $room) => isset($otherCampuses[$room->campus_id])
+            ? $room->setAttribute('name', $room->name . '（' . $otherCampuses[$room->campus_id] . '）') : null);
 
-        return response()->json($query->orderBy('name')->get());
+        return response()->json($rooms);
     }
 
     public function store(Request $request)

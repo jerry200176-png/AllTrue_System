@@ -525,7 +525,7 @@ class EnrollmentService
 
         if (!empty($data['room_id'])) {
             $roomCampusId = DB::table('rooms')->where('id', (int) $data['room_id'])->value('campus_id');
-            if ($roomCampusId !== null && (int) $roomCampusId !== $teachingCampusForChecks) {
+            if ($roomCampusId !== null && !in_array((int) $roomCampusId, \App\Support\TeachingCampus::sameSiteIds((int) $teachingCampusForChecks), true)) { // #5855: one site shares rooms
                 return response()->json(['message' => $teachingCampusId === null ? '所選教室不屬於學生所在分校' : '所選教室不在上課分校。沒有變更任何資料。'], 422);
             }
         }

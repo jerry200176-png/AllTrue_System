@@ -364,15 +364,7 @@ class ClassSessionIndexReadService
                 ->when($includeBillingCampus, fn ($b) => $b->orWhereIn('s.CampusID', $campusIds))
                 ->orWhere(function ($own) use ($campusIds) {
                     $own->whereNull('sc.teaching_campus_id')
-                        ->where(function ($legacy) use ($campusIds) {
-                            $legacy->where(function ($inner) use ($campusIds) {
-                                $inner->whereNotNull('sc.room_id')
-                                    ->whereIn('cs_branch_room.campus_id', $campusIds);
-                            })->orWhere(function ($inner) use ($campusIds) {
-                                $inner->whereNull('sc.room_id')
-                                    ->whereIn('s.CampusID', $campusIds);
-                            });
-                        });
+                        ->whereIn(DB::raw(\App\Support\TeachingCampus::listCampusSql('cs_branch_room.campus_id', 's.CampusID')), $campusIds);
                 });
         });
     }
