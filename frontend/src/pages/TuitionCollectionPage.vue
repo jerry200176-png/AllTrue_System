@@ -456,7 +456,7 @@
             </TableHeader>
             <TableBody :class="dataTable.stackBody">
               <TableRow v-for="row in settledRows" :key="row.student_class_id" :class="[dataTable.stackRow, 'tw:hover:bg-muted/60']">
-                <TableCell :class="[dataTable.cell, dataTable.stackCell, 'tw:pl-4 tw:tabular-nums tw:md:pl-5 tw:max-lg:text-tpl-caption tw:max-lg:text-tpl-secondary']">{{ row.course_ref }}</TableCell>
+                <TableCell :class="[dataTable.cell, dataTable.stackCell, dataTable.stackBeside, 'tw:pl-4 tw:tabular-nums tw:md:pl-5 tw:max-lg:text-tpl-caption tw:max-lg:text-tpl-secondary']">{{ row.course_ref }}</TableCell>
                 <TableCell :class="[dataTable.name, dataTable.stackCell, 'tw:max-lg:col-start-1 tw:max-lg:row-start-1 tw:max-lg:whitespace-normal tw:max-lg:break-words']">{{ row.student_name }}</TableCell>
                 <TableCell :class="[dataTable.cell, dataTable.stackCell, dataTable.stackWide, 'tw:min-w-0 tw:break-words']">{{ row.subject }}</TableCell>
                 <TableCell :class="[dataTable.cell, dataTable.stackCell]">
