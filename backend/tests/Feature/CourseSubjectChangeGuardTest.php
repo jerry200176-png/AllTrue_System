@@ -62,8 +62,15 @@ class CourseSubjectChangeGuardTest extends TestCase
     {
         Carbon::setTestNow(Carbon::parse(self::TODAY, 'Asia/Taipei'));
         [$token, $course] = $this->fixture('English');
-        StudentClass::whereKey($course->ID)->update(['ClassType' => 'trial']);
         $this->makeSession($course, '2026-09-23', 'attended');
+        // A regular contract cannot borrow the exemption by calling itself a trial in the same save,
+        // and a trial with more than one lesson is not a typo fix.
+        $this->withToken($token)->putJson("/api/v1/student-classes/{$course->ID}", ['subject' => 'Math', 'class_type' => 'trial'])
+            ->assertStatus(422)->assertJsonPath('code', 'subject_change_requires_transfer');
+        StudentClass::whereKey($course->ID)->update(['ClassType' => 'trial']);
+        $this->withToken($token)->putJson("/api/v1/student-classes/{$course->ID}", ['subject' => 'Math'])
+            ->assertStatus(422)->assertJsonPath('code', 'subject_change_requires_transfer');
+        StudentClass::whereKey($course->ID)->update(['SessionCount' => 1, 'RemainingSessions' => 0]);
 
         $this->withToken($token)->putJson("/api/v1/student-classes/{$course->ID}", ['subject' => 'Math'])->assertOk();
 

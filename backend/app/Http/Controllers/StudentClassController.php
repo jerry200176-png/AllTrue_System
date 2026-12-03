@@ -1901,7 +1901,12 @@ class StudentClassController extends Controller
             && $this->courseHasPastOrTaughtSessions((int) $studentClass->getKey());
         // in-app #637: a trial is one lesson, so a wrong subject there is a typo and 轉課 cannot fix a finished
         // trial. The correction is allowed and audited below; every other contract still goes through 轉課.
-        $trialSubjectCorrection = $taughtSubjectChange && (string) $studentClass->getAttribute('ClassType') === 'trial';
+        // Trial before and after this request, and a one-lesson contract: relabelling a regular contract as a trial
+        // in the same save, or a multi-lesson contract, does not open the exemption.
+        $isTrial = static fn ($type): bool => strtolower(trim((string) $type)) === 'trial';
+        $trialSubjectCorrection = $taughtSubjectChange
+            && $isTrial($studentClass->getAttribute('ClassType')) && $isTrial($mapped['ClassType'] ?? 'trial')
+            && max((int) $studentClass->getAttribute('SessionCount'), (int) ($mapped['SessionCount'] ?? 0)) <= 1;
         if ($taughtSubjectChange && !$trialSubjectCorrection) {
             $this->auditEditBlocked($studentClass, 'subject_change_requires_transfer', 422);
             return $this->withTransferHint(response()->json([
