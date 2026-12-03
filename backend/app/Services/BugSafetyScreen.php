@@ -136,7 +136,7 @@ class BugSafetyScreen
     private const PW_FORMS = '(?:' . self::PW_VERB . self::CL . self::PW_WHO . self::CL . self::PW_NOUN . '|' . self::PW_WHO . self::CL . self::PW_NOUN . self::CL . self::PW_VERB . ')';
 
     /** A sentence with a symptom or hearsay marker describes a problem or relays what someone said; it is not a lead-less request. */
-    private const SYMPTOM = '時出現|後就|後會|就會|錯誤|出錯|壞掉|當機|崩潰|失敗|不能|無法|沒反應|老師說|他說|她說|家長說|學生說|聽說|據說|(?<![a-z])(?:crash(?:es|ed)?|errors?|fail(?:s|ed)?|broken|bug|exception|told me|said that|says)(?![a-z])|and the (?:page|app|screen)';
+    private const SYMPTOM = '時出現|後就|後會|就會|錯誤|出錯|壞掉|當機|崩潰|失敗|不能|無法|沒反應|老師說|他說|她說|家長說|學生說|(?:老師|他|她|家長|學生)問(?!題)|聽說|據說|(?<![a-z])(?:crash(?:es|ed)?|errors?|fail(?:s|ed)?|broken|bug|exception|told me|said that|says)(?![a-z])|and the (?:page|app|screen)';
 
     private static function withoutSymptomSentences(string $t): string
     {
@@ -150,7 +150,7 @@ class BugSafetyScreen
      * right after a request lead-in (請問 is a question, not a lead), and not when the word names a screen or record
      * (退費金額 / 退款紀錄 / 退費流程 describe a display problem).
      */
-    private const REFUND = '(?:請(?!問)|麻煩|幫我|幫忙|拜託|我要|我想要|想要|給我|直接|可以|能不能|可不可以)[^。.!?！？;；，,]{0,4}?(?:退款|退費)(?!的|金額|紀錄|記錄|流程|明細|單|頁|按鈕|功能|顯示|怎|方式|規定|政策)|(?<![a-z])refund (?:me|us)(?![a-z])';
+    private const REFUND = '(?:請(?!問)|麻煩|幫我|幫忙|拜託|我要|我想要|想要|給我|直接|可以|能不能|可不可以)[^。.!?！？;；，,]{0,4}?(?:退款|退費|退錢|退還給我|退回給我)(?!的|金額|紀錄|記錄|流程|明細|單|頁|按鈕|功能|顯示|怎|方式|規定|政策)|(?<![a-z])refund (?:me|us)(?![a-z])';
 
     /** Restoring a wrongly deducted lesson count is a correction, not a money change: removed before matching. */
     private const RESTORE = '(?:還原|恢復|補回|復原|回復|(?<![a-z])restore)[^。.!?！？;；]{0,12}堂數?|堂數?[^。.!?！？;；]{0,6}(?:還原|恢復|補回|復原|回來|回去)|(?<![a-z])(?:wrongly|mistakenly|incorrectly|erroneously) deducted[^.!?;]{0,30}';
@@ -163,6 +163,23 @@ class BugSafetyScreen
             return ['flagged' => true, 'reasons' => ['ai_instruction']];
         }
         $t = self::normalize($raw);
+        // #4967: 「請 退 款」 / 「請*退*款」 read as one word. Fillers (spaces, punctuation, symbols) between two Han characters
+        // are removed in a second copy; newlines, sentence / clause punctuation, colons, backticks, 、 and brackets (quoted button names) stay because the rules
+        // below depend on them. Both copies are screened and the reasons added up, so joining can only add a flag.
+        $joined = preg_replace('/(?<=\p{Han})(?:(?![。.!?！？;；，,:：`\n、「」『』（）()])[\p{P}\p{S}\p{Zs}])+(?=\p{Han})/u', '', $t);
+        $reasons = self::reasonsIn($t);
+        if ($joined !== $t) {
+            // A preg failure (null) counts as flagged, like self::match().
+            $reasons = $joined === null ? ['ai_instruction'] : array_merge($reasons, self::reasonsIn($joined));
+        }
+        $reasons = array_values(array_intersect(self::CODES, $reasons));
+
+        return ['flagged' => $reasons !== [], 'reasons' => $reasons];
+    }
+
+    /** @return list<string> codes found in one normalized text */
+    private static function reasonsIn(string $t): array
+    {
         $reasons = [];
         $lead = self::lead();
         $leadless = self::withoutSymptomSentences($t);
@@ -203,9 +220,7 @@ class BugSafetyScreen
                 break;
             }
         }
-        $reasons = array_values(array_intersect(self::CODES, $reasons));
-
-        return ['flagged' => $reasons !== [], 'reasons' => $reasons];
+        return $reasons;
     }
 
     /**
