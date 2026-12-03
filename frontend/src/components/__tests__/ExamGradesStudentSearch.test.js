@@ -108,3 +108,18 @@ describe('In-App #420: 段考成績 student search and director entry label', ()
     }
   });
 });
+
+describe('In-App #634: the score sheet says how to add a subject', () => {
+  it.each([['director', '更多操作'], ['teacher', '請主任']])('%s sees the right hint', async (userRole, text) => {
+    stubFetch();
+    const wrapper = mount(ExamGradesPage, { props: { branchId: 1, userRole }, attachTo: document.body });
+    try {
+      await flushPromises();
+      await roundButtons(wrapper)[0].trigger('click');
+      await flushPromises();
+      expect(document.body.querySelector('[data-testid="exam-subject-hint"]').textContent).toContain(text);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+});

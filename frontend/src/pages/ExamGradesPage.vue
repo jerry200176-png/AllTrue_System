@@ -189,6 +189,10 @@
               />
               <span class="tw:text-tpl-caption tw:text-tpl-secondary tw:tabular-nums" aria-live="polite">顯示 {{ filteredStudents.length }} / {{ students.length }} 位</span>
             </div>
+            <!-- in-app #634: subjects can be added per exam (up to 20), but only from the director's 編輯 form; say so where the columns are. -->
+            <p class="exam-subject-hint tw:mt-0 tw:mb-3 tw:text-tpl-caption tw:text-tpl-secondary" data-testid="exam-subject-hint">
+              少了科目（例如歷史、地理、公民）？{{ isDirector ? '關閉這個視窗，在這場段考的「更多操作」選「編輯」，按「加科目」。' : '請主任在這場段考的「編輯」裡加科目。' }}
+            </p>
 
             <!-- Correcting a closed round and the edit history are inline panels, not a second dialog (overlay rules 1 and 7). -->
             <form v-if="reasonFor" aria-label="更正已截止的成績" class="exam-reason-panel tw:mb-3 tw:grid tw:gap-3 tw:rounded-xl tw:border tw:border-border tw:bg-muted tw:p-4" @submit.prevent="submitScores(reasonFor, reasonText)">
