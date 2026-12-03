@@ -500,6 +500,13 @@ class AttendanceController extends Controller
                 $status = 'leave';
             }
 
+            // Founder 2026-12-03: a shared lesson plan that has used everything it bought takes no new lesson until renewed.
+            if (in_array($status, AttendanceStatus::deductibleCodes(), true)
+                && ($refusal = app(SharedPackagePlanningService::class)->usedUpRefusal((int) $studentClass->getAttribute('PackageID'), (int) $classSession->id ?: null))) {
+                // Thrown, not returned: a lesson slot created above for this check-in must roll back with it.
+                throw new \Illuminate\Http\Exceptions\HttpResponseException(response()->json(['message' => $refusal, 'code' => 'package_used_up'], 422));
+            }
+
             // Attendance writes must not revive a leave/cancelled occurrence
             // through this endpoint.  The only valid recovery path is the
             // dedicated leave/session recovery flow, which also handles its
@@ -637,6 +644,8 @@ class AttendanceController extends Controller
             return DB::transaction($transaction, DeadlockRetry::ATTEMPTS); // re-reads its rows; batchMark calls it per item
         } catch (\InvalidArgumentException $e) {
             return response()->json(['message' => $e->getMessage()], 422);
+        } catch (\Illuminate\Http\Exceptions\HttpResponseException $e) {
+            return $e->getResponse(); // rolled back; batchMark reads it like any other refusal
         }
     }
 
@@ -1315,10 +1324,19 @@ class AttendanceController extends Controller
                 $authUser, &$classSessionId, &$remainingSessions
             ) {
                 // ① 複用同日 scheduled ClassSession，或建立新的（Q2: 選項 A）
+                // Locked lesson → course → package, the order the calendar status change uses.
                 $existing = ClassSession::where('StudentClassID', $studentClassId)
                     ->whereDate('SessionDate', $sessionDate)
                     ->where('Status', 'scheduled')
+                    ->lockForUpdate()
                     ->first();
+                StudentClass::query()->whereKey($studentClassId)->lockForUpdate()->exists();
+
+                // Founder 2026-12-03: a used-up shared lesson plan takes no new lesson. Checked here, under the package lock
+                // held until the debit below, against the lesson this conversion lands on (its group slot may be paid).
+                if ($refusal = app(SharedPackagePlanningService::class)->usedUpRefusal((int) $studentClass->getAttribute('PackageID'), $existing?->id)) {
+                    throw new \Illuminate\Http\Exceptions\HttpResponseException(response()->json(['message' => $refusal, 'code' => 'package_used_up'], 422));
+                }
 
                 if ($existing) {
                     $existing->Status = 'attended';
@@ -1355,6 +1373,8 @@ class AttendanceController extends Controller
 
                 $remainingSessions = (int) (StudentClass::find($studentClassId)?->RemainingSessions ?? 0);
             });
+        } catch (\Illuminate\Http\Exceptions\HttpResponseException $e) {
+            return $e->getResponse(); // a refusal, rolled back
         } catch (\Throwable $e) {
             Log::error('[attendance-convert] transaction failed', ['id' => $id, 'error' => $e->getMessage()]);
             return response()->json(['message' => '轉換失敗，請稍後再試'], 500);

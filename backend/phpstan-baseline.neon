@@ -73,12 +73,6 @@ parameters:
 			path: app/Http/Controllers/AccountingController.php
 
 		-
-			message: '#^Anonymous function has an unused use \$studentClass\.$#'
-			identifier: closure.unusedUse
-			count: 1
-			path: app/Http/Controllers/AttendanceController.php
-
-		-
 			message: '#^Using nullsafe property access "\?\-\>RemainingSessions" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
 			identifier: nullsafe.neverNull
 			count: 1

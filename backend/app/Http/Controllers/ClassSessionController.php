@@ -1239,6 +1239,20 @@ class ClassSessionController extends Controller
                 $session = ClassSession::where('id', $session->id)->lockForUpdate()->first();
                 $reason = trim((string) ($data['reason'] ?? ''));
 
+                // Founder 2026-12-03: a shared lesson plan that has used everything it bought takes no new taught lesson until
+                // renewed. Checked under the package lock, before any write. The course row is locked first, the order the
+                // attendance and swipe writers use (course, then package).
+                if (in_array($newStatus, ['attended', 'late'], true) && in_array($currentStatus, ['scheduled', 'absent'], true)
+                    && (int) $studentClass->getAttribute('PackageID') > 0
+                    && StudentClass::query()->whereKey($studentClass->getKey())->lockForUpdate()->exists()
+                    && ($refusal = app(\App\Services\SharedPackagePlanningService::class)->usedUpRefusal((int) $studentClass->getAttribute('PackageID'),
+                        (int) $session->id,
+                        // A time change in the same request moves the lesson: its group slot is judged at the new time.
+                        !empty($data['start_time']) && substr((string) $data['start_time'], 0, 5) !== substr((string) $session->StartTime, 0, 5)
+                            ? substr((string) $data['start_time'], 0, 5) : null))) {
+                    return response()->json(['message' => $refusal, 'code' => 'package_used_up'], 422);
+                }
+
                 $wasAttended = in_array($currentStatus, self::ATTENDED_STATUSES, true);
                 $willAttend = in_array($newStatus, self::ATTENDED_STATUSES, true);
 

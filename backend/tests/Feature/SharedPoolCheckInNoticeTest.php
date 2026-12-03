@@ -12,12 +12,12 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
-/** Founder 2026-11-01 (choice A): check-in past a shared pool still works and says to renew. */
+/** Founder 2026-12-03 (replaces choice A of 2026-11-01): the last bought lesson says to renew; the next one is refused. */
 class SharedPoolCheckInNoticeTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_check_in_says_when_the_shared_pool_is_used_up_and_then_over(): void
+    public function test_check_in_says_when_the_shared_pool_is_used_up_and_then_refuses(): void
     {
         $user = User::create(['LoginName' => 'dir-pool-' . uniqid() . '@test.com', 'Name' => '主任', 'PSW' => 'x', 'type' => 'A', 'phone' => 900000000]);
         UserCampus::create(['CampusID' => 1, 'UserID' => $user->id, 'Admin' => 1, 'Approved' => 1]);
@@ -39,20 +39,51 @@ class SharedPoolCheckInNoticeTest extends TestCase
         ])->assertStatus(201)->json('package_id');
         [$math, $english] = StudentClass::where('PackageID', $pkgId)->orderBy('ID')->get()->all();
 
-        $checkIn = function (StudentClass $member, string $start) use ($api, $student, $teacher) {
+        $checkIn = function (StudentClass $member, string $start, string $status = 'present') use ($api, $student, $teacher) {
             $session = ClassSession::create([
                 'StudentClassID' => $member->ID, 'SessionDate' => now()->subDay()->toDateString(),
                 'StartTime' => $start, 'EndTime' => substr($start, 0, 2) + 1 . ':00', 'Status' => 'scheduled',
             ]);
 
-            return $api->postJson('/api/v1/attendance', [
+            return [$session, $api->postJson('/api/v1/attendance', [
                 'StudentID' => $student->id, 'StudentClassID' => $member->ID, 'TeacherID' => $teacher->id,
-                'ClassSessionID' => $session->id, 'Status' => 'present',
-            ])->assertCreated()->json('package_notice');
+                'ClassSessionID' => $session->id, 'Status' => $status,
+            ])];
         };
 
-        $this->assertNull($checkIn($math, '10:00'));
-        $this->assertSame('共用方案堂數已用完，請安排續課。', $checkIn($english, '12:00'));
-        $this->assertSame('共用方案已超出 1 堂，請先續課。', $checkIn($math, '14:00'));
+        $this->assertNull($checkIn($math, '10:00')[1]->assertCreated()->json('package_notice'));
+        $this->assertSame('共用方案堂數已用完，請安排續課。', $checkIn($english, '12:00')[1]->assertCreated()->json('package_notice'));
+
+        // Used up: a third lesson is refused on the attendance page and on the calendar, and nothing is debited.
+        [$third, $refused] = $checkIn($math, '14:00');
+        $refused->assertStatus(422)->assertJsonPath('code', 'package_used_up');
+        $api->patchJson("/api/v1/class-sessions/{$third->id}", ['status' => 'attended'])
+            ->assertStatus(422)->assertJsonPath('code', 'package_used_up');
+        $this->assertSame('scheduled', $third->fresh()->Status);
+        $this->assertSame(-2, (int) DB::table('package_session_ledger')->where('package_id', $pkgId)->sum('delta'));
+        // A status that takes no lesson (absent) still goes through.
+        $checkIn($english, '16:00', 'absent')[1]->assertCreated();
+
+        // A refused check-in sent without a lesson (quick add) leaves no lesson behind.
+        $before = ClassSession::count();
+        $api->postJson('/api/v1/attendance', [
+            'StudentID' => $student->id, 'StudentClassID' => $math->ID, 'TeacherID' => $teacher->id, 'Status' => 'present',
+            'SessionDate' => now()->subDays(2)->toDateString(), 'StartTime' => '10:00', 'EndTime' => '11:00',
+        ])->assertStatus(422)->assertJsonPath('code', 'package_used_up');
+        $this->assertSame($before, ClassSession::count());
+
+        // The director's self-study conversion is refused too.
+        $selfStudy = \App\Models\StudentSignIn::create(['StudentID' => $student->id, 'SignInDT' => now()->subDays(3)->toDateTimeString(),
+            'Status' => 'present', 'Memo' => 'self_study', 'CampusID' => 1, 'PersonType' => 'student', 'SessionDeducted' => false, 'MDT' => now()]);
+        $math->forceFill(['RemainingSessions' => 1])->save(); // the member's own counter is not what refuses
+        $api->postJson("/api/v1/attendance/{$selfStudy->id}/convert-to-attended", ['student_class_id' => $math->ID])
+            ->assertStatus(422)->assertJsonPath('code', 'package_used_up');
+
+        // A pool already past its total (older data): a lesson it debited before can still be corrected.
+        DB::table('package_session_ledger')->insert(['package_id' => $pkgId, 'student_class_id' => $math->ID, 'class_session_id' => null,
+            'delta' => -1, 'reason' => 'older-overuse', 'created_at' => now(), 'updated_at' => now()]);
+        $taught = ClassSession::where('StudentClassID', $english->ID)->where('StartTime', 'like', '12:00%')->firstOrFail();
+        $api->patchJson("/api/v1/class-sessions/{$taught->id}", ['status' => 'scheduled'])->assertOk();
+        $api->patchJson("/api/v1/class-sessions/{$taught->id}", ['status' => 'attended'])->assertOk();
     }
 }

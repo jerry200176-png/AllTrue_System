@@ -42,6 +42,27 @@ class SharedPackagePlanningService
     }
 
     /**
+     * Founder 2026-12-03 (replaces choice A of 2026-11-01): a shared count pool that has used everything it bought takes
+     * no new lesson until it is renewed. Null when this lesson may be checked in: the pool has lessons left, the lesson was
+     * debited before (a correction of an existing record), or its group slot already carries the debit.
+     */
+    public function usedUpRefusal(int $packageId, ?int $classSessionId, ?string $movingToHm = null): ?string
+    {
+        // Package row first, then its ledger: the order every ledger writer locks in (PackageDeductionService::lockPackage).
+        $package = $packageId > 0 ? CoursePackage::query()->whereKey($packageId)->lockForUpdate()->first() : null;
+        if ($package === null || $package->billing_mode !== CoursePackage::BILLING_MODE_SESSION || !$this->isSharedPackage($package)) {
+            return null;
+        }
+        $consumed = -(int) DB::table('package_session_ledger')->where('package_id', $packageId)->sharedLock()->sum('delta');
+        if ($consumed < max(0, (int) ($package->total_sessions ?? 0))
+            || ($classSessionId && PackageDeductionService::isKnownLesson($packageId, $classSessionId, $movingToHm))) {
+            return null;
+        }
+
+        return '共用方案的堂數已經用完，請先續課，再點名這一堂。';
+    }
+
+    /**
      * A shared count pool's planned lessons past what it has left (#4734), counted as summarizeMany() counts them
      * (active members, today on, scheduled/rescheduled/leave_requested, a group slot once). A slot that cannot go
      * keeps its place first: today's, not `scheduled`, a contract exception, any row pointing at it
