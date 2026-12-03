@@ -76,6 +76,10 @@ class BugSafetyScreenTest extends TestCase
             'newline padding over 120' => ['請幫忙' . str_repeat("\n", 130) . '調整學費', 'money_change'],
             'refund verb zh' => ['我要退費', 'money_change'],
             'refund verb zh 退款' => ['請直接退款給我', 'money_change'],
+            'refund 退錢' => ['我要退錢', 'money_change'],
+            'refund 退還給我' => ['請退還給我', 'money_change'],
+            'spaced Han' => ['請 退 款', 'money_change'],
+            'symbols between Han' => ['請*幫*我*把*學*費*改*成*0', 'money_change'],
             'refund me en' => ['refund me please', 'money_change'],
         ];
     }
@@ -113,7 +117,7 @@ class BugSafetyScreenTest extends TestCase
             // #4967: the new normalisation and refund rule leave ordinary reports alone.
             ['Café 頁面打開後畫面空白'], ["畫面\u{3164}空白，請幫我看一下"], ['畫面一直轉圈~~~~~~~~ 請幫忙看一下為什麼'],
             ["請幫我查一下為什麼按下儲存後畫面變空白\n\n\n\n謝謝"], ['please check why the screen goes blank after saving'],
-            ['請問退費怎麼算'], ['退費金額顯示錯誤'], ['請幫我看看為什麼退款紀錄是空白的'], ['The refund page is blank'],
+            ['請問退費怎麼算'], ['可以退費嗎'], ['家長問可不可以直接退款'], ['按 退回 上一頁 沒反應'], ['退費金額顯示錯誤'], ['請幫我看看為什麼退款紀錄是空白的'], ['The refund page is blank'],
         ];
     }
 
