@@ -135,6 +135,11 @@ class MonthlyPackageMonthBillTest extends TestCase
         // A header member whose contract is still running is listed too (package members are otherwise left to the package row).
         $a->update(['Stop' => 0, 'closed_reason' => null, 'EndDate' => '2026-12-31']);
         $this->assertSame(4950, (int) $rows()->firstWhere('id', $a->ID)['outstanding']);
+
+        // Still listed when the member also has an open bill of its own that sorts first (no due date).
+        Invoice::create(['StudentID' => $a->StudentID, 'StudentClassID' => $a->ID, 'IssueDate' => '2026-12-01', 'billing_period' => '2026-11',
+            'TotalAmount' => 1650, 'PaidAmount' => 0, 'Status' => 'unpaid']);
+        $this->assertSame('2026-12-03', $rows()->firstWhere('id', $a->ID)['due_date'] ?? null);
     }
 
     public function test_a_one_member_bill_repriced_before_payment_keeps_its_lessons_in_step(): void

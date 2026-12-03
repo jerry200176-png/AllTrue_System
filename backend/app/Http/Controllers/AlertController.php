@@ -878,6 +878,11 @@ class AlertController extends Controller
         $map = [];
         foreach ($rows as $invoice) {
             $classId = (int) $invoice->StudentClassID;
+            // #5866: an open package month bill is the one the list must show for its header member, even when the member also
+            // has an open bill of its own that sorts first (earlier or no due date); otherwise the package bill is listed nowhere.
+            if (isset($map[$classId]) && \App\Services\Billing\PackageMonthBill::isOf($invoice) && !\App\Services\Billing\PackageMonthBill::isOf($map[$classId]['invoice'])) {
+                unset($map[$classId]);
+            }
             if (isset($map[$classId])) {
                 continue;
             }
