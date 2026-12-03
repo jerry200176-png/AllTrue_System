@@ -500,6 +500,12 @@ class AttendanceController extends Controller
                 $status = 'leave';
             }
 
+            // Founder 2026-12-03: a shared lesson plan that has used everything it bought takes no new lesson until renewed.
+            if (in_array($status, AttendanceStatus::deductibleCodes(), true)
+                && ($refusal = app(SharedPackagePlanningService::class)->usedUpRefusal((int) $studentClass->getAttribute('PackageID'), (int) $classSession->id ?: null))) {
+                return response()->json(['message' => $refusal, 'code' => 'package_used_up'], 422);
+            }
+
             // Attendance writes must not revive a leave/cancelled occurrence
             // through this endpoint.  The only valid recovery path is the
             // dedicated leave/session recovery flow, which also handles its

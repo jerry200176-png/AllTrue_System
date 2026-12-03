@@ -12,12 +12,12 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
-/** Founder 2026-11-01 (choice A): check-in past a shared pool still works and says to renew. */
+/** Founder 2026-12-03 (replaces choice A of 2026-11-01): the last bought lesson says to renew; the next one is refused. */
 class SharedPoolCheckInNoticeTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_check_in_says_when_the_shared_pool_is_used_up_and_then_over(): void
+    public function test_check_in_says_when_the_shared_pool_is_used_up_and_then_refuses(): void
     {
         $user = User::create(['LoginName' => 'dir-pool-' . uniqid() . '@test.com', 'Name' => '主任', 'PSW' => 'x', 'type' => 'A', 'phone' => 900000000]);
         UserCampus::create(['CampusID' => 1, 'UserID' => $user->id, 'Admin' => 1, 'Approved' => 1]);
@@ -39,20 +39,29 @@ class SharedPoolCheckInNoticeTest extends TestCase
         ])->assertStatus(201)->json('package_id');
         [$math, $english] = StudentClass::where('PackageID', $pkgId)->orderBy('ID')->get()->all();
 
-        $checkIn = function (StudentClass $member, string $start) use ($api, $student, $teacher) {
+        $checkIn = function (StudentClass $member, string $start, string $status = 'present') use ($api, $student, $teacher) {
             $session = ClassSession::create([
                 'StudentClassID' => $member->ID, 'SessionDate' => now()->subDay()->toDateString(),
                 'StartTime' => $start, 'EndTime' => substr($start, 0, 2) + 1 . ':00', 'Status' => 'scheduled',
             ]);
 
-            return $api->postJson('/api/v1/attendance', [
+            return [$session, $api->postJson('/api/v1/attendance', [
                 'StudentID' => $student->id, 'StudentClassID' => $member->ID, 'TeacherID' => $teacher->id,
-                'ClassSessionID' => $session->id, 'Status' => 'present',
-            ])->assertCreated()->json('package_notice');
+                'ClassSessionID' => $session->id, 'Status' => $status,
+            ])];
         };
 
-        $this->assertNull($checkIn($math, '10:00'));
-        $this->assertSame('共用方案堂數已用完，請安排續課。', $checkIn($english, '12:00'));
-        $this->assertSame('共用方案已超出 1 堂，請先續課。', $checkIn($math, '14:00'));
+        $this->assertNull($checkIn($math, '10:00')[1]->assertCreated()->json('package_notice'));
+        $this->assertSame('共用方案堂數已用完，請安排續課。', $checkIn($english, '12:00')[1]->assertCreated()->json('package_notice'));
+
+        // Used up: a third lesson is refused on the attendance page and on the calendar, and nothing is debited.
+        [$third, $refused] = $checkIn($math, '14:00');
+        $refused->assertStatus(422)->assertJsonPath('code', 'package_used_up');
+        $api->patchJson("/api/v1/class-sessions/{$third->id}", ['status' => 'attended'])
+            ->assertStatus(422)->assertJsonPath('code', 'package_used_up');
+        $this->assertSame('scheduled', $third->fresh()->Status);
+        $this->assertSame(-2, (int) DB::table('package_session_ledger')->where('package_id', $pkgId)->sum('delta'));
+        // A status that takes no lesson (absent) still goes through.
+        $checkIn($english, '16:00', 'absent')[1]->assertCreated();
     }
 }

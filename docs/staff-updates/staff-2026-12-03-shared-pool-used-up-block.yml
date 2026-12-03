@@ -1,0 +1,17 @@
+updates:
+  - id: staff-2026-12-03-shared-pool-used-up-block
+    published_at: "2026-12-03"
+    audiences:
+      - director
+      - teacher
+      - super_admin
+    importance: action_required
+    title: 共用堂數用完要先續課
+    summary: 共用方案買的堂數用完後，不能再點名新的一堂，請先續課。
+    items:
+      - category: action_required
+        text: 點名或行事曆出現「堂數已經用完」時，請主任先替學生續課，再回來點名。
+      - category: improved
+        text: 缺席、請假與已記過堂次的更正不受影響。
+    source_refs:
+      - "changelog:2026-12-03:shared-pool-used-up-block"

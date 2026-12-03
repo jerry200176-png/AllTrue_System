@@ -236,6 +236,14 @@ class PackageDeductionService
         }, DeadlockRetry::ATTEMPTS);
     }
 
+    /** Whether this lesson, or its group slot, already carries a package debit (a new check-in would write none). */
+    public static function alreadyDebited(int $packageId, int $classSessionId): bool
+    {
+        $slot = self::groupSlot($packageId, $classSessionId);
+
+        return self::sessionNet($packageId, $classSessionId) < 0 || ($slot !== null && self::slotNet($packageId, $slot) < 0);
+    }
+
     /**
      * FR-003 after a lesson moved from $oldStartHm on the same date (#4455); slots follow current times, so a carried debit
      * already counts at the new time. Carried: the old slot keeps one debit on a member still charged there, and the
