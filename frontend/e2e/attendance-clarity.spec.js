@@ -231,8 +231,10 @@ test.describe('Attendance clarity — real Director workflow', () => {
         Status: 'present', status_label: '到班', record_source: 'manual', recorded_by_name: '測試登記人',
       };
       await page.route('**/api/v1/attendance?**', route => route.fulfill({ json: { data: [attendance] } }));
+      const size = width < 768 ? 'large' : 'standard';
+      await page.addInitScript(size => localStorage.setItem('alltrue_text_size', size), size);
       await page.goto(`/pilot-mount.html?page=attendance&role=${role}`);
-      if (width < 768) await page.locator('html').evaluate(el => { el.dataset.textSize = 'large'; });
+      await expect(page.locator('html')).toHaveAttribute('data-text-size', size);
       const section = page.getByRole('region', { name: '出缺勤紀錄' });
       const row = section.getByRole('row').filter({ hasText: attendance.person_name });
       await expect(row.getByRole('cell')).toHaveCount(9);
