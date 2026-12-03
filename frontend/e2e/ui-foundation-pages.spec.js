@@ -1139,6 +1139,10 @@ test.describe('UI foundation — real Vue page evidence', () => {
         if (view === '週檢視') {
           await expect(column).toHaveAttribute('aria-current', 'date');
           await expect(column.locator('.day-col-badge')).toHaveText('1 堂');
+          // The full app sidebar can leave a 760px calendar in a 1280px viewport.
+          if (width === 1280) {
+            await page.locator('.week-overview-grid-wrapper').evaluate(el => { el.style.maxWidth = '760px'; });
+          }
           const overlap = await column.evaluate(el => {
             const a = el.querySelector('.day-col-name').getBoundingClientRect();
             const b = el.querySelector('.day-col-badge').getBoundingClientRect();

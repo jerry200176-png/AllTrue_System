@@ -3810,6 +3810,7 @@ onUnmounted(removeContextMenuListeners);
 
 /* ----- Week Overview Grid ----- */
 .week-overview-grid-wrapper {
+  container: calendar-week / inline-size;
   max-height: min(76vh, 820px);
   overflow: auto;
   -webkit-overflow-scrolling: touch;
@@ -4008,9 +4009,8 @@ onUnmounted(removeContextMenuListeners);
 @media (max-width: 640px) {
   .course-block { min-height: 44px; }
 }
-/* in-app #600: on a phone the lesson count sat on top of the weekday name and the 今天 pill wrapped over the date.
-   The count gets its own row; today is already marked by the column colour. */
-@media (max-width: 1024px) {
+/* Keep a separate count row whenever the calendar is narrow, including beside the desktop sidebar. */
+@container calendar-week (max-width: 1024px) {
   .day-col-header { height: 72px; gap: 2px; padding: 3px; }
   .week-overview-grid .col-header-blank { height: 72px; }
   .day-col-badge { position: static; }
