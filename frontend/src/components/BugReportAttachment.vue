@@ -39,7 +39,7 @@ const downloadOnly = computed(() => failed.value || !href.value ||
 
 <style scoped>
 .attachment-thumb-link {
-  display: block; padding: 0; cursor: pointer; width: 120px; height: 120px; border-radius: 8px; overflow: hidden;
+  display: block; padding: 0; cursor: pointer; width: 120px; height: 120px; border-radius: var(--ds-radius-lg); overflow: hidden;
   border: 1px solid var(--border); background: var(--ds-canvas-soft);
 }
 .attachment-thumb { width: 100%; height: 100%; object-fit: cover; }
