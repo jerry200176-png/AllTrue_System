@@ -1068,11 +1068,16 @@ test.describe('UI foundation — real Vue page evidence', () => {
           const header = page.locator('[data-guide="calendar-header"] [data-slot="page-header"]');
           await expect(header).toHaveScreenshot(`calendar-header-${vp.name}.png`);
           const schedule = header.getByRole('tab', { name: '課表', exact: true });
+          const teachers = header.getByRole('tab', { name: '老師清單' });
           await schedule.focus();
           await schedule.press('ArrowRight');
-          await expect(page.getByRole('tabpanel', { name: '老師清單' })).toBeVisible();
-          await header.getByRole('tab', { name: '老師清單' }).press('Home');
-          await expect(page.getByRole('tabpanel', { name: '課表', exact: true })).toBeVisible();
+          const teacherPanel = page.getByRole('tabpanel', { name: '老師清單' });
+          await expect(teacherPanel).toBeVisible();
+          await expect(teachers).toHaveAttribute('aria-controls', await teacherPanel.getAttribute('id'));
+          await teachers.press('Home');
+          const schedulePanel = page.getByRole('tabpanel', { name: '課表', exact: true });
+          await expect(schedulePanel).toBeVisible();
+          await expect(schedule).toHaveAttribute('aria-controls', await schedulePanel.getAttribute('id'));
         }
       });
     }
