@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const source = readFileSync(resolve(__dirname, '../../pages/AttendancePage.vue'), 'utf8');
-const nativeButtonTags = [...source.matchAll(/<button\b(?:[^>"']|"[^"]*"|'[^']*')*>/g)].map(([tag]) => tag);
+const actionButtonTags = [...source.matchAll(/<[Bb]utton\b(?:[^>"']|"[^"]*"|'[^']*')*>/g)].map(([tag]) => tag);
 
 describe('AttendancePage workspace accessibility', () => {
   it('connects director tabs to exactly one keyboard-focusable panel', () => {
@@ -40,9 +40,9 @@ describe('AttendancePage workspace accessibility', () => {
     expect(source.match(/@change="selection\.toggle\(s\.class_session_id\)"/g)).toHaveLength(2);
   });
 
-  it('keeps every native action button explicit as a non-submit control', () => {
-    expect(nativeButtonTags.length).toBeGreaterThan(20);
-    expect(nativeButtonTags.filter((tag) => !/\btype\s*=\s*["']button["']/.test(tag))).toEqual([]);
+  it('keeps every native and shared action button explicit as a non-submit control', () => {
+    expect(actionButtonTags.length).toBeGreaterThan(20);
+    expect(actionButtonTags.filter((tag) => !/\btype\s*=\s*["']button["']/.test(tag))).toEqual([]);
   });
 
   it('provides a prominent next action to learning records upon completion', () => {

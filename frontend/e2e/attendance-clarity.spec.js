@@ -262,6 +262,61 @@ test.describe('Attendance clarity — real Director workflow', () => {
     });
   }
 
+  for (const [width, height, role] of [[390, 844, 'teacher'], [402, 874, 'director'], [1280, 900, 'director']]) {
+    test(`ended sessions can be reviewed and marked in portrait @${width}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      const diagnostics = await installAttendanceMocks(page, 'empty');
+      const queried = [];
+      await page.route('**/api/v1/attendance/ended-sessions?**', route => {
+        const params = new URL(route.request().url()).searchParams;
+        queried.push(params.get('start_date'));
+        const current = Number(params.get('page'));
+        return route.fulfill({ json: { data: [{
+          ...longSession, class_session_id: 9000 + current, session_date: '2026-09-08', teacher_id: 201,
+          subject_name: 'InternationalMathematicsProgramme'.repeat(2),
+          session_status: current === 1 ? 'scheduled' : 'completed',
+        }], current_page: current, last_page: 2, total: 2 } });
+      });
+      const size = width < 768 ? 'large' : 'standard';
+      await page.addInitScript(size => localStorage.setItem('alltrue_text_size', size), size);
+      await page.goto(`/pilot-mount.html?page=attendance&role=${role}`);
+      await expect(page.locator('html')).toHaveAttribute('data-text-size', size);
+      const section = page.getByRole('region', { name: /待補點名/ });
+      await section.getByLabel('起始日期').fill('2026-09-01');
+      await section.getByRole('button', { name: '查詢' }).click();
+      await expect.poll(() => queried.at(-1)).toBe('2026-09-01');
+      await section.getByRole('button', { name: '載入更多' }).click();
+      const rows = section.getByRole('row').filter({ hasText: longSession.student_name });
+      await expect(rows).toHaveCount(2);
+      const row = rows.first();
+      await expect(row.getByRole('cell')).toHaveCount(7);
+      for (const cell of await row.getByRole('cell').all()) {
+        expect(await cell.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+        const box = await cell.boundingBox();
+        expect(box.x).toBeGreaterThanOrEqual(0);
+        expect(box.x + box.width).toBeLessThanOrEqual(width + 1);
+      }
+      const status = row.getByRole('combobox');
+      await expect(status.locator('option:checked')).toHaveText('請選擇');
+      // Chromium can shift the three native select glyphs one pixel between renders.
+      await expect(row).toHaveScreenshot(`attendance-makeup-${width}.png`, { animations: 'disabled', maxDiffPixels: 480 });
+      await expect(status.locator('option[value="leave"]')).toHaveCount(1);
+      await expect(rows.last().getByRole('combobox').locator('option[value="leave"]')).toHaveCount(0);
+      const submit = row.getByRole('button', { name: '補登' });
+      await expect(submit).toBeDisabled();
+      const accessibility = await new AxeBuilder({ page }).include('[data-guide="attendance-makeup"]').analyze();
+      expect(accessibility.violations).toEqual([]);
+      await status.selectOption('late');
+      await submit.click();
+      await expect(rows).toHaveCount(1);
+      expect(diagnostics.mutations).toHaveLength(1);
+      expect(diagnostics.mutations[0]).toMatchObject({ method: 'POST', path: '/api/v1/attendance',
+        body: { ClassSessionID: 9001, StudentID: longSession.student_id, StudentClassID: longSession.student_class_id, TeacherID: 201, Status: 'late' },
+      });
+      await expectNoOverflow(page);
+    });
+  }
+
   test('empty state exposes the next action', async ({ page }) => {
     const diagnostics = await openAttendance(page, 'empty', viewports[0]);
     await expect(page.getByText('今日待點名堂次已全部完成', { exact: true })).toBeVisible();

@@ -787,55 +787,48 @@
     </SectionCard>
 
     <!-- Makeup Attendance (事後補點名) -->
-    <div class="card att-checkin-card att-makeup-card">
-      <div class="att-checkin-header">
-        <div class="att-section-title">待補點名（已結束節次）</div>
-        <span v-if="makeupSessions.length > 0" class="att-badge att-badge-warn">{{ makeupTotal }}</span>
-      </div>
-      <p class="att-hint">
+    <SectionCard title="待補點名（已結束節次）" :count="makeupSessions.length ? makeupTotal : null" data-guide="attendance-makeup">
+      <p class="tw:mx-4 tw:mb-3 tw:text-tpl-body tw:text-tpl-secondary tw:md:mx-5">
         {{ isTeacher
           ? '你過去尚未點名的已結束堂次。選擇日期範圍查詢，補登後會依課程類型更新堂次與帳務；月結請假不補尾。'
           : '過去尚未點名的已結束堂次。可選擇日期範圍查詢，補登後會依課程類型更新堂次與帳務；月結請假不補尾。' }}
       </p>
-      <div class="att-makeup-filters">
-        <div class="form-group">
-          <label for="att-makeup-start">起始日期</label>
-          <input id="att-makeup-start" v-model="makeupStartDate" type="date" />
-        </div>
-        <div class="form-group">
-          <label for="att-makeup-end">結束日期</label>
-          <input id="att-makeup-end" v-model="makeupEndDate" type="date" />
-        </div>
-        <div class="form-group att-submit-wrap">
-          <label>&nbsp;</label>
-          <button type="button" class="primary" :disabled="makeupLoading" @click="fetchMakeupSessions()">查詢</button>
-        </div>
+      <div class="tw:grid tw:gap-3 tw:px-4 tw:pb-4 tw:md:flex tw:md:flex-wrap tw:md:items-end tw:md:px-5">
+        <label for="att-makeup-start" class="tw:grid tw:min-w-0 tw:gap-1 tw:text-tpl-caption tw:font-semibold">
+          起始日期
+          <input id="att-makeup-start" v-model="makeupStartDate" type="date" class="tw:min-w-0 tw:w-full tw:text-tpl-body" />
+        </label>
+        <label for="att-makeup-end" class="tw:grid tw:min-w-0 tw:gap-1 tw:text-tpl-caption tw:font-semibold">
+          結束日期
+          <input id="att-makeup-end" v-model="makeupEndDate" type="date" class="tw:min-w-0 tw:w-full tw:text-tpl-body" />
+        </label>
+        <Button type="button" :class="control.row" :disabled="makeupLoading" @click="fetchMakeupSessions()">查詢</Button>
       </div>
-      <div v-if="!isTeacher && !branchId" class="att-empty enterprise-empty">請先選擇分校</div>
-      <div v-else-if="makeupLoading" class="att-empty enterprise-empty enterprise-loading">載入中…</div>
-      <div v-else-if="makeupSessions.length === 0" class="att-empty enterprise-empty">此期間沒有尚未點名的已結束節次；已點名的課不會出現在這裡</div>
-      <div v-else class="att-table-scroll">
-        <table>
-          <thead>
+      <p v-if="!isTeacher && !branchId" class="att-empty enterprise-empty">請先選擇分校</p>
+      <p v-else-if="makeupLoading" class="att-empty enterprise-empty enterprise-loading" role="status">載入中…</p>
+      <p v-else-if="makeupSessions.length === 0" class="att-empty enterprise-empty">此期間沒有尚未點名的已結束節次；已點名的課不會出現在這裡</p>
+      <template v-else>
+        <table :class="[dataTable.table, dataTable.stackTable, 'tw:w-full tw:border-collapse tw:wrap-anywhere']" aria-label="待補點名堂次">
+          <thead :class="dataTable.stackHead">
             <tr>
-              <th>日期</th>
-              <th>時段</th>
-              <th>學生</th>
-              <th>科目</th>
-              <th>老師</th>
-              <th>狀態</th>
-              <th style="text-align:right">操作</th>
+              <th scope="col" :class="dataTable.head">學生</th>
+              <th scope="col" :class="dataTable.head">日期</th>
+              <th scope="col" :class="dataTable.head">時段</th>
+              <th scope="col" :class="dataTable.head">科目</th>
+              <th scope="col" :class="dataTable.head">老師</th>
+              <th scope="col" :class="dataTable.head">狀態</th>
+              <th scope="col" :class="dataTable.numHead">操作</th>
             </tr>
           </thead>
-          <tbody>
-            <tr v-for="s in makeupSessions" :key="s.class_session_id">
-              <td>{{ s.session_date }}</td>
-              <td class="att-time-range">{{ s.start_time }}–{{ s.end_time }}</td>
-              <td><span class="att-person-name">{{ s.student_name || '—' }}</span></td>
-              <td>{{ s.subject_name || '—' }}</td>
-              <td>{{ s.teacher_name || '—' }}</td>
-              <td>
-                <select v-model="makeupMarkStatus[s.class_session_id]" class="att-status-select" :aria-label="`${s.student_name || ''} 補登點名狀態`.trim()">
+          <tbody :class="dataTable.stackBody">
+            <tr v-for="s in makeupSessions" :key="s.class_session_id" :class="dataTable.stackRow">
+              <td :class="[dataTable.cell, dataTable.stackCell, dataTable.stackWide, 'tw:font-semibold']">{{ s.student_name || '—' }}</td>
+              <td :class="[dataTable.cell, dataTable.stackCell]"><span :class="dataTable.stackLabel">日期</span>{{ s.session_date }}</td>
+              <td :class="[dataTable.cell, dataTable.stackCell]"><span :class="dataTable.stackLabel">時段</span>{{ s.start_time }}–{{ s.end_time }}</td>
+              <td :class="[dataTable.cell, dataTable.stackCell]"><span :class="dataTable.stackLabel">科目</span>{{ s.subject_name || '—' }}</td>
+              <td :class="[dataTable.cell, dataTable.stackCell]"><span :class="dataTable.stackLabel">老師</span>{{ s.teacher_name || '—' }}</td>
+              <td :class="[dataTable.cell, dataTable.stackCell]"><span :class="dataTable.stackLabel">狀態</span>
+                <select v-model="makeupMarkStatus[s.class_session_id]" class="tw:min-h-11 tw:max-w-full tw:text-tpl-body" :aria-label="`${s.student_name || ''} 補登點名狀態`.trim()">
                   <option value="" disabled>請選擇</option>
                   <option value="present">到班</option>
                   <option value="late">遲到</option>
@@ -843,25 +836,22 @@
                   <option value="absent">缺席</option>
                 </select>
               </td>
-              <td style="text-align:right">
-                <button
-                  class="primary small"
-                  type="button"
+              <td :class="[dataTable.cell, dataTable.stackCell, 'tw:text-right tw:max-lg:self-end']">
+                <Button
+                  type="button" :class="control.row"
                   :disabled="makeupMarkSubmitting[s.class_session_id] || !makeupMarkStatus[s.class_session_id]"
                   @click="submitMakeupMark(s)"
-                >
-                  {{ makeupMarkSubmitting[s.class_session_id] ? '送出中…' : '補登' }}
-                </button>
+                >{{ makeupMarkSubmitting[s.class_session_id] ? '送出中…' : '補登' }}</Button>
               </td>
             </tr>
           </tbody>
         </table>
-        <div v-if="makeupHasMore" class="att-load-more">
-          <button type="button" class="ghost small" :disabled="makeupLoading" @click="fetchMakeupSessions(makeupPage + 1)">載入更多</button>
+        <div v-if="makeupHasMore" class="tw:flex tw:justify-center tw:p-3">
+          <Button type="button" variant="outline" :class="control.row" :disabled="makeupLoading" @click="fetchMakeupSessions(makeupPage + 1)">載入更多</Button>
         </div>
-      </div>
-      <p v-if="makeupMsg" class="att-msg" :class="makeupMsgType">{{ makeupMsg }}</p>
-    </div>
+      </template>
+      <p v-if="makeupMsg" class="att-msg" :class="makeupMsgType" role="status">{{ makeupMsg }}</p>
+    </SectionCard>
 
     <!-- Pending Swipes -->
     <div v-if="!isTeacher && pendingSwipes.length > 0" class="card att-pending-card">
@@ -2831,17 +2821,7 @@ watch(() => props.branchId, () => {
 .att-msg.success { background: var(--success-bg); color: var(--success); }
 .att-msg.error { background: var(--danger-bg); color: var(--danger); }
 
-/* Refresh hint */
-
-
-/* Makeup attendance filters */
-.att-makeup-filters {
-  display: flex; gap: 12px; align-items: end; flex-wrap: wrap; margin-bottom: 16px;
-}
-.att-makeup-filters .form-group { min-width: 140px; }
-.att-makeup-filters .att-submit-wrap { min-width: 112px; }
 .att-badge-warn { background: var(--ds-warning); }
-.att-load-more { text-align: center; padding: 12px 0; }
 
 /* Pending card */
 .att-pending-card { padding: 20px 24px; border-color: color-mix(in srgb, var(--ds-warning) 50%, var(--ds-hairline)); }
@@ -2862,30 +2842,6 @@ watch(() => props.branchId, () => {
     white-space: normal;
   }
 
-  .att-makeup-card {
-    padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px));
-  }
-  .att-makeup-filters {
-    display: grid;
-    grid-template-columns: 1fr;
-    align-items: stretch;
-    gap: 10px;
-  }
-  .att-makeup-filters .form-group,
-  .att-makeup-filters .att-submit-wrap {
-    min-width: 0;
-    width: 100%;
-  }
-  .att-makeup-filters .att-submit-wrap label {
-    display: none;
-  }
-  .att-makeup-filters .att-submit-wrap button {
-    min-height: 46px;
-    width: 100%;
-  }
-  .att-makeup-card .att-table-scroll {
-    margin-bottom: 16px;
-  }
 
 }
 
