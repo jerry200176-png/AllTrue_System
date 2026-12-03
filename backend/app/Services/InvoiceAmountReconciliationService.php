@@ -113,12 +113,20 @@ class InvoiceAmountReconciliationService
                 && $spanEnd <= substr((string) $course->EndDate, 0, 10)
                 && substr($spanStart, 0, 7) !== substr($spanEnd, 0, 7);
         }
-        // A cycle that only starts a few days before its billing month (a renewal dated the day after the last lesson)
-        // and has no lesson in those days is that month's bill: priced from held lessons like any other one.
-        if ($hasCrossMonthServiceRange && $hasBillingMonth) {
+        // A cycle that only starts a few days before its billing month (a renewal dated the day after the last lesson),
+        // runs to the end of that month or of the contract, and has no lesson in those days is that month's bill: priced
+        // from held lessons like any other one. Only while nothing is paid and the bill names one course; any other
+        // shape keeps its agreed total.
+        if ($hasCrossMonthServiceRange && $hasBillingMonth && $netApplied === 0
+            && (string) ($invoice->getAttribute('Status') ?? '') === 'unpaid'
+            && $items->pluck('StudentClassID')->filter()->unique()->count() <= 1) {
             [$spanStart, $spanEnd] = $this->monthlyBilling->serviceRangeForCourse($invoice, (int) $course->getKey());
-            $hasCrossMonthServiceRange = $spanStart === null || $spanEnd === null || substr($spanEnd, 0, 7) !== $billingPeriod
-                || $this->monthlyBilling->hasLessonBefore($course, $spanStart, $billingPeriod . '-01');
+            $monthStart = $billingPeriod . '-01';
+            $monthEnd = date('Y-m-t', strtotime($monthStart));
+            $startsDaysEarly = $spanStart !== null && $spanEnd !== null && $spanStart < $monthStart
+                && $spanStart >= date('Y-m-d', strtotime($monthStart . ' -7 days'))
+                && $spanEnd <= $monthEnd && $spanEnd >= min($monthEnd, substr((string) $course->EndDate, 0, 10));
+            $hasCrossMonthServiceRange = !$startsDaysEarly || $this->monthlyBilling->hasLessonBefore($course, $spanStart, $monthStart);
         }
 
         if (

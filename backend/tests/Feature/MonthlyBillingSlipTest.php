@@ -731,6 +731,14 @@ class MonthlyBillingSlipTest extends TestCase
             ->assertOk()
             ->assertJsonPath('total_amount', 6000)
             ->assertJsonPath('whole_invoice_total', true);
+
+        // A range that stops before the month (and the contract) ends leaves later lessons to another bill: fixed too.
+        ClassSession::where('StudentClassID', $course->ID)->where('SessionDate', '2026-10-31')->delete();
+        InvoiceItem::where('InvoiceID', $invoice->id)->update(['PeriodEnd' => '2026-11-15']);
+        $this->withHeaders($headers)->getJson("/api/v1/invoices/{$invoice->id}/slip-data")
+            ->assertOk()
+            ->assertJsonPath('total_amount', 6000)
+            ->assertJsonPath('whole_invoice_total', true);
     }
 
     public function test_tuition_slip_with_two_owing_periods_uses_the_payable_period(): void
