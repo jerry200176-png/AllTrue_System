@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-12-04-slip-records-all-courses
+    published_at: "2026-12-04"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 多科繳費單列出每科上課紀錄
+    summary: 一張帳單有多門月結課程時，繳費單會列出每一科的上課日期與時間。
+    items:
+      - category: fixed
+        text: 繳費單下方的上課紀錄不再只列一科，會依日期列出各科堂次並標示科目。
+    source_refs:
+      - "changelog:2026-12-04:slip-records-all-courses"

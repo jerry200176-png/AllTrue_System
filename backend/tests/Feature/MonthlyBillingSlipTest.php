@@ -1003,6 +1003,33 @@ class MonthlyBillingSlipTest extends TestCase
     }
 
     /** @return array{0: Student, 1: StudentClass} */
+    /** In-app #638: a bill for two monthly courses lists both courses' lessons, in date order, with each one's subject. */
+    public function test_slip_of_a_two_course_monthly_bill_lists_every_course_lesson(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-12-03 09:00:00', 'Asia/Taipei'));
+        $token = $this->createDirectorToken('director-two-course-slip@example.com');
+        [$student, $math] = $this->makeMonthlyCourse('月結兩科繳費單測試', '2026-11-01', '2026-11-30');
+        $english = $math->replicate();
+        $english->save();
+        [, $stranger] = $this->makeMonthlyCourse('月結兩科別的學生', '2026-11-01', '2026-11-30');
+        foreach ([[$math, '2026-11-03'], [$english, '2026-11-05'], [$math, '2026-11-10'], [$english, '2026-11-12'], [$stranger, '2026-11-04']] as [$course, $date]) {
+            ClassSession::create(['StudentClassID' => $course->ID, 'SessionDate' => $date, 'StartTime' => '18:00', 'EndTime' => '20:00', 'Status' => 'attended']);
+        }
+        $invoice = Invoice::create([
+            'StudentID' => $student->id, 'StudentClassID' => $math->ID, 'IssueDate' => '2026-11-01', 'DueDate' => '2026-11-30',
+            'TotalAmount' => 6000, 'PaidAmount' => 0, 'Status' => 'unpaid', 'billing_period' => '2026-11',
+        ]);
+        foreach ([$math, $english, $stranger] as $course) { // a line naming another student's course adds nothing
+            InvoiceItem::create(['InvoiceID' => $invoice->id, 'StudentClassID' => $course->ID, 'Description' => '月結費用', 'Amount' => 3000, 'PeriodStart' => '2026-11-01', 'PeriodEnd' => '2026-11-30']);
+        }
+
+        $this->withHeaders(['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'])
+            ->getJson("/api/v1/invoices/{$invoice->id}/slip-data")
+            ->assertOk()
+            ->assertJsonPath('sessions.*.date', ['2026-11-03', '2026-11-05', '2026-11-10', '2026-11-12'])
+            ->assertJsonPath('sessions.*.class_session_id', ClassSession::whereIn('StudentClassID', [$math->ID, $english->ID])->orderBy('SessionDate')->pluck('id')->all());
+    }
+
     private function makeMonthlyCourse(string $name, string $start, string $end): array
     {
         $student = Student::create(['name' => $name, 'CampusID' => 1, 'ClassID' => 1, 'enable' => 1, 'MDT' => now(), 'Notify_Token' => '']);
