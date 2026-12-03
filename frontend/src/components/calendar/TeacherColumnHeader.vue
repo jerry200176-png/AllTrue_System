@@ -15,7 +15,7 @@ const props = defineProps({
   name: { type: String, default: '' },
   room: { type: String, default: '' },
   color: { type: String, default: '#90A4AE' },
-  textColor: { type: String, default: '#000' },
+  textColor: { type: String, default: 'var(--ds-on-brand)' },
   compact: { type: Boolean, default: false },
 });
 

@@ -86,7 +86,7 @@ const metaRowClass = computed(() => ({
 }
 .cb-student {
   font-weight: 800;
-  font-size: 14px;
+  font-size: var(--ds-font-size-base);
   line-height: 1.2;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -132,7 +132,7 @@ const metaRowClass = computed(() => ({
 
 /* in-app #317：並排窄欄改橫排 meta + 短標；靠 wrap/間距，不靠極小字 */
 .cb-student.cbc-split-slot {
-  font-size: 11px;
+  font-size: var(--ds-font-size-xs);
   line-height: 1.15;
   letter-spacing: -0.2px;
   white-space: normal;
@@ -141,7 +141,7 @@ const metaRowClass = computed(() => ({
   word-break: keep-all;
 }
 .cb-student.cbc-split-triple {
-  font-size: 11px;
+  font-size: var(--ds-font-size-xs);
   letter-spacing: -0.25px;
   white-space: normal;
   overflow: visible;
@@ -196,7 +196,7 @@ const metaRowClass = computed(() => ({
 
 /* ── 解耦：原 .teacher-grid-compact .cb-* → .cbc-compact ── */
 .cb-student.cbc-compact {
-  font-size: 12px;
+  font-size: var(--ds-font-size-sm);
   line-height: 1.15;
 }
 .cb-detail.cbc-compact,
@@ -226,15 +226,15 @@ const metaRowClass = computed(() => ({
 
 /* ── RWD cb-*（非祖先耦合，原樣搬移） ── */
 @media (max-width: 900px) {
-  .cb-student { font-size: 12px; }
+  .cb-student { font-size: var(--ds-font-size-sm); }
   .cb-detail, .cb-type { font-size: 8px; margin-top: 1px; }
 }
 @media (max-width: 768px) {
-  .cb-student { font-size: 12px; }
+  .cb-student { font-size: var(--ds-font-size-sm); }
   .cb-detail, .cb-type { font-size: 8px; }
 }
 @media (max-width: 640px) {
-  .cb-student { font-size: 11px; line-height: 1.15; }
+  .cb-student { font-size: var(--ds-font-size-xs); line-height: 1.15; }
   .cb-detail, .cb-type { font-size: 7px; }
   /* in-app #600: a full-width card on a phone is ~50px wide; beside the status badge only one character of the
      name fit. Put the name under the badge and let it wrap, as the side-by-side cards already do. */
