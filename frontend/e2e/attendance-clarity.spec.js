@@ -174,6 +174,21 @@ test.describe('Attendance clarity — real Director workflow', () => {
     });
   }
 
+  test('manual entry can select the last search result below the queue card', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await installAttendanceMocks(page, 'empty');
+    await page.route('**/api/v1/students?**', route => route.fulfill({ json: {
+      data: Array.from({ length: 8 }, (_, i) => ({ id: i + 1, name: `測試學生${i + 1}` })),
+    } }));
+    await page.goto('/pilot-mount.html?page=attendance');
+    await page.getByText('+ 手動登記', { exact: true }).click();
+    await page.getByRole('tab', { name: '系統外人員' }).click();
+    const input = page.locator('#att-man-student');
+    await input.fill('測試學生');
+    await page.getByText('測試學生8（學生）', { exact: true }).click();
+    await expect(input).toHaveAttribute('placeholder', '測試學生8（學生）');
+  });
+
   test('empty state exposes the next action', async ({ page }) => {
     const diagnostics = await openAttendance(page, 'empty', viewports[0]);
     await expect(page.getByText('今日待點名堂次已全部完成', { exact: true })).toBeVisible();

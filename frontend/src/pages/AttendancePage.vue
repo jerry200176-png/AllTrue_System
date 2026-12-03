@@ -217,7 +217,7 @@
     <div v-if="fetchError" class="att-msg error" role="alert" aria-live="assertive" style="margin-bottom:12px">{{ fetchError }}</div>
 
     <!-- Unified Check-in Panel -->
-    <SectionCard title="今日待點名堂次" :count="pendingSessions.length || null" data-guide="attendance-pending-list" class="tw:px-4 tw:pb-5 tw:md:px-5 tw:[&>header]:px-0">
+    <SectionCard title="今日待點名堂次" :count="pendingSessions.length || null" data-guide="attendance-pending-list" class="tw:overflow-visible tw:has-[.searchable-select.open]:relative tw:has-[.searchable-select.open]:z-10 tw:px-4 tw:pb-5 tw:md:px-5 tw:[&>header]:px-0">
       <p class="tw:mb-3 tw:text-tpl-caption tw:text-tpl-secondary">
         {{ isTeacher
           ? '你今天尚未點名的堂次。點名後立即核課並扣堂。'
