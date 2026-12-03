@@ -36,7 +36,7 @@
 <script setup>
 import { computed } from 'vue';
 import { getSubjectLabel } from '../../lib/constants';
-import { classTypeLabel, classTypeShortLabel } from '../../lib/calendarFormat.js';
+import { courseCardTypeLabel } from '../../lib/calendarFormat.js';
 
 const props = defineProps({
   course: { type: Object, required: true },
@@ -52,13 +52,7 @@ const subjectLabel = computed(() => getSubjectLabel(props.course.subject));
 const horizontalMeta = computed(() => (
   !!props.layout.splitSlot && MULTI_STUDENT_TYPES.has(String(props.course.class_type || ''))
 ));
-const typeLabel = computed(() => {
-  const type = String(props.course.class_type || '');
-  if (horizontalMeta.value || (props.layout.compact && MULTI_STUDENT_TYPES.has(type))) {
-    return classTypeShortLabel(type);
-  }
-  return classTypeLabel(type);
-});
+const typeLabel = computed(() => courseCardTypeLabel(props.course.class_type, props.layout.compact || props.layout.splitSlot));
 const hasRc = computed(() => !!(props.badges.rollCall || props.badges.evalMissing));
 
 const splitCount = computed(() => Math.max(0, Number(props.layout.splitCount || 0)));
@@ -81,7 +75,7 @@ const metaRowClass = computed(() => ({
 .cb-teacher-tag {
   font-size: 10px;
   font-weight: 700;
-  color: var(--ds-canvas);
+  color: inherit;
   border-radius: 3px;
   padding: 1px 4px;
   margin-bottom: 1px;
@@ -99,12 +93,10 @@ const metaRowClass = computed(() => ({
   white-space: nowrap;
   display: block;
   letter-spacing: -0.2px;
-  text-shadow: 0 1px 2px rgba(15, 23, 42, 0.18);
 }
 .cb-detail {
   font-size: 9px;
   line-height: 1.2;
-  opacity: 0.9;
   margin-top: 1px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -114,7 +106,6 @@ const metaRowClass = computed(() => ({
 .cb-type {
   font-size: 9px;
   line-height: 1.2;
-  opacity: 0.78;
   margin-top: 1px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -136,7 +127,6 @@ const metaRowClass = computed(() => ({
 }
 .cb-meta-row .cb-type.cb-meta-item {
   flex: 0 0 auto;
-  opacity: 0.85;
   font-weight: 700;
 }
 
@@ -196,12 +186,12 @@ const metaRowClass = computed(() => ({
   border-radius: 4px;
   pointer-events: none;
 }
-.rc-done  { background: rgba(34,197,94,.85); color: var(--ds-canvas); }
-.rc-missed { background: rgba(245,158,11,.9); color: var(--ds-canvas); }
-.rc-leave { background: rgba(148,163,184,.75); color: var(--ds-canvas); }
-.rc-cancelled { background: rgba(100,116,139,.6); color: var(--ds-canvas); font-size: 8px; }
+.rc-done  { background: var(--ds-success-wash); color: var(--ds-success-text); }
+.rc-missed { background: var(--ds-warning-wash); color: var(--ds-warning-text); }
+.rc-leave { background: var(--ds-surface-2); color: var(--ds-ink); }
+.rc-cancelled { background: var(--ds-surface-2); color: var(--ds-ink); font-size: 8px; }
 .rc-upcoming { background: var(--ds-canvas); color: var(--ds-ink-mute); box-shadow: inset 0 0 0 1px var(--ds-ink-mute); }
-.rc-eval-missing { background: rgba(239,68,68,.85); color: var(--ds-canvas); }
+.rc-eval-missing { background: var(--ds-danger-wash); color: var(--ds-danger-text); }
 .rc-tag-second { top: auto; bottom: 2px; }
 
 /* ── 解耦：原 .teacher-grid-compact .cb-* → .cbc-compact ── */
@@ -249,5 +239,10 @@ const metaRowClass = computed(() => ({
   /* in-app #600: a full-width card on a phone is ~50px wide; beside the status badge only one character of the
      name fit. Put the name under the badge and let it wrap, as the side-by-side cards already do. */
   .cb-student.cbc-has-rc:not(.cbc-split-slot):not(.cbc-compact) { padding-right: 0; padding-top: 13px; white-space: normal; word-break: break-all; }
+}
+/* Tall, wide cards can follow the user's text size without clipping a short or shared slot. */
+@container course-card (min-width: 125px) and (min-height: 80px) {
+  .cb-student { font-size: var(--tpl-text-body); }
+  .cb-detail, .cb-type { font-size: var(--tpl-text-caption); }
 }
 </style>
