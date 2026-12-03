@@ -1323,6 +1323,8 @@ class AttendanceController extends Controller
                 $signin, $studentClass, $studentClassId, $sessionDate, $startTime,
                 $authUser, &$classSessionId, &$remainingSessions
             ) {
+                // Course before package, the order the attendance and swipe writers lock in.
+                StudentClass::query()->whereKey($studentClassId)->lockForUpdate()->exists();
                 // ① 複用同日 scheduled ClassSession，或建立新的（Q2: 選項 A）
                 $existing = ClassSession::where('StudentClassID', $studentClassId)
                     ->whereDate('SessionDate', $sessionDate)
