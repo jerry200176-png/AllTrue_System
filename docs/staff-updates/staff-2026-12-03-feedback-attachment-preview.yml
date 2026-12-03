@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-12-03-feedback-attachment-preview
+    published_at: "2026-12-03"
+    audiences:
+      - director
+      - teacher
+    importance: digest
+    title: 在原回報內查看附件
+    summary: 點開回報圖片後可直接返回同一筆回報，保留尚未送出的留言。
+    items:
+      - category: improved
+        text: 手機直向可查看橫圖與長圖，點「返回回報」即可繼續。
+    source_refs:
+      - "changelog:2026-12-03:feedback-attachment-preview"

@@ -17,5 +17,8 @@ export default defineConfig({
     reuseExistingServer: !process.env.CI,
     timeout: 120_000,
   },
-  projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
+  projects: [
+    { name: 'chromium', use: { ...devices['Desktop Chrome'] } },
+    { name: 'webkit-portrait', grep: /home-screen attachment/, use: { browserName: 'webkit', isMobile: true, hasTouch: true, deviceScaleFactor: 3 } },
+  ],
 });

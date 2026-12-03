@@ -5,6 +5,7 @@ const [{ createApp, h }, styles, module, launcherModule] = await Promise.all([
   import('../../../src/components/BugReportLauncher.vue'),
 ]);
 
+await import('../../../src/ui.css');
 void styles;
 const PageComponent = module.default;
 const BugReportLauncher = launcherModule.default;

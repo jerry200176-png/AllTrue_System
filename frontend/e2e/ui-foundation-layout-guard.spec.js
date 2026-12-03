@@ -23,7 +23,9 @@ test.describe.configure({ mode: 'parallel' });
  */
 
 const TEXT_SIZES = ['standard', 'medium', 'large']; // useTextSize.js TEXT_SIZES (標準, 稍大, 大)
-const VIEWPORTS = [{ name: 'desktop-1536', width: 1536, height: 784 }, { name: 'phone-375', width: 375, height: 800 }];
+const VIEWPORTS = process.env.ALLTRUE_IPHONE_PORTRAIT === '1'
+  ? [{ name: 'iphone-17', width: 402, height: 874 }, { name: 'iphone-17e', width: 390, height: 844 }]
+  : [{ name: 'desktop-1536', width: 1536, height: 784 }, { name: 'phone-375', width: 375, height: 800 }];
 // Tablet widths, run for the 課程查找 entries only (the course rows change layout at 768 and 1024).
 const TABLET_VIEWPORTS = [{ name: 'tablet-768', width: 768, height: 1024 }, { name: 'laptop-1024', width: 1024, height: 768 }, { name: 'laptop-1099', width: 1099, height: 768 }];
 const json = (route, body) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });

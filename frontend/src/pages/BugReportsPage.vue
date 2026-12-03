@@ -469,16 +469,7 @@
           <div v-if="detail.attachments?.length" class="detail-attachments">
             <strong>截圖／附件（{{ detail.attachments.length }}）</strong>
             <div class="attachment-grid">
-              <a
-                v-for="a in detail.attachments"
-                :key="a.id"
-                :href="a.url"
-                target="_blank"
-                rel="noopener noreferrer"
-                class="attachment-thumb-link"
-              >
-                <img :src="a.url" :alt="a.original_name || 'attachment'" class="attachment-thumb" loading="lazy" />
-              </a>
+              <BugReportAttachment v-for="(attachment, index) in detail.attachments" :key="attachment.url" :attachment="attachment" :index="index" />
             </div>
           </div>
 
@@ -541,6 +532,7 @@
 
 <script setup>
 import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue';
+import BugReportAttachment from '../components/BugReportAttachment.vue';
 import AtPageHeader from '../components/design-system/AtPageHeader.vue';
 import AtButton from '../components/design-system/AtButton.vue';
 import AtEmpty from '../components/design-system/AtEmpty.vue';
@@ -1516,11 +1508,7 @@ function formatDate(iso) {
 .detail-attachments { margin: 16px 0; }
 .detail-attachments strong { display: block; margin-bottom: 8px; }
 .attachment-grid { display: flex; flex-wrap: wrap; gap: 10px; }
-.attachment-thumb-link {
-  display: block; width: 120px; height: 120px; border-radius: 8px; overflow: hidden;
-  border: 1px solid var(--border); background: var(--ds-canvas-soft);
-}
-.attachment-thumb { width: 100%; height: 100%; object-fit: cover; }
+
 
 .admin-actions { margin: 16px 0; padding: 12px; background: var(--ds-warning-wash); border-radius: 8px; }
 .action-row { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
