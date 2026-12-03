@@ -1905,7 +1905,8 @@ class StudentClassController extends Controller
         // in the same save, or a multi-lesson contract, does not open the exemption.
         $isTrial = static fn ($type): bool => strtolower(trim((string) $type)) === 'trial';
         $trialSubjectCorrection = $taughtSubjectChange
-            && $isTrial($studentClass->getAttribute('ClassType')) && $isTrial($mapped['ClassType'] ?? 'trial')
+            && $isTrial($studentClass->getAttribute('ClassType'))
+            && (!array_key_exists('ClassType', $mapped) || $isTrial($mapped['ClassType']))
             && max((int) $studentClass->getAttribute('SessionCount'), (int) ($mapped['SessionCount'] ?? 0)) <= 1;
         if ($taughtSubjectChange && !$trialSubjectCorrection) {
             $this->auditEditBlocked($studentClass, 'subject_change_requires_transfer', 422);
@@ -1961,7 +1962,8 @@ class StudentClassController extends Controller
             $previousRecurringSlots,
             $teacherEffectiveDate,
             $guardContractDates,
-            $dateOf
+            $dateOf,
+            $trialSubjectCorrection
         ) {
         // Enrollment & package writers acquire teacher/room locks in id order before StudentClass.
         if ($reservedTeachers) {

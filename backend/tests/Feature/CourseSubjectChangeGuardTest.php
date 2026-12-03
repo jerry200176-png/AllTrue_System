@@ -71,6 +71,9 @@ class CourseSubjectChangeGuardTest extends TestCase
         $this->withToken($token)->putJson("/api/v1/student-classes/{$course->ID}", ['subject' => 'Math'])
             ->assertStatus(422)->assertJsonPath('code', 'subject_change_requires_transfer');
         StudentClass::whereKey($course->ID)->update(['SessionCount' => 1, 'RemainingSessions' => 0]);
+        // A trial turned into a regular class type in the same save is not a typo fix either.
+        $this->withToken($token)->putJson("/api/v1/student-classes/{$course->ID}", ['subject' => 'Math', 'class_type' => 'one_on_one'])
+            ->assertStatus(422)->assertJsonPath('code', 'subject_change_requires_transfer');
 
         $this->withToken($token)->putJson("/api/v1/student-classes/{$course->ID}", ['subject' => 'Math'])->assertOk();
 
