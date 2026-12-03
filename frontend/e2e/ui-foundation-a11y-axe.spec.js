@@ -29,7 +29,7 @@ const BASELINE = {
   calendar: {},
   chat: { 'color-contrast': 1 },
   parent: {},
-  attendance: { 'color-contrast': 2 },
+  attendance: { 'color-contrast': 1 },
   profile: {},
   login: {},
   'attendance&role=teacher': { 'color-contrast': 2 },
