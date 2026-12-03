@@ -115,13 +115,9 @@ class InvoiceAmountReconciliationService
         }
         // A cycle that only starts a few days before its billing month (a renewal dated the day after the last lesson),
         // runs to the end of that month or of the contract, and has no lesson in those days is that month's bill: priced
-        // from held lessons like any other one. Only for a bill naming one course, and either nothing is paid yet or its
-        // first payment froze it as a month bill (MonthlyBillFreeze's snapshot), so a lesson held after that payment is
-        // still flagged; an older paid bill of this shape keeps its agreed total.
-        $unpaid = $netApplied === 0 && (string) ($invoice->getAttribute('Status') ?? '') === 'unpaid';
-        $frozenAsMonthBill = ((array) $invoice->getAttribute('billing_snapshot'))['source'] ?? null;
-        if ($hasCrossMonthServiceRange && $hasBillingMonth && ($unpaid || $frozenAsMonthBill === 'monthly_billable_sessions')
-            && $items->pluck('StudentClassID')->filter()->unique()->count() <= 1) {
+        // from held lessons like any other one, paid or not (a lesson held after a payment is flagged, as on every month
+        // bill). Only a bill of one line; a split or multi-course bill keeps its agreed total.
+        if ($hasCrossMonthServiceRange && $hasBillingMonth && $items->count() === 1) {
             [$spanStart, $spanEnd] = $this->monthlyBilling->serviceRangeForCourse($invoice, (int) $course->getKey());
             $monthStart = $billingPeriod . '-01';
             $monthEnd = date('Y-m-t', strtotime($monthStart));
