@@ -469,16 +469,20 @@
           <div v-if="detail.attachments?.length" class="detail-attachments">
             <strong>截圖／附件（{{ detail.attachments.length }}）</strong>
             <div class="attachment-grid">
-              <a
-                v-for="a in detail.attachments"
-                :key="a.id"
-                :href="a.url"
-                target="_blank"
-                rel="noopener noreferrer"
-                class="attachment-thumb-link"
-              >
-                <img :src="a.url" :alt="a.original_name || 'attachment'" class="attachment-thumb" loading="lazy" />
-              </a>
+              <Dialog v-for="(attachment, index) in detail.attachments" :key="attachment.id">
+                <DialogTrigger as-child>
+                  <button type="button" class="attachment-thumb-link" :aria-label="`查看附件 ${index + 1}：${attachment.original_name || '圖片'}`">
+                    <img :src="attachment.url" alt="" class="attachment-thumb" loading="lazy" />
+                  </button>
+                </DialogTrigger>
+                <DialogContent :show-close-button="false" :aria-describedby="undefined" class="tw:grid-rows-[auto_minmax(0,1fr)] tw:max-h-[calc(100dvh-env(safe-area-inset-top)-env(safe-area-inset-bottom)-2rem)] tw:sm:max-w-4xl tw:p-3">
+                  <div class="tw:flex tw:min-w-0 tw:items-center tw:justify-between tw:gap-3">
+                    <DialogTitle class="tw:min-w-0 tw:break-all tw:line-clamp-2">{{ attachment.original_name || `附件 ${index + 1}` }}</DialogTitle>
+                    <DialogClose as-child><Button type="button" variant="outline" :class="control.row">返回回報</Button></DialogClose>
+                  </div>
+                  <img :src="attachment.url" :alt="attachment.original_name || '回報附件圖片'" class="tw:block tw:min-h-0 tw:w-full tw:h-full tw:object-contain" />
+                </DialogContent>
+              </Dialog>
             </div>
           </div>
 
@@ -541,6 +545,9 @@
 
 <script setup>
 import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue';
+import { Button } from '../components/ui/button';
+import { control } from '../components/ui/page/tones.js';
+import { Dialog, DialogClose, DialogContent, DialogTitle, DialogTrigger } from '../components/ui/dialog';
 import AtPageHeader from '../components/design-system/AtPageHeader.vue';
 import AtButton from '../components/design-system/AtButton.vue';
 import AtEmpty from '../components/design-system/AtEmpty.vue';
@@ -1517,7 +1524,7 @@ function formatDate(iso) {
 .detail-attachments strong { display: block; margin-bottom: 8px; }
 .attachment-grid { display: flex; flex-wrap: wrap; gap: 10px; }
 .attachment-thumb-link {
-  display: block; width: 120px; height: 120px; border-radius: 8px; overflow: hidden;
+  display: block; padding: 0; cursor: pointer; width: 120px; height: 120px; border-radius: 8px; overflow: hidden;
   border: 1px solid var(--border); background: var(--ds-canvas-soft);
 }
 .attachment-thumb { width: 100%; height: 100%; object-fit: cover; }

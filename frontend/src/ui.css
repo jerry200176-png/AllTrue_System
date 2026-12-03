@@ -17,6 +17,7 @@
 @import "tw-animate-css";
 @source "./components/defineAsyncPage.js";
 @source "./components/ui";
+@source "./pages/BugReportsPage.vue";
 @source "./components/app-overlay";
 @source "./components/parent";
 @source "./pages/DirectorDashboard.vue";

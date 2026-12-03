@@ -74,6 +74,51 @@ async function expectNoOverflowAndReachableControls(page) {
 }
 
 test.describe('Bug reports clarity browser verification', () => {
+  for (const [model, width, height] of [['iPhone 17', 402, 874], ['iPhone 17e', 390, 844]]) {
+    test(`home-screen attachment preview returns to the same report on ${model}`, async ({ page, context }) => {
+      await page.setViewportSize({ width, height });
+      await page.addInitScript(() => Object.defineProperty(navigator, 'standalone', { value: true }));
+      const attachments = [
+        { id: 1, original_name: '橫向截圖.png', url: '/fixture-wide.svg' },
+        { id: 2, original_name: '回報內容'.repeat(20) + '.png', url: '/fixture-tall.svg' },
+      ];
+      await installMock(page, { ...detail, attachments });
+      await page.route('**/fixture-*.svg', route => {
+        const tall = route.request().url().includes('tall');
+        return route.fulfill({ contentType: 'image/svg+xml', body: `<svg xmlns="http://www.w3.org/2000/svg" width="${tall ? 700 : 1800}" height="${tall ? 1800 : 700}"><rect width="100%" height="100%" fill="steelblue"/></svg>` });
+      });
+      await page.goto('/bug-reports-pilot-mount.html?mode=normal');
+      await page.locator('.bug-item').first().click();
+      const draft = page.getByPlaceholder('輸入留言...');
+      await draft.fill('尚未送出的留言');
+      const url = page.url();
+      for (const [index, attachment] of attachments.entries()) {
+        const thumbnail = page.getByRole('button', { name: `查看附件 ${index + 1}：${attachment.original_name}` });
+        await thumbnail.click();
+        const preview = page.getByRole('dialog', { name: attachment.original_name });
+        const picture = preview.getByRole('img');
+        await expect.poll(() => picture.evaluate(el => el.naturalWidth)).toBeGreaterThan(0);
+        const back = preview.getByRole('button', { name: '返回回報' });
+        for (const element of [preview, picture, back]) {
+          const box = await element.boundingBox();
+          expect(box).toBeTruthy();
+          expect(box.x).toBeGreaterThanOrEqual(0);
+          expect(box.y).toBeGreaterThanOrEqual(0);
+          expect(box.x + box.width).toBeLessThanOrEqual(width + 1);
+          expect(box.y + box.height).toBeLessThanOrEqual(height + 1);
+        }
+        await expect.poll(async () => (await back.boundingBox()).height).toBeGreaterThanOrEqual(44);
+        await back.click();
+        await expect(preview).toHaveCount(0);
+        await expect(thumbnail).toBeFocused();
+        await expect(draft).toHaveValue('尚未送出的留言');
+        await expect(page).toHaveURL(url);
+        expect(context.pages()).toHaveLength(1);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      }
+    });
+  }
+
   test('staff open the referenced course without following external report URLs', async ({ page, baseURL }) => {
     const mock = { ...detail, client_info: '' };
     await installMock(page, mock);
