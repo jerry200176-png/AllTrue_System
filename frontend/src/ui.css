@@ -25,6 +25,7 @@
 @source "./pages/CourseManagement.vue";
 @source "./pages/StudentsList.vue";
 @source "./pages/SmartCalendar.vue";
+@source "./pages/AttendancePage.vue";
 @source "./components/SchoolNameInput.vue";
 @source "./components/CourseEditForm.vue";
 @source "./components/CourseEditStatus.vue";

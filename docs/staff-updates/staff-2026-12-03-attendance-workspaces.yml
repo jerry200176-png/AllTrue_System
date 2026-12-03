@@ -1,0 +1,16 @@
+updates:
+  - id: staff-2026-12-03-attendance-workspaces
+    published_at: "2026-12-03"
+    audiences:
+      - director
+      - teacher
+    importance: digest
+    title: 出缺勤頁首與摘要更新
+    summary: 主任可在頁首切換學生點名與老師打卡，學生點名頁可重新整理紀錄與待處理堂次。
+    items:
+      - category: improved
+        text: 今日點名與老師打卡的摘要支援系統字級，手機上每列顯示兩項。
+      - category: improved
+        text: 待點名區會顯示堂數，全選欄會標示已選幾堂，也能用空白鍵全選或取消。
+    source_refs:
+      - "changelog:2026-12-03:attendance-workspaces"

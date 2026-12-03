@@ -558,6 +558,14 @@ const CURRICULUM_TEMPLATES = [
 
 const PAGES = [
   {
+    key: 'attendance-workspace-header',
+    url: '/pilot-mount.html?page=attendance',
+    names: ['出缺勤管理'],
+    rows: [],
+    touch: ['[data-guide="attendance-header"] button'],
+    mock: page => installApiMocks(page, 'normal', 'attendance'),
+  },
+  {
     key: 'calendar-toolbar',
     url: '/pilot-mount.html?page=calendar',
     names: ['測試老師'],

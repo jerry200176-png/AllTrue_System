@@ -1460,27 +1460,72 @@ test.describe('UI foundation — real Vue page evidence', () => {
     await expect(page.locator('.status-tag.suspended')).toContainText('停用');
   });
 
+  for (const width of [390, 1280]) {
+    test(`attendance workspace header and daily summaries @${width}`, async ({ page }) => {
+      await page.clock.setFixedTime(new Date('2026-09-14T10:00:00+08:00'));
+      await openPilot(page, { pageName: 'attendance', mode: 'normal', viewport: { width, height: 800 } });
+      const header = page.getByRole('banner');
+      await expect(header.getByRole('heading', { name: '出缺勤管理' })).toBeVisible();
+      const student = page.getByRole('tabpanel', { name: '學生點名' });
+      await student.locator('.att-secondary-summary > summary').first().click();
+      const stats = student.locator('[data-slot="stat-strip"]');
+      await expect(stats.locator('dt')).toHaveText(['已點名', '到班', '遲到', '缺席／請假']);
+      await page.waitForLoadState('networkidle');
+      await expect(header).toHaveScreenshot(`attendance-header-${width}.png`, { maxDiffPixelRatio: 0.001 });
+      await expect(stats).toHaveScreenshot(`attendance-stats-${width}.png`, { maxDiffPixelRatio: 0.001 });
+      const studentA11y = await new AxeBuilder({ page }).include('[data-guide="attendance-header"]').include('[data-slot="stat-strip"]').analyze();
+      expect(studentA11y.violations).toEqual([]);
+      await header.getByRole('tab', { name: '學生點名' }).press('End');
+      const staff = page.getByRole('tabpanel', { name: '老師打卡' });
+      await expect(staff).toBeVisible();
+      await page.waitForLoadState('networkidle');
+      await expect(header.getByRole('button', { name: '重新整理' })).toHaveCount(0);
+      await staff.locator('.att-secondary-summary > summary').first().click();
+      const accessibility = await new AxeBuilder({ page }).include('[data-guide="attendance-header"]').include('[data-slot="stat-strip"]').analyze();
+      expect(accessibility.violations).toEqual([]);
+      await header.getByRole('tab', { name: '老師打卡' }).press('Home');
+      await expect(student).toBeVisible();
+    });
+  }
+
+  test('teacher attendance opens the student workspace directly', async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 800 });
+    const teacherReads = [];
+    page.on('request', r => { if (new URL(r.url()).pathname.includes('/teacher-attendance')) teacherReads.push(r.url()); });
+    await installApiMocks(page, 'normal', 'attendance');
+    await page.goto('/pilot-mount.html?page=attendance&role=teacher');
+    await expect(page.getByRole('region', { name: '學生點名', exact: true })).toBeVisible();
+    await expect(page.getByRole('tab', { name: '老師打卡' })).toHaveCount(0);
+    await page.getByRole('button', { name: '重新整理', exact: true }).first().click();
+    await page.waitForLoadState('networkidle');
+    expect(teacherReads).toEqual([]);
+  });
+
   test('director attendance keeps the action queue ahead of secondary context', async ({ page }) => {
     await openPilot(page, { pageName: 'attendance', mode: 'empty', viewport: { width: 1440, height: 900 } });
 
-    const studentTab = page.locator('#attendance-tab-student');
-    const teacherTab = page.locator('#attendance-tab-teacher');
+    const studentTab = page.getByRole('tab', { name: '學生點名' });
+    const teacherTab = page.getByRole('tab', { name: '老師打卡' });
+    const studentPanel = page.getByRole('tabpanel', { name: '學生點名' });
     await expect(studentTab).toHaveAttribute('aria-selected', 'true');
-    await expect(studentTab).toHaveAttribute('aria-controls', 'attendance-student-panel');
-    await expect(page.locator('#attendance-student-panel')).toHaveAttribute('aria-labelledby', 'attendance-tab-student');
-    await expect(page.locator('#attendance-student-panel')).toHaveAttribute('tabindex', '0');
+    await expect(studentTab).toHaveAttribute('aria-controls', await studentPanel.getAttribute('id'));
+    await expect(studentPanel).toHaveAttribute('aria-labelledby', await studentTab.getAttribute('id'));
+    await expect(studentPanel).toHaveAttribute('tabindex', '0');
     await expect(page.getByText('今日待點名堂次', { exact: true })).toBeVisible();
-    await expect(page.locator('#attendance-student-panel > .att-secondary-summary')).not.toHaveAttribute('open', '');
+    await expect(studentPanel.locator(':scope > .att-secondary-summary')).not.toHaveAttribute('open', '');
 
-    await teacherTab.click();
+    await studentTab.focus();
+    await studentTab.press('ArrowRight');
+    await expect(teacherTab).toBeFocused();
+    const teacherPanel = page.getByRole('tabpanel', { name: '老師打卡' });
     await expect(teacherTab).toHaveAttribute('aria-selected', 'true');
-    await expect(teacherTab).toHaveAttribute('aria-controls', 'attendance-teacher-panel');
-    await expect(page.locator('#attendance-teacher-panel')).toHaveAttribute('aria-labelledby', 'attendance-tab-teacher');
-    await expect(page.locator('#attendance-teacher-panel')).toHaveAttribute('tabindex', '0');
+    await expect(teacherTab).toHaveAttribute('aria-controls', await teacherPanel.getAttribute('id'));
+    await expect(teacherPanel).toHaveAttribute('aria-labelledby', await teacherTab.getAttribute('id'));
+    await expect(teacherPanel).toHaveAttribute('tabindex', '0');
     await expect(page.getByRole('heading', { name: '先處理課表異常', exact: true })).toBeVisible();
     await expect(page.getByText('課表異常待處理', { exact: true })).toBeVisible();
-    await expect(page.locator('#attendance-teacher-panel > .att-secondary-summary')).toHaveCount(3);
-    await expect(page.locator('#attendance-teacher-panel > .att-secondary-summary').first()).not.toHaveAttribute('open', '');
+    await expect(teacherPanel.locator(':scope > .att-secondary-summary')).toHaveCount(3);
+    await expect(teacherPanel.locator(':scope > .att-secondary-summary').first()).not.toHaveAttribute('open', '');
   });
 
   test('dual-capability staff keeps one identity while switching scoped work context', async ({ page }) => {

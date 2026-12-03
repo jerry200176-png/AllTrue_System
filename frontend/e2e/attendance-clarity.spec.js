@@ -2,6 +2,7 @@
 import { test, expect } from '@playwright/test';
 import { isFontCdn } from './fixtures/fontCdn.js';
 import path from 'node:path';
+import AxeBuilder from '@axe-core/playwright';
 
 const outDir = process.env.UI_FOUNDATION_SHOT_DIR || '/tmp/alltrue-attendance-after-20260909';
 const beforeOnly = process.env.UI_CAPTURE_BEFORE === '1';
@@ -117,7 +118,7 @@ test.describe('Attendance clarity — real Director workflow', () => {
     test(`normal dense action queue @${viewport.name}`, async ({ page }) => {
       const diagnostics = await openAttendance(page, 'dense', viewport);
       await expect(page.getByRole('heading', { name: '出缺勤管理' })).toBeVisible();
-      await expect(page.getByText('今日待點名堂次', { exact: true })).toBeVisible();
+      await expect(page.getByRole('heading', { name: '今日待點名堂次（5）', exact: true })).toBeVisible();
       await expect(page.getByRole('tab', { name: /學生點名/ })).toHaveAttribute('aria-selected', 'true');
       await expect(page.locator('.att-page .att-cards > .att-card:visible, .att-page .att-desktop-only tbody tr:visible')).toHaveCount(5);
       await expectTouchTargets(page);
@@ -129,6 +130,64 @@ test.describe('Attendance clarity — real Director workflow', () => {
       }
     });
   }
+
+  for (const width of [390, 1280]) {
+    test(`queue selection preserves mixed state and keyboard selection @${width}`, async ({ page }) => {
+      const diagnostics = await openAttendance(page, 'dense', { width, height: 800 });
+      const queue = page.getByRole('region', { name: '今日待點名堂次（5）' });
+      const bar = queue.getByRole('toolbar', { name: '待點名堂次勾選' });
+      const all = bar.getByRole('checkbox', { name: '全選' });
+      const rows = queue.getByRole('checkbox', { name: /的點名堂次/ });
+      await expect(rows).toHaveCount(5);
+      await rows.first().check();
+      await expect(all).toBeChecked({ indeterminate: true });
+      await all.focus();
+      await all.press('Space');
+      await expect(all).toBeChecked();
+      await expect(bar.getByRole('status')).toHaveText('已選 5 堂');
+      const a11y = await new AxeBuilder({ page }).include('[data-slot="selection-bar"]').analyze();
+      expect(a11y.violations).toEqual([]);
+      await page.waitForLoadState('networkidle');
+      await all.blur();
+      await expect(bar).toHaveScreenshot(`attendance-selection-${width}.png`);
+      await all.press('Space');
+      await expect(all).not.toBeChecked();
+      await expect(bar.getByRole('status')).toBeEmpty();
+      expect(diagnostics.mutations).toEqual([]);
+    });
+  }
+
+  for (const [width, height] of [[402, 874], [390, 844], [700, 800], [768, 1024]]) {
+    test(`selected batch action stays in the portrait viewport while scrolling @${width}`, async ({ page }) => {
+      await openAttendance(page, 'dense', { width, height });
+      await page.getByRole('checkbox', { name: '全選', exact: true }).check();
+      const action = page.locator('.att-sticky-batch').getByRole('button');
+      const position = () => action.boundingBox();
+      const before = await position();
+      await page.evaluate(() => window.scrollBy(0, 430));
+      await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(0);
+      const after = await position();
+      expect(Math.abs(after.y - before.y)).toBeLessThanOrEqual(1);
+      expect(after.y).toBeGreaterThanOrEqual(0);
+      expect(after.y + after.height).toBeLessThanOrEqual(height);
+      await expectNoOverflow(page);
+    });
+  }
+
+  test('manual entry can select the last search result below the queue card', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await installAttendanceMocks(page, 'empty');
+    await page.route('**/api/v1/students?**', route => route.fulfill({ json: {
+      data: Array.from({ length: 8 }, (_, i) => ({ id: i + 1, name: `測試學生${i + 1}` })),
+    } }));
+    await page.goto('/pilot-mount.html?page=attendance');
+    await page.getByText('+ 手動登記', { exact: true }).click();
+    await page.getByRole('tab', { name: '系統外人員' }).click();
+    const input = page.locator('#att-man-student');
+    await input.fill('測試學生');
+    await page.getByText('測試學生8（學生）', { exact: true }).click();
+    await expect(input).toHaveAttribute('placeholder', '測試學生8（學生）');
+  });
 
   test('empty state exposes the next action', async ({ page }) => {
     const diagnostics = await openAttendance(page, 'empty', viewports[0]);
