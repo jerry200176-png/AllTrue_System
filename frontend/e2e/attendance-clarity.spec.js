@@ -157,6 +157,23 @@ test.describe('Attendance clarity — real Director workflow', () => {
     });
   }
 
+  for (const [width, height] of [[402, 874], [390, 844], [700, 800], [768, 1024]]) {
+    test(`selected batch action stays in the portrait viewport while scrolling @${width}`, async ({ page }) => {
+      await openAttendance(page, 'dense', { width, height });
+      await page.getByRole('checkbox', { name: '全選', exact: true }).check();
+      const action = page.locator('.att-sticky-batch').getByRole('button');
+      const position = () => action.boundingBox();
+      const before = await position();
+      await page.evaluate(() => window.scrollBy(0, 430));
+      await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(0);
+      const after = await position();
+      expect(Math.abs(after.y - before.y)).toBeLessThanOrEqual(1);
+      expect(after.y).toBeGreaterThanOrEqual(0);
+      expect(after.y + after.height).toBeLessThanOrEqual(height);
+      await expectNoOverflow(page);
+    });
+  }
+
   test('empty state exposes the next action', async ({ page }) => {
     const diagnostics = await openAttendance(page, 'empty', viewports[0]);
     await expect(page.getByText('今日待點名堂次已全部完成', { exact: true })).toBeVisible();

@@ -403,11 +403,6 @@
           </div>
         </div>
 
-        <!-- Sticky batch bar (mobile) -->
-        <div v-if="selection.count > 0" class="att-sticky-batch att-mobile-only">
-          <span>已選 {{ selection.count }} 堂</span>
-          <AtSubmitButton size="sm" :action="batchMarkAllPresent" pending-text="送出中…" success-text="已到班">全部到班</AtSubmitButton>
-        </div>
       </template>
 
       <div v-if="!pendingLoading && sessionStatusRows.length" class="att-status-summary">
@@ -629,6 +624,12 @@
         <p v-if="manualMsg" class="att-msg" :class="manualMsgType">{{ manualMsg }}</p>
       </details>
     </SectionCard>
+
+    <!-- Sticky batch bar (mobile) -->
+    <div v-if="(isTeacher || branchId) && !pendingLoading && pendingSessions.length && selection.count > 0" class="att-sticky-batch att-mobile-only">
+      <span>已選 {{ selection.count }} 堂</span>
+      <AtSubmitButton size="sm" :action="batchMarkAllPresent" pending-text="送出中…" success-text="已到班">全部到班</AtSubmitButton>
+    </div>
 
     <!-- Records (today / last 7 days / selected date) -->
     <div class="card att-records-card">
