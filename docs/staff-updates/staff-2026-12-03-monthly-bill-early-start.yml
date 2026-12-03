@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-12-03-monthly-bill-early-start
+    published_at: "2026-12-03"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 月結帳單照實際堂數收費
+    summary: 起算日在上個月底但當時沒排課的月結帳單，改照實際上課堂數計算。
+    items:
+      - category: fixed
+        text: 未收款的這類帳單，金額不再停在預排金額，繳費單也會列出單價與堂數。
+    source_refs:
+      - "changelog:2026-12-03:monthly-bill-early-start"

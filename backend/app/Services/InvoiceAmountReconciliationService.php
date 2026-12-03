@@ -113,6 +113,19 @@ class InvoiceAmountReconciliationService
                 && $spanEnd <= substr((string) $course->EndDate, 0, 10)
                 && substr($spanStart, 0, 7) !== substr($spanEnd, 0, 7);
         }
+        // A cycle that only starts a few days before its billing month (a renewal dated the day after the last lesson),
+        // runs to the end of that month or of the contract, and has no lesson in those days is that month's bill: priced
+        // from held lessons like any other one, paid or not (a lesson held after a payment is flagged, as on every month
+        // bill). Only a bill of one line; a split or multi-course bill keeps its agreed total.
+        if ($hasCrossMonthServiceRange && $hasBillingMonth && $items->count() === 1) {
+            [$spanStart, $spanEnd] = $this->monthlyBilling->serviceRangeForCourse($invoice, (int) $course->getKey());
+            $monthStart = $billingPeriod . '-01';
+            $monthEnd = date('Y-m-t', strtotime($monthStart));
+            $startsDaysEarly = $spanStart !== null && $spanEnd !== null && $spanStart < $monthStart
+                && $spanStart >= date('Y-m-d', strtotime($monthStart . ' -7 days'))
+                && $spanEnd <= $monthEnd && $spanEnd >= min($monthEnd, substr((string) $course->EndDate, 0, 10));
+            $hasCrossMonthServiceRange = !$startsDaysEarly || $this->monthlyBilling->hasLessonBefore($course, $spanStart, $monthStart);
+        }
 
         if (
             $course
