@@ -1,0 +1,16 @@
+updates:
+  - id: staff-2026-12-03-attendance-session-actions
+    published_at: "2026-12-03"
+    audiences:
+      - director
+      - teacher
+    importance: digest
+    title: 手機直向逐堂點名
+    summary: 在待點名清單選擇到班、遲到、請假或缺席，再按確認送出。
+    items:
+      - category: improved
+        text: 每堂課的狀態按鈕與回報、確認分行排列，放大字級也能操作。
+      - category: improved
+        text: 出缺勤紀錄會在手機分列顯示，直向即可查看各欄位與修改狀態。
+    source_refs:
+      - "changelog:2026-12-03:attendance-session-actions"

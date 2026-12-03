@@ -11,7 +11,7 @@ describe('row actions density', () => {
     expect(attendance).toContain('isStatusChosen(s.class_session_id, opt.value)');
     expect(attendance).toContain('pendingMarkTouched');
     expect(attendance).not.toMatch(/active: pendingMarkStatus\[/);
-    expect(attendance).toMatch(/\.att-ops-stack \{ flex-direction: row/);
+    expect(attendance).toContain('tw:flex tw:flex-row tw:flex-nowrap tw:justify-end');
   });
   it('notifications: one primary action, rest in menu, no duplicated summary', () => {
     expect(notifications).not.toContain('>前往處理</AtButton>');
