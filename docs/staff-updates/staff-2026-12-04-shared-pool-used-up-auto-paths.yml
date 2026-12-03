@@ -1,0 +1,16 @@
+updates:
+  - id: staff-2026-12-04-shared-pool-used-up-auto-paths
+    published_at: "2026-12-04"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 共用堂數用完後刷卡不再自動扣堂
+    summary: 共用方案堂數用完後，刷卡只記錄到班，評量核准也不會自動點名，要先續課。
+    items:
+      - category: improved
+        text: 堂數用完時學生刷卡會記成自修到班，續課後請用「自修轉到班」補點名。
+      - category: improved
+        text: 核准學習評量不會再把堂數用完的那一堂自動改成已上。
+    source_refs:
+      - "changelog:2026-12-04:shared-pool-used-up-auto-paths"

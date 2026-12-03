@@ -832,6 +832,10 @@ class AttendanceController extends Controller
                 if (TeachingCampus::effectiveCampusId($studentClass, (int) $student->CampusID) !== $campusId) {
                     throw new \InvalidArgumentException('課程上課分校已變更，無法完成簽到。');
                 }
+                // Founder 2026-12-03: a used-up shared lesson plan takes no new lesson (course lock, then package).
+                if ($refusal = app(SharedPackagePlanningService::class)->usedUpRefusal((int) $studentClass->PackageID, (int) $matchedSession->id)) {
+                    throw new \InvalidArgumentException($refusal);
+                }
                 $matchedSessionId = $matchedSession->id;
                 $matchedSession = ClassSession::query()->where('StudentClassID', $studentClass->ID)
                     ->where('id', $matchedSessionId)->lockForUpdate()->first();

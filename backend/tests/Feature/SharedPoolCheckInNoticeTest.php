@@ -61,6 +61,11 @@ class SharedPoolCheckInNoticeTest extends TestCase
             ->assertStatus(422)->assertJsonPath('code', 'package_used_up');
         $this->assertSame('scheduled', $third->fresh()->Status);
         $this->assertSame(-2, (int) DB::table('package_session_ledger')->where('package_id', $pkgId)->sum('delta'));
+        // Approving the lesson's evaluation takes no lesson either: it stays unmarked until the renewal.
+        \App\Services\ApprovalSessionSyncService::syncOnApprove(
+            (new \App\Models\LearningRecord())->forceFill(['ClassSessionID' => $third->id, 'TeacherID' => $teacher->id]), $math->fresh(), (int) $user->id);
+        $this->assertSame('scheduled', $third->fresh()->Status);
+        $this->assertSame(-2, (int) DB::table('package_session_ledger')->where('package_id', $pkgId)->sum('delta'));
         // A status that takes no lesson (absent) still goes through.
         $checkIn($english, '16:00', 'absent')[1]->assertCreated();
 

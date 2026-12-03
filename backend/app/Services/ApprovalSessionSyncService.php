@@ -23,6 +23,7 @@ class ApprovalSessionSyncService
      * 3. SessionDate > today → skip（未來堂次不預扣）
      * 4. 已有 active + SessionDeducted SignIn → idempotent skip
      * 5. 已有 active 但不可扣堂的 SignIn（如缺席）→ skip，不再新增第二筆（#4931）
+     * 6. 共用方案堂數已用完、且這堂還沒扣過 → skip（先續課，Founder 2026-12-03）
      */
     public static function syncOnApprove(LearningRecord $lr, StudentClass $sc, int $approvedByUserId): void
     {
@@ -52,6 +53,13 @@ class ApprovalSessionSyncService
                 $cs->Status = 'attended';
                 $cs->save();
             }
+            return;
+        }
+
+        // 6. Founder 2026-12-03: a used-up shared lesson plan takes no new lesson; the lesson waits for the renewal.
+        //    Lesson, course, then package: the calendar status change's lock order.
+        if ((int) $sc->PackageID > 0 && StudentClass::query()->whereKey($sc->getKey())->lockForUpdate()->exists()
+            && app(\App\Services\SharedPackagePlanningService::class)->usedUpRefusal((int) $sc->PackageID, (int) $cs->id) !== null) {
             return;
         }
 

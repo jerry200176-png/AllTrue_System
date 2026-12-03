@@ -76,7 +76,9 @@ class StudentPresenceBackfillService
                 || (int) $sc->Stop !== 0
                 || TeachingCampus::effectiveCampusId($sc, (int) $student->CampusID) !== $campusId
                 || strtolower((string) $session->Status) !== SessionStatus::SCHEDULED
-                || StudentSignIn::query()->where('ClassSessionID', $session->id)->lockForUpdate()->exists()) {
+                || StudentSignIn::query()->where('ClassSessionID', $session->id)->lockForUpdate()->exists()
+                // Founder 2026-12-03: a used-up shared lesson plan takes no new lesson.
+                || app(\App\Services\SharedPackagePlanningService::class)->usedUpRefusal((int) $sc->PackageID, (int) $session->id) !== null) {
                 Log::info('presence_window_skip_changed_after_candidate', [
                     'class_session_id' => $candidate->id,
                     'student_id'       => $student->id,
