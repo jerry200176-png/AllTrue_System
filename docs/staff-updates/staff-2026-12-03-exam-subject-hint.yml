@@ -9,6 +9,6 @@ updates:
     summary: 登分表多一行說明：少了科目時，主任可在該場段考的「編輯」裡加。
     items:
       - category: improved
-        text: 登分表會提示怎麼加科目。主任在該場段考的「更多操作 › 編輯」按「加科目」，每場最多 20 科。
+        text: 登分表會提示怎麼加科目。主任在該場段考的「更多操作 › 編輯」按「加科目」，每場最多二十科。
     source_refs:
       - "changelog:2026-12-03:exam-subject-hint"
