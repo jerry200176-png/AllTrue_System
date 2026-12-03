@@ -189,6 +189,77 @@ test.describe('Attendance clarity — real Director workflow', () => {
     await expect(input).toHaveAttribute('placeholder', '測試學生8（學生）');
   });
 
+  for (const [width, height] of [[390, 844], [402, 874], [1280, 900]]) {
+    test(`individual attendance actions remain reachable at large text @${width}`, async ({ page }) => {
+      await page.addInitScript(() => {
+        localStorage.setItem('alltrue_text_size', 'large');
+        document.documentElement.dataset.textSize = 'large';
+      });
+      const diagnostics = await openAttendance(page, 'normal', { width, height });
+      const controls = page.getByRole('group', { name: '測試學生甲點名狀態' });
+      await expect(controls).toBeVisible();
+      const labels = ['到班', '遲到', '請假', '缺席'];
+      await expect(controls.getByRole('button')).toHaveText(labels);
+      await expect(controls.locator('[aria-pressed="true"]')).toHaveCount(0);
+      for (const label of labels) {
+        const button = controls.getByRole('button', { name: label, exact: true });
+        await button.click();
+        await expect(controls.locator('[aria-pressed="true"]')).toHaveText(label);
+        const box = await button.boundingBox();
+        expect(box.width).toBeGreaterThanOrEqual(44);
+        expect(box.height).toBeGreaterThanOrEqual(44);
+        expect(box.x).toBeGreaterThanOrEqual(0);
+        expect(box.x + box.width).toBeLessThanOrEqual(width + 1);
+      }
+      await expect(page.getByRole('button', { name: '回報出入', exact: true })).toBeVisible();
+      await expect(controls).toHaveScreenshot(`attendance-status-${width}.png`, { animations: 'disabled', maxDiffPixels: 10 });
+      const a11y = await new AxeBuilder({ page }).include('[role="group"][aria-label$="點名狀態"]').analyze();
+      expect(a11y.violations).toEqual([]);
+      expect(diagnostics.mutations).toEqual([]);
+      await expectNoOverflow(page);
+    });
+  }
+
+  for (const [width, height, role] of [[390, 844, 'teacher'], [402, 874, 'director'], [1280, 900, 'director']]) {
+    test(`attendance history shows every field and permitted action in portrait @${width}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await page.clock.setFixedTime(new Date('2026-09-14T10:00:00+08:00'));
+      const diagnostics = await installAttendanceMocks(page, 'empty');
+      const attendance = {
+        id: 42, person_name: longSession.student_name, subject_name: 'InternationalMathematicsProgramme'.repeat(2), teacher_name: '林老師',
+        campus_name: '測試分校', SignInDT: '2026-09-14 09:00:00', SignOutDT: '2026-09-14 10:00:00',
+        Status: 'present', status_label: '到班', record_source: 'manual', recorded_by_name: '測試登記人',
+      };
+      await page.route('**/api/v1/attendance?**', route => route.fulfill({ json: { data: [attendance] } }));
+      await page.goto(`/pilot-mount.html?page=attendance&role=${role}`);
+      if (width < 768) await page.locator('html').evaluate(el => { el.dataset.textSize = 'large'; });
+      const section = page.getByRole('region', { name: '出缺勤紀錄' });
+      const row = section.getByRole('row').filter({ hasText: attendance.person_name });
+      await expect(row.getByRole('cell')).toHaveCount(9);
+      await row.scrollIntoViewIfNeeded();
+      for (const cell of await row.getByRole('cell').all()) {
+        const box = await cell.boundingBox();
+        expect(box.x).toBeGreaterThanOrEqual(0);
+        expect(box.x + box.width).toBeLessThanOrEqual(width + 1);
+        expect(await cell.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+      }
+      await expect(row.getByRole('button', { name: '刪除此記錄' })).toHaveCount(role === 'director' ? 1 : 0);
+      await row.getByRole('button', { name: '修改' }).click();
+      await row.getByLabel(`${attendance.person_name} 點名狀態`).selectOption('late');
+      await row.getByRole('button', { name: '取消' }).click();
+      await expect(row).toContainText('到班');
+      const filter = section.getByLabel('依出缺勤狀態篩選');
+      await filter.selectOption('absent');
+      await expect(section.getByText('今日尚無出缺勤紀錄')).toBeVisible();
+      await filter.selectOption('');
+      await expect(row).toBeVisible();
+      const a11y = await new AxeBuilder({ page }).include('[data-guide="attendance-records"]').analyze();
+      expect(a11y.violations).toEqual([]);
+      await expectNoOverflow(page);
+      expect(diagnostics.mutations).toEqual([]);
+    });
+  }
+
   test('empty state exposes the next action', async ({ page }) => {
     const diagnostics = await openAttendance(page, 'empty', viewports[0]);
     await expect(page.getByText('今日待點名堂次已全部完成', { exact: true })).toBeVisible();

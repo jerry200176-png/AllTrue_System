@@ -299,36 +299,37 @@
                 <td>{{ s.subject_name || '—' }}</td>
                 <td>{{ s.teacher_name || '—' }}</td>
                 <td>
-                  <div class="att-status-group">
-                    <button
+                  <div role="group" :aria-label="(s.student_name || '學生') + '點名狀態'" class="tw:flex tw:flex-wrap tw:gap-1">
+                    <Button
                       v-for="opt in statusOptions" :key="opt.value"
                       type="button"
                       :aria-pressed="isStatusChosen(s.class_session_id, opt.value)"
-                      :class="['att-status-btn', `att-st-${opt.value}`, { active: isStatusChosen(s.class_session_id, opt.value) }]"
+                      :variant="isStatusChosen(s.class_session_id, opt.value) ? 'default' : 'outline'"
+                      class="tw:h-11 tw:min-w-11 tw:px-2 tw:text-tpl-caption"
                       @click="setStatus(s.class_session_id, opt.value)"
-                    >{{ opt.short }}</button>
+                    >{{ opt.label }}</Button>
                   </div>
                 </td>
                 <td style="text-align:right">
-                  <div class="att-ops-stack">
-                    <button
-                      class="primary small"
+                  <div class="tw:flex tw:flex-row tw:flex-nowrap tw:justify-end tw:gap-1">
+                    <Button
+                      :class="control.row"
                       type="button"
                       :disabled="pendingMarkSubmitting[s.class_session_id]"
                       @click="submitPendingMark(s)"
                     >
                       {{ pendingMarkSubmitting[s.class_session_id] ? '送出中…' : '點名' }}
-                    </button>
-                    <button
-                      class="att-report-btn"
-                      :class="{ 'att-report-btn-active': !!getSessionDiscrepancy(s.class_session_id) }"
+                    </Button>
+                    <Button
+                      class="tw:size-11 tw:p-0"
+                      :variant="getSessionDiscrepancy(s.class_session_id) ? 'secondary' : 'outline'"
                       type="button"
                       @click="openReportModalForSession(s)"
                       :title="getSessionDiscrepancy(s.class_session_id) ? '已回報 — 點此查看' : '回報出入：課表與實際不符？點此回報'"
                       :aria-label="getSessionDiscrepancy(s.class_session_id) ? '已回報，查看出入回報' : '回報出入'"
                     >
-                      <span class="material-symbols-outlined" aria-hidden="true">flag</span>
-                    </button>
+                      <Flag aria-hidden="true" />
+                    </Button>
                   </div>
                 </td>
               </tr>
@@ -370,34 +371,35 @@
                 </div>
               </div>
             </div>
-            <div class="att-card-actions">
-              <div class="att-status-group att-status-group-mobile">
-                <button
+            <div class="tw:mt-3 tw:grid tw:gap-2">
+              <div role="group" :aria-label="(s.student_name || '學生') + '點名狀態'" class="tw:grid tw:grid-cols-4 tw:gap-2">
+                <Button
                   v-for="opt in statusOptions" :key="opt.value"
                   type="button"
                   :aria-pressed="isStatusChosen(s.class_session_id, opt.value)"
-                  :class="['att-status-btn', `att-st-${opt.value}`, { active: isStatusChosen(s.class_session_id, opt.value) }]"
+                  :variant="isStatusChosen(s.class_session_id, opt.value) ? 'default' : 'outline'"
+                  class="tw:h-11 tw:min-w-11 tw:px-2 tw:text-tpl-caption"
                   @click="setStatus(s.class_session_id, opt.value)"
-                >{{ opt.label }}</button>
+                >{{ opt.label }}</Button>
               </div>
-              <div class="att-card-cta-row">
-                <button
-                  class="att-report-btn att-report-btn-mobile"
-                  :class="{ 'att-report-btn-active': !!getSessionDiscrepancy(s.class_session_id) }"
+              <div class="tw:flex tw:flex-wrap tw:justify-end tw:gap-2">
+                <Button
+                  :class="control.row"
+                  :variant="getSessionDiscrepancy(s.class_session_id) ? 'secondary' : 'outline'"
                   type="button"
                   @click="openReportModalForSession(s)"
                 >
-                  <span class="material-symbols-outlined" aria-hidden="true">flag</span>
+                  <Flag aria-hidden="true" />
                   <span>{{ getSessionDiscrepancy(s.class_session_id) ? '已回報' : '回報出入' }}</span>
-                </button>
-                <button
-                  class="primary small att-card-submit"
+                </Button>
+                <Button
+                  :class="control.row"
                   type="button"
                   :disabled="pendingMarkSubmitting[s.class_session_id]"
                   @click="submitPendingMark(s)"
                 >
-                  {{ pendingMarkSubmitting[s.class_session_id] ? '…' : '確認' }}
-                </button>
+                  {{ pendingMarkSubmitting[s.class_session_id] ? '送出中…' : '確認' }}
+                </Button>
               </div>
             </div>
           </div>
@@ -632,165 +634,157 @@
     </div>
 
     <!-- Records (today / last 7 days / selected date) -->
-    <div class="card att-records-card">
-      <div class="att-records-header">
-        <div class="att-section-title">
-          出缺勤紀錄
-          <span v-if="!isTeacher && recordsMode === 'week'" class="att-records-date-badge">最近 7 天</span>
-          <span v-else-if="recordsDate !== localTodayYmd()" class="att-records-date-badge">{{ recordsDate }}</span>
-        </div>
-        <div class="att-records-controls">
-          <!-- Admin/Director: today by default, with recent 7 days for review. -->
-          <template v-if="!isTeacher">
-            <div class="att-mode-toggle">
-              <button
-                :class="['att-mode-btn', { active: recordsMode === 'day' }]"
-                type="button"
-                @click="recordsMode = 'day'; recordsDate = localTodayYmd(); fetchRecords()"
-              >今天</button>
-              <button
-                :class="['att-mode-btn', { active: recordsMode === 'week' }]"
-                type="button"
-                @click="recordsMode = 'week'; recordsDate = localTodayYmd(); fetchRecords()"
-              >最近 7 天</button>
-            </div>
-            <input
-              v-if="recordsMode === 'day'"
-              v-model="recordsDate"
-              type="date"
-              :max="localTodayYmd()"
-              class="att-date-input"
-              aria-label="查詢出缺勤日期"
-              @change="fetchRecords"
-              title="查詢指定日期的出缺勤紀錄"
-            />
-          </template>
+    <SectionCard title="出缺勤紀錄" data-guide="attendance-records">
+      <template #actions>
+        <span v-if="!isTeacher && recordsMode === 'week'" class="tw:text-tpl-caption tw:text-tpl-secondary">最近 7 天</span>
+        <span v-else-if="recordsDate !== localTodayYmd()" class="tw:text-tpl-caption tw:text-tpl-secondary">{{ recordsDate }}</span>
+      </template>
+      <div class="tw:grid tw:gap-2 tw:px-4 tw:pb-4 tw:md:flex tw:md:flex-wrap tw:md:items-center tw:md:px-5">
+        <!-- Admin/Director: today by default, with recent 7 days for review. -->
+        <template v-if="!isTeacher">
+          <div class="tw:flex tw:flex-wrap tw:gap-2" role="group" aria-label="紀錄日期範圍">
+            <Button
+              :class="control.row"
+              :aria-pressed="recordsMode === 'day'"
+              :variant="recordsMode === 'day' ? 'default' : 'outline'"
+              type="button"
+              @click="recordsMode = 'day'; recordsDate = localTodayYmd(); fetchRecords()"
+            >今天</Button>
+            <Button
+              :class="control.row"
+              :aria-pressed="recordsMode === 'week'"
+              :variant="recordsMode === 'week' ? 'default' : 'outline'"
+              type="button"
+              @click="recordsMode = 'week'; recordsDate = localTodayYmd(); fetchRecords()"
+            >最近 7 天</Button>
+          </div>
           <input
-            v-else
+            v-if="recordsMode === 'day'"
             v-model="recordsDate"
             type="date"
             :max="localTodayYmd()"
-            class="att-date-input"
+            class="tw:min-w-0 tw:w-full tw:md:w-auto tw:text-tpl-body"
             aria-label="查詢出缺勤日期"
             @change="fetchRecords"
             title="查詢指定日期的出缺勤紀錄"
           />
-          <input v-model="searchName" type="text" placeholder="搜尋姓名…" aria-label="搜尋學生姓名" class="att-search-input" />
-          <select v-model="filterStatus" aria-label="依出缺勤狀態篩選" class="att-filter-select">
-            <option value="">全部</option>
-            <option value="present">到班</option>
-            <option value="late">遲到</option>
-            <option value="leave">請假</option>
-            <option value="absent">缺席</option>
-            <option value="self_study">自修</option>
-          </select>
-        </div>
+        </template>
+        <input
+          v-else
+          v-model="recordsDate"
+          type="date"
+          :max="localTodayYmd()"
+          class="tw:min-w-0 tw:w-full tw:md:w-auto tw:text-tpl-body"
+          aria-label="查詢出缺勤日期"
+          @change="fetchRecords"
+          title="查詢指定日期的出缺勤紀錄"
+        />
+        <input v-model="searchName" type="text" placeholder="搜尋姓名…" aria-label="搜尋學生姓名" class="tw:min-w-0 tw:w-full tw:md:w-40 tw:text-tpl-body" />
+        <select v-model="filterStatus" aria-label="依出缺勤狀態篩選" class="tw:min-w-0 tw:w-full tw:md:w-auto tw:text-tpl-body">
+          <option value="">全部</option>
+          <option value="present">到班</option>
+          <option value="late">遲到</option>
+          <option value="leave">請假</option>
+          <option value="absent">缺席</option>
+          <option value="self_study">自修</option>
+        </select>
       </div>
 
-      <div class="att-table-scroll">
-        <table>
-          <thead>
-            <tr>
-              <th>日期</th>
-              <th>時段</th>
-              <th>學生</th>
-              <th>科目</th>
-              <th>老師</th>
-              <th>分校</th>
-              <th>狀態</th>
-              <th>建立來源</th>
-              <th style="text-align:right">操作</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="record in filteredRecords" :key="record.id" class="att-record-row">
-              <td>
-                <span class="att-record-date">{{ formatRecordDate(record.SignInDT) }}</span>
-              </td>
-              <td>
-                <span class="att-time-range">{{ formatTime(record.SignInDT) }}</span>
-                <span v-if="record.SignOutDT" class="att-time-sep">–{{ formatTime(record.SignOutDT) }}</span>
-              </td>
-              <td><span class="att-person-name">{{ record.person_name }}</span></td>
-              <td>{{ record.subject_name || '—' }}</td>
-              <td>{{ record.teacher_name || record.course_teacher_name || '—' }}</td>
-              <td>{{ record.campus_name || '—' }}</td>
-              <td>
-                <span
-                  v-if="record.Memo === 'self_study'"
-                  class="status-tag att-self-study-tag"
-                  aria-label="自修記錄"
-                >自修</span>
-                <span v-else class="status-tag" :class="statusTagClass(record.Status)">
-                  {{ record.status_label }}
-                </span>
-              </td>
-              <td>
-                <span :title="record.recorded_at ? `建立時間：${record.recorded_at}` : ''">
-                  {{ record.record_source === 'manual'
-                    ? (record.recorded_by_name || '人工登記')
-                    : '系統／刷卡' }}
-                </span>
-              </td>
-              <td style="text-align:right">
+      <table :class="[dataTable.table, dataTable.stackTable, 'tw:w-full tw:border-collapse tw:wrap-anywhere']" aria-label="出缺勤紀錄">
+        <thead :class="dataTable.stackHead">
+          <tr>
+            <th scope="col" :class="dataTable.head">學生</th>
+            <th scope="col" :class="dataTable.head">日期</th>
+            <th scope="col" :class="dataTable.head">時段</th>
+            <th scope="col" :class="dataTable.head">科目</th>
+            <th scope="col" :class="dataTable.head">老師</th>
+            <th scope="col" :class="dataTable.head">分校</th>
+            <th scope="col" :class="dataTable.head">狀態</th>
+            <th scope="col" :class="dataTable.head">建立來源</th>
+            <th scope="col" :class="dataTable.numHead">操作</th>
+          </tr>
+        </thead>
+        <tbody :class="dataTable.stackBody">
+          <tr v-for="record in filteredRecords" :key="record.id" :class="[dataTable.stackRow, 'tw:hover:bg-muted/60']">
+            <td :class="[dataTable.cell, dataTable.stackCell, dataTable.stackWide, 'tw:font-semibold']">{{ record.person_name }}</td>
+            <td :class="[dataTable.cell, dataTable.stackCell]"><span :class="dataTable.stackLabel">日期</span>
+              <span class="att-record-date">{{ formatRecordDate(record.SignInDT) }}</span>
+            </td>
+            <td :class="[dataTable.cell, dataTable.stackCell]"><span :class="dataTable.stackLabel">時段</span>
+              <span class="att-time-range">{{ formatTime(record.SignInDT) }}</span>
+              <span v-if="record.SignOutDT" class="att-time-sep">–{{ formatTime(record.SignOutDT) }}</span>
+            </td>
+            <td :class="[dataTable.cell, dataTable.stackCell]"><span :class="dataTable.stackLabel">科目</span>{{ record.subject_name || '—' }}</td>
+            <td :class="[dataTable.cell, dataTable.stackCell]"><span :class="dataTable.stackLabel">老師</span>{{ record.teacher_name || record.course_teacher_name || '—' }}</td>
+            <td :class="[dataTable.cell, dataTable.stackCell]"><span :class="dataTable.stackLabel">分校</span>{{ record.campus_name || '—' }}</td>
+            <td :class="[dataTable.cell, dataTable.stackCell]"><span :class="dataTable.stackLabel">狀態</span>
+              <StatusBadge v-if="record.Memo === 'self_study'" tone="warning" aria-label="自修記錄">自修</StatusBadge>
+              <StatusBadge v-else :tone="recordStatusTones[record.Status] || 'neutral'">{{ record.status_label }}</StatusBadge>
+            </td>
+            <td :class="[dataTable.cell, dataTable.stackCell]"><span :class="dataTable.stackLabel">建立來源</span>
+              <span :title="record.recorded_at ? `建立時間：${record.recorded_at}` : ''">
+                {{ record.record_source === 'manual'
+                  ? (record.recorded_by_name || '人工登記')
+                  : '系統／刷卡' }}
+              </span>
+            </td>
+            <td :class="[dataTable.cell, dataTable.stackCell, dataTable.stackWide, 'tw:text-right']">
+              <div class="tw:flex tw:flex-wrap tw:items-center tw:justify-end tw:gap-2">
                 <!-- 自修記錄 -->
                 <template v-if="record.Memo === 'self_study'">
-                  <button
+                  <Button
                     v-if="isDirectorOrAdmin"
-                    class="ghost xs"
+                    variant="outline" :class="control.row"
                     type="button"
-                    style="color:var(--color-primary)"
                     @click="openConvertModal(record)"
-                  >轉換為到班</button>
-                  <button
+                  >轉換為到班</Button>
+                  <Button
                     v-if="isDirectorOrAdmin"
-                    class="ghost xs"
+                    variant="outline" :class="control.row"
                     type="button"
-                    style="color:var(--ds-danger);margin-left:4px"
-                    :title="'刪除此記錄'"
+                    aria-label="刪除此記錄" title="刪除此記錄"
                     @click="openDeleteDialog(record)"
-                  ><span class="material-symbols-outlined" style="font-size:16px;vertical-align:-3px">delete</span></button>
+                  ><Trash2 aria-hidden="true" /></Button>
                 </template>
                 <!-- 一般記錄，未進入編輯 -->
                 <template v-else-if="!record._editing">
-                  <button type="button" class="ghost xs" @click="record._editing = true; record._newStatus = record.Status">修改</button>
-                  <button
+                  <Button type="button" variant="outline" :class="control.row" @click="record._editing = true; record._newStatus = record.Status">修改</Button>
+                  <Button
                     v-if="isDirectorOrAdmin"
-                    class="ghost xs"
+                    variant="outline" :class="control.row"
                     type="button"
-                    style="color:var(--ds-danger);margin-left:4px"
-                    :title="'刪除此記錄'"
+                    aria-label="刪除此記錄" title="刪除此記錄"
                     @click="openDeleteDialog(record)"
-                  ><span class="material-symbols-outlined" style="font-size:16px;vertical-align:-3px">delete</span></button>
+                  ><Trash2 aria-hidden="true" /></Button>
                 </template>
                 <!-- 編輯狀態 -->
-                <div v-else class="att-inline-edit">
+                <div v-else class="tw:flex tw:max-w-full tw:flex-wrap tw:items-center tw:justify-end tw:gap-2">
                   <select v-model="record._newStatus" class="att-status-select" :aria-label="`${record.person_name || ''} 點名狀態`.trim()">
                     <option value="present">到班</option>
                     <option value="late">遲到</option>
                     <option value="leave">請假</option>
                     <option value="absent">缺席</option>
                   </select>
-                  <button type="button" class="primary xs" :disabled="record._saving" @click="saveStatusEdit(record)">
-                    {{ record._saving ? '…' : '✓' }}
-                  </button>
-                  <button type="button" class="ghost xs" @click="record._editing = false">✕</button>
+                  <Button type="button" :class="control.row" :disabled="record._saving" @click="saveStatusEdit(record)">
+                    {{ record._saving ? '儲存中…' : '儲存' }}
+                  </Button>
+                  <Button type="button" variant="outline" :class="control.row" @click="record._editing = false">取消</Button>
                 </div>
-              </td>
-            </tr>
-            <tr v-if="filteredRecords.length === 0">
-              <td colspan="9" class="empty-text">
-                <span v-if="filterStatus === 'self_study'">{{ recordsMode === 'week' ? '最近 7 天暫無自修記錄' : '今日暫無自修記錄' }}</span>
-                <span v-else>{{ recordsMode === 'week' ? '最近 7 天尚無出缺勤紀錄' : '今日尚無出缺勤紀錄' }}</span>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-      <div class="att-refresh-hint">
+              </div>
+            </td>
+          </tr>
+          <tr v-if="filteredRecords.length === 0">
+            <td colspan="9" class="empty-text">
+              <span v-if="filterStatus === 'self_study'">{{ recordsMode === 'week' ? '最近 7 天暫無自修記錄' : '今日暫無自修記錄' }}</span>
+              <span v-else>{{ recordsMode === 'week' ? '最近 7 天尚無出缺勤紀錄' : '今日尚無出缺勤紀錄' }}</span>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+      <template #footer>
         每 30 秒自動更新 · 上次更新：{{ lastRefresh }}
-      </div>
-    </div>
+      </template>
+    </SectionCard>
 
     <!-- Makeup Attendance (事後補點名) -->
     <div class="card att-checkin-card att-makeup-card">
@@ -1078,10 +1072,10 @@ import SearchableSelect from '../components/SearchableSelect.vue';
 import ReportDiscrepancyModal from '../components/ReportDiscrepancyModal.vue';
 import TeacherAdjustModal from '../components/TeacherAdjustModal.vue';
 import TeacherMonthlyAttendance from '../components/TeacherMonthlyAttendance.vue';
-import { ArrowRight, CircleCheck, RefreshCw } from 'lucide-vue-next';
+import { ArrowRight, CircleCheck, Flag, RefreshCw, Trash2 } from 'lucide-vue-next';
 import { Button } from '../components/ui/button';
-import { PageHeader, SectionCard, SelectionBar, StatStrip, StatItem } from '../components/ui/page';
-import { control } from '../components/ui/page/tones.js';
+import { PageHeader, SectionCard, SelectionBar, StatusBadge, StatStrip, StatItem } from '../components/ui/page';
+import { control, dataTable } from '../components/ui/page/tones.js';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '../components/ui/tabs';
 import AtSubmitButton from '../components/design-system/AtSubmitButton.vue';
 import { useSelection } from '../composables/useSelection';
@@ -2518,10 +2512,7 @@ const maskRfid = (rfid) => {
   return rfid.slice(0, 2) + '****' + rfid.slice(-2);
 };
 
-const statusTagClass = (status) => {
-  const map = { present: 'active', late: 'pending', leave: 'excused', excused: 'excused', absent: 'rejected' };
-  return map[status] || '';
-};
+const recordStatusTones = { present: 'success', late: 'warning', leave: 'neutral', excused: 'neutral', absent: 'danger' };
 
 const reasonLabel = (reason) => {
   const map = {
@@ -2702,23 +2693,6 @@ watch(() => props.branchId, () => {
 /* Check-in card */
 .att-checkin-card { padding: 20px 24px; }
 
-/* Status button group (replaces dropdown) */
-.att-status-group {
-  display: inline-flex; border-radius: 8px; overflow: hidden;
-  border: 1px solid var(--ds-hairline);
-}
-.att-status-btn {
-  padding: 4px 10px; font-size: 12px; font-weight: 600;
-  border: none; background: var(--ds-canvas); color: var(--text-light);
-  cursor: pointer; transition: all 0.15s; min-height: 30px;
-  border-right: 1px solid var(--ds-hairline);
-}
-.att-status-btn:last-child { border-right: none; }
-.att-status-btn:hover { background: rgba(0,0,0,0.04); }
-.att-status-btn.active.att-st-present { background: var(--ds-success); color: var(--ds-canvas); }
-.att-status-btn.active.att-st-late { background: var(--ds-warning); color: var(--ds-canvas); }
-.att-status-btn.active.att-st-excused, .att-status-btn.active.att-st-leave { background: var(--ds-primary); color: var(--ds-canvas); }
-.att-status-btn.active.att-st-absent { background: var(--ds-danger); color: var(--ds-canvas); }
 .att-status-summary {
   margin-top: 14px;
   padding: 12px;
@@ -2786,10 +2760,6 @@ watch(() => props.branchId, () => {
 .att-card-student { font-size: 15px; font-weight: 700; color: var(--text); }
 .att-card-meta { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; font-size: 13px; color: var(--text-light); }
 .att-card-time { font-weight: 600; }
-.att-card-actions { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
-.att-status-group-mobile { flex: 1; }
-.att-status-group-mobile .att-status-btn { flex: 1; padding: 8px 4px; font-size: 13px; min-height: 40px; }
-.att-card-submit { min-height: 40px; min-width: 56px; }
 
 /* Sticky batch bar (mobile) */
 .att-sticky-batch {
@@ -2842,22 +2812,7 @@ watch(() => props.branchId, () => {
 .att-submit-wrap { display: flex; flex-direction: column; }
 .att-submit-wrap button { width: 100%; }
 
-/* Records card */
-.att-records-card { padding: 20px 24px; }
-.att-records-header {
-  display: flex; justify-content: space-between; align-items: center;
-  flex-wrap: wrap; gap: 12px; margin-bottom: 16px;
-}
-.att-records-controls { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-.att-search-input { width: 150px; padding: 7px 12px; font-size: 13px; }
-.att-filter-select { width: 100px; padding: 7px 10px; font-size: 13px; }
 .att-date-input { width: 140px; padding: 7px 10px; font-size: 13px; }
-.att-records-date-badge { font-size: 12px; font-weight: 400; color: var(--ds-primary-text); background: var(--ds-canvas-soft); border-radius: 6px; padding: 2px 8px; margin-left: 8px; }
-.att-mode-toggle { display: inline-flex; border-radius: 8px; overflow: hidden; border: 1px solid var(--ds-hairline); }
-.att-mode-btn { padding: 5px 12px; font-size: 12px; font-weight: 600; border: none; background: var(--ds-canvas); color: var(--text-light); cursor: pointer; transition: all 0.15s; border-right: 1px solid var(--ds-hairline); }
-.att-mode-btn:last-child { border-right: none; }
-.att-mode-btn:hover { background: rgba(0,0,0,0.04); }
-.att-mode-btn.active { background: var(--ds-primary); color: var(--ds-canvas); }
 
 /* Table */
 .att-table-scroll { overflow-x: auto; }
@@ -2866,16 +2821,8 @@ watch(() => props.branchId, () => {
 .att-person-name { font-weight: 600; font-size: 13.5px; }
 .att-rfid { font-family: 'Courier New', monospace; font-size: 13px; letter-spacing: 1px; color: var(--text-light); }
 
-.att-record-row:hover { background: rgba(245,124,0,0.04); }
 
 /* Inline edit */
-.att-inline-edit { display: flex; gap: 4px; align-items: center; justify-content: flex-end; }
-.att-inline-edit .att-status-select { font-size: 12px; padding: 2px 4px; }
-
-/* Tags */
-.status-tag.excused, .status-tag.leave { background: var(--ds-canvas-soft); color: var(--ds-primary-text); }
-.status-tag.rejected { background: var(--danger-bg); color: var(--danger); }
-.att-self-study-tag { background: var(--ds-warning-wash); color: var(--ds-warning); border: 1px solid var(--ds-warning); }
 
 /* Messages */
 .att-msg {
@@ -2885,9 +2832,7 @@ watch(() => props.branchId, () => {
 .att-msg.error { background: var(--danger-bg); color: var(--danger); }
 
 /* Refresh hint */
-.att-refresh-hint {
-  margin-top: 12px; font-size: 12px; color: var(--text-light); text-align: right;
-}
+
 
 /* Makeup attendance filters */
 .att-makeup-filters {
@@ -2904,9 +2849,6 @@ watch(() => props.branchId, () => {
 /* ──────── Responsive ──────── */
 @media (max-width: 768px) {
   .att-manual-grid { grid-template-columns: 1fr; }
-  .att-records-header { flex-direction: column; align-items: stretch; }
-  .att-records-controls { flex-direction: column; }
-  .att-search-input, .att-filter-select { width: 100%; }
   .att-desktop-only { display: none; }
   .att-mobile-only { display: flex; }
   .att-sticky-batch { display: flex; }
@@ -2948,9 +2890,8 @@ watch(() => props.branchId, () => {
 }
 
 @media (max-width: 480px) {
-  .att-checkin-card, .att-records-card, .att-pending-card { padding: 16px; }
+  .att-checkin-card, .att-pending-card { padding: 16px; }
   .att-card { padding: 12px; }
-  .att-status-group-mobile .att-status-btn { padding: 8px 2px; font-size: 12px; }
 }
 
 /* ── Missing CTA actions ─────────────────────────────────────── */
@@ -3070,51 +3011,6 @@ watch(() => props.branchId, () => {
 }
 
 /* ── Schedule-discrepancy UI ─────────────────────────────────── */
-.att-ops-stack {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  align-items: flex-end;
-}
-.att-ops-stack { flex-direction: row; align-items: center; justify-content: flex-end; flex-wrap: nowrap; white-space: nowrap; }
-.att-ops-stack .att-report-btn { padding: 6px; min-width: 36px; justify-content: center; }
-
-.att-report-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 6px 10px;
-  min-height: 36px;
-  border: 1px solid var(--ds-hairline);
-  background: var(--ds-warning-wash);
-  color: var(--ds-warning);
-  border-radius: 6px;
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: background 120ms ease, border-color 120ms ease;
-}
-.att-report-btn:hover { background: var(--ds-warning-wash); }
-.att-report-btn .material-symbols-outlined { font-size: 16px; }
-.att-report-btn-active {
-  border-color: var(--ds-warning);
-  background: var(--ds-warning);
-  color: var(--ds-canvas);
-}
-.att-report-btn-active:hover { background: var(--ds-warning); border-color: var(--ds-warning); }
-
-.att-report-btn-mobile {
-  min-height: 44px;
-  padding: 10px 14px;
-  font-size: 13px;
-}
-
-.att-card-cta-row {
-  display: flex;
-  gap: 6px;
-  align-items: center;
-}
-
 .att-report-badge {
   display: inline-flex;
   align-items: center;
@@ -3208,7 +3104,6 @@ watch(() => props.branchId, () => {
 }
 
 /* ──────── Tab Switcher ──────── */
-.att-status-btn:focus-visible { outline: 3px solid var(--ds-info-wash); outline-offset: 2px; }
 @media (max-width: 640px) {
   .att-workspace-intro { align-items: flex-start; flex-direction: column; gap: 10px; }
   .att-focus-count { align-self: flex-start; }
@@ -3347,10 +3242,7 @@ button.danger:hover:not(:disabled) { background: var(--ds-danger) !important; }
 .att-page textarea {
   min-height: var(--ds-control-height-touch, 44px);
 }
-.att-page .at-btn,
-.att-page .att-status-btn,
-.att-page .att-card-submit,
-.att-page .att-mode-btn {
+.att-page .at-btn {
   min-height: var(--ds-control-height-touch, 44px) !important;
 }
 </style>
