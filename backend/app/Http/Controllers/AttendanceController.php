@@ -1323,13 +1323,14 @@ class AttendanceController extends Controller
                 $signin, $studentClass, $studentClassId, $sessionDate, $startTime,
                 $authUser, &$classSessionId, &$remainingSessions
             ) {
-                // Course before package, the order the attendance and swipe writers lock in.
-                StudentClass::query()->whereKey($studentClassId)->lockForUpdate()->exists();
                 // ① 複用同日 scheduled ClassSession，或建立新的（Q2: 選項 A）
+                // Locked lesson → course → package, the order the calendar status change uses.
                 $existing = ClassSession::where('StudentClassID', $studentClassId)
                     ->whereDate('SessionDate', $sessionDate)
                     ->where('Status', 'scheduled')
+                    ->lockForUpdate()
                     ->first();
+                StudentClass::query()->whereKey($studentClassId)->lockForUpdate()->exists();
 
                 // Founder 2026-12-03: a used-up shared lesson plan takes no new lesson. Checked here, under the package lock
                 // held until the debit below, against the lesson this conversion lands on (its group slot may be paid).

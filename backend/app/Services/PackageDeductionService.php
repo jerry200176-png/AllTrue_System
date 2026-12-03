@@ -236,10 +236,16 @@ class PackageDeductionService
         }, DeadlockRetry::ATTEMPTS);
     }
 
-    /** Whether the package ledger already knows this lesson (debited now or before), or its group slot carries the debit. */
-    public static function isKnownLesson(int $packageId, int $classSessionId): bool
+    /**
+     * Whether the package ledger already knows this lesson (debited now or before), or its group slot carries the debit.
+     * A lesson's own ledger rows travel with it; the slot is the one it will be in ($movingToHm when its time changes).
+     */
+    public static function isKnownLesson(int $packageId, int $classSessionId, ?string $movingToHm = null): bool
     {
         $slot = self::groupSlot($packageId, $classSessionId);
+        if ($slot !== null && $movingToHm !== null) {
+            $slot[1] = $movingToHm; // judged at the start time the same request moves it to
+        }
 
         return self::currentLedger($packageId)->where('class_session_id', $classSessionId)->isNotEmpty()
             || ($slot !== null && self::slotNet($packageId, $slot) < 0);

@@ -1246,8 +1246,10 @@ class ClassSessionController extends Controller
                     && (int) $studentClass->getAttribute('PackageID') > 0
                     && StudentClass::query()->whereKey($studentClass->getKey())->lockForUpdate()->exists()
                     && ($refusal = app(\App\Services\SharedPackagePlanningService::class)->usedUpRefusal((int) $studentClass->getAttribute('PackageID'),
-                        // A time change in the same request moves the lesson to another slot: no exemption from the old one.
-                        !empty($data['start_time']) && substr((string) $data['start_time'], 0, 5) !== substr((string) $session->StartTime, 0, 5) ? null : (int) $session->id))) {
+                        (int) $session->id,
+                        // A time change in the same request moves the lesson: its group slot is judged at the new time.
+                        !empty($data['start_time']) && substr((string) $data['start_time'], 0, 5) !== substr((string) $session->StartTime, 0, 5)
+                            ? substr((string) $data['start_time'], 0, 5) : null))) {
                     return response()->json(['message' => $refusal, 'code' => 'package_used_up'], 422);
                 }
 
