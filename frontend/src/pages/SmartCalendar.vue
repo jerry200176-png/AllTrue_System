@@ -1978,6 +1978,8 @@ const loadRooms = async () => {
       const json = await res.json();
       roomList.value = Array.isArray(json) ? json : (json?.data || []);
     }
+    // #5874: never keep the previous campus's shared rooms; until (or unless) the new list arrives the picker uses roomList.
+    pickerRoomList.value = [];
     if (props.branchId) {
       const shared = await trackedFetch(`${baseUrl}/v1/rooms?${roomParams}&shared=1`, {
         headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' }
