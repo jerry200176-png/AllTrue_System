@@ -113,6 +113,13 @@ class InvoiceAmountReconciliationService
                 && $spanEnd <= substr((string) $course->EndDate, 0, 10)
                 && substr($spanStart, 0, 7) !== substr($spanEnd, 0, 7);
         }
+        // A cycle that only starts a few days before its billing month (a renewal dated the day after the last lesson)
+        // and has no lesson in those days is that month's bill: priced from held lessons like any other one.
+        if ($hasCrossMonthServiceRange && $hasBillingMonth) {
+            [$spanStart, $spanEnd] = $this->monthlyBilling->serviceRangeForCourse($invoice, (int) $course->getKey());
+            $hasCrossMonthServiceRange = $spanStart === null || $spanEnd === null || substr($spanEnd, 0, 7) !== $billingPeriod
+                || $this->monthlyBilling->hasLessonBefore($course, $spanStart, $billingPeriod . '-01');
+        }
 
         if (
             $course

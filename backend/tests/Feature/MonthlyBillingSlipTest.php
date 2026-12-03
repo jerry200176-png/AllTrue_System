@@ -662,7 +662,7 @@ class MonthlyBillingSlipTest extends TestCase
 
         $this->seed = (int) (getenv('ERIS_SEED') ?: 5866);
         $this->limitTo(24)
-            ->forAll(Generators::choose(2500, 25000), Generators::choose(29, 31), Generators::choose(9, 30))
+            ->forAll(Generators::choose(2500, 25000), Generators::choose(29, 30), Generators::choose(9, 30)) // the 10-30 lesson keeps the cycle cross-month
             ->then(function (int $amount, int $startDay, int $endDay) use ($course, $invoice, $item, $dates): void {
                 $start = sprintf('2026-10-%02d', $startDay);
                 $end = sprintf('2026-11-%02d', $endDay);
@@ -690,6 +690,47 @@ class MonthlyBillingSlipTest extends TestCase
                 $this->assertDatabaseHas('Invoice', ['id' => $invoice->id, 'TotalAmount' => $amount, 'Status' => 'unpaid']);
                 $this->assertDatabaseHas('InvoiceItem', ['id' => $item->id, 'Amount' => $amount, 'PeriodStart' => $start, 'PeriodEnd' => $end]);
             });
+    }
+
+    public function test_bill_starting_days_before_its_month_with_no_lesson_there_is_priced_by_held_lessons(): void
+    {
+        // A renewal dated the day after the last lesson (10-31) for November: every lesson is in November, so the bill
+        // is November's. Three held lessons and one leave owe three lessons, with the unit price on the slip.
+        Carbon::setTestNow(Carbon::parse('2026-12-03 09:00:00', 'Asia/Taipei'));
+        $token = $this->createDirectorToken('director-monthly-early-start@example.com');
+        [$student, $course] = $this->makeMonthlyCourse('月結提早幾天起算測試', '2026-10-31', '2026-11-30');
+        foreach ([['2026-11-10', 'attended'], ['2026-11-13', 'attended'], ['2026-11-20', 'attended'], ['2026-11-27', 'leave']] as [$date, $status]) {
+            ClassSession::create(['StudentClassID' => $course->ID, 'SessionDate' => $date, 'StartTime' => '18:00', 'EndTime' => '20:00', 'Status' => $status]);
+        }
+        $invoice = Invoice::create([
+            'StudentID' => $student->id, 'StudentClassID' => $course->ID, 'IssueDate' => '2026-11-01', 'DueDate' => '2026-11-30',
+            'TotalAmount' => 6000, 'PaidAmount' => 0, 'Status' => 'unpaid', 'billing_period' => '2026-11',
+        ]);
+        InvoiceItem::create(['InvoiceID' => $invoice->id, 'StudentClassID' => $course->ID, 'Description' => '月結費用', 'Amount' => 6000, 'PeriodStart' => '2026-10-31', 'PeriodEnd' => '2026-11-30']);
+        $headers = ['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'];
+        $dates = ['2026-11-10', '2026-11-13', '2026-11-20'];
+
+        $this->withHeaders($headers)->getJson("/api/v1/invoices/{$invoice->id}/slip-data")
+            ->assertOk()
+            ->assertJsonPath('total_amount', 4500)
+            ->assertJsonPath('remaining', 4500)
+            ->assertJsonPath('whole_invoice_total', false)
+            ->assertJsonPath('period_sessions', 3)
+            ->assertJsonPath('items.0.unit_price', 1500)
+            ->assertJsonPath('sessions.*.date', $dates);
+        $this->withHeaders($headers)->getJson("/api/v1/alerts/tuition-slip/{$course->ID}")
+            ->assertOk()
+            ->assertJsonPath('payable_outstanding', 4500)
+            ->assertJsonPath('whole_invoice_total', false)
+            ->assertJsonPath('unit_price', 1500)
+            ->assertJsonPath('sessions.*.date', $dates);
+
+        // A lesson held in those early days makes it a real two-month cycle: the agreed total stays.
+        ClassSession::create(['StudentClassID' => $course->ID, 'SessionDate' => '2026-10-31', 'StartTime' => '18:00', 'EndTime' => '20:00', 'Status' => 'attended']);
+        $this->withHeaders($headers)->getJson("/api/v1/invoices/{$invoice->id}/slip-data")
+            ->assertOk()
+            ->assertJsonPath('total_amount', 6000)
+            ->assertJsonPath('whole_invoice_total', true);
     }
 
     public function test_tuition_slip_with_two_owing_periods_uses_the_payable_period(): void

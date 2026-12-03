@@ -651,6 +651,14 @@ class MonthlyBillingService
         ];
     }
 
+    /** Whether the course has a held or planned lesson from $from up to (not including) $before, inside its contract dates. */
+    public function hasLessonBefore(Model $course, string $from, string $before): bool
+    {
+        $to = Carbon::parse($before)->subDay()->toDateString();
+
+        return $from <= $to && $this->slipSessions($course, substr($from, 0, 7), $from, $to)->isNotEmpty();
+    }
+
     /** Held and planned lessons, in the same order whether loaded for one slip or an entire list. */
     private function slipSessions(Model $course, string $period, ?string $from, ?string $to): Collection
     {
