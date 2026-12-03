@@ -1,0 +1,16 @@
+updates:
+  - id: staff-2026-12-03-calendar-toolbar
+    published_at: "2026-12-03"
+    audiences:
+      - director
+      - teacher
+    importance: digest
+    title: 課表日期導覽與手機老師清單更新
+    summary: 課表的日期按鈕加大了點按範圍，手機也能完整顯示日期。
+    items:
+      - category: improved
+        text: 主任使用日檢視時，日期列會標出今天和每天的堂數，並隨系統字級放大。
+      - category: improved
+        text: 主任可在「老師清單」直接查看每堂課的星期與起訖時間，點選老師姓名即可收合或展開課程。
+    source_refs:
+      - "changelog:2026-12-03:calendar-toolbar"

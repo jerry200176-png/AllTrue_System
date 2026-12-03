@@ -21,7 +21,7 @@ describe('SmartCalendar accessibility contracts', () => {
   });
 
   it('uses a native teacher disclosure with an explicit content relationship', () => {
-    expect(source).toContain('class="teacher-card-header"');
+    expect(source).toContain('class="teacher-card-header ');
     expect(source).toContain(':aria-expanded="group.open"');
     expect(source).toContain(':aria-controls="`teacher-courses-${group.teacher_id}`"');
     expect(source).toContain(':id="`teacher-courses-${group.teacher_id}`"');

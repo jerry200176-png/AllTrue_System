@@ -558,11 +558,26 @@ const CURRICULUM_TEMPLATES = [
 
 const PAGES = [
   {
+    key: 'calendar-toolbar',
+    url: '/pilot-mount.html?page=calendar',
+    names: ['測試老師'],
+    rows: [],
+    touch: [
+      '[data-guide="calendar-toolbar"] button',
+      '#calendar-jump-date',
+      '.day-tabs-bar .day-tab',
+      '.toolbar-room-select',
+      '.toolbar-filters input[type="search"]',
+    ],
+    mock: page => installApiMocks(page, 'normal', 'calendar'),
+    setup: page => page.locator('.calendar-secondary-controls-summary').click(),
+  },
+  {
     key: 'calendar-header',
     url: '/pilot-mount.html?page=calendar',
     names: ['歐陽子安', '林宥辰'],
     allNames: true,
-    rows: ['.teacher-card-header h3'],
+    rows: ['.teacher-card-header .teacher-name'],
     touch: ['[data-slot="page-actions"] button'],
     mock: async (page) => {
       await page.clock.setFixedTime(new Date('2026-09-14T10:00:00+08:00'));
