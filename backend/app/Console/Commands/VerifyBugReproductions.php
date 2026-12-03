@@ -424,9 +424,8 @@ class VerifyBugReproductions extends Command
             ] + ($detail === null ? [] : [
                 'unevaluated' => $detail['unevaluated'],
                 'census_error' => $detail['census_error'],
-                'truncated' => (bool) ($detail['truncated'] ?? false),
                 'detail' => $detail,
-            ]);
+            ]) + (($detail['truncated'] ?? false) ? ['truncated' => true] : []);
         }
 
         if ($this->option('json')) {
