@@ -41,6 +41,7 @@ final class SchedulerEvidence
         'lesson_before_start_unbilled', 'lesson_uncovered_in_billed_month',
         'backfilled_past_lesson_unmarked',
         'monthly_package_lessons_without_bill',
+        'package_month_bill_line_vs_held_lessons',
     ];
     public const BUG_CONDITION_STATES = [
         'FIXED-OK', 'BASELINE-PENDING', 'REGRESSED', 'WITHIN-BASELINE', 'OPEN-CLEARED', 'OPEN', 'INCOMPLETE',
@@ -452,7 +453,8 @@ final class SchedulerEvidence
                 || !is_string($condition->state ?? null)
                 || !in_array($condition->state, self::BUG_CONDITION_STATES, true)
                 || (property_exists($condition, 'unevaluated') && (!is_int($condition->unevaluated) || $condition->unevaluated < 0))
-                || (property_exists($condition, 'census_error') && !in_array($condition->census_error, [0, 1], true))) {
+                || (property_exists($condition, 'census_error') && !in_array($condition->census_error, [0, 1], true))
+                || (property_exists($condition, 'truncated') && !is_bool($condition->truncated))) {
                 return null;
             }
             $seen[$condition->key] = true;
@@ -583,7 +585,8 @@ final class SchedulerEvidence
                     'state' => $condition['state'] ?? 'unknown',
                     // Census conditions only (absent for COUNT(*) ones): bills not evaluated, and 1 when the census itself failed.
                 ] + (is_int($condition['unevaluated'] ?? null) ? ['unevaluated' => $condition['unevaluated']] : [])
-                    + (is_int($condition['census_error'] ?? null) ? ['census_error' => $condition['census_error']] : []), $decoded['conditions']),
+                    + (is_int($condition['census_error'] ?? null) ? ['census_error' => $condition['census_error']] : [])
+                    + (is_bool($condition['truncated'] ?? null) ? ['truncated' => $condition['truncated']] : []), $decoded['conditions']),
             ];
         }
 

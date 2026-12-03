@@ -5,6 +5,7 @@ namespace App\Console\Commands;
 use App\Models\Invoice;
 use App\Models\StudentClass;
 use App\Services\Billing\InvoiceAmountParityCensus;
+use App\Services\Billing\PackageMonthBillLineCensus;
 use App\Services\Billing\PaidFlagInvoiceMismatch;
 use App\Services\Scheduling\ScheduleTeacherParityCensus;
 use App\Support\AppClockSql;
@@ -357,6 +358,13 @@ class VerifyBugReproductions extends Command
                                 AND i.billing_period = DATE_FORMAT(cs.SessionDate, '%Y-%m'))
                             GROUP BY cs.StudentClassID, DATE_FORMAT(cs.SessionDate, '%Y-%m')) t",
             ],
+            [
+                'key' => 'package_month_bill_line_vs_held_lessons',
+                'label' => 'Issued monthly package bill lines whose amounts differ from current held lessons',
+                'issue' => '#5875',
+                'enforced' => false,
+                'census' => PackageMonthBillLineCensus::class,
+            ],
         ];
     }
 
@@ -413,7 +421,11 @@ class VerifyBugReproductions extends Command
                     // A census cut short by a bound, or with a bill it could not evaluate, proves nothing about those bills.
                     : ($count > 0 ? 'OPEN' : (($detail['truncated'] ?? false) || ($detail['unevaluated'] ?? 0) > 0 || ($detail['census_error'] ?? 0) > 0 ? 'INCOMPLETE' : 'OPEN-CLEARED')),
                 'label' => $cond['label'],
-            ] + ($detail === null ? [] : ['unevaluated' => $detail['unevaluated'], 'census_error' => $detail['census_error'], 'detail' => $detail]);
+            ] + ($detail === null ? [] : [
+                'unevaluated' => $detail['unevaluated'],
+                'census_error' => $detail['census_error'],
+                'detail' => $detail,
+            ]) + (($detail['truncated'] ?? false) ? ['truncated' => true] : []);
         }
 
         if ($this->option('json')) {
