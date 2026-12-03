@@ -5,7 +5,8 @@
     <p v-if="notice" class="tbr-help" role="alert">{{ notice }}</p>
     <p v-if="error" class="tbr-error" role="alert">{{ error }}</p>
     <p v-else-if="loaded && !rows.length" class="tbr-help">目前沒有已綁定的 Telegram。</p>
-    <table v-else-if="rows.length" class="tbr-table">
+    <!-- #5029: an error is a line above the table, never instead of it (a failed 解除 leaves the rows to retry). -->
+    <table v-if="rows.length" class="tbr-table">
       <thead>
         <tr><th>學生</th><th>Telegram 名稱</th><th></th></tr>
       </thead>
