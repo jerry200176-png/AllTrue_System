@@ -109,6 +109,17 @@ class RecordStudentSwipe
                 $hours = null;
             }
         }
+        // Founder 2026-12-03: a used-up shared lesson plan takes no new lesson. The arrival is still recorded (as
+        // self-study, like a swipe with no lesson); the director renews, then converts it. Course lock, then package.
+        if ($studentClass && $classSessionId !== null
+            && ($refusal = app(\App\Services\SharedPackagePlanningService::class)->usedUpRefusal((int) $studentClass->PackageID, (int) $classSessionId))) {
+            if ($isPartnerSwipe) {
+                throw new \InvalidArgumentException($refusal);
+            }
+            $studentClass = null;
+            $classSessionId = null;
+            $hours = null;
+        }
         if ($studentClass && $classSessionId !== null) {
             $classSession = ClassSession::query()->where('StudentClassID', $studentClass->ID)
                 ->where('id', $classSessionId)->lockForUpdate()->first();

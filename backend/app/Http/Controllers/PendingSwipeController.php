@@ -108,6 +108,12 @@ class PendingSwipeController extends Controller
             $swipeAt = Carbon::parse($pendingSwipe->SwipeAt);
             $session = null;
             $createdFromSwipe = false;
+            // Founder 2026-12-03: a used-up shared lesson plan takes no new lesson. Before any write; the package lock is held.
+            $knownSessionId = !empty($data['ClassSessionID']) ? (int) $data['ClassSessionID']
+                : $this->pickClosestSession(ClassSession::where('StudentClassID', $studentClass->ID)->whereDate('SessionDate', $swipeAt->toDateString())->get(), $swipeAt)?->id;
+            if ($refusal = app(\App\Services\SharedPackagePlanningService::class)->usedUpRefusal($packageId, $knownSessionId)) {
+                return response()->json(['message' => $refusal, 'code' => 'package_used_up'], 422);
+            }
 
             if (!empty($data['ClassSessionID'])) {
                 $session = ClassSession::findOrFail($data['ClassSessionID']);
