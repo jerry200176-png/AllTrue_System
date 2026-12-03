@@ -19,9 +19,9 @@ describe('billing scan density — Filament/Carbon-style structure', () => {
     expect(ledger).toContain('chip--danger');
   });
 
-  it('tuition receivables use compact strip and sticky selection bar', () => {
-    expect(tuition).toContain('tc-summary--strip');
-    expect(tuition).toContain('tc-batch-bar--sticky');
+  it('tuition receivables use shared StatStrip and SelectionBar', () => {
+    expect(tuition).toContain('<StatStrip>');
+    expect(tuition).toContain('<SelectionBar');
     expect(tuition).not.toContain('勾選最左欄後才會出現');
   });
 });
