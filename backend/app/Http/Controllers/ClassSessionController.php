@@ -1234,16 +1234,17 @@ class ClassSessionController extends Controller
             }
         }
 
-        // Founder 2026-12-03: a shared lesson plan that has used everything it bought takes no new taught lesson until renewed.
-        if (in_array($newStatus, ['attended', 'late'], true) && in_array($currentStatus, ['scheduled', 'absent'], true)
-            && ($refusal = app(\App\Services\SharedPackagePlanningService::class)->usedUpRefusal((int) $studentClass->getAttribute('PackageID'), (int) $session->id))) {
-            return response()->json(['message' => $refusal, 'code' => 'package_used_up'], 422);
-        }
-
         try {
             return DB::transaction(function () use ($session, $studentClass, $currentStatus, $newStatus, $data, $authUserId, $role) {
                 $session = ClassSession::where('id', $session->id)->lockForUpdate()->first();
                 $reason = trim((string) ($data['reason'] ?? ''));
+
+                // Founder 2026-12-03: a shared lesson plan that has used everything it bought takes no new taught lesson until
+                // renewed. Checked under the package lock, before any write.
+                if (in_array($newStatus, ['attended', 'late'], true) && in_array($currentStatus, ['scheduled', 'absent'], true)
+                    && ($refusal = app(\App\Services\SharedPackagePlanningService::class)->usedUpRefusal((int) $studentClass->getAttribute('PackageID'), (int) $session->id))) {
+                    return response()->json(['message' => $refusal, 'code' => 'package_used_up'], 422);
+                }
 
                 $wasAttended = in_array($currentStatus, self::ATTENDED_STATUSES, true);
                 $willAttend = in_array($newStatus, self::ATTENDED_STATUSES, true);

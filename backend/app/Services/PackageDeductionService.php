@@ -236,12 +236,13 @@ class PackageDeductionService
         }, DeadlockRetry::ATTEMPTS);
     }
 
-    /** Whether this lesson, or its group slot, already carries a package debit (a new check-in would write none). */
-    public static function alreadyDebited(int $packageId, int $classSessionId): bool
+    /** Whether the package ledger already knows this lesson (debited now or before), or its group slot carries the debit. */
+    public static function isKnownLesson(int $packageId, int $classSessionId): bool
     {
         $slot = self::groupSlot($packageId, $classSessionId);
 
-        return self::sessionNet($packageId, $classSessionId) < 0 || ($slot !== null && self::slotNet($packageId, $slot) < 0);
+        return self::currentLedger($packageId)->where('class_session_id', $classSessionId)->isNotEmpty()
+            || ($slot !== null && self::slotNet($packageId, $slot) < 0);
     }
 
     /**

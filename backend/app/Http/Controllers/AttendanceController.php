@@ -503,7 +503,8 @@ class AttendanceController extends Controller
             // Founder 2026-12-03: a shared lesson plan that has used everything it bought takes no new lesson until renewed.
             if (in_array($status, AttendanceStatus::deductibleCodes(), true)
                 && ($refusal = app(SharedPackagePlanningService::class)->usedUpRefusal((int) $studentClass->getAttribute('PackageID'), (int) $classSession->id ?: null))) {
-                return response()->json(['message' => $refusal, 'code' => 'package_used_up'], 422);
+                // Thrown, not returned: a lesson slot created above for this check-in must roll back with it.
+                throw new \Illuminate\Http\Exceptions\HttpResponseException(response()->json(['message' => $refusal, 'code' => 'package_used_up'], 422));
             }
 
             // Attendance writes must not revive a leave/cancelled occurrence
@@ -643,6 +644,8 @@ class AttendanceController extends Controller
             return DB::transaction($transaction, DeadlockRetry::ATTEMPTS); // re-reads its rows; batchMark calls it per item
         } catch (\InvalidArgumentException $e) {
             return response()->json(['message' => $e->getMessage()], 422);
+        } catch (\Illuminate\Http\Exceptions\HttpResponseException $e) {
+            return $e->getResponse(); // rolled back; batchMark reads it like any other refusal
         }
     }
 
@@ -1307,6 +1310,9 @@ class AttendanceController extends Controller
 
         if ((int) ($studentClass->RemainingSessions ?? 0) <= 0) {
             return response()->json(['message' => '此課程剩餘堂數不足'], 422);
+        }
+        if ($refusal = app(SharedPackagePlanningService::class)->usedUpRefusal((int) $studentClass->getAttribute('PackageID'), null)) {
+            return response()->json(['message' => $refusal, 'code' => 'package_used_up'], 422);
         }
 
         $sessionDate = Carbon::parse($signin->SignInDT)->toDateString();

@@ -43,18 +43,19 @@ class SharedPackagePlanningService
 
     /**
      * Founder 2026-12-03 (replaces choice A of 2026-11-01): a shared count pool that has used everything it bought takes
-     * no new lesson until it is renewed. Null when this lesson may be checked in: the pool has lessons left, or the lesson
-     * (or its group slot) already carries its debit, so correcting an existing record still works.
+     * no new lesson until it is renewed. Null when this lesson may be checked in: the pool has lessons left, the lesson was
+     * debited before (a correction of an existing record), or its group slot already carries the debit.
      */
     public function usedUpRefusal(int $packageId, ?int $classSessionId): ?string
     {
-        $package = $packageId > 0 ? CoursePackage::find($packageId) : null;
+        // Package row first, then its ledger: the order every ledger writer locks in (PackageDeductionService::lockPackage).
+        $package = $packageId > 0 ? CoursePackage::query()->whereKey($packageId)->lockForUpdate()->first() : null;
         if ($package === null || $package->billing_mode !== CoursePackage::BILLING_MODE_SESSION || !$this->isSharedPackage($package)) {
             return null;
         }
         $consumed = -(int) DB::table('package_session_ledger')->where('package_id', $packageId)->sharedLock()->sum('delta');
         if ($consumed < max(0, (int) ($package->total_sessions ?? 0))
-            || ($classSessionId && PackageDeductionService::alreadyDebited($packageId, $classSessionId))) {
+            || ($classSessionId && PackageDeductionService::isKnownLesson($packageId, $classSessionId))) {
             return null;
         }
 
