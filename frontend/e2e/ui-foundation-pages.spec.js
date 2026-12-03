@@ -1037,6 +1037,7 @@ test.describe('UI foundation — real Vue page evidence', () => {
   ]) {
     for (const mode of ['normal', 'empty', 'loading', 'error', 'long']) {
       test(`calendar view ${mode} @${vp.name}`, async ({ page }) => {
+        await page.clock.setFixedTime(new Date('2026-09-15T10:00:00+08:00'));
         const mocks = await openPilot(page, { pageName: 'calendar', mode, viewport: vp });
 
         if (mode === 'loading') {
@@ -1062,6 +1063,16 @@ test.describe('UI foundation — real Vue page evidence', () => {
         if (mode === 'normal' || mode === 'long') {
           fs.mkdirSync(outDir, { recursive: true });
           await page.locator('.smart-cal-top').screenshot({ path: path.join(outDir, `vue-calendar-${mode}-${vp.name}.png`) });
+        }
+        if (mode === 'normal' && ['390', '1280'].includes(vp.name)) {
+          const header = page.locator('[data-guide="calendar-header"] [data-slot="page-header"]');
+          await expect(header).toHaveScreenshot(`calendar-header-${vp.name}.png`);
+          const schedule = header.getByRole('tab', { name: '課表', exact: true });
+          await schedule.focus();
+          await schedule.press('ArrowRight');
+          await expect(page.getByRole('tabpanel', { name: '老師清單' })).toBeVisible();
+          await header.getByRole('tab', { name: '老師清單' }).press('Home');
+          await expect(page.getByRole('tabpanel', { name: '課表', exact: true })).toBeVisible();
         }
       });
     }

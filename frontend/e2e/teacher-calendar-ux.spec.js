@@ -59,10 +59,7 @@ test.describe('Teacher "我的課表" Desktop & Mobile UX Verification', () => {
 
       await page.goto('/pilot-mount.html?page=calendar&role=teacher');
       await expect(page.locator('html')).toHaveAttribute('data-pilot-ready', '1');
-      await page.waitForSelector('.at-page-header__title');
-
-      // 1. Verify title identifies as teacher schedule
-      await expect(page.locator('.at-page-header__title')).toContainText('我的課表');
+      await expect(page.getByRole('heading', { name: '我的課表', exact: true })).toBeVisible();
 
       // 2. Verify weekday headers exist and "Today" indicator
       const gridWrapper = page.locator('.week-overview-grid-wrapper');
@@ -131,7 +128,7 @@ test.describe('Teacher "我的課表" Desktop & Mobile UX Verification', () => {
     await installCalendarMocks(page);
     await page.goto('/pilot-mount.html?page=calendar&role=teacher');
     await expect(page.locator('html')).toHaveAttribute('data-pilot-ready', '1');
-    await page.waitForSelector('.at-page-header__title');
+    await expect(page.getByRole('heading', { name: '我的課表', exact: true })).toBeVisible();
 
     const longCard = page.locator('.course-block').filter({ hasText: '測試長姓名學生' });
     await expect(longCard).toBeVisible();
@@ -150,7 +147,7 @@ test.describe('Teacher "我的課表" Desktop & Mobile UX Verification', () => {
     await installCalendarMocks(page, { mode: 'empty' });
     await page.goto('/pilot-mount.html?page=calendar&role=teacher');
     await expect(page.locator('html')).toHaveAttribute('data-pilot-ready', '1');
-    await page.waitForSelector('.at-page-header__title');
+    await expect(page.getByRole('heading', { name: '我的課表', exact: true })).toBeVisible();
 
     const emptyState = page.locator('.week-overview-empty');
     await expect(emptyState).toBeVisible();
