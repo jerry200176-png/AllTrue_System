@@ -1895,11 +1895,14 @@ class StudentClassController extends Controller
 
         // Past lessons are history: a subject change mid-contract must go through
         // the split (轉課) flow, otherwise taught sessions would be relabelled.
-        if (array_key_exists('SubjectID', $mapped)
+        $taughtSubjectChange = array_key_exists('SubjectID', $mapped)
             && (int) $mapped['SubjectID'] !== (int) $studentClass->getAttribute('SubjectID')
             && $this->subjectLabelForGuard((int) $mapped['SubjectID']) !== $this->subjectLabelForGuard((int) $studentClass->getAttribute('SubjectID'))
-            && $this->courseHasPastOrTaughtSessions((int) $studentClass->getKey())
-        ) {
+            && $this->courseHasPastOrTaughtSessions((int) $studentClass->getKey());
+        // in-app #637: a trial is one lesson, so a wrong subject there is a typo and 轉課 cannot fix a finished
+        // trial. The correction is allowed and audited below; every other contract still goes through 轉課.
+        $trialSubjectCorrection = $taughtSubjectChange && (string) $studentClass->getAttribute('ClassType') === 'trial';
+        if ($taughtSubjectChange && !$trialSubjectCorrection) {
             $this->auditEditBlocked($studentClass, 'subject_change_requires_transfer', 422);
             return $this->withTransferHint(response()->json([
                 'message' => '此課程已有上過的堂次，直接改科目會讓過去的堂次也變成新科目。'
@@ -2229,6 +2232,14 @@ class StudentClassController extends Controller
                     'reason_code' => 'manual_update',
                 ]
             );
+        }
+
+        if ($trialSubjectCorrection) {
+            SecurityAuditEvent::append('student_class.trial_subject_corrected', 'success', [
+                'actor_type' => 'user', 'actor_id' => $request->attributes->get('auth_user')?->id,
+                'subject_type' => 'student_class', 'subject_id' => $studentClass->getKey(),
+                'campus_id' => (int) (optional($studentClass->student)->CampusID ?: 0) ?: null,
+            ], ['reason_code' => 'trial_taught_lesson']);
         }
 
         if (array_key_exists('TeacherID', $mapped)) {

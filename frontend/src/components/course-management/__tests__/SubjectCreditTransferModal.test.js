@@ -52,6 +52,20 @@ describe('in-app #535 subject-credit workflow', () => {
     expect(w.findAll('#credit-target option').map(o => o.text())).toEqual(['請選另一科合約', '英文 · 英文教師']);
     expect(w.text()).toContain('舊欠款不會抵銷'); expect(w.text()).toContain('尚無跨科轉用紀錄');
   });
+  it('in-app #637: says what is missing while the buttons are grey, and never offers a trial as destination', async () => {
+    const w = await open(); const hint = () => w.find('[data-testid="credit-hint"]');
+    expect(hint().text()).toContain('先選要轉到哪一科');
+    await w.get('#credit-target').setValue('20'); await w.get('#credit-sessions').setValue('2');
+    expect(hint().text()).toContain('請填轉用原因');
+    await w.get('#credit-reason').setValue('跨科使用'); expect(hint().text()).toContain('試算轉用');
+    await preview(w); expect(hint().exists()).toBe(false);
+    await w.setProps({ show: false });
+    fetcher.mockImplementation(async url => response(url.includes('?student_id=')
+      ? { data: [course, { ...target, class_type: 'trial' }], last_page: 1, total: 2 } : { data: [], current_page: 1, last_page: 1, total: 0 }));
+    const trialOnly = await open();
+    expect(trialOnly.findAll('#credit-target option')).toHaveLength(1);
+    expect(trialOnly.text()).toContain('請先幫學生開新科目的課程');
+  });
   it('requires fresh eligible preview and invalidates it on reason/count change', async () => {
     const w = await open(); await fill(w);
     expect(button(w, '確認跨科轉用').attributes('disabled')).toBeDefined(); await preview(w);

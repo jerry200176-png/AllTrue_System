@@ -57,6 +57,22 @@ class CourseSubjectChangeGuardTest extends TestCase
         $this->assertSame($this->subjectId('Math'), (int) $fresh->fresh()->SubjectID);
     }
 
+    /** in-app #637: a finished trial entered under the wrong subject can be corrected in place, with a trail. */
+    public function test_taught_trial_subject_can_be_corrected_and_is_audited(): void
+    {
+        Carbon::setTestNow(Carbon::parse(self::TODAY, 'Asia/Taipei'));
+        [$token, $course] = $this->fixture('English');
+        StudentClass::whereKey($course->ID)->update(['ClassType' => 'trial']);
+        $this->makeSession($course, '2026-09-23', 'attended');
+
+        $this->withToken($token)->putJson("/api/v1/student-classes/{$course->ID}", ['subject' => 'Math'])->assertOk();
+
+        $this->assertSame($this->subjectId('Math'), (int) $course->fresh()->SubjectID);
+        $this->assertDatabaseHas('security_audit_events', [
+            'event_type' => 'student_class.trial_subject_corrected', 'outcome' => 'success',
+        ]);
+    }
+
     public function test_teacher_effective_date_splits_old_and_new_teacher(): void
     {
         Carbon::setTestNow(Carbon::parse(self::TODAY, 'Asia/Taipei'));

@@ -9,7 +9,7 @@
         <option value="">請選另一科合約</option>
         <option v-for="c in candidates" :key="c.id ?? c.ID" :value="c.id ?? c.ID">{{ creditCourseLabel(c) }}</option>
       </select>
-      <p v-if="!loading && !candidates.length" class="muted">沒有可選的另一科合約。可先查看下方轉用紀錄；不同單價或堂長仍不能轉用。</p>
+      <p v-if="!loading && !candidates.length" class="muted">這位學生還沒有另一科的正式課程可以轉入（試聽課不算）。請先幫學生開新科目的課程（同班型、同單價、同堂長），再回來轉用。</p>
       <label for="credit-sessions">轉用堂數（正整數）</label>
       <input id="credit-sessions" v-model.number="form.sessions" type="number" min="1" max="10000" step="1" :disabled="locked" />
       <label for="credit-reason">轉用原因（必填）</label>
@@ -24,6 +24,7 @@
       </section>
       <p v-if="error" class="error" role="alert">{{ error }}</p>
       <p v-if="notice" class="summary" role="status">{{ notice }}</p>
+      <p v-if="hint" class="muted" data-testid="credit-hint">{{ hint }}</p>
       <div class="actions">
         <button class="ghost" :disabled="locked || !valid || loading" @click="preview">試算轉用</button>
         <button v-if="!pending" class="primary" :disabled="!canConfirm" @click="confirm">確認跨科轉用</button>
@@ -70,7 +71,7 @@ import { creditCourseLabel, useSubjectCreditTransfer } from '../../composables/c
 const props = defineProps({ show: Boolean, course: { type: Object, default: () => ({}) } });
 const emit = defineEmits(['close', 'changed']);
 const { form, quote, error, notice, busy, loading, locked, studentName, identityReady, candidates, history, historyError, page, lastPage,
-  reversing, reverseReason, pending, valid, canConfirm, label, loadHistory, preview, confirm, askReverse, confirmReverse, retry } = useSubjectCreditTransfer(props, () => emit('changed'));
+  reversing, reverseReason, pending, valid, canConfirm, hint, label, loadHistory, preview, confirm, askReverse, confirmReverse, retry } = useSubjectCreditTransfer(props, () => emit('changed'));
 const panel = ref(null);
 let opener;
 const money = n => Number(n).toLocaleString('zh-TW');
