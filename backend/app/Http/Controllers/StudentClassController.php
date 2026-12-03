@@ -1895,6 +1895,7 @@ class StudentClassController extends Controller
 
         // Past lessons are history: a subject change mid-contract must go through
         // the split (轉課) flow, otherwise taught sessions would be relabelled.
+        $oldSubjectId = (int) $studentClass->getAttribute('SubjectID');
         $taughtSubjectChange = array_key_exists('SubjectID', $mapped)
             && (int) $mapped['SubjectID'] !== (int) $studentClass->getAttribute('SubjectID')
             && $this->subjectLabelForGuard((int) $mapped['SubjectID']) !== $this->subjectLabelForGuard((int) $studentClass->getAttribute('SubjectID'))
@@ -1963,7 +1964,8 @@ class StudentClassController extends Controller
             $teacherEffectiveDate,
             $guardContractDates,
             $dateOf,
-            $trialSubjectCorrection
+            $trialSubjectCorrection,
+            $oldSubjectId
         ) {
         // Enrollment & package writers acquire teacher/room locks in id order before StudentClass.
         if ($reservedTeachers) {
@@ -2242,6 +2244,9 @@ class StudentClassController extends Controller
         }
 
         if ($trialSubjectCorrection) {
+            // A manually booked lesson carries its own subject copy; the correction must reach it too.
+            DB::table('ClassSession')->where('StudentClassID', $studentClass->getKey())->where('SubjectID', $oldSubjectId)
+                ->update(['SubjectID' => (int) $studentClass->SubjectID]);
             SecurityAuditEvent::append('student_class.trial_subject_corrected', 'success', [
                 'actor_type' => 'user', 'actor_id' => $request->attributes->get('auth_user')?->id,
                 'subject_type' => 'student_class', 'subject_id' => $studentClass->getKey(),
