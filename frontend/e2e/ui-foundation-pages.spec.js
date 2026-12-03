@@ -1156,6 +1156,54 @@ test.describe('UI foundation — real Vue page evidence', () => {
   }
 
   for (const width of [375, 390, 1280]) {
+    test(`director calendar course opens a readable lesson sheet @${width}`, async ({ page }) => {
+      await page.clock.setFixedTime(new Date('2026-09-14T10:00:00+08:00'));
+      await openPilot(page, { pageName: 'calendar', mode: 'normal', viewport: { width, height: 800 } });
+      const card = page.locator('.course-block').first();
+      await card.press('Enter');
+      const sheet = page.getByRole('dialog', { name: '單堂檢視', exact: true });
+      await expect(sheet).toContainText('2026-09-14');
+      await expect(sheet.getByRole('button', { name: /調課/ })).toBeVisible();
+      await expect(sheet.getByRole('button', { name: /出缺勤/ })).toBeVisible();
+      await expect(sheet.getByLabel('科目', { exact: true })).toBeDisabled();
+      await expect(sheet.getByLabel('結算日', { exact: true })).toBeDisabled();
+      await page.evaluate(() => { document.documentElement.dataset.textSize = 'large'; });
+      const actions = await sheet.locator('.schedule-actions-btns button').evaluateAll(buttons => buttons.map(b => {
+        const box = b.getBoundingClientRect();
+        return { text: b.textContent.trim(), width: box.width, height: box.height, overflow: b.scrollWidth > b.clientWidth + 1 };
+      }));
+      for (const action of actions) {
+        expect(action.width, action.text).toBeGreaterThanOrEqual(115);
+        expect(action.height, action.text).toBeGreaterThanOrEqual(44);
+        expect(action.overflow, action.text).toBe(false);
+      }
+      const report = await new AxeBuilder({ page }).include('.session-edit-modal').analyze();
+      expect(report.violations.map(v => ({ rule: v.id, nodes: v.nodes.map(n => n.target) }))).toEqual([]);
+      if (width !== 375) {
+        await page.waitForLoadState('networkidle');
+        // Chromium can shift the disabled native subject select's glyphs by one pixel.
+        await expect(sheet).toHaveScreenshot(`calendar-lesson-sheet-${width}.png`, {
+          animations: 'disabled', maxDiffPixels: 250,
+        });
+      }
+      for (const name of ['調課', '請假']) {
+        const action = sheet.getByRole('button', { name: new RegExp(name) });
+        await action.press('Enter');
+        const followup = page.getByRole('dialog', { name: new RegExp(name) });
+        await expect(sheet).toHaveCount(0);
+        await expect(followup.getByRole('heading')).toBeFocused();
+        await page.keyboard.press('Enter');
+        await expect(sheet).toHaveCount(0);
+        await expect(followup).toBeVisible();
+        if (name === '調課') {
+          await followup.getByRole('button', { name: /取消|關閉/ }).first().click();
+          await card.press('Enter');
+        }
+      }
+    });
+  }
+
+  for (const width of [375, 390, 1280]) {
     test(`calendar teacher list shows the complete course and toggles with the keyboard @${width}`, async ({ page }) => {
       await page.clock.setFixedTime(new Date('2026-09-15T10:00:00+08:00'));
       await openPilot(page, { pageName: 'calendar', mode: 'long', viewport: { width, height: 800 } });

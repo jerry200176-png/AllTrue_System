@@ -18,6 +18,7 @@ const props = defineProps({
     required: false,
     skipCheck: true,
   },
+  closeButtonAttrs: { type: Object, default: () => ({}) },
   side: { type: String, required: false, default: "right" },
   forceMount: { type: Boolean, required: false },
   disableOutsidePointerEvents: { type: Boolean, required: false },
@@ -33,7 +34,7 @@ const emits = defineEmits([
   "closeAutoFocus",
 ]);
 
-const delegatedProps = reactiveOmit(props, "class", "side");
+const delegatedProps = reactiveOmit(props, "class", "side", "closeButtonAttrs");
 
 const forwarded = useForwardPropsEmits(delegatedProps, emits);
 </script>
@@ -62,6 +63,7 @@ const forwarded = useForwardPropsEmits(delegatedProps, emits);
       <slot />
 
       <DialogClose
+        v-bind="closeButtonAttrs"
         class="tw:ring-offset-background tw:focus:ring-ring tw:data-[state=open]:bg-secondary tw:absolute tw:top-4 tw:right-4 tw:rounded-xs tw:opacity-70 tw:transition-opacity tw:hover:opacity-100 tw:focus:ring-2 tw:focus:ring-offset-2 tw:focus:outline-hidden tw:disabled:pointer-events-none"
       >
         <X class="tw:size-4" />

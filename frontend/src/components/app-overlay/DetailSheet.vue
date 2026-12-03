@@ -9,6 +9,8 @@ import ActionMenu from './ActionMenu.vue';
 
 defineProps({
   open: { type: Boolean, default: false },
+  contentClass: { type: String, default: '' },
+  closeButtonAttrs: { type: Object, default: () => ({}) },
   title: { type: String, required: true },
   description: { type: String, default: '' }, // screen-reader summary; sr-only
   status: { type: String, default: '' },
@@ -17,12 +19,12 @@ defineProps({
   tabs: { type: Array, default: () => [] }, // [{ id, label }]
   tab: { type: String, default: '' },
 });
-const emit = defineEmits(['update:open', 'update:tab', 'menu-select']);
+const emit = defineEmits(['update:open', 'update:tab', 'menu-select', 'closeAutoFocus']);
 </script>
 
 <template>
   <Sheet :open="open" @update:open="emit('update:open', $event)">
-    <SheetContent class="tw:w-full tw:gap-0 tw:p-0 tw:sm:w-[32rem] tw:sm:max-w-[32rem]">
+    <SheetContent @close-auto-focus="emit('closeAutoFocus', $event)" :close-button-attrs="closeButtonAttrs" :class="contentClass" class="tw:w-full tw:gap-0 tw:p-0 tw:sm:w-[32rem] tw:sm:max-w-[32rem]">
       <SheetHeader class="tw:flex-row tw:items-center tw:gap-2 tw:border-b tw:p-4 tw:pr-12">
         <SheetTitle class="tw:min-w-0 tw:flex-1 tw:truncate">{{ title }}</SheetTitle>
         <Badge v-if="status" :variant="statusVariant">{{ status }}</Badge>
