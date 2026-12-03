@@ -164,9 +164,9 @@ class BugSafetyScreen
         }
         $t = self::normalize($raw);
         // #4967: 「請 退 款」 / 「請*退*款」 read as one word. Fillers (spaces, punctuation, symbols) between two Han characters
-        // are removed in a second copy; newlines, sentence / clause punctuation, colons and backticks stay because the rules
+        // are removed in a second copy; newlines, sentence / clause punctuation, colons, backticks, 、 and brackets (quoted button names) stay because the rules
         // below depend on them. Both copies are screened and the reasons added up, so joining can only add a flag.
-        $joined = preg_replace('/(?<=\p{Han})(?:(?![。.!?！？;；，,:：`\n])[\p{P}\p{S}\p{Zs}])+(?=\p{Han})/u', '', $t);
+        $joined = preg_replace('/(?<=\p{Han})(?:(?![。.!?！？;；，,:：`\n、「」『』（）()])[\p{P}\p{S}\p{Zs}])+(?=\p{Han})/u', '', $t);
         $reasons = self::reasonsIn($t);
         if ($joined !== $t) {
             // A preg failure (null) counts as flagged, like self::match().

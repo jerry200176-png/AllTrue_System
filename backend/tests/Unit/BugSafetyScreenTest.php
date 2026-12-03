@@ -123,7 +123,7 @@ class BugSafetyScreenTest extends TestCase
             // #4967: the new normalisation and refund rule leave ordinary reports alone.
             ['Café 頁面打開後畫面空白'], ["畫面\u{3164}空白，請幫我看一下"], ['畫面一直轉圈~~~~~~~~ 請幫忙看一下為什麼'],
             ["請幫我查一下為什麼按下儲存後畫面變空白\n\n\n\n謝謝"], ['please check why the screen goes blank after saving'],
-            ['請問退費怎麼算'], ['家長問可不可以直接退款'], ['按 退回 上一頁 沒反應'], ['退費金額顯示錯誤'], ['請幫我看看為什麼退款紀錄是空白的'], ['The refund page is blank'],
+            ['請問退費怎麼算'], ['家長問可不可以直接退款'], ['按下儲存後顯示「系統提示」視窗，然後畫面空白'], ['按「上線」/「修改」按鈕都沒反應'], ['核准、合併兩個按鈕不見了'], ['按 退回 上一頁 沒反應'], ['退費金額顯示錯誤'], ['請幫我看看為什麼退款紀錄是空白的'], ['The refund page is blank'],
         ];
     }
 
