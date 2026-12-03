@@ -5,6 +5,7 @@ namespace App\Console\Commands;
 use App\Models\Invoice;
 use App\Models\StudentClass;
 use App\Services\Billing\InvoiceAmountParityCensus;
+use App\Services\Billing\PackageMonthBillLineCensus;
 use App\Services\Billing\PaidFlagInvoiceMismatch;
 use App\Services\Scheduling\ScheduleTeacherParityCensus;
 use App\Support\AppClockSql;
@@ -356,6 +357,13 @@ class VerifyBugReproductions extends Command
                                 AND (i.Status IS NULL OR i.Status NOT IN ('void', 'cancelled'))
                                 AND i.billing_period = DATE_FORMAT(cs.SessionDate, '%Y-%m'))
                             GROUP BY cs.StudentClassID, DATE_FORMAT(cs.SessionDate, '%Y-%m')) t",
+            ],
+            [
+                'key' => 'package_month_bill_line_vs_held_lessons',
+                'label' => 'Issued monthly package bill lines whose amounts differ from current held lessons',
+                'issue' => '#5875',
+                'enforced' => false,
+                'census' => PackageMonthBillLineCensus::class,
             ],
         ];
     }

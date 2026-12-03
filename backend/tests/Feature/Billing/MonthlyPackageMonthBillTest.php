@@ -12,9 +12,11 @@ use App\Models\Student;
 use App\Models\StudentClass;
 use App\Models\User;
 use App\Models\UserCampus;
+use App\Services\Billing\PackageMonthBill;
 use App\Services\BillingPayableResolver;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
@@ -113,6 +115,48 @@ class MonthlyPackageMonthBillTest extends TestCase
         ClassSession::create(['StudentClassID' => $c->ID, 'SessionDate' => '2026-11-05', 'StartTime' => '18:00', 'EndTime' => '20:00', 'Status' => 'attended']);
         $this->postJson("/api/v1/course-packages/{$package->id}/month-bill", ['billing_period' => '2026-11'], $headers)
             ->assertStatus(201)->assertJsonPath('total_amount', 1650)->assertJsonPath('student_class_id', (int) $c->ID);
+    }
+
+    public function test_nightly_check_reports_changed_member_lines_without_repricing_the_issued_bill(): void
+    {
+        Carbon::setTestNow('2026-12-03 10:00:00');
+        [$package, $first, $second] = $this->octoberPackage();
+        $sessions = ClassSession::whereIn('StudentClassID', [$first->ID, $second->ID])->get();
+        foreach ($sessions as $session) {
+            DB::table('LearningRecord')->insert([
+                'StudentClassID' => $session->StudentClassID, 'ClassSessionID' => $session->id, 'TeacherID' => 99,
+                'Content' => '', 'Subject' => '測試課程', 'SessionDate' => $session->SessionDate,
+                'StartTime' => $session->StartTime, 'EndTime' => $session->EndTime, 'Status' => 'approved',
+            ]);
+        }
+        $invoice = app(PackageMonthBill::class)->issue($package, '2026-10')['invoice'];
+        $condition = function (): array {
+            $exitCode = Artisan::call('bugs:verify-reproductions', ['--json' => true]);
+            $output = Artisan::output();
+            $this->assertSame(0, $exitCode, $output);
+
+            return collect(json_decode($output, true, 512, JSON_THROW_ON_ERROR)['conditions'])
+                ->firstWhere('key', 'package_month_bill_line_vs_held_lessons');
+        };
+
+        $this->assertSame('OPEN-CLEARED', $condition()['state']);
+        // One member loses all held lessons; the other member gains a held lesson.
+        ClassSession::where('StudentClassID', $second->ID)->update(['Status' => 'leave']);
+        ClassSession::where('StudentClassID', $first->ID)->whereDate('SessionDate', '2026-10-20')->update(['Status' => 'attended']);
+        $observed = $condition();
+        $this->assertSame([2, 0, 'OPEN', false], [$observed['count'], $observed['unevaluated'], $observed['state'], $observed['enforced']]);
+        $this->assertSame(4950, (int) $invoice->fresh()->TotalAmount);
+        $this->assertEqualsCanonicalizing([3300, 1650], $invoice->items()->pluck('Amount')->map(fn ($amount) => (int) $amount)->all());
+        $this->assertSame(0, Payment::count());
+
+        // A missing effective rate for held lessons is unknown, not a zero-dollar quote.
+        $first->update(['Rate' => 0]);
+        $observed = $condition();
+        $this->assertSame([1, 1], [$observed['count'], $observed['unevaluated']]);
+        config(['amount_parity.row_cap' => 0]);
+        $this->assertSame('INCOMPLETE', $condition()['state']);
+        $invoice->update(['Status' => 'void']);
+        $this->assertSame('OPEN-CLEARED', $condition()['state']);
     }
 
     public function test_the_collection_list_offers_the_month_until_its_bill_exists_then_lists_the_bill(): void
