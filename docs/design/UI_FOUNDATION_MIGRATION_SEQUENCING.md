@@ -29,7 +29,7 @@ Leaving `scripts/ui-legacy-pages.json` only means the page no longer imports `At
 | 帳務中心 (`TuitionCollectionPage.vue`) | done (#5859, #5861, #5862 + CSS cleanup): 帳單、月對帳表、登帳引導、收款紀錄、已結清課程與全部 5 個頁內彈窗皆改用 shadcn-vue / `components/ui/page`，移除全部 `At*` import（已移出 `ui-legacy-pages.json`）與 ~1,246 行舊 CSS | 子面板（`MonthlyBillingReview`, `FeeLedgerPanel`, `BillQuickView`, `ContractCard`, `RefundDialog`）後續分批收尾；next page: 班級行事曆 / 出缺勤 |
 | 當月學收 | migrated in #5270, page removed in #5464 | |
 | 段考成績 (`ExamGradesPage.vue`) | slices 1-2 done: shell, header, round list, score table; the six `AtDialog` overlays are now `ConfirmDialog` (close, delete, discard unsaved scores), `FormDialog` (create/edit, delete reason) and `components/ui/dialog` (score entry); correction reason and edit history are inline panels in the score dialog (no stacked dialog) | slice 3 split: 3a 各校段考日期 panel done (school cards, slot rows, template controls); 3b 教材範本庫 panel done (one list card, hairline rows with status badge, inline editor card, archive and unit-remove confirms); next: 帳務中心 |
-| 班級行事曆 (`SmartCalendar.vue`) | 頁首、列印課表按鈕與課表／老師清單切換已套用共用元件 | 日期導覽與篩選工具列 |
+| 班級行事曆 (`SmartCalendar.vue`) | 頁首、列印與檢視切換、日期導覽、篩選工具列、日檢視日期列及載入／空白／重試狀態已遷移；老師清單可展開，窄螢幕課程列會堆疊顯示；本頁已移出舊元件清單 | 老師欄及週檢視表頭、課程詳情 |
 | 出缺勤, 學習評量, 報表與薪資, 設定 | not started | in the order above |
 | 家長入口 (`ParentPortal.vue`, #4986) | done (#5840–#5853): Apple-style 5-tab layout (`ParentHome`, `ParentScheduleTab`, `ParentBillingTab`, `ParentLearningRecordsCard`, `ParentLearningExtras`, `ParentLoginCard`, `ParentSettingsTab`), WCAG A/AA 0 violations, retired 1,121 lines of legacy `.pp-*` CSS | |
 | Teacher pages | not started | after the director pages |

@@ -1065,8 +1065,19 @@ test.describe('UI foundation — real Vue page evidence', () => {
           await page.locator('.smart-cal-top').screenshot({ path: path.join(outDir, `vue-calendar-${mode}-${vp.name}.png`) });
         }
         if (mode === 'normal' && ['390', '1280'].includes(vp.name)) {
+          await page.waitForLoadState('networkidle');
           const header = page.locator('[data-guide="calendar-header"] [data-slot="page-header"]');
-          await expect(header).toHaveScreenshot(`calendar-header-${vp.name}.png`);
+          await expect(header).toHaveScreenshot(`calendar-header-${vp.name}.png`, { maxDiffPixelRatio: 0.001 });
+          const dates = page.getByRole('group', { name: '選擇課表日期' });
+          const today = dates.locator('[aria-current="date"]');
+          await expect(today).toHaveAttribute('aria-pressed', 'true');
+          await expect(dates).toHaveScreenshot(`calendar-days-${vp.name}.png`, { maxDiffPixelRatio: 0.001 });
+          const nextDay = dates.getByRole('button', { name: /9\/16/ });
+          await nextDay.focus();
+          await nextDay.press('Enter');
+          await expect(nextDay).toHaveAttribute('aria-pressed', 'true');
+          await expect(today).toHaveAttribute('aria-pressed', 'false');
+          await today.click();
           const schedule = header.getByRole('tab', { name: '課表', exact: true });
           const teachers = header.getByRole('tab', { name: '老師清單' });
           await schedule.focus();
@@ -1081,6 +1092,65 @@ test.describe('UI foundation — real Vue page evidence', () => {
         }
       });
     }
+  }
+
+  for (const width of [375, 390, 1280]) {
+    test(`calendar teacher list shows the complete course and toggles with the keyboard @${width}`, async ({ page }) => {
+      await page.clock.setFixedTime(new Date('2026-09-15T10:00:00+08:00'));
+      await openPilot(page, { pageName: 'calendar', mode: 'long', viewport: { width, height: 800 } });
+      await page.getByRole('tab', { name: '老師清單' }).click();
+      const toggle = page.getByRole('button', { name: /測試老師.*堂/ });
+      const table = page.getByRole('table', { name: '測試老師的課程' });
+      await expect(table.getByRole('columnheader')).toHaveCount(5);
+      const row = table.locator('tbody tr').first();
+      await expect(row.getByRole('cell')).toHaveCount(5);
+      await expect(row).toContainText('測試學生超長姓名驗證行事曆卡片折行');
+      await expect(row).toContainText('10:00 ~ 12:00');
+      const fits = await row.evaluate(el => [...el.cells].every(cell => {
+        const box = cell.getBoundingClientRect();
+        return box.left >= 0 && box.right <= window.innerWidth + 1 && cell.scrollWidth <= cell.clientWidth + 1;
+      }));
+      expect(fits).toBe(true);
+      if (width !== 375) {
+        await page.waitForLoadState('networkidle');
+        await expect(page.locator('.teacher-card').first()).toHaveScreenshot(`calendar-course-list-${width}.png`, { maxDiffPixelRatio: 0.001 });
+      }
+      await toggle.focus();
+      await toggle.press('Enter');
+      await expect(table).toHaveCount(0);
+      await toggle.press('Space');
+      await expect(table).toBeVisible();
+    });
+  }
+
+  for (const width of [390, 1280]) {
+    test(`calendar toolbar date navigation and filters @${width}`, async ({ page }) => {
+      await page.clock.setFixedTime(new Date('2026-09-15T10:00:00+08:00'));
+      await openPilot(page, { pageName: 'calendar', mode: 'normal', viewport: { width, height: 900 } });
+      const toolbar = page.locator('[data-guide="calendar-toolbar"]');
+      const date = toolbar.getByLabel('選擇日期');
+      await toolbar.getByRole('button', { name: '後一天' }).click();
+      await expect(date).toHaveValue('2026-09-16');
+      await toolbar.getByRole('button', { name: '前一天' }).click();
+      await date.fill('2026-10-05');
+      await expect(page.getByRole('banner')).toContainText('2026/10/5');
+      await toolbar.getByRole('button', { name: '回到今天的課表' }).click();
+      await expect(date).toHaveValue('2026-09-15');
+      await toolbar.getByRole('button', { name: '週檢視' }).click();
+      await expect(toolbar.getByRole('button', { name: '週檢視' })).toHaveAttribute('aria-pressed', 'true');
+      await expect(toolbar.getByRole('button', { name: '下一週' })).toBeVisible();
+      await toolbar.getByRole('button', { name: '日檢視' }).click();
+      await toolbar.locator('summary').click();
+      const teacher = toolbar.getByRole('searchbox', { name: '搜尋老師' });
+      await teacher.fill('查無此人');
+      await expect(page.getByText('目前無老師資料', { exact: false })).toBeVisible();
+      await teacher.fill('');
+      await expect(page.getByText('測試老師', { exact: true }).first()).toBeVisible();
+      await expect(toolbar.getByRole('combobox', { name: '依教室篩選' })).toBeVisible();
+      await expect(toolbar.getByRole('button', { name: '快速排課' })).toBeVisible();
+      // Chromium can shift native select text by a subpixel after scrolling the toolbar into view.
+      await expect(toolbar).toHaveScreenshot(`calendar-toolbar-${width}.png`, { maxDiffPixelRatio: 0.002 });
+    });
   }
 
   for (const vp of [
