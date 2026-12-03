@@ -453,7 +453,8 @@ final class SchedulerEvidence
                 || !is_string($condition->state ?? null)
                 || !in_array($condition->state, self::BUG_CONDITION_STATES, true)
                 || (property_exists($condition, 'unevaluated') && (!is_int($condition->unevaluated) || $condition->unevaluated < 0))
-                || (property_exists($condition, 'census_error') && !in_array($condition->census_error, [0, 1], true))) {
+                || (property_exists($condition, 'census_error') && !in_array($condition->census_error, [0, 1], true))
+                || (property_exists($condition, 'truncated') && !is_bool($condition->truncated))) {
                 return null;
             }
             $seen[$condition->key] = true;
@@ -584,7 +585,8 @@ final class SchedulerEvidence
                     'state' => $condition['state'] ?? 'unknown',
                     // Census conditions only (absent for COUNT(*) ones): bills not evaluated, and 1 when the census itself failed.
                 ] + (is_int($condition['unevaluated'] ?? null) ? ['unevaluated' => $condition['unevaluated']] : [])
-                    + (is_int($condition['census_error'] ?? null) ? ['census_error' => $condition['census_error']] : []), $decoded['conditions']),
+                    + (is_int($condition['census_error'] ?? null) ? ['census_error' => $condition['census_error']] : [])
+                    + (is_bool($condition['truncated'] ?? null) ? ['truncated' => $condition['truncated']] : []), $decoded['conditions']),
             ];
         }
 

@@ -3,6 +3,7 @@
 namespace App\Services\Billing;
 
 use App\Models\Invoice;
+use App\Models\StudentClass;
 use App\Services\InvoiceAmountReconciliationService;
 use App\Services\MonthlyBillingService;
 use Illuminate\Support\Collection;
@@ -23,22 +24,18 @@ final class PackageMonthBillLineCensus
             ->where(fn ($query) => $query->whereNull('Status')->orWhereNotIn('Status', ['void', 'cancelled']))
             ->where('billing_snapshot->source', PackageMonthBill::SOURCE)
             ->whereHas('items', null, '>=', 2)
-            ->with('items.studentClass.pricingAmendments')
             ->chunkByIdDesc(max(1, (int) config('amount_parity.chunk')), function (Collection $bills) use (&$result, $rowCap, $deadline): bool {
-                $courseIds = $bills->flatMap(fn (Invoice $bill) => $bill->items->pluck('StudentClassID'))->filter()->unique()->values()->all();
-                $this->billing->preloadSessions($courseIds);
-                try {
-                    foreach ($bills as $bill) {
-                        if ($result['scanned_bills'] >= $rowCap || microtime(true) >= $deadline) {
-                            $result['truncated'] = true;
+                foreach ($bills as $bill) {
+                    if ($result['scanned_bills'] >= $rowCap || microtime(true) >= $deadline) {
+                        $result['truncated'] = true;
 
-                            return false;
-                        }
-                        $result['scanned_bills']++;
-                        $this->compareLines($bill, $result);
+                        return false;
                     }
-                } finally {
-                    $this->billing->forgetPreloadedSessions();
+                    $result['scanned_bills']++;
+                    $this->compareLines($bill, $result, $deadline);
+                    if ($result['truncated']) {
+                        return false;
+                    }
                 }
 
                 return true;
@@ -48,7 +45,7 @@ final class PackageMonthBillLineCensus
     }
 
     /** @param array{mismatch_count: int, unevaluated: int, scanned_bills: int, truncated: bool} $result */
-    private function compareLines(Invoice $bill, array &$result): void
+    private function compareLines(Invoice $bill, array &$result, float $deadline): void
     {
         $period = $bill->billing_period;
         $packageId = (int) ($bill->billing_snapshot['package_id'] ?? 0);
@@ -58,8 +55,14 @@ final class PackageMonthBillLineCensus
             return;
         }
 
+        $bill->load('items.studentClass');
         $linesByCourse = $bill->items->countBy('StudentClassID');
         foreach ($bill->items as $line) {
+            if (microtime(true) >= $deadline) {
+                $result['truncated'] = true;
+
+                return;
+            }
             $course = $line->studentClass;
             if (!$course || $linesByCourse->get($line->StudentClassID) !== 1
                 || (int) $course->StudentID !== (int) $bill->StudentID || (int) $course->PackageID !== $packageId
@@ -69,13 +72,8 @@ final class PackageMonthBillLineCensus
                 continue;
             }
 
-            $summary = $this->billing->summarizePeriod($course, $period);
-            if ($summary['period_sessions'] === 0) {
-                // A fresh quote would omit the line once the member has no held lessons in the month.
-                $currentAmount = 0;
-            } elseif ($summary['source'] === 'billable_sessions') {
-                $currentAmount = (int) $summary['charge'];
-            } else {
+            $currentAmount = $this->comparableAmount($course, $period);
+            if ($currentAmount === null) {
                 $result['unevaluated']++;
 
                 continue;
@@ -83,5 +81,25 @@ final class PackageMonthBillLineCensus
 
             $result['mismatch_count'] += (int) ($currentAmount !== (int) $line->Amount);
         }
+    }
+
+    private function comparableAmount(StudentClass $course, string $period): ?int
+    {
+        $summary = $this->billing->summarizePeriod($course, $period);
+        if ($summary['source'] !== 'billable_sessions') {
+            return null;
+        }
+        if ($summary['period_sessions'] === 0) {
+            return 0;
+        }
+
+        // The issue-time calculator can return a partial charge when some lessons lack a usable rate or duration.
+        $sessions = $this->billing->billableSessionsForPeriod($course, $period);
+        $review = $this->billing->reviewSessions($course, $sessions);
+        if ($review['completed_sessions'] !== $summary['period_sessions'] || $review['estimated_charge'] !== $summary['charge']) {
+            return null;
+        }
+
+        return $summary['charge'];
     }
 }

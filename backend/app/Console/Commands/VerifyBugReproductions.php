@@ -421,7 +421,12 @@ class VerifyBugReproductions extends Command
                     // A census cut short by a bound, or with a bill it could not evaluate, proves nothing about those bills.
                     : ($count > 0 ? 'OPEN' : (($detail['truncated'] ?? false) || ($detail['unevaluated'] ?? 0) > 0 || ($detail['census_error'] ?? 0) > 0 ? 'INCOMPLETE' : 'OPEN-CLEARED')),
                 'label' => $cond['label'],
-            ] + ($detail === null ? [] : ['unevaluated' => $detail['unevaluated'], 'census_error' => $detail['census_error'], 'detail' => $detail]);
+            ] + ($detail === null ? [] : [
+                'unevaluated' => $detail['unevaluated'],
+                'census_error' => $detail['census_error'],
+                'truncated' => (bool) ($detail['truncated'] ?? false),
+                'detail' => $detail,
+            ]);
         }
 
         if ($this->option('json')) {

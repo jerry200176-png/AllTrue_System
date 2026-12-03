@@ -10,6 +10,7 @@ use App\Models\InvoiceItem;
 use App\Models\Payment;
 use App\Models\Student;
 use App\Models\StudentClass;
+use App\Models\StudentClassPricingAmendment;
 use App\Models\User;
 use App\Models\UserCampus;
 use App\Services\Billing\PackageMonthBill;
@@ -149,12 +150,33 @@ class MonthlyPackageMonthBillTest extends TestCase
         $this->assertEqualsCanonicalizing([3300, 1650], $invoice->items()->pluck('Amount')->map(fn ($amount) => (int) $amount)->all());
         $this->assertSame(0, Payment::count());
 
-        // A missing effective rate for held lessons is unknown, not a zero-dollar quote.
+        // One priced lesson does not certify a line when other held lessons have no effective rate.
         $first->update(['Rate' => 0]);
+        StudentClassPricingAmendment::create([
+            'student_class_id' => $first->ID, 'effective_from' => '2026-10-15', 'rate' => 1650,
+            'rate_unit' => 'session', 'source_reference' => 'census-fixture', 'reason' => 'test', 'created_at' => now(),
+        ]);
         $observed = $condition();
         $this->assertSame([1, 1], [$observed['count'], $observed['unevaluated']]);
+
+        ClassSession::where('StudentClassID', $second->ID)->update(['SessionDate' => '2026-09-08']);
+        $observed = $condition();
+        $this->assertSame([0, 2, 'INCOMPLETE'], [$observed['count'], $observed['unevaluated'], $observed['state']]);
+
+        // A foreign student's line would quote zero from an explicit leave if ownership were ignored.
+        $otherStudent = Student::create([
+            'name' => 'census-foreign', 'CampusID' => 2, 'ClassID' => 1, 'enable' => 1, 'MDT' => now(), 'Notify_Token' => '',
+        ]);
+        $foreign = $second->replicate()->fill(['StudentID' => $otherStudent->id]);
+        $foreign->save();
+        ClassSession::create(['StudentClassID' => $foreign->ID, 'SessionDate' => '2026-10-08',
+            'StartTime' => '18:00', 'EndTime' => '20:00', 'Status' => 'leave']);
+        $invoice->items()->where('StudentClassID', $second->ID)->update(['StudentClassID' => $foreign->ID]);
+        $observed = $condition();
+        $this->assertSame([0, 2, 'INCOMPLETE'], [$observed['count'], $observed['unevaluated'], $observed['state']]);
         config(['amount_parity.row_cap' => 0]);
-        $this->assertSame('INCOMPLETE', $condition()['state']);
+        $observed = $condition();
+        $this->assertSame([true, 'INCOMPLETE'], [$observed['truncated'], $observed['state']]);
         $invoice->update(['Status' => 'void']);
         $this->assertSame('OPEN-CLEARED', $condition()['state']);
     }

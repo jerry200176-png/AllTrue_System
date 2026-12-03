@@ -42,6 +42,10 @@ class SchedulerEvidenceTest extends TestCase
             $summary['jobs']['reconcile-nightly']['observed_result']['cause_counts']
         );
         $this->assertSame(0, $summary['jobs']['bugs-verify-reproductions']['observed_result']['regressed']);
+        $this->assertSame(
+            ['key' => 'package_month_bill_line_vs_held_lessons', 'count' => 2, 'state' => 'OPEN', 'truncated' => true],
+            $summary['jobs']['bugs-verify-reproductions']['observed_result']['conditions'][1]
+        );
         $this->assertSame('succeeded_with_zero_work', $summary['jobs']['learning-records-backfill-missing']['status']);
         $this->assertSame(0, $summary['jobs']['learning-records-backfill-missing']['observed_result']['affected_rows']);
         $this->assertSame(3, $summary['jobs']['sessions-generate-forward']['observed_result']['sessions_created']);
@@ -171,7 +175,7 @@ class SchedulerEvidenceTest extends TestCase
             'sessions-generate-forward' => "=== EXECUTE sessions:generate-forward (horizon=4w, courses=2) ===\n---\ncourses_planned=1 courses_skipped=1 slots_planned=3 sessions_created=3\n",
             'learning-records-backfill-missing' => "learning-records:backfill-missing — total created: 0.\n",
             'learning-records-void-stale-leave' => "learning-records:void-stale-leave — total voided: 0.\n",
-            'bugs-verify-reproductions' => "{\"regressed\":0,\"conditions\":[{\"key\":\"fixed-condition\",\"count\":0,\"state\":\"FIXED-OK\"}]}\n",
+            'bugs-verify-reproductions' => "{\"regressed\":0,\"conditions\":[{\"key\":\"fixed-condition\",\"count\":0,\"state\":\"FIXED-OK\"},{\"key\":\"package_month_bill_line_vs_held_lessons\",\"count\":2,\"state\":\"OPEN\",\"truncated\":true}]}\n",
             'bindings-cleanup-orphans' => "orphan_bindings_deleted=0 anomaly_students=0\n",
             'grade-promotion-scheduled-preview' => "{\"status\":\"skipped\",\"reason\":\"empty_campus_allowlist\"}\n",
             'teaching-campus-audit' => "{\"ok\":true,\"total_findings\":0,\"unpartnered_courses\":{\"count\":0,\"ids\":[]},\"room_campus_mismatch\":{\"count\":0,\"ids\":[]},\"teacher_unbound_at_teaching_campus\":{\"count\":0,\"ids\":[]},\"double_payroll_sessions\":{\"count\":0,\"ids\":[]}}\n",
