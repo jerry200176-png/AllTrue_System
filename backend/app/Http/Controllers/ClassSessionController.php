@@ -1245,7 +1245,9 @@ class ClassSessionController extends Controller
                 if (in_array($newStatus, ['attended', 'late'], true) && in_array($currentStatus, ['scheduled', 'absent'], true)
                     && (int) $studentClass->getAttribute('PackageID') > 0
                     && StudentClass::query()->whereKey($studentClass->getKey())->lockForUpdate()->exists()
-                    && ($refusal = app(\App\Services\SharedPackagePlanningService::class)->usedUpRefusal((int) $studentClass->getAttribute('PackageID'), (int) $session->id))) {
+                    && ($refusal = app(\App\Services\SharedPackagePlanningService::class)->usedUpRefusal((int) $studentClass->getAttribute('PackageID'),
+                        // A time change in the same request moves the lesson to another slot: no exemption from the old one.
+                        !empty($data['start_time']) && substr((string) $data['start_time'], 0, 5) !== substr((string) $session->StartTime, 0, 5) ? null : (int) $session->id))) {
                     return response()->json(['message' => $refusal, 'code' => 'package_used_up'], 422);
                 }
 

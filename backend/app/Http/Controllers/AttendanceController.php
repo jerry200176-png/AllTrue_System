@@ -1311,9 +1311,6 @@ class AttendanceController extends Controller
         if ((int) ($studentClass->RemainingSessions ?? 0) <= 0) {
             return response()->json(['message' => '此課程剩餘堂數不足'], 422);
         }
-        if ($refusal = app(SharedPackagePlanningService::class)->usedUpRefusal((int) $studentClass->getAttribute('PackageID'), null)) {
-            return response()->json(['message' => $refusal, 'code' => 'package_used_up'], 422);
-        }
 
         $sessionDate = Carbon::parse($signin->SignInDT)->toDateString();
         $startTime   = Carbon::parse($signin->SignInDT)->format('H:i:s');
@@ -1331,6 +1328,12 @@ class AttendanceController extends Controller
                     ->whereDate('SessionDate', $sessionDate)
                     ->where('Status', 'scheduled')
                     ->first();
+
+                // Founder 2026-12-03: a used-up shared lesson plan takes no new lesson. Checked here, under the package lock
+                // held until the debit below, against the lesson this conversion lands on (its group slot may be paid).
+                if ($refusal = app(SharedPackagePlanningService::class)->usedUpRefusal((int) $studentClass->getAttribute('PackageID'), $existing?->id)) {
+                    throw new \Illuminate\Http\Exceptions\HttpResponseException(response()->json(['message' => $refusal, 'code' => 'package_used_up'], 422));
+                }
 
                 if ($existing) {
                     $existing->Status = 'attended';
@@ -1367,6 +1370,8 @@ class AttendanceController extends Controller
 
                 $remainingSessions = (int) (StudentClass::find($studentClassId)?->RemainingSessions ?? 0);
             });
+        } catch (\Illuminate\Http\Exceptions\HttpResponseException $e) {
+            return $e->getResponse(); // a refusal, rolled back
         } catch (\Throwable $e) {
             Log::error('[attendance-convert] transaction failed', ['id' => $id, 'error' => $e->getMessage()]);
             return response()->json(['message' => '轉換失敗，請稍後再試'], 500);
