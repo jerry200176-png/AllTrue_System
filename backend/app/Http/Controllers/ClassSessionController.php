@@ -1240,8 +1240,11 @@ class ClassSessionController extends Controller
                 $reason = trim((string) ($data['reason'] ?? ''));
 
                 // Founder 2026-12-03: a shared lesson plan that has used everything it bought takes no new taught lesson until
-                // renewed. Checked under the package lock, before any write.
+                // renewed. Checked under the package lock, before any write. The course row is locked first, the order the
+                // attendance and swipe writers use (course, then package).
                 if (in_array($newStatus, ['attended', 'late'], true) && in_array($currentStatus, ['scheduled', 'absent'], true)
+                    && (int) $studentClass->getAttribute('PackageID') > 0
+                    && StudentClass::query()->whereKey($studentClass->getKey())->lockForUpdate()->exists()
                     && ($refusal = app(\App\Services\SharedPackagePlanningService::class)->usedUpRefusal((int) $studentClass->getAttribute('PackageID'), (int) $session->id))) {
                     return response()->json(['message' => $refusal, 'code' => 'package_used_up'], 422);
                 }

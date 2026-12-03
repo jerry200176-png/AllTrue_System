@@ -63,5 +63,27 @@ class SharedPoolCheckInNoticeTest extends TestCase
         $this->assertSame(-2, (int) DB::table('package_session_ledger')->where('package_id', $pkgId)->sum('delta'));
         // A status that takes no lesson (absent) still goes through.
         $checkIn($english, '16:00', 'absent')[1]->assertCreated();
+
+        // A refused check-in sent without a lesson (quick add) leaves no lesson behind.
+        $before = ClassSession::count();
+        $api->postJson('/api/v1/attendance', [
+            'StudentID' => $student->id, 'StudentClassID' => $math->ID, 'TeacherID' => $teacher->id, 'Status' => 'present',
+            'SessionDate' => now()->subDays(2)->toDateString(), 'StartTime' => '10:00', 'EndTime' => '11:00',
+        ])->assertStatus(422)->assertJsonPath('code', 'package_used_up');
+        $this->assertSame($before, ClassSession::count());
+
+        // The director's self-study conversion is refused too.
+        $selfStudy = \App\Models\StudentSignIn::create(['StudentID' => $student->id, 'SignInDT' => now()->subDays(3)->toDateTimeString(),
+            'Status' => 'present', 'Memo' => 'self_study', 'CampusID' => 1, 'PersonType' => 'student', 'SessionDeducted' => false, 'MDT' => now()]);
+        $math->forceFill(['RemainingSessions' => 1])->save(); // the member's own counter is not what refuses
+        $api->postJson("/api/v1/attendance/{$selfStudy->id}/convert-to-attended", ['student_class_id' => $math->ID])
+            ->assertStatus(422)->assertJsonPath('code', 'package_used_up');
+
+        // A pool already past its total (older data): a lesson it debited before can still be corrected.
+        DB::table('package_session_ledger')->insert(['package_id' => $pkgId, 'student_class_id' => $math->ID, 'class_session_id' => null,
+            'delta' => -1, 'reason' => 'older-overuse', 'created_at' => now(), 'updated_at' => now()]);
+        $taught = ClassSession::where('StudentClassID', $english->ID)->where('StartTime', 'like', '12:00%')->firstOrFail();
+        $api->patchJson("/api/v1/class-sessions/{$taught->id}", ['status' => 'scheduled'])->assertOk();
+        $api->patchJson("/api/v1/class-sessions/{$taught->id}", ['status' => 'attended'])->assertOk();
     }
 }
