@@ -212,6 +212,7 @@
                 :name="teacher.username"
                 :room="teacher.roomLabel"
                 :color="getTeacherColor(teacher.id)"
+                :text-color="getTeacherCardColors(teacher.id).color"
                 :compact="isTeacherGridCompact"
               />
               <div v-for="h in hours" :key="h" class="slot"
@@ -242,7 +243,7 @@
                   :draggable="!isTeacher"
                   role="button"
                   tabindex="0"
-                  :aria-label="getCourseAriaLabel(course, selectedDateStr)"
+                  :aria-label="getCourseAriaLabel(course, selectedDateStr, isTeacherGridCompact || getCoursesForTeacherAt(teacher.id, h).length > 1)"
                   @click.stop="onCourseClick(course, selectedDateStr)"
                   @keydown.enter.stop="onCourseClick(course, selectedDateStr)"
                   @keydown.space.stop.prevent="onCourseClick(course, selectedDateStr)"
@@ -296,13 +297,13 @@
               <div v-for="h in hours" :key="h" class="time-label">{{ String(h).padStart(2, '0') }}:00</div>
             </div>
             <div v-for="(dayName, idx) in dayNames" :key="idx" class="day-col" :class="{ 'day-col-is-today': isDateToday(idx + 1) }">
-              <div class="day-col-header" :class="{ 'day-col-today': isDateToday(idx + 1), 'day-col-selected': selectedDayIdx === idx }">
+              <div class="day-col-header" :aria-current="isDateToday(idx + 1) ? 'date' : undefined" :class="{ 'day-col-today': isDateToday(idx + 1), 'day-col-selected': selectedDayIdx === idx }">
                 <span class="day-col-name">{{ dayName }}</span>
                 <span class="day-col-date" :class="{ 'day-col-date--today': isDateToday(idx + 1) }">
                   {{ getDisplayDateString(idx + 1) }}
                   <span v-if="isDateToday(idx + 1)" class="day-col-today-pill">今天</span>
                 </span>
-                <span v-if="getWeekTeacherDayCount(idx + 1) > 0" class="day-col-badge">{{ getWeekTeacherDayCount(idx + 1) }}</span>
+                <span v-if="getWeekTeacherDayCount(idx + 1) > 0" class="day-col-badge">{{ getWeekTeacherDayCount(idx + 1) }} 堂</span>
               </div>
               <div v-for="h in hours" :key="h" class="slot"
                 :class="{
@@ -322,7 +323,7 @@
                   :draggable="!isTeacher"
                   role="button"
                   tabindex="0"
-                  :aria-label="getCourseAriaLabel(course, getDisplayDateFull(idx + 1))"
+                  :aria-label="getCourseAriaLabel(course, getDisplayDateFull(idx + 1), getCoursesForWeekCell(idx + 1, h).length > 1, !isTeacher && weekViewTeacherIds.length !== 1)"
                   @click.stop="onCourseClick(course, getDisplayDateFull(idx + 1))"
                   @keydown.enter.stop="onCourseClick(course, getDisplayDateFull(idx + 1))"
                   @keydown.space.stop.prevent="onCourseClick(course, getDisplayDateFull(idx + 1))"
@@ -670,6 +671,7 @@ import {
 // #740 Step 2：純格式化工具
 import {
   classTypeLabel,
+  courseCardTypeLabel,
   dayLabel,
   dayOfWeekFromDate,
   getWeekLabel,
@@ -679,7 +681,7 @@ import {
 } from '../lib/calendarFormat.js';
 import { resolveCalendarDropAction } from '../lib/calendarDropRouting.js';
 // #740 Step 3：教師配色（有狀態 memo）
-import { getTeacherColor } from '../lib/teacherColor.js';
+import { getTeacherCardColors, getTeacherColor } from '../lib/teacherColor.js';
 import { calendarViewLabel, formatCalendarRange, dayViewScrollTop } from '../lib/calendarViewDisplay.js';
 import { useCalendarDataLoad } from '../composables/calendar/useCalendarDataLoad.js';
 import { useCalendarLeaveExtra } from '../composables/calendar/useCalendarLeaveExtra.js';
@@ -1189,13 +1191,17 @@ const isDateToday = (dayOfWeek) => {
   return full === formatLocalDate(new Date());
 };
 
-const getCourseAriaLabel = (course, dateStr) => {
+const getCourseAriaLabel = (course, dateStr, compact, showTeacher = false) => {
   if (!course) return '課程';
   const name = course.student_name || '學生';
   const sub = getSubjectLabel(course.subject) || course.subject || '課程';
   const time = course.start_time ? `${course.start_time}` : '';
   const date = dateStr ? `${dateStr} ` : '';
-  return `${date}${time} ${name} ${sub}，點擊查看詳細資訊`;
+  const visibleLabels = [
+    showTeacher && course.teacher_name, name, sub, courseCardTypeLabel(course.class_type, compact),
+    rollCallBadge(course, dateStr)?.label, evalBadge(course, dateStr)?.label,
+  ].filter(Boolean);
+  return `${date}${time} ${visibleLabels.join(' ')}，點擊查看詳細資訊`;
 };
 
 const visibleWeekRangeLabel = computed(() => (
@@ -1426,7 +1432,7 @@ const getCourseBlockStyle = (course, dayOfWeek, hour, idx) => {
   if (total <= 1) {
     // Single course: full width
     return {
-      background: getTeacherColor(course.teacher_id),
+      ...getTeacherCardColors(course.teacher_id),
       height: getBlockHeight(course) + 'px',
       left: '2px',
       right: '2px'
@@ -1438,7 +1444,7 @@ const getCourseBlockStyle = (course, dayOfWeek, hour, idx) => {
   const leftPercent = idx * widthPercent;
 
   return {
-    background: getTeacherColor(course.teacher_id),
+    ...getTeacherCardColors(course.teacher_id),
     height: getBlockHeight(course) + 'px',
     left: `calc(${leftPercent}% + ${gap}px)`,
     width: `calc(${widthPercent}% - ${gap * 2}px)`,
@@ -1523,7 +1529,7 @@ const getTeacherCourseBlockStyle = (course, teacherId, hour, idx) => {
   const gap = 2;
   if (total <= 1) {
     return {
-      background: getTeacherColor(course.teacher_id),
+      ...getTeacherCardColors(course.teacher_id),
       height: getBlockHeight(course) + 'px',
       left: '2px',
       right: '2px'
@@ -1531,7 +1537,7 @@ const getTeacherCourseBlockStyle = (course, teacherId, hour, idx) => {
   }
   const widthPercent = 100 / total;
   return {
-    background: getTeacherColor(course.teacher_id),
+    ...getTeacherCardColors(course.teacher_id),
     height: getBlockHeight(course) + 'px',
     left: `calc(${idx * widthPercent}% + ${gap}px)`,
     width: `calc(${widthPercent}% - ${gap * 2}px)`,
@@ -1643,7 +1649,7 @@ const getWeekCourseBlockStyle = (course, dow, hour, idx) => {
   const gap = 2;
   if (total <= 1) {
     return {
-      background: getTeacherColor(course.teacher_id),
+      ...getTeacherCardColors(course.teacher_id),
       height: getBlockHeight(course) + 'px',
       left: '2px',
       right: '2px'
@@ -1651,7 +1657,7 @@ const getWeekCourseBlockStyle = (course, dow, hour, idx) => {
   }
   const widthPercent = 100 / total;
   return {
-    background: getTeacherColor(course.teacher_id),
+    ...getTeacherCardColors(course.teacher_id),
     height: getBlockHeight(course) + 'px',
     left: `calc(${idx * widthPercent}% + ${gap}px)`,
     width: `calc(${widthPercent}% - ${gap * 2}px)`,
@@ -3341,9 +3347,9 @@ onUnmounted(removeContextMenuListeners);
   display: grid;
   min-width: 0;
 }
-.teacher-grid.teacher-grid-compact .col-header-blank {
-  height: 56px;
-}
+.teacher-grid { --teacher-header-height: 64px; }
+.teacher-grid-compact { --teacher-header-height: 56px; }
+.teacher-grid .col-header-blank { height: var(--teacher-header-height); }
 /* var(--ds-warning) Step 4a：teacher-col-header/-avatar/-name/-room 的 compact 變體已移至 TeacherColumnHeader.vue（改 prop 驅動） */
 .teacher-grid.teacher-grid-compact .course-block {
   padding: 4px 3px;
@@ -3448,6 +3454,7 @@ onUnmounted(removeContextMenuListeners);
 }
 .trial-hold-block:focus-visible { outline: 2px solid var(--ds-primary); outline-offset: 1px; }
 .course-block {
+  container: course-card / size;
   position: absolute;
   left: 3px;
   right: 3px;
@@ -3499,12 +3506,12 @@ onUnmounted(removeContextMenuListeners);
   border-radius: 4px;
   pointer-events: none;
 }
-.rc-done  { background: rgba(34,197,94,.85); color: var(--ds-canvas); }
-.rc-missed { background: rgba(245,158,11,.9); color: var(--ds-canvas); }
-.rc-leave { background: rgba(148,163,184,.75); color: var(--ds-canvas); }
-.rc-cancelled { background: rgba(100,116,139,.6); color: var(--ds-canvas); font-size: 8px; }
+.rc-done  { background: var(--ds-success-wash); color: var(--ds-success-text); }
+.rc-missed { background: var(--ds-warning-wash); color: var(--ds-warning-text); }
+.rc-leave { background: var(--ds-surface-2); color: var(--ds-ink); }
+.rc-cancelled { background: var(--ds-surface-2); color: var(--ds-ink); font-size: 8px; }
 .rc-upcoming { background: var(--ds-canvas); color: var(--ds-ink-mute); box-shadow: inset 0 0 0 1px var(--ds-ink-mute); }
-.rc-eval-missing { background: rgba(239,68,68,.85); color: var(--ds-canvas); }
+.rc-eval-missing { background: var(--ds-danger-wash); color: var(--ds-danger-text); }
 .rc-tag-second { top: auto; bottom: 2px; }
 .rc-legend {
   display: inline-flex;
@@ -3632,14 +3639,12 @@ onUnmounted(removeContextMenuListeners);
 @media (max-width: 900px) {
   .week-overview-grid { min-width: 540px; }
   .day-col { min-width: 66px; }
-  .day-col-header { height: 52px; padding: 4px; }
-  .week-overview-grid .col-header-blank { height: 52px; }
   .day-col-name { font-size: 12px; }
   .day-col-date { font-size: 10px; }
   .day-col-badge { min-width: 14px; height: 14px; font-size: 8px; top: 3px; right: 3px; }
   /* 平板下固定欄寬避免壓縮，讓 wrapper 水平捲動 */
   .teacher-grid { min-width: max-content; }
-  .col-header-blank { height: 56px; }
+  .teacher-grid { --teacher-header-height: 56px; }
   .course-block { font-size: 10px; padding: 4px 4px; border-radius: 6px; }
   .time-col { min-width: 40px; width: 40px; }
   .time-label { font-size: 10px; padding: 4px 2px 0 0; }
@@ -3680,7 +3685,7 @@ onUnmounted(removeContextMenuListeners);
   .week-view { overflow-x: auto; }
   .teacher-grid-wrapper { overflow-x: auto; }
   .teacher-grid { min-width: max-content; }
-  .col-header-blank { height: 56px; }
+  .teacher-grid { --teacher-header-height: 56px; }
   .time-col { min-width: 40px; width: 40px; }
   .time-label { font-size: 10px; padding: 4px 2px 0 0; }
   .course-block {
@@ -3708,7 +3713,7 @@ onUnmounted(removeContextMenuListeners);
   .teacher-col { min-width: 0; }
   .time-col { min-width: 36px; width: 36px; }
   .time-label { font-size: 9px; padding: 2px 1px 0 0; }
-  .col-header-blank { height: 48px; }
+  .teacher-grid { --teacher-header-height: 52px; }
   .course-block { font-size: 9px; padding: 2px 3px; border-radius: 4px; min-height: 44px; }
 }
 
@@ -3805,6 +3810,7 @@ onUnmounted(removeContextMenuListeners);
 
 /* ----- Week Overview Grid ----- */
 .week-overview-grid-wrapper {
+  container: calendar-week / inline-size;
   max-height: min(76vh, 820px);
   overflow: auto;
   -webkit-overflow-scrolling: touch;
@@ -3852,12 +3858,15 @@ onUnmounted(removeContextMenuListeners);
   font-weight: 600;
 }
 .day-col-name {
-  font-size: 13px;
+  line-height: 1.15;
+  font-size: var(--tpl-text-body);
   font-weight: 700;
   color: var(--text-color, var(--ds-ink));
 }
 .day-col-date {
-  font-size: 11px;
+  line-height: 1.15;
+  white-space: nowrap;
+  font-size: var(--tpl-text-caption);
   color: var(--text-light, var(--ds-ink-mute));
   display: flex;
   align-items: center;
@@ -3869,26 +3878,21 @@ onUnmounted(removeContextMenuListeners);
   font-weight: 700;
   padding: 1px 5px;
   border-radius: 999px;
-  background: var(--ds-primary);
-  color: var(--ds-canvas);
+  background: var(--ds-primary-soft);
+  color: var(--ds-on-brand);
   line-height: 1.2;
 }
 .day-col-badge {
   position: absolute;
-  top: 4px;
-  right: 6px;
-  min-width: 18px;
-  height: 18px;
-  border-radius: 9px;
-  background: var(--primary, var(--ds-ink-mute));
-  color: var(--ds-canvas);
-  font-size: 10px;
+  top: 3px;
+  right: 4px;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--ds-surface-2);
+  color: var(--ds-ink);
+  font-size: calc(var(--tpl-text-caption) - 2px);
+  line-height: 1.15;
   font-weight: 700;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0 4px;
-  line-height: 1;
 }
 
 /* ----- Room Full Slot Indicator ----- */
@@ -3922,7 +3926,7 @@ onUnmounted(removeContextMenuListeners);
   line-height: 1;
   padding: 1px 3px;
   border-radius: 4px;
-  color: var(--ds-canvas);
+  color: #000;
   border: 1.5px solid rgba(255, 255, 255, 0.9);
   min-width: 18px;
   text-align: center;
@@ -4001,19 +4005,14 @@ onUnmounted(removeContextMenuListeners);
 @media (max-width: 768px) {
   .week-overview-grid { min-width: 460px; }
   .day-col { min-width: 56px; }
-  .day-col-header { height: 48px; padding: 3px; }
-  .week-overview-grid .col-header-blank { height: 48px; }
-  .day-col-name { font-size: 12px; font-weight: 700; }
-  .day-col-date { font-size: 10px; }
 }
 @media (max-width: 640px) {
   .course-block { min-height: 44px; }
 }
-/* in-app #600: on a phone the lesson count sat on top of the weekday name and the 今天 pill wrapped over the date.
-   The count gets its own row; today is already marked by the column colour. */
-@media (max-width: 768px) {
-  .day-col-header { height: 60px; gap: 1px; }
-  .week-overview-grid .col-header-blank { height: 60px; }
+/* Keep a separate count row whenever the calendar is narrow, including beside the desktop sidebar. */
+@container calendar-week (max-width: 1024px) {
+  .day-col-header { height: 72px; gap: 2px; padding: 3px; }
+  .week-overview-grid .col-header-blank { height: 72px; }
   .day-col-badge { position: static; }
   .day-col-today-pill { display: none; }
 }

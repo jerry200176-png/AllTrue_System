@@ -13,6 +13,12 @@ export const classTypeShortLabel = (type) => ({
   trial: '試',
 }[type] || classTypeLabel(type));
 
+export function courseCardTypeLabel(type, compact) {
+  return compact && (type === 'one_on_two' || type === 'one_on_three')
+    ? classTypeShortLabel(type)
+    : classTypeLabel(type);
+}
+
 export const dayLabel = (d) => ['', '週一', '週二', '週三', '週四', '週五', '週六', '週日'][d] || '';
 
 /** 從 YYYY-MM-DD 得到星期幾，1=週一 … 7=週日 */

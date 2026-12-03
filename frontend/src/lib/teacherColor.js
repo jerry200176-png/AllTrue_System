@@ -23,6 +23,21 @@ export const getTeacherColor = (teacherId) => {
   return teacherColorMap[teacherId];
 };
 
+// Precompute the higher-contrast black or white foreground for each solid teacher colour.
+const textColors = new Map([...palette, '#90A4AE'].map(background => {
+  const [r, g, b] = background.slice(1).match(/../g).map(hex => {
+    const channel = parseInt(hex, 16) / 255;
+    return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+  });
+  const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  return [background, (luminance + 0.05) / 0.05 >= 1.05 / (luminance + 0.05) ? '#000' : '#fff'];
+}));
+
+export const getTeacherCardColors = teacherId => {
+  const background = getTeacherColor(teacherId);
+  return { background, color: textColors.get(background) };
+};
+
 /** 僅供單元測試重置 memo 快取，正式程式碼請勿呼叫。 */
 export const __resetTeacherColorCache = () => {
   for (const k in teacherColorMap) delete teacherColorMap[k];

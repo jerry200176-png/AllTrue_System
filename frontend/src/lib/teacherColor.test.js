@@ -1,8 +1,10 @@
 // 純 Node 單元測試（#740 Step 3）— 無 Vue test-utils / jsdom。
 // getTeacherColor 由老師 id 決定顏色（in-app #624），memo 只是快取。
 import assert from 'node:assert/strict';
+import { wcagContrast } from 'culori';
 import {
   getTeacherColor,
+  getTeacherCardColors,
   __resetTeacherColorCache,
   __paletteSize,
 } from './teacherColor.js';
@@ -37,6 +39,14 @@ test('in-app #624：載入順序改變，每位老師的顏色不變', () => {
   __resetTeacherColorCache();
   getTeacherColor(999); // 多載入一位新老師也不能推動其他人的顏色
   for (const id of [...ids].reverse()) assert.equal(getTeacherColor(id), first[id], `teacher ${id}`);
+});
+
+test('所有固定老師底色和預設灰色配上至少 4.5:1 的文字', () => {
+  for (let id = 0; id <= __paletteSize; id++) {
+    const { background, color } = getTeacherCardColors(id);
+    assert.equal(background, getTeacherColor(id));
+    assert.ok(wcagContrast(background, color) >= 4.5);
+  }
 });
 
 test('Cache Hit：同一 teacherId 第二次回傳相同顏色', () => {

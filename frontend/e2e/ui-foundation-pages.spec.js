@@ -1094,6 +1094,67 @@ test.describe('UI foundation — real Vue page evidence', () => {
     }
   }
 
+  for (const width of [375, 1280]) {
+    test(`populated calendar grid names and contrast in day and week views @${width}`, async ({ page }) => {
+      await page.clock.setFixedTime(new Date('2026-09-14T10:00:00+08:00'));
+      await openPilot(page, { pageName: 'calendar', mode: 'normal', viewport: { width, height: 800 } });
+      for (const view of ['日檢視', '週檢視']) {
+        await page.getByRole('button', { name: view }).click();
+        const card = page.locator('.course-block').first();
+        await expect(card).toHaveAccessibleName(/2026-09-14 10:00.*測試學生甲.*一對一/);
+        const grid = view === '日檢視' ? '.teacher-grid' : '.week-overview-grid';
+        const report = await new AxeBuilder({ page }).include(grid)
+          .withRules(['color-contrast', 'label-content-name-mismatch']).analyze();
+        expect(report.violations).toEqual([]);
+      }
+    });
+  }
+
+  for (const width of [375, 800, 1280]) {
+    test(`calendar grid headers scale and align with the time axis @${width}`, async ({ page }) => {
+      await page.clock.setFixedTime(new Date('2026-09-14T10:00:00+08:00'));
+      await openPilot(page, { pageName: 'calendar', mode: 'normal', viewport: { width, height: 800 } });
+      for (const [view, grid, header, label] of [
+        ['日檢視', '.teacher-grid', '.teacher-col-header', '.teacher-col-name'],
+        ['週檢視', '.week-overview-grid', '.day-col-header', '.day-col-date'],
+      ]) {
+        await page.getByRole('button', { name: view }).click();
+        const column = page.locator(grid).locator(header).first();
+        await expect(column).toBeVisible();
+        let previousSize = 0;
+        for (const size of ['standard', 'medium', 'large']) {
+          await page.evaluate(size => { document.documentElement.dataset.textSize = size; }, size);
+          const metrics = await column.evaluate((el, { grid, label }) => {
+            const rect = el.getBoundingClientRect();
+            const time = el.closest(grid).querySelector('.col-header-blank').getBoundingClientRect();
+            return { aligned: Math.abs(rect.bottom - time.bottom) <= 1,
+              font: parseFloat(getComputedStyle(el.querySelector(label)).fontSize),
+              overflow: document.documentElement.scrollWidth > innerWidth };
+          }, { grid, label });
+          expect(metrics.aligned, `${view} ${width}px ${size}`).toBe(true);
+          expect(metrics.overflow).toBe(false);
+          expect(metrics.font).toBeGreaterThan(previousSize);
+          previousSize = metrics.font;
+        }
+        if (view === '週檢視') {
+          await expect(column).toHaveAttribute('aria-current', 'date');
+          await expect(column.locator('.day-col-badge')).toHaveText('1 堂');
+          // The full app sidebar can leave a 760px calendar in a 1280px viewport.
+          if (width === 1280) {
+            await page.locator('.week-overview-grid-wrapper').evaluate(el => { el.style.maxWidth = '760px'; });
+          }
+          const overlap = await column.evaluate(el => {
+            const a = el.querySelector('.day-col-name').getBoundingClientRect();
+            const b = el.querySelector('.day-col-badge').getBoundingClientRect();
+            return Math.min(a.right, b.right) > Math.max(a.left, b.left) &&
+              Math.min(a.bottom, b.bottom) > Math.max(a.top, b.top);
+          });
+          expect(overlap).toBe(false);
+        }
+      }
+    });
+  }
+
   for (const width of [375, 390, 1280]) {
     test(`calendar teacher list shows the complete course and toggles with the keyboard @${width}`, async ({ page }) => {
       await page.clock.setFixedTime(new Date('2026-09-15T10:00:00+08:00'));
@@ -1148,6 +1209,8 @@ test.describe('UI foundation — real Vue page evidence', () => {
       await expect(page.getByText('測試老師', { exact: true }).first()).toBeVisible();
       await expect(toolbar.getByRole('combobox', { name: '依教室篩選' })).toBeVisible();
       await expect(toolbar.getByRole('button', { name: '快速排課' })).toBeVisible();
+      await page.waitForLoadState('networkidle');
+      await page.evaluate(() => document.fonts.ready);
       // Chromium can shift native select text by a subpixel after scrolling the toolbar into view.
       await expect(toolbar).toHaveScreenshot(`calendar-toolbar-${width}.png`, { maxDiffPixelRatio: 0.002 });
     });
