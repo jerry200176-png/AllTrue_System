@@ -26,10 +26,20 @@ export function useSubjectCreditTransfer(props, changed) {
   const identityReady = computed(() => Number.isSafeInteger(id(props.course)) && id(props.course) > 0
     && Number.isSafeInteger(studentId(props.course)) && studentId(props.course) > 0 && !!studentName.value);
   const candidates = computed(() => courses.value.filter(c => id(c) !== id(props.course)
-    && studentId(c) === studentId(props.course) && subject(c) && subject(c) !== subject(props.course)));
+    && studentId(c) === studentId(props.course) && subject(c) && subject(c) !== subject(props.course)
+    // in-app #637: the server always refuses a trial as the destination, so do not offer it.
+    && (c.class_type ?? c.ClassType) !== 'trial'));
   const valid = computed(() => !!form.target && Number.isInteger(form.sessions) && form.sessions > 0
     && form.sessions <= 10000 && !!form.reason.trim() && form.reason.length <= 100);
   const canConfirm = computed(() => identityReady.value && valid.value && !!quote.value?.execution_available && historyReady.value && !locked.value);
+  // in-app #637: a grey button must say what is still missing.
+  const hint = computed(() => {
+    if (pending.value || loading.value) return '';
+    if (!form.target) return candidates.value.length ? '請先選要轉到哪一科。' : '';
+    if (!Number.isInteger(form.sessions) || form.sessions < 1 || form.sessions > 10000) return '轉用堂數請填正整數。';
+    if (!form.reason.trim()) return '請填轉用原因，才能試算。';
+    return quote.value ? '' : '請先按「試算轉用」，看過內容才能確認。';
+  });
   const label = courseId => {
     const c = courses.value.find(c => id(c) === Number(courseId)) || (id(props.course) === Number(courseId) ? props.course : null);
     return c ? creditCourseLabel(c) : '歷史合約（課程資料未載入）';
@@ -111,5 +121,5 @@ export function useSubjectCreditTransfer(props, changed) {
   const confirmReverse = () => identityReady.value && reversing.value && reverseReason.value.trim() && reverseReason.value.length <= 100 && !locked.value
     && send({ type: 'reverse', record: reversing.value, path: `/api/v1/student-classes/${reversing.value.source_course_id}/subject-credit-transfer/${reversing.value.id}/reverse`, body: { reason: reverseReason.value.trim() } });
   return { form, quote, error, notice, busy, loading, locked, studentName, identityReady, candidates, history, historyError, page, lastPage,
-    reversing, reverseReason, pending, valid, canConfirm, label, loadHistory, preview, confirm, askReverse, confirmReverse, retry: () => identityReady.value && pending.value && send(pending.value) };
+    reversing, reverseReason, pending, valid, canConfirm, hint, label, loadHistory, preview, confirm, askReverse, confirmReverse, retry: () => identityReady.value && pending.value && send(pending.value) };
 }

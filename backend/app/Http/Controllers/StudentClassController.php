@@ -1895,11 +1895,20 @@ class StudentClassController extends Controller
 
         // Past lessons are history: a subject change mid-contract must go through
         // the split (轉課) flow, otherwise taught sessions would be relabelled.
-        if (array_key_exists('SubjectID', $mapped)
+        $taughtSubjectChange = array_key_exists('SubjectID', $mapped)
             && (int) $mapped['SubjectID'] !== (int) $studentClass->getAttribute('SubjectID')
             && $this->subjectLabelForGuard((int) $mapped['SubjectID']) !== $this->subjectLabelForGuard((int) $studentClass->getAttribute('SubjectID'))
-            && $this->courseHasPastOrTaughtSessions((int) $studentClass->getKey())
-        ) {
+            && $this->courseHasPastOrTaughtSessions((int) $studentClass->getKey());
+        // in-app #637: a trial is one lesson, so a wrong subject there is a typo and 轉課 cannot fix a finished
+        // trial. The correction is allowed and audited below; every other contract still goes through 轉課.
+        // Trial before and after this request, and a one-lesson contract: relabelling a regular contract as a trial
+        // in the same save, or a multi-lesson contract, does not open the exemption.
+        $isTrial = static fn ($type): bool => strtolower(trim((string) $type)) === 'trial';
+        $trialSubjectCorrection = $taughtSubjectChange
+            && $isTrial($studentClass->getAttribute('ClassType'))
+            && (!array_key_exists('ClassType', $mapped) || $isTrial($mapped['ClassType']))
+            && max((int) $studentClass->getAttribute('SessionCount'), (int) ($mapped['SessionCount'] ?? 0)) <= 1;
+        if ($taughtSubjectChange && !$trialSubjectCorrection) {
             $this->auditEditBlocked($studentClass, 'subject_change_requires_transfer', 422);
             return $this->withTransferHint(response()->json([
                 'message' => '此課程已有上過的堂次，直接改科目會讓過去的堂次也變成新科目。'
@@ -1953,7 +1962,8 @@ class StudentClassController extends Controller
             $previousRecurringSlots,
             $teacherEffectiveDate,
             $guardContractDates,
-            $dateOf
+            $dateOf,
+            $trialSubjectCorrection
         ) {
         // Enrollment & package writers acquire teacher/room locks in id order before StudentClass.
         if ($reservedTeachers) {
@@ -2229,6 +2239,18 @@ class StudentClassController extends Controller
                     'reason_code' => 'manual_update',
                 ]
             );
+        }
+
+        if ($trialSubjectCorrection) {
+            // A manually booked lesson carries its own subject copy; the correction must reach it too.
+            // The old subject comes from the locked row, so two corrections in a row each see the other's result.
+            DB::table('ClassSession')->where('StudentClassID', $studentClass->getKey())->where('SubjectID', (int) $lockedCourse->getAttribute('SubjectID'))
+                ->update(['SubjectID' => (int) $studentClass->SubjectID]);
+            SecurityAuditEvent::append('student_class.trial_subject_corrected', 'success', [
+                'actor_type' => 'user', 'actor_id' => $request->attributes->get('auth_user')?->id,
+                'subject_type' => 'student_class', 'subject_id' => $studentClass->getKey(),
+                'campus_id' => (int) (optional($studentClass->student)->CampusID ?: 0) ?: null,
+            ], ['reason_code' => 'trial_taught_lesson']);
         }
 
         if (array_key_exists('TeacherID', $mapped)) {

@@ -57,6 +57,34 @@ class CourseSubjectChangeGuardTest extends TestCase
         $this->assertSame($this->subjectId('Math'), (int) $fresh->fresh()->SubjectID);
     }
 
+    /** in-app #637: a finished trial entered under the wrong subject can be corrected in place, with a trail. */
+    public function test_taught_trial_subject_can_be_corrected_and_is_audited(): void
+    {
+        Carbon::setTestNow(Carbon::parse(self::TODAY, 'Asia/Taipei'));
+        [$token, $course] = $this->fixture('English');
+        $lesson = $this->makeSession($course, '2026-09-23', 'attended');
+        ClassSession::whereKey($lesson->getKey())->update(['SubjectID' => $this->subjectId('English')]);
+        // A regular contract cannot borrow the exemption by calling itself a trial in the same save,
+        // and a trial with more than one lesson is not a typo fix.
+        $this->withToken($token)->putJson("/api/v1/student-classes/{$course->ID}", ['subject' => 'Math', 'class_type' => 'trial'])
+            ->assertStatus(422)->assertJsonPath('code', 'subject_change_requires_transfer');
+        StudentClass::whereKey($course->ID)->update(['ClassType' => 'trial']);
+        $this->withToken($token)->putJson("/api/v1/student-classes/{$course->ID}", ['subject' => 'Math'])
+            ->assertStatus(422)->assertJsonPath('code', 'subject_change_requires_transfer');
+        StudentClass::whereKey($course->ID)->update(['SessionCount' => 1, 'RemainingSessions' => 0]);
+        // A trial turned into a regular class type in the same save is not a typo fix either.
+        $this->withToken($token)->putJson("/api/v1/student-classes/{$course->ID}", ['subject' => 'Math', 'class_type' => 'one_on_one'])
+            ->assertStatus(422)->assertJsonPath('code', 'subject_change_requires_transfer');
+
+        $this->withToken($token)->putJson("/api/v1/student-classes/{$course->ID}", ['subject' => 'Math'])->assertOk();
+
+        $this->assertSame($this->subjectId('Math'), (int) $course->fresh()->SubjectID);
+        $this->assertSame($this->subjectId('Math'), (int) $lesson->fresh()->SubjectID);
+        $this->assertDatabaseHas('security_audit_events', [
+            'event_type' => 'student_class.trial_subject_corrected', 'outcome' => 'success',
+        ]);
+    }
+
     public function test_teacher_effective_date_splits_old_and_new_teacher(): void
     {
         Carbon::setTestNow(Carbon::parse(self::TODAY, 'Asia/Taipei'));
