@@ -1,44 +1,25 @@
 <template>
-  <div class="att-page at-page">
-    <AtPageHeader
+  <Tabs :model-value="isTeacher ? 'student' : activeTab" class="att-page at-page tw:block" @update:model-value="switchTab">
+    <PageHeader
       title="出缺勤管理"
-      :description="isTeacher ? '查看今日堂次並完成點名，也可補登過去堂次。' : '追蹤學生到班狀態、點名核課與補登過往堂次。'"
-      icon="fact_check"
+      :context="isTeacher ? '查看今日堂次並完成點名，也可補登過去堂次。' : '追蹤學生到班狀態、點名核課與補登過往堂次。'"
       data-guide="attendance-header"
     >
       <template #actions>
-        <AtButton variant="secondary" shape="rect" icon="refresh" @click="refreshAll">重新整理</AtButton>
+        <Button v-if="isTeacher || activeTab === 'student'" type="button" variant="outline" :class="control.page" @click="refreshAll">
+          <RefreshCw aria-hidden="true" />重新整理
+        </Button>
+        <TabsList v-if="!isTeacher" aria-label="出缺勤工作區" class="tw:h-auto">
+          <TabsTrigger value="student" class="tw:min-h-11 tw:text-tpl-body">學生點名</TabsTrigger>
+          <TabsTrigger value="teacher" class="tw:min-h-11 tw:text-tpl-body">老師打卡</TabsTrigger>
+        </TabsList>
       </template>
-    </AtPageHeader>
+    </PageHeader>
     <SuccessorLeaveBlockers :blockers="leaveBlockers" :date="leaveBlockerDate" @navigate="emit('navigate-context', $event)" />
     <ConfirmDialogHost />
 
-    <!-- Tab Switcher（director/super_admin 才顯示） -->
-    <div v-if="!isTeacher" class="att-tabs at-tabs" role="tablist" aria-label="出缺勤工作區">
-      <button
-        id="attendance-tab-student"
-        type="button"
-        class="att-tab-btn at-tab"
-        :class="{ active: activeTab === 'student' }"
-        role="tab"
-        :aria-selected="activeTab === 'student'"
-        aria-controls="attendance-student-panel"
-        @click="switchTab('student')"
-      >學生點名</button>
-      <button
-        id="attendance-tab-teacher"
-        type="button"
-        class="att-tab-btn at-tab"
-        :class="{ active: activeTab === 'teacher' }"
-        role="tab"
-        :aria-selected="activeTab === 'teacher'"
-        aria-controls="attendance-teacher-panel"
-        @click="switchTab('teacher')"
-      >老師打卡</button>
-    </div>
-
     <!-- ═══ Teacher Attendance Tab ═══ -->
-    <div v-if="activeTab === 'teacher' && !isTeacher" id="attendance-teacher-panel" role="tabpanel" aria-labelledby="attendance-tab-teacher" tabindex="0">
+    <TabsContent v-if="!isTeacher && activeTab === 'teacher'" value="teacher" tabindex="0">
       <section class="att-workspace-intro" aria-labelledby="teacher-attendance-focus-title">
         <div>
           <p class="att-workspace-eyebrow">老師打卡工作區</p>
@@ -89,12 +70,12 @@
 
       <details class="att-secondary-summary">
         <summary>查看今日打卡摘要 <span>到班 {{ teacherStats.total }} · 行政出勤 {{ teacherOnDuty.length }} · 缺卡 {{ teacherStats.missed }}</span></summary>
-        <div class="att-stats" aria-label="老師打卡摘要">
-          <AtMetric label="今日到班" :value="teacherStats.total" accent="var(--ds-success)" />
-          <AtMetric label="行政出勤" :value="teacherOnDuty.length" accent="var(--ds-primary)" />
-          <AtMetric label="遲到" :value="teacherStats.late" accent="var(--ds-warning)" />
-          <AtMetric label="有課未刷卡" :value="teacherStats.missed" accent="var(--ds-danger)" />
-        </div>
+        <StatStrip aria-label="老師打卡摘要">
+          <StatItem label="今日到班" :value="teacherStats.total" tone="success" />
+          <StatItem label="行政出勤" :value="teacherOnDuty.length" tone="neutral" />
+          <StatItem label="遲到" :value="teacherStats.late" tone="warning" />
+          <StatItem label="有課未刷卡" :value="teacherStats.missed" tone="danger" />
+        </StatStrip>
         <!-- 行政出勤區：有刷卡但無排課，正常到班，不需處理 -->
         <div v-if="!teacherLoading && teacherOnDuty.length" class="ta-onduty-section">
           <div class="ta-onduty-title">
@@ -192,14 +173,13 @@
         @close="adjustModal.visible = false"
         @submitted="onAdjustSubmitted"
       />
-    </div>
+    </TabsContent>
 
     <!-- ═══ Student Attendance Tab（原有內容） ═══ -->
-    <div
+    <component
+      :is="isTeacher ? 'section' : TabsContent"
       v-if="activeTab === 'student' || isTeacher"
-      id="attendance-student-panel"
-      role="tabpanel"
-      :aria-labelledby="isTeacher ? 'attendance-student-panel-title' : 'attendance-tab-student'"
+      v-bind="isTeacher ? { role: 'region', 'aria-labelledby': 'attendance-student-panel-title' } : { value: 'student' }"
       tabindex="0"
     >
 
@@ -226,59 +206,59 @@
     <!-- Stats Summary -->
     <details v-else class="att-secondary-summary">
       <summary>查看今日點名摘要 <span>已點名 {{ markedSessionsCount }} · 待處理 {{ pendingSessions.length }}</span></summary>
-      <div class="att-stats" aria-label="今日出缺勤摘要">
-        <AtMetric label="已點名" :value="markedSessionsCount" :delta="`今日課表 ${todaySessionTotal} 堂`" delta-tone="neutral" accent="var(--ds-primary)" />
-        <AtMetric label="到班" :value="stats.present" accent="var(--ds-success)" />
-        <AtMetric label="遲到" :value="stats.late" accent="var(--ds-warning)" />
-        <AtMetric label="缺席／請假" :value="stats.absent + stats.excused" accent="var(--ds-danger)" />
-      </div>
+      <StatStrip aria-label="今日出缺勤摘要">
+        <StatItem label="已點名" :value="markedSessionsCount" :sub="`今日課表 ${todaySessionTotal} 堂`" tone="neutral" />
+        <StatItem label="到班" :value="stats.present" tone="success" />
+        <StatItem label="遲到" :value="stats.late" tone="warning" />
+        <StatItem label="缺席／請假" :value="stats.absent + stats.excused" tone="danger" />
+      </StatStrip>
     </details>
 
     <div v-if="fetchError" class="att-msg error" role="alert" aria-live="assertive" style="margin-bottom:12px">{{ fetchError }}</div>
 
     <!-- Unified Check-in Panel -->
-    <div class="card att-checkin-card" data-guide="attendance-pending-list">
-      <div class="att-checkin-header">
-        <div class="att-section-title">今日待點名堂次</div>
-        <span v-if="pendingSessions.length > 0" class="att-badge">{{ pendingSessions.length }}</span>
-      </div>
-      <p class="att-hint">
+    <SectionCard title="今日待點名堂次" :count="pendingSessions.length || null" data-guide="attendance-pending-list" class="tw:px-4 tw:pb-5 tw:md:px-5 tw:[&>header]:px-0">
+      <p class="tw:mb-3 tw:text-tpl-caption tw:text-tpl-secondary">
         {{ isTeacher
           ? '你今天尚未點名的堂次。點名後立即核課並扣堂。'
           : '該分校今日已結束但尚未點名的堂次。點名後到班/遲到會自動扣堂。' }}
       </p>
       <div v-if="!isTeacher && !branchId" class="att-empty enterprise-empty">請先選擇分校</div>
       <div v-else-if="pendingLoading" class="att-empty enterprise-empty enterprise-loading" role="status" aria-live="polite">載入中…</div>
-      <div v-else-if="pendingSessions.length === 0" class="att-completed-next-step" role="status" data-test="attendance-next-action">
-        <div class="att-completed-msg">
-          <span class="material-symbols-outlined att-completed-icon" aria-hidden="true">check_circle</span>
+      <div v-else-if="pendingSessions.length === 0" class="tw:my-2 tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-3 tw:rounded-2xl tw:bg-muted tw:p-4" role="status" data-test="attendance-next-action">
+        <div class="tw:flex tw:min-w-0 tw:items-start tw:gap-3">
+          <CircleCheck aria-hidden="true" class="tw:mt-0.5 tw:size-6 tw:shrink-0 tw:text-[var(--ds-success-text)]" />
           <div>
-            <strong>今日待點名堂次已全部完成</strong>
-            <p>{{ isTeacher ? '教學現場點名已記錄完畢。下一步請前往填寫課堂評量與進度。' : '本分校今日課堂均已點名。下一步可前往學習評量審核。' }}</p>
+            <strong class="tw:text-tpl-body">今日待點名堂次已全部完成</strong>
+            <p class="tw:mt-1 tw:text-tpl-caption tw:text-tpl-secondary">{{ isTeacher ? '教學現場點名已記錄完畢。下一步請前往填寫課堂評量與進度。' : '本分校今日課堂均已點名。下一步可前往學習評量審核。' }}</p>
           </div>
         </div>
-        <button type="button" class="primary small att-completed-btn" @click="goToLearningRecords">
-          <span>{{ isTeacher ? '前往填寫評量' : '前往評量審核' }}</span>
-          <span class="material-symbols-outlined" style="font-size:16px" aria-hidden="true">arrow_forward</span>
-        </button>
+        <Button type="button" :class="control.row" @click="goToLearningRecords">
+          {{ isTeacher ? '前往填寫評量' : '前往評量審核' }}<ArrowRight aria-hidden="true" />
+        </Button>
       </div>
       <template v-else>
-        <!-- Batch action bar -->
-        <div class="att-batch-bar">
-          <AtSelectAll :selection="selection" unit="堂" />
-          <AtSubmitButton
-            v-if="selection.count > 0"
-            size="sm"
-            :action="batchMarkAllPresent"
-            pending-text="送出中…"
-            success-text="已到班"
-          >
-            全部到班（{{ selection.count }}）
-          </AtSubmitButton>
-          <span v-if="selection.count > 0" class="att-batch-hint">
-            或逐列選擇其他狀態
-          </span>
-        </div>
+        <SelectionBar class="att-batch-bar tw:mb-3 tw:rounded-xl" label="待點名堂次勾選">
+          <label class="tw:inline-flex tw:min-h-11 tw:cursor-pointer tw:items-center tw:gap-2">
+            <input type="checkbox" :checked="selection.all" :indeterminate.prop="selection.mixed" :disabled="selection.empty" @change="selection.toggleAll($event.target.checked)" />
+            全選
+          </label>
+          <span class="tw:ml-2 tw:text-tpl-caption tw:text-tpl-secondary" role="status">{{ selection.count ? `已選 ${selection.count} 堂` : '' }}</span>
+          <template #actions>
+            <AtSubmitButton
+              v-if="selection.count > 0"
+              size="sm"
+              :action="batchMarkAllPresent"
+              pending-text="送出中…"
+              success-text="已到班"
+            >
+              全部到班（{{ selection.count }}）
+            </AtSubmitButton>
+            <span v-if="selection.count > 0" class="tw:text-tpl-caption tw:text-tpl-secondary">
+              或逐列選擇其他狀態
+            </span>
+          </template>
+        </SelectionBar>
 
         <!-- Desktop table (hidden on mobile) -->
         <div class="att-table-scroll att-desktop-only">
@@ -648,7 +628,7 @@
 
         <p v-if="manualMsg" class="att-msg" :class="manualMsgType">{{ manualMsg }}</p>
       </details>
-    </div>
+    </SectionCard>
 
     <!-- Records (today / last 7 days / selected date) -->
     <div class="card att-records-card">
@@ -915,8 +895,8 @@
       </div>
     </div>
 
-    </div><!-- end student tab wrapper -->
-  </div>
+    </component><!-- end student tab wrapper -->
+  </Tabs>
 
   <!-- Teleport to body so z-index beats the fixed bottom nav (z:10000) -->
   <Teleport to="body">
@@ -1097,12 +1077,13 @@ import SearchableSelect from '../components/SearchableSelect.vue';
 import ReportDiscrepancyModal from '../components/ReportDiscrepancyModal.vue';
 import TeacherAdjustModal from '../components/TeacherAdjustModal.vue';
 import TeacherMonthlyAttendance from '../components/TeacherMonthlyAttendance.vue';
-import AtButton from '../components/design-system/AtButton.vue';
-import AtSelectAll from '../components/design-system/AtSelectAll.vue';
+import { ArrowRight, CircleCheck, RefreshCw } from 'lucide-vue-next';
+import { Button } from '../components/ui/button';
+import { PageHeader, SectionCard, SelectionBar, StatStrip, StatItem } from '../components/ui/page';
+import { control } from '../components/ui/page/tones.js';
+import { Tabs, TabsList, TabsTrigger, TabsContent } from '../components/ui/tabs';
 import AtSubmitButton from '../components/design-system/AtSubmitButton.vue';
 import { useSelection } from '../composables/useSelection';
-import AtMetric from '../components/design-system/AtMetric.vue';
-import AtPageHeader from '../components/design-system/AtPageHeader.vue';
 import AtTabs from '../components/design-system/AtTabs.vue';
 import { fetchMyDiscrepancies, STATUS_LABELS as DISCREPANCY_STATUS_LABELS } from '../lib/scheduleDiscrepanciesApi';
 import { classifyAttendanceSessionRows } from '../lib/sessionConsistency';
@@ -2613,11 +2594,6 @@ watch(() => props.branchId, () => {
   .att-teacher-snapshot .primary { width: 100%; }
 }
 
-/* Stats */
-.att-stats {
-  display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 16px;
-}
-
 /* Workspace hierarchy: action first, context on demand. */
 .att-workspace-intro {
   display: flex;
@@ -2693,7 +2669,7 @@ watch(() => props.branchId, () => {
   font-weight: 500;
 }
 .att-secondary-summary[open] > summary { border-bottom: 1px solid var(--ds-hairline); }
-.att-secondary-summary > .att-stats { margin: 14px; }
+.att-secondary-summary > [data-slot="stat-strip"] { margin: 14px; }
 .att-secondary-summary .ta-onduty-section { margin: 0 14px 14px; }
 .att-records-disclosure .att-checkin-card {
   margin: 0;
@@ -2720,71 +2696,10 @@ watch(() => props.branchId, () => {
 .att-empty {
   padding: 24px; text-align: center; font-size: 14px; color: var(--ds-ink-mute);
 }
-.att-completed-next-step {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 20px 24px;
-  background: var(--ds-primary-wash, rgba(232, 121, 36, 0.05));
-  border: 1px solid var(--ds-primary-wash, rgba(232, 121, 36, 0.2));
-  border-radius: 12px;
-  margin: 8px 0;
-}
-.att-completed-msg {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-}
-.att-completed-icon {
-  font-size: 28px;
-  color: var(--ds-success);
-  flex-shrink: 0;
-}
-.att-completed-msg strong {
-  display: block;
-  font-size: 15px;
-  font-weight: 700;
-  color: var(--ds-ink);
-  margin-bottom: 3px;
-}
-.att-completed-msg p {
-  margin: 0;
-  font-size: 13px;
-  color: var(--ds-ink-secondary);
-  line-height: 1.4;
-}
-.att-completed-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-@media (max-width: 640px) {
-  .att-completed-next-step {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 14px;
-    padding: 16px;
-  }
-  .att-completed-btn {
-    width: 100%;
-    justify-content: center;
-  }
-}
 .att-required { color: var(--danger); }
 
 /* Check-in card */
 .att-checkin-card { padding: 20px 24px; }
-
-/* Batch action bar */
-.att-batch-bar {
-  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
-  margin-bottom: 14px; padding: 10px 12px;
-  background: var(--primary-bg, rgba(232,121,36,0.06)); border-radius: 10px;
-}
-.att-batch-hint { font-size: 12px; color: var(--text-light); }
 
 /* Status button group (replaces dropdown) */
 .att-status-group {
@@ -2987,7 +2902,6 @@ watch(() => props.branchId, () => {
 
 /* ──────── Responsive ──────── */
 @media (max-width: 768px) {
-  .att-stats { grid-template-columns: repeat(2, 1fr); }
   .att-manual-grid { grid-template-columns: 1fr; }
   .att-records-header { flex-direction: column; align-items: stretch; }
   .att-records-controls { flex-direction: column; }
@@ -3033,7 +2947,6 @@ watch(() => props.branchId, () => {
 }
 
 @media (max-width: 480px) {
-  .att-stats { grid-template-columns: repeat(2, 1fr); gap: 8px; }
   .att-checkin-card, .att-records-card, .att-pending-card { padding: 16px; }
   .att-card { padding: 12px; }
   .att-status-group-mobile .att-status-btn { padding: 8px 2px; font-size: 12px; }

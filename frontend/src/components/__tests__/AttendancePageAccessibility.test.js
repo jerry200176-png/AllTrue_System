@@ -9,17 +9,17 @@ const nativeButtonTags = [...source.matchAll(/<button\b(?:[^>"']|"[^"]*"|'[^']*'
 
 describe('AttendancePage workspace accessibility', () => {
   it('connects director tabs to exactly one keyboard-focusable panel', () => {
-    expect(source).toContain('id="attendance-tab-student"');
-    expect(source).toContain('id="attendance-tab-teacher"');
-    expect(source).toContain('id="attendance-tab-student"\n        type="button"');
-    expect(source).toContain('id="attendance-tab-teacher"\n        type="button"');
-    expect(source).toContain('aria-controls="attendance-student-panel"');
-    expect(source).toContain('aria-controls="attendance-teacher-panel"');
-    expect(source).toContain('aria-labelledby="attendance-tab-teacher"');
-    expect(source).toContain(':aria-labelledby="isTeacher ? \'attendance-student-panel-title\' : \'attendance-tab-student\'"');
-    expect(source).toContain('id="attendance-student-panel"');
-    expect(source).toContain('id="attendance-teacher-panel"');
-    expect(source).toContain('role="tabpanel"');
+    expect(source).toContain(`<Tabs :model-value="isTeacher ? 'student' : activeTab"`);
+    expect(source).toContain('@update:model-value="switchTab"');
+    expect(source).toContain('<TabsList v-if="!isTeacher" aria-label="出缺勤工作區"');
+    expect(source).toContain('<TabsTrigger value="student"');
+    expect(source).toContain('<TabsTrigger value="teacher"');
+    expect(source).toContain('value="teacher" tabindex="0"');
+    expect(source).toContain(`:is="isTeacher ? 'section' : TabsContent"`);
+    expect(source).toContain("role: 'region'");
+    expect(source).toContain("'aria-labelledby': 'attendance-student-panel-title'");
+    expect(source).toContain("{ value: 'student' }");
+    expect(source).toContain('id="attendance-student-panel-title"');
     expect(source).toContain('tabindex="0"');
   });
 

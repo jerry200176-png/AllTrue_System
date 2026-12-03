@@ -2,6 +2,7 @@
 import { test, expect } from '@playwright/test';
 import { isFontCdn } from './fixtures/fontCdn.js';
 import path from 'node:path';
+import AxeBuilder from '@axe-core/playwright';
 
 const outDir = process.env.UI_FOUNDATION_SHOT_DIR || '/tmp/alltrue-attendance-after-20260909';
 const beforeOnly = process.env.UI_CAPTURE_BEFORE === '1';
@@ -117,7 +118,7 @@ test.describe('Attendance clarity — real Director workflow', () => {
     test(`normal dense action queue @${viewport.name}`, async ({ page }) => {
       const diagnostics = await openAttendance(page, 'dense', viewport);
       await expect(page.getByRole('heading', { name: '出缺勤管理' })).toBeVisible();
-      await expect(page.getByText('今日待點名堂次', { exact: true })).toBeVisible();
+      await expect(page.getByRole('heading', { name: '今日待點名堂次（5）', exact: true })).toBeVisible();
       await expect(page.getByRole('tab', { name: /學生點名/ })).toHaveAttribute('aria-selected', 'true');
       await expect(page.locator('.att-page .att-cards > .att-card:visible, .att-page .att-desktop-only tbody tr:visible')).toHaveCount(5);
       await expectTouchTargets(page);
@@ -127,6 +128,32 @@ test.describe('Attendance clarity — real Director workflow', () => {
       if (viewport.name === '390' || viewport.name === '1440') {
         await page.locator('.att-page').screenshot({ path: path.join(outDir, `vue-attendance-normal-${viewport.name}.png`) });
       }
+    });
+  }
+
+  for (const width of [390, 1280]) {
+    test(`queue selection preserves mixed state and keyboard selection @${width}`, async ({ page }) => {
+      const diagnostics = await openAttendance(page, 'dense', { width, height: 800 });
+      const queue = page.getByRole('region', { name: '今日待點名堂次（5）' });
+      const bar = queue.getByRole('toolbar', { name: '待點名堂次勾選' });
+      const all = bar.getByRole('checkbox', { name: '全選' });
+      const rows = queue.getByRole('checkbox', { name: /的點名堂次/ });
+      await expect(rows).toHaveCount(5);
+      await rows.first().check();
+      await expect(all).toBeChecked({ indeterminate: true });
+      await all.focus();
+      await all.press('Space');
+      await expect(all).toBeChecked();
+      await expect(bar.getByRole('status')).toHaveText('已選 5 堂');
+      const a11y = await new AxeBuilder({ page }).include('[data-slot="selection-bar"]').analyze();
+      expect(a11y.violations).toEqual([]);
+      await page.waitForLoadState('networkidle');
+      await all.blur();
+      await expect(bar).toHaveScreenshot(`attendance-selection-${width}.png`);
+      await all.press('Space');
+      await expect(all).not.toBeChecked();
+      await expect(bar.getByRole('status')).toBeEmpty();
+      expect(diagnostics.mutations).toEqual([]);
     });
   }
 
