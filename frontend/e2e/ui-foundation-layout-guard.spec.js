@@ -564,7 +564,7 @@ const PAGES = [
     url: '/pilot-mount.html?page=attendance',
     names: ['出缺勤管理'],
     rows: [],
-    touch: ['[data-guide="attendance-header"] button'],
+    touch: ['[data-guide="attendance-header"] button', '[data-guide="attendance-makeup"] button', '#att-makeup-start', '#att-makeup-end'],
     mock: page => installApiMocks(page, 'normal', 'attendance'),
   },
   {
