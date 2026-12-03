@@ -200,8 +200,21 @@ class PackageCreateWithScheduleTest extends TestCase
 
         $course->update(['week' => ($start->dayOfWeekIso % 7) + 1]);
         $this->postCreate($local, $payload)->assertCreated();
-        $payload['student_id'] = $this->makeStudent(13)->id;
-        $this->postCreate($local, $payload)->assertCreated();
+        // #5874 (Founder 2026-12-03): a second one-on-one student in the same teacher slot is refused at package
+        // creation too, with no room chosen, at any campus (it used to pass and only clash later).
+        foreach ([13, 1] as $campus) {
+            if ($campus === 1) {
+                UserCampus::create(['CampusID' => 1, 'UserID' => $teacher->id, 'Approved' => 1]);
+                $local = $this->createDirectorToken([1]);
+                $payload['branch_id'] = 1;
+                $payload['student_id'] = $this->makeStudent(1)->id;
+                $payload['subjects'] = [['start_time' => '09:00'] + $subject];
+                $this->postCreate($local, $payload)->assertCreated();
+            }
+            $payload['student_id'] = $this->makeStudent($campus)->id;
+            $this->postCreate($local, $payload)->assertConflict()->assertJsonPath('conflicts.0.type', 'teacher_capacity');
+            $this->assertSame(0, CoursePackage::where('student_id', $payload['student_id'])->count());
+        }
     }
 
     public function test_package_members_cannot_send_the_student_to_two_campuses_at_once(): void

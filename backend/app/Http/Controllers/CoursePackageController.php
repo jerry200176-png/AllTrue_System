@@ -377,7 +377,6 @@ class CoursePackageController extends Controller
             $createdMembers = [];
             $membersScheduled = [];
             $poolMembers = [];
-            $hostsPartnerCourses = StudentClass::where('teaching_campus_id', $branchId)->exists();
             $usesPartnerCampus = collect($data['subjects'])->contains(fn ($subject) =>
                 !empty($subject['teaching_campus_id']) && (int) $subject['teaching_campus_id'] !== $branchId);
             $locationMembers = [];
@@ -511,26 +510,18 @@ class CoursePackageController extends Controller
                         }
                     }
                     $guard = app(ScheduleGuardService::class);
-                    if ($teachingCampus || $roomId || $hostsPartnerCourses) {
-                        $conflicts = $guard->validateRecurringCourse([
-                            'teacher_id' => $teacherId, 'branch_id' => $location, 'room_id' => $roomId,
-                            'partner_capacity_only' => !$teachingCampus && !$roomId,
-                            'class_type' => $data['class_type'] ?? 'one_on_one', 'slots' => $slots,
-                            'exclude_student_id' => (int) $data['student_id'], 'start_date' => $startDate,
-                            'end_date' => $isMonthly ? $pkgEndDate : null,
-                        ]);
-                        if ($conflicts) {
-                            if (!$teachingCampus && !$roomId && $conflicts[0]['type'] === 'cross_campus') {
-                                throw new HttpResponseException(ScheduleGuardService::crossCampusResponse($conflicts[0]));
-                            }
-                            throw new HttpResponseException(response()->json(['message' => $conflicts[0]['message'], 'conflicts' => $conflicts], 409));
+                    // #5874 (Founder 2026-12-03): every package runs the full capacity guard, with or without a room.
+                    $conflicts = $guard->validateRecurringCourse([
+                        'teacher_id' => $teacherId, 'branch_id' => $location, 'room_id' => $roomId,
+                        'class_type' => $data['class_type'] ?? 'one_on_one', 'slots' => $slots,
+                        'exclude_student_id' => (int) $data['student_id'], 'start_date' => $startDate,
+                        'end_date' => $isMonthly ? $pkgEndDate : null,
+                    ]);
+                    if ($conflicts) {
+                        if (!$teachingCampus && !$roomId && $conflicts[0]['type'] === 'cross_campus') {
+                            throw new HttpResponseException(ScheduleGuardService::crossCampusResponse($conflicts[0]));
                         }
-                    } else {
-                        $cross = $guard->crossCampusWeeklyConflict($teacherId, $branchId, $slots,
-                            (int) $data['student_id'], $startDate, $isMonthly ? $pkgEndDate : null);
-                        if ($cross) {
-                            throw new HttpResponseException(ScheduleGuardService::crossCampusResponse($cross));
-                        }
+                        throw new HttpResponseException(response()->json(['message' => $conflicts[0]['message'], 'conflicts' => $conflicts], 409));
                     }
                     if (count($scheduleSlots) === 1) {
                         $scheduleFields['week'] = $scheduleSlots[0]['weekday'];
@@ -581,9 +572,7 @@ class CoursePackageController extends Controller
                 $sc->forceFill(['teaching_campus_id' => $teachingCampus])->save();
                 $memberCampuses[(int) $sc->ID] = $location;
 
-                if ($teachingCampus || $roomId || $hostsPartnerCourses) {
-                    $locationMembers[] = $sc;
-                }
+                $locationMembers[] = $sc;
 
                 $confirmedDates = $subjectSpec['confirmed_dates'] ?? [];
                 foreach ($confirmedDates as $cDate) {
@@ -692,7 +681,7 @@ class CoursePackageController extends Controller
                 $conflicts = app(ScheduleGuardService::class)->validateOccurrences([
                     'teacher_id' => $course->TeacherID, 'branch_id' => $course->teachingCampusId(), 'room_id' => $course->room_id,
                     'class_type' => $course->ClassType, 'exclude_course_id' => $course->ID,
-                    'exclude_student_id' => $course->StudentID, 'partner_capacity_only' => !$course->teaching_campus_id && !$course->room_id,
+                    'exclude_student_id' => $course->StudentID,
                 ], $slots, true, true);
                 if ($conflicts) {
                     throw new HttpResponseException(response()->json(['message' => $conflicts[0]['message'], 'conflicts' => $conflicts], 409));
