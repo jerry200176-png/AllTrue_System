@@ -1,5 +1,6 @@
 // @ts-check
 import { test, expect } from '@playwright/test';
+import AxeBuilder from '@axe-core/playwright';
 import { isFontCdn } from './fixtures/fontCdn.js';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -94,7 +95,8 @@ test.describe('Bug reports clarity browser verification', () => {
       const url = page.url();
       for (const [index, attachment] of attachments.entries()) {
         const thumbnail = page.getByRole('button', { name: `查看附件 ${index + 1}：${attachment.original_name}` });
-        await thumbnail.click();
+        if (test.info().project.use.hasTouch) await thumbnail.tap();
+        else await thumbnail.click();
         const preview = page.getByRole('dialog', { name: attachment.original_name });
         const picture = preview.getByRole('img');
         await expect.poll(() => picture.evaluate(el => el.naturalWidth)).toBeGreaterThan(0);
@@ -108,7 +110,10 @@ test.describe('Bug reports clarity browser verification', () => {
           expect(box.y + box.height).toBeLessThanOrEqual(height + 1);
         }
         await expect.poll(async () => (await back.boundingBox()).height).toBeGreaterThanOrEqual(44);
-        await back.click();
+        const a11y = await new AxeBuilder({ page }).include('[data-slot="dialog-content"]').analyze();
+        expect(a11y.violations).toEqual([]);
+        if (test.info().project.use.hasTouch) await back.tap();
+        else await back.click();
         await expect(preview).toHaveCount(0);
         await expect(thumbnail).toBeFocused();
         await expect(draft).toHaveValue('尚未送出的留言');
