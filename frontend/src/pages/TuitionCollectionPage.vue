@@ -2116,6 +2116,9 @@ if (activeAccountingTab.value === 'payments') loadAccountingPayments();
 
 <style scoped>
 .tc-row--focused > td { background: var(--ds-primary-wash, rgba(37, 99, 235, .08)); box-shadow: inset 0 2px 0 var(--ds-cta), inset 0 -2px 0 var(--ds-cta); }
+/* Still rendered by sessionRowClass() in the lesson-detail dialog. */
+.srow-cancelled td { opacity: 0.45; }
+.srow-absent td { background: var(--ds-danger-wash); }
 </style>
 
 <style scoped>
