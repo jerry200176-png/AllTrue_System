@@ -124,6 +124,37 @@ test.describe('Bug reports clarity browser verification', () => {
     });
   }
 
+  test('home-screen attachment fallback downloads legacy files and returns to the report', async ({ page, context }) => {
+    const attachments = [
+      { id: 1, original_name: '舊附件.txt', mime_type: 'text/plain', url: '/fixture-file/1?signature=test' },
+      { id: 2, original_name: '無法解碼.png', mime_type: 'image/png', url: '/fixture-file/2?signature=test' },
+      { id: 3, original_name: '舊附件', url: '/fixture-file/3?signature=test' },
+    ];
+    await installMock(page, { ...detail, attachments });
+    await page.route('**/fixture-file/**', route => route.fulfill({
+      contentType: 'application/octet-stream',
+      headers: { 'Content-Disposition': 'attachment', 'X-Content-Type-Options': 'nosniff' },
+      body: 'synthetic attachment',
+    }));
+    await page.goto('/bug-reports-pilot-mount.html?mode=normal');
+    await page.locator('.bug-item').first().click();
+    const url = page.url();
+    for (const [i, file] of attachments.entries()) {
+      const thumb = page.getByRole('button', { name: `查看附件 ${i + 1}：${file.original_name}` });
+      await thumb.click();
+      const preview = page.getByRole('dialog');
+      const downloadLink = preview.getByRole('link', { name: '下載附件' });
+      await expect(downloadLink).toHaveAttribute('href', file.url);
+      const downloaded = page.waitForEvent('download');
+      await downloadLink.click();
+      expect((await downloaded).url()).toContain(file.url);
+      await preview.getByRole('button', { name: '返回回報' }).click();
+      await expect(thumb).toBeFocused();
+      await expect(page).toHaveURL(url);
+      expect(context.pages()).toHaveLength(1);
+    }
+  });
+
   test('staff open the referenced course without following external report URLs', async ({ page, baseURL }) => {
     const mock = { ...detail, client_info: '' };
     await installMock(page, mock);
