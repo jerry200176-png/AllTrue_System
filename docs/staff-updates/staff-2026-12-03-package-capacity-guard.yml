@@ -7,7 +7,7 @@ updates:
     title: 建方案會先查老師時段
     summary: 建立共用方案時，老師那個時段已滿會直接擋下，不用等排課後才發現撞課。
     items:
-      - category: changed
+      - category: improved
         text: 建立共用方案時沒選教室，也會檢查老師時段是否已滿。被擋下時請換時段或換老師，資料不會被建立。
     source_refs:
       - "changelog:2026-12-03:package-capacity-guard"
