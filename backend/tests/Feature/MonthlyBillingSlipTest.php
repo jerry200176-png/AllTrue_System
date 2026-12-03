@@ -739,6 +739,17 @@ class MonthlyBillingSlipTest extends TestCase
             ->assertOk()
             ->assertJsonPath('total_amount', 6000)
             ->assertJsonPath('whole_invoice_total', true);
+
+        // Paid after one lesson: the payment froze it as a month bill, so the two lessons held later are flagged.
+        // The same paid bill without that snapshot (issued and paid as a fixed cycle) is left alone.
+        InvoiceItem::where('InvoiceID', $invoice->id)->update(['PeriodEnd' => '2026-11-30']);
+        \App\Models\Payment::create(['InvoiceID' => $invoice->id, 'Amount' => 1500, 'PaidAt' => '2026-11-11', 'Method' => 'cash']);
+        $invoice->update(['TotalAmount' => 1500, 'PaidAmount' => 1500, 'Status' => 'paid', 'billing_snapshot' => ['version' => 1, 'source' => 'monthly_billable_sessions']]);
+        $this->withHeaders($headers)->getJson("/api/v1/invoices/{$invoice->id}/slip-data")
+            ->assertOk()->assertJsonPath('amount_discrepancy', true)->assertJsonPath('computed_total_amount', 4500);
+        $invoice->update(['billing_snapshot' => null]);
+        $this->withHeaders($headers)->getJson("/api/v1/invoices/{$invoice->id}/slip-data")
+            ->assertOk()->assertJsonPath('amount_discrepancy', false)->assertJsonPath('total_amount', 1500);
     }
 
     public function test_tuition_slip_with_two_owing_periods_uses_the_payable_period(): void
