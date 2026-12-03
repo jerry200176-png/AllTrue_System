@@ -4,8 +4,8 @@
 -->
 <template>
   <div v-if="show" class="modal-overlay" @click.self="!submitting && $emit('close')">
-    <div class="modal" style="width: 420px;">
-      <h3>📋 請假登記</h3>
+    <div class="modal" style="width: 420px;" role="dialog" aria-modal="true" aria-labelledby="calendar-leave-title">
+      <h3 id="calendar-leave-title">📋 請假登記</h3>
       <p class="hint">請假不扣堂數、不需填寫評量表</p>
       <div class="form-group">
         <label>學生</label>

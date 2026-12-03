@@ -1,0 +1,16 @@
+updates:
+  - id: staff-2026-12-03-calendar-lesson-detail
+    published_at: "2026-12-03"
+    audiences:
+      - director
+      - teacher
+    importance: digest
+    title: 課表的單堂詳情支援全螢幕閱讀
+    summary: 點選課程卡後，手機會顯示全螢幕詳情，桌面則從右側展開。
+    items:
+      - category: improved
+        text: 手機可放大字級查看上課時間、教室與單堂操作，底部保留關閉按鈕。
+      - category: improved
+        text: 鍵盤可用 Enter 開啟課程，再用 Esc 關閉詳情並回到原課程卡。
+    source_refs:
+      - "changelog:2026-12-03:calendar-lesson-detail"

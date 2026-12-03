@@ -5,22 +5,15 @@
   CSS 自 SmartCalendar.vue 搬移（session-info / schedule-actions / eval-summary / conflict）。
 -->
 <template>
-  <div v-if="show" class="modal-overlay" @click.self="$emit('close')">
-    <div class="modal session-edit-modal" style="width: 500px; max-width: 92vw;">
-      <div class="session-edit-modal__header">
-        <h3>{{ session.isTeacher ? '單堂詳細資訊' : '單堂檢視' }}</h3>
-        <button
-          type="button"
-          class="session-edit-modal__close"
-          data-testid="calendar-session-close"
-          aria-label="關閉單堂檢視"
-          title="關閉"
-          @click="$emit('close')"
-        >
-          <span class="material-symbols-outlined" aria-hidden="true">close</span>
-        </button>
-      </div>
-
+  <DetailSheet
+    :open="show"
+    :title="session.isTeacher ? '單堂詳細資訊' : '單堂檢視'"
+    content-class="session-edit-modal"
+    :close-button-attrs="{ 'aria-label': '關閉單堂檢視', 'data-testid': 'calendar-session-close', class: 'tw:flex tw:size-11 tw:items-center tw:justify-center tw:rounded-full tw:border-0 tw:bg-transparent' }"
+    @close-auto-focus="$emit('close-auto-focus', $event)"
+    @update:open="open => { if (!open) $emit('close'); }"
+  >
+    <div class="session-edit-body">
       <div v-if="session.actionDate" class="session-info-card">
         <div class="session-info-row">
           <span class="session-info-key">本堂日期</span>
@@ -70,29 +63,29 @@
         <div class="schedule-actions-title">{{ session.isTeacher ? '快速前往' : '單堂操作' }}</div>
         <div class="schedule-actions-btns">
           <template v-if="!session.isTeacher">
-            <button class="action-btn leave" @click="$emit('leave')">📋 請假</button>
-            <button class="action-btn reschedule" @click="$emit('reschedule')">🔄 調課</button>
+            <Button type="button" variant="outline" :class="control.row" class="action-btn leave" @click="$emit('leave')">📋 請假</Button>
+            <Button type="button" variant="outline" :class="control.row" class="action-btn reschedule" @click="$emit('reschedule')">🔄 調課</Button>
           </template>
-          <button class="action-btn attendance" data-testid="calendar-goto-attendance" @click="$emit('goto-attendance')">✓ 出缺勤</button>
-          <button v-if="!session.isTeacher" class="action-btn" data-testid="calendar-all-lessons" @click="$emit('all-lessons')">📋 看全部堂次</button>
-          <button v-if="session.canViewHistory" class="action-btn" data-testid="calendar-session-history" @click="$emit('history')">異動紀錄</button>
-          <button v-if="session.isTeacher" class="action-btn learning" data-testid="calendar-goto-learning" @click="$emit('goto-learning')">✎ 學習評量</button>
-          <button
+          <Button type="button" variant="outline" :class="control.row" class="action-btn attendance" data-testid="calendar-goto-attendance" @click="$emit('goto-attendance')">✓ 出缺勤</Button>
+          <Button type="button" variant="outline" :class="control.row" v-if="!session.isTeacher" class="action-btn" data-testid="calendar-all-lessons" @click="$emit('all-lessons')">📋 看全部堂次</Button>
+          <Button type="button" variant="outline" :class="control.row" v-if="session.canViewHistory" class="action-btn" data-testid="calendar-session-history" @click="$emit('history')">異動紀錄</Button>
+          <Button type="button" variant="outline" :class="control.row" v-if="session.isTeacher" class="action-btn learning" data-testid="calendar-goto-learning" @click="$emit('goto-learning')">✎ 學習評量</Button>
+          <Button type="button" variant="outline" :class="control.row"
             v-if="!session.isTeacher"
             class="action-btn substitute"
             @click="$emit(session.featureSubstituteV2 ? 'substitute-v2' : 'substitute')"
-          >👤 換代課老師</button>
-          <button
+          >👤 換代課老師</Button>
+          <Button type="button" variant="outline" :class="control.row"
             v-if="!session.isTeacher && session.canCancelSession"
             class="action-btn cancel-session"
             @click="$emit('show-cancel-confirm')"
-          >🚫 取消本堂</button>
-          <button
+          >🚫 取消本堂</Button>
+          <Button type="button" variant="outline" :class="control.row"
             v-if="!session.isTeacher && session.canMoveContract"
             class="action-btn move-contract"
             data-testid="calendar-move-contract"
             @click="$emit('open-move-contract')"
-          >↪ 改到其他合約</button>
+          >↪ 改到其他合約</Button>
         </div>
         <div v-if="!session.isTeacher && session.moveContract?.open" class="session-recovery" data-testid="calendar-move-contract-panel">
           <strong>把本堂改到同學生、同科目的其他合約</strong>
@@ -147,8 +140,9 @@
         </p>
         <div class="ref-grid">
           <div class="form-group">
-            <label>學生</label>
+            <label for="lesson-detail-student">學生</label>
             <SearchableSelect
+              input-id="lesson-detail-student"
               v-model="form.student_id"
               :options="options.studentSelectOptions"
               disabled
@@ -156,21 +150,21 @@
             />
           </div>
           <div class="form-group">
-            <label>科目</label>
-            <select v-model="form.subject" disabled>
+            <label for="lesson-detail-subject">科目</label>
+            <select id="lesson-detail-subject" v-model="form.subject" disabled>
               <option v-for="s in options.subjectOptions" :key="s.value" :value="s.value">{{ s.label }}</option>
             </select>
           </div>
           <div class="form-group">
-            <label>老師</label>
-            <select v-model="form.teacher_id" disabled @change="$emit('teacher-change')">
+            <label for="lesson-detail-teacher-id">老師</label>
+            <select id="lesson-detail-teacher-id" v-model="form.teacher_id" disabled @change="$emit('teacher-change')">
               <option value="">請選擇</option>
               <option v-for="t in options.teachers" :key="t.id" :value="t.id">{{ t.username }}</option>
             </select>
           </div>
           <div class="form-group">
-            <label>類型</label>
-            <select v-model="form.class_type" disabled>
+            <label for="lesson-detail-class-type">類型</label>
+            <select id="lesson-detail-class-type" v-model="form.class_type" disabled>
               <option value="one_on_one">一對一</option>
               <option value="one_on_two">一對二</option>
               <option value="one_on_three">一對三</option>
@@ -196,28 +190,28 @@
           <div class="form-section-label">繳費狀態（僅供參考）</div>
           <div class="ref-grid">
             <div class="form-group">
-              <label>繳費方式</label>
-              <select v-model="form.payment_type" disabled>
+              <label for="lesson-detail-payment-type">繳費方式</label>
+              <select id="lesson-detail-payment-type" v-model="form.payment_type" disabled>
                 <option value="session">堂數制</option>
                 <option value="monthly">月結</option>
               </select>
             </div>
             <template v-if="form.payment_type === 'monthly'">
               <div class="form-group">
-                <label>結算日</label>
-                <select v-model.number="form.settlement_day" disabled>
+                <label for="lesson-detail-settlement-day">結算日</label>
+                <select id="lesson-detail-settlement-day" v-model.number="form.settlement_day" disabled>
                   <option :value="null">請選擇</option>
                   <option v-for="day in options.settlementDayOptions" :key="day" :value="day">每月 {{ day }} 號</option>
                 </select>
               </div>
               <div class="form-group">
-                <label>本月預排堂數</label>
-                <input v-model.number="form.monthly_sessions" type="number" min="1" disabled />
+                <label for="lesson-detail-monthly-sessions">本月預排堂數</label>
+                <input id="lesson-detail-monthly-sessions" v-model.number="form.monthly_sessions" type="number" min="1" disabled />
               </div>
             </template>
             <div v-if="form.payment_type === 'session'" class="form-group">
-              <label>剩餘堂數</label>
-              <input v-model.number="form.remaining_sessions" type="number" disabled />
+              <label for="lesson-detail-remaining-sessions">剩餘堂數</label>
+              <input id="lesson-detail-remaining-sessions" v-model.number="form.remaining_sessions" type="number" disabled />
             </div>
           </div>
         </template>
@@ -246,20 +240,24 @@
       <div v-else-if="session.evalLoading" class="eval-loading">載入評量紀錄中…</div>
       <div v-else class="eval-empty">（尚無評量紀錄）</div>
 
-      <div class="actions">
+    </div>
+    <template #footer>
+      <div class="actions session-edit-actions">
         <template v-if="!session.isTeacher">
           <button v-if="session.editingException && session.editingExceptionIsExtra" class="danger" @click="$emit('cancel-makeup')">取消補課</button>
           <button v-if="session.editingException && !session.editingExceptionIsExtra" class="danger" @click="$emit('delete-exception')">刪除此調課</button>
         </template>
         <div style="flex:1"></div>
-        <button class="ghost" @click="$emit('close')">關閉</button>
+        <Button type="button" variant="outline" :class="control.row" class="ghost" @click="$emit('close')">關閉</Button>
       </div>
-    </div>
-  </div>
+    </template>
+  </DetailSheet>
 </template>
 
 <script setup>
-import './calendarModalRwd.css';
+import { Button } from '../../ui/button';
+import { control } from '../../ui/page/tones.js';
+import DetailSheet from '../../app-overlay/DetailSheet.vue';
 import SearchableSelect from '../../SearchableSelect.vue';
 
 const props = defineProps({
@@ -299,7 +297,7 @@ const props = defineProps({
   },
 });
 defineEmits([
-  'close', 'leave', 'reschedule', 'substitute', 'substitute-v2', 'goto-attendance', 'goto-learning', 'all-lessons', 'history',
+  'close', 'close-auto-focus', 'leave', 'reschedule', 'substitute', 'substitute-v2', 'goto-attendance', 'goto-learning', 'all-lessons', 'history',
   'show-cancel-confirm', 'dismiss-cancel-confirm', 'confirm-cancel',
   'restore-session', 'open-move-contract', 'submit-move-contract',
   'delete-exception', 'cancel-makeup', 'teacher-change',
@@ -307,54 +305,14 @@ defineEmits([
 </script>
 
 <style scoped>
-.session-edit-modal h3 {
-  margin: 0 0 16px 0;
-  font-size: 1.125rem;
-  font-weight: 700;
-  line-height: 1.35;
-}
-.session-edit-modal__header {
-  position: sticky;
-  top: -28px;
-  z-index: 3;
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-  margin: -28px -28px 16px;
-  padding: 16px 16px 12px 28px;
-  background: var(--modal-bg);
-  border-bottom: 1px solid var(--ds-hairline, var(--ds-canvas-soft));
-}
-.session-edit-modal__header h3 { margin: 0; }
-.session-edit-modal__close {
-  display: inline-flex;
-  flex: 0 0 44px;
-  align-items: center;
-  justify-content: center;
-  width: 44px;
-  height: 44px;
-  margin: -8px -8px 0 0;
-  padding: 0;
-  border: 1px solid var(--ds-hairline, var(--ds-canvas-soft));
-  border-radius: 999px;
-  background: var(--ds-canvas);
-  color: var(--ds-ink-secondary);
-  cursor: pointer;
-}
-.session-edit-modal__close:hover,
-.session-edit-modal__close:focus-visible {
-  border-color: var(--ds-primary);
-  color: var(--ds-primary-text);
-}
 .conflict-box {
   background: var(--ds-danger-wash);
   border: 1px solid var(--ds-danger);
   border-radius: 8px;
   padding: 12px 14px;
   margin-bottom: 16px;
-  color: var(--ds-danger);
-  font-size: 13px;
+  color: var(--ds-danger-text);
+  font-size: var(--tpl-text-caption);
   line-height: 1.5;
 }
 .conflict-box-prominent {
@@ -366,17 +324,17 @@ defineEmits([
   padding: 14px 16px;
   margin-bottom: 16px;
   border-radius: 8px;
-  color: var(--ds-danger);
-  font-size: 14px;
+  color: var(--ds-danger-text);
+  font-size: var(--tpl-text-body);
   line-height: 1.5;
 }
-.conflict-box-prominent strong { font-size: 14px; }
-.conflict-box-prominent p { margin: 4px 0 0 0; font-size: 13px; line-height: 1.45; }
+.conflict-box-prominent strong { font-size: var(--tpl-text-body); }
+.conflict-box-prominent p { margin: 4px 0 0 0; font-size: var(--tpl-text-caption); line-height: 1.45; }
 .conflict-icon { font-size: 20px; line-height: 1; flex-shrink: 0; }
-.occurrence-hint { margin: 0 0 12px 0; padding: 8px 10px; background: var(--ds-canvas-soft, var(--ds-canvas-soft)); color: var(--ds-ink-mute, var(--ds-ink-mute)); border-radius: 6px; font-size: 13px; }
+.occurrence-hint { margin: 0 0 12px 0; padding: 8px 10px; background: var(--ds-canvas-soft, var(--ds-canvas-soft)); color: var(--ds-ink-mute, var(--ds-ink-mute)); border-radius: 6px; font-size: var(--tpl-text-caption); }
 .session-info-card {
-  background: var(--ds-success-wash);
-  border: 1px solid var(--ds-success);
+  background: var(--ds-canvas-soft);
+  border: 1px solid var(--ds-border);
   border-radius: 8px;
   padding: 12px 14px;
   margin-bottom: 12px;
@@ -388,25 +346,25 @@ defineEmits([
   padding: 3px 0;
 }
 .session-info-key {
-  font-size: 12px;
+  font-size: var(--tpl-text-caption);
   font-weight: 600;
-  color: var(--ds-success);
+  color: var(--ds-ink);
   min-width: 60px;
   flex-shrink: 0;
 }
 .session-info-val {
-  font-size: 14px;
-  color: var(--ds-success);
+  font-size: var(--tpl-text-body);
+  color: var(--ds-ink);
 }
 .session-charge-adjusted {
   margin-left: 6px;
-  font-size: 12px;
-  color: var(--ds-danger);
+  font-size: var(--tpl-text-caption);
+  color: var(--ds-danger-text);
   font-weight: 600;
 }
 .session-charge-standard {
   margin-left: 6px;
-  font-size: 12px;
+  font-size: var(--tpl-text-caption);
   color: var(--ds-ink-mute);
 }
 .course-ref-section {
@@ -417,8 +375,8 @@ defineEmits([
   margin-top: 12px;
 }
 .course-ref-hint {
-  font-size: 12px;
-  color: var(--ds-hairline);
+  font-size: var(--tpl-text-caption);
+  color: var(--ds-ink-mute);
   margin: 0 0 8px 0;
   line-height: 1.4;
 }
@@ -429,7 +387,7 @@ defineEmits([
   gap: 16px;
 }
 .form-section-label {
-  font-size: 12px;
+  font-size: var(--tpl-text-caption);
   font-weight: 600;
   line-height: 1.4;
   color: var(--text-light);
@@ -442,7 +400,7 @@ defineEmits([
 .modal-form-sections .form-group { margin-bottom: 0; }
 .modal-form-sections label {
   display: block;
-  font-size: 13px;
+  font-size: var(--tpl-text-caption);
   font-weight: 600;
   line-height: 1.4;
   margin-bottom: 6px;
@@ -450,7 +408,7 @@ defineEmits([
 }
 .modal-form-sections select,
 .modal-form-sections input {
-  font-size: 14px;
+  font-size: var(--tpl-text-body);
   line-height: 1.4;
   padding: 8px 10px;
   width: 100%;
@@ -461,7 +419,7 @@ defineEmits([
   background: var(--bg-muted, var(--ds-canvas-soft));
   border-radius: 8px;
   font-weight: 600;
-  font-size: 15px;
+  font-size: var(--tpl-text-body);
   line-height: 1.4;
   color: var(--text);
 }
@@ -473,15 +431,21 @@ defineEmits([
   border: 1px solid var(--ds-canvas-soft);
 }
 .schedule-actions-title {
-  font-size: 12px;
+  font-size: var(--tpl-text-caption);
   font-weight: 700;
   color: var(--ds-ink-mute);
   margin-bottom: 8px;
 }
 .schedule-actions-btns {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
   gap: 8px;
-  flex-wrap: wrap;
+}
+.schedule-actions-btns .action-btn {
+  min-height: 44px;
+  height: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .action-btn {
   flex: 1;
@@ -489,7 +453,7 @@ defineEmits([
   padding: 8px 12px;
   border: 2px solid transparent;
   border-radius: 8px;
-  font-size: 13px;
+  font-size: var(--tpl-text-caption);
   font-weight: 600;
   cursor: pointer;
   transition: all 0.2s;
@@ -499,7 +463,7 @@ defineEmits([
 }
 .action-btn.leave { background: var(--ds-warning-wash); color: var(--ds-primary-text); border-color: var(--ds-warning); }
 .action-btn.leave:hover { background: var(--ds-warning-wash); }
-.action-btn.attendance { background: var(--ds-success-wash); color: var(--ds-success); border-color: var(--ds-success); }
+.action-btn.attendance { background: var(--ds-success-wash); color: var(--ds-success-text); border-color: var(--ds-success-text); }
 .action-btn.attendance:hover { background: var(--ds-success-wash); }
 .action-btn.learning { background: var(--ds-primary-wash); color: var(--ds-primary-text); border-color: var(--ds-primary-wash); }
 .action-btn.learning:hover { background: var(--ds-canvas-soft); }
@@ -507,7 +471,7 @@ defineEmits([
 .action-btn.reschedule:hover { background: var(--ds-canvas-soft); }
 .action-btn.substitute { background: var(--ds-canvas-soft); color: var(--ds-ink); border-color: var(--ds-ink-mute); }
 .action-btn.substitute:hover { background: var(--ds-canvas-soft); }
-.action-btn.cancel-session { background: var(--ds-danger-wash); color: var(--ds-danger); border-color: var(--ds-danger); }
+.action-btn.cancel-session { background: var(--ds-danger-wash); color: var(--ds-danger-text); border-color: var(--ds-danger-text); }
 .action-btn.cancel-session:hover:not(:disabled) { background: var(--ds-danger-wash); }
 .action-btn.cancel-session:disabled { opacity: 0.6; cursor: not-allowed; }
 
@@ -519,7 +483,7 @@ defineEmits([
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 11px;
+  font-size: var(--tpl-text-caption);
   font-weight: 700;
   line-height: 1;
   padding: 2px 6px;
@@ -536,8 +500,8 @@ defineEmits([
   background: var(--ds-danger-wash);
   border: 1.5px solid var(--ds-danger);
   border-radius: 8px;
-  font-size: 13px;
-  color: var(--ds-danger);
+  font-size: var(--tpl-text-caption);
+  color: var(--ds-danger-text);
 }
 .cancel-session-confirm p { margin: 0 0 10px; line-height: 1.5; }
 .cancel-session-confirm small { color: var(--ds-ink); }
@@ -551,12 +515,12 @@ defineEmits([
   border-radius: 8px;
   background: var(--ds-success-wash);
   color: var(--ds-ink);
-  font-size: 13px;
+  font-size: var(--tpl-text-caption);
 }
-.session-recovery--loading { color: var(--ds-ink-mute); border-color: var(--ds-hairline); background: var(--ds-canvas); }
+.session-recovery--loading { color: var(--ds-ink-mute); border-color: var(--ds-ink-mute); background: var(--ds-canvas); }
 .session-recovery-impact { color: var(--ds-ink-mute); }
 .session-recovery input { width: 100%; padding: 8px 10px; border: 1px solid var(--ds-hairline); border-radius: 6px; }
-.restore-session { background: var(--ds-success-wash); color: var(--ds-success); border-color: var(--ds-success); }
+.restore-session { background: var(--ds-success-wash); color: var(--ds-success-text); border-color: var(--ds-success-text); }
 .restore-session:disabled { opacity: 0.6; cursor: not-allowed; }
 .eval-summary-box {
   margin-top: 16px;
@@ -566,7 +530,7 @@ defineEmits([
   border: 1px solid var(--ds-hairline, var(--ds-canvas-soft));
 }
 .eval-summary-title {
-  font-size: 12px;
+  font-size: var(--tpl-text-caption);
   font-weight: 700;
   color: var(--ds-ink, var(--ds-ink));
   margin-bottom: 8px;
@@ -574,47 +538,34 @@ defineEmits([
 .eval-summary-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 13px;
+  font-size: var(--tpl-text-caption);
 }
 .eval-summary-table th, .eval-summary-table td {
   padding: 4px 8px;
   text-align: left;
   border-bottom: 1px solid var(--ds-hairline, var(--ds-canvas-soft));
 }
-.eval-summary-table th { color: var(--ds-ink-mute); font-weight: 600; font-size: 11px; }
-.eval-status-tag { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 11px; font-weight: 600; }
-.eval-status-tag.approved { background: var(--ds-success-wash); color: var(--ds-success); }
+.eval-summary-table th { color: var(--ds-ink-mute); font-weight: 600; font-size: var(--tpl-text-caption); }
+.eval-status-tag { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: var(--tpl-text-caption); font-weight: 600; }
+.eval-status-tag.approved { background: var(--ds-success-wash); color: var(--ds-success-text); }
 .eval-status-tag.pending { background: var(--ds-warning-wash); color: var(--ds-primary-text); }
 .eval-loading, .eval-empty {
   padding: 8px;
-  font-size: 13px;
-  color: var(--ds-hairline);
+  font-size: var(--tpl-text-caption);
+  color: var(--ds-ink-mute);
 }
-.eval-empty { color: var(--ds-hairline); }
-.actions {
+.eval-empty { color: var(--ds-ink-mute); }
+.session-edit-actions {
+  width: 100%;
   display: flex;
   align-items: center;
   gap: 10px;
-  margin-top: 20px;
-  padding-top: 16px;
-  border-top: 1px solid var(--border-color, var(--ds-canvas-soft));
+  margin: 0;
+  padding: 0;
+  border: 0;
 }
 @media (max-width: 768px) {
-  .ref-grid { grid-template-columns: 1fr !important; }
-  .session-edit-modal {
-    width: 100% !important;
-    max-width: 100vw !important;
-    max-height: 100vh !important;
-    max-height: 100dvh !important;
-    border-radius: 0 !important;
-    scroll-padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px));
-  }
-}
-@media (max-width: 640px) {
-  .session-edit-modal {
-    border-radius: 16px 16px 0 0 !important;
-    padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px)) !important;
-    touch-action: pan-y;
-  }
+  .ref-grid { grid-template-columns: 1fr; }
+  .session-edit-actions { padding-bottom: env(safe-area-inset-bottom, 0px); }
 }
 </style>

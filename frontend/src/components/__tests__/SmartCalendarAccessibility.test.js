@@ -45,7 +45,7 @@ describe('SmartCalendar accessibility contracts', () => {
     expect(source).toContain('role="button"');
     expect(source).toContain('tabindex="0"');
     expect(source).toContain(':aria-label="getCourseAriaLabel');
-    expect(source).toContain('@keydown.enter.stop="onCourseClick');
+    expect(source).toContain('@keydown.enter.stop.prevent="onCourseClick');
     expect(source).toContain('@keydown.space.stop.prevent="onCourseClick');
     // Ensure teacher clicks are enabled on course blocks
     expect(source).not.toContain('!isTeacher && onCourseClick');

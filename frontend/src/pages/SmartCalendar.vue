@@ -245,7 +245,7 @@
                   tabindex="0"
                   :aria-label="getCourseAriaLabel(course, selectedDateStr, isTeacherGridCompact || getCoursesForTeacherAt(teacher.id, h).length > 1)"
                   @click.stop="onCourseClick(course, selectedDateStr)"
-                  @keydown.enter.stop="onCourseClick(course, selectedDateStr)"
+                  @keydown.enter.stop.prevent="onCourseClick(course, selectedDateStr)"
                   @keydown.space.stop.prevent="onCourseClick(course, selectedDateStr)"
                   @contextmenu.prevent="!isTeacher && onCourseRightClick(course, selectedDateStr, $event)"
                   @dragstart.stop="!isTeacher && onCourseDragStart(course, selectedDateStr, $event)"
@@ -325,7 +325,7 @@
                   tabindex="0"
                   :aria-label="getCourseAriaLabel(course, getDisplayDateFull(idx + 1), getCoursesForWeekCell(idx + 1, h).length > 1, !isTeacher && weekViewTeacherIds.length !== 1)"
                   @click.stop="onCourseClick(course, getDisplayDateFull(idx + 1))"
-                  @keydown.enter.stop="onCourseClick(course, getDisplayDateFull(idx + 1))"
+                  @keydown.enter.stop.prevent="onCourseClick(course, getDisplayDateFull(idx + 1))"
                   @keydown.space.stop.prevent="onCourseClick(course, getDisplayDateFull(idx + 1))"
                   @contextmenu.prevent="!isTeacher && onCourseRightClick(course, getDisplayDateFull(idx + 1), $event)"
                   @dragstart.stop="!isTeacher && onCourseDragStart(course, getDisplayDateFull(idx + 1), $event)"
@@ -455,6 +455,7 @@
       :session="sessionEditSession"
       :options="sessionEditOptions"
       @close="showModal = false"
+      @close-auto-focus="focusLessonFollowup"
       @leave="openLeaveModal"
       @reschedule="openRescheduleModal"
       @substitute="openSubstituteModal"
@@ -497,6 +498,7 @@
       @confirm="confirmCancelHold"
     />
     <CalendarLeaveModal
+      data-calendar-lesson-followup
       :show="showLeaveModal"
       :form="leaveForm"
       :student-name="leaveDisplay.studentName"
@@ -512,6 +514,7 @@
 
     <!-- ===== PRD 9c058f19：代課 V2 Modal + Toast + 批次請假 ===== -->
     <SubstituteTeacherPickerModal
+      data-calendar-lesson-followup
       v-if="featureSubstituteV2"
       ref="substituteV2PickerRef"
       v-model="showSubstituteV2Modal"
@@ -534,6 +537,7 @@
 
     <!-- #740 Modals：舊版代課（feature flag 關閉時） -->
     <CalendarSubstituteLegacyModal
+      data-calendar-lesson-followup
       :show="showSubstituteModal"
       :form="substituteForm"
       :student-name="substituteDisplay.studentName"
@@ -564,6 +568,7 @@
 
     <!-- #740 Modals：調課 -->
     <CalendarRescheduleModal
+      data-calendar-lesson-followup
       :show="showRescheduleModal"
       :form="rescheduleForm"
       :student-name="rescheduleDisplay.studentName"
@@ -2902,6 +2907,14 @@ watch(isTeacher, (val) => {
     isWeekOverview.value = true;
   }
 });
+// A legacy follow-up dialog has no Reka trigger. Hand focus to its title when the sheet finishes closing.
+function focusLessonFollowup(event) {
+  const title = document.querySelector('[data-calendar-lesson-followup] h3');
+  if (!title) return;
+  event.preventDefault();
+  title.tabIndex = -1;
+  title.focus({ preventScroll: true });
+}
 const onDocClick = (e) => {
   if (e.button === 0) contextMenu.value.show = false;
 };

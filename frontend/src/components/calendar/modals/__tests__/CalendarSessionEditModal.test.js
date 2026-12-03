@@ -1,9 +1,20 @@
-import { describe, it, expect } from 'vitest';
-import { mount } from '@vue/test-utils';
+import { afterEach, describe, it, expect } from 'vitest';
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import { reactive } from 'vue';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import CalendarSessionEditModal from '../CalendarSessionEditModal.vue';
+
+enableAutoUnmount(afterEach);
+
+async function mountSession(options) {
+  const wrapper = mount(CalendarSessionEditModal, {
+    ...options,
+    global: { stubs: { SearchableSelect: true, DialogPortal: { template: '<slot />' } } },
+  });
+  await flushPromises();
+  return wrapper;
+}
 
 const form = {
   student_id: 1, subject: 'Math', teacher_id: 2, class_type: 'one_on_one',
@@ -19,19 +30,17 @@ const session = {
 };
 
 describe('CalendarSessionEditModal', () => {
-  it('renders session info card when actionDate present', () => {
-    const w = mount(CalendarSessionEditModal, {
+  it('renders session info card when actionDate present', async () => {
+    const w = await mountSession({
       props: { show: true, form, ratePer2h: 2000, session, options: { studentSelectOptions: [], subjectOptions: [], teachers: [], settlementDayOptions: [] } },
-      global: { stubs: { SearchableSelect: true } },
     });
     expect(w.text()).toContain('2026-06-07');
     expect(w.text()).toContain('NT$ 2,000');
   });
 
-  it('shows no standard fee for a tutoring session (in-app #443)', () => {
-    const w = mount(CalendarSessionEditModal, {
+  it('shows no standard fee for a tutoring session (in-app #443)', async () => {
+    const w = await mountSession({
       props: { show: true, form: { ...form, class_type: 'tutoring' }, session, options: {} },
-      global: { stubs: { SearchableSelect: true } },
     });
     expect(w.text()).toContain('輔導課不另收費');
     expect(w.text()).not.toContain('NT$ 2,000');
@@ -44,19 +53,17 @@ describe('CalendarSessionEditModal', () => {
     expect(call.slice(0, 200)).toContain('branchName: computed(() => props.branchName)');
   });
 
-  it('shows conflict warning when provided', () => {
-    const w = mount(CalendarSessionEditModal, {
+  it('shows conflict warning when provided', async () => {
+    const w = await mountSession({
       props: { show: true, form, session: { ...session, conflictWarning: '教室已滿' }, options: {} },
-      global: { stubs: { SearchableSelect: true } },
     });
     expect(w.text()).toContain('衝堂警告');
     expect(w.text()).toContain('教室已滿');
   });
 
   it('provides an accessible top close action for the long mobile modal', async () => {
-    const w = mount(CalendarSessionEditModal, {
+    const w = await mountSession({
       props: { show: true, form, session, options: {} },
-      global: { stubs: { SearchableSelect: true } },
     });
     const close = w.find('[data-testid="calendar-session-close"]');
     expect(close.attributes('aria-label')).toBe('關閉單堂檢視');
@@ -64,16 +71,19 @@ describe('CalendarSessionEditModal', () => {
     expect(w.emitted('close')).toHaveLength(1);
   });
 
-  it('reserves mobile navigation space below the modal content', async () => {
+  it('keeps the close and exception actions in the sheet footer above the phone safe area', async () => {
+    const w = await mountSession({
+      props: { show: true, form, session },
+    });
+    expect(w.find('[data-slot="sheet-footer"] button.ghost').text()).toBe('關閉');
+    expect(w.find('[role="dialog"]').exists()).toBe(true);
     const source = readFileSync(resolve(process.cwd(), 'src/components/calendar/modals/CalendarSessionEditModal.vue'), 'utf8');
-    expect(source).toMatch(/padding-bottom: calc\(96px \+ env\(safe-area-inset-bottom, 0px\)\) !important;/);
-    expect(source).toContain('touch-action: pan-y;');
+    expect(source).toContain('padding-bottom: env(safe-area-inset-bottom, 0px)');
   });
 
   it('emits leave and reschedule from action buttons', async () => {
-    const w = mount(CalendarSessionEditModal, {
+    const w = await mountSession({
       props: { show: true, form, session, options: {} },
-      global: { stubs: { SearchableSelect: true } },
     });
     const btns = w.findAll('.action-btn');
     await btns[0].trigger('click');
@@ -83,18 +93,16 @@ describe('CalendarSessionEditModal', () => {
   });
 
   it('emits substitute-v2 when feature flag on', async () => {
-    const w = mount(CalendarSessionEditModal, {
+    const w = await mountSession({
       props: { show: true, form, session: { ...session, featureSubstituteV2: true }, options: {} },
-      global: { stubs: { SearchableSelect: true } },
     });
     await w.find('.action-btn.substitute').trigger('click');
     expect(w.emitted('substitute-v2')).toHaveLength(1);
   });
 
-  it('never exposes whole-course deletion from a single calendar session', () => {
-    const w = mount(CalendarSessionEditModal, {
+  it('never exposes whole-course deletion from a single calendar session', async () => {
+    const w = await mountSession({
       props: { show: true, form, session, options: {} },
-      global: { stubs: { SearchableSelect: true } },
     });
 
     expect(w.text()).not.toContain('刪除整門課');
@@ -102,7 +110,7 @@ describe('CalendarSessionEditModal', () => {
   });
 
   it('shows a guarded recovery action only for a server-approved candidate', async () => {
-    const w = mount(CalendarSessionEditModal, {
+    const w = await mountSession({
       props: {
         show: true,
         form,
@@ -119,7 +127,6 @@ describe('CalendarSessionEditModal', () => {
         },
         options: {},
       },
-      global: { stubs: { SearchableSelect: true } },
     });
     expect(w.text()).toContain('這堂課可安全復原');
     await w.find('#session-recovery-reason').setValue('主任誤取消');
@@ -130,9 +137,8 @@ describe('CalendarSessionEditModal', () => {
   it('改到其他合約: lists targets, emits submit only with target + reason', async () => {
     const targets = [{ id: 9, session_count: 8, used_sessions: 8, remaining_sessions: 0, closed: true }];
     const moveContract = reactive({ open: true, loading: false, targetId: '', reason: '', submitting: false, targets });
-    const w = mount(CalendarSessionEditModal, {
+    const w = await mountSession({
       props: { show: true, form, ratePer2h: 2000, session: { ...session, canMoveContract: true, moveContract }, options: {} },
-      global: { stubs: { SearchableSelect: true } },
     });
     await w.find('[data-testid="calendar-move-contract"]').trigger('click');
     expect(w.emitted('open-move-contract')).toHaveLength(1);
@@ -155,9 +161,8 @@ describe('CalendarSessionEditModal', () => {
       roomName: '教室 A',
       rollCallStatus: { kind: 'done', label: '✓', text: '已點名' },
     };
-    const w = mount(CalendarSessionEditModal, {
+    const w = await mountSession({
       props: { show: true, form, ratePer2h: 2000, session: teacherSession, options: {} },
-      global: { stubs: { SearchableSelect: true } },
     });
 
     // Teacher-facing title

@@ -1,5 +1,6 @@
 // @ts-check
 import { test, expect } from '@playwright/test';
+import AxeBuilder from '@axe-core/playwright';
 
 const session = {
   access_token: 'e2e-teacher-token',
@@ -94,7 +95,7 @@ test.describe('Teacher "我的課表" Desktop & Mobile UX Verification', () => {
       await courseBlocks.first().click();
       const modal = page.locator('.session-edit-modal');
       await expect(modal).toBeVisible();
-      await expect(modal.locator('h3')).toHaveText('單堂詳細資訊');
+      await expect(modal.getByRole('heading', { name: '單堂詳細資訊' })).toHaveText('單堂詳細資訊');
 
       // Details displayed & financial privacy guarded
       await expect(courseBlocks.first()).toContainText('王小明');
@@ -120,6 +121,31 @@ test.describe('Teacher "我的課表" Desktop & Mobile UX Verification', () => {
       if (modalBox) expect(modalBox.width).toBeLessThanOrEqual(vp.width + 2);
       await modal.locator('button.ghost', { hasText: '關閉' }).click();
       await expect(modal).not.toBeVisible();
+    });
+  }
+
+  for (const width of [375, 1280]) {
+    test(`teacher calendar session sheet supports keyboard and large text @${width}`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 800 });
+      await installCalendarMocks(page);
+      await page.goto('/pilot-mount.html?page=calendar&role=teacher');
+      const card = page.locator('.course-block').first();
+      await card.focus();
+      await card.press('Enter');
+      const sheet = page.getByRole('dialog', { name: '單堂詳細資訊' });
+      await expect(sheet).toBeVisible();
+      const label = sheet.locator('.session-info-key').first();
+      const baseline = await label.evaluate(el => parseFloat(getComputedStyle(el).fontSize));
+      await page.evaluate(() => { document.documentElement.dataset.textSize = 'large'; });
+      expect(await label.evaluate(el => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThan(baseline);
+      await expect(sheet.getByRole('button', { name: '關閉單堂檢視' })).toBeInViewport();
+      await expect(sheet.locator('[data-slot="sheet-footer"] button.ghost')).toBeInViewport();
+      expect(await sheet.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+      const report = await new AxeBuilder({ page }).include('.session-edit-modal').analyze();
+      expect(report.violations.map(v => ({ rule: v.id, nodes: v.nodes.map(n => n.target) }))).toEqual([]);
+      await page.keyboard.press('Escape');
+      await expect(sheet).toHaveCount(0);
+      await expect(card).toBeFocused();
     });
   }
 
