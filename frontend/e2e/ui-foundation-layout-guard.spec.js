@@ -558,6 +558,25 @@ const CURRICULUM_TEMPLATES = [
 
 const PAGES = [
   {
+    key: 'calendar-header',
+    url: '/pilot-mount.html?page=calendar',
+    names: ['歐陽子安', '林宥辰'],
+    allNames: true,
+    rows: ['.teacher-card-header h3'],
+    touch: ['[data-slot="page-actions"] button'],
+    mock: async (page) => {
+      await page.clock.setFixedTime(new Date('2026-09-14T10:00:00+08:00'));
+      await installApiMocks(page, 'normal', 'calendar');
+      const data = ['歐陽子安', '林宥辰'].map((name, i) => ({
+        id: 5101 + i, student_id: 2000 + i, student_name: ['張育豪', '李欣怡'][i],
+        subject: 'Math', class_type: 'one_on_one', teacher_id: 3000 + i, teacher_name: name,
+        day_of_week: 1, start_time: '10:00', end_time: '12:00', duration_hours: 2, status: 'active', stop: 0,
+      }));
+      await page.route('**/student-classes?*', route => json(route, { data, total: data.length }));
+    },
+    setup: page => page.getByRole('tab', { name: '老師清單' }).click(),
+  },
+  {
     // 段考成績 (issue 4989): header actions, the round list card (one row per round, status badge, row actions) and the score dialog.
     // Round titles are the "names": they stay on one line; the title column of every row starts at the same x.
     key: 'exam-grades',
