@@ -7,15 +7,6 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const source = readFileSync(resolve(__dirname, '../../pages/SmartCalendar.vue'), 'utf8');
 
 describe('SmartCalendar accessibility contracts', () => {
-  it('connects the calendar view tabs to labelled panels', () => {
-    expect(source).toContain("id: 'calendar-tab-week'");
-    expect(source).toContain("controls: 'calendar-panel-week'");
-    expect(source).toContain("id: 'calendar-tab-teacher'");
-    expect(source).toContain("controls: 'calendar-panel-teacher'");
-    expect(source).toContain('role="tabpanel" aria-labelledby="calendar-tab-week"');
-    expect(source).toContain('role="tabpanel" aria-labelledby="calendar-tab-teacher"');
-  });
-
   it('gives date, filter, and view controls explicit names and state', () => {
     expect(source).toContain('role="group" aria-label="日期導覽"');
     expect(source).toContain('aria-live="polite"');

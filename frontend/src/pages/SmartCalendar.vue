@@ -1,5 +1,5 @@
 <template>
-  <div>
+  <Tabs v-model="viewMode" class="tw:block">
     <div v-if="calendarLoadError && !calendarLoading" class="calendar-state-error" role="alert">
       <span class="material-symbols-outlined" aria-hidden="true">error</span>
       <span>{{ calendarLoadError }}</span>
@@ -7,25 +7,28 @@
     </div>
     <!-- Top Bar -->
     <div class="smart-cal-top" data-guide="calendar-header">
-      <AtPageHeader
-        :title="isTeacher ? '我的課表' : '班級行事曆 / 課表'"
-        description="排課與調課"
-        icon="calendar_month"
-      >
-        <template #meta>
+      <PageHeader :title="isTeacher ? '我的課表' : '班級行事曆 / 課表'">
+        <template #context>
+          <span>排課與調課</span> ·
           <span aria-live="polite">{{ currentCalendarViewLabel }} · {{ headerRangeLabel }} · {{ headerCourseCount }} 堂</span>
         </template>
         <template #actions>
-          <AtButton v-if="!isTeacher" shape="rect" variant="secondary" icon="print" @click="showCalendarPrint = true">列印課表</AtButton>
-          <AtTabs
-            v-model="viewMode"
-            class="view-tabs"
-            variant="segmented"
-            label="課表檢視方式"
-            :tabs="viewTabs"
-          />
+          <Button v-if="!isTeacher" type="button" variant="outline" :class="control.page" @click="showCalendarPrint = true">
+            <Printer aria-hidden="true" />
+            列印課表
+          </Button>
+          <TabsList aria-label="課表檢視方式" class="tw:h-auto">
+            <TabsTrigger
+              v-for="tab in viewTabs"
+              :key="tab.value"
+              :value="tab.value"
+              class="tw:min-h-11 tw:px-3 tw:text-tpl-body"
+            >
+              {{ tab.label }}
+            </TabsTrigger>
+          </TabsList>
         </template>
-      </AtPageHeader>
+      </PageHeader>
       <details v-if="!isTeacher" class="calendar-process-disclosure">
         <summary>
           <span class="material-symbols-outlined" aria-hidden="true">route</span>
@@ -174,7 +177,7 @@
     </div>
 
     <!-- ===== VIEW: Teacher Grid (main view) ===== -->
-    <div v-if="viewMode === 'week'" id="calendar-panel-week" class="week-view" role="tabpanel" aria-labelledby="calendar-tab-week" tabindex="0">
+    <TabsContent value="week" class="week-view">
       <!-- 載入中以 overlay 骨架呈現，不推動版面（避免 layout shift） -->
       <div v-if="calendarLoading" class="calendar-loading-overlay"><AtSkeleton :rows="8" height="28px" /></div>
 
@@ -344,10 +347,10 @@
           </div>
         </div>
       </template>
-    </div>
+    </TabsContent>
 
     <!-- ===== VIEW: Teacher List (director only) ===== -->
-    <div v-if="viewMode === 'teacher' && !isTeacher" id="calendar-panel-teacher" class="teacher-view" role="tabpanel" aria-labelledby="calendar-tab-teacher" tabindex="0">
+    <TabsContent v-if="!isTeacher" value="teacher" class="teacher-view">
       <div v-if="teacherGroups.length === 0" class="teacher-empty">
         目前無排課資料，請先在「學生管理」中建立課程。
       </div>
@@ -401,7 +404,7 @@
           </table>
         </div>
       </div>
-    </div>
+    </TabsContent>
 
     <!-- ===== Quick Add / Edit Modal ===== -->
     <UniversalClassScheduler
@@ -593,7 +596,7 @@
       :initial-date="selectedDateStr"
       @close="showCalendarPrint = false"
     />
-  </div>
+  </Tabs>
 </template>
 
 <script setup>
@@ -604,10 +607,11 @@ import { ConfirmDialog } from '@/components/app-overlay';
 import TrialHoldDialog from '../components/calendar/TrialHoldDialog.vue';
 import { cancelTrialHold, getTrialHolds } from '../api.js';
 import { holdBlockStyle, holdsInSlot, laneStyle } from '../lib/trialHolds.js';
-import AtButton from '../components/design-system/AtButton.vue';
+import { Printer } from 'lucide-vue-next';
+import { Button } from '@/components/ui/button';
+import { PageHeader, control } from '@/components/ui/page';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import AtSkeleton from '../components/design-system/AtSkeleton.vue';
-import AtPageHeader from '../components/design-system/AtPageHeader.vue';
-import AtTabs from '../components/design-system/AtTabs.vue';
 import { supabase } from '../supabase';
 import { SUBJECTS, getSubjectLabel as getSubjectText } from '../lib/constants';
 import { fetchSubjectOptions } from '../lib/subjectsApi';
@@ -703,8 +707,8 @@ const { partnerCampuses, currentBranchName, loadPartnerCampuses } = usePartnerCa
   { enabled: () => isDirectorRole(props.userRole) },
 );
 const viewTabs = computed(() => [
-  { value: 'week', label: '課表', id: 'calendar-tab-week', controls: 'calendar-panel-week' },
-  ...(isTeacher.value ? [] : [{ value: 'teacher', label: '老師清單', id: 'calendar-tab-teacher', controls: 'calendar-panel-teacher' }]),
+  { value: 'week', label: '課表' },
+  ...(isTeacher.value ? [] : [{ value: 'teacher', label: '老師清單' }]),
 ]);
 const currentTeacherId = computed(() => {
   const raw = props.userId;
@@ -3867,7 +3871,6 @@ onUnmounted(removeContextMenuListeners);
     gap: 10px;
   }
   .smart-cal-header-actions { justify-content: space-between; }
-  .view-tabs :deep(.at-tab) { padding: 0 12px; font-size: 12px; }
   .teacher-col { min-width: 80px; }
   .week-view { overflow-x: auto; }
   .teacher-grid-wrapper { overflow-x: auto; }
@@ -3895,8 +3898,6 @@ onUnmounted(removeContextMenuListeners);
   .smart-cal-context { font-size: 12px; }
   .smart-cal-header-actions { gap: 8px; }
   .calendar-today-btn { min-height: 40px; }
-  .view-tabs { justify-content: center; flex: 1; }
-  .view-tabs :deep(.at-tab) { padding: 0 10px; font-size: 11px; min-height: 36px; }
   .toolbar-filters {
     width: 100%;
   }
