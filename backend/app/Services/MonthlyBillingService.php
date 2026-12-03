@@ -608,17 +608,24 @@ class MonthlyBillingService
                 return [];
             }
 
-            return $this->slipSessionDetailsForPeriod(
-                $monthlyCourse,
-                $period,
-                $serviceStart,
-                $serviceEnd,
-                // A fixed amount (never repriced from held lessons: paid, partly
-                // paid, or a cross-month cycle) covers upcoming lessons too.
-                // Void/cancelled invoices keep the billed-only list.
-                includeUpcoming: !$projection['repriceable']
-                    && !in_array((string) ($invoice->Status ?? ''), ['void', 'cancelled'], true),
-            );
+            // A fixed amount (never repriced from held lessons: paid, partly paid, or a cross-month cycle) covers
+            // upcoming lessons too. Void/cancelled invoices keep the billed-only list.
+            $includeUpcoming = !$projection['repriceable']
+                && !in_array((string) ($invoice->Status ?? ''), ['void', 'cancelled'], true);
+            $rows = $this->slipSessionDetailsForPeriod($monthlyCourse, $period, $serviceStart, $serviceEnd, includeUpcoming: $includeUpcoming);
+            // in-app #638: a bill for several monthly courses lists every course's lessons, not only the first one's.
+            $others = array_values(array_diff($studentClassIds, [(int) $monthlyCourse->getKey()]));
+            if ($others === []) {
+                return $rows;
+            }
+            foreach (StudentClass::query()->whereIn('ID', $others)->where('ScheduleMode', 'date')
+                ->where('StudentID', $monthlyCourse->getAttribute('StudentID'))->orderBy('ID')->get() as $other) {
+                [$from, $to] = $this->serviceRangeForCourse($invoice, (int) $other->getKey());
+                array_push($rows, ...$this->slipSessionDetailsForPeriod($other, $period, $from, $to, includeUpcoming: $includeUpcoming));
+            }
+            usort($rows, fn (array $a, array $b): int => [$a['date'], $a['start_time']] <=> [$b['date'], $b['start_time']]);
+
+            return $rows;
         }
 
         return ClassSession::sessionsForPaymentSlip(
