@@ -40,19 +40,20 @@ describe('LearningRecords review queue accessibility', () => {
   });
 
   it('keeps filter clearing separate from the expand/collapse control', () => {
-    const headerStart = source.indexOf('<div class="lr-filters-header">');
+    const headerStart = source.indexOf('<SectionCard data-guide="learning-filters"');
     const headerEnd = source.indexOf('<div v-show="showAdvancedFilters"', headerStart);
     const header = source.slice(headerStart, headerEnd);
-    const clearControl = header.match(/<button[\s\S]*?class="lr-filters-clear-link"[\s\S]*?>/);
+    const clearControl = header.match(/<Button[^>]+@click="clearAdvancedFilters"[^>]*>/);
 
     expect(headerStart).toBeGreaterThanOrEqual(0);
     expect(headerEnd).toBeGreaterThan(headerStart);
-    expect(header).toContain('class="lr-filters-header-toggle"');
-    expect(header).toContain('class="lr-filters-chevron-toggle"');
+    expect(header).toContain('<CollapsibleGroup');
+    expect(header).toContain('controls="lr-advanced-filters"');
+    expect(header).toContain(':expanded="showAdvancedFilters"');
     expect(clearControl).not.toBeNull();
     expect(clearControl[0]).toContain('type="button"');
-    expect(clearControl[0]).not.toContain('role="button"');
-    expect(clearControl[0]).not.toContain('tabindex=');
+    expect(clearControl[0]).not.toContain('@toggle');
+    expect(header).toContain('#actions>');
   });
 
   it('exposes every quick filter chip as a real toggle button', () => {

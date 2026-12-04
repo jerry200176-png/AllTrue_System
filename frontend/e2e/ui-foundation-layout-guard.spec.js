@@ -559,6 +559,30 @@ const CURRICULUM_TEMPLATES = [
 ];
 
 const PAGES = [
+  ...['director', 'teacher'].map(role => ({
+    key: `learning-advanced-filters-${role}`,
+    url: `/pilot-mount.html?page=learning&role=${role}`,
+    names: ['搜尋學生', '起始日期', '結束日期', '科目'],
+    allNames: true,
+    rows: [],
+    touch: ['[data-guide="learning-filters"] button', '[data-guide="learning-filters"] input', '[data-guide="learning-filters"] select'],
+    mock: page => installApiMocks(page, 'normal', 'learning'),
+    setup: async page => {
+      const filters = page.locator('[data-guide="learning-filters"]');
+      const toggle = filters.getByRole('button', { name: '篩選條件' });
+      await toggle.click();
+      const size = await page.locator('html').getAttribute('data-text-size');
+      const body = { standard: '17px', medium: '18px', large: '19px' }[size];
+      for (const label of ['搜尋學生', '科目', '起始日期', '結束日期']) {
+        await expect(filters.getByLabel(label, { exact: true })).toHaveCSS('font-size', body);
+      }
+      const oversized = await filters.locator('input:visible, select:visible').evaluateAll(fields => fields.some(field => {
+        const rect = field.getBoundingClientRect();
+        return rect.left < 0 || rect.right > innerWidth + 1;
+      }));
+      expect(oversized).toBe(false);
+    },
+  })),
   {
     key: 'learning-record-export',
     url: '/pilot-mount.html?page=learning',

@@ -119,6 +119,67 @@ test('learning export downloads a PNG after retrying in portrait', async ({ page
   await expect(openExport).toBeFocused();
 });
 
+for (const { role, width, height } of [
+  { role: 'director', width: 402, height: 874 },
+  { role: 'teacher', width: 390, height: 844 },
+]) {
+  test(`assessment filters search and clear in portrait for ${role}`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await openLearningPilot(page, { width, height }, role);
+    const filters = page.locator('[data-guide="learning-filters"]');
+    const toggle = filters.getByRole('button', { name: '篩選條件' });
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    const search = filters.getByRole('button', { name: '搜尋', exact: true });
+    const student = filters.getByLabel('搜尋學生');
+    const teacher = filters.getByLabel('搜尋老師');
+    const subject = filters.getByLabel('科目', { exact: true });
+    await expect(teacher).toHaveCount(role === 'director' ? 1 : 0);
+    await expect(subject).toBeVisible();
+    const start = filters.getByLabel('起始日期');
+    const end = filters.getByLabel('結束日期');
+    await start.fill('2026-10-05');
+    await end.fill('2026-10-04');
+    await expect(filters.getByRole('alert')).toHaveText('起始日期需早於或等於結束日期');
+    await expect(search).toBeDisabled();
+    await filters.getByRole('button', { name: '清除日期', exact: true }).click();
+    await expect(start).toHaveValue('');
+    await expect(start).toBeFocused();
+    await expect(end).toHaveValue('');
+    await expect(search).toBeEnabled();
+
+    await student.fill('測試學生甲');
+    const matchesStudent = page.waitForRequest(request => {
+      const url = new URL(request.url());
+      return url.pathname === '/api/v1/learning-records' && url.searchParams.get('student_name') === '測試學生甲';
+    });
+    await search.click();
+    await matchesStudent;
+    const clear = filters.getByRole('button', { name: '清除全部' });
+    const cleared = page.waitForRequest(request => {
+      const url = new URL(request.url());
+      return url.pathname === '/api/v1/learning-records' && url.searchParams.has('sort') && !url.searchParams.has('student_name');
+    });
+    await clear.click();
+    await cleared;
+    await expect(toggle).toBeFocused();
+    await expect(student).toHaveValue('');
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    const sizes = await filters.locator('button:visible, input:visible, select:visible').evaluateAll(items =>
+      items.filter(el => {
+        const r = el.getBoundingClientRect();
+        return r.width < 44 || r.height < 44 || r.left < 0 || r.right > innerWidth + 1;
+      }).map(el => el.outerHTML));
+    expect(sizes).toEqual([]);
+    const { violations } = await new AxeBuilder({ page }).include('[data-guide="learning-filters"]')
+      .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
+    expect(violations.map(({ id, nodes }) => ({ id, targets: nodes.map(node => node.target) }))).toEqual([]);
+    await toggle.click();
+    await expect(student).toBeHidden();
+  });
+}
+
 // in-app #523 / GitHub #5114: real page, local synthetic API only.
 for (const viewport of viewports) {
   test(`approval rollback preserves editor inputs @${viewport.name}`, async ({ page }) => {

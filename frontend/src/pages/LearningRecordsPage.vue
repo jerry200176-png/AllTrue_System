@@ -441,124 +441,79 @@
       </div>
     </div>
 
-    <!-- Filters: collapsed by default (expands automatically if a filter is already active) -->
-    <div class="card lr-filters" data-guide="learning-filters">
-      <div class="lr-filters-header">
-        <button
-          type="button"
-          class="lr-filters-header-toggle"
-          :aria-expanded="showAdvancedFilters ? 'true' : 'false'"
-          @click="showAdvancedFilters = !showAdvancedFilters"
-        >
-          <div class="lr-filters-title">
-            <svg class="lr-filters-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"></polygon>
-            </svg>
-            <span>篩選條件</span>
-            <span v-if="activeFilterCount > 0" class="lr-filters-badge" :title="`共 ${activeFilterCount} 個篩選條件已啟用`">{{ activeFilterCount }}</span>
-          </div>
-        </button>
-        <div class="lr-filters-header-right">
-          <button
-            v-if="hasActiveFilters"
-            type="button"
-            class="lr-filters-clear-link"
-            @click.stop="clearAllFilters"
-          >清除全部</button>
-          <button
-            type="button"
-            class="lr-filters-chevron-toggle"
-            :aria-expanded="showAdvancedFilters ? 'true' : 'false'"
-            aria-label="展開或收合篩選條件"
-            @click="showAdvancedFilters = !showAdvancedFilters"
-          >
-            <svg class="lr-more-filters-chev" :class="{ open: showAdvancedFilters }" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>
-          </button>
-        </div>
-      </div>
+    <SectionCard data-guide="learning-filters" class="tw:my-3">
+      <CollapsibleGroup
+        :expanded="showAdvancedFilters"
+        controls="lr-advanced-filters"
+        toggle-id="lr-advanced-filters-toggle"
+        toggle-class="tw:min-h-14"
+        @toggle="showAdvancedFilters = !showAdvancedFilters"
+      >
+        <template #title>
+          篩選條件
+          <span v-if="activeFilterCount > 0" class="tw:text-tpl-caption tw:text-tpl-secondary tw:tabular-nums">（{{ activeFilterCount }}）</span>
+        </template>
+        <template v-if="hasActiveFilters" #actions>
+          <Button type="button" variant="ghost" :class="control.row" @click="clearAdvancedFilters">清除全部</Button>
+        </template>
 
-      <div v-show="showAdvancedFilters" class="lr-filters-grid">
-        <div class="form-group lr-field">
-          <label>搜尋學生</label>
-          <input
-            v-model="filters.student_name"
-            type="search"
-            class="lr-input"
-            autocomplete="off"
-            placeholder="搜尋學生姓名…"
-            @keyup.enter="fetchRecords"
-          >
+        <div v-show="showAdvancedFilters" id="lr-advanced-filters">
+          <form class="tw:grid tw:gap-4 tw:border-t tw:px-4 tw:py-4" novalidate @submit.prevent="!loadingAll && !dateRangeError && fetchRecords()">
+            <div class="tw:grid tw:gap-3 tw:md:grid-cols-3">
+              <div class="tw:grid tw:min-w-0 tw:gap-1">
+                <label for="lr-student-name-filter" class="tw:text-tpl-caption tw:text-tpl-secondary">搜尋學生</label>
+                <Input id="lr-student-name-filter" v-model="filters.student_name" type="search" autocomplete="off" placeholder="搜尋學生姓名…" :class="filterField" />
+              </div>
+              <div v-if="!isTeacher" class="tw:grid tw:min-w-0 tw:gap-1">
+                <label for="lr-teacher-name-filter" class="tw:text-tpl-caption tw:text-tpl-secondary">搜尋老師</label>
+                <Input id="lr-teacher-name-filter" v-model="filters.teacher_name" type="search" list="lr-teacher-name-options" autocomplete="off" placeholder="輸入老師姓名..." :class="filterField" />
+                <datalist id="lr-teacher-name-options">
+                  <option v-for="name in teacherFilterNames" :key="name" :value="name" />
+                </datalist>
+              </div>
+              <div class="tw:grid tw:min-w-0 tw:gap-1">
+                <label for="lr-subject-filter" class="tw:text-tpl-caption tw:text-tpl-secondary">科目</label>
+                <select
+                  id="lr-subject-filter"
+                  v-model="filters.subject"
+                  :class="filterField"
+                  class="tw:w-full tw:rounded-md tw:border tw:border-input tw:bg-background tw:px-3 tw:py-0 tw:leading-normal tw:text-foreground tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50"
+                  :disabled="availableSubjects.length === 0"
+                  :title="availableSubjects.length === 0 ? '目前無科目資料' : '篩選範圍：目前已載入的記錄'"
+                >
+                  <option value="">全部科目</option>
+                  <option v-for="subject in availableSubjects" :key="subject" :value="subject">{{ subject }}</option>
+                </select>
+              </div>
+            </div>
+            <fieldset class="tw:m-0 tw:min-w-0 tw:border-0 tw:p-0">
+              <legend class="tw:mb-2 tw:p-0 tw:text-tpl-caption tw:font-semibold">日期範圍</legend>
+              <div class="tw:grid tw:items-end tw:gap-3 tw:sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
+                <div class="tw:grid tw:min-w-0 tw:gap-1">
+                  <label for="lr-filter-start" class="tw:text-tpl-caption tw:text-tpl-secondary">起始日期</label>
+                  <input id="lr-filter-start" type="date" v-model="filters.start_date" :class="[filterField, filterDateField]" @change="onDateRangeChange" />
+                </div>
+                <div class="tw:grid tw:min-w-0 tw:gap-1">
+                  <label for="lr-filter-end" class="tw:text-tpl-caption tw:text-tpl-secondary">結束日期</label>
+                  <input id="lr-filter-end" type="date" v-model="filters.end_date" :class="[filterField, filterDateField]" @change="onDateRangeChange" />
+                </div>
+                <div class="tw:sm:min-w-28">
+                  <Button v-if="filters.start_date || filters.end_date" type="button" variant="outline" :class="control.row" @click="clearFilterDates">
+                    清除日期
+                  </Button>
+                </div>
+              </div>
+              <Alert v-if="dateRangeError" tone="danger" class="tw:mt-2"><p class="tw:text-tpl-caption">{{ dateRangeError }}</p></Alert>
+            </fieldset>
+            <div>
+              <Button type="submit" :class="control.row" :disabled="loadingAll || Boolean(dateRangeError)">
+                <Search aria-hidden="true" />搜尋
+              </Button>
+            </div>
+          </form>
         </div>
-        <div v-if="!isTeacher" class="form-group lr-field">
-          <label for="lr-teacher-name-filter">搜尋老師</label>
-          <input
-            id="lr-teacher-name-filter"
-            v-model="filters.teacher_name"
-            type="search"
-            class="lr-input"
-            list="lr-teacher-name-options"
-            autocomplete="off"
-            placeholder="輸入老師姓名..."
-            @keyup.enter="fetchRecords"
-          >
-          <datalist id="lr-teacher-name-options">
-            <option v-for="name in teacherFilterNames" :key="name" :value="name" />
-          </datalist>
-        </div>
-        <div class="form-group lr-field lr-field-wide">
-          <label>日期範圍</label>
-          <div class="lr-date-range-wrap">
-            <input v-model="filters.start_date" type="date" class="lr-input lr-date-input" aria-label="起始日期" @change="onDateRangeChange">
-            <span class="lr-date-range-dash" aria-hidden="true">～</span>
-            <input v-model="filters.end_date" type="date" class="lr-input lr-date-input" aria-label="結束日期" @change="onDateRangeChange">
-            <button
-              v-if="filters.start_date || filters.end_date"
-              type="button"
-              class="lr-date-clear"
-              title="清除日期篩選"
-              aria-label="清除日期篩選"
-              @click="filters.start_date = ''; filters.end_date = ''; fetchRecords()"
-            >✕</button>
-          </div>
-          <div v-if="dateRangeError" class="lr-date-range-error" role="alert">{{ dateRangeError }}</div>
-        </div>
-        <div class="form-group lr-field">
-          <label>科目</label>
-          <select
-            v-model="filters.subject"
-            class="lr-input lr-subject-select"
-            :disabled="availableSubjects.length === 0"
-            :title="availableSubjects.length === 0 ? '目前無科目資料' : '篩選範圍：目前已載入的記錄'"
-          >
-            <option value="">全部科目</option>
-            <option v-for="s in availableSubjects" :key="s" :value="s">{{ s }}</option>
-          </select>
-        </div>
-      </div>
-
-      <div v-show="showAdvancedFilters" class="lr-filters-actions">
-        <button
-          class="primary lr-filters-search"
-          type="button"
-          :disabled="loadingAll"
-          :title="loadingAll ? '正在載入全部記錄，請稍候' : ''"
-          @click="fetchRecords"
-        >
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <circle cx="11" cy="11" r="7"></circle>
-            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
-          </svg>
-          <span>搜尋</span>
-        </button>
-        <button
-          v-if="hasActiveFilters"
-          class="ghost lr-filters-reset"
-          type="button"
-          :disabled="loadingAll"
-          @click="clearAllFilters"
-        >清除篩選</button>
-      </div>
-    </div>
+      </CollapsibleGroup>
+    </SectionCard>
 
     <!-- Default time-window banner (Jira / Salesforce "Last N days" pattern).
          Shown whenever the page auto-applies the 90-day window. Offers a text-link
@@ -1532,9 +1487,11 @@ import { isDirectorRole as roleIsDirector } from '../lib/roleCapabilities.js';
 import { supabase } from '../supabase';
 import LearningRecordExportModal from '../components/learning-records/LearningRecordExportModal.vue';
 import SearchableSelect from '../components/SearchableSelect.vue';
-import { RefreshCw } from 'lucide-vue-next';
-import { FilterChip, PageHeader, control } from '../components/ui/page';
+import { RefreshCw, Search } from 'lucide-vue-next';
+import { CollapsibleGroup, FilterChip, PageHeader, SectionCard, control } from '../components/ui/page';
 import { Button } from '../components/ui/button';
+import { Alert } from '../components/ui/alert';
+import { Input } from '../components/ui/input';
 import AtEmpty from '../components/design-system/AtEmpty.vue';
 import AtButton from '../components/design-system/AtButton.vue';
 import AtSelectAll from '../components/design-system/AtSelectAll.vue';
@@ -1821,6 +1778,8 @@ const showMoreFilters = ref(false);
 // permanently expanded, adding 4+ always-visible form rows above the record list on
 // every load. Auto-expand only if a filter is already active on mount so context isn't hidden.
 const showAdvancedFilters = ref(false);
+const filterField = 'tw:h-11 tw:min-w-0 tw:text-tpl-body tw:md:text-tpl-body';
+const filterDateField = 'tw:w-full tw:rounded-md tw:border tw:border-input tw:bg-background tw:px-3 tw:py-0 tw:leading-normal tw:text-foreground tw:tabular-nums tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50';
 const activeSecondaryFilterCount = computed(() => {
   let n = 0;
   if (isTeacher.value && teacherPriorityFilter.value !== 'all') n += 1;
@@ -3517,6 +3476,20 @@ const clearAllFilters = () => {
   defaultWindowDisabled.value = false;
   fetchRecords();
 };
+
+async function clearAdvancedFilters() {
+  clearAllFilters();
+  await nextTick();
+  document.getElementById('lr-advanced-filters-toggle')?.focus({ preventScroll: true });
+}
+
+async function clearFilterDates() {
+  filters.start_date = '';
+  filters.end_date = '';
+  fetchRecords();
+  await nextTick();
+  document.getElementById('lr-filter-start')?.focus({ preventScroll: true });
+}
 
 /** Drop the 待補評量 course-id scope (its chip's ✕, or 清除篩選). */
 function clearTargetStudentClasses(refetch = true) {
@@ -5743,263 +5716,6 @@ watch([reviewTab, resolvedDefaultWindowStart], ([rt, win], [prt, pwin]) => {
   margin-top: 2px;
 }
 
-/* ── Filters ── */
-.lr-filters {
-  padding: 18px 22px 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-
-/* Filter card header */
-.lr-filters-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding-bottom: 10px;
-  border-bottom: 1px dashed var(--ds-canvas-soft);
-}
-.lr-filters-header-toggle {
-  flex: 1 1 auto;
-  min-width: 0;
-  width: auto;
-  background: none;
-  border: none;
-  font: inherit;
-  cursor: pointer;
-  text-align: left;
-}
-.lr-filters-header-right {
-  flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  color: var(--ds-ink-mute);
-}
-.lr-filters-title {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--ds-ink);
-}
-.lr-filters-icon {
-  color: var(--ds-ink-mute);
-  flex-shrink: 0;
-}
-.lr-filters-badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 20px;
-  height: 20px;
-  padding: 0 6px;
-  border-radius: 10px;
-  background: var(--ds-canvas-soft);
-  color: var(--ds-ink-mute);
-  font-size: 11px;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-  line-height: 1;
-}
-.lr-filters-clear-link {
-  background: none;
-  border: none;
-  padding: 4px 8px;
-  font: inherit;
-  font-size: 12px;
-  color: var(--ds-ink-mute);
-  cursor: pointer;
-  border-radius: 6px;
-  transition: background 0.15s, color 0.15s;
-}
-.lr-filters-clear-link:hover {
-  background: var(--ds-canvas-soft);
-  color: var(--ds-ink);
-  text-decoration: underline;
-}
-.lr-filters-chevron-toggle {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  padding: 4px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: inherit;
-  cursor: pointer;
-}
-.lr-filters-chevron-toggle:hover {
-  background: var(--ds-canvas-soft);
-  color: var(--ds-ink);
-}
-
-/* Filter fields grid */
-.lr-filters-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-  gap: 14px 16px;
-  align-items: start;
-}
-.lr-field {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  min-width: 0;
-  margin: 0;
-}
-.lr-field > label {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--ds-ink);
-  line-height: 1.2;
-  margin: 0;
-}
-/* Date range occupies 2 grid columns to avoid cramped inputs */
-.lr-field-wide {
-  grid-column: span 2;
-  min-width: 260px;
-}
-
-/* Unified input appearance across the filter bar */
-.lr-input {
-  width: 100%;
-  min-width: 0;
-  height: 38px;
-  padding: 0 12px;
-  font-size: 14px;
-  line-height: 1.2;
-  color: var(--ds-ink);
-  background: var(--ds-canvas);
-  border: 1px solid var(--ds-canvas-soft);
-  border-radius: 8px;
-  box-sizing: border-box;
-  transition: border-color 0.15s, box-shadow 0.15s, background 0.15s;
-}
-.lr-input::placeholder {
-  color: var(--ds-ink-mute);
-}
-.lr-input:hover:not(:disabled) {
-  border-color: var(--ds-ink-mute);
-}
-.lr-input:focus,
-.lr-input:focus-visible {
-  outline: none;
-  border-color: var(--ds-primary);
-  box-shadow: 0 0 0 3px var(--ds-focus-ring);
-}
-.lr-input:disabled {
-  background: var(--ds-canvas-soft);
-  color: var(--ds-ink-mute);
-  cursor: not-allowed;
-  border-color: var(--ds-canvas-soft);
-}
-/* native select chevron */
-select.lr-input {
-  appearance: none;
-  -webkit-appearance: none;
-  -moz-appearance: none;
-  padding-right: 34px;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2364748b' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E");
-  background-repeat: no-repeat;
-  background-position: right 12px center;
-  background-size: 12px 12px;
-  cursor: pointer;
-}
-
-/* Date range group */
-.lr-date-range-wrap {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: nowrap;
-}
-.lr-date-range-wrap .lr-date-input {
-  flex: 1 1 0;
-  min-width: 0;
-  font-variant-numeric: tabular-nums;
-}
-.lr-date-range-dash {
-  flex-shrink: 0;
-  color: var(--ds-ink-mute);
-  font-size: 13px;
-  user-select: none;
-}
-.lr-date-clear {
-  flex-shrink: 0;
-  width: 32px;
-  height: 32px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  border: 1px solid var(--ds-canvas-soft);
-  border-radius: 8px;
-  background: var(--ds-canvas-soft);
-  color: var(--ds-ink-mute);
-  font-size: 12px;
-  cursor: pointer;
-  transition: background 0.15s, color 0.15s, border-color 0.15s;
-}
-.lr-date-clear:hover {
-  background: var(--ds-danger-wash);
-  border-color: var(--ds-danger-wash);
-  color: var(--ds-danger);
-}
-.lr-date-range-error {
-  font-size: 12px;
-  color: var(--ds-danger);
-  background: var(--ds-danger-wash);
-  border: 1px solid var(--ds-danger-wash);
-  border-radius: 6px;
-  padding: 4px 8px;
-  line-height: 1.4;
-}
-
-/* Subject select (kept for legacy) */
-.lr-subject-select:disabled {
-  background: var(--ds-canvas-soft);
-  color: var(--ds-ink-mute);
-  cursor: not-allowed;
-}
-
-/* Action bar at the bottom of the filter card */
-.lr-filters-actions {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding-top: 4px;
-}
-.lr-filters-search {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  height: 38px;
-  padding: 0 20px;
-  font-size: 14px;
-  font-weight: 600;
-  border-radius: 8px;
-}
-.lr-filters-search svg {
-  flex-shrink: 0;
-}
-.lr-filters-reset {
-  height: 38px;
-  padding: 0 16px;
-  font-size: 14px;
-  border-radius: 8px;
-}
-
-/* SearchableSelect inside filter grid — align visual height with siblings */
-.lr-field :deep(.searchable-select),
-.lr-field :deep(.searchable-select-input) {
-  min-height: 38px;
-}
-
 /* ── Table ── */
 .lr-view-toolbar {
   display: flex;
@@ -7557,45 +7273,6 @@ tr.lr-row-unread { background: var(--ds-warning-wash); }
 }
 
 @media (max-width: 768px) {
-  .lr-filters {
-    padding: 14px 16px;
-  }
-  .lr-filters-grid {
-    grid-template-columns: 1fr;
-  }
-  .lr-field-wide {
-    grid-column: auto;
-    min-width: 0;
-  }
-  .lr-input {
-    height: 44px;
-    font-size: 16px;
-  }
-  select.lr-input {
-    background-position: right 14px center;
-  }
-  .lr-date-range-wrap {
-    flex-wrap: nowrap;
-  }
-  .lr-date-range-wrap .lr-date-input {
-    flex: 1 1 0;
-    min-width: 0;
-  }
-  .lr-date-clear {
-    width: 40px;
-    height: 40px;
-  }
-  .lr-filters-actions {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 8px;
-  }
-  .lr-filters-search,
-  .lr-filters-reset {
-    width: 100%;
-    height: 44px;
-    justify-content: center;
-  }
   .lr-empty-state {
     padding: 32px 16px;
   }
@@ -7641,14 +7318,7 @@ tr.lr-row-unread { background: var(--ds-warning-wash); }
 
 
 
-  .lr-filters-grid {
-    grid-template-columns: 1fr;
-    gap: 8px;
-  }
 
-  .lr-filters {
-    padding: 12px;
-  }
 
   /* Teacher schedule on mobile */
   .teacher-schedule {
@@ -8526,31 +8196,6 @@ tr.lr-row-unread { background: var(--ds-warning-wash); }
   background: var(--ds-primary-wash);
   color: var(--ds-cta);
 }
-.lr-page:not(.lr-page--teacher) .lr-filters {
-  gap: 0;
-  margin: 14px 0 10px;
-  padding: 0;
-  border: 1px solid var(--ds-hairline);
-  border-radius: 10px;
-  background: var(--ds-canvas);
-  box-shadow: var(--ds-shadow-1);
-  overflow: hidden;
-}
-.lr-page:not(.lr-page--teacher) .lr-filters-header {
-  min-height: 50px;
-  padding: 0 16px;
-  border: 0;
-}
-.lr-page:not(.lr-page--teacher) .lr-filters-grid,
-.lr-page:not(.lr-page--teacher) .lr-filters-actions {
-  padding: 16px;
-}
-.lr-page:not(.lr-page--teacher) .lr-filters-grid {
-  border-top: 1px solid var(--ds-hairline);
-}
-.lr-page:not(.lr-page--teacher) .lr-filters-actions {
-  padding-top: 0;
-}
 .lr-page:not(.lr-page--teacher) .lr-view-toolbar {
   margin: 12px 0 8px;
 }
@@ -8585,6 +8230,5 @@ tr.lr-row-unread { background: var(--ds-warning-wash); }
   .lr-page:not(.lr-page--teacher) * { transition-duration: 0.01ms !important; }
 }
 @media (max-width: 680px) {
-  .lr-page:not(.lr-page--teacher) .lr-filters { margin-top: 10px; }
 }
 </style>
