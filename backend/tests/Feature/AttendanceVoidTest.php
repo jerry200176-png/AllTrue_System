@@ -132,7 +132,10 @@ class AttendanceVoidTest extends TestCase
             'CampusID' => 1, 'PersonType' => 'student', 'SessionDeducted' => false, 'MDT' => now(), 'RecordedByUserID' => $me,
         ]);
 
-        $old = $mark(['MDT' => now()->subMinutes(11)]);
+        $old = $mark();
+        // A later edit moves MDT; it must not reopen the window.
+        $old->forceFill(['RecordedAt' => now()->subMinutes(11), 'MDT' => now()])->save();
+        $this->assertNull($mark(['RecordedByUserID' => null])->RecordedAt, 'swipe/system rows carry no mark time');
         $leave = $mark(['Status' => 'leave']);
         $someoneElses = $mark(['RecordedByUserID' => $me + 999]);
         foreach ([$old, $leave, $someoneElses] as $row) {

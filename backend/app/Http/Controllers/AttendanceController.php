@@ -45,8 +45,9 @@ class AttendanceController extends Controller
             && empty($signin->VoidedAt)
             // A leave also moves the course end date; taking it back stays with 取消請假 (director).
             && ! in_array($signin->Status ?? '', ['leave', 'excused', 'leave_requested'], true)
-            && ! empty($signin->MDT)
-            && Carbon::parse($signin->MDT)->gte(now()->subMinutes(self::OWN_UNDO_MINUTES));
+            // RecordedAt is written once on insert; MDT moves on every later edit and would reopen the window.
+            && ! empty($signin->RecordedAt)
+            && Carbon::parse($signin->RecordedAt)->gte(now()->subMinutes(self::OWN_UNDO_MINUTES));
     }
 
     public function index(Request $request)
