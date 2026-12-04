@@ -222,6 +222,15 @@ class LearningRecordController extends Controller
         return $id > 0 ? $id : null;
     }
 
+    /** 需修改 的說明就是主任評語：寫一次，老師在同一個地方看到（Founder 2026-12-04）。 */
+    private function noteToTeacher(LearningRecord $record, ?int $reviewerId, string $note): void
+    {
+        $note = trim($note);
+        if ($note !== '' && $reviewerId) {
+            LearningRecordTeacherComment::saveFor($record, $reviewerId, $note);
+        }
+    }
+
     /**
      * Bug #495 / in-app #125：cascade-void 復原 helper。
      *
@@ -1869,6 +1878,7 @@ class LearningRecordController extends Controller
                 $record->ApprovedBy = $reviewerId;
                 $record->ApprovedAt = null;
                 $record->save();
+                $this->noteToTeacher($record, $reviewerId, $data['ReviewNote'] ?? '');
                 $changed++;
             }
         });
@@ -2221,11 +2231,15 @@ class LearningRecordController extends Controller
             return response()->json(['message' => 'Record already approved'], 409);
         }
 
-        $learningRecord->Status = 'changes_requested';
-        $learningRecord->ReviewNote = $data['ReviewNote'] ?? '';
-        $learningRecord->ApprovedBy = $this->reviewerUserId($request);
-        $learningRecord->ApprovedAt = null;
-        $learningRecord->save();
+        $reviewerId = $this->reviewerUserId($request);
+        DB::transaction(function () use ($learningRecord, $data, $reviewerId) {
+            $learningRecord->Status = 'changes_requested';
+            $learningRecord->ReviewNote = $data['ReviewNote'] ?? '';
+            $learningRecord->ApprovedBy = $reviewerId;
+            $learningRecord->ApprovedAt = null;
+            $learningRecord->save();
+            $this->noteToTeacher($learningRecord, $reviewerId, $data['ReviewNote'] ?? '');
+        });
 
         return response()->json($learningRecord);
     }

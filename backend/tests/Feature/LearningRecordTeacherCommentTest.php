@@ -139,6 +139,33 @@ class LearningRecordTeacherCommentTest extends TestCase
         }
     }
 
+    public function test_needs_changes_note_is_saved_as_the_directors_comment(): void
+    {
+        $campus = CampusFactory::new()->create();
+        $ctx = $this->record(['campus' => $campus]);
+        $second = $this->record(['campus' => $campus]);
+        DB::table('LearningRecord')->whereIn('id', [$ctx['record_id'], $second['record_id']])->update(['Status' => 'pending']);
+        $director = $this->user('A', '主任');
+        $token = $this->staffToken($director, [$campus->id]);
+
+        $this->postJson("/api/v1/learning-records/{$ctx['record_id']}/request-changes", ['ReviewNote' => '請補上錯題類型'], $this->bearer($token))
+            ->assertOk()->assertJsonPath('Status', 'changes_requested');
+        $this->assertDatabaseHas('learning_record_teacher_comments', [
+            'learning_record_id' => $ctx['record_id'], 'teacher_id' => $ctx['teacher_id'], 'campus_id' => $campus->id,
+            'author_user_id' => $director->id, 'content' => '請補上錯題類型', 'last_read_by_teacher_at' => null,
+        ]);
+
+        // An empty note changes the status but leaves the existing comment alone.
+        DB::table('LearningRecord')->where('id', $ctx['record_id'])->update(['Status' => 'pending']);
+        $this->postJson("/api/v1/learning-records/{$ctx['record_id']}/request-changes", [], $this->bearer($token))->assertOk();
+        $this->assertSame('請補上錯題類型', DB::table('learning_record_teacher_comments')->where('learning_record_id', $ctx['record_id'])->value('content'));
+
+        $this->postJson('/api/v1/learning-records/batch-request-changes', ['ids' => [$second['record_id']], 'ReviewNote' => '請補作業追蹤'], $this->bearer($token))
+            ->assertOk()->assertJsonPath('changed', 1);
+        $this->assertDatabaseHas('learning_record_teacher_comments', ['learning_record_id' => $second['record_id'], 'content' => '請補作業追蹤']);
+        $this->assertSame(2, DB::table('learning_record_teacher_comments')->count());
+    }
+
     private function record(array $o = []): array
     {
         $campus = $o['campus'] ?? CampusFactory::new()->create();
