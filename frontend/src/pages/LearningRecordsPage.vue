@@ -7321,7 +7321,7 @@ tr.lr-row-unread { background: var(--ds-warning-wash); }
 .lr-draft-item-meta,
 .lr-draft-item-time {
   font-size: var(--tpl-text-caption);
-  color: var(--ds-ink-mute);
+  color: var(--ds-ink-secondary);
   margin-top: 2px;
 }
 .lr-draft-item-meta {
