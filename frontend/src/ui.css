@@ -71,6 +71,8 @@
 @source "./components/calendar/DayTabsBar.vue";
 @source "./components/calendar/TeacherColumnHeader.vue";
 @source "./components/calendar/modals/CalendarSessionEditModal.vue";
+@source "./components/calendar/modals/CalendarLeaveModal.vue";
+@source "./components/calendar/modals/CalendarSubstituteLegacyModal.vue";
 @source "./components/calendar/TrialHoldDialog.vue";
 @source "./components/BillCorrectionDialog.vue";
 @source "./components/ReceiptMoveDialog.vue";
