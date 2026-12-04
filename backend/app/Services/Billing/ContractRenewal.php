@@ -569,7 +569,6 @@ final class ContractRenewal
         // are excluded from occupancy. The proposed course is used only for these reads.
         $batch = clone $source;
         $batch->Stop = 0;
-        $batch->RemainingSessions = count($sessions);
         $batch->ClassType = $classType;
         $conflicts = $guard->validateOccurrences([
             'teacher_id' => (int) $source->TeacherID, 'room_id' => $source->room_id,
