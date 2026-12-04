@@ -86,29 +86,39 @@ class StudentClassPurchaseBatchTest extends TestCase
         $this->assertStringStartsWith('20:00', (string) $sessionRows[0]->StartTime);
     }
 
-    public function test_new_batch_uses_the_selected_weekly_slot_without_moving_the_source(): void
+    public function test_new_batch_uses_only_the_previewed_weekly_slots_without_moving_the_source(): void
     {
         [$token, $source] = $this->hourlySource([
             'week' => 1, 'time' => '10:00:00', 'SessionDuration' => 60, 'rate_unit' => 'hour',
         ]);
         $payload = [
             'mode' => 'purchase_batch', 'sessions' => 2, 'start_date' => '2026-06-01',
-            'day_time_slots' => [['day' => 3, 'start_time' => '14:30', 'duration_minutes' => 90]],
+            'day_time_slots' => [
+                ['day' => 3, 'start_time' => '14:30', 'duration_minutes' => 45],
+                ['day' => 3, 'start_time' => '16:00', 'duration_minutes' => 75],
+            ],
         ];
         $base = "/api/v1/student-classes/{$source->ID}";
         $preview = $this->withToken($token)->postJson("$base/renewal-preview", $payload)->assertOk();
-        $receipt = $this->withToken($token)->postJson("$base/renewal-confirm", [
-            'mode' => 'purchase_batch', 'preview_id' => $preview->json('preview_id'),
-            'state_hash' => $preview->json('state_hash'), 'payload' => $payload,
-        ])->assertCreated();
+        $confirmation = ['mode' => 'purchase_batch', 'preview_id' => $preview->json('preview_id'),
+            'state_hash' => $preview->json('state_hash')];
+        $changed = $payload;
+        $changed['day_time_slots'][1]['start_time'] = '16:15';
+        $courseCount = StudentClass::count();
+        $this->withToken($token)->postJson("$base/renewal-confirm", $confirmation + ['payload' => $changed])->assertConflict();
+        $this->assertSame($courseCount, StudentClass::count());
+        $receipt = $this->withToken($token)->postJson("$base/renewal-confirm", $confirmation + ['payload' => $payload])->assertCreated();
         $newId = $receipt->json('new_course.id');
-        $sessions = ClassSession::where('StudentClassID', $newId)->orderBy('SessionDate')->get();
+        $sessions = ClassSession::where('StudentClassID', $newId)->orderBy('SessionDate')->orderBy('StartTime')->get();
         $this->assertCount(2, $sessions);
         $this->assertSame('2026-06-03', substr((string) $sessions[0]->SessionDate, 0, 10));
         $this->assertSame('14:30', substr((string) $sessions[0]->StartTime, 0, 5));
-        $this->assertSame('16:00', substr((string) $sessions[1]->EndTime, 0, 5));
-        $this->assertEquals(3000, $preview->json('proposed_course.charge'));
-        $this->assertEquals(3000, StudentClass::findOrFail($newId)->Charge);
+        $this->assertSame('15:15', substr((string) $sessions[0]->EndTime, 0, 5));
+        $this->assertSame('2026-06-03', substr((string) $sessions[1]->SessionDate, 0, 10));
+        $this->assertSame('16:00', substr((string) $sessions[1]->StartTime, 0, 5));
+        $this->assertSame('17:15', substr((string) $sessions[1]->EndTime, 0, 5));
+        $this->assertEquals(2000, $preview->json('proposed_course.charge'));
+        $this->assertEquals(2000, StudentClass::findOrFail($newId)->Charge);
         $this->assertSame('10:00', substr((string) $source->fresh()->time, 0, 5));
     }
 
