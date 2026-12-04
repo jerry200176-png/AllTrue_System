@@ -1089,6 +1089,11 @@ class AttendanceController extends Controller
         if ($ownUndo && ! self::teacherMayUndo($signin, (int) ($authUser->id ?? 0))) {
             return response()->json(['message' => '只能復原自己在 ' . self::OWN_UNDO_MINUTES . ' 分鐘內點的名；超過時間請洽主任。', 'code' => 'own_undo_expired'], 403);
         }
+        // An approved evaluation already counts for payroll; the void below only clears it for 'completed' lessons.
+        if ($ownUndo && $signin->ClassSessionID
+            && LearningRecord::where('ClassSessionID', $signin->ClassSessionID)->active()->where('Status', 'approved')->exists()) {
+            return response()->json(['message' => '這堂的評量已審核通過，請洽主任處理。', 'code' => 'own_undo_evaluation_approved'], 403);
+        }
 
         // 分校隔離
         if ($role !== 'super_admin' && ! empty($campusIds)) {

@@ -144,6 +144,17 @@ class AttendanceVoidTest extends TestCase
             $this->assertNotNull(StudentSignIn::whereNull('VoidedAt')->find($row->id));
         }
 
+        // A lesson whose evaluation is already approved counts for payroll: the teacher cannot take the mark back.
+        [$taughtLesson] = $this->completedSessionWithSignIn($student, false);
+        StudentSignIn::where('ClassSessionID', $taughtLesson->id)->update(['RecordedByUserID' => $me, 'RecordedAt' => now(), 'Status' => 'present']);
+        $approved = StudentSignIn::where('ClassSessionID', $taughtLesson->id)->firstOrFail();
+        \App\Models\LearningRecord::create([
+            'StudentClassID' => $taughtLesson->StudentClassID, 'ClassSessionID' => $taughtLesson->id, 'TeacherID' => $me, 'Content' => 'x',
+            'Subject' => 'x', 'SessionDate' => '2026-11-01', 'StartTime' => '15:00:00', 'EndTime' => '17:00:00', 'Status' => 'approved',
+        ]);
+        $this->withHeaders($headers)->deleteJson("/api/v1/attendance/{$approved->id}")->assertStatus(403)->assertJsonPath('code', 'own_undo_evaluation_approved');
+        $this->assertNull($approved->fresh()->VoidedAt);
+
         $mine = $mark();
         $rows = collect($this->withHeaders($headers)->getJson('/api/v1/attendance?branch_id=1&per_page=100')->assertOk()->json('data'))->keyBy('id');
         $this->assertTrue($rows[$mine->id]['can_undo_own']);
