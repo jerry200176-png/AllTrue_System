@@ -753,7 +753,7 @@
                   <Button v-if="!record.ClassSessionID && isDirectorOrAdmin" variant="outline" :class="control.row"
                     type="button" aria-label="刪除此記錄" title="刪除此記錄"
                     @click="openDeleteDialog(record, $event.currentTarget)"><Trash2 aria-hidden="true" /></Button>
-                  <span v-if="record._editError" role="alert" class="tw:basis-full tw:text-start tw:text-[var(--ds-danger-text)]">{{ record._editError }}</span>
+                  <span v-if="undoErrorsBySession.has(record.ClassSessionID)" role="alert" class="tw:basis-full tw:text-start tw:text-[var(--ds-danger-text)]">{{ undoErrorsBySession.get(record.ClassSessionID) }}</span>
                 </template>
                 <!-- 一般記錄，未進入編輯 -->
                 <template v-else-if="!record._editing">
@@ -1272,6 +1272,7 @@ const deleteDialog = reactive({ visible: false, record: null, reason: '', loadin
 const recordStatusFilter = ref(null);
 const undoLeaveMessage = ref('');
 const pendingLeaveUndos = ref(new Set());
+const undoErrorsBySession = ref(new Map());
 let deleteTrigger;
 function restoreDeleteFocus(event) {
   event.preventDefault();
@@ -2450,10 +2451,13 @@ async function undoRecordLeave(record, trigger) {
   const role = props.userRole;
   pendingLeaveUndos.value.add(sessionId);
   const source = { record, trigger, scope: statusEditOwner.value };
-  const owns = () => source.scope === statusEditOwner.value && records.value.includes(record);
+  const viewErrors = undoErrorsBySession.value;
+  const owns = () => source.scope === statusEditOwner.value && viewErrors === undoErrorsBySession.value
+    && records.value.some(row => row.ClassSessionID === sessionId && !row.retro_leave_without_sign_in
+      && ['leave', 'excused', 'leave_requested'].includes(row.Status));
   statusFocusReturn = source;
   undoLeaveMessage.value = '';
-  record._editError = '';
+  viewErrors.delete(sessionId);
   record._saving = true;
   try {
     const confirmed = await confirmOwnedLeave({
@@ -2479,7 +2483,7 @@ async function undoRecordLeave(record, trigger) {
     if (sameView) undoLeaveMessage.value = json.message || '已取消請假，堂次恢復為未上。';
     await Promise.all([fetchRecords(), fetchPendingSessions(), fetchMakeupSessions()]);
   } catch (error) {
-    if (owns()) record._editError = '取消請假失敗：' + (error?.message || '連線失敗');
+    if (owns()) viewErrors.set(sessionId, '取消請假失敗：' + (error?.message || '連線失敗'));
   } finally {
     pendingLeaveUndos.value.delete(sessionId);
     record._saving = false;
@@ -2950,6 +2954,7 @@ onBeforeUnmount(() => {
 
 watch([recordsDate, recordsMode, () => props.branchId, () => props.userRole], () => {
   undoLeaveMessage.value = '';
+  undoErrorsBySession.value = new Map();
   records.value = [];
   recordsRequest++;
   if (statusFocusReturn) {

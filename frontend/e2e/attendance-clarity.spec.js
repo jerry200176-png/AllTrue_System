@@ -1015,6 +1015,43 @@ test.describe('Attendance clarity — real Director workflow', () => {
     });
   }
 
+  for (const failureFirst of [false, true]) {
+    test(`parallel leave cancellations keep the failed row's error after refresh (failureFirst=${failureFirst})`, async ({ page }) => {
+      await installAttendanceMocks(page, 'empty');
+      const rows = ['甲生', '乙生'].map((name, i) => ({
+        id: 41 + i, ClassSessionID: 71 + i, Status: 'leave', person_name: name, status_label: '請假',
+      }));
+      const pending = new Map();
+      let removed = false;
+      await page.route('**/api/v1/attendance?**', route => route.fulfill({ json: { data: removed ? [{ ...rows[1], person_name: '乙生（更新）' }] : rows } }));
+      await page.route('**/api/v1/schedules/undo-leave-by-session', route => {
+        pending.set(route.request().postDataJSON().class_session_id, route);
+      });
+      await page.goto('/pilot-mount.html?page=attendance&role=director');
+      const table = page.getByRole('table', { name: '出缺勤紀錄' });
+      for (const row of rows) {
+        await table.getByRole('row').filter({ hasText: row.person_name }).getByRole('button', { name: '取消請假' }).click();
+        await page.getByRole('alertdialog').getByRole('button', { name: '確認取消請假' }).click();
+        await expect.poll(() => pending.has(row.ClassSessionID)).toBe(true);
+      }
+      const failed = table.getByRole('row').filter({ hasText: '乙生' });
+      const rejectSecond = async () => {
+        await pending.get(72).fulfill({ status: 422, json: { message: '後續堂次已上課' } });
+        await expect(failed.getByRole('button')).toBeEnabled();
+      };
+      if (failureFirst) await rejectSecond();
+      removed = true;
+      const refreshed = page.waitForResponse(response => response.url().includes('/api/v1/attendance?'));
+      await pending.get(71).fulfill({ json: { message: '第一筆已取消' } });
+      await (await refreshed).finished();
+      await expect(failed).toContainText('乙生（更新）');
+      await expect(table.getByRole('row').filter({ hasText: '甲生' })).toHaveCount(0);
+      if (!failureFirst) await rejectSecond();
+      await expect(failed.getByRole('alert')).toContainText('後續堂次已上課');
+      await expect(failed.getByRole('button', { name: '取消請假' })).toBeEnabled();
+    });
+  }
+
   test('projected ordinary leave remains reversible beside an adjusted leave', async ({ page }) => {
     await installAttendanceMocks(page, 'empty');
     const rows = [false, true].map((adjusted, index) => ({
