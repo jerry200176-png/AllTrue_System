@@ -56,7 +56,7 @@
       </div>
 
       <div v-if="conflict?.package_planning?.renewal_warning" class="conflict-banner package-planning-banner" role="alert">
-        <p class="conflict-msg">共用方案仍可排課，但目前已有未來預排超過剩餘堂數。</p>
+        <p class="conflict-msg">共用方案的未來預排已超過剩餘堂數，請先續課再排新的堂次。</p>
         <p class="package-planning-message">{{ conflict.package_planning.renewal_message }}</p>
       </div>
 

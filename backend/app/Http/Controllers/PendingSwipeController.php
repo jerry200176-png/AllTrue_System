@@ -112,7 +112,7 @@ class PendingSwipeController extends Controller
             $knownSessionId = !empty($data['ClassSessionID']) ? (int) $data['ClassSessionID']
                 : $this->pickClosestSession(ClassSession::where('StudentClassID', $studentClass->ID)->whereDate('SessionDate', $swipeAt->toDateString())->get(), $swipeAt)?->id;
             // A lesson made up from the swipe itself is never debited, so only an existing lesson is checked.
-            if ($knownSessionId && ($refusal = app(\App\Services\SharedPackagePlanningService::class)->usedUpRefusal($packageId, (int) $knownSessionId))) {
+            if ($knownSessionId && ($refusal = app(\App\Services\SharedPackagePlanningService::class)->lessonRefusal($studentClass, (int) $knownSessionId))) {
                 return response()->json(['message' => $refusal, 'code' => 'package_used_up'], 422);
             }
 

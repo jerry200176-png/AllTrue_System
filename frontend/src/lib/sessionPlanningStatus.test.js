@@ -90,6 +90,21 @@ assert.equal(canMaterializeProjectedSession({ ScheduleMode: 'unknown', payment_t
   assert.match(s.message, /續約/);
 }
 
+// Founder 2026-12-04: lessons taught past the shared plan are named, ahead of the over-planned notice
+{
+  const s = buildSessionPlanningStatus({
+    course: {
+      payment_type: 'session', PackageID: 170, package_total_sessions: 16, package_remaining_sessions: 0,
+      package_used_sessions: 18, package_overage_sessions: 2,
+    },
+    effectiveCount: 9, leaveCount: 0, hasAnySessionRows: true,
+  });
+  assert.equal(s.code, 'package_overused');
+  assert.equal(s.severity, 'danger');
+  assert.match(s.title, /超出購買 2 堂/);
+  assert.equal(s.counts.overBy, 2);
+}
+
 // single course partial (non-package may show course remaining)
 {
   const s = buildSessionPlanningStatus({

@@ -502,7 +502,7 @@ class AttendanceController extends Controller
 
             // Founder 2026-12-03: a shared lesson plan that has used everything it bought takes no new lesson until renewed.
             if (in_array($status, AttendanceStatus::deductibleCodes(), true)
-                && ($refusal = app(SharedPackagePlanningService::class)->usedUpRefusal((int) $studentClass->getAttribute('PackageID'), (int) $classSession->id ?: null))) {
+                && ($refusal = app(SharedPackagePlanningService::class)->lessonRefusal($studentClass, (int) $classSession->id ?: null))) {
                 // Thrown, not returned: a lesson slot created above for this check-in must roll back with it.
                 throw new \Illuminate\Http\Exceptions\HttpResponseException(response()->json(['message' => $refusal, 'code' => 'package_used_up'], 422));
             }
@@ -833,7 +833,7 @@ class AttendanceController extends Controller
                     throw new \InvalidArgumentException('課程上課分校已變更，無法完成簽到。');
                 }
                 // Founder 2026-12-03: a used-up shared lesson plan takes no new lesson (course lock, then package).
-                if ($refusal = app(SharedPackagePlanningService::class)->usedUpRefusal((int) $studentClass->PackageID, (int) $matchedSession->id)) {
+                if ($refusal = app(SharedPackagePlanningService::class)->lessonRefusal($studentClass, (int) $matchedSession->id)) {
                     throw new \InvalidArgumentException($refusal);
                 }
                 $matchedSessionId = $matchedSession->id;
@@ -1338,7 +1338,7 @@ class AttendanceController extends Controller
 
                 // Founder 2026-12-03: a used-up shared lesson plan takes no new lesson. Checked here, under the package lock
                 // held until the debit below, against the lesson this conversion lands on (its group slot may be paid).
-                if ($refusal = app(SharedPackagePlanningService::class)->usedUpRefusal((int) $studentClass->getAttribute('PackageID'), $existing?->id)) {
+                if ($refusal = app(SharedPackagePlanningService::class)->lessonRefusal($studentClass, $existing?->id)) {
                     throw new \Illuminate\Http\Exceptions\HttpResponseException(response()->json(['message' => $refusal, 'code' => 'package_used_up'], 422));
                 }
 

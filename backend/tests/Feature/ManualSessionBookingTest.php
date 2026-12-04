@@ -226,8 +226,9 @@ class ManualSessionBookingTest extends TestCase
                 'session_date' => Carbon::today()->addDays(21)->toDateString(),
                 'start_time' => '16:00',
             ])
-            ->assertOk()
-            ->assertJsonPath('can_add', true)
+            ->assertStatus(422)
+            ->assertJsonPath('can_add', false) // Founder 2026-12-04: past what the plan has left, renew first
+            ->assertJsonPath('conflict_type', 'package_limit')
             ->assertJsonPath('remaining_sessions', 3)
             ->assertJsonPath('future_planned_sessions', 3)
             ->assertJsonPath('projected_future_planned_sessions', 4)
@@ -281,8 +282,8 @@ class ManualSessionBookingTest extends TestCase
                 'session_date' => Carbon::today()->addDays(10)->toDateString(),
                 'start_time' => '16:00',
             ])
-            ->assertOk()
-            ->assertJsonPath('can_add', true)
+            ->assertStatus(422)
+            ->assertJsonPath('can_add', false)
             ->assertJsonPath('purchased_entitlement', 3)
             ->assertJsonPath('actual_consumed', 1)
             ->assertJsonPath('remaining_sessions', 2)

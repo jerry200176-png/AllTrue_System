@@ -4206,6 +4206,12 @@ class StudentClassController extends Controller
                 }
             }
 
+            // Founder 2026-12-04: recording a lesson that already ended is a taught lesson, so a used-up contract or shared
+            // plan refuses it here, before the lesson is marked completed. The course row is locked above.
+            if ($isEnded && ($refusal = app(SharedPackagePlanningService::class)->lessonRefusal($studentClass, $existing?->id))) {
+                throw new \Illuminate\Http\Exceptions\HttpResponseException(response()->json(['message' => $refusal, 'code' => 'package_used_up'], 422));
+            }
+
             if ($existing) {
                 $classSession = $existing;
                 $classSession->EndTime = $endTime;
@@ -4708,7 +4714,11 @@ class StudentClassController extends Controller
                 $isSharedPackage = $package !== null
                     && app(SharedPackagePlanningService::class)->isSharedPackage($package);
                 if ($isSharedPackage) {
-                    $packageHasCapacity = true;
+                    // Founder 2026-12-04: a new future lesson past what the shared plan has left waits for the renewal.
+                    // A past lesson being recorded is judged in addSession, where it is marked taught.
+                    // Only a lesson that has already ended is exempt here (a lesson still running is a planned one).
+                    $ended = Carbon::parse($sessionDate . ' ' . $startTime)->addMinutes(max(1, (int) $studentClass->getAttribute('SessionDuration')))->lte(Carbon::now());
+                    $packageHasCapacity = $ended || !app(SharedPackagePlanningService::class)->overPlanIfAdded($package, $sessionDate, $startTime);
                 } elseif ($package) {
                     $memberIds = StudentClass::query()->where('PackageID', $packageId)->pluck('ID');
                     $reserved = (int) ClassSession::query()->whereIn('StudentClassID', $memberIds)
@@ -4727,8 +4737,8 @@ class StudentClassController extends Controller
                     return [
                     'conflict_type' => 'full_capacity',
                         'error_code' => 'SESSIONS_FULL',
-                        'message' => '共用方案可用堂數已排滿，請先調課、請假，或增加方案總堂數。',
-                        'suggested_actions' => ['調課', '請假', '增加總堂數'],
+                        'message' => '共用方案可用堂數已排滿，請先續課（增加方案總堂數），或調課、請假後再排。',
+                        'suggested_actions' => ['續課', '調課', '請假'],
                         '_existing_session' => null,
                         '_movable_session' => null,
                     ];
