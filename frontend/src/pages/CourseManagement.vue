@@ -1125,6 +1125,7 @@
       :placement="purchaseAsSheet ? 'right' : 'center'"
       :form="purchaseForm"
       :submitting="purchaseSubmitting"
+      :error-message="purchaseError"
       :is-package-mode="isPackageMember(purchaseCourse)"
       :is-trial-mode="purchaseCourse?.class_type === 'trial'"
       :current-total="getPackageTotalSessions(purchaseCourse)"
@@ -2596,6 +2597,7 @@ const settlementDayOptions = Array.from({ length: 31 }, (_, i) => i + 1);
 const showPurchaseModal = ref(false);
 const purchaseCourse = ref(null);
 const purchaseSubmitting = ref(false);
+const purchaseError = ref('');
 const purchaseAsSheet = ref(false); // true only for the row 續課 entry; trial/package-set keep the centered modal
 const showRenewMonthlyModal = ref(false);
 const renewMonthlyCourse = ref(null);
@@ -2795,6 +2797,7 @@ const purchaseForm = ref({
   student_name: '',
   subject: 'Math',
 });
+watch(purchaseForm, () => { purchaseError.value = ''; }, { deep: true });
 const showQuickAddSessionModal = ref(false);
 const quickAddSessionCourse = ref(null);
 const quickAddConflict = ref(null);
@@ -3300,23 +3303,24 @@ async function submitPurchaseSessions() {
   if (purchaseSubmitting.value) return;
   const course = purchaseCourse.value;
   if (!course?.id) return;
+  purchaseError.value = '';
   const isPackage = isPackageMember(course);
   if (!isPackage && (!Number.isFinite(Number(purchaseForm.value.sessions)) || Number(purchaseForm.value.sessions) <= 0)) {
-    alert('請輸入正確堂數');
+    purchaseError.value = '請輸入正確堂數';
     return;
   }
   if (!isPackage && !purchaseForm.value.start_date) {
-    alert('請選擇新批次開始日期');
+    purchaseError.value = '請選擇新批次開始日期';
     return;
   }
   const times = purchaseForm.value.day_time_slots;
   if (times?.some(slot => !slot.day || !slot.start_time || !Number.isInteger(slot.duration_minutes) || slot.duration_minutes < 30 || slot.duration_minutes > 480)) {
-    alert('請選擇每個時段的星期、開始時間及課長（30 到 480 分鐘）。');
+    purchaseError.value = '請選擇每個時段的星期、開始時間及課長（30 到 480 分鐘）。';
     return;
   }
   const pricePerSession = purchaseForm.value.price_per_session;
   if (pricePerSession != null && (!Number.isFinite(pricePerSession) || pricePerSession < 0)) {
-    toastRef.value?.show?.({ title: '請輸入有效的單堂費用', variant: 'error', durationMs: 5000 });
+    purchaseError.value = '請輸入有效的單堂費用';
     return;
   }
   purchaseSubmitting.value = true;
@@ -3324,7 +3328,7 @@ async function submitPurchaseSessions() {
     if (course?.class_type === 'trial') {
       const trialToken = await getAccessToken();
       if (!trialToken) {
-        alert('請重新登入後再試');
+        purchaseError.value = '請重新登入後再試';
         return;
       }
       const res = await authedFetch(`/api/v1/student-classes/${course.id}/convert-trial`, {
@@ -3345,7 +3349,7 @@ async function submitPurchaseSessions() {
         const details = json?.conflicts?.map((c) => c.message).filter(Boolean).join(' ') || '';
         const actions = Array.isArray(json?.suggested_actions) ? json.suggested_actions : [];
         const actionLine = actions.length ? `\n下一步：${actions.slice(0, 3).join('；')}` : '';
-        alert((details || json?.message || '試聽轉正式失敗') + actionLine);
+        purchaseError.value = (details || json?.message || '試聽轉正式失敗') + actionLine;
         return;
       }
       showPurchaseModal.value = false;
@@ -3375,11 +3379,11 @@ async function submitPurchaseSessions() {
         usedSessions,
       });
       if (!ok) {
-        alert(error);
+        purchaseError.value = error;
         return;
       }
       if (!packageId) {
-        alert('找不到方案，請先重新整理後再試');
+        purchaseError.value = '找不到方案，請先重新整理後再試';
         return;
       }
       await updatePackage(packageId, { total_sessions: nextTotal });
@@ -3401,7 +3405,7 @@ async function submitPurchaseSessions() {
 
     const token = await getAccessToken();
     if (!token) {
-      alert('請重新登入後再試');
+      purchaseError.value = '請重新登入後再試';
       return;
     }
     const res = await authedFetch(`/api/v1/student-classes/${course.id}/purchase-batch`, {
@@ -3425,7 +3429,7 @@ async function submitPurchaseSessions() {
       const duplicateHint = json?.duplicate_course?.id
         ? formatDuplicatePurchaseHint({ subject: course?.subject_name || course?.subject || '' })
         : '';
-      alert((details || json?.message || '續課失敗') + duplicateHint);
+      purchaseError.value = (details || json?.message || '續課失敗') + duplicateHint;
       return;
     }
     showPurchaseModal.value = false;
@@ -3450,7 +3454,7 @@ async function submitPurchaseSessions() {
       durationMs: 7000,
     });
   } catch (e) {
-    alert('續課失敗：' + (e?.message || '請稍後再試'));
+    purchaseError.value = '續課失敗：' + (e?.message || '請稍後再試');
   } finally {
     purchaseSubmitting.value = false;
   }

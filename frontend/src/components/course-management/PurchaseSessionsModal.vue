@@ -17,6 +17,9 @@
       <label for="purchase-sheet-session-price">新批次單堂費用</label>
       <input class="tw:text-tpl-body" id="purchase-sheet-session-price" v-model.number="form.price_per_session" type="number" min="0" step="any" />
     </div>
+    <Alert v-if="errorMessage" ref="errorNotice" tone="danger" tabindex="-1" class="tw:whitespace-pre-line tw:[overflow-wrap:anywhere]">
+      <span class="tw:text-tpl-body">{{ errorMessage }}</span>
+    </Alert>
     <template #actions>
       <button class="ghost" :disabled="submitting" @click="$emit('close')">取消</button>
       <AtSubmitButton shape="rect" :pending="submitting" pending-text="處理中…" @click="$emit('submit')">{{ submitLabel }}</AtSubmitButton>
@@ -67,6 +70,9 @@
         <label for="purchase-modal-session-price">新批次單堂費用</label>
         <input class="tw:text-tpl-body" id="purchase-modal-session-price" v-model.number="form.price_per_session" type="number" min="0" step="any" />
       </div>
+      <Alert v-if="errorMessage" ref="errorNotice" tone="danger" tabindex="-1" class="tw:whitespace-pre-line tw:[overflow-wrap:anywhere]">
+        <span class="tw:text-tpl-body">{{ errorMessage }}</span>
+      </Alert>
       <div class="actions">
         <button class="ghost" :disabled="submitting" @click="$emit('close')">取消</button>
         <AtSubmitButton shape="rect" :pending="submitting" pending-text="處理中…" @click="$emit('submit')">
@@ -81,11 +87,13 @@
 import RenewalTimeFields from './RenewalTimeFields.vue';
 import AtDialog from '../design-system/AtDialog.vue';
 import AtSubmitButton from '../design-system/AtSubmitButton.vue';
-import { computed } from 'vue';
+import { computed, ref, watch } from 'vue';
+import { Alert } from '../ui/alert';
 import { getSubjectLabel } from '../../lib/constants';
 
 const props = defineProps({
   show: Boolean,
+  errorMessage: { type: String, default: '' },
   placement: { type: String, default: 'center' },
   form: Object,
   submitting: { type: Boolean, default: false },
@@ -95,6 +103,10 @@ const props = defineProps({
   usedSessions: { type: Number, default: 0 },
 });
 defineEmits(['close', 'submit']);
+const errorNotice = ref(null);
+watch(() => props.errorMessage, message => {
+  if (message) errorNotice.value?.$el?.focus();
+}, { flush: 'post' });
 const subjectLabel = computed(() => getSubjectLabel(props.form?.subject));
 const isSetMode = computed(() => props.isPackageMode && props.form?.package_op === 'set');
 const sessionsLabel = computed(() => (props.isTrialMode ? '正式課程堂數' : (isSetMode.value ? '設定後的總堂數' : '續課堂數')));
@@ -132,11 +144,9 @@ const packageNote = computed(() => {
 .purchase-sessions-panel :is(.at-dialog__title, .modal-title) {
   font-size: var(--tpl-text-unit);
 }
-@media (max-width: 767px) {
-  .purchase-sessions-panel :is(button, input, select) {
-    min-width: 44px;
-    min-height: 44px;
-  }
+.purchase-sessions-panel :is(button, input, select) {
+  min-width: 44px;
+  min-height: 44px;
 }
 </style>
 

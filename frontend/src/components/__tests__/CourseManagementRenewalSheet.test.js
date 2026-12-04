@@ -76,12 +76,27 @@ describe('sheet submit', () => {
     ]);
   });
 
+  it.each([
+    ['sessions', 0, '請輸入正確堂數'],
+    ['start_date', '', '請選擇新批次開始日期'],
+  ])('validates %s before submitting the renewal', async (field, value, message) => {
+    const s = await open();
+    s.openCommercialPurchaseEntry(session);
+    s.purchaseForm[field] = value;
+    await flushPromises();
+    authed.authedFetch.mockClear();
+    await s.submitPurchaseSessions();
+    expect(s.purchaseError).toBe(message);
+    expect(s.showPurchaseModal).toBe(true);
+    expect(authed.authedFetch).not.toHaveBeenCalled();
+  });
+
   it('failure keeps the sheet open', async () => {
     authed.authedFetch.mockImplementation(async () => ({ ok: false, status: 422, json: async () => ({ message: 'x' }) }));
-    vi.stubGlobal('alert', vi.fn());
     const s = await open();
     s.openCommercialPurchaseEntry(session);
     await s.submitPurchaseSessions();
+    expect(s.purchaseError).toBe('x');
     expect(s.showPurchaseModal).toBe(true);
   });
 });

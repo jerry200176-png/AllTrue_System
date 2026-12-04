@@ -36,7 +36,7 @@ function remove(index) {
           @input="update(i, { start_time: $event.target.value })" />
       </label>
       <label class="tw:min-w-0">課長（分鐘）
-        <Input class="tw:text-tpl-body tw:min-h-11" type="number" inputmode="numeric" min="30" max="480" :model-value="slot.duration_minutes"
+        <Input class="tw:text-tpl-body tw:md:text-tpl-body tw:min-h-11" type="number" inputmode="numeric" min="30" max="480" :model-value="slot.duration_minutes"
           @update:model-value="update(i, { duration_minutes: Number($event) })" />
       </label>
       <Button class="tw:text-tpl-body" v-if="slots.length > 1" type="button" variant="ghost" :aria-label="`移除第 ${i + 1} 個時段`" @click="remove(i)">移除時段</Button>

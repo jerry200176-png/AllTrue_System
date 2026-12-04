@@ -20,6 +20,7 @@ for (const [width, height] of [[390, 844], [402, 874]]) {
       const writes = [];
       await page.route('**/student-classes/7101/purchase-batch', route => {
         writes.push(route.request().postDataJSON());
+        if (writes.length === 1) return route.fulfill({ status: 409, json: { message: '老師在這個時段已有其他課程' } });
         return route.fulfill({ json: { new_course: { created_sessions: 8 } } });
       });
       await page.goto('/app-pilot-mount.html?app_page=course-mgmt&branch_id=1');
@@ -57,7 +58,14 @@ for (const [width, height] of [[390, 844], [402, 874]]) {
           return width < 44 || height < 44;
         }).map(control => control.getAttribute('aria-label') || control.textContent.trim() || control.type));
       expect(undersized).toEqual([]);
+      const confirm = dialog.getByRole('button', { name: '確認續課' });
+      const error = dialog.getByRole('alert');
+      await confirm.click();
+      await expect(error).toContainText('請選擇每個時段');
+      await expect(error).toBeFocused();
+      expect(writes).toHaveLength(0);
       await remove.click();
+      await expect(error).toHaveCount(0);
       await dialog.getByRole('button', { name: '還原原課程時段' }).click();
       await expect(time).toHaveValue('17:00');
       await time.fill('15:30');
@@ -65,10 +73,18 @@ for (const [width, height] of [[390, 844], [402, 874]]) {
         const accessibility = await new AxeBuilder({ page }).include('.purchase-sessions-panel').analyze();
         expect(accessibility.violations).toEqual([]);
       }
-      await dialog.getByRole('button', { name: '確認續課' }).click();
+      await confirm.click();
+      await expect(error.getByText('老師在這個時段已有其他課程', { exact: true })).toHaveCSS('font-size', bodyPixels + 'px');
+      await expect(error).toBeFocused();
+      await expect(error).toBeInViewport();
+      await expect(time).toHaveValue('15:30');
+      await time.fill('16:15');
+      await expect(error).toHaveCount(0);
+      await confirm.click();
       await expect(dialog).toHaveCount(0);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
-      expect(writes).toHaveLength(1);
+      expect(writes).toHaveLength(2);
+      expect(writes[1].day_time_slots).toEqual([{ day: 2, start_time: '16:15', duration_minutes: 45 }]);
       expect(writes[0].day_time_slots).toEqual([{ day: 2, start_time: '15:30', duration_minutes: 45 }]);
     });
   }
