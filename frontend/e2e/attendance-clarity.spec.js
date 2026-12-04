@@ -562,6 +562,37 @@ test.describe('Attendance clarity — real Director workflow', () => {
     await expect(page.getByText('批次完成：5 成功')).toBeVisible();
   });
 
+  for (const width of [390, 402, 1280]) {
+    test(`batch results show each student's outcome and complete notice @${width}`, async ({ page }) => {
+      await openAttendance(page, 'dense', { width, height: width === 390 ? 844 : 874 });
+      const notice = '共用方案堂數已用完，請先續課。';
+      const reason = 'StudentAttendanceValidation'.repeat(6);
+      await page.route('**/api/v1/attendance/batch-mark', route => route.fulfill({ json: {
+        success_count: 1, fail_count: 1, results: [
+          { class_session_id: 9200, success: true, data: { package_notice: notice } },
+          { class_session_id: 9201, success: false, data: { message: reason } },
+        ],
+      } }));
+      for (const name of ['測試學生1', '測試學生2']) {
+        await page.getByRole('checkbox', { name: new RegExp(name) }).check();
+      }
+      const bar = page.locator(width < 768 ? '.att-sticky-batch' : '.att-batch-bar');
+      await bar.getByRole('button', { name: /全部到班/ }).click();
+      const results = page.getByRole('list', { name: '批次點名結果' });
+      await expect(results.getByRole('listitem')).toHaveCount(2);
+      for (const [name, label, message] of [['測試學生1', '已到班', notice], ['測試學生2', '點名失敗', reason]]) {
+        const item = results.getByRole('listitem').filter({ hasText: name });
+        await expect(item.getByText(label, { exact: true })).toBeVisible();
+        await expect(item.getByText(message, { exact: true })).toBeVisible();
+        expect(await item.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+      }
+      const audit = await new AxeBuilder({ page }).include('ul[aria-label="批次點名結果"]').analyze();
+      expect(audit.violations).toEqual([]);
+      await expect(results).toHaveScreenshot(`attendance-batch-results-${width}.png`, { animations: 'disabled' });
+      await expectNoOverflow(page);
+    });
+  }
+
   test('#4488 mobile batch bar and sticky bar send one batch when both are tapped', async ({ page }) => {
     const diagnostics = await openAttendance(page, 'dense', viewports[0]);
     let release;

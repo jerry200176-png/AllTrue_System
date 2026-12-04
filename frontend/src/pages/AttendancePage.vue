@@ -488,15 +488,15 @@
         </div>
       </div>
 
-      <p v-if="pendingMarkMsg" class="att-msg" :class="pendingMarkMsgType">{{ pendingMarkMsg }}</p>
+      <p v-if="pendingMarkMsg" role="status" class="att-msg" :class="pendingMarkMsgType">{{ pendingMarkMsg }}</p>
 
-      <!-- Batch result detail -->
-      <div v-if="batchResults.length > 0" class="att-batch-results">
-        <div v-for="r in batchResults" :key="r.class_session_id" :class="['att-batch-result-item', r.success ? 'success' : 'error']">
-          <span>{{ r.student_name || `#${r.class_session_id}` }}</span>
-          <span>{{ r.success ? ['✓', r.data?.package_notice].filter(Boolean).join(' ') : ('✕ ' + (r.error || '')) }}</span>
-        </div>
-      </div>
+      <ul v-if="batchResults.length" aria-label="批次點名結果" class="tw:mt-3 tw:grid tw:list-none tw:gap-2 tw:p-0">
+        <li v-for="r in batchResults" :key="r.class_session_id" class="tw:grid tw:min-w-0 tw:grid-cols-[minmax(0,1fr)_auto] tw:items-start tw:gap-x-3 tw:gap-y-1 tw:rounded-xl tw:border tw:border-border tw:px-3 tw:py-2">
+          <span class="tw:font-semibold tw:[overflow-wrap:anywhere]">{{ r.student_name || `#${r.class_session_id}` }}</span>
+          <StatusBadge :tone="r.success ? 'success' : 'danger'">{{ r.success ? '已到班' : '點名失敗' }}</StatusBadge>
+          <span v-if="r.success ? r.data?.package_notice : r.error" class="tw:col-span-full tw:text-tpl-caption tw:text-tpl-secondary tw:[overflow-wrap:anywhere]">{{ r.success ? r.data.package_notice : r.error }}</span>
+        </li>
+      </ul>
 
       <!-- Manual Entry (collapsed) -->
       <details v-if="!isTeacher" data-guide="attendance-manual" class="tw:mt-4 tw:border-t tw:border-border">
@@ -2725,18 +2725,6 @@ watch(() => props.branchId, () => {
   will-change: transform; transform: translateZ(0);
 }
 .att-sticky-batch button { min-width: 100px; }
-
-/* Batch results */
-.att-batch-results {
-  margin-top: 10px; display: flex; flex-direction: column; gap: 4px;
-  max-height: 200px; overflow-y: auto;
-}
-.att-batch-result-item {
-  display: flex; justify-content: space-between; padding: 6px 10px;
-  border-radius: 6px; font-size: 13px;
-}
-.att-batch-result-item.success { background: var(--success-bg); color: var(--success); }
-.att-batch-result-item.error { background: var(--danger-bg); color: var(--danger); }
 
 /* Confirm dialog styles moved to non-scoped block (Teleport renders outside component root) */
 
