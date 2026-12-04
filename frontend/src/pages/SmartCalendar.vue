@@ -744,7 +744,7 @@ const getToken = async () => {
 // Founder 2026-12-04: teacher colours a director picked. A failed load or save keeps what is on screen.
 const teacherColorRequest = async (path = '', init = {}) => {
   try {
-    const res = await fetch(`/api/v1/calendar/teacher-colors${path}`, {
+    const res = await trackedFetch(`/api/v1/calendar/teacher-colors${path}`, {
       ...init, headers: { Authorization: `Bearer ${await getToken()}`, Accept: 'application/json', 'Content-Type': 'application/json' },
     });
     if (res.ok) setTeacherColorChoices((await res.json()).colors);
