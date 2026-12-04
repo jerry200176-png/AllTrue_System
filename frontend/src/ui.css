@@ -28,6 +28,7 @@
 @source "./pages/SmartCalendar.vue";
 @source "./pages/AttendancePage.vue";
 @source "./components/TeacherAdjustModal.vue";
+@source "./components/TeacherMonthlyAttendance.vue";
 @source "./components/SchoolNameInput.vue";
 @source "./components/CourseEditForm.vue";
 @source "./components/CourseEditStatus.vue";

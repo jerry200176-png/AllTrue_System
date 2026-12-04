@@ -584,9 +584,37 @@ const PAGES = [
     touch: ['[data-guide="attendance-pending-swipes"] button'],
     mock: async page => {
       await installApiMocks(page, 'normal', 'attendance');
-      await page.route('**/api/v1/pending-swipes', route => route.fulfill({ json: { data: [
+      await page.route(url => url.pathname === '/api/v1/pending-swipes', route => route.fulfill({ json: { data: [
         { id: 91, SwipeAt: '2026-09-14 09:00:00', RFID: 'ABCDEF76', Reason: 'unknown_rfid' },
       ] } }));
+    },
+  },
+  {
+    key: 'teacher-monthly-punch-report',
+    url: '/pilot-mount.html?page=attendance',
+    names: ['09/14（一）'],
+    rows: [],
+    touch: ['.tma-toolbar input[type=month]', '.tma-toolbar .tma-check', '.tma button'],
+    mock: async page => {
+      await installApiMocks(page, 'normal', 'attendance');
+      await page.route('**/api/v1/teacher-attendance/monthly?**', route => route.fulfill({ json: {
+        month_close: null, teachers: [{
+          teacher_id: 7, teacher_name: '歐陽老師',
+          totals: { days_present: 1, minutes: 490, late_days: 1, missed_days: 0, anomaly_days: 0, corrected_days: 0 },
+          days: [{ date: '2026-09-14', label: '09/14（一）', sign_in: '09:05', sign_out: '17:15', minutes: 490, status: 'late', late_minutes: 5 }],
+        }],
+      } }));
+    },
+    setup: async page => {
+      await page.getByRole('tab', { name: '老師打卡' }).click();
+      await page.locator('summary').filter({ hasText: '查看月出勤表' }).click();
+    },
+    extra: {
+      run: () => {
+        const table = document.querySelector('.tma-table');
+        return { table: table.getBoundingClientRect().width, section: table.closest('section').getBoundingClientRect().width };
+      },
+      assert: bounds => expect(bounds.table).toBeLessThanOrEqual(bounds.section + 1),
     },
   },
   {

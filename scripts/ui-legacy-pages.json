@@ -7,7 +7,6 @@
   "src/components/PaymentEntryModal.vue",
   "src/components/PopInappAgentKeyPanel.vue",
   "src/components/RoleFeatureMapSection.vue",
-  "src/components/TeacherMonthlyAttendance.vue",
   "src/components/TodayProgressCard.vue",
   "src/components/TriageTokenPanel.vue",
   "src/components/UniversalClassScheduler.vue",
