@@ -43,6 +43,13 @@ class TeacherColorTest extends TestCase
         $this->putJson("{$url}/{$teacherId}", ['color' => '#8E24AA'], $teacher)->assertForbidden();
         $this->putJson("{$url}/{$teacherId}", ['color' => 'red'], $director)->assertStatus(422);
 
+        // Another campus's director neither sees the map nor changes it; a pending campus link gives no say.
+        [, $farDirector] = $this->user('A', $other->id);
+        $this->getJson($url, $farDirector)->assertOk()->assertJsonMissingPath("colors.{$teacherId}");
+        [$pendingId] = $this->user('T', $other->id);
+        UserCampus::create(['CampusID' => $mine->id, 'UserID' => $pendingId, 'Admin' => 0, 'Approved' => 0]);
+        $this->putJson("{$url}/{$pendingId}", ['color' => '#8E24AA'], $director)->assertForbidden();
+
         $this->putJson("{$url}/{$teacherId}", ['color' => null], $director)->assertOk()->assertJsonMissingPath("colors.{$teacherId}");
     }
 }

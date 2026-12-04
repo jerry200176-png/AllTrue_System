@@ -3,7 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\SystemSetting;
-use App\Models\UserCampus;
+use App\Services\StaffCapabilityAuthorizer;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -16,18 +16,16 @@ class TeacherColorController extends Controller
 {
     private const KEY = 'calendar.teacher_colors';
 
-    public function index(): JsonResponse
+    public function index(Request $request): JsonResponse
     {
-        return response()->json(['colors' => (object) $this->saved()]);
+        return response()->json(['colors' => (object) $this->visible($request, $this->saved())]);
     }
 
     public function update(Request $request, int $teacherId): JsonResponse
     {
         $data = $request->validate(['color' => ['present', 'nullable', 'regex:/^#[0-9a-fA-F]{6}$/']]);
-        $campusIds = array_map('intval', (array) $request->attributes->get('auth_campus_ids', []));
-        // A director changes only teachers of their own campuses; super_admin any teacher.
-        if ($request->attributes->get('auth_role') !== 'super_admin'
-            && !UserCampus::where('UserID', $teacherId)->whereIn('CampusID', $campusIds)->exists()) {
+        // A director changes only teachers with an approved link to one of their campuses; super_admin any teacher.
+        if (!$this->mayTouch($request, $teacherId)) {
             return response()->json(['message' => 'Forbidden'], 403);
         }
 
@@ -44,7 +42,25 @@ class TeacherColorController extends Controller
             return $colors;
         });
 
-        return response()->json(['colors' => (object) $colors]);
+        return response()->json(['colors' => (object) $this->visible($request, $colors)]);
+    }
+
+    private function mayTouch(Request $request, int $teacherId): bool
+    {
+        return $request->attributes->get('auth_role') === 'super_admin' || app(StaffCapabilityAuthorizer::class)
+            ->hasApprovedCampusLink($teacherId, array_map('intval', (array) $request->attributes->get('auth_campus_ids', [])));
+    }
+
+    /**
+     * Only the colours of teachers of the caller's campuses leave the server.
+     * ponytail: one link check per saved colour (tens of rows); batch the lookup if the map grows past a few hundred.
+     *
+     * @param  array<int|string, string>  $colors
+     * @return array<int|string, string>
+     */
+    private function visible(Request $request, array $colors): array
+    {
+        return array_filter($colors, fn ($id) => $this->mayTouch($request, (int) $id), ARRAY_FILTER_USE_KEY);
     }
 
     /** @return array<int|string, string> */

@@ -214,7 +214,7 @@
                 :color="getTeacherColor(teacher.id)"
                 :text-color="getTeacherOnColor(teacher.id)"
                 :editable="isDirectorRole(props.userRole)"
-                @pick="saveTeacherColor(teacher.id, $event)"
+                @pick="saveTeacherColor(teacher.alias_ids?.length ? teacher.alias_ids : [teacher.id], $event)"
                 :compact="isTeacherGridCompact"
               />
               <div v-for="h in hours" :key="h" class="slot"
@@ -336,7 +336,7 @@
                   <!-- #740 Step 5：課程卡內容剝離為 presentational 元件（週檢視，含老師標籤） -->
                   <CourseBlockContent
                     :course="course"
-                    :badges="{ rollCall: rollCallBadge(course, getDisplayDateFull(idx + 1)), evalMissing: evalBadge(course, getDisplayDateFull(idx + 1)), teacherTag: !isTeacher && weekViewTeacherIds.length !== 1 ? { name: course.teacher_name, color: getTeacherColor(course.teacher_id) } : null }"
+                    :badges="{ rollCall: rollCallBadge(course, getDisplayDateFull(idx + 1)), evalMissing: evalBadge(course, getDisplayDateFull(idx + 1)), teacherTag: !isTeacher && weekViewTeacherIds.length !== 1 ? { name: course.teacher_name, color: getTeacherColor(course.teacher_id), textColor: getTeacherOnColor(course.teacher_id) } : null }"
                     :layout="{ compact: false, splitSlot: getCoursesForWeekCell(idx + 1, h).length > 1, splitCount: getCoursesForWeekCell(idx + 1, h).length, firstBadge: null }"
                   />
                 </div>
@@ -750,7 +750,10 @@ const teacherColorRequest = async (path = '', init = {}) => {
     if (res.ok) setTeacherColorChoices((await res.json()).colors);
   } catch { /* keep the colours on screen */ }
 };
-const saveTeacherColor = (teacherId, color) => teacherColorRequest(`/${teacherId}`, { method: 'PUT', body: JSON.stringify({ color }) });
+// One person can have several accounts merged into one column: the choice is saved for each of them.
+const saveTeacherColor = async (teacherIds, color) => {
+  for (const id of teacherIds) await teacherColorRequest(`/${id}`, { method: 'PUT', body: JSON.stringify({ color }) });
+};
 onMounted(() => teacherColorRequest());
 
 // 檢視月份（可切換到其他月）

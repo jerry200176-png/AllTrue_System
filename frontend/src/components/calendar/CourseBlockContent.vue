@@ -9,7 +9,7 @@
   API 僅 3 props：course / badges / layout。
 -->
 <template>
-  <div v-if="badges.teacherTag" class="cb-teacher-tag" :style="{ background: badges.teacherTag.color }">{{ badges.teacherTag.name }}</div>
+  <div v-if="badges.teacherTag" class="cb-teacher-tag" :style="{ background: badges.teacherTag.color, color: badges.teacherTag.textColor }">{{ badges.teacherTag.name }}</div>
   <div class="cb-student" :class="studentClass">{{ course.student_name }}</div>
   <div v-if="horizontalMeta" class="cb-meta-row" :class="metaRowClass">
     <span class="cb-detail cb-meta-item">{{ subjectLabel }}</span>
