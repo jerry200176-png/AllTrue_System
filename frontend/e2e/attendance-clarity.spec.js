@@ -242,6 +242,46 @@ for (const [width, height] of [[390, 844], [402, 874]]) {
   });
 }
 
+test('returning to a campus refreshes its month after an earlier confirmation succeeds', async ({ page }) => {
+  await installAttendanceMocks(page, 'empty');
+  const reads = [];
+  let closed = false;
+  let finishWrite;
+  const pending = new Promise(resolve => { finishWrite = resolve; });
+  await page.route('**/teacher-attendance/monthly?**', route => {
+    const campus = new URL(route.request().url()).searchParams.get('campus_id');
+    reads.push(campus);
+    const month_close = campus === '1' && closed ? { closed_by: '測試主任', closed_at: '2026-10-01 12:00' } : null;
+    return route.fulfill({ json: { teachers: [], month_close } });
+  });
+  await page.route('**/teacher-attendance/month-close', async route => {
+    expect(route.request().postDataJSON()).toMatchObject({ campus_id: 1, year_month: '2026-09' });
+    await pending;
+    closed = true;
+    await route.fulfill({ json: {} });
+  });
+  await page.setViewportSize({ width: 402, height: 874 });
+  await page.goto('/pilot-mount.html?page=attendance&mode=switch-branch');
+  await page.getByRole('tab', { name: '老師打卡' }).click();
+  await page.locator('summary').filter({ hasText: '查看月出勤表' }).click();
+  await page.getByLabel('選擇月份').fill('2026-09');
+  const confirm = page.getByRole('button', { name: '確認本月出勤' });
+  await confirm.click();
+  const sent = page.waitForRequest('**/teacher-attendance/month-close');
+  await page.getByRole('alertdialog').getByRole('button', { name: '確認出勤' }).click();
+  await sent;
+  // The parent can change the campus while a committed request is still pending.
+  await page.getByText('切換至分校二', { exact: true }).dispatchEvent('click');
+  await expect.poll(() => reads.at(-1)).toBe('2');
+  await expect(confirm).toBeEnabled();
+  await page.getByRole('button', { name: '切換至分校一' }).click();
+  await expect.poll(() => reads.at(-1)).toBe('1');
+  await expect(confirm).toBeDisabled();
+  finishWrite();
+  await expect(page.getByRole('button', { name: '重新開啟', exact: true })).toBeEnabled();
+  await expect(confirm).toHaveCount(0);
+});
+
 test.describe('Attendance clarity — real Director workflow', () => {
   test.describe.configure({ mode: 'serial' });
   test.skip(beforeOnly, 'Separate baseline capture below; assertions remain mandatory after the change.');

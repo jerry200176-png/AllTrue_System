@@ -130,7 +130,11 @@ const teacherId = ref(null);
 const onlyAnomaly = ref(false);
 const loading = ref(true);
 const monthClose = ref(null);
-const closing = ref(false);
+const reportKey = computed(() => `${Number(props.campusId)}:${month.value}`);
+const pendingReports = ref(new Set());
+const closing = computed(() => pendingReports.value.has(reportKey.value));
+let returnFocusKey = '';
+let disposed = false;
 const action = ref('');
 const reason = ref('');
 const reasonInput = ref(null);
@@ -193,6 +197,7 @@ async function load() {
 }
 
 function openAction(next) {
+  returnFocusKey = reportKey.value;
   reason.value = '';
   closeError.value = '';
   action.value = next;
@@ -200,7 +205,11 @@ function openAction(next) {
 
 function restoreActionFocus(event) {
   event.preventDefault();
-  nextTick(() => (actionButton.value?.$el || monthInput.value)?.focus({ preventScroll: true }));
+  nextTick(() => {
+    if (returnFocusKey === reportKey.value && !action.value && props.canClose) {
+      (actionButton.value?.$el || monthInput.value)?.focus({ preventScroll: true });
+    }
+  });
 }
 
 async function postMonth() {
@@ -216,7 +225,8 @@ async function postMonth() {
   if (closing.value || loading.value || error.value || !props.canClose || !props.campusId) return;
   const readVersion = seq;
   const target = { year_month: month.value, campus_id: Number(props.campusId) };
-  closing.value = true;
+  const key = reportKey.value;
+  pendingReports.value.add(key);
   closeError.value = '';
   try {
     const { data: { session } } = await supabase.auth.getSession();
@@ -231,13 +241,16 @@ async function postMonth() {
       if (readVersion === seq) closeError.value = json?.message ?? '操作失敗，請稍後再試';
       return;
     }
-    if (readVersion !== seq || !props.canClose) return;
-    await load();
-    action.value = '';
+    if (disposed || key !== reportKey.value || !props.canClose) return;
+    // The write can finish after navigating away and back to this same report.
+    const reload = load();
+    const reloadVersion = seq;
+    await reload;
+    if (!disposed && seq === reloadVersion) action.value = '';
   } catch {
     if (readVersion === seq) closeError.value = '操作失敗，請稍後再試';
   } finally {
-    closing.value = false;
+    pendingReports.value.delete(key);
   }
 }
 
@@ -248,12 +261,13 @@ async function print() {
 }
 
 watch([month, () => props.campusId], () => {
+  returnFocusKey = '';
   action.value = '';
   load();
 }, { flush: 'sync' });
 watch(() => props.canClose, allowed => { if (!allowed) action.value = ''; }, { flush: 'sync' });
 onMounted(load);
-onBeforeUnmount(() => { seq++; });
+onBeforeUnmount(() => { disposed = true; seq++; });
 </script>
 
 <style scoped>
