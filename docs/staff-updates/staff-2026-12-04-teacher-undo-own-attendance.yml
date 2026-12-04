@@ -1,0 +1,17 @@
+updates:
+  - id: staff-2026-12-04-teacher-undo-own-attendance
+    published_at: "2026-12-04"
+    audiences:
+      - director
+      - teacher
+      - super_admin
+    importance: digest
+    title: 老師點錯名可以自己復原
+    summary: 點名後 10 分鐘內，老師可在出缺勤紀錄按「按錯了，復原」，這堂回到還沒點名。
+    items:
+      - category: added
+        text: 老師點名後 10 分鐘內，可在下方紀錄按「按錯了，復原」，這堂回到還沒點名，可以重新點。
+      - category: improved
+        text: 超過 10 分鐘、別人點的名或請假，仍由主任處理；每次復原都會留下紀錄。
+    source_refs:
+      - "changelog:2026-12-04:teacher-undo-own-attendance"

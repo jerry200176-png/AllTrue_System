@@ -34,6 +34,21 @@ class AttendanceController extends Controller
     {
     }
 
+    /** Minutes a teacher has to take back their own attendance mark; later corrections go through a director. */
+    public const OWN_UNDO_MINUTES = 10;
+
+    /** @param object $signin a StudentSingIn row (model or query row) */
+    public static function teacherMayUndo(object $signin, int $userId): bool
+    {
+        return $userId > 0
+            && (int) ($signin->RecordedByUserID ?? 0) === $userId
+            && empty($signin->VoidedAt)
+            // A leave also moves the course end date; taking it back stays with 取消請假 (director).
+            && ! in_array($signin->Status ?? '', ['leave', 'excused', 'leave_requested'], true)
+            && ! empty($signin->MDT)
+            && Carbon::parse($signin->MDT)->gte(now()->subMinutes(self::OWN_UNDO_MINUTES));
+    }
+
     public function index(Request $request)
     {
         $query = DB::table('StudentSingIn as si')
@@ -234,7 +249,8 @@ class AttendanceController extends Controller
             'excused' => '請假',
         ];
 
-        $records->getCollection()->transform(function ($row) use ($statusLabelMap) {
+        $viewerUserId = $role === 'teacher' ? (int) ($request->attributes->get('auth_user')->id ?? 0) : 0;
+        $records->getCollection()->transform(function ($row) use ($statusLabelMap, $viewerUserId) {
             $personType = strtolower((string) ($row->PersonType ?? 'student'));
             $isTeacher = $personType === 'teacher';
             $personName = $isTeacher
@@ -253,6 +269,7 @@ class AttendanceController extends Controller
             $row->recorded_by_name = $row->recorded_by_name ?? '';
             $row->recorded_at = $row->MDT ?? null;
             $row->record_source = !empty($row->RecordedByUserID) ? 'manual' : 'automated';
+            $row->can_undo_own = $viewerUserId > 0 && ! $row->retro_leave_without_sign_in && self::teacherMayUndo($row, $viewerUserId);
             $row->class_type = $row->class_type ?? '';
             return $row;
         });
@@ -1053,18 +1070,22 @@ class AttendanceController extends Controller
      */
     public function destroy(Request $request, int $id)
     {
-        $request->validate([
-            'void_reason' => 'required|string|min:2|max:500',
-        ]);
-
         $role      = $request->attributes->get('auth_role');
         $campusIds = $request->attributes->get('auth_campus_ids', []);
         $authUser  = $request->attributes->get('auth_user');
-        $voidReason = $request->input('void_reason');
+        // A teacher may only take back a mark they just made themselves (Founder 2026-12-04: 老師常按錯).
+        $ownUndo = $role === 'teacher';
+        $request->validate([
+            'void_reason' => ($ownUndo ? 'nullable' : 'required') . '|string|min:2|max:500',
+        ]);
+        $voidReason = $request->input('void_reason') ?: '老師按錯，自行復原';
 
         $signin = StudentSignIn::whereNull('VoidedAt')->find($id);
         if (! $signin) {
             return response()->json(['message' => '記錄不存在或已刪除'], 404);
+        }
+        if ($ownUndo && ! self::teacherMayUndo($signin, (int) ($authUser->id ?? 0))) {
+            return response()->json(['message' => '只能復原自己在 ' . self::OWN_UNDO_MINUTES . ' 分鐘內點的名；超過時間請洽主任。', 'code' => 'own_undo_expired'], 403);
         }
 
         // 分校隔離

@@ -120,6 +120,40 @@ class AttendanceVoidTest extends TestCase
         $this->assertNull(StudentSignIn::whereNull('VoidedAt')->find($signin->id)?->VoidedAt);
     }
 
+    // Founder 2026-12-04: a teacher may take back their own mark for a few minutes; everything else stays with a director.
+    public function test_teacher_can_undo_only_their_own_recent_non_leave_mark(): void
+    {
+        [, $student] = $this->scaffold();
+        $token = $this->createTeacherToken();
+        $me = (int) AuthToken::where('token', $token)->value('user_id');
+        $headers = ['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'];
+        $mark = fn (array $o = []) => StudentSignIn::create($o + [
+            'StudentID' => $student->id, 'SignInDT' => now()->toDateTimeString(), 'Status' => 'present',
+            'CampusID' => 1, 'PersonType' => 'student', 'SessionDeducted' => false, 'MDT' => now(), 'RecordedByUserID' => $me,
+        ]);
+
+        $old = $mark(['MDT' => now()->subMinutes(11)]);
+        $leave = $mark(['Status' => 'leave']);
+        $someoneElses = $mark(['RecordedByUserID' => $me + 999]);
+        foreach ([$old, $leave, $someoneElses] as $row) {
+            $this->withHeaders($headers)->deleteJson("/api/v1/attendance/{$row->id}")->assertStatus(403)->assertJsonPath('code', 'own_undo_expired');
+            $this->assertNotNull(StudentSignIn::whereNull('VoidedAt')->find($row->id));
+        }
+
+        $mine = $mark();
+        $rows = collect($this->withHeaders($headers)->getJson('/api/v1/attendance?branch_id=1&per_page=100')->assertOk()->json('data'))->keyBy('id');
+        $this->assertTrue($rows[$mine->id]['can_undo_own']);
+        $this->assertFalse($rows[$old->id]['can_undo_own']);
+        $this->assertFalse($rows[$leave->id]['can_undo_own']);
+        $this->assertFalse($rows[$someoneElses->id]['can_undo_own']);
+
+        $this->withHeaders($headers)->deleteJson("/api/v1/attendance/{$mine->id}")->assertOk()->assertJson(['ok' => true]);
+        $voided = \Illuminate\Support\Facades\DB::table('StudentSingIn')->where('id', $mine->id)->first();
+        $this->assertNotNull($voided->VoidedAt);
+        $this->assertSame($me, (int) $voided->VoidedByUserID);
+        $this->assertSame('老師按錯，自行復原', $voided->VoidReason);
+    }
+
     // ── AC-5: void 已 voided 記錄 → 404（active scope 找不到） ──────────────
 
     public function test_void_already_voided_record_returns_404(): void
