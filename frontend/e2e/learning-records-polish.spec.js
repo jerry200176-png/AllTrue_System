@@ -432,9 +432,9 @@ test('teacher can read and copy an approved assessment in portrait', async ({ pa
   await expect(editor).toBeVisible();
   expect(writes).toEqual([]);
   const download = editor.getByRole('button', { name: '下載圖檔', exact: true });
-  const box = await download.boundingBox();
-  expect(box.width).toBeGreaterThanOrEqual(44);
-  expect(box.height).toBeGreaterThanOrEqual(44);
+  const { width, height } = await download.evaluate(el => ({ width: el.offsetWidth, height: el.offsetHeight }));
+  expect(width).toBeGreaterThanOrEqual(44);
+  expect(height).toBeGreaterThanOrEqual(44);
 });
 
 // in-app #523 / GitHub #5114: real page, local synthetic API only.
