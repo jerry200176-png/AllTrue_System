@@ -34,6 +34,8 @@ for (const [width, height] of [[390, 844], [402, 874]]) {
         await page.getByRole('menuitem', { name: /^續課/ }).click();
       }
       const dialog = page.getByRole('dialog', { name: '續課' });
+      await expect(dialog.getByLabel('續課堂數')).toHaveValue('8');
+      await expect(dialog.getByLabel('新批次開始日期')).toBeVisible();
       const time = dialog.getByLabel('開始時間', { exact: true });
       await expect(time).toHaveValue('17:00');
       await time.fill('15:30');

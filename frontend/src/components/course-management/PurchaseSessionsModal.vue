@@ -4,13 +4,13 @@
     <p class="modal-desc">{{ form.student_name }} - {{ subjectLabel }}</p>
     <p class="modal-note premium-note">{{ packageNote }}</p>
     <div class="form-group">
-      <label>{{ sessionsLabel }}</label>
-      <input v-model.number="form.sessions" type="number" min="1" step="1" data-testid="purchase-sheet-sessions" />
+      <label for="purchase-sheet-sessions">{{ sessionsLabel }}</label>
+      <input id="purchase-sheet-sessions" v-model.number="form.sessions" type="number" min="1" step="1" data-testid="purchase-sheet-sessions" />
       <span v-if="isPackageMode" class="field-hint">目前共用總堂數 {{ currentTotal }} 堂，已使用 {{ usedSessions }} 堂。</span>
     </div>
     <div v-if="!isPackageMode" class="form-group">
-      <label>新批次開始日期</label>
-      <input v-model="form.start_date" type="date" />
+      <label for="purchase-sheet-start">新批次開始日期</label>
+      <input id="purchase-sheet-start" v-model="form.start_date" type="date" />
     </div>
     <RenewalTimeFields v-if="!isPackageMode && !isTrialMode" :form="form" :disabled="submitting" />
     <div v-if="form.price_per_session != null" class="form-group">
@@ -54,13 +54,13 @@
         {{ packageNote }}
       </p>
       <div class="form-group">
-        <label>{{ sessionsLabel }}</label>
-        <input v-model.number="form.sessions" type="number" min="1" step="1" />
+        <label for="purchase-modal-sessions">{{ sessionsLabel }}</label>
+        <input id="purchase-modal-sessions" v-model.number="form.sessions" type="number" min="1" step="1" />
         <span v-if="isPackageMode" class="field-hint">目前共用總堂數 {{ currentTotal }} 堂，已使用 {{ usedSessions }} 堂。</span>
       </div>
       <div v-if="!isPackageMode" class="form-group">
-        <label>新批次開始日期</label>
-        <input v-model="form.start_date" type="date" />
+        <label for="purchase-modal-start">新批次開始日期</label>
+        <input id="purchase-modal-start" v-model="form.start_date" type="date" />
       </div>
       <RenewalTimeFields v-if="!isPackageMode && !isTrialMode" :form="form" :disabled="submitting" />
       <div v-if="form.price_per_session != null" class="form-group">
