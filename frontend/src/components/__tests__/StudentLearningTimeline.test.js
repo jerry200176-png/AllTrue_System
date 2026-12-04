@@ -37,6 +37,18 @@ describe('student learning profile (#4970 step3a)', () => {
     expect(w.text()).toContain('0/100'); expect(w.text()).toContain('缺考'); expect(w.text()).toContain('段考'); expect(w.text()).toContain('單元檢測');
     expect(w.findAll('[data-testid="timeline-row"]')).toHaveLength(3);
   });
+  it('draws a score trend only when a subject has two or more scores, as percent of full marks', async () => {
+    const w = profile(); await flushPromises(); await activate(w, '成績');
+    expect(w.find('[data-testid="score-trend"]').exists()).toBe(false);
+    authedFetch.mockImplementation(async url => response(url.endsWith('/exam-periods') ? { data: [] } : { items: [
+      { type: 'exam_score', id: 31, date: '2026-11-20', subject: '數學', title: '第二次段考', score: 45, max_score: 50 },
+      { type: 'assessment', id: 30, date: '2026-10-20', subject: '數學', title: '單元檢測', score: 70, max_score: 100 }, ...ITEMS,
+    ] }));
+    const again = profile(); await flushPromises(); await activate(again, '成績');
+    const chart = again.get('[data-testid="score-trend"]');
+    expect(chart.get('svg').attributes('aria-label')).toContain('數學 最近 90 分');
+    expect(chart.text()).toContain('↑20'); expect(chart.findAll('circle')).toHaveLength(4);
+  });
   it('keeps the latest system placeholder in history without replacing older real progress', async () => {
     authedFetch.mockImplementation(async url => response(url.endsWith('/exam-periods') ? { data: [] } : { items: [
       { type: 'evaluation', id: 20, date: '2026-10-20', content: '（系統自動核准）', approval_status: 'approved', has_substantive_progress: false }, ...ITEMS,

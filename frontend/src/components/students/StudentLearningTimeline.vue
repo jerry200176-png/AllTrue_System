@@ -10,6 +10,7 @@ import { Badge } from '../ui/badge';
 import { Button } from '../ui/button';
 import StudentLearningPlanGantt from './StudentLearningPlanGantt.vue';
 import StudentStudyWeek from './StudentStudyWeek.vue';
+import ScoreTrendChart from './ScoreTrendChart.vue';
 const props = defineProps({ show: Boolean, studentId: { type: [Number, String], default: null }, studentName: { type: String, default: '' }, branchId: { type: [Number, String], default: null }, studentGrade: { type: String, default: '' }, userRole: { type: String, default: '' } });
 const emit = defineEmits(['close']);
 const items = ref([]), subject = ref(''), from = ref(''), until = ref(''), tab = ref('overview');
@@ -102,7 +103,8 @@ watch(() => [props.show, props.studentId], () => { if (props.show && props.stude
           </TabsContent>
           <TabsContent value="scores">
             <p v-if="!scores.length">尚無符合篩選的可見成績。</p>
-            <ul v-else class="tw:space-y-3 tw:list-none tw:p-0">
+            <ScoreTrendChart v-if="scores.length" :items="scores" class="tw:mb-3" />
+            <ul v-if="scores.length" class="tw:space-y-3 tw:list-none tw:p-0">
               <li v-for="i in scores" :key="`${i.type}-${i.id}`" data-testid="timeline-row" class="tw:rounded-lg tw:border tw:p-3 tw:space-y-2 tw:break-words">
                 <strong>{{ i.date }}</strong><div class="tw:flex tw:flex-wrap tw:gap-2"><Badge class="tw:text-tpl-caption" variant="secondary">{{ i.type === 'exam_score' ? '段考' : '單元測驗' }}</Badge><Badge class="tw:text-tpl-caption" v-if="i.subject" variant="outline">{{ i.subject }}</Badge><Badge class="tw:text-tpl-caption" v-if="i.type === 'assessment' && i.approval_status" variant="outline">{{ STATUS[i.approval_status] || i.approval_status }}</Badge></div>
                 <p>{{ i.title }}</p><p class="tw:text-lg tw:font-semibold">{{ scoreText(i) }}</p>
