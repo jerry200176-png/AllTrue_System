@@ -282,6 +282,7 @@
               :key="ev.key"
               class="th-event"
               :class="{
+                'th-report-retry': failedReportId === ev.id,
                 'th-event-done': ev.status === 'attended' || ev.formStatus === 'approved',
                 'th-event-leave': ev.formStatus === 'leave',
               }"
@@ -329,8 +330,8 @@
                 type="button"
                 class="th-report-btn"
                 :class="{ 'th-report-btn--active': activeReportMap[ev.id] }"
-                :title="activeReportMap[ev.id] ? '查看課表回報' : '回報課表有誤'"
-                :aria-label="activeReportMap[ev.id] ? '查看課表回報' : '回報課表有誤'"
+                :aria-label="failedReportId === ev.id ? '重試查詢回報' : activeReportMap[ev.id] ? '查看課表回報' : '回報課表有誤'"
+                :title="failedReportId === ev.id ? '重試查詢回報' : activeReportMap[ev.id] ? '查看課表回報' : '回報課表有誤'"
                 @click.stop="openReport(ev, $event)"
               >
                 <span
@@ -340,6 +341,7 @@
                 <span v-else class="material-symbols-outlined">flag</span>
               </button>
                 <span v-else class="th-form-chip th-form-pending">待建立堂次</span>
+              <span v-if="failedReportId === ev.id" role="alert" class="th-report-error">無法查詢此堂回報，請再點旗標重試。</span>
             </div>
           </div>
         </details>
@@ -537,6 +539,8 @@ const reportModalExisting = ref(null);
 const activeReportMap = ref({});      // { [sessionId]: discrepancy | null }
 const reportFetching = ref(false);
 let reportRequest = 0;
+let reportScope = 0;
+const failedReportId = ref(null);
 const awaitingReplyCount = ref(0);
 const awaitingReplyLoading = ref(false);
 const awaitingReplyLoadError = ref('');
@@ -1054,13 +1058,25 @@ watch(
 );
 
 // ── Report discrepancy helpers ──
+watch([weekOffset, () => props.branchId, () => props.teacherBranchIds.join(',')], () => {
+  reportScope++;
+  reportRequest++;
+  reportFetching.value = false;
+  reportModalOpen.value = false;
+  reportModalSession.value = null;
+  failedReportId.value = null;
+  activeReportMap.value = {};
+}, { flush: 'sync' });
+
 async function refreshActiveReport(sessionId) {
-  if (!sessionId) return;
+  const scope = reportScope;
   try {
     const result = await fetchActiveForSession(sessionId);
+    if (scope !== reportScope) return false;
     activeReportMap.value = { ...activeReportMap.value, [sessionId]: result?.discrepancy ?? null };
+    return true;
   } catch {
-    activeReportMap.value = { ...activeReportMap.value, [sessionId]: null };
+    return false;
   }
 }
 
@@ -1077,10 +1093,15 @@ async function openReport(ev, event) {
     branchId: ev.branchId,
   };
 
-  reportFetching.value = activeReportMap.value[sessionId] === undefined;
-  if (reportFetching.value) await refreshActiveReport(sessionId);
+  failedReportId.value = null;
+  reportFetching.value = true;
+  const loaded = await refreshActiveReport(sessionId);
   if (request !== reportRequest) return;
   reportFetching.value = false;
+  if (!loaded) {
+    failedReportId.value = sessionId;
+    return;
+  }
   reportModalExisting.value = activeReportMap.value[sessionId] ?? null;
   reportModalOpen.value = true;
 }
@@ -1477,6 +1498,8 @@ onBeforeUnmount(() => {
   padding: 10px 10px; border-radius: 10px; margin-bottom: 4px;
   border: 1px solid transparent; transition: var(--transition);
 }
+.th-report-retry { flex-wrap: wrap; }
+.th-report-error { flex-basis: 100%; font-size: var(--tpl-text-caption); }
 .th-event:hover { background: rgba(0,0,0,0.02); border-color: var(--border); }
 [data-theme="dark"] .th-event:hover { background: rgba(255,255,255,0.03); }
 

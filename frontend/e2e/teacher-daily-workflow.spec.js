@@ -212,6 +212,44 @@ test.describe('Teacher daily workflow real Vue page', () => {
     await expect(dialog).toContainText('回報堂次 113');
   });
 
+  test('discards a schedule report lookup when the teacher changes week', async ({ page }) => {
+    await installTeacherMocks(page, 'time-order');
+    let release;
+    const pending = new Promise(resolve => { release = resolve; });
+    await page.route('**/active-for-session?**', async route => {
+      await pending;
+      await route.fulfill({ json: { discrepancy: { id: 77, status: 'pending' } } });
+    });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('/pilot-mount.html?page=teacher&mode=time-order');
+    const lookup = page.waitForRequest('**/active-for-session?**');
+    await page.getByRole('button', { name: '回報課表有誤' }).first().click();
+    await lookup;
+    await page.getByRole('button', { name: '下一週' }).click();
+    const response = page.waitForResponse('**/active-for-session?**');
+    release();
+    await (await response).finished();
+    await page.getByRole('button', { name: '上一週' }).click();
+    await expect(page.getByRole('button', { name: '回報課表有誤' }).first()).toBeVisible();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+  });
+
+  test('retries a failed schedule report lookup before offering any changes', async ({ page }) => {
+    await installTeacherMocks(page, 'time-order');
+    let attempts = 0;
+    await page.route('**/active-for-session?**', route => ++attempts === 1
+      ? route.fulfill({ status: 500, json: {} })
+      : route.fulfill({ json: { discrepancy: { id: 54, status: 'pending', notes: '原回報' } } }));
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('/pilot-mount.html?page=teacher&mode=time-order');
+    await page.getByRole('button', { name: '回報課表有誤' }).first().click();
+    await expect(page.getByRole('alert')).toHaveText('無法查詢此堂回報，請再點旗標重試。');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await page.getByRole('button', { name: '重試查詢回報' }).click();
+    await expect(page.getByRole('dialog', { name: '已回報出入' })).toContainText('原回報');
+    expect(attempts).toBe(2);
+  });
+
   test('orders same-tier attendance and learning work by class time', async ({ page }) => {
     await installTeacherMocks(page, 'time-order');
     await page.setViewportSize({ width: 390, height: 844 });
