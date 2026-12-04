@@ -367,6 +367,11 @@ Route::prefix('v1')->group(function () {
     // so an unauthenticated request reached the controller (null-deref) and any caller
     // could mutate. Engagement is a teacher-workbench feature → require an authenticated
     // director/teacher/super_admin role. No public/parent caller uses these endpoints.
+    // Calendar teacher colours: everyone on staff reads them; a director or super_admin picks one.
+    Route::get('calendar/teacher-colors', [\App\Http\Controllers\TeacherColorController::class, 'index'])->middleware('role:director,teacher,super_admin');
+    Route::put('calendar/teacher-colors/{teacherId}', [\App\Http\Controllers\TeacherColorController::class, 'update'])->whereNumber('teacherId')
+        ->middleware(['role:director,super_admin', 'require_password_change']);
+
     Route::middleware(['role:director,teacher,super_admin'])->group(function () {
         Route::get('engagement/rank-thresholds', [\App\Http\Controllers\EngagementController::class, 'rankThresholds']);
         Route::get('engagement/my-progress', [\App\Http\Controllers\EngagementController::class, 'myProgress']);

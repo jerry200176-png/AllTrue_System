@@ -5,6 +5,8 @@ import { wcagContrast } from 'culori';
 import {
   getTeacherColor,
   getTeacherCardColors,
+  getTeacherOnColor,
+  setTeacherColorChoices,
   __resetTeacherColorCache,
   __paletteSize,
 } from './teacherColor.js';
@@ -43,10 +45,20 @@ test('in-app #624：載入順序改變，每位老師的顏色不變', () => {
 
 test('所有固定老師底色和預設灰色配上至少 4.5:1 的文字', () => {
   for (let id = 0; id <= __paletteSize; id++) {
-    const { background, color } = getTeacherCardColors(id);
-    assert.equal(background, getTeacherColor(id));
-    assert.ok(wcagContrast(background, color) >= 4.5);
+    const { background, color, borderLeft } = getTeacherCardColors(id);
+    assert.equal(borderLeft, `4px solid ${getTeacherColor(id)}`);
+    assert.ok(wcagContrast(background, color) >= 7);
+    assert.ok(wcagContrast(getTeacherColor(id), getTeacherOnColor(id)) >= 4.5);
   }
+});
+
+test('主任選的顏色優先，清掉後回到自動顏色', () => {
+  const auto = getTeacherColor(7);
+  setTeacherColorChoices({ 7: '#111111' });
+  assert.equal(getTeacherColor(7), '#111111');
+  assert.equal(getTeacherOnColor(7), '#fff');
+  setTeacherColorChoices({});
+  assert.equal(getTeacherColor(7), auto);
 });
 
 test('Cache Hit：同一 teacherId 第二次回傳相同顏色', () => {

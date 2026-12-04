@@ -556,6 +556,8 @@
 
 | Method | URI | Action | Auth |
 |--------|-----|--------|------|
+| GET | `api/v1/calendar/teacher-colors` | `TeacherColorController@index` | role |
+| PUT | `api/v1/calendar/teacher-colors/{teacherId}` | `TeacherColorController@update` | role+campus |
 | GET | `api/v1/line/notify-settings` | `LineWebhookController@notifySettings` | role+campus |
 | PUT | `api/v1/line/notify-settings` | `LineWebhookController@saveNotifySettings` | role+campus |
 | POST | `api/v1/line/settings` | `LineWebhookController@saveSettings` | role+campus |

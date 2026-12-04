@@ -1,0 +1,17 @@
+updates:
+  - id: staff-2026-12-04-calendar-look-teacher-color
+    published_at: "2026-12-04"
+    audiences:
+      - director
+      - teacher
+      - super_admin
+    importance: digest
+    title: 行事曆變清爽，主任可以選老師顏色
+    summary: 日期頁籤變細、課程卡片改淡色底；主任在日檢視點老師色塊就能換顏色。
+    items:
+      - category: improved
+        text: 行事曆的日期頁籤變細，課程卡片改成淡色底加老師顏色條，字更好讀。
+      - category: added
+        text: 主任在日檢視點老師名字前的色塊，可以替老師選顏色或恢復自動顏色。
+    source_refs:
+      - "changelog:2026-12-04:calendar-look-teacher-color"
