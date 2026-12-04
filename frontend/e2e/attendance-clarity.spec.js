@@ -593,6 +593,52 @@ test.describe('Attendance clarity — real Director workflow', () => {
     });
   }
 
+  for (const returnToFirst of [false, true]) {
+    test(`late batch response preserves the current campus after switching (return=${returnToFirst})`, async ({ page }) => {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await installAttendanceMocks(page, 'empty');
+      let firstVisit = true;
+      const posts = [];
+      let release, started;
+      const held = new Promise(resolve => { release = resolve; });
+      const sent = new Promise(resolve => { started = resolve; });
+      await page.route('**/api/v1/class-sessions?**', r => {
+        const branch = new URL(r.request().url()).searchParams.get('branch_id');
+        const id = branch === '2' ? 222 : firstVisit ? 111 : 333;
+        return r.fulfill({ json: { data: [{ ...longSession, id, class_session_id: id, student_name: '合成學生' + id }] } });
+      });
+      await page.route('**/api/v1/attendance/batch-mark', async r => {
+        const id = r.request().postDataJSON().items[0].ClassSessionID;
+        posts.push(id);
+        if (id === 111) { started(); await held; }
+        return r.fulfill({ json: { success_count: 1, fail_count: 0, results: [{ class_session_id: id, success: true }] } });
+      });
+      await page.goto('/pilot-mount.html?page=attendance&mode=switch-branch');
+      const row = page.locator('.att-card').first();
+      const submit = page.locator('.att-sticky-batch button');
+      await row.getByRole('checkbox').check();
+      await submit.click();
+      await sent;
+      firstVisit = false;
+      await page.getByRole('button', { name: '切換至分校二' }).click();
+      await expect(row).toContainText('合成學生222');
+      if (returnToFirst) await page.getByRole('button', { name: '切換至分校一' }).click();
+      const current = returnToFirst ? 333 : 222;
+      await expect(row).toContainText('合成學生' + current);
+      await row.getByRole('checkbox').check();
+      await submit.click();
+      const results = page.getByRole('list', { name: '批次點名結果' });
+      await expect(results).toContainText('合成學生' + current);
+      const late = page.waitForResponse(r => r.url().endsWith('/batch-mark'));
+      release();
+      await (await late).finished();
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      await expect(results).toContainText('合成學生' + current);
+      await expect(results).not.toContainText('合成學生111');
+      expect(posts).toEqual([111, current]);
+    });
+  }
+
   test('#4488 mobile batch bar and sticky bar send one batch when both are tapped', async ({ page }) => {
     const diagnostics = await openAttendance(page, 'dense', viewports[0]);
     let release;

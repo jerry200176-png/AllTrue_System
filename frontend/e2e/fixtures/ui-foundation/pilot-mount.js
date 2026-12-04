@@ -159,11 +159,16 @@ createApp({
       return () => h(PageComponent, { branchId: 1 });
     }
     if (page === 'attendance') {
-      return () => h(PageComponent, {
-        branchId: 1,
-        userId: 9001,
-        userRole: role,
-      });
+      const branchId = ref(1);
+      const attendance = () => h(PageComponent, { branchId: branchId.value, userId: 9001, userRole: role });
+      if (mode === 'switch-branch') {
+        return () => [
+          h('button', { onClick: () => { branchId.value = 1; } }, '切換至分校一'),
+          h('button', { onClick: () => { branchId.value = 2; } }, '切換至分校二'),
+          attendance(),
+        ];
+      }
+      return attendance;
     }
     if (page === 'classroom') {
       return () => h(PageComponent, { branchId: 1 });
