@@ -19,12 +19,12 @@
       "name": "gh PR/issue (repo,workflow)",
       "status": "Proven",
       "risk": "high",
-      "last_verified_at": "2026-11-03",
-      "review_after": "2026-12-03",
-      "verification_method": "gh issue create + gh pr create/ready/checks",
+      "last_verified_at": "2026-12-04",
+      "review_after": "2027-01-03",
+      "verification_method": "gh pr create/checks + gh issue close",
       "environment": "github",
       "verifier": "claude-agent",
-      "evidence": "2026-11-02/03: gh issue create #4803; gh pr create #4811; gh pr edit labels and gh pr checks on #4811/#4802"
+      "evidence": "2026-12-03/04: gh pr create #5896, #5897, #5900; gh pr checks on each; gh issue close #5891 with evidence comment"
     },
     {
       "id": "push_feature_branch",
@@ -43,24 +43,24 @@
       "name": "Merge PR via gh",
       "status": "Proven",
       "risk": "high",
-      "last_verified_at": "2026-11-03",
-      "review_after": "2026-12-03",
+      "last_verified_at": "2026-12-04",
+      "review_after": "2027-01-03",
       "verification_method": "gh pr merge after required CI green",
       "environment": "github",
       "verifier": "claude-agent",
-      "evidence": "PR #4802 squash-merged 2026-11-03 by land-queue.yml after the agent applied the `queue` label via gh (required CI green, review/final-head clean) → main includes 4af434182; also #4801, #4796 on 2026-11-02"
+      "evidence": "PR #5896 squash-merged 2026-12-04 via gh pr merge after required CI green and review/final-head success → main includes 3ab3f1c20; also #5897 (0ea3e4b6b) and #5893 (0091c8d97)"
     },
     {
       "id": "alltrue_deploy_pi",
       "name": "AllTrue Deploy to Pi",
       "status": "Proven",
       "risk": "high",
-      "last_verified_at": "2026-11-03",
-      "review_after": "2026-12-03",
+      "last_verified_at": "2026-12-04",
+      "review_after": "2027-01-03",
       "verification_method": "Actions Deploy to Pi success + production health/version.json",
       "environment": "prod-pi",
       "verifier": "claude-agent",
-      "evidence": "Deploy run 41443820047 success (2026-11-02); production deployment.json backend_sha=frontend_sha=b17186e39, deployed_at 2026-11-02T12:23:47Z; GET /api/health 200 (checked 2026-11-02)"
+      "evidence": "Deploy run 47166917823 (release train) success 2026-12-04; production deployment.json backend_sha=frontend_sha=0ea3e4b6b; GET /api/health 200 (checked 2026-12-04); UI smoke run 47246479075 success"
     },
     {
       "id": "prod_read_version_json",
@@ -91,12 +91,12 @@
       "name": "In-app bug POST comment/status",
       "status": "Proven",
       "risk": "high",
-      "last_verified_at": "2026-11-03",
-      "review_after": "2026-12-03",
-      "verification_method": "Approved Phase-C workflow dispatch: status+public comment write for verified in-app fixes",
+      "last_verified_at": "2026-12-04",
+      "review_after": "2027-01-03",
+      "verification_method": "POP inapp-report-resolve-after-deploy: status+public comment write for a verified in-app fix",
       "environment": "prod",
       "verifier": "claude-agent",
-      "evidence": "2026-11-02/03: in-app #457 moved to resolved with a public reply via POP inapp-report-resolve-after-deploy (request 1813125f, read back as resolved); in-app #462/#463 public replies + close-as-logged via bug-phase-a-triage run 41603140987 (success)"
+      "evidence": "2026-12-04: in-app #638 moved to resolved with a public reply via POP inapp-report-resolve-after-deploy (request resolve-638-20261204, execution db0ffa67), read back as resolved"
     },
     {
       "id": "phpunit_isolated",
