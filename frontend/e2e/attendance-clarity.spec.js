@@ -367,6 +367,62 @@ test.describe('Attendance clarity — real Director workflow', () => {
     });
   }
 
+  for (const [width, height] of [[390, 844], [402, 874], [1280, 900]]) {
+    test(`unrecognized swipes keep masked identifiers and can be dismissed in portrait @${width}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await installAttendanceMocks(page, 'empty');
+      const size = width < 768 ? 'large' : 'standard';
+      await page.addInitScript(size => localStorage.setItem('alltrue_text_size', size), size);
+      const rawId = 'ABCDEF76';
+      const swipes = [
+        { id: 91, SwipeAt: '2026-09-14 09:00:00', RFID: rawId, Reason: 'unknown_rfid' },
+        { id: 92, SwipeAt: '2026-09-14 10:00:00', RFID: '98765432', Reason: 'ambiguous_session' },
+      ];
+      const deletes = [];
+      let reads = 0;
+      await page.route('**/api/v1/pending-swipes', route => {
+        reads++;
+        return route.fulfill({ json: { data: swipes } });
+      });
+      await page.route('**/api/v1/pending-swipes/*', route => {
+        deletes.push([route.request().method(), new URL(route.request().url()).pathname]);
+        swipes.splice(1, 1);
+        return route.fulfill({ json: {} });
+      });
+      await page.goto('/pilot-mount.html?page=attendance');
+      const section = page.getByRole('region', { name: '未識別刷卡紀錄' });
+      await expect(section.getByText('AB****76')).toBeVisible();
+      await expect(section).not.toContainText(rawId);
+      await expect(page.locator('html')).toHaveAttribute('data-text-size', size);
+      const row = section.getByRole('row').filter({ hasText: '多堂課衝突' });
+      await expect(row.getByRole('cell')).toHaveCount(4);
+      await expect(row).toContainText('98****32');
+      const button = row.getByRole('button', { name: '忽略' });
+      const bounds = await button.boundingBox();
+      expect(bounds.height).toBeGreaterThanOrEqual(44);
+      expect(bounds.x + bounds.width).toBeLessThanOrEqual(width + 1);
+      for (const td of await row.getByRole('cell').all()) {
+        expect(await td.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+      }
+      const a11y = await new AxeBuilder({ page }).include('[data-guide="attendance-pending-swipes"]').analyze();
+      expect(a11y.violations).toEqual([]);
+      await expect(section).toHaveScreenshot(`attendance-swipes-${width}.png`, { animations: 'disabled' });
+      page.once('dialog', dialog => dialog.dismiss());
+      await button.click();
+      expect(deletes).toEqual([]);
+      page.once('dialog', dialog => dialog.accept());
+      await button.click();
+      await expect(row).toHaveCount(0);
+      expect(deletes).toEqual([['DELETE', '/api/v1/pending-swipes/92']]);
+      await expect(section.getByText('AB****76')).toBeVisible();
+      const directorReads = reads;
+      await page.goto('/pilot-mount.html?page=attendance&role=teacher');
+      await expect(page.getByRole('region', { name: '學生點名' })).toBeVisible();
+      await expect(section).toHaveCount(0);
+      expect(reads).toBe(directorReads);
+    });
+  }
+
   test('empty state exposes the next action', async ({ page }) => {
     const diagnostics = await openAttendance(page, 'empty', viewports[0]);
     await expect(page.getByText('今日待點名堂次已全部完成', { exact: true })).toBeVisible();

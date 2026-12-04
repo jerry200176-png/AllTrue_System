@@ -560,6 +560,19 @@ const CURRICULUM_TEMPLATES = [
 
 const PAGES = [
   {
+    key: 'attendance-pending-swipes',
+    url: '/pilot-mount.html?page=attendance',
+    names: ['AB****76'],
+    rows: [],
+    touch: ['[data-guide="attendance-pending-swipes"] button'],
+    mock: async page => {
+      await installApiMocks(page, 'normal', 'attendance');
+      await page.route('**/api/v1/pending-swipes', route => route.fulfill({ json: { data: [
+        { id: 91, SwipeAt: '2026-09-14 09:00:00', RFID: 'ABCDEF76', Reason: 'unknown_rfid' },
+      ] } }));
+    },
+  },
+  {
     key: 'attendance-workspace-header',
     url: '/pilot-mount.html?page=attendance',
     names: ['出缺勤管理'],
