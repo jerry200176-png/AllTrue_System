@@ -152,6 +152,8 @@ for (const [width, height] of [[390, 844], [402, 874]]) {
       return route.fulfill({ status: 409, json: { current_status: 'acknowledged' } });
     });
     await page.goto('/pilot-mount.html?page=attendance&mode=long');
+    const pendingBadge = page.locator('.att-card [data-slot="status-badge"]').filter({ hasText: '待處理' });
+    await expect(pendingBadge).toHaveAttribute('data-tone', 'warning');
     const missing = page.getByRole('button', { name: '點此回報' });
     await missing.click();
     const dialog = page.getByRole('dialog');
@@ -268,6 +270,46 @@ for (const [width, height] of [[390, 844], [402, 874]]) {
     const target = { year_month: '2026-09', campus_id: campus };
     expect(campus).toBeGreaterThan(0);
     expect(writes).toEqual([target, { ...target, reason: '補登測試紀錄' }, { ...target, reason: '補登測試紀錄' }]);
+  });
+}
+
+for (const [width, height] of [[390, 844], [402, 874]]) {
+  test(`switching campus closes the old report and keeps the current lesson badge @${width}`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
+    const diagnostics = await installAttendanceMocks(page, 'long');
+    let finishFirstRead;
+    const firstRead = new Promise(resolve => { finishFirstRead = resolve; });
+    const campusOf = url => new URL(url).searchParams.get('branch_id');
+    await page.route('**/schedule-discrepancies/my?**', async route => {
+      if (campusOf(route.request().url()) === '1') {
+        await firstRead;
+        return route.fulfill({ json: { data: [] } });
+      }
+      return route.fulfill({ json: { data: [{ id: 53, class_session_id: longSession.id, status: 'resolved' }] } });
+    });
+    const reading = page.waitForRequest('**/schedule-discrepancies/my?**');
+    await page.goto('/pilot-mount.html?page=attendance&mode=switch-branch');
+    expect(campusOf((await reading).url())).toBe('1');
+    await page.getByRole('button', { name: '點此回報' }).click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByLabel('學生姓名').fill('第一分校測試學生');
+    await page.getByText('切換至分校二', { exact: true }).dispatchEvent('click');
+    await expect(dialog).toHaveCount(0);
+    const card = page.locator('.att-card').first();
+    const badge = card.locator('[data-slot="status-badge"]');
+    await expect(badge).toHaveText('已解決');
+    await expect(badge).toHaveAttribute('data-tone', 'success');
+    const finished = page.waitForEvent('requestfinished', req => req.url().includes('schedule-discrepancies/my?') && campusOf(req.url()) === '1');
+    finishFirstRead();
+    await finished;
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await card.getByRole('button', { name: '已回報', exact: true }).click();
+    await expect(dialog).toContainText('已解決');
+    await page.keyboard.press('Escape');
+    await expect(card.getByRole('button', { name: '已回報', exact: true })).toBeFocused();
+    await expectNoOverflow(page);
+    expect(diagnostics.mutations).toEqual([]);
   });
 }
 

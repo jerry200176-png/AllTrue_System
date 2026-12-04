@@ -285,14 +285,11 @@
                 <td class="att-time-range">{{ s.start_time }}–{{ s.end_time }}</td>
                 <td>
                   <span class="att-person-name">{{ s.student_name || '—' }}</span>
-                  <span
+                  <StatusBadge
                     v-if="getSessionDiscrepancy(s.class_session_id)"
-                    class="att-report-badge"
-                    :class="`att-report-badge-${getSessionDiscrepancy(s.class_session_id).status}`"
-                  >
-                    <span class="material-symbols-outlined" aria-hidden="true">flag</span>
-                    {{ discrepancyBadgeLabel(getSessionDiscrepancy(s.class_session_id)) }}
-                  </span>
+                    class="tw:ms-1 tw:align-middle"
+                    :tone="discrepancyTones[getSessionDiscrepancy(s.class_session_id).status] || 'neutral'"
+                  >{{ discrepancyBadgeLabel(getSessionDiscrepancy(s.class_session_id)) }}</StatusBadge>
                 </td>
                 <td>{{ s.subject_name || '—' }}</td>
                 <td>{{ s.teacher_name || '—' }}</td>
@@ -353,14 +350,11 @@
               <span class="tw:min-w-0 tw:flex-1">
                 <span class="att-card-student tw:block tw:text-tpl-body tw:font-semibold tw:wrap-anywhere">
                   {{ s.student_name || '—' }}
-                  <span
+                  <StatusBadge
                     v-if="getSessionDiscrepancy(s.class_session_id)"
-                    class="att-report-badge att-report-badge-mobile"
-                    :class="`att-report-badge-${getSessionDiscrepancy(s.class_session_id).status}`"
-                  >
-                    <span class="material-symbols-outlined" aria-hidden="true">flag</span>
-                    {{ discrepancyBadgeLabel(getSessionDiscrepancy(s.class_session_id)) }}
-                  </span>
+                    class="tw:ms-1 tw:align-middle"
+                    :tone="discrepancyTones[getSessionDiscrepancy(s.class_session_id).status] || 'neutral'"
+                  >{{ discrepancyBadgeLabel(getSessionDiscrepancy(s.class_session_id)) }}</StatusBadge>
                 </span>
                 <span class="tw:mt-1 tw:flex tw:flex-wrap tw:gap-x-2 tw:gap-y-1 tw:text-tpl-caption tw:text-tpl-secondary">
                   <span class="tw:font-semibold tw:tabular-nums">{{ s.start_time }}–{{ s.end_time }}</span>
@@ -2773,6 +2767,8 @@ const refreshAll = () => {
 // Map of class_session_id → most recent active/resolved discrepancy authored by this user.
 // Drives the "已回報" badge and the duplicate-guard behaviour on the report button.
 const discrepancyMap = ref({});
+const discrepancyTones = { pending: 'warning', resolved: 'success' };
+let discrepancyRequest = 0;
 const discrepancyModal = reactive({
   visible: false,
   mode: 'session',         // 'session' | 'missing'
@@ -2793,10 +2789,12 @@ function showDiscrepancyToast(text, tone = 'success') {
 }
 
 async function fetchMyDiscrepanciesMap() {
+  const request = ++discrepancyRequest;
   if (!isTeacher.value && !props.branchId) return;
   try {
     const branchId = props.branchId ? Number(props.branchId) : null;
     const resp = await fetchMyDiscrepancies({ branchId, perPage: 100 });
+    if (request !== discrepancyRequest) return;
     const rows = Array.isArray(resp?.data) ? resp.data : [];
     const map = {};
     rows.forEach((r) => {
@@ -2868,6 +2866,7 @@ function onDiscrepancySubmitted(result) {
 }
 
 function onDiscrepancyWithdrawn(result) {
+  discrepancyRequest++;
   const existing = discrepancyModal.existing;
   const sid = Number(result?.discrepancy?.class_session_id || existing?.class_session_id || 0);
   if (sid) {
@@ -2945,6 +2944,7 @@ function handleEsc(e) {
 }
 
 onBeforeUnmount(() => {
+  discrepancyRequest++;
   attendanceScope++;
   pendingRequest++;
   if (refreshTimer) clearInterval(refreshTimer);
@@ -2963,6 +2963,9 @@ watch([recordsDate, recordsMode, () => props.branchId, () => props.userRole], ()
 }, { flush: 'sync' });
 
 watch(() => props.branchId, () => {
+  closeDiscrepancyModal();
+  discrepancyMap.value = {};
+  discrepancyToast.visible = false;
   attendanceScope++;
   pendingSwipes.value = [];
   dismissSwipe.value = null;
@@ -3142,43 +3145,6 @@ watch(() => props.branchId, () => {
 </style>
 
 <style>
-/* ── Schedule-discrepancy UI ─────────────────────────────────── */
-.att-report-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  padding: 2px 8px;
-  font-size: 11px;
-  font-weight: 600;
-  border-radius: 999px;
-  margin-left: 6px;
-  vertical-align: middle;
-  border: 1px solid transparent;
-  white-space: nowrap;
-}
-.att-report-badge .material-symbols-outlined { font-size: 13px; }
-.att-report-badge-pending,
-.att-report-badge-acknowledged {
-  background: var(--ds-warning-wash);
-  color: var(--ds-warning);
-  border-color: var(--ds-hairline);
-}
-.att-report-badge-acknowledged {
-  background: var(--ds-canvas-soft);
-  color: var(--ds-primary-text);
-  border-color: var(--ds-hairline);
-}
-.att-report-badge-resolved {
-  background: var(--ds-success-wash);
-  color: var(--ds-success);
-  border-color: var(--ds-hairline);
-}
-.att-report-badge-mobile {
-  margin-left: 0;
-  margin-top: 4px;
-  display: inline-flex;
-}
-
 .att-missing-cta {
   display: flex;
   align-items: center;
