@@ -687,6 +687,7 @@
         </select>
       </div>
 
+      <p v-if="undoLeaveMessage" role="status">{{ undoLeaveMessage }}</p>
       <table :class="[dataTable.table, dataTable.stackTable, 'tw:w-full tw:border-collapse tw:wrap-anywhere']" aria-label="出缺勤紀錄">
         <thead :class="dataTable.stackHead">
           <tr>
@@ -742,6 +743,16 @@
                     aria-label="刪除此記錄" title="刪除此記錄"
                     @click="openDeleteDialog(record, $event.currentTarget)"
                   ><Trash2 aria-hidden="true" /></Button>
+                </template>
+                <template v-else-if="['leave', 'excused', 'leave_requested'].includes(record.Status)">
+                  <Button v-if="record.ClassSessionID && canUndoLeave" type="button" variant="outline" :class="control.row"
+                    :data-edit-status="record.id" :disabled="record._saving"
+                    @click="undoRecordLeave(record, $event.currentTarget)">取消請假</Button>
+                  <span v-else :data-edit-status="record.id" tabindex="-1">{{ !record.ClassSessionID ? '缺少堂次關聯，請聯絡主任核對紀錄' : '取消請假請洽主任' }}</span>
+                  <Button v-if="!record.ClassSessionID && isDirectorOrAdmin" variant="outline" :class="control.row"
+                    type="button" aria-label="刪除此記錄" title="刪除此記錄"
+                    @click="openDeleteDialog(record, $event.currentTarget)"><Trash2 aria-hidden="true" /></Button>
+                  <span v-if="record._editError" role="alert" class="tw:basis-full tw:text-start tw:text-[var(--ds-danger-text)]">{{ record._editError }}</span>
                 </template>
                 <!-- 一般記錄，未進入編輯 -->
                 <template v-else-if="!record._editing">
@@ -1258,6 +1269,8 @@ function showAttToast(text, tone = 'success') {
 const deleteDialog = reactive({ visible: false, record: null, reason: '', loading: false });
 
 const recordStatusFilter = ref(null);
+const undoLeaveMessage = ref('');
+const canUndoLeave = computed(() => ['director', 'admin', 'super_admin'].includes(props.userRole));
 let deleteTrigger;
 function restoreDeleteFocus(event) {
   event.preventDefault();
@@ -1934,7 +1947,7 @@ const recordsMode = ref('day');
 
 let recordsRequest = 0;
 const fetchRecords = async ({ background = false } = {}) => {
-  const editing = () => background && records.value.some(row => row._editing);
+  const editing = () => background && records.value.some(row => row._editing || row._saving);
   if (editing()) return;
   const request = ++recordsRequest;
   const scope = attendanceScope;
@@ -2417,6 +2430,44 @@ function onStatusConfirmClosed(event) {
   if (!source.record._saving) restoreStatusPosition(source);
 }
 
+async function undoRecordLeave(record, trigger) {
+  if (record._saving || !canUndoLeave.value || !record.ClassSessionID) return;
+  const source = { record, trigger, scope: statusEditOwner.value };
+  const owns = () => source.scope === statusEditOwner.value && records.value.includes(record);
+  statusFocusReturn = source;
+  undoLeaveMessage.value = '';
+  record._editError = '';
+  record._saving = true;
+  try {
+    const confirmed = await confirmOwnedLeave({
+      title: '取消這堂課的請假？',
+      message: [record.person_name, record.subject_name, formatRecordDate(record.SignInDT), formatTime(record.SignInDT)].filter(Boolean).join(' · ')
+        + '\n堂次將恢復為未上。若請假曾順延排課，系統會一併回復；後續堂次若已上課，會提示無法取消。',
+      confirmLabel: '確認取消請假',
+    });
+    if (!confirmed || !owns()) return;
+    const token = await getToken();
+    if (!owns()) return;
+    if (!token) throw new Error('工作階段已失效，請重新登入後再試。');
+    const res = await fetch('/api/v1/schedules/undo-leave-by-session', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, Accept: 'application/json' },
+      body: JSON.stringify({ class_session_id: record.ClassSessionID }),
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!owns()) return;
+    if (!res.ok) throw new Error(httpFailureMessage(res.status, json));
+    undoLeaveMessage.value = json.message || '已取消請假，堂次恢復為未上。';
+    await Promise.all([fetchRecords(), fetchPendingSessions(), fetchMakeupSessions()]);
+  } catch (error) {
+    if (owns()) record._editError = '取消請假失敗：' + (error?.message || '連線失敗');
+  } finally {
+    record._saving = false;
+    await nextTick();
+    if (document.activeElement === document.body || document.activeElement === trigger) restoreStatusPosition(source);
+  }
+}
+
 async function saveStatusFromRow(record, trigger) {
   const source = { record, trigger, scope: statusEditOwner.value };
   statusFocusReturn = source;
@@ -2877,7 +2928,8 @@ onBeforeUnmount(() => {
   document.removeEventListener('keydown', handleEsc);
 });
 
-watch([recordsDate, recordsMode], () => {
+watch([recordsDate, recordsMode, () => props.branchId, () => props.userRole], () => {
+  undoLeaveMessage.value = '';
   records.value = [];
   recordsRequest++;
   if (statusFocusReturn) {

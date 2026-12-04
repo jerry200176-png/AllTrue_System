@@ -963,10 +963,48 @@ test.describe('Attendance clarity — real Director workflow', () => {
       await expect(save).toBeFocused();
       await save.click();
       await dialog.getByRole('button', { name: '確認補請假' }).click();
-      await expect(edit).toBeFocused();
+      await expect(role === 'teacher' ? row.getByText('取消請假請洽主任') : row.getByRole('button', { name: '取消請假' })).toBeFocused();
       await expect(row).toContainText('請假');
       const payload = { class_session_id: 71, student_course_id: 81, session_date: '2026-09-14', reason: '出缺勤頁補請假' };
       expect(writes).toEqual([payload, payload]);
+      await expectNoOverflow(page);
+    });
+  }
+
+  for (const width of [390, 402]) {
+    test(`cancel a linked attendance leave from its record in portrait @${width}`, async ({ page }) => {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 874 });
+      await installAttendanceMocks(page, 'empty');
+      const record = { id: 42, person_name: '測試學生', Status: 'excused', status_label: '請假',
+        SignInDT: '2026-09-14 09:00:00', ClassSessionID: 71, record_source: 'manual' };
+      let active = true;
+      const writes = [];
+      await page.route('**/api/v1/attendance?**', route => route.fulfill({ json: { data: active ? [record] : [] } }));
+      await page.route('**/api/v1/schedules/undo-leave-by-session', route => {
+        writes.push(route.request().postDataJSON());
+        if (writes.length === 1) return route.fulfill({ status: 422, json: { message: '後續堂次已有上課紀錄' } });
+        active = false;
+        return route.fulfill({ json: { message: '已取消請假，請核對堂數。', warning: 'tail_missing' } });
+      });
+      await page.goto('/pilot-mount.html?page=attendance&role=director');
+      const section = page.getByRole('region', { name: '出缺勤紀錄' });
+      const undo = section.getByRole('button', { name: '取消請假' });
+      await undo.click();
+      const dialog = page.getByRole('alertdialog', { name: '取消這堂課的請假？' });
+      await expect(dialog).toContainText(record.person_name);
+      await expect(dialog.getByRole('button', { name: '取消', exact: true })).toBeFocused();
+      await dialog.getByRole('button', { name: '取消', exact: true }).click();
+      await expect(undo).toBeFocused();
+      expect(writes).toEqual([]);
+      await undo.click();
+      await dialog.getByRole('button', { name: '確認取消請假' }).click();
+      await expect(section.getByRole('alert')).toContainText('後續堂次已有上課紀錄');
+      await undo.click();
+      await dialog.getByRole('button', { name: '確認取消請假' }).click();
+      await expect(section.getByRole('status')).toContainText('請核對堂數');
+      await expect(undo).toHaveCount(0);
+      await expect(section.getByLabel('依出缺勤狀態篩選')).toBeFocused();
+      expect(writes).toEqual([{ class_session_id: 71 }, { class_session_id: 71 }]);
       await expectNoOverflow(page);
     });
   }
