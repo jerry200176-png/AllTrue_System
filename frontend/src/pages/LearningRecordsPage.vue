@@ -1405,7 +1405,7 @@
     </div>
 
     <!-- ===== Export Modal ===== -->
-    <LearningRecordExportModal v-if="showExportModal" :branch-id="branchId" @close="showExportModal = false" />
+    <LearningRecordExportModal v-if="showExportModal" :branch-id="branchId" :return-focus="exportTrigger" @close="showExportModal = false" />
 
     <!-- ===== Draft List Panel ===== -->
     <div v-if="showDraftPanel" class="modal-overlay lr-modal-overlay" @click.self="closeDraftPanel">
@@ -1517,7 +1517,7 @@
 
 <script setup>
 import { trackedFetch as fetch } from '../lib/loadingBar';
-import { ref, onMounted, onBeforeUnmount, reactive, computed, watch, nextTick } from 'vue';
+import { shallowRef, ref, onMounted, onBeforeUnmount, reactive, computed, watch, nextTick } from 'vue';
 import { safeHttpHref } from '../lib/safeHttpHref.js';
 import { deleteRecordConfirmText } from '../lib/learningRecordDeleteConfirm.js';
 import { isDirectorRole as roleIsDirector } from '../lib/roleCapabilities.js';
@@ -4963,7 +4963,11 @@ const ensurePastRecords = async () => {
 
 // ── Export ──
 const showExportModal = ref(false);
-const openExportModal = () => { showExportModal.value = true; };
+const exportTrigger = shallowRef(null);
+const openExportModal = (event) => {
+  exportTrigger.value = event.currentTarget;
+  showExportModal.value = true;
+};
 
 // ── Init ──
 onMounted(async () => {

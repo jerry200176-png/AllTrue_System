@@ -1,6 +1,7 @@
 // @ts-check
 import { test, expect } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
+import { readFile } from 'node:fs/promises';
 
 const viewports = [
   { name: '390', width: 390, height: 844 },
@@ -35,9 +36,10 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 402, height: 874 }
     await expect(page.getByText('目前沒有未完成的草稿')).toBeVisible();
     await page.getByRole('button', { name: '關閉草稿' }).click();
     await header.getByRole('button', { name: '匯出評量圖' }).click();
-    const exportDialog = page.locator('.lr-modal-overlay').filter({ hasText: '匯出學習評量圖' });
+    const exportDialog = page.getByRole('dialog', { name: '匯出學習評量圖' });
     await expect(exportDialog).toBeVisible();
     await exportDialog.getByRole('button', { name: '關閉' }).click();
+    await expect(header.getByRole('button', { name: '匯出評量圖' })).toBeFocused();
 
     const writeFromSchedule = header.getByRole('button', { name: '從課表填寫' });
     await expect(writeFromSchedule).toBeInViewport({ ratio: 1 });
@@ -53,6 +55,49 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 402, height: 874 }
     await expect(header.getByRole('button')).toHaveCount(0);
   });
 }
+
+test('learning export downloads a PNG after retrying in portrait', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.addInitScript(() => Object.defineProperty(navigator, 'standalone', { value: true }));
+  await openLearningPilot(page, viewports[0]);
+  let attempts = 0;
+  await page.route('**/api/v1/learning-records?**', route => {
+    const params = new URL(route.request().url()).searchParams;
+    if (params.get('per_page') !== '200' || params.get('start_date') !== '2026-10-04' || params.get('end_date') !== '2026-10-06') return route.fallback();
+    attempts += 1;
+    if (attempts === 1) return route.fulfill({ status: 500, json: { message: 'Synthetic export failure' } });
+    return route.fulfill({ json: { data: [{
+      student_id: 1, student_name: '測試學生甲', teacher_name: '測試老師',
+      Subject: '數學', SessionDate: '2026-10-05', StartTime: '12:00', Progress: '正確計算分數。',
+    }] } });
+  });
+
+  const openExport = page.getByRole('button', { name: '匯出評量圖' });
+  await openExport.click();
+  const dialog = page.getByRole('dialog', { name: '匯出學習評量圖' });
+  await dialog.getByLabel('開始日期').fill('2026-10-04');
+  const end = dialog.getByLabel('結束日期');
+  await end.fill('2026-10-06');
+  await end.blur();
+  const submit = dialog.getByRole('button', { name: '開始匯出' });
+  await submit.click();
+  await expect.poll(() => attempts).toBe(1);
+  await expect(dialog.getByRole('alert')).toContainText('查詢評量資料失敗');
+  await expect(dialog.getByLabel('開始日期')).toHaveValue('2026-10-04');
+  await expect(dialog.getByLabel('結束日期')).toHaveValue('2026-10-06');
+
+  const downloadReady = page.waitForEvent('download');
+  await submit.click();
+  const download = await downloadReady;
+  expect(download.suggestedFilename()).toMatch(/^評量報告_測試學生甲_2026-10-04[~_]2026-10-06\.png$/);
+  expect(await download.failure()).toBeNull();
+  const png = await readFile(await download.path());
+  expect(png.subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a');
+  await expect(dialog.getByRole('status')).toContainText('全部匯出完成');
+  expect(attempts).toBe(2);
+  await dialog.getByRole('button', { name: '完成', exact: true }).click();
+  await expect(openExport).toBeFocused();
+});
 
 // in-app #523 / GitHub #5114: real page, local synthetic API only.
 for (const viewport of viewports) {

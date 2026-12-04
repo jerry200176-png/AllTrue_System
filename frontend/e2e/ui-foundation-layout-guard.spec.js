@@ -559,6 +559,30 @@ const CURRICULUM_TEMPLATES = [
 ];
 
 const PAGES = [
+  {
+    key: 'learning-record-export',
+    url: '/pilot-mount.html?page=learning',
+    names: ['匯出學習評量圖', '開始日期', '結束日期'],
+    allNames: true,
+    rows: [],
+    touch: ['[role="dialog"] button', '[role="dialog"] input[type="date"]'],
+    mock: page => installApiMocks(page, 'normal', 'learning'),
+    setup: async page => {
+      await page.getByRole('button', { name: '匯出評量圖' }).click();
+      const dialog = page.getByRole('dialog', { name: '匯出學習評量圖' });
+      const size = await page.locator('html').getAttribute('data-text-size');
+      const body = { standard: '17px', medium: '18px', large: '19px' }[size];
+      for (const name of ['開始日期', '結束日期']) {
+        const field = dialog.getByLabel(name);
+        await expect(field).toHaveCSS('font-size', body);
+        await expect(field).toBeInViewport({ ratio: 1 });
+      }
+      for (const name of ['開始匯出', '關閉', '取消']) {
+        await expect(dialog.getByRole('button', { name, exact: true })).toBeInViewport({ ratio: 1 });
+      }
+      expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    },
+  },
   ...['director', 'teacher'].map(role => ({
     key: `learning-review-queue-${role}`,
     url: `/pilot-mount.html?page=learning&role=${role}`,
