@@ -6,6 +6,7 @@
         ref="inputEl"
         type="text"
         class="ss-input"
+        :class="{ 'ss-input-selected': selectedLabel && !isOpen && !disabled }"
         :placeholder="selectedLabel || placeholder"
         :value="searchQuery"
         :disabled="disabled"
@@ -17,9 +18,6 @@
         @keydown.escape="close"
       />
       <span class="ss-arrow">&#9662;</span>
-    </div>
-    <div v-if="modelValue && !isOpen && !disabled" class="ss-selected-display">
-      {{ selectedLabel }}
     </div>
     <div v-if="isOpen" class="ss-dropdown">
       <div v-if="filteredOptions.length === 0" class="ss-no-results">
@@ -194,20 +192,12 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', handleClickOutsi
   color: var(--ds-hairline);
 }
 
-.ss-selected-display {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  padding: 10px 32px 10px 12px;
-  font-size: 14px;
-  color: var(--text, var(--ds-ink));
-  line-height: 1.4;
-  pointer-events: none;
-  white-space: nowrap;
-  overflow: hidden;
+.ss-input-selected {
   text-overflow: ellipsis;
+}
+.ss-input-selected::placeholder {
+  color: var(--text, var(--ds-ink));
+  opacity: 1;
 }
 
 .ss-dropdown {

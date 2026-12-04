@@ -190,6 +190,56 @@ test.describe('Attendance clarity — real Director workflow', () => {
   });
 
   for (const [width, height] of [[390, 844], [402, 874], [1280, 900]]) {
+    test(`director can complete manual registration without rotating @${width}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      const diagnostics = await installAttendanceMocks(page, 'empty');
+      await page.route('**/api/v1/students?**', r => r.fulfill({ json: { data: [{ id: 21, name: '陳希安' }] } }));
+      const size = width < 768 ? 'large' : 'standard';
+      await page.addInitScript(size => localStorage.setItem('alltrue_text_size', size), size);
+      await page.goto('/pilot-mount.html?page=attendance');
+      await expect(page.locator('html')).toHaveAttribute('data-text-size', size);
+      const form = page.locator('[data-guide="attendance-manual"]');
+      await form.locator('summary').click();
+      const system = form.getByRole('tab', { name: '已排課程學生' });
+      await form.getByRole('button', { name: '補建並點名' }).click();
+      await expect(form.getByRole('status')).toHaveText('請選擇學生與課程');
+      await system.focus();
+      await system.press('End');
+      const external = form.getByRole('tabpanel', { name: '系統外人員' });
+      await expect(external).toBeVisible();
+      await external.locator('#att-man-student').fill('陳希安');
+      await external.getByText('陳希安（學生）', { exact: true }).click();
+      await expect(external.locator('#att-man-student')).toHaveAttribute('placeholder', '陳希安（學生）');
+      await expect(external.getByText('陳希安（學生）', { exact: true })).toHaveCount(0);
+      await external.getByLabel('日期').fill('2026-09-14');
+      await external.getByLabel('時間').fill('10:30');
+      await external.getByLabel('備註').fill('合成驗收');
+      await external.getByLabel('備註').blur();
+      await expect(external.getByLabel('狀態').locator('option:checked')).toHaveText('到班');
+      // Chromium can rasterize the native select's two glyphs differently between workers.
+      await expect(form).toHaveScreenshot(`attendance-manual-${width}.png`, { animations: 'disabled', maxDiffPixels: 160 });
+      for (const control of await form.locator('summary, button:visible, input:visible, select:visible').all()) {
+        const box = await control.boundingBox();
+        expect(box.height).toBeGreaterThanOrEqual(44);
+        expect(box.x).toBeGreaterThanOrEqual(0);
+        expect(box.x + box.width).toBeLessThanOrEqual(width + 1);
+      }
+      const a11y = await new AxeBuilder({ page }).include('[data-guide="attendance-manual"]').analyze();
+      expect(a11y.violations).toEqual([]);
+      expect(diagnostics.mutations).toEqual([]);
+      await external.getByLabel('狀態').selectOption('late');
+      await external.getByRole('button', { name: '登記', exact: true }).click();
+      await expect(form.getByRole('status')).toContainText('已登記');
+      expect(diagnostics.mutations).toEqual([{ path: '/api/v1/attendance', method: 'POST', body: {
+        PersonType: 'student', PersonID: 21, SignInDT: '2026-09-14 10:30:00', Status: 'late', Memo: '合成驗收',
+      } }]);
+      await page.goto('/pilot-mount.html?page=attendance&role=teacher');
+      await expect(page.getByRole('region', { name: '學生點名' })).toBeVisible();
+      await expect(form).toHaveCount(0);
+    });
+  }
+
+  for (const [width, height] of [[390, 844], [402, 874], [1280, 900]]) {
     test(`individual attendance actions remain reachable at large text @${width}`, async ({ page }) => {
       await page.addInitScript(() => {
         localStorage.setItem('alltrue_text_size', 'large');
