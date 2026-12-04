@@ -1071,6 +1071,8 @@ test.describe('UI foundation — real Vue page evidence', () => {
           const dates = page.getByRole('group', { name: '選擇課表日期' });
           const today = dates.locator('[aria-current="date"]');
           await expect(today).toHaveAttribute('aria-pressed', 'true');
+          // The strip is also saved as evidence, so an intended look change can refresh the baseline from the CI artifact.
+          await dates.screenshot({ path: path.join(outDir, `calendar-days-strip-${vp.name}.png`) });
           await expect(dates).toHaveScreenshot(`calendar-days-${vp.name}.png`, { maxDiffPixelRatio: 0.001 });
           const nextDay = dates.getByRole('button', { name: /9\/16/ });
           await nextDay.focus();

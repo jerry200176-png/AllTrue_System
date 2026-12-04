@@ -212,6 +212,13 @@
 | POST | `api/v1/bugs/{id}/reporter-verify` | `BugReportController@reporterVerify` | role+campus |
 | POST | `api/v1/bugs/{id}/status` | `BugReportController@updateStatus` | role+campus |
 
+## /api/v1/calendar
+
+| Method | URI | Action | Auth |
+|--------|-----|--------|------|
+| GET | `api/v1/calendar/teacher-colors` | `TeacherColorController@index` | role |
+| PUT | `api/v1/calendar/teacher-colors/{teacherId}` | `TeacherColorController@update` | role |
+
 ## /api/v1/campuses
 
 | Method | URI | Action | Auth |

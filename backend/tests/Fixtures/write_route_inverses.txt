@@ -89,6 +89,7 @@ POST api/v1/bugs/mark-inbox-seen
 POST api/v1/bugs/{id}/comments
 POST api/v1/bugs/{id}/reporter-verify
 POST api/v1/bugs/{id}/status
+PUT api/v1/calendar/teacher-colors/{teacherId} => PUT api/v1/calendar/teacher-colors/{teacherId}
 POST api/v1/chat/threads/dm
 POST api/v1/chat/threads/group
 POST api/v1/chat/threads/{threadId}/attachments

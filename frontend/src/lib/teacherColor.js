@@ -1,4 +1,5 @@
 // SmartCalendar 教師配色（#740 Step 3 — 自 SmartCalendar.vue 剝離）。
+import { reactive } from 'vue';
 
 // Teacher colors
 // in-app #624: the colour is a pure function of the teacher id. It used to follow the order teachers were
@@ -17,25 +18,41 @@ const paletteIndex = (teacherId) => {
   for (const ch of String(teacherId)) h = (h * 31 + ch.codePointAt(0)) % palette.length;
   return h;
 };
+// Founder 2026-12-04: a director can pick a teacher's colour. The saved choices win over the automatic colour.
+export const TEACHER_COLOR_CHOICES = palette;
+const chosen = reactive({});
+export const setTeacherColorChoices = colors => {
+  for (const k in chosen) delete chosen[k];
+  Object.assign(chosen, colors || {});
+};
 export const getTeacherColor = (teacherId) => {
   if (!teacherId) return '#90A4AE';
+  if (chosen[teacherId]) return chosen[teacherId];
   if (!teacherColorMap[teacherId]) teacherColorMap[teacherId] = palette[paletteIndex(teacherId)];
   return teacherColorMap[teacherId];
 };
 
-// Precompute the higher-contrast black or white foreground for each solid teacher colour.
-const textColors = new Map([...palette, '#90A4AE'].map(background => {
+// The higher-contrast black or white foreground for a solid colour.
+const onColor = background => {
   const [r, g, b] = background.slice(1).match(/../g).map(hex => {
     const channel = parseInt(hex, 16) / 255;
     return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
   });
   const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-  return [background, (luminance + 0.05) / 0.05 >= 1.05 / (luminance + 0.05) ? '#000' : '#fff'];
-}));
+  return (luminance + 0.05) / 0.05 >= 1.05 / (luminance + 0.05) ? '#000' : '#fff';
+};
 
+/** Black or white, whichever reads better on the solid teacher colour (the avatar square and the legend dot). */
+export const getTeacherOnColor = teacherId => onColor(getTeacherColor(teacherId));
+
+// Founder 2026-12-04: a lesson card is a pale wash of the teacher colour with a solid bar on its left edge, and dark
+// text. The solid fill needed black text on the light colours, which read as heavy; the wash reads on all of them.
+const CARD_INK = '#0f172a';
+const wash = hex => '#' + hex.slice(1).match(/../g)
+  .map(h => Math.round(255 - (255 - parseInt(h, 16)) * 0.2).toString(16).padStart(2, '0')).join('');
 export const getTeacherCardColors = teacherId => {
-  const background = getTeacherColor(teacherId);
-  return { background, color: textColors.get(background) };
+  const accent = getTeacherColor(teacherId);
+  return { background: wash(accent), color: CARD_INK, borderLeft: `4px solid ${accent}` };
 };
 
 /** 僅供單元測試重置 memo 快取，正式程式碼請勿呼叫。 */

@@ -9,24 +9,27 @@ defineEmits(['select']);
 </script>
 
 <template>
-  <div class="day-tabs-bar tw:flex tw:gap-1 tw:overflow-x-auto tw:p-1" role="group" aria-label="選擇課表日期">
+  <!-- Founder 2026-12-04: two quiet lines per day and no box around each; the only filled tab is the day on screen. -->
+  <div class="day-tabs-bar tw:flex tw:gap-1 tw:overflow-x-auto tw:px-2 tw:py-1" role="group" aria-label="選擇課表日期">
     <Button
       v-for="(tab, idx) in tabs"
       :key="idx"
       type="button"
-      :variant="activeIdx === idx ? 'default' : 'outline'"
+      :variant="activeIdx === idx ? 'default' : 'ghost'"
       :aria-pressed="activeIdx === idx"
       :aria-current="tab.isToday ? 'date' : undefined"
-      class="day-tab tw:h-auto tw:min-h-12 tw:min-w-11 tw:flex-col tw:justify-start tw:gap-0 tw:rounded-md tw:px-1 tw:py-1 tw:sm:min-w-20"
+      class="day-tab tw:h-auto tw:min-h-11 tw:min-w-11 tw:flex-col tw:justify-center tw:gap-0 tw:rounded-lg tw:px-2 tw:py-1 tw:sm:min-w-20"
       :class="{ active: activeIdx === idx, 'day-tab-today': tab.isToday }"
       @click="$emit('select', idx)"
     >
       <span class="day-tab-name tw:text-tpl-caption tw:font-semibold">
-        <span v-if="tab.isToday" class="day-tab-today-pill">今天</span>
+        <span v-if="tab.isToday" class="day-tab-today-pill" :class="activeIdx === idx ? '' : 'tw:text-primary'">今天</span>
         <template v-else>{{ tab.name }}</template>
       </span>
-      <span class="day-tab-date tw:text-tpl-caption tw:tabular-nums">{{ tab.dateLabel }}</span>
-      <span v-if="tab.count > 0" class="day-tab-badge tw:text-tpl-caption tw:tabular-nums">{{ tab.count }} 堂</span>
+      <span class="tw:flex tw:items-baseline tw:gap-1 tw:text-tpl-caption tw:font-normal tw:tabular-nums" :class="activeIdx === idx ? '' : 'tw:text-muted-foreground'">
+        <span class="day-tab-date">{{ tab.dateLabel }}</span>
+        <span v-if="tab.count > 0" class="day-tab-badge tw:hidden tw:sm:inline">{{ tab.count }} 堂</span>
+      </span>
       <span v-if="tab.isToday" class="tw:sr-only">{{ tab.name }}</span>
     </Button>
   </div>

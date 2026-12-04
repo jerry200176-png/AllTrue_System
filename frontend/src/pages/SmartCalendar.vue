@@ -212,7 +212,9 @@
                 :name="teacher.username"
                 :room="teacher.roomLabel"
                 :color="getTeacherColor(teacher.id)"
-                :text-color="getTeacherCardColors(teacher.id).color"
+                :text-color="getTeacherOnColor(teacher.id)"
+                :editable="isDirectorRole(props.userRole)"
+                @pick="saveTeacherColor(teacher.alias_ids?.length ? teacher.alias_ids : [teacher.id], $event)"
                 :compact="isTeacherGridCompact"
               />
               <div v-for="h in hours" :key="h" class="slot"
@@ -334,7 +336,7 @@
                   <!-- #740 Step 5：課程卡內容剝離為 presentational 元件（週檢視，含老師標籤） -->
                   <CourseBlockContent
                     :course="course"
-                    :badges="{ rollCall: rollCallBadge(course, getDisplayDateFull(idx + 1)), evalMissing: evalBadge(course, getDisplayDateFull(idx + 1)), teacherTag: !isTeacher && weekViewTeacherIds.length !== 1 ? { name: course.teacher_name, color: getTeacherColor(course.teacher_id) } : null }"
+                    :badges="{ rollCall: rollCallBadge(course, getDisplayDateFull(idx + 1)), evalMissing: evalBadge(course, getDisplayDateFull(idx + 1)), teacherTag: !isTeacher && weekViewTeacherIds.length !== 1 ? { name: course.teacher_name, color: getTeacherColor(course.teacher_id), textColor: getTeacherOnColor(course.teacher_id) } : null }"
                     :layout="{ compact: false, splitSlot: getCoursesForWeekCell(idx + 1, h).length > 1, splitCount: getCoursesForWeekCell(idx + 1, h).length, firstBadge: null }"
                   />
                 </div>
@@ -686,7 +688,7 @@ import {
 } from '../lib/calendarFormat.js';
 import { resolveCalendarDropAction } from '../lib/calendarDropRouting.js';
 // #740 Step 3：教師配色（有狀態 memo）
-import { getTeacherCardColors, getTeacherColor } from '../lib/teacherColor.js';
+import { getTeacherCardColors, getTeacherColor, getTeacherOnColor, setTeacherColorChoices } from '../lib/teacherColor.js';
 import { calendarViewLabel, formatCalendarRange, dayViewScrollTop } from '../lib/calendarViewDisplay.js';
 import { useCalendarDataLoad } from '../composables/calendar/useCalendarDataLoad.js';
 import { useCalendarLeaveExtra } from '../composables/calendar/useCalendarLeaveExtra.js';
@@ -738,6 +740,21 @@ const getToken = async () => {
   const { data: { session } } = await supabase.auth.getSession();
   return session?.access_token || null;
 };
+
+// Founder 2026-12-04: teacher colours a director picked. A failed load or save keeps what is on screen.
+const teacherColorRequest = async (path = '', init = {}) => {
+  try {
+    const res = await trackedFetch(`/api/v1/calendar/teacher-colors${path}`, {
+      ...init, headers: { Authorization: `Bearer ${await getToken()}`, Accept: 'application/json', 'Content-Type': 'application/json' },
+    });
+    if (res.ok) setTeacherColorChoices((await res.json()).colors);
+  } catch { /* keep the colours on screen */ }
+};
+// One person can have several accounts merged into one column: the choice is saved for each of them.
+const saveTeacherColor = async (teacherIds, color) => {
+  for (const id of teacherIds) await teacherColorRequest(`/${id}`, { method: 'PUT', body: JSON.stringify({ color }) });
+};
+onMounted(() => teacherColorRequest());
 
 // 檢視月份（可切換到其他月）
 const now = new Date();
@@ -3480,7 +3497,7 @@ onUnmounted(removeContextMenuListeners);
   cursor: pointer;
   overflow: hidden;
   z-index: 2;
-  box-shadow: 0 1px 4px rgba(0,0,0,0.15);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
   transition: transform 0.12s, box-shadow 0.12s;
   display: flex;
   flex-direction: column;
