@@ -10,5 +10,7 @@ updates:
     items:
       - category: improved
         text: 較長的科目和備註會自動換行，可直向閱讀，也會跟著系統內的字級設定放大。
+      - category: improved
+        text: 手機待點名清單可點學生姓名或科目來勾選，再點一次即可取消勾選。
     source_refs:
       - "changelog:2026-12-04:attendance-marked-status"

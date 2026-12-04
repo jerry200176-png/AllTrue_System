@@ -1637,6 +1637,32 @@ test.describe('Attendance clarity — real Director workflow', () => {
     expect(diagnostics.failedRequests).toEqual([]);
   });
 
+  for (const [width, height] of [[390, 844], [402, 874]]) {
+    test(`pending lesson header wraps long subjects and selects by name @${width}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
+      const diagnostics = await installAttendanceMocks(page, 'empty');
+      const subject = 'InternationalMathematicsProgramme'.repeat(3);
+      await page.route('**/api/v1/class-sessions?**', route => route.fulfill({
+        json: { data: [{ ...longSession, subject_name: subject }] },
+      }));
+      await page.goto('/pilot-mount.html?page=attendance');
+      const card = page.locator('.att-card').first();
+      const header = card.locator('label').first();
+      expect((await header.boundingBox()).height).toBeGreaterThanOrEqual(44);
+      const course = header.getByText(subject, { exact: true });
+      await expect(course).toBeVisible();
+      expect(await course.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+      await header.getByText(longSession.student_name, { exact: true }).click();
+      await expect(header.getByRole('checkbox')).toBeChecked();
+      await expect(page.locator('.att-sticky-batch')).toContainText('已選 1 堂');
+      await course.click();
+      await expect(header.getByRole('checkbox')).not.toBeChecked();
+      await expectNoOverflow(page);
+      expect(diagnostics.mutations).toEqual([]);
+    });
+  }
+
   test('long Chinese content remains readable on mobile', async ({ page }) => {
     const diagnostics = await openAttendance(page, 'long', viewports[0]);
     await expect(page.locator('.att-card-student').filter({ hasText: longSession.student_name })).toBeVisible();

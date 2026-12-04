@@ -336,22 +336,22 @@
         </div>
 
         <!-- Mobile cards (hidden on desktop) -->
-        <div class="att-mobile-only att-cards" :style="selection.count > 0 ? { paddingBottom: '72px' } : {}">
+        <div class="att-mobile-only att-cards tw:flex-col tw:gap-3" :class="{ 'tw:pb-20': selection.count > 0 }">
           <div
             v-for="s in pendingSessions" :key="'m-' + s.class_session_id"
-            class="att-card"
-            :class="{ 'att-card-selected': selection.has(s.class_session_id) }"
+            class="att-card tw:min-w-0 tw:rounded-lg tw:border tw:p-3"
+            :class="selection.has(s.class_session_id) ? 'tw:border-primary tw:bg-primary/5' : 'tw:border-border tw:bg-card'"
           >
-            <div class="att-card-top">
+            <label class="tw:flex tw:min-h-11 tw:cursor-pointer tw:items-start tw:gap-3">
               <input
                 type="checkbox"
                 :checked="selection.has(s.class_session_id)"
                 :aria-label="'選取' + (s.student_name || '未命名學生') + ' ' + s.start_time + '–' + s.end_time + (s.subject_name ? ' ' + s.subject_name : '') + ' 的點名堂次'"
                 @change="selection.toggle(s.class_session_id)"
-                class="att-card-check"
+                class="tw:mt-1 tw:size-5 tw:shrink-0 tw:accent-primary"
               />
-              <div class="att-card-info">
-                <div class="att-card-student">
+              <span class="tw:min-w-0 tw:flex-1">
+                <span class="att-card-student tw:block tw:text-tpl-body tw:font-semibold tw:wrap-anywhere">
                   {{ s.student_name || '—' }}
                   <span
                     v-if="getSessionDiscrepancy(s.class_session_id)"
@@ -361,14 +361,14 @@
                     <span class="material-symbols-outlined" aria-hidden="true">flag</span>
                     {{ discrepancyBadgeLabel(getSessionDiscrepancy(s.class_session_id)) }}
                   </span>
-                </div>
-                <div class="att-card-meta">
-                  <span class="att-card-time">{{ s.start_time }}–{{ s.end_time }}</span>
-                  <span class="att-card-subject">{{ s.subject_name || '—' }}</span>
-                  <span v-if="s.teacher_name" class="att-card-teacher">{{ s.teacher_name }}</span>
-                </div>
-              </div>
-            </div>
+                </span>
+                <span class="tw:mt-1 tw:flex tw:flex-wrap tw:gap-x-2 tw:gap-y-1 tw:text-tpl-caption tw:text-tpl-secondary">
+                  <span class="tw:font-semibold tw:tabular-nums">{{ s.start_time }}–{{ s.end_time }}</span>
+                  <span class="tw:min-w-0 tw:wrap-anywhere">{{ s.subject_name || '—' }}</span>
+                  <span v-if="s.teacher_name" class="tw:min-w-0 tw:wrap-anywhere">{{ s.teacher_name }}</span>
+                </span>
+              </span>
+            </label>
             <div class="tw:mt-3 tw:grid tw:gap-2">
               <div role="group" :aria-label="(s.student_name || '學生') + '點名狀態'" class="tw:grid tw:grid-cols-4 tw:gap-2">
                 <Button
@@ -3037,20 +3037,6 @@ watch(() => props.branchId, () => {
 .att-row-selected { background: rgba(232,121,36,0.04); }
 .att-row-selected td { background: transparent; }
 
-/* Mobile card layout */
-.att-cards { display: flex; flex-direction: column; gap: 10px; }
-.att-card {
-  border: 1.5px solid var(--border, rgba(148,163,184,0.2)); border-radius: 12px;
-  padding: 14px; background: var(--ds-canvas); transition: border-color 0.15s;
-}
-.att-card-selected { border-color: var(--primary); background: var(--primary-bg, rgba(232,121,36,0.04)); }
-.att-card-top { display: flex; align-items: flex-start; gap: 10px; }
-.att-card-check { width: 18px; height: 18px; margin-top: 2px; accent-color: var(--primary); flex-shrink: 0; }
-.att-card-info { flex: 1; min-width: 0; }
-.att-card-student { font-size: 15px; font-weight: 700; color: var(--text); }
-.att-card-meta { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; font-size: 13px; color: var(--text-light); }
-.att-card-time { font-weight: 600; }
-
 /* Sticky batch bar (mobile) */
 .att-sticky-batch {
   position: fixed; bottom: calc(56px + env(safe-area-inset-bottom, 0px)); left: 0; right: 0; z-index: 50;
@@ -3098,7 +3084,6 @@ watch(() => props.branchId, () => {
 
 @media (max-width: 480px) {
   .att-checkin-card { padding: 16px; }
-  .att-card { padding: 12px; }
 }
 
 /* ── Missing CTA actions ─────────────────────────────────────── */
