@@ -1333,8 +1333,6 @@ test.describe('Attendance clarity — real Director workflow', () => {
 
   for (const [width, height] of [[390, 844], [402, 874], [1280, 900]]) {
     test(`unrecognized swipes keep masked identifiers and can be dismissed in portrait @${width}`, async ({ page }) => {
-      // Keep this pixel baseline on the system fallback when the external font CDN is intermittent.
-      await page.route('https://fonts.googleapis.com/**', route => route.fulfill({ contentType: 'text/css', body: '' }));
       await page.setViewportSize({ width, height });
       await installAttendanceMocks(page, 'empty');
       const size = width < 768 ? 'large' : 'standard';
@@ -1374,8 +1372,8 @@ test.describe('Attendance clarity — real Director workflow', () => {
       expect(a11y.violations).toEqual([]);
       await expect(section).toHaveScreenshot(`attendance-swipes-${width}.png`, {
         animations: 'disabled',
-        // Chromium varies at glyph edges in the phone heading/reason (5 pixels) and desktop header (7).
-        maxDiffPixels: width === 1280 ? 7 : 5,
+        // Two desktop header glyphs vary by seven edge pixels across Chromium runs.
+        maxDiffPixels: width === 1280 ? 7 : 0,
       });
       await button.click();
       const dialog = page.getByRole('alertdialog', { name: '忽略這筆刷卡紀錄？' });
