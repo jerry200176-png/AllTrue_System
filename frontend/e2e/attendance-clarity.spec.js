@@ -992,6 +992,12 @@ test.describe('Attendance clarity — real Director workflow', () => {
       await undo.click();
       const dialog = page.getByRole('alertdialog', { name: '取消這堂課的請假？' });
       await expect(dialog).toContainText(record.person_name);
+      for (const [size, font] of [['standard', '17px'], ['medium', '18px'], ['large', '19px']]) {
+        await page.locator('html').evaluate((root, size) => root.dataset.textSize = size, size);
+        await expect(dialog.getByTestId('confirm-dialog-message')).toHaveCSS('font-size', font);
+        await expect(dialog.getByRole('button', { name: '確認取消請假' })).toHaveCSS('font-size', font);
+        expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+      }
       await expect(dialog.getByRole('button', { name: '取消', exact: true })).toBeFocused();
       await dialog.getByRole('button', { name: '取消', exact: true }).click();
       await expect(undo).toBeFocused();

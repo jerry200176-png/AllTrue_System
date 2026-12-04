@@ -22,15 +22,15 @@ const emit = defineEmits(['update:open', 'confirm', 'closeAutoFocus']);
   <AlertDialog :open="open" @update:open="emit('update:open', $event)">
     <AlertDialogContent @close-auto-focus="emit('closeAutoFocus', $event)" class="tw:max-h-[calc(100dvh-2rem)] tw:auto-rows-max tw:overflow-y-auto">
       <AlertDialogHeader>
-        <AlertDialogTitle>{{ title }}</AlertDialogTitle>
-        <AlertDialogDescription class="tw:min-w-0 tw:whitespace-pre-line tw:[overflow-wrap:anywhere]" data-testid="confirm-dialog-message">{{ description }}</AlertDialogDescription>
+        <AlertDialogTitle class="tw:text-tpl-unit">{{ title }}</AlertDialogTitle>
+        <AlertDialogDescription class="tw:min-w-0 tw:text-tpl-body tw:whitespace-pre-line tw:[overflow-wrap:anywhere]" data-testid="confirm-dialog-message">{{ description }}</AlertDialogDescription>
       </AlertDialogHeader>
       <slot />
       <AlertDialogFooter>
-        <AlertDialogCancel data-testid="confirm-dialog-cancel" class="tw:min-h-11" :disabled="loading">{{ cancelLabel }}</AlertDialogCancel>
+        <AlertDialogCancel data-testid="confirm-dialog-cancel" class="tw:min-h-11 tw:h-auto tw:text-tpl-body tw:whitespace-normal" :disabled="loading">{{ cancelLabel }}</AlertDialogCancel>
         <AlertDialogAction
           data-testid="confirm-dialog-confirm"
-          class="tw:min-h-11"
+          class="tw:min-h-11 tw:h-auto tw:text-tpl-body tw:whitespace-normal"
           :variant="destructive ? 'destructive' : 'default'"
           :disabled="loading"
           :aria-busy="loading || undefined"
