@@ -1200,7 +1200,7 @@ class AttendanceController extends Controller
                             if ($lr->Status === 'approved' && $lr->TeacherID) {
                                 // approve() counted this lesson for the teacher; re-marking restores the evaluation as
                                 // pending and a new approval counts it again.
-                                User::where('id', $lr->TeacherID)->where('TeachingSessionCount', '>', 0)->decrement('TeachingSessionCount');
+                                \App\Models\User::where('id', $lr->TeacherID)->where('TeachingSessionCount', '>', 0)->decrement('TeachingSessionCount');
                             }
                             $lr->VoidedAt = now();
                             $lr->VoidedByUserID = $authUser?->id;
