@@ -406,6 +406,37 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 402, height: 874 }
   }
 }
 
+test('teacher can read and copy an approved assessment in portrait', async ({ page }) => {
+  const writes = [];
+  page.on('request', request => {
+    if (request.method() !== 'GET' && new URL(request.url()).pathname.startsWith('/api/v1/learning-records')) writes.push(request.method());
+  });
+  await openLearningPilot(page, { width: 402, height: 874 }, 'teacher', async page => {
+    await page.route('**/api/v1/learning-records?**', route => route.fulfill({ json: { data: [{
+      id: 502, ClassSessionID: 901, StudentClassID: 201, StudentID: 401, TeacherID: 9001, Subject: '英文',
+      SessionDate: '2026-12-02', StartTime: '09:00', EndTime: '10:00', Status: 'approved', Progress: '完成閱讀理解練習。',
+    }], total: 1, current_page: 1, last_page: 1, status_counts: { approved: 1 } } }));
+  });
+  await page.getByRole('tab', { name: /^已核准/ }).click();
+  await page.getByRole('button', { name: '檢視評量', exact: true }).click();
+  const editor = page.getByRole('dialog', { name: '檢視評量' });
+  const progress = editor.getByRole('textbox', { name: '授課進度', exact: true });
+  await expect(progress).toHaveValue('完成閱讀理解練習。');
+  await expect(progress).toHaveJSProperty('readOnly', true);
+  await expect(progress).toBeEnabled();
+  await expect(progress).toHaveCSS('opacity', '1');
+  await progress.selectText();
+  expect(await progress.evaluate(el => el.value.slice(el.selectionStart, el.selectionEnd))).toBe('完成閱讀理解練習。');
+  await expect(editor.getByRole('button', { name: '儲存變更', exact: true })).toHaveCount(0);
+  await editor.locator('form').evaluate(form => form.requestSubmit());
+  await expect(editor).toBeVisible();
+  expect(writes).toEqual([]);
+  const download = editor.getByRole('button', { name: '下載圖檔', exact: true });
+  const box = await download.boundingBox();
+  expect(box.width).toBeGreaterThanOrEqual(44);
+  expect(box.height).toBeGreaterThanOrEqual(44);
+});
+
 // in-app #523 / GitHub #5114: real page, local synthetic API only.
 for (const viewport of viewports) {
   test(`approval rollback preserves editor inputs @${viewport.name}`, async ({ page }) => {

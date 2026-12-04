@@ -979,10 +979,11 @@
               type="button"
               class="lr-download-btn"
               :disabled="downloadingPng"
+              :aria-label="downloadingPng ? '下載中' : '下載圖檔'"
               @click="downloadSingleRecord"
               title="下載圖檔"
             >
-              <span class="material-symbols-outlined">download</span>
+              <span class="material-symbols-outlined" aria-hidden="true">download</span>
               <span class="lr-download-label">{{ downloadingPng ? '下載中…' : '下載圖檔' }}</span>
             </button>
             <Button ref="scheduleEditorClose" type="button" variant="ghost" class="lr-modal-close tw:size-11 tw:p-0" aria-label="關閉評量" @click="closeModal()">
@@ -1150,7 +1151,7 @@
                 v-model="form.QuizScore"
                 :class="editorTextField"
                 type="text"
-                :disabled="isReadOnly"
+                :readonly="isReadOnly"
                 maxlength="32"
                 :aria-describedby="isReadOnly ? undefined : 'lr-editor-quiz-hint'"
               />
@@ -1158,7 +1159,7 @@
             </div>
             <div class="form-group">
               <label for="lr-editor-progress">授課進度</label>
-              <Textarea id="lr-editor-progress" v-model="form.Progress" :class="editorTextField" rows="3" :disabled="isReadOnly" placeholder="紀錄本次上課內容..." />
+              <Textarea id="lr-editor-progress" v-model="form.Progress" :class="editorTextField" rows="3" :readonly="isReadOnly" placeholder="紀錄本次上課內容..." />
               <div v-if="!isReadOnly" class="lr-phrase-row lr-phrase-row--hscroll">
                 <Button v-for="p in templatePhrases.Progress" :key="p" class="lr-phrase-btn tw:h-auto tw:whitespace-normal tw:text-[length:var(--tpl-text-caption)]" variant="outline" type="button" @click="insertPhrase('Progress', p)">{{ p }}</Button>
               </div>
@@ -1166,14 +1167,14 @@
             <LessonPlanUnits ref="planUnitsRef" :class-session-id="form.ClassSessionID" :disabled="isReadOnly" :restore-ids="draftPlanUnitIds" @change="saveDraftThrottled" />
             <div class="form-group">
               <label for="lr-editor-next-homework">本次作業範圍</label>
-              <Textarea id="lr-editor-next-homework" v-model="form.NextHomework" :class="editorTextField" rows="2" :disabled="isReadOnly" placeholder="指定本次作業範圍..." />
+              <Textarea id="lr-editor-next-homework" v-model="form.NextHomework" :class="editorTextField" rows="2" :readonly="isReadOnly" placeholder="指定本次作業範圍..." />
               <div v-if="!isReadOnly" class="lr-phrase-row lr-phrase-row--hscroll">
                 <Button v-for="p in templatePhrases.NextHomework" :key="p" class="lr-phrase-btn tw:h-auto tw:whitespace-normal tw:text-[length:var(--tpl-text-caption)]" variant="outline" type="button" @click="insertPhrase('NextHomework', p)">{{ p }}</Button>
               </div>
             </div>
             <div class="form-group">
               <label for="lr-editor-next-quiz">下次週考範圍</label>
-              <Textarea id="lr-editor-next-quiz" v-model="form.NextWeekTestScope" :class="editorTextField" rows="2" :disabled="isReadOnly" placeholder="指定下次週考範圍..." />
+              <Textarea id="lr-editor-next-quiz" v-model="form.NextWeekTestScope" :class="editorTextField" rows="2" :readonly="isReadOnly" placeholder="指定下次週考範圍..." />
               <div v-if="!isReadOnly" class="lr-phrase-row lr-phrase-row--hscroll">
                 <Button v-for="p in templatePhrases.NextWeekTestScope" :key="p" class="lr-phrase-btn tw:h-auto tw:whitespace-normal tw:text-[length:var(--tpl-text-caption)]" variant="outline" type="button" @click="insertPhrase('NextWeekTestScope', p)">{{ p }}</Button>
               </div>
@@ -1202,7 +1203,7 @@
             </div>
             <div class="form-group">
               <label for="lr-editor-comment">學習進度與家長溝通</label>
-              <Textarea id="lr-editor-comment" v-model="form.Comment" :class="editorTextField" rows="4" :disabled="isReadOnly" placeholder="綜合評語與聯絡事項..." />
+              <Textarea id="lr-editor-comment" v-model="form.Comment" :class="editorTextField" rows="4" :readonly="isReadOnly" placeholder="綜合評語與聯絡事項..." />
               <div v-if="!isReadOnly" class="lr-phrase-row lr-phrase-row--hscroll lr-phrase-row--comment">
                 <Button v-for="p in visibleCommentPhrases" :key="p" class="lr-phrase-btn tw:h-auto tw:whitespace-normal tw:text-[length:var(--tpl-text-caption)]" variant="outline" type="button" @click="insertPhrase('Comment', p)">{{ p }}</Button>
                 <Button
@@ -3974,6 +3975,7 @@ const submitForm = async () => {
     alert(timeLockMessage.value);
     return;
   }
+  if (isReadOnly.value) return;
   if (isTeacher.value && Number(form.ClassSessionID || 0) <= 0) {
     alert('請從課表點選該堂課進入評量，系統會自動帶入並鎖定上課時間。');
     return;
@@ -6694,6 +6696,9 @@ tr.lr-row-unread { background: var(--ds-warning-wash); }
 .lr-download-btn {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
   gap: 4px;
   padding: 6px 14px;
   border: 1px solid var(--border);
