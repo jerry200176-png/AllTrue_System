@@ -1193,16 +1193,15 @@ class AttendanceController extends Controller
                     $stillSignedIn = StudentSignIn::where('ClassSessionID', $signin->ClassSessionID)->whereNull('VoidedAt')->exists();
                     if ($session && (in_array($session->Status, ['attended', 'late', 'absent'], true)
                         || ($session->Status === 'completed' && $sessionReversed && ! $stillSignedIn))) {
-                        if ($session->Status === 'completed') {
-                            // Same cleanup as ClassSessionController::voidAttendanceArtifacts (attended-like -> scheduled): the
-                            // lesson did not happen, so its live evaluation (pending or approved) must not reach payroll.
-                            LearningRecord::where('ClassSessionID', $session->id)->active()->get()->each(function ($lr) use ($authUser) {
-                                $lr->VoidedAt = now();
-                                $lr->VoidedByUserID = $authUser?->id;
-                                $lr->VoidReason = LearningRecordResurrectionPolicy::VOID_REASON_STATUS_ADJUST; // system reason, so re-marking restores it
-                                $lr->save();
-                            });
-                        }
+                        // Same cleanup as ClassSessionController::voidAttendanceArtifacts (attended-like -> scheduled): the
+                        // lesson goes back to not-marked, so its live evaluation (pending or approved) must not stay
+                        // approvable or reach payroll. Marking the lesson again restores it.
+                        LearningRecord::where('ClassSessionID', $session->id)->active()->get()->each(function ($lr) use ($authUser) {
+                            $lr->VoidedAt = now();
+                            $lr->VoidedByUserID = $authUser?->id;
+                            $lr->VoidReason = LearningRecordResurrectionPolicy::VOID_REASON_STATUS_ADJUST; // system reason, so re-marking restores it
+                            $lr->save();
+                        });
                         $revertedCompleted = $session->Status === 'completed';
                         $session->Status = 'scheduled';
                         $session->save();

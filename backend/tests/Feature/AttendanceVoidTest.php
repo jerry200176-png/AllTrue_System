@@ -214,8 +214,10 @@ class AttendanceVoidTest extends TestCase
     public function test_void_of_completed_lesson_voids_its_pending_and_approved_learning_records(): void
     {
         [$token, $student] = $this->scaffold();
-        foreach (['pending', 'approved'] as $status) {
+        // 'attended' = the ordinary marked lesson (a teacher's own undo lands here); 'completed' = in-app #512.
+        foreach ([['pending', 'completed'], ['approved', 'completed'], ['pending', 'attended']] as [$status, $lessonStatus]) {
             [$session, $signin] = $this->completedSessionWithSignIn($student, true);
+            $session->update(['Status' => $lessonStatus]);
             $lr = \App\Models\LearningRecord::create([
                 'StudentClassID' => $session->StudentClassID, 'ClassSessionID' => $session->id, 'TeacherID' => 99, 'Content' => '',
                 'Subject' => 'x', 'SessionDate' => '2026-11-01', 'StartTime' => '15:00:00', 'EndTime' => '17:00:00', 'Status' => $status,
