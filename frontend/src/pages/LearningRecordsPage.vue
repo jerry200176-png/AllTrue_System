@@ -203,7 +203,6 @@
         <div class="lr-batch-bar__actions">
           <button type="button" class="primary xs" :disabled="batchOperating || selection.count === 0" @click="batchApproveSelected">批次核准</button>
           <button type="button" class="ghost xs" :disabled="batchOperating || selection.count === 0" @click="batchRequestChangesSelected">批次需修改</button>
-          <button type="button" class="danger xs" :disabled="batchOperating || selection.count === 0" @click="batchRejectSelected">批次退回</button>
         </div>
       </div>
     </div>
@@ -797,7 +796,6 @@
                 <button v-if="isDirectorRole && record.id" type="button" class="ghost xs lr-btn-director-note" @click="openDirectorNoteModal(record)">主任評語</button>
                 <button v-if="canApprove(record)" type="button" class="primary xs" :disabled="isRollingBack(record)" @click="approveRecord(record)">核准</button>
                 <button v-if="canRequestChanges(record)" type="button" class="ghost xs" :disabled="isRollingBack(record)" @click="requestChangesRecord(record)">需修改</button>
-                <button v-if="canReject(record)" type="button" class="danger xs" :disabled="isRollingBack(record)" @click="rejectRecord(record)">退回</button>
                 <button v-if="canRollbackApproval(record)" type="button" class="ghost xs" :disabled="isRollingBack(record) || submitInFlight" @click="rollbackApproval(record)">{{ isRollbackPending(record) ? '處理中…' : '退回待審' }}</button>
                 <span v-if="rollbackIssue(record)" role="status">{{ rollbackIssue(record) }} <button type="button" class="ghost xs" :disabled="isRollbackPending(record)" @click="recheckRollback(record)">重新查詢狀態</button></span>
               </div>
@@ -968,7 +966,6 @@
                           <span v-if="showTimeLockHint(record)" class="lr-lock-hint">未開放</span>
                           <button v-if="canApprove(record)" type="button" class="primary xs" :disabled="isRollingBack(record)" @click="approveRecord(record)">核准</button>
                           <button v-if="canRequestChanges(record)" type="button" class="ghost xs" :disabled="isRollingBack(record)" @click="requestChangesRecord(record)">需修改</button>
-                          <button v-if="canReject(record)" type="button" class="danger xs" :disabled="isRollingBack(record)" @click="rejectRecord(record)">退回</button>
                           <button v-if="canRollbackApproval(record)" type="button" class="ghost xs" :disabled="isRollingBack(record) || submitInFlight" @click="rollbackApproval(record)">{{ isRollbackPending(record) ? '處理中…' : '退回待審' }}</button>
                           <span v-if="rollbackIssue(record)" role="status">{{ rollbackIssue(record) }} <button type="button" class="ghost xs" :disabled="isRollbackPending(record)" @click="recheckRollback(record)">重新查詢狀態</button></span>
                           <button v-if="canDelete(record)" type="button" class="danger xs" @click="deleteRecord(record)">刪除</button>
@@ -1388,7 +1385,7 @@
           </div>
 
           <!-- Status Context -->
-          <div v-if="form.Status === 'rejected' || form.Status === 'changes_requested'" class="lr-reject-note">
+          <div v-if="(form.Status === 'rejected' || form.Status === 'changes_requested') && (form.ReviewNote || '').trim() !== (_activeRecordRef?.teacher_comment?.content ?? null)" class="lr-reject-note">
             <div class="lr-reject-note-title">
               {{ form.Status === 'rejected' ? '退回原因' : '需修改說明' }}
             </div>
@@ -1499,7 +1496,7 @@
             {{ directorNoteTarget.student_name }} · {{ directorNoteTarget.SessionDate }} {{ directorNoteTarget.StartTime || '' }}
             <span v-if="directorNoteTarget.teacher_name"> · {{ directorNoteTarget.teacher_name }}</span>
           </p>
-          <p class="lr-director-note-hint">內部留言，老師可見，不會顯示給家長。與「需修改說明」不同，可不送審狀態也能補充。</p>
+          <p class="lr-director-note-hint">內部留言，老師可見，不會顯示給家長。按「需修改」時寫的說明也會存在這裡；這裡可以隨時補充或改寫，不會改變審核狀態。</p>
           <textarea
             v-model="directorNoteDraft"
             class="lr-director-note-textarea"
@@ -4096,29 +4093,6 @@ const approveRecord = async (record) => {
   }
 };
 
-const rejectRecord = async (record) => {
-  if (isRollingBack(record)) return;
-  const note = prompt('請輸入退回原因：');
-  if (!note) return;
-
-  const token = await getToken();
-  const res = await fetch(`/api/v1/learning-records/${record.id}/reject`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'Authorization': `Bearer ${token}`
-    },
-    body: JSON.stringify({ ReviewNote: note })
-  });
-  if (res.ok) {
-    fetchRecords();
-    fetchStatusCounts();
-  } else {
-    const err = await res.json().catch(() => ({}));
-    alert('退回失敗: ' + (err.message || '未知錯誤'));
-  }
-};
-
 const rollbackOwner = () => JSON.stringify([props.userId, props.branchId, props.userRole]);
 const applyRollbackReviewState = (id, reviewState, editorIsCurrent) => {
   // Replace rows, never mutate an object a newly opened modal may still reference.
@@ -4299,11 +4273,6 @@ const canApprove = (record) => {
   return record.Status === 'pending' || record.Status === 'changes_requested';
 };
 
-const canReject = (record) => {
-  if (!isDirectorRole.value) return false;
-  return record.Status === 'pending' || record.Status === 'changes_requested';
-};
-
 const canRequestChanges = (record) => {
   if (!isDirectorRole.value) return false;
   return record.Status === 'pending';
@@ -4415,37 +4384,10 @@ const batchApproveSelected = async () => {
   finally { batchOperating.value = false; }
 };
 
-const batchRejectSelected = async () => {
-  const ids = [...selection.keys];
-  if (ids.length === 0) return;
-  const note = prompt(`請輸入退回原因（將套用到 ${ids.length} 筆）：`);
-  if (!note) return;
-  batchOperating.value = true;
-  try {
-    const token = await getToken();
-    const res = await fetch('/api/v1/learning-records/batch-reject', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-      body: JSON.stringify({ ids, ReviewNote: note })
-    });
-    if (res.ok) {
-      const json = await res.json();
-      alert(json.message || '批次退回完成');
-      exitSelectionMode();
-      await fetchRecords();
-      fetchStatusCounts();
-    } else {
-      const err = await res.json().catch(() => ({}));
-      alert('批次退回失敗: ' + (err.message || ''));
-    }
-  } catch (e) { alert('批次退回失敗: ' + e.message); }
-  finally { batchOperating.value = false; }
-};
-
 const batchRequestChangesSelected = async () => {
   const ids = [...selection.keys];
   if (ids.length === 0) return;
-  const note = prompt(`請輸入修改說明（將套用到 ${ids.length} 筆）：`);
+  const note = prompt(`請寫要老師修改的地方（將套用到 ${ids.length} 筆；會存成主任評語，老師看得到，家長看不到）：`);
   if (!note) return;
   batchOperating.value = true;
   try {
@@ -4471,7 +4413,7 @@ const batchRequestChangesSelected = async () => {
 
 const requestChangesRecord = async (record) => {
   if (isRollingBack(record)) return;
-  const note = prompt('請輸入修改說明：');
+  const note = prompt('請寫要老師修改的地方（會存成主任評語，老師看得到，家長看不到）：');
   if (!note) return;
   const token = await getToken();
   const res = await fetch(`/api/v1/learning-records/${record.id}/request-changes`, {

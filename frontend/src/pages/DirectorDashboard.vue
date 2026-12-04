@@ -275,7 +275,7 @@
               <section id="evals-sec" class="surface-panel" aria-labelledby="director-evals-title">
                 <header class="surface-panel__header"><div><h3 id="director-evals-title">評量待審核</h3><p>確認後，家長才能看到完整回饋。</p></div><span class="surface-panel__count">{{ pendingEvaluationsTotal }} 筆</span></header>
                 <div v-if="!pendingEvaluations.length" class="director-state director-state--compact"><span class="material-symbols-outlined" aria-hidden="true">task_alt</span><span>目前沒有待審核評量。</span></div>
-                <div v-else class="director-evaluation-list"><article v-for="evaluation in pendingEvaluations.slice(0, 8)" :key="evaluation.id" class="director-evaluation-row"><div><strong>{{ evaluation.student_name }}</strong><span>{{ evaluation.student_class_label || evaluation.Subject || '—' }} · {{ evaluation.SessionDate || '未提供日期' }}</span></div><div><button type="button" class="button button--quiet" @click="emit('navigate', { target: 'learning', recordId: evaluation.id })">查看</button><button type="button" class="button button--primary" @click="approveEvaluation(evaluation)">核准</button><button type="button" class="button button--danger" @click="rejectEvaluation(evaluation)">退回</button></div></article></div>
+                <div v-else class="director-evaluation-list"><article v-for="evaluation in pendingEvaluations.slice(0, 8)" :key="evaluation.id" class="director-evaluation-row"><div><strong>{{ evaluation.student_name }}</strong><span>{{ evaluation.student_class_label || evaluation.Subject || '—' }} · {{ evaluation.SessionDate || '未提供日期' }}</span></div><div><button type="button" class="button button--quiet" @click="emit('navigate', { target: 'learning', recordId: evaluation.id })">查看</button><button type="button" class="button button--primary" @click="approveEvaluation(evaluation)">核准</button><button type="button" class="button" @click="requestEvaluationChanges(evaluation)">需修改</button></div></article></div>
                 <footer v-if="pendingEvaluationsTotal > 8" class="surface-panel__footer"><span>還有 {{ pendingEvaluationsTotal - 8 }} 筆</span><button type="button" class="text-action" @click="emit('navigate', { target: 'learning' })">查看全部</button></footer>
               </section>
             </div>
@@ -1486,13 +1486,14 @@ const approveEvaluation = async (evalItem) => {
   } catch { alert('核准失敗'); }
 };
 
-const rejectEvaluation = async (evalItem) => {
-  const note = prompt('退回原因：');
+// One way to send an evaluation back (Founder 2026-12-04): 需修改, whose note becomes the director's comment.
+const requestEvaluationChanges = async (evalItem) => {
+  const note = prompt('請寫要老師修改的地方（會存成主任評語，老師看得到，家長看不到）：');
   if (!note) return;
   const token = getToken();
   const baseUrl = getBaseUrl();
   try {
-    await trackedFetch(`${baseUrl}/v1/learning-records/${evalItem.id}/reject`, {
+    await trackedFetch(`${baseUrl}/v1/learning-records/${evalItem.id}/request-changes`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
       body: JSON.stringify({ ReviewNote: note }),

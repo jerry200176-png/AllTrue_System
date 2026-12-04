@@ -13,6 +13,9 @@ describe('LearningRecords review queue accessibility', () => {
     expect(source).toContain('id="lr-review-tab-changes_requested"');
     expect(source).toContain('id="lr-review-tab-approved"');
     expect(source).toContain('id="lr-review-tab-rejected"');
+    // Founder 2026-12-04: one way to send a record back (需修改); old 已退回 rows stay readable.
+    expect(source).not.toContain('批次退回'); expect(source).not.toContain('/reject`');
+    expect(readFileSync(resolve(__dirname, '../../pages/DirectorDashboard.vue'), 'utf8')).not.toContain('learning-records/${evalItem.id}/reject');
     expect(source).toContain('id="lr-review-tab-all"');
     expect(source).toContain('aria-controls="lr-review-panel"');
   });
