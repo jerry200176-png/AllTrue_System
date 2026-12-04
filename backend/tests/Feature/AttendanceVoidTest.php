@@ -241,6 +241,24 @@ class AttendanceVoidTest extends TestCase
         }
     }
 
+    public function test_void_of_an_approved_lesson_takes_back_the_teachers_taught_count(): void
+    {
+        [$token, $student] = $this->scaffold();
+        $teacher = (int) AuthToken::where('token', $this->createTeacherToken())->value('user_id');
+        User::whereKey($teacher)->update(['TeachingSessionCount' => 1]);
+        [$session, $signin] = $this->completedSessionWithSignIn($student, true);
+        $session->update(['Status' => 'attended']);
+        \App\Models\LearningRecord::create([
+            'StudentClassID' => $session->StudentClassID, 'ClassSessionID' => $session->id, 'TeacherID' => $teacher, 'Content' => '',
+            'Subject' => 'x', 'SessionDate' => '2026-11-01', 'StartTime' => '15:00:00', 'EndTime' => '17:00:00', 'Status' => 'approved',
+        ]);
+
+        $this->withHeaders(['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'])
+            ->deleteJson("/api/v1/attendance/{$signin->id}", ['void_reason' => '誤登'])->assertOk();
+
+        $this->assertSame(0, (int) User::whereKey($teacher)->value('TeachingSessionCount'));
+    }
+
     public function test_void_on_a_paused_course_keeps_it_paused(): void
     {
         [$token, $student] = $this->scaffold();

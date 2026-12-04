@@ -1197,6 +1197,11 @@ class AttendanceController extends Controller
                         // lesson goes back to not-marked, so its live evaluation (pending or approved) must not stay
                         // approvable or reach payroll. Marking the lesson again restores it.
                         LearningRecord::where('ClassSessionID', $session->id)->active()->get()->each(function ($lr) use ($authUser) {
+                            if ($lr->Status === 'approved' && $lr->TeacherID) {
+                                // approve() counted this lesson for the teacher; re-marking restores the evaluation as
+                                // pending and a new approval counts it again.
+                                User::where('id', $lr->TeacherID)->where('TeachingSessionCount', '>', 0)->decrement('TeachingSessionCount');
+                            }
                             $lr->VoidedAt = now();
                             $lr->VoidedByUserID = $authUser?->id;
                             $lr->VoidReason = LearningRecordResurrectionPolicy::VOID_REASON_STATUS_ADJUST; // system reason, so re-marking restores it
