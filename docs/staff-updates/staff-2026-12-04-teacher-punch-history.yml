@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-04-teacher-punch-history
+    published_at: "2026-12-04"
+    audiences:
+      - director
+    importance: digest
+    title: 手機直向查看老師打卡紀錄
+    summary: 在出缺勤的「老師打卡」展開完整紀錄，可直接閱讀修正原因或開啟補卡。
+    items:
+      - category: improved
+        text: 查詢日期搭配 CSV 匯出，匯出月份搭配月報。手機直向也能分辨兩個範圍。
+    source_refs:
+      - "changelog:2026-12-04:teacher-punch-history"

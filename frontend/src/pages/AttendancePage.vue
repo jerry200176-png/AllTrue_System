@@ -45,9 +45,9 @@
             <div class="ta-row-info">
               <span class="ta-name">{{ r.teacher_name }}</span>
               <span class="ta-time">第一堂 {{ r.first_class ?? '—' }} · 刷卡 {{ r.sign_in ?? '—' }}</span>
-              <span class="att-status-badge" :class="teacherStatusClass(r.status)">
+              <StatusBadge :tone="teacherRecordTones[r.status] || 'neutral'">
                 {{ r.status === 'late' ? `遲到 ${r.late_minutes} 分` : teacherStatusLabel(r.status) }}
-              </span>
+              </StatusBadge>
             </div>
             <button v-if="r.record" type="button" class="primary small" @click="openAdjust(r.record)">補卡</button>
           </div>
@@ -97,73 +97,60 @@
         </div>
       </details>
 
-      <!-- Full Records Table -->
-      <details class="att-secondary-summary att-records-disclosure">
-        <summary>查看完整打卡紀錄與匯出 <span>今日 {{ teacherRecords.length }} 筆</span></summary>
-        <div class="card att-checkin-card">
-        <div class="att-checkin-header">
-          <div class="att-section-title">今日完整打卡記錄</div>
-          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-            <input
-              type="month"
-              v-model="exportMonthRef"
-              class="att-date-input"
-              style="width:140px"
-              aria-label="選擇匯出月份"
-            />
-            <button
-              class="ghost small"
-              type="button"
-              :disabled="exportMonthLoading"
-              @click="exportTeacherMonthly"
-              title="匯出老師月度出缺勤 XLSX"
-            >
-              <span v-if="!exportMonthLoading" class="material-symbols-outlined" style="font-size:18px">calendar_month</span>
-              <span v-else class="att-spinner" style="display:inline-block;width:16px;height:16px"></span>
-              月報
-            </button>
-            <input type="date" v-model="teacherDate" class="att-date-input" aria-label="查詢老師打卡日期" @change="fetchTeacherRecords" />
-            <button type="button" class="ghost small" @click="exportTeacherCsv" title="匯出 CSV">
-              <span class="material-symbols-outlined" style="font-size:18px">download</span>
-            </button>
+      <details class="att-secondary-summary att-records-disclosure" data-guide="teacher-punch-history">
+        <summary>查看完整打卡紀錄與匯出 <span>{{ teacherDate }} · {{ teacherRecords.length }} 筆</span></summary>
+        <SectionCard title="老師打卡紀錄">
+          <div class="tw:grid tw:min-w-0 tw:gap-4 tw:px-4 tw:pb-4 tw:lg:flex tw:lg:flex-wrap tw:md:px-5">
+            <div class="tw:grid tw:min-w-0 tw:grid-cols-[minmax(0,1fr)_auto] tw:items-end tw:gap-2">
+              <label class="tw:grid tw:min-w-0 tw:gap-1 tw:text-tpl-caption tw:font-semibold">查詢日期
+                <input type="date" v-model="teacherDate" aria-label="查詢老師打卡日期" class="tw:w-full tw:min-w-0 tw:text-tpl-body" @change="fetchTeacherRecords" />
+              </label>
+              <Button type="button" variant="outline" :class="control.row" title="匯出 CSV" @click="exportTeacherCsv">匯出 CSV</Button>
+            </div>
+            <div class="tw:grid tw:min-w-0 tw:grid-cols-[minmax(0,1fr)_auto] tw:items-end tw:gap-2">
+              <label class="tw:grid tw:min-w-0 tw:gap-1 tw:text-tpl-caption tw:font-semibold">匯出月份
+                <input type="month" v-model="exportMonthRef" aria-label="選擇匯出月份" class="tw:w-full tw:min-w-0 tw:text-tpl-body" />
+              </label>
+              <Button type="button" variant="outline" :class="control.row" :disabled="exportMonthLoading" @click="exportTeacherMonthly" title="匯出老師月度出缺勤 XLSX">
+                {{ exportMonthLoading ? '匯出中…' : '匯出月報' }}
+              </Button>
+            </div>
           </div>
-        </div>
-        <div v-if="teacherLoading" class="att-empty enterprise-empty enterprise-loading" role="status" aria-live="polite">載入中…</div>
-        <div v-else-if="teacherRecords.length === 0" class="att-empty enterprise-empty" role="status">今日無老師打卡紀錄</div>
-        <div v-else class="att-table-scroll">
-          <table>
-            <thead>
+          <p v-if="teacherLoading" class="att-empty enterprise-empty enterprise-loading" role="status" aria-live="polite">載入中…</p>
+          <p v-else-if="teacherRecords.length === 0" class="att-empty enterprise-empty" role="status">所選日期無老師打卡紀錄</p>
+          <table v-else :class="[dataTable.table, dataTable.stackTable, 'tw:w-full tw:border-collapse tw:wrap-anywhere']" aria-label="老師打卡紀錄">
+            <thead :class="dataTable.stackHead">
               <tr>
-                <th>老師</th>
-                <th>簽到</th>
-                <th>簽退</th>
-                <th>狀態</th>
-                <th>修正原因</th>
-                <th>操作</th>
+                <th scope="col" :class="dataTable.head">老師</th>
+                <th scope="col" :class="dataTable.head">簽到</th>
+                <th scope="col" :class="dataTable.head">簽退</th>
+                <th scope="col" :class="dataTable.head">狀態</th>
+                <th scope="col" :class="dataTable.head">修正原因</th>
+                <th scope="col" :class="dataTable.numHead">操作</th>
               </tr>
             </thead>
-            <tbody>
-              <tr v-for="r in teacherRecords" :key="r.id">
-                <td>{{ r.teacher_name }}</td>
-                <td>{{ r.sign_in_dt?.slice(11, 16) ?? '—' }}</td>
-                <td :class="{ 'ta-cell-warn': !r.sign_out_dt }">
-                  {{ r.sign_out_dt ? r.sign_out_dt.slice(11, 16) : '未簽退' }}
+            <tbody :class="dataTable.stackBody">
+              <tr v-for="r in teacherRecords" :key="r.id" :class="dataTable.stackRow">
+                <td :class="[dataTable.cell, dataTable.stackCell, dataTable.stackWide, 'tw:font-semibold tw:lg:min-w-28']">{{ r.teacher_name }}</td>
+                <td :class="[dataTable.cell, dataTable.stackCell]"><span :class="dataTable.stackLabel">簽到</span><span :class="dataTable.fact">{{ r.sign_in_dt?.slice(11, 16) ?? '—' }}</span></td>
+                <td :class="[dataTable.cell, dataTable.stackCell]"><span :class="dataTable.stackLabel">簽退</span>
+                  <span v-if="r.sign_out_dt" :class="dataTable.fact">{{ r.sign_out_dt.slice(11, 16) }}</span>
+                  <StatusBadge v-else tone="warning">未簽退</StatusBadge>
                 </td>
-                <td>
-                  <span class="att-status-badge" :class="teacherStatusClass(r.status)">
-                    {{ teacherStatusLabel(r.status) }}
-                  </span>
-                  <span v-if="r.latest_adjustment && r.status !== 'adjusted'" class="att-status-badge ts-badge-muted">已補卡</span>
+                <td :class="[dataTable.cell, dataTable.stackCell]"><span :class="dataTable.stackLabel">狀態</span>
+                  <div class="tw:flex tw:flex-wrap tw:gap-1">
+                    <StatusBadge :tone="teacherRecordTones[r.status] || 'neutral'">{{ teacherStatusLabel(r.status) }}</StatusBadge>
+                    <StatusBadge v-if="r.latest_adjustment && r.status !== 'adjusted'">已補卡</StatusBadge>
+                  </div>
                 </td>
-                <td class="ta-cell-muted">{{ r.latest_adjustment?.adjust_reason ?? '' }}</td>
-                <td>
-                  <button type="button" class="ghost small" @click="openAdjust(r)">補卡</button>
+                <td :class="[dataTable.cell, dataTable.stackCell]"><span :class="dataTable.stackLabel">修正原因</span>{{ r.latest_adjustment?.adjust_reason || '—' }}</td>
+                <td :class="[dataTable.cell, dataTable.stackCell, dataTable.stackWide, 'tw:text-right']">
+                  <Button type="button" variant="outline" :class="control.row" @click="openAdjust(r)">補卡</Button>
                 </td>
               </tr>
             </tbody>
           </table>
-        </div>
-        </div>
+        </SectionCard>
       </details>
 
       <!-- Adjust Modal -->
@@ -1161,18 +1148,9 @@ const TEACHER_STATUS_LABEL = {
   source_only:    '行政出勤',
   no_record:      '未打卡',
 };
-const TEACHER_STATUS_CLASS = {
-  normal:         'ts-badge-ok',
-  late:           'ts-badge-late',
-  early_leave:    'ts-badge-warn',
-  missed:         'ts-badge-error',
-  adjusted:       'ts-badge-muted',
-  pending_review: 'ts-badge-muted',
-  source_only:    'ts-badge-ok',
-};
+const teacherRecordTones = { normal: 'success', source_only: 'success', late: 'danger', early_leave: 'warning', missed: 'danger' };
 
 function teacherStatusLabel(s) { return TEACHER_STATUS_LABEL[s] ?? s; }
-function teacherStatusClass(s) { return TEACHER_STATUS_CLASS[s] ?? 'ts-badge-muted'; }
 
 function openAdjust(record) {
   adjustModal.record  = record;
@@ -2771,7 +2749,6 @@ watch(() => props.branchId, () => {
   font-size: 13px;
 }
 
-.att-date-input { width: 140px; padding: 7px 10px; font-size: 13px; }
 
 /* Table */
 .att-table-scroll { overflow-x: auto; }
@@ -3039,25 +3016,12 @@ watch(() => props.branchId, () => {
 .ta-row-info { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; flex: 1; }
 .ta-name { font-weight: 600; font-size: 14px; }
 .ta-time { font-size: 13px; color: var(--ds-ink-mute); }
-.ta-cell-warn { color: var(--ds-warning); font-weight: 500; }
-.ta-cell-muted { color: var(--ds-ink-mute); font-size: 13px; }
 .ta-unclosed-row {
   display: flex; align-items: center; gap: 10px;
   padding: 8px 0;
   border-top: 1px solid var(--border);
   font-size: 14px;
 }
-.att-date-input {
-  border: 1px solid var(--border); border-radius: 6px;
-  padding: 4px 8px; font-size: 13px;
-}
-
-/* Teacher Status Badges */
-.ts-badge-ok    { background: var(--ds-success-wash); color: var(--ds-success); padding: 2px 8px; border-radius: 20px; font-size: 12px; font-weight: 600; }
-.ts-badge-late  { background: var(--ds-danger-wash); color: var(--ds-danger); padding: 2px 8px; border-radius: 20px; font-size: 12px; font-weight: 600; }
-.ts-badge-warn  { background: var(--ds-warning-wash); color: var(--ds-warning); padding: 2px 8px; border-radius: 20px; font-size: 12px; font-weight: 600; }
-.ts-badge-error { background: var(--ds-danger-wash); color: var(--ds-danger); padding: 2px 8px; border-radius: 20px; font-size: 12px; font-weight: 600; }
-.ts-badge-muted { background: var(--ds-canvas-soft); color: var(--ds-ink-mute); padding: 2px 8px; border-radius: 20px; font-size: 12px; font-weight: 600; }
 
 /* 行政出勤區（source_only — 到班但無排課，正常狀態） */
 .ta-onduty-section {
@@ -3143,12 +3107,6 @@ button.danger:hover:not(:disabled) { background: var(--ds-danger) !important; }
 .att-course-sessions.sessions-empty { color: var(--ds-danger); }
 
 /* ── spinner for month export loading ── */
-.att-spinner {
-  border: 2px solid rgba(0,0,0,0.15);
-  border-top-color: var(--ds-primary);
-  border-radius: 50%; animation: spin .7s linear infinite;
-  vertical-align: -2px;
-}
 @keyframes spin { to { transform: rotate(360deg); } }
 
 /* Keep attendance actions and compact filters on the shared touch rhythm. */

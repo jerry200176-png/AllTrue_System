@@ -560,6 +560,23 @@ const CURRICULUM_TEMPLATES = [
 
 const PAGES = [
   {
+    key: 'teacher-punch-history',
+    url: '/pilot-mount.html?page=attendance',
+    names: ['歐陽老師'],
+    rows: [],
+    touch: ['[data-guide="teacher-punch-history"] button', '[data-guide="teacher-punch-history"] input'],
+    mock: async page => {
+      await installApiMocks(page, 'normal', 'attendance');
+      await page.route('**/api/v1/teacher-attendance?**', route => route.fulfill({ json: { data: [
+        { id: 91, teacher_id: 21, teacher_name: '歐陽老師', sign_in_dt: '2026-09-14 09:00:00', status: 'normal' },
+      ], days: [] } }));
+    },
+    setup: async page => {
+      await page.getByRole('tab', { name: '老師打卡' }).click();
+      await page.locator('[data-guide="teacher-punch-history"] summary').click();
+    },
+  },
+  {
     key: 'attendance-pending-swipes',
     url: '/pilot-mount.html?page=attendance',
     names: ['AB****76'],

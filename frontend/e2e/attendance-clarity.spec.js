@@ -423,6 +423,77 @@ test.describe('Attendance clarity — real Director workflow', () => {
     });
   }
 
+  for (const [width, height] of [[390, 844], [402, 874], [1280, 900]]) {
+    test(`teacher punch history supports portrait review and exports @${width}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      const size = width < 768 ? 'large' : 'standard';
+      await page.addInitScript(size => localStorage.setItem('alltrue_text_size', size), size);
+      await page.clock.setFixedTime(new Date('2026-09-14T10:00:00+08:00'));
+      const diagnostics = await installAttendanceMocks(page, 'empty');
+      const person = { id: 91, teacher_id: 21, teacher_name: '歐陽老師', sign_in_dt: '2026-09-14 09:00:00',
+        sign_out_dt: null, status: 'late', latest_adjustment: { adjust_reason: '前台確認刷卡機離線，依簽到簿更正。' + 'TemporaryReaderOutage'.repeat(2) } };
+      const dates = [];
+      await page.route('**/api/v1/teacher-attendance?**', route => {
+        dates.push(new URL(route.request().url()).searchParams.get('date'));
+        return route.fulfill({ json: { data: [person, { ...person, id: 92, teacher_id: 22, teacher_name: '林老師', sign_out_dt: '2026-09-14 18:30:00', status: 'normal', latest_adjustment: null }], days: [] } });
+      });
+      const exports = [];
+      await page.route('**/api/v1/teacher-attendance/export*', route => {
+        exports.push(new URL(route.request().url()));
+        return route.fulfill({ contentType: 'application/octet-stream', body: 'synthetic export' });
+      });
+      await page.goto('/pilot-mount.html?page=attendance');
+      await page.getByRole('tab', { name: '老師打卡' }).click();
+      const details = page.locator('[data-guide="teacher-punch-history"]');
+      await details.locator('summary').click();
+      await expect(page.locator('html')).toHaveAttribute('data-text-size', size);
+      const row = details.getByRole('row').filter({ hasText: person.teacher_name });
+      await expect(row.getByRole('cell')).toHaveCount(6);
+      await expect(row).toContainText('未簽退');
+      await expect(row).toContainText('已補卡');
+      await expect(row).toContainText(person.latest_adjustment.adjust_reason);
+      const signedOut = details.getByRole('row').filter({ hasText: '林老師' });
+      for (const fact of [row.getByText(person.teacher_name, { exact: true }), row.getByText('09:00', { exact: true }), signedOut.getByText('18:30', { exact: true })]) {
+        expect(await fact.evaluate(el => {
+          const range = document.createRange();
+          range.selectNodeContents(el);
+          return range.getClientRects().length;
+        })).toBe(1);
+      }
+      for (const cell of await row.getByRole('cell').all()) {
+        expect(await cell.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+        const rect = await cell.boundingBox();
+        expect(rect.x).toBeGreaterThanOrEqual(0);
+        expect(rect.x + rect.width).toBeLessThanOrEqual(width + 1);
+      }
+      await details.getByLabel('查詢老師打卡日期').fill('2026-09-08');
+      await expect.poll(() => dates.at(-1)).toBe('2026-09-08');
+      await details.getByLabel('選擇匯出月份').fill('2026-08');
+      for (const label of ['匯出 CSV', '匯出月報']) {
+        const download = page.waitForEvent('download');
+        await details.getByRole('button', { name: label }).click();
+        expect((await download).suggestedFilename()).toMatch(/\.(csv|xlsx)$/);
+      }
+      expect(exports.map(url => url.pathname)).toEqual(['/api/v1/teacher-attendance/export', '/api/v1/teacher-attendance/export-monthly']);
+      expect(exports[0].searchParams.get('date_from')).toBe('2026-09-08');
+      expect(exports[0].searchParams.get('date_to')).toBe('2026-09-08');
+      expect(exports[1].searchParams.get('year_month')).toBe('2026-08');
+      for (const url of exports) expect(url.searchParams.get('campus_id')).toBe('1');
+      const a11y = await new AxeBuilder({ page }).include('[data-guide="teacher-punch-history"]').analyze();
+      expect(a11y.violations).toEqual([]);
+      await expect(row).toHaveScreenshot(`teacher-punch-history-${width}.png`, { animations: 'disabled', maxDiffPixels: 10 });
+      await row.getByRole('button', { name: '補卡' }).click();
+      const adjust = page.getByRole('dialog', { name: '補卡' });
+      await expect(adjust).toContainText(person.teacher_name);
+      await adjust.getByRole('button', { name: '取消' }).click();
+      await expect(adjust).toHaveCount(0);
+      expect(diagnostics.mutations).toEqual([]);
+      await page.goto('/pilot-mount.html?page=attendance&role=teacher');
+      await expect(page.getByRole('region', { name: '學生點名' })).toBeVisible();
+      await expect(details).toHaveCount(0);
+    });
+  }
+
   test('empty state exposes the next action', async ({ page }) => {
     const diagnostics = await openAttendance(page, 'empty', viewports[0]);
     await expect(page.getByText('今日待點名堂次已全部完成', { exact: true })).toBeVisible();
