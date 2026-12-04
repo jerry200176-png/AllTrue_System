@@ -1,0 +1,15 @@
+updates:
+  - id: staff-2026-12-04-inapp-logged-not-done
+    published_at: "2026-12-04"
+    audiences:
+      - director
+      - teacher
+      - super_admin
+    importance: digest
+    title: 建議記下來但還沒做，會清楚標示
+    summary: 意見與建議裡，已記錄但還沒做的項目改顯示「已記錄，還沒做」，不再算已關閉。
+    items:
+      - category: improved
+        text: 已收進產品清單、還沒做的建議顯示「已記錄，還沒做」，並可用「已記錄未做」篩選。
+    source_refs:
+      - "changelog:2026-12-04:inapp-logged-not-done"

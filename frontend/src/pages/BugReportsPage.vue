@@ -131,6 +131,7 @@
           <template v-if="isSuperAdmin">
             <AtButton shape="rect" size="md" :variant="quickFilter === 'pending' ? 'secondary' : 'ghost'" class="quick-tab" :aria-pressed="quickFilter === 'pending' ? 'true' : 'false'" icon="pending_actions" @click="setQuickFilter('pending')">待處理</AtButton>
             <AtButton shape="rect" size="md" :variant="quickFilter === 'all' ? 'secondary' : 'ghost'" class="quick-tab" :aria-pressed="quickFilter === 'all' ? 'true' : 'false'" icon="list" @click="setQuickFilter('all')">全部</AtButton>
+            <AtButton shape="rect" size="md" :variant="quickFilter === 'logged' ? 'secondary' : 'ghost'" class="quick-tab" :aria-pressed="quickFilter === 'logged' ? 'true' : 'false'" icon="bookmark" @click="setQuickFilter('logged')">已記錄未做</AtButton>
             <AtButton shape="rect" size="md" :variant="quickFilter === 'closed' ? 'secondary' : 'ghost'" class="quick-tab" :aria-pressed="quickFilter === 'closed' ? 'true' : 'false'" icon="check_circle" @click="setQuickFilter('closed')">已關閉</AtButton>
           </template>
           <!-- Reporter tabs: 全部 first (see all progress), then filtering by status -->
@@ -140,6 +141,7 @@
             </AtButton>
             <AtButton shape="rect" size="md" :variant="quickFilter === 'pending' ? 'secondary' : 'ghost'" class="quick-tab" :aria-pressed="quickFilter === 'pending' ? 'true' : 'false'" icon="pending_actions" @click="setQuickFilter('pending')">處理中</AtButton>
             <AtButton shape="rect" size="md" :variant="quickFilter === 'resolved' ? 'secondary' : 'ghost'" class="quick-tab" :aria-pressed="quickFilter === 'resolved' ? 'true' : 'false'" icon="task_alt" @click="setQuickFilter('resolved')">已解決</AtButton>
+            <AtButton shape="rect" size="md" :variant="quickFilter === 'logged' ? 'secondary' : 'ghost'" class="quick-tab" :aria-pressed="quickFilter === 'logged' ? 'true' : 'false'" icon="bookmark" @click="setQuickFilter('logged')">已記錄未做</AtButton>
             <AtButton shape="rect" size="md" :variant="quickFilter === 'closed' ? 'secondary' : 'ghost'" class="quick-tab" :aria-pressed="quickFilter === 'closed' ? 'true' : 'false'" icon="check_circle" @click="setQuickFilter('closed')">已關閉</AtButton>
           </template>
         </div>
@@ -276,7 +278,7 @@
                   <span v-if="isUnread(bug)" class="unread-dot" title="有新動態"></span>
                 </span>
                 <span class="bug-meta">
-                  <span class="status-tag" :class="bug.status">{{ statusLabel(bug.status) }}</span>
+                  <span class="status-tag" :class="bug.logged_not_done ? 'logged' : bug.status">{{ bug.logged_not_done ? '已記錄，還沒做' : statusLabel(bug.status) }}</span>
                   <span v-if="isUnread(bug) && !isSuperAdmin" class="new-activity-tag">新動態</span>
                   <span v-if="bug.attachments_count > 0" class="bug-attach-hint" title="含截圖">
                     <span class="material-symbols-outlined">attach_file</span>
@@ -364,6 +366,13 @@
               <span v-else class="resolution-note resolution-note--empty">等待原始回報者確認後正式關閉。</span>
             </div>
           </div>
+          <div v-else-if="productLoop?.logged_not_done" class="resolution-banner resolution-banner--closed">
+            <span class="material-symbols-outlined">bookmark</span>
+            <div class="resolution-content">
+              <strong>已記錄，還沒做</strong>
+              <span class="resolution-note">這項建議已收進產品清單，還沒開始做。做好上線時會在這裡通知；想補充直接在下方留言。</span>
+            </div>
+          </div>
           <div v-else-if="detail.status === 'closed'" class="resolution-banner resolution-banner--closed">
             <span class="material-symbols-outlined">lock</span>
             <div class="resolution-content">
@@ -374,7 +383,7 @@
           </div>
 
           <div class="detail-grid">
-            <div><strong>狀態：</strong><span class="status-tag" :class="detail.status">{{ statusLabel(detail.status) }}</span></div>
+            <div><strong>狀態：</strong><span class="status-tag" :class="productLoop?.logged_not_done ? 'logged' : detail.status">{{ productLoop?.logged_not_done ? '已記錄，還沒做' : statusLabel(detail.status) }}</span></div>
             <div><strong>嚴重度：</strong><span class="severity-tag" :class="detail.severity">{{ severityLabel(detail.severity) }}</span></div>
             <div><strong>回報者：</strong>{{ detail.reporter_name }}</div>
             <div v-if="detail.page_key"><strong>頁面：</strong>{{ detail.page_key }}</div>
@@ -884,6 +893,7 @@ function buildStatusFilter() {
   if (quickFilter.value === 'pending') return 'new,triaged,in_progress';
   if (quickFilter.value === 'resolved') return 'resolved,closed';
   if (quickFilter.value === 'closed') return 'closed';
+  if (quickFilter.value === 'logged') return 'logged';
   return ''; // 'all' → no filter
 }
 
@@ -1385,6 +1395,7 @@ function formatDate(iso) {
 .status-tag.in_progress { background: var(--ds-canvas-soft); color: var(--ds-ink-mute); }
 .status-tag.resolved { background: var(--success-bg); color: var(--success); }
 .status-tag.closed { background: var(--ds-canvas-soft); color: var(--ds-ink-mute); }
+.status-tag.logged { background: var(--ds-warning-wash); color: var(--ds-primary-text); }
 .status-tag.sm { font-size: 10px; padding: 1px 6px; }
 
 .severity-tag { font-size: 13px; font-weight: 600; }

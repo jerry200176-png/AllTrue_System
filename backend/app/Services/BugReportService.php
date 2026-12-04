@@ -881,16 +881,53 @@ class BugReportService
         return (int) $q->count();
     }
 
+    /**
+     * Founder 2026-12-04: a suggestion that was only written down (closed as logged, nothing shipped for that close) is
+     * "已記錄，還沒做", not finished. Ids of such reports; not_planned and duplicate closes are decisions, not a to-do.
+     * ponytail: reads every latest close log (hundreds of rows); move to a stored flag if reports reach tens of thousands.
+     *
+     * @param  array<int, int>|null  $onlyIds
+     * @return array<int, int>
+     */
+    public static function loggedNotDoneIds(?array $onlyIds = null): array
+    {
+        $latest = DB::table('bug_report_status_logs')->where('to_status', 'closed')
+            ->when($onlyIds !== null, fn ($q) => $q->whereIn('bug_report_id', $onlyIds))
+            ->groupBy('bug_report_id')->selectRaw('MAX(id) as id')->pluck('id');
+        $logged = DB::table('bug_report_status_logs as l')->join('bug_reports as b', 'b.id', '=', 'l.bug_report_id')
+            ->whereIn('l.id', $latest)->where('b.status', 'closed')
+            ->where('l.note', 'like', '%' . self::CLOSED_AS_LOGGED_NOTE . '%')
+            ->where('l.note', 'not like', '%"kind":"not_planned"%')->where('l.note', 'not like', '%"kind":"duplicate"%')
+            ->pluck('l.id', 'l.bug_report_id');
+        foreach (DB::table('bug_report_evidence')->whereIn('bug_report_id', $logged->keys())
+            ->where('source_ref', 'like', 'logged_ship:%')->get(['bug_report_id', 'source_ref']) as $e) {
+            if (isset($logged[$e->bug_report_id]) && str_starts_with((string) $e->source_ref, 'logged_ship:' . $logged[$e->bug_report_id] . ':')) {
+                unset($logged[$e->bug_report_id]); // shipped for this close: done
+            }
+        }
+
+        return array_map('intval', $logged->keys()->all());
+    }
+
     private static function applyFilters($query, array $filters): void
     {
         if (!empty($filters['status'])) {
-            $statuses = explode(',', $filters['status']);
-            $valid = ['new', 'triaged', 'in_progress', 'resolved', 'closed'];
-            $statuses = array_intersect($statuses, $valid);
-            if (count($statuses) === 1) {
-                $query->where('status', $statuses[0]);
-            } elseif (count($statuses) > 1) {
-                $query->whereIn('status', $statuses);
+            // `logged` = written down, not built; `closed` no longer includes those.
+            $statuses = array_intersect(explode(',', $filters['status']), ['new', 'triaged', 'in_progress', 'resolved', 'closed', 'logged']);
+            $plain = array_values(array_diff($statuses, ['closed', 'logged']));
+            if (count($statuses) > 0 && count($plain) === count($statuses)) {
+                $query->whereIn('status', $plain);
+            } elseif (count($statuses) > 0) {
+                $logged = self::loggedNotDoneIds();
+                $query->where(function ($q) use ($statuses, $plain, $logged) {
+                    $q->whereIn('status', $plain);
+                    if (in_array('closed', $statuses, true)) {
+                        $q->orWhere(fn ($c) => $c->where('status', 'closed')->whereNotIn('id', $logged));
+                    }
+                    if (in_array('logged', $statuses, true)) {
+                        $q->orWhereIn('id', $logged);
+                    }
+                });
             }
         }
         if (!empty($filters['severity'])) {
@@ -986,7 +1023,9 @@ class BugReportService
     private static function formatPaginated($rows): array
     {
         $payload = $rows->toArray();
+        $logged = array_flip(self::loggedNotDoneIds(array_column($payload['data'], 'id')));
         $payload['data'] = collect($payload['data'])->map(fn ($r) => [
+            'logged_not_done' => isset($logged[(int) $r['id']]),
             'id' => $r['id'],
             'campus_id' => $r['CampusID'],
             'reporter_user_id' => $r['reporter_user_id'],
@@ -1802,6 +1841,7 @@ class BugReportService
             'shipped' => $loggedShipped
                 || ($status === 'resolved' && is_string($productionRevision) && $productionRevision !== ''),
             'closed' => $status === 'closed',
+            'logged_not_done' => in_array((int) $bug->getKey(), self::loggedNotDoneIds([(int) $bug->getKey()]), true),
             'evidence_count' => count($evidenceRows),
         ];
     }
