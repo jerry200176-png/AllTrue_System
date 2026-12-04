@@ -330,8 +330,8 @@
                 type="button"
                 class="th-report-btn"
                 :class="{ 'th-report-btn--active': activeReportMap[ev.id] }"
-                :aria-label="failedReportId === ev.id ? '重試查詢回報' : activeReportMap[ev.id] ? '查看課表回報' : '回報課表有誤'"
-                :title="failedReportId === ev.id ? '重試查詢回報' : activeReportMap[ev.id] ? '查看課表回報' : '回報課表有誤'"
+                :aria-label="reportButtonLabel(ev.id)"
+                :title="reportButtonLabel(ev.id)"
                 @click.stop="openReport(ev, $event)"
               >
                 <span
@@ -1078,6 +1078,11 @@ async function refreshActiveReport(sessionId) {
   } catch {
     return false;
   }
+}
+
+function reportButtonLabel(sessionId) {
+  if (failedReportId.value === sessionId) return '重試查詢回報';
+  return activeReportMap.value[sessionId] ? '查看課表回報' : '回報課表有誤';
 }
 
 async function openReport(ev, event) {
