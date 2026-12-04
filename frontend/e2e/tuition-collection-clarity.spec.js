@@ -38,7 +38,9 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 402, height: 874 }
 
     const refund = page.getByRole('dialog', { name: '退費', exact: true });
     await expect(refund.getByRole('alert')).toContainText('這門課還有未繳金額');
-    await expect(refund.getByTestId('refund-correction-guidance')).toContainText('核對原收據');
+    const guidance = refund.getByTestId('refund-correction-guidance');
+    await expect(guidance).toContainText('核對原收據');
+    await expect(guidance).toHaveCSS('font-size', '15px');
     await expect(refund.getByTestId('refund-submit')).toBeDisabled();
     expect(await refund.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
     await refund.getByRole('button', { name: '取消', exact: true }).click();
