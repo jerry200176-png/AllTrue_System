@@ -102,13 +102,13 @@
               <label class="tw:grid tw:min-w-0 tw:gap-1 tw:text-tpl-caption tw:font-semibold">查詢日期
                 <input type="date" v-model="teacherDate" aria-label="查詢老師打卡日期" class="tw:w-full tw:min-w-0 tw:text-tpl-body" @change="fetchTeacherRecords" />
               </label>
-              <Button type="button" variant="outline" :class="control.row" title="匯出 CSV" :disabled="!branchId" @click="exportTeacherCsv">匯出 CSV</Button>
+              <Button type="button" variant="outline" :class="[control.row, 'tw:hover:bg-muted tw:hover:text-foreground']" title="匯出 CSV" :disabled="!branchId" @click="exportTeacherCsv">匯出 CSV</Button>
             </div>
             <div class="tw:grid tw:min-w-0 tw:grid-cols-[minmax(0,1fr)_auto] tw:items-end tw:gap-2">
               <label class="tw:grid tw:min-w-0 tw:gap-1 tw:text-tpl-caption tw:font-semibold">匯出月份
                 <input type="month" v-model="exportMonthRef" aria-label="選擇匯出月份" class="tw:w-full tw:min-w-0 tw:text-tpl-body" />
               </label>
-              <Button type="button" variant="outline" :class="control.row" :disabled="!branchId || exportMonthLoading" @click="exportTeacherMonthly" title="匯出老師月度出缺勤 XLSX">
+              <Button type="button" variant="outline" :class="[control.row, 'tw:hover:bg-muted tw:hover:text-foreground']" :disabled="!branchId || exportMonthLoading" @click="exportTeacherMonthly" title="匯出老師月度出缺勤 XLSX">
                 {{ exportMonthLoading ? '匯出中…' : '匯出月報' }}
               </Button>
             </div>
