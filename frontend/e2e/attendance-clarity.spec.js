@@ -167,6 +167,81 @@ for (const [width, height] of [[390, 844], [402, 874]]) {
   });
 }
 
+for (const [width, height] of [[390, 844], [402, 874]]) {
+  test(`monthly attendance close and reopen keep the selected campus and month @${width}`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
+    await installAttendanceMocks(page, 'empty');
+    let monthClose = null;
+    let campus;
+    const writes = [];
+    await page.route('**/teacher-attendance/monthly?**', route => {
+      campus = Number(new URL(route.request().url()).searchParams.get('campus_id'));
+      return route.fulfill({ json: { teachers: [], month_close: monthClose } });
+    });
+    await page.route('**/teacher-attendance/month-close', route => {
+      writes.push(route.request().postDataJSON());
+      monthClose = { closed_by: '測試主任', closed_at: '2026-09-30 18:00' };
+      return route.fulfill({ json: {} });
+    });
+    await page.route('**/teacher-attendance/month-reopen', route => {
+      writes.push(route.request().postDataJSON());
+      if (writes.length === 2) return route.fulfill({ status: 500, json: { message: '請重新送出' } });
+      monthClose = null;
+      return route.fulfill({ json: {} });
+    });
+    await page.goto('/pilot-mount.html?page=attendance');
+    await page.getByRole('tab', { name: '老師打卡' }).click();
+    await page.locator('summary').filter({ hasText: '查看月出勤表' }).click();
+    const month = page.getByLabel('選擇月份');
+    await month.fill('2026-09');
+    const close = page.getByRole('button', { name: '確認本月出勤' });
+    await close.click();
+    const dialog = page.getByRole('alertdialog');
+    await expect(dialog).toContainText('2026-09');
+    await expect(dialog).toContainText('分校 ' + campus);
+    await expect(dialog.getByRole('button', { name: '取消' })).toBeFocused();
+    await dialog.evaluate(el => Promise.all(el.getAnimations().map(animation => animation.finished)));
+    const accessibility = await new AxeBuilder({ page }).include('[role="alertdialog"]').analyze();
+    expect(accessibility.violations).toEqual([]);
+    await dialog.getByRole('button', { name: '取消' }).click();
+    await expect(close).toBeFocused();
+    expect(writes).toEqual([]);
+    await close.click();
+    // A parent or another filter can change the reporting month while the dialog is open.
+    await month.evaluate(input => {
+      input.value = '2026-08';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await expect(dialog).toHaveCount(0);
+    expect(writes).toEqual([]);
+    await month.fill('2026-09');
+    await close.click();
+    await dialog.getByRole('button', { name: '確認出勤' }).click();
+    const reopen = page.getByRole('button', { name: '重新開啟', exact: true });
+    await expect(reopen).toBeFocused();
+    await reopen.click();
+    const submit = dialog.getByRole('button', { name: '重新開啟' });
+    await submit.click();
+    const reason = dialog.getByRole('textbox', { name: '重新開啟原因（必填）' });
+    await expect(reason).toBeFocused();
+    await expect(dialog.getByRole('alert')).toContainText('至少 2 個字');
+    await reason.fill('補登測試紀錄');
+    await page.setViewportSize({ width, height: 440 });
+    await submit.scrollIntoViewIfNeeded();
+    await expect(submit).toBeInViewport({ ratio: 1 });
+    expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await submit.click();
+    await expect(dialog.getByRole('alert')).toHaveText('請重新送出');
+    await expect(reason).toHaveValue('補登測試紀錄');
+    await submit.click();
+    await expect(close).toBeFocused();
+    const target = { year_month: '2026-09', campus_id: campus };
+    expect(campus).toBeGreaterThan(0);
+    expect(writes).toEqual([target, { ...target, reason: '補登測試紀錄' }, { ...target, reason: '補登測試紀錄' }]);
+  });
+}
+
 test.describe('Attendance clarity — real Director workflow', () => {
   test.describe.configure({ mode: 'serial' });
   test.skip(beforeOnly, 'Separate baseline capture below; assertions remain mandatory after the change.');

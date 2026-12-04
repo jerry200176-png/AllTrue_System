@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-04-monthly-attendance-confirmation
+    published_at: "2026-12-04"
+    audiences:
+      - director
+    importance: digest
+    title: 手機可直向確認或重新開啟老師月出勤
+    summary: 操作前會顯示分校與月份，方便核對。
+    items:
+      - category: improved
+        text: 在站內填寫重新開啟的原因。送出失敗時，原先填寫的原因會保留供重試。
+    source_refs:
+      - "changelog:2026-12-04:monthly-attendance-confirmation"

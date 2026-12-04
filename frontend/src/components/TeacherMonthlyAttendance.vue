@@ -2,7 +2,7 @@
   <section class="tma" :aria-labelledby="titleId">
     <div class="tma-toolbar">
       <h3 :id="titleId" class="tw:m-0 tw:min-w-0 tw:text-tpl-list tw:font-bold tw:wrap-anywhere">{{ !loading && current ? `${current.teacher_name} · ${month} ${title}` : title }}</h3>
-      <input v-model="month" type="month" class="tw:min-h-11 tw:min-w-0 tw:max-w-full tw:text-tpl-body" aria-label="選擇月份" :disabled="closing" @change="load" />
+      <input ref="monthInput" v-model="month" type="month" class="tw:min-h-11 tw:min-w-0 tw:max-w-full tw:text-tpl-body" aria-label="選擇月份" :disabled="closing" />
       <select v-if="!loading && teachers.length > 1" v-model="teacherId" class="tw:min-h-11 tw:min-w-0 tw:max-w-full tw:text-tpl-body" aria-label="選擇老師">
         <option v-for="t in teachers" :key="t.teacher_id" :value="t.teacher_id">
           {{ t.teacher_name }}{{ issueSummary(t.totals) }}
@@ -15,13 +15,13 @@
       <template v-if="monthClose">
         <StatusBadge tone="success" class="tw:whitespace-normal tw:wrap-anywhere">本月已確認（{{ monthClose.closed_by }} {{ monthClose.closed_at.slice(0, 16) }}）</StatusBadge>
         <span class="tma-close-hint">已確認的月份不能補卡。</span>
-        <Button type="button" variant="outline" :class="control.row" :disabled="closing" @click="reopenMonth">重新開啟</Button>
+        <Button type="button" ref="actionButton" variant="outline" :class="control.row" :disabled="closing" @click="openAction('reopen')">重新開啟</Button>
       </template>
       <template v-else>
         <span class="tma-close-hint">核對完這個月的出勤後按確認，之後要修改需先重新開啟並寫原因。</span>
-        <Button type="button" :class="control.row" :disabled="closing" @click="closeMonth">確認本月出勤</Button>
+        <Button type="button" ref="actionButton" :class="control.row" :disabled="closing" @click="openAction('close')">確認本月出勤</Button>
       </template>
-      <span v-if="closeError" class="tma-close-error" role="alert">{{ closeError }}</span>
+
     </div>
 
     <div v-if="loading" class="att-empty enterprise-empty enterprise-loading" role="status" aria-live="polite">載入中…</div>
@@ -77,18 +77,45 @@
         </table>
       </div>
     </template>
+    <AlertDialog :open="!!action" @update:open="!$event && !closing && (action = '')">
+      <AlertDialogContent class="tw:max-h-[calc(100dvh-2rem)] tw:overflow-y-auto" @close-auto-focus="restoreActionFocus">
+        <AlertDialogHeader>
+          <AlertDialogTitle class="tw:text-tpl-list">{{ action === 'reopen' ? '重新開啟月出勤' : '確認本月出勤' }}</AlertDialogTitle>
+          <AlertDialogDescription class="tw:text-tpl-body">
+            {{ month }}・{{ getBranchName(campusId) }}（分校 {{ campusId }}）。{{ action === 'reopen' ? '重新開啟後可補卡，原因會留在紀錄中。' : '確認後，這個分校當月的老師出勤將不能補卡。' }}
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <label v-if="action === 'reopen'" class="tw:grid tw:min-w-0 tw:gap-2 tw:text-tpl-body">
+          重新開啟原因（必填）
+          <textarea ref="reasonInput" v-model="reason" maxlength="500" rows="3" :disabled="closing" aria-required="true"
+              :aria-invalid="reasonInvalid" :aria-describedby="closeError ? errorId : undefined"
+            class="tw:w-full tw:min-w-0 tw:rounded-lg tw:border tw:border-input tw:p-2 tw:text-tpl-body" />
+        </label>
+        <p v-if="closeError" :id="errorId" role="alert" class="tw:wrap-anywhere tw:text-tpl-caption tw:text-[var(--ds-danger-text)]">{{ closeError }}</p>
+        <AlertDialogFooter>
+          <AlertDialogCancel :class="control.row" :disabled="closing">取消</AlertDialogCancel>
+          <Button type="button" :class="control.row" :disabled="closing" @click="postMonth">{{ closing ? '送出中…' : action === 'reopen' ? '重新開啟' : '確認出勤' }}</Button>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   </section>
 </template>
 
 <script setup>
 import { trackedFetch as fetch } from '../lib/loadingBar';
-import { ref, computed, watch, onMounted, nextTick, useId } from 'vue';
+import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick, useId } from 'vue';
+import { getBranchName } from '../lib/useBranches';
 import { supabase } from '../supabase';
+import {
+  AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
+  AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from './ui/alert-dialog';
 import { Button } from './ui/button';
 import { StatStrip, StatItem, StatusBadge } from './ui/page';
 import { control } from './ui/page/tones.js';
 
 const titleId = useId();
+const errorId = useId();
 
 const props = defineProps({
   campusId: { type: [Number, String], default: null },
@@ -104,7 +131,13 @@ const onlyAnomaly = ref(false);
 const loading = ref(true);
 const monthClose = ref(null);
 const closing = ref(false);
+const action = ref('');
+const reason = ref('');
+const reasonInput = ref(null);
+const actionButton = ref(null);
+const monthInput = ref(null);
 const closeError = ref('');
+const reasonInvalid = computed(() => !!closeError.value && action.value === 'reopen' && reason.value.trim().length < 2);
 const error = ref('');
 
 const current = computed(() => teachers.value.find(t => t.teacher_id === teacherId.value) ?? null);
@@ -159,7 +192,27 @@ async function load() {
   }
 }
 
-async function postMonth(path, extra = {}) {
+function openAction(next) {
+  reason.value = '';
+  closeError.value = '';
+  action.value = next;
+}
+
+function restoreActionFocus(event) {
+  event.preventDefault();
+  nextTick(() => (actionButton.value?.$el || monthInput.value)?.focus({ preventScroll: true }));
+}
+
+async function postMonth() {
+  if (!action.value) return;
+  const reopen = action.value === 'reopen';
+  const extra = reopen ? { reason: reason.value.trim() } : {};
+  if (reopen && extra.reason.length < 2) {
+    closeError.value = '請寫至少 2 個字的原因';
+    reasonInput.value?.focus();
+    return;
+  }
+  const path = reopen ? 'month-reopen' : 'month-close';
   if (closing.value || loading.value || error.value || !props.canClose || !props.campusId) return;
   const readVersion = seq;
   const target = { year_month: month.value, campus_id: Number(props.campusId) };
@@ -167,6 +220,7 @@ async function postMonth(path, extra = {}) {
   closeError.value = '';
   try {
     const { data: { session } } = await supabase.auth.getSession();
+    if (readVersion !== seq || !props.canClose || !action.value) return;
     const res = await fetch(`/api/v1/teacher-attendance/${path}`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${session?.access_token}`, Accept: 'application/json', 'Content-Type': 'application/json' },
@@ -177,22 +231,14 @@ async function postMonth(path, extra = {}) {
       if (readVersion === seq) closeError.value = json?.message ?? '操作失敗，請稍後再試';
       return;
     }
+    if (readVersion !== seq || !props.canClose) return;
     await load();
+    action.value = '';
   } catch {
     if (readVersion === seq) closeError.value = '操作失敗，請稍後再試';
   } finally {
     closing.value = false;
   }
-}
-
-function closeMonth() {
-  if (window.confirm(`確認 ${month.value} 的老師出勤？確認後不能補卡。`)) postMonth('month-close');
-}
-
-function reopenMonth() {
-  const reason = window.prompt('重新開啟的原因（會留紀錄）');
-  if (reason && reason.trim().length >= 2) postMonth('month-reopen', { reason: reason.trim() });
-  else if (reason !== null) closeError.value = '請寫至少 2 個字的原因';
 }
 
 async function print() {
@@ -201,8 +247,13 @@ async function print() {
   window.print();
 }
 
-watch(() => props.campusId, load);
+watch([month, () => props.campusId], () => {
+  action.value = '';
+  load();
+}, { flush: 'sync' });
+watch(() => props.canClose, allowed => { if (!allowed) action.value = ''; }, { flush: 'sync' });
 onMounted(load);
+onBeforeUnmount(() => { seq++; });
 </script>
 
 <style scoped>
@@ -210,7 +261,6 @@ onMounted(load);
 .tma-toolbar h3 { flex: 1 0 100%; }
 .tma-close { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
 .tma-close-hint { color: var(--ds-text-tertiary); font-size: 0.8125rem; }
-.tma-close-error { color: var(--ds-danger); font-size: 0.8125rem; }
 .tma-check { display: inline-flex; flex: 0 0 auto; gap: 4px; align-items: center; font-size: 0.875rem; }
 .tma-table { width: 100%; border-collapse: collapse; }
 .tma-table td, .tma-table th { white-space: normal; overflow-wrap: anywhere; }
