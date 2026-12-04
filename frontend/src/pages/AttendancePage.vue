@@ -619,9 +619,13 @@
     </SectionCard>
 
     <!-- Sticky batch bar (mobile) -->
-    <div v-if="(isTeacher || branchId) && !pendingLoading && pendingSessions.length && selection.count > 0" class="att-sticky-batch att-mobile-only">
+    <div
+      v-if="(isTeacher || branchId) && !pendingLoading && pendingSessions.length && selection.count > 0"
+      role="group" aria-label="已選堂次操作"
+      class="att-sticky-batch att-mobile-only tw:fixed tw:inset-x-0 tw:bottom-[calc(56px+env(safe-area-inset-bottom,0px))] tw:z-50 tw:transform-gpu tw:items-center tw:justify-between tw:gap-2 tw:border-t tw:border-border tw:bg-card tw:px-5 tw:py-3 tw:text-tpl-body tw:font-semibold"
+    >
       <span>已選 {{ selection.count }} 堂</span>
-      <Button ref="stickyBatchButton" type="button" :class="control.row" v-bind="batchButtonAttrs" @click="submitSelectedSessions">
+      <Button ref="stickyBatchButton" type="button" :class="[control.row, 'tw:min-w-25']" v-bind="batchButtonAttrs" @click="submitSelectedSessions">
         {{ batchButtonLabel || '全部到班' }}
       </Button>
     </div>
@@ -3046,22 +3050,6 @@ watch(() => props.branchId, () => {
   box-shadow: none;
 }
 
-/* Section */
-.att-section-title {
-  font-size: 15px; font-weight: 700; color: var(--ds-primary-text);
-  letter-spacing: 0.3px;
-}
-.att-checkin-header {
-  display: flex; align-items: center; gap: 8px; margin-bottom: 12px;
-}
-.att-badge {
-  display: inline-flex; align-items: center; justify-content: center;
-  min-width: 22px; height: 22px; border-radius: 999px; padding: 0 6px;
-  font-size: 12px; font-weight: 700; color: var(--ds-canvas); background: var(--primary);
-}
-.att-hint {
-  font-size: 0.88rem; color: var(--ds-ink-mute); margin-bottom: 12px;
-}
 .att-empty {
   padding: 24px; text-align: center; font-size: 14px; color: var(--ds-ink-mute);
 }
@@ -3074,20 +3062,6 @@ watch(() => props.branchId, () => {
 .att-row-selected { background: rgba(232,121,36,0.04); }
 .att-row-selected td { background: transparent; }
 
-/* Sticky batch bar (mobile) */
-.att-sticky-batch {
-  position: fixed; bottom: calc(56px + env(safe-area-inset-bottom, 0px)); left: 0; right: 0; z-index: 50;
-  display: flex; align-items: center; justify-content: space-between;
-  padding: 12px 20px;
-  background: var(--ds-canvas); border-top: 1px solid var(--border);
-  box-shadow: 0 -2px 12px rgba(0,0,0,0.08);
-  font-size: 14px; font-weight: 600; color: var(--text);
-  will-change: transform; transform: translateZ(0);
-}
-.att-sticky-batch button { min-width: 100px; }
-
-
-
 /* Desktop / Mobile visibility */
 .att-desktop-only { display: block; }
 .att-mobile-only { display: none; }
@@ -3099,8 +3073,6 @@ watch(() => props.branchId, () => {
 .att-person-name { font-weight: 600; font-size: 13.5px; }
 
 
-/* Inline edit */
-
 /* Messages */
 .att-msg {
   margin-top: 10px; padding: 8px 14px; border-radius: 8px; font-size: 13px; font-weight: 500;
@@ -3108,14 +3080,10 @@ watch(() => props.branchId, () => {
 .att-msg.success { background: var(--success-bg); color: var(--success); }
 .att-msg.error { background: var(--danger-bg); color: var(--danger); }
 
-.att-badge-warn { background: var(--ds-warning); }
-
-
 /* ──────── Responsive ──────── */
 @media (max-width: 768px) {
   .att-desktop-only { display: none; }
   .att-mobile-only { display: flex; }
-  .att-sticky-batch { display: flex; }
 
 }
 

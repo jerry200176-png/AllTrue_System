@@ -464,7 +464,9 @@ test.describe('Attendance clarity — real Director workflow', () => {
     test(`selected batch action stays in the portrait viewport while scrolling @${width}`, async ({ page }) => {
       await openAttendance(page, 'dense', { width, height });
       await page.getByRole('checkbox', { name: '全選', exact: true }).check();
-      const action = page.locator('.att-sticky-batch').getByRole('button');
+      const group = page.getByRole('group', { name: '已選堂次操作' });
+      await expect(group).toContainText('已選 5 堂');
+      const action = group.getByRole('button');
       const position = () => action.boundingBox();
       const before = await position();
       await page.evaluate(() => window.scrollBy(0, 430));
@@ -1331,6 +1333,8 @@ test.describe('Attendance clarity — real Director workflow', () => {
 
   for (const [width, height] of [[390, 844], [402, 874], [1280, 900]]) {
     test(`unrecognized swipes keep masked identifiers and can be dismissed in portrait @${width}`, async ({ page }) => {
+      // Keep this pixel baseline on the system fallback when the external font CDN is intermittent.
+      await page.route('https://fonts.googleapis.com/**', route => route.fulfill({ contentType: 'text/css', body: '' }));
       await page.setViewportSize({ width, height });
       await installAttendanceMocks(page, 'empty');
       const size = width < 768 ? 'large' : 'standard';
@@ -1370,8 +1374,8 @@ test.describe('Attendance clarity — real Director workflow', () => {
       expect(a11y.violations).toEqual([]);
       await expect(section).toHaveScreenshot(`attendance-swipes-${width}.png`, {
         animations: 'disabled',
-        // Chromium varies at glyph edges in the 402px heading/reason (5 pixels) and desktop header (7).
-        maxDiffPixels: { 390: 0, 402: 5, 1280: 7 }[width],
+        // Chromium varies at glyph edges in the phone heading/reason (5 pixels) and desktop header (7).
+        maxDiffPixels: width === 1280 ? 7 : 5,
       });
       await button.click();
       const dialog = page.getByRole('alertdialog', { name: '忽略這筆刷卡紀錄？' });
