@@ -285,14 +285,11 @@
                 <td class="att-time-range">{{ s.start_time }}–{{ s.end_time }}</td>
                 <td>
                   <span class="att-person-name">{{ s.student_name || '—' }}</span>
-                  <span
+                  <StatusBadge
                     v-if="getSessionDiscrepancy(s.class_session_id)"
-                    class="att-report-badge"
-                    :class="`att-report-badge-${getSessionDiscrepancy(s.class_session_id).status}`"
-                  >
-                    <span class="material-symbols-outlined" aria-hidden="true">flag</span>
-                    {{ discrepancyBadgeLabel(getSessionDiscrepancy(s.class_session_id)) }}
-                  </span>
+                    class="tw:ms-1 tw:align-middle"
+                    :tone="discrepancyTones[getSessionDiscrepancy(s.class_session_id).status] || 'neutral'"
+                  >{{ discrepancyBadgeLabel(getSessionDiscrepancy(s.class_session_id)) }}</StatusBadge>
                 </td>
                 <td>{{ s.subject_name || '—' }}</td>
                 <td>{{ s.teacher_name || '—' }}</td>
@@ -320,6 +317,7 @@
                     </Button>
                     <Button
                       class="tw:size-11 tw:p-0"
+                      :disabled="pendingReportWrites.has(reportWriteKey(s.class_session_id))"
                       :variant="getSessionDiscrepancy(s.class_session_id) ? 'secondary' : 'outline'"
                       type="button"
                       @click="openReportModalForSession(s, $event)"
@@ -336,39 +334,36 @@
         </div>
 
         <!-- Mobile cards (hidden on desktop) -->
-        <div class="att-mobile-only att-cards" :style="selection.count > 0 ? { paddingBottom: '72px' } : {}">
+        <div class="att-mobile-only att-cards tw:flex-col tw:gap-3" :class="{ 'tw:pb-20': selection.count > 0 }">
           <div
             v-for="s in pendingSessions" :key="'m-' + s.class_session_id"
-            class="att-card"
-            :class="{ 'att-card-selected': selection.has(s.class_session_id) }"
+            class="att-card tw:min-w-0 tw:rounded-lg tw:border tw:p-3"
+            :class="selection.has(s.class_session_id) ? 'tw:border-primary tw:bg-primary/5' : 'tw:border-border tw:bg-card'"
           >
-            <div class="att-card-top">
+            <label class="tw:flex tw:min-h-11 tw:cursor-pointer tw:items-start tw:gap-3">
               <input
                 type="checkbox"
                 :checked="selection.has(s.class_session_id)"
                 :aria-label="'選取' + (s.student_name || '未命名學生') + ' ' + s.start_time + '–' + s.end_time + (s.subject_name ? ' ' + s.subject_name : '') + ' 的點名堂次'"
                 @change="selection.toggle(s.class_session_id)"
-                class="att-card-check"
+                class="tw:mt-1 tw:size-5 tw:shrink-0 tw:accent-primary"
               />
-              <div class="att-card-info">
-                <div class="att-card-student">
+              <span class="tw:min-w-0 tw:flex-1">
+                <span class="att-card-student tw:block tw:text-tpl-body tw:font-semibold tw:wrap-anywhere">
                   {{ s.student_name || '—' }}
-                  <span
+                  <StatusBadge
                     v-if="getSessionDiscrepancy(s.class_session_id)"
-                    class="att-report-badge att-report-badge-mobile"
-                    :class="`att-report-badge-${getSessionDiscrepancy(s.class_session_id).status}`"
-                  >
-                    <span class="material-symbols-outlined" aria-hidden="true">flag</span>
-                    {{ discrepancyBadgeLabel(getSessionDiscrepancy(s.class_session_id)) }}
-                  </span>
-                </div>
-                <div class="att-card-meta">
-                  <span class="att-card-time">{{ s.start_time }}–{{ s.end_time }}</span>
-                  <span class="att-card-subject">{{ s.subject_name || '—' }}</span>
-                  <span v-if="s.teacher_name" class="att-card-teacher">{{ s.teacher_name }}</span>
-                </div>
-              </div>
-            </div>
+                    class="tw:ms-1 tw:align-middle"
+                    :tone="discrepancyTones[getSessionDiscrepancy(s.class_session_id).status] || 'neutral'"
+                  >{{ discrepancyBadgeLabel(getSessionDiscrepancy(s.class_session_id)) }}</StatusBadge>
+                </span>
+                <span class="tw:mt-1 tw:flex tw:flex-wrap tw:gap-x-2 tw:gap-y-1 tw:text-tpl-caption tw:text-tpl-secondary">
+                  <span class="tw:font-semibold tw:tabular-nums">{{ s.start_time }}–{{ s.end_time }}</span>
+                  <span class="tw:min-w-0 tw:wrap-anywhere">{{ s.subject_name || '—' }}</span>
+                  <span v-if="s.teacher_name" class="tw:min-w-0 tw:wrap-anywhere">{{ s.teacher_name }}</span>
+                </span>
+              </span>
+            </label>
             <div class="tw:mt-3 tw:grid tw:gap-2">
               <div role="group" :aria-label="(s.student_name || '學生') + '點名狀態'" class="tw:grid tw:grid-cols-4 tw:gap-2">
                 <Button
@@ -383,6 +378,7 @@
               <div class="tw:flex tw:flex-wrap tw:justify-end tw:gap-2">
                 <Button
                   :class="control.row"
+                  :disabled="pendingReportWrites.has(reportWriteKey(s.class_session_id))"
                   :variant="getSessionDiscrepancy(s.class_session_id) ? 'secondary' : 'outline'"
                   type="button"
                   @click="openReportModalForSession(s, $event)"
@@ -405,22 +401,22 @@
 
       </template>
 
-      <div v-if="!pendingLoading && sessionStatusRows.length" class="att-status-summary">
-        <div class="att-status-summary-title">今日已標記狀態堂次</div>
-        <p class="att-status-summary-hint">
-          這些堂次已有課表狀態，但沒有出現在待點名清單中，可用來和課表／評量核對。
-        </p>
-        <div class="att-status-summary-list">
-          <div v-for="s in sessionStatusRows" :key="'status-' + s.class_session_id" class="att-status-summary-row">
-            <span class="att-time-range">{{ s.start_time }}–{{ s.end_time }}</span>
-            <span class="att-person-name">{{ s.student_name || '—' }}</span>
-            <span>{{ s.subject_name || '—' }}</span>
-            <span>{{ s.teacher_name || '—' }}</span>
-            <span :class="['att-status-readonly', statusToneClass(s.status_label)]">{{ s.status_label }}</span>
-            <span v-if="s.status_note" class="att-status-note">{{ s.status_note }}</span>
-          </div>
-        </div>
-      </div>
+      <section v-if="!pendingLoading && sessionStatusRows.length" aria-labelledby="att-marked-title" class="tw:mt-4 tw:border-t tw:border-border tw:pt-4">
+        <h3 id="att-marked-title" class="tw:text-tpl-body tw:font-semibold">今日已標記狀態堂次</h3>
+        <p class="tw:mt-1 tw:text-tpl-caption tw:text-tpl-secondary">這些堂次已有課表狀態，但沒有出現在待點名清單中，可用來和課表／評量核對。</p>
+        <ul class="tw:mt-2 tw:list-none tw:divide-y tw:divide-border tw:p-0">
+          <li v-for="s in sessionStatusRows" :key="s.class_session_id" class="tw:grid tw:min-w-0 tw:grid-cols-[minmax(0,1fr)_auto] tw:items-start tw:gap-x-3 tw:gap-y-1 tw:py-3 tw:md:grid-cols-[minmax(0,1fr)_auto_auto]">
+            <span class="tw:min-w-0 tw:text-tpl-body tw:font-semibold tw:wrap-anywhere">{{ s.student_name || '—' }}</span>
+            <StatusBadge class="tw:col-start-2 tw:row-start-1 tw:justify-self-end tw:md:col-start-3" :tone="markedStatusTone[s.status_label] || 'neutral'">{{ s.status_label }}</StatusBadge>
+            <span class="tw:col-span-full tw:text-tpl-caption tw:tabular-nums tw:md:col-span-1 tw:md:col-start-2 tw:md:row-start-1">{{ s.start_time }}–{{ s.end_time }}</span>
+            <span class="tw:col-span-full tw:flex tw:min-w-0 tw:flex-wrap tw:gap-x-3 tw:text-tpl-caption tw:text-tpl-secondary">
+              <span class="tw:wrap-anywhere">{{ s.subject_name || '—' }}</span>
+              <span class="tw:wrap-anywhere"><span class="tw:sr-only">老師：</span>{{ s.teacher_name || '—' }}</span>
+            </span>
+            <p v-if="s.status_note" class="tw:col-span-full tw:min-w-0 tw:text-tpl-caption tw:text-tpl-secondary tw:wrap-anywhere">{{ s.status_note }}</p>
+          </li>
+        </ul>
+      </section>
 
       <!-- "Class missing from system" entry point (always visible per FR-004) -->
       <div class="att-missing-cta">
@@ -440,7 +436,7 @@
             <span class="material-symbols-outlined" aria-hidden="true">add_task</span>
             補建並點名
           </Button>
-          <button class="att-missing-link" type="button" @click="openReportModalMissing">點此回報</button>
+          <button class="att-missing-link" type="button" :disabled="pendingReportWrites.has(reportWriteKey(null))" @click="openReportModalMissing">點此回報</button>
         </div>
       </div>
 
@@ -623,9 +619,13 @@
     </SectionCard>
 
     <!-- Sticky batch bar (mobile) -->
-    <div v-if="(isTeacher || branchId) && !pendingLoading && pendingSessions.length && selection.count > 0" class="att-sticky-batch att-mobile-only">
+    <div
+      v-if="(isTeacher || branchId) && !pendingLoading && pendingSessions.length && selection.count > 0"
+      role="group" aria-label="已選堂次操作"
+      class="att-sticky-batch att-mobile-only tw:fixed tw:inset-x-0 tw:bottom-[calc(56px+env(safe-area-inset-bottom,0px))] tw:z-50 tw:transform-gpu tw:items-center tw:justify-between tw:gap-2 tw:border-t tw:border-border tw:bg-card tw:px-5 tw:py-3 tw:text-tpl-body tw:font-semibold"
+    >
       <span>已選 {{ selection.count }} 堂</span>
-      <Button ref="stickyBatchButton" type="button" :class="control.row" v-bind="batchButtonAttrs" @click="submitSelectedSessions">
+      <Button ref="stickyBatchButton" type="button" :class="[control.row, 'tw:min-w-25']" v-bind="batchButtonAttrs" @click="submitSelectedSessions">
         {{ batchButtonLabel || '全部到班' }}
       </Button>
     </div>
@@ -915,6 +915,7 @@
   <ReportDiscrepancyModal
     v-if="discrepancyModal.visible"
     :return-focus="discrepancyModal.trigger"
+    :perform-report-write="performDiscrepancyWrite"
     :mode="discrepancyModal.mode"
     :branch-id="discrepancyModal.branchId || props.branchId || 0"
     :class-session-id="discrepancyModal.sessionId"
@@ -1548,8 +1549,7 @@ const manualMsgType = ref('');
 const pendingSessions = ref([]);
 const sessionStatusRows = ref([]);
 // 已標記狀態的色調：只有缺席用紅色，到班不該看起來像錯誤。
-const STATUS_TONE = { 到班: 'is-ok', 遲到: 'is-warn', '請假(待審)': 'is-warn', 請假: 'is-muted', 缺席: 'is-bad' };
-const statusToneClass = (label) => STATUS_TONE[String(label || '').trim()] || 'is-muted';
+const markedStatusTone = { 到班: 'success', 遲到: 'warning', '請假(待審)': 'warning', 缺席: 'danger' };
 const pendingLoading = ref(true);
 const pendingLoadError = ref('');
 let pendingRequest = 0;
@@ -2774,6 +2774,8 @@ const refreshAll = () => {
 // Map of class_session_id → most recent active/resolved discrepancy authored by this user.
 // Drives the "已回報" badge and the duplicate-guard behaviour on the report button.
 const discrepancyMap = ref({});
+const discrepancyTones = { pending: 'warning', resolved: 'success' };
+let discrepancyRequest = 0;
 const discrepancyModal = reactive({
   visible: false,
   mode: 'session',         // 'session' | 'missing'
@@ -2794,10 +2796,12 @@ function showDiscrepancyToast(text, tone = 'success') {
 }
 
 async function fetchMyDiscrepanciesMap() {
+  const request = ++discrepancyRequest;
   if (!isTeacher.value && !props.branchId) return;
   try {
     const branchId = props.branchId ? Number(props.branchId) : null;
     const resp = await fetchMyDiscrepancies({ branchId, perPage: 100 });
+    if (request !== discrepancyRequest) return;
     const rows = Array.isArray(resp?.data) ? resp.data : [];
     const map = {};
     rows.forEach((r) => {
@@ -2815,6 +2819,36 @@ async function fetchMyDiscrepanciesMap() {
     discrepancyMap.value = map;
   } catch (e) {
     console.warn('fetchMyDiscrepanciesMap', e);
+  }
+}
+
+const pendingReportWrites = reactive(new Set());
+
+function reportWriteKey(sessionId) {
+  return sessionId ? `lesson-${sessionId}` : `missing-${props.branchId || 0}`;
+}
+
+async function performDiscrepancyWrite(request) {
+  const key = reportWriteKey(discrepancyModal.sessionId);
+  const scope = attendanceScope;
+  const branch = props.branchId;
+  pendingReportWrites.add(key);
+  try {
+    const result = await request();
+    if (scope !== attendanceScope && branch === props.branchId && pendingReportWrites.has(key)) {
+      // The original dialog was unmounted during the campus switch. Keep the confirmed
+      // result visible even if the subsequent list refresh fails.
+      const report = result?.discrepancy || result?.existing;
+      if (report?.class_session_id) {
+        discrepancyRequest++;
+        if (report.status === 'withdrawn') delete discrepancyMap.value[report.class_session_id];
+        else discrepancyMap.value[report.class_session_id] = report;
+      }
+      await fetchMyDiscrepanciesMap();
+    }
+    return result;
+  } finally {
+    pendingReportWrites.delete(key);
   }
 }
 
@@ -2869,6 +2903,7 @@ function onDiscrepancySubmitted(result) {
 }
 
 function onDiscrepancyWithdrawn(result) {
+  discrepancyRequest++;
   const existing = discrepancyModal.existing;
   const sid = Number(result?.discrepancy?.class_session_id || existing?.class_session_id || 0);
   if (sid) {
@@ -2946,6 +2981,8 @@ function handleEsc(e) {
 }
 
 onBeforeUnmount(() => {
+  pendingReportWrites.clear();
+  discrepancyRequest++;
   attendanceScope++;
   pendingRequest++;
   if (refreshTimer) clearInterval(refreshTimer);
@@ -2964,6 +3001,9 @@ watch([recordsDate, recordsMode, () => props.branchId, () => props.userRole], ()
 }, { flush: 'sync' });
 
 watch(() => props.branchId, () => {
+  closeDiscrepancyModal();
+  discrepancyMap.value = {};
+  discrepancyToast.visible = false;
   attendanceScope++;
   pendingSwipes.value = [];
   dismissSwipe.value = null;
@@ -3010,22 +3050,6 @@ watch(() => props.branchId, () => {
   box-shadow: none;
 }
 
-/* Section */
-.att-section-title {
-  font-size: 15px; font-weight: 700; color: var(--ds-primary-text);
-  letter-spacing: 0.3px;
-}
-.att-checkin-header {
-  display: flex; align-items: center; gap: 8px; margin-bottom: 12px;
-}
-.att-badge {
-  display: inline-flex; align-items: center; justify-content: center;
-  min-width: 22px; height: 22px; border-radius: 999px; padding: 0 6px;
-  font-size: 12px; font-weight: 700; color: var(--ds-canvas); background: var(--primary);
-}
-.att-hint {
-  font-size: 0.88rem; color: var(--ds-ink-mute); margin-bottom: 12px;
-}
 .att-empty {
   padding: 24px; text-align: center; font-size: 14px; color: var(--ds-ink-mute);
 }
@@ -3034,87 +3058,9 @@ watch(() => props.branchId, () => {
 /* Check-in card */
 .att-checkin-card { padding: 20px 24px; }
 
-.att-status-summary {
-  margin-top: 14px;
-  padding: 12px;
-  border: 1px solid rgba(245, 158, 11, 0.28);
-  border-radius: 10px;
-  background: rgba(255, 251, 235, 0.72);
-}
-.att-status-summary-title {
-  font-size: 13px;
-  font-weight: 800;
-  color: var(--ds-warning);
-}
-.att-status-summary-hint {
-  margin: 4px 0 10px;
-  font-size: 12px;
-  color: var(--ds-warning);
-}
-.att-status-summary-list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.att-status-summary-row {
-  display: grid;
-  grid-template-columns: 96px 1fr 1fr 1fr auto 1.5fr;
-  gap: 8px;
-  align-items: center;
-  font-size: 12px;
-}
-.att-status-readonly {
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: var(--ds-canvas-soft, var(--ds-hairline));
-  color: var(--ds-ink-mute);
-  font-weight: 700;
-  text-align: center;
-}
-.att-status-readonly.is-ok { background: var(--ds-success-wash); color: var(--ds-success); }
-.att-status-readonly.is-warn { background: var(--ds-warning-wash); color: var(--ds-warning); }
-.att-status-readonly.is-bad { background: var(--ds-danger-wash); color: var(--ds-danger); }
-/* dark theme only overrides the -wash tokens; keep chip text readable on the dark washes */
-:global([data-theme="dark"]) .att-status-readonly.is-ok,
-:global([data-theme="dark"]) .att-status-readonly.is-warn { color: var(--ds-ink); }
-.att-status-note {
-  color: var(--ds-warning);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 /* Row selected highlight */
 .att-row-selected { background: rgba(232,121,36,0.04); }
 .att-row-selected td { background: transparent; }
-
-/* Mobile card layout */
-.att-cards { display: flex; flex-direction: column; gap: 10px; }
-.att-card {
-  border: 1.5px solid var(--border, rgba(148,163,184,0.2)); border-radius: 12px;
-  padding: 14px; background: var(--ds-canvas); transition: border-color 0.15s;
-}
-.att-card-selected { border-color: var(--primary); background: var(--primary-bg, rgba(232,121,36,0.04)); }
-.att-card-top { display: flex; align-items: flex-start; gap: 10px; }
-.att-card-check { width: 18px; height: 18px; margin-top: 2px; accent-color: var(--primary); flex-shrink: 0; }
-.att-card-info { flex: 1; min-width: 0; }
-.att-card-student { font-size: 15px; font-weight: 700; color: var(--text); }
-.att-card-meta { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; font-size: 13px; color: var(--text-light); }
-.att-card-time { font-weight: 600; }
-
-/* Sticky batch bar (mobile) */
-.att-sticky-batch {
-  position: fixed; bottom: calc(56px + env(safe-area-inset-bottom, 0px)); left: 0; right: 0; z-index: 50;
-  display: flex; align-items: center; justify-content: space-between;
-  padding: 12px 20px;
-  background: var(--ds-canvas); border-top: 1px solid var(--border);
-  box-shadow: 0 -2px 12px rgba(0,0,0,0.08);
-  font-size: 14px; font-weight: 600; color: var(--text);
-  will-change: transform; transform: translateZ(0);
-}
-.att-sticky-batch button { min-width: 100px; }
-
-
 
 /* Desktop / Mobile visibility */
 .att-desktop-only { display: block; }
@@ -3127,8 +3073,6 @@ watch(() => props.branchId, () => {
 .att-person-name { font-weight: 600; font-size: 13.5px; }
 
 
-/* Inline edit */
-
 /* Messages */
 .att-msg {
   margin-top: 10px; padding: 8px 14px; border-radius: 8px; font-size: 13px; font-weight: 500;
@@ -3136,30 +3080,15 @@ watch(() => props.branchId, () => {
 .att-msg.success { background: var(--success-bg); color: var(--success); }
 .att-msg.error { background: var(--danger-bg); color: var(--danger); }
 
-.att-badge-warn { background: var(--ds-warning); }
-
-
 /* ──────── Responsive ──────── */
 @media (max-width: 768px) {
   .att-desktop-only { display: none; }
   .att-mobile-only { display: flex; }
-  .att-sticky-batch { display: flex; }
-  .att-status-summary-row {
-    grid-template-columns: 1fr;
-    gap: 3px;
-    padding: 8px 0;
-    border-top: 1px solid rgba(245, 158, 11, 0.18);
-  }
-  .att-status-note {
-    white-space: normal;
-  }
-
 
 }
 
 @media (max-width: 480px) {
   .att-checkin-card { padding: 16px; }
-  .att-card { padding: 12px; }
 }
 
 /* ── Missing CTA actions ─────────────────────────────────────── */
@@ -3218,43 +3147,6 @@ watch(() => props.branchId, () => {
 </style>
 
 <style>
-/* ── Schedule-discrepancy UI ─────────────────────────────────── */
-.att-report-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  padding: 2px 8px;
-  font-size: 11px;
-  font-weight: 600;
-  border-radius: 999px;
-  margin-left: 6px;
-  vertical-align: middle;
-  border: 1px solid transparent;
-  white-space: nowrap;
-}
-.att-report-badge .material-symbols-outlined { font-size: 13px; }
-.att-report-badge-pending,
-.att-report-badge-acknowledged {
-  background: var(--ds-warning-wash);
-  color: var(--ds-warning);
-  border-color: var(--ds-hairline);
-}
-.att-report-badge-acknowledged {
-  background: var(--ds-canvas-soft);
-  color: var(--ds-primary-text);
-  border-color: var(--ds-hairline);
-}
-.att-report-badge-resolved {
-  background: var(--ds-success-wash);
-  color: var(--ds-success);
-  border-color: var(--ds-hairline);
-}
-.att-report-badge-mobile {
-  margin-left: 0;
-  margin-top: 4px;
-  display: inline-flex;
-}
-
 .att-missing-cta {
   display: flex;
   align-items: center;

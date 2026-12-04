@@ -100,6 +100,35 @@ async function expectNoOverflow(page) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 }
 
+for (const [width, height] of [[390, 844], [402, 874], [1536, 784]]) {
+  test(`marked attendance shows complete notes and distinct statuses @${width}`, async ({ page }) => {
+    const note = '已與家長核對待審請假，待分校確認後通知授課老師。'.repeat(4);
+    const diagnostics = await installAttendanceMocks(page, 'empty');
+    await page.route('**/api/v1/class-sessions?**', route => route.fulfill({ json: { data:
+      ['attended', 'late', 'leave_requested', 'absent'].map((status, i) => ({
+        ...longSession, id: i + 1, student_id: i + 1, student_name: '測試四字', status, note,
+      })) } }));
+    await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
+    await page.setViewportSize({ width, height });
+    await page.goto('/pilot-mount.html?page=attendance');
+    const section = page.getByRole('region', { name: '今日已標記狀態堂次' });
+    const rows = section.getByRole('listitem');
+    await expect(rows).toHaveCount(4);
+    await expect(section.locator('[data-slot="status-badge"]')).toHaveText(['到班', '遲到', '請假(待審)', '缺席']);
+    expect(await section.locator('[data-slot="status-badge"]').evaluateAll(nodes => nodes.map(node => node.dataset.tone))).toEqual(['success', 'warning', 'warning', 'danger']);
+    await expect(rows.first()).not.toContainText(note);
+    const comment = rows.last().getByText(note, { exact: true });
+    await expect(comment).toBeVisible();
+    expect(await comment.evaluate(el => el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1)).toBe(true);
+    expect(await rows.first().getByText('測試四字').evaluate(el => {
+      const range = document.createRange(); range.selectNodeContents(el); return range.getClientRects().length;
+    })).toBe(1);
+    await expectNoOverflow(page);
+    expect((await new AxeBuilder({ page }).include('[aria-labelledby="att-marked-title"]').analyze()).violations).toEqual([]);
+    expect(diagnostics.mutations).toEqual([]);
+  });
+}
+
 async function expectTouchTargets(page) {
   const targets = await page.locator('.att-page button:visible').evaluateAll((buttons) => buttons.map((button) => ({
     text: button.textContent?.trim(),
@@ -123,6 +152,8 @@ for (const [width, height] of [[390, 844], [402, 874]]) {
       return route.fulfill({ status: 409, json: { current_status: 'acknowledged' } });
     });
     await page.goto('/pilot-mount.html?page=attendance&mode=long');
+    const pendingBadge = page.locator('.att-card [data-slot="status-badge"]').filter({ hasText: '待處理' });
+    await expect(pendingBadge).toHaveAttribute('data-tone', 'warning');
     const missing = page.getByRole('button', { name: '點此回報' });
     await missing.click();
     const dialog = page.getByRole('dialog');
@@ -242,6 +273,106 @@ for (const [width, height] of [[390, 844], [402, 874]]) {
   });
 }
 
+for (const [width, height] of [[390, 844], [402, 874]]) {
+  test(`switching campus closes the old report and keeps the current lesson badge @${width}`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
+    const diagnostics = await installAttendanceMocks(page, 'long');
+    let finishFirstRead;
+    const firstRead = new Promise(resolve => { finishFirstRead = resolve; });
+    const campusOf = url => new URL(url).searchParams.get('branch_id');
+    await page.route('**/schedule-discrepancies/my?**', async route => {
+      if (campusOf(route.request().url()) === '1') {
+        await firstRead;
+        return route.fulfill({ json: { data: [] } });
+      }
+      return route.fulfill({ json: { data: [{ id: 53, class_session_id: longSession.id, status: 'resolved' }] } });
+    });
+    const reading = page.waitForRequest('**/schedule-discrepancies/my?**');
+    await page.goto('/pilot-mount.html?page=attendance&mode=switch-branch');
+    expect(campusOf((await reading).url())).toBe('1');
+    await page.getByRole('button', { name: '點此回報' }).click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByLabel('學生姓名').fill('第一分校測試學生');
+    await page.getByText('切換至分校二', { exact: true }).dispatchEvent('click');
+    await expect(dialog).toHaveCount(0);
+    const card = page.locator('.att-card').first();
+    const badge = card.locator('[data-slot="status-badge"]');
+    await expect(badge).toHaveText('已解決');
+    await expect(badge).toHaveAttribute('data-tone', 'success');
+    const finished = page.waitForEvent('requestfinished', req => req.url().includes('schedule-discrepancies/my?') && campusOf(req.url()) === '1');
+    finishFirstRead();
+    await finished;
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await card.getByRole('button', { name: '已回報', exact: true }).click();
+    await expect(dialog).toContainText('已解決');
+    await page.keyboard.press('Escape');
+    await expect(card.getByRole('button', { name: '已回報', exact: true })).toBeFocused();
+    await expectNoOverflow(page);
+    expect(diagnostics.mutations).toEqual([]);
+  });
+}
+
+for (const operation of ['submit', 'withdraw']) {
+  for (const returnFirst of [true, false]) {
+    test(`late report ${operation} keeps campus ownership (return=${returnFirst})`, async ({ page }) => {
+      await page.setViewportSize(returnFirst ? { width: 390, height: 844 } : { width: 402, height: 874 });
+      await installAttendanceMocks(page, 'long');
+      let active = operation === 'withdraw';
+      const report = { id: 52, class_session_id: longSession.id, status: 'pending' };
+      await page.route('**/schedule-discrepancies/my?**', route => {
+        const campus = new URL(route.request().url()).searchParams.get('branch_id');
+        return route.fulfill({ json: { data: campus === '1' && active ? [report] : [] } });
+      });
+      let release;
+      const pending = new Promise(resolve => { release = resolve; });
+      const url = operation === 'submit' ? '**/api/v1/schedule-discrepancies' : '**/schedule-discrepancies/52/withdraw';
+      const writes = [];
+      await page.route(url, async route => {
+        writes.push(route.request().postDataJSON());
+        await pending;
+        active = operation === 'submit';
+        return route.fulfill({ json: { discrepancy: { ...report, status: active ? 'pending' : 'withdrawn' } } });
+      });
+      await page.goto('/pilot-mount.html?page=attendance&mode=switch-branch');
+      const card = page.locator('.att-card').first();
+      const dialog = page.getByRole('dialog');
+      await card.getByRole('button', { name: active ? '已回報' : '回報出入', exact: true }).click();
+      if (active) {
+        await dialog.getByRole('button', { name: '撤銷回報' }).click();
+        await page.getByRole('alertdialog').getByRole('button', { name: '撤銷回報' }).click();
+      } else {
+        await dialog.getByText('學生未到場', { exact: true }).click();
+        await dialog.getByRole('button', { name: '送出回報' }).click();
+      }
+      await expect.poll(() => writes.length).toBe(1);
+      if (operation === 'submit') expect(writes[0]).toMatchObject({ branch_id: 1, class_session_id: longSession.id });
+      await page.getByText('切換至分校二', { exact: true }).dispatchEvent('click');
+      await expect(dialog).toHaveCount(0);
+      if (returnFirst) {
+        await page.getByRole('button', { name: '切換至分校一' }).click();
+        await expect(card.getByRole('button', { name: active ? '已回報' : '回報出入', exact: true })).toBeDisabled();
+      }
+      // A different report draft must keep its text and focus when the earlier POST finishes.
+      await page.getByRole('button', { name: '點此回報' }).click();
+      const field = dialog.getByLabel('學生姓名');
+      await field.fill('另一筆草稿');
+      const finished = page.waitForResponse(url);
+      release();
+      await (await finished).finished();
+      await expect(field).toBeFocused();
+      await expect(field).toHaveValue('另一筆草稿');
+      await page.keyboard.press('Escape');
+      if (!returnFirst) await page.getByRole('button', { name: '切換至分校一' }).click();
+      const current = card.getByRole('button', { name: active ? '已回報' : '回報出入', exact: true });
+      await expect(current).toBeEnabled();
+      await current.click();
+      await expect(dialog.getByRole('button', { name: active ? '撤銷回報' : '送出回報' })).toBeVisible();
+      expect(writes).toHaveLength(1);
+    });
+  }
+}
+
 test('returning to a campus refreshes its month after an earlier confirmation succeeds', async ({ page }) => {
   await installAttendanceMocks(page, 'empty');
   const reads = [];
@@ -333,7 +464,9 @@ test.describe('Attendance clarity — real Director workflow', () => {
     test(`selected batch action stays in the portrait viewport while scrolling @${width}`, async ({ page }) => {
       await openAttendance(page, 'dense', { width, height });
       await page.getByRole('checkbox', { name: '全選', exact: true }).check();
-      const action = page.locator('.att-sticky-batch').getByRole('button');
+      const group = page.getByRole('group', { name: '已選堂次操作' });
+      await expect(group).toContainText('已選 5 堂');
+      const action = group.getByRole('button');
       const position = () => action.boundingBox();
       const before = await position();
       await page.evaluate(() => window.scrollBy(0, 430));
@@ -1607,6 +1740,32 @@ test.describe('Attendance clarity — real Director workflow', () => {
     expect(diagnostics.consoleErrors.filter((message) => message.includes('status of 503'))).toHaveLength(1);
     expect(diagnostics.failedRequests).toEqual([]);
   });
+
+  for (const [width, height] of [[390, 844], [402, 874]]) {
+    test(`pending lesson header wraps long subjects and selects by name @${width}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
+      const diagnostics = await installAttendanceMocks(page, 'empty');
+      const subject = 'InternationalMathematicsProgramme'.repeat(3);
+      await page.route('**/api/v1/class-sessions?**', route => route.fulfill({
+        json: { data: [{ ...longSession, subject_name: subject }] },
+      }));
+      await page.goto('/pilot-mount.html?page=attendance');
+      const card = page.locator('.att-card').first();
+      const header = card.locator('label').first();
+      expect((await header.boundingBox()).height).toBeGreaterThanOrEqual(44);
+      const course = header.getByText(subject, { exact: true });
+      await expect(course).toBeVisible();
+      expect(await course.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+      await header.getByText(longSession.student_name, { exact: true }).click();
+      await expect(header.getByRole('checkbox')).toBeChecked();
+      await expect(page.locator('.att-sticky-batch')).toContainText('已選 1 堂');
+      await course.click();
+      await expect(header.getByRole('checkbox')).not.toBeChecked();
+      await expectNoOverflow(page);
+      expect(diagnostics.mutations).toEqual([]);
+    });
+  }
 
   test('long Chinese content remains readable on mobile', async ({ page }) => {
     const diagnostics = await openAttendance(page, 'long', viewports[0]);
