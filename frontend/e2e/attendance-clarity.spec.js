@@ -979,7 +979,7 @@ test.describe('Attendance clarity — real Director workflow', () => {
         SignInDT: '2026-09-14 09:00:00', ClassSessionID: 71, record_source: 'manual' };
       let active = true;
       const writes = [];
-      await page.route('**/api/v1/attendance?**', route => route.fulfill({ json: { data: active ? [record] : [] } }));
+      await page.route('**/api/v1/attendance?**', route => route.fulfill(active ? { json: { data: [record] } } : { status: 500, json: {} }));
       await page.route('**/api/v1/schedules/undo-leave-by-session', route => {
         writes.push(route.request().postDataJSON());
         if (writes.length === 1) return route.fulfill({ status: 422, json: { message: '後續堂次已有上課紀錄' } });
@@ -1008,6 +1008,50 @@ test.describe('Attendance clarity — real Director workflow', () => {
       await expectNoOverflow(page);
     });
   }
+
+  test('leave undo stays locked across campuses and discards a stale makeup reload', async ({ page }) => {
+    await installAttendanceMocks(page, 'empty');
+    const record = { id: 42, person_name: '測試請假', Status: 'leave', status_label: '請假', ClassSessionID: 71 };
+    let releasePost, releaseRead, removed = false, writes = 0;
+    const postGate = new Promise(resolve => { releasePost = resolve; });
+    const readGate = new Promise(resolve => { releaseRead = resolve; });
+    const campus = route => new URL(route.request().url()).searchParams.get('branch_id');
+    await page.route('**/api/v1/attendance?**', route => route.fulfill({ json: { data: campus(route) === '1' && !removed ? [record] : [] } }));
+    await page.route('**/api/v1/schedules/undo-leave-by-session', async route => {
+      writes++;
+      await postGate;
+      removed = true;
+      await route.fulfill({ json: {} });
+    });
+    await page.route('**/api/v1/attendance/ended-sessions?**', async route => {
+      const branch = campus(route);
+      if (branch === '1' && removed) await readGate;
+      await route.fulfill({ json: { data: [{ ...longSession, class_session_id: 75, student_name: branch === '1' ? '甲校補登' : '乙校補登' }] } });
+    });
+    await page.goto('/pilot-mount.html?page=attendance&mode=switch-branch');
+    const undo = page.getByRole('button', { name: '取消請假', exact: true });
+    await undo.click();
+    await page.getByRole('alertdialog').getByRole('button', { name: '確認取消請假' }).click();
+    await expect.poll(() => writes).toBe(1);
+    const switchTo = name => page.getByRole('button', { name }).click();
+    await switchTo('切換至分校二');
+    await expect(undo).toHaveCount(0);
+    await switchTo('切換至分校一');
+    await expect(undo).toBeDisabled();
+    const slow = page.waitForRequest(req => req.url().includes('/attendance/ended-sessions?') && new URL(req.url()).searchParams.get('branch_id') === '1');
+    releasePost();
+    await slow;
+    await expect(undo).toHaveCount(0);
+    await switchTo('切換至分校二');
+    const makeup = page.getByRole('region', { name: /待補點名/ });
+    await expect(makeup).toContainText('乙校補登');
+    const finished = page.waitForResponse(res => res.url().includes('/attendance/ended-sessions?') && new URL(res.url()).searchParams.get('branch_id') === '1');
+    releaseRead();
+    await (await finished).finished();
+    await expect(makeup).toContainText('乙校補登');
+    await expect(makeup).not.toContainText('甲校補登');
+    expect(writes).toBe(1);
+  });
 
   test('a change of records date removes the old editor before the new query returns', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });

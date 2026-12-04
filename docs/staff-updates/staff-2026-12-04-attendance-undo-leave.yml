@@ -6,7 +6,7 @@ updates:
       - teacher
     importance: digest
     title: 從出缺勤紀錄取消請假
-    summary: 主任與管理員可在出缺勤紀錄找到該堂課，按「取消請假」，核對學生、日期和時間後確認。
+    summary: 主任與超級管理員可在出缺勤紀錄找到該堂課，按「取消請假」，核對學生、日期和時間後確認。
     items:
       - category: improved
         text: 後續課程若無法回復，畫面會顯示原因。老師可依紀錄上的提示請主任協助。
