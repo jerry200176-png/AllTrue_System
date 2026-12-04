@@ -963,13 +963,157 @@ test.describe('Attendance clarity — real Director workflow', () => {
       await expect(save).toBeFocused();
       await save.click();
       await dialog.getByRole('button', { name: '確認補請假' }).click();
-      await expect(edit).toBeFocused();
+      await expect(role === 'teacher' ? row.getByText('取消請假請洽主任') : row.getByRole('button', { name: '取消請假' })).toBeFocused();
       await expect(row).toContainText('請假');
       const payload = { class_session_id: 71, student_course_id: 81, session_date: '2026-09-14', reason: '出缺勤頁補請假' };
       expect(writes).toEqual([payload, payload]);
       await expectNoOverflow(page);
     });
   }
+
+  for (const width of [390, 402]) {
+    test(`cancel a linked attendance leave from its record in portrait @${width}`, async ({ page }) => {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 874 });
+      await installAttendanceMocks(page, 'empty');
+      const record = { id: 42, person_name: '測試學生', Status: 'excused', status_label: '請假',
+        SignInDT: '2026-09-14 09:00:00', ClassSessionID: 71, record_source: 'manual' };
+      let active = true;
+      const writes = [];
+      await page.route('**/api/v1/attendance?**', route => route.fulfill(active ? { json: { data: [record] } } : { status: 500, json: {} }));
+      await page.route('**/api/v1/schedules/undo-leave-by-session', route => {
+        writes.push(route.request().postDataJSON());
+        if (writes.length === 1) return route.fulfill({ status: 422, json: { message: '後續堂次已有上課紀錄' } });
+        active = false;
+        return route.fulfill({ json: { message: '已取消請假，請核對堂數。', warning: 'tail_missing' } });
+      });
+      await page.goto('/pilot-mount.html?page=attendance&role=director');
+      const section = page.getByRole('region', { name: '出缺勤紀錄' });
+      const undo = section.getByRole('button', { name: '取消請假' });
+      await undo.click();
+      const dialog = page.getByRole('alertdialog', { name: '取消這堂課的請假？' });
+      await expect(dialog).toContainText(record.person_name);
+      for (const [size, font] of [['standard', '17px'], ['medium', '18px'], ['large', '19px']]) {
+        await page.locator('html').evaluate((root, size) => root.dataset.textSize = size, size);
+        await expect(dialog.getByTestId('confirm-dialog-message')).toHaveCSS('font-size', font);
+        await expect(dialog.getByRole('button', { name: '確認取消請假' })).toHaveCSS('font-size', font);
+        expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+      }
+      await expect(dialog.getByRole('button', { name: '取消', exact: true })).toBeFocused();
+      await dialog.getByRole('button', { name: '取消', exact: true }).click();
+      await expect(undo).toBeFocused();
+      expect(writes).toEqual([]);
+      await undo.click();
+      await dialog.getByRole('button', { name: '確認取消請假' }).click();
+      await expect(section.getByRole('alert')).toContainText('後續堂次已有上課紀錄');
+      await undo.click();
+      await dialog.getByRole('button', { name: '確認取消請假' }).click();
+      await expect(section.getByRole('status')).toContainText('請核對堂數');
+      await expect(undo).toHaveCount(0);
+      await expect(section.getByLabel('依出缺勤狀態篩選')).toBeFocused();
+      expect(writes).toEqual([{ class_session_id: 71 }, { class_session_id: 71 }]);
+      await expectNoOverflow(page);
+    });
+  }
+
+  for (const failureFirst of [false, true]) {
+    test(`parallel leave cancellations keep the failed row's error after refresh (failureFirst=${failureFirst})`, async ({ page }) => {
+      await installAttendanceMocks(page, 'empty');
+      const rows = ['甲生', '乙生'].map((name, i) => ({
+        id: 41 + i, ClassSessionID: 71 + i, Status: 'leave', person_name: name, status_label: '請假',
+      }));
+      const pending = new Map();
+      let removed = false;
+      await page.route('**/api/v1/attendance?**', route => route.fulfill({ json: { data: removed ? [{ ...rows[1], person_name: '乙生（更新）' }] : rows } }));
+      await page.route('**/api/v1/schedules/undo-leave-by-session', route => {
+        pending.set(route.request().postDataJSON().class_session_id, route);
+      });
+      await page.goto('/pilot-mount.html?page=attendance&role=director');
+      const table = page.getByRole('table', { name: '出缺勤紀錄' });
+      for (const row of rows) {
+        await table.getByRole('row').filter({ hasText: row.person_name }).getByRole('button', { name: '取消請假' }).click();
+        await page.getByRole('alertdialog').getByRole('button', { name: '確認取消請假' }).click();
+        await expect.poll(() => pending.has(row.ClassSessionID)).toBe(true);
+      }
+      const failed = table.getByRole('row').filter({ hasText: '乙生' });
+      const rejectSecond = async () => {
+        await pending.get(72).fulfill({ status: 422, json: { message: '後續堂次已上課' } });
+        await expect(failed.getByRole('button')).toBeEnabled();
+      };
+      if (failureFirst) await rejectSecond();
+      removed = true;
+      const refreshed = page.waitForResponse(response => response.url().includes('/api/v1/attendance?'));
+      await pending.get(71).fulfill({ json: { message: '第一筆已取消' } });
+      await (await refreshed).finished();
+      await expect(failed).toContainText('乙生（更新）');
+      await expect(table.getByRole('row').filter({ hasText: '甲生' })).toHaveCount(0);
+      if (!failureFirst) await rejectSecond();
+      await expect(failed.getByRole('alert')).toContainText('後續堂次已上課');
+      await expect(failed.getByRole('button', { name: '取消請假' })).toBeEnabled();
+    });
+  }
+
+  test('projected ordinary leave remains reversible beside an adjusted leave', async ({ page }) => {
+    await installAttendanceMocks(page, 'empty');
+    const rows = [false, true].map((adjusted, index) => ({
+      id: -(71 + index), ClassSessionID: 71 + index, Status: 'leave',
+      status_label: adjusted ? '補請假' : '請假', retro_leave_without_sign_in: adjusted,
+      person_name: adjusted ? '補請假學生' : '普通請假學生',
+    }));
+    await page.route('**/api/v1/attendance?**', route => route.fulfill({ json: { data: rows } }));
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('/pilot-mount.html?page=attendance&role=director');
+    const records = page.getByRole('table', { name: '出缺勤紀錄' });
+    const adjusted = records.getByRole('row').filter({ hasText: '補請假學生' });
+    await expect(adjusted).toContainText('原點名紀錄已作廢');
+    await expect(adjusted.getByRole('button')).toHaveCount(0);
+    await records.getByRole('row').filter({ hasText: '普通請假學生' }).getByRole('button', { name: '取消請假' }).click();
+    await expect(page.getByRole('alertdialog')).toContainText('普通請假學生');
+    await expectNoOverflow(page);
+  });
+
+  test('leave undo stays locked across campuses and discards a stale makeup reload', async ({ page }) => {
+    await installAttendanceMocks(page, 'empty');
+    const record = { id: 42, person_name: '測試請假', Status: 'leave', status_label: '請假', ClassSessionID: 71 };
+    let releasePost, releaseRead, removed = false, writes = 0;
+    const postGate = new Promise(resolve => { releasePost = resolve; });
+    const readGate = new Promise(resolve => { releaseRead = resolve; });
+    const campus = route => new URL(route.request().url()).searchParams.get('branch_id');
+    await page.route('**/api/v1/attendance?**', route => route.fulfill({ json: { data: campus(route) === '1' && !removed ? [record] : [] } }));
+    await page.route('**/api/v1/schedules/undo-leave-by-session', async route => {
+      writes++;
+      await postGate;
+      removed = true;
+      await route.fulfill({ json: {} });
+    });
+    await page.route('**/api/v1/attendance/ended-sessions?**', async route => {
+      const branch = campus(route);
+      if (branch === '1' && removed) await readGate;
+      await route.fulfill({ json: { data: [{ ...longSession, class_session_id: 75, student_name: branch === '1' ? '甲校補登' : '乙校補登' }] } });
+    });
+    await page.goto('/pilot-mount.html?page=attendance&mode=switch-branch');
+    const undo = page.getByRole('button', { name: '取消請假', exact: true });
+    await undo.click();
+    await page.getByRole('alertdialog').getByRole('button', { name: '確認取消請假' }).click();
+    await expect.poll(() => writes).toBe(1);
+    const switchTo = name => page.getByRole('button', { name }).click();
+    await switchTo('切換至分校二');
+    await expect(undo).toHaveCount(0);
+    await switchTo('切換至分校一');
+    await expect(undo).toBeDisabled();
+    const slow = page.waitForRequest(req => req.url().includes('/attendance/ended-sessions?') && new URL(req.url()).searchParams.get('branch_id') === '1');
+    releasePost();
+    await slow;
+    await expect(undo).toHaveCount(0);
+    await switchTo('切換至分校二');
+    const makeup = page.getByRole('region', { name: /待補點名/ });
+    await expect(makeup).toContainText('乙校補登');
+    const finished = page.waitForResponse(res => res.url().includes('/attendance/ended-sessions?') && new URL(res.url()).searchParams.get('branch_id') === '1');
+    releaseRead();
+    await (await finished).finished();
+    await expect(makeup).toContainText('乙校補登');
+    await expect(makeup).not.toContainText('甲校補登');
+    expect(writes).toBe(1);
+  });
 
   test('a change of records date removes the old editor before the new query returns', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
