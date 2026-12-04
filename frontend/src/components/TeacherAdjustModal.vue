@@ -111,6 +111,7 @@ async function submit() {
           : `補卡失敗（HTTP ${res.status}），請稍後再試`;
       return;
     }
+    original.value = { ...form.value };
     emit('submitted', json);
   } catch {
     submitError.value = '網路錯誤，請稍後再試';
