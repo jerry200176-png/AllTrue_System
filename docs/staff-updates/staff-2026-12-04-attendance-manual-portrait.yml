@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-04-attendance-manual-portrait
+    published_at: "2026-12-04"
+    audiences:
+      - director
+    importance: digest
+    title: 手機直向填寫手動登記
+    summary: 在出缺勤的「手動登記」選擇登記對象，手機會將欄位排成單欄。
+    items:
+      - category: improved
+        text: 搜尋後會清楚顯示所選學生的姓名；放大字級仍可填寫日期和時間，再按登記。
+    source_refs:
+      - "changelog:2026-12-04:attendance-manual-portrait"

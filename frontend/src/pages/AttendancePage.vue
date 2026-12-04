@@ -512,118 +512,108 @@
       </div>
 
       <!-- Manual Entry (collapsed) -->
-      <details v-if="!isTeacher" class="att-manual-details">
-        <summary class="att-manual-toggle">+ 手動登記</summary>
+      <details v-if="!isTeacher" data-guide="attendance-manual" class="tw:mt-4 tw:border-t tw:border-border">
+        <summary class="tw:min-h-11 tw:cursor-pointer tw:py-3 tw:text-tpl-body tw:font-semibold tw:text-foreground">+ 手動登記</summary>
+        <Tabs :model-value="dirMode" @update:model-value="switchDirMode">
+          <TabsList aria-label="點名對象" class="tw:grid tw:h-auto tw:w-full tw:max-w-full tw:grid-cols-2 tw:md:w-fit">
+            <TabsTrigger value="system" class="tw:min-h-11 tw:whitespace-normal tw:text-tpl-body">已排課程學生</TabsTrigger>
+            <TabsTrigger value="external" class="tw:min-h-11 tw:whitespace-normal tw:text-tpl-body">系統外人員</TabsTrigger>
+          </TabsList>
+          <TabsContent value="system" class="tw:mt-3 tw:grid tw:min-w-0 tw:items-end tw:gap-3 tw:md:grid-cols-3 tw:xl:grid-cols-4">
+            <div class="form-group tw:min-w-0">
+              <label for="att-dir-student">學生 <span class="att-required">*</span></label>
+              <SearchableSelect
+                input-id="att-dir-student"
+                v-model="dirForm.studentId"
+                :options="studentOptions"
+                placeholder="搜尋學生姓名…"
+                @update:modelValue="onDirStudentChange"
+              />
+            </div>
+            <div class="form-group tw:min-w-0">
+              <label for="att-dir-course">課程 <span class="att-required">*</span></label>
+              <div v-if="dirCoursesLoading" class="att-skeleton-bar"></div>
+              <select
+                v-else
+                id="att-dir-course"
+                v-model="dirForm.studentClassId"
+                :disabled="!dirForm.studentId || dirCourses.length === 0"
+              >
+                <option value="">{{ !dirForm.studentId ? '請先選擇學生' : (dirCourses.length === 0 ? '此學生無進行中的課程' : '選擇課程') }}</option>
+                <option v-for="c in dirCourses" :key="c.value" :value="c.value">{{ c.label }}</option>
+              </select>
+            </div>
+            <div class="form-group tw:min-w-0">
+              <label for="att-dir-date">日期 <span class="att-required">*</span></label>
+              <input id="att-dir-date" v-model="dirForm.date" type="date" />
+            </div>
+            <div class="form-group tw:min-w-0">
+              <label for="att-dir-start">開始時間 <span class="att-required">*</span></label>
+              <input id="att-dir-start" v-model="dirForm.startTime" type="time" step="1800" />
+            </div>
+            <div class="form-group tw:min-w-0">
+              <label for="att-dir-end">結束時間 <span class="att-required">*</span></label>
+              <input id="att-dir-end" v-model="dirForm.endTime" type="time" step="1800" />
+              <p v-if="dirTimeError" class="att-field-err">{{ dirTimeError }}</p>
+            </div>
+            <div class="form-group tw:min-w-0">
+              <label for="att-dir-status">狀態 <span class="att-required">*</span></label>
+              <select id="att-dir-status" v-model="dirForm.status">
+                <option value="present">到班</option>
+                <option value="late">遲到</option>
+                <option value="leave">請假</option>
+                <option value="absent">缺席</option>
+              </select>
+            </div>
+            <div class="form-group tw:min-w-0">
+              <label for="att-dir-memo">備註</label>
+              <input id="att-dir-memo" v-model="dirForm.memo" type="text" placeholder="選填…" />
+            </div>
+            <div class="tw:min-w-0">
+              <Button type="button" :class="[control.row, 'tw:w-full']" :disabled="dirSubmitting" @click="submitDirQuick">
+                <span v-if="dirSubmitting" class="material-symbols-outlined att-spin">progress_activity</span>
+                {{ dirSubmitting ? '送出中…' : '補建並點名' }}
+              </Button>
+            </div>
+          </TabsContent>
+          <TabsContent value="external" class="tw:mt-3 tw:grid tw:min-w-0 tw:items-end tw:gap-3 tw:md:grid-cols-3 tw:xl:grid-cols-4">
+            <div class="form-group tw:min-w-0">
+              <label for="att-man-student">選擇學生 <span class="att-required">*</span></label>
+              <SearchableSelect
+                input-id="att-man-student"
+                v-model="manualForm.personKey"
+                :options="personOptions"
+                placeholder="搜尋學生姓名…"
+              />
+            </div>
+            <div class="form-group tw:min-w-0">
+              <label for="att-man-date">日期</label>
+              <input id="att-man-date" v-model="manualForm.date" type="date" />
+            </div>
+            <div class="form-group tw:min-w-0">
+              <label for="att-man-time">時間</label>
+              <input id="att-man-time" v-model="manualForm.time" type="time" />
+            </div>
+            <div class="form-group tw:min-w-0">
+              <label for="att-man-status">狀態</label>
+              <select id="att-man-status" v-model="manualForm.status">
+                <option value="present">到班</option>
+                <option value="late">遲到</option>
+                <option value="leave">請假</option>
+                <option value="absent">缺席</option>
+              </select>
+            </div>
+            <div class="form-group tw:min-w-0">
+              <label for="att-man-memo">備註</label>
+              <input id="att-man-memo" v-model="manualForm.memo" type="text" placeholder="選填…" />
+            </div>
+            <div class="tw:min-w-0">
+              <Button type="button" :class="[control.row, 'tw:w-full']" @click="submitManual">登記</Button>
+            </div>
+          </TabsContent>
+        </Tabs>
 
-        <!-- Mode tabs -->
-        <AtTabs
-          :model-value="dirMode"
-          class="att-dir-mode-tabs"
-          variant="segmented"
-          label="點名對象"
-          :tabs="[{ value: 'system', label: '已排課程學生' }, { value: 'external', label: '系統外人員' }]"
-          @update:model-value="switchDirMode"
-        />
-
-        <!-- System student mode -->
-        <div v-if="dirMode === 'system'" class="att-manual-grid">
-          <div class="form-group">
-            <label for="att-dir-student">學生 <span class="att-required">*</span></label>
-            <SearchableSelect
-              input-id="att-dir-student"
-              v-model="dirForm.studentId"
-              :options="studentOptions"
-              placeholder="搜尋學生姓名…"
-              @update:modelValue="onDirStudentChange"
-            />
-          </div>
-          <div class="form-group">
-            <label for="att-dir-course">課程 <span class="att-required">*</span></label>
-            <div v-if="dirCoursesLoading" class="att-skeleton-bar"></div>
-            <select
-              v-else
-              id="att-dir-course"
-              v-model="dirForm.studentClassId"
-              :disabled="!dirForm.studentId || dirCourses.length === 0"
-            >
-              <option value="">{{ !dirForm.studentId ? '請先選擇學生' : (dirCourses.length === 0 ? '此學生無進行中的課程' : '選擇課程') }}</option>
-              <option v-for="c in dirCourses" :key="c.value" :value="c.value">{{ c.label }}</option>
-            </select>
-          </div>
-          <div class="form-group">
-            <label for="att-dir-date">日期 <span class="att-required">*</span></label>
-            <input id="att-dir-date" v-model="dirForm.date" type="date" />
-          </div>
-          <div class="form-group">
-            <label for="att-dir-start">開始時間 <span class="att-required">*</span></label>
-            <input id="att-dir-start" v-model="dirForm.startTime" type="time" step="1800" />
-          </div>
-          <div class="form-group">
-            <label for="att-dir-end">結束時間 <span class="att-required">*</span></label>
-            <input id="att-dir-end" v-model="dirForm.endTime" type="time" step="1800" />
-            <p v-if="dirTimeError" class="att-field-err">{{ dirTimeError }}</p>
-          </div>
-          <div class="form-group">
-            <label for="att-dir-status">狀態 <span class="att-required">*</span></label>
-            <select id="att-dir-status" v-model="dirForm.status">
-              <option value="present">到班</option>
-              <option value="late">遲到</option>
-              <option value="leave">請假</option>
-              <option value="absent">缺席</option>
-            </select>
-          </div>
-          <div class="form-group">
-            <label for="att-dir-memo">備注</label>
-            <input id="att-dir-memo" v-model="dirForm.memo" type="text" placeholder="選填…" />
-          </div>
-          <div class="form-group att-submit-wrap">
-            <label>&nbsp;</label>
-            <button type="button" class="primary" :disabled="dirSubmitting" @click="submitDirQuick">
-              <span v-if="dirSubmitting" class="material-symbols-outlined att-spin">progress_activity</span>
-              {{ dirSubmitting ? '送出中…' : '補建並點名' }}
-            </button>
-          </div>
-        </div>
-
-        <!-- External (original) mode -->
-        <div v-else class="att-manual-grid">
-          <div class="form-group">
-            <label for="att-man-student">選擇學生 <span class="att-required">*</span></label>
-            <SearchableSelect
-              input-id="att-man-student"
-              v-model="manualForm.personKey"
-              :options="personOptions"
-              placeholder="搜尋學生姓名…"
-            />
-          </div>
-          <div class="form-group">
-            <label for="att-man-date">日期</label>
-            <input id="att-man-date" v-model="manualForm.date" type="date" />
-          </div>
-          <div class="form-group">
-            <label for="att-man-time">時間</label>
-            <input id="att-man-time" v-model="manualForm.time" type="time" />
-          </div>
-          <div class="form-group">
-            <label for="att-man-status">狀態</label>
-            <select id="att-man-status" v-model="manualForm.status">
-              <option value="present">到班</option>
-              <option value="late">遲到</option>
-              <option value="leave">請假</option>
-              <option value="absent">缺席</option>
-            </select>
-          </div>
-          <div class="form-group">
-            <label for="att-man-memo">備註</label>
-            <input id="att-man-memo" v-model="manualForm.memo" type="text" placeholder="選填…" />
-          </div>
-          <div class="form-group att-submit-wrap">
-            <label>&nbsp;</label>
-            <button type="button" class="primary" @click="submitManual">登記</button>
-          </div>
-        </div>
-
-        <p v-if="manualMsg" class="att-msg" :class="manualMsgType">{{ manualMsg }}</p>
+        <p v-if="manualMsg" role="status" class="att-msg" :class="manualMsgType">{{ manualMsg }}</p>
       </details>
     </SectionCard>
 
@@ -1069,7 +1059,6 @@ import { control, dataTable } from '../components/ui/page/tones.js';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '../components/ui/tabs';
 import AtSubmitButton from '../components/design-system/AtSubmitButton.vue';
 import { useSelection } from '../composables/useSelection';
-import AtTabs from '../components/design-system/AtTabs.vue';
 import { fetchMyDiscrepancies, STATUS_LABELS as DISCREPANCY_STATUS_LABELS } from '../lib/scheduleDiscrepanciesApi';
 import { classifyAttendanceSessionRows } from '../lib/sessionConsistency';
 import { attendanceMarkConfirmHint } from '../lib/attendanceMarkConfirmHint';
@@ -2786,22 +2775,6 @@ watch(() => props.branchId, () => {
   font-size: 13px;
 }
 
-/* Manual entry (collapsed) */
-.att-manual-details {
-  margin-top: 16px; border-top: 1px solid rgba(148,163,184,0.15); padding-top: 12px;
-}
-.att-manual-toggle {
-  cursor: pointer; font-size: 13px; font-weight: 600; color: var(--ds-primary-text);
-  padding: 6px 0; user-select: none;
-}
-.att-manual-toggle:hover { text-decoration: underline; }
-.att-manual-grid {
-  display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
-  gap: 10px 14px; align-items: end; margin-top: 12px;
-}
-.att-submit-wrap { display: flex; flex-direction: column; }
-.att-submit-wrap button { width: 100%; }
-
 .att-date-input { width: 140px; padding: 7px 10px; font-size: 13px; }
 
 /* Table */
@@ -2828,7 +2801,6 @@ watch(() => props.branchId, () => {
 
 /* ──────── Responsive ──────── */
 @media (max-width: 768px) {
-  .att-manual-grid { grid-template-columns: 1fr; }
   .att-desktop-only { display: none; }
   .att-mobile-only { display: flex; }
   .att-sticky-batch { display: flex; }
@@ -2926,9 +2898,6 @@ watch(() => props.branchId, () => {
   vertical-align: middle;
 }
 @keyframes att-spin-anim { to { transform: rotate(360deg); } }
-
-/* ── Director mode tabs ─────────────────────────────────────── */
-.att-dir-mode-tabs { margin: 14px 0 12px; }
 
 @media (max-width: 768px) {
   .att-quick-grid { grid-template-columns: 1fr; }
