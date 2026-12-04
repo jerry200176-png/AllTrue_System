@@ -1483,6 +1483,9 @@ test.describe('Attendance clarity — real Director workflow', () => {
       expect(exports[0].searchParams.get('date_to')).toBe('2026-09-08');
       expect(exports[1].searchParams.get('year_month')).toBe('2026-08');
       for (const url of exports) expect(url.searchParams.get('campus_id')).toBe('1');
+      const monthlyExport = details.getByRole('button', { name: '匯出月報' });
+      await expect(monthlyExport).toBeEnabled();
+      await expect(monthlyExport).toHaveCSS('opacity', '1');
       const a11y = await new AxeBuilder({ page }).include('[data-guide="teacher-punch-history"]').analyze();
       expect(a11y.violations).toEqual([]);
       await expect(row).toHaveScreenshot(`teacher-punch-history-${width}.png`, { animations: 'disabled', maxDiffPixels: 10 });

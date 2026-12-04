@@ -461,6 +461,26 @@ class ContractSessionSchedule
         return $slots;
     }
 
+    /** Legacy fixed-slot columns for an explicit weekly schedule. */
+    public static function fixedSlotColumns(?array $slots): array
+    {
+        if (!$slots) {
+            return [];
+        }
+        $cols = [];
+        foreach (['week', 'week1', 'week2', 'week3', 'week4', 'week5', 'week6'] as $i => $weekCol) {
+            $timeCol = $i === 0 ? 'time' : "time{$i}";
+            $slot = $slots[$i] ?? null;
+            $cols[$weekCol] = $slot ? (int) $slot['weekday'] : null;
+            $cols[$timeCol] = $slot ? $slot['time'] . ':00' : null;
+            if ($i > 0) {
+                $cols["duration{$i}"] = $slot ? (int) $slot['duration_minutes'] : null;
+            }
+        }
+
+        return $cols;
+    }
+
     /**
      * @param  array<int, array{weekday:int,time:string,duration_minutes?:int}>  $slots
      * @return array<int, array{weekday:int,time:string,duration_minutes?:int}>

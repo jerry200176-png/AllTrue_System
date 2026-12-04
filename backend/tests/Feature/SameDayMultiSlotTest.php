@@ -39,6 +39,8 @@ class SameDayMultiSlotTest extends TestCase
             'time' => '15:00:00',
             'week1' => 6,
             'time1' => '17:00:00',
+            'SessionDuration' => 45,
+            'duration1' => 75,
         ]);
 
         // Sessions have different times than the contract
@@ -69,6 +71,8 @@ class SameDayMultiSlotTest extends TestCase
 
         $slots = $course['day_time_slots'] ?? [];
         $this->assertCount(2, $slots, 'Should have exactly 2 contract slots');
+
+        $this->assertSame(['15:00' => 45, '17:00' => 75], array_column($slots, 'duration_minutes', 'start_time'));
 
         $times = array_map(fn ($s) => $s['start_time'], $slots);
         sort($times);

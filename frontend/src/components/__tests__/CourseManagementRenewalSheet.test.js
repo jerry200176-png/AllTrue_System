@@ -62,12 +62,62 @@ describe('sheet submit', () => {
     expect(wrapper.emitted('navigate')).toBeUndefined();
   });
 
+  it('prefills the weekly times and sends only the edited schedule on a normal renewal', async () => {
+    const s = await open();
+    s.openCommercialPurchaseEntry({ ...session, day_time_slots: [{ day: 1, start_time: '09:00', duration_hours: 0.8, duration_minutes: 45 }, { day: 4, start_time: '17:00', duration_hours: 1.3, duration_minutes: 75 }] });
+    expect(s.purchaseForm.original_slots.map(slot => slot.duration_minutes)).toEqual([45, 75]);
+    expect(s.purchaseForm.day_time_slots).toBeNull();
+    const slots = [{ ...s.purchaseForm.original_slots[0], day: 3 }, s.purchaseForm.original_slots[1]];
+    s.purchaseForm.day_time_slots = slots;
+    authed.authedFetch.mockClear();
+    await s.submitPurchaseSessions();
+    expect(JSON.parse(authed.authedFetch.mock.calls[0][1].body).day_time_slots).toEqual([
+      { day: 3, start_time: '09:00', duration_minutes: 45 }, { day: 4, start_time: '17:00', duration_minutes: 75 },
+    ]);
+  });
+
+  it.each([
+    ['sessions', 0, '請輸入正確堂數'],
+    ['start_date', '', '請選擇新批次開始日期'],
+  ])('validates %s before submitting the renewal', async (field, value, message) => {
+    const s = await open();
+    s.openCommercialPurchaseEntry(session);
+    s.purchaseForm[field] = value;
+    await flushPromises();
+    authed.authedFetch.mockClear();
+    await s.submitPurchaseSessions();
+    expect(s.purchaseError).toBe(message);
+    expect(s.showPurchaseModal).toBe(true);
+    expect(authed.authedFetch).not.toHaveBeenCalled();
+  });
+
+  it('uses the confirmed values when authentication finishes later', async () => {
+    const s = await open();
+    s.openCommercialPurchaseEntry(session);
+    Object.assign(s.purchaseForm, { sessions: 8, start_date: '2026-12-14',
+      day_time_slots: [{ day: 2, start_time: '14:30', duration_minutes: 45 }] });
+    let finishAuth;
+    authed.getAccessToken.mockImplementationOnce(() => new Promise(resolve => { finishAuth = resolve; }));
+    authed.authedFetch.mockClear();
+    const pending = s.submitPurchaseSessions();
+    s.purchaseForm.sessions = 12;
+    s.purchaseForm.start_date = '2026-12-21';
+    s.purchaseForm.price_per_session = 1900;
+    s.purchaseForm.day_time_slots[0].start_time = '16:00';
+    finishAuth('tok');
+    await pending;
+    expect(JSON.parse(authed.authedFetch.mock.calls[0][1].body)).toMatchObject({
+      sessions: 8, start_date: '2026-12-14', price_per_session: 1200,
+      day_time_slots: [{ day: 2, start_time: '14:30', duration_minutes: 45 }],
+    });
+  });
+
   it('failure keeps the sheet open', async () => {
     authed.authedFetch.mockImplementation(async () => ({ ok: false, status: 422, json: async () => ({ message: 'x' }) }));
-    vi.stubGlobal('alert', vi.fn());
     const s = await open();
     s.openCommercialPurchaseEntry(session);
     await s.submitPurchaseSessions();
+    expect(s.purchaseError).toBe('x');
     expect(s.showPurchaseModal).toBe(true);
   });
 });
@@ -87,6 +137,16 @@ describe('PurchaseSessionsModal placement="right"', () => {
     expect(wrapper.emitted('submit')).toHaveLength(1);
     expect(wrapper.emitted('close')).toHaveLength(1);
     expect(form.sessions).toBe(8);
+  });
+
+  it.each(['center', 'right'])('locks course values while a %s renewal is pending', async placement => {
+    wrapper = mount(PurchaseSessionsModal, { props: { show: true, placement, submitting: true,
+      form: { ...form, price_per_session: 1200 } }, attachTo: document.body });
+    const fields = [...document.querySelectorAll('.purchase-sessions-panel .form-group input')];
+    expect(fields).toHaveLength(3);
+    expect(fields.every(field => field.disabled)).toBe(true);
+    await wrapper.setProps({ submitting: false });
+    expect(fields.every(field => !field.disabled)).toBe(true);
   });
 
   it('default placement is unchanged (centered modal)', () => {

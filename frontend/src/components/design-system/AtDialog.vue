@@ -89,7 +89,7 @@ onDeactivated(() => {
         @keydown.esc.prevent="close"
         @keydown.tab="onTab"
       >
-        <header v-if="title || $slots.header" class="at-dialog__header">
+        <div v-if="title || $slots.header" class="at-dialog__header">
           <div class="at-dialog__heading">
             <h2 v-if="title" :id="titleId" class="at-dialog__title">{{ title }}</h2>
             <slot name="header" />
@@ -97,13 +97,13 @@ onDeactivated(() => {
           <button type="button" class="at-dialog__close" :aria-label="closeLabel" @click="close">
             <span class="material-symbols-outlined" aria-hidden="true">close</span>
           </button>
-        </header>
+        </div>
         <div class="at-dialog__body">
           <slot />
         </div>
-        <footer v-if="$slots.actions" class="at-dialog__actions">
+        <div v-if="$slots.actions" class="at-dialog__actions">
           <slot name="actions" />
-        </footer>
+        </div>
       </section>
     </div>
   </Teleport>

@@ -376,6 +376,7 @@ class StudentClassController extends Controller
                     $sessionSlotsByClassId[$cid][$key] = [
                         'day' => $isoDow,
                         'start_time' => $start,
+                        'duration_minutes' => $durMin > 0 ? $durMin : null,
                         'duration_hours' => $durMin > 0 ? round($durMin / 60, 1) : null,
                     ];
                 }
@@ -479,6 +480,7 @@ class StudentClassController extends Controller
                 $dayTimeSlots[] = [
                     'day' => $day,
                     'start_time' => $start,
+                    'duration_minutes' => $perDayMin > 0 ? $perDayMin : ((int) $class->SessionDuration ?: null),
                     'duration_hours' => $perDayMin > 0 ? round($perDayMin / 60, 1) : $globalDurHours,
                 ];
             }
@@ -3622,7 +3624,7 @@ class StudentClassController extends Controller
             'discount.type' => 'required_with:discount|in:NONE,FIXED_AMOUNT,PERCENTAGE',
             'discount.value' => 'required_with:discount|string',
             'discount.reason' => 'nullable|string|max:500',
-        ]);
+        ] + $this->purchaseSlotRules());
 
         if ($request->has('discount') && !$this->canApplyTransactionDiscount($request)) {
             return response()->json(['message' => 'Only financial-authorized staff may set transaction discounts.'], 403);
@@ -3672,7 +3674,7 @@ class StudentClassController extends Controller
         ]);
         $request->validate([
             'payload.price_per_session' => 'nullable|numeric|min:0|prohibited_unless:mode,purchase_batch',
-        ]);
+        ] + $this->purchaseSlotRules('payload.'));
 
         if (!empty($data['payload']['discount']) && !$this->canApplyTransactionDiscount($request)) {
             return response()->json(['message' => 'Only financial-authorized staff may set transaction discounts.'], 403);
@@ -3685,6 +3687,7 @@ class StudentClassController extends Controller
                     'sessions'   => $payload['sessions'] ?? null,
                     'start_date' => $payload['start_date'] ?? null,
                     'mode'       => 'new_purchase',
+                    'day_time_slots' => $payload['day_time_slots'] ?? null,
                     'price_per_session' => $payload['price_per_session'] ?? null,
                     'discount'   => $payload['discount'] ?? null,
                 ]);
@@ -3971,7 +3974,7 @@ class StudentClassController extends Controller
             'discount.type' => 'required_with:discount|in:NONE,FIXED_AMOUNT,PERCENTAGE',
             'discount.value' => 'required_with:discount|string',
             'discount.reason' => 'nullable|string|max:500',
-        ]);
+        ] + $this->purchaseSlotRules());
 
         if ($request->has('discount') && !$this->canApplyTransactionDiscount($request)) {
             return response()->json(['message' => 'Only financial-authorized staff may set transaction discounts.'], 403);
@@ -3998,7 +4001,7 @@ class StudentClassController extends Controller
 
         $pricePerSession = isset($data['price_per_session']) ? (float) $data['price_per_session'] : null;
         $result = app(ContractRenewal::class)->purchaseBatch(
-            $studentClass, $sessions, $startDate, $mode, $newClassType, $discountInput, $actorId, $actorRole, $pricePerSession
+            $studentClass, $sessions, $startDate, $mode, $newClassType, $discountInput, $actorId, $actorRole, $pricePerSession, $data['day_time_slots'] ?? []
         );
 
         return response()->json($result['body'], $result['status']);
@@ -5870,7 +5873,7 @@ class StudentClassController extends Controller
         $new = $this->createStudentClassRecordResilient(array_merge(
             $this->buildSplitContractPayload($source, ['start_date' => $start, 'new_session_count' => 0, 'new_charge' => 0]),
             ['SubjectID' => $newSubjectId, 'TeacherID' => $newTeacher, 'SessionDuration' => $duration],
-            $this->splitContractSlotColumns($slots)
+            ContractSessionSchedule::fixedSlotColumns($slots)
         ));
         $newId = (int) $new->getAttribute('ID');
         $new->setAttribute('scheduling_policy', $source->getAttribute('scheduling_policy') ?: 'auto_recurrence');
@@ -6129,24 +6132,16 @@ class StudentClassController extends Controller
             'transfer_out_payment_id' => (int) $out->getKey(), 'transfer_in_payment_id' => (int) $in->getKey()];
     }
 
-    /** Fixed-slot columns (week/time[/durationN]) for an explicit 轉課 slot list. */
-    private function splitContractSlotColumns(?array $slots): array
+    private function purchaseSlotRules(string $prefix = ''): array
     {
-        if (!$slots) {
-            return [];
-        }
-        $cols = [];
-        foreach (['week', 'week1', 'week2', 'week3', 'week4', 'week5', 'week6'] as $i => $weekCol) {
-            $timeCol = $i === 0 ? 'time' : "time{$i}";
-            $slot = $slots[$i] ?? null;
-            $cols[$weekCol] = $slot ? (int) $slot['weekday'] : null;
-            $cols[$timeCol] = $slot ? $slot['time'] . ':00' : null;
-            if ($i > 0) {
-                $cols["duration{$i}"] = $slot ? (int) $slot['duration_minutes'] : null;
-            }
-        }
-
-        return $cols;
+        $key = $prefix . 'day_time_slots';
+        return [
+            $key => 'nullable|array|min:1|max:7|prohibited_if:mode,renew_monthly',
+            "$key.*" => 'required|array:day,start_time,duration_minutes',
+            "$key.*.day" => 'required|integer|min:1|max:7',
+            "$key.*.start_time" => 'required|date_format:H:i',
+            "$key.*.duration_minutes" => 'required|integer|min:30|max:480',
+        ];
     }
 
     private const RAW_PAYLOAD_PROTECTED_FIELDS = ['UsedSessions', 'PurchasedMinutes', 'RemainingMinutes', 'closed_reason',

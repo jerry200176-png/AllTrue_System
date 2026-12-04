@@ -1,28 +1,32 @@
 <template>
   <!-- placement="right": the same form in the side sheet (uiux #4659 step 7); fields, hints and emits are unchanged. -->
-  <AtDialog v-if="placement === 'right'" :open="show" size="md" placement="right" :title="dialogTitle" title-id="purchase-sheet-title" @close="!submitting && $emit('close')">
+  <AtDialog v-if="placement === 'right'" :open="show" size="md" placement="right" panel-class="purchase-sessions-panel" :title="dialogTitle" title-id="purchase-sheet-title" @close="!submitting && $emit('close')">
     <p class="modal-desc">{{ form.student_name }} - {{ subjectLabel }}</p>
     <p class="modal-note premium-note">{{ packageNote }}</p>
     <div class="form-group">
-      <label>{{ sessionsLabel }}</label>
-      <input v-model.number="form.sessions" type="number" min="1" step="1" data-testid="purchase-sheet-sessions" />
+      <label for="purchase-sheet-sessions">{{ sessionsLabel }}</label>
+      <input :disabled="submitting" class="tw:text-tpl-body" id="purchase-sheet-sessions" v-model.number="form.sessions" type="number" min="1" step="1" data-testid="purchase-sheet-sessions" />
       <span v-if="isPackageMode" class="field-hint">目前共用總堂數 {{ currentTotal }} 堂，已使用 {{ usedSessions }} 堂。</span>
     </div>
     <div v-if="!isPackageMode" class="form-group">
-      <label>新批次開始日期</label>
-      <input v-model="form.start_date" type="date" />
+      <label for="purchase-sheet-start">新批次開始日期</label>
+      <input :disabled="submitting" class="tw:text-tpl-body" id="purchase-sheet-start" v-model="form.start_date" type="date" />
     </div>
+    <RenewalTimeFields v-if="!isPackageMode && !isTrialMode" :form="form" :disabled="submitting" />
     <div v-if="form.price_per_session != null" class="form-group">
       <label for="purchase-sheet-session-price">新批次單堂費用</label>
-      <input id="purchase-sheet-session-price" v-model.number="form.price_per_session" type="number" min="0" step="any" />
+      <input :disabled="submitting" class="tw:text-tpl-body" id="purchase-sheet-session-price" v-model.number="form.price_per_session" type="number" min="0" step="any" />
     </div>
+    <Alert v-if="errorMessage" ref="errorNotice" tone="danger" tabindex="-1" class="tw:whitespace-pre-line tw:[overflow-wrap:anywhere]">
+      <span class="tw:text-tpl-body">{{ errorMessage }}</span>
+    </Alert>
     <template #actions>
       <button class="ghost" :disabled="submitting" @click="$emit('close')">取消</button>
       <AtSubmitButton shape="rect" :pending="submitting" pending-text="處理中…" @click="$emit('submit')">{{ submitLabel }}</AtSubmitButton>
     </template>
   </AtDialog>
   <div v-else-if="show" class="modal-overlay" @click.self="!submitting && $emit('close')">
-    <div class="modal course-modal premium-renewal-modal" style="max-width: 420px;">
+    <div class="modal course-modal premium-renewal-modal purchase-sessions-panel" style="max-width: 420px;">
       <div class="premium-modal-header">
         <span class="premium-modal-icon">＋</span>
         <div>
@@ -53,18 +57,22 @@
         {{ packageNote }}
       </p>
       <div class="form-group">
-        <label>{{ sessionsLabel }}</label>
-        <input v-model.number="form.sessions" type="number" min="1" step="1" />
+        <label for="purchase-modal-sessions">{{ sessionsLabel }}</label>
+        <input :disabled="submitting" class="tw:text-tpl-body" id="purchase-modal-sessions" v-model.number="form.sessions" type="number" min="1" step="1" />
         <span v-if="isPackageMode" class="field-hint">目前共用總堂數 {{ currentTotal }} 堂，已使用 {{ usedSessions }} 堂。</span>
       </div>
       <div v-if="!isPackageMode" class="form-group">
-        <label>新批次開始日期</label>
-        <input v-model="form.start_date" type="date" />
+        <label for="purchase-modal-start">新批次開始日期</label>
+        <input :disabled="submitting" class="tw:text-tpl-body" id="purchase-modal-start" v-model="form.start_date" type="date" />
       </div>
+      <RenewalTimeFields v-if="!isPackageMode && !isTrialMode" :form="form" :disabled="submitting" />
       <div v-if="form.price_per_session != null" class="form-group">
         <label for="purchase-modal-session-price">新批次單堂費用</label>
-        <input id="purchase-modal-session-price" v-model.number="form.price_per_session" type="number" min="0" step="any" />
+        <input :disabled="submitting" class="tw:text-tpl-body" id="purchase-modal-session-price" v-model.number="form.price_per_session" type="number" min="0" step="any" />
       </div>
+      <Alert v-if="errorMessage" ref="errorNotice" tone="danger" tabindex="-1" class="tw:whitespace-pre-line tw:[overflow-wrap:anywhere]">
+        <span class="tw:text-tpl-body">{{ errorMessage }}</span>
+      </Alert>
       <div class="actions">
         <button class="ghost" :disabled="submitting" @click="$emit('close')">取消</button>
         <AtSubmitButton shape="rect" :pending="submitting" pending-text="處理中…" @click="$emit('submit')">
@@ -76,13 +84,16 @@
 </template>
 
 <script setup>
+import RenewalTimeFields from './RenewalTimeFields.vue';
 import AtDialog from '../design-system/AtDialog.vue';
 import AtSubmitButton from '../design-system/AtSubmitButton.vue';
-import { computed } from 'vue';
+import { computed, ref, watch } from 'vue';
+import { Alert } from '../ui/alert';
 import { getSubjectLabel } from '../../lib/constants';
 
 const props = defineProps({
   show: Boolean,
+  errorMessage: { type: String, default: '' },
   placement: { type: String, default: 'center' },
   form: Object,
   submitting: { type: Boolean, default: false },
@@ -92,6 +103,10 @@ const props = defineProps({
   usedSessions: { type: Number, default: 0 },
 });
 defineEmits(['close', 'submit']);
+const errorNotice = ref(null);
+watch(() => props.errorMessage, message => {
+  if (message) errorNotice.value?.$el?.focus();
+}, { flush: 'post' });
 const subjectLabel = computed(() => getSubjectLabel(props.form?.subject));
 const isSetMode = computed(() => props.isPackageMode && props.form?.package_op === 'set');
 const sessionsLabel = computed(() => (props.isTrialMode ? '正式課程堂數' : (isSetMode.value ? '設定後的總堂數' : '續課堂數')));
@@ -119,11 +134,28 @@ const packageNote = computed(() => {
 });
 </script>
 
+<style>
+.purchase-sessions-panel :is(legend, button, .form-group input, fieldset input, select) {
+  font-size: var(--tpl-text-body);
+}
+.purchase-sessions-panel :is(.form-group label, fieldset label, .modal-note, .modal-desc, .field-hint) {
+  font-size: var(--tpl-text-caption);
+}
+.purchase-sessions-panel :is(.at-dialog__title, .modal-title) {
+  font-size: var(--tpl-text-unit);
+}
+.purchase-sessions-panel :is(button, input, select) {
+  min-width: 44px;
+  min-height: 44px;
+}
+</style>
+
 <style scoped>
 .course-modal { width: 100%; max-width: 560px; max-height: 90vh; overflow-y: auto; }
 .premium-renewal-modal {
   position: relative;
-  overflow: hidden;
+  overflow-y: auto;
+  max-height: 90dvh;
   border: 1px solid rgba(245, 124, 0, 0.2);
   box-shadow: 0 24px 70px rgba(15, 23, 42, 0.22), inset 0 1px 0 rgba(255,255,255,0.7);
   background:
@@ -157,9 +189,9 @@ const packageNote = computed(() => {
 .package-op-btn:hover:not(.active):not(:disabled) { color: var(--text, var(--ds-ink)); }
 .package-op-btn.active { background: var(--card-bg, var(--ds-canvas)); color: var(--ds-primary-text); box-shadow: var(--ds-shadow-1, 0 1px 3px rgba(0,55,112,0.08)); }
 .package-op-btn:disabled { cursor: not-allowed; opacity: 0.6; }
-.field-hint { display: block; margin-top: 6px; color: var(--text-light, var(--ds-ink-mute)); font-size: 12px; }
-.modal-title { font-size: 1.2rem; font-weight: 800; color: var(--text); margin: 0 0 4px; }
-.modal-desc { color: var(--text-light); font-size: 13px; margin: 0; line-height: 1.6; }
-.modal-note { background: var(--ds-primary-wash); border: 1px solid var(--ds-warning); border-radius: 8px; color: var(--ds-warning); font-size: 13px; line-height: 1.6; margin: -8px 0 16px; padding: 10px 12px; }
-.premium-note { border-radius: 14px; border-color: var(--ds-warning-wash); background: linear-gradient(135deg, var(--ds-warning-wash), var(--ds-warning-wash)); }
+.field-hint { display: block; margin-top: 6px; color: var(--text-light, var(--ds-ink-mute)); }
+.modal-title { font-weight: 800; color: var(--text); margin: 0 0 4px; }
+.modal-desc { color: var(--text-light); margin: 0; line-height: 1.6; }
+.modal-note { background: var(--ds-primary-wash); border: 1px solid var(--ds-warning); border-radius: 8px; color: var(--ds-warning); line-height: 1.6; margin: -8px 0 16px; padding: 10px 12px; }
+.premium-note { margin-top: 8px; border-radius: 14px; border-color: var(--ds-warning-wash); background: linear-gradient(135deg, var(--ds-warning-wash), var(--ds-warning-wash)); }
 </style>
