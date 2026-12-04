@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-12-04-calendar-portrait-week
+    published_at: "2026-12-04"
+    audiences:
+      - director
+      - teacher
+    importance: digest
+    title: 手機直向也能直接選週末的課表
+    summary: 在班級行事曆的日檢視，週一到週日都能直接點選，大字模式也看得到完整日期。
+    items:
+      - category: improved
+        text: 點選星期和日期即可切換當天的課表。
+    source_refs:
+      - "changelog:2026-12-04:calendar-portrait-week"

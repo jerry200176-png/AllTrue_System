@@ -673,8 +673,29 @@ const PAGES = [
       '.toolbar-room-select',
       '.toolbar-filters input[type="search"]',
     ],
-    mock: page => installApiMocks(page, 'normal', 'calendar'),
-    setup: page => page.locator('.calendar-secondary-controls-summary').click(),
+    mock: async page => {
+      await page.clock.setFixedTime(new Date('2026-12-14T10:00:00+08:00'));
+      await installApiMocks(page, 'normal', 'calendar');
+    },
+    setup: async page => {
+      await page.locator('.calendar-secondary-controls-summary').click();
+      const strip = page.getByRole('group', { name: '選擇課表日期' });
+      const days = strip.getByRole('button');
+      await expect(days).toHaveCount(7);
+      expect(await strip.evaluate(el => el.scrollWidth <= el.clientWidth + 1),
+        'all seven dates must fit without scrolling the week strip').toBe(true);
+      const first = await days.first().boundingBox();
+      const last = await days.last().boundingBox();
+      expect(last.y, 'Sunday stays on the same row as Monday').toBe(first.y);
+      const clippedDates = await days.evaluateAll(buttons => buttons.filter(button => {
+        const text = button.querySelector('.day-tab-date').getBoundingClientRect();
+        const box = button.getBoundingClientRect();
+        return text.left < box.left - 1 || text.right > box.right + 1;
+      }).map(button => button.textContent));
+      expect(clippedDates).toEqual([]);
+      await days.last().click();
+      await expect(days.last()).toHaveAttribute('aria-pressed', 'true');
+    },
   },
   {
     key: 'calendar-header',
