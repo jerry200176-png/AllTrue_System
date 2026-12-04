@@ -1385,7 +1385,7 @@
           </div>
 
           <!-- Status Context -->
-          <div v-if="(form.Status === 'rejected' || form.Status === 'changes_requested') && (form.ReviewNote || '') !== (_activeRecordRef?.teacher_comment?.content ?? null)" class="lr-reject-note">
+          <div v-if="(form.Status === 'rejected' || form.Status === 'changes_requested') && (form.ReviewNote || '').trim() !== (_activeRecordRef?.teacher_comment?.content ?? null)" class="lr-reject-note">
             <div class="lr-reject-note-title">
               {{ form.Status === 'rejected' ? '退回原因' : '需修改說明' }}
             </div>
