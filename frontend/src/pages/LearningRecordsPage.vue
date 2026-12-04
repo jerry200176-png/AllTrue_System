@@ -1291,7 +1291,9 @@
 
           <div v-if="form.id && _activeRecordRef?.author_snapshot_count > 0" class="lr-reject-note" role="note" data-testid="lr-author-snapshot-note">
             <p>原內容已保存，請新老師重填</p>
-            <button v-if="isDirectorRole" type="button" class="ghost xs" @click="openAuthorSnapshots">查看原作者內容（唯讀）</button>
+            <Button v-if="isDirectorRole" type="button" variant="outline" :class="control.row" @click="openAuthorSnapshots">
+              查看原作者內容（唯讀）
+            </Button>
           </div>
 
           <div v-if="form.Status === 'approved' && form.id" class="lr-approved-note">
@@ -1389,24 +1391,55 @@
     />
 
     <!-- #3824: director/super_admin read-only view of the original author's saved body -->
-    <AtDialog
-      :open="showAuthorSnapshots"
-      title="原作者內容（唯讀）"
-      size="sm"
-      close-label="關閉原作者內容"
-      @close="showAuthorSnapshots = false"
-    >
-      <p v-if="!authorSnapshots.length" class="lr-director-note-hint">載入中或沒有資料。</p>
-      <div v-for="snap in authorSnapshots" :key="snap.id" class="lr-director-note-body">
-        <p class="lr-director-note-meta">{{ snap.author_teacher_name }} · {{ snap.created_at }}</p>
-        <pre style="white-space:pre-wrap">{{ snap.payload?.Content }}</pre>
-        <template v-for="[key, label] in AUTHOR_SNAPSHOT_FIELDS" :key="key">
-          <p v-if="snap.payload?.[key]">{{ label }}：{{ snap.payload[key] }}</p>
-        </template>
-        <p v-if="safeAttachmentHref(snap.payload?.AttachmentUrl)">附件：<a :href="safeAttachmentHref(snap.payload.AttachmentUrl)" target="_blank" rel="noopener noreferrer">開啟附件</a></p>
-        <p v-if="snap.payload?.teacher_comment?.content">給家長的話：{{ snap.payload.teacher_comment.content }}</p>
-      </div>
-    </AtDialog>
+    <Dialog :open="showAuthorSnapshots" @update:open="open => !open && closeAuthorSnapshots()">
+      <DialogContent
+        :show-close-button="false"
+        class="lr-author-snapshots tw:p-4"
+        @close-auto-focus="focusAuthorSnapshotsTrigger"
+      >
+        <DialogHeader class="tw:grid tw:grid-cols-[minmax(0,1fr)_auto] tw:items-start tw:gap-3 tw:text-left">
+          <div>
+            <DialogTitle class="tw:text-tpl-unit">原作者內容（唯讀）</DialogTitle>
+            <DialogDescription class="tw:mt-2 tw:text-tpl-caption tw:text-tpl-secondary">
+              評量更換授課老師前保存的內容。
+            </DialogDescription>
+          </div>
+          <DialogClose as-child>
+            <Button type="button" variant="ghost" class="tw:size-11 tw:p-0" aria-label="關閉原作者內容">
+              <X aria-hidden="true" />
+            </Button>
+          </DialogClose>
+        </DialogHeader>
+        <div class="lr-author-snapshots-body">
+          <p v-if="authorSnapshotsBusy" role="status" class="tw:text-tpl-body">載入中…</p>
+          <Alert v-else-if="authorSnapshotsError" tone="danger">
+            <p class="tw:text-tpl-body">{{ authorSnapshotsError }}</p>
+            <Button type="button" variant="outline" class="tw:mt-2" :class="control.row" @click="loadAuthorSnapshots">
+              重新載入
+            </Button>
+          </Alert>
+          <p v-else-if="!authorSnapshots.length" class="tw:text-tpl-body">目前沒有已保存的原作者內容。</p>
+          <article v-for="snap in authorSnapshots" :key="snap.id" class="lr-author-snapshot">
+            <h4 class="tw:text-tpl-body tw:font-semibold">{{ snap.author_teacher_name }}</h4>
+            <p class="tw:text-tpl-caption tw:text-tpl-secondary">{{ snap.created_at }}</p>
+            <p v-if="snap.payload?.Content">{{ snap.payload.Content }}</p>
+            <template v-for="[key, label] in AUTHOR_SNAPSHOT_FIELDS" :key="key">
+              <p v-if="snap.payload?.[key]">{{ label }}：{{ snap.payload[key] }}</p>
+            </template>
+            <Button
+              v-if="safeAttachmentHref(snap.payload?.AttachmentUrl)"
+              as="a"
+              :href="safeAttachmentHref(snap.payload.AttachmentUrl)"
+              target="_blank"
+              rel="noopener noreferrer"
+              variant="outline"
+              :class="control.row"
+            >開啟附件</Button>
+            <p v-if="snap.payload?.teacher_comment?.content">給家長的話：{{ snap.payload.teacher_comment.content }}</p>
+          </article>
+        </div>
+      </DialogContent>
+    </Dialog>
 
     <!-- Director: quick internal note to teacher (no full edit flow) -->
     <Dialog :open="showDirectorNoteModal" @update:open="requestDirectorNoteClose">
@@ -1499,7 +1532,6 @@ import AtEmpty from '../components/design-system/AtEmpty.vue';
 import AtButton from '../components/design-system/AtButton.vue';
 import AtSelectAll from '../components/design-system/AtSelectAll.vue';
 import AtDisclosureCard from '../components/design-system/AtDisclosureCard.vue';
-import AtDialog from '../components/design-system/AtDialog.vue';
 import AtTabs from '../components/design-system/AtTabs.vue';
 import ConfirmDialog from '../components/app-overlay/ConfirmDialog.vue';
 import FeedbackInlinePreview from '../components/learning-records/FeedbackInlinePreview.vue';
@@ -2495,13 +2527,65 @@ const AUTHOR_SNAPSHOT_FIELDS = [
 const safeAttachmentHref = safeHttpHref;
 const showAuthorSnapshots = ref(false);
 const authorSnapshots = ref([]);
-const openAuthorSnapshots = async () => {
+const authorSnapshotsBusy = ref(false);
+const authorSnapshotsError = ref('');
+let authorSnapshotsTrigger = null;
+let authorSnapshotsRequest = null;
+
+const openAuthorSnapshots = (event) => {
   if (!isDirectorRole.value || !form.id) return;
-  authorSnapshots.value = [];
+  authorSnapshotsTrigger = event.currentTarget;
   showAuthorSnapshots.value = true;
-  const token = await getToken();
-  const res = await fetch(`/api/v1/learning-records/${form.id}/author-snapshots`, { headers: { Authorization: `Bearer ${token}` } });
-  if (res.ok) authorSnapshots.value = await res.json();
+  loadAuthorSnapshots();
+};
+
+const loadAuthorSnapshots = async () => {
+  if (!isDirectorRole.value || !showAuthorSnapshots.value || !form.id || authorSnapshotsBusy.value) return;
+  const recordId = form.id;
+  const controller = new AbortController();
+  authorSnapshotsRequest = controller;
+  authorSnapshots.value = [];
+  authorSnapshotsBusy.value = true;
+  authorSnapshotsError.value = '';
+  try {
+    const token = await getToken();
+    if (controller.signal.aborted) return;
+    if (!token) {
+      authorSnapshotsError.value = '請重新登入後再開啟原作者內容。';
+      return;
+    }
+    const res = await fetch(`/api/v1/learning-records/${recordId}/author-snapshots`, {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: controller.signal,
+    });
+    if (!res.ok) throw new Error('Failed to load author snapshots');
+    const snapshots = await res.json();
+    if (!controller.signal.aborted && form.id === recordId) authorSnapshots.value = snapshots;
+  } catch {
+    if (!controller.signal.aborted && form.id === recordId) {
+      authorSnapshotsError.value = '原作者內容載入失敗，請重新載入。';
+    }
+  } finally {
+    if (authorSnapshotsRequest === controller) {
+      authorSnapshotsBusy.value = false;
+      authorSnapshotsRequest = null;
+    }
+  }
+};
+
+const closeAuthorSnapshots = () => {
+  authorSnapshotsRequest?.abort();
+  authorSnapshotsRequest = null;
+  authorSnapshots.value = [];
+  authorSnapshotsBusy.value = false;
+  authorSnapshotsError.value = '';
+  showAuthorSnapshots.value = false;
+};
+
+const focusAuthorSnapshotsTrigger = (event) => {
+  event.preventDefault();
+  if (showModal.value && authorSnapshotsTrigger?.isConnected) authorSnapshotsTrigger.focus();
+  authorSnapshotsTrigger = null;
 };
 
 const showDirectorNoteModal = ref(false);
@@ -3925,6 +4009,7 @@ const editRecord = (record) => {
 
 const closeModal = ({ preserveDraft = true } = {}) => {
   scheduleOpenController?.abort();
+  closeAuthorSnapshots();
   contextEpoch.value += 1;
   if (_draftThrottleTimer.value) {
     clearTimeout(_draftThrottleTimer.value);
@@ -6675,21 +6760,30 @@ tr.lr-row-unread { background: var(--ds-warning-wash); }
   overflow-wrap: anywhere;
 }
 
-.lr-director-note-body {
+:global(.lr-author-snapshots) {
+  max-height: calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 2rem);
+  grid-template-rows: auto minmax(0, 1fr);
+}
+.lr-author-snapshots-body {
+  min-width: 0;
+  overflow: auto;
+  overscroll-behavior-y: contain;
+  padding: 4px;
+}
+.lr-author-snapshot {
   display: grid;
-  gap: var(--ds-space-3);
+  gap: 8px;
+  padding-block: 12px;
+  border-top: 1px solid var(--ds-hairline);
+  font-size: var(--tpl-text-body);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
-.lr-director-note-meta {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text);
-  margin: 0 0 8px;
+.lr-author-snapshot > :is(p, h4) {
+  margin: 0;
 }
-.lr-director-note-hint {
-  font-size: 12px;
-  color: var(--text-light);
-  line-height: 1.45;
-  margin: 0 0 12px;
+.lr-author-snapshot > a {
+  justify-self: start;
 }
 .lr-director-note-context {
   display: flex;

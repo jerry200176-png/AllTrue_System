@@ -369,3 +369,60 @@ test('director note dialog keeps one clear action and usable bounds', async ({ p
   expect(consoleErrors).toEqual([]);
   expect(failedRequests).toEqual([]);
 });
+
+for (const viewport of [{ width: 390, height: 844 }, { width: 402, height: 874 }]) {
+  test(`director can retry and read the original assessment in portrait @${viewport.width}`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
+    const records = recordsPayload();
+    records.data[1].author_snapshot_count = 1;
+    await openLearning(page, viewport, 'director', 'normal', records);
+    const text = 'OriginalAssessmentWithoutSpaces'.repeat(12);
+    const snapshot = {
+      id: 701, author_teacher_name: '合成原作者', created_at: '2026-12-04 10:00',
+      payload: { Content: text, Progress: '已完成合成測試內容', AttachmentUrl: 'https://example.test/snapshot.png' },
+    };
+    let attempts = 0;
+    const firstRequest = Promise.withResolvers();
+    await page.route('**/api/v1/learning-records/502/author-snapshots', async route => {
+      attempts++;
+      expect(route.request().method()).toBe('GET');
+      if (attempts === 1) {
+        await firstRequest.promise;
+        return route.fulfill({ status: 503, json: { message: 'Synthetic temporary error' } });
+      }
+      return route.fulfill({ json: [snapshot] });
+    });
+    await page.getByRole('button', { name: '編輯評量', exact: true }).click();
+    const editor = page.getByRole('dialog', { name: '編輯評量' });
+    const trigger = editor.getByRole('button', { name: '查看原作者內容（唯讀）' });
+    await expect(trigger).toBeVisible();
+    expect(await trigger.evaluate(element => element.offsetHeight)).toBeGreaterThanOrEqual(44);
+    await trigger.click();
+
+    const dialog = page.getByRole('dialog', { name: '原作者內容（唯讀）' });
+    const close = dialog.getByRole('button', { name: '關閉原作者內容' });
+    await expect(close).toBeFocused();
+    await expect(dialog.getByRole('status')).toHaveText('載入中…');
+    firstRequest.resolve();
+    await expect(dialog.getByRole('alert')).toContainText('原作者內容載入失敗');
+    await dialog.getByRole('button', { name: '重新載入' }).click();
+    await expect(dialog.getByText(text)).toBeVisible();
+    await expect(dialog.getByText('進度：已完成合成測試內容')).toBeVisible();
+    await expect(dialog.getByRole('link', { name: '開啟附件' })).toHaveAttribute('href', snapshot.payload.AttachmentUrl);
+    const layout = await dialog.evaluate(element => {
+      const body = element.querySelector('.lr-author-snapshots-body');
+      const bounds = element.getBoundingClientRect();
+      return {
+        withinViewport: bounds.left >= 0 && bounds.top >= 0 && bounds.right <= innerWidth && bounds.bottom <= innerHeight,
+        noHorizontalScroll: body.scrollWidth === body.clientWidth,
+      };
+    });
+    expect(layout).toEqual({ withinViewport: true, noHorizontalScroll: true });
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await expect(editor).toBeVisible();
+    await expect(trigger).toBeFocused();
+    expect(attempts).toBe(2);
+  });
+}
