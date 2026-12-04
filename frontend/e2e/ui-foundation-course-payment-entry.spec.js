@@ -40,6 +40,12 @@ for (const [width, height] of [[390, 844], [402, 874]]) {
       await expect(dialog.getByLabel('課長（分鐘）')).toHaveValue('45');
       await expect(dialog.getByRole('button', { name: '還原原課程時段' })).toBeVisible();
       expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+      const undersized = await dialog.locator('button:visible, input:visible, select:visible').evaluateAll(controls =>
+        controls.filter(control => {
+          const { width, height } = control.getBoundingClientRect();
+          return width < 44 || height < 44;
+        }).map(control => control.getAttribute('aria-label') || control.textContent.trim() || control.type));
+      expect(undersized).toEqual([]);
       await dialog.getByRole('button', { name: '確認續課' }).click();
       await expect(dialog).toHaveCount(0);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);

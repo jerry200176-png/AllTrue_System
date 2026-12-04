@@ -1,6 +1,6 @@
 <template>
   <!-- placement="right": the same form in the side sheet (uiux #4659 step 7); fields, hints and emits are unchanged. -->
-  <AtDialog v-if="placement === 'right'" :open="show" size="md" placement="right" :title="dialogTitle" title-id="purchase-sheet-title" @close="!submitting && $emit('close')">
+  <AtDialog v-if="placement === 'right'" :open="show" size="md" placement="right" panel-class="purchase-sessions-panel" :title="dialogTitle" title-id="purchase-sheet-title" @close="!submitting && $emit('close')">
     <p class="modal-desc">{{ form.student_name }} - {{ subjectLabel }}</p>
     <p class="modal-note premium-note">{{ packageNote }}</p>
     <div class="form-group">
@@ -23,7 +23,7 @@
     </template>
   </AtDialog>
   <div v-else-if="show" class="modal-overlay" @click.self="!submitting && $emit('close')">
-    <div class="modal course-modal premium-renewal-modal" style="max-width: 420px;">
+    <div class="modal course-modal premium-renewal-modal purchase-sessions-panel" style="max-width: 420px;">
       <div class="premium-modal-header">
         <span class="premium-modal-icon">＋</span>
         <div>
@@ -63,7 +63,7 @@
         <input v-model="form.start_date" type="date" />
       </div>
       <RenewalTimeFields v-if="!isPackageMode && !isTrialMode" :form="form" :disabled="submitting" />
-    <div v-if="form.price_per_session != null" class="form-group">
+      <div v-if="form.price_per_session != null" class="form-group">
         <label for="purchase-modal-session-price">新批次單堂費用</label>
         <input id="purchase-modal-session-price" v-model.number="form.price_per_session" type="number" min="0" step="any" />
       </div>
@@ -122,6 +122,15 @@ const packageNote = computed(() => {
 });
 </script>
 
+<style>
+@media (max-width: 767px) {
+  .purchase-sessions-panel :is(button, input, select) {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+</style>
+
 <style scoped>
 .course-modal { width: 100%; max-width: 560px; max-height: 90vh; overflow-y: auto; }
 .premium-renewal-modal {
@@ -165,5 +174,5 @@ const packageNote = computed(() => {
 .modal-title { font-size: 1.2rem; font-weight: 800; color: var(--text); margin: 0 0 4px; }
 .modal-desc { color: var(--text-light); font-size: 13px; margin: 0; line-height: 1.6; }
 .modal-note { background: var(--ds-primary-wash); border: 1px solid var(--ds-warning); border-radius: 8px; color: var(--ds-warning); font-size: 13px; line-height: 1.6; margin: -8px 0 16px; padding: 10px 12px; }
-.premium-note { border-radius: 14px; border-color: var(--ds-warning-wash); background: linear-gradient(135deg, var(--ds-warning-wash), var(--ds-warning-wash)); }
+.premium-note { margin-top: 8px; border-radius: 14px; border-color: var(--ds-warning-wash); background: linear-gradient(135deg, var(--ds-warning-wash), var(--ds-warning-wash)); }
 </style>

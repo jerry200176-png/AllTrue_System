@@ -22,7 +22,7 @@ function remove(index) {
 </script>
 
 <template>
-  <fieldset :disabled="disabled" class="tw:min-w-0 tw:space-y-2">
+  <fieldset :disabled="disabled" class="tw:m-0 tw:min-w-0 tw:space-y-2 tw:border-0 tw:p-0">
     <legend class="tw:font-semibold">新批次上課時段</legend>
     <div v-for="(slot, i) in slots" :key="i" class="tw:grid tw:min-w-0 tw:grid-cols-2 tw:items-end tw:gap-2">
       <label class="tw:flex tw:min-w-0 tw:flex-col">星期
