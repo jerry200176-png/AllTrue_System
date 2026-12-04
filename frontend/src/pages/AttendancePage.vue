@@ -16,7 +16,7 @@
       </template>
     </PageHeader>
     <SuccessorLeaveBlockers :blockers="leaveBlockers" :date="leaveBlockerDate" @navigate="emit('navigate-context', $event)" />
-    <ConfirmDialogHost @close-auto-focus="onStatusConfirmClosed" />
+    <ConfirmDialogHost />
 
     <!-- ═══ Teacher Attendance Tab ═══ -->
     <TabsContent v-if="!isTeacher && activeTab === 'teacher'" value="teacher" tabindex="0">
@@ -741,7 +741,7 @@
                 </template>
                 <!-- 一般記錄，未進入編輯 -->
                 <template v-else-if="!record._editing">
-                  <Button type="button" variant="outline" :class="control.row" :data-edit-status="record.id" @click="toggleRecordEditor(record, true, $event.currentTarget)">修改</Button>
+                  <Button type="button" variant="outline" :class="control.row" @click="record._editing = true; record._newStatus = record.Status">修改</Button>
                   <Button
                     v-if="isDirectorOrAdmin"
                     variant="outline" :class="control.row"
@@ -752,17 +752,16 @@
                 </template>
                 <!-- 編輯狀態 -->
                 <div v-else class="tw:flex tw:max-w-full tw:flex-wrap tw:items-center tw:justify-end tw:gap-2">
-                  <select v-model="record._newStatus" :disabled="record._saving" class="tw:min-h-11 tw:max-w-full tw:text-tpl-body" :aria-label="`${record.person_name || ''} 點名狀態`.trim()">
+                  <select v-model="record._newStatus" class="att-status-select" :aria-label="`${record.person_name || ''} 點名狀態`.trim()">
                     <option value="present">到班</option>
                     <option value="late">遲到</option>
                     <option value="leave">請假</option>
                     <option value="absent">缺席</option>
                   </select>
-                  <Button type="button" :class="control.row" :disabled="record._saving" @click="saveStatusFromRow(record, $event.currentTarget)">
+                  <Button type="button" :class="control.row" :disabled="record._saving" @click="saveStatusEdit(record)">
                     {{ record._saving ? '儲存中…' : '儲存' }}
                   </Button>
-                  <Button type="button" variant="outline" :class="control.row" :disabled="record._saving" @click="toggleRecordEditor(record, false, $event.currentTarget)">取消</Button>
-                  <span v-if="record._editError" role="alert" class="tw:basis-full tw:text-start tw:text-[var(--ds-danger-text)]">{{ record._editError }}</span>
+                  <Button type="button" variant="outline" :class="control.row" @click="record._editing = false">取消</Button>
                 </div>
               </div>
             </td>
@@ -1051,11 +1050,8 @@ const leaveBlockers = ref([]);
 const leaveBlockerDate = ref('');
 const leaveConfirmOwner = ref(null);
 const statusEditOwner = ref(0);
-function confirmSuccessorLeave(message) {
-  return confirmOwnedLeave({ title: '請假與續約順延影響', message, confirmLabel: '確認請假與順延' });
-}
-async function confirmOwnedLeave(options) {
-  const answer = askConfirm(options);
+async function confirmSuccessorLeave(message) {
+  const answer = askConfirm({ title: '請假與續約順延影響', message, confirmLabel: '確認請假與順延' });
   const owner = confirmState.value;
   leaveConfirmOwner.value = owner;
   try { return await answer; } finally { if (leaveConfirmOwner.value === owner) leaveConfirmOwner.value = null; }
@@ -1919,16 +1915,11 @@ const recordsDate = ref(localTodayYmd());
 // Admin/Director default to today; recent 7 days remains available for review.
 const recordsMode = ref('day');
 
-let recordsRequest = 0;
-const fetchRecords = async ({ background = false } = {}) => {
-  const editing = () => background && records.value.some(row => row._editing);
-  if (editing()) return;
-  const request = ++recordsRequest;
+const fetchRecords = async () => {
   const scope = attendanceScope;
-  const current = () => scope === attendanceScope && request === recordsRequest && !editing();
   try {
     const token = await getToken();
-    if (!current()) return;
+    if (scope !== attendanceScope) return;
     if (!token) return;
     const params = new URLSearchParams({ per_page: '200' });
     if (isTeacher.value) {
@@ -1949,10 +1940,10 @@ const fetchRecords = async ({ background = false } = {}) => {
     const res = await fetch(`/api/v1/attendance?${params.toString()}`, {
       headers: { 'Authorization': `Bearer ${token}` }
     });
-    if (!current()) return;
+    if (scope !== attendanceScope) return;
     if (res.ok) {
       const data = await res.json();
-      if (!current()) return;
+      if (scope !== attendanceScope) return;
       records.value = (data.data || []).map(r => ({ ...r, _editing: false, _newStatus: r.Status, _saving: false }));
     } else if (res.status === 403) {
       fetchError.value = '無此分校的存取權限，請確認分校設定';
@@ -1960,7 +1951,7 @@ const fetchRecords = async ({ background = false } = {}) => {
       fetchError.value = `載入出缺勤記錄失敗（HTTP ${res.status}），請重新整理`;
     }
   } catch (e) {
-    if (!current()) return;
+    if (scope !== attendanceScope) return;
     console.error('fetchRecords', e);
   }
   lastRefresh.value = new Date().toLocaleTimeString('zh-TW');
@@ -2377,62 +2368,20 @@ const submitMakeupMark = async (s) => {
   }
 };
 
-let statusFocusReturn = null;
-
-async function toggleRecordEditor(record, editing, button) {
-  const row = button.closest('tr');
-  record._editError = '';
-  record._newStatus = record.Status;
-  record._editing = editing;
-  await nextTick();
-  row?.querySelector(editing ? 'select' : '[data-edit-status]')?.focus();
-}
-
-function restoreStatusPosition(source) {
-  if (statusFocusReturn !== source || source.scope !== statusEditOwner.value) return;
-  const edit = document.querySelector(`[data-edit-status="${CSS.escape(String(source.record.id))}"]`);
-  const target = source.record._editing && source.trigger.isConnected ? source.trigger : edit || recordStatusFilter.value;
-  if (!target || target.disabled) return;
-  target.focus();
-  statusFocusReturn = null;
-}
-
-function onStatusConfirmClosed(event) {
-  const source = statusFocusReturn;
-  if (!source || source.scope !== statusEditOwner.value) return;
-  event.preventDefault();
-  if (!source.record._saving) restoreStatusPosition(source);
-}
-
-async function saveStatusFromRow(record, trigger) {
-  const source = { record, trigger, scope: statusEditOwner.value };
-  statusFocusReturn = source;
-  await saveStatusEdit(record);
-  await nextTick();
-  if (document.activeElement?.closest('[role="alertdialog"]')) return;
-  if (document.activeElement === document.body || document.activeElement === trigger) restoreStatusPosition(source);
-  else if (statusFocusReturn === source) statusFocusReturn = null;
-}
-
 const saveStatusEdit = async (record) => {
   if (record._saving) return;
   if (record._newStatus === record.Status) { record._editing = false; return; }
   const context = { owner: statusEditOwner.value, branch: props.branchId, role: props.userRole,
     session: record.ClassSessionID, course: record.StudentClassID, status: record.Status, nextStatus: record._newStatus };
-  const ownsEdit = () => records.value.includes(record) && record._editing && statusEditOwner.value === context.owner && props.branchId === context.branch
+  const ownsEdit = () => statusEditOwner.value === context.owner && props.branchId === context.branch
     && props.userRole === context.role && record.ClassSessionID === context.session
     && record.StudentClassID === context.course && record.Status === context.status && record._newStatus === context.nextStatus;
   record._saving = true;
-  record._editError = '';
   try {
     const token = await getToken();
-    if (!ownsEdit()) return;
-    if (!token) {
-      record._editError = '工作階段已失效，請重新登入後再試。';
-      return;
-    }
+    if (!token || !ownsEdit()) return;
     if (!record.ClassSessionID) {
-      record._editError = '此記錄缺少堂次關聯，無法修改狀態';
+      alert('此記錄缺少堂次關聯，無法修改狀態');
       record._saving = false;
       return;
     }
@@ -2463,17 +2412,13 @@ const saveStatusEdit = async (record) => {
           return;
         }
       }
-      const scheduleImpact = '月結課程維持原日期區間，不自動補課。按堂計算的課程會在尾端補回一堂。';
       const confirmMsg = isAttended
-        ? `將作廢這堂的出缺勤及評量紀錄，沖回堂數。\n${scheduleImpact}`
-        : scheduleImpact;
-      const accepted = await confirmOwnedLeave({
-        title: isAttended ? '將已到班紀錄改為補請假？' : '將這堂課改為請假？',
-        message: confirmMsg,
-        confirmLabel: isAttended ? '確認補請假' : '確認請假',
-        danger: isAttended,
-      });
-      if (!accepted || !ownsEdit()) return;
+        ? `此堂已登記到班，確定要補請假？\n（將作廢出缺勤記錄與評量記錄、沖回堂數；未來既有上課日不變，僅於尾端補回一堂）`
+        : `確定要將此堂標記為「請假」？\n未來既有上課日不變，系統僅於尾端補回一堂。`;
+      if (!confirm(confirmMsg)) {
+        record._saving = false;
+        return;
+      }
 
       let res;
       if (isAttended) {
@@ -2497,7 +2442,6 @@ const saveStatusEdit = async (record) => {
       }
 
       const json = await res.json().catch(() => ({}));
-      if (!ownsEdit()) return;
       if (res.ok) {
         record.Status = 'leave';
         record.status_label = '請假';
@@ -2510,7 +2454,7 @@ const saveStatusEdit = async (record) => {
         pendingMarkMsgType.value = 'success';
         await Promise.all([fetchPendingSessions(), fetchRecords()]);
       } else {
-        record._editError = '請假失敗：' + httpFailureMessage(res.status, json);
+        alert('請假失敗：' + httpFailureMessage(res.status, json));
       }
       return;
     }
@@ -2522,7 +2466,6 @@ const saveStatusEdit = async (record) => {
       headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'Authorization': `Bearer ${token}` },
       body: JSON.stringify({ status: csStatus }),
     });
-    if (!ownsEdit()) return;
     if (res.ok) {
       record.Status = record._newStatus;
       record.status_label = { present: '到班', late: '遲到', absent: '缺席' }[record._newStatus] || record._newStatus;
@@ -2531,10 +2474,10 @@ const saveStatusEdit = async (record) => {
       await fetchRecords();
     } else {
       const err = await res.json().catch(() => ({}));
-      if (ownsEdit()) record._editError = '修改失敗：' + httpFailureMessage(res.status, err);
+      alert('修改失敗：' + httpFailureMessage(res.status, err));
     }
   } catch (e) {
-    if (ownsEdit()) record._editError = '修改失敗：' + (e?.message || '網路錯誤');
+    alert('修改失敗：' + (e?.message || '網路錯誤'));
   } finally {
     record._saving = false;
   }
@@ -2845,7 +2788,7 @@ onMounted(() => {
     fetchTeacherCourses();
   }
   refreshTimer = setInterval(() => {
-    quietly(() => fetchRecords({ background: true }), fetchPendingSessions, !isTeacher.value && fetchPending);
+    quietly(fetchRecords, fetchPendingSessions, !isTeacher.value && fetchPending);
   }, 30000);
 });
 
@@ -2861,15 +2804,6 @@ onBeforeUnmount(() => {
   if (refreshTimer) clearInterval(refreshTimer);
   document.removeEventListener('keydown', handleEsc);
 });
-
-watch([recordsDate, recordsMode], () => {
-  records.value = [];
-  recordsRequest++;
-  if (statusFocusReturn) {
-    statusFocusReturn = null;
-    cancelLeaveConfirmation();
-  }
-}, { flush: 'sync' });
 
 watch(() => props.branchId, () => {
   attendanceScope++;
@@ -3054,6 +2988,12 @@ watch(() => props.branchId, () => {
 /* Desktop / Mobile visibility */
 .att-desktop-only { display: block; }
 .att-mobile-only { display: none; }
+
+.att-status-select {
+  padding: 4px 8px; border-radius: 6px; border: 1px solid var(--ds-hairline);
+  font-size: 13px;
+}
+
 
 /* Table */
 .att-table-scroll { overflow-x: auto; }
