@@ -717,6 +717,49 @@ const PAGES = [
     setup: page => page.getByRole('tab', { name: '老師清單' }).click(),
   },
   {
+    // 班級行事曆 請假登記 dialog (FormDialog, issue 4989): a long student name stays readable, the dialog sits inside the viewport at every 字級,
+    // focus ends inside it, 取消 and 確認請假 stay on screen and are 44px targets, and 確認請假 stays off until the impact is confirmed.
+    key: 'calendar-leave-dialog',
+    url: '/pilot-mount.html?page=calendar',
+    names: ['測試學生超長姓名驗證行事曆卡片折行'],
+    allNames: false,
+    rows: [],
+    touch: ['[role="dialog"] [data-slot="dialog-footer"] button'],
+    mock: async (page) => {
+      await page.clock.setFixedTime(new Date('2026-09-14T10:00:00+08:00'));
+      await installApiMocks(page, 'long', 'calendar');
+    },
+    setup: async (page) => {
+      await page.locator('.course-block').first().press('Enter');
+      await page.getByRole('dialog', { name: '單堂檢視', exact: true }).getByRole('button', { name: /請假/ }).press('Enter');
+      await expect(page.getByRole('dialog', { name: '請假登記' })).toBeVisible();
+      await page.waitForTimeout(400); // open animation
+    },
+    extra: {
+      run: () => {
+        const dialog = document.querySelector('[role="dialog"][data-slot="dialog-content"]');
+        const box = dialog.getBoundingClientRect();
+        const buttons = [...dialog.querySelectorAll('[data-slot="dialog-footer"] button')];
+        const submit = dialog.querySelector('button[type="submit"]');
+        const sticks = [...dialog.querySelectorAll('*')].filter((el) => { const r = el.getBoundingClientRect(); return r.width > 0 && (r.right > box.right + 1 || r.left < box.left - 1) && getComputedStyle(el).position !== 'absolute'; }).map((el) => `${el.tagName}.${String(el.className).slice(0, 40)}`);
+        return {
+          inView: box.left >= 0 && box.right <= window.innerWidth && box.top >= 0 && box.bottom <= window.innerHeight + 1,
+          sticks,
+          footerOnScreen: buttons.length === 2 && buttons.every((b) => { const r = b.getBoundingClientRect(); return r.bottom <= window.innerHeight && r.top >= box.top; }),
+          submitOff: submit.disabled,
+          named: !!dialog.getAttribute('aria-labelledby') && !!dialog.getAttribute('aria-describedby'),
+        };
+      },
+      assert: (r) => {
+        expect(r.inView, 'the dialog sits inside the viewport').toBe(true);
+        expect(r.sticks, 'nothing inside the dialog sticks out sideways').toEqual([]);
+        expect(r.footerOnScreen, '取消 and 確認請假 stay on screen').toBe(true);
+        expect(r.submitOff, '確認請假 stays off before the impact is confirmed').toBe(true);
+        expect(r.named, 'the dialog has a name and a description').toBe(true);
+      },
+    },
+  },
+  {
     // 段考成績 (issue 4989): header actions, the round list card (one row per round, status badge, row actions) and the score dialog.
     // Round titles are the "names": they stay on one line; the title column of every row starts at the same x.
     key: 'exam-grades',

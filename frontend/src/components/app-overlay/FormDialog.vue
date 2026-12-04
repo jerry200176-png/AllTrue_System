@@ -18,7 +18,9 @@ const props = defineProps({
   cancelLabel: { type: String, default: '取消' },
   loading: { type: Boolean, default: false },
   dirty: { type: Boolean, default: false },
+  submitDisabled: { type: Boolean, default: false }, // keeps 儲存 off until a required step (e.g. an impact confirmation) is done
 });
+defineOptions({ inheritAttrs: false }); // attrs (data hooks) land on the dialog panel, not on a fragment root
 const emit = defineEmits(['update:open', 'submit']);
 
 const askDiscard = ref(false);
@@ -71,6 +73,7 @@ function focusFirstField(e) {
         scrollWholeForm ? 'tw:block tw:overflow-y-auto' : 'tw:grid-rows-[auto_minmax(0,1fr)_auto] tw:overflow-hidden',
       ]"
       class="tw:max-h-[90dvh] tw:gap-0 tw:p-0"
+      v-bind="$attrs"
       @escape-key-down="dirty && guard($event)"
       @interact-outside="dirty && guard($event)"
       @open-auto-focus="focusFirstField"
@@ -83,7 +86,7 @@ function focusFirstField(e) {
         <div :class="scrollWholeForm ? 'tw:overflow-visible' : 'tw:overflow-y-auto'" class="tw:px-6 tw:pb-4"><slot /></div>
         <DialogFooter :class="scrollWholeForm ? 'tw:static' : 'tw:sticky tw:bottom-0'" class="tw:border-t tw:bg-background tw:p-4 tw:sm:px-6">
           <Button type="button" variant="outline" class="tw:min-h-11" :disabled="loading" @click="requestClose">{{ cancelLabel }}</Button>
-          <Button type="submit" class="tw:min-h-11" :disabled="loading" :aria-busy="loading || undefined">{{ loading ? `${submitLabel}中…` : submitLabel }}</Button>
+          <Button type="submit" class="tw:min-h-11" :disabled="loading || submitDisabled" :aria-busy="loading || undefined">{{ loading ? `${submitLabel}中…` : submitLabel }}</Button>
         </DialogFooter>
       </form>
     </DialogContent>

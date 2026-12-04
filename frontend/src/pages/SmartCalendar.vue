@@ -2926,10 +2926,11 @@ watch(isTeacher, (val) => {
 });
 // A legacy follow-up dialog has no Reka trigger. Hand focus to its title when the sheet finishes closing.
 function focusLessonFollowup(event) {
-  const title = document.querySelector('[data-calendar-lesson-followup] h3');
+  const title = document.querySelector('[data-calendar-lesson-followup] h3, [data-calendar-lesson-followup] [data-slot="dialog-title"]');
   if (!title) return;
   event.preventDefault();
   title.tabIndex = -1;
+  title.style.outline = 'none'; // a heading is not a control; the focus move is for screen readers
   title.focus({ preventScroll: true });
 }
 const onDocClick = (e) => {
