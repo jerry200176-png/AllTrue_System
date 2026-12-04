@@ -575,12 +575,13 @@
           class="lr-card-student-group"
         >
           <div class="lr-card-student-head">
-            <button
+            <Button
               type="button"
-              class="lr-group-student lr-group-student-btn"
+              variant="ghost"
+              :class="[control.row, 'lr-group-student lr-group-student-btn tw:h-auto tw:min-h-11 tw:max-w-full tw:whitespace-normal']"
               :title="`點此只載入 ${group.student_name} 的全部記錄`"
               @click.stop.prevent="filterByStudent(group.student_name)"
-            >{{ group.student_name }}</button>
+            >{{ group.student_name }}</Button>
             <span class="lr-group-count">{{ group.records.length }} 筆</span>
           </div>
           <div class="lr-card-grid">
@@ -598,17 +599,21 @@
             >
               <div class="lr-record-card__top">
                 <div class="lr-record-card__title-row">
-                  <input
+                  <label
                     v-if="selectionMode && isDirectorRole && (reviewTab === 'pending' || reviewTab === 'changes_requested') && (record.Status === 'pending' || record.Status === 'changes_requested')"
-                    type="checkbox"
-                    class="lr-record-card__select"
-                    :checked="selection.has(record.id)"
+                    class="lr-record-card__selection"
                     @click.stop
-                    @change="selection.toggle(record.id)"
-                    :aria-label="'選取' + (record.student_name || '未命名學生') + ' ' + record.SessionDate + (record.StartTime ? ' ' + record.StartTime : '') + ' ' + (record.Subject || record.student_class_label || '未分類') + ' 的評量'"
-                    title="選取以批次核准"
                   >
-                  <div>
+                    <input
+                      type="checkbox"
+                      class="lr-record-card__select"
+                      :checked="selection.has(record.id)"
+                      @change="selection.toggle(record.id)"
+                      :aria-label="'選取' + (record.student_name || '未命名學生') + ' ' + record.SessionDate + (record.StartTime ? ' ' + record.StartTime : '') + ' ' + (record.Subject || record.student_class_label || '未分類') + ' 的評量'"
+                      title="選取以批次核准"
+                    >
+                  </label>
+                  <div class="lr-record-card__identity">
                     <div class="lr-record-card__student">{{ record.student_name }}</div>
                     <div class="lr-record-card__meta">
                       {{ record.student_class_label || record.Subject || '未分類' }}
@@ -653,12 +658,15 @@
               />
               <LearningRecordPreview v-if="showContentPreview" :record="record" />
               <div class="lr-record-card__actions" @click.stop>
-                <button type="button" class="ghost xs" @click="openRecordAction(record)">{{ primaryActionLabel(record) }}</button>
-                <button v-if="isDirectorRole && record.id" type="button" class="ghost xs lr-btn-director-note" @click="openDirectorNoteModal(record)">主任評語</button>
-                <button v-if="canApprove(record)" type="button" class="primary xs" :disabled="isRollingBack(record)" @click="approveRecord(record)">核准</button>
-                <button v-if="canRequestChanges(record)" type="button" class="ghost xs" :disabled="isRollingBack(record)" @click="requestChangesRecord(record)">需修改</button>
-                <button v-if="canRollbackApproval(record)" type="button" class="ghost xs" :disabled="isRollingBack(record) || submitInFlight" @click="rollbackApproval(record)">{{ isRollbackPending(record) ? '處理中…' : '退回待審' }}</button>
-                <span v-if="rollbackIssue(record)" role="status">{{ rollbackIssue(record) }} <button type="button" class="ghost xs" :disabled="isRollbackPending(record)" @click="recheckRollback(record)">重新查詢狀態</button></span>
+                <Button type="button" variant="outline" :class="control.row" @click="openRecordAction(record)">{{ primaryActionLabel(record) }}</Button>
+                <Button v-if="isDirectorRole && record.id" type="button" variant="ghost" :class="[control.row, 'lr-btn-director-note']" @click="openDirectorNoteModal(record)">主任評語</Button>
+                <Button v-if="canApprove(record)" type="button" :class="control.row" :disabled="isRollingBack(record)" @click="approveRecord(record)">核准</Button>
+                <Button v-if="canRequestChanges(record)" type="button" variant="ghost" :class="control.row" :disabled="isRollingBack(record)" @click="requestChangesRecord(record)">需修改</Button>
+                <Button v-if="canRollbackApproval(record)" type="button" variant="outline" :class="control.row" :disabled="isRollingBack(record) || submitInFlight" @click="rollbackApproval(record)">{{ isRollbackPending(record) ? '處理中…' : '退回待審' }}</Button>
+                <p v-if="rollbackIssue(record)" class="lr-record-card__action-status" role="status">
+                  {{ rollbackIssue(record) }}
+                  <Button type="button" variant="outline" :class="control.row" :disabled="isRollbackPending(record)" @click="recheckRollback(record)">重新查詢狀態</Button>
+                </p>
               </div>
             </article>
           </div>
@@ -5465,18 +5473,34 @@ watch([reviewTab, resolvedDefaultWindowStart], ([rt, win], [prt, pwin]) => {
   display: flex;
   align-items: flex-start;
   gap: 10px;
+  min-width: 0;
+}
+
+.lr-record-card__identity {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.lr-record-card__top > .status-tag {
+  flex-shrink: 0;
+}
+
+.lr-record-card__selection {
+  display: grid;
+  place-items: center;
+  flex: 0 0 44px;
+  min-height: 44px;
+  cursor: pointer;
 }
 
 .lr-record-card__select {
   width: 18px;
   height: 18px;
-  margin-top: 2px;
-  flex-shrink: 0;
 }
 
 
 .lr-record-card__student {
-  font-size: 17px;
+  font-size: var(--tpl-text-body);
   font-weight: 800;
   color: var(--text);
 }
@@ -5485,7 +5509,8 @@ watch([reviewTab, resolvedDefaultWindowStart], ([rt, win], [prt, pwin]) => {
 .lr-record-card__time,
 .lr-record-card__teacher {
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--tpl-text-caption);
+  overflow-wrap: anywhere;
 }
 
 .lr-contract-id {
@@ -5499,6 +5524,7 @@ watch([reviewTab, resolvedDefaultWindowStart], ([rt, win], [prt, pwin]) => {
 
 .lr-record-card__time {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 5px;
   margin-top: 10px;
@@ -5516,6 +5542,11 @@ watch([reviewTab, resolvedDefaultWindowStart], ([rt, win], [prt, pwin]) => {
   margin-top: 12px;
 }
 
+.lr-record-card__chips .lr-parent-feedback-chip {
+  min-height: 44px;
+  font-size: var(--tpl-text-caption);
+}
+
 .lr-page:not(.lr-page--teacher) .lr-record-card .status-tag,
 .lr-page:not(.lr-page--teacher) .lr-record-card .fill-badge,
 .lr-page:not(.lr-page--teacher) .lr-table-scroll .status-tag,
@@ -5530,6 +5561,14 @@ watch([reviewTab, resolvedDefaultWindowStart], ([rt, win], [prt, pwin]) => {
   flex-wrap: wrap;
   gap: 8px;
   margin-top: 14px;
+}
+
+.lr-record-card__action-status {
+  width: 100%;
+  margin: 0;
+  color: var(--ds-ink-secondary);
+  font-size: var(--tpl-text-caption);
+  overflow-wrap: anywhere;
 }
 
 .lr-groups {
@@ -7383,42 +7422,21 @@ tr.lr-row-unread { background: var(--ds-warning-wash); }
 }
 .lr-page--teacher .lr-record-card__student {
   font-family: var(--ios-font);
-  font-size: 16px;
   font-weight: 600;
   color: var(--ios-label);
 }
 .lr-page--teacher .lr-record-card__meta {
   font-family: var(--ios-font);
-  font-size: 13px;
   color: var(--ios-label-secondary);
 }
 .lr-page--teacher .lr-record-card__time {
   font-family: var(--ios-font);
-  font-size: 13px;
   color: var(--ios-label-secondary);
   margin-top: 6px;
 }
 .lr-page--teacher .lr-record-card__actions {
   margin-top: 10px;
   gap: 8px;
-}
-.lr-page--teacher .lr-record-card__actions .ghost.xs {
-  font-family: var(--ios-font);
-  font-size: 14px;
-  font-weight: 500;
-  color: var(--ios-accent);
-  background: none;
-  border: none;
-  padding: 4px 2px;
-}
-.lr-page--teacher .lr-record-card__actions .primary.xs {
-  font-family: var(--ios-font);
-  font-size: 14px;
-  font-weight: 600;
-  background: var(--ios-accent);
-  border-radius: 8px;
-  padding: 6px 14px;
-  border: none;
 }
 /* Status tags */
 .lr-page--teacher .status-tag {

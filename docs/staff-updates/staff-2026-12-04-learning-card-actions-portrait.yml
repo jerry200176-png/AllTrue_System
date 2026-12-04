@@ -1,0 +1,12 @@
+updates:
+  - id: staff-2026-12-04-learning-card-actions-portrait
+    published_at: "2026-12-04"
+    audiences:
+      - director
+      - teacher
+    importance: digest
+    title: 評量卡片操作放大
+    summary: 手機直向的評量卡片按鈕會隨字級放大，並依螢幕寬度換行。
+    items:
+      - category: improved
+        text: 主任可點按勾選框周圍的區域，選取待批次處理的評量。
