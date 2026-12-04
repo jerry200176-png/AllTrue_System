@@ -15,16 +15,17 @@ defineProps({
   destructive: { type: Boolean, default: false },
   loading: { type: Boolean, default: false },
 });
-const emit = defineEmits(['update:open', 'confirm']);
+const emit = defineEmits(['update:open', 'confirm', 'closeAutoFocus']);
 </script>
 
 <template>
   <AlertDialog :open="open" @update:open="emit('update:open', $event)">
-    <AlertDialogContent class="tw:max-h-[calc(100dvh-2rem)] tw:auto-rows-max tw:overflow-y-auto">
+    <AlertDialogContent @close-auto-focus="emit('closeAutoFocus', $event)" class="tw:max-h-[calc(100dvh-2rem)] tw:auto-rows-max tw:overflow-y-auto">
       <AlertDialogHeader>
         <AlertDialogTitle>{{ title }}</AlertDialogTitle>
-        <AlertDialogDescription class="tw:whitespace-pre-line" data-testid="confirm-dialog-message">{{ description }}</AlertDialogDescription>
+        <AlertDialogDescription class="tw:min-w-0 tw:whitespace-pre-line tw:[overflow-wrap:anywhere]" data-testid="confirm-dialog-message">{{ description }}</AlertDialogDescription>
       </AlertDialogHeader>
+      <slot />
       <AlertDialogFooter>
         <AlertDialogCancel data-testid="confirm-dialog-cancel" class="tw:min-h-11" :disabled="loading">{{ cancelLabel }}</AlertDialogCancel>
         <AlertDialogAction

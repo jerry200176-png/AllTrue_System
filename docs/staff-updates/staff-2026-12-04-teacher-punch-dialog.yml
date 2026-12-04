@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-04-teacher-punch-dialog
+    published_at: "2026-12-04"
+    audiences:
+      - director
+    importance: digest
+    title: 手機直向填寫老師補卡
+    summary: 在出缺勤開啟補卡，可以一邊核對原始打卡時間，一邊填寫新時間與原因。
+    items:
+      - category: improved
+        text: 漏填必填資料會在欄位下方顯示提示。關閉已編輯的表單時，可以選擇繼續填寫。
+    source_refs:
+      - "changelog:2026-12-04:teacher-punch-dialog"

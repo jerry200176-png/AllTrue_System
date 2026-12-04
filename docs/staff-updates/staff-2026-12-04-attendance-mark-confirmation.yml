@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-12-04-attendance-mark-confirmation
+    published_at: "2026-12-04"
+    audiences:
+      - director
+      - teacher
+    importance: digest
+    title: 手機直向核對缺席或請假
+    summary: 點名時可在確認視窗核對學生、堂次與所選狀態，以及是否扣堂或順延。
+    items:
+      - category: improved
+        text: 長課名或送出失敗的原因會換行顯示，取消與確認按鈕都能在直向畫面操作。
+    source_refs:
+      - "changelog:2026-12-04:attendance-mark-confirmation"

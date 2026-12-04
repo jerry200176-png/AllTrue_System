@@ -49,7 +49,7 @@
                 {{ r.status === 'late' ? `遲到 ${r.late_minutes} 分` : teacherStatusLabel(r.status) }}
               </StatusBadge>
             </div>
-            <button v-if="r.record" type="button" class="primary small" @click="openAdjust(r.record)">補卡</button>
+            <button v-if="r.record" type="button" class="primary small" :data-punch-adjust="'anomaly-' + r.record.id" @click="openAdjust(r.record, $event.currentTarget)">補卡</button>
           </div>
         </div>
 
@@ -64,7 +64,7 @@
         <div v-for="u in teacherUnclosed" :key="u.teacher_id" class="ta-unclosed-row">
           {{ u.teacher_name }}
           <span class="ta-time">簽到 {{ u.sign_in_dt?.slice(11, 16) }}</span>
-          <button type="button" class="ghost small" @click="openAdjust(u)">補卡</button>
+          <button type="button" class="ghost small" :data-punch-adjust="'unclosed-' + u.id" @click="openAdjust(u, $event.currentTarget)">補卡</button>
         </div>
       </div>
 
@@ -97,7 +97,7 @@
         </div>
       </details>
 
-      <details class="att-secondary-summary att-records-disclosure" data-guide="teacher-punch-history">
+      <details ref="punchHistory" class="att-secondary-summary att-records-disclosure" data-guide="teacher-punch-history">
         <summary>查看完整打卡紀錄與匯出 <span>{{ teacherDate }} · {{ teacherRecords.length }} 筆</span></summary>
         <SectionCard title="老師打卡紀錄">
           <div class="tw:grid tw:min-w-0 tw:gap-4 tw:px-4 tw:pb-4 tw:lg:flex tw:lg:flex-wrap tw:md:px-5">
@@ -145,7 +145,7 @@
                 </td>
                 <td :class="[dataTable.cell, dataTable.stackCell]"><span :class="dataTable.stackLabel">修正原因</span>{{ r.latest_adjustment?.adjust_reason || '—' }}</td>
                 <td :class="[dataTable.cell, dataTable.stackCell, dataTable.stackWide, 'tw:text-right']">
-                  <Button type="button" variant="outline" :class="control.row" @click="openAdjust(r)">補卡</Button>
+                  <Button type="button" variant="outline" :class="control.row" :data-punch-adjust="'history-' + r.id" @click="openAdjust(r, $event.currentTarget)">補卡</Button>
                 </td>
               </tr>
             </tbody>
@@ -204,7 +204,7 @@
     <div v-if="fetchError" class="att-msg error" role="alert" aria-live="assertive" style="margin-bottom:12px">{{ fetchError }}</div>
 
     <!-- Unified Check-in Panel -->
-    <SectionCard title="今日待點名堂次" :count="pendingSessions.length || null" data-guide="attendance-pending-list" class="tw:overflow-visible tw:has-[.searchable-select.open]:relative tw:has-[.searchable-select.open]:z-10 tw:px-4 tw:pb-5 tw:md:px-5 tw:[&>header]:px-0">
+    <SectionCard title="今日待點名堂次" :count="pendingSessions.length || null" data-guide="attendance-pending-list" tabindex="-1" class="tw:overflow-visible tw:has-[.searchable-select.open]:relative tw:has-[.searchable-select.open]:z-10 tw:px-4 tw:pb-5 tw:md:px-5 tw:[&>header]:px-0">
       <p class="tw:mb-3 tw:text-tpl-caption tw:text-tpl-secondary">
         {{ isTeacher
           ? '你今天尚未點名的堂次。點名後立即核課並扣堂。'
@@ -303,7 +303,7 @@
                       :class="control.row"
                       type="button"
                       :disabled="pendingMarkSubmitting[s.class_session_id]"
-                      @click="submitPendingMark(s)"
+                      @click="submitPendingMark(s, $event.currentTarget)"
                     >
                       {{ pendingMarkSubmitting[s.class_session_id] ? '送出中…' : '點名' }}
                     </Button>
@@ -383,7 +383,7 @@
                   :class="control.row"
                   type="button"
                   :disabled="pendingMarkSubmitting[s.class_session_id]"
-                  @click="submitPendingMark(s)"
+                  @click="submitPendingMark(s, $event.currentTarget)"
                 >
                   {{ pendingMarkSubmitting[s.class_session_id] ? '送出中…' : '確認' }}
                 </Button>
@@ -657,7 +657,7 @@
           title="查詢指定日期的出缺勤紀錄"
         />
         <input v-model="searchName" type="text" placeholder="搜尋姓名…" aria-label="搜尋學生姓名" class="tw:min-w-0 tw:w-full tw:md:w-40 tw:text-tpl-body" />
-        <select v-model="filterStatus" aria-label="依出缺勤狀態篩選" class="tw:min-w-0 tw:w-full tw:md:w-auto tw:text-tpl-body">
+        <select ref="recordStatusFilter" v-model="filterStatus" aria-label="依出缺勤狀態篩選" class="tw:min-w-0 tw:w-full tw:md:w-auto tw:text-tpl-body">
           <option value="">全部</option>
           <option value="present">到班</option>
           <option value="late">遲到</option>
@@ -713,14 +713,14 @@
                     v-if="isDirectorOrAdmin"
                     variant="outline" :class="control.row"
                     type="button"
-                    @click="openConvertModal(record)"
+                    @click="openConvertModal(record, $event.currentTarget)"
                   >轉換為到班</Button>
                   <Button
                     v-if="isDirectorOrAdmin"
                     variant="outline" :class="control.row"
                     type="button"
                     aria-label="刪除此記錄" title="刪除此記錄"
-                    @click="openDeleteDialog(record)"
+                    @click="openDeleteDialog(record, $event.currentTarget)"
                   ><Trash2 aria-hidden="true" /></Button>
                 </template>
                 <!-- 一般記錄，未進入編輯 -->
@@ -731,7 +731,7 @@
                     variant="outline" :class="control.row"
                     type="button"
                     aria-label="刪除此記錄" title="刪除此記錄"
-                    @click="openDeleteDialog(record)"
+                    @click="openDeleteDialog(record, $event.currentTarget)"
                   ><Trash2 aria-hidden="true" /></Button>
                 </template>
                 <!-- 編輯狀態 -->
@@ -856,22 +856,14 @@
     </component><!-- end student tab wrapper -->
   </Tabs>
 
-  <!-- Teleport to body so z-index beats the fixed bottom nav (z:10000) -->
-  <Teleport to="body">
-    <div v-if="confirmDialog.visible" class="att-confirm-overlay" @click.self="!confirmDialog.submitting && (confirmDialog.visible = false)">
-      <div class="att-confirm-sheet">
-        <div class="att-confirm-title">{{ confirmDialog.title }}</div>
-        <div class="att-confirm-body">{{ confirmDialog.body }}</div>
-        <div v-if="confirmDialog.error" class="att-msg error" style="margin-bottom:12px;font-size:13px">{{ confirmDialog.error }}</div>
-        <div class="att-confirm-actions">
-          <button type="button" class="ghost" :disabled="confirmDialog.submitting" @click="confirmDialog.visible = false">取消</button>
-          <button type="button" class="primary" :disabled="confirmDialog.submitting" @click="handleConfirmSubmit">
-            {{ confirmDialog.submitting ? '送出中…' : '確認送出' }}
-          </button>
-        </div>
-      </div>
-    </div>
-  </Teleport>
+  <ConfirmDialog
+    v-if="!leaveConfirmOwner"
+    :open="confirmDialog.visible" :title="confirmDialog.title" :description="confirmDialog.body"
+    :confirm-label="confirmDialog.submitting ? '送出中…' : '確認送出'" :loading="confirmDialog.submitting"
+    @update:open="onMarkConfirmOpen" @confirm="handleConfirmSubmit" @close-auto-focus="restoreMarkFocus"
+  >
+    <p v-if="confirmDialog.error" role="alert" class="tw:text-[var(--ds-danger-text)] tw:[overflow-wrap:anywhere]">{{ confirmDialog.error }}</p>
+  </ConfirmDialog>
 
   <!-- Schedule-discrepancy report modal -->
   <ReportDiscrepancyModal
@@ -924,119 +916,90 @@
   </Teleport>
 
   <!-- ── Delete Attendance Dialog ── -->
-  <Teleport to="body">
-    <div v-if="deleteDialog.visible" class="att-overlay" @click.self="closeDeleteDialog" role="dialog" aria-modal="true" aria-labelledby="delete-dialog-title">
-      <div class="att-dialog">
-        <h3 id="delete-dialog-title" style="margin:0 0 12px;font-size:16px;color:var(--ds-danger)">確認刪除出缺勤紀錄</h3>
-        <div class="att-dialog-summary">
-          <div><span class="att-dialog-label">學生：</span>{{ deleteDialog.record?.person_name ?? deleteDialog.record?.student_name ?? '—' }}</div>
-          <div><span class="att-dialog-label">時間：</span>{{ deleteDialog.record ? formatTime(deleteDialog.record.SignInDT) : '—' }}</div>
-          <div><span class="att-dialog-label">狀態：</span>{{ deleteDialog.record?.status_label ?? deleteDialog.record?.Memo ?? '—' }}</div>
-          <div><span class="att-dialog-label">建立來源：</span>{{ deleteDialog.record?.record_source === 'manual' ? (deleteDialog.record?.recorded_by_name || '人工登記') : '系統／刷卡' }}</div>
-        </div>
-        <div class="att-dialog-field">
-          <label for="delete-reason" style="font-size:14px;font-weight:500">
-            刪除原因 <span style="color:var(--ds-danger)">*</span>
-          </label>
-          <textarea
-            id="delete-reason"
-            v-model="deleteDialog.reason"
-            rows="3"
-            class="att-dialog-textarea"
-            placeholder="請說明刪除原因，例如：測試資料、誤刷"
-            style="margin-top:6px"
-          ></textarea>
-        </div>
-        <div class="att-dialog-actions">
-          <button type="button" class="ghost small" @click="closeDeleteDialog" :disabled="deleteDialog.loading">取消</button>
-          <button
-            class="primary small danger"
-            type="button"
-            :disabled="deleteDialog.reason.trim().length < 2 || deleteDialog.loading"
-            @click="confirmDelete"
-          >
-            {{ deleteDialog.loading ? '刪除中…' : '確認刪除' }}
-          </button>
-        </div>
+  <Dialog :open="deleteDialog.visible" @update:open="open => { if (!open) closeDeleteDialog() }">
+    <DialogContent
+      :show-close-button="false"
+      class="tw:max-h-[calc(100dvh-2rem)] tw:auto-rows-max tw:overflow-y-auto tw:wrap-anywhere"
+      @close-auto-focus="restoreDeleteFocus"
+    >
+      <DialogHeader>
+        <DialogTitle>確認刪除出缺勤紀錄</DialogTitle>
+        <DialogDescription>請核對紀錄並填寫刪除原因。</DialogDescription>
+      </DialogHeader>
+      <dl class="tw:grid tw:min-w-0 tw:grid-cols-[auto_minmax(0,1fr)] tw:gap-x-3 tw:gap-y-1 tw:text-tpl-body">
+        <dt>學生</dt><dd>{{ deleteDialog.record?.person_name ?? deleteDialog.record?.student_name ?? '—' }}</dd>
+        <dt>時間</dt><dd>{{ deleteDialog.record ? formatTime(deleteDialog.record.SignInDT) : '—' }}</dd>
+        <dt>狀態</dt><dd>{{ deleteDialog.record?.status_label ?? deleteDialog.record?.Memo ?? '—' }}</dd>
+        <dt>建立來源</dt><dd>{{ deleteDialog.record?.record_source === 'manual' ? (deleteDialog.record?.recorded_by_name || '人工登記') : '系統／刷卡' }}</dd>
+      </dl>
+      <div class="tw:grid tw:gap-2">
+        <Label for="delete-reason">刪除原因（至少兩個字）</Label>
+        <Textarea id="delete-reason" v-model="deleteDialog.reason" rows="3" required placeholder="例如：測試資料、誤刷" />
       </div>
-    </div>
-  </Teleport>
+      <DialogFooter>
+        <Button type="button" variant="outline" class="tw:min-h-11" :disabled="deleteDialog.loading" @click="closeDeleteDialog">取消</Button>
+        <Button type="button" variant="destructive" class="tw:min-h-11" :disabled="deleteDialog.reason.trim().length < 2 || deleteDialog.loading" @click="confirmDelete">
+          {{ deleteDialog.loading ? '刪除中…' : '確認刪除' }}
+        </Button>
+      </DialogFooter>
+    </DialogContent>
+  </Dialog>
 
   <!-- ── Convert Self-Study Modal ── -->
-  <Teleport to="body">
-    <div v-if="convertModal.visible" class="att-overlay" @click.self="closeConvertModal" role="dialog" aria-modal="true" aria-labelledby="convert-modal-title">
-      <div class="att-dialog" style="max-width:480px">
-        <h3 id="convert-modal-title" style="margin:0 0 12px;font-size:16px">將自修轉換為到班</h3>
-        <div class="att-dialog-summary">
-          <div><span class="att-dialog-label">學生：</span>{{ convertModal.record?.person_name ?? '—' }}</div>
-          <div><span class="att-dialog-label">時間：</span>{{ convertModal.record ? formatTime(convertModal.record.SignInDT) : '—' }}</div>
-        </div>
-        <div v-if="convertModal.coursesLoading" class="att-empty" style="padding:24px 0">載入課程中…</div>
-        <template v-else-if="convertModal.courses.length === 0">
-          <div class="att-empty" style="flex-direction:column;padding:24px 0;gap:8px">
-            <span class="material-symbols-outlined" style="font-size:48px;color:var(--ds-ink-mute)">book</span>
-            <div>此學生目前無進行中的課程合約</div>
-            <div style="font-size:13px;color:var(--ds-ink-mute)">請先在「學生課程」建立課程後再操作</div>
-          </div>
-        </template>
-        <template v-else>
-          <div style="font-size:14px;font-weight:500;margin-bottom:8px">請選擇要套用的課程：</div>
-          <div class="att-course-list">
-            <label
-              v-for="course in convertModal.courses"
-              :key="course.ID"
-              class="att-course-item"
-              :class="{ disabled: course.remaining_sessions <= 0 }"
-            >
-              <input
-                type="radio"
-                :value="course.ID"
-                v-model="convertModal.selectedId"
-                :disabled="course.remaining_sessions <= 0"
-              />
-              <div class="att-course-info">
-                <span class="att-course-name">{{ course.subject_name || '—' }}</span>
-                <span class="att-course-teacher">{{ course.teacher_name || '—' }}</span>
-                <span class="att-course-sessions" :class="{ 'sessions-empty': course.remaining_sessions <= 0 }">
-                  剩餘：{{ course.remaining_sessions }} 堂{{ course.remaining_sessions <= 0 ? '（堂數已滿）' : '' }}
-                </span>
-              </div>
-            </label>
-          </div>
-          <div style="font-size:13px;color:var(--ds-warning);margin-top:12px">
-            <span class="material-symbols-outlined" style="font-size:14px;vertical-align:-2px">warning</span>
-            轉換後將自動扣除一堂，此操作無法直接復原
-          </div>
-        </template>
-        <div class="att-dialog-actions" style="margin-top:16px">
-          <button type="button" class="ghost small" @click="closeConvertModal" :disabled="convertModal.loading">取消</button>
-          <button
-            v-if="convertModal.courses.length > 0"
-            class="primary small"
-            type="button"
-            :disabled="!convertModal.selectedId || convertModal.loading"
-            @click="confirmConvert"
-          >
-            {{ convertModal.loading ? '轉換中…' : '確認轉換' }}
-          </button>
-        </div>
-      </div>
-    </div>
-  </Teleport>
+  <Dialog :open="convertModal.visible" @update:open="open => { if (!open) closeConvertModal() }">
+    <DialogContent
+      :show-close-button="false"
+      class="tw:max-h-[calc(100dvh-2rem)] tw:auto-rows-max tw:overflow-y-auto tw:wrap-anywhere"
+      @close-auto-focus="restoreConvertFocus"
+    >
+      <DialogHeader>
+        <DialogTitle>將自修轉換為到班</DialogTitle>
+        <DialogDescription>學生：{{ convertModal.record?.person_name ?? '—' }}　時間：{{ convertModal.record ? formatTime(convertModal.record.SignInDT) : '—' }}</DialogDescription>
+      </DialogHeader>
+      <p v-if="convertModal.coursesLoading" role="status">載入課程中…</p>
+      <p v-else-if="convertModal.coursesError" role="alert">無法載入課程，請關閉後再試一次。</p>
+      <p v-else-if="!convertModal.courses.length">此學生目前無進行中的課程合約，請先在「學生課程」建立課程後再操作。</p>
+      <template v-else>
+        <fieldset class="tw:grid tw:min-w-0 tw:gap-2" :disabled="convertModal.loading">
+          <legend class="tw:mb-2 tw:font-medium">請選擇要套用的課程</legend>
+          <label v-for="course in convertModal.courses" :key="course.ID" class="tw:flex tw:min-h-11 tw:min-w-0 tw:items-center tw:gap-3 tw:rounded-md tw:border tw:p-3 tw:has-checked:border-primary">
+            <input v-model="convertModal.selectedId" type="radio" name="convert-course" :value="course.ID" :disabled="!(course.remaining_sessions > 0)" />
+            <span class="tw:grid tw:min-w-0 tw:gap-1">
+              <span class="tw:font-medium">{{ course.subject_name || '—' }}</span>
+              <span>{{ course.teacher_name || '—' }}</span>
+              <span>剩餘：{{ course.remaining_sessions ?? 0 }} 堂{{ course.remaining_sessions > 0 ? '' : '（堂數已滿）' }}</span>
+            </span>
+          </label>
+        </fieldset>
+        <p>轉換後將自動扣除一堂，此操作無法直接復原。</p>
+      </template>
+      <p v-if="convertModal.submitError" role="alert" class="tw:text-destructive">{{ convertModal.submitError }}</p>
+      <DialogFooter>
+        <Button type="button" variant="outline" class="tw:min-h-11" :disabled="convertModal.loading" @click="closeConvertModal">取消</Button>
+        <Button v-if="convertModal.courses.length" type="button" class="tw:min-h-11" :disabled="!convertModal.selectedId || convertModal.loading" @click="confirmConvert">
+          {{ convertModal.loading ? '轉換中…' : '確認轉換' }}
+        </Button>
+      </DialogFooter>
+    </DialogContent>
+  </Dialog>
 </template>
 
 <script setup>
 import { trackedFetch as fetch, quietly } from '../lib/loadingBar';
 import { ymdInTaipei, recentDaysRangeTaipei } from '@/lib/sessionDates.js';
 import { withPoolNotice } from '../lib/sharedPoolNotice.js';
-import { ref, computed, reactive, onMounted, onBeforeUnmount, watch } from 'vue';
+import { ref, computed, reactive, nextTick, onMounted, onBeforeUnmount, watch } from 'vue';
 import { supabase } from '../supabase';
 import SearchableSelect from '../components/SearchableSelect.vue';
 import ReportDiscrepancyModal from '../components/ReportDiscrepancyModal.vue';
 import TeacherAdjustModal from '../components/TeacherAdjustModal.vue';
 import TeacherMonthlyAttendance from '../components/TeacherMonthlyAttendance.vue';
 import { ArrowRight, CircleCheck, Flag, RefreshCw, Trash2 } from 'lucide-vue-next';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../components/ui/dialog';
+import { Label } from '../components/ui/label';
+import { Textarea } from '../components/ui/textarea';
 import { Button } from '../components/ui/button';
+import { ConfirmDialog } from '../components/app-overlay';
 import { PageHeader, SectionCard, SelectionBar, StatusBadge, StatStrip, StatItem } from '../components/ui/page';
 import { control, dataTable } from '../components/ui/page/tones.js';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '../components/ui/tabs';
@@ -1152,15 +1115,30 @@ const teacherRecordTones = { normal: 'success', source_only: 'success', late: 'd
 
 function teacherStatusLabel(s) { return TEACHER_STATUS_LABEL[s] ?? s; }
 
-function openAdjust(record) {
+const punchHistory = ref(null);
+let adjustTrigger = null;
+function openAdjust(record, trigger) {
+  adjustTrigger = trigger;
   adjustModal.record  = record;
   adjustModal.visible = true;
 }
 
 async function onAdjustSubmitted() {
+  const trigger = adjustTrigger;
+  const closingDialog = document.activeElement?.closest('[role="dialog"]');
+  const campus = props.branchId;
+  const date = teacherDate.value;
   adjustModal.visible = false;
   showTeacherToast('補卡成功');
   await fetchTeacherRecords();
+  await nextTick();
+  const history = punchHistory.value;
+  if (!history || props.branchId !== campus || teacherDate.value !== date || adjustModal.visible) return;
+  const active = document.activeElement;
+  if (active !== document.body && active !== trigger && !closingDialog?.contains(active)) return;
+  const key = trigger?.dataset.punchAdjust;
+  const replacement = key && history.closest('[role="tabpanel"]')?.querySelector(`[data-punch-adjust="${CSS.escape(key)}"]`);
+  (replacement || history.querySelector('summary'))?.focus();
 }
 
 const teacherToast = reactive({ visible: false, text: '' });
@@ -1215,7 +1193,15 @@ function showAttToast(text, tone = 'success') {
 // ── 刪除記錄 Dialog ──
 const deleteDialog = reactive({ visible: false, record: null, reason: '', loading: false });
 
-function openDeleteDialog(record) {
+const recordStatusFilter = ref(null);
+let deleteTrigger;
+function restoreDeleteFocus(event) {
+  event.preventDefault();
+  const target = deleteTrigger?.isConnected ? deleteTrigger : recordStatusFilter.value;
+  target?.focus();
+}
+function openDeleteDialog(record, trigger) {
+  deleteTrigger = trigger;
   deleteDialog.record  = record;
   deleteDialog.reason  = '';
   deleteDialog.loading = false;
@@ -1237,6 +1223,7 @@ async function confirmDelete() {
     });
     const json = await res.json().catch(() => ({}));
     if (res.ok) {
+      deleteTrigger = null;
       deleteDialog.visible = false;
       showAttToast('已刪除記錄', 'success');
       await fetchRecords();
@@ -1253,11 +1240,22 @@ async function confirmDelete() {
 // ── 自修轉到班 Modal ──
 const convertModal = reactive({
   visible: false, record: null,
-  courses: [], coursesLoading: false,
-  selectedId: null, loading: false,
+  courses: [], coursesLoading: false, coursesError: false,
+  selectedId: null, loading: false, submitError: '',
 });
 
-async function openConvertModal(record) {
+let convertTrigger;
+let convertRequest = 0;
+function restoreConvertFocus(event) {
+  event.preventDefault();
+  const target = convertTrigger?.isConnected ? convertTrigger : recordStatusFilter.value;
+  target?.focus();
+}
+async function openConvertModal(record, trigger) {
+  const request = ++convertRequest;
+  convertTrigger = trigger;
+  convertModal.coursesError = false;
+  convertModal.submitError = '';
   convertModal.record       = record;
   convertModal.selectedId   = null;
   convertModal.loading      = false;
@@ -1270,23 +1268,25 @@ async function openConvertModal(record) {
     const res = await fetch(`/api/v1/student-classes?student_id=${studentId}`, {
       headers: { Authorization: `Bearer ${token}` },
     });
-    if (res.ok) {
-      const json = await res.json();
-      const list = json.data ?? json ?? [];
-      convertModal.courses = list.filter(c => (c.remaining_sessions ?? 0) >= 0);
-    }
-  } catch { /* ignore, empty list */ }
-  finally {
-    convertModal.coursesLoading = false;
+    if (!res.ok) throw new Error('course lookup failed');
+    const json = await res.json();
+    const list = json.data ?? json ?? [];
+    if (request === convertRequest) convertModal.courses = list.filter(c => (c.remaining_sessions ?? 0) >= 0);
+  } catch {
+    if (request === convertRequest) convertModal.coursesError = true;
+  } finally {
+    if (request === convertRequest) convertModal.coursesLoading = false;
   }
 }
 function closeConvertModal() {
   if (convertModal.loading) return;
+  convertRequest++;
   convertModal.visible = false;
 }
 async function confirmConvert() {
   if (!convertModal.selectedId || convertModal.loading) return;
   convertModal.loading = true;
+  convertModal.submitError = '';
   try {
     const token = await getToken();
     const res = await fetch(`/api/v1/attendance/${convertModal.record.id}/convert-to-attended`, {
@@ -1296,14 +1296,15 @@ async function confirmConvert() {
     });
     const json = await res.json().catch(() => ({}));
     if (res.ok) {
+      convertTrigger = null;
       convertModal.visible = false;
       showAttToast(`已轉換為到班，已扣除一堂（剩餘 ${json.remaining_sessions} 堂）`, 'success');
       await fetchRecords();
     } else {
-      showAttToast('轉換失敗：' + httpFailureMessage(res.status, json), 'error');
+      convertModal.submitError = '轉換失敗：' + httpFailureMessage(res.status, json);
     }
   } catch {
-    showAttToast('轉換失敗：網路錯誤', 'error');
+    convertModal.submitError = '轉換失敗：網路錯誤';
   } finally {
     convertModal.loading = false;
   }
@@ -1410,7 +1411,24 @@ const currentBatchAction = computed(() => {
 
 const confirmDialog = reactive({ visible: false, title: '', body: '', onConfirm: () => {}, submitting: false, error: '' });
 
+let markTrigger = null;
+let markSection = null;
+function restoreMarkFocus(event) {
+  const target = markTrigger?.isConnected ? markTrigger : markSection;
+  if (!target?.getClientRects().length || leaveConfirmOwner.value) return;
+  event.preventDefault();
+  target.focus();
+}
+
+// The shared action requests dismissal on click. Keep the dialog available for errors until the write succeeds.
+function onMarkConfirmOpen(open) {
+  if (!open) queueMicrotask(() => {
+    if (!confirmDialog.submitting) confirmDialog.visible = false;
+  });
+}
+
 async function handleConfirmSubmit() {
+  if (confirmDialog.submitting) return;
   confirmDialog.submitting = true;
   confirmDialog.error = '';
   try {
@@ -1849,12 +1867,15 @@ const fetchPendingSessions = async () => {
 };
 
 // Single-item submit with confirmation for non-present
-const submitPendingMark = async (s) => {
+const submitPendingMark = async (s, trigger) => {
   const status = pendingMarkStatus.value[s.class_session_id] ?? 'present';
 
   if (status !== 'present' && status !== 'late') {
+    markTrigger = trigger;
+    markSection = trigger?.closest('[data-guide="attendance-pending-list"]');
     confirmDialog.title = `確認${statusLabelMap[status]}`;
     confirmDialog.body = `${s.student_name}（${s.start_time}–${s.end_time} ${s.subject_name}）\n狀態：${statusLabelMap[status]}\n${attendanceMarkConfirmHint(status)}`;
+    confirmDialog.error = '';
     confirmDialog.onConfirm = () => doSubmitPendingMark(s, status);
     confirmDialog.visible = true;
     return;
@@ -2753,7 +2774,7 @@ watch(() => props.branchId, () => {
 }
 .att-sticky-batch button { min-width: 100px; }
 
-/* Confirm dialog styles moved to non-scoped block (Teleport renders outside component root) */
+
 
 /* Desktop / Mobile visibility */
 .att-desktop-only { display: block; }
@@ -2895,31 +2916,7 @@ watch(() => props.branchId, () => {
 }
 </style>
 
-<!-- Non-scoped: Teleport'd confirm dialog renders outside component root -->
 <style>
-.att-confirm-overlay {
-  position: fixed; inset: 0; z-index: 10100; background: rgba(0,0,0,0.4);
-  display: flex; align-items: flex-end; justify-content: center;
-}
-.att-confirm-sheet {
-  background: var(--ds-canvas); border-radius: 16px 16px 0 0;
-  padding: 24px; padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px));
-  width: 100%; max-width: 480px;
-  box-shadow: 0 -4px 24px rgba(0,0,0,0.12);
-}
-.att-confirm-title { font-size: 16px; font-weight: 700; color: var(--text); margin-bottom: 12px; }
-.att-confirm-body { font-size: 14px; color: var(--text-light); white-space: pre-line; margin-bottom: 20px; line-height: 1.6; }
-.att-confirm-actions { display: flex; gap: 10px; justify-content: flex-end; }
-.att-confirm-actions button { min-width: 80px; min-height: 40px; }
-
-@media (max-width: 768px) {
-  .att-confirm-overlay { align-items: flex-end; }
-}
-@media (min-width: 769px) {
-  .att-confirm-overlay { align-items: center; }
-  .att-confirm-sheet { border-radius: 16px; }
-}
-
 /* ── Schedule-discrepancy UI ─────────────────────────────────── */
 .att-report-badge {
   display: inline-flex;
@@ -3084,42 +3081,13 @@ watch(() => props.branchId, () => {
   margin-bottom: 16px;
 }
 .att-dialog-label { font-weight: 600; margin-right: 6px; }
-.att-dialog-field { display: flex; flex-direction: column; gap: 4px; }
-.att-dialog-textarea {
-  width: 100%; resize: vertical; min-height: 72px;
-  border: 1px solid var(--ds-hairline);
-  border-radius: 8px; padding: 8px 10px;
-  font-size: 14px; font-family: inherit;
-  background: var(--ds-canvas);
-  color: var(--ds-ink);
-}
-.att-dialog-textarea:focus { outline: 2px solid var(--ds-primary); outline-offset: 1px; }
 .att-dialog-actions {
   display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px;
 }
 button.danger { background: var(--ds-danger) !important; color: var(--ds-canvas) !important; }
 button.danger:hover:not(:disabled) { background: var(--ds-danger) !important; }
 
-/* ── 課程選擇列表 ── */
-.att-course-list {
-  display: flex; flex-direction: column; gap: 8px;
-  max-height: 240px; overflow-y: auto;
-  padding: 4px 2px;
-}
-.att-course-item {
-  display: flex; align-items: center; gap: 10px;
-  padding: 10px 12px;
-  border: 1px solid var(--ds-hairline);
-  border-radius: 8px; cursor: pointer;
-  transition: border-color .15s, background .15s;
-}
-.att-course-item:hover:not(.disabled) { border-color: var(--ds-primary); background: var(--ds-primary-wash); }
-.att-course-item.disabled { opacity: 0.5; cursor: not-allowed; }
-.att-course-info { display: flex; flex-direction: column; gap: 2px; }
-.att-course-name { font-size: 14px; font-weight: 500; }
-.att-course-teacher { font-size: 12px; color: var(--ds-ink-mute); }
-.att-course-sessions { font-size: 12px; color: var(--ds-ink-mute); }
-.att-course-sessions.sessions-empty { color: var(--ds-danger); }
+
 
 /* ── spinner for month export loading ── */
 @keyframes spin { to { transform: rotate(360deg); } }

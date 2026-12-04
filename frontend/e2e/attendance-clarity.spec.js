@@ -270,6 +270,112 @@ test.describe('Attendance clarity — real Director workflow', () => {
     });
   }
 
+  for (const [width, height] of [[390, 844], [402, 874]]) {
+    test(`delete attendance dialog validates the reason and restores focus in portrait @${width}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await installAttendanceMocks(page, 'empty');
+      const writes = [];
+      const record = { id: 42, person_name: 'LongStudentName'.repeat(8), Status: 'present', status_label: '到班', record_source: 'manual' };
+      let finishRefresh;
+      const refreshed = new Promise(resolve => { finishRefresh = resolve; });
+      await page.route('**/api/v1/attendance?**', async route => {
+        if (writes.length) await refreshed;
+        return route.fulfill({ json: { data: writes.length ? [] : [record] } });
+      });
+      await page.route('**/api/v1/attendance/42', route => {
+        writes.push([route.request().method(), route.request().postDataJSON()]);
+        return route.fulfill({ json: {} });
+      });
+      await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
+      await page.goto('/pilot-mount.html?page=attendance&role=director');
+      const trigger = page.getByRole('button', { name: '刪除此記錄' });
+      await trigger.click();
+      const dialog = page.getByRole('dialog', { name: '確認刪除出缺勤紀錄' });
+      const reason = dialog.getByRole('textbox', { name: /刪除原因/ });
+      const confirm = dialog.getByRole('button', { name: '確認刪除' });
+      await expect(reason).toBeFocused();
+      await expect(confirm).toBeDisabled();
+      await reason.fill(' 誤 ');
+      await expect(confirm).toBeDisabled();
+      await dialog.getByRole('button', { name: '取消' }).click();
+      await expect(trigger).toBeFocused();
+      expect(writes).toEqual([]);
+      await trigger.click();
+      await expect(reason).toHaveValue('');
+      await reason.fill('  誤刷  ');
+      expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+      await confirm.click({ trial: true });
+      const box = await confirm.boundingBox();
+      expect(box.x).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width).toBeLessThanOrEqual(width);
+      expect(box.height).toBeGreaterThanOrEqual(44);
+      await confirm.click();
+      await expect(dialog).toBeHidden();
+      const statusFilter = page.getByRole('combobox', { name: '依出缺勤狀態篩選' });
+      try {
+        await expect(statusFilter).toBeFocused();
+      } finally {
+        finishRefresh();
+      }
+      await expect(trigger).toHaveCount(0);
+      await expect(statusFilter).toBeFocused();
+      expect(writes).toEqual([['DELETE', { void_reason: '誤刷' }]]);
+    });
+
+    test(`convert self-study in portrait keeps the current student's course and sends one confirmation @${width}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
+      await installAttendanceMocks(page, 'empty');
+      const records = ['甲同學', '乙同學'].map((person_name, i) => ({
+        id: 41 + i, StudentID: 71 + i, person_name, Status: 'present', Memo: 'self_study',
+      }));
+      const writes = [];
+      let finishFirst, signalFirst;
+      const firstResponse = new Promise(resolve => { finishFirst = resolve; });
+      const firstStarted = new Promise(resolve => { signalFirst = resolve; });
+      await page.route('**/api/v1/attendance?**', route => route.fulfill({ json: { data: writes.length ? [] : records } }));
+      await page.route('**/api/v1/student-classes?student_id=*', async route => {
+        if (route.request().url().endsWith('=71')) {
+          signalFirst();
+          await firstResponse;
+          return route.fulfill({ json: { data: [{ ID: 1, subject_name: '甲的課程', remaining_sessions: 1 }] } });
+        }
+        return route.fulfill({ json: { data: [
+          { ID: 8, subject_name: '已滿課程', remaining_sessions: 0 },
+          { ID: 9, subject_name: 'InternationalMathematics'.repeat(5), remaining_sessions: 2 },
+        ] } });
+      });
+      await page.route('**/api/v1/attendance/*/convert-to-attended', route => {
+        writes.push([new URL(route.request().url()).pathname, route.request().method(), route.request().postDataJSON()]);
+        return route.fulfill({ json: { remaining_sessions: 1 } });
+      });
+      await page.goto('/pilot-mount.html?page=attendance&role=director');
+      const trigger = name => page.getByRole('row').filter({ hasText: name }).getByRole('button', { name: '轉換為到班' });
+      const dialog = page.getByRole('dialog', { name: '將自修轉換為到班' });
+      await trigger('甲同學').click();
+      await firstStarted;
+      await dialog.getByRole('button', { name: '取消' }).click();
+      await expect(trigger('甲同學')).toBeFocused();
+      expect(writes).toEqual([]);
+      await trigger('乙同學').click();
+      const course = dialog.getByRole('radio', { name: /InternationalMathematics/ });
+      await expect(course).toBeVisible();
+      const firstFinished = page.waitForEvent('requestfinished', req => req.url().endsWith('student_id=71'));
+      finishFirst();
+      await firstFinished;
+      await expect(dialog.getByRole('radio', { name: /已滿課程/ })).toBeDisabled();
+      const confirm = dialog.getByRole('button', { name: '確認轉換' });
+      await expect(confirm).toBeDisabled();
+      await course.check();
+      await expect(dialog.getByText(/轉換後將自動扣除一堂/)).toBeVisible();
+      expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+      await confirm.click();
+      await expect(dialog).toBeHidden();
+      expect(writes).toEqual([['/api/v1/attendance/42/convert-to-attended', 'POST', { student_class_id: 9 }]]);
+      await expect(page.getByRole('combobox', { name: '依出缺勤狀態篩選' })).toBeFocused();
+    });
+  }
+
   for (const [width, height, role] of [[390, 844, 'teacher'], [402, 874, 'director'], [1280, 900, 'director']]) {
     test(`attendance history shows every field and permitted action in portrait @${width}`, async ({ page }) => {
       await page.setViewportSize({ width, height });
@@ -494,6 +600,84 @@ test.describe('Attendance clarity — real Director workflow', () => {
     });
   }
 
+  for (const [width, height] of [[390, 844], [402, 874], [1280, 900]]) {
+    test(`teacher punch correction can be cancelled, validated and retried @${width}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
+      await installAttendanceMocks(page, 'empty');
+      const record = { id: 91, teacher_name: '歐陽老師', sign_in_dt: '2026-09-14 09:00:00', status: 'late' };
+      await page.route('**/api/v1/teacher-attendance?**', r => r.fulfill({ json: { data: [record], days: [] } }));
+      const writes = [];
+      let finishRetry;
+      const held = new Promise(resolve => { finishRetry = resolve; });
+      await page.route('**/api/v1/teacher-attendance/91/adjust', async r => {
+        writes.push(r.request().postDataJSON());
+        if (writes.length === 1) return r.fulfill({ status: 422, json: { message: '請核對補卡原因' } });
+        await held;
+        return r.fulfill({ json: { success: true } });
+      });
+      await page.goto('/pilot-mount.html?page=attendance');
+      await page.getByRole('tab', { name: '老師打卡' }).click();
+      const history = page.locator('[data-guide="teacher-punch-history"]');
+      await history.locator('summary').click();
+      const open = history.getByRole('button', { name: '補卡' });
+      await open.click();
+      const dialog = page.getByRole('dialog', { name: '補卡', exact: true });
+      const reason = dialog.getByLabel('補卡原因', { exact: false });
+      const signin = dialog.getByLabel('新簽到時間', { exact: false });
+      const signout = dialog.getByLabel('新簽退時間');
+      const submit = dialog.getByRole('button', { name: '確認補卡' });
+      await expect(signin).toHaveValue('2026-09-14T09:00');
+      await reason.fill('暫存原因');
+      await dialog.getByRole('button', { name: '取消' }).click();
+      await page.getByRole('button', { name: '繼續編輯' }).click();
+      await expect(reason).toHaveValue('暫存原因');
+      await page.keyboard.press('Escape');
+      await page.getByRole('button', { name: '放棄變更' }).click();
+      await expect(dialog).toBeHidden();
+      await open.click();
+      await expect(reason).toBeEmpty();
+      await signin.fill('');
+      await submit.click();
+      await expect(dialog.getByText('簽到時間必填')).toBeVisible();
+      await expect(dialog.getByText('補卡原因必填')).toBeVisible();
+      await signin.fill('2026-09-14T09:00');
+      await signout.fill('2026-09-14T08:00');
+      await reason.fill('依簽到簿更正');
+      await submit.click();
+      await expect(dialog.getByText('簽退時間必須晚於簽到時間')).toBeVisible();
+      expect(writes).toEqual([]);
+      await signout.fill('2026-09-14T18:30');
+      await submit.click();
+      await expect(dialog.getByText('請核對補卡原因')).toBeVisible();
+      await expect(reason).toHaveValue('依簽到簿更正');
+      const rect = await submit.boundingBox();
+      expect(rect.height).toBeGreaterThanOrEqual(44);
+      expect(rect.y + rect.height).toBeLessThanOrEqual(height);
+      expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+      const audit = await new AxeBuilder({ page }).include('[role="dialog"]').analyze();
+      expect(audit.violations).toEqual([]);
+      await submit.blur();
+      await expect(dialog).toHaveScreenshot(`teacher-adjust-${width}.png`, { animations: 'disabled' });
+      if (width < 768) {
+        await page.setViewportSize({ width, height: 440 });
+        await expect(submit).toBeInViewport({ ratio: 1 });
+        await expect(dialog.getByRole('button', { name: '取消' })).toBeInViewport({ ratio: 1 });
+      }
+      await submit.click();
+      await expect(dialog.getByRole('button', { name: '取消' })).toBeDisabled();
+      await expect(dialog.getByRole('button', { name: /確認補卡中/ })).toBeDisabled();
+      await dialog.locator('form').evaluate(form => form.requestSubmit());
+      await page.keyboard.press('Escape');
+      await expect(dialog).toBeVisible();
+      finishRetry();
+      await expect(dialog).toBeHidden();
+      const payload = { new_signin_dt: '2026-09-14 09:00', new_signout_dt: '2026-09-14 18:30', adjust_reason: '依簽到簿更正' };
+      expect(writes).toEqual([payload, payload]);
+      await expect(open).toBeFocused();
+    });
+  }
+
   test('empty state exposes the next action', async ({ page }) => {
     const diagnostics = await openAttendance(page, 'empty', viewports[0]);
     await expect(page.getByText('今日待點名堂次已全部完成', { exact: true })).toBeVisible();
@@ -531,6 +715,93 @@ test.describe('Attendance clarity — real Director workflow', () => {
     await expectNoOverflow(page);
     expect(diagnostics.consoleErrors).toEqual([]);
     expect(diagnostics.failedRequests).toEqual([]);
+  });
+
+  for (const [width, height] of [[390, 844], [402, 874], [1280, 900]]) {
+    test(`absence confirmation keeps the selected lesson and allows a retry @${width}`, async ({ page }) => {
+      await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
+      await openAttendance(page, 'long', { width, height });
+      const error = '課程狀態已變更，請重新確認。' + 'AttendanceValidation'.repeat(5);
+      const writes = [];
+      let finishRetry;
+      const waiting = new Promise(resolve => { finishRetry = resolve; });
+      await page.route('**/api/v1/attendance', async route => {
+        if (route.request().method() === 'GET') return route.fallback();
+        writes.push(route.request().postDataJSON());
+        if (writes.length === 1) return route.fulfill({ status: 422, json: { message: error } });
+        await waiting;
+        return route.fulfill({ json: {} });
+      });
+      await page.getByRole('button', { name: '缺席', exact: true }).click();
+      const open = page.getByRole('button', { name: width < 768 ? '確認' : '點名', exact: true });
+      await open.click();
+      const dialog = page.getByRole('alertdialog', { name: '確認缺席' });
+      await expect(dialog).toContainText(longSession.student_name);
+      await expect(dialog).toContainText('缺席將不扣堂，也不順延課程。');
+      await expect(dialog.getByRole('button', { name: '取消' })).toBeFocused();
+      await page.keyboard.press('Escape');
+      await expect(dialog).toBeHidden();
+      expect(writes).toEqual([]);
+      await open.click();
+      const submit = dialog.getByRole('button', { name: '確認送出' });
+      await submit.click();
+      await expect(dialog.getByRole('alert')).toHaveText(error);
+      expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+      await expect(submit).toBeInViewport({ ratio: 1 });
+      await expect(dialog.getByRole('button', { name: '取消' })).toBeInViewport({ ratio: 1 });
+      const audit = await new AxeBuilder({ page }).include('[role="alertdialog"]').analyze();
+      expect(audit.violations).toEqual([]);
+      await submit.blur();
+      await expect(dialog).toHaveScreenshot(`attendance-absence-confirm-${width}.png`, { animations: 'disabled' });
+      if (width < 768) {
+        await page.setViewportSize({ width, height: 440 });
+        await expect(submit).toBeInViewport({ ratio: 1 });
+      }
+      await submit.click();
+      await expect(dialog.getByRole('button', { name: '送出中…' })).toBeDisabled();
+      await expect(dialog.getByRole('button', { name: '取消' })).toBeDisabled();
+      await page.keyboard.press('Escape');
+      await expect(dialog).toBeVisible();
+      await page.route('**/api/v1/class-sessions?**', route => route.fulfill({ json: { data: [] } }));
+      finishRetry();
+      await expect(dialog).toBeHidden();
+      await expect(page.locator('[data-guide="attendance-pending-list"]')).toBeFocused();
+      const payload = { StudentID: 3101, StudentClassID: 4101, TeacherID: 9001, ClassSessionID: 9101, Status: 'absent', mark_mode: 'arrival' };
+      expect(writes).toEqual([payload, payload]);
+    });
+  }
+
+  test('leave confirmation keeps the renewal impact decision reachable on a phone', async ({ page }) => {
+    const diagnostics = await openAttendance(page, 'normal', { width: 390, height: 844 });
+    const slot = { date: '2026-09-14', start: '09:00', end: '10:00' };
+    const moved = { ...slot, date: '2026-09-21' };
+    await page.route('**/leave-successor-shift/preview', route => route.fulfill({ json: {
+      applicable: true, eligible: true, apply_enabled: true, preview_token: 'a'.repeat(64),
+      leave_session: { id: 9101 }, blockers: [], old_end_date: slot.date, successor_end_date: moved.date,
+      moves: [{ role: 'old_tail', session_id: null, from: null, to: slot }, { role: 'successor', session_id: 99, from: slot, to: moved }],
+    } }));
+    await page.getByRole('button', { name: '請假', exact: true }).click();
+    const open = page.getByRole('button', { name: '確認', exact: true });
+    const first = page.getByRole('alertdialog', { name: '確認請假' });
+    const impact = page.getByRole('alertdialog', { name: '請假與續約順延影響' });
+    await open.click();
+    await first.getByRole('button', { name: '確認送出' }).click();
+    await expect(impact).toContainText('2026-09-21');
+    await impact.getByRole('button', { name: '取消' }).click();
+    await expect(first).toBeHidden();
+    expect(diagnostics.mutations).toEqual([]);
+    const applied = [];
+    await page.route('**/leave-successor-shift/apply', route => {
+      applied.push(route.request().postDataJSON());
+      return route.fulfill({ json: { applied: true } });
+    });
+    await open.click();
+    await first.getByRole('button', { name: '確認送出' }).click();
+    await impact.getByRole('button', { name: '確認請假與順延' }).click();
+    await expect(first).toBeHidden();
+    expect(applied).toEqual([{ class_session_id: 9101, preview_token: 'a'.repeat(64) }]);
+    await expect(page.getByText('已請假並順延續約：測試學生甲')).toBeVisible();
+    expect(diagnostics.mutations.filter(request => request.path !== '/api/v1/adoption/events')).toEqual([]);
   });
 
   test('mobile selection submits the same attendance identity and status once', async ({ page }) => {
