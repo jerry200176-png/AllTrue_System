@@ -574,6 +574,16 @@ class BugReporterTimeoutTest extends TestCase
         $this->assertSame('closed', $bug->fresh()->status);
         $this->assertSame(1, BugReportComment::where('bug_report_id', $bug->id)->where('body', '已收進產品清單')->count());
         $log = BugReportStatusLog::where('bug_report_id', $bug->id)->where('to_status', 'closed')->first();
+        // Founder 2026-12-04: written down is not done. It lists under `logged`, not under `closed`; a not_planned close is a decision.
+        $this->assertSame([$bug->id], BugReportService::loggedNotDoneIds());
+        $list = fn (string $status) => $this->withHeaders(['Authorization' => 'Bearer ' . $this->tokenFor($admin), 'Accept' => 'application/json'])
+            ->getJson("/api/v1/bugs?status={$status}")->assertOk()->json('data');
+        $this->assertSame([true], array_column($list('logged'), 'logged_not_done'));
+        $this->assertSame([], $list('closed'));
+        $log->update(['note' => str_replace('"kind":"suggestion"', '"kind":"not_planned"', (string) $log->note)]);
+        $this->assertSame([], BugReportService::loggedNotDoneIds());
+        $this->assertCount(1, $list('closed'));
+        $log->refresh()->update(['note' => str_replace('"kind":"not_planned"', '"kind":"suggestion"', (string) $log->note)]);
         $this->assertStringContainsString(BugReportService::DISPOSITION_MARKER, (string) $log->note);
         $this->assertStringContainsString(BugReportService::CLOSED_AS_LOGGED_NOTE, (string) $log->note);
 
