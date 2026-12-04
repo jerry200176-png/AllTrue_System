@@ -226,6 +226,7 @@
             @click="showMoreFilters = !showMoreFilters"
           >
             {{ isTeacher ? '優先與留言' : '留言篩選' }}
+            <span v-if="activeSecondaryFilterCount" class="tw:tabular-nums">{{ activeSecondaryFilterCount }} 項</span>
             <ChevronDown v-if="!showMoreFilters" aria-hidden="true" />
             <ChevronUp v-else aria-hidden="true" />
           </Button>
@@ -1743,6 +1744,8 @@ const showMoreFilters = ref(false);
 const showAdvancedFilters = ref(false);
 const filterField = 'tw:h-11 tw:min-w-0 tw:text-tpl-body tw:md:text-tpl-body';
 const filterDateField = 'tw:w-full tw:rounded-md tw:border tw:border-input tw:bg-background tw:px-3 tw:py-0 tw:leading-normal tw:text-foreground tw:tabular-nums tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50';
+const activeSecondaryFilterCount = computed(() => Number(isTeacher.value && teacherPriorityFilter.value !== 'all')
+  + Number(feedbackFilter.value !== 'all'));
 function toggleUnfilledShortcut() {
   if (isTeacher.value) {
     const on = teacherPriorityFilter.value === 'unfilled';
@@ -5077,7 +5080,7 @@ watch([reviewTab, resolvedDefaultWindowStart], ([rt, win], [prt, pwin]) => {
 
 .lr-filters-bar {
   margin-bottom: 12px;
-  padding: 12px 0;
+  padding: 12px 16px;
   border-bottom: 1px solid var(--ds-hairline);
 }
 
@@ -5113,6 +5116,12 @@ watch([reviewTab, resolvedDefaultWindowStart], ([rt, win], [prt, pwin]) => {
   font-size: var(--tpl-text-caption);
   font-weight: 600;
   color: var(--ds-ink-secondary);
+}
+
+@media (max-width: 640px) {
+  .lr-feedback-filter-label {
+    flex-basis: 100%;
+  }
 }
 
 .lr-target-scope-chip {

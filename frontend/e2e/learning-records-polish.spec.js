@@ -437,6 +437,78 @@ test('teacher can read and copy an approved assessment in portrait', async ({ pa
   expect(height).toBeGreaterThanOrEqual(44);
 });
 
+for (const { role, width, height, disclosure, messages } of [
+  { role: 'teacher', width: 390, height: 844, disclosure: '優先與留言', messages: '家長回覆' },
+  { role: 'director', width: 402, height: 874, disclosure: '留言篩選', messages: '家長留言' },
+]) {
+  test(`assessment and parent-message filters stay reachable in portrait for ${role}`, async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
+    await openLearningPilot(page, { width, height }, role);
+    const filters = page.locator('[data-guide="learning-quick-filters"]');
+    const groupButton = filters.getByRole('button', { name: new RegExp(`^${disclosure}`) });
+    await expect(groupButton).toHaveAttribute('aria-expanded', 'false');
+    await expect(groupButton).toHaveAttribute('aria-controls', 'lr-secondary-filters');
+    await groupButton.press('Enter');
+    await expect(groupButton).toHaveAttribute('aria-expanded', 'true');
+    const feedback = filters.getByRole('group', { name: '家長留言' });
+    const awaitReply = feedback.getByRole('button', { name: '尚未回覆', exact: true });
+    const feedbackQuery = value => page.waitForRequest(req => {
+      const url = new URL(req.url());
+      return url.pathname === '/api/v1/learning-records' && url.searchParams.get('feedback') === value;
+    });
+    const awaiting = feedbackQuery('awaiting_reply');
+    await awaitReply.click();
+    await awaiting;
+    await expect(awaitReply).toHaveAttribute('aria-pressed', 'true');
+    await groupButton.click();
+    await expect(feedback).toBeHidden();
+    await expect(groupButton).toHaveAttribute('aria-expanded', 'false');
+    await expect(groupButton).toContainText('1 項');
+
+    await page.getByRole('tab', { name: messages, exact: true }).click();
+    const parentFilters = filters.getByRole('group', { name: '家長留言篩選' });
+    await expect(parentFilters.getByRole('button', { name: '尚未回覆', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    const unread = parentFilters.getByRole('button', { name: /^新留言/ });
+    const unreadQuery = feedbackQuery('unread');
+    await unread.click();
+    await unreadQuery;
+    await expect(unread).toHaveAttribute('aria-pressed', 'true');
+    await expect(unread).toHaveCSS('font-size', '17px');
+    for (const button of await parentFilters.getByRole('button').all()) {
+      const box = await button.boundingBox();
+      expect(box.height).toBeGreaterThanOrEqual(44);
+      expect(box.x + box.width).toBeLessThanOrEqual(width + 1);
+    }
+    expect(await filters.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    const { violations } = await new AxeBuilder({ page }).include('[data-guide="learning-quick-filters"]')
+      .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
+    expect(violations.map(({ id, nodes }) => ({ id, targets: nodes.map(node => node.target) }))).toEqual([]);
+  });
+}
+
+test('long student scope wraps and can be cleared on iPhone 17e', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
+  const scopedQuery = page.waitForRequest(req => {
+    const url = new URL(req.url());
+    return url.pathname === '/api/v1/learning-records' && url.searchParams.get('student_class_ids') === '201';
+  });
+  await openLearningPilot(page, { width: 390, height: 844 }, 'director', undefined, 'student-scope');
+  await scopedQuery;
+  const scope = page.getByRole('button', { name: /^取消只看測試學生/ });
+  await expect(scope).toBeVisible();
+  await expect(scope).not.toHaveAttribute('aria-pressed');
+  const box = await scope.boundingBox();
+  expect(box.height).toBeGreaterThan(44);
+  expect(box.x + box.width).toBeLessThanOrEqual(391);
+  const unscopedQuery = page.waitForRequest(req => {
+    const url = new URL(req.url());
+    return url.pathname === '/api/v1/learning-records' && !url.searchParams.has('student_class_ids');
+  });
+  await scope.click();
+  await unscopedQuery;
+  await expect(scope).toHaveCount(0);
+});
+
 // in-app #523 / GitHub #5114: real page, local synthetic API only.
 for (const viewport of viewports) {
   test(`approval rollback preserves editor inputs @${viewport.name}`, async ({ page }) => {

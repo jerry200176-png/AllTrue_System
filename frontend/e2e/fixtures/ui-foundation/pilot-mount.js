@@ -125,7 +125,10 @@ createApp({
     }
     if (page === 'learning') {
       const branchId = ref(1);
-      const learning = () => h(PageComponent, { branchId: branchId.value, userRole: role, userId: 9001 });
+      const targetUnfilled = mode === 'student-scope'
+        ? { studentClassIds: [201], label: '測試學生的完整姓名與多個課程識別名稱' }
+        : undefined;
+      const learning = () => h(PageComponent, { branchId: branchId.value, userRole: role, userId: 9001, targetUnfilled });
       if (mode === 'switch-branch') {
         return () => [
           h('button', { onClick: () => { branchId.value = 1; } }, '切換至分校一'),
