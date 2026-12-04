@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-12-04-attendance-discrepancy-dialog
+    published_at: "2026-12-04"
+    audiences:
+      - director
+      - teacher
+    importance: digest
+    title: 手機可直向填寫課表出入回報
+    summary: 從出勤頁或老師工作台開啟回報，關閉後可接著查看原本的堂次。
+    items:
+      - category: improved
+        text: 在回報視窗內捲動即可填寫所有欄位。撤銷前會在站內確認，若主任已處理，也能在原視窗看到原因。
+    source_refs:
+      - "changelog:2026-12-04:attendance-discrepancy-dialog"

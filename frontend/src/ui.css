@@ -27,7 +27,10 @@
 @source "./pages/StudentsList.vue";
 @source "./pages/SmartCalendar.vue";
 @source "./pages/AttendancePage.vue";
+@source "./pages/TeacherHomePage.vue";
+@source "./components/AttendanceDisclosureSummary.vue";
 @source "./components/TeacherAdjustModal.vue";
+@source "./components/ReportDiscrepancyModal.vue";
 @source "./components/TeacherMonthlyAttendance.vue";
 @source "./components/SchoolNameInput.vue";
 @source "./components/CourseEditForm.vue";

@@ -564,7 +564,7 @@ const PAGES = [
     url: '/pilot-mount.html?page=attendance',
     names: ['歐陽老師'],
     rows: [],
-    touch: ['[data-guide="teacher-punch-history"] button', '[data-guide="teacher-punch-history"] input'],
+    touch: ['.att-secondary-summary > summary', '[data-guide="teacher-punch-history"] button', '[data-guide="teacher-punch-history"] input'],
     mock: async page => {
       await installApiMocks(page, 'normal', 'attendance');
       await page.route('**/api/v1/teacher-attendance?**', route => route.fulfill({ json: { data: [
@@ -573,7 +573,15 @@ const PAGES = [
     },
     setup: async page => {
       await page.getByRole('tab', { name: '老師打卡' }).click();
-      await page.locator('[data-guide="teacher-punch-history"] summary').click();
+      const summary = page.locator('[data-guide="teacher-punch-history"] summary');
+      const size = await page.locator('html').getAttribute('data-text-size');
+      const sizes = { standard: [17, 15], medium: [18, 16], large: [19, 17] };
+      const [title, meta] = sizes[size];
+      await expect(summary.getByText('查看完整打卡紀錄與匯出', { exact: true })).toHaveCSS('font-size', title + 'px');
+      await expect(summary.getByText(/筆$/)).toHaveCSS('font-size', meta + 'px');
+      await summary.focus();
+      await summary.press('Enter');
+      await expect(summary.locator('..')).toHaveAttribute('open', '');
     },
   },
   {
