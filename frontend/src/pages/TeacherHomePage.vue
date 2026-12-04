@@ -341,7 +341,7 @@
                 <span v-else class="material-symbols-outlined">flag</span>
               </button>
                 <span v-else class="th-form-chip th-form-pending">待建立堂次</span>
-              <span v-if="failedReportId === ev.id" role="alert" class="th-report-error">無法查詢此堂回報，請再點旗標重試。</span>
+              <span v-if="failedReportId === ev.id" role="alert" class="tw:basis-full tw:text-tpl-caption">無法查詢此堂回報，請再點旗標重試。</span>
             </div>
           </div>
         </details>
@@ -1504,7 +1504,6 @@ onBeforeUnmount(() => {
   border: 1px solid transparent; transition: var(--transition);
 }
 .th-report-retry { flex-wrap: wrap; }
-.th-report-error { flex-basis: 100%; font-size: var(--tpl-text-caption); }
 .th-event:hover { background: rgba(0,0,0,0.02); border-color: var(--border); }
 [data-theme="dark"] .th-event:hover { background: rgba(255,255,255,0.03); }
 
