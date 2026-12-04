@@ -499,6 +499,38 @@ for (const { role, width, height, disclosure, messages } of [
   });
 }
 
+test('overdue priority keeps old assessments and respects explicit dates', async ({ page }) => {
+  const record = { id: 691, student_id: 401, student_name: '七月待審學生', Subject: '數學',
+    SessionDate: '2026-07-01', StartTime: '09:00', Status: 'pending', Progress: '七月的評量尚待核准。' };
+  await openLearningPilot(page, { width: 390, height: 844 }, 'teacher', async page => {
+    await page.clock.setFixedTime(new Date(2026, 11, 4, 12));
+    await page.route('**/api/v1/learning-records?**', route => {
+      const startDate = new URL(route.request().url()).searchParams.get('start_date');
+      const data = !startDate || startDate <= record.SessionDate ? [record] : [];
+      return route.fulfill({ json: { data, total: data.length, current_page: 1, last_page: 1 } });
+    });
+  });
+  const records = page.locator('[data-guide="learning-table"]');
+  const oldRecord = records.getByText(record.student_name, { exact: true }).first();
+  await expect(oldRecord).toBeVisible();
+  const quick = page.locator('[data-guide="learning-quick-filters"]');
+  await quick.getByRole('button', { name: '優先與留言' }).click();
+  await quick.getByRole('button', { name: '逾期', exact: true }).click();
+  await expect(page.getByRole('tab', { name: /^全部/ })).toHaveAttribute('aria-selected', 'true');
+  await expect(oldRecord).toBeVisible();
+  const filters = page.locator('[data-guide="learning-filters"]');
+  await filters.getByRole('button', { name: '篩選條件' }).click();
+  await filters.getByLabel('起始日期').fill('2026-08-01');
+  const explicitDate = page.waitForRequest(req => {
+    const url = new URL(req.url());
+    return url.pathname === '/api/v1/learning-records' && url.searchParams.get('start_date') === '2026-08-01';
+  });
+  await filters.getByRole('button', { name: '搜尋', exact: true }).click();
+  await explicitDate;
+  await expect(oldRecord).toHaveCount(0);
+  await expect(quick.getByRole('button', { name: '逾期', exact: true })).toHaveAttribute('aria-pressed', 'true');
+});
+
 test('long student scope wraps and can be cleared on iPhone 17e', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
   const scopedQuery = page.waitForRequest(req => {
