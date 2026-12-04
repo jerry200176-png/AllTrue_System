@@ -3304,21 +3304,22 @@ async function submitPurchaseSessions() {
   const course = purchaseCourse.value;
   if (!course?.id) return;
   purchaseError.value = '';
+  const { start_date: startDate, package_op: packageOp, price_per_session: pricePerSession, day_time_slots: slots } = purchaseForm.value;
+  const sessions = Number(purchaseForm.value.sessions);
+  const times = slots?.map(slot => ({ ...slot }));
   const isPackage = isPackageMember(course);
-  if (!isPackage && (!Number.isFinite(Number(purchaseForm.value.sessions)) || Number(purchaseForm.value.sessions) <= 0)) {
+  if (!isPackage && (!Number.isFinite(sessions) || sessions <= 0)) {
     purchaseError.value = '請輸入正確堂數';
     return;
   }
-  if (!isPackage && !purchaseForm.value.start_date) {
+  if (!isPackage && !startDate) {
     purchaseError.value = '請選擇新批次開始日期';
     return;
   }
-  const times = purchaseForm.value.day_time_slots;
   if (times?.some(slot => !slot.day || !slot.start_time || !Number.isInteger(slot.duration_minutes) || slot.duration_minutes < 30 || slot.duration_minutes > 480)) {
     purchaseError.value = '請選擇每個時段的星期、開始時間及課長（30 到 480 分鐘）。';
     return;
   }
-  const pricePerSession = purchaseForm.value.price_per_session;
   if (pricePerSession != null && (!Number.isFinite(pricePerSession) || pricePerSession < 0)) {
     purchaseError.value = '請輸入有效的單堂費用';
     return;
@@ -3339,8 +3340,8 @@ async function submitPurchaseSessions() {
           Accept: 'application/json',
         },
         body: JSON.stringify({
-          sessions: Number(purchaseForm.value.sessions),
-          start_date: purchaseForm.value.start_date,
+          sessions,
+          start_date: startDate,
           class_type: 'one_on_one',
         }),
       }, trialToken);
@@ -3369,13 +3370,13 @@ async function submitPurchaseSessions() {
     }
     if (isPackage) {
       const packageId = Number(course.PackageID ?? course.package_id);
-      const op = purchaseForm.value.package_op === 'set' ? 'set' : 'add';
+      const op = packageOp === 'set' ? 'set' : 'add';
       const currentTotal = getPackageTotalSessions(course);
       const usedSessions = getPackageUsedSessions(course);
       const { ok, nextTotal, error } = computePackageNextTotal({
         mode: op,
         currentTotal,
-        value: Number(purchaseForm.value.sessions),
+        value: sessions,
         usedSessions,
       });
       if (!ok) {
@@ -3416,8 +3417,8 @@ async function submitPurchaseSessions() {
         Accept: 'application/json',
       },
       body: JSON.stringify({
-        sessions: Number(purchaseForm.value.sessions),
-        start_date: purchaseForm.value.start_date,
+        sessions,
+        start_date: startDate,
         ...(times ? { day_time_slots: times } : {}),
         mode: 'new_purchase',
         ...(pricePerSession == null ? {} : { price_per_session: pricePerSession }),

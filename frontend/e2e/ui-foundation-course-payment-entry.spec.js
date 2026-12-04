@@ -15,12 +15,17 @@ for (const [width, height] of [[390, 844], [402, 874]]) {
         Object.defineProperty(navigator, 'standalone', { value: true });
       }, size);
       const { target } = await installCourseLinkMocks(page);
-      Object.assign(target, { SessionCount: 8, UsedSessions: 7, RemainingSessions: 1,
+      Object.assign(target, { Rate: 1000, rate_unit: 'session', SessionCount: 8, UsedSessions: 7, RemainingSessions: 1,
         sessions_purchased: 8, sessions_used: 7, day_time_slots: [{ day: 2, start_time: '17:00', duration_hours: 0.8, duration_minutes: 45 }] });
       const writes = [];
-      await page.route('**/student-classes/7101/purchase-batch', route => {
+      let releaseConflict;
+      const firstResponse = new Promise(resolve => { releaseConflict = resolve; });
+      await page.route('**/student-classes/7101/purchase-batch', async route => {
         writes.push(route.request().postDataJSON());
-        if (writes.length === 1) return route.fulfill({ status: 409, json: { message: '老師在這個時段已有其他課程' } });
+        if (writes.length === 1) {
+          await firstResponse;
+          return route.fulfill({ status: 409, json: { message: '老師在這個時段已有其他課程' } });
+        }
         return route.fulfill({ json: { new_course: { created_sessions: 8 } } });
       });
       await page.goto('/app-pilot-mount.html?app_page=course-mgmt&branch_id=1');
@@ -74,6 +79,11 @@ for (const [width, height] of [[390, 844], [402, 874]]) {
         expect(accessibility.violations).toEqual([]);
       }
       await confirm.click();
+      await expect.poll(() => writes.length).toBe(1);
+      for (const label of ['續課堂數', '新批次開始日期', '新批次單堂費用', '開始時間', '課長（分鐘）']) {
+        await expect(dialog.getByLabel(label, { exact: true })).toBeDisabled();
+      }
+      releaseConflict();
       await expect(error.getByText('老師在這個時段已有其他課程', { exact: true })).toHaveCSS('font-size', bodyPixels + 'px');
       await expect(error).toBeFocused();
       await expect(error).toBeInViewport();

@@ -91,6 +91,27 @@ describe('sheet submit', () => {
     expect(authed.authedFetch).not.toHaveBeenCalled();
   });
 
+  it('uses the confirmed values when authentication finishes later', async () => {
+    const s = await open();
+    s.openCommercialPurchaseEntry(session);
+    Object.assign(s.purchaseForm, { sessions: 8, start_date: '2026-12-14',
+      day_time_slots: [{ day: 2, start_time: '14:30', duration_minutes: 45 }] });
+    let finishAuth;
+    authed.getAccessToken.mockImplementationOnce(() => new Promise(resolve => { finishAuth = resolve; }));
+    authed.authedFetch.mockClear();
+    const pending = s.submitPurchaseSessions();
+    s.purchaseForm.sessions = 12;
+    s.purchaseForm.start_date = '2026-12-21';
+    s.purchaseForm.price_per_session = 1900;
+    s.purchaseForm.day_time_slots[0].start_time = '16:00';
+    finishAuth('tok');
+    await pending;
+    expect(JSON.parse(authed.authedFetch.mock.calls[0][1].body)).toMatchObject({
+      sessions: 8, start_date: '2026-12-14', price_per_session: 1200,
+      day_time_slots: [{ day: 2, start_time: '14:30', duration_minutes: 45 }],
+    });
+  });
+
   it('failure keeps the sheet open', async () => {
     authed.authedFetch.mockImplementation(async () => ({ ok: false, status: 422, json: async () => ({ message: 'x' }) }));
     const s = await open();
@@ -116,6 +137,16 @@ describe('PurchaseSessionsModal placement="right"', () => {
     expect(wrapper.emitted('submit')).toHaveLength(1);
     expect(wrapper.emitted('close')).toHaveLength(1);
     expect(form.sessions).toBe(8);
+  });
+
+  it.each(['center', 'right'])('locks course values while a %s renewal is pending', async placement => {
+    wrapper = mount(PurchaseSessionsModal, { props: { show: true, placement, submitting: true,
+      form: { ...form, price_per_session: 1200 } }, attachTo: document.body });
+    const fields = [...document.querySelectorAll('.purchase-sessions-panel .form-group input')];
+    expect(fields).toHaveLength(3);
+    expect(fields.every(field => field.disabled)).toBe(true);
+    await wrapper.setProps({ submitting: false });
+    expect(fields.every(field => !field.disabled)).toBe(true);
   });
 
   it('default placement is unchanged (centered modal)', () => {
