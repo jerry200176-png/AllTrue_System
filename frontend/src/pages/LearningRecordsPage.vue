@@ -659,7 +659,7 @@
               <LearningRecordPreview v-if="showContentPreview" :record="record" />
               <div class="lr-record-card__actions" @click.stop>
                 <Button type="button" variant="outline" :class="control.row" @click="openRecordAction(record)">{{ primaryActionLabel(record) }}</Button>
-                <Button v-if="isDirectorRole && record.id" type="button" variant="ghost" :class="[control.row, 'lr-btn-director-note']" @click="openDirectorNoteModal(record)">主任評語</Button>
+                <Button v-if="isDirectorRole && record.id" type="button" variant="ghost" :class="[control.row, 'lr-btn-director-note']" @click="openDirectorNoteModal(record, $event)">主任評語</Button>
                 <Button v-if="canApprove(record)" type="button" :class="control.row" :disabled="isRollingBack(record)" @click="approveRecord(record)">核准</Button>
                 <Button v-if="canRequestChanges(record)" type="button" variant="ghost" :class="control.row" :disabled="isRollingBack(record)" @click="requestChangesRecord(record)">需修改</Button>
                 <Button v-if="canRollbackApproval(record)" type="button" variant="outline" :class="control.row" :disabled="isRollingBack(record) || submitInFlight" @click="rollbackApproval(record)">{{ isRollbackPending(record) ? '處理中…' : '退回待審' }}</Button>
@@ -830,7 +830,7 @@
                       <td class="lr-actions" @click.stop>
                         <div class="lr-actions-inner">
                           <button type="button" class="ghost xs" @click="openRecordAction(record)">{{ primaryActionLabel(record) }}</button>
-                          <button v-if="isDirectorRole && record.id" type="button" class="ghost xs lr-btn-director-note" @click="openDirectorNoteModal(record)">主任評語</button>
+                          <button v-if="isDirectorRole && record.id" type="button" class="ghost xs lr-btn-director-note" @click="openDirectorNoteModal(record, $event)">主任評語</button>
                           <button v-if="canChangeTeacher(record)" type="button" class="ghost xs" @click="openChangeTeacherModal(record)">換老師</button>
                           <span v-if="showTimeLockHint(record)" class="lr-lock-hint">未開放</span>
                           <button v-if="canApprove(record)" type="button" class="primary xs" :disabled="isRollingBack(record)" @click="approveRecord(record)">核准</button>
@@ -1409,40 +1409,57 @@
     </AtDialog>
 
     <!-- Director: quick internal note to teacher (no full edit flow) -->
-    <AtDialog
-      :open="showDirectorNoteModal"
-      title="主任給老師評語"
-      size="sm"
-      panel-class="lr-director-note-dialog"
-      close-label="關閉主任評語"
-      @close="closeDirectorNoteModal"
-    >
-        <div class="lr-director-note-body">
-          <p v-if="directorNoteTarget" class="lr-director-note-meta">
-            {{ directorNoteTarget.student_name }} · {{ directorNoteTarget.SessionDate }} {{ directorNoteTarget.StartTime || '' }}
-            <span v-if="directorNoteTarget.teacher_name"> · {{ directorNoteTarget.teacher_name }}</span>
+    <Dialog :open="showDirectorNoteModal" @update:open="requestDirectorNoteClose">
+      <DialogContent
+        :show-close-button="false"
+        class="tw:max-h-[calc(100dvh-env(safe-area-inset-top)-env(safe-area-inset-bottom)-2rem)] tw:overflow-y-auto tw:p-4 tw:sm:max-w-lg"
+        @close-auto-focus="focusDirectorNoteTrigger"
+      >
+        <DialogHeader class="tw:grid tw:grid-cols-[minmax(0,1fr)_auto] tw:items-start tw:gap-3 tw:text-left">
+          <div class="tw:min-w-0">
+            <DialogTitle class="tw:text-tpl-unit">主任給老師評語</DialogTitle>
+            <DialogDescription class="tw:mt-2 tw:text-tpl-caption tw:text-tpl-secondary">
+              內部留言，老師可見，不會顯示給家長。按「需修改」時寫的說明也會存在這裡，可補充或改寫，原審核狀態會保留。
+            </DialogDescription>
+          </div>
+          <DialogClose as-child>
+            <Button type="button" variant="ghost" class="tw:size-11 tw:p-0" aria-label="關閉主任評語" :disabled="directorNoteSaving">
+              <X aria-hidden="true" />
+            </Button>
+          </DialogClose>
+        </DialogHeader>
+        <form class="tw:grid tw:min-w-0 tw:gap-3" @submit.prevent="submitDirectorNoteModal">
+          <p v-if="directorNoteTarget" class="lr-director-note-context">
+            <span>{{ directorNoteTarget.student_name }}</span>
+            <span>{{ directorNoteTarget.SessionDate }} {{ directorNoteTarget.StartTime || '' }}</span>
+            <span v-if="directorNoteTarget.teacher_name">{{ directorNoteTarget.teacher_name }}</span>
           </p>
-          <p class="lr-director-note-hint">內部留言，老師可見，不會顯示給家長。按「需修改」時寫的說明也會存在這裡；這裡可以隨時補充或改寫，不會改變審核狀態。</p>
-          <textarea
-            v-model="directorNoteDraft"
-            class="lr-director-note-textarea"
-            rows="5"
-            maxlength="500"
-            placeholder="例：請補上週考錯題類型、或提醒下堂帶課本…"
-          ></textarea>
-          <div v-if="directorNoteError" class="lr-teacher-comment-error">{{ directorNoteError }}</div>
-        </div>
-      <template #actions>
-        <AtButton variant="ghost" shape="rect" @click="closeDirectorNoteModal">取消</AtButton>
-        <AtButton
-          variant="primary"
-          shape="rect"
-          :loading="directorNoteSaving"
-          :disabled="directorNoteSaving"
-          @click="submitDirectorNoteModal"
-        >儲存</AtButton>
-      </template>
-    </AtDialog>
+          <div class="tw:grid tw:min-w-0 tw:gap-1">
+            <label for="lr-director-note-text" class="tw:text-tpl-body tw:font-semibold">評語內容</label>
+            <Textarea
+              id="lr-director-note-text"
+              v-model="directorNoteDraft"
+              class="tw:text-tpl-body tw:md:text-tpl-body"
+              rows="5"
+              maxlength="500"
+              placeholder="例如請補上週考錯題類型，或提醒下堂帶課本…"
+              :disabled="directorNoteSaving"
+            />
+          </div>
+          <Alert v-if="directorNoteError" tone="danger">
+            <p class="tw:text-tpl-body tw:[overflow-wrap:anywhere]">{{ directorNoteError }}</p>
+          </Alert>
+          <DialogFooter class="tw:border-t tw:pt-3">
+            <DialogClose as-child>
+              <Button type="button" variant="outline" :class="control.row" :disabled="directorNoteSaving">取消</Button>
+            </DialogClose>
+            <Button type="submit" :class="control.row" :disabled="directorNoteSaving" :aria-busy="directorNoteSaving || undefined">
+              {{ directorNoteSaving ? '儲存中…' : '儲存' }}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
 
     <!-- Page-level toast: must stay outside the modal (closeModal hides showModal). -->
     <Transition name="lr-toast">
@@ -1474,7 +1491,7 @@ import SearchableSelect from '../components/SearchableSelect.vue';
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Eye, RefreshCw, Search, X } from 'lucide-vue-next';
 import { CollapsibleGroup, FilterChip, PageHeader, SectionCard, control } from '../components/ui/page';
 import { Button } from '../components/ui/button';
-import { Dialog, DialogClose, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '../components/ui/dialog';
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../components/ui/dialog';
 import { Alert } from '../components/ui/alert';
 import { Input } from '../components/ui/input';
 import { Textarea } from '../components/ui/textarea';
@@ -2492,9 +2509,11 @@ const directorNoteTarget = ref(null);
 const directorNoteDraft = ref('');
 const directorNoteSaving = ref(false);
 const directorNoteError = ref('');
+let directorNoteTrigger = null;
 
-const openDirectorNoteModal = (record) => {
+const openDirectorNoteModal = (record, event) => {
   if (!isDirectorRole.value || !record?.id) return;
+  directorNoteTrigger = event.currentTarget;
   directorNoteTarget.value = record;
   directorNoteDraft.value = String(record?.teacher_comment?.content || '').trim() || '';
   directorNoteError.value = '';
@@ -2509,6 +2528,16 @@ const closeDirectorNoteModal = () => {
   directorNoteSaving.value = false;
 };
 
+const requestDirectorNoteClose = (open) => {
+  if (!open && !directorNoteSaving.value) closeDirectorNoteModal();
+};
+
+const focusDirectorNoteTrigger = (event) => {
+  event.preventDefault();
+  if (directorNoteTrigger?.isConnected) directorNoteTrigger.focus();
+  directorNoteTrigger = null;
+};
+
 const submitDirectorNoteModal = async () => {
   const recordId = Number(directorNoteTarget.value?.id || 0);
   if (!recordId || directorNoteSaving.value) return;
@@ -2519,8 +2548,10 @@ const submitDirectorNoteModal = async () => {
   }
   directorNoteSaving.value = true;
   directorNoteError.value = '';
+  const savedOwnerEpoch = ownerEpoch.value;
   try {
     const token = await getToken();
+    if (savedOwnerEpoch !== ownerEpoch.value) return;
     if (!token) throw new Error('請重新登入');
     const res = await fetch(`/api/v1/learning-records/${recordId}/teacher-comment`, {
       method: 'PUT',
@@ -2531,6 +2562,7 @@ const submitDirectorNoteModal = async () => {
       body: JSON.stringify({ content }),
     });
     const json = await res.json().catch(() => ({}));
+    if (savedOwnerEpoch !== ownerEpoch.value) return;
     if (!res.ok) throw new Error(json?.message || '儲存主任評語失敗');
     updateRecordTeacherComment(recordId, json.comment || null);
     if (Number(form.id) === recordId) {
@@ -2538,9 +2570,9 @@ const submitDirectorNoteModal = async () => {
     }
     closeDirectorNoteModal();
   } catch (e) {
-    directorNoteError.value = e?.message || '儲存主任評語失敗';
+    if (savedOwnerEpoch === ownerEpoch.value) directorNoteError.value = e?.message || '儲存主任評語失敗';
   } finally {
-    directorNoteSaving.value = false;
+    if (savedOwnerEpoch === ownerEpoch.value) directorNoteSaving.value = false;
   }
 };
 const teacherChangeForm = reactive({
@@ -5100,6 +5132,7 @@ watch(() => [props.userId, props.branchId, props.userRole], () => {
   _clearForm();
   showDraftDelete.value = false;
   showDraftPanel.value = false;
+  closeDirectorNoteModal();
   refreshDraftList();
   fetchRecords();
   fetchTeachers();
@@ -6658,27 +6691,17 @@ tr.lr-row-unread { background: var(--ds-warning-wash); }
   line-height: 1.45;
   margin: 0 0 12px;
 }
-.lr-director-note-textarea {
-  width: 100%;
-  box-sizing: border-box;
-  font-size: 15px;
-  padding: 12px;
-  border-radius: 8px;
-  border: 1px solid var(--border);
-  min-height: 120px;
-  resize: vertical;
+.lr-director-note-context {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 8px;
+  margin: 0;
+  color: var(--ds-ink-secondary);
+  font-size: var(--tpl-text-caption);
+  overflow-wrap: anywhere;
 }
-:global(.at-dialog__panel.lr-director-note-dialog) {
-  max-width: 440px;
-  animation: none;
-}
-
-:global(.at-dialog__panel.lr-director-note-dialog) .lr-director-note-textarea {
-  min-height: 120px;
-}
-
-:global(.at-dialog__panel.lr-director-note-dialog) .at-btn {
-  min-height: 44px;
+.lr-director-note-context > span {
+  min-width: 0;
 }
 
 :deep(.lr-modal-header) {

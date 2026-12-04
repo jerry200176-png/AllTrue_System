@@ -1,5 +1,6 @@
 // @ts-check
 import { test, expect } from '@playwright/test';
+import AxeBuilder from '@axe-core/playwright';
 import { isFontCdn } from './fixtures/fontCdn.js';
 
 const viewports = [
@@ -257,8 +258,11 @@ test('learning records expose a loading state before the queue resolves', async 
 });
 
 test('director note dialog keeps one clear action and usable bounds', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
   const viewports = [
     { name: '390', width: 390, height: 844 },
+    { name: '402', width: 402, height: 874 },
     { name: '412', width: 412, height: 915 },
     { name: '768', width: 768, height: 1024 },
     { name: '1280', width: 1280, height: 900 },
@@ -266,19 +270,26 @@ test('director note dialog keeps one clear action and usable bounds', async ({ p
   ];
   const consoleErrors = [];
   const failedRequests = [];
+  const noteWrites = [];
   page.on('console', (message) => {
-    if (message.type() === 'error') consoleErrors.push(message.text());
+    if (message.type() === 'error' && !message.location().url.includes('/teacher-comment')) consoleErrors.push(message.text());
   });
   page.on('requestfailed', (request) => isFontCdn(request) || failedRequests.push(`${request.method()} ${request.url()}`));
 
   for (const viewport of viewports) {
     await page.setViewportSize({ width: viewport.width, height: viewport.height });
+    let rejectNextNote = viewport.name === '402';
     await page.route('**/api/v1/**', async (route) => {
       const request = route.request();
-      if (request.method() !== 'GET') {
+      const path = new URL(request.url()).pathname;
+      if (request.method() === 'PUT' && path.endsWith('/teacher-comment')) {
+        noteWrites.push({ path, method: request.method(), body: request.postDataJSON() });
+        if (rejectNextNote) {
+          rejectNextNote = false;
+          return route.fulfill({ status: 422, json: { message: '合成錯誤，請重試' } });
+        }
         return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, comment: { content: '已儲存' } }) });
       }
-      const path = new URL(request.url()).pathname;
       if (path.includes('/learning-records') && !path.includes('/feedbacks')) {
         return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(recordsPayload()) });
       }
@@ -287,7 +298,8 @@ test('director note dialog keeps one clear action and usable bounds', async ({ p
 
     await page.goto(`/pilot-mount.html?page=learning&role=director&mode=preview&dialog=${viewport.name}`);
     await expect(page.locator('html')).toHaveAttribute('data-pilot-ready', '1');
-    const noteButton = page.locator('.lr-btn-director-note').first();
+    const noteButton = page.locator('.lr-record-card, .lr-table-row').filter({ hasText: '2026-07-31' })
+      .getByRole('button', { name: '主任評語' }).first();
     await expect(noteButton).toBeVisible({ timeout: 15_000 });
     await noteButton.click();
 
@@ -295,15 +307,29 @@ test('director note dialog keeps one clear action and usable bounds', async ({ p
     await expect(dialog).toBeVisible();
     await expect(dialog.getByRole('button', { name: '儲存', exact: true })).toBeVisible();
     await expect(dialog.getByRole('button', { name: '取消', exact: true })).toBeVisible();
-    await expect(dialog).toBeFocused();
-    if (viewport.name === '390') {
+    const close = dialog.getByRole('button', { name: '關閉主任評語', exact: true });
+    const cancel = dialog.getByRole('button', { name: '取消', exact: true });
+    const save = dialog.getByRole('button', { name: '儲存', exact: true });
+    const note = dialog.getByRole('textbox', { name: '評語內容' });
+    await expect(close).toBeFocused();
+    if (viewport.name === '390' || viewport.name === '402') {
+      for (const control of [close, cancel, save]) {
+        const [width, height] = await control.evaluate(element => [element.offsetWidth, element.offsetHeight]);
+        expect(width).toBeGreaterThanOrEqual(44);
+        expect(height).toBeGreaterThanOrEqual(44);
+      }
+      await expect(note).toHaveCSS('font-size', '19px');
+      const { violations } = await new AxeBuilder({ page }).include('[data-slot="dialog-content"]')
+        .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
+      expect(violations.map(({ id, nodes }) => ({ id, targets: nodes.map(node => node.target) }))).toEqual([]);
       await page.keyboard.press('Shift+Tab');
-      await expect(dialog.getByRole('button', { name: '儲存', exact: true })).toBeFocused();
+      await expect(save).toBeFocused();
       await page.keyboard.press('Tab');
-      await expect(dialog.getByRole('button', { name: '關閉主任評語', exact: true })).toBeFocused();
+      await expect(close).toBeFocused();
     }
 
-    await dialog.locator('textarea').fill('請確認孩子今天的閱讀理解與錯題訂正，並在下堂課延續這項練習。這段長內容用來確認繁體中文在窄螢幕不會被截斷。');
+    const content = '請確認孩子今天的閱讀理解與錯題訂正，並在下堂課延續這項練習。這段長內容用來確認繁體中文在窄螢幕不會被截斷。';
+    await note.fill(content);
     const bounds = await dialog.boundingBox();
     const layout = await page.evaluate(() => ({
       scrollWidth: document.documentElement.scrollWidth,
@@ -326,12 +352,20 @@ test('director note dialog keeps one clear action and usable bounds', async ({ p
       await expect(noteButton).toBeFocused();
       await noteButton.click();
       await expect(dialog).toBeVisible();
-      await dialog.locator('textarea').fill('請補充本堂課的錯題訂正與下次練習重點。');
+      await note.fill(content);
     }
-    await dialog.getByRole('button', { name: '儲存', exact: true }).click();
+    await save.click();
+    if (viewport.name === '402') {
+      await expect(dialog.getByRole('alert')).toContainText('合成錯誤，請重試');
+      await expect(note).toHaveValue(content);
+      await save.click();
+    }
     await expect(dialog).toBeHidden();
+    await expect(noteButton).toBeFocused();
+    expect(noteWrites.at(-1)).toEqual({ path: '/api/v1/learning-records/502/teacher-comment', method: 'PUT', body: { content } });
   }
 
+  expect(noteWrites).toHaveLength(viewports.length + 1);
   expect(consoleErrors).toEqual([]);
   expect(failedRequests).toEqual([]);
 });
