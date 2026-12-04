@@ -1524,8 +1524,9 @@ test.describe('UI foundation — real Vue page evidence', () => {
     await expect(teacherTab).toHaveAttribute('aria-controls', await teacherPanel.getAttribute('id'));
     await expect(teacherPanel).toHaveAttribute('aria-labelledby', await teacherTab.getAttribute('id'));
     await expect(teacherPanel).toHaveAttribute('tabindex', '0');
-    await expect(page.getByRole('heading', { name: '先處理課表異常', exact: true })).toBeVisible();
-    await expect(page.getByText('課表異常待處理', { exact: true })).toBeVisible();
+    const anomalies = teacherPanel.getByRole('region', { name: '課表異常待處理' });
+    await expect(anomalies).toBeVisible();
+    await expect(anomalies.getByRole('heading', { name: /^課表異常待處理/ })).toBeVisible();
     await expect(teacherPanel.locator(':scope > .att-secondary-summary')).toHaveCount(3);
     await expect(teacherPanel.locator(':scope > .att-secondary-summary').first()).not.toHaveAttribute('open', '');
   });
