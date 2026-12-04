@@ -565,6 +565,12 @@ final class ContractRenewal
         ], $sessions);
         $guard = app(ScheduleGuardService::class);
         $materializer = app(ClassSessionMaterializationService::class);
+        // The batch is active even when its source was settled. Keep the source ID so its own rows
+        // are excluded from occupancy. The proposed course is used only for these reads.
+        $batch = clone $source;
+        $batch->Stop = 0;
+        $batch->RemainingSessions = count($sessions);
+        $batch->ClassType = $classType;
         $conflicts = $guard->validateOccurrences([
             'teacher_id' => (int) $source->TeacherID, 'room_id' => $source->room_id,
             'branch_id' => $source->teachingCampusId(), 'class_type' => $classType,
@@ -574,7 +580,7 @@ final class ContractRenewal
             $date = $slot['date'];
             $start = $slot['start_time'];
             $end = $slot['end_time'];
-            $studentConflict = $materializer->findStudentSlotConflict($source, $date, $start, $end, lock: $lock);
+            $studentConflict = $materializer->findStudentSlotConflict($batch, $date, $start, $end, lock: $lock);
             if ($studentConflict) {
                 $conflicts[] = ['date' => $date, 'message' => $studentConflict->getMessage()];
             }
@@ -584,6 +590,11 @@ final class ContractRenewal
 
     private function purchaseSlots(StudentClass $source, array $requested): array
     {
+        if ($requested && $source->PackageID) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'day_time_slots' => '共用方案請從方案課程調整時段。',
+            ]);
+        }
         $provided = array_map(static fn (array $slot) => [
             'weekday' => $slot['day'], 'time' => $slot['start_time'], 'duration_minutes' => $slot['duration_minutes'],
         ], $requested);

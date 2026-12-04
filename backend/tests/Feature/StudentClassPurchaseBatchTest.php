@@ -144,10 +144,15 @@ class StudentClassPurchaseBatchTest extends TestCase
             'day_time_slots' => [['day' => 3, 'start_time' => '14:30', 'duration_minutes' => 45]]];
         $base = "/api/v1/student-classes/{$source->ID}";
         $courses = StudentClass::count();
-        $this->withToken($token)->postJson("$base/renewal-preview", ['mode' => 'purchase_batch'] + $payload)
-            ->assertUnprocessable()->assertJsonFragment(['code' => 'renewal_slot_conflict']);
-        $this->withToken($token)->postJson("$base/purchase-batch", $payload)->assertConflict();
-        $this->assertSame($courses, StudentClass::count());
+        foreach ([false, true] as $settled) {
+            if ($settled) {
+                $source->update(['Stop' => 1, 'Paid' => 1, 'RemainingSessions' => 0]);
+            }
+            $this->withToken($token)->postJson("$base/renewal-preview", ['mode' => 'purchase_batch'] + $payload)
+                ->assertUnprocessable()->assertJsonFragment(['code' => 'renewal_slot_conflict']);
+            $this->withToken($token)->postJson("$base/purchase-batch", $payload)->assertConflict();
+            $this->assertSame($courses, StudentClass::count());
+        }
     }
 
     public function test_explicit_price_applies_only_to_the_new_standalone_batch(): void
