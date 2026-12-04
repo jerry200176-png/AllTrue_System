@@ -56,7 +56,7 @@ function recordsPayload() {
   };
 }
 
-async function openLearning(page, viewport, role = 'teacher', mode = 'normal', records = recordsPayload()) {
+async function openLearning(page, viewport, role = 'teacher', mode = 'normal', records = recordsPayload(), setup = async () => {}) {
   await page.setViewportSize({ width: viewport.width, height: viewport.height });
   await page.route('**/api/v1/**', async (route) => {
     const request = route.request();
@@ -77,6 +77,7 @@ async function openLearning(page, viewport, role = 'teacher', mode = 'normal', r
     return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data: [] }) });
   });
 
+  await setup();
   await page.goto(`/pilot-mount.html?page=learning&role=${role}&mode=preview`);
   await expect(page.locator('html')).toHaveAttribute('data-pilot-ready', '1');
   if (mode === 'normal') {
@@ -84,6 +85,80 @@ async function openLearning(page, viewport, role = 'teacher', mode = 'normal', r
   } else {
     await expect(page.locator('.lr-table-card')).toBeVisible({ timeout: 15_000 });
   }
+}
+
+for (const viewport of [{ width: 390, height: 844 }, { width: 402, height: 874 }]) {
+  test(`director can select the scope of a teacher change in portrait @${viewport.width}`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
+    const records = recordsPayload();
+    const student = 'SyntheticStudent'.repeat(6);
+    records.data[1].student_name = student;
+    records.data[1].TeacherID = 701;
+    const writes = [];
+    let listAttempts = 0;
+    await openLearning(page, viewport, 'director', 'normal', records, async () => {
+      await page.route('**/api/v1/teachers?**', route => {
+        listAttempts++;
+        if (viewport.width === 390 && listAttempts === 1) return route.fulfill({ status: 503, json: {} });
+        return route.fulfill({ json: { data: [
+          { id: 701, branch_id: 1, username: '原授課老師' },
+          { id: 702, branch_id: 1, username: '合成新老師' },
+          { id: 703, branch_id: 2, username: '其他分校老師' },
+        ] } });
+      });
+      await page.route('**/api/v1/learning-records/502/teacher', route => {
+        expect(route.request().method()).toBe('PATCH');
+        writes.push(route.request().postDataJSON());
+        if (writes.length === 1) return route.fulfill({ status: 422, json: { message: '合成錯誤，請重試' } });
+        return route.fulfill({ json: { ok: true } });
+      });
+    });
+    const trigger = page.getByRole('button', { name: '換老師', exact: true });
+    expect(await trigger.evaluate(element => element.offsetHeight)).toBeGreaterThanOrEqual(44);
+    await trigger.click();
+    const dialog = page.getByRole('dialog', { name: '更換授課老師' });
+    const close = dialog.getByRole('button', { name: '關閉更換授課老師' });
+    const teacher = dialog.getByRole('textbox', { name: '新老師' });
+    const reason = dialog.getByRole('textbox', { name: '調整原因' });
+    const allLessons = dialog.getByRole('checkbox', { name: /影響後續所有堂次/ });
+    const save = dialog.getByRole('button', { name: '確認更換老師' });
+    await expect(close).toBeFocused();
+    await expect(allLessons).not.toBeChecked();
+    await expect(teacher).toHaveAttribute('placeholder', '搜尋並選擇老師…');
+    await expect(dialog.getByText(student, { exact: true })).toBeVisible();
+    for (const control of [close, teacher, reason, save]) {
+      expect(await control.evaluate(element => element.offsetHeight)).toBeGreaterThanOrEqual(44);
+    }
+    if (viewport.width === 390) {
+      await expect(save).toBeDisabled();
+      await dialog.getByRole('button', { name: '重新載入老師清單' }).click();
+    }
+    await teacher.click();
+    await expect(dialog.getByText('合成新老師', { exact: true })).toBeVisible();
+    await expect(dialog.getByText('其他分校老師', { exact: true })).toHaveCount(0);
+    await teacher.fill('新老師');
+    const option = dialog.getByText('合成新老師', { exact: true });
+    await expect(option).toBeVisible();
+    if (viewport.width === 390) await teacher.press('Enter');
+    else await option.click();
+    await expect(teacher).toHaveAttribute('placeholder', '合成新老師');
+    await reason.fill('合成原因');
+    await expect(dialog).toHaveCSS('overflow-y', 'auto');
+    expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+    expect(writes).toEqual([]);
+    await save.click();
+    await expect(dialog.getByRole('alert')).toContainText('合成錯誤，請重試');
+    await expect(reason).toHaveValue('合成原因');
+    await allLessons.check();
+    await save.click();
+    await expect(dialog).toHaveCount(0);
+    await expect(trigger).toBeFocused();
+    expect(writes).toEqual([
+      { TeacherID: 702, reason: '合成原因', update_class: false },
+      { TeacherID: 702, reason: '合成原因', update_class: true },
+    ]);
+  });
 }
 
 for (const viewport of viewports) {
