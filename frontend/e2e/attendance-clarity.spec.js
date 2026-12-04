@@ -189,6 +189,42 @@ test.describe('Attendance clarity — real Director workflow', () => {
     await expect(input).toHaveAttribute('placeholder', '測試學生8（學生）');
   });
 
+  for (const [width, height] of [[390, 844], [402, 874]]) {
+    test(`teacher daily summary shows the selected day's people and readable names @${width}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
+      await installAttendanceMocks(page, 'empty');
+      const name = 'AlexandraMontgomery'.repeat(4);
+      await page.route('**/api/v1/teacher-attendance?**', route => {
+        const date = new URL(route.request().url()).searchParams.get('date');
+        const days = [
+          { teacher_id: 21, teacher_name: name, sign_in: '09:00', status: 'admin' },
+          { teacher_id: 22, teacher_name: '歐陽美玲', sign_in: '10:05', status: 'admin' },
+          { teacher_id: 23, teacher_name: '甲老師', sign_in: null, status: 'missed' },
+          { teacher_id: 24, teacher_name: '乙老師', sign_in: null, anomaly: true, note: '只刷一次 18:35', status: 'admin' },
+        ];
+        const data = [[21, '09:00'], [22, '10:05'], [21, '15:00'], [24, '18:35']].map(([teacher_id, time], i) => ({
+          id: 90 + i, teacher_id, sign_in_dt: date + ' ' + time + ':00',
+        }));
+        return route.fulfill({ json: { days, data } });
+      });
+      await page.goto('/pilot-mount.html?page=attendance');
+      await page.getByRole('tab', { name: '老師打卡' }).click();
+      const history = page.locator('[data-guide="teacher-punch-history"]');
+      await history.locator('summary').click();
+      await history.getByLabel('查詢老師打卡日期').fill('2026-09-08');
+      const summary = page.locator('details').filter({ has: page.locator('summary').filter({ hasText: '查看2026-09-08打卡摘要' }) });
+      await summary.locator('summary').click();
+      await expect(summary.locator('summary')).toContainText('到班 3 · 行政出勤 3 · 缺卡 1');
+      const list = summary.getByRole('list', { name: '行政出勤名單' });
+      const row = list.getByRole('listitem').filter({ hasText: name });
+      await expect(row).toContainText('09:00');
+      await expect(list.getByRole('listitem').filter({ hasText: '乙老師' })).toContainText('只刷一次 18:35');
+      expect(await row.evaluate(el => [...el.children].every(child => child.scrollWidth <= child.clientWidth + 1 && child.getBoundingClientRect().right <= innerWidth))).toBe(true);
+      expect((await new AxeBuilder({ page }).include('details:has([aria-label="行政出勤名單"])').analyze()).violations).toEqual([]);
+    });
+  }
+
   for (const [width, height] of [[390, 844], [402, 874], [1280, 900]]) {
     test(`director can complete manual registration without rotating @${width}`, async ({ page }) => {
       await page.setViewportSize({ width, height });
@@ -529,7 +565,104 @@ test.describe('Attendance clarity — real Director workflow', () => {
     });
   }
 
+  for (const [width, height] of [[390, 844], [402, 874]]) {
+    test(`teacher attendance summary waits for a verified queue before offering evaluation @${width}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
+      const diagnostics = await installAttendanceMocks(page, 'empty');
+      let response = 'error';
+      let release;
+      const held = new Promise(resolve => { release = resolve; });
+      await page.route('**/api/v1/class-sessions?**', async route => {
+        if (response === 'error') {
+          await held;
+          return route.fulfill({ status: 503, json: {} });
+        }
+        if (response === 'invalid') return route.fulfill({ json: {} });
+        const data = response === 'incomplete' ? [{ status: 'scheduled' }] : sessionsFor(response);
+        return route.fulfill({ json: { data } });
+      });
+      await page.goto('/pilot-mount.html?page=attendance&role=teacher');
+      const summary = page.getByRole('region', { name: '先完成今日點名' });
+      const evaluate = summary.getByRole('button', { name: '填寫課堂評量' });
+      const retry = summary.getByRole('button', { name: '重新載入待點名堂次' });
+      await expect(summary.getByRole('status')).toContainText('正在整理');
+      await expect(evaluate).toHaveCount(0);
+      release();
+      await expect(summary.getByRole('alert')).toContainText('HTTP 503');
+      await expect(page.getByText('今日待點名堂次已全部完成')).toHaveCount(0);
+      response = 'invalid';
+      await retry.click();
+      await expect(summary.getByRole('alert')).toContainText('載入待點名堂次失敗，請重新整理');
+      await expect(evaluate).toHaveCount(0);
+      response = 'incomplete';
+      await retry.click();
+      await expect(summary.getByRole('alert')).toContainText('資料不完整');
+      await expect(evaluate).toHaveCount(0);
+      await expect(page.getByText('今日待點名堂次已全部完成')).toHaveCount(0);
+      response = 'dense';
+      await retry.click();
+      const start = summary.getByRole('button', { name: '開始點名' });
+      await expect(start).toBeInViewport({ ratio: 1 });
+      await start.click();
+      await expect(page.locator('[data-guide="attendance-pending-list"]')).toBeFocused();
+      response = 'empty';
+      await page.getByRole('button', { name: '重新整理', exact: true }).click();
+      await expect(evaluate).toBeVisible();
+      expect(diagnostics.mutations).toEqual([]);
+    });
+  }
+
+  test('ambiguous teacher punch opens history without choosing a record', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const diagnostics = await installAttendanceMocks(page, 'empty');
+    const record = { teacher_id: 77, teacher_name: '測試老師', sign_in_dt: '2026-09-14 09:05:00' };
+    await page.route('**/api/v1/teacher-attendance?**', route => route.fulfill({ json: {
+      data: [{ ...record, id: 91 }, { ...record, id: 92, sign_in_dt: '2026-09-14 09:05:45' }],
+      days: [{ ...record, status: 'late', late_minutes: 5, sign_in: '09:05' }], total: 2,
+    } }));
+    await page.goto('/pilot-mount.html?page=attendance');
+    await page.getByRole('tab', { name: '老師打卡' }).click();
+    const section = page.getByRole('region', { name: /課表異常待處理/ });
+    await expect(section.getByRole('button', { name: '補卡' })).toHaveCount(0);
+    await section.getByRole('button', { name: '查看紀錄' }).click();
+    const history = page.locator('[data-guide="teacher-punch-history"]');
+    await expect(history.locator('summary')).toBeFocused();
+    await expect(history.getByRole('button', { name: '補卡' })).toHaveCount(2);
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    expect(diagnostics.mutations).toEqual([]);
+  });
+
   for (const [width, height] of [[390, 844], [402, 874], [1280, 900]]) {
+    test(`teacher punch follow-up keeps its first action reachable and distinguishes a failed lookup @${width}`, async ({ page }) => {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 874 });
+      await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
+      const diagnostics = await installAttendanceMocks(page, 'empty');
+      const record = { id: 91, teacher_id: 77, teacher_name: 'InternationalTeacher'.repeat(4), sign_in_dt: '2026-09-14 09:05:00' };
+      let available = false;
+      await page.route('**/api/v1/teacher-attendance?**', route => route.fulfill(available
+        ? { json: { data: [{ ...record, id: 92, sign_in_dt: '2026-09-14 14:00:00' }, record], days: [{ ...record, status: 'late', late_minutes: 5, first_class: '09:00', sign_in: '09:05' }] } }
+        : { status: 503, json: {} }));
+      await page.route('**/api/v1/teacher-attendance/unclosed?**', route => route.fulfill({ json: { data: [record] } }));
+      await page.goto('/pilot-mount.html?page=attendance');
+      await page.getByRole('tab', { name: '老師打卡' }).click();
+      const anomalies = page.getByRole('region', { name: /課表異常待處理/ });
+      await expect(anomalies.getByRole('alert')).toBeVisible();
+      await expect(anomalies.getByText('今日無課表異常')).toHaveCount(0);
+      await expect(page.getByRole('region', { name: /需要補卡的未簽退/ }).getByRole('button', { name: '補卡' })).toBeVisible();
+      available = true;
+      await anomalies.getByRole('button', { name: '重新載入' }).click();
+      const action = anomalies.getByRole('button', { name: '補卡' });
+      await expect(action).toBeInViewport({ ratio: 1 });
+      await expect(anomalies.getByText('遲到 5 分')).toBeVisible();
+      expect((await action.boundingBox()).height).toBeGreaterThanOrEqual(44);
+      expect(await anomalies.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+      await action.click();
+      const dialog = page.getByRole('dialog', { name: '補卡', exact: true });
+      await expect(dialog.getByLabel('新簽到時間', { exact: false })).toHaveValue('2026-09-14T09:05');
+      expect(diagnostics.mutations).toEqual([]);
+    });
+
     test(`teacher punch history supports portrait review and exports @${width}`, async ({ page }) => {
       await page.setViewportSize({ width, height });
       const size = width < 768 ? 'large' : 'standard';
@@ -827,9 +960,9 @@ test.describe('Attendance clarity — real Director workflow', () => {
       status: 200, contentType: 'application/json', body: JSON.stringify({ success_count: 5, fail_count: 0, results: [] }),
     }));
     await page.locator('.att-batch-bar input[type="checkbox"]').check();
-    await page.locator('.att-batch-bar button.at-submit').click();
+    await page.locator('.att-batch-bar button').click();
     await expect(page.getByText('批次完成：5 成功')).toBeVisible();
-    await expect(page.locator('.att-batch-bar button.at-submit')).toBeVisible();
+    await expect(page.locator('.att-batch-bar button')).toBeVisible();
     await expect(page.getByText('批次完成：5 成功')).toBeVisible();
   });
 
@@ -863,6 +996,62 @@ test.describe('Attendance clarity — real Director workflow', () => {
       await expectNoOverflow(page);
     });
   }
+
+  test('batch retry submits only the remaining selected session', async ({ page }) => {
+    await installAttendanceMocks(page, 'dense');
+    const sessions = sessionsFor('dense').slice(0, 2);
+    const batches = [];
+    await page.route('**/api/v1/class-sessions?**', route => route.fulfill({ json: {
+      data: sessions.slice(batches.length),
+    } }));
+    await page.route('**/api/v1/attendance/batch-mark', route => {
+      const items = route.request().postDataJSON().items;
+      batches.push(items.map(item => item.ClassSessionID));
+      return route.fulfill({ json: {
+        success_count: 1, fail_count: items.length - 1,
+        results: items.map((item, i) => ({ class_session_id: item.ClassSessionID, success: !i })),
+      } });
+    });
+    await page.setViewportSize({ width: 402, height: 874 });
+    await page.goto('/pilot-mount.html?page=attendance&role=director');
+    await page.getByRole('checkbox', { name: '全選', exact: true }).check();
+    const mobile = page.locator('.att-sticky-batch').getByRole('button');
+    await mobile.click();
+    await expect(mobile).toHaveText('未完成');
+    await expect(page.locator('.att-sticky-batch')).toContainText('已選 1 堂');
+    await mobile.click();
+    await expect(mobile).toHaveCount(0);
+    expect(batches).toEqual([[9200, 9201], [9201]]);
+  });
+
+  test('newly selected session keeps its action after an earlier batch completes', async ({ page }) => {
+    await installAttendanceMocks(page, 'dense');
+    const sessions = sessionsFor('dense').slice(0, 2);
+    const batches = [];
+    let release;
+    const held = new Promise(resolve => { release = resolve; });
+    await page.route('**/api/v1/class-sessions?**', route => route.fulfill({ json: {
+      data: batches.length ? sessions.slice(1) : sessions,
+    } }));
+    await page.route('**/api/v1/attendance/batch-mark', async route => {
+      batches.push(route.request().postDataJSON().items.map(item => item.ClassSessionID));
+      await held;
+      await route.fulfill({ json: { success_count: 1, fail_count: 0, results: [] } });
+    });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('/pilot-mount.html?page=attendance&role=director');
+    const rows = page.getByRole('checkbox', { name: /的點名堂次/ });
+    await rows.first().check();
+    const mobile = page.locator('.att-sticky-batch').getByRole('button');
+    await mobile.click();
+    await expect(mobile).toBeDisabled();
+    await rows.nth(1).check();
+    release();
+    await expect(rows).toHaveCount(1);
+    await expect(mobile).toHaveText('全部到班');
+    await expect(mobile).toBeFocused();
+    expect(batches).toEqual([[9200]]);
+  });
 
   for (const returnToFirst of [false, true]) {
     test(`late batch response preserves the current campus after switching (return=${returnToFirst})`, async ({ page }) => {
@@ -923,16 +1112,22 @@ test.describe('Attendance clarity — real Director workflow', () => {
     const selectAll = page.locator('.att-batch-bar input[type="checkbox"]');
     await selectAll.check();
     await expect(page.locator('.att-batch-bar')).toContainText('已選 5 堂');
-    const barButton = page.locator('.att-batch-bar button.at-submit');
-    const stickyButton = page.locator('.att-sticky-batch button.at-submit');
+    const barButton = page.locator('.att-batch-bar button');
+    const stickyButton = page.locator('.att-sticky-batch button');
     await barButton.click();
     await expect(barButton).toHaveAttribute('aria-busy', 'true');
-    await stickyButton.click();
+    await expect(stickyButton).toBeDisabled();
     await expect(stickyButton).toHaveAttribute('aria-busy', 'true');
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await expect(stickyButton).toBeHidden();
+    await page.setViewportSize({ width: 402, height: 874 });
+    await expect(stickyButton).toBeVisible();
+    // Deliver the competing click directly, even though the accessible control is disabled.
+    await stickyButton.dispatchEvent('click');
     expect(batches).toHaveLength(1);
     expect(batches[0].items).toHaveLength(5);
     release();
-    await expect(page.locator('.att-batch-bar button.at-submit')).not.toHaveAttribute('aria-busy', 'true');
+    await expect(page.locator('.att-batch-bar button')).not.toHaveAttribute('aria-busy', 'true');
     expect(batches).toHaveLength(1);
     expect(diagnostics.consoleErrors).toEqual([]);
   });

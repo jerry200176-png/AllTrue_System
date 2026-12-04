@@ -167,6 +167,7 @@ export function classifyAttendanceSessionRows(rows = []) {
   const totalBest = new Map();
   const pendingBest = new Map();
   const statusBest = new Map();
+  let incomplete = false;
 
   for (const row of rows) {
     const status = String(row?.status || row?.Status || '').toLowerCase();
@@ -178,11 +179,12 @@ export function classifyAttendanceSessionRows(rows = []) {
 
   for (const row of rows) {
     const normalized = normalizeSessionRow(row);
-    if (!(normalized.class_session_id > 0 && normalized.student_id > 0 && normalized.student_class_id > 0)) {
+    const key = studentSlotKey(normalized);
+    if (!key || !(normalized.class_session_id > 0 && normalized.student_id > 0 && normalized.student_class_id > 0)) {
+      if (!normalized.status || normalized.status === 'scheduled') incomplete = true;
       continue;
     }
-    const key = studentSlotKey(normalized);
-    if (!key) continue;
+    if (!normalized.status) incomplete = true;
     if (normalized.status === 'scheduled') {
       keepPreferredSlot(pendingBest, key, normalized);
       continue;
@@ -196,6 +198,7 @@ export function classifyAttendanceSessionRows(rows = []) {
 
   const byStart = (a, b) => (a.start_time || '').localeCompare(b.start_time || '');
   return {
+    incomplete,
     totalCount: totalBest.size,
     pending: [...pendingBest.values()].sort(byStart),
     statusRows: [...statusBest.values()].sort(byStart),

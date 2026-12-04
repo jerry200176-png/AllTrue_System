@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-04-teacher-daily-punch-summary
+    published_at: "2026-12-04"
+    audiences:
+      - director
+    importance: digest
+    title: 老師打卡摘要依日期顯示到班人數
+    summary: 同一位老師當天多次打卡，到班人數只計一次。
+    items:
+      - category: improved
+        text: 查詢過去日期時，摘要會顯示所選日期。行政出勤名單可在手機直向查看完整姓名與簽到時間。
+    source_refs:
+      - "changelog:2026-12-04:teacher-daily-punch-summary"

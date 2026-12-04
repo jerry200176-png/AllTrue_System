@@ -590,6 +590,34 @@ const PAGES = [
     },
   },
   {
+    key: 'teacher-daily-punch-summary',
+    url: '/pilot-mount.html?page=attendance',
+    names: ['歐陽美玲'],
+    rows: [],
+    touch: ['details:has([aria-label="行政出勤名單"]) summary'],
+    mock: async page => {
+      await installApiMocks(page, 'normal', 'attendance');
+      await page.route('**/api/v1/teacher-attendance?**', route => route.fulfill({ json: {
+        data: [], days: [
+          { teacher_id: 21, teacher_name: 'AlexandraMontgomery'.repeat(4), sign_in: '09:00', status: 'admin' },
+          { teacher_id: 22, teacher_name: '歐陽美玲', sign_in: '10:05', status: 'admin' },
+        ],
+      } }));
+    },
+    setup: async page => {
+      await page.getByRole('tab', { name: '老師打卡' }).click();
+      await page.locator('summary').filter({ hasText: '打卡摘要' }).click();
+    },
+    extra: {
+      run: () => {
+        const list = document.querySelector('[aria-label="行政出勤名單"]');
+        return [...list.querySelectorAll('li span')].every(cell =>
+          cell.scrollWidth <= cell.clientWidth + 1 && cell.getBoundingClientRect().right <= list.getBoundingClientRect().right + 1);
+      },
+      assert: fits => expect(fits, 'names and sign-in times fit inside the list').toBe(true),
+    },
+  },
+  {
     key: 'attendance-workspace-header',
     url: '/pilot-mount.html?page=attendance',
     names: ['出缺勤管理'],
