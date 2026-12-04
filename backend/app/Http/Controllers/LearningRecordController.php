@@ -1782,6 +1782,14 @@ class LearningRecordController extends Controller
         $syncCampusIds = !empty($campusIds) ? array_values(array_unique(array_map('intval', $campusIds))) : [];
 
         $response = DB::transaction(function () use ($records, $reviewerId, &$approved) {
+            // Same guard as approve(): current rows under lock, before any write. An evaluation voided since the
+            // selection (the lesson's attendance was taken back) fails the whole batch closed.
+            if (LearningRecord::whereIn('id', $records->pluck('id'))->lockForUpdate()->get()->contains(fn ($row) => $row->VoidedAt !== null)) {
+                return response()->json([
+                    'message' => '部分勾選資料已不存在、無權限或不可核准，未執行任何變更。請重新整理後再試。',
+                    'requested' => $records->count(), 'eligible' => 0, 'approved' => 0,
+                ], 422);
+            }
             foreach ($records as $learningRecord) {
                 $learningRecord->Status = 'approved';
                 $learningRecord->ApprovedBy = $reviewerId;
