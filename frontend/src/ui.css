@@ -62,6 +62,8 @@
 @source "./components/SchoolExamPeriodsPanel.vue";
 @source "./components/SchoolMergePanel.vue";
 @source "./components/learning-records/LessonPlanUnits.vue";
+@source "./components/learning-records/LearningRecordExportModal.vue";
+@source "./pages/LearningRecordsPage.vue";
 @source "./components/motion/NumberTicker.vue";
 @source "./components/motion/TextReveal.vue";
 @source "./pages/ExamGradesPage.vue";
