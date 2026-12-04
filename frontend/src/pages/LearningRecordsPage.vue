@@ -1,37 +1,30 @@
 <template>
   <div :class="['lr-page', 'at-page', { 'lr-page--teacher': isTeacher }]">
-    <!-- Page Header -->
-    <AtPageHeader
+    <PageHeader
       :title="pageMode === 'parent_messages' ? (isTeacher ? '家長回覆' : '家長留言') : (isTeacher ? '評量待辦' : '學習評量表')"
-      :description="pageMode === 'parent_messages' ? (isTeacher ? '先看新留言與尚未回覆；範圍為我的所有分校' : '查看範圍：目前分校（可改）') : (isTeacher ? '先處理未填與需修改；完整評量需要時再展開' : '先處理待審與需修改的評量；已核准僅供查閱')"
-      icon="assignment"
+      :context="pageMode === 'parent_messages' ? (isTeacher ? '先看新留言與尚未回覆；範圍為我的所有分校' : '查看範圍：目前分校（可改）') : (isTeacher ? '先處理未填與需修改；完整評量需要時再展開' : '先處理待審與需修改的評量；已核准僅供查閱')"
       data-guide="learning-header"
     >
-      <template #actions>
-        <AtButton
-          v-if="pageMode !== 'parent_messages'"
-          variant="secondary"
-          shape="rect"
-          icon="refresh"
-          :loading="recordsPagination.loading"
+      <template v-if="pageMode !== 'parent_messages'" #actions>
+        <Button
+          type="button"
+          variant="outline"
+          :class="control.pageIcon"
+          aria-label="重新整理"
+          title="重新整理"
+          :disabled="recordsPagination.loading"
+          :aria-busy="recordsPagination.loading || undefined"
           @click="fetchRecords"
         >
-          重新整理
-        </AtButton>
-        <AtButton
-          v-if="isTeacher && pageMode !== 'parent_messages'"
-          variant="ghost"
-          shape="rect"
-          icon="drafts"
-          class="lr-draft-list-btn"
-          @click="openDraftPanel"
-        >
-          草稿<span v-if="draftList.length > 0" class="lr-draft-badge">{{ draftList.length }}</span>
-        </AtButton>
-        <AtButton v-if="pageMode !== 'parent_messages'" variant="ghost" shape="rect" icon="download" @click="openExportModal">匯出評量圖</AtButton>
-        <AtButton v-if="isTeacher && pageMode !== 'parent_messages'" variant="primary" shape="rect" icon="edit_note" @click="focusTeacherSchedule">從課表填寫</AtButton>
+          <RefreshCw aria-hidden="true" :class="{ 'tw:motion-safe:animate-spin': recordsPagination.loading }" />
+        </Button>
+        <Button v-if="isTeacher" type="button" variant="outline" :class="control.page" @click="openDraftPanel">
+          草稿<span v-if="draftList.length > 0" class="tw:tabular-nums">（{{ draftList.length }}）</span>
+        </Button>
+        <Button type="button" variant="outline" :class="control.page" @click="openExportModal">匯出評量圖</Button>
+        <Button v-if="isTeacher" type="button" :class="control.page" @click="focusTeacherSchedule">從課表填寫</Button>
       </template>
-    </AtPageHeader>
+    </PageHeader>
     <p v-if="targetRecordUnavailable" role="alert" class="lr-field-hint">
       無法開啟所選評量。請回教學工作台重新整理，再選一次。
     </p>
@@ -291,7 +284,7 @@
     </div>
 
     <!-- ===== TEACHER: Week Schedule Widget ===== -->
-    <div v-if="isTeacher && pageMode === 'records'" class="teacher-schedule card" data-guide="learning-teacher-schedule">
+    <div v-if="isTeacher && pageMode === 'records'" class="teacher-schedule card tw:scroll-mt-4" tabindex="-1" data-guide="learning-teacher-schedule">
       <div class="ts-header">
         <h3>課表</h3>
         <div class="ts-tabs ts-tabs--ios" role="group" aria-label="課表檢視">
@@ -317,7 +310,7 @@
 
       <!-- Today view -->
       <div v-if="scheduleView === 'today'" class="ts-today">
-        <div v-if="todayEvents.length === 0" class="ts-empty enterprise-empty">今日無排課</div>
+        <div v-if="todayEvents.length === 0" class="tw:px-4 tw:py-6 tw:text-center tw:text-tpl-caption tw:text-tpl-secondary" role="status">今日無排課</div>
         <div
           v-for="ev in todayEvents"
           :key="ev.key"
@@ -1422,7 +1415,7 @@
             <span class="material-symbols-outlined" style="font-size:20px;vertical-align:-4px;margin-right:4px">drafts</span>
             未完成草稿
           </h3>
-          <button type="button" class="lr-modal-close" @click="closeDraftPanel">&times;</button>
+          <button type="button" class="lr-modal-close" aria-label="關閉草稿" @click="closeDraftPanel">&times;</button>
         </div>
         <div class="lr-draft-panel-body">
           <div v-if="draftList.length === 0" class="lr-draft-empty">
@@ -1531,14 +1524,14 @@ import { isDirectorRole as roleIsDirector } from '../lib/roleCapabilities.js';
 import { supabase } from '../supabase';
 import LearningRecordExportModal from '../components/learning-records/LearningRecordExportModal.vue';
 import SearchableSelect from '../components/SearchableSelect.vue';
-import { FilterChip } from '../components/ui/page';
+import { RefreshCw } from 'lucide-vue-next';
+import { FilterChip, PageHeader, control } from '../components/ui/page';
 import { Button } from '../components/ui/button';
 import AtEmpty from '../components/design-system/AtEmpty.vue';
 import AtButton from '../components/design-system/AtButton.vue';
 import AtSelectAll from '../components/design-system/AtSelectAll.vue';
 import AtDisclosureCard from '../components/design-system/AtDisclosureCard.vue';
 import AtDialog from '../components/design-system/AtDialog.vue';
-import AtPageHeader from '../components/design-system/AtPageHeader.vue';
 import AtTabs from '../components/design-system/AtTabs.vue';
 import FeedbackInlinePreview from '../components/learning-records/FeedbackInlinePreview.vue';
 import LearningRecordPreview from '../components/learning-records/LearningRecordPreview.vue';
@@ -3958,7 +3951,9 @@ const downloadSingleRecord = async () => {
 const focusTeacherSchedule = () => {
   const scheduleEl = document.querySelector('[data-guide="learning-teacher-schedule"]');
   if (!scheduleEl) return;
-  scheduleEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  scheduleEl.focus({ preventScroll: true });
+  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  scheduleEl.scrollIntoView({ behavior: reduceMotion ? 'instant' : 'smooth', block: 'start' });
 };
 
 const switchToTeacherLogin = async () => {
@@ -5067,18 +5062,6 @@ watch([reviewTab, resolvedDefaultWindowStart], ([rt, win], [prt, pwin]) => {
 </script>
 
 <style scoped>
-/* ── Page Layout ── */
-.lr-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  flex-wrap: wrap;
-  gap: 12px;
-}
-
-.lr-header button {
-  white-space: nowrap;
-}
 
 /* ── Review / Filter Tabs ── */
 
@@ -5447,11 +5430,6 @@ watch([reviewTab, resolvedDefaultWindowStart], ([rt, win], [prt, pwin]) => {
   line-height: 1;
 }
 
-.ts-empty {
-  color: var(--text-light);
-  font-size: 13px;
-  padding: 8px 0;
-}
 
 .lr-readonly-field {
   width: 100%;
@@ -7622,12 +7600,6 @@ tr.lr-row-unread { background: var(--ds-warning-wash); }
     max-height: 100dvh;
     border-radius: 0;
   }
-  .lr-header {
-    flex-direction: column;
-  }
-  .lr-header button {
-    width: 100%;
-  }
   .ts-week {
     grid-template-columns: repeat(4, 1fr);
   }
@@ -7652,26 +7624,9 @@ tr.lr-row-unread { background: var(--ds-warning-wash); }
     padding: 0;
   }
 
-  .lr-header {
-    flex-direction: column;
-    gap: 8px;
-  }
 
-  .lr-header h2 {
-    font-size: 1.1rem;
-  }
 
-  .lr-header > div:last-child {
-    display: flex;
-    gap: 8px;
-    width: 100%;
-  }
 
-  .lr-header button {
-    flex: 1;
-    padding: 10px;
-    font-size: 13px;
-  }
 
   .lr-filters-grid {
     grid-template-columns: 1fr;
@@ -8015,26 +7970,6 @@ tr.lr-row-unread { background: var(--ds-warning-wash); }
   padding: 8px 28px;
 }
 
-/* ── Draft List Button (header) ── */
-.lr-draft-list-btn {
-  position: relative;
-}
-.lr-draft-badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 18px;
-  height: 18px;
-  border-radius: 9px;
-  background: var(--ds-warning);
-  color: var(--ds-canvas);
-  font-size: 11px;
-  font-weight: 600;
-  padding: 0 5px;
-  margin-left: 4px;
-  line-height: 1;
-}
-
 /* ── Draft Panel Modal ── */
 .lr-draft-panel {
   max-height: 80vh;
@@ -8164,9 +8099,6 @@ tr.lr-row-unread { background: var(--ds-warning-wash); }
     width: 44px;
     height: 44px;
   }
-  .lr-draft-list-btn {
-    min-height: 44px;
-  }
 }
 
 /* ─────────────────────────────────────────
@@ -8185,25 +8117,6 @@ tr.lr-row-unread { background: var(--ds-warning-wash); }
   --ios-label-secondary: var(--ds-ink-mute);
   --ios-label-tertiary: var(--ds-hairline);
   --ios-font: -apple-system, 'SF Pro Text', 'Helvetica Neue', system-ui, sans-serif;
-}
-
-/* Page header */
-.lr-page--teacher .lr-header {
-  padding: 4px 0 16px;
-  border-bottom: none;
-}
-.lr-page--teacher .lr-header h2 {
-  font-family: var(--ios-font);
-  font-size: 28px;
-  font-weight: 700;
-  color: var(--ios-label);
-  letter-spacing: -0.5px;
-  margin-bottom: 2px;
-}
-.lr-page--teacher .lr-header .page-desc {
-  font-family: var(--ios-font);
-  font-size: 15px;
-  color: var(--ios-label-secondary);
 }
 
 /* Teacher schedule card */
@@ -8331,13 +8244,7 @@ tr.lr-row-unread { background: var(--ds-warning-wash); }
   color: var(--ios-accent);
   margin-left: auto;
 }
-.lr-page--teacher .ts-empty {
-  padding: 24px 18px;
-  font-family: var(--ios-font);
-  font-size: 15px;
-  color: var(--ios-label-tertiary);
-  text-align: center;
-}
+
 
 /* Week view grid */
 .lr-page--teacher .ts-week {

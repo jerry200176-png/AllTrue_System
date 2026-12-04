@@ -12,9 +12,45 @@ for (const role of ['director', 'teacher']) {
     await openLearningPilot(page, viewports[0], role);
     const queue = page.locator('.lr-review-tabs');
     await expect(queue.getByRole('tab', { selected: true })).toHaveCount(1);
-    const { violations } = await new AxeBuilder({ page }).include('.lr-review-tabs')
-      .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
+    const scan = new AxeBuilder({ page }).include('.lr-review-tabs').include('[data-guide="learning-header"]');
+    if (role === 'teacher') scan.include('.ts-today [role="status"]');
+    const { violations } = await scan.withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
     expect(violations.map(({ id, nodes }) => ({ id, targets: nodes.map(node => node.target) }))).toEqual([]);
+  });
+}
+
+for (const viewport of [{ width: 390, height: 844 }, { width: 402, height: 874 }]) {
+  test(`learning header actions stay reachable in portrait @${viewport.width}`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await openLearningPilot(page, viewport, 'teacher');
+    const header = page.locator('[data-guide="learning-header"]');
+    const refresh = header.getByRole('button', { name: '重新整理' });
+    await expect(refresh).toBeEnabled();
+    const reloaded = page.waitForRequest(request => new URL(request.url()).pathname === '/api/v1/learning-records');
+    await refresh.click();
+    await reloaded;
+    await expect(refresh).toBeEnabled();
+
+    await header.getByRole('button', { name: '草稿' }).click();
+    await expect(page.getByText('目前沒有未完成的草稿')).toBeVisible();
+    await page.getByRole('button', { name: '關閉草稿' }).click();
+    await header.getByRole('button', { name: '匯出評量圖' }).click();
+    const exportDialog = page.locator('.lr-modal-overlay').filter({ hasText: '匯出學習評量圖' });
+    await expect(exportDialog).toBeVisible();
+    await exportDialog.getByRole('button', { name: '關閉' }).click();
+
+    const writeFromSchedule = header.getByRole('button', { name: '從課表填寫' });
+    await expect(writeFromSchedule).toBeInViewport({ ratio: 1 });
+    await writeFromSchedule.focus();
+    await page.keyboard.press('Enter');
+    const schedule = page.locator('[data-guide="learning-teacher-schedule"]');
+    await expect(schedule).toBeFocused();
+    await expect(schedule.getByRole('heading', { name: '課表' })).toBeInViewport();
+    await expect(schedule.getByRole('status')).toHaveText('今日無排課');
+
+    await page.getByRole('tab', { name: '家長回覆' }).click();
+    await expect(header.getByRole('heading', { name: '家長回覆' })).toBeVisible();
+    await expect(header.getByRole('button')).toHaveCount(0);
   });
 }
 

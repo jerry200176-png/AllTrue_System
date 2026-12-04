@@ -564,7 +564,7 @@ const PAGES = [
     url: `/pilot-mount.html?page=learning&role=${role}`,
     names: [role === 'director' ? '已退回' : '需修改'],
     rows: [],
-    touch: ['.lr-review-tabs button'],
+    touch: ['.lr-review-tabs button', '[data-guide="learning-header"] button'],
     mock: page => installApiMocks(page, 'normal', 'learning'),
     setup: async page => {
       const queue = page.locator('.lr-review-tabs');
@@ -572,6 +572,19 @@ const PAGES = [
       await expect(tabs).toHaveCount(role === 'director' ? 5 : 4);
       const size = await page.locator('html').getAttribute('data-text-size');
       const caption = { standard: '15px', medium: '16px', large: '17px' }[size];
+      const header = page.locator('[data-guide="learning-header"]');
+      const heading = header.getByRole('heading', { level: 2 });
+      await expect(heading).toHaveText(role === 'director' ? '學習評量表' : '評量待辦');
+      await expect(heading).toHaveCSS('font-size', { standard: '28px', medium: '31px', large: '34px' }[size]);
+      await expect(header.locator('[data-slot="page-context"]')).toHaveCSS('font-size', caption);
+      const headerButtons = await header.getByRole('button').all();
+      for (const button of headerButtons) {
+        const box = await button.boundingBox();
+        expect(box.width).toBeGreaterThanOrEqual(48);
+        expect(box.height).toBeGreaterThanOrEqual(48);
+        expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize().width + 1);
+      }
+      if (role === 'teacher') await expect(header.getByRole('button', { name: '從課表填寫' })).toBeInViewport({ ratio: 1 });
       for (const button of await queue.getByRole('button').all()) await expect(button).toHaveCSS('font-size', caption);
       await expect(tabs.first()).toHaveCSS('font-size', caption);
       const inaccessible = await queue.locator('button:visible').evaluateAll(items => items.filter(el => {
