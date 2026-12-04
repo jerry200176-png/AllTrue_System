@@ -37,7 +37,7 @@
                 <StatusBadge :tone="teacherRecordTones[r.status] || 'neutral'">{{ r.status === 'late' ? `遲到 ${r.late_minutes} 分` : teacherStatusLabel(r.status) }}</StatusBadge>
               </div>
               <Button v-if="r.record" type="button" variant="outline" :class="control.row" :data-punch-adjust="'anomaly-' + r.record.id" @click="openAdjust(r.record, $event.currentTarget)">補卡</Button>
-              <Button v-else-if="r.sign_in" type="button" variant="outline" :class="control.row" @click="showPunchHistory">查看紀錄</Button>
+              <Button v-else-if="r.sign_in || r.status === 'late'" type="button" variant="outline" :class="control.row" @click="showPunchHistory">查看紀錄</Button>
             </li>
           </ul>
         </div>

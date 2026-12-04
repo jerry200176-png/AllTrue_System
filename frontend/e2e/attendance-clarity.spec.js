@@ -633,6 +633,27 @@ test.describe('Attendance clarity — real Director workflow', () => {
     expect(diagnostics.mutations).toEqual([]);
   });
 
+  test('an automatically closed late punch without a daily sign-in opens the history in portrait', async ({ page }) => {
+    await page.setViewportSize({ width: 402, height: 874 });
+    const diagnostics = await installAttendanceMocks(page, 'empty');
+    const record = { id: 91, teacher_id: 77, teacher_name: '測試老師', sign_in_dt: '2026-09-14 09:05:00',
+      sign_out_dt: '2026-09-14 23:59:00', auto_closed: true };
+    await page.route('**/api/v1/teacher-attendance?**', route => route.fulfill({ json: {
+      data: [record], total: 1,
+      days: [{ teacher_id: 77, teacher_name: '測試老師', status: 'late', late_minutes: 5, sign_in: null, anomaly: true }],
+    } }));
+    await page.goto('/pilot-mount.html?page=attendance');
+    await page.getByRole('tab', { name: '老師打卡' }).click();
+    const section = page.getByRole('region', { name: /課表異常待處理/ });
+    await expect(section).toContainText('遲到 5 分');
+    await expect(section.getByRole('button', { name: '補卡' })).toHaveCount(0);
+    await section.getByRole('button', { name: '查看紀錄' }).click();
+    const history = page.locator('[data-guide="teacher-punch-history"]');
+    await expect(history.locator('summary')).toBeFocused();
+    await expect(history.getByRole('row').filter({ hasText: '測試老師' }).getByRole('button', { name: '補卡' })).toBeVisible();
+    expect(diagnostics.mutations).toEqual([]);
+  });
+
   for (const [width, height] of [[390, 844], [402, 874], [1280, 900]]) {
     test(`teacher punch follow-up keeps its first action reachable and distinguishes a failed lookup @${width}`, async ({ page }) => {
       await page.setViewportSize({ width, height: width === 390 ? 844 : 874 });
