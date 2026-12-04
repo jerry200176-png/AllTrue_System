@@ -322,7 +322,7 @@
                       class="tw:size-11 tw:p-0"
                       :variant="getSessionDiscrepancy(s.class_session_id) ? 'secondary' : 'outline'"
                       type="button"
-                      @click="openReportModalForSession(s)"
+                      @click="openReportModalForSession(s, $event)"
                       :title="getSessionDiscrepancy(s.class_session_id) ? '已回報 — 點此查看' : '回報出入：課表與實際不符？點此回報'"
                       :aria-label="getSessionDiscrepancy(s.class_session_id) ? '已回報，查看出入回報' : '回報出入'"
                     >
@@ -385,7 +385,7 @@
                   :class="control.row"
                   :variant="getSessionDiscrepancy(s.class_session_id) ? 'secondary' : 'outline'"
                   type="button"
-                  @click="openReportModalForSession(s)"
+                  @click="openReportModalForSession(s, $event)"
                 >
                   <Flag aria-hidden="true" />
                   <span>{{ getSessionDiscrepancy(s.class_session_id) ? '已回報' : '回報出入' }}</span>
@@ -902,6 +902,7 @@
   <!-- Schedule-discrepancy report modal -->
   <ReportDiscrepancyModal
     v-if="discrepancyModal.visible"
+    :return-focus="discrepancyModal.trigger"
     :mode="discrepancyModal.mode"
     :branch-id="discrepancyModal.branchId || props.branchId || 0"
     :class-session-id="discrepancyModal.sessionId"
@@ -2746,7 +2747,8 @@ function getSessionDiscrepancy(sessionId) {
   return discrepancyMap.value[Number(sessionId) || 0] || null;
 }
 
-function openReportModalForSession(session) {
+function openReportModalForSession(session, event) {
+  discrepancyModal.trigger = event?.currentTarget;
   const existing = getSessionDiscrepancy(session.class_session_id);
   discrepancyModal.mode = 'session';
   discrepancyModal.sessionId = session.class_session_id;
@@ -2761,7 +2763,8 @@ function openReportModalForSession(session) {
   discrepancyModal.visible = true;
 }
 
-function openReportModalMissing() {
+function openReportModalMissing(event) {
+  discrepancyModal.trigger = event?.currentTarget;
   discrepancyModal.mode = 'missing';
   discrepancyModal.sessionId = null;
   discrepancyModal.sessionContext = null;
@@ -3185,7 +3188,7 @@ watch(() => props.branchId, () => {
   border-radius: 8px;
   background: var(--ds-canvas-soft);
   color: var(--ds-ink-mute);
-  font-size: 13px;
+  font-size: var(--tpl-text-body);
 }
 .att-missing-cta .material-symbols-outlined { font-size: 18px; color: var(--ds-warning); }
 .att-missing-link {
@@ -3193,7 +3196,7 @@ watch(() => props.branchId, () => {
   background: none;
   border: 0;
   color: var(--ds-primary-text);
-  font-size: 13px;
+  font-size: var(--tpl-text-body);
   font-weight: 600;
   cursor: pointer;
   padding: 6px 10px;

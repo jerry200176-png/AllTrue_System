@@ -1,13 +1,17 @@
 <template>
-  <Teleport to="body">
-    <div class="sd-overlay" role="dialog" aria-modal="true" :aria-label="title" @click.self="closeIfAllowed">
-      <div class="sd-sheet" :class="{ 'sd-sheet-readonly': readonly }">
+  <Dialog :open="true" @update:open="!$event && closeIfAllowed()">
+    <DialogContent
+      :show-close-button="false" :aria-describedby="undefined"
+      class="tw:grid-rows-[auto_minmax(0,1fr)_auto] tw:gap-0 tw:max-h-[calc(100dvh-env(safe-area-inset-top)-env(safe-area-inset-bottom)-2rem)] tw:p-0"
+      :class="{ 'sd-sheet-readonly': readonly }"
+      @close-auto-focus="restoreTrigger"
+    >
         <header class="sd-head">
-          <h3 class="sd-title">
+          <DialogTitle class="sd-title tw:text-tpl-list">
             <span class="material-symbols-outlined" aria-hidden="true">{{ readonly ? 'visibility' : 'flag' }}</span>
             {{ title }}
-          </h3>
-          <button class="sd-close" type="button" aria-label="關閉" @click="closeIfAllowed">&times;</button>
+          </DialogTitle>
+          <button class="sd-close" type="button" aria-label="關閉" :disabled="submitting || withdrawing" @click="closeIfAllowed">&times;</button>
         </header>
 
         <div class="sd-body">
@@ -144,8 +148,8 @@
               </div>
             </div>
 
-            <p v-if="errorMsg" class="sd-error" role="alert">{{ errorMsg }}</p>
           </template>
+          <p v-if="errorMsg" class="sd-error" role="alert">{{ errorMsg }}</p>
         </div>
 
         <footer class="sd-foot">
@@ -155,15 +159,16 @@
               class="sd-btn sd-btn-danger"
               type="button"
               :disabled="withdrawing"
-              @click="handleWithdraw"
+              ref="withdrawButton"
+              @click="confirmWithdraw = true"
             >
               <span v-if="withdrawing" class="sd-spinner" aria-hidden="true"></span>
               {{ withdrawing ? '撤銷中…' : '撤銷回報' }}
             </button>
-            <button class="sd-btn sd-btn-primary" type="button" @click="close">我知道了</button>
+            <button class="sd-btn sd-btn-primary" type="button" :disabled="withdrawing" @click="closeIfAllowed">我知道了</button>
           </template>
           <template v-else>
-            <button class="sd-btn sd-btn-ghost" type="button" :disabled="submitting" @click="close">取消</button>
+            <button class="sd-btn sd-btn-ghost" type="button" :disabled="submitting" @click="closeIfAllowed">取消</button>
             <button
               class="sd-btn sd-btn-primary"
               type="button"
@@ -175,18 +180,27 @@
             </button>
           </template>
         </footer>
-      </div>
-    </div>
-  </Teleport>
+    </DialogContent>
+  </Dialog>
+  <ConfirmDialog
+    :open="confirmWithdraw" title="確定撤銷此回報？" description="主任將看不到此筆內容。"
+    confirm-label="撤銷回報" destructive :loading="withdrawing"
+    @update:open="!withdrawing && (confirmWithdraw = $event)"
+    @confirm="handleWithdraw"
+    @close-auto-focus="restoreWithdrawButton"
+  />
 </template>
 
 <script setup>
 import { computed, nextTick, reactive, ref, watch } from 'vue';
+import { Dialog, DialogContent, DialogTitle } from './ui/dialog';
+import ConfirmDialog from './app-overlay/ConfirmDialog.vue';
 import { createDiscrepancy, DISCREPANCY_TYPES, STATUS_LABELS, withdrawDiscrepancy } from '../lib/scheduleDiscrepanciesApi';
 
 const NOTE_MAX = 200;
 
 const props = defineProps({
+  returnFocus: { type: Object, default: null },
   mode: { type: String, default: 'session' },                 // 'session' | 'missing'
   branchId: { type: [Number, String], required: true },
   classSessionId: { type: [Number, String], default: null },  // required when mode==='session'
@@ -221,6 +235,19 @@ const form = reactive({
 
 const submitting = ref(false);
 const withdrawing = ref(false);
+const confirmWithdraw = ref(false);
+const withdrawButton = ref(null);
+
+function restoreTrigger(event) {
+  if (!props.returnFocus?.isConnected) return;
+  event.preventDefault();
+  props.returnFocus.focus({ preventScroll: true });
+}
+
+function restoreWithdrawButton(event) {
+  event.preventDefault();
+  withdrawButton.value?.focus({ preventScroll: true });
+}
 const errorMsg = ref('');
 const correctedError = ref('');
 const correctedInput = ref(null);
@@ -274,8 +301,6 @@ const canWithdraw = computed(() => readonly.value && props.existing?.status === 
 
 async function handleWithdraw() {
   if (!canWithdraw.value || withdrawing.value) return;
-  const confirmed = window.confirm('確定撤銷此回報？主任將看不到此筆內容。');
-  if (!confirmed) return;
   withdrawing.value = true;
   errorMsg.value = '';
   try {
@@ -287,6 +312,7 @@ async function handleWithdraw() {
       : (e?.message || '撤銷失敗，請稍後再試');
   } finally {
     withdrawing.value = false;
+    confirmWithdraw.value = false;
   }
 }
 
@@ -317,7 +343,7 @@ function todayYmd() {
 }
 
 function closeIfAllowed() {
-  if (submitting.value) return;
+  if (submitting.value || withdrawing.value || confirmWithdraw.value) return;
   close();
 }
 
@@ -369,31 +395,6 @@ watch(() => props.existing, () => { errorMsg.value = ''; });
 </script>
 
 <style scoped>
-.sd-overlay {
-  position: fixed;
-  inset: 0;
-  background: rgba(15, 23, 42, 0.6);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 16px;
-  z-index: 10050;
-  animation: sd-fade 150ms ease-out;
-}
-@keyframes sd-fade { from { opacity: 0 } to { opacity: 1 } }
-
-.sd-sheet {
-  background: var(--card-bg, var(--ds-canvas));
-  color: var(--text-primary, var(--ds-ink));
-  width: 100%;
-  max-width: 480px;
-  max-height: calc(100vh - 32px);
-  overflow: auto;
-  border-radius: 12px;
-  box-shadow: 0 24px 48px rgba(15, 23, 42, 0.2);
-  display: flex;
-  flex-direction: column;
-}
 .sd-head {
   display: flex;
   align-items: center;
@@ -403,7 +404,6 @@ watch(() => props.existing, () => { errorMsg.value = ''; });
 }
 .sd-title {
   margin: 0;
-  font-size: 17px;
   font-weight: 700;
   display: flex;
   align-items: center;
@@ -422,15 +422,13 @@ watch(() => props.existing, () => { errorMsg.value = ''; });
   min-height: 44px;
   min-width: 44px;
 }
-.sd-body { padding: 16px 20px; display: flex; flex-direction: column; gap: 16px; }
+.sd-body { min-width: 0; min-height: 0; overflow: auto; overflow-wrap: anywhere; padding: 16px 20px; display: flex; flex-direction: column; gap: 16px; }
 .sd-foot {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
   padding: 12px 20px;
   border-top: 1px solid var(--border-soft, var(--ds-canvas-soft));
-  position: sticky;
-  bottom: 0;
   background: var(--card-bg, var(--ds-canvas));
 }
 
@@ -442,7 +440,7 @@ watch(() => props.existing, () => { errorMsg.value = ''; });
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 6px 16px;
-  font-size: 13px;
+  font-size: var(--tpl-text-caption);
 }
 .sd-context-row { display: flex; gap: 6px; }
 .sd-context-label { color: var(--text-muted, var(--ds-ink-mute)); min-width: 36px; }
@@ -452,18 +450,19 @@ watch(() => props.existing, () => { errorMsg.value = ''; });
 @media (min-width: 480px) { .sd-field-group { grid-template-columns: 1fr 1fr; } .sd-field-half { grid-column: span 1; } .sd-field-group > .sd-field:nth-child(-n+2) { grid-column: 1 / -1 } }
 
 .sd-label {
-  font-size: 13px;
+  font-size: var(--tpl-text-caption);
   font-weight: 600;
   color: var(--text-primary, var(--ds-ink));
 }
 .sd-required { color: var(--danger, var(--ds-danger)); margin-left: 2px; }
 
 .sd-input, .sd-textarea {
+  min-width: 0;
   width: 100%;
   border: 1px solid var(--border, var(--ds-canvas-soft));
   border-radius: 8px;
   padding: 10px 12px;
-  font-size: 14px;
+  font-size: var(--tpl-text-body);
   background: var(--input-bg, var(--ds-canvas));
   color: inherit;
   min-height: 44px;
@@ -496,18 +495,18 @@ watch(() => props.existing, () => { errorMsg.value = ''; });
   background: var(--warning-soft, var(--ds-warning-wash));
 }
 .sd-radio-card input { margin-top: 2px; width: 18px; height: 18px; accent-color: var(--warning, var(--ds-warning)); }
-.sd-radio-label { font-weight: 600; font-size: 14px; }
-.sd-radio-hint { font-size: 12px; color: var(--text-muted, var(--ds-ink-mute)); margin-top: 2px; }
+.sd-radio-label { font-weight: 600; font-size: var(--tpl-text-body); }
+.sd-radio-hint { font-size: var(--tpl-text-caption); color: var(--text-muted, var(--ds-ink-mute)); margin-top: 2px; }
 
 .sd-counter {
-  font-size: 12px;
+  font-size: var(--tpl-text-caption);
   color: var(--text-muted, var(--ds-ink-mute));
   align-self: flex-end;
 }
 
 /* PRD 2026-04-18 FR-006: corrected-time field emphasis when type=wrong_time */
 .sd-field-corrected { gap: 6px; }
-.sd-optional { font-weight: 400; color: var(--text-muted, var(--ds-ink-mute)); margin-left: 4px; font-size: 12px; }
+.sd-optional { font-weight: 400; color: var(--text-muted, var(--ds-ink-mute)); margin-left: 4px; font-size: var(--tpl-text-caption); }
 .sd-accent-tag {
   display: inline-block;
   margin-left: 8px;
@@ -515,7 +514,7 @@ watch(() => props.existing, () => { errorMsg.value = ''; });
   border-radius: 999px;
   background: var(--primary, var(--ds-ink-mute));
   color: var(--ds-canvas);
-  font-size: 11px;
+  font-size: var(--tpl-text-caption);
   font-weight: 600;
   line-height: 1.4;
 }
@@ -529,12 +528,12 @@ watch(() => props.existing, () => { errorMsg.value = ''; });
 }
 .sd-hint {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--tpl-text-caption);
   color: var(--text-muted, var(--ds-ink-mute));
 }
 .sd-inline-error {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--tpl-text-caption);
   color: var(--danger, var(--ds-danger));
   font-weight: 500;
 }
@@ -543,7 +542,7 @@ watch(() => props.existing, () => { errorMsg.value = ''; });
 .sd-error {
   margin: 0;
   color: var(--danger, var(--ds-danger));
-  font-size: 13px;
+  font-size: var(--tpl-text-caption);
   background: rgba(239, 68, 68, 0.08);
   border: 1px solid rgba(239, 68, 68, 0.2);
   padding: 8px 10px;
@@ -559,16 +558,16 @@ watch(() => props.existing, () => { errorMsg.value = ''; });
   color: var(--ds-ink, var(--ds-ink));
   padding: 10px 12px;
   border-radius: 8px;
-  font-size: 13px;
+  font-size: var(--tpl-text-caption);
 }
 .sd-readonly-field { display: flex; flex-direction: column; gap: 4px; }
-.sd-readonly-label { font-size: 12px; color: var(--text-muted, var(--ds-ink-mute)); }
-.sd-readonly-value { font-size: 14px; font-weight: 500; }
+.sd-readonly-label { font-size: var(--tpl-text-caption); color: var(--text-muted, var(--ds-ink-mute)); }
+.sd-readonly-value { font-size: var(--tpl-text-body); font-weight: 500; }
 .sd-readonly-note-text { white-space: pre-wrap; background: var(--surface-muted, var(--ds-canvas-soft)); padding: 8px 10px; border-radius: 6px; }
 
 .sd-status-badge {
   display: inline-block;
-  font-size: 12px;
+  font-size: var(--tpl-text-caption);
   font-weight: 600;
   padding: 4px 10px;
   border-radius: 999px;
@@ -581,7 +580,7 @@ watch(() => props.existing, () => { errorMsg.value = ''; });
 .sd-btn {
   border: 0;
   border-radius: 8px;
-  font-size: 14px;
+  font-size: var(--tpl-text-body);
   font-weight: 600;
   padding: 10px 18px;
   cursor: pointer;
@@ -609,8 +608,6 @@ watch(() => props.existing, () => { errorMsg.value = ''; });
 
 /* Mobile: full-width submit stack */
 @media (max-width: 480px) {
-  .sd-sheet { max-width: 100%; border-radius: 12px 12px 0 0; margin-top: auto; }
-  .sd-overlay { padding: 0; align-items: flex-end; }
   .sd-foot { flex-direction: column-reverse; }
   .sd-foot .sd-btn { width: 100%; justify-content: center; }
 }

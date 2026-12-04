@@ -182,6 +182,36 @@ test.describe('Teacher daily workflow real Vue page', () => {
     await expect(page.locator('[data-guide="teacher-secondary-actions"]')).toBeVisible();
   });
 
+  test('opens the last selected schedule discrepancy after an earlier lookup returns', async ({ page }) => {
+    await installTeacherMocks(page, 'time-order');
+    let finishFirst;
+    const firstPending = new Promise(resolve => { finishFirst = resolve; });
+    await page.route('**/schedule-discrepancies/active-for-session?**', async route => {
+      const id = new URL(route.request().url()).searchParams.get('class_session_id');
+      if (id === '110') await firstPending;
+      return route.fulfill({ json: { discrepancy: { id: Number(id), status: 'pending', notes: '回報堂次 ' + id } } });
+    });
+    await page.setViewportSize({ width: 402, height: 874 });
+    await page.goto('/pilot-mount.html?page=teacher&mode=time-order');
+    const buttons = page.getByRole('button', { name: '回報課表有誤' });
+    const request = page.waitForRequest('**/active-for-session?class_session_id=110');
+    await buttons.first().click();
+    await request;
+    await buttons.nth(1).click();
+    const dialog = page.getByRole('dialog', { name: '已回報出入' });
+    await expect(dialog).toContainText('回報堂次 113');
+    const firstResponse = page.waitForResponse('**/active-for-session?class_session_id=110');
+    finishFirst();
+    await firstResponse;
+    await expect(page.locator('.th-report-btn--active')).toHaveCount(2);
+    await expect(dialog).toContainText('回報堂次 113');
+    await dialog.getByRole('button', { name: '我知道了' }).click();
+    const reopened = page.getByRole('button', { name: '查看課表回報' }).nth(1);
+    await expect(reopened).toBeFocused();
+    await reopened.click();
+    await expect(dialog).toContainText('回報堂次 113');
+  });
+
   test('orders same-tier attendance and learning work by class time', async ({ page }) => {
     await installTeacherMocks(page, 'time-order');
     await page.setViewportSize({ width: 390, height: 844 });

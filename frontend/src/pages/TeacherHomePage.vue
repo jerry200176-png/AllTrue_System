@@ -331,7 +331,7 @@
                 :class="{ 'th-report-btn--active': activeReportMap[ev.id] }"
                 :title="activeReportMap[ev.id] ? '查看課表回報' : '回報課表有誤'"
                 :aria-label="activeReportMap[ev.id] ? '查看課表回報' : '回報課表有誤'"
-                @click.stop="openReport(ev)"
+                @click.stop="openReport(ev, $event)"
               >
                 <span
                   v-if="reportFetching && reportModalSession?.sessionId === ev.id"
@@ -353,6 +353,7 @@
     :branch-id="reportModalSession?.branchId"
     :class-session-id="reportModalSession?.sessionId"
     :session-context="reportModalSession"
+    :return-focus="reportTrigger"
     :existing="reportModalExisting"
     @close="reportModalOpen = false"
     @submitted="handleReportSubmitted"
@@ -530,10 +531,12 @@ function formatTime(dt) {
 
 // ── Report discrepancy modal ──
 const reportModalOpen = ref(false);
+const reportTrigger = ref(null);
 const reportModalSession = ref(null); // { sessionId, date, time, subject, student, branchId }
 const reportModalExisting = ref(null);
 const activeReportMap = ref({});      // { [sessionId]: discrepancy | null }
 const reportFetching = ref(false);
+let reportRequest = 0;
 const awaitingReplyCount = ref(0);
 const awaitingReplyLoading = ref(false);
 const awaitingReplyLoadError = ref('');
@@ -1061,7 +1064,9 @@ async function refreshActiveReport(sessionId) {
   }
 }
 
-async function openReport(ev) {
+async function openReport(ev, event) {
+  const request = ++reportRequest;
+  reportTrigger.value = event?.currentTarget;
   const sessionId = ev.id;
   reportModalSession.value = {
     sessionId,
@@ -1072,19 +1077,10 @@ async function openReport(ev) {
     branchId: ev.branchId,
   };
 
-  // Lazy-load active report if not yet cached
-  if (activeReportMap.value[sessionId] === undefined) {
-    reportFetching.value = true;
-    try {
-      const result = await fetchActiveForSession(sessionId);
-      activeReportMap.value = { ...activeReportMap.value, [sessionId]: result?.discrepancy ?? null };
-    } catch {
-      activeReportMap.value = { ...activeReportMap.value, [sessionId]: null };
-    } finally {
-      reportFetching.value = false;
-    }
-  }
-
+  reportFetching.value = activeReportMap.value[sessionId] === undefined;
+  if (reportFetching.value) await refreshActiveReport(sessionId);
+  if (request !== reportRequest) return;
+  reportFetching.value = false;
   reportModalExisting.value = activeReportMap.value[sessionId] ?? null;
   reportModalOpen.value = true;
 }

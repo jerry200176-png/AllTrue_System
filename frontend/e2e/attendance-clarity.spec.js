@@ -110,6 +110,63 @@ async function expectTouchTargets(page) {
   expect(Math.min(...targets.map((target) => target.height)), JSON.stringify(targets)).toBeGreaterThanOrEqual(44);
 }
 
+for (const [width, height] of [[390, 844], [402, 874]]) {
+  test(`schedule discrepancy report returns to its trigger in portrait @${width}`, async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
+    await page.setViewportSize({ width, height });
+    await installAttendanceMocks(page, 'long');
+    const existing = { id: 52, class_session_id: 9101, status: 'pending', notes: '測試'.repeat(50) };
+    await page.route('**/schedule-discrepancies/my?**', route => route.fulfill({ json: { data: [existing] } }));
+    let withdrawals = 0;
+    await page.route('**/schedule-discrepancies/52/withdraw', route => {
+      withdrawals++;
+      return route.fulfill({ status: 409, json: { current_status: 'acknowledged' } });
+    });
+    await page.goto('/pilot-mount.html?page=attendance&mode=long');
+    const missing = page.getByRole('button', { name: '點此回報' });
+    await missing.click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toHaveAccessibleName('回報此課不在系統中');
+    await dialog.evaluate(el => Promise.all(el.getAnimations().map(animation => animation.finished)));
+    const accessibility = await new AxeBuilder({ page }).include('[role="dialog"]').analyze();
+    expect(accessibility.violations).toEqual([]);
+    await dialog.getByLabel('學生姓名').fill('測試學生');
+    await page.setViewportSize({ width, height: 440 });
+    await expect(dialog.getByRole('button', { name: '取消' })).toBeInViewport({ ratio: 1 });
+    expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await page.keyboard.press('Escape');
+    await expect(missing).toBeFocused();
+    await page.setViewportSize({ width, height });
+    let created;
+    await page.route('**/api/v1/schedule-discrepancies', route => {
+      created = route.request().postDataJSON();
+      return route.fulfill({ json: { discrepancy: { id: 53 } } });
+    });
+    await missing.click();
+    await dialog.getByLabel('科目').fill('自然');
+    await dialog.getByLabel('學生姓名').fill('測試學生');
+    await dialog.getByLabel('時段').fill('09:00–10:00');
+    await dialog.getByRole('button', { name: '送出回報' }).click();
+    await expect(missing).toBeFocused();
+    expect(created).toMatchObject({ discrepancy_type: 'missing_session', subject: '自然', student_name: '測試學生' });
+    const reported = page.getByRole('button', { name: '已回報', exact: true });
+    await reported.click();
+    const withdraw = dialog.getByRole('button', { name: '撤銷回報' });
+    await withdraw.click();
+    const confirm = page.getByRole('alertdialog');
+    await confirm.getByRole('button', { name: '取消' }).click();
+    await expect(withdraw).toBeFocused();
+    expect(withdrawals).toBe(0);
+    await withdraw.click();
+    await confirm.getByRole('button', { name: '撤銷回報' }).click();
+    await expect(dialog.getByRole('alert')).toHaveText('主任已確認，無法撤銷');
+    expect(withdrawals).toBe(1);
+    await dialog.getByRole('button', { name: '我知道了' }).click();
+    await expect(reported).toBeFocused();
+    await expectNoOverflow(page);
+  });
+}
+
 test.describe('Attendance clarity — real Director workflow', () => {
   test.describe.configure({ mode: 'serial' });
   test.skip(beforeOnly, 'Separate baseline capture below; assertions remain mandatory after the change.');
