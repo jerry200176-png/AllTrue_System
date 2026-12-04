@@ -202,6 +202,7 @@ class AttendanceController extends Controller
                     DB::raw('NOW() as MDT'),
                     'cs.id as ClassSessionID',
                     DB::raw("'leave' as Status"),
+                    DB::raw("CASE WHEN cs.Status = 'leave_adjusted' THEN 1 ELSE 0 END as retro_leave_without_sign_in"),
                     DB::raw("'student' as PersonType"),
                     'st.CampusID',
                     DB::raw('0 as SessionDeducted'),
@@ -240,9 +241,10 @@ class AttendanceController extends Controller
                 ? ($row->teacher_name ?: ($row->student_name ?: '—'))
                 : ($row->student_name ?: ($row->teacher_name ?: '—'));
 
+            $row->retro_leave_without_sign_in = (bool) ($row->retro_leave_without_sign_in ?? false);
             $row->person_name = $personName;
             $row->person_type_label = $isTeacher ? '老師' : '學生';
-            $row->status_label = $statusLabelMap[$row->Status] ?? $row->Status;
+            $row->status_label = $row->retro_leave_without_sign_in ? '補請假' : ($statusLabelMap[$row->Status] ?? $row->Status);
             if (empty($row->campus_name) && !empty($row->student_campus_id)) {
                 $row->campus_name = '分校 #' . $row->student_campus_id;
             }

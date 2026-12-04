@@ -1009,6 +1009,25 @@ test.describe('Attendance clarity — real Director workflow', () => {
     });
   }
 
+  test('projected ordinary leave remains reversible beside an adjusted leave', async ({ page }) => {
+    await installAttendanceMocks(page, 'empty');
+    const rows = [false, true].map((adjusted, index) => ({
+      id: -(71 + index), ClassSessionID: 71 + index, Status: 'leave',
+      status_label: adjusted ? '補請假' : '請假', retro_leave_without_sign_in: adjusted,
+      person_name: adjusted ? '補請假學生' : '普通請假學生',
+    }));
+    await page.route('**/api/v1/attendance?**', route => route.fulfill({ json: { data: rows } }));
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('/pilot-mount.html?page=attendance&role=director');
+    const records = page.getByRole('table', { name: '出缺勤紀錄' });
+    const adjusted = records.getByRole('row').filter({ hasText: '補請假學生' });
+    await expect(adjusted).toContainText('原點名紀錄已作廢');
+    await expect(adjusted.getByRole('button')).toHaveCount(0);
+    await records.getByRole('row').filter({ hasText: '普通請假學生' }).getByRole('button', { name: '取消請假' }).click();
+    await expect(page.getByRole('alertdialog')).toContainText('普通請假學生');
+    await expectNoOverflow(page);
+  });
+
   test('leave undo stays locked across campuses and discards a stale makeup reload', async ({ page }) => {
     await installAttendanceMocks(page, 'empty');
     const record = { id: 42, person_name: '測試請假', Status: 'leave', status_label: '請假', ClassSessionID: 71 };

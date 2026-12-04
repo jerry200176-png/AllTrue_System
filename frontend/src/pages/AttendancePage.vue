@@ -745,7 +745,8 @@
                   ><Trash2 aria-hidden="true" /></Button>
                 </template>
                 <template v-else-if="['leave', 'excused', 'leave_requested'].includes(record.Status)">
-                  <Button v-if="record.ClassSessionID && isDirectorOrAdmin" type="button" variant="outline" :class="control.row"
+                  <span v-if="record.retro_leave_without_sign_in" :data-edit-status="record.id" tabindex="-1">原點名紀錄已作廢，無法直接取消補請假</span>
+                  <Button v-else-if="record.ClassSessionID && isDirectorOrAdmin" type="button" variant="outline" :class="control.row"
                     :data-edit-status="record.id" :disabled="pendingLeaveUndos.has(record.ClassSessionID)"
                     @click="undoRecordLeave(record, $event.currentTarget)">取消請假</Button>
                   <span v-else :data-edit-status="record.id" tabindex="-1">{{ !record.ClassSessionID ? '缺少堂次關聯，請聯絡主任核對紀錄' : '取消請假請洽主任' }}</span>
@@ -2444,7 +2445,7 @@ function onStatusConfirmClosed(event) {
 
 async function undoRecordLeave(record, trigger) {
   const sessionId = record.ClassSessionID;
-  if (!sessionId || !isDirectorOrAdmin.value || pendingLeaveUndos.value.has(sessionId)) return;
+  if (!sessionId || record.retro_leave_without_sign_in || !isDirectorOrAdmin.value || pendingLeaveUndos.value.has(sessionId)) return;
   const branch = props.branchId;
   const role = props.userRole;
   pendingLeaveUndos.value.add(sessionId);
