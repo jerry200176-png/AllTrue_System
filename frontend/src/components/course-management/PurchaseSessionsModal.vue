@@ -189,9 +189,9 @@ const packageNote = computed(() => {
 .package-op-btn:hover:not(.active):not(:disabled) { color: var(--text, var(--ds-ink)); }
 .package-op-btn.active { background: var(--card-bg, var(--ds-canvas)); color: var(--ds-primary-text); box-shadow: var(--ds-shadow-1, 0 1px 3px rgba(0,55,112,0.08)); }
 .package-op-btn:disabled { cursor: not-allowed; opacity: 0.6; }
-.field-hint { display: block; margin-top: 6px; color: var(--text-light, var(--ds-ink-mute)); font-size: 12px; }
-.modal-title { font-size: 1.2rem; font-weight: 800; color: var(--text); margin: 0 0 4px; }
-.modal-desc { color: var(--text-light); font-size: 13px; margin: 0; line-height: 1.6; }
-.modal-note { background: var(--ds-primary-wash); border: 1px solid var(--ds-warning); border-radius: 8px; color: var(--ds-warning); font-size: 13px; line-height: 1.6; margin: -8px 0 16px; padding: 10px 12px; }
+.field-hint { display: block; margin-top: 6px; color: var(--text-light, var(--ds-ink-mute)); }
+.modal-title { font-weight: 800; color: var(--text); margin: 0 0 4px; }
+.modal-desc { color: var(--text-light); margin: 0; line-height: 1.6; }
+.modal-note { background: var(--ds-primary-wash); border: 1px solid var(--ds-warning); border-radius: 8px; color: var(--ds-warning); line-height: 1.6; margin: -8px 0 16px; padding: 10px 12px; }
 .premium-note { margin-top: 8px; border-radius: 14px; border-color: var(--ds-warning-wash); background: linear-gradient(135deg, var(--ds-warning-wash), var(--ds-warning-wash)); }
 </style>
