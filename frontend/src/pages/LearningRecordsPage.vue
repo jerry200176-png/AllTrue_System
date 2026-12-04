@@ -188,89 +188,64 @@
       </div>
     </div>
 
-    <div v-if="isTeacher || isDirectorRole" class="lr-filters-bar card">
+    <div v-if="isTeacher || isDirectorRole" class="lr-filters-bar" data-guide="learning-quick-filters">
       <div class="lr-filters-quick">
-        <button
+        <FilterChip
           v-if="targetStudentClassIds.length"
-          type="button"
-          class="lr-feedback-filter-chip lr-target-scope-chip active"
+          class="lr-target-scope-chip tw:h-auto tw:max-w-full tw:whitespace-normal"
+          active
+          :toggle="false"
           data-testid="lr-target-student-scope"
           :aria-label="`取消只看${targetStudentLabel || '這位學生'}的課程`"
-          title="按一下改看全分校"
           @click="clearTargetStudentClasses()"
-        >只看{{ targetStudentLabel || '這位學生' }}的課程 · 取消</button>
-        <template v-if="pageMode === 'parent_messages'">
-          <button
-            type="button"
-            :class="['lr-feedback-filter-chip', { active: feedbackFilter === 'awaiting_reply' }]"
-            :aria-pressed="feedbackFilter === 'awaiting_reply' ? 'true' : 'false'"
-            @click="feedbackFilter = 'awaiting_reply'"
-          >尚未回覆</button>
-          <button
-            type="button"
-            :class="['lr-feedback-filter-chip', { active: feedbackFilter === 'unread' }]"
-            :aria-pressed="feedbackFilter === 'unread' ? 'true' : 'false'"
-            @click="feedbackFilter = 'unread'"
-          >新留言 <span v-if="unreadParentFeedbackCount > 0" class="lr-tab-count warn">{{ unreadParentFeedbackCount }}</span></button>
-          <button
-            type="button"
-            :class="['lr-feedback-filter-chip', { active: feedbackFilter === 'has' }]"
-            :aria-pressed="feedbackFilter === 'has' ? 'true' : 'false'"
-            @click="feedbackFilter = 'has'"
-          >全部留言</button>
-          <span v-if="!targetStudentClassIds.length" class="lr-feedback-filter-label">{{ isTeacher ? '查看範圍：我的所有分校' : '查看範圍：目前分校' }}</span>
-        </template>
-        <template v-else>
-          <button
-            v-if="(isTeacher ? weekTotalMissingCount : kpiUnfilledCount) > 0"
-            type="button"
-            :class="['lr-feedback-filter-chip', 'lr-unfilled-shortcut', { active: isTeacher ? teacherPriorityFilter === 'unfilled' : onlyUnfilled }]"
-            :aria-pressed="(isTeacher ? teacherPriorityFilter === 'unfilled' : onlyUnfilled) ? 'true' : 'false'"
+        >只看{{ targetStudentLabel || '這位學生' }}的課程 · 取消</FilterChip>
+        <div v-if="pageMode === 'parent_messages'" class="lr-filter-group" role="group" aria-label="家長留言篩選">
+          <FilterChip :active="feedbackFilter === 'awaiting_reply'" @click="feedbackFilter = 'awaiting_reply'">尚未回覆</FilterChip>
+          <FilterChip :active="feedbackFilter === 'unread'" :count="unreadParentFeedbackCount || null" @click="feedbackFilter = 'unread'">新留言</FilterChip>
+          <FilterChip :active="feedbackFilter === 'has'" @click="feedbackFilter = 'has'">全部留言</FilterChip>
+        </div>
+        <div v-else class="lr-filter-group" role="group" aria-label="評量快捷篩選">
+          <FilterChip
+            v-if="unfilledShortcutCount > 0"
+            :active="isTeacher ? teacherPriorityFilter === 'unfilled' : onlyUnfilled"
+            :count="unfilledShortcutCount"
             @click="toggleUnfilledShortcut()"
-          >
-            未填 <span class="lr-tab-count warn">{{ isTeacher ? weekTotalMissingCount : kpiUnfilledCount }}</span>
-          </button>
-          <button
+          >未填</FilterChip>
+          <FilterChip
             v-if="unreadParentFeedbackCount > 0"
-            type="button"
-            :class="['lr-feedback-filter-chip', 'lr-unread-shortcut', { active: feedbackFilter === 'unread' }]"
-            :aria-pressed="feedbackFilter === 'unread' ? 'true' : 'false'"
+            :active="feedbackFilter === 'unread'"
+            :count="unreadParentFeedbackCount"
             @click="feedbackFilter = feedbackFilter === 'unread' ? 'all' : 'unread'; showMoreFilters = true"
-          >
-            新留言 <span class="lr-tab-count warn">{{ unreadParentFeedbackCount }}</span>
-          </button>
-          <button
-            v-if="pageMode === 'parent_messages'"
+          >新留言</FilterChip>
+          <Button
             type="button"
-            class="lr-more-filters-toggle"
-            :class="{ active: showMoreFilters || activeSecondaryFilterCount > 0 }"
-            :aria-expanded="showMoreFilters ? 'true' : 'false'"
+            variant="outline"
+            :class="control.row"
+            :aria-expanded="showMoreFilters"
+            aria-controls="lr-secondary-filters"
             @click="showMoreFilters = !showMoreFilters"
           >
-            篩選<span v-if="activeSecondaryFilterCount > 0" class="lr-tab-count">{{ activeSecondaryFilterCount }}</span>
-            <svg class="lr-more-filters-chev" :class="{ open: showMoreFilters }" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>
-          </button>
-        </template>
+            {{ isTeacher ? '優先與留言' : '留言篩選' }}
+            <ChevronDown v-if="!showMoreFilters" aria-hidden="true" />
+            <ChevronUp v-else aria-hidden="true" />
+          </Button>
+        </div>
       </div>
 
-      <div v-show="pageMode === 'records' && showMoreFilters" class="lr-filters-panel">
-        <div v-if="isTeacher" class="lr-filter-group">
-          <span class="lr-feedback-filter-label">優先</span>
-          <button type="button" :class="['lr-feedback-filter-chip', { active: teacherPriorityFilter === 'all' }]" :aria-pressed="teacherPriorityFilter === 'all' ? 'true' : 'false'" @click="teacherPriorityFilter = 'all'">全部</button>
-          <button type="button" :class="['lr-feedback-filter-chip', { active: teacherPriorityFilter === 'unfilled' }]" :aria-pressed="teacherPriorityFilter === 'unfilled' ? 'true' : 'false'" @click="teacherPriorityFilter = 'unfilled'">未填優先</button>
-          <button type="button" :class="['lr-feedback-filter-chip', { active: teacherPriorityFilter === 'changes_requested' }]" :aria-pressed="teacherPriorityFilter === 'changes_requested' ? 'true' : 'false'" @click="teacherPriorityFilter = 'changes_requested'">需修改</button>
-          <button type="button" :class="['lr-feedback-filter-chip', { active: teacherPriorityFilter === 'overdue' }]" :aria-pressed="teacherPriorityFilter === 'overdue' ? 'true' : 'false'" @click="teacherPriorityFilter = 'overdue'">逾期</button>
+      <div v-show="pageMode === 'records' && showMoreFilters" id="lr-secondary-filters" class="lr-filters-panel">
+        <div v-if="isTeacher" class="lr-filter-group" role="group" aria-labelledby="lr-priority-filter-label">
+          <span id="lr-priority-filter-label" class="lr-feedback-filter-label">優先</span>
+          <FilterChip :active="teacherPriorityFilter === 'all'" @click="teacherPriorityFilter = 'all'">全部</FilterChip>
+          <FilterChip :active="teacherPriorityFilter === 'unfilled'" @click="teacherPriorityFilter = 'unfilled'">未填優先</FilterChip>
+          <FilterChip :active="teacherPriorityFilter === 'changes_requested'" @click="teacherPriorityFilter = 'changes_requested'">需修改</FilterChip>
+          <FilterChip :active="teacherPriorityFilter === 'overdue'" @click="teacherPriorityFilter = 'overdue'">逾期</FilterChip>
         </div>
-        <div class="lr-filter-group">
-          <span class="lr-feedback-filter-label">家長留言</span>
-          <button type="button" :class="['lr-feedback-filter-chip', { active: feedbackFilter === 'all' }]" :aria-pressed="feedbackFilter === 'all' ? 'true' : 'false'" @click="feedbackFilter = 'all'">全部</button>
-          <button type="button" :class="['lr-feedback-filter-chip', { active: feedbackFilter === 'has' }]" :aria-pressed="feedbackFilter === 'has' ? 'true' : 'false'" @click="feedbackFilter = 'has'">
-            有留言 <span v-if="parentFeedbackCount > 0" class="lr-tab-count">{{ parentFeedbackCount }}</span>
-          </button>
-          <button type="button" :class="['lr-feedback-filter-chip', { active: feedbackFilter === 'unread' }]" :aria-pressed="feedbackFilter === 'unread' ? 'true' : 'false'" @click="feedbackFilter = 'unread'">
-            新留言 <span v-if="unreadParentFeedbackCount > 0" class="lr-tab-count warn">{{ unreadParentFeedbackCount }}</span>
-          </button>
-          <button type="button" :class="['lr-feedback-filter-chip', { active: feedbackFilter === 'awaiting_reply' }]" :aria-pressed="feedbackFilter === 'awaiting_reply' ? 'true' : 'false'" @click="feedbackFilter = 'awaiting_reply'">尚未回覆</button>
+        <div class="lr-filter-group" role="group" aria-labelledby="lr-feedback-filter-label">
+          <span id="lr-feedback-filter-label" class="lr-feedback-filter-label">家長留言</span>
+          <FilterChip :active="feedbackFilter === 'all'" @click="feedbackFilter = 'all'">全部</FilterChip>
+          <FilterChip :active="feedbackFilter === 'has'" :count="parentFeedbackCount || null" @click="feedbackFilter = 'has'">有留言</FilterChip>
+          <FilterChip :active="feedbackFilter === 'unread'" :count="unreadParentFeedbackCount || null" @click="feedbackFilter = 'unread'">新留言</FilterChip>
+          <FilterChip :active="feedbackFilter === 'awaiting_reply'" @click="feedbackFilter = 'awaiting_reply'">尚未回覆</FilterChip>
         </div>
       </div>
     </div>
@@ -1465,7 +1440,7 @@ import { supabase } from '../supabase';
 import LearningRecordExportModal from '../components/learning-records/LearningRecordExportModal.vue';
 import LearningScheduleLesson from '../components/learning-records/LearningScheduleLesson.vue';
 import SearchableSelect from '../components/SearchableSelect.vue';
-import { ChevronLeft, ChevronRight, RefreshCw, Search, X } from 'lucide-vue-next';
+import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, RefreshCw, Search, X } from 'lucide-vue-next';
 import { CollapsibleGroup, FilterChip, PageHeader, SectionCard, control } from '../components/ui/page';
 import { Button } from '../components/ui/button';
 import { Alert } from '../components/ui/alert';
@@ -1768,12 +1743,6 @@ const showMoreFilters = ref(false);
 const showAdvancedFilters = ref(false);
 const filterField = 'tw:h-11 tw:min-w-0 tw:text-tpl-body tw:md:text-tpl-body';
 const filterDateField = 'tw:w-full tw:rounded-md tw:border tw:border-input tw:bg-background tw:px-3 tw:py-0 tw:leading-normal tw:text-foreground tw:tabular-nums tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50';
-const activeSecondaryFilterCount = computed(() => {
-  let n = 0;
-  if (isTeacher.value && teacherPriorityFilter.value !== 'all') n += 1;
-  if (feedbackFilter.value !== 'all') n += 1;
-  return n;
-});
 function toggleUnfilledShortcut() {
   if (isTeacher.value) {
     const on = teacherPriorityFilter.value === 'unfilled';
@@ -3207,6 +3176,7 @@ const weekDays = computed(() => {
 
 const weekHasEvents = computed(() => weekDays.value.some((day) => day.events.length > 0));
 const weekTotalMissingCount = computed(() => weekDays.value.reduce((sum, day) => sum + day.missingCount, 0));
+const unfilledShortcutCount = computed(() => isTeacher.value ? weekTotalMissingCount.value : kpiUnfilledCount.value);
 
 const findTeacherCourseForStudent = (studentId) => {
   if (!studentId) return null;
@@ -5107,7 +5077,8 @@ watch([reviewTab, resolvedDefaultWindowStart], ([rt, win], [prt, pwin]) => {
 
 .lr-filters-bar {
   margin-bottom: 12px;
-  padding: 10px 16px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--ds-hairline);
 }
 
 .lr-parent-feedback-box--reply-mode {
@@ -5120,40 +5091,6 @@ watch([reviewTab, resolvedDefaultWindowStart], ([rt, win], [prt, pwin]) => {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-}
-
-.lr-more-filters-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 32px;
-  padding: 5px 12px;
-  border-radius: 999px;
-  border: 1px solid var(--ds-hairline);
-  background: var(--ds-canvas);
-  color: var(--ds-ink-secondary);
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: all 0.15s ease;
-}
-
-.lr-more-filters-toggle:hover {
-  background: var(--ds-canvas-soft);
-  border-color: var(--ds-hairline-input);
-}
-
-.lr-more-filters-toggle.active {
-  border-color: var(--ds-primary);
-  color: var(--ds-primary-text);
-}
-
-.lr-more-filters-chev {
-  transition: transform 0.15s ease;
-}
-
-.lr-more-filters-chev.open {
-  transform: rotate(180deg);
 }
 
 .lr-filters-panel {
@@ -5173,44 +5110,16 @@ watch([reviewTab, resolvedDefaultWindowStart], ([rt, win], [prt, pwin]) => {
 }
 
 .lr-feedback-filter-label {
-  font-size: 13px;
+  font-size: var(--tpl-text-caption);
   font-weight: 600;
-  color: var(--ds-ink-mute);
-}
-
-.lr-feedback-filter-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 32px;
-  padding: 5px 12px;
-  border-radius: 999px;
-  border: 1px solid var(--ds-hairline);
-  background: var(--ds-canvas);
   color: var(--ds-ink-secondary);
-  font-size: 12px;
-  cursor: pointer;
-  transition: all 0.15s ease;
 }
 
 .lr-target-scope-chip {
   min-height: 44px;
-}
-
-.lr-feedback-filter-chip:hover {
-  background: var(--ds-canvas-soft);
-  border-color: var(--ds-hairline-input);
-}
-
-.lr-feedback-filter-chip.active {
-  background: var(--ds-primary);
-  border-color: var(--ds-primary);
-  color: var(--ds-on-primary);
-}
-
-.lr-feedback-filter-chip.active .lr-tab-count {
-  background: rgba(255,255,255,0.3);
-  color: var(--ds-canvas);
+  overflow-wrap: anywhere;
+  text-align: start;
+  padding-block: 8px;
 }
 
 .lr-toolbar-row {
@@ -7406,23 +7315,6 @@ tr.lr-row-unread { background: var(--ds-warning-wash); }
   color: var(--ios-label-tertiary);
   margin-top: 10px;
 }
-.lr-page--teacher .lr-feedback-filter-chip {
-  font-family: var(--ios-font);
-  font-size: 13px;
-  padding: 5px 14px;
-  border-radius: 20px;
-  border: 1px solid var(--ios-separator);
-  background: var(--ios-surface-secondary);
-  color: var(--ios-label-secondary);
-  cursor: pointer;
-  transition: background 0.15s, color 0.15s;
-}
-.lr-page--teacher .lr-feedback-filter-chip.active {
-  background: var(--ios-accent);
-  color: var(--ds-canvas);
-  border-color: transparent;
-}
-
 /* Record cards → iOS grouped table rows */
 .lr-page--teacher .lr-card-view .lr-groups {
   gap: 20px;
@@ -7540,8 +7432,7 @@ tr.lr-row-unread { background: var(--ds-warning-wash); }
   padding-bottom: 48px;
 }
 .lr-page:not(.lr-page--teacher) .lr-mode-tabs,
-.lr-page:not(.lr-page--teacher) .lr-review-tabs,
-.lr-page:not(.lr-page--teacher) .lr-filters-bar {
+.lr-page:not(.lr-page--teacher) .lr-review-tabs {
   border: 0;
   border-radius: 0;
   box-shadow: none;
@@ -7555,24 +7446,6 @@ tr.lr-row-unread { background: var(--ds-warning-wash); }
   gap: 10px 16px;
   margin-top: 8px;
   color: var(--ds-ink-mute);
-}
-.lr-page:not(.lr-page--teacher) .lr-filters-bar {
-  margin: 0;
-  padding: 12px 0;
-  border-bottom: 1px solid var(--ds-hairline);
-}
-.lr-page:not(.lr-page--teacher) .lr-feedback-filter-chip,
-.lr-page:not(.lr-page--teacher) .lr-more-filters-toggle {
-  min-height: 34px;
-  padding: 7px 11px;
-  border-radius: 7px;
-  font-weight: 700;
-}
-.lr-page:not(.lr-page--teacher) .lr-feedback-filter-chip.active,
-.lr-page:not(.lr-page--teacher) .lr-more-filters-toggle.active {
-  border-color: var(--ds-cta);
-  background: var(--ds-primary-wash);
-  color: var(--ds-cta);
 }
 .lr-page:not(.lr-page--teacher) .lr-view-toolbar {
   margin: 12px 0 8px;

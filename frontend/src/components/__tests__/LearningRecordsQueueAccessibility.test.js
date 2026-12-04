@@ -57,20 +57,24 @@ describe('LearningRecords review queue accessibility', () => {
   });
 
   it('exposes every quick filter chip as a real toggle button', () => {
-    const filterButtons = [...source.matchAll(/<button[\s\S]*?>/g)]
-      .map((match) => match[0])
-      .filter((openingTag) => openingTag.includes('lr-feedback-filter-chip'));
-    // #4529 A: the 只看…的課程 chip removes a scope (one click, gone); it is not a toggle. Checked on its own below.
+    const start = source.indexOf('data-guide="learning-quick-filters"');
+    const end = source.indexOf('data-guide="learning-teacher-login-entry"', start);
+    const quickFilters = source.slice(start, end);
+    const sharedChip = readFileSync(resolve(__dirname, '../ui/page/FilterChip.vue'), 'utf8');
+    const filterButtons = [...quickFilters.matchAll(/<FilterChip\b(?:[^"'<>]|"[^"]*"|'[^']*')*>/g)].map((match) => match[0]);
     const scopeChip = filterButtons.filter((openingTag) => openingTag.includes('data-testid="lr-target-student-scope"'));
     const toggles = filterButtons.filter((openingTag) => !scopeChip.includes(openingTag));
 
+    expect(sharedChip).toMatch(/<button\s+type="button"/);
+    expect(sharedChip).toContain(':aria-pressed="props.toggle ? props.active : undefined"');
+    expect(sharedChip).toContain('toggle: { type: Boolean, default: true }');
     expect(scopeChip).toHaveLength(1);
     expect(toggles.length).toBeGreaterThan(0);
     for (const openingTag of toggles) {
-      expect(openingTag).toContain('type="button"');
-      expect(openingTag).toContain(':aria-pressed=');
+      expect(openingTag).toContain(':active=');
+      expect(openingTag).not.toContain(':toggle="false"');
     }
-    expect(scopeChip[0]).toContain('type="button"');
+    expect(scopeChip[0]).toContain(':toggle="false"');
     expect(scopeChip[0]).toContain(':aria-label="`取消只看');
     expect(scopeChip[0]).not.toContain('aria-pressed');
   });
