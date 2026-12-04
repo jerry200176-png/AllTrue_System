@@ -86,13 +86,16 @@ function validate() {
 }
 
 async function submit() {
-  if (submitting.value || !validate()) return;
+  const record = props.record;
+  const current = () => props.visible && props.record === record;
+  if (submitting.value || !record || !current() || !validate()) return;
   submitting.value  = true;
   submitError.value = '';
   try {
     const { data: { session } } = await supabase.auth.getSession();
+    if (!current()) return;
     const token = session?.access_token;
-    const res = await fetch(`/api/v1/teacher-attendance/${props.record.id}/adjust`, {
+    const res = await fetch(`/api/v1/teacher-attendance/${record.id}/adjust`, {
       method:  'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json', Authorization: `Bearer ${token}` },
       body: JSON.stringify({
@@ -102,6 +105,7 @@ async function submit() {
       }),
     });
     const json = await res.json().catch(() => null);
+    if (!current()) return;
     if (!res.ok || !json) {
       // 422/423/403 carry staff-readable messages; never show raw server text for other statuses.
       submitError.value = res.status === 404
@@ -114,7 +118,7 @@ async function submit() {
     original.value = { ...form.value };
     emit('submitted', json);
   } catch {
-    submitError.value = '網路錯誤，請稍後再試';
+    if (current()) submitError.value = '網路錯誤，請稍後再試';
   } finally {
     submitting.value = false;
   }
