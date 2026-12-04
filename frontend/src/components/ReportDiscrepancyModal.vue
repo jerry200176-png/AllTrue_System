@@ -200,6 +200,7 @@ import { createDiscrepancy, DISCREPANCY_TYPES, STATUS_LABELS, withdrawDiscrepanc
 const NOTE_MAX = 200;
 
 const props = defineProps({
+  performReportWrite: { type: Function, default: request => request() },
   returnFocus: { type: Object, default: null },
   mode: { type: String, default: 'session' },                 // 'session' | 'missing'
   branchId: { type: [Number, String], required: true },
@@ -304,7 +305,7 @@ async function handleWithdraw() {
   withdrawing.value = true;
   errorMsg.value = '';
   try {
-    const res = await withdrawDiscrepancy(props.existing.id);
+    const res = await props.performReportWrite(() => withdrawDiscrepancy(props.existing.id));
     emit('withdrawn', res);
   } catch (e) {
     errorMsg.value = e?.payload?.current_status === 'acknowledged'
@@ -381,7 +382,7 @@ async function submit() {
   }
 
   try {
-    const result = await createDiscrepancy(payload);
+    const result = await props.performReportWrite(() => createDiscrepancy(payload));
     emit('submitted', result);
   } catch (e) {
     errorMsg.value = e?.message || '送出失敗，請稍後再試';

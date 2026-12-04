@@ -317,6 +317,7 @@
                     </Button>
                     <Button
                       class="tw:size-11 tw:p-0"
+                      :disabled="pendingReportWrites.has(reportWriteKey(s.class_session_id))"
                       :variant="getSessionDiscrepancy(s.class_session_id) ? 'secondary' : 'outline'"
                       type="button"
                       @click="openReportModalForSession(s, $event)"
@@ -377,6 +378,7 @@
               <div class="tw:flex tw:flex-wrap tw:justify-end tw:gap-2">
                 <Button
                   :class="control.row"
+                  :disabled="pendingReportWrites.has(reportWriteKey(s.class_session_id))"
                   :variant="getSessionDiscrepancy(s.class_session_id) ? 'secondary' : 'outline'"
                   type="button"
                   @click="openReportModalForSession(s, $event)"
@@ -434,7 +436,7 @@
             <span class="material-symbols-outlined" aria-hidden="true">add_task</span>
             補建並點名
           </Button>
-          <button class="att-missing-link" type="button" @click="openReportModalMissing">點此回報</button>
+          <button class="att-missing-link" type="button" :disabled="pendingReportWrites.has(reportWriteKey(null))" @click="openReportModalMissing">點此回報</button>
         </div>
       </div>
 
@@ -909,6 +911,7 @@
   <ReportDiscrepancyModal
     v-if="discrepancyModal.visible"
     :return-focus="discrepancyModal.trigger"
+    :perform-report-write="performDiscrepancyWrite"
     :mode="discrepancyModal.mode"
     :branch-id="discrepancyModal.branchId || props.branchId || 0"
     :class-session-id="discrepancyModal.sessionId"
@@ -2815,6 +2818,36 @@ async function fetchMyDiscrepanciesMap() {
   }
 }
 
+const pendingReportWrites = reactive(new Set());
+
+function reportWriteKey(sessionId) {
+  return sessionId ? `lesson-${sessionId}` : `missing-${props.branchId || 0}`;
+}
+
+async function performDiscrepancyWrite(request) {
+  const key = reportWriteKey(discrepancyModal.sessionId);
+  const scope = attendanceScope;
+  const branch = props.branchId;
+  pendingReportWrites.add(key);
+  try {
+    const result = await request();
+    if (scope !== attendanceScope && branch === props.branchId && pendingReportWrites.has(key)) {
+      // The original dialog was unmounted during the campus switch. Keep the confirmed
+      // result visible even if the subsequent list refresh fails.
+      const report = result?.discrepancy || result?.existing;
+      if (report?.class_session_id) {
+        discrepancyRequest++;
+        if (report.status === 'withdrawn') delete discrepancyMap.value[report.class_session_id];
+        else discrepancyMap.value[report.class_session_id] = report;
+      }
+      await fetchMyDiscrepanciesMap();
+    }
+    return result;
+  } finally {
+    pendingReportWrites.delete(key);
+  }
+}
+
 function getSessionDiscrepancy(sessionId) {
   return discrepancyMap.value[Number(sessionId) || 0] || null;
 }
@@ -2944,6 +2977,7 @@ function handleEsc(e) {
 }
 
 onBeforeUnmount(() => {
+  pendingReportWrites.clear();
   discrepancyRequest++;
   attendanceScope++;
   pendingRequest++;

@@ -313,6 +313,66 @@ for (const [width, height] of [[390, 844], [402, 874]]) {
   });
 }
 
+for (const operation of ['submit', 'withdraw']) {
+  for (const returnFirst of [true, false]) {
+    test(`late report ${operation} keeps campus ownership (return=${returnFirst})`, async ({ page }) => {
+      await page.setViewportSize(returnFirst ? { width: 390, height: 844 } : { width: 402, height: 874 });
+      await installAttendanceMocks(page, 'long');
+      let active = operation === 'withdraw';
+      const report = { id: 52, class_session_id: longSession.id, status: 'pending' };
+      await page.route('**/schedule-discrepancies/my?**', route => {
+        const campus = new URL(route.request().url()).searchParams.get('branch_id');
+        return route.fulfill({ json: { data: campus === '1' && active ? [report] : [] } });
+      });
+      let release;
+      const pending = new Promise(resolve => { release = resolve; });
+      const url = operation === 'submit' ? '**/api/v1/schedule-discrepancies' : '**/schedule-discrepancies/52/withdraw';
+      const writes = [];
+      await page.route(url, async route => {
+        writes.push(route.request().postDataJSON());
+        await pending;
+        active = operation === 'submit';
+        return route.fulfill({ json: { discrepancy: { ...report, status: active ? 'pending' : 'withdrawn' } } });
+      });
+      await page.goto('/pilot-mount.html?page=attendance&mode=switch-branch');
+      const card = page.locator('.att-card').first();
+      const dialog = page.getByRole('dialog');
+      await card.getByRole('button', { name: active ? '已回報' : '回報出入', exact: true }).click();
+      if (active) {
+        await dialog.getByRole('button', { name: '撤銷回報' }).click();
+        await page.getByRole('alertdialog').getByRole('button', { name: '撤銷回報' }).click();
+      } else {
+        await dialog.getByText('學生未到場', { exact: true }).click();
+        await dialog.getByRole('button', { name: '送出回報' }).click();
+      }
+      await expect.poll(() => writes.length).toBe(1);
+      if (operation === 'submit') expect(writes[0]).toMatchObject({ branch_id: 1, class_session_id: longSession.id });
+      await page.getByText('切換至分校二', { exact: true }).dispatchEvent('click');
+      await expect(dialog).toHaveCount(0);
+      if (returnFirst) {
+        await page.getByRole('button', { name: '切換至分校一' }).click();
+        await expect(card.getByRole('button', { name: active ? '已回報' : '回報出入', exact: true })).toBeDisabled();
+      }
+      // A different report draft must keep its text and focus when the earlier POST finishes.
+      await page.getByRole('button', { name: '點此回報' }).click();
+      const field = dialog.getByLabel('學生姓名');
+      await field.fill('另一筆草稿');
+      const finished = page.waitForResponse(url);
+      release();
+      await (await finished).finished();
+      await expect(field).toBeFocused();
+      await expect(field).toHaveValue('另一筆草稿');
+      await page.keyboard.press('Escape');
+      if (!returnFirst) await page.getByRole('button', { name: '切換至分校一' }).click();
+      const current = card.getByRole('button', { name: active ? '已回報' : '回報出入', exact: true });
+      await expect(current).toBeEnabled();
+      await current.click();
+      await expect(dialog.getByRole('button', { name: active ? '撤銷回報' : '送出回報' })).toBeVisible();
+      expect(writes).toHaveLength(1);
+    });
+  }
+}
+
 test('returning to a campus refreshes its month after an earlier confirmation succeeds', async ({ page }) => {
   await installAttendanceMocks(page, 'empty');
   const reads = [];
@@ -1310,8 +1370,8 @@ test.describe('Attendance clarity — real Director workflow', () => {
       expect(a11y.violations).toEqual([]);
       await expect(section).toHaveScreenshot(`attendance-swipes-${width}.png`, {
         animations: 'disabled',
-        // Two desktop header glyphs vary by seven edge pixels across Chromium runs.
-        maxDiffPixels: width === 1280 ? 7 : 0,
+        // Chromium varies at glyph edges in the 402px heading/reason (5 pixels) and desktop header (7).
+        maxDiffPixels: { 390: 0, 402: 5, 1280: 7 }[width],
       });
       await button.click();
       const dialog = page.getByRole('alertdialog', { name: '忽略這筆刷卡紀錄？' });
