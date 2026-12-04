@@ -4206,6 +4206,12 @@ class StudentClassController extends Controller
                 }
             }
 
+            // Founder 2026-12-04: recording a lesson that already ended is a taught lesson, so a used-up contract or shared
+            // plan refuses it here, before the lesson is marked completed. The course row is locked above.
+            if ($isEnded && ($refusal = app(SharedPackagePlanningService::class)->lessonRefusal($studentClass, $existing?->id))) {
+                throw new \Illuminate\Http\Exceptions\HttpResponseException(response()->json(['message' => $refusal, 'code' => 'package_used_up'], 422));
+            }
+
             if ($existing) {
                 $classSession = $existing;
                 $classSession->EndTime = $endTime;
@@ -4709,9 +4715,9 @@ class StudentClassController extends Controller
                     && app(SharedPackagePlanningService::class)->isSharedPackage($package);
                 if ($isSharedPackage) {
                     // Founder 2026-12-04: a new future lesson past what the shared plan has left waits for the renewal.
-                    // A past lesson being recorded is judged when it is marked taught.
-                    $packageHasCapacity = $existing || !($sessionDate > $todayYmd || ($sessionDate === $todayYmd && $startTime > $nowTime))
-                        || app(SharedPackagePlanningService::class)->summarize($package, 1)['overage_sessions'] === 0;
+                    // A past lesson being recorded is judged in addSession, where it is marked taught.
+                    $packageHasCapacity = !($sessionDate > $todayYmd || ($sessionDate === $todayYmd && $startTime > $nowTime))
+                        || !app(SharedPackagePlanningService::class)->overPlanIfAdded($package, $sessionDate, $startTime);
                 } elseif ($package) {
                     $memberIds = StudentClass::query()->where('PackageID', $packageId)->pluck('ID');
                     $reserved = (int) ClassSession::query()->whereIn('StudentClassID', $memberIds)

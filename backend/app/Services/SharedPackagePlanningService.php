@@ -127,6 +127,17 @@ class SharedPackagePlanningService
         return $out;
     }
 
+    /** Would one more planned lesson at this slot go past what the plan has left? Joining a group slot already planned adds nothing. */
+    public function overPlanIfAdded(CoursePackage $package, string $date, string $startTime): bool
+    {
+        $joins = in_array((string) ($package->class_type ?? ''), self::GROUP_CLASS_TYPES, true)
+            && ClassSession::whereIn('StudentClassID', StudentClass::where('PackageID', $package->getKey())->where(static fn ($q) => $q->where('Stop', 0)->orWhereNull('Stop'))->pluck('ID'))
+                ->whereDate('SessionDate', $date)->where('StartTime', 'like', substr($startTime, 0, 5) . '%')
+                ->whereIn('Status', ['scheduled', 'rescheduled', 'leave_requested'])->exists();
+
+        return !$joins && $this->summarize($package, 1)['overage_sessions'] > 0;
+    }
+
     public function summarize(CoursePackage $package, int $additionalPlanned = 0): array
     {
         return $this->summarizeMany(collect([$package]), [$package->getKey() => max(0, $additionalPlanned)])[(int) $package->getKey()];

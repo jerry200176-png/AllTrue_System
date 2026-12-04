@@ -831,6 +831,38 @@ class AddSessionConflictTest extends TestCase
             ->assertJsonPath('error_code', 'SESSIONS_FULL');
     }
 
+    /** Founder 2026-12-04: recording a past lesson is a taught lesson; a used-up contract or shared plan refuses it. */
+    public function test_recording_a_past_lesson_is_refused_once_the_bought_lessons_are_used_up(): void
+    {
+        $token = $this->createDirectorToken([1]);
+        $student = $this->createStudent(1);
+        $start = Carbon::today()->subDays(10)->toDateString();
+        $taught = fn (StudentClass $c) => ClassSession::create(['StudentClassID' => $c->ID, 'SessionDate' => Carbon::today()->subDays(5)->toDateString(),
+            'StartTime' => '18:00:00', 'EndTime' => '20:00:00', 'Status' => 'attended']);
+        $post = fn (StudentClass $c) => $this->withHeaders(['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'])
+            ->postJson("/api/v1/student-classes/{$c->ID}/add-session", ['session_date' => Carbon::today()->subDay()->toDateString(), 'start_time' => '10:00']);
+
+        // Single contract: one lesson bought and taught; a planned lesson sits at the slot being recorded.
+        $single = $this->createStudentClass($student->id, ['StartDate' => $start, 'SessionCount' => 1, 'RemainingSessions' => 0, 'UsedSessions' => 1]);
+        $taught($single);
+        $planned = ClassSession::create(['StudentClassID' => $single->ID, 'SessionDate' => Carbon::today()->subDay()->toDateString(),
+            'StartTime' => '10:00:00', 'EndTime' => '12:00:00', 'Status' => 'scheduled']);
+        $post($single)->assertStatus(422)->assertJsonPath('code', 'package_used_up');
+        $this->assertSame('scheduled', $planned->fresh()->Status);
+
+        // Shared plan: one lesson bought and debited.
+        $package = CoursePackage::create([
+            'student_id' => $student->id, 'campus_id' => 1, 'name' => '共用方案補登', 'billing_mode' => 'count', 'total_sessions' => 1,
+            'remaining_sessions' => 0, 'used_sessions' => 1, 'rate' => 500, 'rate_unit' => 'session',
+            'class_type' => 'one_on_one', 'paid' => true, 'stop' => false, 'enabled' => true,
+        ]);
+        $member = $this->createStudentClass($student->id, ['StartDate' => $start, 'PackageID' => $package->id, 'SessionCount' => 1, 'RemainingSessions' => 0]);
+        $this->createStudentClass($student->id, ['StartDate' => $start, 'PackageID' => $package->id, 'SessionCount' => 1, 'RemainingSessions' => 0]);
+        \App\Services\PackageDeductionService::deductForSession($package->id, $member->ID, $taught($member)->id, 'attended');
+        $post($member)->assertStatus(422)->assertJsonPath('code', 'package_used_up');
+        $this->assertSame(1, ClassSession::where('StudentClassID', $member->ID)->count());
+    }
+
     // --- check endpoint: is_ended flag for a slot already in the past ---
     // Regression: 黃奕暟 7/28 mis-add incident (2026-07-29) — quick-add defaulted
     // auto_approve=true and silently auto-approved the evaluation because the
