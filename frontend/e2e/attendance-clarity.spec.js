@@ -756,7 +756,7 @@ test.describe('Attendance clarity — real Director workflow', () => {
         return route.fulfill({ json: { data: [{
           ...longSession, class_session_id: 9000 + current, session_date: '2026-09-08', teacher_id: 201,
           subject_name: 'InternationalMathematicsProgramme'.repeat(2),
-          session_status: current === 1 ? 'scheduled' : 'completed',
+          session_status: current === 1 ? 'scheduled' : width === 402 ? 'attended' : 'completed',
         }], current_page: current, last_page: 2, total: 2 } });
       });
       const size = width < 768 ? 'large' : 'standard';
@@ -770,6 +770,9 @@ test.describe('Attendance clarity — real Director workflow', () => {
       await section.getByRole('button', { name: '載入更多' }).click();
       const rows = section.getByRole('row').filter({ hasText: longSession.student_name });
       await expect(rows).toHaveCount(2);
+      await expect(rows.first()).not.toContainText('課程已上，缺點名紀錄');
+      await expect(rows.nth(1).getByRole('combobox')).toHaveAccessibleDescription('課程已上，缺點名紀錄');
+      await expect(rows.nth(1).getByRole('button', { name: '補登' })).toBeDisabled();
       const row = rows.first();
       await expect(row.getByRole('cell')).toHaveCount(7);
       for (const cell of await row.getByRole('cell').all()) {

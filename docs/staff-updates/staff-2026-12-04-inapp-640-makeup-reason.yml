@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-12-04-inapp-640-makeup-reason
+    published_at: "2026-12-04"
+    audiences:
+      - teacher
+      - director
+    importance: digest
+    title: 待補點名可看見已上課堂次的列入原因
+    summary: 課程已標為已上，該堂尚缺點名紀錄時，清單會提示「課程已上，缺點名紀錄」。
+    items:
+      - category: improved
+        text: 主任與老師可先核對堂次與實際出缺勤，再選擇補登狀態。
+    source_refs:
+      - "changelog:2026-12-04:inapp-640-makeup-reason"

@@ -821,7 +821,11 @@
               <td :class="[dataTable.cell, dataTable.stackCell]"><span :class="dataTable.stackLabel">科目</span>{{ s.subject_name || '—' }}</td>
               <td :class="[dataTable.cell, dataTable.stackCell]"><span :class="dataTable.stackLabel">老師</span>{{ s.teacher_name || '—' }}</td>
               <td :class="[dataTable.cell, dataTable.stackCell]"><span :class="dataTable.stackLabel">狀態</span>
-                <select v-model="makeupMarkStatus[s.class_session_id]" class="tw:min-h-11 tw:max-w-full tw:text-tpl-body" :aria-label="`${s.student_name || ''} 補登點名狀態`.trim()">
+                <span v-if="taughtSessionStatuses.has(s.session_status)"
+                  :id="`makeup-reason-${s.class_session_id}`"
+                  class="tw:mb-1 tw:block tw:w-0 tw:min-w-full tw:text-tpl-caption tw:text-tpl-secondary">課程已上，缺點名紀錄</span>
+                <select :aria-describedby="taughtSessionStatuses.has(s.session_status) ? `makeup-reason-${s.class_session_id}` : undefined"
+                  v-model="makeupMarkStatus[s.class_session_id]" class="tw:min-h-11 tw:max-w-full tw:text-tpl-body" :aria-label="`${s.student_name || ''} 補登點名狀態`.trim()">
                   <option value="" disabled>請選擇</option>
                   <option value="present">到班</option>
                   <option value="late">遲到</option>
@@ -1566,6 +1570,7 @@ async function handleConfirmSubmit() {
   }
 }
 
+const taughtSessionStatuses = new Set(['attended', 'completed']);
 const makeupSessions = ref([]);
 const makeupLoading = ref(false);
 const makeupMarkStatus = ref({});
