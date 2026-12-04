@@ -76,12 +76,12 @@ class SharedPackagePlanningService
         if ((string) ($course->getAttribute('ScheduleMode') ?? 'count') !== 'count' || (int) $course->getAttribute('SessionCount') <= 0) {
             return null;
         }
-        $left = static fn (): int => (int) StudentClass::query()->whereKey($course->getKey())->lockForUpdate()->value('RemainingSessions');
-        if ($left() > 0) {
+        if ((int) StudentClass::query()->whereKey($course->getKey())->lockForUpdate()->value('RemainingSessions') > 0) {
             return null;
         }
         SessionDeductionService::recomputeCounters((int) $course->getKey());
-        if ($left() > 0 || ($classSessionId && (
+        $recounted = (int) DB::table('StudentClass')->where('ID', $course->getKey())->value('RemainingSessions');
+        if ($recounted > 0 || ($classSessionId && (
             ClassSession::query()->whereKey($classSessionId)->whereIn('Status', ['attended', 'late', 'completed'])->exists()
             || DB::table('session_deduction_ledger')->where('student_class_id', $course->getKey())->where('class_session_id', $classSessionId)->exists()
         ))) {
