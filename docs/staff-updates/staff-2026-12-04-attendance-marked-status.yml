@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-12-04-attendance-marked-status
+    published_at: "2026-12-04"
+    audiences:
+      - director
+      - teacher
+    importance: digest
+    title: 手機可閱讀已標記堂次的完整備註
+    summary: 在出缺勤頁的「今日已標記狀態堂次」，每堂課會列出學生、狀態、時間、科目與老師。
+    items:
+      - category: improved
+        text: 較長的科目和備註會自動換行，可直向閱讀，也會跟著系統內的字級設定放大。
+    source_refs:
+      - "changelog:2026-12-04:attendance-marked-status"

@@ -100,6 +100,35 @@ async function expectNoOverflow(page) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 }
 
+for (const [width, height] of [[390, 844], [402, 874], [1536, 784]]) {
+  test(`marked attendance shows complete notes and distinct statuses @${width}`, async ({ page }) => {
+    const note = '已與家長核對待審請假，待分校確認後通知授課老師。'.repeat(4);
+    const diagnostics = await installAttendanceMocks(page, 'empty');
+    await page.route('**/api/v1/class-sessions?**', route => route.fulfill({ json: { data:
+      ['attended', 'late', 'leave_requested', 'absent'].map((status, i) => ({
+        ...longSession, id: i + 1, student_id: i + 1, student_name: '測試四字', status, note,
+      })) } }));
+    await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
+    await page.setViewportSize({ width, height });
+    await page.goto('/pilot-mount.html?page=attendance');
+    const section = page.getByRole('region', { name: '今日已標記狀態堂次' });
+    const rows = section.getByRole('listitem');
+    await expect(rows).toHaveCount(4);
+    await expect(section.locator('[data-slot="status-badge"]')).toHaveText(['到班', '遲到', '請假(待審)', '缺席']);
+    expect(await section.locator('[data-slot="status-badge"]').evaluateAll(nodes => nodes.map(node => node.dataset.tone))).toEqual(['success', 'warning', 'warning', 'danger']);
+    await expect(rows.first()).not.toContainText(note);
+    const comment = rows.last().getByText(note, { exact: true });
+    await expect(comment).toBeVisible();
+    expect(await comment.evaluate(el => el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1)).toBe(true);
+    expect(await rows.first().getByText('測試四字').evaluate(el => {
+      const range = document.createRange(); range.selectNodeContents(el); return range.getClientRects().length;
+    })).toBe(1);
+    await expectNoOverflow(page);
+    expect((await new AxeBuilder({ page }).include('[aria-labelledby="att-marked-title"]').analyze()).violations).toEqual([]);
+    expect(diagnostics.mutations).toEqual([]);
+  });
+}
+
 async function expectTouchTargets(page) {
   const targets = await page.locator('.att-page button:visible').evaluateAll((buttons) => buttons.map((button) => ({
     text: button.textContent?.trim(),

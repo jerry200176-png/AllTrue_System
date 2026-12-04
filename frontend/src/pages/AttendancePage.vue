@@ -405,22 +405,22 @@
 
       </template>
 
-      <div v-if="!pendingLoading && sessionStatusRows.length" class="att-status-summary">
-        <div class="att-status-summary-title">今日已標記狀態堂次</div>
-        <p class="att-status-summary-hint">
-          這些堂次已有課表狀態，但沒有出現在待點名清單中，可用來和課表／評量核對。
-        </p>
-        <div class="att-status-summary-list">
-          <div v-for="s in sessionStatusRows" :key="'status-' + s.class_session_id" class="att-status-summary-row">
-            <span class="att-time-range">{{ s.start_time }}–{{ s.end_time }}</span>
-            <span class="att-person-name">{{ s.student_name || '—' }}</span>
-            <span>{{ s.subject_name || '—' }}</span>
-            <span>{{ s.teacher_name || '—' }}</span>
-            <span :class="['att-status-readonly', statusToneClass(s.status_label)]">{{ s.status_label }}</span>
-            <span v-if="s.status_note" class="att-status-note">{{ s.status_note }}</span>
-          </div>
-        </div>
-      </div>
+      <section v-if="!pendingLoading && sessionStatusRows.length" aria-labelledby="att-marked-title" class="tw:mt-4 tw:border-t tw:border-border tw:pt-4">
+        <h3 id="att-marked-title" class="tw:text-tpl-body tw:font-semibold">今日已標記狀態堂次</h3>
+        <p class="tw:mt-1 tw:text-tpl-caption tw:text-tpl-secondary">這些堂次已有課表狀態，但沒有出現在待點名清單中，可用來和課表／評量核對。</p>
+        <ul class="tw:mt-2 tw:list-none tw:divide-y tw:divide-border tw:p-0">
+          <li v-for="s in sessionStatusRows" :key="s.class_session_id" class="tw:grid tw:min-w-0 tw:grid-cols-[minmax(0,1fr)_auto] tw:items-start tw:gap-x-3 tw:gap-y-1 tw:py-3 tw:md:grid-cols-[minmax(0,1fr)_auto_auto]">
+            <span class="tw:min-w-0 tw:text-tpl-body tw:font-semibold tw:wrap-anywhere">{{ s.student_name || '—' }}</span>
+            <StatusBadge class="tw:col-start-2 tw:row-start-1 tw:justify-self-end tw:md:col-start-3" :tone="markedStatusTone[s.status_label] || 'neutral'">{{ s.status_label }}</StatusBadge>
+            <span class="tw:col-span-full tw:text-tpl-caption tw:tabular-nums tw:md:col-span-1 tw:md:col-start-2 tw:md:row-start-1">{{ s.start_time }}–{{ s.end_time }}</span>
+            <span class="tw:col-span-full tw:flex tw:min-w-0 tw:flex-wrap tw:gap-x-3 tw:text-tpl-caption tw:text-tpl-secondary">
+              <span class="tw:wrap-anywhere">{{ s.subject_name || '—' }}</span>
+              <span class="tw:wrap-anywhere"><span class="tw:sr-only">老師：</span>{{ s.teacher_name || '—' }}</span>
+            </span>
+            <p v-if="s.status_note" class="tw:col-span-full tw:min-w-0 tw:text-tpl-caption tw:text-tpl-secondary tw:wrap-anywhere">{{ s.status_note }}</p>
+          </li>
+        </ul>
+      </section>
 
       <!-- "Class missing from system" entry point (always visible per FR-004) -->
       <div class="att-missing-cta">
@@ -1548,8 +1548,7 @@ const manualMsgType = ref('');
 const pendingSessions = ref([]);
 const sessionStatusRows = ref([]);
 // 已標記狀態的色調：只有缺席用紅色，到班不該看起來像錯誤。
-const STATUS_TONE = { 到班: 'is-ok', 遲到: 'is-warn', '請假(待審)': 'is-warn', 請假: 'is-muted', 缺席: 'is-bad' };
-const statusToneClass = (label) => STATUS_TONE[String(label || '').trim()] || 'is-muted';
+const markedStatusTone = { 到班: 'success', 遲到: 'warning', '請假(待審)': 'warning', 缺席: 'danger' };
 const pendingLoading = ref(true);
 const pendingLoadError = ref('');
 let pendingRequest = 0;
@@ -3034,56 +3033,6 @@ watch(() => props.branchId, () => {
 /* Check-in card */
 .att-checkin-card { padding: 20px 24px; }
 
-.att-status-summary {
-  margin-top: 14px;
-  padding: 12px;
-  border: 1px solid rgba(245, 158, 11, 0.28);
-  border-radius: 10px;
-  background: rgba(255, 251, 235, 0.72);
-}
-.att-status-summary-title {
-  font-size: 13px;
-  font-weight: 800;
-  color: var(--ds-warning);
-}
-.att-status-summary-hint {
-  margin: 4px 0 10px;
-  font-size: 12px;
-  color: var(--ds-warning);
-}
-.att-status-summary-list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.att-status-summary-row {
-  display: grid;
-  grid-template-columns: 96px 1fr 1fr 1fr auto 1.5fr;
-  gap: 8px;
-  align-items: center;
-  font-size: 12px;
-}
-.att-status-readonly {
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: var(--ds-canvas-soft, var(--ds-hairline));
-  color: var(--ds-ink-mute);
-  font-weight: 700;
-  text-align: center;
-}
-.att-status-readonly.is-ok { background: var(--ds-success-wash); color: var(--ds-success); }
-.att-status-readonly.is-warn { background: var(--ds-warning-wash); color: var(--ds-warning); }
-.att-status-readonly.is-bad { background: var(--ds-danger-wash); color: var(--ds-danger); }
-/* dark theme only overrides the -wash tokens; keep chip text readable on the dark washes */
-:global([data-theme="dark"]) .att-status-readonly.is-ok,
-:global([data-theme="dark"]) .att-status-readonly.is-warn { color: var(--ds-ink); }
-.att-status-note {
-  color: var(--ds-warning);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 /* Row selected highlight */
 .att-row-selected { background: rgba(232,121,36,0.04); }
 .att-row-selected td { background: transparent; }
@@ -3144,16 +3093,6 @@ watch(() => props.branchId, () => {
   .att-desktop-only { display: none; }
   .att-mobile-only { display: flex; }
   .att-sticky-batch { display: flex; }
-  .att-status-summary-row {
-    grid-template-columns: 1fr;
-    gap: 3px;
-    padding: 8px 0;
-    border-top: 1px solid rgba(245, 158, 11, 0.18);
-  }
-  .att-status-note {
-    white-space: normal;
-  }
-
 
 }
 
