@@ -227,6 +227,9 @@ class AttendanceVoidTest extends TestCase
                 ->deleteJson("/api/v1/attendance/{$signin->id}", ['void_reason' => '誤登'])->assertOk();
 
             $this->assertNotNull($lr->fresh()->VoidedAt, "{$status} learning record is voided with the lesson");
+            // A review page left open must not approve the voided evaluation (it would bring the mark back and debit again).
+            $this->withHeaders(['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'])
+                ->postJson("/api/v1/learning-records/{$lr->id}/approve")->assertStatus(409)->assertJsonPath('code', 'evaluation_voided');
             $this->assertSame(\App\Services\LearningRecordResurrectionPolicy::VOID_REASON_STATUS_ADJUST, $lr->fresh()->VoidReason);
 
             // StudentSingIn.ClassSessionID is unique even for voided rows (existing limit, not this change): free it so the re-mark can insert.

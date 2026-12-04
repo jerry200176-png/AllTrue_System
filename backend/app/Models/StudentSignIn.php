@@ -74,14 +74,7 @@ class StudentSignIn extends Model
     protected static function booted(): void
     {
         // The moment a person made the mark. Not fillable and only written here, so no request can move it.
-        static::creating(function (StudentSignIn $signIn): void {
-            // Code can go live a moment before the additive migration; never fail a mark over the missing column.
-            static $hasColumn = null;
-            $hasColumn ??= \Illuminate\Support\Facades\Schema::hasColumn($signIn->getTable(), 'RecordedAt');
-            if ($hasColumn) {
-                $signIn->setAttribute('RecordedAt', $signIn->getAttribute('RecordedByUserID') ? now() : null);
-            }
-        });
+        static::creating(fn (StudentSignIn $signIn) => $signIn->stampRecordedAt());
 
         static::saving(function (StudentSignIn $signIn): void {
             $isActiveLeave = strtolower(trim((string) $signIn->getAttribute('Status'))) === 'leave'
@@ -91,6 +84,22 @@ class StudentSignIn extends Model
                 throw new LogicException('Active leave attendance rows require SignOutDT.');
             }
         });
+    }
+
+    /**
+     * Stamp the moment a person made this mark. Call only for a new marking event: insert, or a voided row brought
+     * back as a new mark. Ordinary edits must not call it.
+     */
+    public function stampRecordedAt(): static
+    {
+        // Code can go live a moment before the additive migration; never fail a mark over the missing column.
+        static $hasColumn = null;
+        $hasColumn ??= \Illuminate\Support\Facades\Schema::hasColumn($this->getTable(), 'RecordedAt');
+        if ($hasColumn) {
+            $this->setAttribute('RecordedAt', $this->getAttribute('RecordedByUserID') ? now() : null);
+        }
+
+        return $this;
     }
 
     public function scopeActive($query)

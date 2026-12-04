@@ -1605,6 +1605,12 @@ class LearningRecordController extends Controller
         $reviewerId = $this->reviewerUserId($request);
 
         $response = DB::transaction(function () use ($learningRecord, $reviewerId) {
+            // Current row under lock: the lesson's attendance may have been taken back (which voids the evaluation)
+            // while this review page was open. Approving it would bring the mark back and debit the lesson again.
+            $learningRecord = LearningRecord::whereKey($learningRecord->id)->lockForUpdate()->firstOrFail();
+            if ($learningRecord->VoidedAt !== null) {
+                return response()->json(['message' => '這堂的點名已被復原或刪除，評量已作廢。請重新整理。', 'code' => 'evaluation_voided'], 409);
+            }
             if ($learningRecord->Status === 'approved') {
                 return response()->json(['message' => 'Already approved'], 409);
             }
