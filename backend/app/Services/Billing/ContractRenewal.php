@@ -375,6 +375,7 @@ final class ContractRenewal
                 'end_date' => ContractSessionSchedule::normalizeDateString($data['end_date'] ?? null),
                 'months' => $data['months'] ?? null,
                 'price_per_session' => isset($data['price_per_session']) ? (float) $data['price_per_session'] : null,
+                ...(!empty($data['day_time_slots']) ? ['day_time_slots' => $this->purchaseSlots($studentClass, $data['day_time_slots'])] : []),
                 // Hash the server-normalized discount snapshot so equivalent
                 // inputs such as 12.5 and 12.50 confirm the same preview.
                 'discount' => $stateBilling['discount'] ?? null,
@@ -460,10 +461,10 @@ final class ContractRenewal
             }
         }
         $globalDur = max(30, (int) ($studentClass->SessionDuration ?? 120));
-        $slots = ContractSessionSchedule::resolveScheduleSlotsForRebuild($studentClass);
+        $slots = $this->purchaseSlots($studentClass, $data['day_time_slots'] ?? []);
         $totalHours = 0;
         $charge = 0;
-        $plan = ($startDate && $sessions > 0) ? $this->batchStartAfterSource($studentClass, $startDate, $slots) : null;
+        $plan = ($startDate && $sessions > 0) ? $this->batchStartAfterSource($studentClass, $startDate, $slots, !empty($data['day_time_slots'])) : null;
         if ($sessions > 0) {
             if ($rateUnit === 'hour') {
                 // Billed hours = the lessons the batch will actually create (#4344), planned from the real start; until a
@@ -471,7 +472,9 @@ final class ContractRenewal
                 $totalHours = $plan !== null ? $this->plannedBatchHours($studentClass, (string) $plan['start'], $sessions, $slots, $globalDur) : 0;
                 $charge = round($rate * $totalHours);
             } else {
-                $totalHours = (int) round(($sessions * $globalDur) / 60);
+                $totalHours = !empty($data['day_time_slots']) && $plan
+                    ? $this->plannedBatchHours($studentClass, $plan['start'], $sessions, $slots, $globalDur)
+                    : (int) round(($sessions * $globalDur) / 60);
                 $charge = round($rate * $sessions);
             }
         }
@@ -489,6 +492,11 @@ final class ContractRenewal
         }
         if ($planStart && $sessions > 0 && !empty($slots)) {
             $sessionsPreview = ContractSessionSchedule::buildSessionsForCount((int) $studentClass->ID, $planStart, $sessions, $slots, $globalDur);
+            if (!empty($data['day_time_slots'])) {
+                foreach ($this->requestedSlotConflicts($studentClass, $sessionsPreview, (string) $studentClass->ClassType, false) as $conflict) {
+                    $blockers[] = ['code' => 'renewal_slot_conflict', 'message' => $conflict['message'], 'date' => $conflict['date']];
+                }
+            }
             // The plan depends on live occupancy, so the state hash covers every planned occurrence.
             $schedule['plan_fingerprint'] = hash('sha256', implode('|', array_map(
                 fn ($sess) => ContractSessionSchedule::normalizeDateString($sess['SessionDate']) . ' ' . $sess['StartTime'] . '-' . $sess['EndTime'],
@@ -550,6 +558,41 @@ final class ContractRenewal
         return null;
     }
 
+    private function requestedSlotConflicts(StudentClass $source, array $sessions, string $classType, bool $lock): array
+    {
+        $occurrences = array_map(static fn (array $row) => [
+            'date' => (string) $row['SessionDate'], 'start_time' => $row['StartTime'], 'end_time' => $row['EndTime'],
+        ], $sessions);
+        return app(ScheduleGuardService::class)->validateOccurrences([
+            'teacher_id' => (int) $source->TeacherID, 'room_id' => $source->room_id,
+            'branch_id' => $source->teachingCampusId(), 'class_type' => $classType,
+            'exclude_course_id' => (int) $source->ID,
+        ], $occurrences, true, $lock);
+    }
+
+    private function purchaseSlots(StudentClass $source, array $requested): array
+    {
+        $provided = array_map(static fn (array $slot) => [
+            'weekday' => $slot['day'], 'time' => $slot['start_time'], 'duration_minutes' => $slot['duration_minutes'],
+        ], $requested);
+        $slots = ContractSessionSchedule::resolveScheduleSlotsForRebuild($source, $provided);
+        if ($requested) {
+            $ends = [];
+            foreach ($slots as $slot) {
+                [$hour, $minute] = array_map('intval', explode(':', $slot['time']));
+                $start = 60 * $hour + $minute;
+                $end = $start + $slot['duration_minutes'];
+                if ($start < ($ends[$slot['weekday']] ?? 0) || $end >= 1440) {
+                    throw \Illuminate\Validation\ValidationException::withMessages([
+                        'day_time_slots' => '請確認上課時段沒有重疊，且於當日結束。',
+                    ]);
+                }
+                $ends[$slot['weekday']] = $end;
+            }
+        }
+        return $slots;
+    }
+
     /** @return array{float, string, bool} */
     private function purchaseBatchRate(StudentClass $course): array
     {
@@ -581,10 +624,13 @@ final class ContractRenewal
      * @param  array<int, array<string, mixed>>  $slots
      * @return array{start: string, source_live_until: string|null}
      */
-    private function batchStartAfterSource(StudentClass $source, string $startDate, array $slots): array
+    private function batchStartAfterSource(StudentClass $source, string $startDate, array $slots, bool $alignToSlot = false): array
     {
         $sourceId = (int) $source->getKey();
-        $unchanged = ['start' => $startDate, 'source_live_until' => null];
+        $firstDate = $alignToSlot
+            ? self::nextSlotDayAfter(Carbon::parse($startDate)->subDay()->toDateString(), $slots, (int) Carbon::parse($startDate)->dayOfWeekIso)
+            : $startDate;
+        $unchanged = ['start' => $firstDate, 'source_live_until' => null];
         if (strtolower(trim((string) $source->getAttribute('ClassType'))) === 'trial'
             || (int) $source->getAttribute('Stop') === 1) {
             return $unchanged;
@@ -781,9 +827,9 @@ final class ContractRenewal
      * @param array<string, mixed>|null $discountInput
      * @return array{status: int, body: array<string, mixed>}
      */
-    public function purchaseBatch(StudentClass $studentClass, int $sessions, string $startDate, string $mode, string $newClassType, ?array $discountInput, int $actorId, string $actorRole, ?float $pricePerSession = null): array
+    public function purchaseBatch(StudentClass $studentClass, int $sessions, string $startDate, string $mode, string $newClassType, ?array $discountInput, int $actorId, string $actorRole, ?float $pricePerSession = null, array $requestedSlots = []): array
     {
-        return DB::transaction(function () use ($studentClass, $sessions, $startDate, $mode, $newClassType, $discountInput, $actorId, $actorRole, $pricePerSession) {
+        return DB::transaction(function () use ($studentClass, $sessions, $startDate, $mode, $newClassType, $discountInput, $actorId, $actorRole, $pricePerSession, $requestedSlots) {
             // Fail closed until the key migration has run: an unkeyed batch could be duplicated by a later retry.
             if (! self::hasPurchaseRequestKeyColumn()) {
                 return $this->reply(['message' => '系統更新中，請稍後再試續報。', 'errors' => ['maintenance' => ['續報功能正在更新，請稍後再試。']]], 503);
@@ -791,8 +837,9 @@ final class ContractRenewal
 
             $studentClass = $this->lockCourse((int) $studentClass->ID);
 
+            $slots = $this->purchaseSlots($studentClass, $requestedSlots);
             $planStart = $this->batchStartAfterSource(
-                $studentClass, $startDate, ContractSessionSchedule::resolveScheduleSlotsForRebuild($studentClass)
+                $studentClass, $startDate, $slots, $requestedSlots !== []
             )['start'];
             $requestKey = $this->purchaseRequestKey($studentClass, $startDate, $sessions, $mode);
             $duplicate = $this->findDuplicateShiftedBatch($studentClass, $planStart, $startDate, $sessions, $requestKey);
@@ -831,11 +878,13 @@ final class ContractRenewal
             $charge = 0;
             if ($rateUnit === 'hour') {
                 $totalHours = $this->plannedBatchHours(
-                    $studentClass, $planStart, $sessions, ContractSessionSchedule::resolveScheduleSlotsForRebuild($studentClass), $globalDur
+                    $studentClass, $planStart, $sessions, $slots, $globalDur
                 );
                 $charge = round($rate * $totalHours);
             } else {
-                $totalHours = (int) ($studentClass->SessionDuration ? round(($sessions * $globalDur) / 60) : ($studentClass->TotalHours ?? 0));
+                $totalHours = $requestedSlots
+                    ? $this->plannedBatchHours($studentClass, $planStart, $sessions, $slots, $globalDur)
+                    : (int) ($studentClass->SessionDuration ? round(($sessions * $globalDur) / 60) : ($studentClass->TotalHours ?? 0));
                 $charge = round($rate * $sessions);
             }
 
@@ -901,10 +950,25 @@ final class ContractRenewal
                 'UsedSessions' => 0,
                 'pricing_snapshot' => $discountSnapshot,
             ];
+            if ($requestedSlots) {
+                $newPayload = array_replace($newPayload, ContractSessionSchedule::fixedSlotColumns($slots));
+                $newPayload['SessionDuration'] = $slots[0]['duration_minutes'];
+            }
             $newPayload['purchase_request_key'] = $requestKey;
 
             if ($teachingRefusal = $this->teachingCampusRefusal($studentClass)) {
                 return $teachingRefusal;
+            }
+            if ($requestedSlots) {
+                $plannedSessions = ContractSessionSchedule::buildSessionsForCount(
+                    (int) $studentClass->ID, $planStart, $sessions, $slots, $globalDur
+                );
+                $conflicts = $this->requestedSlotConflicts($studentClass, $plannedSessions, $newClassType, true);
+                if ($conflicts) {
+                    throw new HttpResponseException(response()->json([
+                        'message' => $conflicts[0]['message'], 'code' => 'renewal_slot_conflict', 'conflicts' => $conflicts,
+                    ], 409));
+                }
             }
             $newCourse = $this->createCourseRecord($newPayload);
             if (isset($discountSnapshot['agreed_session_rate'])) {

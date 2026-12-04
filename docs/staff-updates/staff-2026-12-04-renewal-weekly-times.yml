@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-04-renewal-weekly-times
+    published_at: "2026-12-04"
+    audiences:
+      - director
+    importance: digest
+    title: 按堂續課可以調整上課時間
+    summary: 在課程查找按「續課」，可調整新批次每週的星期、開始時間與課長。
+    items:
+      - category: improved
+        text: 可新增第二個時段，或按「還原原課程時段」繼續沿用原排程。
+    source_refs:
+      - "changelog:2026-12-04:renewal-weekly-times"

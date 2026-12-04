@@ -86,6 +86,52 @@ class StudentClassPurchaseBatchTest extends TestCase
         $this->assertStringStartsWith('20:00', (string) $sessionRows[0]->StartTime);
     }
 
+    public function test_new_batch_uses_the_selected_weekly_slot_without_moving_the_source(): void
+    {
+        [$token, $source] = $this->hourlySource([
+            'week' => 1, 'time' => '10:00:00', 'SessionDuration' => 60, 'rate_unit' => 'hour',
+        ]);
+        $payload = [
+            'mode' => 'purchase_batch', 'sessions' => 2, 'start_date' => '2026-06-01',
+            'day_time_slots' => [['day' => 3, 'start_time' => '14:30', 'duration_minutes' => 90]],
+        ];
+        $base = "/api/v1/student-classes/{$source->ID}";
+        $preview = $this->withToken($token)->postJson("$base/renewal-preview", $payload)->assertOk();
+        $receipt = $this->withToken($token)->postJson("$base/renewal-confirm", [
+            'mode' => 'purchase_batch', 'preview_id' => $preview->json('preview_id'),
+            'state_hash' => $preview->json('state_hash'), 'payload' => $payload,
+        ])->assertCreated();
+        $newId = $receipt->json('new_course.id');
+        $sessions = ClassSession::where('StudentClassID', $newId)->orderBy('SessionDate')->get();
+        $this->assertCount(2, $sessions);
+        $this->assertSame('2026-06-03', substr((string) $sessions[0]->SessionDate, 0, 10));
+        $this->assertSame('14:30', substr((string) $sessions[0]->StartTime, 0, 5));
+        $this->assertSame('16:00', substr((string) $sessions[1]->EndTime, 0, 5));
+        $this->assertEquals(3000, $preview->json('proposed_course.charge'));
+        $this->assertEquals(3000, StudentClass::findOrFail($newId)->Charge);
+        $this->assertSame('10:00', substr((string) $source->fresh()->time, 0, 5));
+    }
+
+    public function test_selected_time_conflict_blocks_preview_and_purchase_without_creating_a_batch(): void
+    {
+        [$token, $source] = $this->hourlySource(['rate_unit' => 'session']);
+        $student = Student::create(['name' => '同時段測試學生', 'CampusID' => 1, 'ClassID' => 1,
+            'enable' => 1, 'MDT' => now(), 'Notify_Token' => '']);
+        $date = now()->next('Wednesday')->toDateString();
+        $other = $this->createStudentClass($student->id, ['TeacherID' => $source->TeacherID,
+            'StartDate' => $date, 'week' => 3, 'time' => '14:30:00']);
+        ClassSession::create(['StudentClassID' => $other->ID, 'SessionDate' => $date,
+            'StartTime' => '14:30', 'EndTime' => '15:30', 'Status' => 'scheduled']);
+        $base = "/api/v1/student-classes/{$source->ID}";
+        $payload = ['sessions' => 1, 'start_date' => $date,
+            'day_time_slots' => [['day' => 3, 'start_time' => '14:45', 'duration_minutes' => 60]]];
+        $courses = StudentClass::count();
+        $this->withToken($token)->postJson("$base/renewal-preview", ['mode' => 'purchase_batch'] + $payload)->assertUnprocessable();
+        $this->withToken($token)->postJson("$base/purchase-batch", $payload)->assertConflict()->assertJsonPath('code', 'renewal_slot_conflict');
+        $this->assertSame($courses, StudentClass::count());
+        $this->assertEquals(1, $source->fresh()->RemainingSessions);
+    }
+
     public function test_explicit_price_applies_only_to_the_new_standalone_batch(): void
     {
         $token = $this->createDirectorToken([1], 'director-renewal-price@example.com');

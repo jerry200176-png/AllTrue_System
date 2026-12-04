@@ -12,6 +12,7 @@
       <label>新批次開始日期</label>
       <input v-model="form.start_date" type="date" />
     </div>
+    <RenewalTimeFields v-if="!isPackageMode && !isTrialMode" :form="form" :disabled="submitting" />
     <div v-if="form.price_per_session != null" class="form-group">
       <label for="purchase-sheet-session-price">新批次單堂費用</label>
       <input id="purchase-sheet-session-price" v-model.number="form.price_per_session" type="number" min="0" step="any" />
@@ -61,7 +62,8 @@
         <label>新批次開始日期</label>
         <input v-model="form.start_date" type="date" />
       </div>
-      <div v-if="form.price_per_session != null" class="form-group">
+      <RenewalTimeFields v-if="!isPackageMode && !isTrialMode" :form="form" :disabled="submitting" />
+    <div v-if="form.price_per_session != null" class="form-group">
         <label for="purchase-modal-session-price">新批次單堂費用</label>
         <input id="purchase-modal-session-price" v-model.number="form.price_per_session" type="number" min="0" step="any" />
       </div>
@@ -76,6 +78,7 @@
 </template>
 
 <script setup>
+import RenewalTimeFields from './RenewalTimeFields.vue';
 import AtDialog from '../design-system/AtDialog.vue';
 import AtSubmitButton from '../design-system/AtSubmitButton.vue';
 import { computed } from 'vue';
@@ -123,7 +126,8 @@ const packageNote = computed(() => {
 .course-modal { width: 100%; max-width: 560px; max-height: 90vh; overflow-y: auto; }
 .premium-renewal-modal {
   position: relative;
-  overflow: hidden;
+  overflow-y: auto;
+  max-height: 90dvh;
   border: 1px solid rgba(245, 124, 0, 0.2);
   box-shadow: 0 24px 70px rgba(15, 23, 42, 0.22), inset 0 1px 0 rgba(255,255,255,0.7);
   background:

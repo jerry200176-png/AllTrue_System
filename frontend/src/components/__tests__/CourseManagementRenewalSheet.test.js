@@ -62,6 +62,18 @@ describe('sheet submit', () => {
     expect(wrapper.emitted('navigate')).toBeUndefined();
   });
 
+  it('prefills the weekly times and sends only the edited schedule on a normal renewal', async () => {
+    const s = await open();
+    s.openCommercialPurchaseEntry({ ...session, day_time_slots: [{ day: 1, start_time: '09:00', duration_hours: 1.5 }] });
+    expect(s.purchaseForm.original_slots).toEqual([{ day: 1, start_time: '09:00', duration_minutes: 90 }]);
+    expect(s.purchaseForm.day_time_slots).toBeNull();
+    const slot = { day: 3, start_time: '14:30', duration_minutes: 90 };
+    s.purchaseForm.day_time_slots = [slot];
+    authed.authedFetch.mockClear();
+    await s.submitPurchaseSessions();
+    expect(JSON.parse(authed.authedFetch.mock.calls[0][1].body).day_time_slots).toEqual([slot]);
+  });
+
   it('failure keeps the sheet open', async () => {
     authed.authedFetch.mockImplementation(async () => ({ ok: false, status: 422, json: async () => ({ message: 'x' }) }));
     vi.stubGlobal('alert', vi.fn());

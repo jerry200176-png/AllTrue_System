@@ -5,6 +5,50 @@ import { LEGACY_FLAG_UNVERIFIED_HELP, REPORT_STATUS_LABELS, REVIEW_REQUIRED_LABE
 import { dismissOverlays } from './fixtures/dismissOverlays.js';
 import { expectCoursePaymentEntryOpensLedgerInPlace, recordCourseLists } from './fixtures/coursePaymentEntry.js';
 
+for (const [width, height] of [[390, 844], [402, 874]]) {
+  for (const size of ['standard', 'medium', 'large']) {
+    test(`in-app642: edit a renewal time in portrait @${width} ${size}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await page.addInitScript(size => {
+        localStorage.setItem('alltrue_text_size', size);
+        Object.defineProperty(navigator, 'standalone', { value: true });
+      }, size);
+      const { target } = await installCourseLinkMocks(page);
+      Object.assign(target, { SessionCount: 8, UsedSessions: 7, RemainingSessions: 1,
+        sessions_purchased: 8, sessions_used: 7, day_time_slots: [{ day: 2, start_time: '17:00', duration_hours: 1 }] });
+      const writes = [];
+      await page.route('**/student-classes/7101/purchase-batch', route => {
+        writes.push(route.request().postDataJSON());
+        return route.fulfill({ json: { new_course: { created_sessions: 8 } } });
+      });
+      await page.goto('/app-pilot-mount.html?app_page=course-mgmt&branch_id=1');
+      await expect(page.locator('html')).toHaveAttribute('data-text-size', size);
+      const group = page.locator('.student-group-card').filter({ hasText: target.student_name });
+      const toggle = group.locator('.student-group-toggle');
+      if (await toggle.getAttribute('aria-expanded') === 'false') await toggle.click();
+      const primary = group.getByTestId('course-row-primary');
+      await expect(primary).toBeVisible();
+      if ((await primary.textContent()).trim() === '續課') await primary.click();
+      else {
+        await group.getByRole('button', { name: /更多課程操作/ }).click();
+        await page.getByRole('menuitem', { name: /^續課/ }).click();
+      }
+      const dialog = page.getByRole('dialog', { name: '續課' });
+      const time = dialog.getByLabel('開始時間', { exact: true });
+      await expect(time).toHaveValue('17:00');
+      await time.fill('15:30');
+      await dialog.getByLabel('課長（分鐘）').fill('90');
+      await expect(dialog.getByRole('button', { name: '還原原課程時段' })).toBeVisible();
+      expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+      await dialog.getByRole('button', { name: '確認續課' }).click();
+      await expect(dialog).toHaveCount(0);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+      expect(writes).toHaveLength(1);
+      expect(writes[0].day_time_slots).toEqual([{ day: 2, start_time: '15:30', duration_minutes: 90 }]);
+    });
+  }
+}
+
 test('617 paginates by student and keeps the student’s matching courses together', async ({ page }) => {
   await installCourseLinkMocks(page);
   const firstPage = Array.from({ length: 50 }, (_, i) => course(8000 + i, 9000 + i, `測試學生${i}`, 'unpaid'));

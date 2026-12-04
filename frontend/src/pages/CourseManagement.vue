@@ -3225,12 +3225,20 @@ function openPurchaseModal(course) {
     return;
   }
   purchaseCourse.value = course;
+  const days = course.days_of_week?.length ? course.days_of_week : [course.day_of_week].filter(Boolean);
+  const slots = course.day_time_slots?.length ? course.day_time_slots
+    : days.map(day => ({ day, start_time: course.start_time }));
   purchaseForm.value = {
     sessions: 8,
     start_date: localTodayYmd(),
     student_name: course?.student_name || '—',
     subject: course?.subject || 'Math',
     package_op: 'add',
+    original_slots: slots.map(slot => ({
+      day: Number(slot.day), start_time: String(slot.start_time || '').slice(0, 5),
+      duration_minutes: Number(slot.duration_minutes) || Math.round(60 * Number(slot.duration_hours || course.duration_hours || 0)) || Number(course.SessionDuration) || null,
+    })),
+    day_time_slots: null,
     price_per_session: renewalSessionPrice(course),
   };
   if (course?.class_type === 'trial') {
@@ -3299,6 +3307,11 @@ async function submitPurchaseSessions() {
   }
   if (!isPackage && !purchaseForm.value.start_date) {
     alert('請選擇新批次開始日期');
+    return;
+  }
+  const times = purchaseForm.value.day_time_slots;
+  if (times?.some(slot => !slot.day || !slot.start_time || !Number.isInteger(slot.duration_minutes) || slot.duration_minutes < 30 || slot.duration_minutes > 480)) {
+    alert('請選擇每個時段的星期、開始時間及課長（30 到 480 分鐘）。');
     return;
   }
   const pricePerSession = purchaseForm.value.price_per_session;
@@ -3401,6 +3414,7 @@ async function submitPurchaseSessions() {
       body: JSON.stringify({
         sessions: Number(purchaseForm.value.sessions),
         start_date: purchaseForm.value.start_date,
+        ...(times ? { day_time_slots: times } : {}),
         mode: 'new_purchase',
         ...(pricePerSession == null ? {} : { price_per_session: pricePerSession }),
       }),
