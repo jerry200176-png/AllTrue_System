@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-12-04-learning-review-queue
+    published_at: "2026-12-04"
+    audiences:
+      - director
+      - teacher
+    importance: digest
+    title: 手機直向可以直接選取評量審核狀態
+    summary: 學習評量的審核狀態會依畫面寬度換行，切換字級時也會一起放大。
+    items:
+      - category: improved
+        text: 主任可直接點選「全部」查看評量，也可用加大的「未填」、「已填」與「批次操作」按鈕處理待審紀錄。
+    source_refs:
+      - "changelog:2026-12-04:learning-review-queue"

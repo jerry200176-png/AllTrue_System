@@ -1,10 +1,22 @@
 // @ts-check
 import { test, expect } from '@playwright/test';
+import AxeBuilder from '@axe-core/playwright';
 
 const viewports = [
   { name: '390', width: 390, height: 844 },
   { name: '1440', width: 1440, height: 900 },
 ];
+
+for (const role of ['director', 'teacher']) {
+  test(`learning review queue is accessible in portrait for ${role}`, async ({ page }) => {
+    await openLearningPilot(page, viewports[0], role);
+    const queue = page.locator('.lr-review-tabs');
+    await expect(queue.getByRole('tab', { selected: true })).toHaveCount(1);
+    const { violations } = await new AxeBuilder({ page }).include('.lr-review-tabs')
+      .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
+    expect(violations.map(({ id, nodes }) => ({ id, targets: nodes.map(node => node.target) }))).toEqual([]);
+  });
+}
 
 // in-app #523 / GitHub #5114: real page, local synthetic API only.
 for (const viewport of viewports) {
@@ -50,7 +62,7 @@ for (const viewport of viewports) {
   });
 }
 
-async function openLearningPilot(page, viewport) {
+async function openLearningPilot(page, viewport, role = 'director') {
   await page.setViewportSize({ width: viewport.width, height: viewport.height });
   await page.route('**/api/v1/**', async (route) => {
     const request = route.request();
@@ -84,7 +96,7 @@ async function openLearningPilot(page, viewport) {
     }
     return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data: [] }) });
   });
-  await page.goto(`/pilot-mount.html?page=learning&mode=polish`);
+  await page.goto(`/pilot-mount.html?page=learning&mode=polish&role=${role}`);
   await expect(page.locator('html')).toHaveAttribute('data-pilot-ready', '1');
 }
 
@@ -121,7 +133,7 @@ for (const viewport of viewports) {
       scrollWidth: document.documentElement.scrollWidth,
       clientWidth: document.documentElement.clientWidth,
       records: document.querySelectorAll('.lr-group, .lr-record-card').length,
-      activePills: document.querySelectorAll('.lr-review-tabs .lr-tab.active').length,
+      activePills: document.querySelectorAll('.lr-review-tabs [role="tab"][aria-selected="true"]').length,
     }));
     expect(layout.scrollWidth).toBeLessThanOrEqual(layout.clientWidth);
     expect(layout.records).toBeGreaterThan(0);

@@ -559,6 +559,40 @@ const CURRICULUM_TEMPLATES = [
 ];
 
 const PAGES = [
+  ...['director', 'teacher'].map(role => ({
+    key: `learning-review-queue-${role}`,
+    url: `/pilot-mount.html?page=learning&role=${role}`,
+    names: [role === 'director' ? '已退回' : '需修改'],
+    rows: [],
+    touch: ['.lr-review-tabs button'],
+    mock: page => installApiMocks(page, 'normal', 'learning'),
+    setup: async page => {
+      const queue = page.locator('.lr-review-tabs');
+      const tabs = queue.getByRole('tab');
+      await expect(tabs).toHaveCount(role === 'director' ? 5 : 4);
+      const size = await page.locator('html').getAttribute('data-text-size');
+      const caption = { standard: '15px', medium: '16px', large: '17px' }[size];
+      for (const button of await queue.getByRole('button').all()) await expect(button).toHaveCSS('font-size', caption);
+      await expect(tabs.first()).toHaveCSS('font-size', caption);
+      const inaccessible = await queue.locator('button:visible').evaluateAll(items => items.filter(el => {
+        const rect = el.getBoundingClientRect();
+        return rect.left < 0 || rect.right > innerWidth + 1 || rect.width < 44 || rect.height < 44;
+      }).map(el => el.textContent.trim()));
+      expect(inaccessible, 'every queue control fits and can be tapped before scrolling sideways').toEqual([]);
+      if (role === 'director') {
+        await expect(queue.getByRole('note')).toHaveCSS('font-size', caption);
+        const filled = queue.getByRole('button', { name: '已填', exact: true });
+        await filled.click();
+        await expect(filled).toHaveAttribute('aria-pressed', 'true');
+        await queue.getByRole('button', { name: '批次操作' }).click();
+        await expect(queue.getByRole('button', { name: '取消選取' })).toBeVisible();
+      }
+      await tabs.last().click();
+      await expect(tabs.last()).toHaveAttribute('aria-selected', 'true');
+      await expect(page.getByRole('tabpanel', { name: role === 'director' ? '全部' : /已核准/ })).toBeAttached();
+      if (role === 'director') await expect(queue.getByRole('button', { name: '取消選取' })).toHaveCount(0);
+    },
+  })),
   {
     key: 'teacher-punch-history',
     url: '/pilot-mount.html?page=attendance',
