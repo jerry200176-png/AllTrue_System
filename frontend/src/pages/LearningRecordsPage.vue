@@ -507,7 +507,7 @@
           type="button"
           variant="outline"
           :class="[control.row, 'lr-preview-toggle']"
-          :aria-pressed="showContentPreview"
+          :aria-pressed="showContentPreview ? 'true' : 'false'"
           @click="showContentPreview = !showContentPreview"
         >
           <Eye aria-hidden="true" />
