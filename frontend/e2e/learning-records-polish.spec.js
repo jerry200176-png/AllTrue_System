@@ -79,6 +79,88 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 402, height: 874 }
     await expect(header.getByRole('heading', { name: '家長回覆' })).toBeVisible();
     await expect(header.getByRole('button')).toHaveCount(0);
   });
+
+  test(`assessment drafts scroll and only clear the confirmed draft @${viewport.width}`, async ({ page }) => {
+    const student = 'SyntheticDraftNameWithoutSpaces'.repeat(3);
+    const currentKey = 'lr_draft_v1_9001_branch_1_901';
+    const otherBranchKey = 'lr_draft_v1_9001_branch_2_901';
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.addInitScript(({ student, currentKey, otherBranchKey }) => {
+      Object.defineProperty(navigator, 'standalone', { value: true });
+      localStorage.setItem('alltrue_text_size', 'large');
+      const draft = {
+        _version: 1, _savedAt: Date.now(), _teacherId: 9001, _classSessionId: 901,
+        _studentName: student, _subject: 'MathematicsWritingPractice'.repeat(3),
+        _sessionDate: '2026-12-04', _startTime: '10:00', _endTime: '11:00', Progress: '合成草稿',
+      };
+      localStorage.setItem(currentKey, JSON.stringify(draft));
+      localStorage.setItem(otherBranchKey, JSON.stringify({ ...draft, _studentName: '其他分校草稿' }));
+      for (let index = 1; index <= 9; index++) {
+        const sessionId = 901 + index;
+        localStorage.setItem(`lr_draft_v1_9001_branch_1_${sessionId}`, JSON.stringify({
+          ...draft, _classSessionId: sessionId, _savedAt: draft._savedAt - index, _studentName: `測試學生 ${index}`,
+        }));
+      }
+    }, { student, currentKey, otherBranchKey });
+    const writes = [];
+    page.on('request', request => {
+      if (new URL(request.url()).pathname.startsWith('/api/v1/learning-records') && request.method() !== 'GET') writes.push(request.method());
+    });
+    await openLearningPilot(page, viewport, 'teacher');
+    const trigger = page.getByRole('button', { name: /^草稿(?:\s|$)/ });
+    await trigger.click();
+    const dialog = page.getByRole('dialog', { name: '未完成草稿' });
+    const close = dialog.getByRole('button', { name: '關閉草稿' });
+    const item = dialog.getByRole('listitem').filter({ hasText: student });
+    const deleteButton = item.getByRole('button', { name: /清除/ });
+    await expect(close).toBeFocused();
+    await expect(dialog.getByRole('listitem')).toHaveCount(10);
+    await expect(dialog.getByText('其他分校草稿')).toHaveCount(0);
+    const layout = await dialog.evaluate((element) => {
+      const bounds = element.getBoundingClientRect();
+      const body = element.querySelector('.lr-draft-panel-body');
+      const name = element.querySelector('.lr-draft-item-student');
+      const range = document.createRange();
+      range.selectNodeContents(name);
+      return {
+        inside: bounds.left >= 0 && bounds.right <= innerWidth && bounds.top >= 0 && bounds.bottom <= innerHeight,
+        wraps: range.getClientRects().length > 1,
+        scrolls: body.scrollHeight > body.clientHeight,
+        horizontal: body.scrollWidth > body.clientWidth,
+      };
+    });
+    expect(layout).toEqual({ inside: true, wraps: true, scrolls: true, horizontal: false });
+    for (const control of [close, deleteButton]) {
+      const size = await control.evaluate(element => [element.offsetWidth, element.offsetHeight]);
+      expect(size.every(dimension => dimension >= 44)).toBe(true);
+    }
+    const { violations } = await new AxeBuilder({ page }).include('.lr-draft-panel')
+      .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
+    expect(violations.map(({ id, nodes }) => ({ id, targets: nodes.map(node => node.target) }))).toEqual([]);
+    await dialog.getByText('測試學生 9', { exact: true }).scrollIntoViewIfNeeded();
+    await expect(dialog.getByText('測試學生 9', { exact: true })).toBeInViewport();
+    await deleteButton.click();
+    const confirmation = page.getByRole('alertdialog', { name: '清除這份草稿？' });
+    const cancel = confirmation.getByRole('button', { name: '取消' });
+    await expect(confirmation.getByText(student, { exact: false })).toBeVisible();
+    await expect(cancel).toBeFocused();
+    await cancel.click();
+    await expect(deleteButton).toBeFocused();
+    await expect(item).toBeVisible();
+    expect(await page.evaluate(key => localStorage.getItem(key) !== null, currentKey)).toBe(true);
+
+    await deleteButton.click();
+    await confirmation.getByRole('button', { name: '清除草稿' }).click();
+    await expect(item).toHaveCount(0);
+    await expect(dialog.getByRole('listitem')).toHaveCount(9);
+    await expect(close).toBeFocused();
+    expect(await page.evaluate(([current, other]) => [localStorage.getItem(current), !!localStorage.getItem(other)], [currentKey, otherBranchKey])).toEqual([null, true]);
+    expect(writes).toEqual([]);
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await expect(trigger).toHaveAccessibleName(/草稿.*9/);
+    await expect(trigger).toBeFocused();
+  });
 }
 
 test('learning export downloads a PNG after retrying in portrait', async ({ page }) => {
