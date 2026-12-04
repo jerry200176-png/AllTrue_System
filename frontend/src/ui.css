@@ -35,6 +35,7 @@
 @source "./components/students/StudentLearningPlanGantt.vue";
 @source "./components/students/StudentStudyWeek.vue";
 @source "./components/students/StudyProgressStrip.vue";
+@source "./components/students/ScoreTrendChart.vue";
 @source "./components/release-notes";
 @source "./pages/ReleaseNotesPage.vue";
 @source "./components/schedule-discrepancy";
