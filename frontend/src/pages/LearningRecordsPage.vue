@@ -503,15 +503,16 @@
           卡片
         </button>
         </div>
-        <button
+        <Button
           type="button"
-          class="ghost xs lr-preview-toggle"
-          :aria-pressed="showContentPreview ? 'true' : 'false'"
+          variant="outline"
+          :class="[control.row, 'lr-preview-toggle']"
+          :aria-pressed="showContentPreview"
           @click="showContentPreview = !showContentPreview"
         >
-          <span class="material-symbols-outlined" aria-hidden="true">visibility</span>
+          <Eye aria-hidden="true" />
           {{ showContentPreview ? '收合完整評量' : '顯示完整評量' }}
-        </button>
+        </Button>
       </div>
 
     <div
@@ -1441,7 +1442,7 @@ import { supabase } from '../supabase';
 import LearningRecordExportModal from '../components/learning-records/LearningRecordExportModal.vue';
 import LearningScheduleLesson from '../components/learning-records/LearningScheduleLesson.vue';
 import SearchableSelect from '../components/SearchableSelect.vue';
-import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, RefreshCw, Search, X } from 'lucide-vue-next';
+import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Eye, RefreshCw, Search, X } from 'lucide-vue-next';
 import { CollapsibleGroup, FilterChip, PageHeader, SectionCard, control } from '../components/ui/page';
 import { Button } from '../components/ui/button';
 import { Alert } from '../components/ui/alert';
@@ -5342,16 +5343,6 @@ watch([reviewTab, resolvedDefaultWindowStart], ([rt, win], [prt, pwin]) => {
   background: var(--primary);
   color: var(--ds-canvas);
   box-shadow: 0 2px 8px rgba(59, 130, 246, .22);
-}
-
-.lr-preview-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-}
-
-.lr-preview-toggle .material-symbols-outlined {
-  font-size: 16px;
 }
 
 .lr-error-state {

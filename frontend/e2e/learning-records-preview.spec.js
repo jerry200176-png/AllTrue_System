@@ -134,6 +134,26 @@ test('director can turn the read-only preview on and off', async ({ page }) => {
   await expect(page.getByText('內容預覽', { exact: true })).toHaveCount(0);
 });
 
+for (const viewport of [{ width: 390, height: 844 }, { width: 402, height: 874 }]) {
+  test(`learning preview follows the large text size in portrait @${viewport.width}`, async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
+    await openLearning(page, viewport, 'teacher');
+    const toggle = page.getByRole('button', { name: '顯示完整評量', exact: true });
+    const height = await toggle.evaluate(el => el.offsetHeight);
+    expect(height).toBeGreaterThanOrEqual(44);
+    await toggle.press('Enter');
+    const preview = page.getByRole('article', { name: '評量內容預覽' }).first();
+    const value = preview.getByText('完成閱讀理解練習。');
+    await expect(preview.getByText('授課進度', { exact: true })).toHaveCSS('font-size', '17px');
+    await expect(value).toHaveCSS('font-size', '19px');
+    expect(await preview.evaluate(el => {
+      const bounds = el.getBoundingClientRect();
+      return el.scrollWidth <= el.clientWidth + 1 && bounds.left >= 0 && bounds.right <= window.innerWidth + 1;
+    })).toBe(true);
+    await expect(page.getByRole('button', { name: '收合完整評量', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  });
+}
+
 test('learning records distinguish API error from empty data', async ({ page }) => {
   await openLearning(page, { width: 390, height: 844 }, 'teacher', 'error');
   await expect(page.getByRole('alert')).toContainText('評量資料載入失敗');

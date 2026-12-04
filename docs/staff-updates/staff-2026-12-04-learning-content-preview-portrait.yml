@@ -1,0 +1,12 @@
+updates:
+  - id: staff-2026-12-04-learning-content-preview-portrait
+    published_at: "2026-12-04"
+    audiences:
+      - director
+      - teacher
+    importance: digest
+    title: 手機直向閱讀完整評量
+    summary: 在評量列表展開內容後，文字與欄位標籤會隨字級設定放大。
+    items:
+      - category: improved
+        text: 作業、週考與上課狀況集中在開頭，授課進度和評語可直接往下讀。
