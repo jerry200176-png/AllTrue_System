@@ -4716,8 +4716,9 @@ class StudentClassController extends Controller
                 if ($isSharedPackage) {
                     // Founder 2026-12-04: a new future lesson past what the shared plan has left waits for the renewal.
                     // A past lesson being recorded is judged in addSession, where it is marked taught.
-                    $packageHasCapacity = !($sessionDate > $todayYmd || ($sessionDate === $todayYmd && $startTime > $nowTime))
-                        || !app(SharedPackagePlanningService::class)->overPlanIfAdded($package, $sessionDate, $startTime);
+                    // Only a lesson that has already ended is exempt here (a lesson still running is a planned one).
+                    $ended = Carbon::parse($sessionDate . ' ' . $startTime)->addMinutes(max(1, (int) $studentClass->getAttribute('SessionDuration')))->lte(Carbon::now());
+                    $packageHasCapacity = $ended || !app(SharedPackagePlanningService::class)->overPlanIfAdded($package, $sessionDate, $startTime);
                 } elseif ($package) {
                     $memberIds = StudentClass::query()->where('PackageID', $packageId)->pluck('ID');
                     $reserved = (int) ClassSession::query()->whereIn('StudentClassID', $memberIds)
