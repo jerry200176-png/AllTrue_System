@@ -129,16 +129,17 @@ class AttendanceVoidTest extends TestCase
         $headers = ['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'];
         $mark = fn (array $o = []) => StudentSignIn::create($o + [
             'StudentID' => $student->id, 'SignInDT' => now()->toDateTimeString(), 'Status' => 'present',
-            'CampusID' => 1, 'PersonType' => 'student', 'SessionDeducted' => false, 'MDT' => now(), 'RecordedByUserID' => $me,
+            'CampusID' => 1, 'PersonType' => 'student', 'SessionDeducted' => false, 'MDT' => now(), 'RecordedByUserID' => $me, 'TeacherID' => $me,
         ]);
 
         $old = $mark();
         // A later edit moves MDT; it must not reopen the window.
         $old->forceFill(['RecordedAt' => now()->subMinutes(11), 'MDT' => now()])->save();
         $this->assertNull($mark(['RecordedByUserID' => null])->RecordedAt, 'swipe/system rows carry no mark time');
-        $leave = $mark(['Status' => 'leave']);
+        $leave = $mark(['Status' => 'leave', 'SignOutDT' => now()->addHour()->toDateTimeString()]);
+        $duty = $mark(['Status' => 'duty']);
         $someoneElses = $mark(['RecordedByUserID' => $me + 999]);
-        foreach ([$old, $leave, $someoneElses] as $row) {
+        foreach ([$old, $leave, $duty, $someoneElses] as $row) {
             $this->withHeaders($headers)->deleteJson("/api/v1/attendance/{$row->id}")->assertStatus(403)->assertJsonPath('code', 'own_undo_expired');
             $this->assertNotNull(StudentSignIn::whereNull('VoidedAt')->find($row->id));
         }
@@ -148,6 +149,7 @@ class AttendanceVoidTest extends TestCase
         $this->assertTrue($rows[$mine->id]['can_undo_own']);
         $this->assertFalse($rows[$old->id]['can_undo_own']);
         $this->assertFalse($rows[$leave->id]['can_undo_own']);
+        $this->assertFalse($rows[$duty->id]['can_undo_own']);
         $this->assertFalse($rows[$someoneElses->id]['can_undo_own']);
 
         $this->withHeaders($headers)->deleteJson("/api/v1/attendance/{$mine->id}")->assertOk()->assertJson(['ok' => true]);

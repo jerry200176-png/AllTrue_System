@@ -43,8 +43,9 @@ class AttendanceController extends Controller
         return $userId > 0
             && (int) ($signin->RecordedByUserID ?? 0) === $userId
             && empty($signin->VoidedAt)
-            // A leave also moves the course end date; taking it back stays with 取消請假 (director).
-            && ! in_array($signin->Status ?? '', ['leave', 'excused', 'leave_requested'], true)
+            // Only the marks the void flow returns to 還沒點名. A leave also moves the course end date (取消請假, director);
+            // trial / tutoring / duty lessons keep their own lesson status after a void.
+            && in_array($signin->Status ?? '', ['present', 'late', 'absent'], true)
             // RecordedAt is written once on insert; MDT moves on every later edit and would reopen the window.
             && ! empty($signin->RecordedAt)
             && Carbon::parse($signin->RecordedAt)->gte(now()->subMinutes(self::OWN_UNDO_MINUTES));

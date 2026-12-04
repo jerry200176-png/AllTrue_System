@@ -2149,7 +2149,7 @@ async function doSubmitPendingMark(s, status) {
       } else if (status === 'leave' && json.extended_end_date) {
         pendingMarkMsg.value = `已請假並順延：${s.student_name}，課程延至 ${json.extended_end_date}`;
       } else {
-        pendingMarkMsg.value = `已核課：${s.student_name} ${label}` + (isTeacher.value ? '。按錯了可在下方紀錄按「按錯了，復原」（10 分鐘內）' : '');
+        pendingMarkMsg.value = `已核課：${s.student_name} ${label}`;
       }
       pendingMarkMsg.value = withPoolNotice(pendingMarkMsg.value, json);
       pendingMarkMsgType.value = 'success';
