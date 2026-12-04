@@ -52,7 +52,7 @@
           :active="teacherFilterTab === 'all'"
           :toggle="false"
           :count="(records || []).length"
-          @click="teacherFilterTab = 'all'"
+          @click="selectTeacherReviewTab('all')"
         >全部</FilterChip>
         <FilterChip
           id="lr-teacher-tab-pending"
@@ -62,7 +62,7 @@
           :active="teacherFilterTab === 'pending'"
           :toggle="false"
           :count="kpiPendingOnlyCount || null"
-          @click="teacherFilterTab = 'pending'"
+          @click="selectTeacherReviewTab('pending')"
         >待審核</FilterChip>
         <FilterChip
           id="lr-teacher-tab-changes_requested"
@@ -72,7 +72,7 @@
           :active="teacherFilterTab === 'changes_requested'"
           :toggle="false"
           :count="changesRequestedCount || null"
-          @click="teacherFilterTab = 'changes_requested'"
+          @click="selectTeacherReviewTab('changes_requested')"
         >需修改</FilterChip>
         <FilterChip
           id="lr-teacher-tab-approved"
@@ -82,7 +82,7 @@
           :active="teacherFilterTab === 'approved'"
           :toggle="false"
           :count="approvedCount"
-          @click="teacherFilterTab = 'approved'"
+          @click="selectTeacherReviewTab('approved')"
         >已核准</FilterChip>
       </div>
     </div>
@@ -236,10 +236,10 @@
       <div v-show="pageMode === 'records' && showMoreFilters" id="lr-secondary-filters" class="lr-filters-panel">
         <div v-if="isTeacher" class="lr-filter-group" role="group" aria-labelledby="lr-priority-filter-label">
           <span id="lr-priority-filter-label" class="lr-feedback-filter-label">優先</span>
-          <FilterChip :active="teacherPriorityFilter === 'all'" @click="teacherPriorityFilter = 'all'">全部</FilterChip>
-          <FilterChip :active="teacherPriorityFilter === 'unfilled'" @click="teacherPriorityFilter = 'unfilled'">未填優先</FilterChip>
-          <FilterChip :active="teacherPriorityFilter === 'changes_requested'" @click="teacherPriorityFilter = 'changes_requested'">需修改</FilterChip>
-          <FilterChip :active="teacherPriorityFilter === 'overdue'" @click="teacherPriorityFilter = 'overdue'">逾期</FilterChip>
+          <FilterChip :active="teacherPriorityFilter === 'all'" @click="selectTeacherPriority('all')">全部</FilterChip>
+          <FilterChip :active="teacherPriorityFilter === 'unfilled'" @click="selectTeacherPriority('unfilled')">未填優先</FilterChip>
+          <FilterChip :active="teacherPriorityFilter === 'changes_requested'" @click="selectTeacherPriority('changes_requested')">需修改</FilterChip>
+          <FilterChip :active="teacherPriorityFilter === 'overdue'" @click="selectTeacherPriority('overdue')">逾期</FilterChip>
         </div>
         <div class="lr-filter-group" role="group" aria-labelledby="lr-feedback-filter-label">
           <span id="lr-feedback-filter-label" class="lr-feedback-filter-label">家長留言</span>
@@ -1746,11 +1746,18 @@ const filterField = 'tw:h-11 tw:min-w-0 tw:text-tpl-body tw:md:text-tpl-body';
 const filterDateField = 'tw:w-full tw:rounded-md tw:border tw:border-input tw:bg-background tw:px-3 tw:py-0 tw:leading-normal tw:text-foreground tw:tabular-nums tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50';
 const activeSecondaryFilterCount = computed(() => Number(isTeacher.value && teacherPriorityFilter.value !== 'all')
   + Number(feedbackFilter.value !== 'all'));
+function selectTeacherReviewTab(tab) {
+  teacherFilterTab.value = tab;
+  teacherPriorityFilter.value = 'all';
+}
+function selectTeacherPriority(priority) {
+  if (priority !== 'all') teacherFilterTab.value = 'all';
+  teacherPriorityFilter.value = priority;
+}
 function toggleUnfilledShortcut() {
   if (isTeacher.value) {
     const on = teacherPriorityFilter.value === 'unfilled';
-    teacherFilterTab.value = 'all';
-    teacherPriorityFilter.value = on ? 'all' : 'unfilled';
+    selectTeacherPriority(on ? 'all' : 'unfilled');
     if (!on) showMoreFilters.value = true;
   } else {
     const on = onlyUnfilled.value;

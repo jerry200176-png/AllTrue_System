@@ -450,6 +450,19 @@ for (const { role, width, height, disclosure, messages } of [
     await expect(groupButton).toHaveAttribute('aria-controls', 'lr-secondary-filters');
     await groupButton.press('Enter');
     await expect(groupButton).toHaveAttribute('aria-expanded', 'true');
+    if (role === 'teacher') {
+      const tabs = page.getByRole('tablist', { name: '老師評量審核狀態' });
+      await expect(tabs.getByRole('tab', { name: /^待審核/ })).toHaveAttribute('aria-selected', 'true');
+      const priority = filters.getByRole('group', { name: '優先' });
+      await priority.getByRole('button', { name: '需修改', exact: true }).click();
+      await expect(tabs.getByRole('tab', { name: /^全部/ })).toHaveAttribute('aria-selected', 'true');
+      const records = page.locator('[data-guide="learning-table"]');
+      await expect(records.getByText('測試學生乙名稱較長以驗證折行', { exact: true }).first()).toBeVisible();
+      await tabs.getByRole('tab', { name: /^已核准/ }).click();
+      await expect(priority.getByRole('button', { name: '全部', exact: true })).toHaveAttribute('aria-pressed', 'true');
+      await expect(records.getByText('測試學生乙名稱較長以驗證折行', { exact: true })).toHaveCount(0);
+      await expect(records.getByText('測試學生甲', { exact: true }).first()).toBeVisible();
+    }
     const feedback = filters.getByRole('group', { name: '家長留言' });
     const awaitReply = feedback.getByRole('button', { name: '尚未回覆', exact: true });
     const feedbackQuery = value => page.waitForRequest(req => {
