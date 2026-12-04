@@ -1368,7 +1368,7 @@
                 type="button"
                 variant="ghost"
                 class="lr-draft-item-delete tw:size-11 tw:p-0"
-                :aria-label="`清除 ${d.studentName}${d.sessionDate ? ` ${d.sessionDate}` : ''} 的草稿`"
+                :aria-label="`清除「${draftLessonLabel(d)}」的草稿`"
                 @click="requestDraftDeletion(d, $event)"
               >
                 <span class="material-symbols-outlined" aria-hidden="true">delete_outline</span>
@@ -1600,11 +1600,16 @@ const draftPanelClose = shallowRef(null);
 const draftToDelete = ref(null);
 let draftPanelTrigger = null;
 let draftDeleteTrigger = null;
+const draftLessonLabel = (draft) => [
+  draft.studentName,
+  draft.subject,
+  draft.sessionDate,
+  [draft.startTime, draft.endTime].filter(Boolean).join('–'),
+].filter(Boolean).join(' · ');
 const draftDeleteDescription = computed(() => {
   const draft = draftToDelete.value;
   if (!draft) return '';
-  const lesson = [draft.studentName, draft.sessionDate].filter(Boolean).join(' · ');
-  return `「${lesson}」的未完成草稿清除後就無法復原。`;
+  return `「${draftLessonLabel(draft)}」的未完成草稿清除後就無法復原。`;
 });
 const draftStatusText = ref('');
 const draftSaveError = ref(false);

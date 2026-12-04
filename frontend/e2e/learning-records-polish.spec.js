@@ -97,8 +97,11 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 402, height: 874 }
       localStorage.setItem(otherBranchKey, JSON.stringify({ ...draft, _studentName: '其他分校草稿' }));
       for (let index = 1; index <= 9; index++) {
         const sessionId = 901 + index;
+        const lesson = index === 1
+          ? { _studentName: student, _subject: '英文', _startTime: '15:00', _endTime: '16:00' }
+          : { _studentName: `測試學生 ${index}` };
         localStorage.setItem(`lr_draft_v1_9001_branch_1_${sessionId}`, JSON.stringify({
-          ...draft, _classSessionId: sessionId, _savedAt: draft._savedAt - index, _studentName: `測試學生 ${index}`,
+          ...draft, ...lesson, _classSessionId: sessionId, _savedAt: draft._savedAt - index,
         }));
       }
     }, { student, currentKey, otherBranchKey });
@@ -111,8 +114,9 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 402, height: 874 }
     await trigger.click();
     const dialog = page.getByRole('dialog', { name: '未完成草稿' });
     const close = dialog.getByRole('button', { name: '關閉草稿' });
-    const item = dialog.getByRole('listitem').filter({ hasText: student });
-    const deleteButton = item.getByRole('button', { name: /清除/ });
+    const item = dialog.getByRole('listitem').filter({ hasText: student }).filter({ hasText: '10:00–11:00' });
+    const deleteButton = item.getByRole('button', { name: /清除.*Mathematics.*10:00–11:00/ });
+    const otherLesson = dialog.getByRole('button', { name: /清除.*英文.*15:00–16:00/ });
     await expect(close).toBeFocused();
     await expect(dialog.getByRole('listitem')).toHaveCount(10);
     await expect(dialog.getByText('其他分校草稿')).toHaveCount(0);
@@ -142,7 +146,7 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 402, height: 874 }
     await deleteButton.click();
     const confirmation = page.getByRole('alertdialog', { name: '清除這份草稿？' });
     const cancel = confirmation.getByRole('button', { name: '取消' });
-    await expect(confirmation.getByText(student, { exact: false })).toBeVisible();
+    await expect(confirmation).toHaveAccessibleDescription(/SyntheticDraftName.*Mathematics.*2026-12-04.*10:00–11:00/);
     await expect(cancel).toBeFocused();
     await cancel.click();
     await expect(deleteButton).toBeFocused();
@@ -152,6 +156,7 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 402, height: 874 }
     await deleteButton.click();
     await confirmation.getByRole('button', { name: '清除草稿' }).click();
     await expect(item).toHaveCount(0);
+    await expect(otherLesson).toHaveCount(1);
     await expect(dialog.getByRole('listitem')).toHaveCount(9);
     await expect(close).toBeFocused();
     expect(await page.evaluate(([current, other]) => [localStorage.getItem(current), !!localStorage.getItem(other)], [currentKey, otherBranchKey])).toEqual([null, true]);
