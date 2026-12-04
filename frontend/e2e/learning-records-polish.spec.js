@@ -367,6 +367,45 @@ test('switching branches hides old lessons and ignores late schedule responses',
   await expect(firstLesson).toHaveCount(0);
 });
 
+for (const viewport of [{ width: 390, height: 844 }, { width: 402, height: 874 }, viewports[1]]) {
+  for (const [size, bodySize, captionSize] of [['standard', '17px', '15px'], ['medium', '18px', '16px'], ['large', '19px', '17px']]) {
+    test(`assessment form scales and keeps actions visible @${viewport.width} ${size}`, async ({ page }) => {
+      await page.addInitScript(size => localStorage.setItem('alltrue_text_size', size), size);
+      await openLearningPilot(page, viewport, 'teacher', mockLearningSchedule);
+      const lesson = page.getByRole('listitem').filter({ hasText: '09:00' });
+      await lesson.getByRole('button', { name: /填評量/ }).click();
+      const editor = page.getByRole('dialog', { name: '新增學習評量' });
+      const quiz = editor.getByRole('textbox', { name: '週考成績', exact: true });
+      const progress = editor.getByRole('textbox', { name: '授課進度', exact: true });
+      const phrase = editor.getByRole('button', { name: '複習上次範圍', exact: true });
+      const homework = editor.getByRole('group', { name: '上次作業', exact: true });
+      const completed = homework.getByRole('radio', { name: '已完成', exact: true });
+      await expect(quiz).toHaveCSS('font-size', bodySize);
+      await expect(quiz).toHaveAccessibleDescription('可填分數，也可填「缺考」或「待補考」。');
+      await expect(progress).toHaveCSS('font-size', bodySize);
+      await expect(phrase).toHaveCSS('font-size', captionSize);
+      await completed.check();
+      await completed.press('ArrowRight');
+      await expect(homework.getByRole('radio', { name: '部分完成', exact: true })).toBeChecked();
+      await expect(completed).not.toBeChecked();
+      await phrase.click();
+      await expect(progress).toHaveValue('複習上次範圍');
+      await progress.fill('紀錄這堂課的進度');
+      await expect(progress).toHaveValue('紀錄這堂課的進度');
+      await expect(editor.getByRole('button', { name: '提交評量' })).toBeInViewport({ ratio: 1 });
+      await expect(editor.getByRole('button', { name: '關閉評量' })).toBeInViewport({ ratio: 1 });
+      expect(await editor.evaluate(el => {
+        const content = el.querySelector('.lr-form-scroll');
+        return content.scrollWidth <= content.clientWidth + 1 && document.documentElement.scrollWidth <= window.innerWidth + 1;
+      })).toBe(true);
+      for (const control of [quiz, phrase, homework.locator('label').first()]) {
+        expect((await control.boundingBox()).height).toBeGreaterThanOrEqual(44);
+      }
+      if (viewport.width < 640) expect((await quiz.boundingBox()).x).toBeLessThanOrEqual(24);
+    });
+  }
+}
+
 // in-app #523 / GitHub #5114: real page, local synthetic API only.
 for (const viewport of viewports) {
   test(`approval rollback preserves editor inputs @${viewport.name}`, async ({ page }) => {

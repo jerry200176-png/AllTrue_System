@@ -1006,7 +1006,7 @@
           <div class="lr-form-scroll">
           <!-- Section 1: 基本資訊 -->
           <div class="lr-form-section">
-            <div class="lr-form-section-title">基本資訊</div>
+            <h4 class="lr-form-section-title">基本資訊</h4>
             <div class="lr-form-grid">
               <div class="form-group">
                 <label>{{ isTeacher ? '學生' : '選擇學生' }} <span class="lr-required">*</span></label>
@@ -1035,17 +1035,17 @@
                 />
               </div>
               <div class="form-group">
-                <label>授課科目 <span class="lr-required">*</span></label>
+                <label :for="isTeacher ? undefined : 'lr-editor-subject'">授課科目 <span class="lr-required">*</span></label>
                 <div v-if="isTeacher" class="lr-readonly-field">{{ form.Subject || '—' }}</div>
-                <select v-else v-model="form.Subject" :disabled="isReadOnly">
+                <select v-else id="lr-editor-subject" v-model="form.Subject" :class="editorTextField" :disabled="isReadOnly">
                   <option value="">請選擇科目</option>
                   <option v-for="s in subjectList" :key="s" :value="s">{{ s }}</option>
                 </select>
               </div>
               <div class="form-group">
-                <label>上課日期 <span class="lr-required">*</span></label>
+                <label :for="isTeacher ? undefined : 'lr-editor-date'">上課日期 <span class="lr-required">*</span></label>
                 <div v-if="isTeacher" class="lr-readonly-field">{{ form.SessionDate || '—' }}</div>
-                <input v-else v-model="form.SessionDate" type="date" :disabled="isReadOnly || isSessionDateLocked">
+                <input v-else id="lr-editor-date" v-model="form.SessionDate" :class="editorTextField" type="date" :disabled="isReadOnly || isSessionDateLocked">
               </div>
               <template v-if="isSessionTimeLocked">
                 <div class="form-group">
@@ -1065,12 +1065,12 @@
               </template>
               <template v-else>
                 <div class="form-group">
-                  <label>開始時間</label>
-                  <input type="time" v-model="form.StartTime" @change="onStartTimeChange" :disabled="isReadOnly">
+                  <label for="lr-editor-start">開始時間</label>
+                  <input id="lr-editor-start" v-model="form.StartTime" :class="editorTextField" type="time" @change="onStartTimeChange" :disabled="isReadOnly">
                 </div>
                 <div class="form-group">
-                  <label>結束時間</label>
-                  <input type="time" v-model="form.EndTime" :disabled="isReadOnly">
+                  <label for="lr-editor-end">結束時間</label>
+                  <input id="lr-editor-end" v-model="form.EndTime" :class="editorTextField" type="time" :disabled="isReadOnly">
                 </div>
               </template>
               <p v-if="isSessionTimeLocked" class="lr-time-lock-note lr-time-lock-note--inline">
@@ -1082,7 +1082,7 @@
 
           <!-- Section 2: 作業與進度 -->
           <div class="lr-form-section">
-            <div class="lr-form-section-title">作業與進度</div>
+            <h4 class="lr-form-section-title">作業與進度</h4>
             <div class="lr-prev-summary" aria-live="polite">
               <div class="lr-prev-summary-head">
                 <span class="material-symbols-outlined">history</span>
@@ -1123,73 +1123,98 @@
               />
             </div>
             <div class="form-group">
-              <label>上次作業</label>
-              <div class="lr-radio-group" data-group="homework">
-                <label class="lr-radio" data-value="completed"><input v-model="form.HomeworkStatus" type="radio" value="completed" :disabled="isReadOnly"><span class="material-symbols-outlined lr-radio-icon">check_circle</span> 已完成</label>
-                <label class="lr-radio" data-value="partial"><input v-model="form.HomeworkStatus" type="radio" value="partial" :disabled="isReadOnly"><span class="material-symbols-outlined lr-radio-icon">hourglass_top</span> 部分完成</label>
-                <label class="lr-radio" data-value="incomplete"><input v-model="form.HomeworkStatus" type="radio" value="incomplete" :disabled="isReadOnly"><span class="material-symbols-outlined lr-radio-icon">cancel</span> 未完成</label>
-                <label class="lr-radio" data-value="missing"><input v-model="form.HomeworkStatus" type="radio" value="missing" :disabled="isReadOnly"><span class="material-symbols-outlined lr-radio-icon">help</span> 未攜帶</label>
+              <div id="lr-editor-homework" class="lr-editor-label">上次作業</div>
+              <div class="lr-radio-group" data-group="homework" role="group" aria-labelledby="lr-editor-homework">
+                <label class="lr-radio" data-value="completed">
+                  <input v-model="form.HomeworkStatus" type="radio" name="learning-homework" value="completed" :disabled="isReadOnly">
+                  <span aria-hidden="true" class="material-symbols-outlined lr-radio-icon">check_circle</span> 已完成
+                </label>
+                <label class="lr-radio" data-value="partial">
+                  <input v-model="form.HomeworkStatus" type="radio" name="learning-homework" value="partial" :disabled="isReadOnly">
+                  <span aria-hidden="true" class="material-symbols-outlined lr-radio-icon">hourglass_top</span> 部分完成
+                </label>
+                <label class="lr-radio" data-value="incomplete">
+                  <input v-model="form.HomeworkStatus" type="radio" name="learning-homework" value="incomplete" :disabled="isReadOnly">
+                  <span aria-hidden="true" class="material-symbols-outlined lr-radio-icon">cancel</span> 未完成
+                </label>
+                <label class="lr-radio" data-value="missing">
+                  <input v-model="form.HomeworkStatus" type="radio" name="learning-homework" value="missing" :disabled="isReadOnly">
+                  <span aria-hidden="true" class="material-symbols-outlined lr-radio-icon">help</span> 未攜帶
+                </label>
               </div>
             </div>
             <div class="form-group">
-              <label>週考成績</label>
-              <input
+              <label for="lr-editor-quiz">週考成績</label>
+              <Input
+                id="lr-editor-quiz"
                 v-model="form.QuizScore"
+                :class="editorTextField"
                 type="text"
                 :disabled="isReadOnly"
                 maxlength="32"
-                placeholder="可填分數或文字（例：92、缺考、待補考）"
-              >
+                :aria-describedby="isReadOnly ? undefined : 'lr-editor-quiz-hint'"
+              />
+              <p v-if="!isReadOnly" id="lr-editor-quiz-hint" class="lr-editor-hint">可填分數，也可填「缺考」或「待補考」。</p>
             </div>
             <div class="form-group">
-              <label>授課進度</label>
-              <textarea v-model="form.Progress" rows="3" :disabled="isReadOnly" placeholder="紀錄本次上課內容..."></textarea>
+              <label for="lr-editor-progress">授課進度</label>
+              <Textarea id="lr-editor-progress" v-model="form.Progress" :class="editorTextField" rows="3" :disabled="isReadOnly" placeholder="紀錄本次上課內容..." />
               <div v-if="!isReadOnly" class="lr-phrase-row lr-phrase-row--hscroll">
-                <button v-for="p in templatePhrases.Progress" :key="p" class="lr-phrase-btn" type="button" @click="insertPhrase('Progress', p)">{{ p }}</button>
+                <Button v-for="p in templatePhrases.Progress" :key="p" class="lr-phrase-btn tw:h-auto tw:whitespace-normal tw:text-[length:var(--tpl-text-caption)]" variant="outline" type="button" @click="insertPhrase('Progress', p)">{{ p }}</Button>
               </div>
             </div>
             <LessonPlanUnits ref="planUnitsRef" :class-session-id="form.ClassSessionID" :disabled="isReadOnly" :restore-ids="draftPlanUnitIds" @change="saveDraftThrottled" />
             <div class="form-group">
-              <label>本次作業範圍</label>
-              <textarea v-model="form.NextHomework" rows="2" :disabled="isReadOnly" placeholder="指定本次作業範圍..."></textarea>
+              <label for="lr-editor-next-homework">本次作業範圍</label>
+              <Textarea id="lr-editor-next-homework" v-model="form.NextHomework" :class="editorTextField" rows="2" :disabled="isReadOnly" placeholder="指定本次作業範圍..." />
               <div v-if="!isReadOnly" class="lr-phrase-row lr-phrase-row--hscroll">
-                <button v-for="p in templatePhrases.NextHomework" :key="p" class="lr-phrase-btn" type="button" @click="insertPhrase('NextHomework', p)">{{ p }}</button>
+                <Button v-for="p in templatePhrases.NextHomework" :key="p" class="lr-phrase-btn tw:h-auto tw:whitespace-normal tw:text-[length:var(--tpl-text-caption)]" variant="outline" type="button" @click="insertPhrase('NextHomework', p)">{{ p }}</Button>
               </div>
             </div>
             <div class="form-group">
-              <label>下次週考範圍</label>
-              <textarea v-model="form.NextWeekTestScope" rows="2" :disabled="isReadOnly" placeholder="指定下次週考範圍..."></textarea>
+              <label for="lr-editor-next-quiz">下次週考範圍</label>
+              <Textarea id="lr-editor-next-quiz" v-model="form.NextWeekTestScope" :class="editorTextField" rows="2" :disabled="isReadOnly" placeholder="指定下次週考範圍..." />
               <div v-if="!isReadOnly" class="lr-phrase-row lr-phrase-row--hscroll">
-                <button v-for="p in templatePhrases.NextWeekTestScope" :key="p" class="lr-phrase-btn" type="button" @click="insertPhrase('NextWeekTestScope', p)">{{ p }}</button>
+                <Button v-for="p in templatePhrases.NextWeekTestScope" :key="p" class="lr-phrase-btn tw:h-auto tw:whitespace-normal tw:text-[length:var(--tpl-text-caption)]" variant="outline" type="button" @click="insertPhrase('NextWeekTestScope', p)">{{ p }}</Button>
               </div>
             </div>
           </div>
 
           <!-- Section 3: 上課狀況 -->
           <div class="lr-form-section">
-            <div class="lr-form-section-title">上課狀況與評語</div>
+            <h4 class="lr-form-section-title">上課狀況與評語</h4>
             <div class="form-group">
-              <label>上課狀況</label>
-              <div class="lr-radio-group" data-group="performance">
-                <label class="lr-radio" data-value="good"><input v-model="form.Performance" type="radio" value="good" :disabled="isReadOnly"><span class="material-symbols-outlined lr-radio-icon">sentiment_satisfied</span> 良好</label>
-                <label class="lr-radio" data-value="average"><input v-model="form.Performance" type="radio" value="average" :disabled="isReadOnly"><span class="material-symbols-outlined lr-radio-icon">sentiment_neutral</span> 普通</label>
-                <label class="lr-radio" data-value="bad"><input v-model="form.Performance" type="radio" value="bad" :disabled="isReadOnly"><span class="material-symbols-outlined lr-radio-icon">sentiment_dissatisfied</span> 不良</label>
+              <div id="lr-editor-performance" class="lr-editor-label">上課狀況</div>
+              <div class="lr-radio-group" data-group="performance" role="group" aria-labelledby="lr-editor-performance">
+                <label class="lr-radio" data-value="good">
+                  <input v-model="form.Performance" type="radio" name="learning-performance" value="good" :disabled="isReadOnly">
+                  <span aria-hidden="true" class="material-symbols-outlined lr-radio-icon">sentiment_satisfied</span> 良好
+                </label>
+                <label class="lr-radio" data-value="average">
+                  <input v-model="form.Performance" type="radio" name="learning-performance" value="average" :disabled="isReadOnly">
+                  <span aria-hidden="true" class="material-symbols-outlined lr-radio-icon">sentiment_neutral</span> 普通
+                </label>
+                <label class="lr-radio" data-value="bad">
+                  <input v-model="form.Performance" type="radio" name="learning-performance" value="bad" :disabled="isReadOnly">
+                  <span aria-hidden="true" class="material-symbols-outlined lr-radio-icon">sentiment_dissatisfied</span> 不良
+                </label>
               </div>
             </div>
             <div class="form-group">
-              <label>學習進度與家長溝通</label>
-              <textarea v-model="form.Comment" rows="4" :disabled="isReadOnly" placeholder="綜合評語與聯絡事項..."></textarea>
+              <label for="lr-editor-comment">學習進度與家長溝通</label>
+              <Textarea id="lr-editor-comment" v-model="form.Comment" :class="editorTextField" rows="4" :disabled="isReadOnly" placeholder="綜合評語與聯絡事項..." />
               <div v-if="!isReadOnly" class="lr-phrase-row lr-phrase-row--hscroll lr-phrase-row--comment">
-                <button v-for="p in visibleCommentPhrases" :key="p" class="lr-phrase-btn" type="button" @click="insertPhrase('Comment', p)">{{ p }}</button>
-                <button
+                <Button v-for="p in visibleCommentPhrases" :key="p" class="lr-phrase-btn tw:h-auto tw:whitespace-normal tw:text-[length:var(--tpl-text-caption)]" variant="outline" type="button" @click="insertPhrase('Comment', p)">{{ p }}</Button>
+                <Button
                   v-if="commentExtraCount > 0"
-                  class="lr-phrase-btn lr-phrase-toggle"
+                  class="lr-phrase-btn lr-phrase-toggle tw:h-auto tw:whitespace-normal tw:text-[length:var(--tpl-text-caption)]"
+                  variant="outline"
                   type="button"
                   :aria-expanded="showAllCommentPhrases ? 'true' : 'false'"
                   @click="showAllCommentPhrases = !showAllCommentPhrases"
                 >
                   {{ showAllCommentPhrases ? '收合選項' : `顯示更多 ${commentExtraCount} 個` }}
-                </button>
+                </Button>
               </div>
             </div>
             <div v-if="_activeRecordRef?.parent_feedback" class="lr-parent-feedback-box" :class="{ 'lr-parent-feedback-box--reply-mode': replyMode }">
@@ -1444,6 +1469,7 @@ import { CollapsibleGroup, FilterChip, PageHeader, SectionCard, control } from '
 import { Button } from '../components/ui/button';
 import { Alert } from '../components/ui/alert';
 import { Input } from '../components/ui/input';
+import { Textarea } from '../components/ui/textarea';
 import AtEmpty from '../components/design-system/AtEmpty.vue';
 import AtButton from '../components/design-system/AtButton.vue';
 import AtSelectAll from '../components/design-system/AtSelectAll.vue';
@@ -1501,6 +1527,7 @@ import { useSelection } from '../composables/useSelection';
 import { createLearningRecordReadLane, useLearningRecordRollback } from '../composables/useLearningRecordRollback';
 
 const props = defineProps(['branchId', 'userRole', 'userId', 'targetRecordId', 'targetSession', 'targetStudentName', 'targetUnfilled', 'feedbackFocusToken']);
+const editorTextField = 'lr-editor-entry tw:text-[length:var(--tpl-text-body)] tw:md:text-[length:var(--tpl-text-body)]';
 const emit = defineEmits(['feedback-read', 'clear-target-student']);
 
 const feedbackPreviewOpen = ref(new Set());
@@ -5243,17 +5270,6 @@ watch([reviewTab, resolvedDefaultWindowStart], ([rt, win], [prt, pwin]) => {
   margin-top: 6px;
 }
 
-.lr-phrase-btn {
-  font-size: 11px;
-  padding: 3px 10px;
-  border-radius: 12px;
-  border: 1px solid var(--ds-hairline);
-  background: var(--ds-canvas-soft);
-  color: var(--ds-ink-secondary);
-  cursor: pointer;
-  transition: all 0.15s;
-}
-
 .lr-phrase-btn:hover {
   background: var(--ds-primary-wash);
   border-color: var(--ds-primary-soft);
@@ -5347,7 +5363,8 @@ watch([reviewTab, resolvedDefaultWindowStart], ([rt, win], [prt, pwin]) => {
   border-radius: 8px;
   background: var(--ds-canvas-soft);
   color: var(--text);
-  font-size: 14px;
+  font-size: var(--tpl-text-body);
+  overflow-wrap: anywhere;
   display: flex;
   align-items: center;
 }
@@ -6508,12 +6525,42 @@ tr.lr-row-unread { background: var(--ds-warning-wash); }
   max-height: min(90vh, 90dvh);
 }
 
-.lr-form--stacked {
+.lr-modal--learning-form .lr-modal-header h3 {
+  font-size: var(--tpl-text-list);
+}
+
+.lr-modal--learning-form .lr-editor-entry,
+.lr-modal--learning-form .lr-readonly-time {
+  min-height: 44px;
+}
+
+.lr-modal--learning-form .lr-readonly-time {
+  font-size: var(--tpl-text-body);
+}
+
+.lr-modal--learning-form textarea.lr-editor-entry {
+  min-height: 90px;
+}
+
+.lr-modal--learning-form .form-group > label,
+.lr-editor-label {
+  color: var(--ds-ink);
+  font-size: var(--tpl-text-caption);
+  font-weight: 600;
+}
+
+.lr-modal--learning-form .lr-form--stacked {
   display: flex;
   flex-direction: column;
   flex: 1 1 auto;
   min-height: 0;
   padding: 0;
+}
+
+.lr-editor-hint {
+  margin: 4px 0 0;
+  color: var(--ds-ink-secondary);
+  font-size: var(--tpl-text-caption);
 }
 
 .lr-form-scroll {
@@ -6531,6 +6578,11 @@ tr.lr-row-unread { background: var(--ds-warning-wash); }
   background: var(--card-bg);
   border-top: 1px solid var(--border);
   box-shadow: 0 -4px 12px rgba(15, 23, 42, 0.06);
+}
+
+.lr-form-actions--modal-footer button {
+  min-height: 44px;
+  font-size: var(--tpl-text-body);
 }
 
 /* 橫向快速語句：避免窄螢幕被裁切；全寬可滑 */
@@ -6553,7 +6605,8 @@ tr.lr-row-unread { background: var(--ds-warning-wash); }
   text-align: left;
   line-height: 1.25;
   padding: 8px 12px;
-  min-height: 40px;
+  min-height: 44px;
+  overflow-wrap: anywhere;
 }
 
 .lr-director-note-body {
@@ -6705,14 +6758,12 @@ tr.lr-row-unread { background: var(--ds-warning-wash); }
 }
 
 .lr-form-section-title {
-  font-size: 13px;
+  font-size: var(--tpl-text-list);
   font-weight: 700;
-  color: var(--ds-primary-text);
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
-  margin-bottom: 14px;
+  color: var(--ds-ink);
+  margin: 0 0 12px;
   padding-bottom: 8px;
-  border-bottom: 2px solid var(--primary-bg);
+  border-bottom: 1px solid var(--ds-hairline);
 }
 
 .lr-prev-summary {
@@ -6806,8 +6857,8 @@ tr.lr-row-unread { background: var(--ds-warning-wash); }
   padding: 8px 12px;
   border: 1px solid var(--border);
   border-radius: 6px;
-  font-size: 14px;
-  min-height: 40px;
+  font-size: var(--tpl-text-caption);
+  min-height: 44px;
   transition: var(--transition);
   user-select: none;
 }
@@ -6819,9 +6870,11 @@ tr.lr-row-unread { background: var(--ds-warning-wash); }
   font-weight: 600;
 }
 
-.lr-radio input[type="radio"] {
+.lr-radio-group .lr-radio input[type="radio"] {
   width: 16px;
   height: 16px;
+  min-height: 0;
+  padding: 0;
   accent-color: var(--primary);
   cursor: pointer;
   flex-shrink: 0;
@@ -6999,7 +7052,6 @@ tr.lr-row-unread { background: var(--ds-warning-wash); }
   .lr-form-actions--modal-footer button {
     width: 100%;
     padding: 14px;
-    font-size: 15px;
   }
 
   :deep(.lr-form-grid) {
@@ -7028,7 +7080,6 @@ tr.lr-row-unread { background: var(--ds-warning-wash); }
   .lr-radio {
     flex: 1 1 calc(50% - 6px);
     justify-content: center;
-    font-size: 14px;
     padding: 10px 8px;
     min-height: 44px;
     text-align: center;
@@ -7048,7 +7099,6 @@ tr.lr-row-unread { background: var(--ds-warning-wash); }
     gap: 4px;
     padding: 12px 8px;
     min-height: 64px;
-    font-size: 13px;
     border-radius: 10px;
   }
 
@@ -7066,7 +7116,6 @@ tr.lr-row-unread { background: var(--ds-warning-wash); }
     gap: 4px;
     padding: 12px 6px;
     min-height: 64px;
-    font-size: 13px;
     border-radius: 10px;
   }
 
@@ -7120,8 +7169,6 @@ tr.lr-row-unread { background: var(--ds-warning-wash); }
   .lr-phrase-row--hscroll .lr-phrase-btn {
     flex: 0 0 auto;
     max-width: 100%;
-    min-height: 44px; /* Apple HIG / Material 3 觸控目標 */
-    font-size: 13px;
     padding: 8px 12px;
   }
 
