@@ -5,17 +5,17 @@
     <p class="modal-note premium-note">{{ packageNote }}</p>
     <div class="form-group">
       <label for="purchase-sheet-sessions">{{ sessionsLabel }}</label>
-      <input id="purchase-sheet-sessions" v-model.number="form.sessions" type="number" min="1" step="1" data-testid="purchase-sheet-sessions" />
+      <input class="tw:text-tpl-body" id="purchase-sheet-sessions" v-model.number="form.sessions" type="number" min="1" step="1" data-testid="purchase-sheet-sessions" />
       <span v-if="isPackageMode" class="field-hint">目前共用總堂數 {{ currentTotal }} 堂，已使用 {{ usedSessions }} 堂。</span>
     </div>
     <div v-if="!isPackageMode" class="form-group">
       <label for="purchase-sheet-start">新批次開始日期</label>
-      <input id="purchase-sheet-start" v-model="form.start_date" type="date" />
+      <input class="tw:text-tpl-body" id="purchase-sheet-start" v-model="form.start_date" type="date" />
     </div>
     <RenewalTimeFields v-if="!isPackageMode && !isTrialMode" :form="form" :disabled="submitting" />
     <div v-if="form.price_per_session != null" class="form-group">
       <label for="purchase-sheet-session-price">新批次單堂費用</label>
-      <input id="purchase-sheet-session-price" v-model.number="form.price_per_session" type="number" min="0" step="any" />
+      <input class="tw:text-tpl-body" id="purchase-sheet-session-price" v-model.number="form.price_per_session" type="number" min="0" step="any" />
     </div>
     <template #actions>
       <button class="ghost" :disabled="submitting" @click="$emit('close')">取消</button>
@@ -55,17 +55,17 @@
       </p>
       <div class="form-group">
         <label for="purchase-modal-sessions">{{ sessionsLabel }}</label>
-        <input id="purchase-modal-sessions" v-model.number="form.sessions" type="number" min="1" step="1" />
+        <input class="tw:text-tpl-body" id="purchase-modal-sessions" v-model.number="form.sessions" type="number" min="1" step="1" />
         <span v-if="isPackageMode" class="field-hint">目前共用總堂數 {{ currentTotal }} 堂，已使用 {{ usedSessions }} 堂。</span>
       </div>
       <div v-if="!isPackageMode" class="form-group">
         <label for="purchase-modal-start">新批次開始日期</label>
-        <input id="purchase-modal-start" v-model="form.start_date" type="date" />
+        <input class="tw:text-tpl-body" id="purchase-modal-start" v-model="form.start_date" type="date" />
       </div>
       <RenewalTimeFields v-if="!isPackageMode && !isTrialMode" :form="form" :disabled="submitting" />
       <div v-if="form.price_per_session != null" class="form-group">
         <label for="purchase-modal-session-price">新批次單堂費用</label>
-        <input id="purchase-modal-session-price" v-model.number="form.price_per_session" type="number" min="0" step="any" />
+        <input class="tw:text-tpl-body" id="purchase-modal-session-price" v-model.number="form.price_per_session" type="number" min="0" step="any" />
       </div>
       <div class="actions">
         <button class="ghost" :disabled="submitting" @click="$emit('close')">取消</button>
@@ -123,6 +123,15 @@ const packageNote = computed(() => {
 </script>
 
 <style>
+.purchase-sessions-panel :is(legend, button, .form-group input, fieldset input, select) {
+  font-size: var(--tpl-text-body);
+}
+.purchase-sessions-panel :is(.form-group label, fieldset label, .modal-note, .modal-desc, .field-hint) {
+  font-size: var(--tpl-text-caption);
+}
+.purchase-sessions-panel :is(.at-dialog__title, .modal-title) {
+  font-size: var(--tpl-text-unit);
+}
 @media (max-width: 767px) {
   .purchase-sessions-panel :is(button, input, select) {
     min-width: 44px;

@@ -1,5 +1,6 @@
 // @ts-check
 import { test, expect } from '@playwright/test';
+import AxeBuilder from '@axe-core/playwright';
 
 import { LEGACY_FLAG_UNVERIFIED_HELP, REPORT_STATUS_LABELS, REVIEW_REQUIRED_LABEL, REVIEW_REQUIRED_SHORT_LABEL, TUITION_STATUS_CONFIG } from '../src/lib/courseMoneyState.js';
 import { dismissOverlays } from './fixtures/dismissOverlays.js';
@@ -37,17 +38,33 @@ for (const [width, height] of [[390, 844], [402, 874]]) {
       await expect(dialog.getByLabel('續課堂數')).toHaveValue('8');
       await expect(dialog.getByLabel('新批次開始日期')).toBeVisible();
       const time = dialog.getByLabel('開始時間', { exact: true });
+      const bodyPixels = { standard: 17, medium: 18, large: 19 }[size];
+      for (const control of [time, dialog.getByRole('combobox'), dialog.getByLabel('課長（分鐘）'), dialog.locator('legend')]) {
+        await expect(control).toHaveCSS('font-size', bodyPixels + 'px');
+      }
+      await expect(dialog.locator('label[for="purchase-sheet-start"]')).toHaveCSS('font-size', (bodyPixels - 2) + 'px');
       await expect(time).toHaveValue('17:00');
       await time.fill('15:30');
       await expect(dialog.getByLabel('課長（分鐘）')).toHaveValue('45');
       await expect(dialog.getByRole('button', { name: '還原原課程時段' })).toBeVisible();
       expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+      await dialog.getByRole('button', { name: '新增時段' }).click();
+      const remove = dialog.getByRole('button', { name: '移除第 2 個時段' });
+      await expect(remove).toBeVisible();
       const undersized = await dialog.locator('button:visible, input:visible, select:visible').evaluateAll(controls =>
         controls.filter(control => {
           const { width, height } = control.getBoundingClientRect();
           return width < 44 || height < 44;
         }).map(control => control.getAttribute('aria-label') || control.textContent.trim() || control.type));
       expect(undersized).toEqual([]);
+      await remove.click();
+      await dialog.getByRole('button', { name: '還原原課程時段' }).click();
+      await expect(time).toHaveValue('17:00');
+      await time.fill('15:30');
+      if (width === 390 && size === 'large') {
+        const accessibility = await new AxeBuilder({ page }).include('.purchase-sessions-panel').analyze();
+        expect(accessibility.violations).toEqual([]);
+      }
       await dialog.getByRole('button', { name: '確認續課' }).click();
       await expect(dialog).toHaveCount(0);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
