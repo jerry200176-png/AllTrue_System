@@ -494,6 +494,83 @@ test.describe('Attendance clarity — real Director workflow', () => {
     });
   }
 
+  for (const [width, height] of [[390, 844], [402, 874], [1280, 900]]) {
+    test(`teacher punch correction can be cancelled, validated and retried @${width}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
+      await installAttendanceMocks(page, 'empty');
+      const record = { id: 91, teacher_name: '歐陽老師', sign_in_dt: '2026-09-14 09:00:00', status: 'late' };
+      await page.route('**/api/v1/teacher-attendance?**', r => r.fulfill({ json: { data: [record], days: [] } }));
+      const writes = [];
+      let finishRetry;
+      const held = new Promise(resolve => { finishRetry = resolve; });
+      await page.route('**/api/v1/teacher-attendance/91/adjust', async r => {
+        writes.push(r.request().postDataJSON());
+        if (writes.length === 1) return r.fulfill({ status: 422, json: { message: '請核對補卡原因' } });
+        await held;
+        return r.fulfill({ json: { success: true } });
+      });
+      await page.goto('/pilot-mount.html?page=attendance');
+      await page.getByRole('tab', { name: '老師打卡' }).click();
+      const history = page.locator('[data-guide="teacher-punch-history"]');
+      await history.locator('summary').click();
+      const open = history.getByRole('button', { name: '補卡' });
+      await open.click();
+      const dialog = page.getByRole('dialog', { name: '補卡', exact: true });
+      const reason = dialog.getByLabel('補卡原因', { exact: false });
+      const signin = dialog.getByLabel('新簽到時間', { exact: false });
+      const signout = dialog.getByLabel('新簽退時間');
+      const submit = dialog.getByRole('button', { name: '確認補卡' });
+      await expect(signin).toHaveValue('2026-09-14T09:00');
+      await reason.fill('暫存原因');
+      await dialog.getByRole('button', { name: '取消' }).click();
+      await page.getByRole('button', { name: '繼續編輯' }).click();
+      await expect(reason).toHaveValue('暫存原因');
+      await page.keyboard.press('Escape');
+      await page.getByRole('button', { name: '放棄變更' }).click();
+      await expect(dialog).toBeHidden();
+      await open.click();
+      await expect(reason).toBeEmpty();
+      await signin.fill('');
+      await submit.click();
+      await expect(dialog.getByText('簽到時間必填')).toBeVisible();
+      await expect(dialog.getByText('補卡原因必填')).toBeVisible();
+      await signin.fill('2026-09-14T09:00');
+      await signout.fill('2026-09-14T08:00');
+      await reason.fill('依簽到簿更正');
+      await submit.click();
+      await expect(dialog.getByText('簽退時間必須晚於簽到時間')).toBeVisible();
+      expect(writes).toEqual([]);
+      await signout.fill('2026-09-14T18:30');
+      await submit.click();
+      await expect(dialog.getByText('請核對補卡原因')).toBeVisible();
+      await expect(reason).toHaveValue('依簽到簿更正');
+      const rect = await submit.boundingBox();
+      expect(rect.height).toBeGreaterThanOrEqual(44);
+      expect(rect.y + rect.height).toBeLessThanOrEqual(height);
+      expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+      const audit = await new AxeBuilder({ page }).include('[role="dialog"]').analyze();
+      expect(audit.violations).toEqual([]);
+      await submit.blur();
+      await expect(dialog).toHaveScreenshot(`teacher-adjust-${width}.png`, { animations: 'disabled' });
+      if (width < 768) {
+        await page.setViewportSize({ width, height: 440 });
+        await expect(submit).toBeInViewport({ ratio: 1 });
+        await expect(dialog.getByRole('button', { name: '取消' })).toBeInViewport({ ratio: 1 });
+      }
+      await submit.click();
+      await expect(dialog.getByRole('button', { name: '取消' })).toBeDisabled();
+      await expect(dialog.getByRole('button', { name: /確認補卡中/ })).toBeDisabled();
+      await dialog.locator('form').evaluate(form => form.requestSubmit());
+      await page.keyboard.press('Escape');
+      await expect(dialog).toBeVisible();
+      finishRetry();
+      await expect(dialog).toBeHidden();
+      const payload = { new_signin_dt: '2026-09-14 09:00', new_signout_dt: '2026-09-14 18:30', adjust_reason: '依簽到簿更正' };
+      expect(writes).toEqual([payload, payload]);
+    });
+  }
+
   test('empty state exposes the next action', async ({ page }) => {
     const diagnostics = await openAttendance(page, 'empty', viewports[0]);
     await expect(page.getByText('今日待點名堂次已全部完成', { exact: true })).toBeVisible();
