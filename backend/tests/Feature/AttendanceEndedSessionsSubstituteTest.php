@@ -122,7 +122,12 @@ class AttendanceEndedSessionsSubstituteTest extends TestCase
 
         $this->assertSame([(int) $normal->id], $this->extractIds($this->callEndedSessions($contract, 13)->assertOk()));
         $this->assertSame([(int) $covered->id], $this->extractIds($this->callEndedSessions($sub, 13)->assertOk()));
-        $this->postAttendance($sub, $covered)->assertCreated();
+        $markId = (int) $this->postAttendance($sub, $covered)->assertCreated()->json('id');
+        // The teacher sees and can take back their own just-made mark for a lesson taught at their campus (row campus = 11).
+        $listed = collect($this->withToken($sub)->getJson('/api/v1/attendance?branch_id=13&per_page=100&start_date=2000-01-01&end_date=2100-01-01')->assertOk()->json('data'))->firstWhere('id', $markId);
+        $this->assertTrue($listed['can_undo_own'] ?? false);
+        $this->withToken($sub)->deleteJson("/api/v1/attendance/{$markId}")->assertOk();
+        $this->assertNotNull(\Illuminate\Support\Facades\DB::table('StudentSingIn')->where('id', $markId)->value('VoidedAt'));
         $this->withToken($contract)->postJson('/api/v1/attendance', ['ClassSessionID' => $normal->id,
             'StudentID' => $course->StudentID, 'StudentClassID' => $course->ID, 'Status' => 'leave'])->assertCreated();
         $this->assertDatabaseHas('schedules', ['student_course_id' => $course->ID, 'branch_id' => 11, 'status' => 'leave']);

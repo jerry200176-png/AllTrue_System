@@ -1605,6 +1605,12 @@ class LearningRecordController extends Controller
         $reviewerId = $this->reviewerUserId($request);
 
         $response = DB::transaction(function () use ($learningRecord, $reviewerId) {
+            // Current row under lock: the lesson's attendance may have been taken back (which voids the evaluation)
+            // while this review page was open. Approving it would bring the mark back and debit the lesson again.
+            $learningRecord = LearningRecord::whereKey($learningRecord->id)->lockForUpdate()->firstOrFail();
+            if ($learningRecord->VoidedAt !== null) {
+                return response()->json(['message' => '這堂的點名已被復原或刪除，評量已作廢。請重新整理。', 'code' => 'evaluation_voided'], 409);
+            }
             if ($learningRecord->Status === 'approved') {
                 return response()->json(['message' => 'Already approved'], 409);
             }
@@ -1776,6 +1782,14 @@ class LearningRecordController extends Controller
         $syncCampusIds = !empty($campusIds) ? array_values(array_unique(array_map('intval', $campusIds))) : [];
 
         $response = DB::transaction(function () use ($records, $reviewerId, &$approved) {
+            // Same guard as approve(): current rows under lock, before any write. An evaluation voided since the
+            // selection (the lesson's attendance was taken back) fails the whole batch closed.
+            if (LearningRecord::whereIn('id', $records->pluck('id'))->lockForUpdate()->get()->contains(fn ($row) => $row->VoidedAt !== null)) {
+                return response()->json([
+                    'message' => '部分勾選資料已不存在、無權限或不可核准，未執行任何變更。請重新整理後再試。',
+                    'requested' => $records->count(), 'eligible' => 0, 'approved' => 0,
+                ], 422);
+            }
             foreach ($records as $learningRecord) {
                 $learningRecord->Status = 'approved';
                 $learningRecord->ApprovedBy = $reviewerId;
