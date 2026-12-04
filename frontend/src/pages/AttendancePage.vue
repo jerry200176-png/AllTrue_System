@@ -235,7 +235,7 @@
             <AtSubmitButton
               v-if="selection.count > 0"
               size="sm"
-              :action="batchMarkAllPresent"
+              :action="currentBatchAction"
               pending-text="送出中…"
               success-text="已到班"
             >
@@ -488,15 +488,15 @@
         </div>
       </div>
 
-      <p v-if="pendingMarkMsg" class="att-msg" :class="pendingMarkMsgType">{{ pendingMarkMsg }}</p>
+      <p v-if="pendingMarkMsg" role="status" class="att-msg" :class="pendingMarkMsgType">{{ pendingMarkMsg }}</p>
 
-      <!-- Batch result detail -->
-      <div v-if="batchResults.length > 0" class="att-batch-results">
-        <div v-for="r in batchResults" :key="r.class_session_id" :class="['att-batch-result-item', r.success ? 'success' : 'error']">
-          <span>{{ r.student_name || `#${r.class_session_id}` }}</span>
-          <span>{{ r.success ? ['✓', r.data?.package_notice].filter(Boolean).join(' ') : ('✕ ' + (r.error || '')) }}</span>
-        </div>
-      </div>
+      <ul v-if="batchResults.length" aria-label="批次點名結果" class="tw:mt-3 tw:grid tw:list-none tw:gap-2 tw:p-0">
+        <li v-for="r in batchResults" :key="r.class_session_id" class="tw:grid tw:min-w-0 tw:grid-cols-[minmax(0,1fr)_auto] tw:items-start tw:gap-x-3 tw:gap-y-1 tw:rounded-xl tw:border tw:border-border tw:px-3 tw:py-2">
+          <span class="tw:font-semibold tw:[overflow-wrap:anywhere]">{{ r.student_name || `#${r.class_session_id}` }}</span>
+          <StatusBadge :tone="r.success ? 'success' : 'danger'">{{ r.success ? '已到班' : '點名失敗' }}</StatusBadge>
+          <span v-if="r.success ? r.data?.package_notice : r.error" class="tw:col-span-full tw:text-tpl-caption tw:text-tpl-secondary tw:[overflow-wrap:anywhere]">{{ r.success ? r.data.package_notice : r.error }}</span>
+        </li>
+      </ul>
 
       <!-- Manual Entry (collapsed) -->
       <details v-if="!isTeacher" data-guide="attendance-manual" class="tw:mt-4 tw:border-t tw:border-border">
@@ -607,7 +607,7 @@
     <!-- Sticky batch bar (mobile) -->
     <div v-if="(isTeacher || branchId) && !pendingLoading && pendingSessions.length && selection.count > 0" class="att-sticky-batch att-mobile-only">
       <span>已選 {{ selection.count }} 堂</span>
-      <AtSubmitButton size="sm" :action="batchMarkAllPresent" pending-text="送出中…" success-text="已到班">全部到班</AtSubmitButton>
+      <AtSubmitButton size="sm" :action="currentBatchAction" pending-text="送出中…" success-text="已到班">全部到班</AtSubmitButton>
     </div>
 
     <!-- Records (today / last 7 days / selected date) -->
@@ -1402,6 +1402,11 @@ const fetchError = ref('');
 // Batch selection
 const selection = useSelection(pendingSessions, { key: 'class_session_id' });
 const batchResults = ref([]);
+const attendanceScope = ref(0);
+const currentBatchAction = computed(() => {
+  const scope = attendanceScope.value;
+  return () => batchMarkAllPresent(scope);
+});
 
 const confirmDialog = reactive({ visible: false, title: '', body: '', onConfirm: () => {}, submitting: false, error: '' });
 
@@ -1743,8 +1748,10 @@ const recordsDate = ref(localTodayYmd());
 const recordsMode = ref('day');
 
 const fetchRecords = async () => {
+  const scope = attendanceScope.value;
   try {
     const token = await getToken();
+    if (scope !== attendanceScope.value) return;
     if (!token) return;
     const params = new URLSearchParams({ per_page: '200' });
     if (isTeacher.value) {
@@ -1765,8 +1772,10 @@ const fetchRecords = async () => {
     const res = await fetch(`/api/v1/attendance?${params.toString()}`, {
       headers: { 'Authorization': `Bearer ${token}` }
     });
+    if (scope !== attendanceScope.value) return;
     if (res.ok) {
       const data = await res.json();
+      if (scope !== attendanceScope.value) return;
       records.value = (data.data || []).map(r => ({ ...r, _editing: false, _newStatus: r.Status, _saving: false }));
     } else if (res.status === 403) {
       fetchError.value = '無此分校的存取權限，請確認分校設定';
@@ -1774,6 +1783,7 @@ const fetchRecords = async () => {
       fetchError.value = `載入出缺勤記錄失敗（HTTP ${res.status}），請重新整理`;
     }
   } catch (e) {
+    if (scope !== attendanceScope.value) return;
     console.error('fetchRecords', e);
   }
   lastRefresh.value = new Date().toLocaleTimeString('zh-TW');
@@ -1781,6 +1791,7 @@ const fetchRecords = async () => {
 
 // Single API call for both todaySessionTotal and pendingSessions (fixes duplicate fetch)
 const fetchPendingSessions = async () => {
+  const scope = attendanceScope.value;
   if (!isTeacher.value && !props.branchId) { pendingSessions.value = []; sessionStatusRows.value = []; return; }
   pendingLoading.value = true;
   // Keep the last action's result (批次完成／已核課／請假): every mark refetches this list right
@@ -1788,6 +1799,7 @@ const fetchPendingSessions = async () => {
   fetchError.value = '';
   try {
     const token = await getToken();
+    if (scope !== attendanceScope.value) return;
     if (!token) { sessionStatusRows.value = []; return; }
     const today = localTodayYmd();
     const qs = new URLSearchParams({ start: today, end: today, per_page: '500' });
@@ -1797,6 +1809,7 @@ const fetchPendingSessions = async () => {
       headers: { 'Authorization': `Bearer ${token}` }
     });
 
+    if (scope !== attendanceScope.value) return;
     if (!res.ok) {
       pendingSessions.value = [];
       sessionStatusRows.value = [];
@@ -1810,6 +1823,7 @@ const fetchPendingSessions = async () => {
     }
 
     const json = await res.json().catch(() => ({}));
+    if (scope !== attendanceScope.value) return;
     const rows = Array.isArray(json?.data) ? json.data : [];
 
     const classified = classifyAttendanceSessionRows(rows);
@@ -1825,11 +1839,12 @@ const fetchPendingSessions = async () => {
     pending.forEach(r => { next[r.class_session_id] = pendingMarkStatus.value[r.class_session_id] || 'present'; });
     pendingMarkStatus.value = next;
   } catch (e) {
+    if (scope !== attendanceScope.value) return;
     console.error('fetchPendingSessions', e);
     pendingSessions.value = [];
     sessionStatusRows.value = [];
   } finally {
-    pendingLoading.value = false;
+    if (scope === attendanceScope.value) pendingLoading.value = false;
   }
 };
 
@@ -1931,14 +1946,12 @@ async function doSubmitPendingMark(s, status) {
 // Batch mark all selected as "present" using the backend batch API
 // Resolves true only when every selected session was marked; failed rows stay selected for retry.
 // The batch bar and the mobile sticky bar share this action, so AtSubmitButton runs it once.
-async function batchMarkAllPresent() {
-  if (selection.count === 0) return;
+async function batchMarkAllPresent(scope) {
+  if (scope !== attendanceScope.value || selection.count === 0) return;
+  const branchId = props.branchId;
   batchResults.value = [];
   pendingMarkMsg.value = '';
   try {
-    const token = await getToken();
-    if (!token) { pendingMarkMsg.value = '請先登入'; pendingMarkMsgType.value = 'error'; return; }
-
     const sessionMap = {};
     pendingSessions.value.forEach(s => { sessionMap[s.class_session_id] = s; });
 
@@ -1954,6 +1967,10 @@ async function batchMarkAllPresent() {
       };
     });
 
+    const token = await getToken();
+    if (scope !== attendanceScope.value) return;
+    if (!token) { pendingMarkMsg.value = '請先登入'; pendingMarkMsgType.value = 'error'; return; }
+
     const res = await fetch('/api/v1/attendance/batch-mark', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
@@ -1962,6 +1979,7 @@ async function batchMarkAllPresent() {
 
     const json = await res.json().catch(() => ({}));
 
+    if (scope !== attendanceScope.value) return;
     if (json.results) {
       batchResults.value = json.results.map(r => ({
         ...r,
@@ -1973,7 +1991,7 @@ async function batchMarkAllPresent() {
     if (json.success_count > 0) {
       pendingMarkMsg.value = `批次完成：${json.success_count} 成功` + (json.fail_count > 0 ? `，${json.fail_count} 失敗` : '');
       pendingMarkMsgType.value = json.fail_count > 0 ? 'error' : 'success';
-      trackAdoptionEvent('attendance_batch_marked', props.branchId, { count: json.success_count, role: props.userRole });
+      trackAdoptionEvent('attendance_batch_marked', branchId, { count: json.success_count, role: props.userRole });
     } else {
       pendingMarkMsg.value = '批次送出失敗';
       pendingMarkMsgType.value = 'error';
@@ -1981,8 +1999,10 @@ async function batchMarkAllPresent() {
 
     // Marked sessions leave the pending list on refetch, which drops them from the selection.
     await Promise.all([fetchPendingSessions(), fetchRecords()]);
+    if (scope !== attendanceScope.value) return;
     return json.success_count > 0 && !json.fail_count;
   } catch (e) {
+    if (scope !== attendanceScope.value) return;
     pendingMarkMsg.value = '批次送出失敗：網路錯誤';
     pendingMarkMsgType.value = 'error';
     return false;
@@ -2500,11 +2520,18 @@ function handleEsc(e) {
 }
 
 onBeforeUnmount(() => {
+  attendanceScope.value++;
   if (refreshTimer) clearInterval(refreshTimer);
   document.removeEventListener('keydown', handleEsc);
 });
 
 watch(() => props.branchId, () => {
+  attendanceScope.value++;
+  selection.clear();
+  records.value = [];
+  pendingSessions.value = [];
+  sessionStatusRows.value = [];
+  pendingMarkStatus.value = {};
   pendingMarkMsg.value = '';
   batchResults.value = [];
   fetchRecords();
@@ -2725,18 +2752,6 @@ watch(() => props.branchId, () => {
   will-change: transform; transform: translateZ(0);
 }
 .att-sticky-batch button { min-width: 100px; }
-
-/* Batch results */
-.att-batch-results {
-  margin-top: 10px; display: flex; flex-direction: column; gap: 4px;
-  max-height: 200px; overflow-y: auto;
-}
-.att-batch-result-item {
-  display: flex; justify-content: space-between; padding: 6px 10px;
-  border-radius: 6px; font-size: 13px;
-}
-.att-batch-result-item.success { background: var(--success-bg); color: var(--success); }
-.att-batch-result-item.error { background: var(--danger-bg); color: var(--danger); }
 
 /* Confirm dialog styles moved to non-scoped block (Teleport renders outside component root) */
 

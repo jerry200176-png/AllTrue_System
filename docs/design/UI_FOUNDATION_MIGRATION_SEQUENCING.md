@@ -30,7 +30,7 @@ Leaving `scripts/ui-legacy-pages.json` only means the page no longer imports `At
 | 當月學收 | migrated in #5270, page removed in #5464 | |
 | 段考成績 (`ExamGradesPage.vue`) | slices 1-2 done: shell, header, round list, score table; the six `AtDialog` overlays are now `ConfirmDialog` (close, delete, discard unsaved scores), `FormDialog` (create/edit, delete reason) and `components/ui/dialog` (score entry); correction reason and edit history are inline panels in the score dialog (no stacked dialog) | slice 3 split: 3a 各校段考日期 panel done (school cards, slot rows, template controls); 3b 教材範本庫 panel done (one list card, hairline rows with status badge, inline editor card, archive and unit-remove confirms); next: 帳務中心 |
 | 班級行事曆 (`SmartCalendar.vue`) | 頁首、列印與檢視切換、日期導覽、篩選工具列、日檢視日期列及載入／空白／重試狀態已遷移；老師清單可展開，窄螢幕課程列會堆疊顯示；有課日／週檢視的課程卡已補齊讀屏名稱，文字對比依老師底色調整；老師欄和週表頭支援三種字級並對齊時間欄；單堂詳情已改用 DetailSheet，保留主任／老師角色操作 | 本頁主要檢視已遷移；其餘操作彈窗依下方 overlays 清單分批處理。下一頁：出缺勤 |
-| 出缺勤 (`AttendancePage.vue`) | 頁首與重新整理、主任工作區分頁、今日點名與老師打卡摘要、待點名區塊、全選、逐堂操作、出缺勤紀錄、待補點名、主任手動登記、未識別刷卡清單與主任查閱的老師打卡紀錄已遷移；老師直接進入學生點名 | 批次送出按鈕與其餘補卡／點名視窗 |
+| 出缺勤 (`AttendancePage.vue`) | 頁首與重新整理、主任工作區分頁、今日點名與老師打卡摘要、待點名區塊、全選、逐堂操作、出缺勤紀錄、待補點名、主任手動登記、未識別刷卡清單、主任查閱的老師打卡紀錄與批次點名結果已遷移；老師直接進入學生點名 | 批次送出按鈕與其餘補卡／點名視窗 |
 | 學習評量, 報表與薪資, 設定 | not started | in the order above |
 | 家長入口 (`ParentPortal.vue`, #4986) | done (#5840–#5853): Apple-style 5-tab layout (`ParentHome`, `ParentScheduleTab`, `ParentBillingTab`, `ParentLearningRecordsCard`, `ParentLearningExtras`, `ParentLoginCard`, `ParentSettingsTab`), WCAG A/AA 0 violations, retired 1,121 lines of legacy `.pp-*` CSS | |
 | Teacher pages | not started | after the director pages |

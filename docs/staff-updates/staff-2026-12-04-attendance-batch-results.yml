@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-12-04-attendance-batch-results
+    published_at: "2026-12-04"
+    audiences:
+      - director
+      - teacher
+    importance: digest
+    title: 手機直向查看批次點名結果
+    summary: 批次點名後，可以逐位查看哪些學生已到班，哪些堂次點名失敗。
+    items:
+      - category: improved
+        text: 學生姓名下方可讀到完整的方案提醒或失敗原因，長文字會自動換行。
+    source_refs:
+      - "changelog:2026-12-04:attendance-batch-results"
