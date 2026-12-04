@@ -34,6 +34,12 @@ describe('CalendarSubstituteLegacyModal', () => {
     expect(q('button[type="submit"]').disabled).toBe(true);
   });
 
+  it('never emits submit from the form without a chosen substitute', async () => {
+    const w = await open({ teachers: [{ id: 1, username: '李老師' }] });
+    q('form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    expect(w.emitted('submit')).toBeUndefined();
+  });
+
   it('emits close from 取消', async () => {
     const w = await open();
     [...document.querySelectorAll('[role="dialog"] button')].find((b) => b.textContent.trim() === '取消').click();

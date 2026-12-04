@@ -73,6 +73,12 @@ describe('CalendarLeaveModal', () => {
     expect(q('input[type=checkbox]').checked).toBe(false);
   });
 
+  it('never emits submit from the form while the confirmation is missing (Enter in a field)', async () => {
+    const w = await open({ previewReady: true, impactPreview: preview });
+    q('form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    expect(w.emitted('submit')).toBeUndefined();
+  });
+
   it('shows the preview error with a retry that asks the parent to reload it', async () => {
     const w = await open({ previewError: '連線逾時' });
     expect(q('[role="dialog"]').textContent).toContain('連線逾時');

@@ -78,7 +78,7 @@ function focusFirstField(e) {
       @interact-outside="dirty && guard($event)"
       @open-auto-focus="focusFirstField"
     >
-      <form class="tw:contents" @submit.prevent="emit('submit')">
+      <form class="tw:contents" @submit.prevent="!loading && !submitDisabled && emit('submit')">
         <DialogHeader class="tw:p-6 tw:pb-4">
           <DialogTitle>{{ title }}</DialogTitle>
           <DialogDescription>{{ description }}</DialogDescription>
