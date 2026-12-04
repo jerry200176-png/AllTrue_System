@@ -376,6 +376,7 @@ class StudentClassController extends Controller
                     $sessionSlotsByClassId[$cid][$key] = [
                         'day' => $isoDow,
                         'start_time' => $start,
+                        'duration_minutes' => $durMin > 0 ? $durMin : null,
                         'duration_hours' => $durMin > 0 ? round($durMin / 60, 1) : null,
                     ];
                 }
@@ -479,6 +480,7 @@ class StudentClassController extends Controller
                 $dayTimeSlots[] = [
                     'day' => $day,
                     'start_time' => $start,
+                    'duration_minutes' => $perDayMin > 0 ? $perDayMin : ((int) $class->SessionDuration ?: null),
                     'duration_hours' => $perDayMin > 0 ? round($perDayMin / 60, 1) : $globalDurHours,
                 ];
             }

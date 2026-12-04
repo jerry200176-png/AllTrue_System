@@ -64,14 +64,16 @@ describe('sheet submit', () => {
 
   it('prefills the weekly times and sends only the edited schedule on a normal renewal', async () => {
     const s = await open();
-    s.openCommercialPurchaseEntry({ ...session, day_time_slots: [{ day: 1, start_time: '09:00', duration_hours: 1.5 }] });
-    expect(s.purchaseForm.original_slots).toEqual([{ day: 1, start_time: '09:00', duration_minutes: 90 }]);
+    s.openCommercialPurchaseEntry({ ...session, day_time_slots: [{ day: 1, start_time: '09:00', duration_hours: 0.8, duration_minutes: 45 }, { day: 4, start_time: '17:00', duration_hours: 1.3, duration_minutes: 75 }] });
+    expect(s.purchaseForm.original_slots.map(slot => slot.duration_minutes)).toEqual([45, 75]);
     expect(s.purchaseForm.day_time_slots).toBeNull();
-    const slot = { day: 3, start_time: '14:30', duration_minutes: 90 };
-    s.purchaseForm.day_time_slots = [slot];
+    const slots = [{ ...s.purchaseForm.original_slots[0], day: 3 }, s.purchaseForm.original_slots[1]];
+    s.purchaseForm.day_time_slots = slots;
     authed.authedFetch.mockClear();
     await s.submitPurchaseSessions();
-    expect(JSON.parse(authed.authedFetch.mock.calls[0][1].body).day_time_slots).toEqual([slot]);
+    expect(JSON.parse(authed.authedFetch.mock.calls[0][1].body).day_time_slots).toEqual([
+      { day: 3, start_time: '09:00', duration_minutes: 45 }, { day: 4, start_time: '17:00', duration_minutes: 75 },
+    ]);
   });
 
   it('failure keeps the sheet open', async () => {

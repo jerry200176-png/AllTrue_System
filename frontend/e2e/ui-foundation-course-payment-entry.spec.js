@@ -15,7 +15,7 @@ for (const [width, height] of [[390, 844], [402, 874]]) {
       }, size);
       const { target } = await installCourseLinkMocks(page);
       Object.assign(target, { SessionCount: 8, UsedSessions: 7, RemainingSessions: 1,
-        sessions_purchased: 8, sessions_used: 7, day_time_slots: [{ day: 2, start_time: '17:00', duration_hours: 1 }] });
+        sessions_purchased: 8, sessions_used: 7, day_time_slots: [{ day: 2, start_time: '17:00', duration_hours: 0.8, duration_minutes: 45 }] });
       const writes = [];
       await page.route('**/student-classes/7101/purchase-batch', route => {
         writes.push(route.request().postDataJSON());
@@ -37,14 +37,14 @@ for (const [width, height] of [[390, 844], [402, 874]]) {
       const time = dialog.getByLabel('開始時間', { exact: true });
       await expect(time).toHaveValue('17:00');
       await time.fill('15:30');
-      await dialog.getByLabel('課長（分鐘）').fill('90');
+      await expect(dialog.getByLabel('課長（分鐘）')).toHaveValue('45');
       await expect(dialog.getByRole('button', { name: '還原原課程時段' })).toBeVisible();
       expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
       await dialog.getByRole('button', { name: '確認續課' }).click();
       await expect(dialog).toHaveCount(0);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
       expect(writes).toHaveLength(1);
-      expect(writes[0].day_time_slots).toEqual([{ day: 2, start_time: '15:30', duration_minutes: 90 }]);
+      expect(writes[0].day_time_slots).toEqual([{ day: 2, start_time: '15:30', duration_minutes: 45 }]);
     });
   }
 }

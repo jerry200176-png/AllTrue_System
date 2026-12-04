@@ -563,11 +563,23 @@ final class ContractRenewal
         $occurrences = array_map(static fn (array $row) => [
             'date' => (string) $row['SessionDate'], 'start_time' => $row['StartTime'], 'end_time' => $row['EndTime'],
         ], $sessions);
-        return app(ScheduleGuardService::class)->validateOccurrences([
+        $guard = app(ScheduleGuardService::class);
+        $materializer = app(ClassSessionMaterializationService::class);
+        $conflicts = $guard->validateOccurrences([
             'teacher_id' => (int) $source->TeacherID, 'room_id' => $source->room_id,
             'branch_id' => $source->teachingCampusId(), 'class_type' => $classType,
             'exclude_course_id' => (int) $source->ID,
         ], $occurrences, true, $lock);
+        foreach ($occurrences as $slot) {
+            $date = $slot['date'];
+            $start = $slot['start_time'];
+            $end = $slot['end_time'];
+            $studentConflict = $materializer->findStudentSlotConflict($source, $date, $start, $end, lock: $lock);
+            if ($studentConflict) {
+                $conflicts[] = ['date' => $date, 'message' => $studentConflict->getMessage()];
+            }
+        }
+        return $conflicts;
     }
 
     private function purchaseSlots(StudentClass $source, array $requested): array

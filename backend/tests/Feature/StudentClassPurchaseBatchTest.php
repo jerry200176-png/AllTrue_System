@@ -132,6 +132,24 @@ class StudentClassPurchaseBatchTest extends TestCase
         $this->assertEquals(1, $source->fresh()->RemainingSessions);
     }
 
+    public function test_renewal_preview_reports_student_conflict_with_another_teacher(): void
+    {
+        [$token, $source] = $this->hourlySource(['rate_unit' => 'session']);
+        $date = now()->next('Wednesday')->toDateString();
+        $other = $this->createStudentClass($source->StudentID, ['TeacherID' => 187, 'SubjectID' => 2,
+            'StartDate' => $date, 'week' => 3, 'time' => '14:00:00']);
+        ClassSession::create(['StudentClassID' => $other->ID, 'SessionDate' => $date, 'StartTime' => '14:00',
+            'EndTime' => '15:00', 'Status' => 'scheduled']);
+        $payload = ['sessions' => 1, 'start_date' => $date,
+            'day_time_slots' => [['day' => 3, 'start_time' => '14:30', 'duration_minutes' => 45]]];
+        $base = "/api/v1/student-classes/{$source->ID}";
+        $courses = StudentClass::count();
+        $this->withToken($token)->postJson("$base/renewal-preview", ['mode' => 'purchase_batch'] + $payload)
+            ->assertUnprocessable()->assertJsonFragment(['code' => 'renewal_slot_conflict']);
+        $this->withToken($token)->postJson("$base/purchase-batch", $payload)->assertConflict();
+        $this->assertSame($courses, StudentClass::count());
+    }
+
     public function test_explicit_price_applies_only_to_the_new_standalone_batch(): void
     {
         $token = $this->createDirectorToken([1], 'director-renewal-price@example.com');
