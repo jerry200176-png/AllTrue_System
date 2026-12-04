@@ -120,6 +120,11 @@ class SharedPoolCheckInNoticeTest extends TestCase
         $api->patchJson("/api/v1/class-sessions/{$second->id}", ['status' => 'attended'])->assertStatus(422)->assertJsonPath('code', 'package_used_up');
         $this->assertSame('scheduled', $second->fresh()->Status);
 
+        // Paid minutes left (a part-length lesson was debited) keep the door open even when the lesson count shows 0.
+        DB::table('session_deduction_ledger')->where('student_class_id', $course->ID)->update(['minutes' => 40]);
+        $this->assertNull(app(\App\Services\SharedPackagePlanningService::class)->lessonRefusal($course->fresh(), (int) $second->id));
+        DB::table('session_deduction_ledger')->where('student_class_id', $course->ID)->update(['minutes' => null]);
+
         // More lessons bought lets the next one in.
         $course->forceFill(['SessionCount' => 2])->save();
         $checkIn($second)->assertCreated();

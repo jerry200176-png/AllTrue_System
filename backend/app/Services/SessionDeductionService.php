@@ -21,6 +21,15 @@ class SessionDeductionService
      */
     private const USAGE_LEDGER_SOURCES = ['attendance', 'retro_leave', 'status_adjust', 'duplicate_session', 'void_attendance', 'convert_self_study'];
 
+    /** Minutes this contract's ledger has debited, read as committed now (a locking read, not the transaction snapshot). */
+    public static function currentUsedMinutes(int $studentClassId, int $perSession): int
+    {
+        return (int) DB::table('session_deduction_ledger')->where('student_class_id', $studentClassId)
+            ->whereIn('source', self::USAGE_LEDGER_SOURCES)->sharedLock()
+            ->selectRaw("COALESCE(SUM(CASE WHEN event_type = 'deduct' THEN COALESCE(minutes, ?) ELSE -COALESCE(minutes, ?) END), 0) as net", [$perSession, $perSession])
+            ->value('net');
+    }
+
     /**
      * A date-mode SessionCount describes planned occurrences, not prepaid credit.
      * Keep usage evidence checks for both modes; only count contracts have a

@@ -80,8 +80,12 @@ class SharedPackagePlanningService
             return null;
         }
         SessionDeductionService::recomputeCounters((int) $course->getKey());
-        $recounted = (int) DB::table('StudentClass')->where('ID', $course->getKey())->value('RemainingSessions');
-        if ($recounted > 0 || ($classSessionId && (
+        // Minutes are the balance: a contract with part-length lessons can show 0 lessons left and still hold paid minutes.
+        // The recount reads this transaction's snapshot, so a balance it lifts is confirmed against the ledger as it is now.
+        $now = DB::table('StudentClass')->where('ID', $course->getKey())->first(['RemainingMinutes', 'PurchasedMinutes', 'SessionCount']);
+        $hasBalance = (int) $now->RemainingMinutes > 0
+            && SessionDeductionService::currentUsedMinutes((int) $course->getKey(), intdiv((int) $now->PurchasedMinutes, max(1, (int) $now->SessionCount))) < (int) $now->PurchasedMinutes;
+        if ($hasBalance || ($classSessionId && (
             ClassSession::query()->whereKey($classSessionId)->whereIn('Status', ['attended', 'late', 'completed'])->exists()
             || DB::table('session_deduction_ledger')->where('student_class_id', $course->getKey())->where('class_session_id', $classSessionId)->exists()
         ))) {
