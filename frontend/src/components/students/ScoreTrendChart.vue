@@ -14,7 +14,7 @@ const series = computed(() => {
     .filter(i => !i.is_absent && i.score != null && Number(i.max_score) > 0 && i.date)
     .map(i => ({ ...i, t: Date.parse(i.date), pct: Math.max(0, Math.min(100, (Number(i.score) / Number(i.max_score)) * 100)) }))
     .filter(i => Number.isFinite(i.t))
-    .sort((a, b) => a.t - b.t);
+    .sort((a, b) => a.t - b.t || Number(a.id) - Number(b.id)); // same day: the list comes newest id first, so order by id
   if (!rows.length) return [];
   const t0 = rows[0].t, span = Math.max(1, rows[rows.length - 1].t - t0);
   const by = new Map();
