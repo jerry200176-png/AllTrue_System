@@ -1,6 +1,11 @@
 <template>
   <AtDialog :open="open" title="退費" size="sm" title-id="refund-title" @close="emit('close')">
-    <p v-if="loadError" class="refund__error" data-testid="refund-load-error">{{ loadError }}</p>
+    <template v-if="loadError">
+      <p class="refund__error" role="alert" data-testid="refund-load-error">{{ loadError }}</p>
+      <p class="refund__note" data-testid="refund-correction-guidance">
+        若是收款金額輸入錯誤，請回到帳務中心的「收款紀錄」。核對原收據後，在該筆收款點「撤銷」。
+      </p>
+    </template>
     <template v-else-if="preview">
       <p data-testid="refund-paid">已繳 {{ money(preview.paid) }}</p>
       <p data-testid="refund-used">已上 {{ preview.used_lessons }} 堂，每堂 {{ money(preview.rate) }}</p>
@@ -80,7 +85,7 @@ watch(() => props.open, async (isOpen) => {
 }, { immediate: true });
 
 async function submit() {
-  if (problem.value || busy.value) return;
+  if (!preview.value || problem.value || busy.value) return;
   busy.value = true;
   submitError.value = '';
   try {
@@ -102,5 +107,5 @@ async function submit() {
 <style scoped>
 .refund__label{display:block;margin-top:.6rem;font-size:var(--ds-font-size-sm)}
 .refund__error{color:var(--ds-danger)}
-.refund__note{font-size:var(--ds-font-size-sm);opacity:.75}
+.refund__note{font-size:var(--tpl-text-caption);line-height:1.5;color:var(--ds-ink-secondary)}
 </style>
