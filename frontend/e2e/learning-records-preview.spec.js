@@ -157,9 +157,24 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 402, height: 874 }
 for (const viewport of [{ role: 'teacher', width: 390, height: 844 }, { role: 'director', width: 402, height: 874 }]) {
   test(`assessment card controls stay reachable for ${viewport.role} on a phone`, async ({ page }) => {
     await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
-    await openLearning(page, viewport, viewport.role);
+    const name = 'SyntheticStudentNameWithoutSpaces'.repeat(3);
+    const records = recordsPayload();
+    records.data = records.data.map(record => ({ ...record, student_name: name }));
+    await openLearning(page, viewport, viewport.role, 'normal', records);
     const group = page.locator('.lr-card-student-group').first();
-    const student = group.getByRole('button', { name: '測試學生甲', exact: true });
+    const student = group.getByRole('button', { name, exact: true });
+    const heading = group.locator('.lr-card-student-head');
+    expect(await heading.evaluate(el => {
+      const button = el.querySelector('button');
+      const range = document.createRange();
+      range.selectNodeContents(button);
+      const bounds = button.getBoundingClientRect();
+      const lines = Array.from(range.getClientRects());
+      return lines.length > 1
+        && lines.every(line => line.left >= bounds.left - 1 && line.right <= bounds.right + 1)
+        && el.querySelector('.lr-group-count').getBoundingClientRect().right <= window.innerWidth + 1
+        && document.documentElement.scrollWidth <= window.innerWidth + 1;
+    })).toBe(true);
     const card = group.locator('.lr-record-card').first();
     const cardActions = card.locator('.lr-record-card__actions').getByRole('button');
     await expect(card.locator('.lr-record-card__student')).toHaveCSS('font-size', '19px');

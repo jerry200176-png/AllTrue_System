@@ -578,10 +578,10 @@
             <Button
               type="button"
               variant="ghost"
-              :class="[control.row, 'lr-group-student lr-group-student-btn tw:h-auto tw:min-h-11 tw:max-w-full tw:whitespace-normal']"
+              :class="[control.row, 'lr-card-student-filter tw:h-auto tw:min-h-11 tw:justify-start tw:whitespace-normal']"
               :title="`點此只載入 ${group.student_name} 的全部記錄`"
               @click.stop.prevent="filterByStudent(group.student_name)"
-            >{{ group.student_name }}</Button>
+            ><span class="lr-card-student-name">{{ group.student_name }}</span></Button>
             <span class="lr-group-count">{{ group.records.length }} 筆</span>
           </div>
           <div class="lr-card-grid">
@@ -5425,10 +5425,27 @@ watch([reviewTab, resolvedDefaultWindowStart], ([rt, win], [prt, pwin]) => {
 }
 
 .lr-card-student-head {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, max-content) auto;
   align-items: center;
+  justify-content: start;
   gap: 10px;
   margin-bottom: 10px;
+}
+
+.lr-card-student-filter,
+.lr-card-student-name {
+  min-width: 0;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.lr-card-student-name {
+  white-space: normal;
+}
+
+.lr-card-student-filter {
+  max-width: 100%;
 }
 
 .lr-card-grid {
