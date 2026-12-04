@@ -91,4 +91,37 @@ class SharedPoolCheckInNoticeTest extends TestCase
         $api->patchJson("/api/v1/class-sessions/{$taught->id}", ['status' => 'scheduled'])->assertOk();
         $api->patchJson("/api/v1/class-sessions/{$taught->id}", ['status' => 'attended'])->assertOk();
     }
+
+    /** Founder 2026-12-04: a single lesson-count contract that has used every lesson it bought takes no new lesson either. */
+    public function test_single_count_contract_refuses_a_lesson_past_what_it_bought(): void
+    {
+        $user = User::create(['LoginName' => 'dir-single-' . uniqid() . '@test.com', 'Name' => '主任', 'PSW' => 'x', 'type' => 'A', 'phone' => 900000001]);
+        UserCampus::create(['CampusID' => 1, 'UserID' => $user->id, 'Admin' => 1, 'Approved' => 1]);
+        $token = bin2hex(random_bytes(16));
+        AuthToken::create(['user_id' => $user->id, 'token' => $token, 'expires_at' => now()->addDay()]);
+        $teacher = User::create(['LoginName' => 't-single-' . uniqid() . '@test.com', 'Name' => '老師', 'PSW' => 'x', 'type' => 'T', 'phone' => 911000001]);
+        $student = Student::create(['name' => '單科學生', 'CampusID' => 1, 'ClassID' => 1, 'enable' => 1, 'MDT' => now(), 'Notify_Token' => '']);
+        $course = StudentClass::create([
+            'StudentID' => $student->id, 'GradeID' => 1, 'SubjectID' => 1, 'TeacherID' => $teacher->id, 'by1' => 1,
+            'StartDate' => now()->subMonth()->toDateString(), 'TotalHours' => 1, 'Charge' => 500, 'Paid' => 0, 'Rate' => 500,
+            'MDate' => now(), 'Stop' => 0, 'ScheduleMode' => 'count', 'SessionCount' => 1, 'SessionDuration' => 60,
+            'RemainingSessions' => 1, 'UsedSessions' => 0, 'ClassType' => 'one_on_one', 'rate_unit' => 'session',
+        ]);
+        $api = $this->withHeaders(['Authorization' => "Bearer {$token}", 'Accept' => 'application/json']);
+        $lesson = fn (string $start) => ClassSession::create(['StudentClassID' => $course->ID, 'SessionDate' => now()->subDay()->toDateString(),
+            'StartTime' => $start, 'EndTime' => substr($start, 0, 2) + 1 . ':00', 'Status' => 'scheduled']);
+        $checkIn = fn (ClassSession $s) => $api->postJson('/api/v1/attendance', ['StudentID' => $student->id, 'StudentClassID' => $course->ID,
+            'TeacherID' => $teacher->id, 'ClassSessionID' => $s->id, 'Status' => 'present']);
+
+        $first = $lesson('10:00');
+        $checkIn($first)->assertCreated();
+        $second = $lesson('12:00');
+        $checkIn($second)->assertStatus(422)->assertJsonPath('code', 'package_used_up');
+        $api->patchJson("/api/v1/class-sessions/{$second->id}", ['status' => 'attended'])->assertStatus(422)->assertJsonPath('code', 'package_used_up');
+        $this->assertSame('scheduled', $second->fresh()->Status);
+
+        // More lessons bought lets the next one in.
+        $course->forceFill(['SessionCount' => 2])->save();
+        $checkIn($second)->assertCreated();
+    }
 }

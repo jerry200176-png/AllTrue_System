@@ -4708,7 +4708,10 @@ class StudentClassController extends Controller
                 $isSharedPackage = $package !== null
                     && app(SharedPackagePlanningService::class)->isSharedPackage($package);
                 if ($isSharedPackage) {
-                    $packageHasCapacity = true;
+                    // Founder 2026-12-04: a new future lesson past what the shared plan has left waits for the renewal.
+                    // A past lesson being recorded is judged when it is marked taught.
+                    $packageHasCapacity = $existing || !($sessionDate > $todayYmd || ($sessionDate === $todayYmd && $startTime > $nowTime))
+                        || app(SharedPackagePlanningService::class)->summarize($package, 1)['overage_sessions'] === 0;
                 } elseif ($package) {
                     $memberIds = StudentClass::query()->where('PackageID', $packageId)->pluck('ID');
                     $reserved = (int) ClassSession::query()->whereIn('StudentClassID', $memberIds)
@@ -4727,8 +4730,8 @@ class StudentClassController extends Controller
                     return [
                     'conflict_type' => 'full_capacity',
                         'error_code' => 'SESSIONS_FULL',
-                        'message' => '共用方案可用堂數已排滿，請先調課、請假，或增加方案總堂數。',
-                        'suggested_actions' => ['調課', '請假', '增加總堂數'],
+                        'message' => '共用方案可用堂數已排滿，請先續課（增加方案總堂數），或調課、請假後再排。',
+                        'suggested_actions' => ['續課', '調課', '請假'],
                         '_existing_session' => null,
                         '_movable_session' => null,
                     ];

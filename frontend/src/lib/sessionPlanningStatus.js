@@ -96,12 +96,26 @@ export function buildSessionPlanningStatus({
     };
   }
 
+  // Founder 2026-12-04: lessons taught past what the shared plan bought are said out loud (the remaining count stops at 0).
+  const poolTaught = isPackage ? Number(course?.package_used_sessions) : NaN;
+  if (isPackage && Number.isFinite(poolTaught) && poolTaught > poolTotal) {
+    const overBy = poolTaught - poolTotal;
+    return {
+      code: 'package_overused',
+      severity: 'danger',
+      title: `共用方案已上課超出購買 ${overBy} 堂`,
+      message: `購買 ${poolTotal} 堂，已上 ${poolTaught} 堂。要先續課才能再點名；超出的 ${overBy} 堂請在續課時一併處理。`,
+      action: 'review_package_renewal',
+      counts: { ...counts, overBy },
+    };
+  }
+
   if (isPackage && packageOverage !== null && packageOverage > 0) {
     return {
       code: 'package_overplanned',
       severity: 'warning',
       title: `共用方案預排超過剩餘 ${packageOverage} 堂`,
-      message: course?.package_renewal_message || '仍可排課，但請安排續課；未來預排不會鎖住其他科目。',
+      message: course?.package_renewal_message || '請先續課再排新的堂次。',
       action: 'review_package_renewal',
       counts: { ...counts, overBy: packageOverage },
     };
@@ -170,6 +184,7 @@ export function planningStatusToLegacyWarning(status) {
     pending_makeup: 'under_leave',
     package_partially_scheduled: 'under_other',
     package_overplanned: 'over',
+    package_overused: 'over',
     course_partially_scheduled: 'under_other',
     empty_schedule: 'under_other',
   };

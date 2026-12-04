@@ -502,7 +502,7 @@ class AddSessionConflictTest extends TestCase
         $this->assertSame(0, ClassSession::where('StudentClassID', $sibling->ID)->count());
     }
 
-    public function test_shared_package_quick_add_allows_overplanned_sibling_without_blocking(): void
+    public function test_shared_package_quick_add_refuses_a_new_future_lesson_past_the_plan(): void
     {
         $token = $this->createDirectorToken([1]);
         $student = $this->createStudent(1);
@@ -535,13 +535,11 @@ class AddSessionConflictTest extends TestCase
             'session_date' => Carbon::today()->addDays(101)->toDateString(), 'start_time' => '10:00',
         ]);
 
+        // Founder 2026-12-04 (replaces "still can schedule"): the plan has nothing left to plan against, so renew first.
         $res->assertOk()
-            ->assertJsonPath('can_add', true)
-            ->assertJsonPath('package_planning.purchased_entitlement', 1)
-            ->assertJsonPath('package_planning.actual_consumed', 0)
-            ->assertJsonPath('package_planning.future_planned_sessions', 100)
-            ->assertJsonPath('package_planning.overage_sessions', 100)
-            ->assertJsonPath('package_planning.renewal_warning', true);
+            ->assertJsonPath('can_add', false)
+            ->assertJsonPath('conflict_type', 'full_capacity')
+            ->assertJsonPath('error_code', 'SESSIONS_FULL');
     }
 
     public function test_shared_package_quick_add_ignores_excused_future_occurrences(): void

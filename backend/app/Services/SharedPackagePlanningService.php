@@ -63,6 +63,35 @@ class SharedPackagePlanningService
     }
 
     /**
+     * The same rule for any course (Founder 2026-12-04): a member of a shared plan follows usedUpRefusal(); a single
+     * lesson-count contract that has used every lesson it bought takes no new lesson either. The stored counter is
+     * recounted from the records before a refusal, and a lesson already counted (a correction) passes.
+     */
+    public function lessonRefusal(StudentClass $course, ?int $classSessionId, ?string $movingToHm = null): ?string
+    {
+        $packageId = (int) $course->getAttribute('PackageID');
+        if ($packageId > 0) {
+            return $this->usedUpRefusal($packageId, $classSessionId, $movingToHm);
+        }
+        if ((string) ($course->getAttribute('ScheduleMode') ?? 'count') !== 'count' || (int) $course->getAttribute('SessionCount') <= 0) {
+            return null;
+        }
+        $left = static fn (): int => (int) StudentClass::query()->whereKey($course->getKey())->lockForUpdate()->value('RemainingSessions');
+        if ($left() > 0) {
+            return null;
+        }
+        SessionDeductionService::recomputeCounters((int) $course->getKey());
+        if ($left() > 0 || ($classSessionId && (
+            ClassSession::query()->whereKey($classSessionId)->whereIn('Status', ['attended', 'late', 'completed'])->exists()
+            || DB::table('session_deduction_ledger')->where('student_class_id', $course->getKey())->where('class_session_id', $classSessionId)->exists()
+        ))) {
+            return null;
+        }
+
+        return '這門課的堂數已經用完，請先續課，再點名這一堂。';
+    }
+
+    /**
      * A shared count pool's planned lessons past what it has left (#4734), counted as summarizeMany() counts them
      * (active members, today on, scheduled/rescheduled/leave_requested, a group slot once). A slot that cannot go
      * keeps its place first: today's, not `scheduled`, a contract exception, any row pointing at it
@@ -188,7 +217,7 @@ class SharedPackagePlanningService
                 'overage_sessions' => $overage,
                 'renewal_warning' => $overage > 0,
                 'renewal_message' => $overage > 0
-                    ? "未來預排 {$projected} 堂，超過目前剩餘 {$remaining} 堂 {$overage} 堂；仍可排課，請安排續課。"
+                    ? "未來預排 {$projected} 堂，超過目前剩餘 {$remaining} 堂 {$overage} 堂；請先續課再排課。"
                     : null,
             ];
         }

@@ -58,8 +58,8 @@ class ApprovalSessionSyncService
 
         // 6. Founder 2026-12-03: a used-up shared lesson plan takes no new lesson; the lesson waits for the renewal.
         //    Lesson, course, then package: the calendar status change's lock order.
-        if ((int) $sc->PackageID > 0 && StudentClass::query()->whereKey($sc->getKey())->lockForUpdate()->exists()
-            && app(\App\Services\SharedPackagePlanningService::class)->usedUpRefusal((int) $sc->PackageID, (int) $cs->id) !== null) {
+        if (StudentClass::query()->whereKey($sc->getKey())->lockForUpdate()->exists()
+            && app(\App\Services\SharedPackagePlanningService::class)->lessonRefusal($sc, (int) $cs->id) !== null) {
             return;
         }
 
