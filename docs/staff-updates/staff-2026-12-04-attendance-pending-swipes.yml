@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-04-attendance-pending-swipes
+    published_at: "2026-12-04"
+    audiences:
+      - director
+    importance: digest
+    title: 手機直向查看未識別刷卡紀錄
+    summary: 在出缺勤頁面，每筆未識別刷卡的時間、遮罩卡號、原因與忽略按鈕會顯示在一起。
+    items:
+      - category: improved
+        text: 放大字級後也能在直向畫面核對刷卡原因，按忽略時仍會要求確認。
+    source_refs:
+      - "changelog:2026-12-04:attendance-pending-swipes"

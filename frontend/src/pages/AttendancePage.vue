@@ -843,32 +843,28 @@
       <p v-if="makeupMsg" class="att-msg" :class="makeupMsgType" role="status">{{ makeupMsg }}</p>
     </SectionCard>
 
-    <!-- Pending Swipes -->
-    <div v-if="!isTeacher && pendingSwipes.length > 0" class="card att-pending-card">
-      <div class="att-section-title">未識別刷卡紀錄</div>
-      <div class="att-table-scroll">
-        <table>
-          <thead>
-            <tr>
-              <th>時間</th>
-              <th>卡片 UID</th>
-              <th>原因</th>
-              <th style="text-align:right">操作</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="swipe in pendingSwipes" :key="swipe.id">
-              <td>{{ formatTime(swipe.SwipeAt) }}</td>
-              <td class="att-rfid">{{ maskRfid(swipe.RFID) }}</td>
-              <td>{{ reasonLabel(swipe.Reason) }}</td>
-              <td style="text-align:right">
-                <button type="button" class="ghost xs" @click="handleDismiss(swipe.id)">忽略</button>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
+    <SectionCard v-if="!isTeacher && pendingSwipes.length > 0" title="未識別刷卡紀錄" data-guide="attendance-pending-swipes">
+      <table :class="[dataTable.table, dataTable.stackTable, 'tw:w-full tw:border-collapse tw:wrap-anywhere']" aria-label="未識別刷卡紀錄">
+        <thead :class="dataTable.stackHead">
+          <tr>
+            <th scope="col" :class="dataTable.head">時間</th>
+            <th scope="col" :class="dataTable.head">卡片 UID</th>
+            <th scope="col" :class="dataTable.head">原因</th>
+            <th scope="col" :class="dataTable.numHead">操作</th>
+          </tr>
+        </thead>
+        <tbody :class="dataTable.stackBody">
+          <tr v-for="swipe in pendingSwipes" :key="swipe.id" :class="dataTable.stackRow">
+            <td :class="[dataTable.cell, dataTable.stackCell]"><span :class="dataTable.stackLabel">時間</span>{{ formatTime(swipe.SwipeAt) }}</td>
+            <td :class="[dataTable.cell, dataTable.stackCell]"><span :class="dataTable.stackLabel">卡片 UID</span><span class="tw:font-mono">{{ maskRfid(swipe.RFID) }}</span></td>
+            <td :class="[dataTable.cell, dataTable.stackCell]"><span :class="dataTable.stackLabel">原因</span>{{ reasonLabel(swipe.Reason) }}</td>
+            <td :class="[dataTable.cell, dataTable.stackCell, 'tw:text-right tw:max-lg:self-end']">
+              <Button type="button" variant="outline" :class="control.row" @click="handleDismiss(swipe.id)">忽略</Button>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </SectionCard>
 
     </component><!-- end student tab wrapper -->
   </Tabs>
@@ -2782,7 +2778,6 @@ watch(() => props.branchId, () => {
 .att-time-range { font-weight: 600; font-size: 13.5px; white-space: nowrap; }
 .att-time-sep { color: var(--text-light); font-size: 13px; }
 .att-person-name { font-weight: 600; font-size: 13.5px; }
-.att-rfid { font-family: 'Courier New', monospace; font-size: 13px; letter-spacing: 1px; color: var(--text-light); }
 
 
 /* Inline edit */
@@ -2796,8 +2791,6 @@ watch(() => props.branchId, () => {
 
 .att-badge-warn { background: var(--ds-warning); }
 
-/* Pending card */
-.att-pending-card { padding: 20px 24px; border-color: color-mix(in srgb, var(--ds-warning) 50%, var(--ds-hairline)); }
 
 /* ──────── Responsive ──────── */
 @media (max-width: 768px) {
@@ -2818,7 +2811,7 @@ watch(() => props.branchId, () => {
 }
 
 @media (max-width: 480px) {
-  .att-checkin-card, .att-pending-card { padding: 16px; }
+  .att-checkin-card { padding: 16px; }
   .att-card { padding: 12px; }
 }
 
