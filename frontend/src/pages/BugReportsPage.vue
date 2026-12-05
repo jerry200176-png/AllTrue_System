@@ -285,43 +285,39 @@
           <div class="list-summary">
             共 {{ total }} 筆，第 {{ currentPage }}/{{ lastPage }} 頁
           </div>
-          <div class="bug-list">
-            <button
-              v-for="bug in bugs"
-              :key="bug.id"
-              type="button"
-              class="bug-item"
-              :class="{ active: activeBug?.id === bug.id, unread: isUnread(bug) }"
-              :aria-current="activeBug?.id === bug.id ? 'true' : undefined"
-              @click="selectBug(bug, $event)"
-            >
-              <span class="severity-dot" :class="bug.severity"></span>
-              <span class="bug-item-info">
-                <span class="bug-title">
-                  {{ listDisplay(bug).title }}
-                  <span v-if="listDisplay(bug).pageLabel" class="bug-page-label">{{ listDisplay(bug).pageLabel }}</span>
-                  <span v-if="isUnread(bug)" class="unread-dot" title="有新動態"></span>
+          <ul role="list" class="tw:m-0 tw:list-none tw:divide-y tw:divide-border tw:p-0">
+            <li v-for="{ bug, title, pageLabel } in reportRows" :key="bug.id" class="tw:min-w-0">
+              <button
+                type="button"
+                class="bug-item tw:block tw:min-h-11 tw:w-full tw:rounded-md tw:border-0 tw:px-3 tw:py-3 tw:text-left tw:text-foreground tw:transition-colors tw:hover:bg-muted tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50 tw:motion-reduce:transition-none"
+                :class="activeBug?.id === bug.id ? 'tw:bg-muted' : 'tw:bg-transparent'"
+                :aria-current="activeBug?.id === bug.id ? 'true' : undefined"
+                @click="selectBug(bug, $event)"
+              >
+                <span class="bug-title tw:block tw:text-tpl-body tw:font-semibold tw:[overflow-wrap:anywhere]">
+                  {{ title }}
                 </span>
-                <span class="bug-meta">
-                  <span class="status-tag" :class="bug.logged_not_done ? 'logged' : bug.status">{{ bug.logged_not_done ? '已記錄，還沒做' : statusLabel(bug.status) }}</span>
-                  <span v-if="isUnread(bug) && !isSuperAdmin" class="new-activity-tag">新動態</span>
-                  <span v-if="bug.attachments_count > 0" class="bug-attach-hint" title="含截圖">
-                    <span class="material-symbols-outlined">attach_file</span>
-                    {{ bug.attachments_count }}
+                <span class="tw:mt-1.5 tw:flex tw:flex-wrap tw:items-center tw:gap-x-2 tw:gap-y-1 tw:text-tpl-caption tw:text-tpl-secondary">
+                  <StatusBadge :tone="reportStatusTones[bug.logged_not_done ? 'logged' : bug.status]">
+                    {{ bug.logged_not_done ? '已記錄，還沒做' : statusLabel(bug.status) }}
+                  </StatusBadge>
+                  <StatusBadge v-if="isUnread(bug)" tone="danger">新動態</StatusBadge>
+                  <span v-if="bug.severity">嚴重度 <strong>{{ severityLabel(bug.severity) }}</strong></span>
+                  <span v-if="pageLabel" class="tw:[overflow-wrap:anywhere]">{{ pageLabel }}</span>
+                  <span v-if="bug.attachments_count > 0" class="tw:inline-flex tw:items-center tw:gap-1">
+                    <Paperclip :size="16" aria-hidden="true" />
+                    <span>{{ bug.attachments_count }}<span class="tw:sr-only"> 個附件</span></span>
                   </span>
-                  <span v-if="bug.comments_count > 0" class="bug-comment-hint" title="有留言">
-                    <span class="material-symbols-outlined">chat_bubble</span>
-                    {{ bug.comments_count }}
+                  <span v-if="bug.comments_count > 0" class="tw:inline-flex tw:items-center tw:gap-1">
+                    <MessageSquare :size="16" aria-hidden="true" />
+                    <span>{{ bug.comments_count }}<span class="tw:sr-only"> 則留言</span></span>
                   </span>
-                  <span class="bug-date">{{ formatDate(bug.created_at) }}</span>
-                  <span v-if="bug.updated_at && bug.updated_at !== bug.created_at" class="bug-updated" title="最後更新">
-                    <span class="material-symbols-outlined">update</span>
-                    {{ formatDate(bug.updated_at) }}
-                  </span>
+                  <time v-if="bug.created_at" :datetime="bug.created_at">建立 {{ formatDate(bug.created_at) }}</time>
+                  <time v-if="bug.updated_at && bug.updated_at !== bug.created_at" :datetime="bug.updated_at">更新 {{ formatDate(bug.updated_at) }}</time>
                 </span>
-              </span>
-            </button>
-          </div>
+              </button>
+            </li>
+          </ul>
 
           <!-- Pagination -->
           <div v-if="lastPage > 1" class="pagination">
@@ -566,7 +562,7 @@
 
 <script setup>
 import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue';
-import { X } from 'lucide-vue-next';
+import { MessageSquare, Paperclip, X } from 'lucide-vue-next';
 import BugReportAttachment from '../components/BugReportAttachment.vue';
 import AtButton from '../components/design-system/AtButton.vue';
 import AtEmpty from '../components/design-system/AtEmpty.vue';
@@ -595,7 +591,7 @@ const bugs = ref([]);
 const PAGE_LABELS = Object.fromEntries(
   ['director', 'teacher'].flatMap((role) => [...getNavigationGroups(role).flatMap((g) => g.items.flatMap((i) => i.tabs || [i])), ...getToolbarItems(role), ...getTodoPages(role)].map((t) => [t.page, t.label])),
 );
-const listDisplay = (bug) => bugListDisplay(bug, (key) => PAGE_LABELS[key]);
+const reportStatusTones = { logged: 'warning', triaged: 'warning', resolved: 'success' };
 const activeBug = ref(null);
 const detailCardEl = ref(null);
 const detailTitleEl = ref(null);
@@ -665,6 +661,10 @@ function isUnread(bug) {
 }
 
 const unreadCount = computed(() => bugs.value.filter(isUnread).length);
+const reportRows = computed(() => bugs.value.map(bug => ({
+  bug,
+  ...bugListDisplay(bug, key => PAGE_LABELS[key]),
+})));
 
 const showBackToTop = ref(false);
 const listCardRef = ref(null);
@@ -1223,62 +1223,6 @@ function formatDate(iso) {
 
 /* List summary */
 .list-summary { font-size: 12px; color: var(--text-light); margin-bottom: 8px; padding: 0 4px; }
-
-.bug-list { display: flex; flex-direction: column; }
-.bug-item {
-  display: flex; align-items: flex-start; gap: 10px; padding: 12px;
-  width: 100%; border: 0; border-bottom: 1px solid var(--border);
-  background: transparent; color: inherit; font: inherit; text-align: left;
-  cursor: pointer; transition: background 0.15s;
-}
-.bug-item:last-child { border-bottom: none; }
-.bug-item:hover { background: var(--primary-bg); }
-.bug-item.active { background: var(--primary-bg); }
-.bug-item:focus-visible {
-  outline: 2px solid var(--ds-primary);
-  outline-offset: -2px;
-}
-
-.severity-dot { width: 10px; height: 10px; border-radius: 50%; margin-top: 5px; flex-shrink: 0; }
-.severity-dot.critical { background: var(--danger); }
-.severity-dot.high { background: var(--warning); }
-.severity-dot.medium { background: var(--ds-ink-mute); }
-.severity-dot.low { background: var(--ds-hairline); }
-
-.bug-item.unread { border-left: 3px solid var(--primary); padding-left: 9px; }
-
-.bug-item-info { display: block; flex: 1; min-width: 0; }
-.bug-page-label { font-weight: 400; font-size: 12px; color: var(--ds-text-secondary); }
-.bug-title { font-weight: 600; font-size: 14px; display: flex; align-items: center; gap: 6px; }
-
-/* Unread dot — inline with title */
-.unread-dot {
-  display: inline-block; width: 8px; height: 8px; border-radius: 50%;
-  background: var(--danger, var(--ds-danger)); flex-shrink: 0;
-}
-
-/* "新動態" tag in meta row */
-.new-activity-tag {
-  display: inline-block; padding: 1px 7px; border-radius: 10px;
-  font-size: 10px; font-weight: 700;
-  background: color-mix(in srgb, var(--danger, var(--ds-danger)) 12%, transparent);
-  color: var(--danger, var(--ds-danger)); white-space: nowrap;
-}
-
-.bug-meta { display: flex; align-items: center; gap: 8px; margin-top: 4px; flex-wrap: wrap; }
-.bug-date { font-size: 12px; color: var(--text-light); }
-.bug-updated { display: inline-flex; align-items: center; gap: 2px; font-size: 12px; color: var(--text-light); }
-.bug-updated .material-symbols-outlined { font-size: 14px; }
-.bug-attach-hint {
-  display: inline-flex; align-items: center; gap: 2px;
-  font-size: 12px; color: var(--text-light);
-}
-.bug-attach-hint .material-symbols-outlined { font-size: 16px; }
-.bug-comment-hint {
-  display: inline-flex; align-items: center; gap: 2px;
-  font-size: 12px; color: var(--text-light);
-}
-.bug-comment-hint .material-symbols-outlined { font-size: 16px; }
 
 .status-tag {
   display: inline-block; padding: 2px 8px; border-radius: 12px;

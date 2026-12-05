@@ -230,6 +230,37 @@ test.describe('Bug reports clarity browser verification', () => {
       await expect(list).toContainText('共 1 筆，第 1/1 頁');
     });
 
+    test(`report rows show readable titles and facts at large text on ${model}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
+      const title = '課程回報 ' + 'AcrossCampusLessonMaterialIdentifier'.repeat(4);
+      const report = { ...normalBug, title, severity: 'critical', attachments_count: 2, comments_count: 3 };
+      await page.route('**/api/v1/bugs**', route => {
+        const url = new URL(route.request().url());
+        return route.fulfill({ json: url.pathname.endsWith('/101')
+          ? { ...detail, ...report }
+          : { data: [report], total: 1, current_page: 1, last_page: 1 } });
+      });
+      await page.goto('/bug-reports-pilot-mount.html');
+      const item = page.locator('.bug-item');
+      await expect(item.locator('.bug-title')).toHaveCSS('font-size', '19px');
+      await expect(item).toHaveAccessibleName(new RegExp(`^${title}.*處理中.*新動態.*嚴重.*2 個附件.*3 則留言`));
+      await expect(item.getByText('嚴重', { exact: true })).toBeVisible();
+      await expect(item.getByText('新動態', { exact: true })).toBeVisible();
+      const titleMetrics = await item.locator('.bug-title').evaluate(node => ({
+        wraps: node.getBoundingClientRect().height > parseFloat(getComputedStyle(node).lineHeight) * 2,
+        overflows: node.scrollWidth > node.clientWidth + 1,
+      }));
+      expect(titleMetrics).toEqual({ wraps: true, overflows: false });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
+      const { violations } = await new AxeBuilder({ page }).include('[data-guide="bugs-list"]')
+        .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
+      expect(violations).toEqual([]);
+      await item.press('Enter');
+      await expect(page.locator('.detail-card h3')).toHaveText(title);
+      await expect(page.locator('.detail-card h3')).toBeFocused();
+    });
+
     test(`home-screen attachment preview returns to the same report on ${model}`, async ({ page, context }) => {
       await page.setViewportSize({ width, height });
       await page.addInitScript(() => Object.defineProperty(navigator, 'standalone', { value: true }));
