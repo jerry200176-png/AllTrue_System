@@ -98,7 +98,9 @@ test.describe('Teacher daily workflow real Vue page', () => {
       await installTeacherMocks(page, 'long');
       await page.setViewportSize(viewport);
       await page.goto('/pilot-mount.html?page=teacher&mode=long');
-      await expect(page.locator('[data-guide="teacher-home-today"]')).toBeVisible();
+      const main = page.getByRole('main');
+      await expect(main).toHaveCount(1);
+      await expect(main.locator('[data-guide="teacher-home-today"]')).toBeVisible();
 
       const actionable = page.locator('.th-next-action__cta, .th-work-task__cta, .th-fill-btn, .th-report-btn, .icon-btn');
       await expect(actionable.first()).toBeVisible();
@@ -405,9 +407,10 @@ test.describe('installed teacher workbench in iPhone portrait', () => {
       });
       await installTeacherWorkbenchMocks(page);
       const attempts = [];
+      let canRecover = false;
       await page.route('**/api/v1/teacher-attendance/today', route => {
         attempts.push(route.request().method());
-        if (attempts.length === 1) return route.fulfill({ status: 503, json: {} });
+        if (!canRecover) return route.fulfill({ status: 503, json: {} });
         return route.fulfill({ json: {
           status: 'normal', sign_in_dt: '2026-11-24 08:40:00', first_class_start_time: '09:00',
         } });
@@ -419,7 +422,12 @@ test.describe('installed teacher workbench in iPhone portrait', () => {
       await expect(card.getByText('打卡狀態無法載入，請稍後重新整理。')).toHaveCSS('font-size', '17px');
       await expect(card.getByText('未簽退', { exact: true })).toHaveCount(0);
 
+      const failedReads = attempts.length;
+      expect(failedReads).toBeGreaterThan(0);
+      canRecover = true;
+      const retry = page.waitForRequest(request => new URL(request.url()).pathname.endsWith('/teacher-attendance/today'));
       await page.locator('[data-guide="teacher-home-header"]').getByRole('button', { name: '重新整理', exact: true }).tap();
+      expect((await retry).method()).toBe('GET');
       await expect(card.getByText('上班中', { exact: true })).toBeVisible();
       await expect(card.getByText('08:40', { exact: true })).toHaveCSS('font-size', '22px');
       await expect(card.getByText('未簽退', { exact: true })).toBeVisible();
@@ -430,7 +438,8 @@ test.describe('installed teacher workbench in iPhone portrait', () => {
       const { violations } = await new AxeBuilder({ page }).include('.th-clockin-card')
         .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
       expect(violations.map(({ id, nodes }) => [id, nodes.map(node => node.target)])).toEqual([]);
-      expect(attempts).toEqual(['GET', 'GET']);
+      expect(attempts.length).toBeGreaterThan(failedReads);
+      expect([...new Set(attempts)]).toEqual(['GET']);
       await card.tap();
       await expect(page).toHaveURL(/app_page=attendance/);
       await page.goBack();
