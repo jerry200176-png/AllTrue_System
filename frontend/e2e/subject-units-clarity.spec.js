@@ -98,6 +98,41 @@ test.describe('Subject Units clarity browser verification', () => {
     await expectNoOverflowAndReachableControls(page);
   });
 
+  test('the feedback launcher leaves report retry reachable in the installed portrait app', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.clock.setFixedTime(new Date('2026-10-31T12:00:00Z'));
+    await page.addInitScript(() => {
+      localStorage.setItem('alltrue_text_size', 'medium');
+      Object.defineProperty(navigator, 'standalone', { value: true });
+    });
+    await page.route('**/api/v1/**', route => {
+      const endpoint = new URL(route.request().url()).pathname;
+      if (endpoint.endsWith('/me/pin/status')) return route.fulfill({ json: { verified: true, pin_set: true } });
+      if (endpoint.endsWith('/campuses')) return route.fulfill({ json: [{ id: 1, name: '內湖分校', code: 'neihu' }] });
+      if (endpoint.endsWith('/me')) {
+        return route.fulfill({ json: { id: 9001, name: 'E2E Director', role: 'director', campuses: [1], capabilities: [] } });
+      }
+      return route.fulfill({ json: { data: [] } });
+    });
+    await installSubjectUnitsMock(page);
+    await page.goto('/pilot-mount.html?page=app&app_page=subject-units&mode=full-month');
+    await expect(page.getByRole('heading', { name: '科目數統計', exact: true })).toBeVisible();
+    const lastDay = page.locator('[data-guide="subject-units-trend"]').getByRole('button', { name: /10\/31/ });
+    await lastDay.click();
+    const clearDay = page.getByRole('button', { name: '清除 10/31 日期篩選' });
+    await clearDay.click();
+
+    await page.route('**/api/v1/finance/subject-units/timeline**', route =>
+      route.fulfill({ status: 503, json: { message: '合成報表讀取失敗' } }), { times: 1 });
+    await page.getByRole('button', { name: '上一個月份' }).click();
+    const error = page.getByRole('alert').filter({ hasText: '科目數資料載入失敗' });
+    await expect(error).toBeVisible();
+    await expect(page.getByRole('button', { name: '提供意見與建議', exact: true })).toBeVisible();
+    await error.getByRole('button', { name: '重新載入', exact: true }).click({ timeout: 8000 });
+    await expect(error).toHaveCount(0);
+    await expect(page.locator('[data-guide="subject-units-header"]').getByRole('status')).toBeFocused();
+  });
+
   test('keeps long Chinese content and teacher scope usable on mobile', async ({ page }) => {
     await installSubjectUnitsMock(page);
     await page.setViewportSize({ width: 390, height: 844 });

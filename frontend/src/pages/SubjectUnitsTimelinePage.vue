@@ -42,8 +42,8 @@
     </SectionCard>
 
     <Alert v-else-if="errorMessage" tone="danger" title="科目數資料載入失敗" class="tw:text-tpl-body">
-      <div class="tw:mt-2 tw:flex tw:flex-wrap tw:items-center tw:gap-3">
-        <p class="tw:min-w-0 tw:flex-1 tw:text-tpl-body tw:[overflow-wrap:anywhere]">{{ errorMessage }}</p>
+      <div class="tw:mt-2 tw:flex tw:flex-col tw:items-start tw:gap-3 tw:sm:flex-row tw:sm:flex-wrap tw:sm:items-center">
+        <p class="tw:min-w-0 tw:text-tpl-body tw:[overflow-wrap:anywhere] tw:sm:flex-1">{{ errorMessage }}</p>
         <Button type="button" variant="outline" :class="control.row" @click="retryReport">重新載入</Button>
       </div>
     </Alert>
