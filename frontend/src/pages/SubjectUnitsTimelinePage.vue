@@ -153,38 +153,36 @@
         </template>
       </SectionCard>
 
-      <section class="card daily-trend-card" aria-labelledby="daily-trend-title">
-        <div class="section-heading">
-          <div>
-            <p class="eyebrow">每日變化</p>
-            <h3 id="daily-trend-title">每日核薪科目數（原始）</h3>
-          </div>
-          <span class="section-hint">選一天可快速聚焦下方明細</span>
-        </div>
-        <div v-if="days.length > 0" class="trend-grid" role="list" aria-label="每日核薪科目數（原始）趨勢">
-          <button
-            v-for="day in days"
-            :key="day.date"
-            type="button"
-            class="trend-day"
-            :class="{ 'trend-day--selected': focusedDate === day.date }"
-            :aria-label="`${formatDate(day.date)} 核薪科目數（原始） ${formatCount(day.payroll_subject_count)}`"
-            @click="toggleFocusedDate(day.date)"
-          >
-            <span class="trend-value">{{ formatCount(day.payroll_subject_count) }}</span>
-            <span class="trend-track" aria-hidden="true">
-              <span class="trend-bar" :style="{ height: `${barHeight(day.payroll_subject_count)}%` }" />
-            </span>
-            <span class="trend-date">{{ shortDate(day.date) }}</span>
-          </button>
-        </div>
+      <SectionCard title="每日核薪科目數（原始）" class="tw:mb-4" data-guide="subject-units-trend">
+        <template #actions>
+          <p class="tw:m-0 tw:text-tpl-caption tw:text-tpl-secondary">選一天可快速聚焦下方明細</p>
+        </template>
+        <ul v-if="days.length > 0" role="list" aria-label="每日核薪科目數趨勢" class="tw:m-0 tw:grid tw:list-none tw:grid-cols-[repeat(auto-fill,minmax(4.25rem,1fr))] tw:gap-1 tw:px-4 tw:pb-4">
+          <li v-for="day in days" :key="day.date" class="tw:min-w-0">
+            <Button
+              type="button"
+              variant="ghost"
+              class="tw:h-auto tw:min-h-11 tw:w-full tw:min-w-0 tw:flex-col tw:gap-1 tw:rounded-md tw:px-1 tw:py-2 tw:text-tpl-caption tw:whitespace-normal tw:tabular-nums tw:[overflow-wrap:anywhere]"
+              :class="{ 'tw:bg-accent': focusedDate === day.date }"
+              :aria-pressed="focusedDate === day.date"
+              @click="toggleFocusedDate(day.date)"
+            >
+              <span class="tw:font-semibold">{{ formatCount(day.payroll_subject_count) }}</span>
+              <span class="tw:flex tw:h-14 tw:w-full tw:items-end tw:justify-center tw:border-b tw:border-border tw:sm:h-20" aria-hidden="true">
+                <span class="tw:w-5 tw:rounded-t-sm" :class="focusedDate === day.date ? 'tw:bg-foreground' : 'tw:bg-muted-foreground'" :style="{ height: `${barHeight(day.payroll_subject_count)}%` }" />
+              </span>
+              <span class="tw:text-tpl-secondary">{{ formatDate(day.date) }}</span>
+              <span class="tw:sr-only">核薪科目數（原始）</span>
+            </Button>
+          </li>
+        </ul>
         <AtEmpty
           v-else
           icon="calendar_month"
           title="這段期間沒有已認列的科目數"
           description="可調整日期或分校範圍。"
         />
-      </section>
+      </SectionCard>
 
       <section class="card detail-card" data-guide="subject-units-table" aria-labelledby="detail-title">
         <div class="detail-heading">
@@ -488,7 +486,6 @@ function formatHours(value) { const number = Number(value ?? 0); return (Number.
 const LESSON_TYPE = { one_on_one: '一對一', one_on_two: '一對二', one_on_three: '一對三', tutoring: '輔導', trial: '試聽' };
 function lessonLine(l) { return `${l.start_time} ${l.student_name || '（未命名學生）'}・${LESSON_TYPE[l.class_type] || l.class_type}・${formatHours(l.hours)} 小時 → ${formatCount(l.weighted)}`; }
 function formatDate(value) { if (!value) return '—'; const [, month, day] = String(value).slice(0, 10).split('-'); return `${month}/${day}`; }
-function shortDate(value) { return formatDate(value); }
 function entryKey(entry) { return `${entry.teacher_id}-${entry.date}-${entry.campus_id}-${entry.subject_id}`; }
 function barHeight(value) { return Math.max(8, Math.round((Number(value || 0) / maxDailyValue.value) * 100)); }
 function toggleFocusedDate(date) { focusedDate.value = focusedDate.value === date ? '' : date; }
@@ -532,8 +529,7 @@ button, input, select { min-height: 44px; font: inherit; }
 input, select { border: 1px solid var(--ds-hairline-input); border-radius: 8px; background: var(--ds-canvas); color: var(--ds-ink); padding: 7px 10px; }
 button:focus-visible, input:focus-visible, select:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--ds-focus-ring); border-color: var(--ds-primary); }
 .card { border: 1px solid var(--ds-hairline); border-radius: 12px; background: var(--ds-canvas); box-shadow: 0 1px 3px rgba(0,55,112,.08); }
-.daily-trend-card, .detail-card, .disclosure-card { padding: 20px; margin-bottom: 16px; }.section-heading, .detail-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 16px; }.eyebrow { margin: 0 0 4px; color: var(--ds-primary-text); font-size: 11px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; } h3 { margin: 0; color: var(--ds-ink); font-size: 18px; }.section-hint, .row-count { color: var(--ds-ink-mute); font-size: 12px; }
-.trend-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(44px, 1fr)); gap: 6px; align-items: end; min-height: 144px; }.trend-day { display: flex; min-width: 0; flex-direction: column; align-items: center; gap: 5px; border: 0; border-radius: 8px; background: transparent; color: var(--ds-ink-mute); padding: 4px 2px; cursor: pointer; }.trend-day:hover, .trend-day--selected { background: var(--ds-primary-wash); color: var(--ds-ink); }.trend-value, .trend-date { font-size: 10px; font-variant-numeric: tabular-nums; white-space: nowrap; }.trend-track { display: flex; width: 100%; height: 88px; align-items: flex-end; justify-content: center; border-bottom: 1px solid var(--ds-hairline); }.trend-bar { width: min(22px, 70%); min-height: 5px; border-radius: 6px 6px 2px 2px; background: var(--ds-primary); transition: height .22s ease, background .22s ease; }.trend-day--selected .trend-bar { background: var(--ds-cta); }
+.detail-card, .disclosure-card { padding: 20px; margin-bottom: 16px; }.detail-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 16px; }.eyebrow { margin: 0 0 4px; color: var(--ds-primary-text); font-size: 11px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; } h3 { margin: 0; color: var(--ds-ink); font-size: 18px; }.row-count { color: var(--ds-ink-mute); font-size: 12px; }
 .table-toolbar { display: flex; align-items: end; flex-wrap: wrap; gap: 10px; margin-bottom: 14px; }.search-field { display: flex; min-width: min(100%, 320px); flex: 1 1 260px; align-items: center; gap: 8px; border: 1px solid var(--ds-hairline-input); border-radius: 8px; background: var(--ds-canvas); padding: 0 10px; }.search-field input { width: 100%; border: 0; outline: 0; padding-left: 0; }.search-field .material-symbols-outlined { color: var(--ds-ink-mute); font-size: 19px; }.filter-field { display: flex; flex-direction: column; gap: 4px; }.clear-focus { margin-left: auto; }
 .table-wrap { overflow-x: auto; border: 1px solid var(--ds-hairline); border-radius: 8px; }.detail-table { width: 100%; min-width: 820px; border-collapse: collapse; font-size: 13px; }.detail-table th, .detail-table td { border-bottom: 1px solid var(--ds-hairline); padding: 11px 12px; text-align: left; white-space: nowrap; }.detail-table thead th { position: sticky; top: 0; z-index: 1; background: var(--ds-canvas-soft); color: var(--ds-ink-mute); font-size: 11px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; }.detail-table tbody tr.detail-row:hover { background: var(--ds-canvas-soft); }.detail-table tbody tr:last-child td { border-bottom: 0; }.number-cell { text-align: right !important; font-variant-numeric: tabular-nums; }.highlight-cell { color: var(--ds-cta); }.day-summary-row { background: var(--ds-primary-wash); }.day-summary-row th { color: var(--ds-ink); font-weight: 700; }.day-summary-row th span { margin-left: 8px; color: var(--ds-ink-mute); font-size: 11px; font-weight: 500; }.day-summary-row td { border-bottom-color: var(--ds-hairline-input); font-weight: 700; }.date-cell { color: var(--ds-ink-mute); font-variant-numeric: tabular-nums; }.teacher-cell { min-width: 100px; }.subject-name { font-weight: 600; }.campus-pill { display: inline-flex; border: 1px solid var(--ds-hairline-input); border-radius: 999px; padding: 3px 8px; color: var(--ds-ink-secondary); background: var(--ds-canvas); font-size: 12px; }
 .mobile-entry-list { display: none; }
@@ -557,5 +553,5 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: none;
 .disclosure-card { padding: 0; }.calc-guide-header, .level-breakdown-header { padding: 12px 16px; }.calc-guide-header h3, .level-breakdown-header h3 { margin: 0; }.calc-guide-toggle, .level-breakdown-toggle { display: inline-flex; align-items: center; gap: 8px; min-height: 34px; }.disclosure-body { border-top: 1px solid var(--ds-hairline); padding: 16px; color: var(--ds-ink-secondary); font-size: 13px; line-height: 1.7; }.disclosure-body p { margin: 0 0 8px; }.disclosure-body p:last-child { margin-bottom: 0; }.formula-row { display: flex; gap: 16px; padding: 6px 0; border-top: 1px solid var(--ds-hairline); }.formula-row span { min-width: 100px; color: var(--ds-ink-mute); }.compact-copy { color: var(--ds-ink-mute); }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; clip-path: inset(50%); }
 @media (max-width: 768px) { .table-wrap { display: none; }.mobile-entry-list { display: block; } }
-@media (max-width: 560px) { .daily-trend-card, .detail-card, .disclosure-card { padding: 14px; }.section-heading, .detail-heading { flex-direction: column; gap: 6px; }.clear-focus { margin-left: 0; }.formula-row { display: block; }.formula-row span { display: block; margin-bottom: 2px; } }
+@media (max-width: 560px) { .detail-card, .disclosure-card { padding: 14px; }.detail-heading { flex-direction: column; gap: 6px; }.clear-focus { margin-left: 0; }.formula-row { display: block; }.formula-row span { display: block; margin-bottom: 2px; } }
 </style>

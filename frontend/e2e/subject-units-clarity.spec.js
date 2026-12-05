@@ -71,10 +71,10 @@ test.describe('Subject Units clarity browser verification', () => {
     const rawSort = page.getByRole('button', { name: /原始科目數/ }).first();
     await rawSort.click();
     await expect(rawSort).toHaveAttribute('aria-pressed', 'true');
-    const trendDay = page.locator('.trend-day').first();
+    const trendDay = page.locator('[data-guide="subject-units-trend"]').getByRole('button').first();
     await trendDay.focus();
     await page.keyboard.press('Enter');
-    await expect(trendDay).toHaveClass(/trend-day--selected/);
+    await expect(trendDay).toHaveAttribute('aria-pressed', 'true');
     await page.getByRole('button', { name: '查看計算方式' }).click();
     await expect(page.locator('#subject-units-calc-guide-body')).toBeVisible();
     await expectNoOverflowAndReachableControls(page);
@@ -95,6 +95,27 @@ test.describe('Subject Units clarity browser verification', () => {
   });
 
   for (const viewport of viewports.filter(({ width }) => width === 390 || width === 402)) {
+    test(`fits every day of a full month's trend in portrait @${viewport.width}`, async ({ page }) => {
+      await installSubjectUnitsMock(page);
+      await page.setViewportSize({ width: viewport.width, height: viewport.height });
+      await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
+      await page.clock.setFixedTime(new Date('2026-10-31T12:00:00Z'));
+      await page.goto('/subject-units-pilot-mount.html?mode=full-month');
+
+      const trend = page.locator('[data-guide="subject-units-trend"]');
+      await expect(trend.getByRole('listitem')).toHaveCount(31);
+      const last = trend.getByRole('button', { name: /10\/31/ });
+      await last.scrollIntoViewIfNeeded();
+      await expect(last).toBeInViewport({ ratio: 1 });
+      await expect(last.getByText('10/31', { exact: true })).toHaveCSS('font-size', '17px');
+      await last.press('Enter');
+      await expect(last).toHaveAttribute('aria-pressed', 'true');
+      expect(await trend.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+      const { violations } = await new AxeBuilder({ page }).include('[data-guide="subject-units-trend"]')
+        .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
+      expect(violations.map(({ id, nodes }) => [id, nodes.map(node => node.target)])).toEqual([]);
+    });
+
     test(`uses month and campus controls without horizontal overflow @${viewport.width}`, async ({ page }) => {
       await installSubjectUnitsMock(page);
       await page.setViewportSize({ width: viewport.width, height: viewport.height });

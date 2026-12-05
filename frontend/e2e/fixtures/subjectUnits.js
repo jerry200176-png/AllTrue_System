@@ -48,6 +48,13 @@ export async function installSubjectUnitsMock(page) {
       return route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ message: 'subject units unavailable' }) });
     }
     if (mode === 'empty') return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(emptyPayload()) });
+    if (mode === 'full-month') {
+      const days = Array.from({ length: 31 }, (_, index) => ({
+        ...payload.days[0],
+        date: `2026-10-${String(index + 1).padStart(2, '0')}`,
+      }));
+      return route.fulfill({ json: { ...payload, days } });
+    }
     const role = new URL(page.url()).searchParams.get('role') || 'director';
     if (role === 'teacher') {
       return route.fulfill({
