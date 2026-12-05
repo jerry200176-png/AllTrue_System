@@ -592,7 +592,13 @@ const PAGES = [
     names: ['王老師', '李老師'],
     allNames: true,
     rows: ['[data-guide="subject-units-contributions"] li'],
-    touch: ['[data-guide="subject-units-contributions"] button', '[data-guide="subject-units-header"] :is(button, input, select)'],
+    touch: [
+      '[data-guide="subject-units-contributions"] button',
+      '[data-guide="subject-units-header"] :is(button, input, select)',
+      '[data-guide="subject-units-table"] :is(input, select, summary)',
+      '[data-guide="subject-units-formula"] button',
+      '[data-guide="subject-units-scope"] button',
+    ],
     mock: installSubjectUnitsMock,
     setup: async page => {
       const section = page.locator('[data-guide="subject-units-contributions"]');
@@ -605,6 +611,9 @@ const PAGES = [
       await expect(summary.getByText('完整區間核薪科目數', { exact: true })).toHaveCSS('font-size', caption);
       for (const figure of ['1.13', '7.50', '1.50', '3']) await expect(summary.getByText(figure, { exact: true })).toBeVisible();
       expect(await summary.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+      const detail = page.locator('[data-guide="subject-units-table"]');
+      await expect(detail.getByRole('searchbox')).toHaveCSS('font-size', body);
+      expect(await detail.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
       if (page.viewportSize().width < 768) {
         await expect(section.getByRole('listitem')).toHaveCount(2);
         await expect(section.getByRole('table')).toHaveCount(0);

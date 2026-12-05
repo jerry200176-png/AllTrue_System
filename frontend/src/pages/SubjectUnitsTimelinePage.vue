@@ -184,29 +184,26 @@
         />
       </SectionCard>
 
-      <section class="card detail-card" data-guide="subject-units-table" aria-labelledby="detail-title">
-        <div class="detail-heading">
-          <div>
-            <p class="eyebrow">日明細</p>
-            <h3 id="detail-title">老師 × 日期 × 分校 × 科目</h3>
-          </div>
-          <span class="row-count">{{ filteredEntries.length }} 筆明細</span>
-        </div>
-        <div class="table-toolbar">
-          <label class="search-field">
-            <span class="material-symbols-outlined" aria-hidden="true">search</span>
-            <span class="sr-only">搜尋老師、分校或科目</span>
-            <input v-model.trim="searchQuery" type="search" placeholder="搜尋老師、分校或科目" />
+      <SectionCard title="日明細" class="tw:mb-4" data-guide="subject-units-table">
+        <template #actions>
+          <span class="tw:text-tpl-caption tw:text-tpl-secondary" role="status">{{ filteredEntries.length }} 筆明細</span>
+        </template>
+        <div class="tw:grid tw:min-w-0 tw:items-end tw:gap-3 tw:px-4 tw:pb-4 tw:sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)] tw:lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_auto]">
+          <label class="tw:grid tw:min-w-0 tw:gap-1 tw:text-tpl-caption tw:font-semibold">
+            搜尋老師、分校或科目
+            <input v-model.trim="searchQuery" type="search" :class="rangeField" />
           </label>
-          <label class="filter-field">
-            <span>顯示</span>
-            <select v-model="categoryFilter">
+          <label class="tw:grid tw:min-w-0 tw:gap-1 tw:text-tpl-caption tw:font-semibold">
+            顯示
+            <select ref="detailCategory" v-model="categoryFilter" :class="rangeField">
               <option value="all">全部明細</option>
               <option value="regular">只看正課</option>
               <option value="tutoring_trial">只看輔導／試聽</option>
             </select>
           </label>
-          <button v-if="focusedDate" class="ghost small clear-focus" type="button" @click="focusedDate = ''">清除日期篩選</button>
+          <Button v-if="focusedDate" type="button" variant="outline" :class="control.row" class="tw:whitespace-normal" @click="clearFocusedDate">
+            清除 {{ formatDate(focusedDate) }} 日期篩選
+          </Button>
         </div>
 
         <AtEmpty
@@ -215,8 +212,8 @@
           title="找不到符合條件的明細"
           description="請調整搜尋或篩選條件。"
         />
-        <div v-else class="detail-results">
-          <div class="table-wrap">
+        <template v-else>
+          <div class="table-wrap tw:mx-4 tw:mb-4 tw:hidden tw:xl:block">
             <table class="detail-table">
             <caption class="sr-only">科目數日明細</caption>
             <thead>
@@ -231,8 +228,7 @@
                 <th scope="col" class="number-cell">堂數</th>
               </tr>
             </thead>
-            <tbody>
-              <template v-for="group in groupedEntries" :key="group.date">
+            <tbody v-for="group in groupedEntries" :key="group.date">
                 <tr class="day-summary-row">
                   <th colspan="4" scope="rowgroup">
                     {{ formatDate(group.date) }}
@@ -261,96 +257,84 @@
                     <template v-else>{{ entry.session_count }}</template>
                   </td>
                 </tr>
-              </template>
             </tbody>
             </table>
           </div>
 
-          <div class="mobile-entry-list" role="list" aria-label="科目數日明細手機檢視">
-            <section v-for="group in groupedEntries" :key="`mobile-${group.date}`" class="mobile-day-group" role="group" :aria-label="`${formatDate(group.date)}，${group.entries.length} 個科目明細`">
-              <div class="mobile-day-heading">
-                <strong>{{ formatDate(group.date) }}</strong>
-                <span>{{ group.entries.length }} 個科目明細</span>
-              </div>
-              <article v-for="entry in group.entries" :key="`mobile-${entryKey(entry)}`" class="mobile-entry-card" role="listitem">
-                <div class="mobile-entry-card__heading">
-                  <strong class="subject-name">{{ entry.subject_name }}</strong>
-                  <span class="campus-pill">{{ entry.campus_name }}</span>
-                </div>
-                <p class="mobile-entry-card__teacher">{{ entry.teacher_name }}</p>
-                <dl class="mobile-entry-metrics">
-                  <div><dt>正課</dt><dd>{{ formatCount(entry.regular_subject_count) }}</dd></div>
-                  <div><dt>輔導／試聽</dt><dd>{{ formatCount(entry.tutoring_trial_subject_count) }}</dd></div>
-                  <div class="mobile-entry-metrics__highlight"><dt>核薪</dt><dd>{{ formatCount(entry.payroll_subject_count) }}</dd></div>
-                  <div><dt>堂數</dt><dd>{{ entry.session_count }}</dd></div>
-                </dl>
-                <details v-if="entry.lessons?.length" class="lesson-detail">
-                  <summary>看是哪幾堂</summary>
-                  <ul>
-                    <li v-for="(lesson, i) in entry.lessons" :key="i">{{ lessonLine(lesson) }}</li>
-                  </ul>
-                </details>
-              </article>
+          <div class="tw:grid tw:gap-4 tw:px-4 tw:pb-4 tw:xl:hidden">
+            <section v-for="group in groupedEntries" :key="group.date" class="tw:min-w-0" :aria-label="`${formatDate(group.date)} 日明細`">
+              <h4 class="tw:m-0 tw:flex tw:flex-wrap tw:items-baseline tw:gap-x-3 tw:pb-2 tw:text-tpl-list tw:font-bold tw:tabular-nums">
+                {{ formatDate(group.date) }}
+                <span class="tw:text-tpl-caption tw:font-semibold tw:text-tpl-secondary">{{ group.entries.length }} 個科目明細</span>
+              </h4>
+              <ul role="list" class="tw:m-0 tw:grid tw:list-none tw:gap-2 tw:p-0">
+                <li v-for="entry in group.entries" :key="entryKey(entry)" class="tw:min-w-0 tw:rounded-md tw:border tw:border-border tw:px-3 tw:py-3 tw:[overflow-wrap:anywhere]">
+                  <h5 class="tw:m-0 tw:text-tpl-body tw:font-semibold">{{ entry.subject_name }}</h5>
+                  <p class="tw:mt-1 tw:mb-3 tw:text-tpl-caption tw:text-tpl-secondary">{{ entry.teacher_name }} · {{ entry.campus_name }}</p>
+                  <dl class="tw:m-0 tw:grid tw:grid-cols-2 tw:gap-2 tw:text-tpl-body tw:tabular-nums">
+                    <div><dt :class="detailLabel">正課（原始）</dt><dd>{{ formatCount(entry.regular_subject_count) }}</dd></div>
+                    <div><dt :class="detailLabel">輔導／試聽（原始）</dt><dd>{{ formatCount(entry.tutoring_trial_subject_count) }}</dd></div>
+                    <div><dt :class="detailLabel">核薪（原始）</dt><dd class="tw:font-bold">{{ formatCount(entry.payroll_subject_count) }}</dd></div>
+                    <div><dt :class="detailLabel">堂數</dt><dd>{{ entry.session_count }}</dd></div>
+                  </dl>
+                  <details v-if="entry.lessons?.length" class="tw:mt-2 tw:border-t tw:border-border tw:text-tpl-body">
+                    <summary class="tw:min-h-11 tw:cursor-pointer tw:rounded-md tw:py-3 tw:font-semibold tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50">看是哪幾堂</summary>
+                    <ul class="tw:m-0 tw:list-disc tw:space-y-1 tw:pl-5 tw:pb-2">
+                      <li v-for="(lesson, i) in entry.lessons" :key="i">{{ lessonLine(lesson) }}</li>
+                    </ul>
+                  </details>
+                </li>
+              </ul>
             </section>
           </div>
-        </div>
-      </section>
+        </template>
+      </SectionCard>
 
-      <section class="card disclosure-card calc-guide" data-guide="subject-units-formula">
-        <div class="calc-guide-header">
-          <h3 id="subject-units-calc-guide-title">
-            <button
-              type="button"
-              class="ghost small calc-guide-toggle"
-              :aria-expanded="showCalcGuide"
-              aria-controls="subject-units-calc-guide-body"
-              @click="showCalcGuide = !showCalcGuide"
-            >
-              <span class="material-symbols-outlined" aria-hidden="true">info</span>
-              <span>查看計算方式</span>
-              <span aria-hidden="true">{{ showCalcGuide ? '收合' : '展開' }}</span>
-            </button>
-          </h3>
-        </div>
-        <div
-        v-show="showCalcGuide"
-          id="subject-units-calc-guide-body"
-          class="disclosure-body"
-          aria-labelledby="subject-units-calc-guide-title"
+      <SectionCard class="tw:mb-4" data-guide="subject-units-formula">
+        <CollapsibleGroup
+          :expanded="showCalcGuide"
+          toggle-id="subject-units-calc-guide-title"
+          controls="subject-units-calc-guide-body"
+          @toggle="showCalcGuide = !showCalcGuide"
         >
-          <p>本頁正課、輔導／試聽與核薪欄位都顯示加權後的原始科目數，方便按日、分校與科目追查；不在明細或區間統計逐筆除以 8。</p>
-          <div class="formula-row"><span>正課</span><strong>一對一 × 1.5 ＋ 一對二 × 0.75 ＋ 一對三 × 0.5</strong></div>
-          <div class="formula-row"><span>輔導／試聽</span><strong>已認列到班時數 × 0.5</strong></div>
-          <div class="formula-row"><span>月底核薪總科目數</span><strong>整月符合既有核薪規則的原始科目數合計 ÷ 8</strong></div>
-        </div>
-      </section>
+          <template #title>查看計算方式</template>
+          <div
+            v-show="showCalcGuide"
+            id="subject-units-calc-guide-body"
+            :class="explanationPanel"
+            role="region"
+            aria-labelledby="subject-units-calc-guide-title"
+          >
+            <p>本頁正課、輔導／試聽與核薪欄位都顯示加權後的原始科目數，方便按日、分校與科目追查；不在明細或區間統計逐筆除以 8。</p>
+            <dl class="tw:m-0 tw:divide-y tw:divide-border">
+              <div class="tw:py-2"><dt class="tw:font-semibold">正課</dt><dd>一對一 × 1.5 ＋ 一對二 × 0.75 ＋ 一對三 × 0.5</dd></div>
+              <div class="tw:py-2"><dt class="tw:font-semibold">輔導／試聽</dt><dd>已認列到班時數 × 0.5</dd></div>
+              <div class="tw:pt-2"><dt class="tw:font-semibold">月底核薪總科目數</dt><dd>整月符合既有核薪規則的原始科目數合計 ÷ 8</dd></div>
+            </dl>
+          </div>
+        </CollapsibleGroup>
+      </SectionCard>
 
-      <section class="card disclosure-card level-breakdown-card">
-        <div class="level-breakdown-header">
-          <h3 id="subject-units-level-breakdown-title">
-            <button
-              type="button"
-              class="ghost small level-breakdown-toggle"
-              :aria-expanded="showLevelBreakdown"
-              aria-controls="subject-units-level-breakdown-body"
-              @click="showLevelBreakdown = !showLevelBreakdown"
-            >
-              <span class="material-symbols-outlined" aria-hidden="true">tune</span>
-              <span>分組與資料範圍</span>
-              <span aria-hidden="true">{{ showLevelBreakdown ? '收合' : '展開' }}</span>
-            </button>
-          </h3>
-        </div>
-        <div
-        v-show="showLevelBreakdown"
-          id="subject-units-level-breakdown-body"
-          class="disclosure-body compact-copy"
-          aria-labelledby="subject-units-level-breakdown-title"
+      <SectionCard class="tw:mb-4" data-guide="subject-units-scope">
+        <CollapsibleGroup
+          :expanded="showLevelBreakdown"
+          toggle-id="subject-units-level-breakdown-title"
+          controls="subject-units-level-breakdown-body"
+          @toggle="showLevelBreakdown = !showLevelBreakdown"
         >
-          <p>主任會看到自己分校權限內的老師；老師只會看到自己的資料。分校取學生目前所屬分校，避免同一堂跨校重複歸類。</p>
-          <p>資料來源為已核准且未排除的評量，以及既有出勤認列規則；堂次只在同一個老師、日期、分校、科目列計一次。</p>
-        </div>
-      </section>
+          <template #title>分組與資料範圍</template>
+          <div
+            v-show="showLevelBreakdown"
+            id="subject-units-level-breakdown-body"
+            :class="explanationPanel"
+            role="region"
+            aria-labelledby="subject-units-level-breakdown-title"
+          >
+            <p>主任會看到自己分校權限內的老師；老師只會看到自己的資料。分校取學生目前所屬分校，避免同一堂跨校重複歸類。</p>
+            <p>資料來源為已核准且未排除的評量，以及既有出勤認列規則；堂次只在同一個老師、日期、分校、科目列計一次。</p>
+          </div>
+        </CollapsibleGroup>
+      </SectionCard>
     </template>
   </div>
 </template>
@@ -360,7 +344,7 @@ import { trackedFetch as fetch } from '../lib/loadingBar';
 import { computed, onMounted, ref, watch } from 'vue';
 import { branches, loadBranches } from '../lib/useBranches';
 import { Button } from '../components/ui/button';
-import { PageHeader, SectionCard, StatItem, StatStrip, control } from '../components/ui/page';
+import { CollapsibleGroup, PageHeader, SectionCard, StatItem, StatStrip, control } from '../components/ui/page';
 import AtButton from '../components/design-system/AtButton.vue';
 import AtEmpty from '../components/design-system/AtEmpty.vue';
 import AtInlineAlert from '../components/design-system/AtInlineAlert.vue';
@@ -372,6 +356,8 @@ const props = defineProps({
 });
 
 const rangeField = 'tw:block tw:min-h-11 tw:min-w-0 tw:w-full tw:rounded-md tw:border tw:border-input tw:bg-background tw:text-tpl-body tw:font-normal';
+const detailLabel = 'tw:text-tpl-caption tw:text-tpl-secondary';
+const explanationPanel = 'tw:space-y-2 tw:border-t tw:border-border tw:px-4 tw:py-3 tw:text-tpl-body tw:[overflow-wrap:anywhere]';
 
 const loading = ref(true);
 const errorMessage = ref('');
@@ -384,6 +370,7 @@ const startDate = ref(monthStart(currentDate.value));
 const endDate = ref(monthEnd(currentDate.value));
 const selectedBranchId = ref(props.branchId ? String(props.branchId) : 'all');
 const searchQuery = ref('');
+const detailCategory = ref(null);
 const categoryFilter = ref('all');
 const focusedDate = ref('');
 const showCalcGuide = ref(false);
@@ -489,6 +476,11 @@ function formatDate(value) { if (!value) return '—'; const [, month, day] = St
 function entryKey(entry) { return `${entry.teacher_id}-${entry.date}-${entry.campus_id}-${entry.subject_id}`; }
 function barHeight(value) { return Math.max(8, Math.round((Number(value || 0) / maxDailyValue.value) * 100)); }
 function toggleFocusedDate(date) { focusedDate.value = focusedDate.value === date ? '' : date; }
+function clearFocusedDate() {
+  focusedDate.value = '';
+  detailCategory.value?.focus();
+}
+
 function setReportMonth(date) {
   currentDate.value = date;
   startDate.value = monthStart(date);
@@ -542,35 +534,14 @@ onMounted(async () => { await loadBranches(); loadData(); });
 
 <style scoped>
 .subject-units-page { color: var(--ds-ink); }
-.filter-field span { color: var(--ds-ink-mute); font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
 button, input, select { min-height: 44px; font: inherit; }
 .subject-units-page :deep(.at-btn) { min-height: var(--ds-control-height-touch, 44px); }
 input, select { border: 1px solid var(--ds-hairline-input); border-radius: 8px; background: var(--ds-canvas); color: var(--ds-ink); padding: 7px 10px; }
 button:focus-visible, input:focus-visible, select:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--ds-focus-ring); border-color: var(--ds-primary); }
-.card { border: 1px solid var(--ds-hairline); border-radius: 12px; background: var(--ds-canvas); box-shadow: 0 1px 3px rgba(0,55,112,.08); }
-.detail-card, .disclosure-card { padding: 20px; margin-bottom: 16px; }.detail-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 16px; }.eyebrow { margin: 0 0 4px; color: var(--ds-primary-text); font-size: 11px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; } h3 { margin: 0; color: var(--ds-ink); font-size: 18px; }.row-count { color: var(--ds-ink-mute); font-size: 12px; }
-.table-toolbar { display: flex; align-items: end; flex-wrap: wrap; gap: 10px; margin-bottom: 14px; }.search-field { display: flex; min-width: min(100%, 320px); flex: 1 1 260px; align-items: center; gap: 8px; border: 1px solid var(--ds-hairline-input); border-radius: 8px; background: var(--ds-canvas); padding: 0 10px; }.search-field input { width: 100%; border: 0; outline: 0; padding-left: 0; }.search-field .material-symbols-outlined { color: var(--ds-ink-mute); font-size: 19px; }.filter-field { display: flex; flex-direction: column; gap: 4px; }.clear-focus { margin-left: auto; }
 .table-wrap { overflow-x: auto; border: 1px solid var(--ds-hairline); border-radius: 8px; }.detail-table { width: 100%; min-width: 820px; border-collapse: collapse; font-size: 13px; }.detail-table th, .detail-table td { border-bottom: 1px solid var(--ds-hairline); padding: 11px 12px; text-align: left; white-space: nowrap; }.detail-table thead th { position: sticky; top: 0; z-index: 1; background: var(--ds-canvas-soft); color: var(--ds-ink-mute); font-size: 11px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; }.detail-table tbody tr.detail-row:hover { background: var(--ds-canvas-soft); }.detail-table tbody tr:last-child td { border-bottom: 0; }.number-cell { text-align: right !important; font-variant-numeric: tabular-nums; }.highlight-cell { color: var(--ds-cta); }.day-summary-row { background: var(--ds-primary-wash); }.day-summary-row th { color: var(--ds-ink); font-weight: 700; }.day-summary-row th span { margin-left: 8px; color: var(--ds-ink-mute); font-size: 11px; font-weight: 500; }.day-summary-row td { border-bottom-color: var(--ds-hairline-input); font-weight: 700; }.date-cell { color: var(--ds-ink-mute); font-variant-numeric: tabular-nums; }.teacher-cell { min-width: 100px; }.subject-name { font-weight: 600; }.campus-pill { display: inline-flex; border: 1px solid var(--ds-hairline-input); border-radius: 999px; padding: 3px 8px; color: var(--ds-ink-secondary); background: var(--ds-canvas); font-size: 12px; }
-.mobile-entry-list { display: none; }
-.mobile-day-group + .mobile-day-group { margin-top: 12px; }
-.mobile-day-heading { display: flex; align-items: baseline; gap: 8px; padding: 8px 2px; color: var(--ds-ink-mute); font-size: 12px; }
-.mobile-day-heading strong { color: var(--ds-ink); font-size: 14px; }
-.mobile-entry-card { padding: 12px; border: 1px solid var(--ds-hairline); border-radius: var(--ds-radius-md, 6px); background: var(--ds-canvas); }
-.mobile-entry-card + .mobile-entry-card { margin-top: 8px; }
-.mobile-entry-card__heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
-.mobile-entry-card__heading .subject-name { min-width: 0; overflow-wrap: anywhere; }
-.mobile-entry-card__teacher { margin: 6px 0 10px; color: var(--ds-ink-secondary); font-size: 13px; }
 .lesson-detail { text-align: left; font-size: 0.85em; }
-.lesson-detail summary { cursor: pointer; }
-.lesson-detail ul { margin: 4px 0 0; padding-left: 1.2em; }
-.mobile-entry-metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 0; }
-.mobile-entry-metrics > div { padding: 8px; border-radius: var(--ds-radius-sm, 4px); background: var(--ds-canvas-soft); }
-.mobile-entry-metrics dt { color: var(--ds-ink-mute); font-size: 11px; }
-.mobile-entry-metrics dd { margin: 2px 0 0; color: var(--ds-ink); font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; }
-.mobile-entry-metrics__highlight dd { color: var(--ds-cta); }
-.contribution-wrap { overflow-x: auto; border: 1px solid var(--ds-hairline); border-radius: 8px; }.contribution-table { width: 100%; border-collapse: collapse; font-size: 13px; }.contribution-table th, .contribution-table td { border-bottom: 1px solid var(--ds-hairline); padding: 11px 12px; text-align: left; white-space: nowrap; }.contribution-table thead th { background: var(--ds-canvas-soft); color: var(--ds-ink-mute); font-size: 11px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; }.contribution-table tbody tr:last-child th, .contribution-table tbody tr:last-child td { border-bottom: 0; }.contribution-sort-button { display: inline-flex; align-items: center; gap: 5px; border: 0; background: transparent; color: inherit; padding: 0; font: inherit; font-weight: inherit; letter-spacing: inherit; cursor: pointer; }.contribution-sort-button:hover { color: var(--ds-primary-text); }.contribution-sort-button--number { justify-content: flex-end; width: 100%; }
-.disclosure-card { padding: 0; }.calc-guide-header, .level-breakdown-header { padding: 12px 16px; }.calc-guide-header h3, .level-breakdown-header h3 { margin: 0; }.calc-guide-toggle, .level-breakdown-toggle { display: inline-flex; align-items: center; gap: 8px; min-height: 34px; }.disclosure-body { border-top: 1px solid var(--ds-hairline); padding: 16px; color: var(--ds-ink-secondary); font-size: 13px; line-height: 1.7; }.disclosure-body p { margin: 0 0 8px; }.disclosure-body p:last-child { margin-bottom: 0; }.formula-row { display: flex; gap: 16px; padding: 6px 0; border-top: 1px solid var(--ds-hairline); }.formula-row span { min-width: 100px; color: var(--ds-ink-mute); }.compact-copy { color: var(--ds-ink-mute); }
+.lesson-detail summary { min-height: 44px; padding-block: 12px; cursor: pointer; }
+.lesson-detail ul { margin: 4px 0 0; padding-left: 1.2em; white-space: normal; overflow-wrap: anywhere; }
+.contribution-wrap { overflow-x: auto; border: 1px solid var(--ds-hairline); border-radius: 8px; }.contribution-table { width: 100%; border-collapse: collapse; font-size: 13px; }.contribution-table th, .contribution-table td { border-bottom: 1px solid var(--ds-hairline); padding: 11px 12px; text-align: left; white-space: nowrap; }.contribution-table thead th { background: var(--ds-canvas-soft); color: var(--ds-ink-mute); font-size: 11px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; }.contribution-table tbody tr:last-child th, .contribution-table tbody tr:last-child td { border-bottom: 0; }.contribution-sort-button { display: inline-flex; align-items: center; min-width: 44px; gap: 5px; border: 0; background: transparent; color: inherit; padding: 0; font: inherit; font-weight: inherit; letter-spacing: inherit; cursor: pointer; }.contribution-sort-button:hover { color: var(--ds-primary-text); }.contribution-sort-button--number { justify-content: flex-end; width: 100%; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; clip-path: inset(50%); }
-@media (max-width: 768px) { .table-wrap { display: none; }.mobile-entry-list { display: block; } }
-@media (max-width: 560px) { .detail-card, .disclosure-card { padding: 14px; }.detail-heading { flex-direction: column; gap: 6px; }.clear-focus { margin-left: 0; }.formula-row { display: block; }.formula-row span { display: block; margin-bottom: 2px; } }
 </style>

@@ -18,9 +18,11 @@ const payload = {
     { date: '2026-09-11', regular_subject_count: 3.5, tutoring_trial_subject_count: 0.5, payroll_subject_count: 4, session_count: 5 },
   ],
   entries: [
-    { teacher_id: 701, date: '2026-09-10', campus_id: 1, campus_name: '內湖分校', subject_id: 11, subject_name: '國中數學', regular_subject_count: 1.5, tutoring_trial_subject_count: 0, payroll_subject_count: 1.5, session_count: 2 },
-    { teacher_id: 701, date: '2026-09-10', campus_id: 1, campus_name: '內湖分校', subject_id: 12, subject_name: '高中英文', regular_subject_count: 1.5, tutoring_trial_subject_count: 0.5, payroll_subject_count: 2, session_count: 3 },
-    { teacher_id: 702, date: '2026-09-11', campus_id: 1, campus_name: '內湖分校', subject_id: 13, subject_name: '國小自然', regular_subject_count: 1, tutoring_trial_subject_count: 0, payroll_subject_count: 1, session_count: 2 },
+    { teacher_id: 701, teacher_name: '王老師', date: '2026-09-10', campus_id: 1, campus_name: '內湖分校', subject_id: 11, subject_name: '國中數學', regular_subject_count: 1.5, tutoring_trial_subject_count: 0, payroll_subject_count: 1.5, session_count: 2 },
+    { teacher_id: 701, teacher_name: '王老師', date: '2026-09-10', campus_id: 1, campus_name: '內湖分校', subject_id: 12, subject_name: '高中英文', regular_subject_count: 1.5, tutoring_trial_subject_count: 0.5, payroll_subject_count: 2, session_count: 3,
+      lessons: [{ start_time: '14:00', student_name: '測試學生', class_type: 'tutoring', hours: 1, weighted: 0.5 }],
+    },
+    { teacher_id: 702, teacher_name: '李老師', date: '2026-09-11', campus_id: 1, campus_name: '內湖分校', subject_id: 13, subject_name: '國小自然', regular_subject_count: 1, tutoring_trial_subject_count: 0, payroll_subject_count: 1, session_count: 2 },
   ],
 };
 
@@ -74,7 +76,12 @@ export async function installSubjectUnitsMock(page, { loadingResponse } = {}) {
         body: JSON.stringify({
           ...payload,
           teacher_contributions: payload.teacher_contributions.map((teacher) => ({ ...teacher, teacher_name: '這是一個很長的老師姓名用來驗證手機明細卡片折行與操作仍然可達' })),
-          entries: payload.entries.map((entry) => ({ ...entry, teacher_name: '這是一個很長的老師姓名用來驗證手機明細卡片折行與操作仍然可達', subject_name: '這是一個很長的科目名稱用來驗證手機版內容不會被裁切' })),
+          entries: payload.entries.map((entry) => ({
+            ...entry,
+            teacher_name: '這是一個很長的老師姓名用來驗證手機明細卡片折行與操作仍然可達',
+            campus_name: 'LongCampusNameWithAnUnbrokenWordThatMustWrapOnPortraitScreens',
+            subject_name: '這是一個很長的科目名稱用來驗證手機版內容不會被裁切',
+          })),
         }),
       });
     }

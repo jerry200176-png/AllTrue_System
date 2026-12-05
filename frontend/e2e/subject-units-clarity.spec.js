@@ -9,6 +9,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const evidenceDir = process.env.UI_FOUNDATION_SHOT_DIR || path.resolve(__dirname, '../../docs/design/evidence');
 const outDir = process.env.SUBJECT_UNITS_SHOT_DIR
   || path.join(evidenceDir, 'subject-units-clarity');
+const reportDetails = '[data-guide="subject-units-table"]';
 const viewports = [
   { name: '390', width: 390, height: 844 },
   { name: '402', width: 402, height: 874 },
@@ -20,7 +21,7 @@ const viewports = [
 
 async function expectNoOverflowAndReachableControls(page) {
   await page.evaluate(() => document.fonts.ready);
-  await expect.poll(() => page.locator('button, input, select').evaluateAll((nodes) => nodes.flatMap((node) => {
+  await expect.poll(() => page.locator('button, input, select, summary').evaluateAll((nodes) => nodes.flatMap((node) => {
     const { width, height } = node.getBoundingClientRect();
     if (width === 0 || height === 0 || height >= 44 || getComputedStyle(node).visibility === 'hidden') return [];
     return [{ label: node.getAttribute('aria-label') || node.textContent.trim() || node.tagName, height }];
@@ -39,11 +40,12 @@ test.describe('Subject Units clarity browser verification', () => {
       await page.setViewportSize({ width: viewport.width, height: viewport.height });
       await page.goto('/subject-units-pilot-mount.html?mode=normal');
       await expect(page.getByText('科目數統計', { exact: true })).toBeVisible();
-      await expect(page.locator('.detail-card')).toBeVisible();
-      if (viewport.width <= 768) {
-        await expect(page.locator('.mobile-entry-card:visible').first()).toBeVisible();
+      const detail = page.getByRole('region', { name: '日明細', exact: true });
+      await expect(detail).toBeVisible();
+      if (viewport.width < 1280) {
+        await expect(detail.getByRole('heading', { name: '國中數學' })).toBeVisible();
       } else {
-        await expect(page.locator('.detail-table:visible')).toBeVisible();
+        await expect(detail.getByRole('table', { name: '科目數日明細' })).toBeVisible();
       }
       await expectNoOverflowAndReachableControls(page);
       await page.screenshot({ path: path.join(outDir, `populated-${viewport.name}.png`), fullPage: true });
@@ -51,6 +53,9 @@ test.describe('Subject Units clarity browser verification', () => {
     const sortableHeader = page.getByRole('columnheader', { name: '原始科目數' });
     await sortableHeader.getByRole('button').click();
     await expect(sortableHeader).toHaveAttribute('aria-sort', 'ascending');
+    const desktopDetails = page.getByRole('table', { name: '科目數日明細' });
+    await desktopDetails.locator('summary').click();
+    await expect(desktopDetails.getByText('14:00 測試學生・輔導・1.0 小時 → 0.50')).toBeVisible();
     expect(consoleErrors).toEqual([]);
     expect(failedRequests).toEqual([]);
   });
@@ -73,7 +78,7 @@ test.describe('Subject Units clarity browser verification', () => {
     await expect(page.getByRole('alert')).toContainText('科目數資料載入失敗');
     await page.evaluate(() => { window.__subjectUnitsRetryAllowed = true; });
     await page.getByRole('button', { name: '重新載入' }).click();
-    await expect(page.locator('.mobile-entry-card:visible').first()).toBeVisible();
+    await expect(page.getByRole('heading', { name: '國中數學' })).toBeVisible();
 
     const rawSort = page.getByRole('button', { name: /原始科目數/ }).first();
     await rawSort.click();
@@ -82,8 +87,13 @@ test.describe('Subject Units clarity browser verification', () => {
     await trendDay.focus();
     await page.keyboard.press('Enter');
     await expect(trendDay).toHaveAttribute('aria-pressed', 'true');
-    await page.getByRole('button', { name: '查看計算方式' }).click();
-    await expect(page.locator('#subject-units-calc-guide-body')).toBeVisible();
+    const guideToggle = page.getByRole('button', { name: '查看計算方式' });
+    await expect(guideToggle).toHaveAttribute('aria-expanded', 'false');
+    await guideToggle.press('Enter');
+    await expect(guideToggle).toHaveAttribute('aria-expanded', 'true');
+    await expect(page.getByRole('region', { name: '查看計算方式' })).toContainText('整月符合既有核薪規則的原始科目數合計 ÷ 8');
+    await guideToggle.press('Space');
+    await expect(page.getByRole('region', { name: '查看計算方式' })).toBeHidden();
     await expectNoOverflowAndReachableControls(page);
   });
 
@@ -91,7 +101,10 @@ test.describe('Subject Units clarity browser verification', () => {
     await installSubjectUnitsMock(page);
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto('/subject-units-pilot-mount.html?mode=long');
-    await expect(page.locator('.mobile-entry-card:visible').first()).toContainText('很長的科目名稱');
+    const detail = page.getByRole('region', { name: '日明細', exact: true });
+    await expect(detail.getByRole('heading', { name: /很長的科目名稱/ }).first()).toBeVisible();
+    const campusLabel = detail.getByText(/LongCampusNameWithAnUnbrokenWord/).first();
+    expect(await campusLabel.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
     await expectNoOverflowAndReachableControls(page);
     await page.goto('/subject-units-pilot-mount.html?role=teacher');
     await expect(page.getByText(/只顯示我的資料/)).toBeVisible();
@@ -102,6 +115,44 @@ test.describe('Subject Units clarity browser verification', () => {
   });
 
   for (const viewport of viewports.filter(({ width }) => width === 390 || width === 402)) {
+    test(`filters daily details and opens lesson and scope explanations in portrait @${viewport.width}`, async ({ page }) => {
+      await installSubjectUnitsMock(page);
+      await page.setViewportSize({ width: viewport.width, height: viewport.height });
+      await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
+      await page.goto('/subject-units-pilot-mount.html?mode=normal');
+      const detail = page.getByRole('region', { name: '日明細', exact: true });
+      const search = detail.getByRole('searchbox');
+      const category = detail.getByLabel('顯示');
+      await expect(detail.getByRole('status')).toHaveText('3 筆明細');
+      await expect(detail.getByRole('table')).toHaveCount(0);
+      await search.fill(' 王老師 ');
+      await expect(detail.getByRole('status')).toHaveText('2 筆明細');
+      await category.selectOption('tutoring_trial');
+      await expect(detail.getByRole('status')).toHaveText('1 筆明細');
+      const lesson = detail.locator('summary:visible');
+      await expect(lesson).toBeVisible();
+      await lesson.click();
+      await expect(detail.locator('details[open]').getByText('14:00 測試學生・輔導・1.0 小時 → 0.50')).toBeVisible();
+      await page.locator('[data-guide="subject-units-trend"]').getByRole('button', { name: /09\/11/ }).click();
+      await expect(detail.getByRole('status')).toHaveText('0 筆明細');
+      await expect(detail.getByText('找不到符合條件的明細')).toBeVisible();
+      await detail.getByRole('button', { name: '清除 09/11 日期篩選' }).click();
+      await expect(category).toBeFocused();
+      await expect(detail.getByRole('status')).toHaveText('1 筆明細');
+      const scope = page.getByRole('button', { name: '分組與資料範圍' });
+      await expect(page.getByRole('region', { name: '分組與資料範圍' })).toBeHidden();
+      await scope.press('Enter');
+      await expect(scope).toHaveAttribute('aria-expanded', 'true');
+      await expect(page.getByRole('region', { name: '分組與資料範圍' })).toContainText('老師只會看到自己的資料');
+      await page.getByRole('button', { name: '查看計算方式' }).click();
+      await expectNoOverflowAndReachableControls(page);
+      expect(await detail.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+      const { violations } = await new AxeBuilder({ page }).include(reportDetails)
+        .include('[data-guide="subject-units-formula"]').include('[data-guide="subject-units-scope"]')
+        .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
+      expect(violations.map(({ id, nodes }) => [id, nodes.map(node => node.target)])).toEqual([]);
+    });
+
     test(`fits every day of a full month's trend in portrait @${viewport.width}`, async ({ page }) => {
       await installSubjectUnitsMock(page);
       await page.setViewportSize({ width: viewport.width, height: viewport.height });
