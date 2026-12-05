@@ -78,82 +78,90 @@
         />
       </section>
 
-      <section class="card contribution-card" data-guide="subject-units-contributions" aria-labelledby="contribution-title">
-        <div class="section-heading">
-          <div>
-            <p class="eyebrow">分校貢獻</p>
-            <h3 id="contribution-title">老師在目前範圍的科目數貢獻</h3>
-          </div>
-          <span class="section-hint">原始科目數先完整加總，最後總計才 ÷ 8</span>
-        </div>
+      <SectionCard title="老師在目前範圍的科目數貢獻" class="tw:mb-4" data-guide="subject-units-contributions">
+        <p class="tw:m-0 tw:px-5 tw:pb-3 tw:text-tpl-caption tw:text-tpl-secondary">原始科目數先完整加總，最後總計才 ÷ 8</p>
         <AtEmpty
           v-if="teacherContributions.length === 0"
           icon="groups"
           title="這段期間沒有老師貢獻資料"
           description="調整日期或分校範圍後再試。"
         />
-        <div v-else class="contribution-wrap">
-          <table class="contribution-table">
-            <caption class="sr-only">老師分校科目數貢獻</caption>
-            <thead>
-              <tr>
-                <th scope="col">
-                  <button
-                    v-if="showContributionSorting"
-                    type="button"
-                    class="contribution-sort-button"
-                    data-sort-key="teacher"
-                    :aria-sort="contributionAriaSort('teacher')"
-                    @click="toggleContributionSort('teacher')"
-                  >老師 <span aria-hidden="true">{{ contributionSortIndicator('teacher') }}</span></button>
-                  <span v-else>老師</span>
-                </th>
-                <th scope="col" class="number-cell">
-                  <button
-                    v-if="showContributionSorting"
-                    type="button"
-                    class="contribution-sort-button contribution-sort-button--number"
-                    data-sort-key="raw"
-                    :aria-sort="contributionAriaSort('raw')"
-                    @click="toggleContributionSort('raw')"
-                  >原始科目數 <span aria-hidden="true">{{ contributionSortIndicator('raw') }}</span></button>
-                  <span v-else>原始科目數</span>
-                </th>
-                <th scope="col" class="number-cell">
-                  <button
-                    v-if="showContributionSorting"
-                    type="button"
-                    class="contribution-sort-button contribution-sort-button--number"
-                    data-sort-key="payroll"
-                    :aria-sort="contributionAriaSort('payroll')"
-                    @click="toggleContributionSort('payroll')"
-                  >核薪科目數（÷ 8） <span aria-hidden="true">{{ contributionSortIndicator('payroll') }}</span></button>
-                  <span v-else>核薪科目數（÷ 8）</span>
-                </th>
-                <th v-if="showCampusProportion" scope="col" class="number-cell">
-                  <button
-                    v-if="showContributionSorting"
-                    type="button"
-                    class="contribution-sort-button contribution-sort-button--number"
-                    data-sort-key="proportion"
-                    :aria-sort="contributionAriaSort('proportion')"
-                    @click="toggleContributionSort('proportion')"
-                  >占目前範圍 <span aria-hidden="true">{{ contributionSortIndicator('proportion') }}</span></button>
-                  <span v-else>占目前範圍</span>
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="teacher in sortedTeacherContributions" :key="teacher.teacher_id">
-                <th scope="row">{{ teacher.teacher_name }}</th>
-                <td class="number-cell">{{ formatCount(teacher.raw_subject_count) }}</td>
-                <td class="number-cell highlight-cell"><strong>{{ formatCount(teacher.payroll_subject_count) }}</strong></td>
-                <td v-if="showCampusProportion" class="number-cell">{{ formatPercent(teacher.campus_proportion_pct) }}</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
+        <template v-else>
+          <div class="tw:md:hidden">
+            <div v-if="showContributionSorting" role="group" aria-label="老師科目數排序" class="tw:grid tw:grid-cols-2 tw:gap-2 tw:border-t tw:border-border tw:px-4 tw:py-3">
+              <Button
+                v-for="column in contributionColumns"
+                :key="column.key"
+                type="button"
+                :variant="contributionSortKey === column.key ? 'default' : 'outline'"
+                :class="control.row"
+                class="tw:min-w-0 tw:whitespace-normal"
+                :aria-pressed="contributionSortKey === column.key"
+                @click="toggleContributionSort(column.key)"
+              >
+                {{ column.sortLabel || column.label }}
+                <template v-if="contributionSortKey === column.key">
+                  <span aria-hidden="true">{{ contributionSortIndicator(column.key) }}</span>
+                  <span class="tw:sr-only">{{ contributionSortDirection === 'desc' ? '（降冪）' : '（升冪）' }}</span>
+                </template>
+              </Button>
+            </div>
+            <ul role="list" aria-label="老師科目數貢獻" class="tw:m-0 tw:list-none tw:p-0">
+              <li v-for="teacher in sortedTeacherContributions" :key="teacher.teacher_id" class="tw:border-t tw:border-border tw:px-4 tw:py-3">
+                <h4 class="tw:text-tpl-body tw:font-semibold tw:[overflow-wrap:anywhere]">{{ teacher.teacher_name }}</h4>
+                <dl class="tw:mt-2 tw:grid tw:grid-cols-2 tw:gap-2 tw:text-tpl-body tw:tabular-nums">
+                  <div>
+                    <dt class="tw:text-tpl-caption tw:text-tpl-secondary">原始科目數</dt>
+                    <dd>{{ formatCount(teacher.raw_subject_count) }}</dd>
+                  </div>
+                  <div>
+                    <dt class="tw:text-tpl-caption tw:text-tpl-secondary">核薪科目數（÷ 8）</dt>
+                    <dd class="tw:font-semibold">{{ formatCount(teacher.payroll_subject_count) }}</dd>
+                  </div>
+                  <div v-if="showCampusProportion">
+                    <dt class="tw:text-tpl-caption tw:text-tpl-secondary">占目前範圍</dt>
+                    <dd>{{ formatPercent(teacher.campus_proportion_pct) }}</dd>
+                  </div>
+                </dl>
+              </li>
+            </ul>
+          </div>
+          <div class="contribution-wrap tw:hidden tw:md:block">
+            <table class="contribution-table">
+              <caption class="sr-only">老師分校科目數貢獻</caption>
+              <thead>
+                <tr>
+                  <th
+                    v-for="column in contributionColumns"
+                    :key="column.key"
+                    scope="col"
+                    :class="{ 'number-cell': column.key !== 'teacher' }"
+                    :aria-sort="showContributionSorting && contributionSortKey === column.key ? contributionAriaSort() : undefined"
+                  >
+                    <button
+                      v-if="showContributionSorting"
+                      type="button"
+                      class="contribution-sort-button"
+                      :class="{ 'contribution-sort-button--number': column.key !== 'teacher' }"
+                      :data-sort-key="column.key"
+                      @click="toggleContributionSort(column.key)"
+                    >{{ column.label }} <span aria-hidden="true">{{ contributionSortIndicator(column.key) }}</span></button>
+                    <span v-else>{{ column.label }}</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="teacher in sortedTeacherContributions" :key="teacher.teacher_id">
+                  <th scope="row">{{ teacher.teacher_name }}</th>
+                  <td class="number-cell">{{ formatCount(teacher.raw_subject_count) }}</td>
+                  <td class="number-cell highlight-cell"><strong>{{ formatCount(teacher.payroll_subject_count) }}</strong></td>
+                  <td v-if="showCampusProportion" class="number-cell">{{ formatPercent(teacher.campus_proportion_pct) }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </template>
+      </SectionCard>
 
       <section class="card daily-trend-card" aria-labelledby="daily-trend-title">
         <div class="section-heading">
@@ -363,6 +371,8 @@
 import { trackedFetch as fetch } from '../lib/loadingBar';
 import { computed, onMounted, ref, watch } from 'vue';
 import { branches, loadBranches } from '../lib/useBranches';
+import { Button } from '../components/ui/button';
+import { SectionCard, control } from '../components/ui/page';
 import AtButton from '../components/design-system/AtButton.vue';
 import AtEmpty from '../components/design-system/AtEmpty.vue';
 import AtInlineAlert from '../components/design-system/AtInlineAlert.vue';
@@ -411,6 +421,12 @@ const selectedBranchName = computed(() => selectedBranchId.value === 'all'
 const effectiveRole = computed(() => responseRole.value || props.userRole);
 const showCampusProportion = computed(() => effectiveRole.value !== 'teacher');
 const showContributionSorting = computed(() => effectiveRole.value !== 'teacher');
+const contributionColumns = computed(() => [
+  { key: 'teacher', label: '老師' },
+  { key: 'raw', label: '原始科目數' },
+  { key: 'payroll', label: '核薪科目數（÷ 8）', sortLabel: '核薪科目數' },
+  ...(showCampusProportion.value ? [{ key: 'proportion', label: '占目前範圍' }] : []),
+]);
 const contributionSortKey = ref('');
 const contributionSortDirection = ref('asc');
 const scopeLabel = computed(() => effectiveRole.value === 'teacher' ? `只顯示我的資料 · ${selectedBranchName.value}` : `主任權限範圍 · ${selectedBranchName.value}`);
@@ -445,8 +461,7 @@ function toggleContributionSort(key) {
     contributionSortDirection.value = 'asc';
   }
 }
-function contributionAriaSort(key) {
-  if (contributionSortKey.value !== key) return 'none';
+function contributionAriaSort() {
   return contributionSortDirection.value === 'desc' ? 'descending' : 'ascending';
 }
 function contributionSortIndicator(key) {
@@ -532,7 +547,7 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: none;
 .scope-icon { color: var(--ds-success); font-size: 18px; }.scope-separator { color: var(--ds-hairline-input); }.scope-period { font-variant-numeric: tabular-nums; }
 .card { border: 1px solid var(--ds-hairline); border-radius: 12px; background: var(--ds-canvas); box-shadow: 0 1px 3px rgba(0,55,112,.08); }
 .summary-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
-.daily-trend-card, .detail-card, .contribution-card, .disclosure-card { padding: 20px; margin-bottom: 16px; }.section-heading, .detail-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 16px; }.eyebrow { margin: 0 0 4px; color: var(--ds-primary-text); font-size: 11px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; } h3 { margin: 0; color: var(--ds-ink); font-size: 18px; }.section-hint, .row-count { color: var(--ds-ink-mute); font-size: 12px; }
+.daily-trend-card, .detail-card, .disclosure-card { padding: 20px; margin-bottom: 16px; }.section-heading, .detail-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 16px; }.eyebrow { margin: 0 0 4px; color: var(--ds-primary-text); font-size: 11px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; } h3 { margin: 0; color: var(--ds-ink); font-size: 18px; }.section-hint, .row-count { color: var(--ds-ink-mute); font-size: 12px; }
 .trend-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(44px, 1fr)); gap: 6px; align-items: end; min-height: 144px; }.trend-day { display: flex; min-width: 0; flex-direction: column; align-items: center; gap: 5px; border: 0; border-radius: 8px; background: transparent; color: var(--ds-ink-mute); padding: 4px 2px; cursor: pointer; }.trend-day:hover, .trend-day--selected { background: var(--ds-primary-wash); color: var(--ds-ink); }.trend-value, .trend-date { font-size: 10px; font-variant-numeric: tabular-nums; white-space: nowrap; }.trend-track { display: flex; width: 100%; height: 88px; align-items: flex-end; justify-content: center; border-bottom: 1px solid var(--ds-hairline); }.trend-bar { width: min(22px, 70%); min-height: 5px; border-radius: 6px 6px 2px 2px; background: var(--ds-primary); transition: height .22s ease, background .22s ease; }.trend-day--selected .trend-bar { background: var(--ds-cta); }
 .table-toolbar { display: flex; align-items: end; flex-wrap: wrap; gap: 10px; margin-bottom: 14px; }.search-field { display: flex; min-width: min(100%, 320px); flex: 1 1 260px; align-items: center; gap: 8px; border: 1px solid var(--ds-hairline-input); border-radius: 8px; background: var(--ds-canvas); padding: 0 10px; }.search-field input { width: 100%; border: 0; outline: 0; padding-left: 0; }.search-field .material-symbols-outlined { color: var(--ds-ink-mute); font-size: 19px; }.filter-field { display: flex; flex-direction: column; gap: 4px; }.clear-focus { margin-left: auto; }
 .table-wrap { overflow-x: auto; border: 1px solid var(--ds-hairline); border-radius: 8px; }.detail-table { width: 100%; min-width: 820px; border-collapse: collapse; font-size: 13px; }.detail-table th, .detail-table td { border-bottom: 1px solid var(--ds-hairline); padding: 11px 12px; text-align: left; white-space: nowrap; }.detail-table thead th { position: sticky; top: 0; z-index: 1; background: var(--ds-canvas-soft); color: var(--ds-ink-mute); font-size: 11px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; }.detail-table tbody tr.detail-row:hover { background: var(--ds-canvas-soft); }.detail-table tbody tr:last-child td { border-bottom: 0; }.number-cell { text-align: right !important; font-variant-numeric: tabular-nums; }.highlight-cell { color: var(--ds-cta); }.day-summary-row { background: var(--ds-primary-wash); }.day-summary-row th { color: var(--ds-ink); font-weight: 700; }.day-summary-row th span { margin-left: 8px; color: var(--ds-ink-mute); font-size: 11px; font-weight: 500; }.day-summary-row td { border-bottom-color: var(--ds-hairline-input); font-weight: 700; }.date-cell { color: var(--ds-ink-mute); font-variant-numeric: tabular-nums; }.teacher-cell { min-width: 100px; }.subject-name { font-weight: 600; }.campus-pill { display: inline-flex; border: 1px solid var(--ds-hairline-input); border-radius: 999px; padding: 3px 8px; color: var(--ds-ink-secondary); background: var(--ds-canvas); font-size: 12px; }
@@ -558,5 +573,5 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: none;
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; clip-path: inset(50%); }
 @media (max-width: 900px) { .summary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }.period-actions { flex-wrap: wrap; }.branch-field { width: 100%; }.branch-field select { width: 100%; } }
 @media (max-width: 768px) { .table-wrap { display: none; }.mobile-entry-list { display: block; } }
-@media (max-width: 560px) { .summary-grid { grid-template-columns: 1fr 1fr; gap: 8px; }.daily-trend-card, .detail-card, .contribution-card, .disclosure-card { padding: 14px; }.section-heading, .detail-heading { flex-direction: column; gap: 6px; }.date-field input { max-width: 142px; }.date-separator { align-self: end; padding-bottom: 9px; }.clear-focus { margin-left: 0; }.formula-row { display: block; }.formula-row span { display: block; margin-bottom: 2px; } }
+@media (max-width: 560px) { .summary-grid { grid-template-columns: 1fr 1fr; gap: 8px; }.daily-trend-card, .detail-card, .disclosure-card { padding: 14px; }.section-heading, .detail-heading { flex-direction: column; gap: 6px; }.date-field input { max-width: 142px; }.date-separator { align-self: end; padding-bottom: 9px; }.clear-focus { margin-left: 0; }.formula-row { display: block; }.formula-row span { display: block; margin-bottom: 2px; } }
 </style>

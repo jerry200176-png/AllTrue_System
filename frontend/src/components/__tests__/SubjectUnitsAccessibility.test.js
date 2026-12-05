@@ -65,10 +65,10 @@ describe('SubjectUnitsPage disclosure accessibility', () => {
 
   it('supports simple director-only single-column sorting for contribution metrics', () => {
     expect(source).toContain('showContributionSorting');
-    expect(source).toContain('data-sort-key="teacher"');
-    expect(source).toContain('data-sort-key="raw"');
-    expect(source).toContain('data-sort-key="payroll"');
-    expect(source).toContain('data-sort-key="proportion"');
+    expect(source).toContain(':data-sort-key="column.key"');
+    for (const key of ['teacher', 'raw', 'payroll', 'proportion']) {
+      expect(source).toContain(`{ key: '${key}', label:`);
+    }
     expect(source).toContain('sortedTeacherContributions');
     expect(source).toContain("if (!showContributionSorting.value) return;");
     expect(source).toContain("contributionSortDirection.value === 'asc' ? 'desc' : 'asc'");
