@@ -592,7 +592,6 @@
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
-  </div>
   </main>
 </template>
 
