@@ -5,10 +5,10 @@ updates:
       - director
       - super_admin
     importance: digest
-    title: 解除 LINE 綁定的手機確認視窗
-    summary: 解除綁定前可核對學生、分校和遮罩後的 LINE ID，直向畫面底部保留取消與確認。
+    title: 家長 LINE 綁定可在手機直向操作
+    summary: 首屏可搜尋學生並查看分校和綁定狀態，清單在手機排成卡片。
     items:
       - category: improved
-        text: 如果解除失敗，可在原視窗看錯誤並重試。
+        text: 解除前可核對學生、分校和遮罩後的 LINE ID。如遇失敗，可在原視窗查看錯誤並重試。
     source_refs:
       - "changelog:2026-12-05:binding-unbind-portrait"

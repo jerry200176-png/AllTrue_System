@@ -1,5 +1,6 @@
 // @ts-check
 import { test, expect } from '@playwright/test';
+import AxeBuilder from '@axe-core/playwright';
 import { isFontCdn } from './fixtures/fontCdn.js';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -43,7 +44,13 @@ async function installMock(page, { rejectFirstUnbind = false, holdFirstUnbind = 
       return route.fulfill({ status: 200, json: { ok: true } });
     }
     audit.reads.push({ path: url.pathname, query: Object.fromEntries(url.searchParams) });
-    if (url.pathname.endsWith('/branches')) {
+    if (url.pathname.endsWith('/me')) {
+      return route.fulfill({ json: { id: 9001, name: '合成主任', role: 'director', campuses: [1], capabilities: [] } });
+    }
+    if (url.pathname.endsWith('/me/pin/status')) {
+      return route.fulfill({ json: { verified: true, pin_set: true } });
+    }
+    if (url.pathname.endsWith('/branches') || url.pathname.endsWith('/campuses')) {
       return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([{ id: 1, name: '內湖分校' }, { id: 2, name: '大安分校' }]) });
     }
     if (url.pathname.endsWith('/bindings/stats')) {
@@ -142,7 +149,7 @@ test.describe('Binding Management clarity browser verification', () => {
       await expect(page.getByLabel('搜尋學生姓名')).toBeVisible();
       await expect(page.locator('.bmp-page strong').filter({ hasText: '林小明' })).toHaveCount(2);
       await expect(page.getByText('未驗證', { exact: true })).toHaveCount(3);
-      if (viewport.width <= 640) {
+      if (viewport.width < 768) {
         await expect(page.locator('.bmp-mobile-list')).toBeVisible();
         await expect(page.locator('.bmp-mobile-card')).toHaveCount(2);
         await expect(page.locator('.bmp-desktop-table')).toBeHidden();
@@ -150,7 +157,7 @@ test.describe('Binding Management clarity browser verification', () => {
       } else {
         await expect(page.locator('.bmp-desktop-table')).toBeVisible();
         await expect(page.locator('.bmp-mobile-list')).toBeHidden();
-        await expect(page.locator('[data-testid="at-icon-button"]').first()).toBeVisible();
+        await expect(page.getByRole('button', { name: '解除 林小明 的綁定', exact: true })).toBeVisible();
       }
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 2);
       expect(overflow).toBe(true);
@@ -226,11 +233,60 @@ test.describe('Binding Management clarity browser verification', () => {
     expect(audit.mutations).toEqual([]);
   });
 
+  for (const [width, height] of [[390, 844], [402, 874]]) {
+    test(`app shell keeps binding controls in portrait at ${width}`, async ({ page }) => {
+      const audit = await installMock(page);
+      await page.setViewportSize({ width, height });
+      await page.addInitScript(() => {
+        localStorage.setItem('alltrue_text_size', 'large');
+        sessionStorage.setItem('alltrue_brand_intro_seen_token', 'e2e-foundation-token');
+      });
+      await page.goto('/pilot-mount.html?page=app&app_page=binding-management');
+
+      const main = page.getByRole('main');
+      await expect(main).toHaveCount(1);
+      const title = main.getByRole('heading', { name: '家長 LINE 綁定', exact: true });
+      const search = main.getByRole('searchbox', { name: '搜尋學生姓名' });
+      const list = main.getByRole('region', { name: /^綁定清單/ });
+      const action = list.getByRole('button', { name: '解除此筆綁定' }).first();
+      await expect(main.getByLabel('分校')).toBeDisabled();
+      const firstName = list.getByRole('article').getByText('林小明', { exact: true });
+      await expect(firstName).toBeInViewport({ ratio: 1 });
+      await expect(search).toBeInViewport({ ratio: 1 });
+      const [nameBox, navigationBox] = await Promise.all([
+        firstName.boundingBox(),
+        page.locator('.mobile-bottom-nav').boundingBox(),
+      ]);
+      expect(nameBox.y + nameBox.height).toBeLessThanOrEqual(navigationBox.y);
+      await main.getByTestId('binding-guide').locator('summary').click({ trial: true });
+      expect((await title.boundingBox()).x).toBe(16);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 1);
+
+      const pageAxe = await new AxeBuilder({ page }).include('main .bmp-page').analyze();
+      expect(pageAxe.violations.map(({ id, nodes }) => ({ id, targets: nodes.map(({ target }) => target) }))).toEqual([]);
+      await action.click();
+      const dialog = page.getByRole('alertdialog', { name: '解除 LINE 綁定', exact: true });
+      const cancel = dialog.getByRole('button', { name: '取消', exact: true });
+      await expect(cancel).toBeInViewport({ ratio: 1 });
+      await dialog.evaluate(async element => {
+        await Promise.allSettled(element.getAnimations({ subtree: true }).map(animation => animation.finished));
+      });
+      const dialogAxe = await new AxeBuilder({ page }).include('[role="alertdialog"]').analyze();
+      expect(dialogAxe.violations.map(({ id, nodes }) => ({
+        id, targets: nodes.map(({ target, failureSummary }) => ({ target, failureSummary })),
+      }))).toEqual([]);
+      await cancel.click();
+      await expect(dialog).toBeHidden();
+      await expect(action).toBeFocused();
+      expect(audit.mutations).toEqual([]);
+    });
+  }
+
   test('unbind confirmation is keyboard reachable and preserves the destructive action boundary', async ({ page }) => {
     const audit = await installMock(page);
     await page.goto('/binding-management-pilot-mount.html');
     await page.waitForSelector('.bmp-desktop-table');
-    await page.locator('[data-testid="at-icon-button"]').first().click();
+    await page.getByRole('button', { name: '解除 林小明 的綁定', exact: true }).click();
     const dialog = page.getByRole('alertdialog', { name: '解除 LINE 綁定' });
     await expect(dialog).toContainText('林小明');
     await expect(dialog.getByRole('button', { name: '取消' })).toBeVisible();
@@ -238,7 +294,7 @@ test.describe('Binding Management clarity browser verification', () => {
     await expect(dialog.getByRole('button', { name: '取消' })).toBeFocused();
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
-    await expect(page.locator('[data-testid="at-icon-button"]').first()).toBeFocused();
+    await expect(page.getByRole('button', { name: '解除 林小明 的綁定', exact: true })).toBeFocused();
     expect(audit.mutations).toEqual([]);
   });
 
@@ -247,7 +303,7 @@ test.describe('Binding Management clarity browser verification', () => {
     await page.goto('/binding-management-pilot-mount.html?mode=loading');
     try {
       await expect.poll(() => audit.releaseList !== null).toBe(true);
-      await expect(page.getByTestId('at-skeleton')).toBeVisible();
+      await expect(page.getByRole('status', { name: '載入中' })).toBeVisible();
     } finally {
       audit.releaseList?.();
     }
@@ -259,6 +315,7 @@ test.describe('Binding Management clarity browser verification', () => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto('/binding-management-pilot-mount.html?mode=error');
     await expect(page.getByRole('alert')).toContainText('無法載入綁定資料');
+    await expect(page.getByRole('alert')).toContainText('目前無法讀取綁定清單，請重試。');
     await page.getByRole('button', { name: '重試' }).click();
     await expect(page.locator('.bmp-mobile-card')).toHaveCount(2);
 
@@ -451,7 +508,7 @@ test('shared pagination remains visible and campus-scoped on mobile and desktop'
 });
 
 for (const width of [390, 402, 1440]) {
-  const mobile = width <= 640;
+  const mobile = width < 768;
   async function openFirst(page) {
     await page.setViewportSize({ width, height: mobile ? 560 : 900 });
     await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -462,7 +519,7 @@ for (const width of [390, 402, 1440]) {
     await page.goto('/binding-management-pilot-mount.html');
     const opener = mobile
       ? page.getByRole('button', { name: '解除此筆綁定' }).first()
-      : page.locator('[data-testid="at-icon-button"]').first();
+      : page.getByRole('button', { name: '解除 林小明 的綁定', exact: true });
     await opener.click();
     const dialog = page.getByRole('alertdialog', { name: '解除 LINE 綁定' });
     await expect(dialog).toBeVisible();

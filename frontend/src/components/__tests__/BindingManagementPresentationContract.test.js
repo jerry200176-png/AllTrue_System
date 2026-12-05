@@ -8,19 +8,22 @@ const source = readFileSync(resolve(__dirname, '../../pages/BindingManagementPag
 
 describe('BindingManagementPage responsive presentation contract', () => {
   it('keeps the dense desktop table while exposing the same rows as labelled mobile cards', () => {
-    expect(source).toContain('class="bmp-table-wrap bmp-desktop-table"');
-    expect(source).toContain('class="bmp-mobile-list" aria-label="LINE 綁定清單"');
-    expect(source).toContain('class="bmp-mobile-card"');
-    expect(source).toContain('@media (max-width: 640px)');
-    expect(source).toContain('.bmp-desktop-table { display: none; }');
-    expect(source).toContain('.bmp-mobile-list { display: block; }');
-    expect(source).toContain('min-height: var(--ds-control-height-touch, 44px)');
+    expect(source).toContain('<div class="bmp-page tw:min-w-0" :class="pageShell">');
+    expect(source).not.toContain('<main');
+    expect(source).toContain('<SectionCard v-else :aria-labelledby="listHeading" data-guide="binding-table">');
+    expect(source).toContain('class="bmp-desktop-table tw:hidden tw:md:block"');
+    expect(source).toContain('class="bmp-mobile-list tw:md:hidden"');
+    expect(source).toContain('v-for="row in list" :key="row.id" class="bmp-mobile-card ');
+    expect(source).toContain('<TableRow v-for="row in list" :key="row.id">');
+    expect(source).toContain('class="tw:size-11 tw:min-w-11 tw:shadow-none"');
+    expect(source).toMatch(/class="bmp-mobile-card__action[^"]*"\s+type="button"\s+variant="outline"\s+:class="control\.row"/);
+    expect(source).not.toContain('/components/design-system/');
   });
 
   it('names the page for parents and maps each LINE reply a parent can get to a director action (#3900)', () => {
     const webhook = readFileSync(resolve(__dirname, '../../../../backend/app/Http/Controllers/LineWebhookController.php'), 'utf8');
     expect(source).toContain('title="家長 LINE 綁定"');
-    expect(source).toContain('<summary>家長綁不上怎麼辦</summary>');
+    expect(source).toContain('<summary :class="disclosure">家長綁不上怎麼辦</summary>');
     // The guide quotes the parent's LINE reply; keep it tied to the replies the webhook really sends.
     // Every lookup-dependent failure gets this one reply (no student-existence oracle), so the guide has one row for it.
     expect(webhook).toContain('找不到相符的資料');
