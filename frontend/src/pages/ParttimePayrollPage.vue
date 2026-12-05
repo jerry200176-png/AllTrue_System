@@ -155,6 +155,7 @@
           :class="{ 'is-expanded': expandedId === t.teacher_id }"
         >
           <button
+            :id="`payroll-teacher-${t.teacher_id}`"
             type="button"
             class="teacher-row"
             :aria-expanded="expandedId === t.teacher_id ? 'true' : 'false'"
@@ -285,7 +286,7 @@
                 <div class="tw:mt-3 tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-3 tw:border-t tw:border-border tw:pt-3">
                   <div class="session-subtotal tw:flex tw:min-w-0 tw:flex-wrap tw:items-center tw:gap-2 tw:text-tpl-body">
                     <span>小計 <strong>NT$ {{ formatNum(sessionTeacher.total_salary) }}</strong>（{{ sessionTeacher.session_count }} 堂）</span>
-                    <Button type="button" variant="outline" :class="control.row" @click.stop="openTeacherRuleModal(expandedId)">個別費率</Button>
+                    <Button type="button" variant="outline" :class="control.row" @click.stop="openTeacherRuleModal(expandedId, $event)">個別費率</Button>
                   </div>
                   <div v-if="sessionMeta.last_page > 1" role="group" aria-label="堂次明細分頁" class="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
                     <Button type="button" variant="outline" :class="control.row" :disabled="sessionMeta.current_page <= 1" @click="goToSessionPage($event, sessionMeta.current_page - 1)">上一頁</Button>
@@ -412,99 +413,73 @@
       @close-auto-focus="restoreRulesFieldFocus"
     />
 
-    <!-- Teacher Override Rules Modal -->
-    <div v-if="showTeacherRuleModal" class="modal-overlay" @click.self="showTeacherRuleModal = false">
-      <div class="modal rules-modal">
-        <div class="modal-header">
-          <span class="material-symbols-outlined modal-header-icon primary">person_edit</span>
-          <div>
-            <h3>個別費率設定</h3>
-            <span class="rules-version">{{ trTeacherName }}</span>
+    <Dialog :open="showTeacherRuleModal" @update:open="open => { if (!open && !trSaving) closeTeacherRuleScope(); }">
+      <DialogContent
+        :show-close-button="false"
+        class="tw:max-h-[calc(100dvh-2rem)] tw:grid-rows-[auto_minmax(0,1fr)_auto] tw:gap-0 tw:overflow-hidden tw:p-0"
+        @close-auto-focus="restoreTeacherRuleFocus"
+      >
+        <DialogHeader class="tw:min-w-0 tw:px-5 tw:pt-4 tw:pb-3">
+          <DialogTitle class="tw:text-tpl-unit">個別費率設定</DialogTitle>
+          <DialogDescription class="tw:text-tpl-caption tw:[overflow-wrap:anywhere]">{{ trScope?.teacherName || '所選老師' }} · {{ trScope?.month }} 薪資月結</DialogDescription>
+        </DialogHeader>
+        <div class="tw:min-h-0 tw:min-w-0 tw:space-y-4 tw:overflow-y-auto tw:px-5 tw:pb-4">
+          <div v-if="trLoading" role="status" aria-label="正在載入個別費率" aria-busy="true" class="tw:grid tw:gap-2">
+            <Skeleton v-for="item in 4" :key="item" class="tw:h-12 tw:motion-reduce:animate-none" aria-hidden="true" />
           </div>
-        </div>
-
-        <AtSkeleton v-if="trLoading" :rows="4" />
-        <template v-else>
-          <div v-if="trHasOverride" class="rules-banner info">
-            <span class="material-symbols-outlined">info</span>
-            此老師使用個別費率，計算結果不受分校預設影響
-          </div>
-          <div v-else class="rules-banner">
-            <span class="material-symbols-outlined">info</span>
-            目前使用分校預設費率，可在下方設定個別費率
-          </div>
-
-          <fieldset class="rules-fieldset">
-            <legend>基礎時薪（元／小時）</legend>
-            <div class="rules-field" style="margin-bottom:12px">
-              <label for="tr-effective-from">生效日</label>
-              <div class="input-with-unit">
-                <input
-                  id="tr-effective-from"
-                  v-model="trEffectiveFrom"
-                  type="date"
-                  required
-                  min="0001-01-01"
-                  max="9999-12-31"
-                  :aria-invalid="!trHasValidDate || undefined"
-                  :aria-describedby="trHasValidDate ? 'tr-effective-hint' : 'tr-effective-hint tr-effective-error'"
-                />
-              </div>
-              <p v-if="!trHasValidDate" id="tr-effective-error" class="field-error">請選擇有效的生效日。</p>
-              <p id="tr-effective-hint" class="tr-effective-hint">此費率自「生效日」起適用（不追溯更早月份）。要修正某月薪資，請將生效日設為該月第一天，例：修正 6 月＝2026-06-01。</p>
+          <Alert v-else-if="trLoadError" tone="danger" title="無法載入個別費率" class="tw:text-tpl-body">
+            <div class="tw:mt-2 tw:flex tw:flex-wrap tw:items-center tw:gap-2">
+              <p class="tw:min-w-0 tw:flex-1 tw:text-tpl-body tw:[overflow-wrap:anywhere]">{{ trLoadError }}</p>
+              <Button type="button" variant="outline" :class="control.row" @click="loadTeacherRule">重試</Button>
             </div>
-            <div class="rules-grid">
-              <div class="rules-field" v-for="item in rateFields" :key="'tr-' + item.key">
-                <label :for="'tr-rate-' + item.key">
-                  <span :class="['level-dot', item.key]"></span>
-                  {{ item.label }}
-                </label>
-                <div class="input-with-unit">
-                  <input
-                    :id="'tr-rate-' + item.key"
-                    type="number"
-                    min="100" max="2000" step="1"
-                    v-model.number="trForm.base_rates[item.key]"
-                  />
-                  <span class="unit">元/h</span>
+          </Alert>
+          <template v-else>
+            <Alert>
+              <p class="tw:text-tpl-body">{{ trHasOverride ? '此老師使用個別費率，計算結果不受分校預設影響。' : '此老師目前使用分校預設費率。' }}</p>
+            </Alert>
+            <fieldset :disabled="trSaving" class="tw:min-w-0">
+              <legend class="tw:mb-2 tw:text-tpl-body tw:font-semibold">基礎時薪（元／小時）</legend>
+              <label class="tw:mb-1 tw:block tw:text-tpl-caption tw:font-semibold" for="tr-effective-from">生效日</label>
+              <input id="tr-effective-from" v-model="trEffectiveFrom" type="date" :class="payrollFilterField" aria-describedby="tr-effective-hint" />
+              <p id="tr-effective-hint" class="tw:mt-1 tw:mb-3 tw:text-tpl-caption tw:text-tpl-secondary">費率自生效日開始適用。修正某月薪資時，請選該月第一天。</p>
+              <div class="tw:grid tw:gap-3 tw:sm:grid-cols-2">
+                <div v-for="item in rateFields" :key="item.key" class="tw:min-w-0">
+                  <label :for="'tr-rate-' + item.key" class="tw:mb-1 tw:block tw:text-tpl-caption tw:font-semibold">{{ item.label }}</label>
+                  <input :id="'tr-rate-' + item.key" v-model.number="trForm.base_rates[item.key]" type="number" inputmode="numeric" min="100" max="2000" step="1" :class="payrollFilterField" />
                 </div>
               </div>
+            </fieldset>
+            <div v-if="trHistory.length">
+              <p class="tw:font-semibold tw:text-tpl-body">費率卡歷史</p>
+              <ul role="list" class="tw:mt-1 tw:list-none tw:divide-y tw:divide-border tw:p-0 tw:text-tpl-caption">
+                <li v-for="item in trHistory" :key="item.id" class="tw:flex tw:flex-wrap tw:items-baseline tw:gap-x-2 tw:py-1">
+                  <span class="tw:tabular-nums">{{ item.effective_from }}</span>
+                  <span class="tw:text-tpl-secondary">{{ item.use_branch_default ? '恢復分校預設' : '個別費率卡' }}</span>
+                </li>
+              </ul>
             </div>
-          </fieldset>
-
-          <fieldset class="rules-fieldset" v-if="trHistory.length">
-            <legend>費率卡歷史</legend>
-            <div class="rule-history-list">
-              <div v-for="item in trHistory" :key="item.id" class="rule-history-row">
-                <span class="rh-date">{{ item.effective_from }}</span>
-                <span class="rh-type">{{ item.use_branch_default ? '恢復分校預設' : '個別費率卡' }}</span>
-              </div>
+            <div>
+              <p class="tw:text-tpl-body tw:font-semibold">人數加成（併堂加給）</p>
+              <p class="tw:mt-1 tw:text-tpl-caption tw:text-tpl-secondary">同時段每多一位學生，時薪加 {{ trForm.headcount_bonus }} 元，依實際人數自動計算。</p>
             </div>
-          </fieldset>
-
-          <fieldset class="rules-fieldset" disabled>
-            <legend>人數加成（併堂加給）</legend>
-            <p class="rules-hint">
-              <span class="material-symbols-outlined" style="font-size:0.85rem;vertical-align:-1px">info</span>
-              同時段每多一位學生，時薪加 {{ trForm.headcount_bonus }} 元（依實際人數自動計算；這裡不能修改）
-            </p>
-          </fieldset>
-
-          <div class="modal-actions">
-            <button v-if="trHasOverride" class="btn-ghost small" @click="revertTeacherRule" :disabled="trSaving || !trHasValidDate">
-              <span class="material-symbols-outlined">restart_alt</span>
-              恢復分校預設
-            </button>
-            <div style="flex:1"></div>
-            <button class="btn-ghost" @click="showTeacherRuleModal = false">取消</button>
-            <button class="btn-primary" :disabled="trSaving || !trHasValidDate" @click="saveTeacherRule">
-              <span class="material-symbols-outlined">save</span>
-              {{ trSaving ? '儲存中...' : '儲存個別費率' }}
-            </button>
-          </div>
-        </template>
-      </div>
-    </div>
+          </template>
+        </div>
+        <DialogFooter class="tw:flex-row tw:flex-wrap tw:gap-2 tw:border-t tw:border-border tw:px-5 tw:py-3">
+          <Alert v-if="trSaveError" tone="danger"><p class="tw:text-tpl-caption tw:[overflow-wrap:anywhere]">{{ trSaveError }}</p></Alert>
+          <Button v-if="!trLoading && !trLoadError && trHasOverride" type="button" variant="ghost" :class="control.row" class="tw:mr-auto" :disabled="trSaving" @click="openTeacherRuleRestore">恢復分校預設</Button>
+          <Button type="button" variant="outline" :class="control.row" :disabled="trSaving" @click="closeTeacherRuleScope">取消</Button>
+          <Button v-if="!trLoading && !trLoadError" type="button" :class="control.row" :disabled="trSaving" :aria-busy="trSaving" @click="applyTeacherRule('save')">{{ trSaving ? '處理中…' : '儲存個別費率' }}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+    <ConfirmDialog
+      v-model:open="showTeacherRuleRestore"
+      title="恢復此老師的分校預設費率？"
+      :description="trEffectiveFrom ? `從 ${trEffectiveFrom} 起套用分校預設費率。` : '依系統預設的生效日套用分校費率。'"
+      confirm-label="恢復分校預設"
+      @confirm="applyTeacherRule('restore')"
+      @close-auto-focus="restoreTeacherRuleAction"
+    />
     <ConfirmDialog
       :open="Boolean(lockTarget)"
       title="鎖定這個月的兼職薪資？"
@@ -996,11 +971,15 @@ function doResetDefaults() {
 
 // ── Teacher Override Rules ──
 const showTeacherRuleModal = ref(false);
+const showTeacherRuleRestore = ref(false);
 const trLoading = ref(false);
 const trSaving = ref(false);
 const trHasOverride = ref(false);
-const trTeacherName = ref('');
-const trTeacherId = ref(null);
+const trScope = ref(null);
+const trReturnFocus = ref(null);
+const trRestoreTrigger = ref(null);
+const trLoadError = ref('');
+const trSaveError = ref('');
 const trForm = ref({ base_rates: { high: 400, junior: 350, elementary: 300, tutoring: 200 }, headcount_bonus: 50 });
 // in-app bug 198: default a teacher rate's effective date to the FIRST DAY OF THE
 // VIEWED payroll month, not today — effective-dated rules are not retroactive, so
@@ -1009,14 +988,28 @@ const trEffectiveFrom = ref(`${selectedMonth.value}-01`);
 const trHasValidDate = computed(() => /^\d{4}-\d{2}-\d{2}$/.test(trEffectiveFrom.value));
 const trHistory = ref([]);
 
-async function openTeacherRuleModal(teacherId) {
-  trTeacherId.value = teacherId;
-  const t = teachers.value.find(x => x.teacher_id === teacherId);
-  trTeacherName.value = t?.teacher_name || '';
-  trLoading.value = true;
+async function openTeacherRuleModal(teacherId, event) {
+  const teacher = teachers.value.find(row => row.teacher_id === teacherId);
+  if (!teacher) return;
+  trScope.value = { teacherId, teacherName: teacher.teacher_name, month: selectedMonth.value, branchId: props.branchId };
+  trReturnFocus.value = { ...trScope.value, trigger: event.currentTarget };
+  trSaveError.value = '';
   showTeacherRuleModal.value = true;
+  await loadTeacherRule();
+}
+
+function isCurrentTeacherRule(target) {
+  return target && trScope.value === target && target.month === selectedMonth.value && target.branchId === props.branchId;
+}
+
+async function loadTeacherRule() {
+  const target = trScope.value;
+  if (!isCurrentTeacherRule(target) || trLoading.value) return;
+  trLoading.value = true;
+  trLoadError.value = '';
   try {
-    const data = await fetchTeacherPayrollRules({ branchId: props.branchId, teacherId });
+    const data = await fetchTeacherPayrollRules({ branchId: target.branchId, teacherId: target.teacherId });
+    if (!isCurrentTeacherRule(target)) return;
     trHasOverride.value = data.has_override;
     trForm.value = {
       base_rates: { ...data.base_rates },
@@ -1024,53 +1017,65 @@ async function openTeacherRuleModal(teacherId) {
     };
     // in-app bug 198: default to the viewed month's first day so a correction applies to
     // the month under review (not the last card's date / today, which silently no-ops on past months).
-    trEffectiveFrom.value = `${selectedMonth.value}-01`;
+    trEffectiveFrom.value = `${target.month}-01`;
     trHistory.value = Array.isArray(data.history) ? data.history : [];
   } catch (e) {
-    alert('載入失敗：' + (e.message || ''));
-    showTeacherRuleModal.value = false;
+    if (isCurrentTeacherRule(target)) trLoadError.value = e.message || '請稍後再試。';
   } finally {
-    trLoading.value = false;
+    if (isCurrentTeacherRule(target)) trLoading.value = false;
   }
 }
 
-async function saveTeacherRule() {
-  if (!trHasValidDate.value) return;
-  trSaving.value = true;
-  try {
-    await updateTeacherPayrollRules({
-      branchId: props.branchId,
-      teacherId: trTeacherId.value,
-      baseRates: trForm.value.base_rates,
-      headcountBonus: trForm.value.headcount_bonus,
-      effectiveFrom: trEffectiveFrom.value,
-    });
-    showTeacherRuleModal.value = false;
-    await loadData();
-  } catch (e) {
-    alert('儲存失敗：' + (e.message || ''));
-  } finally {
-    trSaving.value = false;
-  }
+function closeTeacherRuleScope() {
+  trScope.value = null;
+  trLoading.value = false;
+  trSaving.value = false;
+  showTeacherRuleRestore.value = false;
+  showTeacherRuleModal.value = false;
 }
 
-async function revertTeacherRule() {
-  // An undated restore uses the legacy API path that deletes rate history.
-  if (!trHasValidDate.value) return;
-  if (!confirm('確定要恢復此老師為分校預設費率嗎？')) return;
+function restoreTeacherRuleFocus(event) {
+  event.preventDefault();
+  const target = trReturnFocus.value;
+  if (target?.branchId === props.branchId && target?.month === selectedMonth.value) {
+    const trigger = target.trigger?.isConnected ? target.trigger : document.getElementById(`payroll-teacher-${target.teacherId}`);
+    if (trigger) {
+      trigger.focus();
+      return;
+    }
+  }
+  payrollFilters.value?.focus();
+}
+
+function openTeacherRuleRestore(event) {
+  trRestoreTrigger.value = event.currentTarget;
+  showTeacherRuleRestore.value = true;
+}
+
+function restoreTeacherRuleAction(event) {
+  event.preventDefault();
+  if (showTeacherRuleModal.value) trRestoreTrigger.value?.focus();
+}
+
+async function applyTeacherRule(action) {
+  const target = trScope.value;
+  if (!isCurrentTeacherRule(target) || trLoading.value || trLoadError.value || trSaving.value) return;
+  const restore = action === 'restore';
+  const scope = { branchId: target.branchId, teacherId: target.teacherId, effectiveFrom: trEffectiveFrom.value };
+  trSaveError.value = '';
   trSaving.value = true;
   try {
-    await deleteTeacherPayrollRules({
-      branchId: props.branchId,
-      teacherId: trTeacherId.value,
-      effectiveFrom: trEffectiveFrom.value,
-    });
-    showTeacherRuleModal.value = false;
+    if (restore) await deleteTeacherPayrollRules(scope);
+    else await updateTeacherPayrollRules({ ...scope, baseRates: trForm.value.base_rates, headcountBonus: trForm.value.headcount_bonus });
+    if (!isCurrentTeacherRule(target)) return;
     await loadData();
+    if (isCurrentTeacherRule(target)) closeTeacherRuleScope();
   } catch (e) {
-    alert('恢復失敗：' + (e.message || ''));
+    if (isCurrentTeacherRule(target)) {
+      trSaveError.value = `${restore ? '恢復失敗' : '儲存失敗'}，${e.message || '請稍後再試。'}`;
+    }
   } finally {
-    trSaving.value = false;
+    if (isCurrentTeacherRule(target)) trSaving.value = false;
   }
 }
 
@@ -1090,6 +1095,7 @@ watch([() => props.branchId, selectedMonth], () => {
     lockTarget.value = null;
   }
   if (reopenTarget.value) clearReopenScope();
+  if (trScope.value) closeTeacherRuleScope();
 }, { flush: 'sync' });
 onBeforeUnmount(() => {
   payrollViewActive = false;
@@ -1134,70 +1140,6 @@ onMounted(loadData);
   padding: 24px;
   box-shadow: 0 1px 4px rgba(0,0,0,0.05);
 }
-
-/* ─── Buttons ────────────────────────────── */
-.btn-outline {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 8px 14px;
-  border: 1.5px solid var(--ds-canvas-soft);
-  border-radius: 8px;
-  background: var(--ds-canvas);
-  color: var(--ds-ink);
-  font-size: 0.85rem;
-  font-weight: 500;
-  cursor: pointer;
-  transition: all 0.15s;
-}
-.btn-outline:hover:not(:disabled) {
-  border-color: var(--ds-hairline);
-  background: var(--ds-canvas-soft);
-}
-.btn-outline:disabled { opacity: 0.5; cursor: not-allowed; }
-.btn-outline .material-symbols-outlined { font-size: 1rem; }
-
-.btn-primary {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 8px 16px;
-  border: none;
-  border-radius: 8px;
-  background: var(--ds-ink-mute);
-  color: var(--ds-canvas);
-  font-size: 0.85rem;
-  font-weight: 600;
-  cursor: pointer;
-  transition: background 0.15s, box-shadow 0.15s;
-}
-.btn-primary:hover:not(:disabled) { background: var(--ds-ink-mute); box-shadow: 0 2px 8px rgba(37,99,235,0.3); }
-.btn-primary:disabled { opacity: 0.5; cursor: not-allowed; }
-.btn-primary .material-symbols-outlined { font-size: 0.95rem; }
-
-.btn-ghost {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 8px 14px;
-  border: 1.5px solid var(--ds-canvas-soft);
-  border-radius: 8px;
-  background: transparent;
-  color: var(--ds-ink-mute);
-  font-size: 0.85rem;
-  font-weight: 500;
-  cursor: pointer;
-  transition: all 0.15s;
-}
-.btn-ghost:hover:not(:disabled) { background: var(--ds-canvas-soft); border-color: var(--ds-canvas-soft); color: var(--ds-ink); }
-.btn-ghost.small { padding: 6px 10px; font-size: 0.8rem; }
-.btn-ghost .material-symbols-outlined { font-size: 0.95rem; }
-
-.btn-outline.tiny, .btn-ghost.tiny {
-  padding: 4px 8px;
-  font-size: 0.75rem;
-}
-.btn-outline.tiny .material-symbols-outlined { font-size: 0.9rem; }
 
 /* ─── Error / Empty States ───────────────── */
 .error-state { text-align: center; padding: 40px 16px; }
@@ -1439,152 +1381,11 @@ onMounted(loadData);
 .session-concurrency-note .material-symbols-outlined { font-size: 1rem; color: var(--ds-success); }
 .session-concurrency-note .cc-seg { white-space: nowrap; }
 
-/* ─── Modals ─────────────────────────────── */
-.modal-overlay {
-  position: fixed;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.45);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 9999;
-  backdrop-filter: blur(2px);
-}
-.modal {
-  background: var(--ds-canvas);
-  border-radius: 16px;
-  padding: 28px;
-  width: 90%;
-  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.15);
-}
-.modal-header {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin-bottom: 10px;
-}
-.modal-header h3 { margin: 0; font-size: 1.05rem; color: var(--ds-ink); }
-.modal-header-icon {
-  width: 38px;
-  height: 38px;
-  border-radius: 10px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 1.2rem;
-}
-/* trick: use the span as icon container */
-.modal-header-icon.primary { background: var(--ds-canvas-soft); color: var(--ds-ink-mute); }
-.modal-actions {
-  display: flex;
-  gap: 8px;
-  justify-content: flex-end;
-  margin-top: 20px;
-  align-items: center;
-}
-/* ─── Rules Modal ────────────────────────── */
-.rules-modal { max-width: 540px; }
-.rules-version { display: block; font-size: 0.72rem; color: var(--ds-hairline); margin-top: 2px; }
-.rules-banner {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 14px;
-  border-radius: 8px;
-  font-size: 0.83rem;
-  margin-bottom: 18px;
-}
-.rules-banner.info { background: var(--ds-canvas-soft); color: var(--ds-ink-mute); border: 1px solid var(--ds-canvas-soft); }
-.rules-banner .material-symbols-outlined { font-size: 1rem; flex-shrink: 0; }
-.rules-loading {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 28px;
-  justify-content: center;
-  color: var(--ds-hairline);
-  font-size: 0.88rem;
-}
-.rules-fieldset {
-  border: 1.5px solid var(--ds-canvas-soft);
-  border-radius: 12px;
-  padding: 16px 18px;
-  margin-bottom: 16px;
-}
-.rules-fieldset legend {
-  font-size: 0.78rem;
-  font-weight: 700;
-  color: var(--ds-ink);
-  padding: 0 8px;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-}
-.rules-fieldset:disabled { opacity: 0.55; pointer-events: none; }
-.rules-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
-.rules-field { display: flex; flex-direction: column; gap: 5px; }
-.rules-field label {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 0.78rem;
-  color: var(--ds-ink);
-  font-weight: 600;
-}
-.level-dot {
-  display: inline-block;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  flex-shrink: 0;
-}
-.level-dot.high { background: var(--ds-ink-mute); }
-.level-dot.junior { background: var(--ds-ink-mute); }
-.level-dot.elementary { background: var(--ds-success); }
-.level-dot.tutoring { background: var(--ds-warning); }
-
-.input-with-unit { display: flex; align-items: center; gap: 8px; }
-.input-with-unit input {
-  flex: 1;
-  padding: 8px 10px;
-  border: 1.5px solid var(--ds-canvas-soft);
-  border-radius: 8px;
-  font-size: 0.9rem;
-  transition: border-color 0.15s;
-}
-.input-with-unit input:focus { outline: none; border-color: var(--ds-ink-mute); }
-.input-with-unit input.has-error { border-color: var(--ds-danger); }
-.input-with-unit .unit { font-size: 0.75rem; color: var(--ds-hairline); white-space: nowrap; }
-.field-error { font-size: 0.72rem; color: var(--ds-danger); }
-.rules-hint { font-size: 0.78rem; color: var(--ds-hairline); margin: 0 0 12px; display: flex; align-items: center; gap: 4px; }
-.rule-history-list { display: flex; flex-direction: column; gap: 6px; }
-.rule-history-row {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  font-size: 0.8rem;
-  padding: 6px 8px;
-  border: 1px solid var(--ds-canvas-soft);
-  border-radius: 8px;
-  background: var(--ds-canvas);
-}
-.rh-date { color: var(--ds-ink); font-weight: 600; }
-.rh-type { color: var(--ds-ink-mute); }
-
-/* ─── Spinner ────────────────────────────── */
-.spin { animation: spin 1s linear infinite; }
-@keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
-
 /* ─── Responsive ─────────────────────────── */
 @media (max-width: 768px) {
   .table-header, .teacher-row { grid-template-columns: 2fr 1fr 1.6fr; }
   .session-header, .session-row { grid-template-columns: 0.9fr 1.2fr 0.7fr 0.6fr 0.8fr; }
   .hide-mobile { display: none !important; }
-  .rules-grid { grid-template-columns: 1fr; }
-  .rules-modal { max-width: 95vw; }
   .payroll-card { padding: 16px; }
-}
-
-@media (max-width: 480px) {
-  .btn-outline { flex: 1; justify-content: center; }
 }
 </style>

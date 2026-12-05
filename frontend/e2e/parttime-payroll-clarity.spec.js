@@ -1078,4 +1078,80 @@ for (const { width, height } of viewports.filter(viewport => viewport.width === 
     await expect(status).toBeFocused();
     expect(writes).toEqual(Array(2).fill({ month: '2026-09', branch_id: 2, reason: '合成分校二重開測試' }));
   });
+
+  test(`binds portrait teacher rate edits and restoration to their campus and effective date @${width}`, async ({ page }) => {
+    await installParttimePayrollMock(page);
+    await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
+    await page.clock.setFixedTime(new Date('2026-09-15T05:00:00Z'));
+    await page.setViewportSize({ width, height });
+    const reads = [];
+    const writes = [];
+    await page.route('**/api/v1/finance/parttime-payroll/teacher-rules**', route => {
+      const request = route.request();
+      const params = new URL(request.url()).searchParams;
+      if (request.method() === 'GET') {
+        reads.push([params.get('branch_id'), params.get('teacher_id')]);
+        return route.fulfill({ json: {
+          has_override: true, base_rates: { high: params.get('branch_id') === '1' ? 700 : 810, junior: 600, elementary: 500, tutoring: 400 },
+          headcount_bonus: 50, history: [{ id: 5, effective_from: '2026-08-01', use_branch_default: false }],
+        } });
+      }
+      if (request.method() === 'PUT') {
+        writes.push({ method: 'PUT', ...request.postDataJSON() });
+        if (writes.length === 1) return route.fulfill({ status: 503, json: { error: '合成費率暫時無法儲存' } });
+      } else {
+        expect(request.method()).toBe('DELETE');
+        writes.push({ method: 'DELETE', ...request.postDataJSON() });
+      }
+      return route.fulfill({ json: { ok: true } });
+    });
+    await page.goto('/parttime-payroll-pilot-mount.html');
+    const teacherRow = page.locator('#payroll-teacher-701');
+    const openRates = async () => {
+      await teacherRow.click();
+      await page.getByRole('button', { name: '個別費率', exact: true }).click();
+    };
+    const dialog = page.getByRole('dialog', { name: '個別費率設定' });
+    const date = dialog.getByLabel('生效日');
+    const rate = dialog.getByRole('spinbutton', { name: '高中', exact: true });
+    await openRates();
+    await expect(date).toHaveValue('2026-09-01');
+    await expect(rate).toHaveValue('700');
+    await rate.fill('777');
+    await page.evaluate(() => window.__setParttimePayrollBranch(2));
+    await expect(dialog).toBeHidden();
+    expect(writes).toEqual([]);
+
+    await openRates();
+    await expect(rate).toHaveValue('810');
+    await expect(rate).toHaveCSS('font-size', '19px');
+    await expect(dialog.getByText('2026-08-01', { exact: true })).toBeVisible();
+    await date.fill('2026-09-02');
+    await rate.fill('820');
+    await page.setViewportSize({ width, height: 560 });
+    const save = dialog.getByRole('button', { name: '儲存個別費率' });
+    await expect(save).toBeInViewport();
+    const { violations } = await new AxeBuilder({ page }).include('[data-slot="dialog-content"]')
+      .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
+    expect(violations.map(({ id, nodes }) => [id, nodes.map(node => node.target)])).toEqual([]);
+    await save.click();
+    await expect(dialog.getByRole('alert')).toContainText('合成費率暫時無法儲存');
+    await expect(rate).toHaveValue('820');
+    await save.click();
+    await expect(dialog).toBeHidden();
+    await expect(teacherRow).toBeFocused();
+
+    await openRates();
+    await expect(date).toHaveValue('2026-09-01');
+    await dialog.getByRole('button', { name: '恢復分校預設', exact: true }).click();
+    const restore = page.getByRole('alertdialog', { name: '恢復此老師的分校預設費率？' });
+    await expect(restore).toContainText('2026-09-01');
+    expect(writes).toHaveLength(2);
+    await restore.getByRole('button', { name: '恢復分校預設', exact: true }).click();
+    await expect(dialog).toBeHidden();
+    await expect(teacherRow).toBeFocused();
+    const savePayload = { method: 'PUT', branch_id: 2, teacher_id: 701, base_rates: { high: 820, junior: 600, elementary: 500, tutoring: 400 }, headcount_bonus: 50, effective_from: '2026-09-02' };
+    expect(writes).toEqual([savePayload, savePayload, { method: 'DELETE', branch_id: 2, teacher_id: 701, effective_from: '2026-09-01' }]);
+    expect(reads).toEqual([['1', '701'], ['2', '701'], ['2', '701']]);
+  });
 }
