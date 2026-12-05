@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test';
 import { CLASSMATES, DAY_LABELS, TODAY, mockStudyWeekApi } from './fixtures/ui-foundation/study-week-data.js';
 import { installApiMocks } from './fixtures/ui-foundation/apiMocks.js';
 import { mockLearningSchedule, scheduleStudent, scheduleSubject } from './fixtures/learningSchedule.js';
+import { TRUST_CENTER, TRUST_STUDENTS } from './fixtures/directorTrust.js';
 
 // Fixture-only: mounts pilot-mount.html on the fake-data Vite server, which the live site lacks.
 // UI Smoke (SMOKE_BASE_URL set) must skip it; the UI-foundation jobs run it.
@@ -563,6 +564,24 @@ const CURRICULUM_TEMPLATES = [
 ];
 
 const PAGES = [
+  {
+    key: 'director-trust-actions',
+    url: '/pilot-mount.html?page=director&mode=dashboard',
+    names: [TRUST_STUDENTS[0].student_name],
+    rows: ['.director-trust-note article'],
+    touch: ['.director-trust-note summary', '.director-trust-note button'],
+    mock: page => installApiMocks(page, 'dashboard', 'director'),
+    setup: async page => {
+      const trust = page.getByRole('complementary', { name: '課表正確度' });
+      await trust.locator('summary').first().click();
+      const decision = TRUST_CENTER.decisions[0];
+      const size = await page.locator('html').getAttribute('data-text-size');
+      const body = { standard: '17px', medium: '18px', large: '19px' }[size];
+      await expect(trust.getByText(decision.next_step, { exact: true })).toHaveCSS('font-size', body);
+      await trust.getByText(decision.action_label, { exact: true }).click();
+      expect(await trust.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
+    },
+  },
   {
     key: 'learning-teacher-schedule',
     url: '/pilot-mount.html?page=learning&role=teacher',

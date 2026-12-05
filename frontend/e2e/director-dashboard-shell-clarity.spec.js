@@ -1,5 +1,7 @@
 // @ts-check
 import { test, expect } from '@playwright/test';
+import AxeBuilder from '@axe-core/playwright';
+import { TRUST_CENTER, TRUST_STUDENTS } from './fixtures/directorTrust.js';
 import { isFontCdn } from './fixtures/fontCdn.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -41,17 +43,21 @@ const PAYMENT_NAVIGATION_ALERTS = [
   },
 ];
 
-async function openPilot(page, { mode = 'normal', viewport, pageName = 'director', paymentAlerts = [] }) {
+const TRUST_DECISIONS = TRUST_CENTER.decisions;
+
+async function openPilot(page, { mode = 'normal', viewport, pageName = 'director', paymentAlerts = [], trustCenter = null, textSize = 'standard' }) {
   await page.setViewportSize({ width: viewport.width, height: viewport.height });
-  await page.addInitScript(({ mode: initialMode }) => {
+  await page.addInitScript(({ mode: initialMode, textSize: initialTextSize }) => {
     localStorage.setItem('alltrue_session', JSON.stringify({
       access_token: 'e2e-foundation-token',
       token: 'e2e-foundation-token',
       user: { id: 9001, role: 'director', name: 'E2E Director', must_change_password: false },
     }));
     localStorage.setItem('app_branch', '1');
+    localStorage.setItem('alltrue_text_size', initialTextSize);
+    sessionStorage.setItem('alltrue_brand_intro_seen_token', 'e2e-foundation-token');
     localStorage.setItem('ui_foundation_mode', initialMode);
-  }, { mode });
+  }, { mode, textSize });
 
   let delayed = false;
   await page.route('**/api/v1/**', async (route) => {
@@ -108,7 +114,7 @@ async function openPilot(page, { mode = 'normal', viewport, pageName = 'director
       return;
     }
     if (p.includes('/director/operations-trust')) {
-      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data: null }) });
+      await route.fulfill({ json: { data: trustCenter ? { decision_center: trustCenter } : null } });
       return;
     }
     if (p.endsWith('/me')) {
@@ -140,6 +146,61 @@ async function openPilot(page, { mode = 'normal', viewport, pageName = 'director
   await page.goto(`/pilot-mount.html?page=${pageName}&mode=${mode}`);
   await expect(page.locator('html')).toHaveAttribute('data-pilot-ready', '1');
 }
+
+for (const viewport of [
+  VIEWPORTS[0],
+  { name: '402', width: 402, height: 874 },
+  VIEWPORTS[3],
+]) {
+  test(`director trust actions explain the next step and open the chosen student @${viewport.name}`, async ({ page }) => {
+    await openPilot(page, { viewport, pageName: 'app', trustCenter: TRUST_CENTER, textSize: 'large' });
+    await expect(page.locator('.brand-idle-layer')).toBeHidden();
+    const trust = page.getByRole('complementary', { name: '課表正確度' });
+    await trust.locator('summary').first().press('Enter');
+    const stranded = trust.locator('article').filter({ hasText: TRUST_DECISIONS[0].title });
+    await expect(stranded.getByText(TRUST_DECISIONS[0].next_step, { exact: true })).toBeVisible({ timeout: 3000 });
+    await expect(trust.getByText('今天有 1 件需要優先處理。', { exact: true })).toBeVisible();
+    const dormant = trust.locator('article').filter({ hasText: TRUST_DECISIONS[2].title });
+    await expect(dormant.getByText(TRUST_DECISIONS[2].next_step, { exact: true })).toBeVisible();
+    await expect(dormant.getByRole('button', { name: '前往課程查找', exact: true })).toBeVisible();
+    const openList = stranded.getByText('打開名單處理', { exact: true });
+    await openList.press('Enter');
+    await expect(trust).toBeVisible();
+    await expect(stranded.getByRole('button', { name: TRUST_STUDENTS[0].student_name, exact: true })).toBeVisible();
+    const secondStudent = stranded.getByRole('button', { name: TRUST_STUDENTS[1].student_name, exact: true });
+    await expect(secondStudent).toBeVisible();
+    const bounds = await secondStudent.boundingBox();
+    expect(bounds.height).toBeGreaterThanOrEqual(44);
+    expect(bounds.x + bounds.width).toBeLessThanOrEqual(viewport.width);
+    expect(await trust.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
+    const { violations } = await new AxeBuilder({ page }).include('.director-workbench-v2__aside')
+      .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
+    expect(violations.map(({ id, nodes }) => [id, nodes.map(node => node.target)])).toEqual([]);
+    fs.mkdirSync(shotDir, { recursive: true });
+    await trust.screenshot({ path: path.join(shotDir, `trust-actions-${viewport.name}.png`) });
+    await secondStudent.click();
+    await expect(page.locator('#course-filter-student')).toHaveValue(TRUST_STUDENTS[1].student_name);
+  });
+}
+
+test('director can open overlap review with or without choosing a student', async ({ page }) => {
+  await openPilot(page, { viewport: VIEWPORTS[0], pageName: 'app', trustCenter: TRUST_CENTER });
+  await expect(page.locator('.brand-idle-layer')).toBeHidden();
+  const trust = page.getByRole('complementary', { name: '課表正確度' });
+  const overlaps = trust.locator('article').filter({ hasText: TRUST_DECISIONS[1].title });
+  await trust.locator('summary').first().press('Enter');
+  await overlaps.getByText('查看學生名單', { exact: true }).press('Enter');
+  await overlaps.getByRole('button', { name: TRUST_STUDENTS[1].student_name, exact: true }).click();
+  await expect(page.getByRole('heading', { name: '重複課程審核', exact: true })).toBeVisible();
+  await expect(page.locator('.dsr-focus-banner')).toContainText(TRUST_STUDENTS[1].student_name);
+
+  await page.goto('/pilot-mount.html?page=app&mode=normal');
+  await trust.locator('summary').first().press('Enter');
+  await overlaps.getByRole('button', { name: '去審核重疊課', exact: true }).click();
+  await expect(page.getByRole('heading', { name: '重複課程審核', exact: true })).toBeVisible();
+  await expect(page.locator('.dsr-focus-banner')).toHaveCount(0);
+});
 
 for (const viewport of [VIEWPORTS[0], VIEWPORTS.at(-1)]) {
   test(`director separates operational shortcuts from on-demand analysis @${viewport.name}`, async ({ page }) => {
