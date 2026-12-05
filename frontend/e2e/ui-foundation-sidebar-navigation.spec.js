@@ -343,6 +343,26 @@ for (const { width, height } of [{ width: 390, height: 844 }, { width: 402, heig
       .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
       .analyze();
     expect(violations).toEqual([]);
+
+    const insights = page.locator('.teachers-insights-disclosure > summary');
+    await insights.click();
+    const chips = page.getByRole('group', { name: '快速篩選老師（可多選）' });
+    const teacherChip = chips.getByRole('button', { name: '歐陽子晴', exact: true });
+    await expect(teacherChip).toHaveAttribute('aria-pressed', 'false');
+    expect((await teacherChip.boundingBox()).height).toBeGreaterThanOrEqual(44);
+    await teacherChip.click();
+    await expect(teacherChip).toHaveAttribute('aria-pressed', 'true');
+    const otherTeacher = page.getByRole('heading', { name: '王育軒' });
+    await expect(otherTeacher).toHaveCount(0);
+    await expect(header.getByText('共 2 位 · 目前列表 1 位')).toBeVisible();
+    const summary = page.locator('[aria-label="老師狀態摘要"]');
+    await expect(summary.getByText('正式老師')).toBeVisible();
+    await expect(summary.locator('[data-slot="stat-item"]')).toHaveCount(3);
+    await chips.getByRole('button', { name: '全清除', exact: true }).click();
+    await expect(teacherChip).toHaveAttribute('aria-pressed', 'false');
+    await expect(otherTeacher).toBeVisible();
+    await insights.click();
+
     await subject.selectOption({ label: '英文' });
     await expect(header.getByText('共 2 位 · 目前列表 1 位')).toBeVisible();
     await expect(page.getByRole('heading', { name: '王育軒' })).toBeVisible();

@@ -54,27 +54,29 @@
         <span class="material-symbols-outlined" aria-hidden="true">expand_more</span>
       </summary>
       <div class="teachers-insights-disclosure__body">
-        <div v-if="teachers.length > 0" class="teacher-chips-row" role="group" aria-label="快速篩選老師（可多選）">
-          <span class="teacher-chips-label">老師</span>
-          <div class="teacher-chips-scroll">
-            <button
+        <div v-if="teachers.length > 0" class="tw:min-w-0 tw:rounded-xl tw:border tw:border-border tw:bg-background tw:p-3" role="group" aria-label="快速篩選老師（可多選）">
+          <div class="tw:mb-2 tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-2">
+            <span class="tw:text-tpl-caption tw:font-semibold">老師</span>
+            <Button v-if="selectedTeacherIds.length > 0" type="button" variant="ghost" :class="teacherCardAction" @click="selectedTeacherIds = []">全清除</Button>
+          </div>
+          <div class="tw:flex tw:max-h-48 tw:min-w-0 tw:flex-wrap tw:items-start tw:gap-2 tw:overflow-y-auto tw:p-1">
+            <Button
               v-for="t in chipTeacherOptions"
               :key="t.id"
               type="button"
+              :variant="selectedTeacherIdSet.has(String(t.id)) ? 'default' : 'outline'"
               :aria-pressed="selectedTeacherIdSet.has(String(t.id))"
-              :class="['teacher-chip', { active: selectedTeacherIdSet.has(String(t.id)) }]"
-              :style="selectedTeacherIdSet.has(String(t.id)) ? { background: teacherAvatarColor(t.id), borderColor: teacherAvatarColor(t.id), color: 'var(--ds-on-primary)' } : {}"
+              :class="teacherCardAction"
               @click="toggleTeacherChip(t.id)"
-            >{{ t.name }}</button>
+            >{{ t.name }}</Button>
           </div>
-          <button v-if="selectedTeacherIds.length > 0" type="button" class="teacher-chip-clear" @click="selectedTeacherIds = []">全清除</button>
         </div>
 
-        <div class="teacher-summary" aria-label="老師狀態摘要">
-          <AtMetric label="正式老師" :value="activeTeachersCount" accent="var(--ds-success)" />
-          <AtMetric label="待審核" :value="pendingCount" accent="var(--ds-primary)" />
-          <AtMetric label="停用" :value="suspendedCount" accent="var(--ds-ink-mute)" />
-        </div>
+        <StatStrip aria-label="老師狀態摘要" class="tw:md:grid-cols-3">
+          <StatItem label="正式老師" :value="activeTeachersCount" tone="success" />
+          <StatItem label="待審核" :value="pendingCount" tone="warning" />
+          <StatItem label="停用" :value="suspendedCount" class="tw:max-md:col-span-2" />
+        </StatStrip>
       </div>
     </details>
 
@@ -84,7 +86,9 @@
       :aria-labelledby="`teachers-tab-${tab}`"
       tabindex="0"
     >
-      <AtSkeleton v-if="shouldShowInitialListSkeleton(loading, teachers) && !teachersLoaded" rows="4" aria-label="老師資料載入中" />
+      <div v-if="initialTeachersLoading" role="status" aria-live="polite" aria-busy="true" aria-label="老師資料載入中" class="tw:grid tw:gap-2 tw:py-2">
+        <Skeleton v-for="row in 4" :key="row" aria-hidden="true" class="tw:h-4 tw:motion-reduce:animate-none" :class="[row === 4 ? 'tw:w-[70%]' : 'tw:w-full', { 'tw:invisible': !revealTeachersSkeleton }]" />
+      </div>
       <div v-else-if="!teachers.length && teachersLoadError" class="empty-state teachers-list-state teachers-list-state--error" role="alert">
         <strong>老師清單暫時無法載入</strong>
         <span>{{ teachersLoadError }}</span>
@@ -607,12 +611,12 @@ import {
 } from '../components/ui/alert-dialog';
 import { Button } from '../components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../components/ui/dialog';
-import { PageHeader, control } from '../components/ui/page';
-import AtMetric from '../components/design-system/AtMetric.vue';
-import AtSkeleton from '../components/design-system/AtSkeleton.vue';
+import { PageHeader, StatItem, StatStrip, control } from '../components/ui/page';
+import { Skeleton } from '../components/ui/skeleton';
 import AtTabs from '../components/design-system/AtTabs.vue';
 import { isCurrentListRequest, shouldShowInitialListSkeleton } from '../lib/listRefreshState.js';
 import { useToast } from '../composables/useToast';
+import { useDelayedLoading } from '../composables/useDelayedLoading';
 
 const API_BASE = (import.meta.env.VITE_API_BASE || '/api') + '/v1';
 const toast = useToast();
@@ -634,6 +638,8 @@ const teachersLoadError = ref('');
 const confirmedTeacherCampus = ref(null);
 const teacherRosterReady = computed(() => teachersLoaded.value && !loading.value && !teachersLoadError.value
   && confirmedTeacherCampus.value === props.branchId);
+const initialTeachersLoading = computed(() => shouldShowInitialListSkeleton(loading.value, teachers.value) && !teachersLoaded.value);
+const revealTeachersSkeleton = useDelayedLoading(initialTeachersLoading, { minVisible: 0 });
 const showAddModal = ref(false);
 const formSaving = ref(false);
 const formSubjectSelectionChanged = ref(false);
@@ -1927,75 +1933,6 @@ watch(showBulkModal, (opened) => {
 }
 
 
-.teacher-summary {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--ds-space-3);
-  margin-bottom: var(--ds-space-4);
-}
-
-.teacher-chips-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 14px;
-  padding: 8px 12px;
-  border: 1px solid var(--ds-hairline);
-  border-radius: 12px;
-  background: var(--ds-canvas-soft);
-  min-height: 40px;
-}
-.teacher-chips-label {
-  flex-shrink: 0;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--ds-ink-mute);
-}
-.teacher-chips-scroll {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  align-items: center;
-  min-width: 0;
-  max-height: 5.5rem;
-  overflow-y: auto;
-  padding: 2px 0;
-}
-.teacher-chip {
-  padding: 5px 12px;
-  border: 1px solid var(--ds-hairline);
-  border-radius: 999px;
-  font-size: 13px;
-  font-weight: 600;
-  line-height: 1.3;
-  color: var(--ds-ink);
-  background: var(--ds-canvas);
-  cursor: pointer;
-  transition: background 0.15s, border-color 0.15s, color 0.15s;
-}
-.teacher-chip:hover {
-  background: var(--ds-canvas-soft);
-  border-color: var(--ds-hairline);
-}
-.teacher-chip.active {
-  color: var(--ds-canvas);
-}
-.teacher-chip-clear {
-  flex-shrink: 0;
-  padding: 4px 10px;
-  border: 1px dashed var(--ds-hairline);
-  border-radius: 999px;
-  font-size: 12px;
-  color: var(--ds-ink-mute);
-  background: transparent;
-  cursor: pointer;
-  transition: color 0.15s, border-color 0.15s;
-}
-.teacher-chip-clear:hover {
-  color: var(--ds-danger);
-  border-color: var(--ds-danger);
-}
-
 .teacher-card-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
@@ -2236,12 +2173,12 @@ watch(showBulkModal, (opened) => {
   display: grid;
   grid-template-columns: auto auto minmax(0, 1fr) auto;
   align-items: center;
-  gap: 8px;
-  min-height: 44px;
-  padding: 0 13px;
+  gap: 4px 8px;
+  min-height: 48px;
+  padding: 8px 13px;
   color: var(--ds-ink-secondary);
-  font-size: 12px;
-  font-weight: 800;
+  font-size: var(--tpl-text-caption);
+  font-weight: 700;
   cursor: pointer;
   list-style: none;
 }
@@ -2251,10 +2188,17 @@ watch(showBulkModal, (opened) => {
 .teachers-insights-disclosure[open] summary > .material-symbols-outlined:last-child { transform: rotate(180deg); }
 .teachers-insights-disclosure summary:focus-visible { outline: 3px solid var(--ds-info-wash); outline-offset: 2px; border-radius: 5px; }
 .teachers-insights-disclosure__title { color: var(--ds-ink); }
-.teachers-insights-disclosure__hint { overflow: hidden; color: var(--ds-ink-mute); font-size: 11px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.teachers-insights-disclosure__hint { color: var(--ds-ink-mute); font-weight: 500; }
 .teachers-insights-disclosure__body { display: grid; gap: 12px; padding: 0 13px 13px; }
-.teachers-insights-disclosure .teacher-chips-row { margin: 0; }
-.teachers-insights-disclosure .teacher-summary { margin: 0; }
+
+@media (max-width: 639px) {
+  .teachers-insights-disclosure summary { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .teachers-insights-disclosure__hint { grid-column: 2; }
+  .teachers-insights-disclosure summary > .material-symbols-outlined:last-child {
+    grid-column: 3;
+    grid-row: 1 / span 2;
+  }
+}
 
 .bulk-result-actions {
   display: flex;
@@ -2544,10 +2488,6 @@ watch(showBulkModal, (opened) => {
 }
 
 @media (max-width: 960px) {
-  .teacher-summary {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
   .action-group {
     min-width: 220px;
   }
