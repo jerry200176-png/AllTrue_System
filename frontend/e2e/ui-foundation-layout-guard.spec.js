@@ -967,7 +967,7 @@ const PAGES = [
       await page.locator('.course-block').first().press('Enter');
       await page.getByRole('dialog', { name: '單堂檢視', exact: true }).getByRole('button', { name: /請假/ }).press('Enter');
       await expect(page.getByRole('dialog', { name: '請假登記' })).toBeVisible();
-      await page.waitForTimeout(400); // open animation
+      await waitForDialogMotion(page);
     },
     extra: {
       run: () => {
