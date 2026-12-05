@@ -4,6 +4,7 @@
 # 2026-11-17: 20 routes used only on director pages moved to role:director (rooms, schedules, substitutes, packages, learning-record delete and comment).
 # add-session stays teacher-writable (MonthlyCalendarLeaveNoBackfillTest: a teacher adds a lesson).
 # To look at next: PATCH class-sessions/{id} (lesson ownership).
+DELETE api/v1/attendance/{id}
 DELETE api/v1/chat/messages/{messageId}
 DELETE api/v1/chat/threads/{threadId}
 DELETE api/v1/chat/threads/{threadId}/members/{userId}

@@ -115,7 +115,7 @@ class ApprovalSessionSyncService
             // since the void, so the row takes the lesson's current values (times, course, student, campus).
             $voided = StudentSignIn::where('ClassSessionID', $cs->id)->voided()->orderByDesc('id')->lockForUpdate()->first();
             if ($voided) {
-                $voided->update($fields + ['VoidedAt' => null, 'VoidedByUserID' => null, 'VoidReason' => null]);
+                $voided->fill($fields + ['VoidedAt' => null, 'VoidedByUserID' => null, 'VoidReason' => null])->stampRecordedAt()->save();
                 return $voided;
             }
 

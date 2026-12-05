@@ -758,6 +758,7 @@
                 <!-- 一般記錄，未進入編輯 -->
                 <template v-else-if="!record._editing">
                   <Button type="button" variant="outline" :class="control.row" :data-edit-status="record.id" @click="toggleRecordEditor(record, true, $event.currentTarget)">修改</Button>
+                  <Button v-if="record.can_undo_own" type="button" variant="outline" :class="control.row" :disabled="undoingOwn.has(record.id)" data-testid="undo-own-mark" @click="undoOwnMark(record)">{{ undoingOwn.has(record.id) ? '復原中…' : '按錯了，復原' }}</Button>
                   <Button
                     v-if="isDirectorOrAdmin"
                     variant="outline" :class="control.row"
@@ -1314,6 +1315,29 @@ async function confirmDelete() {
     showAttToast('刪除失敗：網路錯誤', 'error');
   } finally {
     deleteDialog.loading = false;
+  }
+}
+
+// Teacher takes back a mark they just made (the server decides who may: record.can_undo_own).
+const undoingOwn = ref(new Set());
+async function undoOwnMark(record) {
+  if (undoingOwn.value.has(record.id) || !confirm(`復原 ${record.person_name || ''} 的這筆點名？這堂會回到「還沒點名」。`)) return;
+  undoingOwn.value = new Set(undoingOwn.value).add(record.id);
+  try {
+    const token = await getToken();
+    const res = await fetch(`/api/v1/attendance/${record.id}`, {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({}),
+    });
+    const json = await res.json().catch(() => ({}));
+    if (res.ok) showAttToast('已復原，這堂回到還沒點名', 'success');
+    else showAttToast('復原失敗：' + httpFailureMessage(res.status, json), 'error');
+    await Promise.all([fetchPendingSessions(), fetchRecords()]);
+  } catch {
+    showAttToast('復原失敗：網路錯誤', 'error');
+  } finally {
+    const next = new Set(undoingOwn.value); next.delete(record.id); undoingOwn.value = next;
   }
 }
 

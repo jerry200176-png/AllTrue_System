@@ -782,7 +782,7 @@ Route::prefix('v1')->group(function () {
         Route::post('attendance', [AttendanceController::class, 'store']);
         Route::post('attendance/batch-mark', [AttendanceController::class, 'batchMark']);
         Route::patch('attendance/{id}', [AttendanceController::class, 'update'])->middleware('role:director,super_admin')->whereNumber('id');
-        Route::delete('attendance/{id}', [AttendanceController::class, 'destroy'])->middleware('role:director,super_admin')->whereNumber('id');
+        Route::delete('attendance/{id}', [AttendanceController::class, 'destroy'])->middleware('role:teacher,director,super_admin')->whereNumber('id'); // teacher: own mark, within AttendanceController::OWN_UNDO_MINUTES
         Route::post('attendance/{id}/convert-to-attended', [AttendanceController::class, 'convertToAttended'])->middleware('role:director,super_admin')->whereNumber('id');
 
         // ── Teacher Attendance (teacher-attendance-v1) ────────────────────

@@ -34,6 +34,23 @@ class AttendanceController extends Controller
     {
     }
 
+    /** Minutes a teacher has to take back their own attendance mark; later corrections go through a director. */
+    public const OWN_UNDO_MINUTES = 10;
+
+    /** @param object $signin a StudentSingIn row (model or query row) */
+    public static function teacherMayUndo(object $signin, int $userId): bool
+    {
+        return $userId > 0
+            && (int) ($signin->RecordedByUserID ?? 0) === $userId
+            && empty($signin->VoidedAt)
+            // Only the marks the void flow returns to 還沒點名. A leave also moves the course end date (取消請假, director);
+            // trial / tutoring / duty lessons keep their own lesson status after a void.
+            && in_array($signin->Status ?? '', ['present', 'late', 'absent'], true)
+            // RecordedAt is written once on insert; MDT moves on every later edit and would reopen the window.
+            && ! empty($signin->RecordedAt)
+            && Carbon::parse($signin->RecordedAt)->gte(now()->subMinutes(self::OWN_UNDO_MINUTES));
+    }
+
     public function index(Request $request)
     {
         $query = DB::table('StudentSingIn as si')
@@ -83,8 +100,10 @@ class AttendanceController extends Controller
         // sign-in time) instead of the student's current CampusID. This ensures
         // records stay with the correct branch even after a student transfers.
         if ($selectedCampusId !== null) {
-            $query->where(function ($q) use ($selectedCampusId) {
+            $query->where(function ($q) use ($selectedCampusId, $role) {
                 $q->where('si.CampusID', $selectedCampusId)
+                  // Same rule as store(): a teacher's lesson belongs to where it is taught (rows are already their own).
+                  ->when($role === 'teacher', fn ($t) => $t->orWhere('sc.teaching_campus_id', $selectedCampusId))
                   ->orWhere(function ($q2) use ($selectedCampusId) {
                       // Fallback for legacy records that don't have CampusID set
                       $q2->whereNull('si.CampusID')
@@ -92,8 +111,9 @@ class AttendanceController extends Controller
                   });
             });
         } elseif (!empty($campusIds)) {
-            $query->where(function ($q) use ($campusIds) {
+            $query->where(function ($q) use ($campusIds, $role) {
                 $q->whereIn('si.CampusID', $campusIds)
+                  ->when($role === 'teacher', fn ($t) => $t->orWhereIn('sc.teaching_campus_id', $campusIds))
                   ->orWhere(function ($q2) use ($campusIds) {
                       // Fallback for legacy records that don't have CampusID set
                       $q2->whereNull('si.CampusID')
@@ -234,7 +254,8 @@ class AttendanceController extends Controller
             'excused' => '請假',
         ];
 
-        $records->getCollection()->transform(function ($row) use ($statusLabelMap) {
+        $viewerUserId = $role === 'teacher' ? (int) ($request->attributes->get('auth_user')->id ?? 0) : 0;
+        $records->getCollection()->transform(function ($row) use ($statusLabelMap, $viewerUserId) {
             $personType = strtolower((string) ($row->PersonType ?? 'student'));
             $isTeacher = $personType === 'teacher';
             $personName = $isTeacher
@@ -253,6 +274,7 @@ class AttendanceController extends Controller
             $row->recorded_by_name = $row->recorded_by_name ?? '';
             $row->recorded_at = $row->MDT ?? null;
             $row->record_source = !empty($row->RecordedByUserID) ? 'manual' : 'automated';
+            $row->can_undo_own = $viewerUserId > 0 && ! $row->retro_leave_without_sign_in && self::teacherMayUndo($row, $viewerUserId);
             $row->class_type = $row->class_type ?? '';
             return $row;
         });
@@ -1053,24 +1075,32 @@ class AttendanceController extends Controller
      */
     public function destroy(Request $request, int $id)
     {
-        $request->validate([
-            'void_reason' => 'required|string|min:2|max:500',
-        ]);
-
         $role      = $request->attributes->get('auth_role');
         $campusIds = $request->attributes->get('auth_campus_ids', []);
         $authUser  = $request->attributes->get('auth_user');
-        $voidReason = $request->input('void_reason');
+        // A teacher may only take back a mark they just made themselves (Founder 2026-12-04: 老師常按錯).
+        $ownUndo = $role === 'teacher';
+        $request->validate([
+            'void_reason' => ($ownUndo ? 'nullable' : 'required') . '|string|min:2|max:500',
+        ]);
+        $voidReason = $request->input('void_reason') ?: '老師按錯，自行復原';
 
         $signin = StudentSignIn::whereNull('VoidedAt')->find($id);
         if (! $signin) {
             return response()->json(['message' => '記錄不存在或已刪除'], 404);
         }
+        if ($ownUndo && ! self::teacherMayUndo($signin, (int) ($authUser->id ?? 0))) {
+            return response()->json(['message' => '只能復原自己在 ' . self::OWN_UNDO_MINUTES . ' 分鐘內點的名；超過時間請洽主任。', 'code' => 'own_undo_expired'], 403);
+        }
 
         // 分校隔離
         if ($role !== 'super_admin' && ! empty($campusIds)) {
             $campusId = $signin->CampusID;
-            if (! $campusId || ! in_array($campusId, $campusIds, true)) {
+            // Own undo follows store(): a teacher's lesson belongs to the campus where it is taught.
+            $teachingCampus = $ownUndo && $signin->StudentClassID
+                ? StudentClass::whereKey($signin->StudentClassID)->value('teaching_campus_id') : null;
+            if ((! $campusId || ! in_array($campusId, $campusIds, true))
+                && ! ($teachingCampus && in_array((int) $teachingCampus, array_map('intval', $campusIds), true))) {
                 return response()->json(['message' => 'Forbidden'], 403);
             }
         }
@@ -1079,7 +1109,7 @@ class AttendanceController extends Controller
         $classSessionReverted  = false;
 
         try {
-            $voided = DB::transaction(function () use ($signin, $authUser, $voidReason, &$sessionReversed, &$classSessionReverted) {
+            $voided = DB::transaction(function () use ($signin, $authUser, $voidReason, $ownUndo, &$sessionReversed, &$classSessionReverted) {
                 $sessionReversed = false;
                 $classSessionReverted = false;
                 $course = $signin->StudentClassID
@@ -1093,6 +1123,12 @@ class AttendanceController extends Controller
                     ->where('CampusID', $signin->CampusID)->whereNull('VoidedAt')->lockForUpdate()->first();
                 if (!$signin) {
                     return false;
+                }
+                // An approved evaluation already counts for payroll; a teacher may not take that lesson back. Read under
+                // lock, after the course and lesson locks, so an approval landing meanwhile is seen.
+                if ($ownUndo && $signin->ClassSessionID && LearningRecord::where('ClassSessionID', $signin->ClassSessionID)
+                    ->active()->lockForUpdate()->get()->contains('Status', 'approved')) {
+                    return 'evaluation_approved';
                 }
                 // ① Soft-delete
                 $signin->VoidedAt        = now();
@@ -1157,16 +1193,24 @@ class AttendanceController extends Controller
                     $stillSignedIn = StudentSignIn::where('ClassSessionID', $signin->ClassSessionID)->whereNull('VoidedAt')->exists();
                     if ($session && (in_array($session->Status, ['attended', 'late', 'absent'], true)
                         || ($session->Status === 'completed' && $sessionReversed && ! $stillSignedIn))) {
-                        if ($session->Status === 'completed') {
-                            // Same cleanup as ClassSessionController::voidAttendanceArtifacts (attended-like -> scheduled): the
-                            // lesson did not happen, so its live evaluation (pending or approved) must not reach payroll.
-                            LearningRecord::where('ClassSessionID', $session->id)->active()->get()->each(function ($lr) use ($authUser) {
-                                $lr->VoidedAt = now();
-                                $lr->VoidedByUserID = $authUser?->id;
-                                $lr->VoidReason = LearningRecordResurrectionPolicy::VOID_REASON_STATUS_ADJUST; // system reason, so re-marking restores it
-                                $lr->save();
-                            });
-                        }
+                        // Same cleanup as ClassSessionController::voidAttendanceArtifacts (attended-like -> scheduled): the
+                        // lesson goes back to not-marked, so its live evaluation (pending or approved) must not stay
+                        // approvable or reach payroll. Marking the lesson again restores it.
+                        LearningRecord::where('ClassSessionID', $session->id)->active()->get()->each(function ($lr) use ($authUser) {
+                            if ($lr->Status === 'approved') {
+                                // Same rollback as LearningRecordController (delete of an approved record): re-marking restores
+                                // the evaluation as pending and a new approval awards and counts it again.
+                                app(\App\Services\UserEngagementXpAwardService::class)->revokeLearningRecordApproved((int) $lr->id);
+                                // System-created approved rows (auto-approval / back-fill) never added to the count.
+                                if ($lr->TeacherID && ! \App\Support\LearningRecordMutableOwnership::isSystemFillContent((string) $lr->Content)) {
+                                    \App\Models\User::where('id', $lr->TeacherID)->where('TeachingSessionCount', '>', 0)->decrement('TeachingSessionCount');
+                                }
+                            }
+                            $lr->VoidedAt = now();
+                            $lr->VoidedByUserID = $authUser?->id;
+                            $lr->VoidReason = LearningRecordResurrectionPolicy::VOID_REASON_STATUS_ADJUST; // system reason, so re-marking restores it
+                            $lr->save();
+                        });
                         $revertedCompleted = $session->Status === 'completed';
                         $session->Status = 'scheduled';
                         $session->save();
@@ -1184,6 +1228,9 @@ class AttendanceController extends Controller
             }, DeadlockRetry::ATTEMPTS);
             if ($voided === false) {
                 return response()->json(['message' => '這筆點名已變更，請重新整理後確認。'], 409);
+            }
+            if ($voided === 'evaluation_approved') {
+                return response()->json(['message' => '這堂的評量已審核通過，請洽主任處理。', 'code' => 'own_undo_evaluation_approved'], 403);
             }
         } catch (\Throwable $e) {
             Log::error('[attendance-void] transaction failed', ['id' => $id, 'error' => $e->getMessage()]);

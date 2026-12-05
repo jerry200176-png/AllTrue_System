@@ -55,6 +55,7 @@
 @source "./components/tuition/BillingGuide.vue";
 @source "./components/tuition/ContractCard.vue";
 @source "./components/tuition/MonthlyRosterPanel.vue";
+@source "./components/tuition/RefundDialog.vue";
 @source "./pages/TeacherEligibilityPage.vue";
 @source "./components/CurriculumTemplatesPanel.vue";
 @source "./components/ParentTelegramBind.vue";
