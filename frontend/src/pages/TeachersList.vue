@@ -242,38 +242,38 @@
         <form id="teacher-editor-form" class="tw:min-h-0 tw:min-w-0 tw:overflow-y-auto tw:px-5 tw:pb-4" @submit.prevent="submitForm">
           <fieldset :disabled="formSaving" class="tw:m-0 tw:min-w-0 tw:border-0 tw:p-0">
             <div class="form-group">
-              <label for="teacher-editor-account">登入帳號</label>
-              <input id="teacher-editor-account" v-model="form.account" type="text" :placeholder="isEditing ? '請輸入登入帳號' : '例如：teacher001'" />
+              <label class="tw:text-tpl-caption" for="teacher-editor-account">登入帳號</label>
+              <input class="tw:text-tpl-body" id="teacher-editor-account" v-model="form.account" type="text" :placeholder="isEditing ? '請輸入登入帳號' : '例如：teacher001'" />
             </div>
 
             <div v-if="!isEditing" class="form-group">
-              <label for="teacher-editor-password">密碼</label>
-              <input id="teacher-editor-password" v-model="form.password" type="text" placeholder="至少 8 個字元" />
+              <label class="tw:text-tpl-caption" for="teacher-editor-password">密碼</label>
+              <input class="tw:text-tpl-body" id="teacher-editor-password" v-model="form.password" type="text" placeholder="至少 8 個字元" />
             </div>
 
             <div class="form-group">
-              <label for="teacher-editor-name">姓名</label>
-              <input id="teacher-editor-name" v-model="form.username" />
+              <label class="tw:text-tpl-caption" for="teacher-editor-name">姓名</label>
+              <input class="tw:text-tpl-body" id="teacher-editor-name" v-model="form.username" />
             </div>
 
             <div class="form-group">
-              <label for="teacher-editor-phone">電話</label>
-              <input id="teacher-editor-phone" v-model="form.phone" type="text" placeholder="選填" />
+              <label class="tw:text-tpl-caption" for="teacher-editor-phone">電話</label>
+              <input class="tw:text-tpl-body" id="teacher-editor-phone" v-model="form.phone" type="text" placeholder="選填" />
             </div>
             <div class="form-group">
-              <label for="teacher-editor-line">Line ID</label>
-              <input id="teacher-editor-line" v-model="form.line_id" type="text" placeholder="選填" />
+              <label class="tw:text-tpl-caption" for="teacher-editor-line">Line ID</label>
+              <input class="tw:text-tpl-body" id="teacher-editor-line" v-model="form.line_id" type="text" placeholder="選填" />
             </div>
             <div class="form-group">
-              <label for="teacher-editor-campus">主分校</label>
-              <select id="teacher-editor-campus" v-model="form.branch_id">
+              <label class="tw:text-tpl-caption" for="teacher-editor-campus">主分校</label>
+              <select class="tw:text-tpl-body" id="teacher-editor-campus" v-model="form.branch_id">
                  <option v-for="b in formBranchOptions" :key="b.id" :value="b.id">{{ b.name }}</option>
               </select>
             </div>
 
             <div class="form-group">
-               <label>跨校支援 (Multi-Branch Access)</label>
-               <p class="hint">可勾選「除主分校以外」的其他分校，主分校不需重複勾選。</p>
+               <label class="tw:text-tpl-caption">跨校支援 (Multi-Branch Access)</label>
+               <p class="hint tw:text-tpl-caption">可勾選「除主分校以外」的其他分校，主分校不需重複勾選。</p>
                <div class="branch-chip-group">
                  <label
                    v-for="b in formBranchOptions"
@@ -288,12 +288,13 @@
             </div>
 
             <div class="form-group">
-              <label>RFID 卡片（依分校）</label>
-              <p class="hint">老師所屬的每一間分校可分別綁定不同卡片：請到該分校刷卡後，點該列的「讀取暫存」。</p>
+              <label class="tw:text-tpl-caption">RFID 卡片（依分校）</label>
+              <p class="hint tw:text-tpl-caption">老師所屬的每一間分校可分別綁定不同卡片：請到該分校刷卡後，點該列的「讀取暫存」。</p>
               <div v-for="bid in formTeacherCampusIds" :key="'form-rfid-' + bid" class="rfid-branch-block">
                 <div class="rfid-branch-title">{{ getBranchName(bid).split('(')[0].trim() }}</div>
                 <div class="rfid-bind-row">
                   <input
+                    class="tw:text-tpl-body"
                     v-model="form.rfid_by_branch[String(bid)]"
                     :aria-label="`${getBranchName(bid).split('(')[0].trim()} RFID 卡片`"
                     readonly
@@ -311,11 +312,11 @@
                   >解除綁定</button>
                 </div>
               </div>
-              <p v-if="formTeacherCampusIds.length === 0" class="hint">請先選擇主分校（必要時加選跨校支援）。</p>
+              <p v-if="formTeacherCampusIds.length === 0" class="hint tw:text-tpl-caption">請先選擇主分校（必要時加選跨校支援）。</p>
             </div>
 
             <div class="form-group">
-              <label>可授課科目</label>
+              <label class="tw:text-tpl-caption">可授課科目</label>
               <div class="branch-chip-group">
                 <label
                   v-for="s in subjects"
@@ -327,12 +328,12 @@
                   {{ s.name }}
                 </label>
               </div>
-              <p v-if="subjects.length === 0" class="hint">目前沒有可選科目，請先確認科目資料已建立。</p>
+              <p v-if="subjects.length === 0" class="hint tw:text-tpl-caption">目前沒有可選科目，請先確認科目資料已建立。</p>
             </div>
 
             <div v-if="selectedSubjectsForForm.length > 0" class="form-group">
-              <label>授課學段（依科目勾選國小／國中／高中）</label>
-              <p class="hint">與「帳號設定」內邏輯相同；影響排課／入班時的學段檢核（<code>teacher_subject_levels</code>）。</p>
+              <label class="tw:text-tpl-caption">授課學段（依科目勾選國小／國中／高中）</label>
+              <p class="hint tw:text-tpl-caption">與「帳號設定」內邏輯相同；影響排課／入班時的學段檢核（<code>teacher_subject_levels</code>）。</p>
               <div class="scope-table-wrap">
                 <table class="scope-table">
                   <thead>
@@ -361,16 +362,16 @@
             </div>
 
             <div class="form-group">
-              <label for="teacher-editor-employment">聘用類型</label>
-              <select id="teacher-editor-employment" v-model="form.employment_type">
+              <label class="tw:text-tpl-caption" for="teacher-editor-employment">聘用類型</label>
+              <select class="tw:text-tpl-body" id="teacher-editor-employment" v-model="form.employment_type">
                 <option value="full_time">正職</option>
                 <option value="part_time">兼職</option>
               </select>
             </div>
 
             <div class="form-group">
-              <label for="teacher-editor-status">狀態</label>
-              <select id="teacher-editor-status" v-model="form.status">
+              <label class="tw:text-tpl-caption" for="teacher-editor-status">狀態</label>
+              <select class="tw:text-tpl-body" id="teacher-editor-status" v-model="form.status">
                   <option value="active">在職</option>
                   <option value="pending">待審核</option>
                   <option value="suspended">停用</option>
@@ -2224,9 +2225,7 @@ button.small.danger {
 .form-group textarea { width: 100%; padding: 8px; border: 1px solid var(--ds-hairline); border-radius: 4px; resize: vertical; font-family: monospace; }
 .checkbox-group { display: flex; flex-wrap: wrap; gap: 8px; }
 .teacher-editor .form-group input:not([type='checkbox']),
-.teacher-editor .form-group select { min-height: 44px; font-size: var(--tpl-text-body); }
-.teacher-editor .form-group > label,
-.teacher-editor .form-group .hint { font-size: var(--tpl-text-caption); }
+.teacher-editor .form-group select { min-height: 44px; }
 .teacher-editor .branch-chip { display: flex; min-height: 44px; }
 .teacher-editor .branch-chip:focus-within { outline: 2px solid var(--ds-focus-ring); outline-offset: 2px; }
 .teacher-editor .rfid-bind-row { flex-wrap: wrap; }

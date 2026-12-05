@@ -354,6 +354,9 @@ for (const { width, height } of [{ width: 390, height: 844 }, { width: 402, heig
     const editor = page.getByRole('dialog', { name: '編輯老師', exact: true });
     const account = editor.getByLabel('登入帳號');
     await expect(account).toBeFocused();
+    await expect(account).toHaveCSS('font-size', '19px');
+    await expect(editor.getByText('登入帳號', { exact: true })).toHaveCSS('font-size', '17px');
+    await expect(editor.getByLabel('內湖分校 RFID 卡片')).toHaveCSS('font-size', '19px');
     await page.setViewportSize({ width, height: 560 });
     const name = editor.getByRole('textbox', { name: '姓名', exact: true });
     await name.fill('歐陽子安');
