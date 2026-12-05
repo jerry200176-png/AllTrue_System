@@ -202,4 +202,69 @@ for (const { width, height } of [{ width: 390, height: 844 }, { width: 402, heig
     }
     await expect(page.getByRole('heading', { name: '教室管理' })).toBeVisible();
   });
+
+  test(`uses teacher management search and both create entry points in portrait @${width}`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
+    const teachers = [
+      { id: 501, username: '歐陽子晴', account: 'synthetic.teacher-a', status: 'active', branch_id: 1, subject_ids: [1] },
+      { id: 502, username: '王育軒', account: 'synthetic.teacher-b', status: 'active', branch_id: 1, subject_ids: [2] },
+    ];
+    const requests = [];
+    const mutations = [];
+    await page.route('**/api/v1/**', route => {
+      const request = route.request();
+      const url = new URL(request.url());
+      if (request.method() === 'POST' && url.pathname.endsWith('/engagement/ranks-for')) {
+        const { user_ids } = request.postDataJSON();
+        expect(user_ids.every(id => teachers.some(teacher => teacher.id === id))).toBe(true);
+        return route.fulfill({ json: { ranks: [] } });
+      }
+      if (request.method() !== 'GET') {
+        mutations.push([request.method(), url.pathname]);
+        return route.fulfill({ status: 405, json: {} });
+      }
+      if (url.pathname.endsWith('/teachers')) {
+        const query = url.searchParams.get('q');
+        requests.push([url.searchParams.get('branch_id'), query]);
+        return route.fulfill({ json: teachers.filter(teacher => !query || teacher.username.includes(query)) });
+      }
+      if (url.pathname.endsWith('/subjects')) return route.fulfill({ json: [{ id: 1, name: '數學' }, { id: 2, name: '英文' }] });
+      if (url.pathname.endsWith('/branches')) return route.fulfill({ json: [{ id: 1, name: '內湖分校' }] });
+      return route.fulfill({ json: { data: [] } });
+    });
+    await page.goto('/pilot-mount.html?page=teachers');
+    const header = page.locator('[data-guide="teachers-header"]');
+    await expect(header.getByRole('heading', { name: '老師管理' })).toBeVisible();
+    await expect(header.getByText('共 2 位 · 目前列表 2 位')).toBeVisible();
+    const filters = page.getByRole('group', { name: '老師篩選' });
+    const search = filters.getByRole('searchbox', { name: '搜尋（姓名／電話）' });
+    const subject = filters.getByRole('combobox', { name: '依科目篩選' });
+    await expect(search).toHaveCSS('font-size', '19px');
+    await expect(subject).toHaveCSS('font-size', '19px');
+    await subject.selectOption({ label: '英文' });
+    await expect(header.getByText('共 2 位 · 目前列表 1 位')).toBeVisible();
+    await expect(page.getByRole('heading', { name: '王育軒' })).toBeVisible();
+    await subject.selectOption({ label: '全部' });
+    await search.fill('歐陽');
+    await expect(header.getByText('共 1 位 · 目前列表 1 位')).toBeVisible();
+    await expect(page.getByRole('heading', { name: '歐陽子晴' })).toBeVisible();
+    expect(requests).toEqual([['1', null], ['1', '歐陽']]);
+
+    const buttonBounds = await header.getByRole('button').evaluateAll(buttons => buttons.map(button => button.getBoundingClientRect().height));
+    expect(buttonBounds).toHaveLength(2);
+    expect(buttonBounds.every(height => height >= 44)).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth === document.documentElement.clientWidth)).toBe(true);
+    await header.getByRole('button', { name: '新增老師', exact: true }).click();
+    const addDialog = page.getByRole('dialog', { name: '新增老師', exact: true });
+    await expect(addDialog).toBeVisible();
+    await addDialog.getByRole('button', { name: '取消' }).click();
+    await expect(addDialog).toHaveCount(0);
+    await header.getByRole('button', { name: '批次新增老師' }).click();
+    const bulkDialog = page.getByRole('dialog', { name: '批次新增老師' });
+    await expect(bulkDialog).toBeVisible();
+    await bulkDialog.getByRole('button', { name: '關閉' }).click();
+    await expect(bulkDialog).toHaveCount(0);
+    expect(mutations).toEqual([]);
+  });
 }
