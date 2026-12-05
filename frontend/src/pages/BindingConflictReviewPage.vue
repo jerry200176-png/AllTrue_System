@@ -1,19 +1,18 @@
 <template>
-  <div class="bcrp-page tw:mx-auto tw:flex tw:max-w-5xl tw:flex-col tw:gap-4 tw:px-[calc(var(--ds-space-4)-10px)] tw:pb-24 tw:text-foreground tw:md:px-0 tw:md:pb-0" data-testid="binding-conflicts-page">
-    <header class="tw:pb-2">
-      <div class="tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-x-4 tw:gap-y-2">
-        <h2 class="tw:flex tw:items-center tw:gap-2 tw:text-tpl-page tw:font-bold tw:tracking-tight">
-          <ShieldAlert class="tw:size-6 tw:shrink-0 tw:text-tpl-secondary" :stroke-width="2" aria-hidden="true" />
-          衝突審查
-        </h2>
-        <Button ref="refreshButton" variant="outline" :class="rowButton" @click="refresh">
-          <RefreshCw class="tw:size-4" :stroke-width="2" aria-hidden="true" />
-          重新整理
-        </Button>
-      </div>
-      <p class="tw:mt-2 tw:text-tpl-body tw:text-tpl-secondary tw:text-pretty">同一學生綁定多個 LINE 帳號時在此審查，保留正確的那一側。</p>
-      <p class="tw:mt-1 tw:text-tpl-body tw:text-tpl-secondary" data-testid="binding-conflicts-count">待審衝突 <strong class="tw:text-foreground tw:tabular-nums">{{ conflicts.length }}</strong> 筆</p>
-    </header>
+  <div class="bcrp-page tw:min-w-0" :class="pageShell" data-testid="binding-conflicts-page">
+    <div>
+      <PageHeader title="衝突審查" context="同一學生綁定多個 LINE 帳號時在此審查，保留正確的那一側。">
+        <template #actions>
+          <Button ref="refreshButton" type="button" variant="outline" :class="control.page" @click="refresh">
+            <RefreshCw class="tw:size-4" :stroke-width="2" aria-hidden="true" />
+            重新整理
+          </Button>
+        </template>
+      </PageHeader>
+      <p class="tw:mt-2 tw:text-tpl-body tw:text-tpl-secondary" data-testid="binding-conflicts-count">
+        待審衝突 <strong class="tw:text-foreground tw:tabular-nums">{{ conflicts.length }}</strong> 筆
+      </p>
+    </div>
 
     <div role="group" aria-label="衝突篩選" class="tw:flex tw:flex-col tw:gap-2 tw:sm:max-w-xs">
       <Label for="bcrp-campus" class="tw:text-tpl-body tw:font-semibold">分校</Label>
@@ -48,11 +47,11 @@
             <TableCaption class="tw:sr-only">待審綁定衝突清單</TableCaption>
             <TableHeader>
               <TableRow class="tw:hover:bg-transparent">
-                <TableHead scope="col" :class="headCell">學生</TableHead>
-                <TableHead scope="col" :class="headCell">兩方 LINE ID</TableHead>
-                <TableHead scope="col" :class="headCell">分校</TableHead>
-                <TableHead scope="col" :class="headCell">綁定時間</TableHead>
-                <TableHead scope="col" :class="headCell">操作</TableHead>
+                <TableHead scope="col" :class="dataTable.head">學生</TableHead>
+                <TableHead scope="col" :class="dataTable.head">兩方 LINE ID</TableHead>
+                <TableHead scope="col" :class="dataTable.head">分校</TableHead>
+                <TableHead scope="col" :class="dataTable.head">綁定時間</TableHead>
+                <TableHead scope="col" :class="dataTable.head">操作</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -127,12 +126,13 @@
 
 <script setup>
 import { ref, reactive, computed, nextTick, onMounted, watch } from 'vue';
-import { CircleCheck, RefreshCw, ShieldAlert } from 'lucide-vue-next';
+import { CircleCheck, RefreshCw } from 'lucide-vue-next';
 import { ConfirmDialog } from '@/components/app-overlay';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Label } from '@/components/ui/label';
+import { control, dataTable, pageShell, PageHeader } from '@/components/ui/page';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { branches, getBranchName } from '../lib/useBranches';
@@ -173,7 +173,6 @@ const activeCampusId = computed(() => {
 const scopeKey = computed(() => JSON.stringify([props.branchId, props.userRole, activeCampusId.value]));
 
 // Presentation only. Table heads override the global `th` rule; row buttons are 48px tall.
-const headCell = 'tw:h-12 tw:px-4 tw:font-semibold tw:normal-case tw:text-tpl-secondary';
 const rowButton = 'tw:h-12 tw:px-4 tw:text-[length:var(--tpl-text-body)] tw:font-semibold tw:shadow-none';
 const lineChip = 'bcrp-line-chip tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-2 tw:rounded-lg tw:border tw:border-border tw:bg-secondary tw:px-3 tw:py-2';
 const resolveReason = 'tw:mt-2 tw:text-tpl-caption tw:font-semibold tw:text-destructive tw:[overflow-wrap:anywhere]';

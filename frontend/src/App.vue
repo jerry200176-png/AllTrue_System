@@ -604,7 +604,9 @@
       <main v-if="!isPasswordChangeLocked && directorBranchReady && active === 'binding-management'">
         <BindingManagementPage :branch-id="currentBranch" :user-role="role" :initial-student-name="bindingMgmtFocusStudentName" @clear-initial-student="bindingMgmtFocusStudentName = ''" />
       </main>
-      <BindingConflictReviewPage v-if="!isPasswordChangeLocked && directorBranchReady && active === 'binding-conflicts'" :branch-id="currentBranch" :user-role="role" />
+      <main v-if="!isPasswordChangeLocked && directorBranchReady && active === 'binding-conflicts'">
+        <BindingConflictReviewPage :branch-id="currentBranch" :user-role="role" />
+      </main>
       <AnnouncementsPage v-if="!isPasswordChangeLocked && directorBranchReady && active === 'announcements'" :user-role="role" />
       <BindingHealthDashboard v-if="!isPasswordChangeLocked && directorBranchReady && active === 'binding-health'" :branch-id="currentBranch" :user-role="role" />
       <DirectorAccountsPage v-if="!isPasswordChangeLocked && role === 'super_admin' && active === 'director-accounts'" :token="session?.access_token ?? ''" />

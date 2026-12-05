@@ -1378,11 +1378,19 @@ const PAGES = [
   {
     key: 'binding-conflicts',
     url: '/pilot-mount.html?page=binding-conflicts&role=super_admin',
-    names: NAMES.slice(0, 8),
+    names: [...NAMES.slice(0, 7), NAMES.at(-1)],
+    allNames: true,
     rows: ['.bcrp-table tbody tr', '.bcrp-mobile-card'],
+    touch: ['.bcrp-page :is(button, select)'],
+    setup: async (page) => {
+      const main = page.getByRole('main');
+      await expect(main).toHaveCount(1);
+      await expect(main.getByRole('heading', { name: '衝突審查', exact: true })).toBeVisible();
+      await expect(main.getByRole('combobox', { name: '分校', exact: true })).toBeVisible();
+    },
     mock: async (page) => {
       const side = (id, c, m, d) => ({ id, campus_id: c, campus_name: c === 1 ? '內湖分校' : '大安分校', line_user_id_masked: m, bound_at: `2026-10-0${d}T12:00:00+08:00` });
-      const data = { conflicts: NAMES.slice(0, 8).map((n, i) => ({ id: i + 7, student_id: i + 7, student_name: n, campus_count: 2, bindings: [side(i * 2 + 11, 1, 'U1111111…aaaa', 1), side(i * 2 + 12, 2, 'U2222222…bbbb', 2)] })) };
+      const data = { conflicts: [...NAMES.slice(0, 7), NAMES.at(-1)].map((n, i) => ({ id: i + 7, student_id: i + 7, student_name: n, campus_count: 2, bindings: [side(i * 2 + 11, 1, 'U1111111…aaaa', 1), side(i * 2 + 12, 2, 'U2222222…bbbb', 2)] })) };
       await page.route('**/api/v1/**', (r) => json(r, new URL(r.request().url()).pathname === '/api/v1/bindings/conflicts' ? data : { data: [] }));
     },
   },
