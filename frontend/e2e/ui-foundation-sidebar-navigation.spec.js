@@ -63,6 +63,50 @@ test('director reaches 科目數統計 (報表與薪資 hub tab) through the acc
   await expect.poll(() => timelineRequests.length).toBeGreaterThan(0);
 });
 
+for (const { width, height } of [
+  { width: 375, height: 800 }, { width: 390, height: 844 },
+  { width: 402, height: 874 }, { width: 1536, height: 784 },
+]) {
+  for (const [size, font] of Object.entries({ standard: '17px', medium: '18px', large: '19px' })) {
+    test(`teacher management stays aligned in the app shell @${width} ${size}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await page.addInitScript(textSize => {
+        localStorage.setItem('alltrue_text_size', textSize);
+        sessionStorage.setItem('alltrue_brand_intro_seen_token', 'e2e-foundation-token');
+      }, size);
+      await mockDirectorNavigation(page);
+      await page.route('**/api/v1/teachers?**', route => route.fulfill({ json: [
+        { id: 501, username: '測試老師甲', account: 'synthetic.teacher-a', status: 'active', branch_id: 1 },
+      ] }));
+      await page.goto('/pilot-mount.html?page=app&app_page=teachers');
+
+      const main = page.getByRole('main');
+      await expect(main).toHaveCount(1);
+      const heading = main.locator('[data-guide="teachers-header"]');
+      await expect(heading.getByRole('heading', { level: 2, name: '老師管理' })).toBeVisible();
+      await expect(main.getByRole('heading', { name: '測試老師甲' })).toBeVisible();
+      await expect(page.locator('html')).toHaveAttribute('data-text-size', size);
+      const search = main.getByRole('searchbox', { name: '搜尋（姓名／電話）' });
+      const subject = main.getByRole('combobox', { name: '依科目篩選' });
+      await expect(search).toHaveCSS('font-size', font);
+      await expect(subject).toHaveCSS('font-size', font);
+      for (const control of [search, subject, ...await heading.getByRole('button').all()]) {
+        const bounds = await control.boundingBox();
+        expect(bounds?.width).toBeGreaterThanOrEqual(44);
+        expect(bounds?.height).toBeGreaterThanOrEqual(44);
+      }
+      const { x: headerX } = await heading.boundingBox();
+      const { x: cardX } = await main.locator('.teachers-card').boundingBox();
+      expect(Math.abs(headerX - cardX)).toBeLessThanOrEqual(1);
+      if (width < 640) {
+        const { x: shellX } = await page.locator('.main-content').boundingBox();
+        expect(Math.round(headerX - shellX)).toBe(16);
+      }
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 1);
+    });
+  }
+}
+
 for (const { width, height } of [{ width: 390, height: 844 }, { width: 402, height: 874 }]) {
   test(`keeps a delayed RFID read in the original teacher editor @${width}`, async ({ page }) => {
     await page.setViewportSize({ width, height });

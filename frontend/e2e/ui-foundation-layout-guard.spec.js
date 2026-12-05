@@ -570,41 +570,6 @@ const CURRICULUM_TEMPLATES = [
 
 const PAGES = [
   {
-    key: 'teacher-directory-header',
-    url: '/pilot-mount.html?page=app&app_page=teachers',
-    names: ['測試老師甲'],
-    allNames: true,
-    rows: ['[data-guide="teachers-header"], .teachers-card'],
-    touch: ['[data-guide="teachers-header"] button', '[data-guide="teachers-filters"] input, [data-guide="teachers-filters"] select'],
-    mock: async page => {
-      await page.addInitScript(() => sessionStorage.setItem('alltrue_brand_intro_seen_token', 'e2e-foundation-token'));
-      await installApiMocks(page, 'normal', 'teachers');
-      await page.route('**/api/v1/me', route => json(route, { id: 9001, role: 'director', name: '陳柏宇', campuses: [1] }));
-      await page.route('**/api/v1/me/pin/status', route => json(route, { verified: true, pin_set: true }));
-      await page.route('**/api/v1/campuses', route => json(route, [{ id: 1, name: '大安分校' }]));
-    },
-    setup: async page => {
-      const main = page.getByRole('main');
-      await expect(main).toHaveCount(1);
-      const header = main.locator('[data-guide="teachers-header"]');
-      await expect(header.getByRole('heading', { level: 2, name: '老師管理' })).toBeVisible();
-      const size = await page.locator('html').getAttribute('data-text-size');
-      const body = { standard: '17px', medium: '18px', large: '19px' }[size];
-      await expect(page.getByRole('searchbox', { name: '搜尋（姓名／電話）' })).toHaveCSS('font-size', body);
-      await expect(page.getByRole('combobox', { name: '依科目篩選' })).toHaveCSS('font-size', body);
-    },
-    extra: {
-      run: () => {
-        const header = document.querySelector('[data-guide="teachers-header"]')?.getBoundingClientRect();
-        const shell = document.querySelector('.main-content')?.getBoundingClientRect();
-        return header && shell ? Math.round(header.left - shell.left) : null;
-      },
-      assert: (gutter, vp) => {
-        if (vp.width <= 640) expect(gutter).toBe(16);
-      },
-    },
-  },
-  {
     key: 'director-trust-actions',
     url: '/pilot-mount.html?page=director&mode=dashboard',
     names: [TRUST_STUDENTS[0].student_name],
