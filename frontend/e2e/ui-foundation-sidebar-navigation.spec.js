@@ -182,7 +182,20 @@ for (const { width, height } of [{ width: 390, height: 844 }, { width: 402, heig
     await page.keyboard.press('Enter');
     await expect(announcements).toHaveAttribute('aria-current', 'page');
     await expect(page).toHaveURL(/app_page=announcements/);
-    await tabs.getByRole('button', { name: '教室', exact: true }).click();
+    for (const [name, route] of [
+      ['老師管理', 'teachers'],
+      ['科目', 'subject-settings'],
+      ['家長 LINE 通知', 'line-integration'],
+      ['家長 LINE 綁定', 'binding-management'],
+      ['綁定衝突審查', 'binding-conflicts'],
+      ['綁定健康度', 'binding-health'],
+      ['教室', 'classroom'],
+    ]) {
+      const button = tabs.getByRole('button', { name, exact: true });
+      await button.click();
+      await expect(button).toHaveAttribute('aria-current', 'page');
+      await expect.poll(() => new URL(page.url()).searchParams.get('app_page')).toBe(route);
+    }
     await expect(page.getByRole('heading', { name: '教室管理' })).toBeVisible();
   });
 }
