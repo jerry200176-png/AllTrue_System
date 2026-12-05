@@ -131,7 +131,7 @@
                     <button
                       v-if="showContributionSorting"
                       type="button"
-                      class="contribution-sort-button"
+                      class="contribution-sort-button tw:min-w-11"
                       :class="{ 'contribution-sort-button--number': column.key !== 'teacher' }"
                       :data-sort-key="column.key"
                       @click="toggleContributionSort(column.key)"

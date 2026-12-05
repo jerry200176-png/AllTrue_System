@@ -34,7 +34,7 @@ function emptyPayload(role = 'director') {
   };
 }
 
-export async function installSubjectUnitsMock(page) {
+export async function installSubjectUnitsMock(page, { loadingResponse } = {}) {
   await page.addInitScript(() => { window.__subjectUnitsRetryAllowed = false; });
   await page.route('**/api/v1/branches', (route) => route.fulfill({
     status: 200,
@@ -43,7 +43,7 @@ export async function installSubjectUnitsMock(page) {
   }));
   await page.route('**/api/v1/finance/subject-units/timeline**', async (route) => {
     const mode = new URL(page.url()).searchParams.get('mode') || 'normal';
-    if (mode === 'loading') await new Promise((resolve) => setTimeout(resolve, 700));
+    if (mode === 'loading') await loadingResponse;
     if (mode === 'error' && !await page.evaluate(() => Boolean(window.__subjectUnitsRetryAllowed))) {
       return route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ message: 'subject units unavailable' }) });
     }

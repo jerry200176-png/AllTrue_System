@@ -6,8 +6,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const evidenceDir = process.env.UI_FOUNDATION_SHOT_DIR || path.resolve(__dirname, '../../docs/design/evidence');
 const outDir = process.env.SUBJECT_UNITS_SHOT_DIR
-  || path.resolve(__dirname, '../../docs/design/evidence/subject-units-clarity');
+  || path.join(evidenceDir, 'subject-units-clarity');
 const viewports = [
   { name: '390', width: 390, height: 844 },
   { name: '402', width: 402, height: 874 },
@@ -55,10 +56,16 @@ test.describe('Subject Units clarity browser verification', () => {
   });
 
   test('uses shared state feedback and preserves report interactions', async ({ page }) => {
-    await installSubjectUnitsMock(page);
+    let releaseLoading;
+    const loadingResponse = new Promise((resolve) => { releaseLoading = resolve; });
+    await installSubjectUnitsMock(page, { loadingResponse });
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto('/subject-units-pilot-mount.html?mode=loading');
-    await expect(page.getByTestId('at-skeleton')).toBeVisible();
+    try {
+      await page.goto('/subject-units-pilot-mount.html?mode=loading');
+      await expect(page.getByTestId('at-skeleton')).toBeVisible();
+    } finally {
+      releaseLoading();
+    }
     await page.goto('/subject-units-pilot-mount.html?mode=empty');
     await expect(page.getByText('這段期間沒有老師貢獻資料', { exact: true })).toBeVisible();
     await expect(page.getByText('這段期間沒有已認列的科目數', { exact: true })).toBeVisible();
