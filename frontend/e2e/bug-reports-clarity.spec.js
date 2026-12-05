@@ -74,6 +74,94 @@ async function expectNoOverflowAndReachableControls(page) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 2)).toBe(true);
 }
 
+test.describe('installed App report attachment flow', () => {
+  test.use({ isMobile: true, hasTouch: true });
+
+  for (const [model, width, height] of [['iPhone 17', 402, 874], ['iPhone 17e', 390, 844]]) {
+    for (const role of ['director', 'teacher']) {
+      test(`opens feedback from the App and returns from the attachment on ${model} (${role})`, async ({ page, context }) => {
+        await page.setViewportSize({ width, height });
+        await page.addInitScript(() => {
+          localStorage.setItem('alltrue_text_size', 'large');
+          sessionStorage.setItem('alltrue_brand_intro_seen_token', 'e2e-foundation-token');
+          Object.defineProperty(navigator, 'standalone', { value: true });
+        });
+        const attachment = { id: 1, original_name: '直向回報畫面.png', url: '/installed-report-image.svg' };
+        const otherReport = { ...normalBug, id: 102, title: '另一筆測試回報' };
+        const detailReads = [];
+        const writes = [];
+        await page.route('**/api/v1/**', route => {
+          const request = route.request();
+          const endpoint = new URL(request.url()).pathname;
+          if (endpoint === '/api/v1/adoption/events' && request.method() === 'POST') {
+            return route.fulfill({ status: 204 });
+          }
+          if (request.method() !== 'GET') {
+            writes.push(endpoint);
+            return route.fulfill({ status: 405, json: {} });
+          }
+          if (endpoint === '/api/v1/me') {
+            return route.fulfill({ json: { id: 9001, role, name: '合成帳號', campuses: [1], must_change_password: false } });
+          }
+          if (endpoint.endsWith('/branches') || endpoint.endsWith('/campuses')) {
+            return route.fulfill({ json: [{ id: 1, name: '合成測試分校', code: 'test' }] });
+          }
+          if (endpoint === '/api/v1/me/pin/status') {
+            return route.fulfill({ json: { verified: true, pin_set: true } });
+          }
+          if (endpoint === '/api/v1/bugs') {
+            return route.fulfill({ json: { data: [{ ...normalBug, attachments_count: 1 }, otherReport], total: 2, current_page: 1, last_page: 1 } });
+          }
+          if (endpoint === '/api/v1/bugs/101') {
+            detailReads.push(endpoint);
+            return route.fulfill({ json: { ...detail, attachments: [attachment] } });
+          }
+          return route.fulfill({ json: { data: [], unread_count: 0 } });
+        });
+        await page.route('**/installed-report-image.svg', route => route.fulfill({
+          contentType: 'image/svg+xml',
+          body: '<svg xmlns="http://www.w3.org/2000/svg" width="720" height="1800"><rect width="100%" height="100%" fill="steelblue"/></svg>',
+        }));
+
+        await page.goto(`/pilot-mount.html?page=app&role=${role}`);
+        await expect(page.locator('html')).toHaveAttribute('data-text-size', 'large');
+        if (role === 'director') {
+          await page.getByRole('button', { name: '意見與建議', exact: true }).tap();
+        } else {
+          await page.locator('#mobile-more-trigger').tap();
+          await page.getByRole('dialog', { name: '更多功能' }).getByText('意見與建議', { exact: true }).tap();
+        }
+        await expect.poll(() => new URL(page.url()).searchParams.get('app_page')).toBe('bugs');
+        const reportUrl = page.url();
+        const feedback = page.getByRole('tabpanel', { name: '意見與建議', exact: true });
+        const report = feedback.getByRole('button', { name: new RegExp(normalBug.title) });
+        await expect(report).toBeVisible();
+        await report.tap();
+        const draft = feedback.getByPlaceholder('輸入留言...');
+        await draft.fill('在站內查看附件時保留這段草稿');
+        const thumbnail = feedback.getByRole('button', { name: `查看附件 1：${attachment.original_name}` });
+        await thumbnail.tap();
+        const preview = page.getByRole('dialog', { name: attachment.original_name });
+        await expect.poll(() => preview.getByRole('img').evaluate(image => image.naturalHeight)).toBe(1800);
+        const back = preview.getByRole('button', { name: '返回回報', exact: true });
+        await expect(back).toBeInViewport({ ratio: 1 });
+        await expect.poll(async () => (await back.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+        await back.tap({ trial: true });
+        await back.tap();
+        await expect(preview).toHaveCount(0);
+        await expect(thumbnail).toBeFocused();
+        await expect(draft).toHaveValue('在站內查看附件時保留這段草稿');
+        await expect(feedback.getByRole('heading', { name: normalBug.title, exact: true })).toBeVisible();
+        await expect(page).toHaveURL(reportUrl);
+        expect(context.pages()).toHaveLength(1);
+        expect(detailReads).toEqual(['/api/v1/bugs/101']);
+        expect(writes).toEqual([]);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+      });
+    }
+  }
+});
+
 test.describe('Bug reports clarity browser verification', () => {
   for (const [model, width, height] of [['iPhone 17', 402, 874], ['iPhone 17e', 390, 844]]) {
     test(`report heading and status filters follow large text on ${model}`, async ({ page }) => {
