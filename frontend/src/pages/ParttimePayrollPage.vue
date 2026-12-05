@@ -440,7 +440,18 @@
             <fieldset :disabled="trSaving" class="tw:min-w-0">
               <legend class="tw:mb-2 tw:text-tpl-body tw:font-semibold">基礎時薪（元／小時）</legend>
               <label class="tw:mb-1 tw:block tw:text-tpl-caption tw:font-semibold" for="tr-effective-from">生效日</label>
-              <input id="tr-effective-from" v-model="trEffectiveFrom" type="date" :class="payrollFilterField" aria-describedby="tr-effective-hint" />
+              <input
+                id="tr-effective-from"
+                v-model="trEffectiveFrom"
+                type="date"
+                required
+                min="0001-01-01"
+                max="9999-12-31"
+                :class="payrollFilterField"
+                :aria-invalid="!trHasValidDate || undefined"
+                :aria-describedby="trHasValidDate ? 'tr-effective-hint' : 'tr-effective-hint tr-effective-error'"
+              />
+              <p v-if="!trHasValidDate" id="tr-effective-error" class="tw:mt-1 tw:text-tpl-caption tw:text-destructive">請選擇有效的生效日。</p>
               <p id="tr-effective-hint" class="tw:mt-1 tw:mb-3 tw:text-tpl-caption tw:text-tpl-secondary">費率自生效日開始適用。修正某月薪資時，請選該月第一天。</p>
               <div class="tw:grid tw:gap-3 tw:sm:grid-cols-2">
                 <div v-for="item in rateFields" :key="item.key" class="tw:min-w-0">
@@ -466,16 +477,16 @@
         </div>
         <DialogFooter class="tw:flex-row tw:flex-wrap tw:gap-2 tw:border-t tw:border-border tw:px-5 tw:py-3">
           <Alert v-if="trSaveError" tone="danger"><p class="tw:text-tpl-caption tw:[overflow-wrap:anywhere]">{{ trSaveError }}</p></Alert>
-          <Button v-if="!trLoading && !trLoadError && trHasOverride" type="button" variant="ghost" :class="control.row" class="tw:mr-auto" :disabled="trSaving" @click="openTeacherRuleRestore">恢復分校預設</Button>
+          <Button v-if="!trLoading && !trLoadError && trHasOverride" type="button" variant="ghost" :class="control.row" class="tw:mr-auto" :disabled="trSaving || !trHasValidDate" @click="openTeacherRuleRestore">恢復分校預設</Button>
           <Button type="button" variant="outline" :class="control.row" :disabled="trSaving" @click="closeTeacherRuleScope">取消</Button>
-          <Button v-if="!trLoading && !trLoadError" type="button" :class="control.row" :disabled="trSaving" :aria-busy="trSaving" @click="applyTeacherRule('save')">{{ trSaving ? '處理中…' : '儲存個別費率' }}</Button>
+          <Button v-if="!trLoading && !trLoadError" type="button" :class="control.row" :disabled="trSaving || !trHasValidDate" :aria-busy="trSaving" @click="applyTeacherRule('save')">{{ trSaving ? '處理中…' : '儲存個別費率' }}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
     <ConfirmDialog
       v-model:open="showTeacherRuleRestore"
       title="恢復此老師的分校預設費率？"
-      :description="trEffectiveFrom ? `從 ${trEffectiveFrom} 起套用分校預設費率。` : '依系統預設的生效日套用分校費率。'"
+      :description="`從 ${trEffectiveFrom} 起套用分校預設費率。`"
       confirm-label="恢復分校預設"
       @confirm="applyTeacherRule('restore')"
       @close-auto-focus="restoreTeacherRuleAction"
@@ -1048,6 +1059,7 @@ function restoreTeacherRuleFocus(event) {
 }
 
 function openTeacherRuleRestore(event) {
+  if (!trHasValidDate.value) return;
   trRestoreTrigger.value = event.currentTarget;
   showTeacherRuleRestore.value = true;
 }
@@ -1060,6 +1072,8 @@ function restoreTeacherRuleAction(event) {
 async function applyTeacherRule(action) {
   const target = trScope.value;
   if (!isCurrentTeacherRule(target) || trLoading.value || trLoadError.value || trSaving.value) return;
+  // An undated restore uses the legacy API path that deletes rate history.
+  if (!trHasValidDate.value) return;
   const restore = action === 'restore';
   const scope = { branchId: target.branchId, teacherId: target.teacherId, effectiveFrom: trEffectiveFrom.value };
   trSaveError.value = '';

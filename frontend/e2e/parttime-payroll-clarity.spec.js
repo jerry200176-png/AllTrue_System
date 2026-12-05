@@ -1126,10 +1126,19 @@ for (const { width, height } of viewports.filter(viewport => viewport.width === 
     await expect(rate).toHaveValue('810');
     await expect(rate).toHaveCSS('font-size', '19px');
     await expect(dialog.getByText('2026-08-01', { exact: true })).toBeVisible();
+    const save = dialog.getByRole('button', { name: '儲存個別費率' });
+    const restoreTrigger = dialog.getByRole('button', { name: '恢復分校預設', exact: true });
+    await date.fill('');
+    await expect(date).toHaveAttribute('aria-invalid', 'true');
+    await expect(date).toHaveAccessibleDescription(/請選擇有效的生效日/);
+    await expect(save).toBeDisabled();
+    await expect(restoreTrigger).toBeDisabled();
+    await expect(dialog.getByText('2026-08-01', { exact: true })).toBeVisible();
+    expect(writes).toEqual([]);
     await date.fill('2026-09-02');
+    await expect(date).not.toHaveAttribute('aria-invalid', 'true');
     await rate.fill('820');
     await page.setViewportSize({ width, height: 560 });
-    const save = dialog.getByRole('button', { name: '儲存個別費率' });
     await expect(save).toBeInViewport();
     const { violations } = await new AxeBuilder({ page }).include('[data-slot="dialog-content"]')
       .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
@@ -1143,7 +1152,7 @@ for (const { width, height } of viewports.filter(viewport => viewport.width === 
 
     await openRates();
     await expect(date).toHaveValue('2026-09-01');
-    await dialog.getByRole('button', { name: '恢復分校預設', exact: true }).click();
+    await restoreTrigger.click();
     const restore = page.getByRole('alertdialog', { name: '恢復此老師的分校預設費率？' });
     await expect(restore).toContainText('2026-09-01');
     expect(writes).toHaveLength(2);
