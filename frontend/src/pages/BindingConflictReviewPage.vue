@@ -62,7 +62,7 @@
                   <ul class="tw:flex tw:list-none tw:flex-col tw:gap-2">
                     <li v-for="b in bindingSides(c)" :key="b.id" :class="lineChip">
                       <code :class="lineCode">{{ b.line_user_id_masked || '—' }}</code>
-                      <Button variant="outline" :class="rowButton" :disabled="submittingId === c.id" :aria-label="sideLabel(c, b)" @click="openResolveDialog(c, b, $event)">{{ sideAction }}</Button>
+                      <Button variant="outline" :class="rowButton" :disabled="isSubmitting(c)" :aria-label="sideLabel(c, b)" @click="openResolveDialog(c, b, $event)">{{ sideAction }}</Button>
                     </li>
                   </ul>
                   <p v-if="resolveErrorId === c.id" :class="resolveReason" role="alert" data-testid="binding-conflicts-resolve-error">{{ resolveError }}</p>
@@ -70,7 +70,7 @@
                 <TableCell class="tw:px-4 tw:py-3 tw:whitespace-normal">{{ campusNames(c) }}</TableCell>
                 <TableCell class="tw:px-4 tw:py-3 tw:tabular-nums tw:text-tpl-secondary">{{ formatDate(c.bindings?.[0]?.bound_at) }}</TableCell>
                 <TableCell class="tw:px-4 tw:py-2">
-                  <Button variant="outline" :class="rowButton" :disabled="submittingId === c.id" :aria-label="`${rowAction}：${studentLabel(c)}`" @click="openResolveDialog(c, null, $event)">{{ rowAction }}</Button>
+                  <Button variant="outline" :class="rowButton" :disabled="isSubmitting(c)" :aria-label="`${rowAction}：${studentLabel(c)}`" @click="openResolveDialog(c, null, $event)">{{ rowAction }}</Button>
                 </TableCell>
               </TableRow>
             </TableBody>
@@ -92,7 +92,7 @@
                         <dd class="tw:m-0 tw:tabular-nums tw:[overflow-wrap:anywhere]">{{ formatDate(b.bound_at) }}</dd>
                       </dl>
                     </div>
-                    <Button variant="outline" :class="[rowButton, 'tw:w-full']" :disabled="submittingId === c.id" :aria-label="`${sideLabel(c, b)}，${campusLabel(b)}`" @click="openResolveDialog(c, b, $event)">{{ sideAction }}</Button>
+                    <Button variant="outline" :class="[rowButton, 'tw:w-full']" :disabled="isSubmitting(c)" :aria-label="`${sideLabel(c, b)}，${campusLabel(b)}`" @click="openResolveDialog(c, b, $event)">{{ sideAction }}</Button>
                   </li>
                 </ul>
                 <p v-if="resolveErrorId === c.id" :class="resolveReason" role="alert" data-testid="binding-conflicts-resolve-error">{{ resolveError }}</p>
@@ -110,7 +110,7 @@
       :description="resolveMessage"
       :confirm-label="isSuperAdmin ? '確認保留' : '確認解除'"
       destructive
-      :loading="submitting"
+      :loading="resolveBusy"
       @update:open="onResolveOpenChange"
       @close-auto-focus="restoreResolveFocus"
       @confirm="confirmResolve"
@@ -126,7 +126,7 @@
 </template>
 
 <script setup>
-import { ref, computed, nextTick, onMounted, watch } from 'vue';
+import { ref, reactive, computed, nextTick, onMounted, watch } from 'vue';
 import { CircleCheck, RefreshCw, ShieldAlert } from 'lucide-vue-next';
 import { ConfirmDialog } from '@/components/app-overlay';
 import { Alert } from '@/components/ui/alert';
@@ -155,10 +155,12 @@ const refreshButton = ref(null);
 const resolveTarget = ref(null);
 let resolveTrigger = null;
 const resolveOpen = ref(false);
-const submitting = ref(false);
 const resolveError = ref('');
 const resolveErrorId = ref(null);
-const submittingId = ref(null);
+// A conflict ID is the student ID, so the same conflict stays protected across campus filters.
+const pendingConflicts = reactive(new Set());
+const isSubmitting = conflict => pendingConflicts.has(String(conflict?.id));
+const resolveBusy = computed(() => isSubmitting(resolveTarget.value?.conflict));
 let requestSequence = 0;
 let scopeEpoch = 0;
 let listScope = null;
@@ -236,7 +238,7 @@ async function load() {
 function refresh() { load(); }
 
 function openResolveDialog(conflict, binding, event) {
-  if (loading.value || submitting.value || listScope !== scopeKey.value) return;
+  if (loading.value || isSubmitting(conflict) || listScope !== scopeKey.value) return;
   const sides = bindingSides(conflict);
   const keep = binding || sides[0];
   if (!keep) return;
@@ -257,18 +259,19 @@ function restoreResolveFocus(event) {
 // so the close is decided one tick later: while the request runs the dialog stays open.
 // The target is kept after closing, so the question does not empty during the close animation.
 async function onResolveOpenChange(open) {
+  const target = resolveTarget.value;
   await nextTick();
-  if (submitting.value) return;
+  if (resolveTarget.value !== target || resolveBusy.value) return;
   resolveOpen.value = open;
 }
 async function confirmResolve() {
   // The target is kept after closing, so a click that lands during the close animation must not send again.
   const target = resolveTarget.value;
-  if (submitting.value || !resolveOpen.value || target?.scope !== scopeKey.value) return;
+  if (!resolveOpen.value || target?.scope !== scopeKey.value || isSubmitting(target.conflict)) return;
+  const conflictId = String(target.conflict.id);
   const epoch = scopeEpoch;
-  const isCurrent = () => epoch === scopeEpoch && target.scope === scopeKey.value;
-  submitting.value = true;
-  submittingId.value = target.conflict.id;
+  const isCurrent = () => epoch === scopeEpoch && target.scope === scopeKey.value && resolveTarget.value === target;
+  pendingConflicts.add(conflictId);
   resolveError.value = '';
   try {
     await resolveBindingConflict(
@@ -276,9 +279,12 @@ async function confirmResolve() {
       target.binding.id,
       isSuperAdmin.value ? 'keep' : 'delete',
     );
-    if (!isCurrent()) return;
-    resolveOpen.value = false; // a close request is ignored while submitting (Codex P2 on #4891)
-    await load(); // a delete may leave the conflict open, so re-read instead of dropping the row
+    const current = isCurrent();
+    if (current) resolveOpen.value = false;
+    // A delete may leave this conflict open, including when it also appears in the new campus.
+    if (current || (listScope === scopeKey.value && conflicts.value.some(conflict => String(conflict.id) === conflictId))) {
+      void load();
+    }
   } catch (e) {
     if (!isCurrent()) return;
     // The reason is shown on the student's row (role="alert"): inside the open dialog it would not be announced.
@@ -286,8 +292,7 @@ async function confirmResolve() {
     resolveErrorId.value = target.conflict.id;
     resolveOpen.value = false;
   } finally {
-    submitting.value = false;
-    submittingId.value = null;
+    pendingConflicts.delete(conflictId);
   }
 }
 

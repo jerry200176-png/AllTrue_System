@@ -44,7 +44,7 @@ const longConflict = {
 
 /** Mocks the two endpoints of the page. `state.resolve` decides the answer of the POST. */
 async function installMock(page, state = {}) {
-  const calls = { reads: [], writes: [] };
+  const calls = { reads: [], writes: [], releaseLoading: null };
   await page.addInitScript(() => { window.__bindingConflictRetryAllowed = false; });
   await page.route('**/api/v1/**', async (route) => {
     const request = route.request();
@@ -57,7 +57,7 @@ async function installMock(page, state = {}) {
     }
     calls.reads.push(`${url.pathname}${url.search}`);
     const mode = new URL(page.url()).searchParams.get('mode') || 'normal';
-    if (mode === 'loading') await new Promise((resolve) => setTimeout(resolve, 500));
+    if (mode === 'loading') await new Promise(resolve => { calls.releaseLoading = resolve; });
     if (mode === 'error' && !await page.evaluate(() => Boolean(window.__bindingConflictRetryAllowed))) {
       return route.fulfill({ status: 503, json: { message: '測試：伺服器忙碌中' } });
     }
@@ -106,10 +106,15 @@ test.describe('Binding conflict review clarity browser verification', () => {
   });
 
   test('loading, empty and error states remain recoverable', async ({ page }) => {
-    await installMock(page);
+    const calls = await installMock(page);
     await page.setViewportSize({ width: 390, height: 844 });
     await open(page, 'loading');
-    await expect(page.locator('[data-testid="binding-conflicts-loading"][role="status"]')).toBeVisible();
+    try {
+      await expect.poll(() => calls.releaseLoading !== null).toBe(true);
+      await expect(page.locator('[data-testid="binding-conflicts-loading"][role="status"]')).toBeVisible();
+    } finally {
+      calls.releaseLoading?.();
+    }
     await expect(page.locator('.bcrp-mobile-card').first()).toContainText('測試學生甲');
 
     await open(page, 'empty');
@@ -251,6 +256,56 @@ test.describe('Binding conflict review clarity browser verification', () => {
     });
     await expect(dialog).toBeHidden();
     await expect(cards).toContainText('測試學生甲');
+    expect(calls.writes).toEqual([]);
+  });
+
+  test('another campus can resolve a different conflict while the original request is pending', async ({ page }) => {
+    const calls = await installMock(page);
+    await page.setViewportSize({ width: 402, height: 874 });
+    const oldWriteStarted = Promise.withResolvers();
+    const releaseOldWrite = Promise.withResolvers();
+    const writes = [];
+    let oldWriteCompleted = false;
+    await page.route('**/api/v1/bindings/conflicts/*/resolve', async route => {
+      const request = route.request();
+      writes.push({ url: new URL(request.url()).pathname, body: request.postDataJSON() });
+      if (writes.length === 1) {
+        oldWriteStarted.resolve();
+        await releaseOldWrite.promise;
+        oldWriteCompleted = true;
+      }
+      return route.fulfill({ json: { message: 'ok', result: {} } });
+    });
+    await page.route('**/api/v1/bindings/conflicts?campus_id=2', route => route.fulfill({
+      json: { conflicts: oldWriteCompleted ? [conflicts[1]] : conflicts },
+    }));
+    await open(page);
+    const dialog = page.getByRole('alertdialog', { name: '保留綁定並解除另一側' });
+    const confirm = dialog.getByRole('button', { name: '確認保留' });
+    const oldAction = page.getByRole('button', { name: /保留此側：測試學生甲 U1111111/ });
+    try {
+      await oldAction.click();
+      await confirm.click();
+      await oldWriteStarted.promise;
+      await page.locator('#bcrp-campus').evaluate(select => {
+        select.value = '2';
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      await expect(dialog).toBeHidden();
+      await expect(page.locator('.bcrp-mobile-card').filter({ hasText: '測試學生乙' })).toBeVisible();
+      await expect(oldAction).toBeDisabled();
+      await page.getByRole('button', { name: /保留此側：測試學生乙 U3333333/ }).click();
+      await expect(dialog).toContainText('測試學生乙', { timeout: 3000 });
+      await confirm.click();
+      await expect(dialog).toBeHidden();
+      expect(writes).toEqual([
+        { url: '/api/v1/bindings/conflicts/7/resolve', body: { action: 'keep', binding_id: 11 } },
+        { url: '/api/v1/bindings/conflicts/8/resolve', body: { action: 'keep', binding_id: 21 } },
+      ]);
+    } finally {
+      releaseOldWrite.resolve();
+    }
+    await expect(oldAction).toHaveCount(0);
     expect(calls.writes).toEqual([]);
   });
 
