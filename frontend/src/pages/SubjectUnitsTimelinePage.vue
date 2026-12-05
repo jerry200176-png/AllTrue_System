@@ -489,12 +489,31 @@ function formatDate(value) { if (!value) return '—'; const [, month, day] = St
 function entryKey(entry) { return `${entry.teacher_id}-${entry.date}-${entry.campus_id}-${entry.subject_id}`; }
 function barHeight(value) { return Math.max(8, Math.round((Number(value || 0) / maxDailyValue.value) * 100)); }
 function toggleFocusedDate(date) { focusedDate.value = focusedDate.value === date ? '' : date; }
-function shiftMonth(delta) { const date = new Date(`${startDate.value}T00:00:00`); date.setMonth(date.getMonth() + delta); currentDate.value = date; startDate.value = monthStart(date); endDate.value = monthEnd(date); focusedDate.value = ''; loadData(); }
-function setCurrentMonth() { const date = new Date(); currentDate.value = date; startDate.value = monthStart(date); endDate.value = monthEnd(date); focusedDate.value = ''; loadData(); }
+function setReportMonth(date) {
+  currentDate.value = date;
+  startDate.value = monthStart(date);
+  endDate.value = monthEnd(date);
+  focusedDate.value = '';
+  loadData();
+}
+
+function shiftMonth(delta) {
+  let date = new Date(`${startDate.value || endDate.value}T00:00:00`);
+  if (Number.isNaN(date.getTime())) date = new Date(currentDate.value);
+  date.setDate(1);
+  date.setMonth(date.getMonth() + delta);
+  setReportMonth(date);
+}
+
+function setCurrentMonth() { setReportMonth(new Date()); }
 
 async function loadData() {
-  if (!startDate.value || !endDate.value || startDate.value > endDate.value) { errorMessage.value = '日期範圍無效，請確認起日與迄日。'; return; }
   const serial = ++requestSerial;
+  if (!startDate.value || !endDate.value || startDate.value > endDate.value) {
+    loading.value = false;
+    errorMessage.value = '日期範圍無效，請確認起日與迄日。';
+    return;
+  }
   loading.value = true; errorMessage.value = '';
   try {
     const session = JSON.parse(localStorage.getItem('alltrue_session') || '{}');

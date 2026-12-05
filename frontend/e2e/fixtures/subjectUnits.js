@@ -53,7 +53,11 @@ export async function installSubjectUnitsMock(page, { loadingResponse } = {}) {
         ...payload.days[0],
         date: `2026-10-${String(index + 1).padStart(2, '0')}`,
       }));
-      return route.fulfill({ json: { ...payload, days } });
+      const entries = [
+        { ...payload.entries[0], date: '2026-10-01' },
+        { ...payload.entries[2], date: '2026-10-31' },
+      ];
+      return route.fulfill({ json: { ...payload, days, entries } });
     }
     const role = new URL(page.url()).searchParams.get('role') || 'director';
     if (role === 'teacher') {

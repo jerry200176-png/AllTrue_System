@@ -19,13 +19,13 @@ const viewports = [
 ];
 
 async function expectNoOverflowAndReachableControls(page) {
-  const controls = await page.locator('button, input, select').evaluateAll((nodes) => nodes.filter((node) => {
-    const rect = node.getBoundingClientRect();
-    const style = getComputedStyle(node);
-    return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden';
-  }).map((node) => ({ height: node.getBoundingClientRect().height })));
-  expect(controls.filter((control) => control.height < 44)).toEqual([]);
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 2)).toBe(true);
+  await page.evaluate(() => document.fonts.ready);
+  await expect.poll(() => page.locator('button, input, select').evaluateAll((nodes) => nodes.flatMap((node) => {
+    const { width, height } = node.getBoundingClientRect();
+    if (width === 0 || height === 0 || height >= 44 || getComputedStyle(node).visibility === 'hidden') return [];
+    return [{ label: node.getAttribute('aria-label') || node.textContent.trim() || node.tagName, height }];
+  }))).toEqual([]);
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(2);
 }
 
 test.describe('Subject Units clarity browser verification', () => {
@@ -111,12 +111,21 @@ test.describe('Subject Units clarity browser verification', () => {
 
       const trend = page.locator('[data-guide="subject-units-trend"]');
       await expect(trend.getByRole('listitem')).toHaveCount(31);
+      const summary = page.locator('[data-guide="subject-units-summary"]');
+      const details = page.locator('[data-guide="subject-units-table"]');
+      const visibleEntries = details.locator('.mobile-entry-card:visible');
+      await expect(visibleEntries).toHaveCount(2);
+      await expect(summary.getByText('1.13', { exact: true })).toBeVisible();
       const last = trend.getByRole('button', { name: /10\/31/ });
       await last.scrollIntoViewIfNeeded();
       await expect(last).toBeInViewport({ ratio: 1 });
       await expect(last.getByText('10/31', { exact: true })).toHaveCSS('font-size', '17px');
       await last.press('Enter');
       await expect(last).toHaveAttribute('aria-pressed', 'true');
+      await expect(visibleEntries).toHaveCount(1);
+      await expect(visibleEntries.first()).toContainText('國小自然');
+      await expect(details.getByRole('group', { name: /^10\/31，/ })).toBeVisible();
+      await expect(summary.getByText('1.13', { exact: true })).toBeVisible();
       expect(await trend.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
       const { violations } = await new AxeBuilder({ page }).include('[data-guide="subject-units-trend"]')
         .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
@@ -153,6 +162,21 @@ test.describe('Subject Units clarity browser verification', () => {
         header.getByRole('button', { name: '本月', exact: true }).click(),
       ]);
       await expect(header.getByRole('status')).toContainText('12/01 至 12/31');
+
+      for (const [day, action] of [['2026-03-31', '上一個月份'], ['2026-01-31', '下一個月份']]) {
+        await dates.getByLabel('起日').fill(day);
+        await dates.getByLabel('迄日').fill(day);
+        await header.getByRole('button', { name: action, exact: true }).click();
+        await expect(dates.getByLabel('起日')).toHaveValue('2026-02-01', { timeout: 4_000 });
+        await expect(dates.getByLabel('迄日')).toHaveValue('2026-02-28');
+      }
+      await dates.getByLabel('起日').fill('');
+      await expect(page.getByRole('alert')).toContainText('日期範圍無效');
+      await Promise.all([
+        page.waitForRequest(request => matchesReport(request, '2026-03-01', '2026-03-31', null)),
+        header.getByRole('button', { name: '下一個月份', exact: true }).click(),
+      ]);
+      await expect(header.getByRole('status')).toContainText('03/01 至 03/31');
       expect(await header.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
       const { violations } = await new AxeBuilder({ page }).include('[data-guide="subject-units-header"]')
         .include('[data-guide="subject-units-summary"]')
