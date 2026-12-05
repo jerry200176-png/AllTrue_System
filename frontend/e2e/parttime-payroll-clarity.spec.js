@@ -873,8 +873,16 @@ for (const { width, height } of viewports.filter(viewport => viewport.width === 
     await page.setViewportSize({ width, height });
     let releaseFirstSave;
     const firstSaveHeld = new Promise(resolve => { releaseFirstSave = resolve; });
+    const updatedSummary = Promise.withResolvers();
     const writes = [];
     let savedRate = 700;
+    await page.route('**/api/v1/finance/parttime-payroll?**', async route => {
+      const branch = new URL(route.request().url()).searchParams.get('branch_id');
+      const hasUpdatedRate = branch === '1' && savedRate !== 700;
+      if (hasUpdatedRate) await updatedSummary.promise;
+      const totalSalary = hasUpdatedRate ? 19999 : summary.total_salary;
+      return route.fulfill({ json: { summary: { ...summary, total_salary: totalSalary }, teachers: [{ ...teacher, total_salary: totalSalary }] } });
+    });
     await page.route('**/api/v1/finance/parttime-payroll/rules**', async route => {
       const request = route.request();
       if (request.method() === 'GET') {
@@ -894,6 +902,8 @@ for (const { width, height } of viewports.filter(viewport => viewport.width === 
     const dialog = page.getByRole('dialog', { name: '薪資計算設定' });
     const rate = dialog.getByRole('spinbutton', { name: '高中', exact: true });
     const save = dialog.getByRole('button', { name: '儲存', exact: true });
+    const payrollSummary = page.getByLabel('兼職薪資摘要');
+    const lock = page.getByRole('button', { name: '鎖帳', exact: true });
     const changeCampus = branch => page.evaluate(id => window.__setParttimePayrollBranch(id), branch);
     await trigger.click();
     await rate.fill('810');
@@ -912,13 +922,21 @@ for (const { width, height } of viewports.filter(viewport => viewport.width === 
       await expect(page.locator('[data-before-remount]')).toHaveCount(0);
     }
     try {
-      await expect(page.getByLabel('兼職薪資摘要')).toBeVisible();
+      await expect(payrollSummary.getByText('NT$ 18,500', { exact: true })).toBeVisible();
       await expect(trigger).toBeDisabled();
+      await expect(lock).toBeDisabled();
       await trigger.dispatchEvent('click');
       await expect(dialog).toHaveCount(0);
+      releaseFirstSave();
+      await expect(page.getByRole('status', { name: '正在載入兼職薪資', exact: true })).toBeVisible();
+      await expect(lock).toHaveCount(0);
     } finally {
       releaseFirstSave();
+      updatedSummary.resolve();
     }
+    await expect(payrollSummary.getByText('NT$ 19,999', { exact: true })).toBeVisible();
+    await expect(page.locator('.teacher-row:visible').getByText('NT$ 19,999', { exact: true })).toBeVisible();
+    await expect(lock).toBeEnabled();
     await trigger.click();
     await expect(rate).toHaveValue('810');
     await rate.fill('915');

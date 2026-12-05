@@ -75,6 +75,9 @@
             @click="showReopenModal = true"
           >重開</Button>
         </div>
+        <p v-if="hasPendingRulesSave" role="status" class="tw:text-tpl-caption tw:text-tpl-secondary">
+          分校薪資設定儲存中，完成後會重新載入薪資。
+        </p>
         <p v-if="summary.lock_status === 'locked'" class="tw:text-tpl-caption tw:text-tpl-secondary">
           本月薪資已鎖定，以下資料來自逐堂薪資快照；後續點名或費率異動不會改變本次結果。
         </p>
@@ -519,6 +522,7 @@ const payrollLockChanged = shallowRef(null);
 
 // Navigation can remount this page while a branch settings request is still in flight.
 const pendingRulesSaves = reactive(new Set());
+const payrollRulesChanged = shallowRef(null);
 </script>
 
 <script setup>
@@ -592,7 +596,7 @@ const lockTarget = ref(null);
 const lockError = ref('');
 const lockStatusPanel = ref(null);
 const lockMonthInput = ref(null);
-const canLock = computed(() => Number(props.branchId) > 0 && !loading.value && !error.value && !locking.value
+const canLock = computed(() => Number(props.branchId) > 0 && summaryReady.value && !locking.value && !hasPendingRulesSave.value
   && ['draft', 'reviewed'].includes(summary.value.lock_status) && Number(summary.value.anomaly_count || 0) === 0);
 let lockTrigger = null;
 let lockViewActive = true;
@@ -809,7 +813,7 @@ const rulesFieldFocus = ref(null);
 const rulesBranchId = ref(null);
 const selectedBranchKey = computed(() => String(props.branchId ?? ''));
 const hasPendingRulesSave = computed(() => pendingRulesSaves.has(selectedBranchKey.value));
-const canOpenRules = computed(() => summaryReady.value && !hasPendingRulesSave.value);
+const canOpenRules = computed(() => summaryReady.value && !locking.value && !hasPendingRulesSave.value);
 let rulesRequestSerial = 0;
 let rulesMounted = true;
 onBeforeUnmount(() => { rulesMounted = false; });
@@ -887,6 +891,7 @@ async function saveRules() {
       headcountBonus: ruleForm.value.headcount_bonus,
     });
     if (rulesMounted && branchKey === selectedBranchKey.value) await loadData();
+    payrollRulesChanged.value = { branchKey, view: lockView };
     if (isCurrentRulesRequest(serial)) closeRulesScope();
   } catch (e) {
     if (isCurrentRulesRequest(serial)) rulesSaveError.value = e.message ? `儲存失敗，${e.message}` : '儲存失敗，請稍後再試。';
@@ -1030,6 +1035,9 @@ watch(() => props.branchId, () => {
 }, { flush: 'sync' });
 watch(payrollLockChanged, ({ key, view }) => {
   if (view !== lockView && key === lockKey.value) loadData();
+}, { flush: 'sync' });
+watch(payrollRulesChanged, ({ branchKey, view }) => {
+  if (view !== lockView && branchKey === selectedBranchKey.value) loadData();
 }, { flush: 'sync' });
 watch([() => props.branchId, selectedMonth], () => {
   if (!lockTarget.value) return;
