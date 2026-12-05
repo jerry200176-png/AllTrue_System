@@ -9,11 +9,14 @@
         <div class="tw:min-w-0">
           <DialogTitle class="tw:text-tpl-unit">匯出學習評量圖</DialogTitle>
           <DialogDescription class="tw:mt-2 tw:text-tpl-caption tw:text-tpl-secondary">
-            選擇日期區間後，系統會依學生分組，每位學生產出一張評量報告圖片。
+              選擇日期區間後，為每位學生產出一張已核准評量的報告圖片。
           </DialogDescription>
+            <p v-if="scopeLabel" class="tw:mt-2 tw:text-tpl-caption tw:[overflow-wrap:anywhere]">
+              匯出範圍：{{ scopeLabel }}
+            </p>
         </div>
         <DialogClose as-child>
-          <Button type="button" variant="ghost" class="tw:size-11 tw:p-0" aria-label="關閉" :disabled="loading">
+          <Button type="button" variant="ghost" class="tw:size-11 tw:p-0" aria-label="關閉">
             <X aria-hidden="true" />
           </Button>
         </DialogClose>
@@ -37,7 +40,10 @@
         <div v-else-if="loading" class="tw:grid tw:gap-2">
           <progress :value="exportForm.progressTotal ? exportForm.progressCompleted : undefined" :max="exportForm.progressTotal || 1" aria-label="匯出進度" class="tw:w-full tw:accent-primary" />
           <p role="status" class="tw:text-tpl-caption tw:text-tpl-secondary tw:[overflow-wrap:anywhere]">
-            正在匯出 {{ exportForm.progressCurrent }} ({{ exportForm.progressCompleted }}/{{ exportForm.progressTotal }})…
+            <template v-if="exportForm.progressTotal">
+              正在匯出 {{ exportForm.progressCurrent }}（{{ exportForm.progressCompleted }}/{{ exportForm.progressTotal }}）…
+            </template>
+            <template v-else>正在查詢已核准評量…</template>
           </p>
         </div>
         <Alert v-else-if="exportForm.status === 'done'" :tone="exportForm.errorNames.length ? 'warning' : 'success'">
@@ -50,7 +56,7 @@
 
         <DialogFooter class="tw:flex-col tw:border-t tw:pt-3">
           <DialogClose as-child>
-            <Button type="button" variant="outline" :class="control.row" :disabled="loading">{{ exportForm.status === 'done' ? '完成' : '取消' }}</Button>
+            <Button type="button" variant="outline" :class="control.row">{{ exportForm.status === 'done' ? '完成' : '取消' }}</Button>
           </DialogClose>
           <Button type="submit" :class="control.row" :disabled="loading" :aria-busy="loading || undefined">
             {{ loading ? '匯出中…' : exportForm.status === 'done' ? '重新匯出' : '開始匯出' }}
@@ -64,7 +70,7 @@
 <script setup>
 // Export-cards modal of LearningRecordsPage. Mounted with v-if, so each open starts from a fresh form.
 import { trackedFetch as fetch } from '../../lib/loadingBar';
-import { computed, nextTick, reactive, ref, useId, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, reactive, ref, useId, watch } from 'vue';
 import { X } from 'lucide-vue-next';
 import { supabase } from '../../supabase';
 import { exportStudentCards } from '../../lib/learningRecordExport';
@@ -75,7 +81,13 @@ import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, Di
 import { Input } from '../ui/input';
 import { control } from '../ui/page';
 
-const props = defineProps({ branchId: [Number, String], returnFocus: Object });
+const props = defineProps({
+  branchId: [Number, String],
+  studentName: { type: String, default: '' },
+  studentClassIds: { type: Array, default: () => [] },
+  studentLabel: { type: String, default: '' },
+  returnFocus: Object,
+});
 const emit = defineEmits(['close']);
 
 const getToken = async () => {
@@ -102,8 +114,14 @@ const exportForm = reactive({
 const startId = useId();
 const endId = useId();
 const loading = computed(() => exportForm.status === 'loading');
+const scopeLabel = computed(() => [
+  props.studentClassIds.length ? props.studentLabel || '目前選定的課程' : '',
+  props.studentName ? `符合姓名「${props.studentName}」` : '',
+].filter(Boolean).join(' · '));
 const errorMessage = ref('');
 const errorNotice = ref(null);
+let exportRequest = null;
+onBeforeUnmount(() => exportRequest?.abort());
 
 watch(() => [exportForm.startDate, exportForm.endDate], () => {
   if (loading.value) return;
@@ -112,7 +130,9 @@ watch(() => [exportForm.startDate, exportForm.endDate], () => {
 });
 
 function requestClose(open) {
-  if (!open && !loading.value) emit('close');
+  if (open) return;
+  exportRequest?.abort();
+  emit('close');
 }
 
 function restoreTrigger(event) {
@@ -139,26 +159,48 @@ const executeExport = async () => {
   exportForm.progressTotal = 0;
   exportForm.progressCurrent = '';
   exportForm.errorNames = [];
+  const controller = new AbortController();
+  exportRequest = controller;
+  const { signal } = controller;
+  const { branchId, studentName, studentClassIds } = props;
 
   try {
     const token = await getToken();
+    if (signal.aborted) return;
     if (!token) return showError('請重新登入後再匯出。');
 
     const params = new URLSearchParams();
-    if (props.branchId) params.set('branch_id', props.branchId);
+    if (branchId) params.set('branch_id', branchId);
+    if (studentName) params.set('student_name', studentName);
+    if (studentClassIds.length) params.set('student_class_ids', studentClassIds.join(','));
     params.set('start_date', startDate);
     params.set('end_date', endDate);
     params.set('per_page', '200');
     params.set('status', 'approved');
 
-    const res = await fetch(`/api/v1/learning-records?${params.toString()}`, {
-      headers: { 'Authorization': `Bearer ${token}` },
-    });
-
-    if (!res.ok) return showError('查詢評量資料失敗，請再試一次。');
-
-    const data = await res.json();
-    const allRecords = data.data || [];
+    const allRecords = [];
+    let beforeId = 0;
+    while (!signal.aborted) {
+      params.set('before_id', String(beforeId));
+      const res = await fetch(`/api/v1/learning-records?${params.toString()}`, {
+        headers: { 'Authorization': `Bearer ${token}` },
+        signal,
+      });
+      if (signal.aborted) return;
+      if (!res.ok) return showError('查詢評量資料失敗，請再試一次。');
+      const recordsPage = await res.json();
+      if (signal.aborted) return;
+      if (!Array.isArray(recordsPage.data)) {
+        return showError('查詢評量資料失敗，請再試一次。');
+      }
+      allRecords.push(...recordsPage.data);
+      if (!recordsPage.has_more) break;
+      const nextId = Number(recordsPage.next_before_id);
+      if (!Number.isSafeInteger(nextId) || nextId <= 0 || (beforeId > 0 && nextId >= beforeId)) {
+        return showError('查詢評量資料失敗，請再試一次。');
+      }
+      beforeId = nextId;
+    }
 
     if (allRecords.length === 0) {
       exportForm.status = 'empty';
@@ -193,12 +235,13 @@ const executeExport = async () => {
     const dateRange = `${startDate} ~ ${endDate}`;
 
     const branchNames = { 1: '興隆校', 2: '新店校', 3: '大安校', 4: '木柵校' };
-    const branchName = branchNames[Number(props.branchId)] || '台北全真一對一補習班';
+    const branchName = branchNames[Number(branchId)] || '台北全真一對一補習班';
 
     await exportStudentCards({
       groupedRecords: grouped,
       dateRange,
       branchName,
+      signal,
       onProgress: ({ completed, total, current, error }) => {
         exportForm.progressCompleted = completed;
         exportForm.progressTotal = total;
@@ -207,10 +250,13 @@ const executeExport = async () => {
       },
     });
 
-    exportForm.status = 'done';
+    if (!signal.aborted) exportForm.status = 'done';
   } catch (err) {
+    if (signal.aborted) return;
     console.error('Export error:', err);
     await showError('匯出失敗，請再試一次。');
+  } finally {
+    if (exportRequest === controller) exportRequest = null;
   }
 };
 </script>

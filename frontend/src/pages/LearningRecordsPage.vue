@@ -1405,7 +1405,15 @@
     </div>
 
     <!-- ===== Export Modal ===== -->
-    <LearningRecordExportModal v-if="showExportModal" :branch-id="branchId" :return-focus="exportTrigger" @close="showExportModal = false" />
+    <LearningRecordExportModal
+      v-if="showExportModal"
+      :branch-id="branchId"
+      :student-name="filters.student_name.trim()"
+      :student-class-ids="targetStudentClassIds"
+      :student-label="targetStudentLabel"
+      :return-focus="exportTrigger"
+      @close="showExportModal = false"
+    />
 
     <!-- ===== Draft List Panel ===== -->
     <div v-if="showDraftPanel" class="modal-overlay lr-modal-overlay" @click.self="closeDraftPanel">
@@ -5034,6 +5042,7 @@ onBeforeUnmount(() => {
 });
 
 watch(() => [props.userId, props.branchId, props.userRole], () => {
+  showExportModal.value = false;
   ownerEpoch.value += 1;
   contextEpoch.value += 1;
 }, { flush: 'sync' });

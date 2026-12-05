@@ -41,6 +41,26 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 402, height: 874 }
     await exportDialog.getByRole('button', { name: '關閉' }).click();
     await expect(header.getByRole('button', { name: '匯出評量圖' })).toBeFocused();
 
+    const requestSeen = Promise.withResolvers();
+    const responseHeld = Promise.withResolvers();
+    await page.route('**/api/v1/learning-records?**', async route => {
+      const params = new URL(route.request().url()).searchParams;
+      if (params.get('per_page') !== '200') return route.fallback();
+      requestSeen.resolve();
+      await responseHeld.promise;
+      return route.fulfill({ json: { data: [] } }).catch(() => {});
+    });
+    const exportButton = header.getByRole('button', { name: '匯出評量圖' });
+    await exportButton.click();
+    await exportDialog.getByRole('button', { name: '開始匯出' }).click();
+    await requestSeen.promise;
+    await expect(exportDialog.getByRole('status')).toContainText('正在查詢');
+    if (viewport.width === 390) await exportDialog.getByRole('button', { name: '取消' }).click();
+    else await page.keyboard.press('Escape');
+    responseHeld.resolve();
+    await expect(exportDialog).toHaveCount(0);
+    await expect(exportButton).toBeFocused();
+
     const writeFromSchedule = header.getByRole('button', { name: '從課表填寫' });
     await expect(writeFromSchedule).toBeInViewport({ ratio: 1 });
     await writeFromSchedule.focus();
