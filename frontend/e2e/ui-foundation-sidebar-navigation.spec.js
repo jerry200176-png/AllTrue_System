@@ -642,6 +642,57 @@ test('invalidates campus review on a directory switch and keeps a pending result
   expect(reads).toEqual([1, 2, 2, 1, 2]);
 });
 
+test('keeps an in-flight campus review locked after leaving and returning to teacher management', async ({ page }) => {
+  await page.setViewportSize({ width: 402, height: 874 });
+  await page.addInitScript(() => sessionStorage.setItem('alltrue_brand_intro_seen_token', 'e2e-foundation-token'));
+  await mockDirectorNavigation(page);
+  const release = Promise.withResolvers();
+  const submissions = [];
+  let rejected = false;
+  const teacher = { id: 501, username: '合成老師甲', account: 'synthetic.teacher-a', status: 'active', branch_id: 2 };
+  const other = { ...teacher, id: 502, username: '合成老師乙', account: 'synthetic.teacher-b' };
+  const withPendingLink = (profile, pending) => ({ ...profile, pending_branch_ids: pending, approvable_branch_ids: pending });
+  await page.route('**/api/v1/teachers?**', route => route.fulfill({
+    json: [withPendingLink(teacher, rejected ? [] : [1]), withPendingLink(other, [1])],
+  }));
+  await page.route('**/api/v1/profiles/501/campus-links/1/**', async route => {
+    submissions.push([route.request().method(), new URL(route.request().url()).pathname]);
+    await release.promise;
+    rejected = true;
+    await route.fulfill({ json: { message: '已拒絕合成申請' } });
+  });
+  await page.goto('/pilot-mount.html?page=app');
+  await page.locator('#mobile-more-trigger').click();
+  const more = page.getByRole('dialog', { name: '更多功能', exact: true });
+  await more.getByRole('searchbox').fill('老師管理');
+  await more.getByRole('button', { name: /老師管理/ }).press('Enter');
+
+  const reviewTab = page.getByRole('tab', { name: /待審核/ });
+  const card = name => page.locator('.teacher-profile-card').filter({ has: page.getByRole('heading', { name }) });
+  const original = card('合成老師甲');
+  const decline = original.getByRole('button', { name: '拒絕加入內湖分校', exact: true });
+  const approve = original.getByRole('button', { name: '核准加入內湖分校', exact: true });
+  await reviewTab.click();
+  await decline.click();
+  const dialog = page.getByRole('alertdialog', { name: '拒絕加入分校' });
+  try {
+    await dialog.getByRole('button', { name: '拒絕', exact: true }).click();
+    await expect.poll(() => submissions.length).toBe(1);
+    await page.goBack();
+    await expect(page.getByRole('main', { name: '主任總覽' })).toBeVisible();
+    await page.goForward();
+    await reviewTab.click();
+    await expect(decline).toBeDisabled();
+    await expect(approve).toBeDisabled();
+    await expect(card('合成老師乙').getByRole('button', { name: '拒絕加入內湖分校', exact: true })).toBeEnabled();
+  } finally {
+    release.resolve();
+  }
+  await expect(original).toHaveCount(0);
+  await expect(card('合成老師乙')).toBeVisible();
+  expect(submissions).toEqual([['POST', '/api/v1/profiles/501/campus-links/1/reject']]);
+});
+
 test('keeps existing subject and level assignments through a directory outage', async ({ page }) => {
   await page.setViewportSize({ width: 402, height: 874 });
   let catalogAvailable = false;

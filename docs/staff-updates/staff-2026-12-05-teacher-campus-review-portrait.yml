@@ -10,5 +10,7 @@ updates:
     items:
       - category: improved
         text: 送出失敗時可在原視窗查看訊息並重試。
+      - category: improved
+        text: 送出後返回老師管理，該筆申請會保留處理狀態並在完成後更新。
     source_refs:
       - "changelog:2026-12-05:teacher-campus-review-portrait"

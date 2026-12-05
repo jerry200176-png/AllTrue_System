@@ -96,7 +96,18 @@ describe('TeachersList pending campus links (#4433)', () => {
     expect(card.find('.tpc-status').text()).toBe('待審核');
     expect(card.find('.tpc-link-approve').exists()).toBe(false);
     expect(card.find('.tpc-link-reject').text()).toBe('拒絕加入新莊分校');
-    await card.findAll('button').find((b) => b.text() === '核准').trigger('click');
+    const linkResponse = Promise.withResolvers();
+    const respond = fetchMock.getMockImplementation();
+    fetchMock.mockImplementation((input, init) => String(input).endsWith('/profiles/3004/campus-links/2/approve')
+      ? linkResponse.promise
+      : respond(input, init));
+    try {
+      await card.findAll('button').find((b) => b.text() === '核准').trigger('click');
+      await flushPromises();
+      expect(card.get('.tpc-link-reject').element.disabled).toBe(true);
+    } finally {
+      linkResponse.resolve(response({}));
+    }
     await flushPromises();
     const writes = fetchMock.mock.calls.filter(([url, init]) => String(url).includes('/profiles/') && init?.method)
       .map(([url, init]) => `${init.method} ${String(url).replace(/^.*\/v1\//, '')}`);
