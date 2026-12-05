@@ -815,7 +815,7 @@ const trustDecisionRows = computed(() => trustDecisions.value.map(item => {
   const people = new Map();
   if (item.has_drilldown && (item.target === 'course-mgmt' || item.target === 'duplicate-review')) {
     for (const person of trustPeople(item, 20)) {
-      if (person.student_id && person.student_name?.trim() && !people.has(person.student_id)) people.set(person.student_id, person);
+      if (person?.student_id && person.student_name?.trim() && !people.has(person.student_id)) people.set(person.student_id, person);
     }
   }
   const students = [...people.values()];
@@ -869,12 +869,13 @@ function setupTrustImpressions() {
   });
 }
 
-function setOpsTrustFocus({ studentName = '', studentId = 0, decisionKey = '' } = {}) {
+function setOpsTrustFocus({ studentName = '', studentId = 0, decisionKey = '', clearFilters = false } = {}) {
   try {
     sessionStorage.setItem('alltrue_ops_trust_focus', JSON.stringify({
       student_name: String(studentName || '').slice(0, 40),
       student_id: Number(studentId) || 0,
       decision_key: String(decisionKey || ''),
+      clear_filters: clearFilters,
       at: Date.now(),
     }));
   } catch (_) { /* ignore */ }
@@ -918,6 +919,8 @@ function handleTrustDecision(item, person) {
       studentId: person.student_id,
       decisionKey: key,
     });
+  } else if (item?.target === 'course-mgmt') {
+    setOpsTrustFocus({ decisionKey: key, clearFilters: true });
   }
   navigateTrustTarget(item?.target);
 }

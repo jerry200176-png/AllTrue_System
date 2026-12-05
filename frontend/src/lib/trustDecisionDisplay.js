@@ -18,7 +18,7 @@ export function trustDecisionTitle(item) {
   const summary = trustPeopleSummary(item);
   const people = trustPeopleSlice(item);
   if (!summary || !people.length) return item?.title || '';
-  const studentIds = new Set(trustPeopleSlice(item, 20).map(person => Number(person.student_id)).filter(Boolean));
+  const studentIds = new Set(trustPeopleSlice(item, 20).map(person => Number(person?.student_id)).filter(Boolean));
   if (studentIds.size > 1) return item?.title || '';
   const uniqueNames = summary.split('、').filter(Boolean);
   if (uniqueNames.length !== 1) return item?.title || '';

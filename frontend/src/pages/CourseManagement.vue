@@ -6089,7 +6089,7 @@ function consumeTrustFocus() {
     const name = String(focus.student_name || '').slice(0, 40);
     const id = Number(focus.student_id);
     const studentId = Number.isSafeInteger(id) && id > 0 ? id : 0;
-    if (!name && !studentId) return false;
+    if (!name && !studentId && focus.clear_filters !== true) return false;
     applyExplicitNav({ name, student_id: studentId });
     courses.value = [];
     courseListBranchId = null;
