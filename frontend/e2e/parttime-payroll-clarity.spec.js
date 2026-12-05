@@ -342,6 +342,61 @@ test.describe('Part-time payroll clarity browser verification', () => {
         pending.resolve();
       }
     });
+
+    test('keeps a payroll reopen pending when the installed page remounts', async ({ page }) => {
+      await page.setViewportSize({ width: 402, height: 874 });
+      await page.clock.setFixedTime(new Date('2026-09-15T12:00:00Z'));
+      await page.addInitScript(() => {
+        sessionStorage.setItem('alltrue_brand_intro_seen_token', 'e2e-foundation-token');
+        Object.defineProperty(navigator, 'standalone', { value: true });
+      });
+      await installPayrollDirectorMock(page);
+      await page.route('**/api/v1/me', route => route.fulfill({ json: {
+        id: 9001, name: 'E2E Admin', role: 'super_admin', campuses: [1], capabilities: [],
+      } }));
+      const pending = Promise.withResolvers();
+      const writes = [];
+      let reopened = false;
+      let reopenedReads = 0;
+      await page.route('**/api/v1/finance/parttime-payroll?**', route => {
+        if (reopened) reopenedReads++;
+        return route.fulfill({ json: { teachers: [teacher], summary: { ...summary, lock_status: reopened ? 'draft' : 'locked' } } });
+      });
+      await page.route('**/api/v1/finance/parttime-payroll/reopen', async route => {
+        writes.push(route.request().postDataJSON());
+        await pending.promise;
+        reopened = true;
+        return route.fulfill({ json: { message: '合成重開成功' } });
+      });
+
+      try {
+        await page.goto('/pilot-mount.html?page=app&role=super_admin');
+        await page.getByRole('combobox', { name: '分校', exact: true }).selectOption('1');
+        await openPayrollFromMore(page);
+        const state = page.getByRole('region', { name: '薪資狀態', exact: true });
+        await state.getByRole('button', { name: '重開', exact: true }).tap();
+        const dialog = page.getByRole('dialog', { name: '重開月結', exact: true });
+        await expect(dialog).toContainText('內湖分校・2026-09');
+        await dialog.getByLabel('原因', { exact: true }).fill('合成補登點名');
+        await Promise.all([
+          page.waitForRequest('**/api/v1/finance/parttime-payroll/reopen'),
+          dialog.getByRole('button', { name: '確認重開', exact: true }).tap(),
+        ]);
+        await page.evaluate(() => history.back());
+        await expect(page.getByRole('main', { name: '主任總覽', exact: true })).toBeVisible();
+        await openPayrollFromMore(page);
+        await expect(state.getByText('已鎖帳', { exact: true })).toBeVisible();
+        await expect(state.getByRole('button', { name: '處理中…', exact: true })).toBeDisabled();
+
+        pending.resolve();
+        await expect(state.getByText('草稿', { exact: true })).toBeVisible();
+        await expect(state.getByRole('button', { name: '鎖帳', exact: true })).toBeEnabled();
+        expect(writes).toEqual([{ month: '2026-09', branch_id: 1, reason: '合成補登點名' }]);
+        expect(reopenedReads).toBe(1);
+      } finally {
+        pending.resolve();
+      }
+    });
   });
 
   for (const viewport of iphoneViewports) {
@@ -970,5 +1025,57 @@ for (const { width, height } of viewports.filter(viewport => viewport.width === 
     await trigger.click();
     await expect(dialog.getByRole('spinbutton', { name: '高中', exact: true })).toBeDisabled();
     await expect(dialog.getByRole('button', { name: '儲存', exact: true })).toHaveCount(0);
+  });
+
+  test(`reopens only the selected campus and month with a reason in portrait @${width}`, async ({ page }) => {
+    await installParttimePayrollMock(page);
+    await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
+    await page.clock.setFixedTime(new Date('2026-09-15T05:00:00Z'));
+    await page.setViewportSize({ width, height });
+    const writes = [];
+    let reopened = false;
+    await page.route('**/api/v1/finance/parttime-payroll?**', route => {
+      expect(route.request().method()).toBe('GET');
+      return route.fulfill({ json: { summary: { ...summary, lock_status: reopened ? 'draft' : 'locked' }, teachers: [teacher] } });
+    });
+    await page.route('**/api/v1/finance/parttime-payroll/reopen', route => {
+      expect(route.request().method()).toBe('POST');
+      writes.push(route.request().postDataJSON());
+      if (writes.length === 1) return route.fulfill({ status: 503, json: { error: '合成重開暫時失敗' } });
+      reopened = true;
+      return route.fulfill({ json: { ok: true } });
+    });
+    await page.goto('/parttime-payroll-pilot-mount.html?role=super_admin');
+    const status = page.getByRole('region', { name: '薪資狀態' });
+    const trigger = status.getByRole('button', { name: '重開', exact: true });
+    await trigger.click();
+    const dialog = page.getByRole('dialog', { name: '重開月結' });
+    await expect(dialog).toContainText('內湖分校・2026-09');
+    const reason = dialog.getByRole('textbox', { name: '原因' });
+    const confirm = dialog.getByRole('button', { name: '確認重開' });
+    await expect(confirm).toBeDisabled();
+    await reason.fill('合成分校一草稿');
+    await page.evaluate(() => window.__setParttimePayrollBranch(2));
+    await expect(dialog).toBeHidden();
+    await trigger.click();
+    await expect(dialog).toContainText('大安分校・2026-09');
+    await expect(reason).toHaveValue('');
+    await expect(reason).toHaveCSS('font-size', '19px');
+    expect(writes).toEqual([]);
+    await reason.fill('合成分校二重開測試');
+    await page.setViewportSize({ width, height: 560 });
+    await expect(confirm).toBeInViewport();
+    await expect(dialog).toHaveCSS('opacity', '1');
+    const { violations } = await new AxeBuilder({ page }).include('[data-slot="dialog-content"]')
+      .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
+    expect(violations.map(({ id, nodes }) => [id, nodes.map(node => node.target)])).toEqual([]);
+    await confirm.click();
+    await expect(dialog.getByRole('alert')).toContainText('合成重開暫時失敗');
+    await expect(reason).toHaveValue('合成分校二重開測試');
+    await confirm.click();
+    await expect(dialog).toBeHidden();
+    await expect(status.getByText('草稿', { exact: true })).toBeVisible();
+    await expect(status).toBeFocused();
+    expect(writes).toEqual(Array(2).fill({ month: '2026-09', branch_id: 2, reason: '合成分校二重開測試' }));
   });
 }

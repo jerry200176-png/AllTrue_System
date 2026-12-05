@@ -12,9 +12,10 @@ updates:
       - category: improved
         text: 鎖帳狀態、點名異常與未點名堂次可在手機直向閱讀。
       - category: improved
-        text: 逐堂明細可直向查閱和翻頁。薪資計算設定儲存失敗時會保留已填欄位。
+        text: 逐堂明細可直向查閱和翻頁，薪資設定及重開月結也可直向操作並重試。
     source_refs:
       - "changelog:2026-12-05:parttime-payroll-header-portrait"
       - "changelog:2026-12-05:parttime-payroll-status-portrait"
       - "changelog:2026-12-05:parttime-payroll-sessions-portrait"
       - "changelog:2026-12-05:parttime-payroll-rules-portrait"
+      - "changelog:2026-12-05:parttime-payroll-reopen-portrait"
