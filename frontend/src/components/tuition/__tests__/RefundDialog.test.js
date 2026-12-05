@@ -9,8 +9,8 @@ vi.mock('../../../lib/authedFetch.js', () => ({ authedFetch: (...a) => mockFetch
 const res = (body, ok = true) => ({ ok, status: ok ? 200 : 422, json: async () => body });
 const preview = { paid: 4000, used_lessons: 3, rate: 500, refundable: 2500 };
 
-async function open() {
-  mockFetch.mockResolvedValueOnce(res(preview));
+async function open(body = preview, ok = true) {
+  mockFetch.mockResolvedValueOnce(res(body, ok));
   const w = mount(RefundDialog, { props: { open: true, courseId: 9 }, global: { stubs: { teleport: true } } });
   await flushPromises();
   return w;
@@ -33,6 +33,21 @@ it('refuses an amount above the maximum', async () => {
   await t(w, 'refund-amount').setValue('2501');
   expect(t(w, 'refund-problem').text()).toContain('不能超過');
   expect(t(w, 'refund-submit').attributes('disabled')).toBeDefined();
+});
+
+it('directs an incorrect partial receipt back to the original receipt when refund preview is blocked', async () => {
+  const message = '這門課還有未繳金額，請先在帳務處理完再退費。';
+  const w = await open({ errors: { course: [message] } }, false);
+  expect(t(w, 'refund-load-error').text()).toBe(message);
+  expect(t(w, 'refund-load-error').attributes('role')).toBe('alert');
+  const guidance = t(w, 'refund-correction-guidance').text();
+  expect(guidance).toContain('收款紀錄');
+  expect(guidance).toContain('核對原收據');
+  expect(guidance).toContain('撤銷');
+  expect(t(w, 'refund-submit').attributes('disabled')).toBeDefined();
+  await t(w, 'refund-submit').trigger('click');
+  expect(mockFetch.mock.calls.map(([url]) => url)).toEqual(['/api/v1/student-classes/9/refund/preview']);
+  expect(w.emitted('done')).toBeUndefined();
 });
 
 it('requires a reason', async () => {

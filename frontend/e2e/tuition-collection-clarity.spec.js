@@ -3,6 +3,56 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import AxeBuilder from '@axe-core/playwright';
 
+for (const viewport of [{ width: 390, height: 844 }, { width: 402, height: 874 }]) {
+  test(`in-app #643 blocked partial refund points to the original receipt @${viewport.width}`, async ({ page }) => {
+    const course = { id: 701, student_id: 99, student_name: '合成部分付款學生', subject: '數學',
+      schedule_mode: 'count', payment_status: 'partial', charge: 8000, paid_amount: 2000,
+      payable_status: 'invoiced', payable_outstanding: 6000, payable_invoice_id: 702, stop: false };
+    const receipt = { report_id: 703, student_class_id: 701, student_id: 99, student_name: course.student_name,
+      subject: course.subject, receipt_no: 'R20261204001', payment_date: '2026-12-04',
+      status: 'confirmed', amount: 2000, cash_amount: 2000, total_amount: 2000 };
+    const writes = [];
+    page.on('request', request => {
+      if (request.method() !== 'GET' && new URL(request.url()).pathname.startsWith('/api/v1/')) writes.push(request.method());
+    });
+    await page.setViewportSize(viewport);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.route('**/api/v1/**', route => route.fulfill({ json: { data: [] } }));
+    await page.route('**/api/v1/students**', route => route.fulfill({ json: [{ id: 99, name: course.student_name, status: 'active', enable: 1 }] }));
+    await page.route('**/api/v1/alerts/tuition**', route => route.fulfill({ json: [course] }));
+    await page.route('**/api/v1/accounting/ledger?**', route => route.fulfill({ json: {
+      student: { id: 99, name: course.student_name }, scope: { student_class_id: 701 },
+      summary: {}, courses: [course], receipts: [receipt], anomalies: [],
+      invoices: [{ id: 702, student_class_id: 701, status: 'partial', total_amount: 8000,
+        outstanding_amount: 6000, calculated_applied_amount: 2000, payments: [] }],
+    } }));
+    await page.route('**/api/v1/accounting/payments?**', route => route.fulfill({ json: { data: [receipt], summary: { total_count: 1 } } }));
+    await page.route('**/api/v1/student-classes/701/refund/preview', route => route.fulfill({
+      status: 422, json: { errors: { course: ['這門課還有未繳金額，請先在帳務處理完再退費。'] } },
+    }));
+    await page.goto('/tuition-collection-pilot-mount.html');
+    await page.getByTestId('bill-documents-c701').click();
+    const ledger = page.getByRole('dialog', { name: '合成部分付款學生的帳務', exact: true });
+    await ledger.getByTestId('contract-card-701').locator('button[aria-haspopup="menu"]').press('ArrowDown');
+    await page.getByRole('menuitem', { name: '退費', exact: true }).click();
+
+    const refund = page.getByRole('dialog', { name: '退費', exact: true });
+    await expect(refund.getByRole('alert')).toContainText('這門課還有未繳金額');
+    const guidance = refund.getByTestId('refund-correction-guidance');
+    await expect(guidance).toContainText('核對原收據');
+    await expect(guidance).toHaveCSS('font-size', '15px');
+    await expect(refund.getByTestId('refund-submit')).toBeDisabled();
+    expect(await refund.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    await refund.getByRole('button', { name: '取消', exact: true }).click();
+    await ledger.getByRole('button', { name: '關閉學生帳務', exact: true }).click();
+    await page.getByRole('tab', { name: '收款紀錄', exact: true }).click();
+    const originalReceipt = page.getByRole('row').filter({ hasText: receipt.receipt_no });
+    await originalReceipt.getByRole('button', { name: /^撤銷/ }).click();
+    await expect(page.getByTestId('tc-void-dialog')).toBeVisible();
+    expect(writes).toEqual([]);
+  });
+}
+
 for (const width of [390, 1440]) for (const theme of ['light', 'dark']) {
   test(`In-App564: grouped contract periods keep owed priority and every record ${theme} @${width}`, async ({ page }, info) => {
     const errors = []; const writes = [];
