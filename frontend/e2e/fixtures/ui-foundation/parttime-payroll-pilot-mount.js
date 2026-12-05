@@ -1,4 +1,4 @@
-const [{ createApp, h }, styles, ui, { initTextSize }, module] = await Promise.all([
+const [{ createApp, h, ref }, styles, ui, { initTextSize }, module] = await Promise.all([
   import('vue'),
   import('../../../src/styles.css'),
   import('../../../src/ui.css'),
@@ -9,10 +9,14 @@ const [{ createApp, h }, styles, ui, { initTextSize }, module] = await Promise.a
 void styles;
 void ui;
 initTextSize();
+const branchId = ref(1);
+const mountKey = ref(0);
+window.__setParttimePayrollBranch = value => { branchId.value = value; };
+window.__remountParttimePayroll = () => { mountKey.value += 1; };
 createApp({
   name: 'ParttimePayrollPilotMount',
   setup() {
-    return () => h(module.default, { branchId: 1, userRole: 'director' });
+    return () => h(module.default, { key: mountKey.value, branchId: branchId.value, userRole: 'director' });
   },
 }).mount('#app');
 
