@@ -250,7 +250,7 @@ test('#2679 samples controls after finite expansion motion completes without rel
 
 for (const { width, height } of [{ width: 390, height: 844 }, { width: 402, height: 874 }]) {
   test(`requires an effective date to save or restore teacher payroll rates @${width}`, async ({ page }) => {
-    await installMock(page);
+    await installParttimePayrollMock(page);
     await page.clock.setFixedTime(new Date('2026-09-15T05:00:00Z'));
     await page.setViewportSize({ width, height });
     const writes = [];
