@@ -16,6 +16,7 @@ const viewports = [
   { name: '1280', width: 1280, height: 800 },
   { name: '1440', width: 1440, height: 900 },
 ];
+const iphoneViewports = viewports.filter(({ width }) => width === 390 || width === 402);
 
 async function expectNoOverflowAndReachableControls(page) {
   // Translation during finite expand motion can round a 44px DOM rect below 44.
@@ -103,7 +104,54 @@ test.describe('Part-time payroll clarity browser verification', () => {
     await expectNoOverflowAndReachableControls(page);
   });
 
-  for (const viewport of viewports.filter(({ width }) => width === 390 || width === 402)) {
+  test.describe('installed app in iPhone portrait', () => {
+    test.use({ isMobile: true, hasTouch: true, deviceScaleFactor: 3 });
+
+    for (const { width, height } of iphoneViewports) {
+      for (const textSize of ['standard', 'medium', 'large']) {
+        test(`keeps the payroll retry tappable @${width} ${textSize}`, async ({ page }) => {
+          await page.setViewportSize({ width, height });
+          await page.clock.setFixedTime(new Date('2026-09-15T12:00:00Z'));
+          await page.addInitScript(size => {
+            localStorage.setItem('alltrue_text_size', size);
+            Object.defineProperty(navigator, 'standalone', { value: true });
+          }, textSize);
+          await page.route('**/api/v1/**', route => {
+            const pathname = new URL(route.request().url()).pathname;
+            if (pathname.endsWith('/me/pin/status')) return route.fulfill({ json: { verified: true, pin_set: true } });
+            if (pathname.endsWith('/campuses') || pathname.endsWith('/branches')) {
+              return route.fulfill({ json: [{ id: 1, name: '內湖分校', code: 'neihu' }] });
+            }
+            if (pathname.endsWith('/me')) {
+              return route.fulfill({ json: { id: 9001, name: 'E2E Director', role: 'director', campuses: [1], capabilities: [] } });
+            }
+            return route.fulfill({ json: { data: [] } });
+          });
+          const queries = [];
+          await page.route('**/api/v1/finance/parttime-payroll?**', route => {
+            const request = route.request();
+            const params = new URL(request.url()).searchParams;
+            queries.push([request.method(), params.get('branch_id'), params.get('month')]);
+            if (queries.length === 1) return route.fulfill({ status: 503, json: { message: '合成薪資資料載入失敗' } });
+            return route.fulfill({ json: { summary, teachers: [teacher] } });
+          });
+          await page.goto('/pilot-mount.html?page=app&app_page=parttime-payroll');
+          const error = page.getByRole('alert').filter({ hasText: '無法載入兼職薪資' });
+          await expect(error).toBeVisible();
+          await expect(page.getByRole('button', { name: '提供意見與建議', exact: true })).toBeVisible();
+          await error.getByRole('button', { name: '重試', exact: true }).tap();
+          await expect(error).toHaveCount(0);
+          await expect(page.locator('.teacher-row')).toContainText('王老師');
+          expect(queries).toEqual([
+            ['GET', '1', '2026-09'],
+            ['GET', '1', '2026-09'],
+          ]);
+        });
+      }
+    }
+  });
+
+  for (const viewport of iphoneViewports) {
     test(`filters and exports the selected campus month in portrait @${viewport.width}`, async ({ page }) => {
       await installParttimePayrollMock(page);
       await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
