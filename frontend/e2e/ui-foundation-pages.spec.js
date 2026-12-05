@@ -844,8 +844,9 @@ test.describe('UI foundation — real Vue page evidence', () => {
       return targetPage;
     };
 
+    // One picked active course + one history course (in-app 621 / 628: the workspace shows only the picked course).
     const failedPage = await openStudentWorkspace(page, 'error');
-    await expect(failedPage.locator('.student-course-dates__state--error')).toHaveCount(3);
+    await expect(failedPage.locator('.student-course-dates__state--error')).toHaveCount(2);
     // The error line must really be the danger colour: two text-colour classes on one element do not merge, the later CSS rule wins.
     expect(await failedPage.locator('.student-course-dates__state--error').first().evaluate((el) => {
       const probe = document.createElement('span');
@@ -855,13 +856,13 @@ test.describe('UI foundation — real Vue page evidence', () => {
       probe.remove();
       return same;
     })).toBe(true);
-    await expect(failedPage.getByText('上課日期暫時無法載入。')).toHaveCount(3);
+    await expect(failedPage.getByText('上課日期暫時無法載入。')).toHaveCount(2);
     await expect(failedPage.getByText('目前沒有可顯示的上課日期。')).toHaveCount(0);
 
     const emptyPage = await context.newPage();
     const emptyResultPage = await openStudentWorkspace(emptyPage, 'sessions-empty');
     await expect(emptyResultPage.locator('.student-course-dates__state--error')).toHaveCount(0);
-    await expect(emptyResultPage.getByText('目前沒有可顯示的上課日期。')).toHaveCount(3);
+    await expect(emptyResultPage.getByText('目前沒有可顯示的上課日期。')).toHaveCount(2);
   });
 
   for (const vp of [
