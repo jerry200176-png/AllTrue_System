@@ -267,10 +267,8 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
     await submit.click();
     await expect(start).toBeDisabled();
     await expect(end).toBeDisabled();
-    await expect(close).toBeDisabled();
+    await expect(close).toBeEnabled();
     await expect.poll(() => requests.length).toBe(1);
-    await page.keyboard.press('Escape');
-    await expect(modal).toBeVisible();
 
     finishFirst();
     await expect(error).toContainText('查詢評量資料失敗');
@@ -288,8 +286,39 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
     await expect(modal.getByRole('status')).toContainText('此日期區間內沒有評量資料');
     expect(requests).toHaveLength(2);
     expect(requests[1]).toEqual(requests[0]);
-    expect(requests[0]).toMatchObject({ start_date: '2026-10-04', end_date: '2026-10-06', status: 'approved', branch_id: '1' });
+    expect(requests[0]).toMatchObject({ start_date: '2026-10-04', end_date: '2026-10-06', status: 'approved', branch_id: '1', before_id: '0' });
     await close.click();
+    await expect(modal).toBeHidden();
+    await expect(opener).toBeFocused();
+  });
+
+  test(`pending export can be cancelled at ${viewport.width}px`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await page.addInitScript(() => {
+      localStorage.setItem('alltrue_session', JSON.stringify({ access_token: 'synthetic-overlay-only' }));
+    });
+    const responseHeld = Promise.withResolvers();
+    const requestSeen = Promise.withResolvers();
+    await page.route('**/api/v1/learning-records?**', async route => {
+      requestSeen.resolve();
+      await responseHeld.promise;
+      return route.fulfill({ json: { data: [{ student_name: '不應下載' }] } }).catch(() => {});
+    });
+    await page.goto(fixture);
+    const opener = page.getByRole('button', { name: '開啟評量匯出', exact: true });
+    await opener.click();
+    const modal = page.getByRole('dialog', { name: '匯出學習評量圖' });
+    await modal.getByRole('button', { name: '開始匯出', exact: true }).click();
+    await requestSeen.promise;
+    const aborted = page.waitForEvent('requestfailed', request => new URL(request.url()).pathname === '/api/v1/learning-records');
+    if (viewport.width === 390) await modal.getByRole('button', { name: '取消', exact: true }).click();
+    else if (viewport.width === 402) await page.keyboard.press('Escape');
+    else await modal.getByRole('button', { name: '關閉', exact: true }).click();
+    try {
+      await aborted;
+    } finally {
+      responseHeld.resolve();
+    }
     await expect(modal).toBeHidden();
     await expect(opener).toBeFocused();
   });
