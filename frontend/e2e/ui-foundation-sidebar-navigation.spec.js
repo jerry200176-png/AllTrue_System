@@ -497,6 +497,64 @@ for (const { width, height } of [{ width: 390, height: 844 }, { width: 402, heig
     await expect(defaultCampus).toHaveValue('2');
     await close.click();
   });
+
+  test(`keeps teacher campus review and retry in the same portrait dialog @${width}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 560 });
+    await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
+    const teacher = {
+      id: 501, username: '歐陽子晴', account: 'synthetic.teacher-a', status: 'active', branch_id: 2,
+      branch_ids: [2, 1], pending_branch_ids: [1], approvable_branch_ids: [1], subject_ids: [],
+    };
+    const campus = '內湖青少年課後學習服務分校';
+    const writes = [];
+    await page.route('**/api/v1/**', route => {
+      const request = route.request();
+      const path = new URL(request.url()).pathname;
+      if (path.endsWith('/engagement/ranks-for')) return route.fulfill({ json: { ranks: [] } });
+      if (request.method() !== 'GET') {
+        writes.push([request.method(), path]);
+        if (path !== '/api/v1/profiles/501/campus-links/1/reject') return route.fulfill({ status: 405, json: {} });
+        if (writes.length === 1) return route.fulfill({ status: 503, json: { message: '合成錯誤，這次未完成分校審核' } });
+        teacher.pending_branch_ids = [];
+        teacher.approvable_branch_ids = [];
+        return route.fulfill({ json: { message: '已拒絕加入分校' } });
+      }
+      if (path.endsWith('/teachers')) return route.fulfill({ json: [teacher] });
+      if (path.endsWith('/branches')) return route.fulfill({ json: [{ id: 1, name: campus }, { id: 2, name: '其他分校' }] });
+      return route.fulfill({ json: { data: [] } });
+    });
+    await page.goto('/pilot-mount.html?page=teachers');
+    const pending = page.getByRole('tab', { name: /待審核/ });
+    await pending.click();
+    const approve = page.getByRole('button', { name: `核准加入${campus}`, exact: true });
+    await approve.click();
+    const approveDialog = page.getByRole('alertdialog', { name: '核准加入分校' });
+    const cancel = approveDialog.getByRole('button', { name: '取消' });
+    await expect(cancel).toBeFocused();
+    await expect(approveDialog).toContainText(`核准「歐陽子晴」加入${campus}`);
+    await cancel.click();
+    await expect(approveDialog).toHaveCount(0);
+    await expect(approve).toBeFocused();
+    expect(writes).toEqual([]);
+
+    await page.getByRole('button', { name: `拒絕加入${campus}`, exact: true }).click();
+    const rejectDialog = page.getByRole('alertdialog', { name: '拒絕加入分校' });
+    const reject = rejectDialog.getByRole('button', { name: '拒絕', exact: true });
+    await expect(reject).toBeInViewport();
+    await expect(rejectDialog).toContainText(`拒絕「歐陽子晴」加入${campus}`);
+    expect(await rejectDialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    await reject.click();
+    await expect(rejectDialog.getByRole('alert')).toContainText('合成錯誤，這次未完成分校審核');
+    await expect(reject).toBeInViewport();
+    await reject.click();
+    await expect(rejectDialog).toHaveCount(0);
+    await expect(pending).toHaveAttribute('aria-selected', 'true');
+    await expect(pending).toBeFocused();
+    expect(writes).toEqual([
+      ['POST', '/api/v1/profiles/501/campus-links/1/reject'],
+      ['POST', '/api/v1/profiles/501/campus-links/1/reject'],
+    ]);
+  });
 }
 
 test('keeps existing subject and level assignments through a directory outage', async ({ page }) => {

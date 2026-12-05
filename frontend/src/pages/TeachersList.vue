@@ -215,8 +215,8 @@
           <Button type="button" variant="outline" :class="teacherCardAction" :disabled="managementBlocked(teacher)" :aria-describedby="managementBlocked(teacher) ? `teacher-management-${teacher.id}` : undefined" @click="resetTeacherPassword(teacher)">重設密碼</Button>
           <Button v-if="teacher.status === 'pending'" type="button" :class="teacherCardAction" @click="approveTeacher(teacher)">核准</Button>
           <template v-for="cid in approvableCampusIds(teacher)" :key="'link-' + teacher.id + '-' + cid">
-            <Button v-if="teacher.status !== 'pending'" type="button" class="tpc-link-approve" :class="teacherCardAction" @click="decideCampusLink(teacher, cid, 'approve')">核准加入{{ shortBranchName(cid) }}</Button>
-            <Button type="button" variant="outline" class="tpc-link-reject" :class="teacherCardAction" @click="decideCampusLink(teacher, cid, 'reject')">拒絕加入{{ shortBranchName(cid) }}</Button>
+            <Button v-if="teacher.status !== 'pending'" type="button" class="tpc-link-approve" :class="teacherCardAction" @click="decideCampusLink(teacher, cid, 'approve', $event)">核准加入{{ shortBranchName(cid) }}</Button>
+            <Button type="button" variant="outline" class="tpc-link-reject" :class="teacherCardAction" @click="decideCampusLink(teacher, cid, 'reject', $event)">拒絕加入{{ shortBranchName(cid) }}</Button>
           </template>
           <Button type="button" variant="ghost" :class="teacherCardAction" @click="navigateToSchedule(teacher.id, 'course-mgmt')">課程</Button>
           <Button type="button" variant="ghost" :class="teacherCardAction" @click="navigateToSchedule(teacher.id, 'calendar')">日曆</Button>
@@ -554,23 +554,30 @@
       </DialogContent>
     </Dialog>
 
-    <AtDialog
-      :open="Boolean(linkDecision)"
-      :title="linkDecision?.action === 'approve' ? '核准加入分校' : '拒絕加入分校'"
-      title-id="teacher-link-dialog-title"
-      size="sm"
-      :close-on-backdrop="!linkDecisionSaving"
-      @close="closeLinkDecision"
-    >
-      <p>{{ linkDecisionText }}</p>
-      <div v-if="linkDecisionError" class="form-error" role="alert">{{ linkDecisionError }}</div>
-      <template #actions>
-        <AtButton shape="rect" variant="ghost" :disabled="linkDecisionSaving" @click="closeLinkDecision">取消</AtButton>
-        <AtButton shape="rect" class="teacher-link-confirm" :variant="linkDecision?.action === 'approve' ? 'primary' : 'danger'" :loading="linkDecisionSaving" @click="submitLinkDecision">
-          {{ linkDecision?.action === 'approve' ? '核准' : '拒絕' }}
-        </AtButton>
-      </template>
-    </AtDialog>
+    <AlertDialog :open="Boolean(linkDecision)" @update:open="open => { if (!open) closeLinkDecision(); }">
+      <AlertDialogContent
+        class="tw:max-h-[calc(100dvh-2rem)] tw:auto-rows-max tw:overflow-y-auto"
+        @close-auto-focus="event => restoreTeacherFormTrigger(event, `teachers-tab-${tab}`)"
+      >
+        <AlertDialogHeader>
+          <AlertDialogTitle class="tw:text-tpl-unit">{{ linkDecision?.action === 'approve' ? '核准加入分校' : '拒絕加入分校' }}</AlertDialogTitle>
+          <AlertDialogDescription class="tw:text-tpl-body tw:[overflow-wrap:anywhere]">{{ linkDecisionText }}</AlertDialogDescription>
+        </AlertDialogHeader>
+        <Alert v-if="linkDecisionError" tone="danger" class="tw:[overflow-wrap:anywhere]">{{ linkDecisionError }}</Alert>
+        <AlertDialogFooter>
+          <AlertDialogCancel :class="control.row" :disabled="linkDecisionSaving">取消</AlertDialogCancel>
+          <Button
+            type="button"
+            :variant="linkDecision?.action === 'approve' ? 'default' : 'destructive'"
+            :class="control.row"
+            :disabled="linkDecisionSaving"
+            :aria-busy="linkDecisionSaving || undefined"
+            data-testid="teacher-campus-confirm"
+            @click="submitLinkDecision"
+          >{{ linkDecision?.action === 'approve' ? '核准' : '拒絕' }}</Button>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   </div>
   </main>
 </template>
@@ -583,11 +590,13 @@ import { supabase } from '../supabase';
 import { branches as BRANCHES, getBranchName as _getBranchName } from '../lib/useBranches';
 import RocRankBadge from '../components/RocRankBadge.vue';
 import { Alert } from '../components/ui/alert';
+import {
+  AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
+  AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from '../components/ui/alert-dialog';
 import { Button } from '../components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../components/ui/dialog';
 import { PageHeader, control } from '../components/ui/page';
-import AtButton from '../components/design-system/AtButton.vue';
-import AtDialog from '../components/design-system/AtDialog.vue';
 import AtMetric from '../components/design-system/AtMetric.vue';
 import AtSkeleton from '../components/design-system/AtSkeleton.vue';
 import AtTabs from '../components/design-system/AtTabs.vue';
@@ -1297,10 +1306,10 @@ function openTeacherCreate(event) {
   showAddModal.value = true;
 }
 
-function restoreTeacherFormTrigger(event) {
+function restoreTeacherFormTrigger(event, fallbackId = 'teacher-create-action') {
   event.preventDefault();
   const trigger = teacherFormTrigger.value;
-  (trigger?.isConnected ? trigger : document.getElementById('teacher-create-action'))?.focus();
+  (trigger?.isConnected ? trigger : document.getElementById(fallbackId))?.focus();
 }
 
 const editTeacher = (teacher, event) => {
@@ -1378,7 +1387,8 @@ const linkDecisionText = computed(() => {
     : `拒絕「${name}」加入${campus}？只會移除這個分校的申請，其他分校不受影響。`;
 });
 
-function decideCampusLink(teacher, campusId, action) {
+function decideCampusLink(teacher, campusId, action, event) {
+  teacherFormTrigger.value = event.currentTarget;
   linkDecisionError.value = '';
   linkDecision.value = { teacher, campusId, action };
 }
@@ -1401,9 +1411,9 @@ async function submitLinkDecision() {
       linkDecisionError.value = `${verb}失敗：${j?.message || res.statusText}`;
       return;
     }
-    linkDecision.value = null;
     toast.success(j?.message || `已${verb}`);
     await loadTeachers();
+    linkDecision.value = null;
     window.dispatchEvent(new CustomEvent('alltrue-refresh-badges'));
   } catch {
     linkDecisionError.value = `${verb}失敗，請稍後再試`;
@@ -2345,15 +2355,6 @@ watch(showBulkModal, (opened) => {
   font-size: 12px;
   width: 14px;
   color: var(--ds-primary-text);
-}
-
-.form-error {
-  background: var(--ds-danger-wash);
-  color: var(--ds-danger);
-  padding: 8px 12px;
-  border-radius: 6px;
-  font-size: 13px;
-  margin-bottom: 12px;
 }
 
 .branch-tag {

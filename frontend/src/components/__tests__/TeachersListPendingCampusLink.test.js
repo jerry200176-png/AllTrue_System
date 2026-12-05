@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { flushPromises, shallowMount } from '@vue/test-utils';
+import { DOMWrapper, flushPromises, mount } from '@vue/test-utils';
 
 const { getSession } = vi.hoisted(() => ({ getSession: vi.fn() }));
 vi.mock('../../supabase', () => ({ supabase: { auth: { getSession } } }));
@@ -36,9 +36,9 @@ describe('TeachersList pending campus links (#4433)', () => {
     delete globalThis.fetch;
   });
 
-  const mountTeachers = () => shallowMount(TeachersList, {
+  const mountTeachers = () => mount(TeachersList, {
     props: { branchId: 2 },
-    global: { stubs: { AtTabs: false, AtFilterBar: false, AtDialog: false, AtButton: false, Button: false, Primitive: false, teleport: true } },
+    attachTo: document.body,
   });
   const cardFor = (wrapper, name) => wrapper.findAll('.teacher-profile-card').find((c) => c.text().includes(name));
 
@@ -57,9 +57,11 @@ describe('TeachersList pending campus links (#4433)', () => {
     expect(card.find('.tpc-link-reject').text()).toBe('拒絕加入新莊分校');
 
     await card.find('.tpc-link-approve').trigger('click');
-    expect(wrapper.find('[role="dialog"]').text()).toContain('核准「甲老師」加入新莊分校');
+    await flushPromises();
+    const dialog = new DOMWrapper(document.body).get('[role="alertdialog"]');
+    expect(dialog.text()).toContain('核准「甲老師」加入新莊分校');
     expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/campus-links/'))).toBe(false);
-    await wrapper.find('.teacher-link-confirm').trigger('click');
+    await dialog.get('[data-testid="teacher-campus-confirm"]').trigger('click');
     await flushPromises();
     const call = fetchMock.mock.calls.find(([url]) => String(url).includes('/campus-links/'));
     expect(String(call[0])).toMatch(/\/profiles\/3001\/campus-links\/2\/approve$/);
@@ -73,8 +75,10 @@ describe('TeachersList pending campus links (#4433)', () => {
     await wrapper.find('#teachers-tab-pending').trigger('click');
 
     await cardFor(wrapper, '甲老師').find('.tpc-link-reject').trigger('click');
-    expect(wrapper.find('[role="dialog"]').text()).toContain('拒絕「甲老師」加入新莊分校');
-    await wrapper.find('.teacher-link-confirm').trigger('click');
+    await flushPromises();
+    const dialog = new DOMWrapper(document.body).get('[role="alertdialog"]');
+    expect(dialog.text()).toContain('拒絕「甲老師」加入新莊分校');
+    await dialog.get('[data-testid="teacher-campus-confirm"]').trigger('click');
     await flushPromises();
     const urls = fetchMock.mock.calls.map(([url]) => String(url)).filter((u) => u.includes('/campus-links/'));
     expect(urls).toHaveLength(1);
