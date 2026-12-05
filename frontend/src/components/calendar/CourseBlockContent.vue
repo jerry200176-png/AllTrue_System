@@ -73,7 +73,7 @@ const metaRowClass = computed(() => ({
 
 <style scoped>
 .cb-teacher-tag {
-  font-size: 10px;
+  font-size: var(--ds-font-size-xs);
   font-weight: 700;
   color: inherit;
   border-radius: 3px;
@@ -95,7 +95,7 @@ const metaRowClass = computed(() => ({
   letter-spacing: -0.2px;
 }
 .cb-detail {
-  font-size: 9px;
+  font-size: var(--ds-font-size-xs);
   line-height: 1.2;
   margin-top: 1px;
   overflow: hidden;
@@ -104,7 +104,7 @@ const metaRowClass = computed(() => ({
   display: block;
 }
 .cb-type {
-  font-size: 9px;
+  font-size: var(--ds-font-size-xs);
   line-height: 1.2;
   margin-top: 1px;
   overflow: hidden;
@@ -155,7 +155,7 @@ const metaRowClass = computed(() => ({
   line-height: 1.15;
 }
 .cb-meta-row.cbc-split-slot .cb-meta-item {
-  font-size: 9px;
+  font-size: var(--ds-font-size-xs);
   line-height: 1.15;
   overflow: visible;
   text-overflow: unset;
@@ -179,7 +179,7 @@ const metaRowClass = computed(() => ({
   position: absolute;
   top: 2px;
   right: 3px;
-  font-size: 9px;
+  font-size: var(--ds-font-size-xs);
   font-weight: 700;
   line-height: 1;
   padding: 1px 4px;
@@ -189,7 +189,7 @@ const metaRowClass = computed(() => ({
 .rc-done  { background: var(--ds-success-wash); color: var(--ds-success-text); }
 .rc-missed { background: var(--ds-warning-wash); color: var(--ds-warning-text); }
 .rc-leave { background: var(--ds-surface-2); color: var(--ds-ink); }
-.rc-cancelled { background: var(--ds-surface-2); color: var(--ds-ink); font-size: 8px; }
+.rc-cancelled { background: var(--ds-surface-2); color: var(--ds-ink); font-size: var(--ds-font-size-xs); }
 .rc-upcoming { background: var(--ds-canvas); color: var(--ds-ink-mute); box-shadow: inset 0 0 0 1px var(--ds-ink-mute); }
 .rc-eval-missing { background: var(--ds-danger-wash); color: var(--ds-danger-text); }
 .rc-tag-second { top: auto; bottom: 2px; }
@@ -201,12 +201,12 @@ const metaRowClass = computed(() => ({
 }
 .cb-detail.cbc-compact,
 .cb-type.cbc-compact {
-  font-size: 8px;
+  font-size: var(--ds-font-size-xs);
   margin-top: 1px;
 }
 /* 解耦：原 .teacher-grid-compact .rc-tag */
 .rc-tag.cbc-compact {
-  font-size: 8px;
+  font-size: var(--ds-font-size-xs);
   padding: 0 2px;
   right: 2px;
 }
@@ -227,15 +227,15 @@ const metaRowClass = computed(() => ({
 /* ── RWD cb-*（非祖先耦合，原樣搬移） ── */
 @media (max-width: 900px) {
   .cb-student { font-size: var(--ds-font-size-sm); }
-  .cb-detail, .cb-type { font-size: 8px; margin-top: 1px; }
+  .cb-detail, .cb-type { font-size: var(--ds-font-size-xs); margin-top: 1px; }
 }
 @media (max-width: 768px) {
   .cb-student { font-size: var(--ds-font-size-sm); }
-  .cb-detail, .cb-type { font-size: 8px; }
+  .cb-detail, .cb-type { font-size: var(--ds-font-size-xs); }
 }
 @media (max-width: 640px) {
   .cb-student { font-size: var(--ds-font-size-xs); line-height: 1.15; }
-  .cb-detail, .cb-type { font-size: 7px; }
+  .cb-detail, .cb-type { font-size: var(--ds-font-size-xs); }
   /* in-app #600: a full-width card on a phone is ~50px wide; beside the status badge only one character of the
      name fit. Put the name under the badge and let it wrap, as the side-by-side cards already do. */
   .cb-student.cbc-has-rc:not(.cbc-split-slot):not(.cbc-compact) { padding-right: 0; padding-top: 13px; white-space: normal; word-break: break-all; }
