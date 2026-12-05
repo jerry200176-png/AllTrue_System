@@ -658,7 +658,7 @@
               />
               <LearningRecordPreview v-if="showContentPreview" :record="record" />
               <div class="lr-record-card__actions" @click.stop>
-                <Button type="button" variant="outline" :class="control.row" @click="openRecordAction(record)">{{ primaryActionLabel(record) }}</Button>
+                <Button type="button" variant="outline" :class="control.row" @click="openRecordAction(record, $event.currentTarget)">{{ primaryActionLabel(record) }}</Button>
                 <Button v-if="isDirectorRole && record.id" type="button" variant="ghost" :class="[control.row, 'lr-btn-director-note']" @click="openDirectorNoteModal(record, $event)">主任評語</Button>
                 <Button v-if="canChangeTeacher(record)" type="button" variant="ghost" :class="control.row" @click="openChangeTeacherModal(record, $event)">換老師</Button>
                 <Button v-if="canApprove(record)" type="button" :class="control.row" :disabled="isRollingBack(record)" @click="approveRecord(record)">核准</Button>
@@ -830,7 +830,7 @@
                       </td>
                       <td class="lr-actions" @click.stop>
                         <div class="lr-actions-inner">
-                          <button type="button" class="ghost xs" @click="openRecordAction(record)">{{ primaryActionLabel(record) }}</button>
+                          <button type="button" class="ghost xs" @click="openRecordAction(record, $event.currentTarget)">{{ primaryActionLabel(record) }}</button>
                           <button v-if="isDirectorRole && record.id" type="button" class="ghost xs lr-btn-director-note" @click="openDirectorNoteModal(record, $event)">主任評語</button>
                           <button v-if="canChangeTeacher(record)" type="button" class="ghost xs" @click="openChangeTeacherModal(record, $event)">換老師</button>
                           <span v-if="showTimeLockHint(record)" class="lr-lock-hint">未開放</span>
@@ -975,11 +975,20 @@
     </Dialog>
 
     <!-- ======== Modal Form ======== -->
-    <div v-if="showModal" class="modal-overlay lr-modal-overlay">
-      <div class="modal lr-modal lr-modal--learning-form" role="dialog" aria-modal="true" aria-labelledby="lr-learning-form-title" @keydown.tab="trapTab($event, $event.currentTarget)" @keydown.esc.stop="closeModal()">
+    <Dialog :open="showModal" @update:open="open => !open && closeModal()">
+      <DialogContent
+        :show-close-button="false"
+        class="lr-modal lr-modal--learning-form tw:flex tw:max-h-[90dvh] tw:flex-col tw:gap-0 tw:overflow-hidden tw:p-0 tw:max-sm:top-auto tw:max-sm:bottom-[env(safe-area-inset-bottom,0px)] tw:max-sm:left-0 tw:max-sm:max-h-[calc(100dvh-env(safe-area-inset-bottom,0px)-12px)] tw:max-sm:max-w-full tw:max-sm:translate-none tw:max-sm:rounded-b-none tw:sm:max-w-[min(45rem,calc(100%-2rem))]"
+        @interact-outside.prevent
+        @open-auto-focus="focusEditorOnOpen"
+        @close-auto-focus="restoreEditorFocus"
+      >
         <!-- Modal Header -->
-        <div class="lr-modal-header">
-          <h3 id="lr-learning-form-title">{{ isEditing ? (isReadOnly ? '檢視評量' : '編輯評量') : '新增學習評量' }}<span v-if="_activeRecordRef?.session_number" class="lr-modal-session-num">第{{ _activeRecordRef.session_number }}堂</span></h3>
+        <DialogHeader class="tw:shrink-0 tw:flex-row tw:flex-wrap tw:items-center tw:justify-between tw:gap-1 tw:border-b tw:border-border tw:px-5 tw:py-3 tw:text-left tw:sm:px-7 tw:sm:py-4">
+          <DialogTitle class="tw:min-w-0 tw:text-tpl-list">
+            {{ isEditing ? (isReadOnly ? '檢視評量' : '編輯評量') : '新增學習評量' }}<span v-if="_activeRecordRef?.session_number" class="lr-modal-session-num">第{{ _activeRecordRef.session_number }}堂</span>
+          </DialogTitle>
+          <DialogDescription class="tw:sr-only">查看這堂課的評量與教學紀錄。</DialogDescription>
           <div class="lr-modal-header-actions">
             <button
               v-if="isReadOnly"
@@ -993,11 +1002,13 @@
               <span class="material-symbols-outlined" aria-hidden="true">download</span>
               <span class="lr-download-label">{{ downloadingPng ? '下載中…' : '下載圖檔' }}</span>
             </button>
-            <Button ref="scheduleEditorClose" type="button" variant="ghost" class="lr-modal-close tw:size-11 tw:p-0" aria-label="關閉評量" @click="closeModal()">
-              <X aria-hidden="true" />
-            </Button>
+            <DialogClose as-child>
+              <Button ref="editorCloseButton" type="button" variant="ghost" class="tw:size-11 tw:p-0" aria-label="關閉評量">
+                <X aria-hidden="true" />
+              </Button>
+            </DialogClose>
           </div>
-        </div>
+        </DialogHeader>
 
         <!-- 固定在標題下方，避免捲動時與表頭重疊或被捲出視野（手機尤甚） -->
         <div
@@ -1327,13 +1338,15 @@
           </div>
           <!-- Actions: fixed footer inside modal (mobile-safe; avoids overlap with sticky/chrome) -->
           <div class="lr-form-actions lr-form-actions--modal-footer">
-            <button type="button" class="ghost" @click="closeModal">關閉</button>
-            <button v-if="isEditing && canRollbackApproval(_activeRecordRef)" type="button" class="ghost" :disabled="isRollingBack(_activeRecordRef) || submitInFlight" @click="rollbackApproval(_activeRecordRef)">
+            <DialogClose as-child>
+              <Button type="button" variant="outline" :class="control.row">關閉</Button>
+            </DialogClose>
+            <Button v-if="isEditing && canRollbackApproval(_activeRecordRef)" type="button" variant="outline" :class="control.row" :disabled="isRollingBack(_activeRecordRef) || submitInFlight" @click="rollbackApproval(_activeRecordRef)">
               {{ isRollbackPending(_activeRecordRef) ? '處理中…' : '退回待審' }}
-            </button>
-            <button v-if="!isReadOnly" type="submit" class="primary" :disabled="submitInFlight || isRollingBack(_activeRecordRef)">
+            </Button>
+            <Button v-if="!isReadOnly" type="submit" :class="control.row" :disabled="submitInFlight || isRollingBack(_activeRecordRef)">
               {{ submitInFlight ? '儲存中…' : (isEditing ? '儲存變更' : '提交評量') }}
-            </button>
+            </Button>
             <p v-if="rollbackIssue(_activeRecordRef)" class="lr-time-lock-note" role="status">
               {{ rollbackIssue(_activeRecordRef) }}
               <button type="button" class="ghost" :disabled="isRollbackPending(_activeRecordRef)" @click="recheckRollback(_activeRecordRef)">重新查詢狀態</button>
@@ -1341,8 +1354,8 @@
             <p v-if="submitError" class="lr-time-lock-note" role="alert">{{ submitError }}</p>
           </div>
         </form>
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
 
     <!-- ===== Export Modal ===== -->
     <LearningRecordExportModal
@@ -1537,7 +1550,6 @@ import { trackedFetch as fetch } from '../lib/loadingBar';
 import { shallowRef, ref, onMounted, onBeforeUnmount, reactive, computed, watch, nextTick } from 'vue';
 import { safeHttpHref } from '../lib/safeHttpHref.js';
 import { deleteRecordConfirmText } from '../lib/learningRecordDeleteConfirm.js';
-import { trapTab } from '../lib/focusTrap.js';
 import { isDirectorRole as roleIsDirector } from '../lib/roleCapabilities.js';
 import { supabase } from '../supabase';
 import LearningRecordExportModal from '../components/learning-records/LearningRecordExportModal.vue';
@@ -1656,7 +1668,8 @@ const updateViewportMode = () => {
 const loadingAll = ref(false);
 const recordsLoadError = ref('');
 const showModal = ref(false);
-const scheduleEditorClose = shallowRef(null);
+const editorCloseButton = shallowRef(null);
+let editorTrigger = null;
 const scheduleActionTrigger = shallowRef(null);
 const scheduleOpenErrorKey = ref(null);
 let scheduleOpenController = null;
@@ -3564,8 +3577,6 @@ async function openScheduleLesson(lesson, event) {
   }
   if (!showModal.value) return;
   scheduleActionTrigger.value = trigger;
-  await nextTick();
-  if (!controller.signal.aborted) scheduleEditorClose.value?.$el?.focus({ preventScroll: true });
 }
 
 watch([ownerEpoch, scheduleView, weekOffset, pageMode], () => {
@@ -4020,13 +4031,27 @@ const viewRecord = (record) => {
   markParentFeedbackRead(record);
   markTeacherCommentRead(record);
   _attachTextareaResize();
-  if (replyMode.value && record?.parent_feedback) {
-    nextTick(() => {
-      const box = document.querySelector('.lr-parent-feedback-box');
-      if (box) box.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      feedbackReplyTextareaEl.value?.focus?.();
-    });
+};
+
+const focusEditorOnOpen = (event) => {
+  event.preventDefault();
+  const replyField = replyMode.value && feedbackReplyTextareaEl.value;
+  if (replyField) {
+    replyField.closest('.lr-parent-feedback-box')?.scrollIntoView({ block: 'center' });
+    replyField.focus({ preventScroll: true });
+    return;
   }
+  editorCloseButton.value?.$el?.focus({ preventScroll: true });
+};
+
+const restoreEditorFocus = (event) => {
+  event.preventDefault();
+  const scheduleTrigger = scheduleActionTrigger.value;
+  const target = scheduleTrigger || editorTrigger;
+  scheduleActionTrigger.value = null;
+  editorTrigger = null;
+  if (target?.isConnected) target.focus({ preventScroll: true });
+  else if (scheduleTrigger) document.querySelector('[data-guide="learning-teacher-schedule"]')?.focus({ preventScroll: true });
 };
 
 const editRecord = (record) => {
@@ -4060,12 +4085,6 @@ const closeModal = ({ preserveDraft = true } = {}) => {
   resetPreviousSummaryState();
   _openedFromScheduleSession.value = 0;
   if (isTeacher.value) refreshDraftList();
-  const returnFocus = scheduleActionTrigger.value;
-  scheduleActionTrigger.value = null;
-  if (returnFocus) nextTick(() => {
-    const target = returnFocus.isConnected ? returnFocus : document.querySelector('[data-guide="learning-teacher-schedule"]');
-    target?.focus({ preventScroll: true });
-  });
 };
 
 const downloadingPng = ref(false);
@@ -4502,13 +4521,14 @@ const primaryActionLabel = (record) => {
   return canEdit(record) ? '編輯評量' : '檢視評量';
 };
 
-const openRecordAction = (record) => {
+const openRecordAction = (record, trigger) => {
   if (!record) return;
   if (canEdit(record)) {
     editRecord(record);
-    return;
+  } else {
+    viewRecord(record);
   }
-  viewRecord(record);
+  if (trigger) editorTrigger = trigger;
 };
 
 const findRecordById = (recordId) => {
@@ -4630,6 +4650,7 @@ const _draftKeyParams = () => draftScope.value || {};
 
 watch(showModal, (visible) => {
   if (!visible) return;
+  editorTrigger = document.activeElement;
   contextEpoch.value += 1;
   draftScope.value = { teacherId: props.userId, branchId: props.branchId, classSessionId: form.ClassSessionID };
   submitError.value = '';
@@ -6733,39 +6754,27 @@ tr.lr-row-unread { background: var(--ds-warning-wash); }
   padding: 0;
 }
 
-/* 評量主表單：標頭 + 可捲動內容 + 底部按鈕（手機不會被內容或底欄吃掉） */
-.lr-modal--learning-form {
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  max-height: min(90vh, 90dvh);
-}
-
-.lr-modal--learning-form .lr-modal-header h3 {
-  font-size: var(--tpl-text-list);
-}
-
-.lr-modal--learning-form .lr-editor-entry,
-.lr-modal--learning-form .lr-readonly-time {
+.lr-editor-entry,
+.lr-readonly-time {
   min-height: 44px;
 }
 
-.lr-modal--learning-form .lr-readonly-time {
+.lr-readonly-time {
   font-size: var(--tpl-text-body);
 }
 
-.lr-modal--learning-form textarea.lr-editor-entry {
+textarea.lr-editor-entry {
   min-height: 90px;
 }
 
-.lr-modal--learning-form .form-group > label,
+.lr-form--stacked .form-group > label,
 .lr-editor-label {
   color: var(--ds-ink);
   font-size: var(--tpl-text-caption);
   font-weight: 600;
 }
 
-.lr-modal--learning-form .lr-form--stacked {
+.lr-form--stacked {
   display: flex;
   flex-direction: column;
   flex: 1 1 auto;
@@ -6925,25 +6934,6 @@ tr.lr-row-unread { background: var(--ds-warning-wash); }
 :deep(.lr-modal-header h3) {
   margin: 0;
   font-size: 18px;
-}
-
-.lr-modal-close {
-  background: none;
-  border: none;
-  font-size: 28px;
-  line-height: 1;
-  color: var(--text-light);
-  padding: 0 4px;
-  transition: color 0.2s;
-  min-width: 44px;
-  min-height: 44px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.lr-modal-close:hover {
-  color: var(--danger);
 }
 
 .lr-modal-header-actions {
@@ -7273,12 +7263,6 @@ tr.lr-row-unread { background: var(--ds-warning-wash); }
     border-radius: 20px 20px 0 0;
     overflow-y: auto;
     -webkit-overflow-scrolling: touch;
-  }
-
-  .lr-modal--learning-form {
-    max-height: calc(100dvh - env(safe-area-inset-bottom, 0px) - 12px);
-    max-height: calc(100vh - env(safe-area-inset-bottom, 0px) - 12px);
-    overflow: hidden;
   }
 
   :deep(.lr-modal-header) {

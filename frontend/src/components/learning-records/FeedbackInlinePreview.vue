@@ -6,7 +6,7 @@
       type="button"
       variant="outline"
       :class="[control.row, 'lr-feedback-inline-preview__reply-btn']"
-      @click="$emit('reply', record)"
+      @click="$emit('reply', record, $event.currentTarget)"
     >回覆家長</Button>
   </div>
 </template>

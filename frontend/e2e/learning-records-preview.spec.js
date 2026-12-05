@@ -293,6 +293,8 @@ test('long parent messages wrap and keep the reply action reachable on iPhone 17
   expect(await reply.evaluate(el => el.offsetHeight)).toBeGreaterThanOrEqual(44);
   await reply.click();
   await expect(page.getByPlaceholder('例如：謝謝家長的留言，我們這週會加強單字默寫，下次小考再觀察。')).toBeVisible();
+  await page.getByRole('button', { name: '關閉評量', exact: true }).click();
+  await expect(reply).toBeFocused();
 });
 
 test('learning records distinguish API error from empty data', async ({ page }) => {
