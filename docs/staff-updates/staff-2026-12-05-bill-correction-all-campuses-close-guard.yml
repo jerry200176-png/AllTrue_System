@@ -1,0 +1,18 @@
+updates:
+  - id: staff-2026-12-05-bill-correction-all-campuses-close-guard
+    published_at: "2026-12-05"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 金額不對請用更正帳單
+    summary: 所有分校都可以更正帳單；金額不對又還有堂數沒上時，結束課程會先被擋下。
+    items:
+      - category: added
+        text: 所有分校的主任都可以在學生帳務按「更正帳單」，把帳單改成正確金額。
+      - category: improved
+        text: 帳單金額跟學費不一樣、而且還有堂數沒上時，結束課程會提示先更正帳單，不會取消後面的課。
+      - category: fixed
+        text: 系統管理員恢復誤結案的課程時，結束日會回到最後一堂。
+    source_refs:
+      - "changelog:2026-12-05:bill-correction-all-campuses-close-guard"

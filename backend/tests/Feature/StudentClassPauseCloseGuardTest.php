@@ -258,6 +258,44 @@ class StudentClassPauseCloseGuardTest extends TestCase
         $this->assertSame('settled', json_decode($audit[0]->metadata, true)['reason_code']); // the undone close survives in the audit
     }
 
+    /** 2026-12-05 (course 5197): the close moves EndDate to its own day; the reopen puts it back on the last restored lesson. */
+    public function test_reopen_restores_the_lessons_and_the_end_date_the_close_cut(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-10-16 10:00:00'));
+        [$director, $course] = $this->fixture(['EndDate' => '2026-11-30']);
+        $next = $this->createClassSession((int) $course->ID, '2026-10-20', 'scheduled');
+        $last = $this->createClassSession((int) $course->ID, '2026-11-30', 'scheduled');
+        $this->close($director, $course)->assertOk();
+        $this->assertSame('2026-10-16', substr((string) $course->fresh()->EndDate, 0, 10));
+
+        $this->lifecycle($this->createSuperAdminToken(), $course, ['action' => 'resume', 'reopen_reason' => '主任按錯結案'])
+            ->assertOk()->assertJsonPath('restored_count', 2);
+
+        $this->assertSame('2026-11-30', substr((string) $course->fresh()->EndDate, 0, 10));
+        $this->assertSame(['scheduled', 'scheduled'], DB::table('ClassSession')->whereIn('id', [$next, $last])->pluck('Status')->all());
+    }
+
+    /** #5930 (course 5197): a wrong bill amount is fixed with 更正帳單, not by closing a course that still has lessons. */
+    public function test_close_is_refused_while_the_bill_differs_from_the_fee_and_lessons_remain(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-10-16 10:00:00'));
+        config(['billing.bill_correction_campus_ids' => 'all']);
+        [$director, $course] = $this->fixture(['Paid' => 0, 'Charge' => 8000, 'Rate' => 1000, 'RemainingSessions' => 7, 'UsedSessions' => 1]);
+        $future = $this->createClassSession((int) $course->ID, '2026-10-20', 'scheduled');
+        $bill = DB::table('Invoice')->insertGetId(['StudentID' => $course->StudentID, 'StudentClassID' => $course->ID, 'IssueDate' => '2026-10-01',
+            'TotalAmount' => 9600, 'PaidAmount' => 8000, 'Status' => 'partial', 'ScheduleModeAtIssue' => 'count']);
+        $body = ['action' => 'pause', 'reason' => 'settled', 'forfeit_remaining' => true];
+
+        $this->lifecycle($director, $course, $body)->assertStatus(422)
+            ->assertJsonPath('error_code', 'bill_differs_from_fee')->assertJsonPath('correctable_invoice_id', $bill);
+        $this->assertSame([0, null], [(int) $course->fresh()->Stop, $course->fresh()->closed_reason]);
+        $this->assertSame('scheduled', DB::table('ClassSession')->where('id', $future)->value('Status'));
+
+        // Once the bill equals the fee the same close goes through.
+        DB::table('Invoice')->where('id', $bill)->update(['TotalAmount' => 8000, 'Status' => 'paid']);
+        $this->lifecycle($director, $course, $body)->assertOk();
+    }
+
     public function test_super_admin_cannot_reopen_a_waived_or_converted_close(): void
     {
         $admin = $this->createSuperAdminToken();
