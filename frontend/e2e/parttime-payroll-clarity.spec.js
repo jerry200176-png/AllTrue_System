@@ -1065,6 +1065,7 @@ for (const { width, height } of viewports.filter(viewport => viewport.width === 
     await reason.fill('合成分校二重開測試');
     await page.setViewportSize({ width, height: 560 });
     await expect(confirm).toBeInViewport();
+    await expect(dialog).toHaveCSS('opacity', '1');
     const { violations } = await new AxeBuilder({ page }).include('[data-slot="dialog-content"]')
       .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
     expect(violations.map(({ id, nodes }) => [id, nodes.map(node => node.target)])).toEqual([]);
