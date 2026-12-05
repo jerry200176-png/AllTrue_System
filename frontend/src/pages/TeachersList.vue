@@ -7,7 +7,7 @@
     >
       <template #context>
         管理老師資料、分校配置與登入帳號。
-        <span v-if="teachersLoaded" class="tw:block tw:tabular-nums">共 {{ teachers.length }} 位 · 目前列表 {{ filteredTeachers.length }} 位</span>
+        <span class="tw:block tw:tabular-nums">共 {{ teachersLoaded ? teachers.length : '—' }} 位 · 目前列表 {{ teachersLoaded ? filteredTeachers.length : '—' }} 位</span>
       </template>
       <template #actions>
         <div class="tw:grid tw:w-full tw:grid-cols-2 tw:gap-2 tw:md:w-auto">
@@ -33,17 +33,17 @@
     </AtTabs>
 
     <div role="group" aria-label="老師篩選" data-guide="teachers-filters" class="tw:mb-3 tw:grid tw:min-w-0 tw:gap-3 tw:sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
-      <label class="tw:grid tw:min-w-0 tw:gap-1 tw:text-tpl-caption tw:font-semibold">
-        搜尋（姓名／電話）
+      <div class="tw:grid tw:min-w-0 tw:gap-1 tw:text-tpl-caption tw:font-semibold">
+        <label for="teachers-search">搜尋（姓名／電話）</label>
         <input id="teachers-search" v-model="searchQ" type="search" :class="directoryField" @input="debouncedLoad" />
-      </label>
-      <label class="tw:grid tw:min-w-0 tw:gap-1 tw:text-tpl-caption tw:font-semibold">
-        科目
+      </div>
+      <div class="tw:grid tw:min-w-0 tw:gap-1 tw:text-tpl-caption tw:font-semibold">
+        <label for="teachers-subject-filter">科目</label>
         <select id="teachers-subject-filter" v-model="filterSubjectId" :class="directoryField" aria-label="依科目篩選">
           <option value="">全部</option>
           <option v-for="s in subjects" :key="s.id" :value="s.id">{{ s.name }}</option>
         </select>
-      </label>
+      </div>
     </div>
 
     <details class="teachers-insights-disclosure">
