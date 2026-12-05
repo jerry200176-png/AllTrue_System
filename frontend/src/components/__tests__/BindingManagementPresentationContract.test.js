@@ -60,10 +60,10 @@ describe('BindingManagementPage responsive presentation contract', () => {
   });
 
   it('keeps destructive unbinding on the existing confirmation and API path', () => {
-    expect(source).toContain('@click="openUnbindDialog(row)"');
-    expect(source).toContain('title="解除 LINE 綁定"');
+    expect(source).toContain('@click="openUnbindDialog(row, $event)"');
+    expect(source).toContain('解除 LINE 綁定</AlertDialogTitle>');
     expect(source).toContain('@click="confirmUnbind"');
-    expect(source).toContain('await unbindBinding(unbindTarget.value.id)');
+    expect(source).toContain('await unbindBinding(target.id)');
     expect(source).toContain('fetchBindings({');
     expect(source).toContain('campusId: activeCampusId.value');
     expect(source).toContain('studentName: filters.value.studentName || undefined');

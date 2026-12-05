@@ -64,6 +64,7 @@
         <label for="bmp-search">搜尋學生姓名</label>
         <input
           id="bmp-search"
+          ref="searchField"
           v-model="filters.studentName"
           type="search"
           placeholder="輸入姓名…"
@@ -144,7 +145,7 @@
                 icon="link_off"
                 :label="`解除 ${row.student_name || ''} 的綁定`"
                 variant="danger"
-                @click="openUnbindDialog(row)"
+                @click="openUnbindDialog(row, $event)"
               />
             </td>
           </tr>
@@ -171,7 +172,7 @@
             shape="rect"
             variant="danger"
             icon="link_off"
-            @click="openUnbindDialog(row)"
+            @click="openUnbindDialog(row, $event)"
           >解除此筆綁定</AtButton>
         </article>
       </div>
@@ -184,24 +185,38 @@
       </div>
     </div>
 
-    <!-- 解除綁定二次確認 -->
-    <AtDialog
-      :open="Boolean(unbindTarget)"
-      title="解除 LINE 綁定"
-      size="sm"
-      panel-class="bmp-dialog"
-      @close="closeUnbindDialog"
-    >
-      <p>
-        確定要解除學生 <strong>{{ unbindTarget?.student_name || `#${unbindTarget?.student_id}` }}</strong>
-        的 LINE 綁定嗎？解除後家長將無法再收到該學生的學習通知連結。
-      </p>
-      <p v-if="unbindError" class="bmp-dialog-error">{{ unbindError }}</p>
-      <template #actions>
-        <AtButton shape="rect" variant="ghost" :disabled="unbinding" @click="closeUnbindDialog">取消</AtButton>
-        <AtButton shape="rect" variant="danger" :loading="unbinding" @click="confirmUnbind">確認解除</AtButton>
-      </template>
-    </AtDialog>
+    <AlertDialog :open="Boolean(unbindTarget)" @update:open="open => { if (!open) closeUnbindDialog(); }">
+      <AlertDialogContent
+        class="tw:max-h-[calc(100dvh-2rem)] tw:grid-rows-[auto_minmax(0,1fr)_auto] tw:gap-0 tw:overflow-hidden tw:p-0"
+        @close-auto-focus="restoreUnbindFocus"
+      >
+        <AlertDialogHeader class="tw:px-5 tw:pb-3 tw:pt-4">
+          <AlertDialogTitle class="tw:text-tpl-unit">解除 LINE 綁定</AlertDialogTitle>
+        </AlertDialogHeader>
+        <div class="tw:min-h-0 tw:min-w-0 tw:space-y-3 tw:overflow-y-auto tw:px-5 tw:pb-4">
+          <AlertDialogDescription class="tw:text-tpl-body tw:[overflow-wrap:anywhere]">
+            確定要解除學生 <strong>{{ unbindTarget?.student_name || `#${unbindTarget?.student_id}` }}</strong>
+            的 LINE 綁定嗎？解除後家長將無法再收到該學生的學習通知連結。
+          </AlertDialogDescription>
+          <dl class="tw:m-0 tw:grid tw:grid-cols-[auto_minmax(0,1fr)] tw:gap-x-3 tw:gap-y-1 tw:text-tpl-caption">
+            <dt>分校</dt><dd class="tw:m-0 tw:[overflow-wrap:anywhere]">{{ unbindTarget?.campus_name || `#${unbindTarget?.campus_id}` }}</dd>
+            <dt>LINE ID</dt><dd class="tw:m-0 tw:[overflow-wrap:anywhere]">{{ unbindTarget?.line_user_id_masked || '—' }}</dd>
+          </dl>
+          <Alert v-if="unbindError" tone="danger" class="tw:[overflow-wrap:anywhere]">{{ unbindError }}</Alert>
+        </div>
+        <AlertDialogFooter class="tw:flex-row tw:flex-wrap tw:justify-end tw:gap-2 tw:border-t tw:border-border tw:p-4">
+          <AlertDialogCancel :class="control.row" :disabled="unbinding">取消</AlertDialogCancel>
+          <Button
+            type="button"
+            variant="destructive"
+            :class="control.row"
+            :disabled="unbinding"
+            :aria-busy="unbinding || undefined"
+            @click="confirmUnbind"
+          >確認解除</Button>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   </div>
 </template>
 
@@ -213,9 +228,15 @@ import {
   fetchBindingStats,
   unbindBinding,
 } from '../lib/bindingsApi';
+import { Alert } from '../components/ui/alert';
+import {
+  AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
+  AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from '../components/ui/alert-dialog';
+import { Button } from '../components/ui/button';
+import { control } from '../components/ui/page';
 import AtPageHeader from '../components/design-system/AtPageHeader.vue';
 import AtButton from '../components/design-system/AtButton.vue';
-import AtDialog from '../components/design-system/AtDialog.vue';
 import AtMetric from '../components/design-system/AtMetric.vue';
 import AtFilterBar from '../components/design-system/AtFilterBar.vue';
 import AtSkeleton from '../components/design-system/AtSkeleton.vue';
@@ -242,6 +263,8 @@ const page = ref(1);
 const perPage = 20;
 const pagination = ref({ lastPage: 1, total: 0 });
 const unbindTarget = ref(null);
+const unbindTrigger = ref(null);
+const searchField = ref(null);
 const unbinding = ref(false);
 const unbindError = ref('');
 
@@ -357,7 +380,8 @@ function changePage(p) {
 }
 
 /* ── 解除綁定 ── */
-function openUnbindDialog(row) {
+function openUnbindDialog(row, event) {
+  unbindTrigger.value = event.currentTarget;
   unbindTarget.value = row;
   unbindError.value = '';
 }
@@ -365,15 +389,20 @@ function closeUnbindDialog() {
   if (unbinding.value) return;
   unbindTarget.value = null;
 }
+function restoreUnbindFocus(event) {
+  event.preventDefault();
+  const trigger = unbindTrigger.value;
+  (trigger?.isConnected ? trigger : searchField.value)?.focus();
+}
 async function confirmUnbind() {
-  if (!unbindTarget.value) return;
+  const target = unbindTarget.value;
+  if (!target || unbinding.value) return;
   unbinding.value = true;
   unbindError.value = '';
   try {
-    await unbindBinding(unbindTarget.value.id);
-    const removedId = unbindTarget.value.id;
+    await unbindBinding(target.id);
     unbindTarget.value = null;
-    list.value = list.value.filter((r) => r.id !== removedId);
+    list.value = list.value.filter((r) => r.id !== target.id);
     if (list.value.length === 0) await load();
     loadStats();
   } catch (e) {
@@ -529,52 +558,7 @@ onMounted(() => { load(); loadStats(); });
 
 .bmp-filter-bar :deep(input),
 .bmp-filter-bar :deep(select),
-.bmp-pagination :deep(.at-btn),
-.bmp-dialog :deep(.at-dialog__close) { min-height: var(--ds-control-height-touch, 44px); }
-
-/* 解除綁定對話框 */
-.bmp-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: var(--ds-z-modal);
-  background: rgba(15, 23, 42, 0.45);
-  display: grid;
-  place-items: center;
-  padding: var(--ds-space-4);
-}
-
-.bmp-dialog {
-  width: min(460px, 100%);
-  background: var(--ds-canvas);
-  border: var(--ds-border-width) solid var(--ds-hairline);
-  border-radius: var(--ds-radius-lg);
-  box-shadow: var(--ds-shadow-2);
-  padding: var(--ds-space-5);
-}
-
-.bmp-dialog h3 {
-  margin: 0 0 var(--ds-space-3);
-  font-size: var(--ds-font-size-lg);
-  color: var(--ds-ink);
-}
-
-.bmp-dialog p {
-  margin: 0 0 var(--ds-space-3);
-  font-size: var(--ds-font-size-base);
-  color: var(--ds-ink-secondary);
-  line-height: var(--ds-line-base);
-}
-
-.bmp-dialog-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: var(--ds-space-2);
-}
-
-.bmp-dialog-error {
-  color: var(--ds-danger);
-  font-size: var(--ds-font-size-sm);
-}
+.bmp-pagination :deep(.at-btn) { min-height: var(--ds-control-height-touch, 44px); }
 
 @media (max-width: 768px) {
   .bmp-stats {

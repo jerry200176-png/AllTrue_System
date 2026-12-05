@@ -9,6 +9,7 @@ const outDir = process.env.BINDING_MGMT_SHOT_DIR
   || path.resolve(__dirname, '../../docs/design/evidence/binding-management-clarity');
 const viewports = [
   { name: '390', width: 390, height: 844 },
+  { name: '402', width: 402, height: 874 },
   { name: '412', width: 412, height: 915 },
   { name: '768', width: 768, height: 1024 },
   { name: '1280', width: 1280, height: 800 },
@@ -22,7 +23,7 @@ const rows = [
 
 async function installMock(page, { rejectFirstUnbind = false, holdFirstUnbind = false, singleRow = false } = {}) {
   let listErrors = 0;
-  const audit = { mutations: [], reads: [], release: null, removed: [] };
+  const audit = { mutations: [], reads: [], release: null, releaseList: null, removed: [] };
   await page.route('**/api/v1/**', async (route) => {
     const url = new URL(route.request().url());
     const method = route.request().method();
@@ -51,7 +52,9 @@ async function installMock(page, { rejectFirstUnbind = false, holdFirstUnbind = 
     }
     if (url.pathname.endsWith('/bindings') && method === 'GET') {
       if (mode === 'error' && listErrors++ === 0) return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ message: '綁定資料暫時無法載入' }) });
-      if (mode === 'loading') await new Promise((resolve) => setTimeout(resolve, 250));
+      if (mode === 'loading' && !audit.releaseList) {
+        await new Promise(resolve => { audit.releaseList = resolve; });
+      }
       const sourceRows = url.searchParams.get('page') === '2'
         ? [{ ...rows[1], id: 103, student_name: '第二頁學生' }]
         : (singleRow ? rows.slice(0, 1) : rows);
@@ -115,11 +118,11 @@ test.describe('Binding Management clarity browser verification', () => {
     await page.goto('/binding-management-pilot-mount.html');
     await page.waitForSelector('.bmp-desktop-table');
     await page.locator('[data-testid="at-icon-button"]').first().click();
-    const dialog = page.getByRole('dialog', { name: '解除 LINE 綁定' });
+    const dialog = page.getByRole('alertdialog', { name: '解除 LINE 綁定' });
     await expect(dialog).toContainText('林小明');
     await expect(dialog.getByRole('button', { name: '取消' })).toBeVisible();
     await expect(dialog.getByRole('button', { name: '確認解除' })).toBeVisible();
-    await expect(dialog).toBeFocused();
+    await expect(dialog.getByRole('button', { name: '取消' })).toBeFocused();
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
     await expect(page.locator('[data-testid="at-icon-button"]').first()).toBeFocused();
@@ -127,9 +130,14 @@ test.describe('Binding Management clarity browser verification', () => {
   });
 
   test('loading, empty, error recovery, and long Chinese content remain usable', async ({ page }) => {
-    await installMock(page);
+    const audit = await installMock(page);
     await page.goto('/binding-management-pilot-mount.html?mode=loading');
-    await expect(page.getByTestId('at-skeleton')).toBeVisible();
+    try {
+      await expect.poll(() => audit.releaseList !== null).toBe(true);
+      await expect(page.getByTestId('at-skeleton')).toBeVisible();
+    } finally {
+      audit.releaseList?.();
+    }
     await expect(page.locator('.bmp-desktop-table')).toBeVisible();
 
     await page.goto('/binding-management-pilot-mount.html?mode=empty');
@@ -171,15 +179,21 @@ test('shared pagination remains visible and campus-scoped on mobile and desktop'
   expect(audit.mutations).toEqual([]);
 });
 
-for (const width of [390, 1440]) {
+for (const width of [390, 402, 1440]) {
+  const mobile = width <= 640;
   async function openFirst(page) {
-    await page.setViewportSize({ width, height: 900 });
+    await page.setViewportSize({ width, height: mobile ? 560 : 900 });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    if (mobile) await page.addInitScript(() => {
+      localStorage.setItem('alltrue_text_size', 'large');
+      document.documentElement.setAttribute('data-text-size', 'large');
+    });
     await page.goto('/binding-management-pilot-mount.html');
-    const opener = width === 390
+    const opener = mobile
       ? page.getByRole('button', { name: '解除此筆綁定' }).first()
       : page.locator('[data-testid="at-icon-button"]').first();
     await opener.click();
-    const dialog = page.getByRole('dialog', { name: '解除 LINE 綁定' });
+    const dialog = page.getByRole('alertdialog', { name: '解除 LINE 綁定' });
     await expect(dialog).toBeVisible();
     return { dialog, opener };
   }
@@ -187,6 +201,14 @@ for (const width of [390, 1440]) {
   test(`cancel never sends an unbind mutation at ${width}`, async ({ page }) => {
     const audit = await installMock(page);
     const { dialog, opener } = await openFirst(page);
+    await expect(dialog.getByText('內湖分校', { exact: true })).toBeVisible();
+    await expect(dialog.getByText('U•••1234', { exact: true })).toBeVisible();
+    for (const name of ['取消', '確認解除']) {
+      const button = dialog.getByRole('button', { name, exact: true });
+      await expect(button).toBeInViewport();
+      expect(await button.evaluate(el => el instanceof HTMLElement ? el.offsetHeight : 0)).toBeGreaterThanOrEqual(44);
+    }
+    expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
     await dialog.getByRole('button', { name: '取消' }).click();
     await expect(dialog).toBeHidden();
     await expect(opener).toBeFocused();
@@ -199,9 +221,10 @@ for (const width of [390, 1440]) {
     await dialog.getByRole('button', { name: '確認解除' }).click();
     await expect(dialog).toBeHidden();
     expect(audit.mutations).toEqual([{ method: 'DELETE', path: '/api/v1/bindings/101', body: null }]);
-    const visibleList = page.locator(width === 390 ? '.bmp-mobile-list' : '.bmp-desktop-table');
+    const visibleList = page.locator(mobile ? '.bmp-mobile-list' : '.bmp-desktop-table');
     await expect(visibleList).not.toContainText('林小明');
     await expect(visibleList).toContainText('陳小華');
+    await expect(page.getByLabel('搜尋學生姓名')).toBeFocused();
     await expect.poll(() => audit.reads.filter((r) => r.path === '/api/v1/bindings/stats').length).toBe(2);
   });
 
@@ -221,13 +244,14 @@ for (const width of [390, 1440]) {
     const confirm = dialog.getByRole('button', { name: '確認解除' });
     await confirm.click();
     await expect(confirm).toBeDisabled();
+    await confirm.dispatchEvent('click');
     await page.keyboard.press('Escape');
     await expect(dialog).toBeVisible();
     await expect.poll(() => audit.mutations.length).toBe(1);
     audit.release();
-    await expect(dialog.getByText('測試拒絕：綁定未解除', { exact: true })).toBeVisible();
+    await expect(dialog.getByRole('alert')).toContainText('測試拒絕：綁定未解除');
     await expect(confirm).toBeEnabled();
-    await expect(page.locator(width === 390 ? '.bmp-mobile-card' : '.bmp-desktop-table tbody tr')).toHaveCount(2);
+    await expect(page.locator(mobile ? '.bmp-mobile-card' : '.bmp-desktop-table tbody tr')).toHaveCount(2);
     await confirm.click();
     await expect(dialog).toBeHidden();
     expect(audit.mutations).toEqual(Array(2).fill({ method: 'DELETE', path: '/api/v1/bindings/101', body: null }));
