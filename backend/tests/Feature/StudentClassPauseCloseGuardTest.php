@@ -295,6 +295,14 @@ class StudentClassPauseCloseGuardTest extends TestCase
         $this->assertNull($course->fresh()->closed_reason);
         $this->assertSame('scheduled', DB::table('ClassSession')->where('id', $next)->value('Status'));
         $this->assertSame(1, DB::table('security_audit_events')->where('event_type', 'student_class.close_reopened')->count());
+
+        // A close that came later by a path that writes no record (renewal, repair) is not undone with the old record,
+        // and a second director pressing close on a closed course gets no record of their own.
+        DB::table('StudentClass')->where('ID', $course->ID)->update(['Stop' => 1, 'closed_reason' => 'settled']);
+        $this->lifecycle($director, $course, ['action' => 'resume'])->assertStatus(409);
+        $this->close($other, $course);
+        $this->lifecycle($other, $course, ['action' => 'resume'])->assertStatus(409);
+        $this->assertSame(1, DB::table('security_audit_events')->where('event_type', 'student_class.closed')->count());
     }
 
     /** #5930 (course 5197): a wrong bill amount is fixed with 更正帳單, not by closing a course that still has lessons. */
