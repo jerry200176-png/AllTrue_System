@@ -24,10 +24,13 @@ describe('FeedbackInlinePreview', () => {
     expect(w.text()).toContain('回覆家長');
   });
 
-  it('emits reply with the record when the reply button is clicked', async () => {
+  it('emits the record and the reply button so focus can return after closing', async () => {
     const w = mount(FeedbackInlinePreview, { props: { record, open: true } });
-    await w.find('.lr-feedback-inline-preview__reply-btn').trigger('click');
+    const replyButton = w.get('button.lr-feedback-inline-preview__reply-btn');
+    await replyButton.trigger('click');
     expect(w.emitted('reply')).toHaveLength(1);
-    expect(w.emitted('reply')[0]).toEqual([record]);
+    const [replyRecord, returnFocusTarget] = w.emitted('reply')[0];
+    expect(replyRecord).toEqual(record);
+    expect(returnFocusTarget).toBe(replyButton.element);
   });
 });

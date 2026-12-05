@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { flushPromises, mount } from '@vue/test-utils';
+import { DOMWrapper, flushPromises, mount } from '@vue/test-utils';
 import LearningRecordsPage from '../../pages/LearningRecordsPage.vue';
 import AtToast from '../AtToast.vue';
 import { useToast } from '../../composables/useToast';
@@ -18,7 +18,7 @@ const recordsJson = (body, status = 200) => json({ current_page: 1, last_page: 1
 let wrapper, toastWrapper, fetchMock, rollbackResponse, serverRecords, readResponse, pageSize, hiddenPending;
 const buttons = (root, text) => root.findAll('button').filter(b => b.text() === text);
 const click = async (root, text) => { const b = buttons(root, text)[0]; expect(b, text).toBeTruthy(); await b.trigger('click'); await flushPromises(); };
-const modal = () => wrapper.find('.lr-modal--learning-form');
+const modal = () => new DOMWrapper(document.body).find('.lr-modal--learning-form');
 const rollbackCalls = () => fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/rollback-approval'));
 const listResponse = url => {
   const params = new URL(String(url), 'http://local').searchParams;

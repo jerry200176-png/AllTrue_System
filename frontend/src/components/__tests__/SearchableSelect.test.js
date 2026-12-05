@@ -9,6 +9,9 @@ describe('SearchableSelect', () => {
     });
     const input = wrapper.get('input');
     await input.trigger('focus');
+    // An inline menu can move the focused field before the click reaches its wrapper.
+    await wrapper.get('.ss-input-wrap').trigger('click');
+    expect(wrapper.find('.ss-dropdown').exists()).toBe(true);
     await input.trigger('click');
     expect(wrapper.find('.ss-dropdown').exists()).toBe(true);
     await input.trigger('keydown.escape');

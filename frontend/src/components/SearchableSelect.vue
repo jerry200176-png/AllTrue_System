@@ -1,6 +1,6 @@
 <template>
   <div class="searchable-select" :class="{ open: isOpen, disabled: disabled }" ref="container">
-    <div class="ss-input-wrap" @click="onWrapClick">
+    <div class="ss-input-wrap">
       <input
         :id="inputId || undefined"
         ref="inputEl"
@@ -12,6 +12,7 @@
         :disabled="disabled"
         @input="onInput"
         @focus="onFocus"
+        @click="onFocus"
         @keydown.down.prevent="moveHighlight(1)"
         @keydown.up.prevent="moveHighlight(-1)"
         @keydown.enter.prevent="selectHighlighted"
@@ -68,24 +69,6 @@ const filteredOptions = computed(() => {
   return props.options.filter(o => o.label.toLowerCase().includes(q));
 });
 
-function toggleOpen() {
-  if (props.disabled) return;
-  if (isOpen.value) {
-    close();
-  } else {
-    open();
-  }
-}
-
-function onWrapClick(event) {
-  // Focusing the input already opens the menu. Its subsequent click must not close it.
-  if (event.target === inputEl.value) {
-    if (!isOpen.value) toggleOpen();
-    return;
-  }
-  toggleOpen();
-}
-
 function open() {
   isOpen.value = true;
   searchQuery.value = '';
@@ -99,7 +82,7 @@ function close() {
 }
 
 function onFocus() {
-  if (!isOpen.value) open();
+  if (!props.disabled && !isOpen.value) open();
 }
 
 function onInput(e) {

@@ -522,7 +522,11 @@
       :role="pageMode === 'records' ? 'tabpanel' : undefined"
       :tabindex="pageMode === 'records' ? 0 : undefined"
       :aria-labelledby="pageMode === 'records' ? (isDirectorRole ? `lr-review-tab-${reviewTab}` : `lr-teacher-tab-${teacherFilterTab}`) : undefined"
-    >      <div v-if="(recordsPagination.loading || !recordsSettled) && records.length === 0 && !recordsLoadError" class="lr-record-skeleton-grid" aria-hidden="true">
+    >
+      <Alert v-if="recordsLoadError && records.length && teacherChangesRefreshing.size" tone="warning" title="更換已儲存，評量清單尚未更新" class="tw:mb-3">
+        <Button type="button" variant="outline" :class="control.row" @click="fetchRecords">重新載入評量清單</Button>
+      </Alert>
+      <div v-if="(recordsPagination.loading || !recordsSettled) && records.length === 0 && !recordsLoadError" class="lr-record-skeleton-grid" aria-hidden="true">
         <div v-for="i in 5" :key="i" class="lr-record-skeleton-card">
           <div class="lr-skel-line lr-skel-title"></div>
           <div class="lr-skel-line"></div>
@@ -658,8 +662,13 @@
               />
               <LearningRecordPreview v-if="showContentPreview" :record="record" />
               <div class="lr-record-card__actions" @click.stop>
-                <Button type="button" variant="outline" :class="control.row" @click="openRecordAction(record)">{{ primaryActionLabel(record) }}</Button>
+                <Button type="button" variant="outline" :class="control.row" @click="openRecordAction(record, $event.currentTarget)">{{ primaryActionLabel(record) }}</Button>
                 <Button v-if="isDirectorRole && record.id" type="button" variant="ghost" :class="[control.row, 'lr-btn-director-note']" @click="openDirectorNoteModal(record, $event)">主任評語</Button>
+                <Button
+                  v-if="canChangeTeacher(record)" type="button" variant="ghost" :class="control.row"
+                  class="tw:aria-disabled:opacity-50" :aria-disabled="isTeacherChangeRefreshing(record) || undefined"
+                  @click="openChangeTeacherModal(record, $event)"
+                >換老師</Button>
                 <Button v-if="canApprove(record)" type="button" :class="control.row" :disabled="isRollingBack(record)" @click="approveRecord(record)">核准</Button>
                 <Button v-if="canRequestChanges(record)" type="button" variant="ghost" :class="control.row" :disabled="isRollingBack(record)" @click="requestChangesRecord(record)">需修改</Button>
                 <Button v-if="canRollbackApproval(record)" type="button" variant="outline" :class="control.row" :disabled="isRollingBack(record) || submitInFlight" @click="rollbackApproval(record)">{{ isRollbackPending(record) ? '處理中…' : '退回待審' }}</Button>
@@ -829,9 +838,13 @@
                       </td>
                       <td class="lr-actions" @click.stop>
                         <div class="lr-actions-inner">
-                          <button type="button" class="ghost xs" @click="openRecordAction(record)">{{ primaryActionLabel(record) }}</button>
+                          <button type="button" class="ghost xs" @click="openRecordAction(record, $event.currentTarget)">{{ primaryActionLabel(record) }}</button>
                           <button v-if="isDirectorRole && record.id" type="button" class="ghost xs lr-btn-director-note" @click="openDirectorNoteModal(record, $event)">主任評語</button>
-                          <button v-if="canChangeTeacher(record)" type="button" class="ghost xs" @click="openChangeTeacherModal(record)">換老師</button>
+                          <button
+                            v-if="canChangeTeacher(record)" type="button" class="ghost xs tw:aria-disabled:opacity-50"
+                            :aria-disabled="isTeacherChangeRefreshing(record) || undefined"
+                            @click="openChangeTeacherModal(record, $event)"
+                          >換老師</button>
                           <span v-if="showTimeLockHint(record)" class="lr-lock-hint">未開放</span>
                           <button v-if="canApprove(record)" type="button" class="primary xs" :disabled="isRollingBack(record)" @click="approveRecord(record)">核准</button>
                           <button v-if="canRequestChanges(record)" type="button" class="ghost xs" :disabled="isRollingBack(record)" @click="requestChangesRecord(record)">需修改</button>
@@ -898,66 +911,96 @@
       </transition>
     </div>
 
-    <div v-if="showChangeTeacherModal" class="modal-overlay lr-modal-overlay">
-      <div class="modal lr-modal" style="max-width: 520px;">
-        <div class="lr-modal-header">
-          <h3>更換授課老師</h3>
-          <button type="button" class="lr-modal-close" @click="closeChangeTeacherModal">&times;</button>
-        </div>
-
-        <div class="lr-form">
-          <div class="lr-form-section">
-            <div class="lr-form-grid">
-              <div class="form-group">
-                <label>學生</label>
-                <input :value="teacherChangeForm.student_name" type="text" disabled>
-              </div>
-              <div class="form-group">
-                <label>上課日期</label>
-                <input :value="teacherChangeForm.session_date" type="text" disabled>
-              </div>
-              <div class="form-group">
-                <label>目前老師</label>
-                <input :value="teacherChangeForm.current_teacher_name" type="text" disabled>
-              </div>
-              <div class="form-group">
-                <label>新老師 *</label>
-                <SearchableSelect
-                  v-model="teacherChangeForm.teacher_id"
-                  :options="teacherOptions"
-                  placeholder="搜尋並選擇老師..."
-                />
-              </div>
-              <div class="form-group" style="grid-column: 1 / -1;">
-                <label>調整原因</label>
-                <textarea v-model="teacherChangeForm.reason" rows="3" placeholder="例如：轉由陳老師接手授課"></textarea>
-              </div>
-              <div class="form-group" style="grid-column: 1 / -1;">
-                <small style="color: var(--ds-hairline);">預設僅代課此堂，不影響後續排課</small>
-                <label style="display: flex; align-items: center; gap: 8px; cursor: pointer; margin-top: 4px;">
-                  <input type="checkbox" v-model="teacherChangeForm.update_class" style="width: auto;">
-                  同時更換此課程的授課老師（影響後續所有堂次）
-                </label>
-              </div>
-            </div>
+    <Dialog :open="showChangeTeacherModal" @update:open="requestTeacherChangeClose">
+      <DialogContent
+        :show-close-button="false"
+        class="tw:max-h-[calc(100dvh-env(safe-area-inset-top)-env(safe-area-inset-bottom)-2rem)] tw:overflow-y-auto tw:p-4 tw:sm:max-w-lg"
+        @close-auto-focus="focusTeacherChangeTrigger"
+      >
+        <DialogHeader class="tw:grid tw:grid-cols-[minmax(0,1fr)_auto] tw:items-start tw:gap-3 tw:text-left">
+          <div>
+            <DialogTitle class="tw:text-tpl-unit">更換授課老師</DialogTitle>
+            <DialogDescription class="tw:mt-2 tw:text-tpl-caption tw:text-tpl-secondary">
+              預設只更換這一堂的老師。
+            </DialogDescription>
           </div>
-
-          <div class="lr-form-actions">
-            <button type="button" class="ghost" @click="closeChangeTeacherModal">取消</button>
-            <button type="button" class="primary" :disabled="teacherChangeSubmitting" @click="submitTeacherChange">
-              {{ teacherChangeSubmitting ? '更新中...' : '確認更換老師' }}
-            </button>
+          <DialogClose as-child>
+            <Button type="button" variant="ghost" class="tw:size-11 tw:p-0" aria-label="關閉更換授課老師" :disabled="teacherChangeSubmitting">
+              <X aria-hidden="true" />
+            </Button>
+          </DialogClose>
+        </DialogHeader>
+        <form class="tw:grid tw:min-w-0 tw:gap-4" @submit.prevent="submitTeacherChange">
+          <dl class="lr-teacher-change-details">
+            <div><dt>學生</dt><dd>{{ teacherChangeForm.student_name }}</dd></div>
+            <div><dt>上課日期</dt><dd>{{ teacherChangeForm.session_date }}</dd></div>
+            <div><dt>目前老師</dt><dd>{{ teacherChangeForm.current_teacher_name }}</dd></div>
+          </dl>
+          <div class="tw:grid tw:min-w-0 tw:gap-1">
+            <label for="lr-new-teacher" class="tw:text-tpl-body tw:font-semibold">新老師</label>
+            <SearchableSelect
+              v-model="teacherChangeForm.teacher_id"
+              input-id="lr-new-teacher"
+              :options="teacherOptions"
+              :disabled="teacherChangeSubmitting || teacherListStatus !== 'ready'"
+              class="lr-teacher-change-picker"
+              placeholder="搜尋並選擇老師…"
+            />
+            <p v-if="teacherListStatus === 'loading'" role="status" class="tw:text-tpl-caption">載入老師清單中…</p>
+            <Alert v-else-if="teacherListStatus === 'error'" tone="danger">
+              <p class="tw:text-tpl-body">老師清單載入失敗。</p>
+              <Button type="button" variant="outline" class="tw:mt-2" :class="control.row" @click="fetchTeachers">
+                重新載入老師清單
+              </Button>
+            </Alert>
+            <p v-else-if="!teacherOptions.length" role="status" class="tw:text-tpl-caption">目前分校沒有可選的授課老師。</p>
           </div>
-        </div>
-      </div>
-    </div>
+          <div class="tw:grid tw:min-w-0 tw:gap-1">
+            <label for="lr-teacher-change-reason" class="tw:text-tpl-body tw:font-semibold">調整原因</label>
+            <Textarea
+              id="lr-teacher-change-reason"
+              v-model="teacherChangeForm.reason"
+              class="tw:text-tpl-body tw:md:text-tpl-body"
+              rows="3"
+              maxlength="255"
+              placeholder="例如轉由陳老師接手授課…"
+              :disabled="teacherChangeSubmitting"
+            />
+          </div>
+          <label class="lr-teacher-change-scope">
+            <input v-model="teacherChangeForm.update_class" type="checkbox" :disabled="teacherChangeSubmitting">
+            同時更換此課程的授課老師（影響後續所有堂次）
+          </label>
+          <Alert v-if="teacherChangeError" tone="danger">
+            <p class="tw:text-tpl-body tw:[overflow-wrap:anywhere]">{{ teacherChangeError }}</p>
+          </Alert>
+          <DialogFooter class="tw:border-t tw:pt-3">
+            <DialogClose as-child>
+              <Button type="button" variant="outline" :class="control.row" :disabled="teacherChangeSubmitting">取消</Button>
+            </DialogClose>
+            <Button type="submit" :class="control.row" :disabled="teacherChangeSubmitting || teacherListStatus !== 'ready' || !teacherOptions.length" :aria-busy="teacherChangeSubmitting || undefined">
+              {{ teacherChangeSubmitting ? '更新中…' : '確認更換老師' }}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
 
     <!-- ======== Modal Form ======== -->
-    <div v-if="showModal" class="modal-overlay lr-modal-overlay">
-      <div class="modal lr-modal lr-modal--learning-form" role="dialog" aria-modal="true" aria-labelledby="lr-learning-form-title" @keydown.tab="trapTab($event, $event.currentTarget)" @keydown.esc.stop="closeModal()">
+    <Dialog :open="showModal" @update:open="open => !open && closeModal()">
+      <DialogContent
+        :show-close-button="false"
+        class="lr-modal lr-modal--learning-form tw:flex tw:max-h-[90dvh] tw:flex-col tw:gap-0 tw:overflow-hidden tw:p-0 tw:max-sm:top-auto tw:max-sm:bottom-[env(safe-area-inset-bottom,0px)] tw:max-sm:left-0 tw:max-sm:max-h-[calc(100dvh-env(safe-area-inset-bottom,0px)-12px)] tw:max-sm:max-w-full tw:max-sm:translate-none tw:max-sm:rounded-b-none tw:sm:max-w-[min(45rem,calc(100%-2rem))]"
+        @interact-outside.prevent
+        @open-auto-focus="focusEditorOnOpen"
+        @close-auto-focus="restoreEditorFocus"
+      >
         <!-- Modal Header -->
-        <div class="lr-modal-header">
-          <h3 id="lr-learning-form-title">{{ isEditing ? (isReadOnly ? '檢視評量' : '編輯評量') : '新增學習評量' }}<span v-if="_activeRecordRef?.session_number" class="lr-modal-session-num">第{{ _activeRecordRef.session_number }}堂</span></h3>
+        <DialogHeader class="tw:shrink-0 tw:flex-row tw:flex-wrap tw:items-center tw:justify-between tw:gap-1 tw:border-b tw:border-border tw:px-5 tw:py-3 tw:text-left tw:sm:px-7 tw:sm:py-4">
+          <DialogTitle class="tw:min-w-0 tw:text-tpl-list">
+            {{ isEditing ? (isReadOnly ? '檢視評量' : '編輯評量') : '新增學習評量' }}<span v-if="_activeRecordRef?.session_number" class="lr-modal-session-num">第{{ _activeRecordRef.session_number }}堂</span>
+          </DialogTitle>
+          <DialogDescription class="tw:sr-only">查看這堂課的評量與教學紀錄。</DialogDescription>
           <div class="lr-modal-header-actions">
             <button
               v-if="isReadOnly"
@@ -971,11 +1014,13 @@
               <span class="material-symbols-outlined" aria-hidden="true">download</span>
               <span class="lr-download-label">{{ downloadingPng ? '下載中…' : '下載圖檔' }}</span>
             </button>
-            <Button ref="scheduleEditorClose" type="button" variant="ghost" class="lr-modal-close tw:size-11 tw:p-0" aria-label="關閉評量" @click="closeModal()">
-              <X aria-hidden="true" />
-            </Button>
+            <DialogClose as-child>
+              <Button ref="editorCloseButton" type="button" variant="ghost" class="tw:size-11 tw:p-0" aria-label="關閉評量">
+                <X aria-hidden="true" />
+              </Button>
+            </DialogClose>
           </div>
-        </div>
+        </DialogHeader>
 
         <!-- 固定在標題下方，避免捲動時與表頭重疊或被捲出視野（手機尤甚） -->
         <div
@@ -1305,13 +1350,15 @@
           </div>
           <!-- Actions: fixed footer inside modal (mobile-safe; avoids overlap with sticky/chrome) -->
           <div class="lr-form-actions lr-form-actions--modal-footer">
-            <button type="button" class="ghost" @click="closeModal">關閉</button>
-            <button v-if="isEditing && canRollbackApproval(_activeRecordRef)" type="button" class="ghost" :disabled="isRollingBack(_activeRecordRef) || submitInFlight" @click="rollbackApproval(_activeRecordRef)">
+            <DialogClose as-child>
+              <Button type="button" variant="outline" :class="control.row">關閉</Button>
+            </DialogClose>
+            <Button v-if="isEditing && canRollbackApproval(_activeRecordRef)" type="button" variant="outline" :class="control.row" :disabled="isRollingBack(_activeRecordRef) || submitInFlight" @click="rollbackApproval(_activeRecordRef)">
               {{ isRollbackPending(_activeRecordRef) ? '處理中…' : '退回待審' }}
-            </button>
-            <button v-if="!isReadOnly" type="submit" class="primary" :disabled="submitInFlight || isRollingBack(_activeRecordRef)">
+            </Button>
+            <Button v-if="!isReadOnly" type="submit" :class="control.row" :disabled="submitInFlight || isRollingBack(_activeRecordRef)">
               {{ submitInFlight ? '儲存中…' : (isEditing ? '儲存變更' : '提交評量') }}
-            </button>
+            </Button>
             <p v-if="rollbackIssue(_activeRecordRef)" class="lr-time-lock-note" role="status">
               {{ rollbackIssue(_activeRecordRef) }}
               <button type="button" class="ghost" :disabled="isRollbackPending(_activeRecordRef)" @click="recheckRollback(_activeRecordRef)">重新查詢狀態</button>
@@ -1319,8 +1366,8 @@
             <p v-if="submitError" class="lr-time-lock-note" role="alert">{{ submitError }}</p>
           </div>
         </form>
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
 
     <!-- ===== Export Modal ===== -->
     <LearningRecordExportModal
@@ -1515,7 +1562,6 @@ import { trackedFetch as fetch } from '../lib/loadingBar';
 import { shallowRef, ref, onMounted, onBeforeUnmount, reactive, computed, watch, nextTick } from 'vue';
 import { safeHttpHref } from '../lib/safeHttpHref.js';
 import { deleteRecordConfirmText } from '../lib/learningRecordDeleteConfirm.js';
-import { trapTab } from '../lib/focusTrap.js';
 import { isDirectorRole as roleIsDirector } from '../lib/roleCapabilities.js';
 import { supabase } from '../supabase';
 import LearningRecordExportModal from '../components/learning-records/LearningRecordExportModal.vue';
@@ -1634,7 +1680,8 @@ const updateViewportMode = () => {
 const loadingAll = ref(false);
 const recordsLoadError = ref('');
 const showModal = ref(false);
-const scheduleEditorClose = shallowRef(null);
+const editorCloseButton = shallowRef(null);
+let editorTrigger = null;
 const scheduleActionTrigger = shallowRef(null);
 const scheduleOpenErrorKey = ref(null);
 let scheduleOpenController = null;
@@ -1675,7 +1722,11 @@ const draftScope = ref(null);
 const saveLearningRecord = createLearningRecordSaver();
 const _draftThrottleTimer = ref(null);
 const teacherChangeSubmitting = ref(false);
+const teacherChangeError = ref('');
+const teacherChangesRefreshing = reactive(new Map());
+let teacherChangeTrigger = null;
 const teacherList = ref([]);
+const teacherListStatus = ref('loading');
 const studentList = ref([]);
 const courseList = ref([]);
 const teacherSchedule = shallowRef(null);
@@ -2909,19 +2960,24 @@ const loadLatestApprovedSummary = async ({ studentClassId = 0, sessionDate = '',
 
 // ── Fetch dropdown data ──
 const fetchTeachers = async () => {
+  const requestedOwnerEpoch = ownerEpoch.value;
+  const branchId = props.branchId;
+  teacherListStatus.value = 'loading';
   try {
     const token = await getToken();
-    if (!token) return;
+    if (requestedOwnerEpoch !== ownerEpoch.value) return;
+    if (!token) throw new Error('No session for teacher list');
     const params = new URLSearchParams({ per_page: 'all', status: 'active' });
-    if (props.branchId) params.set('branch_id', String(props.branchId));
+    if (branchId) params.set('branch_id', String(branchId));
 
     const res = await fetch(`/api/v1/teachers?${params.toString()}`, {
       headers: { 'Authorization': `Bearer ${token}` }
     });
     if (res.ok) {
       const json = await res.json();
+      if (requestedOwnerEpoch !== ownerEpoch.value) return;
       const rows = Array.isArray(json?.data) ? json.data : (Array.isArray(json) ? json : []);
-      const currentBranchId = props.branchId != null ? String(props.branchId) : '';
+      const currentBranchId = branchId != null ? String(branchId) : '';
       const filteredRows = rows.filter((teacher) => {
         if ((teacher?.status || 'active') !== 'active') return false;
         if (!currentBranchId) return true;
@@ -2935,8 +2991,13 @@ const fetchTeachers = async () => {
       const dedupById = new Map();
       filteredRows.forEach((teacher) => dedupById.set(String(teacher.id), teacher));
       teacherList.value = Array.from(dedupById.values());
+      teacherListStatus.value = 'ready';
+      return;
     }
-  } catch (e) { console.error('fetchTeachers', e); }
+  } catch (e) {
+    if (requestedOwnerEpoch === ownerEpoch.value) console.error('fetchTeachers', e);
+  }
+  if (requestedOwnerEpoch === ownerEpoch.value) teacherListStatus.value = 'error';
 };
 
 const fetchStudents = async () => {
@@ -3529,8 +3590,6 @@ async function openScheduleLesson(lesson, event) {
   }
   if (!showModal.value) return;
   scheduleActionTrigger.value = trigger;
-  await nextTick();
-  if (!controller.signal.aborted) scheduleEditorClose.value?.$el?.focus({ preventScroll: true });
 }
 
 watch([ownerEpoch, scheduleView, weekOffset, pageMode], () => {
@@ -3709,6 +3768,9 @@ const fetchRecords = () => runRecordsRead(async () => {
     if (!ownerIsCurrent()) return false;
     if (!validOffsetRecords(data)) throw new Error('Invalid records page');
     records.value = data.data;
+    for (const [recordId, refreshEpoch] of teacherChangesRefreshing) {
+      if (requestEpoch >= refreshEpoch) teacherChangesRefreshing.delete(recordId);
+    }
     recordsPagination.value = {
       currentPage: data.current_page || 1,
       lastPage: data.last_page || 1,
@@ -3985,13 +4047,27 @@ const viewRecord = (record) => {
   markParentFeedbackRead(record);
   markTeacherCommentRead(record);
   _attachTextareaResize();
-  if (replyMode.value && record?.parent_feedback) {
-    nextTick(() => {
-      const box = document.querySelector('.lr-parent-feedback-box');
-      if (box) box.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      feedbackReplyTextareaEl.value?.focus?.();
-    });
+};
+
+const focusEditorOnOpen = (event) => {
+  event.preventDefault();
+  const replyField = replyMode.value && feedbackReplyTextareaEl.value;
+  if (replyField) {
+    replyField.closest('.lr-parent-feedback-box')?.scrollIntoView({ block: 'center' });
+    replyField.focus({ preventScroll: true });
+    return;
   }
+  editorCloseButton.value?.$el?.focus({ preventScroll: true });
+};
+
+const restoreEditorFocus = (event) => {
+  event.preventDefault();
+  const scheduleTrigger = scheduleActionTrigger.value;
+  const target = scheduleTrigger || editorTrigger;
+  scheduleActionTrigger.value = null;
+  editorTrigger = null;
+  if (target?.isConnected) target.focus({ preventScroll: true });
+  else if (scheduleTrigger) document.querySelector('[data-guide="learning-teacher-schedule"]')?.focus({ preventScroll: true });
 };
 
 const editRecord = (record) => {
@@ -4025,12 +4101,6 @@ const closeModal = ({ preserveDraft = true } = {}) => {
   resetPreviousSummaryState();
   _openedFromScheduleSession.value = 0;
   if (isTeacher.value) refreshDraftList();
-  const returnFocus = scheduleActionTrigger.value;
-  scheduleActionTrigger.value = null;
-  if (returnFocus) nextTick(() => {
-    const target = returnFocus.isConnected ? returnFocus : document.querySelector('[data-guide="learning-teacher-schedule"]');
-    target?.focus({ preventScroll: true });
-  });
 };
 
 const downloadingPng = ref(false);
@@ -4294,9 +4364,14 @@ const { rollbackApproval, isRollingBack, isRollbackPending, rollbackIssue, reche
   },
 });
 
-const openChangeTeacherModal = (record) => {
+const isTeacherChangeRefreshing = record => teacherChangesRefreshing.has(String(record.id));
+
+const openChangeTeacherModal = (record, event) => {
+  if (!canChangeTeacher(record) || isTeacherChangeRefreshing(record)) return;
+  teacherChangeTrigger = event.currentTarget;
+  teacherChangeError.value = '';
   teacherChangeForm.record_id = record.id;
-  teacherChangeForm.teacher_id = Number((record.effective_teacher_id ?? record.TeacherID) || 0) || '';
+  teacherChangeForm.teacher_id = '';
   teacherChangeForm.reason = '';
   teacherChangeForm.student_name = record.student_name || '';
   teacherChangeForm.current_teacher_name = record.teacher_name || '';
@@ -4307,6 +4382,7 @@ const openChangeTeacherModal = (record) => {
 const closeChangeTeacherModal = () => {
   showChangeTeacherModal.value = false;
   teacherChangeSubmitting.value = false;
+  teacherChangeError.value = '';
   teacherChangeForm.record_id = null;
   teacherChangeForm.teacher_id = '';
   teacherChangeForm.reason = '';
@@ -4316,40 +4392,67 @@ const closeChangeTeacherModal = () => {
   teacherChangeForm.update_class = false;
 };
 
+const requestTeacherChangeClose = (open) => {
+  if (!open && !teacherChangeSubmitting.value) closeChangeTeacherModal();
+};
+
+const focusTeacherChangeTrigger = (event) => {
+  event.preventDefault();
+  const target = teacherChangeTrigger?.isConnected ? teacherChangeTrigger : document.getElementById('lr-advanced-filters-toggle');
+  target?.focus({ preventScroll: true });
+  teacherChangeTrigger = null;
+};
+
 const submitTeacherChange = async () => {
-  if (!teacherChangeForm.record_id) return;
+  if (!showChangeTeacherModal.value || !teacherChangeForm.record_id || teacherChangeSubmitting.value
+      || !isDirectorRole.value || teacherListStatus.value !== 'ready') return;
   if (!teacherChangeForm.teacher_id) {
-    alert('請選擇新老師');
+    teacherChangeError.value = '請選擇新老師。';
     return;
   }
 
+  const recordId = teacherChangeForm.record_id;
+  const payload = {
+    TeacherID: Number(teacherChangeForm.teacher_id),
+    reason: teacherChangeForm.reason || null,
+    update_class: teacherChangeForm.update_class,
+  };
+  if (!teacherOptions.value.some(option => Number(option.value) === payload.TeacherID)) {
+    teacherChangeError.value = '請從目前分校的老師清單選擇新老師。';
+    return;
+  }
+  const savedOwnerEpoch = ownerEpoch.value;
   teacherChangeSubmitting.value = true;
+  teacherChangeError.value = '';
   try {
     const token = await getToken();
-    const res = await fetch(`/api/v1/learning-records/${teacherChangeForm.record_id}/teacher`, {
+    if (savedOwnerEpoch !== ownerEpoch.value) return;
+    if (!token) throw new Error('請重新登入後再更換授課老師。');
+    const res = await fetch(`/api/v1/learning-records/${recordId}/teacher`, {
       method: 'PATCH',
       headers: {
         'Content-Type': 'application/json',
         'Authorization': `Bearer ${token}`,
       },
-      body: JSON.stringify({
-        TeacherID: Number(teacherChangeForm.teacher_id),
-        reason: teacherChangeForm.reason || null,
-        update_class: teacherChangeForm.update_class,
-      }),
+      body: JSON.stringify(payload),
     });
 
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err?.message || '更新授課老師失敗');
-    }
+    const saved = await res.json().catch(() => null);
+    if (!res.ok) throw new Error(saved?.message || '更新授課老師失敗');
+    if (savedOwnerEpoch !== ownerEpoch.value) return;
 
-    await fetchRecords();
+    const changeKey = String(recordId);
+    if (String(saved?.id) === changeKey && records.value.some(row => String(row.id) === changeKey)) {
+      upsertRecordInList(saved);
+    }
+    // Keep this row's change action locked until a read started after the write succeeds.
+    teacherChangesRefreshing.set(changeKey, recordsRequestEpoch + 1);
     closeChangeTeacherModal();
+    void fetchRecords();
   } catch (error) {
-    alert(error?.message || '更新授課老師失敗');
+    if (savedOwnerEpoch === ownerEpoch.value) teacherChangeError.value = error?.message || '更新授課老師失敗';
   } finally {
-    teacherChangeSubmitting.value = false;
+    if (savedOwnerEpoch === ownerEpoch.value) teacherChangeSubmitting.value = false;
   }
 };
 
@@ -4440,13 +4543,14 @@ const primaryActionLabel = (record) => {
   return canEdit(record) ? '編輯評量' : '檢視評量';
 };
 
-const openRecordAction = (record) => {
+const openRecordAction = (record, trigger) => {
   if (!record) return;
   if (canEdit(record)) {
     editRecord(record);
-    return;
+  } else {
+    viewRecord(record);
   }
-  viewRecord(record);
+  if (trigger) editorTrigger = trigger;
 };
 
 const findRecordById = (recordId) => {
@@ -4568,6 +4672,7 @@ const _draftKeyParams = () => draftScope.value || {};
 
 watch(showModal, (visible) => {
   if (!visible) return;
+  editorTrigger = document.activeElement;
   contextEpoch.value += 1;
   draftScope.value = { teacherId: props.userId, branchId: props.branchId, classSessionId: form.ClassSessionID };
   submitError.value = '';
@@ -5207,6 +5312,9 @@ watch(() => [props.userId, props.branchId, props.userRole], () => {
   showExportModal.value = false;
   ownerEpoch.value += 1;
   contextEpoch.value += 1;
+  teacherChangesRefreshing.clear();
+  teacherList.value = [];
+  teacherListStatus.value = 'loading';
   teacherSchedule.value = null;
   teacherScheduleError.value = false;
   teacherScheduleLoading.value = isTeacher.value;
@@ -5218,6 +5326,7 @@ watch(() => [props.userId, props.branchId, props.userRole], () => {
   showDraftDelete.value = false;
   showDraftPanel.value = false;
   closeDirectorNoteModal();
+  closeChangeTeacherModal();
   refreshDraftList();
   fetchRecords();
   fetchTeachers();
@@ -6668,39 +6777,27 @@ tr.lr-row-unread { background: var(--ds-warning-wash); }
   padding: 0;
 }
 
-/* 評量主表單：標頭 + 可捲動內容 + 底部按鈕（手機不會被內容或底欄吃掉） */
-.lr-modal--learning-form {
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  max-height: min(90vh, 90dvh);
-}
-
-.lr-modal--learning-form .lr-modal-header h3 {
-  font-size: var(--tpl-text-list);
-}
-
-.lr-modal--learning-form .lr-editor-entry,
-.lr-modal--learning-form .lr-readonly-time {
+.lr-editor-entry,
+.lr-readonly-time {
   min-height: 44px;
 }
 
-.lr-modal--learning-form .lr-readonly-time {
+.lr-readonly-time {
   font-size: var(--tpl-text-body);
 }
 
-.lr-modal--learning-form textarea.lr-editor-entry {
+textarea.lr-editor-entry {
   min-height: 90px;
 }
 
-.lr-modal--learning-form .form-group > label,
+.lr-form--stacked .form-group > label,
 .lr-editor-label {
   color: var(--ds-ink);
   font-size: var(--tpl-text-caption);
   font-weight: 600;
 }
 
-.lr-modal--learning-form .lr-form--stacked {
+.lr-form--stacked {
   display: flex;
   flex-direction: column;
   flex: 1 1 auto;
@@ -6798,6 +6895,52 @@ tr.lr-row-unread { background: var(--ds-warning-wash); }
   min-width: 0;
 }
 
+.lr-teacher-change-details {
+  display: grid;
+  gap: 4px 12px;
+  margin: 0;
+  font-size: var(--tpl-text-caption);
+}
+.lr-teacher-change-details > div {
+  display: grid;
+  grid-template-columns: minmax(5em, max-content) minmax(0, 1fr);
+  gap: 8px;
+}
+.lr-teacher-change-details dt {
+  color: var(--ds-ink-secondary);
+}
+.lr-teacher-change-details dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.lr-teacher-change-picker :deep(.ss-input) {
+  min-height: 44px;
+  font-size: var(--tpl-text-body);
+}
+.lr-teacher-change-picker :deep(.ss-dropdown) {
+  position: static;
+  margin-top: 4px;
+}
+.lr-teacher-change-picker :deep(.ss-option) {
+  min-height: 44px;
+  font-size: var(--tpl-text-body);
+  overflow-wrap: anywhere;
+}
+.lr-teacher-change-scope {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding-block: 4px;
+  font-size: var(--tpl-text-body);
+  cursor: pointer;
+}
+.lr-teacher-change-scope > input {
+  width: 1.25rem;
+  height: 1.25rem;
+  flex: none;
+}
+
 :deep(.lr-modal-header) {
   display: flex;
   justify-content: space-between;
@@ -6814,25 +6957,6 @@ tr.lr-row-unread { background: var(--ds-warning-wash); }
 :deep(.lr-modal-header h3) {
   margin: 0;
   font-size: 18px;
-}
-
-.lr-modal-close {
-  background: none;
-  border: none;
-  font-size: 28px;
-  line-height: 1;
-  color: var(--text-light);
-  padding: 0 4px;
-  transition: color 0.2s;
-  min-width: 44px;
-  min-height: 44px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.lr-modal-close:hover {
-  color: var(--danger);
 }
 
 .lr-modal-header-actions {
@@ -7162,12 +7286,6 @@ tr.lr-row-unread { background: var(--ds-warning-wash); }
     border-radius: 20px 20px 0 0;
     overflow-y: auto;
     -webkit-overflow-scrolling: touch;
-  }
-
-  .lr-modal--learning-form {
-    max-height: calc(100dvh - env(safe-area-inset-bottom, 0px) - 12px);
-    max-height: calc(100vh - env(safe-area-inset-bottom, 0px) - 12px);
-    overflow: hidden;
   }
 
   :deep(.lr-modal-header) {
