@@ -1,4 +1,6 @@
 ## 2026-12-05 — 自己回報、自己帳號結案的舊回報，可以經逐筆審查後逾時結案（#5498）
+<!-- release-notes: silent_ship=silent-2026-12-05-5498-self-filed-resolve-timeout -->
+<!-- silent-reason: internal admin command for closing old reports; no staff or parent screen changes -->
 
 - 內部流程，老師畫面沒有變化。
 - 回報者帳號與處理帳號相同時，「已修好，請確認」那句回覆會被算成回報者留言，這類回報永遠不會逾時結案（2026-12-05 共 125 筆）。
