@@ -1,4 +1,5 @@
 // @ts-check
+import { readFile } from 'node:fs/promises';
 import { test, expect } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { openPageFromSidebarSearch } from './fixtures/openPageFromSidebarSearch.js';
@@ -279,6 +280,7 @@ for (const { width, height } of [{ width: 390, height: 844 }, { width: 402, heig
     ];
     const requests = [];
     const mutations = [];
+    const profileUpdates = [];
     await page.route('**/api/v1/**', route => {
       const request = route.request();
       const url = new URL(request.url());
@@ -286,6 +288,13 @@ for (const { width, height } of [{ width: 390, height: 844 }, { width: 402, heig
         const { user_ids } = request.postDataJSON();
         expect(user_ids.every(id => teachers.some(teacher => teacher.id === id))).toBe(true);
         return route.fulfill({ json: { ranks: [] } });
+      }
+      if (request.method() === 'PUT' && url.pathname.endsWith('/profiles/501')) {
+        const update = request.postDataJSON();
+        profileUpdates.push(update);
+        if (profileUpdates.length === 1) return route.fulfill({ status: 503, json: { message: '合成老師資料暫時無法儲存' } });
+        teachers[0].username = update.username;
+        return route.fulfill({ json: { id: 501 } });
       }
       if (request.method() !== 'GET') {
         mutations.push([request.method(), url.pathname]);
@@ -339,5 +348,227 @@ for (const { width, height } of [{ width: 390, height: 844 }, { width: 402, heig
     await bulkDialog.getByRole('button', { name: '關閉' }).click();
     await expect(bulkDialog).toHaveCount(0);
     expect(mutations).toEqual([]);
+    expect(profileUpdates).toEqual([]);
+
+    const edit = page.getByRole('button', { name: '編輯', exact: true });
+    await edit.click();
+    const editor = page.getByRole('dialog', { name: '編輯老師', exact: true });
+    const account = editor.getByLabel('登入帳號');
+    await expect(account).toBeFocused();
+    await expect(account).toHaveCSS('font-size', '19px');
+    await expect(editor.getByText('登入帳號', { exact: true })).toHaveCSS('font-size', '17px');
+    await expect(editor.getByLabel('內湖分校 RFID 卡片')).toHaveCSS('font-size', '19px');
+    await page.setViewportSize({ width, height: 560 });
+    const name = editor.getByRole('textbox', { name: '姓名', exact: true });
+    await name.fill('歐陽子安');
+    const save = editor.getByRole('button', { name: '儲存', exact: true });
+    await expect(save).toBeInViewport();
+    await expect(editor.getByRole('button', { name: '取消', exact: true })).toBeInViewport();
+    await expect(editor.getByRole('checkbox', { name: '數學 國中' })).toBeVisible();
+    await save.click();
+    await expect(editor.getByRole('alert')).toContainText('合成老師資料暫時無法儲存');
+    await expect(name).toHaveValue('歐陽子安');
+    await expect(save).toBeInViewport();
+    expect(await editor.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    await save.click();
+    await expect(editor).toHaveCount(0);
+    await expect(edit).toBeFocused();
+    await expect(page.getByRole('heading', { name: '歐陽子安' })).toBeVisible();
+    expect(profileUpdates).toHaveLength(2);
+    expect(profileUpdates[0]).toMatchObject({ username: '歐陽子安', account: 'synthetic.teacher-a', branch_id: 1 });
+    expect(profileUpdates[0]).not.toHaveProperty('subject_ids');
+    expect(profileUpdates[1]).toEqual(profileUpdates[0]);
+    expect(mutations).toEqual([]);
+  });
+
+  test(`keeps teacher bulk preview, results and actions readable in portrait @${width}`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await page.addInitScript(() => {
+      localStorage.setItem('alltrue_text_size', 'large');
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: { writeText: async (text) => { document.documentElement.dataset.clipboardTest = text; } },
+      });
+    });
+    const goodAccount = '@synthetic.teacher.with.long.account';
+    const exportedName = '=1+1 "文字"';
+    const failedAccount = 'synthetic.teacher.second.long.account';
+    const failedMessage = '合成錯誤訊息用來檢查手機直向版面與較長的多行說明';
+    const submitted = [];
+    const unexpectedWrites = [];
+    await page.route('**/api/v1/**', route => {
+      const request = route.request();
+      const endpoint = new URL(request.url()).pathname;
+      if (request.method() === 'POST' && endpoint.endsWith('/profiles/bulk-teachers')) {
+        submitted.push(request.postDataJSON());
+        return route.fulfill({ json: {
+          summary: { created: 1, failed: 1 },
+          created: [{ row: 1, user_id: 501, account: goodAccount, name: exportedName, initial_password: 'SYNTHETIC-ONLY', branch_id: 1 }],
+          failed: [{ row: 2, account: failedAccount, name: '王育軒', error: failedMessage }],
+        } });
+      }
+      if (request.method() !== 'GET') {
+        unexpectedWrites.push(endpoint);
+        return route.fulfill({ status: 405, json: {} });
+      }
+      if (endpoint.endsWith('/branches')) {
+        return route.fulfill({ json: [{ id: 1, name: '內湖分校' }, { id: 2, name: '大安分校' }] });
+      }
+      return route.fulfill({ json: { data: [] } });
+    });
+    await page.goto('/pilot-mount.html?page=teachers&mode=switch-branch');
+    const trigger = page.getByRole('button', { name: '批次新增老師' });
+    await trigger.click();
+    const dialog = page.getByRole('dialog', { name: '批次新增老師' });
+    const input = dialog.getByRole('textbox', { name: '批次資料' });
+    await input.fill(`帳號,姓名\n${goodAccount},歐陽子晴\n${failedAccount},王育軒`);
+    const preview = dialog.getByRole('list', { name: '批次新增預覽' });
+    await expect(preview.getByText(goodAccount)).toBeVisible();
+    await expect(preview.getByText(failedAccount)).toBeVisible();
+    const defaultCampus = dialog.getByLabel('預設主分校');
+    await expect(defaultCampus).toHaveValue('1');
+    const switched = page.waitForRequest(request => {
+      const url = new URL(request.url());
+      return url.pathname.endsWith('/teachers') && url.searchParams.get('branch_id') === '2';
+    });
+    await page.evaluate(() => window.__setTeacherDirectoryBranch(2));
+    await switched;
+    await expect(defaultCampus).toHaveValue('1');
+    await expect(preview.getByText('內湖分校', { exact: true })).toHaveCount(2);
+
+    await page.setViewportSize({ width, height: 560 });
+    const submit = dialog.getByRole('button', { name: '送出批次建立' });
+    const close = dialog.getByRole('button', { name: '關閉', exact: true });
+    await expect(submit).toBeInViewport();
+    await expect(close).toBeInViewport();
+    expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    await submit.click();
+    const created = dialog.getByRole('list', { name: '成功建立的老師' });
+    const failed = dialog.getByRole('list', { name: '建立失敗的老師' });
+    await expect(created.getByText(goodAccount)).toBeVisible();
+    await expect(created.getByText('初始密碼')).toBeVisible();
+    await expect(failed.getByText(failedMessage)).toBeVisible();
+    expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    await expect(close).toBeInViewport();
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      dialog.getByRole('button', { name: '下載 CSV' }).click(),
+    ]);
+    expect(download.suggestedFilename()).toMatch(/\.csv$/);
+    const csv = `帳號,姓名,初始密碼,主分校編號\n"'${goodAccount}","'=1+1 ""文字""","SYNTHETIC-ONLY","1"`;
+    expect(await readFile(await download.path(), 'utf8')).toBe(`\uFEFF${csv}`);
+    await dialog.getByRole('button', { name: '複製帳密' }).click();
+    await expect(page.locator('html')).toHaveAttribute('data-clipboard-test', csv);
+    await dialog.getByRole('button', { name: '僅保留失敗筆' }).click();
+    await expect(input).toHaveValue(new RegExp(failedAccount));
+    expect(await input.inputValue()).not.toContain(goodAccount);
+    await close.click();
+    await expect(dialog).toHaveCount(0);
+    await expect(trigger).toBeFocused();
+    expect(submitted).toHaveLength(1);
+    expect(submitted[0]).toMatchObject({
+      default_branch_id: 1,
+      teachers: [{ account: goodAccount, branch_id: 1 }, { account: failedAccount, branch_id: 1 }],
+    });
+    expect(unexpectedWrites).toEqual([]);
+
+    await page.setViewportSize({ width: 1536, height: 784 });
+    await trigger.click();
+    await expect(dialog).toHaveCSS('max-width', '920px');
+    await expect(defaultCampus).toHaveValue('2');
+    await close.click();
   });
 }
+
+test('keeps existing subject and level assignments through a directory outage', async ({ page }) => {
+  await page.setViewportSize({ width: 402, height: 874 });
+  let catalogAvailable = false;
+  const profile = {
+    id: 501, username: '合成老師', account: 'synthetic.teacher', status: 'active', branch_id: 1,
+    subject_ids: [11], subject_level_scopes: [{ subject_id: 11, level: 'high' }],
+  };
+  const updates = [];
+  await page.route('**/api/v1/**', (route) => {
+    const request = route.request();
+    const pathname = new URL(request.url()).pathname;
+    if (request.method() === 'PUT' && pathname.endsWith('/profiles/501')) {
+      const update = request.postDataJSON();
+      updates.push(update);
+      Object.assign(profile, update);
+      return route.fulfill({ json: profile });
+    }
+    if (request.method() === 'POST' && pathname.endsWith('/engagement/ranks-for')) return route.fulfill({ json: { ranks: [] } });
+    if (request.method() !== 'GET') return route.fulfill({ status: 405, json: {} });
+    if (pathname.endsWith('/teachers')) return route.fulfill({ json: [profile] });
+    if (pathname.endsWith('/branches')) return route.fulfill({ json: [{ id: 1, name: '內湖分校' }] });
+    if (pathname.endsWith('/subjects')) {
+      return catalogAvailable
+        ? route.fulfill({ json: [{ id: 11, name: '數學' }] })
+        : route.fulfill({ status: 503, json: { message: '合成科目清單載入失敗' } });
+    }
+    return route.fulfill({ json: [] });
+  });
+  await page.goto('/pilot-mount.html?page=teachers');
+  const editor = page.getByRole('dialog', { name: '編輯老師', exact: true });
+  const open = page.getByRole('button', { name: '編輯', exact: true });
+  const save = editor.getByRole('button', { name: '儲存', exact: true });
+  await open.click();
+  await editor.getByRole('textbox', { name: '姓名', exact: true }).fill('合成修改姓名');
+  await save.click();
+  await expect(editor).toBeHidden();
+  expect(updates[0]).not.toHaveProperty('subject_ids');
+  expect(updates[0]).not.toHaveProperty('subject_level_scopes');
+  expect(profile.subject_ids).toEqual([11]);
+  expect(profile.subject_level_scopes).toEqual([{ subject_id: 11, level: 'high' }]);
+
+  catalogAvailable = true;
+  await page.reload();
+  await open.click();
+  await expect(editor.getByRole('checkbox', { name: '數學 高中', exact: true })).toBeChecked();
+  const selectedSubject = editor.getByRole('checkbox', { name: '數學', exact: true });
+  await selectedSubject.focus();
+  await page.keyboard.press('Space');
+  await expect(selectedSubject).not.toBeChecked();
+  await save.click();
+  await expect(editor).toBeHidden();
+  expect(updates[1]).toMatchObject({ subject_ids: [], subject_level_scopes: [] });
+});
+
+test('keeps a single teacher draft at its selected campus when the directory switches campuses', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const writes = [];
+  const reads = [];
+  await page.route('**/api/v1/**', route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (request.method() === 'POST' && url.pathname.endsWith('/profiles')) {
+      writes.push(request.postDataJSON());
+      return route.fulfill({ json: { id: 501 } });
+    }
+    if (request.method() !== 'GET') return route.fulfill({ status: 405, json: {} });
+    if (url.pathname.endsWith('/branches')) {
+      return route.fulfill({ json: [{ id: 1, name: '內湖分校' }, { id: 2, name: '大安分校' }] });
+    }
+    if (url.pathname.endsWith('/teachers')) reads.push(url.searchParams.get('branch_id'));
+    return route.fulfill({ json: [] });
+  });
+  await page.goto('/pilot-mount.html?page=teachers&mode=switch-branch');
+  const open = page.getByRole('button', { name: '新增老師', exact: true });
+  const editor = page.getByRole('dialog', { name: '新增老師', exact: true });
+  const campus = editor.getByLabel('主分校', { exact: true });
+  await open.click();
+  await expect(campus).toHaveValue('1');
+  await editor.getByLabel('登入帳號', { exact: true }).fill('synthetic.campus-one');
+  await editor.getByLabel('姓名', { exact: true }).fill('合成原校老師');
+  await editor.getByLabel('密碼', { exact: true }).fill('synthetic draft');
+  await page.evaluate(() => window.__setTeacherDirectoryBranch(2));
+  await expect.poll(() => reads).toContain('2');
+  await expect(campus).toHaveValue('1');
+  await editor.getByRole('button', { name: '儲存', exact: true }).click();
+  await expect(editor).toBeHidden();
+  expect(writes).toHaveLength(1);
+  expect(writes[0]).toMatchObject({ account: 'synthetic.campus-one', branch_id: 1, campus_id: 1 });
+  await open.click();
+  await expect(campus).toHaveValue('2');
+  await expect(editor.getByLabel('登入帳號', { exact: true })).toHaveValue('');
+});

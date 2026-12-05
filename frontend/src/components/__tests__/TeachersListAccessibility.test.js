@@ -29,19 +29,27 @@ describe('TeachersList status workspace accessibility', () => {
   });
 
   it('labels teacher management modal surfaces as dialogs', () => {
-    expect(source).toContain('aria-labelledby="teacher-modal-title"');
-    expect(source).toContain('id="teacher-modal-title"');
-    expect(source).toContain('aria-labelledby="teachers-bulk-modal-title"');
-    expect(source).toContain('id="teachers-bulk-modal-title"');
-    expect((source.match(/role="dialog"/g) || []).length).toBe(2);
-    expect((source.match(/aria-modal="true"/g) || []).length).toBe(2);
-    expect(source).toContain('<button type="button" @click="closeModal">取消</button>');
-    expect(source).toContain('<button type="button" class="primary" @click="submitForm">儲存</button>');
-    expect(source).toContain('<button type="button" class="small" @click="copyBulkCredentials"');
-    expect(source).toContain('<button type="button" class="small" @click="downloadBulkCredentialsCsv"');
-    expect(source).toContain('<button type="button" class="small ghost" @click="refillBulkWithFailedRows"');
-    expect(source).toContain('<button type="button" @click="closeBulkModal">關閉</button>');
-    expect(source).toContain('<button type="button" class="primary" @click="submitBulkTeachers"');
+    const dialogs = source.match(/<DialogContent\b[\s\S]*?<\/DialogContent>/g) ?? [];
+    expect(dialogs).toHaveLength(2);
+    expect(dialogs.map(dialog => ({
+      titles: (dialog.match(/<DialogTitle\b/g) ?? []).length,
+      descriptions: (dialog.match(/<DialogDescription\b/g) ?? []).length,
+    }))).toEqual([{ titles: 1, descriptions: 1 }, { titles: 1, descriptions: 1 }]);
+    expect(source).toContain('<Dialog :open="showModal || showAddModal"');
+    expect(source).toContain("{{ isEditing ? '編輯老師' : '新增老師' }}</DialogTitle>");
+    expect(source).toContain('@close-auto-focus="restoreTeacherFormTrigger"');
+    expect(source).toContain('<Dialog :open="showBulkModal"');
+    expect(source).toContain('批次新增老師</DialogTitle>');
+    expect(source).toContain('for="teacher-bulk-input"');
+    expect(source).toContain('aria-describedby="teacher-bulk-hint"');
+    expect(source).toContain('@click="closeModal">取消</Button>');
+    expect(source).toContain('type="submit" form="teacher-editor-form"');
+    expect(source).toContain('@submit.prevent="submitForm"');
+    expect(source).toContain('@click="copyBulkCredentials"');
+    expect(source).toContain('@click="downloadBulkCredentialsCsv"');
+    expect(source).toContain('@click="refillBulkWithFailedRows"');
+    expect(source).toContain('@click="closeBulkModal">關閉</Button>');
+    expect(source).toContain('@click="submitBulkTeachers"');
   });
 
   it('associates teacher filters with their visible labels', () => {
