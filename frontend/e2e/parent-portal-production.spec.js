@@ -51,7 +51,7 @@ async function assertParentSurface(page, viewport, testInfo) {
 
   await billingTab.click();
   await expect(billingTab).toHaveAttribute('aria-selected', 'true');
-  await expect(page.getByText('目前無待繳費項目', { exact: true })).toBeVisible();
+  await expect(page.getByText('目前不用繳費', { exact: true })).toBeVisible();
 
   await learningTab.click();
   await expect(page.locator('[data-guide="parent-learning-empty"]')).toBeVisible();

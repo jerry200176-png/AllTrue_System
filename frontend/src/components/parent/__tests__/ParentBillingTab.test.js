@@ -1,30 +1,75 @@
 import { mount } from '@vue/test-utils';
 import { describe, expect, it } from 'vitest';
 import ParentBillingTab from '../ParentBillingTab.vue';
+import { invoiceMoney, pickAmountDue } from '../../../lib/parentHome';
+import { findBannedTerms } from '../../../lib/parentLabels';
 
-describe('ParentBillingTab (Apple-style billing, #4986)', () => {
-  it('shows gentle payment reminder and tabular invoice list without blame wording', () => {
-    const w = mount(ParentBillingTab, {
-      props: {
-        paymentAlerts: [{ class_id: 10, subject: '英文', remaining_sessions: 2, paid: false }],
-        invoices: [
-          { id: 1, IssueDate: '2026-11-01', TotalAmount: 12000, Status: 'paid', campus_name: '興隆分校', reconciled_at: '2026-11-02' },
-          { id: 2, IssueDate: '2026-12-01', TotalAmount: 8000, Status: 'unpaid', campus_name: '興隆分校' },
-        ],
-      },
-    });
-    expect(w.text()).toContain('繳費提醒');
-    expect(w.text()).toContain('待繳費');
-    expect(w.text()).toContain('$12,000');
-    expect(w.text()).toContain('$8,000');
+const invoices = [
+  { id: 1, StudentClassID: 10, IssueDate: '2026-11-01', TotalAmount: 12000, Status: 'paid', campus_name: '興隆分校', reconciled_at: '2026-11-02', payments: [{ Amount: 12000, Method: 'cash' }] },
+  { id: 2, StudentClassID: 11, IssueDate: '2026-12-01', TotalAmount: 9600, Status: 'partial', campus_name: '興隆分校', payments: [{ Amount: 8000, Method: 'cash' }] },
+];
+const courses = [{ id: 10, subject: '英文' }, { id: 11, subject: '數學' }];
+
+describe('ParentBillingTab: a parent reads what is left to pay (parent report 2026-12-05)', () => {
+  it('says the amount left first, and each bill names its subject, bill total, amount paid and amount left', () => {
+    const paymentAlerts = [{ class_id: 11, subject: '數學', remaining_sessions: 2, paid: false }];
+    const w = mount(ParentBillingTab, { props: { paymentAlerts, invoices, courses, due: pickAmountDue(invoices, paymentAlerts) } });
+
+    const summary = w.find('[data-testid="parent-billing-summary"]').text();
+    expect(summary).toContain('目前還要繳');
+    expect(summary).toContain('$1,600');
+    const rows = w.findAll('[data-testid="parent-bill-row"]').map((r) => r.text());
+    expect(rows[0]).toContain('英文');
+    expect(rows[0]).toContain('已繳');
+    expect(rows[0]).not.toContain('還要繳');
+    expect(rows[1]).toContain('數學');
+    expect(rows[1]).toContain('帳單 $9,600');
+    expect(rows[1]).toContain('已繳 $8,000');
+    expect(rows[1]).toContain('還要繳 $1,600');
+    expect(rows[1]).toContain('部分已繳');
     expect(w.text()).toContain('已確認');
     expect(w.text()).not.toContain('欠');
+    expect(findBannedTerms(w.text())).toEqual([]);
   });
 
-  it('shows calm empty state when no payment alerts exist', () => {
-    const w = mount(ParentBillingTab, {
-      props: { paymentAlerts: [], invoices: [] },
-    });
-    expect(w.text()).toContain('目前無待繳費項目');
+  it('names a course that owes but has no bill yet, without inventing an amount', () => {
+    const paymentAlerts = [{ class_id: 12, subject: '國文', remaining_sessions: 4, paid: false }];
+    const w = mount(ParentBillingTab, { props: { paymentAlerts, invoices: [], courses: [], due: pickAmountDue([], paymentAlerts) } });
+    expect(w.text()).toContain('有課程要繳費');
+    expect(w.find('[data-testid="parent-billing-courses"]').text()).toContain('國文');
+    expect(w.text()).not.toContain('$');
+  });
+
+  it('never says a course has no bill: a used-up course whose bill is not sent, and a shared bill that names every subject (#5938 review)', () => {
+    const shared = [{ id: 5, StudentClassID: 20, IssueDate: '2026-12-01', TotalAmount: 6000, Status: 'unpaid', payments: [],
+      items: [{ StudentClassID: 20 }, { StudentClassID: 21 }] }];
+    const paymentAlerts = [
+      { class_id: 21, subject: '數學', remaining_sessions: 3, paid: false },
+      { class_id: 30, subject: '英文', remaining_sessions: 0, paid: false },
+    ];
+    const w = mount(ParentBillingTab, { props: { paymentAlerts, invoices: shared, courses: [{ id: 20, subject: '國文' }, { id: 21, subject: '數學' }],
+      due: pickAmountDue(shared, paymentAlerts) } });
+    expect(w.text()).not.toContain('還沒開帳單');
+    expect(w.find('[data-testid="parent-billing-courses"]').text()).toBe('要繳費的課程：數學、英文');
+    expect(w.find('[data-testid="parent-bill-row"]').text()).toContain('國文、數學');
+  });
+
+  it('shows 確認中 with no amount on a stored-paid bill whose payments fall short', () => {
+    const short = [{ id: 7, StudentClassID: 10, IssueDate: '2026-12-01', TotalAmount: 5000, Status: 'paid', payments: [{ Amount: 3000, Method: 'cash' }] }];
+    const row = mount(ParentBillingTab, { props: { invoices: short, courses, due: pickAmountDue(short, []) } }).find('[data-testid="parent-bill-row"]');
+    expect(row.text()).toContain('確認中');
+    expect(row.text()).not.toContain('還要繳');
+  });
+
+  it('shows a calm state when nothing is owed', () => {
+    const w = mount(ParentBillingTab, { props: { paymentAlerts: [], invoices: [], due: null } });
+    expect(w.text()).toContain('目前不用繳費');
+  });
+
+  it('never claims an amount for a stored-paid bill whose payments fall short', () => {
+    expect(invoiceMoney({ TotalAmount: 5000, Status: 'paid', payments: [{ Amount: 3000, Method: 'cash' }] }))
+      .toEqual({ total: 5000, paid: 3000, due: null, status: 'review_required' });
+    expect(invoiceMoney({ TotalAmount: 5000, Status: 'unpaid', payments: [{ Amount: 3000, Method: 'cash' }, { Amount: 3000, Method: 'void' }] }))
+      .toEqual({ total: 5000, paid: 0, due: 5000, status: 'unpaid' });
   });
 });
