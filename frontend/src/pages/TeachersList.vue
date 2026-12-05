@@ -1,5 +1,5 @@
 <template>
-  <div class="teachers-page at-page tw:min-w-0 tw:px-[calc(var(--ds-space-4)-10px)] tw:md:px-0">
+  <main class="teachers-page at-page tw:min-w-0 tw:px-[calc(var(--ds-space-4)-10px)] tw:md:px-0">
     <PageHeader
       title="老師管理"
       class="tw:mb-4"
@@ -521,7 +521,7 @@
       </template>
     </AtDialog>
   </div>
-  </div>
+  </main>
 </template>
 
 <script setup>

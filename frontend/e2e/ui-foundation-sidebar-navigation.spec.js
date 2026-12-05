@@ -1,5 +1,6 @@
 // @ts-check
 import { test, expect } from '@playwright/test';
+import AxeBuilder from '@axe-core/playwright';
 import { openPageFromSidebarSearch } from './fixtures/openPageFromSidebarSearch.js';
 
 /** @param {import('@playwright/test').Page} page */
@@ -242,6 +243,12 @@ for (const { width, height } of [{ width: 390, height: 844 }, { width: 402, heig
     const subject = filters.getByRole('combobox', { name: '依科目篩選' });
     await expect(search).toHaveCSS('font-size', '19px');
     await expect(subject).toHaveCSS('font-size', '19px');
+    const { violations } = await new AxeBuilder({ page })
+      .include('[data-guide="teachers-header"]')
+      .include('[data-guide="teachers-filters"]')
+      .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
+      .analyze();
+    expect(violations).toEqual([]);
     await subject.selectOption({ label: '英文' });
     await expect(header.getByText('共 2 位 · 目前列表 1 位')).toBeVisible();
     await expect(page.getByRole('heading', { name: '王育軒' })).toBeVisible();
