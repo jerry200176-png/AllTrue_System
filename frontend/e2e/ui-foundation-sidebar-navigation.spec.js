@@ -251,55 +251,78 @@ for (const { width, height } of [{ width: 390, height: 844 }, { width: 402, heig
     expect(unexpectedWrites).toEqual([]);
   });
 
-  test(`keeps all eight Settings pages reachable in portrait @${width}`, async ({ page }) => {
-    await page.setViewportSize({ width, height });
-    await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
-    await mockDirectorNavigation(page);
-    await page.goto('/pilot-mount.html?page=app&app_page=subject-settings');
-    await expect(page.getByRole('heading', { name: '科目管理' })).toBeVisible();
+  test.describe('portrait Settings navigation', () => {
+    test.use({ isMobile: true, hasTouch: true });
 
-    const tabs = page.getByRole('navigation', { name: '設定分頁' });
-    const buttons = tabs.getByRole('button');
-    await expect(buttons).toHaveText([
-      '老師管理', '教室', '科目', '家長 LINE 通知', '家長 LINE 綁定', '綁定衝突審查', '綁定健康度', '公告',
-    ]);
-    await expect(tabs.getByRole('button', { name: '科目', exact: true })).toHaveAttribute('aria-current', 'page');
-    await expect(buttons.first()).toHaveCSS('font-size', '17px');
-    const layout = await tabs.evaluate(nav => {
-      const width = document.documentElement.clientWidth;
-      return {
-        pageOverflow: document.documentElement.scrollWidth > width,
-        tabOverflow: nav.scrollWidth > nav.clientWidth,
-        usableButtons: [...nav.querySelectorAll('button')].every(button => {
-          const { height, left, right } = button.getBoundingClientRect();
-          return height >= 44 && left >= 0 && right <= width;
-        }),
-      };
-    });
-    expect(layout).toEqual({ pageOverflow: false, tabOverflow: false, usableButtons: true });
+    for (const [size, captionSize] of Object.entries({ standard: '15px', medium: '16px', large: '17px' })) {
+      test(`keeps all eight Settings pages reachable in portrait @${width} ${size}`, async ({ page }) => {
+        await page.setViewportSize({ width, height });
+        await page.addInitScript(textSize => {
+          localStorage.setItem('alltrue_text_size', textSize);
+          sessionStorage.setItem('alltrue_brand_intro_seen_token', 'e2e-foundation-token');
+          Object.defineProperty(navigator, 'standalone', { value: true });
+        }, size);
+        await mockDirectorNavigation(page);
+        await page.goto('/pilot-mount.html?page=app&app_page=subject-settings');
+        await expect(page.getByRole('heading', { name: '科目管理', exact: true })).toBeVisible();
 
-    await tabs.getByRole('button', { name: '科目', exact: true }).focus();
-    await page.keyboard.press('End');
-    const announcements = tabs.getByRole('button', { name: '公告', exact: true });
-    await expect(announcements).toBeFocused();
-    await page.keyboard.press('Enter');
-    await expect(announcements).toHaveAttribute('aria-current', 'page');
-    await expect(page).toHaveURL(/app_page=announcements/);
-    for (const [name, route] of [
-      ['老師管理', 'teachers'],
-      ['科目', 'subject-settings'],
-      ['家長 LINE 通知', 'line-integration'],
-      ['家長 LINE 綁定', 'binding-management'],
-      ['綁定衝突審查', 'binding-conflicts'],
-      ['綁定健康度', 'binding-health'],
-      ['教室', 'classroom'],
-    ]) {
-      const button = tabs.getByRole('button', { name, exact: true });
-      await button.click();
-      await expect(button).toHaveAttribute('aria-current', 'page');
-      await expect.poll(() => new URL(page.url()).searchParams.get('app_page')).toBe(route);
+        const pages = [
+          ['老師管理', 'teachers', '老師管理', '新增老師'],
+          ['教室', 'classroom', '教室管理', '新增教室'],
+          ['科目', 'subject-settings', '科目管理', '新增科目'],
+          ['家長 LINE 通知', 'line-integration', '家長 LINE 通知設定', '重新整理'],
+          ['家長 LINE 綁定', 'binding-management', '家長 LINE 綁定', '重新整理'],
+          ['綁定衝突審查', 'binding-conflicts', '衝突審查', '重新整理'],
+          ['綁定健康度', 'binding-health', '綁定健康度', '重新整理'],
+          ['公告', 'announcements', '公告', '新增公告'],
+        ];
+        const tabs = page.getByRole('navigation', { name: '設定分頁' });
+        const buttons = tabs.getByRole('button');
+        await expect(buttons).toHaveText(pages.map(([name]) => name));
+        await expect(tabs.getByRole('button', { name: '科目', exact: true })).toHaveAttribute('aria-current', 'page');
+        await expect(buttons.first()).toHaveCSS('font-size', captionSize);
+        const layout = await tabs.evaluate(nav => {
+          const width = document.documentElement.clientWidth;
+          return {
+            tabOverflow: nav.scrollWidth > nav.clientWidth + 1,
+            usableButtons: [...nav.querySelectorAll('button')].every(button => {
+              const bounds = button.getBoundingClientRect();
+              return bounds.height >= 44 && bounds.width >= 44 && bounds.left >= 0 && bounds.right <= width + 1;
+            }),
+          };
+        });
+        expect(layout).toEqual({ tabOverflow: false, usableButtons: true });
+
+        await tabs.getByRole('button', { name: '科目', exact: true }).focus();
+        await page.keyboard.press('End');
+        const announcements = tabs.getByRole('button', { name: '公告', exact: true });
+        await expect(announcements).toBeFocused();
+        await page.keyboard.press('Enter');
+        await expect(announcements).toHaveAttribute('aria-current', 'page');
+        await expect(page).toHaveURL(/app_page=announcements/);
+
+        const content = page.locator('.main-content');
+        for (const [name, route, heading, action] of pages) {
+          const button = tabs.getByRole('button', { name, exact: true });
+          await button.tap();
+          await expect(button).toHaveAttribute('aria-current', 'page');
+          await expect.poll(() => new URL(page.url()).searchParams.get('app_page')).toBe(route);
+          await expect(content.getByRole('heading', { name: heading, level: 2, exact: true })).toBeVisible();
+          const primaryAction = content.getByRole('button', { name: action, exact: true }).first();
+          await primaryAction.tap({ trial: true });
+          const targets = await primaryAction.evaluate(el => {
+            const { width, height } = el.getBoundingClientRect();
+            return Math.min(width, height);
+          });
+          expect(targets, `${name} 主要操作大小`).toBeGreaterThanOrEqual(44);
+          const overflow = await content.evaluate(el => Math.max(
+            document.documentElement.scrollWidth - document.documentElement.clientWidth,
+            el.scrollWidth - el.clientWidth,
+          ));
+          expect(overflow, `${name} 直向版面`).toBeLessThanOrEqual(1);
+        }
+      });
     }
-    await expect(page.getByRole('heading', { name: '教室管理' })).toBeVisible();
   });
 
   test(`uses teacher management search and both create entry points in portrait @${width}`, async ({ page }) => {
