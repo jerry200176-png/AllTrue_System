@@ -45,6 +45,21 @@ export const sessions = {
   meta: { current_page: 1, last_page: 1 },
 };
 
+export async function installPayrollDirectorMock(page, campuses = [{ id: 1, name: '內湖分校', code: 'neihu' }]) {
+  await page.route('**/api/v1/**', route => {
+    const pathname = new URL(route.request().url()).pathname;
+    if (pathname.endsWith('/me/pin/status')) return route.fulfill({ json: { verified: true, pin_set: true } });
+    if (pathname.endsWith('/campuses') || pathname.endsWith('/branches')) return route.fulfill({ json: campuses });
+    if (pathname.endsWith('/me')) {
+      return route.fulfill({ json: {
+        id: 9001, name: 'E2E Director', role: 'director', campuses: campuses.map(campus => campus.id), capabilities: [],
+      } });
+    }
+    if (route.request().method() !== 'GET') return route.abort();
+    return route.fulfill({ json: { data: [] } });
+  });
+}
+
 export async function installParttimePayrollMock(page) {
   await page.addInitScript(() => { window.__parttimePayrollRetryAllowed = false; });
   // #4979: the 行政加給 add row loads the campus part-time teacher list (GET /teachers).

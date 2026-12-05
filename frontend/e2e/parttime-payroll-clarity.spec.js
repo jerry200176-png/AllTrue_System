@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
-import { installParttimePayrollMock, sessions, summary, teacher } from './fixtures/parttimePayroll.js';
+import { installParttimePayrollMock, installPayrollDirectorMock, sessions, summary, teacher } from './fixtures/parttimePayroll.js';
 import { isFontCdn } from './fixtures/fontCdn.js';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -120,17 +120,7 @@ test.describe('Part-time payroll clarity browser verification', () => {
             localStorage.setItem('alltrue_text_size', size);
             Object.defineProperty(navigator, 'standalone', { value: true });
           }, textSize);
-          await page.route('**/api/v1/**', route => {
-            const pathname = new URL(route.request().url()).pathname;
-            if (pathname.endsWith('/me/pin/status')) return route.fulfill({ json: { verified: true, pin_set: true } });
-            if (pathname.endsWith('/campuses') || pathname.endsWith('/branches')) {
-              return route.fulfill({ json: [{ id: 1, name: '內湖分校', code: 'neihu' }] });
-            }
-            if (pathname.endsWith('/me')) {
-              return route.fulfill({ json: { id: 9001, name: 'E2E Director', role: 'director', campuses: [1], capabilities: [] } });
-            }
-            return route.fulfill({ json: { data: [] } });
-          });
+          await installPayrollDirectorMock(page);
           const queries = [];
           await page.route('**/api/v1/finance/parttime-payroll?**', route => {
             const request = route.request();
@@ -152,6 +142,88 @@ test.describe('Part-time payroll clarity browser verification', () => {
           ]);
         });
       }
+
+      test(`confirms the selected payroll month and keeps lock failure in the installed app @${width}`, async ({ page }) => {
+        await page.setViewportSize({ width, height });
+        await page.clock.setFixedTime(new Date('2026-09-15T12:00:00Z'));
+        await page.addInitScript(() => {
+          localStorage.setItem('alltrue_text_size', 'large');
+          sessionStorage.setItem('alltrue_brand_intro_seen_token', 'e2e-foundation-token');
+          Object.defineProperty(navigator, 'standalone', { value: true });
+        });
+        await installPayrollDirectorMock(page, [
+          { id: 1, name: '內湖分校', code: 'neihu' },
+          { id: 2, name: '大安分校', code: 'daan' },
+        ]);
+        const writes = [];
+        let locked = false;
+        await page.route('**/api/v1/finance/parttime-payroll?**', route => {
+          const { searchParams } = new URL(route.request().url());
+          const isInitialMonth = searchParams.get('month') === '2026-09';
+          const anomaly = { class_session_id: 901, code: 'fixture_anomaly', message: '點名資料有重複紀錄' };
+          return route.fulfill({ json: {
+            teachers: [teacher], summary: {
+              ...summary,
+              lock_status: locked ? 'locked' : 'draft',
+              anomaly_count: isInitialMonth ? 1 : 0,
+              anomalies: isInitialMonth ? [anomaly] : [],
+              unmarked_count: 1,
+            },
+          } });
+        });
+        await page.route('**/api/v1/finance/parttime-payroll/lock', route => {
+          const request = route.request();
+          writes.push({ method: request.method(), ...request.postDataJSON() });
+          if (writes.length === 1) return route.fulfill({ status: 503, json: { error: '合成鎖帳失敗' } });
+          locked = true;
+          return route.fulfill({ json: { message: '合成鎖帳成功' } });
+        });
+        await page.goto('/pilot-mount.html?page=app');
+        await page.getByRole('combobox', { name: '分校', exact: true }).selectOption('1');
+        await page.getByRole('navigation').getByRole('button', { name: /更多/ }).tap();
+        const more = page.getByRole('dialog', { name: '更多功能', exact: true });
+        await more.getByRole('searchbox').fill('兼職薪資');
+        await more.getByRole('button', { name: /兼職薪資/ }).tap();
+
+        const status = page.getByRole('region', { name: '薪資狀態' });
+        const lock = status.getByRole('button', { name: '鎖帳', exact: true });
+        await expect(lock).toBeDisabled();
+        await expect(lock).toHaveAccessibleDescription('有 1 筆點名異常，處理後才能鎖帳');
+        await page.getByLabel('月份', { exact: true }).fill('2026-10');
+        await expect(lock).toBeEnabled();
+        await expect(page.getByTestId('payroll-unmarked-notice')).toBeVisible();
+
+        const dialog = page.getByRole('alertdialog', { name: '鎖定這個月的兼職薪資？' });
+        const cancel = dialog.getByRole('button', { name: '取消', exact: true });
+        const confirm = dialog.getByRole('button', { name: '鎖帳', exact: true });
+        await lock.tap();
+        await expect(dialog).toContainText('內湖分校・2026-10');
+        await expect(cancel).toBeFocused();
+        await expect(confirm).toBeInViewport({ ratio: 1 });
+        await cancel.tap();
+        await expect(lock).toBeFocused();
+
+        await lock.tap();
+        await page.locator('#mobile-branch-select').evaluate(select => {
+          select.value = '2';
+          select.dispatchEvent(new Event('change', { bubbles: true }));
+        });
+        await expect(dialog).toBeHidden();
+        expect(writes).toEqual([]);
+
+        await lock.tap();
+        await expect(dialog).toContainText('大安分校・2026-10');
+        await confirm.tap();
+        await expect(dialog.getByRole('alert')).toContainText('鎖帳未完成');
+        await confirm.tap();
+        await expect(status.getByText('已鎖帳', { exact: true })).toBeVisible();
+        await expect(status).toBeFocused();
+        await expect(status.getByRole('button', { name: '重開', exact: true })).toHaveCount(0);
+        expect(writes).toEqual([
+          { method: 'POST', month: '2026-10', branch_id: 2 },
+          { method: 'POST', month: '2026-10', branch_id: 2 },
+        ]);
+      });
     }
   });
 

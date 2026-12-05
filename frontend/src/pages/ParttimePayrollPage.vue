@@ -22,7 +22,7 @@
       <div role="group" aria-label="薪資篩選" class="tw:mb-4 tw:grid tw:min-w-0 tw:gap-3 tw:sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
         <label class="tw:grid tw:min-w-0 tw:gap-1 tw:text-tpl-caption tw:font-semibold">
           月份
-          <input v-model="selectedMonth" type="month" :class="payrollFilterField" @input="loadData" />
+          <input ref="lockMonthInput" v-model="selectedMonth" type="month" :class="payrollFilterField" @input="loadData" />
         </label>
         <label class="tw:grid tw:min-w-0 tw:gap-1 tw:text-tpl-caption tw:font-semibold">
           搜尋老師
@@ -48,7 +48,7 @@
         <StatItem label="平均時薪" :value="`NT$ ${formatNum(summary.avg_hourly_rate)}`" sub="含併堂加給" />
       </StatStrip>
 
-      <section v-if="!loading && !error" aria-label="薪資狀態" data-guide="payroll-status" class="tw:my-4 tw:space-y-3">
+      <section v-if="!loading && !error" ref="lockStatusPanel" aria-label="薪資狀態" data-guide="payroll-status" tabindex="-1" class="tw:my-4 tw:space-y-3">
         <div class="tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-3">
           <div class="tw:flex tw:min-w-0 tw:flex-wrap tw:items-center tw:gap-2">
             <StatusBadge :tone="summary.lock_status === 'locked' ? 'success' : 'neutral'">
@@ -63,9 +63,9 @@
             type="button"
             variant="outline"
             :class="control.row"
-            :disabled="locking || Number(summary.anomaly_count || 0) > 0"
+            :disabled="!canLock"
             :aria-describedby="Number(summary.anomaly_count || 0) > 0 ? anomalyTitleId : undefined"
-            @click="doLock"
+            @click="openLockConfirmation"
           >{{ locking ? '處理中…' : '鎖帳' }}</Button>
           <Button
             v-if="summary.lock_status === 'locked' && userRole === 'super_admin'"
@@ -473,6 +473,19 @@
         </template>
       </div>
     </div>
+    <ConfirmDialog
+      :open="Boolean(lockTarget)"
+      title="鎖定這個月的兼職薪資？"
+      :description="lockTarget ? lockTarget.branchName + '・' + lockTarget.month + '\n鎖帳後會保留本次逐堂薪資結果，後續點名或費率異動不會改變本次結果。' : ''"
+      :confirm-label="locking ? '鎖帳中…' : '鎖帳'"
+      :loading="locking || loading"
+      destructive
+      @update:open="onLockConfirmationOpen"
+      @confirm="doLock"
+      @close-auto-focus="restoreLockFocus"
+    >
+      <p v-if="lockError" role="alert" class="tw:text-tpl-body tw:text-[var(--ds-danger-text)] tw:[overflow-wrap:anywhere]">{{ lockError }}</p>
+    </ConfirmDialog>
   </div>
 </template>
 
@@ -482,7 +495,8 @@ const lessonLabel = (item) => [
   item.start_time && item.end_time ? `${item.start_time}–${item.end_time}` : '',
   [item.student_name, item.subject_name].filter(Boolean).join('・'),
 ].filter(Boolean).join('　');
-import { ref, computed, watch, onMounted, useId } from 'vue';
+import { ref, computed, watch, onMounted, onBeforeUnmount, useId } from 'vue';
+import { ConfirmDialog } from '../components/app-overlay';
 import { Alert } from '../components/ui/alert';
 import { Button } from '../components/ui/button';
 import { PageHeader, SectionCard, StatItem, StatStrip, StatusBadge, control } from '../components/ui/page';
@@ -512,6 +526,7 @@ const anomalyTitleId = useId();
 
 const props = defineProps({
   branchId: { type: [Number, String], default: null },
+  branchName: { type: String, default: '' },
   userRole: { type: String, default: 'director' },
 });
 
@@ -533,6 +548,14 @@ const sessionMeta = ref({});
 
 const exporting = ref(false);
 const locking = ref(false);
+const lockTarget = ref(null);
+const lockError = ref('');
+const lockStatusPanel = ref(null);
+const lockMonthInput = ref(null);
+const canLock = computed(() => Number(props.branchId) > 0 && !loading.value && !error.value && !locking.value
+  && ['draft', 'reviewed'].includes(summary.value.lock_status) && Number(summary.value.anomaly_count || 0) === 0);
+let lockTrigger = null;
+let lockViewActive = true;
 const showReopenModal = ref(false);
 const reopenReason = ref('');
 const reopening = ref(false);
@@ -623,19 +646,60 @@ async function doExport() {
   }
 }
 
+function openLockConfirmation(event) {
+  if (!canLock.value) return;
+  lockTrigger = event.currentTarget;
+  lockTarget.value = {
+    month: selectedMonth.value,
+    branchId: props.branchId,
+    branchName: props.branchName || '目前分校',
+  };
+  lockError.value = '';
+}
+
+function onLockConfirmationOpen(open) {
+  if (open) return;
+  const target = lockTarget.value;
+  queueMicrotask(() => {
+    if (lockTarget.value === target && !locking.value) lockTarget.value = null;
+  });
+}
+
+function restoreLockFocus(event) {
+  event.preventDefault();
+  const trigger = lockTrigger;
+  lockTrigger = null;
+  if (!trigger) return;
+  const destination = trigger.isConnected && !trigger.disabled ? trigger : lockStatusPanel.value || lockMonthInput.value;
+  destination?.focus();
+}
+
 async function doLock() {
-  if (Number(summary.value.anomaly_count || 0) > 0) {
-    alert('請先處理點名異常，再進行鎖帳。');
-    return;
-  }
-  if (!confirm(`確定要鎖帳 ${selectedMonth.value} 嗎？鎖帳後不可修改。`)) return;
+  const target = lockTarget.value;
+  if (!target || !canLock.value || target.branchId !== props.branchId || target.month !== selectedMonth.value) return;
   locking.value = true;
+  lockError.value = '';
   try {
-    await lockPayroll({ month: selectedMonth.value, branchId: props.branchId });
-    await loadData();
+    await lockPayroll({ month: target.month, branchId: target.branchId });
+    if (lockViewActive && target.branchId === props.branchId && target.month === selectedMonth.value) await loadData();
+    if (lockTarget.value === target) lockTarget.value = null;
   } catch (e) {
-    alert('鎖帳失敗：' + (e.message || '') + (e.anomaly_count ? `\n共有 ${e.anomaly_count} 筆異常。` : ''));
-    if (e.anomalies?.length) await loadData();
+    if (lockTarget.value !== target) return;
+    const anomalyCount = Number(e.anomaly_count) || 0;
+    const alreadyLocked = e.message === 'Already locked';
+    if (anomalyCount > 0 || alreadyLocked) {
+      await loadData();
+      if (lockTarget.value !== target) return;
+      if (error.value || summary.value.lock_status === 'locked' || Number(summary.value.anomaly_count || 0) > 0) {
+        lockTarget.value = null;
+      } else {
+        lockError.value = alreadyLocked
+          ? '這個月的薪資已鎖帳，請重新載入薪資資料。'
+          : `鎖帳時發現 ${anomalyCount} 筆點名異常。請重新載入薪資資料。`;
+      }
+    } else {
+      lockError.value = '鎖帳未完成，請稍後重試。';
+    }
   } finally {
     locking.value = false;
   }
@@ -840,6 +904,16 @@ async function revertTeacherRule() {
 }
 
 watch(() => props.branchId, () => loadData());
+watch([() => props.branchId, selectedMonth], () => {
+  if (!lockTarget.value) return;
+  lockTrigger = null;
+  lockTarget.value = null;
+}, { flush: 'sync' });
+onBeforeUnmount(() => {
+  lockViewActive = false;
+  lockTrigger = null;
+  lockTarget.value = null;
+});
 onMounted(loadData);
 </script>
 
