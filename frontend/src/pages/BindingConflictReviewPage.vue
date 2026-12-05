@@ -281,8 +281,10 @@ async function confirmResolve() {
     );
     const current = isCurrent();
     if (current) resolveOpen.value = false;
-    // A delete may leave this conflict open, including when it also appears in the new campus.
-    if (current || (listScope === scopeKey.value && conflicts.value.some(conflict => String(conflict.id) === conflictId))) {
+    // A pending read may have captured the conflict before the write committed.
+    const affectsShownConflict = listScope === scopeKey.value
+      && conflicts.value.some(conflict => String(conflict.id) === conflictId);
+    if (current || loading.value || affectsShownConflict) {
       void load();
     }
   } catch (e) {

@@ -137,7 +137,8 @@ test.describe('Binding conflict review clarity browser verification', () => {
       await page.setViewportSize({ width, height: 900 });
       await open(page);
       await expect(page.locator(cards ? '.bcrp-mobile-card' : '.bcrp-table tbody tr')).toHaveCount(2);
-      expect([await page.locator('.bcrp-mobile-list').isVisible(), await page.locator('.bcrp-table-wrap').isVisible()]).toEqual([cards, !cards]);
+      await expect(page.locator(cards ? '.bcrp-mobile-list' : '.bcrp-table-wrap')).toBeVisible();
+      await expect(page.locator(cards ? '.bcrp-table-wrap' : '.bcrp-mobile-list')).toBeHidden();
     }
   });
 
@@ -307,6 +308,54 @@ test.describe('Binding conflict review clarity browser verification', () => {
     }
     await expect(oldAction).toHaveCount(0);
     expect(calls.writes).toEqual([]);
+  });
+
+  test('a successful change also invalidates an in-flight read for a different campus', async ({ page }) => {
+    await installMock(page);
+    await page.setViewportSize({ width: 402, height: 874 });
+    const postStarted = Promise.withResolvers();
+    const releasePost = Promise.withResolvers();
+    const firstReadStarted = Promise.withResolvers();
+    const releaseFirstRead = Promise.withResolvers();
+    let scopedReads = 0;
+    await page.route('**/api/v1/bindings/conflicts/7/resolve', async route => {
+      postStarted.resolve();
+      await releasePost.promise;
+      return route.fulfill({ json: { message: 'ok', result: {} } });
+    });
+    await page.route('**/api/v1/bindings/conflicts?campus_id=2', async route => {
+      scopedReads++;
+      if (scopedReads === 1) {
+        firstReadStarted.resolve();
+        await releaseFirstRead.promise;
+        return route.fulfill({ json: { conflicts } });
+      }
+      return route.fulfill({ json: { conflicts: [conflicts[1]] } });
+    });
+    await open(page);
+    const dialog = page.getByRole('alertdialog', { name: '保留綁定並解除另一側' });
+    try {
+      await page.getByRole('button', { name: /保留此側：測試學生甲 U1111111/ }).click();
+      await dialog.getByRole('button', { name: '確認保留' }).click();
+      await postStarted.promise;
+      await page.locator('#bcrp-campus').evaluate(select => {
+        select.value = '2';
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      await firstReadStarted.promise;
+      releasePost.resolve();
+      await expect.poll(() => scopedReads, { timeout: 5000 }).toBe(2);
+      const staleResponse = page.waitForResponse(response => new URL(response.url()).searchParams.get('campus_id') === '2');
+      releaseFirstRead.resolve();
+      await staleResponse;
+      await page.waitForLoadState('networkidle');
+      await expect(page.locator('.bcrp-mobile-card')).toHaveCount(1);
+      await expect(page.locator('.bcrp-mobile-card')).toContainText('測試學生乙');
+      await expect(page.getByRole('button', { name: /保留此側：測試學生甲/ })).toHaveCount(0);
+    } finally {
+      releasePost.resolve();
+      releaseFirstRead.resolve();
+    }
   });
 
   test('the confirm starts on 取消, sends one request, and a refused request is announced on that student', async ({ page }) => {
