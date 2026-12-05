@@ -592,10 +592,13 @@ const PAGES = [
     names: ['王老師', '李老師'],
     allNames: true,
     rows: ['[data-guide="subject-units-contributions"] li'],
-    touch: ['[data-guide="subject-units-contributions"] button'],
+    touch: ['[data-guide="subject-units-contributions"] button', '[data-guide="subject-units-header"] :is(button, input, select)'],
     mock: installSubjectUnitsMock,
     setup: async page => {
       const section = page.locator('[data-guide="subject-units-contributions"]');
+      const header = page.locator('[data-guide="subject-units-header"]');
+      const body = { standard: '17px', medium: '18px', large: '19px' }[await page.locator('html').getAttribute('data-text-size')];
+      await expect(header.getByLabel('起日')).toHaveCSS('font-size', body);
       if (page.viewportSize().width < 768) {
         await expect(section.getByRole('listitem')).toHaveCount(2);
         await expect(section.getByRole('table')).toHaveCount(0);

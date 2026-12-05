@@ -1,43 +1,38 @@
 <template>
   <div class="subject-units-page">
-    <AtPageHeader
-      title="科目數統計"
-      description="按日期、分校與科目查看正課、輔導／試聽與核薪科目數的變化。"
-      icon="calculate"
-      data-guide="subject-units-header"
-    >
-      <template #actions>
-        <div class="period-actions" aria-label="日期範圍">
-          <button class="ghost small" type="button" aria-label="上一個月份" @click="shiftMonth(-1)">←</button>
-          <label class="date-field">
-            <span>起日</span>
-            <input v-model="startDate" type="date" @change="loadData" />
-          </label>
-          <span class="date-separator" aria-hidden="true">至</span>
-          <label class="date-field">
-            <span>迄日</span>
-            <input v-model="endDate" type="date" @change="loadData" />
-          </label>
-          <button class="ghost small" type="button" aria-label="下一個月份" @click="shiftMonth(1)">→</button>
-          <button class="secondary small" type="button" @click="setCurrentMonth">本月</button>
-        </div>
-        <label v-if="branchOptions.length > 0" class="branch-field">
-          <span>分校</span>
-          <select v-model="selectedBranchId" @change="loadData">
+    <div class="tw:mb-4 tw:grid tw:min-w-0 tw:gap-3" data-guide="subject-units-header">
+      <PageHeader title="科目數統計" context="按日期、分校與科目查看正課、輔導／試聽與核薪科目數的變化。">
+        <template #actions>
+          <div role="group" aria-label="按月查詢" class="tw:grid tw:w-full tw:grid-cols-3 tw:gap-2 tw:md:w-auto">
+            <Button type="button" variant="outline" :class="control.row" class="tw:h-auto tw:min-h-11 tw:px-2 tw:whitespace-normal" @click="shiftMonth(-1)">上一個月份</Button>
+            <Button type="button" variant="outline" :class="control.row" @click="setCurrentMonth">本月</Button>
+            <Button type="button" variant="outline" :class="control.row" class="tw:h-auto tw:min-h-11 tw:px-2 tw:whitespace-normal" @click="shiftMonth(1)">下一個月份</Button>
+          </div>
+        </template>
+      </PageHeader>
+      <div role="group" aria-label="日期與分校" class="tw:grid tw:min-w-0 tw:grid-cols-1 tw:gap-3 tw:min-[375px]:grid-cols-2 tw:md:grid-cols-3">
+        <label class="tw:grid tw:min-w-0 tw:gap-1 tw:text-tpl-caption tw:font-semibold">
+          起日
+          <input v-model="startDate" type="date" :class="rangeField" @change="loadData" />
+        </label>
+        <label class="tw:grid tw:min-w-0 tw:gap-1 tw:text-tpl-caption tw:font-semibold">
+          迄日
+          <input v-model="endDate" type="date" :class="rangeField" @change="loadData" />
+        </label>
+        <label v-if="branchOptions.length > 0" class="tw:grid tw:min-w-0 tw:gap-1 tw:text-tpl-caption tw:font-semibold tw:min-[375px]:col-span-2 tw:md:col-span-1">
+          分校
+          <select v-model="selectedBranchId" :class="rangeField" @change="loadData">
             <option value="all">全部可見分校</option>
             <option v-for="branch in branchOptions" :key="branch.id" :value="String(branch.id)">
               {{ branch.name }}
             </option>
           </select>
         </label>
-      </template>
-    </AtPageHeader>
-
-    <div class="scope-strip" role="status">
-      <span class="material-symbols-outlined scope-icon" aria-hidden="true">verified_user</span>
-      <span>{{ scopeLabel }}</span>
-      <span class="scope-separator" aria-hidden="true">·</span>
-      <span class="scope-period">{{ periodLabel }}</span>
+      </div>
+      <div class="tw:flex tw:min-w-0 tw:flex-wrap tw:items-baseline tw:gap-x-3 tw:gap-y-1 tw:text-tpl-caption tw:text-tpl-secondary" role="status">
+        <span class="tw:[overflow-wrap:anywhere]">{{ scopeLabel }}</span>
+        <span class="tw:tabular-nums">{{ periodLabel }}</span>
+      </div>
     </div>
 
     <AtSkeleton v-if="loading" :rows="6" />
@@ -372,18 +367,19 @@ import { trackedFetch as fetch } from '../lib/loadingBar';
 import { computed, onMounted, ref, watch } from 'vue';
 import { branches, loadBranches } from '../lib/useBranches';
 import { Button } from '../components/ui/button';
-import { SectionCard, control } from '../components/ui/page';
+import { PageHeader, SectionCard, control } from '../components/ui/page';
 import AtButton from '../components/design-system/AtButton.vue';
 import AtEmpty from '../components/design-system/AtEmpty.vue';
 import AtInlineAlert from '../components/design-system/AtInlineAlert.vue';
 import AtMetric from '../components/design-system/AtMetric.vue';
-import AtPageHeader from '../components/design-system/AtPageHeader.vue';
 import AtSkeleton from '../components/design-system/AtSkeleton.vue';
 
 const props = defineProps({
   branchId: [String, Number],
   userRole: { type: String, default: '' },
 });
+
+const rangeField = 'tw:block tw:min-h-11 tw:min-w-0 tw:w-full tw:rounded-md tw:border tw:border-input tw:bg-background tw:text-tpl-body tw:font-normal';
 
 const loading = ref(true);
 const errorMessage = ref('');
@@ -536,15 +532,11 @@ onMounted(async () => { await loadBranches(); loadData(); });
 
 <style scoped>
 .subject-units-page { color: var(--ds-ink); }
-.period-actions, .branch-field { display: flex; align-items: center; gap: 8px; }
-.date-field, .branch-field { display: flex; flex-direction: column; gap: 4px; }
-.date-field span, .branch-field span, .filter-field span { color: var(--ds-ink-mute); font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
+.filter-field span { color: var(--ds-ink-mute); font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
 button, input, select { min-height: 44px; font: inherit; }
 .subject-units-page :deep(.at-btn) { min-height: var(--ds-control-height-touch, 44px); }
 input, select { border: 1px solid var(--ds-hairline-input); border-radius: 8px; background: var(--ds-canvas); color: var(--ds-ink); padding: 7px 10px; }
 button:focus-visible, input:focus-visible, select:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--ds-focus-ring); border-color: var(--ds-primary); }
-.scope-strip { display: flex; align-items: center; gap: 8px; margin: -4px 0 16px; color: var(--ds-ink-mute); font-size: 13px; }
-.scope-icon { color: var(--ds-success); font-size: 18px; }.scope-separator { color: var(--ds-hairline-input); }.scope-period { font-variant-numeric: tabular-nums; }
 .card { border: 1px solid var(--ds-hairline); border-radius: 12px; background: var(--ds-canvas); box-shadow: 0 1px 3px rgba(0,55,112,.08); }
 .summary-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
 .daily-trend-card, .detail-card, .disclosure-card { padding: 20px; margin-bottom: 16px; }.section-heading, .detail-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 16px; }.eyebrow { margin: 0 0 4px; color: var(--ds-primary-text); font-size: 11px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; } h3 { margin: 0; color: var(--ds-ink); font-size: 18px; }.section-hint, .row-count { color: var(--ds-ink-mute); font-size: 12px; }
@@ -571,7 +563,7 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: none;
 .contribution-wrap { overflow-x: auto; border: 1px solid var(--ds-hairline); border-radius: 8px; }.contribution-table { width: 100%; border-collapse: collapse; font-size: 13px; }.contribution-table th, .contribution-table td { border-bottom: 1px solid var(--ds-hairline); padding: 11px 12px; text-align: left; white-space: nowrap; }.contribution-table thead th { background: var(--ds-canvas-soft); color: var(--ds-ink-mute); font-size: 11px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; }.contribution-table tbody tr:last-child th, .contribution-table tbody tr:last-child td { border-bottom: 0; }.contribution-sort-button { display: inline-flex; align-items: center; gap: 5px; border: 0; background: transparent; color: inherit; padding: 0; font: inherit; font-weight: inherit; letter-spacing: inherit; cursor: pointer; }.contribution-sort-button:hover { color: var(--ds-primary-text); }.contribution-sort-button--number { justify-content: flex-end; width: 100%; }
 .disclosure-card { padding: 0; }.calc-guide-header, .level-breakdown-header { padding: 12px 16px; }.calc-guide-header h3, .level-breakdown-header h3 { margin: 0; }.calc-guide-toggle, .level-breakdown-toggle { display: inline-flex; align-items: center; gap: 8px; min-height: 34px; }.disclosure-body { border-top: 1px solid var(--ds-hairline); padding: 16px; color: var(--ds-ink-secondary); font-size: 13px; line-height: 1.7; }.disclosure-body p { margin: 0 0 8px; }.disclosure-body p:last-child { margin-bottom: 0; }.formula-row { display: flex; gap: 16px; padding: 6px 0; border-top: 1px solid var(--ds-hairline); }.formula-row span { min-width: 100px; color: var(--ds-ink-mute); }.compact-copy { color: var(--ds-ink-mute); }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; clip-path: inset(50%); }
-@media (max-width: 900px) { .summary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }.period-actions { flex-wrap: wrap; }.branch-field { width: 100%; }.branch-field select { width: 100%; } }
+@media (max-width: 900px) { .summary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 768px) { .table-wrap { display: none; }.mobile-entry-list { display: block; } }
-@media (max-width: 560px) { .summary-grid { grid-template-columns: 1fr 1fr; gap: 8px; }.daily-trend-card, .detail-card, .disclosure-card { padding: 14px; }.section-heading, .detail-heading { flex-direction: column; gap: 6px; }.date-field input { max-width: 142px; }.date-separator { align-self: end; padding-bottom: 9px; }.clear-focus { margin-left: 0; }.formula-row { display: block; }.formula-row span { display: block; margin-bottom: 2px; } }
+@media (max-width: 560px) { .summary-grid { grid-template-columns: 1fr 1fr; gap: 8px; }.daily-trend-card, .detail-card, .disclosure-card { padding: 14px; }.section-heading, .detail-heading { flex-direction: column; gap: 6px; }.clear-focus { margin-left: 0; }.formula-row { display: block; }.formula-row span { display: block; margin-bottom: 2px; } }
 </style>

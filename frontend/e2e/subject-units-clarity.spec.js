@@ -95,6 +95,42 @@ test.describe('Subject Units clarity browser verification', () => {
   });
 
   for (const viewport of viewports.filter(({ width }) => width === 390 || width === 402)) {
+    test(`uses month and campus controls without horizontal overflow @${viewport.width}`, async ({ page }) => {
+      await installSubjectUnitsMock(page);
+      await page.setViewportSize({ width: viewport.width, height: viewport.height });
+      await page.clock.setFixedTime(new Date('2026-12-05T12:00:00Z'));
+      await page.goto('/subject-units-pilot-mount.html?mode=normal');
+
+      const header = page.locator('[data-guide="subject-units-header"]');
+      const dates = header.getByRole('group', { name: '日期與分校' });
+      await expect(header.getByRole('heading', { name: '科目數統計', level: 2 })).toBeVisible();
+      await expect(dates.getByLabel('起日')).toHaveValue('2026-12-01');
+      await expect(dates.getByLabel('迄日')).toHaveValue('2026-12-31');
+
+      const matchesReport = (request, start, end, branch) => {
+        const { pathname, searchParams } = new URL(request.url());
+        return pathname.endsWith('/finance/subject-units/timeline') && searchParams.get('start') === start
+          && searchParams.get('end') === end && searchParams.get('branch_id') === branch;
+      };
+      await Promise.all([
+        page.waitForRequest(request => matchesReport(request, '2026-11-01', '2026-11-30', '1')),
+        header.getByRole('button', { name: '上一個月份' }).click(),
+      ]);
+      await Promise.all([
+        page.waitForRequest(request => matchesReport(request, '2026-11-01', '2026-11-30', null)),
+        dates.getByLabel('分校').selectOption('all'),
+      ]);
+      await Promise.all([
+        page.waitForRequest(request => matchesReport(request, '2026-12-01', '2026-12-31', null)),
+        header.getByRole('button', { name: '本月', exact: true }).click(),
+      ]);
+      await expect(header.getByRole('status')).toContainText('12/01 至 12/31');
+      expect(await header.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+      const { violations } = await new AxeBuilder({ page }).include('[data-guide="subject-units-header"]')
+        .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
+      expect(violations.map(({ id, nodes }) => [id, nodes.map(node => node.target)])).toEqual([]);
+    });
+
     test(`teacher contributions fit and can be sorted in portrait @${viewport.width}`, async ({ page }) => {
       await installSubjectUnitsMock(page);
       await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
