@@ -150,6 +150,59 @@ test.describe('Part-time payroll clarity browser verification', () => {
         });
       }
 
+      test(`keeps monthly payroll empty and no-match states distinct in portrait @${width}`, async ({ page }) => {
+        await page.setViewportSize({ width, height });
+        await page.clock.setFixedTime(new Date('2026-09-15T12:00:00Z'));
+        await page.addInitScript(() => {
+          localStorage.setItem('alltrue_text_size', 'large');
+          sessionStorage.setItem('alltrue_brand_intro_seen_token', 'e2e-foundation-token');
+          Object.defineProperty(navigator, 'standalone', { value: true });
+        });
+        await installPayrollDirectorMock(page);
+        const requests = [];
+        let failed = false;
+        await page.route('**/api/v1/finance/parttime-payroll?**', route => {
+          const request = route.request();
+          const params = new URL(request.url()).searchParams;
+          const query = params.get('search');
+          requests.push([request.method(), params.get('branch_id'), params.get('month'), query]);
+          if (query === '暫時失敗' && !failed) {
+            failed = true;
+            return route.fulfill({ status: 503, json: { message: '合成查詢暫時失敗' } });
+          }
+          return route.fulfill({ json: { summary, teachers: [] } });
+        });
+        await page.goto('/pilot-mount.html?page=app&app_page=parttime-payroll');
+
+        const search = page.getByRole('searchbox', { name: '搜尋老師', exact: true });
+        const empty = page.getByRole('status').getByText('本月無授課紀錄', { exact: true });
+        const noMatches = page.getByRole('status').getByText('找不到符合搜尋條件的老師', { exact: true });
+        await expect(page.getByText('本月無授課紀錄', { exact: true })).toBeVisible();
+        await expect(empty).toBeVisible({ timeout: 3000 });
+        await search.fill('找不到的人');
+        await expect(noMatches).toBeVisible();
+        await expect(search).toBeFocused();
+        await expect(noMatches).toHaveCSS('font-size', '19px');
+
+        const beforeReload = await search.evaluate(async input => {
+          input.value = '';
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+          await Promise.resolve();
+          return [...document.querySelectorAll('[role="status"]')].map(status => status.textContent);
+        });
+        expect(beforeReload.some(text => text.includes('找不到符合搜尋條件的老師'))).toBe(true);
+        await expect(empty).toBeVisible();
+        await search.fill('暫時失敗');
+        const error = page.getByRole('alert').filter({ hasText: '無法載入兼職薪資' });
+        await expect(error).toBeVisible();
+        await expect(noMatches).toHaveCount(0);
+        await expect(empty).toHaveCount(0);
+        await error.getByRole('button', { name: '重試', exact: true }).tap();
+        await expect(noMatches).toBeVisible();
+        expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
+        expect(requests).toEqual([null, '找不到的人', null, '暫時失敗', '暫時失敗'].map(query => ['GET', '1', '2026-09', query]));
+      });
+
       test(`confirms the selected payroll month and keeps lock failure in the installed app @${width}`, async ({ page }) => {
         await page.setViewportSize({ width, height });
         await page.clock.setFixedTime(new Date('2026-09-15T12:00:00Z'));

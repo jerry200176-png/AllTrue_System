@@ -21,3 +21,4 @@ updates:
       - "changelog:2026-12-05:parttime-payroll-reopen-portrait"
       - "changelog:2026-12-05:parttime-payroll-teacher-rate-portrait"
       - "changelog:2026-12-05:parttime-payroll-teachers-portrait"
+      - "changelog:2026-12-06:parttime-payroll-empty-results-portrait"
