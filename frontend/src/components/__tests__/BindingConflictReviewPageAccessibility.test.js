@@ -80,7 +80,7 @@ describe('BindingConflictReviewPage on the template', () => {
     const locked = director.find('#bcrp-campus');
     expect(locked.element.tagName).toBe('SELECT');
     expect(locked.element.disabled).toBe(true);
-    expect(locked.findAll('option')[0].text()).toBe('全部（限權限）');
+    expect(locked.findAll('option')[0].text()).toBe('內湖分校');
     director.unmount();
 
     fetchMock.mockClear();
@@ -89,6 +89,7 @@ describe('BindingConflictReviewPage on the template', () => {
     expect(reads()).toEqual(['/api/v1/bindings/conflicts']);
     const select = admin.find('#bcrp-campus');
     expect(select.element.disabled).toBe(false);
+    expect(select.findAll('option')[0].text()).toBe('全部（限權限）');
     await select.setValue('2');
     await tick();
     expect(reads()).toEqual(['/api/v1/bindings/conflicts', '/api/v1/bindings/conflicts?campus_id=2']);
@@ -130,9 +131,12 @@ describe('BindingConflictReviewPage on the template', () => {
     const cards = w.findAll('.bcrp-mobile-card');
     expect(cards).toHaveLength(2);
     expect(cards[0].find('strong').text()).toBe('測試學生甲');
-    expect(cards[0].findAll('dd').map((d) => d.text())).toEqual(['測試分校甲、測試分校乙', '2026-10-01']);
+    expect(cards[0].findAll('.bcrp-line-chip').map((side) => side.findAll('dd').map((d) => d.text()))).toEqual([
+      ['測試分校甲', '2026-10-01'],
+      ['測試分校乙', '2026-10-02'],
+    ]);
     expect(cards[0].findAll('button').map((b) => b.attributes('aria-label'))).toEqual([
-      '保留此側：測試學生甲 U1111111…aaaa', '保留此側：測試學生甲 U2222222…bbbb', '選擇保留側：測試學生甲',
+      '保留此側：測試學生甲 U1111111…aaaa，測試分校甲', '保留此側：測試學生甲 U2222222…bbbb，測試分校乙',
     ]);
     await noAxeViolations(w.element);
   });

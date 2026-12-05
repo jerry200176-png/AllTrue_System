@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-12-05-binding-conflict-portrait
+    published_at: "2026-12-05"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 手機可核對 LINE 綁定衝突的分校
+    summary: 每個 LINE 帳號各自顯示分校與綁定時間，確認保留或解除前可再核對。
+    items:
+      - category: improved
+        text: 取消後會回到原本的操作按鈕，主任也能直接看到目前查詢的分校。
+    source_refs:
+      - "changelog:2026-12-05:binding-conflict-portrait"

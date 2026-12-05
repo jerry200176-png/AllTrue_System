@@ -6,7 +6,7 @@
           <ShieldAlert class="tw:size-6 tw:shrink-0 tw:text-tpl-secondary" :stroke-width="2" aria-hidden="true" />
           衝突審查
         </h2>
-        <Button variant="outline" :class="rowButton" @click="refresh">
+        <Button ref="refreshButton" variant="outline" :class="rowButton" @click="refresh">
           <RefreshCw class="tw:size-4" :stroke-width="2" aria-hidden="true" />
           重新整理
         </Button>
@@ -20,11 +20,11 @@
       <select
         id="bcrp-campus"
         v-model="filters.campusId"
-        class="tw:h-12 tw:w-full tw:rounded-md tw:border tw:border-input tw:bg-background tw:px-3 tw:text-[length:var(--tpl-text-body)] tw:text-foreground tw:outline-none tw:focus-visible:border-ring tw:focus-visible:ring-[3px] tw:focus-visible:ring-ring/50 tw:disabled:cursor-not-allowed tw:disabled:bg-secondary"
-        :disabled="!isSuperAdmin && branchId != null"
+        class="tw:min-h-12 tw:w-full tw:rounded-md tw:border tw:border-input tw:bg-background tw:px-3 tw:text-[length:var(--tpl-text-body)] tw:text-foreground tw:outline-none tw:focus-visible:border-ring tw:focus-visible:ring-[3px] tw:focus-visible:ring-ring/50 tw:disabled:cursor-not-allowed tw:disabled:bg-secondary"
+        :disabled="campusFilterLocked"
         @change="load"
       >
-        <option value="">全部（限權限）</option>
+        <option value="">{{ campusFilterLocked && activeCampusId != null ? getBranchName(activeCampusId) : '全部（限權限）' }}</option>
         <option v-for="b in allBranches" :key="b.id" :value="b.id">{{ b.name }}</option>
       </select>
     </div>
@@ -63,7 +63,7 @@
                   <ul class="tw:flex tw:list-none tw:flex-col tw:gap-2">
                     <li v-for="b in bindingSides(c)" :key="b.id" :class="lineChip">
                       <code :class="lineCode">{{ b.line_user_id_masked || '—' }}</code>
-                      <Button variant="outline" :class="rowButton" :disabled="submittingId === c.id" :aria-label="sideLabel(c, b)" @click="openResolveDialog(c, b)">{{ sideAction }}</Button>
+                      <Button variant="outline" :class="rowButton" :disabled="submittingId === c.id" :aria-label="sideLabel(c, b)" @click="openResolveDialog(c, b, $event)">{{ sideAction }}</Button>
                     </li>
                   </ul>
                   <p v-if="resolveErrorId === c.id" :class="resolveReason" role="alert" data-testid="binding-conflicts-resolve-error">{{ resolveError }}</p>
@@ -71,7 +71,7 @@
                 <TableCell class="tw:px-4 tw:py-3 tw:whitespace-normal">{{ campusNames(c) }}</TableCell>
                 <TableCell class="tw:px-4 tw:py-3 tw:tabular-nums tw:text-tpl-secondary">{{ formatDate(c.bindings?.[0]?.bound_at) }}</TableCell>
                 <TableCell class="tw:px-4 tw:py-2">
-                  <Button variant="outline" :class="rowButton" :disabled="submittingId === c.id" :aria-label="`${rowAction}：${studentLabel(c)}`" @click="openResolveDialog(c, null)">{{ rowAction }}</Button>
+                  <Button variant="outline" :class="rowButton" :disabled="submittingId === c.id" :aria-label="`${rowAction}：${studentLabel(c)}`" @click="openResolveDialog(c, null, $event)">{{ rowAction }}</Button>
                 </TableCell>
               </TableRow>
             </TableBody>
@@ -84,22 +84,19 @@
                 <strong class="tw:min-w-0 tw:text-tpl-list tw:[overflow-wrap:anywhere]">{{ studentLabel(c) }}</strong>
                 <ul class="tw:flex tw:list-none tw:flex-col tw:gap-2" aria-label="綁定的 LINE 帳號">
                   <li v-for="b in bindingSides(c)" :key="b.id" :class="lineChip">
-                    <code :class="lineCode">{{ b.line_user_id_masked || '—' }}</code>
-                    <Button variant="outline" :class="rowButton" :disabled="submittingId === c.id" :aria-label="sideLabel(c, b)" @click="openResolveDialog(c, b)">{{ sideAction }}</Button>
+                    <div class="tw:flex tw:min-w-0 tw:flex-[1_1_12rem] tw:flex-col tw:gap-1">
+                      <code :class="lineCode">{{ b.line_user_id_masked || '—' }}</code>
+                      <dl class="tw:grid tw:grid-cols-[auto_minmax(0,1fr)] tw:gap-x-2 tw:gap-y-1 tw:text-tpl-caption">
+                        <dt class="tw:font-semibold tw:text-tpl-secondary">分校</dt>
+                        <dd class="tw:m-0 tw:[overflow-wrap:anywhere]">{{ campusLabel(b) }}</dd>
+                        <dt class="tw:font-semibold tw:text-tpl-secondary">綁定時間</dt>
+                        <dd class="tw:m-0 tw:tabular-nums tw:[overflow-wrap:anywhere]">{{ formatDate(b.bound_at) }}</dd>
+                      </dl>
+                    </div>
+                    <Button variant="outline" :class="[rowButton, 'tw:w-full']" :disabled="submittingId === c.id" :aria-label="`${sideLabel(c, b)}，${campusLabel(b)}`" @click="openResolveDialog(c, b, $event)">{{ sideAction }}</Button>
                   </li>
                 </ul>
                 <p v-if="resolveErrorId === c.id" :class="resolveReason" role="alert" data-testid="binding-conflicts-resolve-error">{{ resolveError }}</p>
-                <dl class="tw:grid tw:gap-2 tw:text-tpl-body">
-                  <div class="tw:grid tw:grid-cols-[5rem_minmax(0,1fr)] tw:gap-2">
-                    <dt class="tw:font-semibold tw:text-tpl-secondary">分校</dt>
-                    <dd class="tw:min-w-0 tw:[overflow-wrap:anywhere]">{{ campusNames(c) }}</dd>
-                  </div>
-                  <div class="tw:grid tw:grid-cols-[5rem_minmax(0,1fr)] tw:gap-2">
-                    <dt class="tw:font-semibold tw:text-tpl-secondary">綁定時間</dt>
-                    <dd class="tw:tabular-nums">{{ formatDate(c.bindings?.[0]?.bound_at) }}</dd>
-                  </div>
-                </dl>
-                <Button variant="outline" :class="[rowButton, 'tw:w-full']" :disabled="submittingId === c.id" :aria-label="`${rowAction}：${studentLabel(c)}`" @click="openResolveDialog(c, null)">{{ rowAction }}</Button>
               </CardContent>
             </Card>
           </li>
@@ -116,8 +113,16 @@
       destructive
       :loading="submitting"
       @update:open="onResolveOpenChange"
+      @close-auto-focus="restoreResolveFocus"
       @confirm="confirmResolve"
-    />
+    >
+      <dl v-if="resolveTarget" class="tw:grid tw:min-w-0 tw:grid-cols-[auto_minmax(0,1fr)] tw:gap-x-3 tw:gap-y-1 tw:text-tpl-caption">
+        <dt class="tw:font-semibold tw:text-tpl-secondary">分校</dt>
+        <dd class="tw:m-0 tw:[overflow-wrap:anywhere]">{{ campusLabel(resolveTarget.binding) }}</dd>
+        <dt class="tw:font-semibold tw:text-tpl-secondary">綁定時間</dt>
+        <dd class="tw:m-0 tw:tabular-nums tw:[overflow-wrap:anywhere]">{{ formatDate(resolveTarget.binding.bound_at) }}</dd>
+      </dl>
+    </ConfirmDialog>
   </div>
 </template>
 
@@ -131,7 +136,7 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { branches } from '../lib/useBranches';
+import { branches, getBranchName } from '../lib/useBranches';
 import { fetchBindingConflicts, resolveBindingConflict } from '../lib/bindingsApi';
 
 const props = defineProps({
@@ -140,13 +145,16 @@ const props = defineProps({
 });
 
 const isSuperAdmin = computed(() => props.userRole === 'super_admin');
+const campusFilterLocked = computed(() => !isSuperAdmin.value && props.branchId != null);
 const allBranches = computed(() => branches.value);
 
 const loading = ref(false);
 const loadError = ref('');
 const conflicts = ref([]);
 const filters = ref({ campusId: '' });
+const refreshButton = ref(null);
 const resolveTarget = ref(null);
+let resolveTrigger = null;
 const resolveOpen = ref(false);
 const submitting = ref(false);
 const resolveError = ref('');
@@ -167,6 +175,7 @@ const resolveReason = 'tw:mt-2 tw:text-tpl-caption tw:font-semibold tw:text-dest
 const lineCode = 'tw:min-w-0 tw:font-mono tw:text-[length:var(--tpl-text-body)] tw:[overflow-wrap:anywhere]';
 const sideAction = computed(() => (isSuperAdmin.value ? '保留此側' : '解除此綁定'));
 const rowAction = computed(() => (isSuperAdmin.value ? '選擇保留側' : '選擇解除側'));
+const campusLabel = (binding) => binding.campus_name || `#${binding.campus_id}`;
 const studentLabel = (c) => c?.student_name || `#${c?.student_id}`;
 const sideLabel = (c, b) => `${sideAction.value}：${studentLabel(c)} ${b.line_user_id_masked || '此帳號'}`;
 // The same question as before, as one sentence.
@@ -183,7 +192,7 @@ function bindingSides(c) {
 }
 
 function campusNames(c) {
-  const names = (c.bindings || []).map((b) => b.campus_name || `#${b.campus_id}`);
+  const names = bindingSides(c).map(campusLabel);
   return [...new Set(names)].join('、');
 }
 
@@ -216,15 +225,23 @@ async function load() {
 
 function refresh() { load(); }
 
-function openResolveDialog(conflict, binding) {
+function openResolveDialog(conflict, binding, event) {
   const sides = bindingSides(conflict);
   const keep = binding || sides[0];
   if (!keep) return;
+  resolveTrigger = event.currentTarget;
   resolveTarget.value = { conflict, binding: keep };
   resolveError.value = '';
   resolveErrorId.value = null;
   resolveOpen.value = true;
 }
+function restoreResolveFocus(event) {
+  event.preventDefault();
+  const target = resolveTrigger?.isConnected ? resolveTrigger : refreshButton.value?.$el;
+  target?.focus({ preventScroll: true });
+  resolveTrigger = null;
+}
+
 // The confirm button emits both a close request and `confirm` in the same click (order is the library's),
 // so the close is decided one tick later: while the request runs the dialog stays open.
 // The target is kept after closing, so the question does not empty during the close animation.

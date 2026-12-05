@@ -96,7 +96,7 @@ test.describe('Binding conflict review clarity browser verification', () => {
         const style = getComputedStyle(node);
         return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden';
       }).map((node) => ({ height: node.getBoundingClientRect().height })));
-      expect(controls.length).toBeGreaterThanOrEqual(8);
+      expect(controls).toHaveLength(viewport.width <= 720 ? 6 : 8);
       expect(controls.filter((control) => control.height < 44)).toEqual([]);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 2)).toBe(true);
       await page.screenshot({ path: path.join(outDir, `populated-${viewport.name}.png`), fullPage: true });
@@ -141,9 +141,50 @@ test.describe('Binding conflict review clarity browser verification', () => {
     await page.setViewportSize({ width: 390, height: 844 });
     await open(page, 'long');
     await expect(page.locator('.bcrp-mobile-card').first()).toContainText('超長中文學生姓名');
-    await expect(page.getByRole('button', { name: /選擇保留側：超長中文/ })).toBeVisible();
+    await expect(page.getByRole('button', { name: /保留此側：超長中文.*U2222222/ })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 2)).toBe(true);
   });
+
+  for (const viewport of [{ width: 390, height: 844 }, { width: 402, height: 874 }]) {
+    test(`shows the selected account's own campus and restores focus in portrait @${viewport.width}`, async ({ page }) => {
+      const calls = await installMock(page);
+      await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
+      await page.setViewportSize(viewport);
+      await open(page, 'long');
+      const campus = page.getByRole('combobox', { name: '分校' });
+      const fitsNativeText = await campus.evaluate(control => {
+        const natural = control.cloneNode(true);
+        Object.assign(natural.style, { position: 'absolute', visibility: 'hidden', height: 'auto', minHeight: '0' });
+        control.after(natural);
+        const fits = control.offsetHeight >= natural.offsetHeight;
+        natural.remove();
+        return fits;
+      });
+      expect(fitsNativeText).toBe(true);
+      const card = page.locator('.bcrp-mobile-card');
+      const accounts = card.getByRole('list', { name: '綁定的 LINE 帳號' }).getByRole('listitem');
+      const secondCampus = longConflict.bindings[1].campus_name;
+      await expect(accounts.nth(0)).toContainText(longConflict.bindings[0].campus_name);
+      await expect(accounts.nth(1)).toContainText(secondCampus);
+      await expect(accounts.nth(1)).toContainText('2026-10-02');
+      const trigger = accounts.nth(1).getByRole('button', { name: /保留此側/ });
+      await trigger.click();
+      const confirm = page.getByRole('alertdialog', { name: '保留綁定並解除另一側' });
+      await expect(confirm).toContainText(secondCampus);
+      await expect(confirm).toContainText('2026-10-02');
+      await expect(confirm).not.toContainText(longConflict.bindings[0].campus_name);
+      await expect(confirm.getByRole('button', { name: '取消' })).toBeFocused();
+      for (const name of ['取消', '確認保留']) {
+        expect(await confirm.getByRole('button', { name }).evaluate(button => button.offsetHeight)).toBeGreaterThanOrEqual(44);
+      }
+      expect(await confirm.evaluate(dialog => dialog.scrollWidth <= dialog.clientWidth + 1)).toBe(true);
+      if (viewport.width === 390) await confirm.getByRole('button', { name: '取消' }).click();
+      else await page.keyboard.press('Escape');
+      await expect(confirm).toBeHidden();
+      await expect(trigger).toBeFocused();
+      expect(calls.writes).toEqual([]);
+    });
+  }
 
   test('the campus filter is locked for a director and reloads for a super admin', async ({ page }) => {
     const calls = await installMock(page);
@@ -151,6 +192,7 @@ test.describe('Binding conflict review clarity browser verification', () => {
     await open(page, 'normal', 'director');
     const filter = page.getByRole('group', { name: '衝突篩選' }).getByLabel('分校');
     await expect(filter).toBeDisabled();
+    await expect(filter.locator('option:checked')).toHaveText('內湖分校');
     await expect(page.locator('.bcrp-table tbody tr')).toHaveCount(2);
     expect(calls.reads).toEqual(['/api/v1/bindings/conflicts?campus_id=1']);
     await expect(page.getByRole('button', { name: '解除此綁定：測試學生甲 U1111111…aaaa' })).toBeVisible();
@@ -216,7 +258,7 @@ for (const viewport of [viewports[0], viewports[3]]) {
     const scan = async () => (await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze())
       .violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(' | ')}`);
     expect(await scan()).toEqual([]);
-    await page.getByRole('button', { name: '選擇保留側：測試學生乙' }).locator('visible=true').click();
+    await page.getByRole('button', { name: '保留此側：測試學生乙 U3333333…cccc' }).locator('visible=true').click();
     const confirm = page.getByRole('alertdialog', { name: '保留綁定並解除另一側' });
     await expect(confirm).toHaveCSS('opacity', '1');
     expect(await scan()).toEqual([]);
