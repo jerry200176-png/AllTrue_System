@@ -307,6 +307,52 @@ test.describe('Bug reports clarity browser verification', () => {
       expect(requestedPages).toEqual([1, 13, 13, 25]);
     });
 
+    test(`changing and closing report details keeps the selected report on ${model}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
+      const latest = { ...normalBug, id: 102, title: '第二筆回報 ' + 'AcrossCampusLongReportIdentifier'.repeat(5) };
+      const releaseFirst = Promise.withResolvers();
+      await page.route('**/api/v1/bugs**', async route => {
+        const url = new URL(route.request().url());
+        if (url.pathname.endsWith('/101')) {
+          await releaseFirst.promise;
+          return width === 390
+            ? route.fulfill({ json: detail })
+            : route.fulfill({ status: 503, json: { message: '第一筆回報暫時無法載入' } });
+        }
+        if (url.pathname.endsWith('/102')) {
+          return route.fulfill({ json: { ...detail, ...latest, description: '第二筆回報的詳情' } });
+        }
+        return route.fulfill({ json: { data: [normalBug, latest], total: 2, current_page: 1, last_page: 1 } });
+      });
+      await page.goto('/bug-reports-pilot-mount.html');
+      const firstRequested = page.waitForRequest(request => new URL(request.url()).pathname === '/api/v1/bugs/101');
+      await page.getByRole('button', { name: new RegExp(normalBug.title) }).press('Enter');
+      await firstRequested;
+      const selected = page.getByRole('button', { name: /^第二筆回報/ });
+      await selected.press('Enter');
+      const panel = page.locator('.detail-card');
+      const title = panel.getByRole('heading', { name: latest.title });
+      await expect(title).toBeFocused();
+      await expect(panel).toContainText('第二筆回報的詳情');
+      const firstResponse = page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1/bugs/101');
+      releaseFirst.resolve();
+      await (await firstResponse).finished();
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      await expect(panel).toContainText('第二筆回報的詳情');
+      await expect(panel.getByRole('alert')).toHaveCount(0);
+      await expect(title).toHaveCSS('font-size', '24px');
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
+      const close = panel.getByRole('button', { name: '關閉意見與建議詳情' });
+      const closeBox = await close.boundingBox();
+      expect(closeBox.width).toBeGreaterThanOrEqual(44);
+      expect(closeBox.height).toBeGreaterThanOrEqual(44);
+      expect(closeBox.x + closeBox.width).toBeLessThanOrEqual(width);
+      await close.press('Enter');
+      await expect(panel).toHaveCount(0);
+      await expect(selected).toBeFocused();
+    });
+
     test(`home-screen attachment preview returns to the same report on ${model}`, async ({ page, context }) => {
       await page.setViewportSize({ width, height });
       await page.addInitScript(() => Object.defineProperty(navigator, 'standalone', { value: true }));

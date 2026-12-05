@@ -161,7 +161,7 @@
               v-if="filterKeyword"
               type="button"
               variant="outline"
-              :class="filterClearControl"
+              :class="reportIconControl"
               aria-label="清除搜尋"
               @click="filterKeyword = ''; keywordInput?.focus(); onFilterChange()"
             >
@@ -201,7 +201,7 @@
                   v-if="filterReporter"
                   type="button"
                   variant="outline"
-                  :class="filterClearControl"
+                  :class="reportIconControl"
                   aria-label="清除回報者姓名"
                   @click="filterReporter = ''; reporterInput?.focus(); onFilterChange()"
                 >
@@ -306,6 +306,7 @@
           <ul role="list" class="tw:m-0 tw:list-none tw:divide-y tw:divide-border tw:p-0">
             <li v-for="{ bug, title, pageLabel } in reportRows" :key="bug.id" class="tw:min-w-0">
               <button
+                :id="`report-row-${bug.id}`"
                 type="button"
                 class="bug-item tw:block tw:min-h-11 tw:w-full tw:rounded-md tw:border-0 tw:px-3 tw:py-3 tw:text-left tw:text-foreground tw:transition-colors tw:hover:bg-muted tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50 tw:motion-reduce:transition-none"
                 :class="activeBug?.id === bug.id ? 'tw:bg-muted' : 'tw:bg-transparent'"
@@ -382,9 +383,9 @@
       <div v-if="activeBug" ref="detailCardEl" class="card detail-card">
         <div class="detail-header">
           <h3 ref="detailTitleEl" tabindex="-1">{{ detail?.title || activeBug.title }}</h3>
-          <button type="button" class="btn-close-detail" aria-label="關閉意見與建議詳情" title="關閉意見與建議詳情" @click="closeDetail">
-            <span class="material-symbols-outlined">close</span>
-          </button>
+          <Button type="button" variant="ghost" :class="reportIconControl" aria-label="關閉意見與建議詳情" @click="closeDetail">
+            <X aria-hidden="true" />
+          </Button>
         </div>
 
         <div v-if="actionFeedback" class="att-msg bugs-action-feedback" :class="actionFeedback.tone" :role="actionFeedback.tone === 'error' ? 'alert' : 'status'">
@@ -711,10 +712,11 @@ const advancedFiltersOpen = ref(false);
 const keywordInput = ref(null);
 const reporterInput = ref(null);
 const reportFilterControl = 'tw:block tw:w-full tw:min-h-11 tw:min-w-0 tw:rounded-md tw:border tw:border-input tw:bg-background tw:px-2 tw:text-tpl-body tw:text-foreground tw:placeholder:text-muted-foreground tw:focus-visible:border-ring tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50';
-const filterClearControl = 'tw:size-11 tw:shrink-0 tw:px-0 tw:shadow-none';
+const reportIconControl = 'tw:size-11 tw:shrink-0 tw:px-0 tw:shadow-none';
 const pageNumberControl = [control.row, 'tw:h-auto tw:min-h-11 tw:min-w-11 tw:px-2'];
 let debounceTimer = null;
 let listRequestId = 0;
+let detailRequestId = 0;
 let lastFocusedBugId = null;
 
 const isSuperAdmin = computed(() => props.userRole === 'super_admin');
@@ -927,11 +929,11 @@ onBeforeUnmount(() => {
   window.removeEventListener('scroll', handleScroll);
   clearTimeout(debounceTimer);
   listRequestId += 1;
+  detailRequestId += 1;
 });
 
 watch(() => props.branchId, () => {
-  activeBug.value = null;
-  detail.value = null;
+  resetDetail();
   currentPage.value = 1;
   loadBugs();
 });
@@ -1010,17 +1012,31 @@ async function loadBugs() {
   }
 }
 
-function closeDetail() {
+function resetDetail() {
+  detailRequestId += 1;
   activeBug.value = null;
   detail.value = null;
   detailError.value = '';
+  loadingDetail.value = false;
+}
+
+function closeDetail() {
+  const rowId = `report-row-${activeBug.value?.id}`;
+  resetDetail();
+  nextTick(() => {
+    if (activeBug.value) return;
+    const target = document.getElementById(rowId) || listCardRef.value;
+    target?.focus();
+  });
 }
 
 async function selectBug(bug, event = null, { keepActionForm = false } = {}) {
   if (!bug) return;
+  const requestId = ++detailRequestId;
   // Keyboard activation should move the screen-reader cursor into the loaded
   // detail; mouse users keep their pointer context in the list.
   const focusDetail = event?.detail === 0;
+  if (activeBug.value?.id !== bug.id) detail.value = null;
   activeBug.value = bug;
   loadingDetail.value = true;
   detailError.value = '';
@@ -1041,23 +1057,29 @@ async function selectBug(bug, event = null, { keepActionForm = false } = {}) {
   // 窄螢幕選取後把詳情捲入視野；桌面（list/detail 並排）不干擾。
   if (typeof window !== 'undefined' && window.matchMedia?.('(max-width: 720px)').matches) {
     await nextTick();
-    detailCardEl.value?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    if (requestId !== detailRequestId) return;
+    detailCardEl.value?.scrollIntoView({ block: 'start' });
   }
   try {
-    detail.value = await fetchBugDetail(bug.id);
+    const nextDetail = await fetchBugDetail(bug.id);
+    if (requestId !== detailRequestId) return;
+    detail.value = nextDetail;
     // Mark as read so unread dot clears after opening
     markBugRead(bug.id);
   } catch (e) {
+    if (requestId !== detailRequestId) return;
     console.error('[Bugs] fetchDetail:', e);
     detail.value = null;
     detailError.value = bugLoadErrorMessage(e, '無法載入詳情，請稍後再試');
   } finally {
-    loadingDetail.value = false;
-    if (focusDetail) {
-      await nextTick();
-      detailTitleEl.value?.focus({ preventScroll: true });
+    if (requestId === detailRequestId) {
+      loadingDetail.value = false;
+      window.dispatchEvent(new CustomEvent('alltrue-refresh-badges'));
+      if (focusDetail) {
+        await nextTick();
+        if (requestId === detailRequestId) detailTitleEl.value?.focus({ preventScroll: true });
+      }
     }
-    window.dispatchEvent(new CustomEvent('alltrue-refresh-badges'));
   }
 }
 
@@ -1281,8 +1303,14 @@ function formatDate(iso) {
 
 /* Detail */
 .detail-card { position: relative; }
-.detail-header { display: flex; justify-content: space-between; align-items: flex-start; }
-.detail-header h3 { margin: 0; font-size: 18px; }
+.detail-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.detail-header h3 {
+  min-width: 0;
+  margin: 0;
+  font-size: var(--tpl-text-unit);
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
 .bugs-action-feedback {
   display: flex;
   align-items: center;
@@ -1290,7 +1318,6 @@ function formatDate(iso) {
   gap: 10px;
   margin: 12px 0 0;
 }
-.btn-close-detail { background: none; border: none; cursor: pointer; color: var(--text-light); }
 
 /* Resolution banner */
 .resolution-banner {
