@@ -6,8 +6,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const outDir = process.env.BINDING_MGMT_SHOT_DIR
-  || path.resolve(__dirname, '../../docs/design/evidence/binding-management-clarity');
+const evidenceDir = process.env.UI_FOUNDATION_SHOT_DIR || path.resolve(__dirname, '../../docs/design/evidence');
+const outDir = process.env.BINDING_MGMT_SHOT_DIR || path.join(evidenceDir, 'binding-management-clarity');
 const viewports = [
   { name: '390', width: 390, height: 844 },
   { name: '402', width: 402, height: 874 },
@@ -89,7 +89,7 @@ async function assertNoConsoleOrFailedRequests(page) {
 
 for (const [width, height] of [[375, 800], [390, 844], [402, 874], [1536, 784]]) {
   for (const size of ['standard', 'medium', 'large']) {
-    test(`binding search and expanded statistics fit @${width} ${size}`, async ({ page }) => {
+    test(`binding search and expanded statistics fit @${width} ${size}`, async ({ page, browserName }) => {
       await page.setViewportSize({ width, height });
       const audit = await installMock(page);
       await page.route('**/api/v1/bindings/stats*', route => route.fulfill({
@@ -101,10 +101,13 @@ for (const [width, height] of [[375, 800], [390, 844], [402, 874], [1536, 784]])
       const filters = page.getByRole('search', { name: '綁定篩選' });
       const stats = page.locator('[data-guide="binding-stats"]');
       const disclosure = stats.locator('summary');
-      await disclosure.click();
-      await expect(stats.getByText('1304', { exact: true })).toBeVisible();
       const listRows = page.locator(width < 768 ? '.bmp-mobile-card' : '.bmp-table tbody tr');
       await expect(listRows).toHaveCount(rows.length);
+      await expect(disclosure).toContainText('52.1%');
+      await page.evaluate(() => document.fonts.ready);
+      await page.screenshot({ path: path.join(outDir, `${browserName}-search-${width}-${size}.png`) });
+      await disclosure.click();
+      await expect(stats.getByText('1304', { exact: true })).toBeVisible();
       for (const [index, row] of rows.entries()) {
         const name = listRows.nth(index).getByText(row.student_name, { exact: true });
         await expect(name).toBeVisible();
@@ -188,11 +191,11 @@ test.describe('Binding Management clarity browser verification', () => {
       await expect(disclosure).toContainText('25.0%');
       await expect(campus).toBeDisabled();
       await expect(campus.locator('option:checked')).toHaveText('內湖分校');
-      const standard = await search.evaluate(el => parseFloat(getComputedStyle(el).fontSize));
+      await expect(search).toHaveCSS('font-size', '17px');
       await expect(disclosure).toHaveCSS('font-size', '15px');
       await expect(guide).toHaveCSS('font-size', '15px');
       await page.evaluate(() => { document.documentElement.dataset.textSize = 'large'; });
-      await expect.poll(() => search.evaluate(el => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThan(standard);
+      await expect(search).toHaveCSS('font-size', '19px');
       await expect(disclosure).toHaveCSS('font-size', '17px');
       await expect(guide).toHaveCSS('font-size', '17px');
       await page.evaluate(() => document.fonts.ready);
