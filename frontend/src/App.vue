@@ -607,7 +607,9 @@
       <main v-if="!isPasswordChangeLocked && directorBranchReady && active === 'binding-conflicts'">
         <BindingConflictReviewPage :branch-id="currentBranch" :user-role="role" />
       </main>
-      <AnnouncementsPage v-if="!isPasswordChangeLocked && directorBranchReady && active === 'announcements'" :user-role="role" />
+      <main v-if="!isPasswordChangeLocked && directorBranchReady && active === 'announcements'">
+        <AnnouncementsPage :user-role="role" />
+      </main>
       <main v-if="!isPasswordChangeLocked && directorBranchReady && active === 'binding-health'">
         <BindingHealthDashboard :branch-id="currentBranch" :user-role="role" @navigate="onNavigateFromNotifications" />
       </main>

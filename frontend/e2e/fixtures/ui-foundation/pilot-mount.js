@@ -63,6 +63,7 @@ const pageModules = {
   'branch-health': () => import('../../../src/pages/BranchHealthBoard.vue'),
   'binding-conflicts': () => import('../../../src/pages/BindingConflictReviewPage.vue'),
   'binding-health': () => import('../../../src/pages/BindingHealthDashboard.vue'),
+  announcements: () => import('../../../src/pages/AnnouncementsPage.vue'),
   'exam-grades': () => import('../../../src/pages/ExamGradesPage.vue'),
 };
 const loadPage = pageModules[page] || pageModules.inbox;
@@ -219,6 +220,9 @@ createApp({
     }
     if (page === 'binding-health') {
       return () => h('main', [h(PageComponent, { branchId: 1, userRole: role })]);
+    }
+    if (page === 'announcements') {
+      return () => h('main', [h(PageComponent, { userRole: role })]);
     }
     if (page === 'release-notes') {
       return () => h(PageComponent, { userRole: role });
