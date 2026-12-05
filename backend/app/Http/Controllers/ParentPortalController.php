@@ -1084,12 +1084,16 @@ class ParentPortalController extends Controller
             });
         }
 
+        // #5939: a used-up course that still owes is asked to pay (payment_alerts) but is not in the course list;
+        // its bill must reach the parent too, or 繳費 names the course with no bill and no amount.
+        $billClassIds = array_values(array_unique(array_merge($visibleClassIds,
+            collect($paymentAlerts)->pluck('class_id')->map(fn ($id) => (int) $id)->all())));
         $invoices = [];
         try {
-            $invoices = !empty($visibleClassIds)
+            $invoices = !empty($billClassIds)
                 ? Invoice::with(['items', 'payments'])
                     ->whereIn('StudentID', $studentIds)
-                    ->whereIn('StudentClassID', $visibleClassIds)
+                    ->whereIn('StudentClassID', $billClassIds)
                     ->notVoided()
                     ->orderBy('IssueDate', 'desc')
                     ->get()
