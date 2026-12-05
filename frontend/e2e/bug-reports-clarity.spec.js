@@ -312,6 +312,127 @@ test.describe('Bug reports clarity browser verification', () => {
       expect(violations).toEqual([]);
     });
 
+    test(`keeps parent feedback and read actions on the selected campus on ${model}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await page.addInitScript(() => {
+        localStorage.setItem('alltrue_text_size', 'large');
+        sessionStorage.setItem('alltrue_brand_intro_seen_token', 'e2e-foundation-token');
+      });
+      await page.route('**/api/v1/**', route => {
+        const request = route.request();
+        const endpoint = new URL(request.url()).pathname;
+        if (request.method() !== 'GET') return route.abort();
+        if (endpoint.endsWith('/me')) {
+          return route.fulfill({ json: { id: 9001, role: 'super_admin', name: '測試超級管理員', campuses: [1, 2] } });
+        }
+        if (endpoint.endsWith('/me/pin/status')) return route.fulfill({ json: { verified: true, pin_set: true } });
+        if (endpoint.endsWith('/branches') || endpoint.endsWith('/campuses')) {
+          return route.fulfill({ json: [{ id: 1, name: '甲分校', code: 'alpha' }, { id: 2, name: '乙分校', code: 'beta' }] });
+        }
+        return route.fulfill({ json: { data: [] } });
+      });
+      await installMock(page);
+      const newCampus = Promise.withResolvers();
+      const lateResponse = Promise.withResolvers();
+      const lateUnread = Promise.withResolvers();
+      const reads = [];
+      const marks = [];
+      let firstCampusUnreadRequests = 0;
+      await page.route('**/api/v1/parent-feedback/unread-count*', async route => {
+        const campus = new URL(route.request().url()).searchParams.get('campus_id');
+        if (campus === '1' && ++firstCampusUnreadRequests > 1) await lateUnread.promise;
+        return route.fulfill({ json: { count: campus === '2' ? 7 : 1 } });
+      });
+      await page.route('**/api/v1/parent-feedback?**', async route => {
+        const params = new URL(route.request().url()).searchParams;
+        const campus = params.get('campus_id');
+        reads.push([campus, params.get('category')]);
+        if (reads.length === 3 && campus === '2') {
+          await newCampus.promise;
+          return route.fulfill({ status: 503, json: { message: '合成分校暫時無法載入' } });
+        }
+        if (reads.length === 5 && campus === '1') await lateResponse.promise;
+        const row = campus === '1'
+          ? { id: 12, student_name: '甲校學生', content: '甲校回饋內容' }
+          : { id: 22, student_name: '乙校學生', content: '乙校回饋內容' };
+        return route.fulfill({
+          json: { data: [{ ...row, category: 'schedule', is_read: false }], total: 1, current_page: 1, last_page: 1 },
+        });
+      });
+      await page.route('**/api/v1/parent-feedback/*/mark-read', route => {
+        marks.push([route.request().method(), new URL(route.request().url()).pathname]);
+        return route.fulfill({ json: { ok: true } });
+      });
+
+      try {
+        await page.goto('/pilot-mount.html?page=app&app_page=bugs&role=super_admin');
+        const campus = page.getByRole('combobox', { name: '分校', exact: true });
+        await campus.selectOption('1');
+        await page.getByRole('tab', { name: '家長回饋 1 則未讀' }).click();
+        const panel = page.getByRole('tabpanel', { name: /^家長回饋/ });
+        const campusOne = panel.getByText('甲校回饋內容', { exact: true });
+        const campusTwo = panel.getByText('乙校回饋內容', { exact: true });
+        await expect(campusOne).toBeVisible();
+        const category = panel.getByRole('combobox', { name: '回饋類型' });
+        await category.selectOption('schedule');
+        await expect.poll(() => reads).toEqual([['1', null], ['1', 'schedule']]);
+        await expect(campusOne).toBeVisible();
+
+        await campus.selectOption('2');
+        await expect(campusOne).toHaveCount(0, { timeout: 3000 });
+        await expect(panel.getByRole('button', { name: '標記已讀' })).toHaveCount(0);
+        await expect.poll(() => reads.at(-1)).toEqual(['2', 'schedule']);
+        newCampus.resolve();
+        const error = panel.getByRole('alert').filter({ hasText: '無法載入家長回饋' });
+        await expect(error).toBeVisible();
+        await expect(panel.getByText('共 0 筆', { exact: true })).toHaveCount(0);
+        await expect(panel.getByText('目前沒有家長回饋', { exact: true })).toHaveCount(0);
+        await expect(category).toHaveValue('schedule');
+        await error.getByRole('button', { name: '重試', exact: true }).click();
+        await expect(category).toBeFocused();
+        await expect(campusTwo).toBeVisible();
+        await expect(error).toHaveCount(0);
+
+        await campus.selectOption('1');
+        await expect.poll(() => reads.at(-1)).toEqual(['1', 'schedule']);
+        await campus.selectOption('2');
+        await expect(campusTwo).toBeVisible();
+        const oldResponse = page.waitForResponse(response => {
+          const url = new URL(response.url());
+          return url.pathname === '/api/v1/parent-feedback' && url.searchParams.get('campus_id') === '1';
+        });
+        lateResponse.resolve();
+        await (await oldResponse).finished();
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+
+        await expect(campusOne).toHaveCount(0);
+        await expect(campusTwo).toBeVisible();
+        await panel.getByRole('button', { name: '標記已讀' }).click();
+        await expect(panel.getByText('已處理', { exact: true })).toBeVisible();
+        expect(reads).toEqual([['1', null], ...['1', '2', '2', '1', '2'].map(campusId => [campusId, 'schedule'])]);
+        expect(marks).toEqual([['POST', '/api/v1/parent-feedback/22/mark-read']]);
+
+        await page.getByRole('tab', { name: '意見與建議', exact: true }).click();
+        await campus.selectOption('1');
+        await expect.poll(() => firstCampusUnreadRequests).toBe(2);
+        await campus.selectOption('2');
+        const selectedUnread = page.getByRole('tab', { name: '家長回饋 7 則未讀' });
+        await expect(selectedUnread).toBeVisible();
+        const oldUnread = page.waitForResponse(response => {
+          const url = new URL(response.url());
+          return url.pathname === '/api/v1/parent-feedback/unread-count' && url.searchParams.get('campus_id') === '1';
+        });
+        lateUnread.resolve();
+        await (await oldUnread).finished();
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        await expect(selectedUnread).toBeVisible();
+      } finally {
+        newCampus.resolve();
+        lateResponse.resolve();
+        lateUnread.resolve();
+      }
+    });
+
     test(`long parent feedback stays readable with a named filter on ${model}`, async ({ page }) => {
       await page.setViewportSize({ width, height });
       await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));

@@ -49,7 +49,7 @@
         <div class="pf-filter-row">
           <div class="report-field tw:flex-1">
             <label for="parent-feedback-category" class="tw:text-tpl-caption tw:font-semibold tw:text-tpl-secondary">回饋類型</label>
-            <select id="parent-feedback-category" v-model="pfCategoryFilter" :class="reportFieldControl">
+            <select id="parent-feedback-category" ref="pfCategoryInput" v-model="pfCategoryFilter" :class="reportFieldControl">
               <option value="">全部類型</option>
               <option value="teaching">老師教學</option>
               <option value="schedule">課程安排</option>
@@ -57,11 +57,20 @@
               <option value="other">其他建議</option>
             </select>
           </div>
-          <span class="tw:self-end tw:pb-3 tw:text-tpl-caption tw:text-tpl-secondary">共 {{ pfTotal }} 筆</span>
+          <span v-if="!pfLoading && !pfLoadError" class="tw:self-end tw:pb-3 tw:text-tpl-caption tw:text-tpl-secondary">共 {{ pfTotal }} 筆</span>
         </div>
 
         <!-- Loading -->
-        <AtSkeleton v-if="pfLoading" :rows="4" />
+        <div v-if="pfLoading" role="status" class="tw:grid tw:gap-2">
+          <p class="tw:text-tpl-body tw:text-tpl-secondary">正在載入家長回饋</p>
+          <Skeleton v-for="row in 3" :key="row" aria-hidden="true" class="tw:h-16 tw:motion-reduce:animate-none" />
+        </div>
+
+        <Alert v-else-if="pfLoadError" tone="danger" title="無法載入家長回饋" class="tw:text-tpl-body">
+          <Button type="button" variant="outline" :class="[control.row, 'tw:mt-2']" @click="pfCategoryInput?.focus({ preventScroll: true }); loadFeedback(pfRequestedPage)">
+            重試
+          </Button>
+        </Alert>
 
         <!-- Empty -->
         <AtEmpty
@@ -99,7 +108,7 @@
         </div>
 
         <!-- 分頁 -->
-        <div v-if="pfLastPage > 1" class="pf-pagination">
+        <div v-if="!pfLoading && !pfLoadError && pfLastPage > 1" class="pf-pagination">
           <AtButton shape="rect" size="md" variant="ghost" icon="chevron_left" aria-label="上一頁" :disabled="pfPage <= 1" @click="loadFeedback(pfPage - 1)" />
           <span>{{ pfPage }} / {{ pfLastPage }}</span>
           <AtButton shape="rect" size="md" variant="ghost" icon="chevron_right" aria-label="下一頁" :disabled="pfPage >= pfLastPage" @click="loadFeedback(pfPage + 1)" />
@@ -645,6 +654,7 @@ import { Input } from '../components/ui/input';
 import { Skeleton } from '../components/ui/skeleton';
 import { Textarea } from '../components/ui/textarea';
 import { CollapsibleGroup, PageHeader, StatusBadge, control, pageShell, pageTabs, surface } from '../components/ui/page';
+import { isCurrentListRequest } from '../lib/listRefreshState.js';
 import { cn } from '../lib/utils';
 import {
   fetchBugReports, fetchBugDetail, addBugComment,
@@ -802,11 +812,16 @@ const reportTabClass = 'tw:h-auto tw:min-h-11 tw:min-w-0 tw:flex-wrap tw:justify
 // ─── 家長回饋列表狀態 ─────────────────────────────────────────────
 const pfList = ref([]);
 const pfLoading = ref(false);
+const pfLoadError = ref(false);
 const pfTotal = ref(0);
 const pfPage = ref(1);
+const pfRequestedPage = ref(1);
 const pfLastPage = ref(1);
 const pfUnreadCount = ref(0);
 const pfCategoryFilter = ref('');
+const pfCategoryInput = ref(null);
+let pfListRequestId = 0;
+let pfUnreadRequestId = 0;
 
 const pfCategoryLabel = (cat) => {
   const map = { teaching: '老師教學', schedule: '課程安排', system: '系統功能', other: '其他建議' };
@@ -814,37 +829,51 @@ const pfCategoryLabel = (cat) => {
 };
 
 async function loadFeedback(page = 1) {
+  const campusId = props.branchId;
+  if (!isSuperAdmin.value || campusId == null) return;
+  const requestId = ++pfListRequestId;
+  const category = pfCategoryFilter.value;
+  const isCurrent = () => isCurrentListRequest(requestId, pfListRequestId)
+    && isSuperAdmin.value && campusId === props.branchId && category === pfCategoryFilter.value;
+  pfRequestedPage.value = page;
+  pfLoadError.value = false;
   pfLoading.value = true;
   try {
     const token = getToken() || '';
-    const res = await getParentFeedbackList(token, {
-      campusId: props.branchId,
-      category: pfCategoryFilter.value,
-      page,
-    });
+    const res = await getParentFeedbackList(token, { campusId, category, page });
+    if (!isCurrent()) return;
     pfList.value = res.data || [];
     pfTotal.value = res.total || 0;
     pfPage.value = res.current_page || 1;
     pfLastPage.value = res.last_page || 1;
-  } catch (e) {
-    console.error('Load parent feedback failed:', e);
+  } catch {
+    if (isCurrent()) pfLoadError.value = true;
   } finally {
-    pfLoading.value = false;
+    if (isCurrent()) pfLoading.value = false;
   }
 }
 
 async function loadPfUnreadCount() {
-  if (!isSuperAdmin.value) return;
-  const token = getToken() || '';
-  pfUnreadCount.value = await getParentFeedbackUnreadCount(token, props.branchId);
+  const campusId = props.branchId;
+  if (!isSuperAdmin.value || campusId == null) return;
+  const requestId = ++pfUnreadRequestId;
+  const isCurrent = () => isCurrentListRequest(requestId, pfUnreadRequestId)
+    && isSuperAdmin.value && campusId === props.branchId;
+  try {
+    const unreadCount = await getParentFeedbackUnreadCount(getToken() || '', campusId);
+    if (isCurrent()) pfUnreadCount.value = unreadCount;
+  } catch (error) {
+    if (isCurrent()) console.error('Load unread parent feedback count failed:', error);
+  }
 }
 
-async function selectPageTab(tab) {
+function selectPageTab(tab) {
   if (tab === pageTab.value) return;
   pageTab.value = tab;
   if (tab === 'feedback') {
-    await loadFeedback(1);
+    pfUnreadRequestId += 1;
     pfUnreadCount.value = 0;
+    loadFeedback(1);
   }
 }
 
@@ -978,12 +1007,28 @@ onBeforeUnmount(() => {
   listRequestId += 1;
   detailRequestId += 1;
   detailSessionId += 1;
+  pfListRequestId += 1;
+  pfUnreadRequestId += 1;
 });
 
 watch(() => props.branchId, () => {
   resetDetail();
   currentPage.value = 1;
   loadBugs();
+
+  if (!isSuperAdmin.value) return;
+  pfListRequestId += 1;
+  pfUnreadRequestId += 1;
+  pfList.value = [];
+  pfLoading.value = false;
+  pfLoadError.value = false;
+  pfTotal.value = 0;
+  pfPage.value = 1;
+  pfRequestedPage.value = 1;
+  pfLastPage.value = 1;
+  pfUnreadCount.value = 0;
+  if (pageTab.value === 'feedback') loadFeedback(1);
+  else loadPfUnreadCount();
 });
 
 watch(() => props.focusBugId, (nextId) => {
