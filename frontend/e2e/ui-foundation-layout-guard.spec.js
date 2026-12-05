@@ -572,10 +572,14 @@ const PAGES = [
     },
     setup: async page => {
       const schedule = page.locator('[data-guide="learning-teacher-schedule"]');
-      await schedule.getByRole('button', { name: '本週', exact: true }).click();
-      await expect(schedule.getByRole('heading', { level: 4 })).toHaveCount(7);
       const size = await page.locator('html').getAttribute('data-text-size');
       const caption = { standard: '15px', medium: '16px', large: '17px' }[size];
+      await schedule.getByRole('button', { name: '今日', exact: true }).click();
+      const today = schedule.getByRole('list', { name: '今日課程' });
+      await expect(today.getByText(scheduleSubject, { exact: true }).first()).toHaveCSS('font-size', caption);
+      expect(await today.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+      await schedule.getByRole('button', { name: '本週', exact: true }).click();
+      await expect(schedule.getByRole('heading', { level: 4 })).toHaveCount(7);
       const subject = schedule.getByText(scheduleSubject, { exact: true }).first();
       await expect(subject).toHaveCSS('font-size', caption);
       expect(await subject.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);

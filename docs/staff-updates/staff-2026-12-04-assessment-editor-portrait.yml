@@ -1,0 +1,12 @@
+updates:
+  - id: staff-2026-12-04-assessment-editor-portrait
+    published_at: "2026-12-04"
+    audiences:
+      - director
+      - teacher
+    importance: digest
+    title: 手機直向填寫評量
+    summary: 評量的輸入欄、作業選項與快速語句會隨字級設定放大。
+    items:
+      - category: improved
+        text: 快速語句可在手機上換行，往下填寫時仍能看到提交與關閉按鈕。
