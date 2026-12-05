@@ -597,8 +597,14 @@ const PAGES = [
     setup: async page => {
       const section = page.locator('[data-guide="subject-units-contributions"]');
       const header = page.locator('[data-guide="subject-units-header"]');
-      const body = { standard: '17px', medium: '18px', large: '19px' }[await page.locator('html').getAttribute('data-text-size')];
+      const size = await page.locator('html').getAttribute('data-text-size');
+      const body = { standard: '17px', medium: '18px', large: '19px' }[size];
+      const caption = { standard: '15px', medium: '16px', large: '17px' }[size];
       await expect(header.getByLabel('起日')).toHaveCSS('font-size', body);
+      const summary = page.locator('[data-guide="subject-units-summary"]');
+      await expect(summary.getByText('完整區間核薪科目數', { exact: true })).toHaveCSS('font-size', caption);
+      for (const figure of ['1.13', '7.50', '1.50', '3']) await expect(summary.getByText(figure, { exact: true })).toBeVisible();
+      expect(await summary.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
       if (page.viewportSize().width < 768) {
         await expect(section.getByRole('listitem')).toHaveCount(2);
         await expect(section.getByRole('table')).toHaveCount(0);

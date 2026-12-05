@@ -127,6 +127,7 @@ test.describe('Subject Units clarity browser verification', () => {
       await expect(header.getByRole('status')).toContainText('12/01 至 12/31');
       expect(await header.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
       const { violations } = await new AxeBuilder({ page }).include('[data-guide="subject-units-header"]')
+        .include('[data-guide="subject-units-summary"]')
         .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
       expect(violations.map(({ id, nodes }) => [id, nodes.map(node => node.target)])).toEqual([]);
     });

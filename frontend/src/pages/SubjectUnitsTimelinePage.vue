@@ -45,33 +45,28 @@
     </AtInlineAlert>
 
     <template v-else>
-      <section class="summary-grid" data-guide="subject-units-summary" aria-label="科目數摘要">
-        <AtMetric
+      <StatStrip class="tw:mb-4" data-guide="subject-units-summary" aria-label="科目數摘要">
+        <StatItem
           label="完整區間核薪科目數"
           :value="formatCount(totals.final_payroll_subject_count)"
-          :delta="`原始合計 ${formatCount(totals.payroll_subject_count)} · ${totals.session_count} 堂 · ${days.length} 個有資料日`"
-          delta-tone="positive"
-          accent="var(--ds-cta)"
+          :sub="`原始合計 ${formatCount(totals.payroll_subject_count)} · ${totals.session_count} 堂 · ${days.length} 個有資料日`"
         />
-        <AtMetric
+        <StatItem
           label="正課科目數（原始）"
           :value="formatCount(totals.regular_subject_count)"
-          :delta="`${formatHours(totals.regular_hours)} 小時`"
-          accent="var(--ds-primary)"
+          :sub="`${formatHours(totals.regular_hours)} 小時`"
         />
-        <AtMetric
+        <StatItem
           label="輔導／試聽科目數（原始）"
           :value="formatCount(totals.tutoring_trial_subject_count)"
-          :delta="`${formatHours(totals.tutoring_trial_hours)} 小時`"
-          accent="var(--ds-warning)"
+          :sub="`${formatHours(totals.tutoring_trial_hours)} 小時`"
         />
-        <AtMetric
+        <StatItem
           label="明細列"
           :value="entries.length"
-          delta="老師 × 日期 × 分校 × 科目"
-          accent="var(--ds-info)"
+          sub="老師 × 日期 × 分校 × 科目"
         />
-      </section>
+      </StatStrip>
 
       <SectionCard title="老師在目前範圍的科目數貢獻" class="tw:mb-4" data-guide="subject-units-contributions">
         <p class="tw:m-0 tw:px-5 tw:pb-3 tw:text-tpl-caption tw:text-tpl-secondary">原始科目數先完整加總，最後總計才 ÷ 8</p>
@@ -367,11 +362,10 @@ import { trackedFetch as fetch } from '../lib/loadingBar';
 import { computed, onMounted, ref, watch } from 'vue';
 import { branches, loadBranches } from '../lib/useBranches';
 import { Button } from '../components/ui/button';
-import { PageHeader, SectionCard, control } from '../components/ui/page';
+import { PageHeader, SectionCard, StatItem, StatStrip, control } from '../components/ui/page';
 import AtButton from '../components/design-system/AtButton.vue';
 import AtEmpty from '../components/design-system/AtEmpty.vue';
 import AtInlineAlert from '../components/design-system/AtInlineAlert.vue';
-import AtMetric from '../components/design-system/AtMetric.vue';
 import AtSkeleton from '../components/design-system/AtSkeleton.vue';
 
 const props = defineProps({
@@ -538,7 +532,6 @@ button, input, select { min-height: 44px; font: inherit; }
 input, select { border: 1px solid var(--ds-hairline-input); border-radius: 8px; background: var(--ds-canvas); color: var(--ds-ink); padding: 7px 10px; }
 button:focus-visible, input:focus-visible, select:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--ds-focus-ring); border-color: var(--ds-primary); }
 .card { border: 1px solid var(--ds-hairline); border-radius: 12px; background: var(--ds-canvas); box-shadow: 0 1px 3px rgba(0,55,112,.08); }
-.summary-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
 .daily-trend-card, .detail-card, .disclosure-card { padding: 20px; margin-bottom: 16px; }.section-heading, .detail-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 16px; }.eyebrow { margin: 0 0 4px; color: var(--ds-primary-text); font-size: 11px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; } h3 { margin: 0; color: var(--ds-ink); font-size: 18px; }.section-hint, .row-count { color: var(--ds-ink-mute); font-size: 12px; }
 .trend-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(44px, 1fr)); gap: 6px; align-items: end; min-height: 144px; }.trend-day { display: flex; min-width: 0; flex-direction: column; align-items: center; gap: 5px; border: 0; border-radius: 8px; background: transparent; color: var(--ds-ink-mute); padding: 4px 2px; cursor: pointer; }.trend-day:hover, .trend-day--selected { background: var(--ds-primary-wash); color: var(--ds-ink); }.trend-value, .trend-date { font-size: 10px; font-variant-numeric: tabular-nums; white-space: nowrap; }.trend-track { display: flex; width: 100%; height: 88px; align-items: flex-end; justify-content: center; border-bottom: 1px solid var(--ds-hairline); }.trend-bar { width: min(22px, 70%); min-height: 5px; border-radius: 6px 6px 2px 2px; background: var(--ds-primary); transition: height .22s ease, background .22s ease; }.trend-day--selected .trend-bar { background: var(--ds-cta); }
 .table-toolbar { display: flex; align-items: end; flex-wrap: wrap; gap: 10px; margin-bottom: 14px; }.search-field { display: flex; min-width: min(100%, 320px); flex: 1 1 260px; align-items: center; gap: 8px; border: 1px solid var(--ds-hairline-input); border-radius: 8px; background: var(--ds-canvas); padding: 0 10px; }.search-field input { width: 100%; border: 0; outline: 0; padding-left: 0; }.search-field .material-symbols-outlined { color: var(--ds-ink-mute); font-size: 19px; }.filter-field { display: flex; flex-direction: column; gap: 4px; }.clear-focus { margin-left: auto; }
@@ -563,7 +556,6 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: none;
 .contribution-wrap { overflow-x: auto; border: 1px solid var(--ds-hairline); border-radius: 8px; }.contribution-table { width: 100%; border-collapse: collapse; font-size: 13px; }.contribution-table th, .contribution-table td { border-bottom: 1px solid var(--ds-hairline); padding: 11px 12px; text-align: left; white-space: nowrap; }.contribution-table thead th { background: var(--ds-canvas-soft); color: var(--ds-ink-mute); font-size: 11px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; }.contribution-table tbody tr:last-child th, .contribution-table tbody tr:last-child td { border-bottom: 0; }.contribution-sort-button { display: inline-flex; align-items: center; gap: 5px; border: 0; background: transparent; color: inherit; padding: 0; font: inherit; font-weight: inherit; letter-spacing: inherit; cursor: pointer; }.contribution-sort-button:hover { color: var(--ds-primary-text); }.contribution-sort-button--number { justify-content: flex-end; width: 100%; }
 .disclosure-card { padding: 0; }.calc-guide-header, .level-breakdown-header { padding: 12px 16px; }.calc-guide-header h3, .level-breakdown-header h3 { margin: 0; }.calc-guide-toggle, .level-breakdown-toggle { display: inline-flex; align-items: center; gap: 8px; min-height: 34px; }.disclosure-body { border-top: 1px solid var(--ds-hairline); padding: 16px; color: var(--ds-ink-secondary); font-size: 13px; line-height: 1.7; }.disclosure-body p { margin: 0 0 8px; }.disclosure-body p:last-child { margin-bottom: 0; }.formula-row { display: flex; gap: 16px; padding: 6px 0; border-top: 1px solid var(--ds-hairline); }.formula-row span { min-width: 100px; color: var(--ds-ink-mute); }.compact-copy { color: var(--ds-ink-mute); }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; clip-path: inset(50%); }
-@media (max-width: 900px) { .summary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 768px) { .table-wrap { display: none; }.mobile-entry-list { display: block; } }
-@media (max-width: 560px) { .summary-grid { grid-template-columns: 1fr 1fr; gap: 8px; }.daily-trend-card, .detail-card, .disclosure-card { padding: 14px; }.section-heading, .detail-heading { flex-direction: column; gap: 6px; }.clear-focus { margin-left: 0; }.formula-row { display: block; }.formula-row span { display: block; margin-bottom: 2px; } }
+@media (max-width: 560px) { .daily-trend-card, .detail-card, .disclosure-card { padding: 14px; }.section-heading, .detail-heading { flex-direction: column; gap: 6px; }.clear-focus { margin-left: 0; }.formula-row { display: block; }.formula-row span { display: block; margin-bottom: 2px; } }
 </style>

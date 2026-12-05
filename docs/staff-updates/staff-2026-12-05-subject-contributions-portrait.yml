@@ -12,6 +12,9 @@ updates:
         text: 主任可在手機點選欄位排序，再點一次切換方向。
       - category: improved
         text: 手機可分開操作起日、迄日與分校，也可直接切換月份。
+      - category: improved
+        text: 科目數摘要的標籤和數字會跟隨使用者字級。
     source_refs:
       - "changelog:2026-12-05:subject-contributions-portrait"
       - "changelog:2026-12-05:subject-units-date-controls"
+      - "changelog:2026-12-05:subject-units-summary-portrait"
