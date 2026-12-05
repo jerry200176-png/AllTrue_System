@@ -7271,9 +7271,16 @@ class StudentClassController extends Controller
 
             // #5930 (course 5197): staff closed a paid course with unused lessons because its bill did not match the fee and they
             // had no other way to fix the amount. The amount is fixed with 更正帳單, never by closing; a super admin may still close.
+            // Only when 更正帳單 itself would accept this bill for this director (its own preview, no lock, no write): several
+            // live bills, a tutoring course or moved money are not this case and close as before.
             if ($action === 'pause' && $remainingOwed > 0 && in_array((string) $reason, ['settled', 'completed'], true)
                 && $request->attributes->get('auth_role') !== 'super_admin'
-                && ($mismatchedBillId = \App\Services\Billing\BillCorrection::correctableInvoiceId((int) $sc->ID)) !== null) {
+                && ($mismatchedBillId = \App\Services\Billing\BillCorrection::correctableInvoiceId((int) $sc->ID)) !== null
+                && app(\App\Services\Billing\BillCorrection::class)->preview($mismatchedBillId, ['new_total' => (int) $sc->Charge], [
+                    'id' => (int) ($request->attributes->get('auth_user_id') ?? $request->attributes->get('auth_user')?->id),
+                    'role' => (string) $request->attributes->get('auth_role'),
+                    'campus_ids' => array_map('intval', (array) $request->attributes->get('auth_campus_ids', [])),
+                ])['status'] === 200) {
                 DB::rollBack();
                 return response()->json([
                     'message' => sprintf('這門課的帳單是 NT$%d，學費是 NT$%d，兩個金額不一樣，而且還有 %d 堂沒上。結束課程會放棄這 %d 堂，也不會把金額改對。請先在學生帳務按「更正帳單」把金額改對；改好後仍要結束，再按一次。如果「更正帳單」不能用，請用「回報問題」通知系統管理員處理。課程、堂次與帳款都沒有變更。',

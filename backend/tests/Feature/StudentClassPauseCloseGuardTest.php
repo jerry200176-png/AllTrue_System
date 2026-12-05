@@ -284,6 +284,7 @@ class StudentClassPauseCloseGuardTest extends TestCase
         $future = $this->createClassSession((int) $course->ID, '2026-10-20', 'scheduled');
         $bill = DB::table('Invoice')->insertGetId(['StudentID' => $course->StudentID, 'StudentClassID' => $course->ID, 'IssueDate' => '2026-10-01',
             'TotalAmount' => 9600, 'PaidAmount' => 8000, 'Status' => 'partial', 'ScheduleModeAtIssue' => 'count']);
+        DB::table('Payment')->insert(['InvoiceID' => $bill, 'Amount' => 8000, 'PaidAt' => '2026-10-01', 'Method' => 'cash']);
         $body = ['action' => 'pause', 'reason' => 'settled', 'forfeit_remaining' => true];
 
         $this->lifecycle($director, $course, $body)->assertStatus(422)
@@ -294,6 +295,21 @@ class StudentClassPauseCloseGuardTest extends TestCase
         // Once the bill equals the fee the same close goes through.
         DB::table('Invoice')->where('id', $bill)->update(['TotalAmount' => 8000, 'Status' => 'paid']);
         $this->lifecycle($director, $course, $body)->assertOk();
+    }
+
+    /** Codex on #5931: a course with several live bills cannot use 更正帳單 (ambiguous_invoice), so its close is not held back. */
+    public function test_close_goes_through_when_the_bill_cannot_be_corrected(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-10-16 10:00:00'));
+        config(['billing.bill_correction_campus_ids' => 'all']);
+        [$director, $course] = $this->fixture(['Paid' => 0, 'Charge' => 8000, 'Rate' => 1000, 'RemainingSessions' => 7, 'UsedSessions' => 1]);
+        foreach ([4000, 2000] as $total) {
+            DB::table('Invoice')->insert(['StudentID' => $course->StudentID, 'StudentClassID' => $course->ID, 'IssueDate' => '2026-10-01',
+                'TotalAmount' => $total, 'PaidAmount' => 0, 'Status' => 'unpaid', 'ScheduleModeAtIssue' => 'count']);
+        }
+
+        $this->lifecycle($director, $course, ['action' => 'pause', 'reason' => 'settled', 'forfeit_remaining' => true])->assertOk();
+        $this->assertSame(1, (int) $course->fresh()->Stop);
     }
 
     public function test_super_admin_cannot_reopen_a_waived_or_converted_close(): void
