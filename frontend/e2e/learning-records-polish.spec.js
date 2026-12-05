@@ -15,7 +15,11 @@ for (const role of ['director', 'teacher']) {
     const queue = page.locator('.lr-review-tabs');
     await expect(queue.getByRole('tab', { selected: true })).toHaveCount(1);
     const scan = new AxeBuilder({ page }).include('.lr-review-tabs').include('[data-guide="learning-header"]');
-    if (role === 'teacher') scan.include('.ts-today [role="status"]');
+    if (role === 'teacher') {
+      const scheduleStatus = '[data-guide="learning-teacher-schedule"] [role="status"]';
+      await expect(page.locator(scheduleStatus)).toHaveText('今日無排課');
+      scan.include(scheduleStatus);
+    }
     const { violations } = await scan.withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
     expect(violations.map(({ id, nodes }) => ({ id, targets: nodes.map(node => node.target) }))).toEqual([]);
   });
