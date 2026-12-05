@@ -22,7 +22,6 @@
         v-model="filters.campusId"
         class="tw:min-h-12 tw:w-full tw:rounded-md tw:border tw:border-input tw:bg-background tw:px-3 tw:text-[length:var(--tpl-text-body)] tw:text-foreground tw:outline-none tw:focus-visible:border-ring tw:focus-visible:ring-[3px] tw:focus-visible:ring-ring/50 tw:disabled:cursor-not-allowed tw:disabled:bg-secondary"
         :disabled="campusFilterLocked"
-        @change="load"
       >
         <option value="">{{ campusFilterLocked && activeCampusId != null ? getBranchName(activeCampusId) : '全部（限權限）' }}</option>
         <option v-for="b in allBranches" :key="b.id" :value="b.id">{{ b.name }}</option>
@@ -160,12 +159,16 @@ const submitting = ref(false);
 const resolveError = ref('');
 const resolveErrorId = ref(null);
 const submittingId = ref(null);
+let requestSequence = 0;
+let scopeEpoch = 0;
+let listScope = null;
 
 const activeCampusId = computed(() => {
   if (filters.value.campusId) return Number(filters.value.campusId);
   if (!isSuperAdmin.value && props.branchId != null && props.branchId !== '') return Number(props.branchId);
   return null;
 });
+const scopeKey = computed(() => JSON.stringify([props.branchId, props.userRole, activeCampusId.value]));
 
 // Presentation only. Table heads override the global `th` rule; row buttons are 48px tall.
 const headCell = 'tw:h-12 tw:px-4 tw:font-semibold tw:normal-case tw:text-tpl-secondary';
@@ -207,30 +210,38 @@ function formatDate(s) {
 }
 
 async function load() {
+  const sequence = ++requestSequence;
+  const scope = scopeKey.value;
+  const isCurrent = () => sequence === requestSequence && scope === scopeKey.value;
   loading.value = true;
   loadError.value = '';
   resolveErrorId.value = null;
   try {
     const data = await fetchBindingConflicts({ campusId: activeCampusId.value });
+    if (!isCurrent()) return;
     conflicts.value = Array.isArray(data?.conflicts) ? data.conflicts : [];
+    listScope = scope;
   } catch (e) {
+    if (!isCurrent()) return;
     conflicts.value = [];
+    listScope = null;
     loadError.value = (e?.status === 404 || e?.status === 500)
       ? `後端衝突 API 尚未上線（HTTP ${e.status}）。此頁依賴 W31 P2-2 端點，合併後即可使用。`
       : (e?.payload?.message || e?.message || '無法載入衝突清單');
   } finally {
-    loading.value = false;
+    if (isCurrent()) loading.value = false;
   }
 }
 
 function refresh() { load(); }
 
 function openResolveDialog(conflict, binding, event) {
+  if (loading.value || submitting.value || listScope !== scopeKey.value) return;
   const sides = bindingSides(conflict);
   const keep = binding || sides[0];
   if (!keep) return;
   resolveTrigger = event.currentTarget;
-  resolveTarget.value = { conflict, binding: keep };
+  resolveTarget.value = { conflict, binding: keep, scope: listScope };
   resolveError.value = '';
   resolveErrorId.value = null;
   resolveOpen.value = true;
@@ -252,22 +263,27 @@ async function onResolveOpenChange(open) {
 }
 async function confirmResolve() {
   // The target is kept after closing, so a click that lands during the close animation must not send again.
-  if (submitting.value || !resolveOpen.value || !resolveTarget.value) return;
+  const target = resolveTarget.value;
+  if (submitting.value || !resolveOpen.value || target?.scope !== scopeKey.value) return;
+  const epoch = scopeEpoch;
+  const isCurrent = () => epoch === scopeEpoch && target.scope === scopeKey.value;
   submitting.value = true;
-  submittingId.value = resolveTarget.value.conflict.id;
+  submittingId.value = target.conflict.id;
   resolveError.value = '';
   try {
     await resolveBindingConflict(
-      resolveTarget.value.conflict.id,
-      resolveTarget.value.binding.id,
+      target.conflict.id,
+      target.binding.id,
       isSuperAdmin.value ? 'keep' : 'delete',
     );
+    if (!isCurrent()) return;
     resolveOpen.value = false; // a close request is ignored while submitting (Codex P2 on #4891)
     await load(); // a delete may leave the conflict open, so re-read instead of dropping the row
   } catch (e) {
+    if (!isCurrent()) return;
     // The reason is shown on the student's row (role="alert"): inside the open dialog it would not be announced.
     resolveError.value = e?.payload?.message || e?.message || '解決衝突失敗，請稍後再試';
-    resolveErrorId.value = resolveTarget.value.conflict.id;
+    resolveErrorId.value = target.conflict.id;
     resolveOpen.value = false;
   } finally {
     submitting.value = false;
@@ -275,6 +291,10 @@ async function confirmResolve() {
   }
 }
 
-watch(() => props.branchId, () => load());
+watch(scopeKey, () => {
+  scopeEpoch++;
+  resolveOpen.value = false;
+  load();
+});
 onMounted(load);
 </script>

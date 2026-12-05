@@ -207,6 +207,53 @@ test.describe('Binding conflict review clarity browser verification', () => {
     expect(calls.reads[1]).toMatch(/^\/api\/v1\/bindings\/conflicts\?campus_id=\d+$/);
   });
 
+  test('a late campus response cannot replace the selected campus in portrait', async ({ page }) => {
+    const calls = await installMock(page);
+    await page.setViewportSize({ width: 402, height: 874 });
+    const firstRequested = Promise.withResolvers();
+    const releaseFirst = Promise.withResolvers();
+    await page.route(/\/api\/v1\/bindings\/conflicts\?campus_id=\d+$/, async route => {
+      const campus = new URL(route.request().url()).searchParams.get('campus_id');
+      if (campus === '1') {
+        firstRequested.resolve();
+        await releaseFirst.promise;
+      }
+      return route.fulfill({ json: { conflicts: campus === '1' ? [conflicts[0]] : [conflicts[1]] } });
+    });
+    await open(page);
+    const filter = page.getByRole('combobox', { name: '分校' });
+    const cards = page.locator('.bcrp-mobile-card');
+    await expect(cards).toHaveCount(2);
+    try {
+      await filter.selectOption('1');
+      await firstRequested.promise;
+      await filter.selectOption('2');
+      await expect(cards).toHaveCount(1);
+      await expect(cards).toContainText('測試學生乙');
+      const lateResponse = page.waitForResponse(response => new URL(response.url()).searchParams.get('campus_id') === '1');
+      releaseFirst.resolve();
+      await lateResponse;
+      await page.waitForLoadState('networkidle');
+      await expect(filter).toHaveValue('2');
+      await expect(cards).toContainText('測試學生乙');
+      await expect(cards).not.toContainText('測試學生甲');
+    } finally {
+      releaseFirst.resolve();
+    }
+    const action = cards.getByRole('button', { name: /保留此側/ }).first();
+    await action.click();
+    const dialog = page.getByRole('alertdialog', { name: '保留綁定並解除另一側' });
+    await expect(dialog).toContainText('測試學生乙');
+    // The shell can change the campus while the confirmation itself traps focus.
+    await page.locator('#bcrp-campus').evaluate(select => {
+      select.value = '1';
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await expect(dialog).toBeHidden();
+    await expect(cards).toContainText('測試學生甲');
+    expect(calls.writes).toEqual([]);
+  });
+
   test('the confirm starts on 取消, sends one request, and a refused request is announced on that student', async ({ page }) => {
     const state = { resolve: 'refuse' };
     const calls = await installMock(page, state);
