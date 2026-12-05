@@ -8,11 +8,12 @@ updates:
     summary: 選擇月份後會更新目前分校的薪資資料，可再輸入老師姓名查找。
     items:
       - category: improved
-        text: 應付薪資、總教學時數、老師數與平均時薪依使用者字級顯示。
-      - category: improved
-        text: 頁首可直接匯出目前分校及月份的 CSV。
+        text: 四項薪資摘要依使用者字級顯示，頁首可匯出目前分校及月份的 CSV。
       - category: improved
         text: 鎖帳狀態、點名異常與未點名堂次可在手機直向閱讀。
+      - category: improved
+        text: 逐堂明細可直向查看科目、課型、時薪及併堂加給，也可直接翻頁。
     source_refs:
       - "changelog:2026-12-05:parttime-payroll-header-portrait"
       - "changelog:2026-12-05:parttime-payroll-status-portrait"
+      - "changelog:2026-12-05:parttime-payroll-sessions-portrait"
