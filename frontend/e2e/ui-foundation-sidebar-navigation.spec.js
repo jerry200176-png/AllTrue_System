@@ -132,7 +132,16 @@ for (const { width, height } of [
       await expect(actions).toHaveCount(2);
       const cardActions = cards.getByRole('button');
       await expect(cardActions).toHaveCount(12);
-      for (const control of [search, subject, ...await actions.all(), ...await cardActions.all()]) {
+      const insights = main.locator('.teachers-insights-disclosure');
+      const disclosure = insights.locator('summary');
+      await disclosure.click();
+      const quickFilters = insights.getByRole('group', { name: '快速篩選老師（可多選）' });
+      const chips = quickFilters.getByRole('button');
+      await expect(chips).toHaveText(['歐陽子晴', '王育軒']);
+      const stats = insights.locator('[data-slot="stat-item"]');
+      await expect(stats).toHaveCount(3);
+      expect(await insights.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+      for (const control of [search, subject, disclosure, ...await actions.all(), ...await chips.all(), ...await cardActions.all()]) {
         const bounds = await control.boundingBox();
         expect(bounds?.width).toBeGreaterThanOrEqual(44);
         expect(bounds?.height).toBeGreaterThanOrEqual(44);
