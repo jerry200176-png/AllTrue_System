@@ -56,14 +56,17 @@
       >
         <!-- 篩選 -->
         <div class="pf-filter-row">
-          <select v-model="pfCategoryFilter" class="pf-select">
-            <option value="">全部類型</option>
-            <option value="teaching">老師教學</option>
-            <option value="schedule">課程安排</option>
-            <option value="system">系統功能</option>
-            <option value="other">其他建議</option>
-          </select>
-          <span class="pf-total">共 {{ pfTotal }} 筆</span>
+          <div class="report-field tw:flex-1">
+            <label for="parent-feedback-category" class="tw:text-tpl-caption tw:font-semibold tw:text-tpl-secondary">回饋類型</label>
+            <select id="parent-feedback-category" v-model="pfCategoryFilter" :class="reportFieldControl">
+              <option value="">全部類型</option>
+              <option value="teaching">老師教學</option>
+              <option value="schedule">課程安排</option>
+              <option value="system">系統功能</option>
+              <option value="other">其他建議</option>
+            </select>
+          </div>
+          <span class="tw:self-end tw:pb-3 tw:text-tpl-caption tw:text-tpl-secondary">共 {{ pfTotal }} 筆</span>
         </div>
 
         <!-- Loading -->
@@ -83,11 +86,11 @@
             class="pf-item" :class="{ unread: !fb.is_read }">
             <div class="pf-item-head">
               <div class="pf-item-meta">
-                <span class="pf-student">{{ fb.student_name }}</span>
-                <span class="pf-category pf-cat-{{ fb.category }}">{{ pfCategoryLabel(fb.category) }}</span>
-                <span v-if="!fb.is_read" class="pf-new-dot">NEW</span>
+                <span class="tw:max-w-full tw:font-semibold tw:[overflow-wrap:anywhere]">{{ fb.student_name }}</span>
+                <StatusBadge class="tw:max-w-full tw:whitespace-normal tw:[overflow-wrap:anywhere]">{{ pfCategoryLabel(fb.category) }}</StatusBadge>
+                <StatusBadge v-if="!fb.is_read" tone="warning">未讀</StatusBadge>
               </div>
-              <div class="pf-item-time">{{ fb.created_at?.substring(0, 16).replace('T', ' ') }}</div>
+              <time :datetime="fb.created_at" class="tw:text-tpl-caption tw:text-tpl-secondary">{{ fb.created_at?.substring(0, 16).replace('T', ' ') }}</time>
             </div>
             <!-- 星評 -->
             <div v-if="fb.rating" class="pf-stars">
@@ -95,14 +98,11 @@
                 :style="{ color: n <= fb.rating ? 'var(--ds-warning)' : 'var(--ds-canvas-soft)' }">star</span>
             </div>
             <!-- 內容 -->
-            <div class="pf-content">{{ fb.content }}</div>
+            <p class="tw:m-0 tw:whitespace-pre-wrap tw:text-tpl-body tw:[overflow-wrap:anywhere]">{{ fb.content }}</p>
             <!-- 動作 -->
             <div class="pf-actions">
-              <AtButton v-if="!fb.is_read" shape="rect" size="md" variant="ghost" icon="done_all" @click="markRead(fb)">標記已讀</AtButton>
-              <span v-else class="pf-read-label">
-                <span class="material-symbols-outlined">check_circle</span>
-                已處理
-              </span>
+              <Button v-if="!fb.is_read" type="button" variant="outline" :class="control.row" @click="markRead(fb)">標記已讀</Button>
+              <StatusBadge v-else tone="success">已處理</StatusBadge>
             </div>
           </div>
         </div>
@@ -1273,11 +1273,6 @@ function formatDate(iso) {
 /* ═══ 家長回饋 Admin 列表 ═══ */
 .pf-admin-card { padding: 16px; }
 .pf-filter-row { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; flex-wrap: wrap; }
-.pf-select {
-  border: 1px solid var(--ds-canvas-soft); border-radius: 8px; padding: 7px 12px;
-  font-size: 0.88em; outline: none; background: var(--ds-canvas); min-height: 44px;
-}
-.pf-total { font-size: 0.82em; color: var(--ds-ink-mute); margin-left: auto; }
 .pf-loading { display: flex; align-items: center; gap: 8px; color: var(--ds-ink-mute); padding: 20px 0; }
 .pf-empty { text-align: center; padding: 32px 16px; color: var(--ds-ink-mute); }
 .pf-empty .material-symbols-outlined { font-size: 40px; display: block; margin: 0 auto 8px; }
@@ -1287,22 +1282,11 @@ function formatDate(iso) {
   transition: box-shadow .15s;
 }
 .pf-item.unread { border-color: var(--ds-ink-mute); background: var(--ds-canvas-soft); }
-.pf-item-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
-.pf-item-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.pf-student { font-weight: 700; color: var(--ds-ink); font-size: 0.9em; }
-.pf-category {
-  padding: 2px 10px; border-radius: 10px; font-size: 0.76em; font-weight: 600;
-  background: var(--ds-canvas-soft); color: var(--ds-ink-mute);
-}
-.pf-new-dot {
-  background: var(--ds-danger); color: var(--ds-canvas); padding: 1px 7px; border-radius: 8px;
-  font-size: 0.7em; font-weight: 700;
-}
-.pf-item-time { font-size: 0.75em; color: var(--ds-ink-mute); white-space: nowrap; flex-shrink: 0; }
+.pf-item-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.pf-item-meta { display: flex; min-width: 0; align-items: center; gap: 8px; flex-wrap: wrap; }
 .pf-stars { display: flex; gap: 2px; margin-bottom: 6px; }
 .pf-star { font-size: 16px; }
-.pf-content { font-size: 0.9em; color: var(--ds-ink); line-height: 1.6; margin-bottom: 10px; }
-.pf-actions { display: flex; align-items: center; }
+.pf-actions { display: flex; align-items: center; margin-top: 10px; }
 .pf-btn-read {
   display: flex; align-items: center; gap: 5px;
   background: var(--ds-canvas-soft); color: var(--ds-ink-mute); border: none; border-radius: 8px;
@@ -1311,8 +1295,6 @@ function formatDate(iso) {
 }
 .pf-btn-read:hover { background: var(--ds-canvas-soft); }
 .pf-btn-read .material-symbols-outlined { font-size: 16px; }
-.pf-read-label { display: flex; align-items: center; gap: 5px; color: var(--ds-success); font-size: 0.82em; font-weight: 600; }
-.pf-read-label .material-symbols-outlined { font-size: 16px; }
 .pf-pagination { display: flex; align-items: center; justify-content: center; gap: 12px; margin-top: 14px; }
 .pf-page-btn {
   border: 1px solid var(--ds-canvas-soft); background: var(--ds-canvas); border-radius: 6px;

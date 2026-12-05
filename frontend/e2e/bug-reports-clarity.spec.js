@@ -249,6 +249,49 @@ test.describe('Bug reports clarity browser verification', () => {
       expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
     });
 
+    test(`long parent feedback stays readable with a named filter on ${model}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
+      await installMock(page);
+      const content = '上課資訊 ' + 'feedbackreference'.repeat(20);
+      const row = {
+        id: 12, student_name: '合成學生', category: 'schedule', is_read: false,
+        created_at: '2026-12-05T09:00:00Z', content,
+      };
+      await page.route('**/api/v1/parent-feedback/unread-count*', route => route.fulfill({ json: { count: 1 } }));
+      await page.route('**/api/v1/parent-feedback?**', route => route.fulfill({
+        json: { data: [row], total: 1, current_page: 1, last_page: 1 },
+      }));
+      await page.route('**/api/v1/parent-feedback/12/mark-read', route => {
+        expect(route.request().method()).toBe('POST');
+        return route.fulfill({ json: { ok: true } });
+      });
+
+      await page.goto('/bug-reports-pilot-mount.html?mode=admin');
+      await page.getByRole('tab', { name: /^家長回饋/ }).click();
+      const panel = page.getByRole('tabpanel', { name: /^家長回饋/ });
+      const message = panel.getByText(content, { exact: true });
+      await expect(message).toBeVisible();
+      expect(await panel.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
+      await expect(message).toHaveCSS('font-size', '19px');
+      const category = panel.getByRole('combobox', { name: '回饋類型' });
+      const filtered = page.waitForRequest(request => new URL(request.url()).searchParams.get('category') === 'schedule');
+      await category.selectOption('schedule');
+      await filtered;
+      await expect(message).toBeVisible();
+      await expect(panel.getByText('未讀', { exact: true })).toBeVisible();
+      const markRead = panel.getByRole('button', { name: '標記已讀' });
+      for (const action of [category, markRead]) {
+        const box = await action.boundingBox();
+        expect(box.width).toBeGreaterThanOrEqual(44);
+        expect(box.height).toBeGreaterThanOrEqual(44);
+        expect(box.x).toBeGreaterThanOrEqual(0);
+        expect(box.x + box.width).toBeLessThanOrEqual(width);
+      }
+      await markRead.press('Enter');
+      await expect(panel.getByText('已處理', { exact: true })).toBeVisible();
+    });
+
     test(`advanced report filters keep their labels and focus on ${model}`, async ({ page }) => {
       await page.setViewportSize({ width, height });
       await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
