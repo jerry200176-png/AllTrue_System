@@ -36,8 +36,29 @@ describe('ParentBillingTab: a parent reads what is left to pay (parent report 20
     const paymentAlerts = [{ class_id: 12, subject: '國文', remaining_sessions: 4, paid: false }];
     const w = mount(ParentBillingTab, { props: { paymentAlerts, invoices: [], courses: [], due: pickAmountDue([], paymentAlerts) } });
     expect(w.text()).toContain('有課程要繳費');
-    expect(w.find('[data-testid="parent-billing-waiting"]').text()).toContain('國文');
+    expect(w.find('[data-testid="parent-billing-courses"]').text()).toContain('國文');
     expect(w.text()).not.toContain('$');
+  });
+
+  it('never says a course has no bill: a used-up course whose bill is not sent, and a shared bill that names every subject (#5938 review)', () => {
+    const shared = [{ id: 5, StudentClassID: 20, IssueDate: '2026-12-01', TotalAmount: 6000, Status: 'unpaid', payments: [],
+      items: [{ StudentClassID: 20 }, { StudentClassID: 21 }] }];
+    const paymentAlerts = [
+      { class_id: 21, subject: '數學', remaining_sessions: 3, paid: false },
+      { class_id: 30, subject: '英文', remaining_sessions: 0, paid: false },
+    ];
+    const w = mount(ParentBillingTab, { props: { paymentAlerts, invoices: shared, courses: [{ id: 20, subject: '國文' }, { id: 21, subject: '數學' }],
+      due: pickAmountDue(shared, paymentAlerts) } });
+    expect(w.text()).not.toContain('還沒開帳單');
+    expect(w.find('[data-testid="parent-billing-courses"]').text()).toBe('要繳費的課程：數學、英文');
+    expect(w.find('[data-testid="parent-bill-row"]').text()).toContain('國文、數學');
+  });
+
+  it('shows 確認中 with no amount on a stored-paid bill whose payments fall short', () => {
+    const short = [{ id: 7, StudentClassID: 10, IssueDate: '2026-12-01', TotalAmount: 5000, Status: 'paid', payments: [{ Amount: 3000, Method: 'cash' }] }];
+    const row = mount(ParentBillingTab, { props: { invoices: short, courses, due: pickAmountDue(short, []) } }).find('[data-testid="parent-bill-row"]');
+    expect(row.text()).toContain('確認中');
+    expect(row.text()).not.toContain('還要繳');
   });
 
   it('shows a calm state when nothing is owed', () => {

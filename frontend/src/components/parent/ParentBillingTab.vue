@@ -28,21 +28,25 @@ const subjects = computed(() => {
   return map;
 });
 
+// A shared bill files its lines under several courses: name every subject on it, not only the header course.
+const billSubject = (inv) => {
+  const ids = [inv.StudentClassID ?? inv.student_class_id, ...(inv.items || []).map((it) => it?.StudentClassID)].map(Number).filter(Boolean);
+  const names = [...new Set(ids.map((id) => subjects.value.get(id)).filter(Boolean))];
+  return names.length ? names.join('、') : '課程';
+};
+
 const bills = computed(() => props.invoices.map((inv) => ({
   id: inv.id,
-  subject: subjects.value.get(Number(inv.StudentClassID ?? inv.student_class_id)) || '課程',
+  subject: billSubject(inv),
   date: String(inv.IssueDate || inv.issue_date || '').slice(0, 10),
   campus: inv.campus_name || '',
   confirmed: !!inv.reconciled_at,
   ...invoiceMoney(inv),
 })));
 
-// Courses that still need paying but have no open bill yet: named, with no invented amount.
-const waitingForBill = computed(() => {
-  const open = new Set(props.invoices.filter((inv) => invoiceMoney(inv).status !== 'paid')
-    .map((inv) => Number(inv.StudentClassID ?? inv.student_class_id)));
-  return props.paymentAlerts.filter((a) => !open.has(Number(a.class_id))).map((a) => a.subject || '課程');
-});
+// The courses the school asks to be paid, named plainly. Not "no bill yet": a used-up or shared-bill course may
+// have its bill outside this list (#5938 review), so the line never claims anything about bills.
+const toPay = computed(() => [...new Set(props.paymentAlerts.map((a) => a.subject || '課程'))]);
 
 const toneOf = { paid: 'success', partial: 'warning', unpaid: 'warning', review_required: 'neutral' };
 </script>
@@ -65,8 +69,8 @@ const toneOf = { paid: 'success', partial: 'warning', unpaid: 'warning', review_
           <CheckCircle2 class="tw:size-6 tw:shrink-0 tw:text-[var(--ds-success)]" aria-hidden="true" />
           <p class="tw:m-0 tw:text-tpl-list tw:font-bold tw:text-foreground">目前不用繳費</p>
         </div>
-        <p v-if="waitingForBill.length" class="tw:m-0 tw:mt-2 tw:text-tpl-caption tw:text-tpl-secondary" data-testid="parent-billing-waiting">
-          還沒開帳單的課程：{{ waitingForBill.join('、') }}
+        <p v-if="toPay.length" class="tw:m-0 tw:mt-2 tw:text-tpl-caption tw:text-tpl-secondary" data-testid="parent-billing-courses">
+          要繳費的課程：{{ toPay.join('、') }}
         </p>
         <p v-if="due" class="tw:m-0 tw:mt-2 tw:border-t tw:border-border tw:pt-3 tw:text-tpl-caption tw:text-tpl-secondary">
           如需繳費，請聯絡補習班。

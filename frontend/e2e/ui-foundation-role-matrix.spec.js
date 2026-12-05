@@ -66,7 +66,7 @@ test('parent portal: mobile home exposes announcements and billing status', asyn
 
   await page.locator('.pp-tab').filter({ hasText: '繳費' }).click();
   await expect(page.getByText('有課程要繳費', { exact: true })).toBeVisible();
-  await expect(page.getByTestId('parent-billing-waiting')).toContainText('數學');
+  await expect(page.getByTestId('parent-billing-courses')).toContainText('數學');
 
   const layout = await page.evaluate(() => ({
     scrollWidth: document.documentElement.scrollWidth,
