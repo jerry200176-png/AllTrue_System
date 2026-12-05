@@ -56,8 +56,19 @@ test.describe('Part-time payroll clarity browser verification', () => {
   test('exposes loading, empty, error recovery, sort, and keyboard expansion', async ({ page }) => {
     await installParttimePayrollMock(page);
     await page.setViewportSize({ width: 390, height: 844 });
+    let releaseLoading;
+    const loadingHeld = new Promise(resolve => { releaseLoading = resolve; });
+    await page.route('**/api/v1/finance/parttime-payroll?**', async route => {
+      await loadingHeld;
+      await route.fulfill({ json: { summary, teachers: [teacher] } });
+    }, { times: 1 });
     await page.goto('/parttime-payroll-pilot-mount.html?mode=loading');
-    await expect(page.getByRole('status', { name: '正在載入兼職薪資' })).toBeVisible();
+    try {
+      await expect(page.getByRole('status', { name: '正在載入兼職薪資' })).toBeVisible();
+    } finally {
+      releaseLoading();
+    }
+    await expect(page.locator('.teacher-row:visible')).toBeVisible();
     await page.goto('/parttime-payroll-pilot-mount.html?mode=empty');
     await expect(page.getByText('本月無授課紀錄', { exact: true })).toBeVisible();
     await page.goto('/parttime-payroll-pilot-mount.html?mode=error');
@@ -170,6 +181,53 @@ test.describe('Part-time payroll clarity browser verification', () => {
       await expect(totals.getByText('NT$ 66,666')).toBeVisible();
       await expect(page.locator('.teacher-row:visible')).toContainText('王老師');
       await expect(page.getByRole('alert')).toHaveCount(0);
+    });
+
+    test(`keeps session details for the selected payroll month @${viewport.width}`, async ({ page }) => {
+      await installParttimePayrollMock(page);
+      await page.clock.setFixedTime(new Date('2026-09-15T05:00:00Z'));
+      await page.setViewportSize({ width: viewport.width, height: viewport.height });
+      let releaseMay;
+      const mayHeld = new Promise(resolve => { releaseMay = resolve; });
+      const sessionUrl = url => url.pathname.endsWith('/701/sessions');
+      await page.route('**/api/v1/finance/parttime-payroll/701/sessions?**', async route => {
+        const request = route.request();
+        const url = new URL(request.url());
+        expect(request.method()).toBe('GET');
+        expect(url.searchParams.get('branch_id')).toBe('1');
+        const month = url.searchParams.get('month');
+        const isMay = month === '2026-05';
+        if (isMay) {
+          await mayHeld;
+          if (viewport.width === 402) return route.fulfill({ status: 503, json: { error: '舊月份無法載入' } });
+        }
+        return route.fulfill({ json: {
+          sessions: [{ ...sessions.sessions[0], session_date: `${month}-10`, student_name: isMay ? '五月學生' : '六月學生' }],
+          teacher: { ...sessions.teacher, total_salary: isMay ? 5500 : 6600 },
+          meta: { current_page: 1, last_page: isMay ? 2 : 3 },
+        } });
+      });
+      await page.goto('/parttime-payroll-pilot-mount.html');
+      const month = page.getByLabel('月份');
+      const row = page.getByRole('button', { name: /王老師/ });
+      const detail = page.locator('#payroll-sessions-701');
+      const isMaySession = url => sessionUrl(url) && url.searchParams.get('month') === '2026-05';
+      await month.fill('2026-05');
+      const mayRequest = page.waitForRequest(request => isMaySession(new URL(request.url())));
+      await row.click();
+      await mayRequest;
+      await month.fill('2026-06');
+      await row.click();
+      await expect(detail.getByText('六月學生', { exact: true })).toBeVisible();
+      const mayResponse = page.waitForResponse(response => isMaySession(new URL(response.url())));
+      releaseMay();
+      await mayResponse;
+      await page.waitForLoadState('networkidle');
+      await expect(month).toHaveValue('2026-06');
+      await expect(detail.getByText('六月學生', { exact: true })).toBeVisible();
+      await expect(detail.getByText('五月學生', { exact: true })).toHaveCount(0);
+      await expect(detail.getByText('NT$ 6,600', { exact: true })).toBeVisible();
+      await expect(detail.getByText('1 / 3', { exact: true })).toBeVisible();
     });
   }
 });

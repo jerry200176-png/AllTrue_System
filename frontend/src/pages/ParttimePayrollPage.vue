@@ -548,6 +548,7 @@ const reopenReason = ref('');
 const reopening = ref(false);
 
 let summaryRequestSerial = 0;
+let sessionRequestSerial = 0;
 let debounceTimer = null;
 function debouncedLoad() {
   clearTimeout(debounceTimer);
@@ -558,7 +559,7 @@ async function loadData() {
   const serial = ++summaryRequestSerial;
   loading.value = true;
   error.value = false;
-  expandedId.value = null;
+  closeSessionDetails();
   try {
     const data = await fetchPayrollSummary({
       month: selectedMonth.value,
@@ -578,9 +579,15 @@ async function loadData() {
   }
 }
 
+function closeSessionDetails() {
+  sessionRequestSerial += 1;
+  expandedId.value = null;
+  sessionsLoading.value = false;
+}
+
 async function toggleExpand(teacherId) {
   if (expandedId.value === teacherId) {
-    expandedId.value = null;
+    closeSessionDetails();
     return;
   }
   expandedId.value = teacherId;
@@ -588,6 +595,7 @@ async function toggleExpand(teacherId) {
 }
 
 async function loadSessions(teacherId, page = 1) {
+  const serial = ++sessionRequestSerial;
   sessionsLoading.value = true;
   try {
     const data = await fetchTeacherSessions({
@@ -596,14 +604,16 @@ async function loadSessions(teacherId, page = 1) {
       branchId: props.branchId,
       page,
     });
+    if (serial !== sessionRequestSerial) return;
     sessions.value = data.sessions || [];
     sessionTeacher.value = data.teacher || {};
     sessionMeta.value = data.meta || {};
   } catch (e) {
+    if (serial !== sessionRequestSerial) return;
     console.error('Sessions load error:', e);
     sessions.value = [];
   } finally {
-    sessionsLoading.value = false;
+    if (serial === sessionRequestSerial) sessionsLoading.value = false;
   }
 }
 
