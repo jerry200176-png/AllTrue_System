@@ -1778,8 +1778,8 @@ const schedulerTeachers = computed(() => (
     name: t?.username || t?.name || t?.Name || `#${t?.id ?? ''}`,
   })).filter((t) => Number.isFinite(t.id) && t.id > 0)
 ));
-const defaultCourseFilters = { name: '', student_id: 0, class_type: '', teacher_name: '', teacher_id: '', course_status: '' };
-const filters = ref({ ...defaultCourseFilters });
+const filters = ref({ name: '', class_type: '', teacher_name: '', teacher_id: '', course_status: '' });
+const trustStudentId = ref(0);
 const pagination = ref({ page: 1, lastPage: 1, total: 0, perPage: 50 });
 const creationSuccessBanner = ref(null);
 let creationBannerTimer = null;
@@ -1848,8 +1848,9 @@ watch(focusedStudentKey, syncScrollLock);
 // An explicit jump (student, teacher, dashboard drill-down) replaces the kept-alive page's old filters and focus,
 // as a fresh mount did; ordinary page switches keep them (Codex P2s on #4894).
 function applyExplicitNav(patch) {
-  filters.value = { ...defaultCourseFilters, ...patch };
+  filters.value = { name: '', class_type: '', teacher_name: '', teacher_id: '', course_status: '', ...patch };
   focusedStudentKey.value = null;
+  trustStudentId.value = 0;
 }
 const visibleGroups = computed(() =>
   focusedStudentKey.value
@@ -4604,18 +4605,19 @@ const coursesBySubject = computed(() => {
 });
 
 const hasActiveCourseFilters = computed(() => (
-  Boolean(filters.value.student_id) || ['name', 'class_type', 'teacher_name', 'teacher_id', 'course_status']
+  Boolean(trustStudentId.value) || ['name', 'class_type', 'teacher_name', 'teacher_id', 'course_status']
     .some((key) => String(filters.value[key] ?? '').trim() !== '')
 ));
 const activeCourseFilterLabels = computed(() => [
-  (filters.value.name || filters.value.student_id) && `學生：${filters.value.name || '已指定'}`,
+  (filters.value.name || trustStudentId.value) && `學生：${filters.value.name || '已指定'}`,
   filters.value.class_type && `類型：${classTypeLabel(filters.value.class_type)}`,
   (filters.value.teacher_name || filters.value.teacher_id) && `老師：${filters.value.teacher_name || '已指定'}`,
   filters.value.course_status && `狀態：${filters.value.course_status === 'active' ? '進行中' : '已暫停'}`,
 ].filter(Boolean));
 
 function clearCourseFilters() {
-  filters.value = { ...defaultCourseFilters };
+  filters.value = { name: '', class_type: '', teacher_name: '', teacher_id: '', course_status: '' };
+  trustStudentId.value = 0;
   loadCourses(1);
 }
 
@@ -4775,8 +4777,8 @@ const loadCourses = async (page = 1) => {
   if (!quiet) coursesLoading.value = true;
   // Cleared only once this request wins, so a failed/superseded load keeps them (Codex r4289665973).
   const sessionCaches = [completedSessionDatesByCourse, sessionsByCourse];
-  const trustStudentId = filters.value.student_id;
-  const listKey = JSON.stringify([props.branchId, page, filters.value, pendingConvertTrialId.value, pendingManualSessionId.value, pendingLessonsCourseId.value, convertTrialStudentId.value]);
+  const selectedTrustStudentId = trustStudentId.value;
+  const listKey = JSON.stringify([props.branchId, page, filters.value, selectedTrustStudentId, pendingConvertTrialId.value, pendingManualSessionId.value, pendingLessonsCourseId.value, convertTrialStudentId.value]);
   try {
     const { data: { session: sess } } = await supabase.auth.getSession();
     let token = sess?.access_token;
@@ -4799,8 +4801,8 @@ const loadCourses = async (page = 1) => {
       if (!pinnedHandoff && filters.value.teacher_id) params.set('teacher_id', String(filters.value.teacher_id));
       if (!pinnedHandoff && filters.value.teacher_name?.trim()) params.set('teacher_name', filters.value.teacher_name.trim());
       if (!pinnedHandoff && filters.value.course_status) params.set('status', filters.value.course_status);
-      if (!pinnedHandoff && !trustStudentId && filters.value.name) params.set('name', filters.value.name);
-      if (trustStudentId) params.set('student_id', String(trustStudentId));
+      if (!pinnedHandoff && !selectedTrustStudentId && filters.value.name) params.set('name', filters.value.name);
+      if (selectedTrustStudentId) params.set('student_id', String(selectedTrustStudentId));
       // convert-trial deep link: pin the target student so same-name/pagination can't hide the course.
       if ((pendingConvertTrialId.value || pendingManualSessionId.value || pendingLessonsCourseId.value) && convertTrialStudentId.value) params.set('student_id', String(convertTrialStudentId.value));
       if (pendingLessonsCourseId.value) {
@@ -4862,7 +4864,7 @@ const loadCourses = async (page = 1) => {
 
   if (filters.value.class_type) query = query.eq('class_type', filters.value.class_type);
   if (filters.value.teacher_id) query = query.eq('teacher_id', Number(filters.value.teacher_id));
-  if (trustStudentId) query = query.eq('student_id', trustStudentId);
+  if (selectedTrustStudentId) query = query.eq('student_id', selectedTrustStudentId);
   const { data, error: fallbackError } = await query;
   const fallbackRows = fallbackListRows({ data, error: fallbackError });
   if (fallbackRows === null) {
@@ -4896,7 +4898,7 @@ const loadCourses = async (page = 1) => {
     const id = String(filters.value.teacher_id);
     result = result.filter(c => String(c.teacher_id ?? c.TeacherID ?? '') === id);
   }
-  if (!trustStudentId && filters.value.name) {
+  if (!selectedTrustStudentId && filters.value.name) {
     const q = filters.value.name.toLowerCase();
     const courseNumber = courseNumberFromSearch(filters.value.name); // 「課程 004635」 typed in the search box
     result = result.filter(c => c.student_name.toLowerCase().includes(q) || (courseNumber !== null && Number(c.id) === courseNumber));
@@ -5247,7 +5249,7 @@ const debouncedLoad = () => {
   _debouncedTimer = setTimeout(() => loadCourses(1), 300);
 };
 const onStudentSearch = () => {
-  filters.value.student_id = 0;
+  trustStudentId.value = 0;
   debouncedLoad();
 };
 const goToPage = (p) => {
@@ -5959,7 +5961,7 @@ const submitBackfill = async () => {
 };
 
 watch(() => props.branchId, () => {
-  if (filters.value.student_id) applyExplicitNav({ ...filters.value, name: '', student_id: 0 });
+  if (trustStudentId.value) applyExplicitNav({ ...filters.value, name: '' });
   courseListBranchId = null;
   loadCourses();
   loadStudents();
@@ -6086,11 +6088,12 @@ function consumeTrustFocus() {
     const focus = JSON.parse(raw);
     const ageMs = Date.now() - Number(focus?.at || 0);
     if (!(ageMs >= 0 && ageMs < 5 * 60 * 1000)) return false;
-    const name = String(focus.student_name || '').slice(0, 40);
     const id = Number(focus.student_id);
     const studentId = Number.isSafeInteger(id) && id > 0 ? id : 0;
-    if (!name && !studentId && focus.clear_filters !== true) return false;
-    applyExplicitNav({ name, student_id: studentId });
+    if (!focus.student_name && !studentId && focus.clear_filters !== true) return false;
+    if (focus.student_name) applyExplicitNav({ name: String(focus.student_name).slice(0, 40) });
+    else applyExplicitNav({});
+    trustStudentId.value = studentId;
     courses.value = [];
     courseListBranchId = null;
     return true;
