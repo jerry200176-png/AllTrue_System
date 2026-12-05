@@ -12,7 +12,7 @@ beforeAll(() => {
   globalThis.ResizeObserver ||= class { observe() {} unobserve() {} disconnect() {} };
 });
 
-// Shape of the metrics endpoint read by the page.
+// Optional dashboard details supported by the page.
 const metrics = () => ({
   overall: { bound_count: 82, student_total: 100 },
   weekly_summary: { bound: 7, unbound: 2, net: 5 },
@@ -66,7 +66,7 @@ beforeEach(() => {
   fetchMock = vi.fn(async () => json(body));
   vi.stubGlobal('fetch', fetchMock);
 });
-afterEach(() => { wrapper?.unmount(); wrapper = null; vi.unstubAllGlobals(); localStorage.clear(); sessionStorage.clear(); window.location.hash = ''; });
+afterEach(() => { wrapper?.unmount(); wrapper = null; vi.unstubAllGlobals(); localStorage.clear(); });
 
 describe('BindingHealthDashboard on the template', () => {
   it('reads the metrics of the shell branch once; the title is the only h2 and no main is added', async () => {
@@ -120,6 +120,29 @@ describe('BindingHealthDashboard on the template', () => {
     expect(cards()).toEqual(['本週新增綁定 0 週綁定數', '本週解除綁定 — 週解除數', '本週淨增 —', '全校綁定率 — 已綁定/活躍學生']);
   });
 
+  it('keeps the current campus metrics when a previous campus responds late', async () => {
+    body = { total_bindings: 19 };
+    const w = await mountPage({ branchId: 1 });
+    const summary = () => w.get('[aria-labelledby="bhd-binding-summary"]');
+    expect(summary().text()).toContain('19');
+
+    let release;
+    fetchMock.mockImplementationOnce(() => new Promise((resolve) => { release = resolve; }));
+    await w.setProps({ branchId: 2 });
+    expect(w.find('[data-testid="binding-health-updated"]').exists()).toBe(false);
+
+    body = { total_bindings: 37 };
+    await w.setProps({ branchId: 3 });
+    await tick();
+    expect(summary().text()).toContain('37');
+    expect(calls()).toEqual([1, 2, 3].map((id) => ['GET', `/api/v1/bindings/metrics?campus_id=${id}`]));
+
+    release(json({ total_bindings: 25 }));
+    await tick();
+    expect(summary().text()).toContain('37');
+    expect(summary().text()).not.toContain('25');
+  });
+
   it('names the ring and every campus bar; a missing or out-of-range rate stays inside 0–100', async () => {
     const w = await mountPage();
     const ring = w.find('.bhd-ring-wrap svg[role="img"]');
@@ -168,8 +191,7 @@ describe('BindingHealthDashboard on the template', () => {
     expect(rows.map(words)).toEqual(['測試學生甲 測試分校甲 查看', '測試學生乙 #2 查看']);
     expect(rows.map((li) => li.find('button').attributes('aria-label'))).toEqual(['查看：測試學生甲', '查看：測試學生乙']);
     await rows[1].find('button').trigger('click');
-    expect(window.location.hash).toBe('#/students');
-    expect(JSON.parse(sessionStorage.getItem('alltrue_binding_student_focus'))).toEqual({ studentId: 12, studentName: '測試學生乙' });
+    expect(w.emitted('navigate')).toEqual([[{ target: 'students', studentId: 12 }]]);
     expect(calls()).toHaveLength(1);
   });
 
@@ -218,7 +240,7 @@ describe('BindingHealthDashboard on the template', () => {
       fetchMock.mockImplementationOnce(async () => json({ message: 'x' }, status));
       await button(w, '重試').trigger('click');
       await tick();
-      expect(w.find('[role="alert"]').text()).toContain(`後端健康度 API 尚未上線（HTTP ${status}）。此頁依賴 W31 P3-1 端點，合併後即可使用。`);
+      expect(w.find('[role="alert"]').text()).toContain('請稍後重試，以取得最新綁定統計。');
     }
     fetchMock.mockImplementationOnce(async () => { throw new Error(''); });
     await button(w, '重試').trigger('click');

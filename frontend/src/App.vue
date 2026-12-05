@@ -608,7 +608,7 @@
         <BindingConflictReviewPage :branch-id="currentBranch" :user-role="role" />
       </main>
       <AnnouncementsPage v-if="!isPasswordChangeLocked && directorBranchReady && active === 'announcements'" :user-role="role" />
-      <BindingHealthDashboard v-if="!isPasswordChangeLocked && directorBranchReady && active === 'binding-health'" :branch-id="currentBranch" :user-role="role" />
+      <BindingHealthDashboard v-if="!isPasswordChangeLocked && directorBranchReady && active === 'binding-health'" :branch-id="currentBranch" :user-role="role" @navigate="onNavigateFromNotifications" />
       <DirectorAccountsPage v-if="!isPasswordChangeLocked && role === 'super_admin' && active === 'director-accounts'" :token="session?.access_token ?? ''" />
       <BranchManagementPage v-if="!isPasswordChangeLocked && role === 'super_admin' && active === 'branch-management'" :token="session?.access_token ?? ''" />
       <BranchHealthBoard v-if="!isPasswordChangeLocked && role === 'super_admin' && active === 'branch-health-board'" :token="session?.access_token ?? ''" />

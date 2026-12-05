@@ -101,7 +101,7 @@ export async function resolveBindingConflict(conflictId, bindingId, action = 'ke
 /* ── P3-1：綁定健康度監控 ─────────────────────────────────────── */
 
 /**
- * 綁定健康度聚合指標（全校 + 各分校 + 趨勢 + 未綁定活躍 + 異常事件 + 每週摘要）。
+ * 查詢權限範圍內的綁定筆數、跨分校衝突與近期嘗試結果。
  * @returns {Promise<object>}
  */
 export async function fetchBindingMetrics({ campusId } = {}) {
