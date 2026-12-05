@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-12-05-announcement-edit-portrait
+    published_at: "2026-12-05"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 手機編輯公告會帶到表單
+    summary: 點選編輯會捲到公告標題，取消後回到原來的公告。
+    items:
+      - category: improved
+        text: 停用或重新啟用遇到錯誤時，可留在同一則公告重試。
+    source_refs:
+      - "changelog:2026-12-05:announcement-edit-portrait"

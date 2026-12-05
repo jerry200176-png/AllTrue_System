@@ -2,7 +2,7 @@
   <PageShell data-testid="announcements-page">
     <PageHeader title="公告" context="發給家長看的公告，會出現在家長首頁。停用後家長就看不到。">
       <template #actions>
-        <Button v-if="!formOpen" :class="control.page" data-testid="announcement-new" @click="openNew">新增公告</Button>
+        <Button v-show="!formOpen" ref="newButton" :class="control.page" data-testid="announcement-new" @click="openForm(null, $event.currentTarget)">新增公告</Button>
       </template>
     </PageHeader>
 
@@ -10,12 +10,12 @@
       <form class="tw:flex tw:flex-col tw:gap-4 tw:px-5 tw:pb-5" novalidate @submit.prevent="submit">
         <div class="tw:flex tw:flex-col tw:gap-2">
           <Label for="ann-title">標題</Label>
-          <Input id="ann-title" v-model="form.title" class="tw:h-12" :maxlength="TITLE_MAX" :aria-invalid="!!errors.title" />
+          <Input id="ann-title" ref="titleInput" v-model="form.title" class="tw:h-12 tw:text-tpl-body" :maxlength="TITLE_MAX" :aria-invalid="!!errors.title" />
           <p v-if="errors.title" class="tw:text-tpl-caption tw:text-destructive" role="alert">{{ errors.title }}</p>
         </div>
         <div class="tw:flex tw:flex-col tw:gap-2">
           <Label for="ann-content">內容</Label>
-          <Textarea id="ann-content" v-model="form.content" class="tw:min-h-32" :maxlength="CONTENT_MAX" :aria-invalid="!!errors.content" />
+          <Textarea id="ann-content" v-model="form.content" class="tw:min-h-32 tw:text-tpl-body" :maxlength="CONTENT_MAX" :aria-invalid="!!errors.content" />
           <p v-if="errors.content" class="tw:text-tpl-caption tw:text-destructive" role="alert">{{ errors.content }}</p>
         </div>
         <div class="tw:flex tw:flex-col tw:gap-2">
@@ -29,15 +29,15 @@
         </div>
         <div class="tw:flex tw:flex-col tw:gap-2">
           <Label for="ann-student">只給一位學生的家長（可不填）</Label>
-          <p v-if="form.studentId" class="tw:flex tw:items-center tw:gap-2 tw:text-tpl-body">
-            <strong>{{ form.studentName }}</strong>
+          <p v-if="form.studentId" class="tw:flex tw:flex-wrap tw:items-center tw:gap-2 tw:text-tpl-body">
+            <strong class="tw:min-w-0 tw:[overflow-wrap:anywhere]">{{ form.studentName }}</strong>
             <Button type="button" variant="outline" :class="control.row" @click="clearStudent">改成全分校</Button>
           </p>
           <template v-else>
-            <Input id="ann-student" v-model="studentQuery" class="tw:h-12" placeholder="輸入學生姓名搜尋" @update:model-value="searchStudents" />
+            <Input id="ann-student" v-model="studentQuery" class="tw:h-12 tw:text-tpl-body" placeholder="輸入學生姓名搜尋" @update:model-value="searchStudents" />
             <ul v-if="studentHits.length" class="tw:flex tw:list-none tw:flex-col tw:gap-1">
               <li v-for="s in studentHits" :key="s.id">
-                <Button type="button" variant="outline" :class="[control.row, 'tw:w-full tw:justify-start']" @click="pickStudent(s)">{{ s.name }}</Button>
+                <Button type="button" variant="outline" :class="[control.row, 'tw:h-auto tw:min-h-11 tw:w-full tw:justify-start tw:py-2 tw:text-start tw:whitespace-normal tw:[overflow-wrap:anywhere]']" @click="pickStudent(s)">{{ s.name }}</Button>
               </li>
             </ul>
           </template>
@@ -57,7 +57,7 @@
       </div>
       <div v-else-if="loadError" class="tw:px-5 tw:pb-5">
         <Alert tone="danger">{{ loadError }}</Alert>
-        <Button variant="outline" :class="[control.row, 'tw:mt-3']" @click="load">再試一次</Button>
+        <Button variant="outline" :class="[control.row, 'tw:mt-3']" @click="load()">再試一次</Button>
       </div>
       <p v-else-if="rows.length === 0" class="tw:px-5 tw:pb-5 tw:text-tpl-secondary" data-testid="announcement-empty">還沒有公告。按「新增公告」發第一則。</p>
       <ul v-else class="tw:m-0 tw:flex tw:list-none tw:flex-col tw:p-0">
@@ -70,13 +70,14 @@
             {{ r.campus_name || (r.campus_id ? `分校 ${r.campus_id}` : '所有分校') }}<template v-if="r.student_id"> ・只給 {{ r.student_name || '一位學生' }}</template>
           </p>
           <p class="tw:line-clamp-2 tw:text-tpl-caption tw:text-pretty">{{ r.content }}</p>
-          <div class="tw:flex tw:gap-2">
+          <div class="tw:flex tw:flex-wrap tw:gap-2">
             <template v-if="r.is_active">
-              <Button variant="outline" :class="control.row" @click="openEdit(r)">編輯</Button>
-              <Button variant="outline" :class="control.row" :disabled="busyId === r.id" @click="setActive(r, false)">停用</Button>
+              <Button variant="outline" :class="control.row" :disabled="saving" @click="openForm(r, $event.currentTarget)">編輯</Button>
+              <Button variant="outline" :class="control.row" :disabled="pendingRows.has(r.id)" @click="setActive(r, false)">停用</Button>
             </template>
-            <Button v-else variant="outline" :class="control.row" :disabled="busyId === r.id" @click="setActive(r, true)">重新啟用</Button>
+            <Button v-else variant="outline" :class="control.row" :disabled="pendingRows.has(r.id)" @click="setActive(r, true)">重新啟用</Button>
           </div>
+          <Alert v-if="rowErrors.has(r.id)" tone="danger" class="tw:min-w-0 tw:[overflow-wrap:anywhere]">{{ rowErrors.get(r.id) }}</Alert>
         </li>
       </ul>
     </SectionCard>
@@ -84,7 +85,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue';
+import { computed, nextTick, onMounted, reactive, ref } from 'vue';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -107,23 +108,30 @@ const loadError = ref('');
 const formOpen = ref(false);
 const editingId = ref(null);
 const saving = ref(false);
-const busyId = ref(null);
+const pendingRows = reactive(new Set());
+const rowErrors = reactive(new Map());
 const submitError = ref('');
 const errors = ref({});
+const titleInput = ref(null);
+const newButton = ref(null);
+let formTrigger = null;
+let loadSequence = 0;
 const form = reactive({ title: '', content: '', campusId: '', studentId: '', studentName: '' });
 const studentQuery = ref('');
 const studentHits = ref([]);
 const selectClass = 'tw:h-12 tw:w-full tw:rounded-md tw:border tw:border-input tw:bg-background tw:px-3 tw:text-[length:var(--tpl-text-body)] tw:text-foreground tw:outline-none tw:focus-visible:border-ring tw:focus-visible:ring-[3px] tw:focus-visible:ring-ring/50';
 
-async function load() {
-  loading.value = true;
+async function load({ background = false } = {}) {
+  const sequence = ++loadSequence;
+  loading.value = !background;
   loadError.value = '';
   try {
-    rows.value = (await fetchAnnouncements()).data || [];
+    const result = await fetchAnnouncements();
+    if (sequence === loadSequence) rows.value = result.data || [];
   } catch (e) {
-    loadError.value = e.message || '無法載入公告。';
+    if (sequence === loadSequence) loadError.value = e.message || '無法載入公告。';
   } finally {
-    loading.value = false;
+    if (sequence === loadSequence) loading.value = false;
   }
 }
 
@@ -140,9 +148,25 @@ function resetForm(r = null) {
   errors.value = {};
   submitError.value = '';
 }
-function openNew() { editingId.value = null; resetForm(); formOpen.value = true; }
-function openEdit(r) { editingId.value = r.id; resetForm(r); formOpen.value = true; }
-function closeForm() { formOpen.value = false; editingId.value = null; }
+async function openForm(announcement, trigger) {
+  if (saving.value) return;
+  formTrigger = trigger;
+  editingId.value = announcement?.id ?? null;
+  resetForm(announcement);
+  formOpen.value = true;
+  await nextTick();
+  const title = titleInput.value?.$el;
+  title?.focus({ preventScroll: true });
+  title?.scrollIntoView?.({ block: 'center' });
+}
+async function closeForm() {
+  formOpen.value = false;
+  editingId.value = null;
+  const trigger = formTrigger;
+  formTrigger = null;
+  await nextTick();
+  (trigger?.isConnected ? trigger : newButton.value?.$el)?.focus();
+}
 
 function clearStudent() { searchSeq++; form.studentId = ''; form.studentName = ''; studentHits.value = []; } // searchSeq++: drop a search still in flight
 function pickStudent(s) {
@@ -168,24 +192,30 @@ async function submit() {
   try {
     if (editingId.value) await updateAnnouncement(editingId.value, form);
     else await createAnnouncement(form);
-    closeForm();
-    await load();
+    await load({ background: true });
   } catch (e) {
     submitError.value = `${e.message || '儲存失敗'} 沒有變更任何資料。`;
+    return;
   } finally {
     saving.value = false;
   }
+  await closeForm();
 }
 
 async function setActive(r, on) {
-  busyId.value = r.id;
+  if (pendingRows.has(r.id)) return;
+  pendingRows.add(r.id);
+  rowErrors.delete(r.id);
   try {
-    await (on ? activateAnnouncement(r.id) : deactivateAnnouncement(r.id));
-    await load();
+    const result = await (on ? activateAnnouncement(r.id) : deactivateAnnouncement(r.id));
+    if (result.data?.id === r.id) {
+      rows.value = rows.value.map((row) => row.id === r.id ? result.data : row);
+    }
+    await load({ background: true });
   } catch (e) {
-    loadError.value = e.message || (on ? '重新啟用失敗。' : '停用失敗。');
+    rowErrors.set(r.id, e.message || (on ? '重新啟用失敗。' : '停用失敗。'));
   } finally {
-    busyId.value = null;
+    pendingRows.delete(r.id);
   }
 }
 

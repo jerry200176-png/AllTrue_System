@@ -1413,6 +1413,28 @@ const PAGES = [
       await page.route('**/api/v1/**', (r) => json(r, new URL(r.request().url()).pathname === '/api/v1/bindings/metrics' ? data : { data: [] }));
     },
   },
+  {
+    key: 'announcements (edit form)',
+    url: '/pilot-mount.html?page=announcements&role=director',
+    names: ['歐陽子安'],
+    rows: ['[data-testid="announcement-row"]'],
+    touch: ['[data-testid="announcement-form"] button', '[data-testid="announcement-row"] button'],
+    mock: async (page) => {
+      const data = Array.from({ length: 12 }, (_, i) => ({
+        id: i + 1, title: `合成公告第 ${i + 1} 則`, content: '合成資料，請核對上課時間。',
+        campus_id: 1, campus_name: '內湖分校', student_id: 101, student_name: '歐陽子安', is_active: true,
+      }));
+      await page.route('**/api/v1/announcements', (route) => json(route, { data }));
+    },
+    setup: async (page) => {
+      const row = page.getByTestId('announcement-row').filter({ hasText: '合成公告第 12 則' });
+      await row.getByRole('button', { name: '編輯', exact: true }).click();
+      const title = page.getByRole('textbox', { name: '標題', exact: true });
+      await expect(title).toHaveValue('合成公告第 12 則');
+      await expect(title).toBeFocused();
+      await expect(title).toBeInViewport({ ratio: 1 });
+    },
+  },
 ];
 
 test('exam grades dialog respects reduced motion in portrait @iphone-17e', async ({ page }) => {

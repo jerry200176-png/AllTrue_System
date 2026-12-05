@@ -54,6 +54,93 @@ describe('AnnouncementsPage', () => {
     w.unmount();
   });
 
+  it('focuses the edited title and returns to the same announcement on cancel', async () => {
+    const data = [{ id: 9, title: '測試公告', content: '週六上課', campus_id: 3, is_active: true }];
+    const fetchMock = vi.fn(() => json({ data }));
+    vi.stubGlobal('fetch', fetchMock);
+    const w = mount(AnnouncementsPage, { attachTo: document.body });
+    await flushPromises();
+
+    const edit = w.get('[data-testid="announcement-row"] button');
+    await edit.trigger('click');
+    await flushPromises();
+    expect(document.activeElement).toBe(w.get('#ann-title').element);
+    expect(w.get('#ann-title').element.value).toBe('測試公告');
+    await w.get('[data-testid="announcement-form"] button[type="button"]').trigger('click');
+    await flushPromises();
+    expect(document.activeElement).toBe(edit.element);
+    expect(fetchMock.mock.calls.map(([, options]) => options.method)).toEqual(['GET']);
+    w.unmount();
+  });
+
+  it('keeps the announcement visible and allows a retry when deactivation fails', async () => {
+    const data = [{ id: 9, title: '測試公告', content: '週六上課', campus_id: 3, is_active: true }];
+    let attempts = 0;
+    vi.stubGlobal('fetch', vi.fn((url, options) => {
+      if (options.method !== 'POST') return json({ data });
+      expect(url).toBe('/api/v1/announcements/9/deactivate');
+      if (++attempts === 1) return json({ message: '目前無法停用' }, 503);
+      data[0].is_active = false;
+      return json({ data: data[0] });
+    }));
+    const w = mount(AnnouncementsPage, { attachTo: document.body });
+    await flushPromises();
+
+    const row = w.get('[data-testid="announcement-row"]');
+    const deactivate = () => row.findAll('button').find((button) => button.text() === '停用');
+    await deactivate().trigger('click');
+    await flushPromises();
+    expect(row.get('[role="alert"]').text()).toBe('目前無法停用');
+    expect(deactivate().attributes('disabled')).toBeUndefined();
+
+    await deactivate().trigger('click');
+    await flushPromises();
+    expect(row.get('button').text()).toBe('重新啟用');
+    expect(row.find('[role="alert"]').exists()).toBe(false);
+    expect(attempts).toBe(2);
+    w.unmount();
+  });
+
+  it('keeps both new statuses when two announcements refresh at the same time', async () => {
+    const data = [1, 2].map((id) => ({
+      id, title: `測試公告 ${id}`, content: '週六上課', campus_id: 3, is_active: true,
+    }));
+    const releaseReads = [];
+    const writes = [];
+    vi.stubGlobal('fetch', vi.fn((url, options) => {
+      if (options.method === 'POST') {
+        writes.push(url);
+        const row = data[url.includes('/1/') ? 0 : 1];
+        row.is_active = false;
+        return json({ data: { ...row } });
+      }
+      const response = json({ data: data.map((row) => ({ ...row })) });
+      if (writes.length === 0) return response;
+      return new Promise((resolve) => { releaseReads.push(() => resolve(response)); });
+    }));
+    const w = mount(AnnouncementsPage, { attachTo: document.body });
+    await flushPromises();
+    const rowButtons = (index) => w.findAll('[data-testid="announcement-row"]')[index].findAll('button');
+
+    await rowButtons(0).find((button) => button.text() === '停用').trigger('click');
+    await flushPromises();
+    await rowButtons(1).find((button) => button.text() === '停用').trigger('click');
+    await flushPromises();
+    releaseReads[0]();
+    await flushPromises();
+    expect(rowButtons(0).map((button) => button.text())).toEqual(['重新啟用']);
+    expect(rowButtons(1).map((button) => button.text())).toEqual(['重新啟用']);
+
+    releaseReads[1]();
+    await flushPromises();
+    for (const index of [0, 1]) {
+      expect(rowButtons(index).map((button) => button.text())).toEqual(['重新啟用']);
+      expect(rowButtons(index)[0].attributes('disabled')).toBeUndefined();
+    }
+    expect(writes).toEqual(['/api/v1/announcements/1/deactivate', '/api/v1/announcements/2/deactivate']);
+    w.unmount();
+  });
+
   it('searches with the character just typed, not the one before', async () => {
     branches.value = [{ id: 3, name: '板橋' }];
     const urls = [];
