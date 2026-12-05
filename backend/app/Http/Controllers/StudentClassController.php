@@ -7323,6 +7323,14 @@ class StudentClassController extends Controller
                     $sc->closed_reason = null;
                 }
                 $sc->save();
+                if ($sc->closed_reason !== null) {
+                    // Founder 2026-12-05: who closed it and when, so that person may undo their own close the same day.
+                    SecurityAuditEvent::append('student_class.closed', 'success', [
+                        'actor_type' => 'user', 'actor_id' => $request->attributes->get('auth_user')?->id,
+                        'subject_type' => 'student_class', 'subject_id' => $sc->getKey(),
+                        'campus_id' => (int) (optional($sc->student)->CampusID ?: 0) ?: null,
+                    ], ['reason_code' => (string) $sc->closed_reason]);
+                }
 
                 $cancelled = $cancelRemaining
                     ? $this->cancelFutureScheduledSessions($sc, $reason)
@@ -7362,10 +7370,21 @@ class StudentClassController extends Controller
                 $monthlyPause = (string) ($sc->ScheduleMode ?? 'count') !== 'count'
                     && in_array($closedReason, ['completed', 'settled_pending'], true);
                 $closeToReopen = $this->courseCloseCommitted($sc) && !$monthlyPause;
-                if ($closeToReopen && !$superAdminReopen) {
+                // Founder 2026-12-05 (course 5197): the person who pressed the close may undo it themselves on the same day.
+                // The latest close record of this course must be theirs and from today; anything else stays super admin only.
+                $actorId = $request->attributes->get('auth_user')?->id;
+                $lastClose = $closeToReopen && !$superAdminReopen && $actorId
+                    && !in_array($closedReason, [...StudentClass::TERMINAL_MONEY_CLOSURES, 'converted_trial'], true)
+                    ? DB::table('security_audit_events')->where('event_type', 'student_class.closed')
+                        ->where('subject_ref', SecurityAuditEvent::ref('student_class', $sc->getKey()))
+                        ->orderByDesc('id')->first(['actor_ref', 'occurred_at'])
+                    : null;
+                $ownSameDayUndo = $lastClose !== null && substr((string) $lastClose->occurred_at, 0, 10) === $today
+                    && hash_equals((string) SecurityAuditEvent::ref('user', $actorId), (string) $lastClose->actor_ref);
+                if ($closeToReopen && !$superAdminReopen && !$ownSameDayUndo) {
                     DB::rollBack();
                     return response()->json([
-                        'message' => '這門課已經結案，不能直接恢復。要繼續上課，請用「續課」建立新的一期；如果是誤結案，請用「回報問題」通知系統管理員處理。過去的上課、繳費與結案紀錄都會保留。',
+                        'message' => '這門課已經結案，不能直接恢復。要繼續上課，請用「續課」建立新的一期；如果是誤結案，按下結束的本人當天可以直接恢復；隔天之後請用「回報問題」通知系統管理員處理。過去的上課、繳費與結案紀錄都會保留。',
                         'error_code' => 'course_closed_use_renewal',
                         'closed_reason' => $sc->getAttribute('closed_reason'),
                     ], 409);
@@ -7377,7 +7396,7 @@ class StudentClassController extends Controller
                         'subject_type' => 'student_class',
                         'subject_id' => $sc->getKey(),
                         'campus_id' => (int) (optional($sc->student)->CampusID ?: 0) ?: null,
-                    ], ['reason_code' => $closedReason, 'reason_hash' => sha1($reopenReason)], true); // reason_code = the close being undone
+                    ], ['reason_code' => $closedReason, 'reason_hash' => sha1($reopenReason), 'source' => $ownSameDayUndo ? 'own_same_day_undo' : 'super_admin'], true); // reason_code = the close being undone
                 }
                 $sc->setAttribute('Stop', 0);
                 $sc->closed_reason = null;
