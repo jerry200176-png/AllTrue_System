@@ -170,16 +170,33 @@
               <span class="tw:min-w-0 tw:[overflow-wrap:anywhere]">{{ t.teacher_name }}</span>
               <span v-if="t.rule_source === 'teacher_override'" class="override-tag">自訂費率</span>
             </span>
-            <span class="col-hours">{{ t.total_hours }}<span class="col-unit">h</span></span>
-            <span class="col-high hide-mobile level-pill high">{{ t.high_hours }}</span>
-            <span class="col-junior hide-mobile level-pill junior">{{ t.junior_hours }}</span>
-            <span class="col-elem hide-mobile level-pill elem">{{ t.elementary_hours }}</span>
-            <span class="col-tutor hide-mobile level-pill tutor">{{ t.tutoring_hours }}</span>
+            <span class="col-hours">
+              <span class="teacher-mobile-label tw:text-tpl-caption">總時數</span>
+              <span>{{ t.total_hours }}<span class="col-unit">h</span></span>
+            </span>
+            <span class="col-high level-pill high">
+              <span class="teacher-mobile-label tw:text-tpl-caption">高中</span>
+              <span>{{ t.high_hours }}<span class="teacher-mobile-unit">h</span></span>
+            </span>
+            <span class="col-junior level-pill junior">
+              <span class="teacher-mobile-label tw:text-tpl-caption">國中</span>
+              <span>{{ t.junior_hours }}<span class="teacher-mobile-unit">h</span></span>
+            </span>
+            <span class="col-elem level-pill elem">
+              <span class="teacher-mobile-label tw:text-tpl-caption">國小</span>
+              <span>{{ t.elementary_hours }}<span class="teacher-mobile-unit">h</span></span>
+            </span>
+            <span class="col-tutor level-pill tutor">
+              <span class="teacher-mobile-label tw:text-tpl-caption">輔導</span>
+              <span>{{ t.tutoring_hours }}<span class="teacher-mobile-unit">h</span></span>
+            </span>
             <span class="col-salary">
+              <span class="teacher-mobile-label tw:text-tpl-caption">應付薪資</span>
               <span class="salary-chip">NT$ {{ formatNum(t.total_salary) }}</span>
               <span v-if="t.admin_bonus" class="override-tag">含行政加給 {{ formatNum(t.admin_bonus) }}</span>
             </span>
-            <span class="col-count hide-mobile">
+            <span class="col-count">
+              <span class="teacher-mobile-label tw:text-tpl-caption">堂次</span>
               <span class="count-badge">{{ t.session_count }}</span>
             </span>
           </button>
@@ -1284,6 +1301,7 @@ onMounted(loadData);
 
 .col-name { display: flex; align-items: center; font-weight: 500; color: var(--ds-ink); gap: 4px; flex-wrap: wrap; }
 .col-hours { color: var(--ds-ink); font-weight: 500; }
+.teacher-mobile-label, .teacher-mobile-unit { display: none; }
 
 .override-tag {
   display: inline-flex;
@@ -1421,7 +1439,40 @@ onMounted(loadData);
 
 /* ─── Responsive ─────────────────────────── */
 @media (max-width: 768px) {
-  .table-header, .teacher-row { grid-template-columns: 2fr 1fr 1.6fr; }
+  .table-header { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .sortable { justify-content: center; min-width: 0; }
+  .sort-icon { color: var(--ds-ink-mute); }
+  .sort-icon.active { color: var(--ds-ink); }
+  .teacher-row {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-areas:
+      'name name name name'
+      'salary salary hours count'
+      'high junior elem tutor';
+    align-items: start;
+    gap: 10px 8px;
+    text-align: start;
+  }
+  .teacher-row .col-name { grid-area: name; }
+  .teacher-row .col-salary { grid-area: salary; }
+  .teacher-row .col-hours { grid-area: hours; }
+  .teacher-row .col-count { grid-area: count; }
+  .teacher-row .col-high { grid-area: high; }
+  .teacher-row .col-junior { grid-area: junior; }
+  .teacher-row .col-elem { grid-area: elem; }
+  .teacher-row .col-tutor { grid-area: tutor; }
+  .teacher-row > span { min-width: 0; overflow-wrap: anywhere; }
+  .teacher-row .level-pill { color: var(--ds-ink); font-size: inherit; }
+  .teacher-row .col-unit { color: var(--ds-ink-mute); font-size: inherit; }
+  .teacher-row .col-salary .override-tag { white-space: normal; }
+  .teacher-row .salary-chip, .teacher-row .count-badge { font-size: inherit; }
+  .teacher-row .count-badge { padding-inline: 0; }
+  .teacher-mobile-label {
+    display: block;
+    margin-bottom: 2px;
+    color: var(--ds-ink-mute);
+  }
+  .teacher-mobile-unit { display: inline; margin-left: 1px; }
   .session-header, .session-row { grid-template-columns: 0.9fr 1.2fr 0.7fr 0.6fr 0.8fr; }
   .hide-mobile { display: none !important; }
   .payroll-card { padding: 16px; }

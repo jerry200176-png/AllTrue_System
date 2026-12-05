@@ -400,6 +400,35 @@ test.describe('Part-time payroll clarity browser verification', () => {
   });
 
   for (const viewport of iphoneViewports) {
+    test(`shows every teacher payroll column in portrait @${viewport.width}`, async ({ page }) => {
+      await installParttimePayrollMock(page);
+      await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
+      await page.setViewportSize({ width: viewport.width, height: viewport.height });
+      await page.goto('/parttime-payroll-pilot-mount.html?mode=long');
+      const row = page.locator('#payroll-teacher-701');
+      await expect(row).toContainText('很長的兼職老師姓名');
+      for (const [selector, label, value] of [
+        ['.col-hours', '總時數', '24h'], ['.col-count', '堂次', '12'],
+        ['.col-high', '高中', '8h'], ['.col-junior', '國中', '6h'],
+        ['.col-elem', '國小', '10h'], ['.col-tutor', '輔導', '0h'],
+        ['.col-salary', '應付薪資', 'NT$ 18,500'],
+      ]) {
+        const column = row.locator(selector);
+        const labelNode = column.getByText(label, { exact: true });
+        await expect(labelNode).toBeVisible();
+        await expect(labelNode).toHaveCSS('font-size', '17px');
+        await expect(column.getByText(value, { exact: true })).toBeVisible();
+      }
+      await expectNoOverflowAndReachableControls(page);
+      const { violations } = await new AxeBuilder({ page }).include('.teacher-table')
+        .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
+      expect(violations.map(({ id, nodes }) => [id, nodes.map(node => node.target)])).toEqual([]);
+      await row.focus();
+      await page.keyboard.press('Space');
+      await expect(row).toHaveAttribute('aria-expanded', 'true');
+      await expect(page.getByRole('list', { name: '逐堂薪資明細' })).toBeVisible();
+    });
+
     test(`filters and exports the selected campus month in portrait @${viewport.width}`, async ({ page }) => {
       await installParttimePayrollMock(page);
       await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
