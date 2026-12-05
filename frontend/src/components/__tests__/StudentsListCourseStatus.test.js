@@ -93,7 +93,8 @@ describe('In-App #353: existing course history stays distinct from current balan
       expect(pills).toHaveLength(3);
       expect(pills.map(p => p.find('strong').text())).toEqual(['0堂', '共用方案', '每月4堂']);
       expect(pills.every(p => !p.text().includes('歷史'))).toBe(true);
-      expect(wrapper.findAll('.student-course-card')).toHaveLength(3);
+      expect(wrapper.findAll('.student-course-picker__button')).toHaveLength(3);
+      expect(wrapper.findAll('.student-course-card')).toHaveLength(1); // in-app 621 / 628: only the picked course
       expect(wrapper.find('.student-course-card__next-step').text()).toContain('先處理課程續報');
     });
   });
