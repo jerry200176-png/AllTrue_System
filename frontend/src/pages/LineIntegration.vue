@@ -134,7 +134,7 @@
       <span v-if="notifyMsg" class="save-msg" :class="notifyOk ? 'ok' : 'err'" role="status" aria-live="polite">{{ notifyMsg }}</span>
     </div>
 
-    <SectionCard v-if="status && !loadError" title="Webhook 網址">
+    <SectionCard v-if="status && !loadError" title="Webhook 網址" data-guide="line-webhook">
       <div :class="sectionBody">
         <div class="tw:grid tw:min-w-0 tw:gap-2">
           <h4 class="tw:font-semibold">LINE Webhook</h4>
@@ -159,7 +159,7 @@
       </div>
     </SectionCard>
 
-    <SectionCard title="設定步驟">
+    <SectionCard title="設定步驟" data-guide="line-setup-steps">
       <div :class="sectionBody" class="tw:gap-2">
         <div v-for="(step, i) in steps" :key="i" class="tw:rounded-xl tw:border tw:border-border">
           <Button
@@ -183,7 +183,7 @@
       </div>
     </SectionCard>
 
-    <SectionCard title="家長綁定說明">
+    <SectionCard title="家長綁定說明" data-guide="line-parent-guide">
       <div :class="sectionBody">
         <p>家長加入補習班 LINE 官方帳號後，可傳送以下指令完成綁定。</p>
         <div class="tw:rounded-xl tw:bg-muted tw:p-3">
