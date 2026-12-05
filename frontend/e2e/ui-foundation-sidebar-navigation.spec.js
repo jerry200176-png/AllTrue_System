@@ -78,7 +78,18 @@ for (const { width, height } of [
       await page.route('**/api/v1/teachers?**', route => route.fulfill({ json: [
         { id: 501, username: '測試老師甲', account: 'synthetic.teacher-a', status: 'active', branch_id: 1 },
       ] }));
-      await page.goto('/pilot-mount.html?page=app&app_page=teachers');
+      await page.goto('/pilot-mount.html?page=app');
+      await expect(page.locator('html')).toHaveAttribute('data-pilot-ready', '1');
+      if (width < 640) {
+        await page.locator('#mobile-more-trigger').click();
+        const more = page.getByRole('dialog', { name: '更多功能', exact: true });
+        await more.getByRole('searchbox').fill('老師管理');
+        await more.getByRole('button', { name: /老師管理/ }).click();
+      } else {
+        await openPageFromSidebarSearch(page, {
+          role: 'director', pageKey: 'teachers', readySelector: '[data-guide="teachers-header"]',
+        });
+      }
 
       const main = page.getByRole('main');
       await expect(main).toHaveCount(1);
