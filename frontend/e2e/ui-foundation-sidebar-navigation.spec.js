@@ -16,6 +16,10 @@ async function mockDirectorNavigation(page) {
       await route.fulfill({ json: { id: 9001, name: 'E2E Director', role: 'director', campuses: [1], must_change_password: false, capabilities: [] } });
       return;
     }
+    if (p.endsWith('/me/pin/status')) {
+      await route.fulfill({ json: { verified: true, pin_set: true } });
+      return;
+    }
     if (p.endsWith('/branches') || p.endsWith('/campuses')) {
       await route.fulfill({ json: [{ id: 1, name: '內湖分校', code: 'neihu' }] });
       return;
