@@ -549,4 +549,23 @@ class VerifyBugReproductionsTest extends TestCase
         $row = $this->condition('backfilled_past_lesson_unmarked');
         $this->assertSame([1, false, 'OPEN'], [$row['count'], $row['enforced'], $row['state']]);
     }
+
+    /** #5930 (course 5197): a count bill left above the fee after the fee was lowered to what was received. */
+    public function test_count_bill_above_a_fully_received_fee_is_counted(): void
+    {
+        $bill = function (int $sc, int $total, int $paid, string $status = 'partial'): void {
+            $id = DB::table('Invoice')->insertGetId([
+                'StudentID' => (int) DB::table('StudentClass')->where('ID', $sc)->value('StudentID'), 'StudentClassID' => $sc,
+                'IssueDate' => '2026-12-01', 'TotalAmount' => $total, 'PaidAmount' => $paid, 'Status' => $status, 'ScheduleModeAtIssue' => 'count',
+            ]);
+            DB::table('Payment')->insert(['InvoiceID' => $id, 'Amount' => $paid, 'PaidAt' => '2026-12-01', 'Method' => 'cash']); // payment rows are the truth
+        };
+        $bill($this->course(['Charge' => 8000, 'Paid' => 0]), 9600, 8000);              // counted: fee received, bill still 9600
+        $bill($this->course(['Charge' => 9600, 'Paid' => 0]), 9600, 8000);              // a real balance
+        $bill($this->course(['Charge' => 8000, 'Paid' => 1]), 8000, 8000, 'paid');      // settled
+        $bill($this->course(['Charge' => 8000, 'Paid' => 0, 'ScheduleMode' => 'date']), 9600, 8000); // monthly bills follow lessons
+
+        $row = $this->condition('count_bill_above_charge_paid_in_full');
+        $this->assertSame([1, false, 'OPEN'], [$row['count'], $row['enforced'], $row['state']]);
+    }
 }

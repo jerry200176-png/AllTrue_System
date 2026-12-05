@@ -365,6 +365,19 @@ class VerifyBugReproductions extends Command
                 'enforced' => false,
                 'census' => PackageMonthBillLineCensus::class,
             ],
+            [
+                // #5930 (course 5197): the first bill of a count course is issued at the contract Charge of that moment. When the
+                // fee is then lowered to what was received, the bill keeps the old total and the course shows a balance nobody owes;
+                // a campus that could not correct the bill closed the course instead. Observe-only: staff fix each with 更正帳單.
+                'key' => 'count_bill_above_charge_paid_in_full',
+                'label' => 'Count courses whose live header-only bill is above the contract fee while the fee itself is fully received',
+                'issue' => '#5930', 'enforced' => false,
+                'sql' => "SELECT COUNT(*) AS c FROM Invoice i JOIN StudentClass sc ON sc.ID = i.StudentClassID
+                          WHERE COALESCE(sc.ScheduleMode, 'count') <> 'date' AND COALESCE(sc.PackageID, 0) = 0
+                            AND COALESCE(i.Status, '') <> 'void' AND COALESCE(sc.Charge, 0) > 0
+                            AND i.TotalAmount > sc.Charge AND " . Invoice::netPaidSql('i') . " = sc.Charge
+                            AND NOT EXISTS (SELECT 1 FROM InvoiceItem it WHERE it.InvoiceID = i.id)",
+            ],
         ];
     }
 

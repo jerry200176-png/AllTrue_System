@@ -42,6 +42,7 @@ final class SchedulerEvidence
         'backfilled_past_lesson_unmarked',
         'monthly_package_lessons_without_bill',
         'package_month_bill_line_vs_held_lessons',
+        'count_bill_above_charge_paid_in_full',
     ];
     public const BUG_CONDITION_STATES = [
         'FIXED-OK', 'BASELINE-PENDING', 'REGRESSED', 'WITHIN-BASELINE', 'OPEN-CLEARED', 'OPEN', 'INCOMPLETE',

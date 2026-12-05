@@ -466,9 +466,12 @@ class BillCorrectionTest extends TestCase
         $this->assertNull(BillCorrection::correctableInvoiceId((int) $b['course']->ID));
     }
 
-    public function test_the_committed_pilot_campuses_are_daan_xindian_muzha(): void
+    public function test_the_committed_setting_opens_every_campus(): void
     {
-        $this->assertSame([15, 9, 16], (require base_path('config/billing.php'))['bill_correction_campus_ids']);
+        $this->assertSame('all', (require base_path('config/billing.php'))['bill_correction_campus_ids']);
+        config(['billing.bill_correction_campus_ids' => 'all']);
+        $this->assertTrue(BillCorrection::campusOn($this->campus + 999));
+        $this->assertFalse(BillCorrection::campusOn(0));
     }
 
     // ── helpers ─────────────────────────────────────────────────────────
