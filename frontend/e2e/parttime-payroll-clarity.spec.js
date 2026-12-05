@@ -1174,6 +1174,14 @@ for (const { width, height } of viewports.filter(viewport => viewport.width === 
     const finishFirst = Promise.withResolvers();
     const writes = [];
     let savedRate = 700;
+    await page.route('**/api/v1/finance/parttime-payroll?**', route => {
+      const branchId = new URL(route.request().url()).searchParams.get('branch_id');
+      const total = branchId === '1' && savedRate !== 700 ? 19999 : 18500;
+      return route.fulfill({ json: {
+        summary: { ...summary, total_salary: total },
+        teachers: [{ ...teacher, total_salary: total }],
+      } });
+    });
     await page.route('**/api/v1/finance/parttime-payroll/teacher-rules**', async route => {
       const request = route.request();
       const params = new URL(request.url()).searchParams;
@@ -1190,14 +1198,14 @@ for (const { width, height } of viewports.filter(viewport => viewport.width === 
       return route.fulfill({ json: { ok: true } });
     });
     await page.goto('/parttime-payroll-pilot-mount.html');
-    const teacher = page.locator('#payroll-teacher-701');
+    const teacherRow = page.locator('#payroll-teacher-701');
     const trigger = page.getByRole('button', { name: '個別費率', exact: true });
     const dialog = page.getByRole('dialog', { name: '個別費率設定' });
     const rate = dialog.getByRole('spinbutton', { name: '高中', exact: true });
     const save = dialog.getByRole('button', { name: '儲存個別費率' });
     const changeCampus = branch => page.evaluate(id => window.__setParttimePayrollBranch(id), branch);
 
-    await teacher.click();
+    await teacherRow.click();
     await trigger.click();
     await rate.fill('810');
     const firstRequest = page.waitForRequest(request => request.method() === 'PUT' && new URL(request.url()).pathname.endsWith('/teacher-rules'));
@@ -1206,24 +1214,28 @@ for (const { width, height } of viewports.filter(viewport => viewport.width === 
     try {
       await changeCampus(2);
       await expect(dialog).toBeHidden();
-      await teacher.click();
+      await teacherRow.click();
       await trigger.click();
       await expect(rate).toHaveValue('820');
 
       await changeCampus(1);
       await expect(dialog).toBeHidden();
       if (width === 402) {
-        await teacher.evaluate(element => { element.dataset.beforeRemount = 'true'; });
+        await teacherRow.evaluate(element => { element.dataset.beforeRemount = 'true'; });
         await page.evaluate(() => window.__remountParttimePayroll());
         await expect(page.locator('[data-before-remount]')).toHaveCount(0);
       }
-      await teacher.click();
+      await teacherRow.click();
       await expect(trigger).toBeDisabled();
       await trigger.dispatchEvent('click');
       await expect(dialog).toHaveCount(0);
     } finally {
       finishFirst.resolve();
     }
+    const payrollSummary = page.getByLabel('兼職薪資摘要');
+    await expect(payrollSummary.getByText('NT$ 19,999', { exact: true })).toBeVisible();
+    await expect(teacherRow.getByText('NT$ 19,999', { exact: true })).toBeVisible();
+    if (await teacherRow.getAttribute('aria-expanded') === 'false') await teacherRow.click();
     await trigger.click();
     await expect(rate).toHaveValue('810');
     await rate.fill('915');

@@ -516,6 +516,7 @@ const payrollMonthChanged = shallowRef(null);
 const pendingRulesSaves = reactive(new Set());
 const payrollRulesChanged = shallowRef(null);
 const pendingTeacherRuleSaves = reactive(new Set());
+const teacherRuleSaved = shallowRef(null);
 </script>
 
 <script setup>
@@ -1094,7 +1095,10 @@ async function applyTeacherRule(action) {
   try {
     if (restore) await deleteTeacherPayrollRules(scope);
     else await updateTeacherPayrollRules({ ...scope, baseRates: trForm.value.base_rates, headcountBonus: trForm.value.headcount_bonus });
-    if (!isCurrentTeacherRule(target)) return;
+    if (!isCurrentTeacherRule(target)) {
+      teacherRuleSaved.value = { branchKey: String(target.branchId ?? '') };
+      return;
+    }
     await loadData();
     if (isCurrentTeacherRule(target)) closeTeacherRuleScope();
   } catch (e) {
@@ -1106,6 +1110,10 @@ async function applyTeacherRule(action) {
     if (isCurrentTeacherRule(target)) trSaving.value = false;
   }
 }
+
+watch(teacherRuleSaved, ({ branchKey }) => {
+  if (selectedBranchKey.value === branchKey) loadData();
+}, { flush: 'sync' });
 
 watch(() => props.branchId, () => {
   if (showRulesModal.value) closeRulesScope();
