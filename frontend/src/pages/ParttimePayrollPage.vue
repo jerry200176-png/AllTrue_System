@@ -181,7 +181,7 @@
 
           <!-- Expanded session detail -->
           <transition name="expand-slide">
-            <div v-if="expandedId === t.teacher_id" :id="`payroll-sessions-${t.teacher_id}`" class="session-detail">
+            <section v-if="expandedId === t.teacher_id" :id="`payroll-sessions-${t.teacher_id}`" :aria-label="`${t.teacher_name}逐堂薪資明細`" tabindex="-1" class="session-detail">
               <ParttimeAdminBonusField
                 :branch-id="props.branchId || summary.branch_id"
                 :teacher-id="t.teacher_id"
@@ -191,9 +191,15 @@
                 :locked="summary.lock_status === 'locked'"
                 @saved="loadData"
               />
+              <Alert v-if="sessionErrorPage !== null" tone="danger" class="tw:mb-3">
+                <div class="tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-2 tw:text-tpl-body">
+                  <p class="tw:m-0">無法載入第 {{ sessionErrorPage }} 頁的堂次明細。</p>
+                  <Button type="button" variant="outline" :class="control.row" @click="retrySessions">重試第 {{ sessionErrorPage }} 頁</Button>
+                </div>
+              </Alert>
               <AtSkeleton v-if="sessionsLoading" :rows="3" />
-              <AtEmpty v-else-if="sessions.length === 0" icon="inbox" title="本月無堂次紀錄" />
-              <template v-else>
+              <AtEmpty v-else-if="sessions.length === 0 && sessionErrorPage === null" icon="inbox" title="本月無堂次紀錄" />
+              <template v-else-if="sessions.length">
                 <ul role="list" aria-label="逐堂薪資明細" class="tw:m-0 tw:list-none tw:space-y-2 tw:p-0 tw:min-[769px]:hidden">
                   <li v-for="s in sessions" :key="s.learning_record_id" class="tw:min-w-0 tw:rounded-md tw:border tw:border-border tw:bg-background tw:p-3 tw:[overflow-wrap:anywhere]">
                     <div class="tw:flex tw:items-baseline tw:justify-between tw:gap-2">
@@ -280,7 +286,7 @@
                   </div>
                 </div>
               </template>
-            </div>
+            </section>
           </transition>
         </div>
       </div>
@@ -567,6 +573,7 @@ const searchQ = ref('');
 
 const expandedId = ref(null);
 const sessionsLoading = ref(false);
+const sessionErrorPage = ref(null);
 const sessions = ref([]);
 const sessionTeacher = ref({});
 const sessionMeta = ref({});
@@ -623,6 +630,10 @@ function closeSessionDetails() {
   sessionRequestSerial += 1;
   expandedId.value = null;
   sessionsLoading.value = false;
+  sessionErrorPage.value = null;
+  sessions.value = [];
+  sessionTeacher.value = {};
+  sessionMeta.value = {};
 }
 
 async function toggleExpand(teacherId) {
@@ -630,8 +641,14 @@ async function toggleExpand(teacherId) {
     closeSessionDetails();
     return;
   }
+  closeSessionDetails();
   expandedId.value = teacherId;
   await loadSessions(teacherId, 1);
+}
+
+function retrySessions(event) {
+  event.currentTarget.closest('.session-detail')?.focus();
+  loadSessions(expandedId.value, sessionErrorPage.value);
 }
 
 async function loadSessions(teacherId, page = 1) {
@@ -639,6 +656,7 @@ async function loadSessions(teacherId, page = 1) {
   const serial = ++sessionRequestSerial;
   const isCurrent = () => serial === sessionRequestSerial && expandedId.value === teacherId;
   sessionsLoading.value = true;
+  sessionErrorPage.value = null;
   try {
     const data = await fetchTeacherSessions({
       teacherId,
@@ -653,7 +671,7 @@ async function loadSessions(teacherId, page = 1) {
   } catch (e) {
     if (!isCurrent()) return;
     console.error('Sessions load error:', e);
-    sessions.value = [];
+    sessionErrorPage.value = page;
   } finally {
     if (isCurrent()) sessionsLoading.value = false;
   }

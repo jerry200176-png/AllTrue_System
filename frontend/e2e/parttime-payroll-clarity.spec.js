@@ -610,20 +610,36 @@ for (const { width, height } of viewports.filter(viewport => viewport.width === 
       effective_rate: 750, concurrency_bonus_amount: 120, session_salary: 1620,
       concurrency_segments: [{ max_base: 700, headcount: 2, minutes: 90 }],
     };
+    const requestedPages = [];
     await page.route('**/api/v1/finance/parttime-payroll/701/sessions?**', route => {
       const request = route.request();
       const params = new URL(request.url()).searchParams;
       expect(request.method()).toBe('GET');
       expect(params.get('branch_id')).toBe('1');
+      expect(params.get('month')).toBe('2026-09');
       const currentPage = Number(params.get('page'));
+      const isFirstRequestForPage = !requestedPages.includes(currentPage);
+      requestedPages.push(currentPage);
+      if (isFirstRequestForPage && (currentPage === 2 || width === 402)) {
+        return route.fulfill({ status: 503, json: { error: '暫時讀取失敗' } });
+      }
       return route.fulfill({ json: {
         ...sessions, meta: { current_page: currentPage, last_page: 2 },
         sessions: [currentPage === 1 ? firstLesson : { ...firstLesson, learning_record_id: 9002, student_name: '第二頁學生' }],
       } });
     });
+    await page.clock.setFixedTime(new Date('2026-09-15T05:00:00Z'));
     await page.goto('/parttime-payroll-pilot-mount.html');
     await page.locator('.teacher-row').click();
     const list = page.getByRole('list', { name: '逐堂薪資明細' });
+    const detail = page.locator('#payroll-sessions-701');
+    const error = detail.getByRole('alert');
+    const retry = name => error.getByRole('button', { name });
+    if (width === 402) {
+      await expect(error).toContainText('無法載入第 1 頁的堂次明細');
+      await expect(detail.getByText('本月無堂次紀錄')).toHaveCount(0);
+      await retry('重試第 1 頁').click();
+    }
     await expect(list.getByRole('heading', { name: '測試學生甲' })).toBeVisible();
     for (const field of ['高中數學進階題型與長科目名稱驗證 · 國中 · 一對二', '2 小時', '700 + 50 = 750', '+120', 'NT$ 1,620']) {
       await expect(list.getByText(field, { exact: true })).toBeVisible();
@@ -632,7 +648,16 @@ for (const { width, height } of viewports.filter(viewport => viewport.width === 
     const paging = page.getByRole('group', { name: '堂次明細分頁' });
     await expect(paging.getByRole('button', { name: '上一頁' })).toBeDisabled();
     await paging.getByRole('button', { name: '下一頁' }).click();
+    await expect(error).toContainText('無法載入第 2 頁的堂次明細');
+    await expect(list.getByRole('heading', { name: '測試學生甲' })).toBeVisible();
+    await expect(detail.getByText('NT$ 18,500', { exact: true })).toBeVisible();
+    await expect(paging.getByText('1 / 2', { exact: true })).toBeVisible();
+    await retry('重試第 2 頁').focus();
+    await page.keyboard.press('Enter');
     await expect(list.getByRole('heading', { name: '第二頁學生' })).toBeVisible();
+    await expect(error).toHaveCount(0);
+    await expect(detail).toBeFocused();
+    expect(requestedPages).toEqual(width === 402 ? [1, 1, 2, 2] : [1, 2, 2]);
     await expect(paging.getByRole('button', { name: '下一頁' })).toBeDisabled();
     await expectNoOverflowAndReachableControls(page);
     const { violations } = await new AxeBuilder({ page }).include('[aria-label="逐堂薪資明細"]')
