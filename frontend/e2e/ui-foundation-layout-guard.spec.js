@@ -593,7 +593,7 @@ const PAGES = [
     names: ['王老師', '歐陽子安'],
     allNames: true,
     rows: ['.teacher-row'],
-    touch: ['[data-guide="payroll-header"] button', '[aria-label="薪資篩選"] input'],
+    touch: ['[data-guide="payroll-header"] button', '[aria-label="薪資篩選"] input', '[data-guide="payroll-status"] button'],
     mock: installParttimePayrollMock,
     setup: async page => {
       const size = await page.locator('html').getAttribute('data-text-size');
