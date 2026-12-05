@@ -76,9 +76,14 @@ for (const { width, height } of [
         sessionStorage.setItem('alltrue_brand_intro_seen_token', 'e2e-foundation-token');
       }, size);
       await mockDirectorNavigation(page);
+      const account = 'synthetic.teacher.with.an.unbroken.long.account.for.portrait';
+      const subjectName = '國中數學及進階應用演練';
+      const cardId = 'SYNTHETIC-CARD';
       await page.route('**/api/v1/teachers?**', route => route.fulfill({ json: [
-        { id: 501, username: '測試老師甲', account: 'synthetic.teacher-a', status: 'active', branch_id: 1 },
+        { id: 501, username: '歐陽子晴', account, status: 'active', branch_id: 1, subject_ids: [2], rfid_by_branch: { 1: cardId } },
+        { id: 502, username: '王育軒', account: 'synthetic.teacher-b', status: 'active', branch_id: 1, employment_type: 'part_time' },
       ] }));
+      await page.route(/\/api\/v1\/subjects(?:\?|$)/, route => route.fulfill({ json: [{ id: 2, name: subjectName }] }));
       await page.goto('/pilot-mount.html?page=app');
       await expect(page.locator('html')).toHaveAttribute('data-pilot-ready', '1');
       if (width < 640) {
@@ -96,16 +101,27 @@ for (const { width, height } of [
       await expect(main).toHaveCount(1);
       const header = main.locator('[data-guide="teachers-header"]');
       await expect(header.getByRole('heading', { level: 2, name: '老師管理' })).toBeVisible();
-      const teacherName = main.getByRole('heading', { name: '測試老師甲' }).locator('.tpc-name-text');
-      await expect(teacherName).toBeVisible();
-      const nameLines = await teacherName.evaluate(element => {
+      const cards = main.locator('.teacher-profile-card');
+      await expect(cards).toHaveCount(2);
+      const names = cards.locator('.tpc-name-text');
+      await expect(names).toHaveText(['歐陽子晴', '王育軒']);
+      const lines = await names.evaluateAll(elements => elements.map(element => {
         const range = document.createRange();
         range.selectNodeContents(element);
         const style = getComputedStyle(element);
         const lineHeight = parseFloat(style.lineHeight) || parseFloat(style.fontSize) * 1.4;
         return range.getBoundingClientRect().height / lineHeight;
-      });
-      expect(nameLines).toBeLessThanOrEqual(1.6);
+      }));
+      expect(lines.every(nameLines => nameLines <= 1.6)).toBe(true);
+      const longAccount = cards.first().getByText(account, { exact: true });
+      await expect(longAccount).toHaveCSS('white-space', 'normal');
+      expect(await longAccount.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+      await expect(cards.first().getByText(subjectName, { exact: true })).toBeVisible();
+      await expect(cards.first().getByText(cardId, { exact: true })).toBeVisible();
+      const facts = await cards.first().locator('.tpc-row').evaluateAll(rows =>
+        rows.map(row => row.getBoundingClientRect().left));
+      expect(facts.length).toBeGreaterThan(1);
+      expect(Math.max(...facts) - Math.min(...facts)).toBeLessThanOrEqual(1);
       await expect(page.locator('html')).toHaveAttribute('data-text-size', size);
       const search = main.getByRole('searchbox', { name: '搜尋（姓名／電話）' });
       const subject = main.getByRole('combobox', { name: '依科目篩選' });
@@ -113,7 +129,9 @@ for (const { width, height } of [
       await expect(subject).toHaveCSS('font-size', font);
       const actions = header.getByRole('button');
       await expect(actions).toHaveCount(2);
-      for (const control of [search, subject, ...await actions.all()]) {
+      const cardActions = cards.getByRole('button');
+      await expect(cardActions).toHaveCount(12);
+      for (const control of [search, subject, ...await actions.all(), ...await cardActions.all()]) {
         const bounds = await control.boundingBox();
         expect(bounds?.width).toBeGreaterThanOrEqual(44);
         expect(bounds?.height).toBeGreaterThanOrEqual(44);

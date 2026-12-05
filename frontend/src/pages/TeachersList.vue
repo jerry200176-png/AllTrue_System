@@ -198,9 +198,9 @@
                 <span v-if="teacher.rfid" class="rfid-tag">{{ teacher.rfid }}</span>
                 <span v-else class="no-support">—</span>
               </template>
-              <button type="button" class="small ghost tpc-rfid-btn" :disabled="managementBlocked(teacher)" :aria-describedby="managementBlocked(teacher) ? `teacher-management-${teacher.id}` : undefined" @click="editTeacher(teacher, $event)">
+              <Button type="button" variant="outline" :class="teacherCardAction" class="tw:self-start" :disabled="managementBlocked(teacher)" :aria-describedby="managementBlocked(teacher) ? `teacher-management-${teacher.id}` : undefined" @click="editTeacher(teacher, $event)">
                 {{ teacherHasAnyRfid(teacher) ? '重新綁定' : '綁定' }}
-              </button>
+              </Button>
             </div>
           </div>
           <div class="tpc-row">
@@ -211,16 +211,24 @@
 
         <footer class="tpc-actions">
           <span v-if="managementBlocked(teacher)" :id="`teacher-management-${teacher.id}`" class="tpc-management-note">此帳號具主任權限，請由超級管理員處理</span>
-          <button type="button" class="small" :disabled="managementBlocked(teacher)" :aria-describedby="managementBlocked(teacher) ? `teacher-management-${teacher.id}` : undefined" @click="editTeacher(teacher, $event)">編輯</button>
-          <button type="button" class="small warning" :disabled="managementBlocked(teacher)" :aria-describedby="managementBlocked(teacher) ? `teacher-management-${teacher.id}` : undefined" @click="resetTeacherPassword(teacher)">重設密碼</button>
-          <button v-if="teacher.status === 'pending'" type="button" class="small primary" @click="approveTeacher(teacher)">核准</button>
+          <Button type="button" variant="outline" :class="teacherCardAction" :disabled="managementBlocked(teacher)" :aria-describedby="managementBlocked(teacher) ? `teacher-management-${teacher.id}` : undefined" @click="editTeacher(teacher, $event)">編輯</Button>
+          <Button type="button" variant="outline" :class="teacherCardAction" :disabled="managementBlocked(teacher)" :aria-describedby="managementBlocked(teacher) ? `teacher-management-${teacher.id}` : undefined" @click="resetTeacherPassword(teacher)">重設密碼</Button>
+          <Button v-if="teacher.status === 'pending'" type="button" :class="teacherCardAction" @click="approveTeacher(teacher)">核准</Button>
           <template v-for="cid in approvableCampusIds(teacher)" :key="'link-' + teacher.id + '-' + cid">
-            <button v-if="teacher.status !== 'pending'" type="button" class="small primary tpc-link-approve" @click="decideCampusLink(teacher, cid, 'approve')">核准加入{{ shortBranchName(cid) }}</button>
-            <button type="button" class="small ghost tpc-link-reject" @click="decideCampusLink(teacher, cid, 'reject')">拒絕加入{{ shortBranchName(cid) }}</button>
+            <Button v-if="teacher.status !== 'pending'" type="button" class="tpc-link-approve" :class="teacherCardAction" @click="decideCampusLink(teacher, cid, 'approve')">核准加入{{ shortBranchName(cid) }}</Button>
+            <Button type="button" variant="outline" class="tpc-link-reject" :class="teacherCardAction" @click="decideCampusLink(teacher, cid, 'reject')">拒絕加入{{ shortBranchName(cid) }}</Button>
           </template>
-          <button type="button" class="small ghost" @click="navigateToSchedule(teacher.id, 'course-mgmt')">課程</button>
-          <button type="button" class="small ghost" @click="navigateToSchedule(teacher.id, 'calendar')">日曆</button>
-          <button type="button" class="small danger" :disabled="managementBlocked(teacher)" :aria-describedby="managementBlocked(teacher) ? `teacher-management-${teacher.id}` : undefined" @click="deleteTeacher(teacher)">刪除</button>
+          <Button type="button" variant="ghost" :class="teacherCardAction" @click="navigateToSchedule(teacher.id, 'course-mgmt')">課程</Button>
+          <Button type="button" variant="ghost" :class="teacherCardAction" @click="navigateToSchedule(teacher.id, 'calendar')">日曆</Button>
+          <Button
+            type="button"
+            variant="outline"
+            :class="teacherCardAction"
+            class="tw:border-destructive/30 tw:text-[var(--ds-danger-text)] tw:hover:text-[var(--ds-danger-text)]"
+            :disabled="managementBlocked(teacher)"
+            :aria-describedby="managementBlocked(teacher) ? `teacher-management-${teacher.id}` : undefined"
+            @click="deleteTeacher(teacher)"
+          >刪除</Button>
         </footer>
       </article>
       </div>
@@ -589,6 +597,7 @@ import { useToast } from '../composables/useToast';
 const API_BASE = (import.meta.env.VITE_API_BASE || '/api') + '/v1';
 const toast = useToast();
 const directoryField = 'tw:block tw:min-h-11 tw:min-w-0 tw:w-full tw:rounded-md tw:border tw:border-input tw:bg-background tw:px-2.5 tw:text-tpl-body tw:font-normal tw:text-foreground tw:focus-visible:border-ring tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50';
+const teacherCardAction = `${control.row} tw:h-auto tw:min-h-11 tw:min-w-11 tw:max-w-full tw:whitespace-normal tw:py-2 tw:[overflow-wrap:anywhere]`;
 const bulkCard = 'tw:rounded-md tw:border tw:border-border tw:bg-background tw:p-3 tw:text-tpl-body tw:[overflow-wrap:anywhere]';
 const bulkFacts = 'tw:mt-1 tw:grid tw:grid-cols-[auto_minmax(0,1fr)] tw:gap-x-2 tw:gap-y-1 tw:text-tpl-caption';
 
@@ -1905,7 +1914,7 @@ watch(showBulkModal, (opened) => {
 
 .teacher-card-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
   gap: 16px;
   align-items: stretch;
 }
@@ -1927,7 +1936,7 @@ watch(showBulkModal, (opened) => {
 
 .tpc-head {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 12px;
   padding: 16px 16px 12px;
   border-bottom: 1px solid var(--ds-canvas-soft);
@@ -1954,20 +1963,19 @@ watch(showBulkModal, (opened) => {
 
 .tpc-name {
   margin: 0;
-  font-size: 17px;
+  font-size: var(--tpl-text-list);
   font-weight: 700;
   color: var(--ds-ink);
   line-height: 1.25;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   min-width: 0;
 }
 .tpc-name-text {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 .tpc-rank {
   display: inline-flex;
@@ -1981,13 +1989,11 @@ watch(showBulkModal, (opened) => {
   color: var(--ds-ink-mute);
 }
 
-.tpc-account {
+.tpc-account.mono {
   margin: 4px 0 0;
-  font-size: 12px;
+  font-size: var(--tpl-text-caption);
   color: var(--ds-ink-mute);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .tpc-status.status-tag {
@@ -2006,7 +2012,7 @@ watch(showBulkModal, (opened) => {
 .tpc-row {
   display: flex;
   gap: 10px;
-  font-size: 13px;
+  font-size: var(--tpl-text-body);
   line-height: 1.45;
 }
 
@@ -2015,10 +2021,10 @@ watch(showBulkModal, (opened) => {
 }
 
 .tpc-label {
-  flex: 0 0 52px;
+  flex: 0 0 4.3em;
   color: var(--ds-ink-mute);
   font-weight: 600;
-  font-size: 11px;
+  font-size: var(--tpl-text-caption);
   text-transform: uppercase;
   letter-spacing: 0.04em;
   padding-top: 2px;
@@ -2026,7 +2032,8 @@ watch(showBulkModal, (opened) => {
 
 .tpc-value {
   color: var(--ds-ink-mute);
-  word-break: break-all;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .tpc-tags {
@@ -2046,12 +2053,8 @@ watch(showBulkModal, (opened) => {
   gap: 6px;
 }
 
-.tpc-rfid-btn {
-  align-self: flex-start;
-}
-
-.tpc-temp-pw {
-  font-size: 12px;
+.tpc-temp-pw.mono {
+  font-size: var(--tpl-text-caption);
   color: var(--ds-ink-mute);
 }
 
@@ -2069,9 +2072,10 @@ watch(showBulkModal, (opened) => {
   display: inline-block;
   padding: 2px 8px;
   border-radius: 6px;
-  font-size: 12px;
+  font-size: var(--tpl-text-caption);
   font-weight: 600;
-  white-space: nowrap;
+  max-width: 100%;
+  overflow-wrap: anywhere;
   line-height: 1.6;
 }
 
@@ -2126,23 +2130,12 @@ watch(showBulkModal, (opened) => {
 .tpc-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 8px;
   padding: 12px 16px 16px;
   border-top: 1px solid var(--ds-canvas-soft);
-  background: rgba(248, 250, 252, 0.85);
+  background: var(--ds-canvas-soft);
 }
 
-.tpc-actions .small {
-  min-height: 30px;
-  border-radius: 8px;
-  font-size: 12px;
-  font-weight: 600;
-}
-.tpc-rfid-btn:disabled,
-.tpc-actions .small:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
 .tpc-management-note {
   flex-basis: 100%;
   color: var(--ds-ink-secondary);
@@ -2206,22 +2199,10 @@ watch(showBulkModal, (opened) => {
     border-radius: 4px;
     font-size: 0.8em;
 }
-.status-tag.active { background: var(--ds-success-wash); color: var(--ds-success); }
-.status-tag.pending { background: var(--ds-warning-wash); color: var(--ds-warning); }
-.status-tag.suspended { background: var(--ds-danger-wash); color: var(--ds-danger); }
+.status-tag.active { background: var(--ds-success-wash); color: var(--ds-success-text); }
+.status-tag.pending { background: var(--ds-warning-wash); color: var(--ds-warning-text); }
+.status-tag.suspended { background: var(--ds-danger-wash); color: var(--ds-danger-text); }
 .status-tag.tpc-parttime { background: var(--ds-canvas-soft); color: var(--ds-ink-mute); margin-left: 4px; }
-
-button.small.warning {
-  background: var(--ds-warning-wash);
-  border: 1px solid var(--ds-hairline);
-  color: var(--ds-warning);
-}
-
-button.small.danger {
-  background: var(--ds-danger-wash);
-  border: 1px solid var(--ds-hairline);
-  color: var(--ds-danger);
-}
 
 .badge {
     display: inline-flex;
@@ -2344,7 +2325,7 @@ button.small.danger {
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  font-size: 12px;
+  font-size: var(--tpl-text-caption);
 }
 .rfid-branch-mini {
   color: var(--ds-ink-mute);
@@ -2357,6 +2338,7 @@ button.small.danger {
   color: var(--ds-ink-secondary);
   font-variant-numeric: tabular-nums;
   font-weight: 600;
+  overflow-wrap: anywhere;
 }
 
 .chip-check {
@@ -2380,10 +2362,11 @@ button.small.danger {
   color: var(--ds-ink-mute);
   padding: 3px 9px;
   border-radius: 12px;
-  font-size: 12px;
+  font-size: var(--tpl-text-caption);
   font-weight: 600;
   margin: 2px 4px 2px 0;
-  white-space: nowrap;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 .no-support {

@@ -22,7 +22,7 @@ describe('teacher director-grant management hint', () => {
   afterEach(() => { vi.restoreAllMocks(); delete globalThis.fetch; });
 
   it('disables the four restricted actions and explains why while leaving other teachers usable', async () => {
-    const wrapper = shallowMount(TeachersList, { props: { branchId: 1 }, global: { stubs: { AtFilterBar: false, AtDialog: false, AtButton: false, teleport: true } } });
+    const wrapper = shallowMount(TeachersList, { props: { branchId: 1 }, global: { stubs: { AtFilterBar: false, AtDialog: false, AtButton: false, Button: false, Primitive: false, teleport: true } } });
     await flushPromises();
     const card = (name) => wrapper.findAll('.teacher-profile-card').find((item) => item.text().includes(name));
     const protectedCard = card('主任老師');
