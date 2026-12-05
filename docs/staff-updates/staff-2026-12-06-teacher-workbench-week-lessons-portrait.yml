@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-06-teacher-workbench-week-lessons-portrait
+    published_at: "2026-12-06"
+    audiences:
+      - teacher
+    importance: digest
+    title: 手機直向可查看完整週課表
+    summary: 課表會跟著字級設定顯示，較長的姓名和科目可換行。
+    items:
+      - category: improved
+        text: 手機直向顯示評量和回報按鈕的文字，可直接點選。
+    source_refs:
+      - "changelog:2026-12-06:teacher-workbench-week-lessons-portrait"

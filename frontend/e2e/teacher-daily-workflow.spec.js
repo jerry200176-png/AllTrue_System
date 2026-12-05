@@ -12,6 +12,7 @@ const session = {
 };
 
 async function installTeacherMocks(page, mode = 'normal') {
+  const longLesson = mode === 'long' || mode === 'long-weekly';
   const localToday = await page.evaluate(() => {
     const date = new Date();
     return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
@@ -37,8 +38,9 @@ async function installTeacherMocks(page, mode = 'normal') {
         { id: 113, class_session_id: 113, student_id: 413, student_class_id: 213, branch_id: 1, session_date: localToday, start_time: '13:00', end_time: '15:00', student_name: '下午課程學生', subject_name: '化學', status: 'scheduled', learning_record_status: 'missing' },
         { id: 114, class_session_id: 114, student_id: 414, student_class_id: 214, branch_id: 9, session_date: localToday, start_time: '13:00', end_time: '15:00', student_name: '跨校同時段學生', subject_name: '物理', status: 'scheduled', learning_record_status: 'missing' },
       ] : [
-        { id: 101, class_session_id: 101, student_id: 401, student_class_id: 201, branch_id: 1, session_date: localToday, start_time: '09:00', end_time: '10:00', student_name: mode === 'long' ? '測試學生超長姓名用於驗證課表操作區折行與可達性' : '測試學生甲', subject_name: mode === 'long' ? '英文進階閱讀與寫作' : '數學', status: 'scheduled', learning_record_status: 'changes_requested', learning_record_id: 301 },
-        { id: 102, class_session_id: 102, student_id: 402, student_class_id: 202, branch_id: 1, session_date: localToday, start_time: '10:30', end_time: '11:30', student_name: '測試學生乙', subject_name: '英文', status: 'scheduled', learning_record_status: 'missing' },
+        { id: 101, class_session_id: 101, student_id: 401, student_class_id: 201, branch_id: 1, session_date: localToday, start_time: '09:00', end_time: '10:00', student_name: longLesson ? '測試學生超長姓名用於驗證課表操作區折行與可達性' : '測試學生甲', subject_name: longLesson ? '英文進階閱讀與寫作' : '數學', status: 'scheduled', learning_record_status: 'changes_requested', learning_record_id: 301 },
+        { id: 102, class_session_id: 102, student_id: 402, student_class_id: 202, branch_id: 1, session_date: localToday, start_time: '10:30', end_time: '11:30', student_name: '測試學生乙', subject_name: '英文', status: 'scheduled',
+          ...(mode === 'long-weekly' ? { learning_record_status: 'pending', learning_record_id: 302, learning_record_body_filled: true } : { learning_record_status: 'missing' }) },
         { id: 103, class_session_id: 103, student_id: 403, student_class_id: 203, branch_id: 1, session_date: localToday, start_time: '13:00', end_time: '14:00', student_name: '請假學生', subject_name: '自然', status: 'leave_requested', learning_record_status: 'missing' },
       ];
       return route.fulfill({
@@ -524,6 +526,63 @@ test.describe('installed teacher workbench in iPhone portrait', () => {
       await expect(priority.getByRole('button', { name: '修改評量', exact: true })).toBeVisible();
     });
 
+    test(`keeps weekly lesson details and actions readable in portrait @${viewport.width}`, async ({ page }) => {
+      await page.setViewportSize(viewport);
+      await page.addInitScript(() => {
+        localStorage.setItem('alltrue_text_size', 'large');
+        sessionStorage.setItem('alltrue_brand_intro_seen_token', 'e2e-foundation-token');
+        Object.defineProperty(navigator, 'standalone', { value: true });
+      });
+      await installTeacherWorkbenchMocks(page, 'long-weekly');
+      const lookups = [];
+      await page.route('**/active-for-session?**', route => {
+        lookups.push(new URL(route.request().url()).searchParams.get('class_session_id'));
+        if (lookups.length === 1) return route.fulfill({ status: 503, json: {} });
+        return route.fulfill({ json: { discrepancy: { id: 54, status: 'pending', notes: '合成課表回報' } } });
+      });
+      await page.goto('/app-pilot-mount.html?app_page=teacher-home&role=teacher&branch_id=1');
+
+      const schedule = page.getByRole('region', { name: /本週課表/ });
+      const name = '測試學生超長姓名用於驗證課表操作區折行與可達性';
+      const lesson = schedule.locator('.th-event').filter({ hasText: name });
+      const details = lesson.getByRole('button', { name: new RegExp(`查看課程詳情.*${name}.*英文進階閱讀與寫作`) });
+      const student = details.getByText(name, { exact: true });
+      const report = lesson.getByRole('button', { name: '回報課表有誤', exact: true });
+      const submittedLesson = schedule.locator('.th-event').filter({ hasText: '測試學生乙' });
+      await expect(submittedLesson.getByText('已送出待審', { exact: true })).toBeVisible();
+      const viewAssessment = submittedLesson.getByRole('button', { name: /^查看評量.*等待主任核准/ });
+      await expect(viewAssessment).toHaveText('查看評量', { timeout: 3000 });
+      await expect(student).toHaveCSS('font-size', '19px');
+      await expect(student).toHaveCSS('white-space', 'normal');
+      await expect(lesson.getByText('英文進階閱讀與寫作', { exact: true })).toBeVisible();
+      await expect(lesson.getByText('需修改', { exact: true })).toBeVisible();
+      expect(await student.evaluate(node => node.getBoundingClientRect().height / parseFloat(getComputedStyle(node).lineHeight))).toBeGreaterThan(1);
+      for (const control of [details, report, viewAssessment, lesson.getByRole('button', { name: '開啟需修改的評量' }),
+        schedule.getByRole('button', { name: '下一週', exact: true })]) {
+        const box = await control.boundingBox();
+        expect(box?.width).toBeGreaterThanOrEqual(44);
+        expect(box?.height).toBeGreaterThanOrEqual(44);
+      }
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
+      const { violations } = await new AxeBuilder({ page }).include('[data-guide="teacher-home-week"]')
+        .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
+      expect(violations.map(({ id, nodes }) => [id, nodes.map(node => node.target)])).toEqual([]);
+
+      await report.tap();
+      await expect(lesson.getByRole('alert')).toContainText('無法查詢此堂回報');
+      await lesson.getByRole('button', { name: '重試查詢回報', exact: true }).tap();
+      const dialog = page.getByRole('dialog', { name: '已回報出入' });
+      await expect(dialog).toContainText('合成課表回報');
+      await dialog.getByRole('button', { name: '我知道了' }).tap();
+      await expect(lesson.getByRole('button', { name: '查看課表回報', exact: true })).toBeFocused();
+      expect(lookups).toEqual(['101', '101']);
+
+      await details.tap();
+      await expect(page).toHaveURL(/app_page=learning/);
+      await page.goBack();
+      await expect(details).toBeVisible();
+    });
+
     test(`keeps today's work available when the next week needs retry @${viewport.width}`, async ({ page }) => {
       await page.setViewportSize(viewport);
       await page.addInitScript(() => {
@@ -568,7 +627,7 @@ test.describe('installed teacher workbench in iPhone portrait', () => {
       await expect(retry).toBeHidden();
       await expect(scheduleHeading).toBeFocused();
       await schedule.locator('summary').filter({ hasText: '12/1' }).tap();
-      const nextLesson = schedule.getByRole('button', { name: /查看下週合成學生的數學課程詳情/ });
+      const nextLesson = schedule.getByRole('button', { name: /查看課程詳情.*下週合成學生.*數學/ });
       await expect(nextLesson).toBeVisible();
       await expect(assessment).toBeVisible();
 

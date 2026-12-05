@@ -223,9 +223,13 @@
           <span class="th-week-badge" v-if="allBranchNames.length > 1">{{ allBranchNames.length }} 校合併</span>
         </h3>
         <div class="th-week-nav">
-          <button type="button" class="ghost small icon-btn" @click="weekOffset--" title="上一週" aria-label="上一週">‹</button>
+          <Button type="button" variant="ghost" :class="control.pageIcon" @click="weekOffset--" title="上一週" aria-label="上一週">
+            <ChevronLeft aria-hidden="true" />
+          </Button>
           <span class="th-week-label">{{ weekLabel }}</span>
-          <button type="button" class="ghost small icon-btn" @click="weekOffset++" title="下一週" aria-label="下一週">›</button>
+          <Button type="button" variant="ghost" :class="control.pageIcon" @click="weekOffset++" title="下一週" aria-label="下一週">
+            <ChevronRight aria-hidden="true" />
+          </Button>
         </div>
       </div>
       <Alert v-if="weekLoadError" :tone="weekLoadedOnce ? 'info' : 'danger'" :title="weekLoadError" class="tw:my-3 tw:text-tpl-body">
@@ -263,61 +267,70 @@
                 'th-event-leave': ev.formStatus === 'leave',
               }"
             >
-              <div class="th-event-time">{{ ev.startTime }}<br>{{ ev.endTime }}</div>
+              <div class="th-event-time">
+                <span>{{ ev.startTime }}</span><span class="th-event-time-separator">–</span><span>{{ ev.endTime }}</span>
+              </div>
               <button
                 type="button"
                 class="th-event-details"
                 @click="openCourseDetails(ev)"
-                :aria-label="`查看${ev.studentName}的${ev.subject}課程詳情`"
               >
+                <span class="tw:sr-only">查看課程詳情</span>
                 <span class="th-event-info">
                   <span class="th-event-student">{{ ev.studentName }}</span>
                   <span class="th-event-meta">
                     <span class="th-event-subject">{{ ev.subject }}</span>
-                    <span v-if="campusIdFrom(ev.branchId)" class="th-branch-chip" :style="{ background: branchColor(ev.branchId) }">{{ branchShortName(ev.branchId) }}</span>
+                    <span v-if="campusIdFrom(ev.branchId)" class="th-branch-chip" :style="{ '--campus-color': branchColor(ev.branchId) }">{{ branchShortName(ev.branchId) }}</span>
                     <span v-if="ev.formStatus && ev.formStatus !== 'missing'" :class="['th-form-chip', `th-form-${ev.formStatus}`]">{{ formStatusLabel(ev.formStatus) }}</span>
                   </span>
                 </span>
-                <span class="material-symbols-outlined th-event-details-icon" aria-hidden="true">open_in_new</span>
+                <ChevronRight class="th-event-details-icon" aria-hidden="true" />
               </button>
-              <button
-                v-if="!ev.isProjected && (ev.formStatus === 'missing' || ev.formStatus === 'changes_requested')"
-                type="button"
-                class="th-fill-btn"
-                @click="goFillRecord(ev)"
-                title="填寫評量"
-                :aria-label="ev.formStatus === 'changes_requested' ? '開啟需修改的評量' : '開啟待填評量'"
-              >
-                <span class="material-symbols-outlined">edit_note</span>
-              </button>
-              <button
-                v-else-if="!ev.isProjected && ev.formStatus === 'pending'"
-                type="button"
-                class="th-fill-btn th-view-submitted-btn"
-                @click="goFillRecord(ev)"
-                title="查看已送出評量"
-                aria-label="查看已送出、等待主任核准的評量"
-              >
-                查看
-              </button>
-              <span v-else-if="ev.formStatus === 'approved'" class="th-check-icon material-symbols-outlined">check_circle</span>
-              <button
-                v-if="!ev.isProjected"
-                type="button"
-                class="th-report-btn"
-                :class="{ 'th-report-btn--active': activeReportMap[ev.id] }"
-                :aria-label="reportButtonLabel(ev.id)"
-                :title="reportButtonLabel(ev.id)"
-                @click.stop="openReport(ev, $event)"
-              >
-                <span
-                  v-if="reportFetching && reportModalSession?.sessionId === ev.id"
-                  class="material-symbols-outlined th-report-loading"
-                >hourglass_empty</span>
-                <span v-else class="material-symbols-outlined">flag</span>
-              </button>
+              <div class="th-event-actions">
+                <Button
+                  v-if="!ev.isProjected && (ev.formStatus === 'missing' || ev.formStatus === 'changes_requested')"
+                  type="button"
+                  class="th-fill-btn"
+                  :class="control.row"
+                  variant="outline"
+                  @click="goFillRecord(ev)"
+                  title="填寫評量"
+                  :aria-label="ev.formStatus === 'changes_requested' ? '開啟需修改的評量' : '開啟待填評量'"
+                >
+                  <FilePenLine aria-hidden="true" />
+                  <span class="th-event-action-label">評量</span>
+                </Button>
+                <Button
+                  v-else-if="!ev.isProjected && ev.formStatus === 'pending'"
+                  type="button"
+                  class="th-fill-btn"
+                  :class="control.row"
+                  variant="outline"
+                  @click="goFillRecord(ev)"
+                  title="查看已送出評量"
+                  aria-label="查看評量，已送出、等待主任核准"
+                >
+                  查看評量
+                </Button>
+                <CircleCheck v-else-if="ev.formStatus === 'approved'" class="th-check-icon" aria-hidden="true" />
+                <Button
+                  v-if="!ev.isProjected"
+                  type="button"
+                  class="th-report-btn"
+                  :class="[control.row, { 'th-report-btn--active': activeReportMap[ev.id] }]"
+                  variant="ghost"
+                  :aria-label="reportButtonLabel(ev.id)"
+                  :title="reportButtonLabel(ev.id)"
+                  :aria-busy="(reportFetching && reportModalSession?.sessionId === ev.id) || undefined"
+                  @click.stop="openReport(ev, $event)"
+                >
+                  <LoaderCircle v-if="reportFetching && reportModalSession?.sessionId === ev.id" class="tw:motion-safe:animate-spin" aria-hidden="true" />
+                  <Flag v-else aria-hidden="true" />
+                  <span class="th-event-action-label">{{ failedReportId === ev.id ? '重試' : activeReportMap[ev.id] ? '查看' : '回報' }}</span>
+                </Button>
                 <span v-else class="th-form-chip th-form-pending">待建立堂次</span>
-              <span v-if="failedReportId === ev.id" role="alert" class="tw:basis-full tw:text-tpl-caption">無法查詢此堂回報，請再點旗標重試。</span>
+              </div>
+              <p v-if="failedReportId === ev.id" role="alert" class="th-event-feedback tw:m-0 tw:text-tpl-caption">無法查詢此堂回報，請再點旗標重試。</p>
             </div>
           </div>
         </details>
@@ -341,7 +354,7 @@
 
 <script setup>
 import { ref, shallowReactive, computed, watch, onMounted, onBeforeUnmount } from 'vue';
-import { RefreshCw } from 'lucide-vue-next';
+import { ChevronLeft, ChevronRight, CircleCheck, FilePenLine, Flag, LoaderCircle, RefreshCw } from 'lucide-vue-next';
 import learningCompanionUrl from '../assets/alltrue-learning-companion.png';
 import { supabase } from '../supabase';
 import { branches, campusIdFrom, getBranchName } from '../lib/useBranches';
@@ -1418,18 +1431,18 @@ onBeforeUnmount(() => {
 
 /* ──────── Section Titles ──────── */
 .th-section-title {
-  display: flex; align-items: center; gap: 6px;
-  font-size: 16px; font-weight: 700; color: var(--text); margin-bottom: 12px;
+  display: flex; align-items: center; flex-wrap: wrap; gap: 6px;
+  font-size: var(--tpl-text-list); line-height: 1.3; font-weight: 700; color: var(--text); margin: 0;
 }
 .th-section-icon { font-size: 20px; color: var(--ds-primary-text); }
 /* ──────── B. Weekly Schedule ──────── */
-.th-week { padding: 20px; }
-.th-week-header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-bottom: 4px; }
-.th-week-nav { display: flex; align-items: center; gap: 4px; }
-.th-week-label { font-size: 14px; font-weight: 600; color: var(--text); min-width: 100px; text-align: center; }
+.th-week { min-width: 0; padding: 20px; }
+.th-week-header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+.th-week-nav { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 4px; min-width: 0; }
+.th-week-label { font-size: var(--tpl-text-body); font-weight: 600; color: var(--text); text-align: center; font-variant-numeric: tabular-nums; }
 .th-week-badge {
-  font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 10px;
-  background: var(--ds-primary); color: var(--ds-on-primary); margin-left: 6px;
+  font-size: var(--tpl-text-caption); font-weight: 600; padding: 2px 8px; border-radius: 10px;
+  background: var(--ds-warning-wash); color: var(--ds-warning-text);
 }
 
 /* Day accordion */
@@ -1437,8 +1450,8 @@ onBeforeUnmount(() => {
 .th-day { border-radius: 10px; }
 .th-day-summary {
   position: sticky; top: 0; z-index: 2;
-  display: flex; align-items: center; gap: 8px; padding: 10px 12px;
-  cursor: pointer; user-select: none; min-height: var(--ds-control-height-touch, 44px); font-size: 14px; font-weight: 600;
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 10px 12px;
+  cursor: pointer; user-select: none; min-height: var(--ds-control-height-touch, 44px); font-size: var(--tpl-text-body); font-weight: 600;
   color: var(--text); list-style: none; border-radius: 10px;
   background: var(--card-bg);
   transition: background 0.15s;
@@ -1452,21 +1465,21 @@ onBeforeUnmount(() => {
 .th-day-label { min-width: 36px; }
 .th-day-short-date { color: var(--text-light); font-weight: 500; }
 .th-today-tag {
-  font-size: 11px; font-weight: 700; padding: 1px 7px; border-radius: 6px;
-  background: var(--ds-primary); color: var(--ds-on-primary);
+  font-size: var(--tpl-text-caption); font-weight: 700; padding: 1px 7px; border-radius: 6px;
+  background: var(--ds-warning-wash); color: var(--ds-warning-text);
 }
-.th-day-count { margin-left: auto; font-size: 12px; color: var(--text-light); font-weight: 500; }
+.th-day-count { margin-left: auto; font-size: var(--tpl-text-caption); color: var(--text-light); font-weight: 500; }
 
 .th-day-today { background: rgba(245,124,0,0.04); }
 [data-theme="dark"] .th-day-today { background: rgba(245,124,0,0.06); }
 
-.th-day-empty { padding: 8px 20px; font-size: 13px; color: var(--text-light); }
+.th-day-empty { padding: 8px 20px; font-size: var(--tpl-text-caption); color: var(--text-light); }
 
 /* Event row */
 .th-day-events { padding: 0 4px 8px; }
 .th-event {
-  display: flex; align-items: center; gap: 10px;
-  padding: 10px 10px; border-radius: 10px; margin-bottom: 4px;
+  display: flex; align-items: center; gap: 12px;
+  min-width: 0; padding: 10px; border-radius: 10px; margin-bottom: 4px;
   border: 1px solid transparent; transition: var(--transition);
 }
 .th-report-retry { flex-wrap: wrap; }
@@ -1474,83 +1487,60 @@ onBeforeUnmount(() => {
 [data-theme="dark"] .th-event:hover { background: rgba(255,255,255,0.03); }
 
 .th-event-time {
-  font-size: 13px; font-weight: 600; color: var(--text-light);
-  min-width: 44px; text-align: center; line-height: 1.4;
+  display: grid; flex-shrink: 0;
+  font-size: var(--tpl-text-caption); font-weight: 600; color: var(--text-light);
+  min-width: var(--ds-control-height-touch, 44px); text-align: center; line-height: 1.4;
   font-variant-numeric: tabular-nums;
 }
+.th-event-time-separator, .th-event-action-label { display: none; }
 .th-event-info { flex: 1; min-width: 0; }
 .th-event-details {
   display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0;
-  padding: 0; border: 0; color: inherit; background: transparent; font: inherit;
-  text-align: left; cursor: pointer;
+  min-height: var(--ds-control-height-touch, 44px); padding: 4px 0;
+  border: 0; color: inherit; background: transparent; font: inherit;
+  text-align: start; cursor: pointer;
 }
-.th-event-details:hover { color: var(--ds-primary-text); }
+.th-event-details:hover .th-event-student { text-decoration: underline; }
 .th-event-details:focus-visible { outline: 3px solid var(--ds-focus-ring); outline-offset: 3px; border-radius: 6px; }
-.th-event-details-icon { flex: 0 0 auto; color: var(--text-light); font-size: 18px; }
-.th-event-student { font-size: 14px; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.th-event-details-icon { flex: 0 0 auto; color: var(--text-light); width: 18px; height: 18px; }
+.th-event-student { display: block; font-size: var(--tpl-text-body); line-height: 1.5; font-weight: 700; color: var(--text); overflow-wrap: anywhere; }
 .th-event-meta { display: flex; align-items: center; gap: 6px; margin-top: 2px; flex-wrap: wrap; }
-.th-event-subject { font-size: 12px; color: var(--text-light); }
+.th-event-subject { font-size: var(--tpl-text-caption); color: var(--text-light); overflow-wrap: anywhere; }
 
+.th-branch-chip, .th-form-chip {
+  font-size: var(--tpl-text-caption); line-height: 1.4; font-weight: 600;
+  padding: 1px 7px; border-radius: 6px; min-width: 0; overflow-wrap: anywhere;
+}
 .th-branch-chip {
-  font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 6px;
-  color: var(--ds-on-primary); white-space: nowrap;
+  border-inline-start: 3px solid var(--campus-color);
+  background: var(--ds-canvas-soft); color: var(--text);
 }
-
-.th-form-chip {
-  font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 6px;
-}
-.th-form-pending { background: var(--warning-bg); color: var(--warning); }
-.th-form-approved { background: var(--success-bg); color: var(--success); }
-.th-form-changes_requested { background: var(--danger-bg); color: var(--danger); }
-.th-form-rejected { background: var(--danger-bg); color: var(--danger); }
+.th-form-pending, .th-form-leave, .th-form-leave_requested { background: var(--ds-warning-wash); color: var(--ds-warning-text); }
+.th-form-approved { background: var(--ds-success-wash); color: var(--ds-success-text); }
+.th-form-changes_requested, .th-form-rejected { background: var(--ds-danger-wash); color: var(--ds-danger-text); }
 .th-form-substituted { background: var(--ds-canvas-soft); color: var(--ds-ink-mute); }
-.th-form-leave { background: var(--ds-warning-wash); color: var(--ds-danger); }
-[data-theme="dark"] .th-form-leave { background: rgba(194,65,12,0.18); color: var(--ds-warning); }
 
-.th-event-done { opacity: 0.7; }
+.th-event-done { background: var(--ds-canvas-soft); }
 .th-event-leave {
   border-color: color-mix(in srgb, var(--ds-warning) 50%, var(--ds-hairline));
   background: linear-gradient(90deg, rgba(249,115,22,0.10), transparent 55%);
 }
 
-.th-fill-btn {
-  background: var(--primary-bg); border: none; border-radius: 8px;
-  width: var(--ds-control-height-touch, 44px); height: var(--ds-control-height-touch, 44px); display: flex; align-items: center; justify-content: center;
-  cursor: pointer; color: var(--ds-primary-text); transition: var(--transition); flex-shrink: 0;
-}
-.th-fill-btn:hover { background: var(--ds-primary); color: var(--ds-on-primary); }
-.th-view-submitted-btn {
-  width: auto; min-width: 44px; padding: 0 10px;
-  font-size: 12px; font-weight: 600; white-space: nowrap;
-}
-
-.th-report-btn {
-  background: transparent; border: none; border-radius: 8px;
-  width: var(--ds-control-height-touch, 44px); height: var(--ds-control-height-touch, 44px); display: flex; align-items: center; justify-content: center;
-  cursor: pointer; color: var(--text-light); transition: var(--transition); flex-shrink: 0;
-  font-size: 20px;
-}
-.th-report-btn:hover { background: var(--ds-danger-wash); color: var(--ds-danger); }
-.th-report-btn--active { color: var(--ds-danger); }
-.th-report-btn--active:hover { background: var(--ds-danger-wash); filter: brightness(0.95); }
-.th-report-loading { animation: spin-once 0.8s linear infinite; font-size: 18px; }
-@keyframes spin-once { to { transform: rotate(360deg); } }
-
-.th-check-icon { color: var(--success); font-size: 22px; flex-shrink: 0; }
+.th-event-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 4px; }
+.th-fill-btn, .th-report-btn { min-width: var(--ds-control-height-touch, 44px); padding-inline: 10px; }
+.th-report-btn--active { color: var(--ds-danger-text); }
+.th-report-btn--active:hover { background: var(--ds-danger-wash); color: var(--ds-danger-text); }
+.th-check-icon { color: var(--ds-success-text); width: 22px; height: 22px; flex-shrink: 0; }
+.th-event-feedback { flex-basis: 100%; color: var(--ds-danger-text); }
 
 /* ──────── Responsive ──────── */
 @media (max-width: 480px) {
   .th-page { padding-bottom: 100px; }
   .th-week { padding: 14px; }
-  .th-event { padding: 8px 6px; gap: 8px; }
-  .th-event-time { font-size: 12px; min-width: 38px; }
-  .th-event-student { font-size: 13px; }
-  .th-week-label { font-size: 13px; min-width: 90px; }
-}
-
-.icon-btn {
-  width: var(--ds-control-height-touch, 44px); height: var(--ds-control-height-touch, 44px); display: inline-flex; align-items: center; justify-content: center;
-  padding: 0; font-size: 18px; font-weight: 700; border-radius: 8px;
+  .th-week-nav { width: 100%; }
+  .th-event { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; border-color: var(--ds-hairline); }
+  .th-event-time { display: flex; flex-wrap: wrap; gap: 4px; }
+  .th-event-time-separator, .th-event-action-label { display: inline; }
 }
 
 /* ──────── Clock-in Card ──────── */
