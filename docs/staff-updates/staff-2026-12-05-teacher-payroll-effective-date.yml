@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-12-05-teacher-payroll-effective-date
+    published_at: "2026-12-05"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 個別費率變更須填寫生效日
+    summary: 儲存個別費率或恢復分校預設前，請先選擇生效日。
+    items:
+      - category: fixed
+        text: 恢復分校預設會從選定日期開始套用分校費率，並保留既有費率紀錄。
+    source_refs:
+      - "changelog:2026-12-05:teacher-payroll-effective-date"

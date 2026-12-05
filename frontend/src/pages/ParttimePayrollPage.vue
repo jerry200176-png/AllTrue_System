@@ -449,9 +449,19 @@
             <div class="rules-field" style="margin-bottom:12px">
               <label for="tr-effective-from">生效日</label>
               <div class="input-with-unit">
-                <input id="tr-effective-from" type="date" v-model="trEffectiveFrom" />
+                <input
+                  id="tr-effective-from"
+                  v-model="trEffectiveFrom"
+                  type="date"
+                  required
+                  min="0001-01-01"
+                  max="9999-12-31"
+                  :aria-invalid="!trHasValidDate || undefined"
+                  :aria-describedby="trHasValidDate ? 'tr-effective-hint' : 'tr-effective-hint tr-effective-error'"
+                />
               </div>
-              <p class="tr-effective-hint">此費率自「生效日」起適用（不追溯更早月份）。要修正某月薪資，請將生效日設為該月第一天，例：修正 6 月＝2026-06-01。</p>
+              <p v-if="!trHasValidDate" id="tr-effective-error" class="field-error">請選擇有效的生效日。</p>
+              <p id="tr-effective-hint" class="tr-effective-hint">此費率自「生效日」起適用（不追溯更早月份）。要修正某月薪資，請將生效日設為該月第一天，例：修正 6 月＝2026-06-01。</p>
             </div>
             <div class="rules-grid">
               <div class="rules-field" v-for="item in rateFields" :key="'tr-' + item.key">
@@ -491,13 +501,13 @@
           </fieldset>
 
           <div class="modal-actions">
-            <button v-if="trHasOverride" class="btn-ghost small" @click="revertTeacherRule" :disabled="trSaving">
+            <button v-if="trHasOverride" class="btn-ghost small" @click="revertTeacherRule" :disabled="trSaving || !trHasValidDate">
               <span class="material-symbols-outlined">restart_alt</span>
               恢復分校預設
             </button>
             <div style="flex:1"></div>
             <button class="btn-ghost" @click="showTeacherRuleModal = false">取消</button>
-            <button class="btn-primary" :disabled="trSaving" @click="saveTeacherRule">
+            <button class="btn-primary" :disabled="trSaving || !trHasValidDate" @click="saveTeacherRule">
               <span class="material-symbols-outlined">save</span>
               {{ trSaving ? '儲存中...' : '儲存個別費率' }}
             </button>
@@ -782,6 +792,7 @@ const trForm = ref({ base_rates: { high: 400, junior: 350, elementary: 300, tuto
 // VIEWED payroll month, not today — effective-dated rules are not retroactive, so
 // defaulting to today silently failed to correct the month the admin was reviewing.
 const trEffectiveFrom = ref(`${selectedMonth.value}-01`);
+const trHasValidDate = computed(() => /^\d{4}-\d{2}-\d{2}$/.test(trEffectiveFrom.value));
 const trHistory = ref([]);
 
 async function openTeacherRuleModal(teacherId) {
@@ -810,6 +821,7 @@ async function openTeacherRuleModal(teacherId) {
 }
 
 async function saveTeacherRule() {
+  if (!trHasValidDate.value) return;
   trSaving.value = true;
   try {
     await updateTeacherPayrollRules({
@@ -829,6 +841,8 @@ async function saveTeacherRule() {
 }
 
 async function revertTeacherRule() {
+  // An undated restore uses the legacy API path that deletes rate history.
+  if (!trHasValidDate.value) return;
   if (!confirm('確定要恢復此老師為分校預設費率嗎？')) return;
   trSaving.value = true;
   try {
