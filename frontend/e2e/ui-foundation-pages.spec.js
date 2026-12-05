@@ -2482,7 +2482,7 @@ for (const vp of [{ width: 375, height: 812 }, { width: 390, height: 844 }, { wi
 
 // #4989 衝突審查 inside the REAL app shell (mocked API, fake data): 16px phone gutter, title lines, 44px+ controls,
 // th token size, the confirm inside the viewport, on top, and clear of the phone bottom nav, and a refusal reason shown in view.
-for (const vp of [{ width: 375, height: 812 }, { width: 390, height: 844 }, { width: 1280, height: 900 }]) {
+for (const vp of [{ width: 375, height: 812 }, { width: 390, height: 844 }, { width: 402, height: 874 }, { width: 1280, height: 900 }]) {
   test(`binding conflict review in the app shell @${vp.width}`, async ({ page }) => {
     await page.setViewportSize({ width: vp.width, height: vp.height });
     const side = (id, masked) => ({ id, campus_id: 1, campus_name: '內湖分校', line_user_id_masked: masked, bound_at: '2026-10-01T12:00:00+08:00' });
@@ -2517,10 +2517,10 @@ for (const vp of [{ width: 375, height: 812 }, { width: 390, height: 844 }, { wi
     // A director reads only the own campus, and the filter is locked on it.
     expect(reads.length).toBeGreaterThanOrEqual(1);
     expect([...new Set(reads)]).toEqual(['?campus_id=1']);
-    await expect(root.getByLabel('分校')).toBeDisabled();
+    await expect(root.getByRole('combobox', { name: '分校', exact: true })).toBeDisabled();
 
-    // The page never had a main landmark; the migration adds none (the shell decides that).
-    await expect(root.locator('main, [role="main"]')).toHaveCount(0);
+    await expect(page.getByRole('main')).toHaveCount(1);
+    await expect(page.getByRole('main').getByTestId('binding-conflicts-page')).toBeVisible();
     const m = await page.evaluate(() => {
       const root = document.querySelector('[data-testid="binding-conflicts-page"]');
       const h2 = root.querySelector('h2');
@@ -2575,7 +2575,10 @@ for (const vp of [{ width: 375, height: 812 }, { width: 390, height: 844 }, { wi
       }
     };
     // The shell's floating feedback button can sit over the last card; the page leaves room to scroll the row clear of it.
-    const remove = rows.nth(1).getByRole('button', { name: '解除此綁定：測試學生乙 U4444444…dddd', exact: true });
+    const accountLabel = '解除此綁定：測試學生乙 U4444444…dddd';
+    const remove = rows.nth(1).getByRole('button', {
+      name: phone ? `${accountLabel}，內湖分校` : accountLabel, exact: true,
+    });
     await remove.evaluate((el) => el.scrollIntoView({ block: 'center' }));
     await remove.click();
     const confirm = page.getByRole('alertdialog', { name: '解除此綁定', exact: true });
