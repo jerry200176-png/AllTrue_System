@@ -1466,6 +1466,46 @@ const PAGES = [
     },
   },
   {
+    key: 'classroom',
+    url: '/pilot-mount.html?page=classroom',
+    names: ['第二教室', '星光教室'],
+    allNames: true,
+    rows: ['.room-table tbody tr', '.room-mobile-card'],
+    touch: ['[data-testid="classroom-page"] button'],
+    mock: async (page) => {
+      await page.route('**/api/v1/rooms**', (route) => json(route, [
+        { id: 1, name: '第二教室', capacity: 12, memo: '靠窗，適合小組討論', is_active: true },
+        { id: 2, name: '星光教室', capacity: 24, memo: '', is_active: false },
+      ]));
+    },
+    setup: async (page) => {
+      const main = page.getByRole('main');
+      await expect(main).toHaveCount(1);
+      await expect(main.getByRole('heading', { name: '教室管理', exact: true })).toBeVisible();
+      await expect(main.getByRole('button', { name: '新增教室', exact: true })).toBeVisible();
+    },
+  },
+  {
+    key: 'subject-settings',
+    url: '/pilot-mount.html?page=subject-settings',
+    names: ['英語會話', '進階物理'],
+    allNames: true,
+    rows: ['.subject-table tbody tr', '.subject-mobile-card'],
+    touch: ['[data-testid="subject-settings-page"] button'],
+    mock: async (page) => {
+      await page.route('**/api/v1/subjects**', (route) => json(route, [
+        { id: 1, name: '英語會話', campus_id: null },
+        { id: 2, name: '進階物理', campus_id: 1 },
+      ]));
+    },
+    setup: async (page) => {
+      const main = page.getByRole('main');
+      await expect(main).toHaveCount(1);
+      await expect(main.getByRole('heading', { name: '科目管理', exact: true })).toBeVisible();
+      await expect(main.getByRole('button', { name: '新增科目', exact: true })).toBeVisible();
+    },
+  },
+  {
     key: 'line-integration',
     url: '/pilot-mount.html?page=line-integration',
     names: ['LINE 官方帳號', '手機一鍵開啟', '已綁定家長'],

@@ -281,13 +281,14 @@ describe('ClassroomManagement on the template', () => {
     const [url, init] = writes()[0];
     expect([url, init.method, init.body]).toEqual(['/api/v1/rooms/101', 'PUT', JSON.stringify({ is_active: false })]);
     expect(w.findAll('tbody tr')[0].findAll('button')[1].attributes('aria-label')).toBe('啟用教室：201 教室');
-    expect(w.findAll('tbody tr')[0].find('[data-slot="badge"]').text()).toBe('停用');
+    const status = w.findAll('tbody tr')[0].find('[data-slot="status-badge"]');
+    expect([status.text(), status.attributes('data-tone')]).toEqual(['停用', 'neutral']);
 
     fetchMock.mockResolvedValueOnce(json({}, false));
     await w.findAll('tbody tr')[1].findAll('button')[1].trigger('click');
     await tick();
     expect(alertSpy).toHaveBeenCalledWith('更新失敗');
-    expect(w.findAll('tbody tr')[1].find('[data-slot="badge"]').text()).toBe('停用');
+    expect(w.findAll('tbody tr')[1].get('[data-slot="status-badge"]').text()).toBe('停用');
   });
 
   it('delete confirm: same question, 取消 deletes nothing, 刪除 sends one DELETE and reloads; a failure keeps it open', async () => {

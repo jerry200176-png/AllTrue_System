@@ -65,7 +65,8 @@ describe('SubjectSettingsPage on the template', () => {
     expect(w.findAll('tbody tr')).toHaveLength(2);
     expect(w.find('.subject-mobile-list').attributes('aria-label')).toBe('科目清單');
     expect(w.findAll('.subject-mobile-card')).toHaveLength(2);
-    expect(w.findAll('tbody tr').map((tr) => tr.find('[data-slot="badge"]').text())).toEqual(['共用', '分校專屬']);
+    expect(w.findAll('tbody tr').map((tr) => tr.findAll('td')[1].text())).toEqual(['共用', '分校專屬']);
+    expect(w.findAll('[data-slot="badge"], [data-slot="status-badge"]')).toHaveLength(0);
     const rowButtons = w.findAll('tbody tr').map((tr) => tr.findAll('button').map((b) => [b.text(), b.element.disabled, b.attributes('title')]));
     expect(rowButtons[0]).toEqual([['更名', true, '共用科目僅超級管理員可更名'], ['刪除', true, '共用科目僅超級管理員可刪除']]);
     expect(rowButtons[1]).toEqual([['更名', false, ''], ['刪除', false, '']]);
@@ -230,12 +231,16 @@ describe('SubjectSettingsPage on the template', () => {
     alertSpy.mockRestore();
   });
 
-  it('uses 48px controls, the 6px phone gutter, an explicit th override, and no legacy parts or scoped style', async () => {
+  it('uses the common page and section, 48px page action, 44px row actions and caption headers', async () => {
     const w = await mountPage();
-    expect(w.findAll('button[data-slot="button"]').every((b) => b.classes().includes('tw:h-12'))).toBe(true);
+    expect(w.attributes('data-slot')).toBe('page-shell');
+    expect(w.findAll('[data-slot="section-card"]')).toHaveLength(1);
+    expect(w.get('[data-slot="page-actions"] button').classes()).toContain('tw:h-12');
+    const rowButtons = w.findAll('[data-slot="section-card"] button[data-slot="button"]');
+    expect(rowButtons).toHaveLength(8);
+    expect(rowButtons.every((button) => button.classes().includes('tw:h-11'))).toBe(true);
     expect(w.classes().join(' ')).toContain('tw:px-[calc(var(--ds-space-4)-10px)]');
-    // The global `th` rule (12px, uppercase) is overridden on the table and on each head cell.
-    expect(w.find('table').classes()).toContain('tw:[&_th]:text-[length:var(--tpl-text-caption)]');
+    expect(w.find('thead th').classes()).toContain('tw:text-tpl-caption');
     expect(w.find('thead th').classes()).toContain('tw:normal-case');
     expect(source).not.toMatch(/design-system\/At|<style|material-symbols/);
     expect(legacyList).not.toContain('src/pages/SubjectSettingsPage.vue');

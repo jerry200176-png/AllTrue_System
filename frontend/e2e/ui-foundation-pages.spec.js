@@ -1740,7 +1740,7 @@ test.describe('Visual regression @visual', () => {
       await page.route('**/api/v1/**', (route) => route.fulfill({ contentType: 'application/json', body: JSON.stringify(new URL(route.request().url()).pathname === '/api/v1/subjects' ? data : { data: [] }) }));
       await page.goto('/pilot-mount.html?page=subject-settings');
       await expect(page.locator('html')).toHaveAttribute('data-pilot-ready', '1', { timeout: 15_000 });
-      await expect(page.locator(vp.width <= 600 ? '.subject-mobile-card' : '.subject-table tbody tr')).toHaveCount(3);
+      await expect(page.locator(vp.width < 768 ? '.subject-mobile-card' : '.subject-table tbody tr')).toHaveCount(3);
       await page.mouse.move(0, 0);
       await page.waitForLoadState('networkidle');
       await expect(page).toHaveScreenshot(`subject-settings-${vp.name}.png`, { fullPage: true });
@@ -1811,7 +1811,7 @@ test.describe('Visual regression @visual', () => {
       await page.route('**/api/v1/**', (route) => route.fulfill({ contentType: 'application/json', body: JSON.stringify(new URL(route.request().url()).pathname === '/api/v1/rooms' ? data : { data: [] }) }));
       await page.goto('/pilot-mount.html?page=classroom');
       await expect(page.locator('html')).toHaveAttribute('data-pilot-ready', '1', { timeout: 15_000 });
-      await expect(page.locator(vp.width <= 720 ? '.room-mobile-card' : '.room-table tbody tr')).toHaveCount(3);
+      await expect(page.locator(vp.width < 768 ? '.room-mobile-card' : '.room-table tbody tr')).toHaveCount(3);
       await page.mouse.move(0, 0);
       await page.waitForLoadState('networkidle');
       await expect(page).toHaveScreenshot(`classroom-${vp.name}.png`, { fullPage: true });
@@ -2264,7 +2264,7 @@ for (const vp of [{ width: 390, height: 844, titleLines: 2 }, { width: 1280, hei
 
 // #4989 科目管理 inside the REAL app shell (mocked API): 16px phone gutter, title lines, 44px+ controls, th token size,
 // and both overlays (form dialog, delete confirm) inside the viewport, on top, and clear of the phone bottom nav.
-for (const vp of [{ width: 375, height: 812 }, { width: 390, height: 844 }, { width: 1280, height: 900 }]) {
+for (const vp of [{ width: 375, height: 812 }, { width: 390, height: 844 }, { width: 402, height: 874 }, { width: 1280, height: 900 }]) {
   test(`subject settings in the app shell @${vp.width}`, async ({ page }) => {
     await page.setViewportSize({ width: vp.width, height: vp.height });
     const subjects = [{ id: 1, name: '測試共用科目', campus_id: null }, { id: 2, name: '測試分校科目', campus_id: 1 }];
@@ -2279,15 +2279,16 @@ for (const vp of [{ width: 375, height: 812 }, { width: 390, height: 844 }, { wi
     });
     await page.goto('/pilot-mount.html?page=app&app_page=subject-settings');
     await expect(page.locator('html')).toHaveAttribute('data-pilot-ready', '1');
-    const root = page.getByTestId('subject-settings-page');
+    const main = page.getByRole('main');
+    await expect(main).toHaveCount(1);
+    const root = main.getByTestId('subject-settings-page');
     await expect(root).toBeVisible();
     // The welcome overlay covers the page for a moment; a click retried under it would scroll the shell sideways.
     await expect(page.getByText('歡迎回來')).toBeHidden();
-    const phone = vp.width <= 600;
+    const phone = vp.width < 768;
     const rows = root.locator(phone ? '.subject-mobile-card' : '.subject-table tbody tr');
     await expect(rows).toHaveCount(2);
 
-    // The page never had a main landmark; the migration adds none (the shell decides that).
     await expect(root.locator('main, [role="main"]')).toHaveCount(0);
     const m = await page.evaluate(() => {
       const root = document.querySelector('[data-testid="subject-settings-page"]');
@@ -2307,8 +2308,8 @@ for (const vp of [{ width: 375, height: 812 }, { width: 390, height: 844 }, { wi
     expect([m.h1s, m.h2s]).toEqual([0, 1]);
     expect(m.sw[0]).toBeLessThanOrEqual(m.sw[1]);
     if (phone) {
-      // Phone gutter: shell 10px + page 6px = 16px, in the scroll container's own coordinates (#5189).
-      const gutter = await rows.first().evaluate((el) => {
+      // The card starts at the 16px gutter; its rows start inside the card border.
+      const gutter = await root.locator('[data-slot="section-card"]').evaluate((el) => {
         const main = document.querySelector('.main-content');
         return Math.round(el.getBoundingClientRect().left - main.getBoundingClientRect().left + main.scrollLeft);
       });
@@ -2363,7 +2364,7 @@ for (const vp of [{ width: 375, height: 812 }, { width: 390, height: 844 }, { wi
 
 // #4989 教室管理 inside the REAL app shell (mocked API): 16px phone gutter, title lines, 44px+ controls, th token size,
 // both guide anchors, and both overlays (form dialog, delete confirm) inside the viewport, on top, and clear of the phone bottom nav.
-for (const vp of [{ width: 375, height: 812 }, { width: 390, height: 844 }, { width: 1280, height: 900 }]) {
+for (const vp of [{ width: 375, height: 812 }, { width: 390, height: 844 }, { width: 402, height: 874 }, { width: 1280, height: 900 }]) {
   test(`classroom management in the app shell @${vp.width}`, async ({ page }) => {
     await page.setViewportSize({ width: vp.width, height: vp.height });
     const rooms = [{ id: 1, name: '測試教室甲', capacity: 12, memo: '靠窗', is_active: true }, { id: 2, name: '測試教室乙', capacity: 24, memo: '', is_active: false }];
@@ -2382,15 +2383,16 @@ for (const vp of [{ width: 375, height: 812 }, { width: 390, height: 844 }, { wi
     });
     await page.goto('/pilot-mount.html?page=app&app_page=classroom');
     await expect(page.locator('html')).toHaveAttribute('data-pilot-ready', '1');
-    const root = page.getByTestId('classroom-page');
+    const main = page.getByRole('main');
+    await expect(main).toHaveCount(1);
+    const root = main.getByTestId('classroom-page');
     await expect(root).toBeVisible();
     // The welcome overlay covers the page for a moment; a click retried under it would scroll the shell sideways.
     await expect(page.getByText('歡迎回來')).toBeHidden();
-    const phone = vp.width <= 720;
+    const phone = vp.width < 768;
     const rows = root.locator(phone ? '.room-mobile-card' : '.room-table tbody tr');
     await expect(rows).toHaveCount(2);
 
-    // The page never had a main landmark; the migration adds none (the shell decides that).
     await expect(root.locator('main, [role="main"]')).toHaveCount(0);
     await expect(root.locator('[data-guide="classroom-header"]')).toBeVisible();
     await expect(root.locator('[data-guide="classroom-table"]')).toHaveCount(1);
@@ -2412,8 +2414,8 @@ for (const vp of [{ width: 375, height: 812 }, { width: 390, height: 844 }, { wi
     expect([m.h1s, m.h2s]).toEqual([0, 1]);
     expect(m.sw[0]).toBeLessThanOrEqual(m.sw[1]);
     if (phone) {
-      // Phone gutter: shell 10px + page 6px = 16px, in the scroll container's own coordinates (#5189).
-      const gutter = await rows.first().evaluate((el) => {
+      // The card starts at the 16px gutter; its rows start inside the card border.
+      const gutter = await root.locator('[data-slot="section-card"]').evaluate((el) => {
         const main = document.querySelector('.main-content');
         return Math.round(el.getBoundingClientRect().left - main.getBoundingClientRect().left + main.scrollLeft);
       });

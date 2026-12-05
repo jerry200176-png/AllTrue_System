@@ -563,8 +563,12 @@
       <TeachersList v-if="!isPasswordChangeLocked && directorBranchReady && active === 'teachers' && !pinModalActive" :branch-id="currentBranch" @navigate-to-schedule="onNavigateToSchedule" />
       <KeepAlive><CourseManagement v-if="!isPasswordChangeLocked && directorBranchReady && active === 'course-mgmt'" :branch-id="currentBranch" :user-role="role" :initial-teacher-id="initialTeacherIdForNav" :initial-student-id="courseMgmtFocusStudentId" :initial-course-id="courseMgmtFocusCourseId" :initial-student-name="courseMgmtFocusStudentName" :initial-course-intent="courseMgmtFocusIntent" @clear-initial-teacher="initialTeacherIdForNav = null" @clear-initial-student="clearCourseMgmtNavigationContext" @navigate="onNavigateFromCourseManagement" /></KeepAlive>
       <AdmissionInquiriesPage v-if="!isPasswordChangeLocked && directorBranchReady && active === 'admission-inquiries'" :branch-id="currentBranch" :token="session?.access_token ?? ''" />
-      <ClassroomManagement v-if="!isPasswordChangeLocked && directorBranchReady && active === 'classroom'" :branch-id="currentBranch" />
-      <SubjectSettingsPage v-if="!isPasswordChangeLocked && directorBranchReady && active === 'subject-settings'" :branch-id="currentBranch" :user-role="role" />
+      <main v-if="!isPasswordChangeLocked && directorBranchReady && active === 'classroom'">
+        <ClassroomManagement :branch-id="currentBranch" />
+      </main>
+      <main v-if="!isPasswordChangeLocked && directorBranchReady && active === 'subject-settings'">
+        <SubjectSettingsPage :branch-id="currentBranch" :user-role="role" />
+      </main>
       <SubjectUnitsPage v-if="!isPasswordChangeLocked && (!isDirector || directorBranchReady) && (isDirector || isTeacher) && active === 'subject-units'" :branch-id="currentBranch" :user-role="role" />
 
       <TeacherHomePage
