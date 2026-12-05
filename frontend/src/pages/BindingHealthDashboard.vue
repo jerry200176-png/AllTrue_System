@@ -1,19 +1,18 @@
 <template>
-  <div class="bhd-page tw:mx-auto tw:flex tw:max-w-6xl tw:flex-col tw:gap-4 tw:px-[calc(var(--ds-space-4)-10px)] tw:pb-24 tw:text-foreground tw:md:px-0 tw:md:pb-0" data-testid="binding-health-page">
-    <header class="tw:pb-2">
-      <div class="tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-x-4 tw:gap-y-2">
-        <h2 class="tw:flex tw:items-center tw:gap-2 tw:text-tpl-page tw:font-bold tw:tracking-tight">
-          <HeartPulse class="tw:size-6 tw:shrink-0 tw:text-tpl-secondary" :stroke-width="2" aria-hidden="true" />
-          綁定健康度
-        </h2>
-        <Button ref="refreshButton" variant="outline" :class="actionButton" @click="refresh">
-          <RefreshCw class="tw:size-4" :stroke-width="2" aria-hidden="true" />
-          重新整理
-        </Button>
-      </div>
-      <p class="tw:mt-2 tw:text-tpl-body tw:text-tpl-secondary tw:text-pretty">{{ summaryContext }}</p>
-      <p v-if="!loading && hasMetricsData" class="tw:mt-1 tw:text-tpl-caption tw:text-tpl-secondary" data-testid="binding-health-updated">更新於 <strong class="tw:text-foreground tw:tabular-nums">{{ updatedLabel }}</strong></p>
-    </header>
+  <div class="bhd-page tw:min-w-0" :class="pageShell" data-testid="binding-health-page">
+    <div>
+      <PageHeader title="綁定健康度" :context="summaryContext">
+        <template #actions>
+          <Button ref="refreshButton" type="button" variant="outline" :class="control.page" @click="refresh">
+            <RefreshCw class="tw:size-4" :stroke-width="2" aria-hidden="true" />
+            重新整理
+          </Button>
+        </template>
+      </PageHeader>
+      <p v-if="!loading && hasMetricsData" class="tw:mt-2 tw:text-tpl-caption tw:text-tpl-secondary" data-testid="binding-health-updated">
+        更新於 <strong class="tw:text-foreground tw:tabular-nums">{{ updatedLabel }}</strong>
+      </p>
+    </div>
 
     <div class="tw:flex tw:flex-col tw:gap-4" :aria-busy="loading ? 'true' : 'false'" data-testid="binding-health-content">
       <div v-if="loading" class="tw:flex tw:flex-col tw:gap-3" role="status" aria-live="polite" data-testid="binding-health-loading">
@@ -188,7 +187,7 @@ import { Alert } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
-import { StatItem, StatStrip } from '@/components/ui/page';
+import { control, pageShell, PageHeader, StatItem, StatStrip } from '@/components/ui/page';
 import { Progress } from '@/components/ui/progress';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Sparkline } from '@/components/ui/sparkline';
