@@ -8,16 +8,15 @@ const source = readFileSync(resolve(__dirname, '../../pages/TeachersList.vue'), 
 
 describe('TeachersList status workspace accessibility', () => {
   it('connects each status tab to its controlled panel', () => {
-    // AtTabs derives teachers-tab-{value} / teachers-panel-{value} from id-prefix
-    expect(source).toContain('id-prefix="teachers"');
+    expect(source).toContain('<TabsTrigger');
+    expect(source).toContain(':data-teacher-status="status.value"');
     for (const v of ['active', 'pending', 'suspended']) expect(source).toContain(`value: '${v}'`);
   });
 
   it('keeps the selected status content in a labelled tabpanel', () => {
-    expect(source).toContain(':id="`teachers-panel-${tab}`"');
-    expect(source).toContain(':aria-labelledby="`teachers-tab-${tab}`"');
-    expect(source).toContain('role="tabpanel"');
-    expect(source).toContain('tabindex="0"');
+    expect(source).toContain('<TabsContent');
+    expect(source).toContain(':data-teacher-panel="status.value"');
+    expect(source).toContain(':unmount-on-hide="true"');
   });
 
   it('uses semantic status colors and readable RFID identifiers', () => {

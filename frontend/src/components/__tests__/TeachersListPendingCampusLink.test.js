@@ -46,8 +46,8 @@ describe('TeachersList pending campus links (#4433)', () => {
     const wrapper = mountTeachers();
     await flushPromises();
 
-    expect(wrapper.find('#teachers-tab-pending .badge--pending').text()).toBe('2');
-    await wrapper.find('#teachers-tab-pending').trigger('click');
+    expect(wrapper.find('[data-teacher-status="pending"] .badge--pending').text()).toBe('2');
+    await wrapper.find('[data-teacher-status="pending"]').trigger('click');
 
     const names = wrapper.findAll('.teacher-profile-card .tpc-name-text').map((n) => n.text());
     expect(names).toEqual(['甲老師', '丁老師']);
@@ -72,7 +72,7 @@ describe('TeachersList pending campus links (#4433)', () => {
   it('rejects only that campus link after the dialog confirm', async () => {
     const wrapper = mountTeachers();
     await flushPromises();
-    await wrapper.find('#teachers-tab-pending').trigger('click');
+    await wrapper.find('[data-teacher-status="pending"]').trigger('click');
 
     await cardFor(wrapper, '甲老師').find('.tpc-link-reject').trigger('click');
     await flushPromises();
@@ -90,7 +90,7 @@ describe('TeachersList pending campus links (#4433)', () => {
     vi.spyOn(window, 'confirm').mockReturnValue(true);
     const wrapper = mountTeachers();
     await flushPromises();
-    await wrapper.find('#teachers-tab-pending').trigger('click');
+    await wrapper.find('[data-teacher-status="pending"]').trigger('click');
 
     const card = cardFor(wrapper, '丁老師');
     expect(card.find('.tpc-status').text()).toBe('待審核');

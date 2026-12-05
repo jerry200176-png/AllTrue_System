@@ -130,6 +130,8 @@ for (const { width, height } of [
       await expect(subject).toHaveCSS('font-size', font);
       const actions = header.getByRole('button');
       await expect(actions).toHaveCount(2);
+      const statuses = main.getByRole('tablist', { name: '老師狀態' }).getByRole('tab');
+      await expect(statuses).toHaveCount(3);
       const cardActions = cards.getByRole('button');
       await expect(cardActions).toHaveCount(12);
       const insights = main.locator('.teachers-insights-disclosure');
@@ -141,7 +143,8 @@ for (const { width, height } of [
       const stats = insights.locator('[data-slot="stat-item"]');
       await expect(stats).toHaveCount(3);
       expect(await insights.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
-      for (const control of [search, subject, disclosure, ...await actions.all(), ...await chips.all(), ...await cardActions.all()]) {
+      const controls = [search, subject, disclosure, ...await actions.all(), ...await statuses.all(), ...await chips.all(), ...await cardActions.all()];
+      for (const control of controls) {
         const bounds = await control.boundingBox();
         expect(bounds?.width).toBeGreaterThanOrEqual(44);
         expect(bounds?.height).toBeGreaterThanOrEqual(44);

@@ -53,7 +53,6 @@
   "src/pages/NotificationsCenter.vue",
   "src/pages/ProfileCenterPage.vue",
   "src/pages/TeacherHomePage.vue",
-  "src/pages/TeachersList.vue",
   "src/pages/TrueFitApp.vue",
   "src/pages/TrueFitDiagnosisPage.vue",
   "src/pages/TrueFitMasteryPage.vue",

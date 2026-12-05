@@ -17,20 +17,28 @@
       </template>
     </PageHeader>
 
-  <div class="card teachers-card">
-    <AtTabs
-      v-model="tab"
-      class="teachers-view-tabs"
-      label="老師狀態"
-      id-prefix="teachers"
-      :tabs="[{ value: 'active', label: '正式老師' }, { value: 'pending', label: '待審核' }, { value: 'suspended', label: '停用' }]"
+  <Tabs v-model="tab" :unmount-on-hide="true" class="card teachers-card tw:min-w-0 tw:gap-0">
+    <TabsList
+      loop
+      aria-label="老師狀態"
+      class="tw:mb-3 tw:grid tw:h-auto tw:w-full tw:grid-cols-3 tw:items-stretch tw:gap-1 tw:rounded-none tw:border-b tw:border-border tw:bg-transparent tw:p-0 tw:sm:flex tw:sm:justify-start"
+      @keydown.up.prevent="moveTeacherStatus($event, -1)"
+      @keydown.down.prevent="moveTeacherStatus($event, 1)"
     >
-      <template #tab="{ tab: t }">
-        {{ t.label }}
-        <span v-if="t.value === 'pending' && pendingCount > 0" class="badge badge--pending">{{ pendingCount }}</span>
-        <span v-if="t.value === 'suspended' && suspendedCount > 0" class="badge badge--suspended">{{ suspendedCount }}</span>
-      </template>
-    </AtTabs>
+      <TabsTrigger
+        v-for="status in teacherStatusTabs"
+        :key="status.value"
+        :value="status.value"
+        :data-teacher-status="status.value"
+        :class="pageTabs.tab(tab === status.value)"
+        class="tw:h-auto tw:min-h-12 tw:min-w-0 tw:flex-wrap tw:rounded-none tw:px-1 tw:text-center tw:whitespace-normal tw:[overflow-wrap:anywhere] tw:sm:flex-none tw:sm:px-4 tw:data-[state=active]:bg-transparent tw:data-[state=active]:shadow-none"
+        @click="tab = status.value"
+      >
+        {{ status.label }}
+        <span v-if="status.value === 'pending' && pendingCount > 0" class="badge badge--pending">{{ pendingCount }}</span>
+        <span v-if="status.value === 'suspended' && suspendedCount > 0" class="badge badge--suspended">{{ suspendedCount }}</span>
+      </TabsTrigger>
+    </TabsList>
 
     <div role="group" aria-label="老師篩選" data-guide="teachers-filters" class="tw:mb-3 tw:grid tw:min-w-0 tw:gap-3 tw:sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
       <div class="tw:grid tw:min-w-0 tw:gap-1 tw:text-tpl-caption tw:font-semibold">
@@ -80,11 +88,12 @@
       </div>
     </details>
 
-    <section
-      :id="`teachers-panel-${tab}`"
-      role="tabpanel"
-      :aria-labelledby="`teachers-tab-${tab}`"
-      tabindex="0"
+    <TabsContent
+      v-for="status in teacherStatusTabs"
+      :key="status.value"
+      :value="status.value"
+      :data-teacher-panel="status.value"
+      class="tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50"
     >
       <div v-if="initialTeachersLoading" role="status" aria-live="polite" aria-busy="true" aria-label="老師資料載入中" class="tw:grid tw:gap-2 tw:py-2">
         <Skeleton v-for="row in 4" :key="row" aria-hidden="true" class="tw:h-4 tw:motion-reduce:animate-none" :class="[row === 4 ? 'tw:w-[70%]' : 'tw:w-full', { 'tw:invisible': !revealTeachersSkeleton }]" />
@@ -237,7 +246,8 @@
       </article>
       </div>
       </template>
-    </section>
+    </TabsContent>
+  </Tabs>
 
 
     <Dialog :open="showModal || showAddModal" @update:open="open => { if (!open && !formSaving) closeModal(); }">
@@ -561,7 +571,7 @@
     <AlertDialog :open="Boolean(linkDecision)" @update:open="open => { if (!open) closeLinkDecision(); }">
       <AlertDialogContent
         class="tw:max-h-[calc(100dvh-2rem)] tw:auto-rows-max tw:overflow-y-auto"
-        @close-auto-focus="event => restoreTeacherFormTrigger(event, `teachers-tab-${tab}`)"
+        @close-auto-focus="event => restoreTeacherFormTrigger(event, `[data-teacher-status='${tab}']`)"
       >
         <AlertDialogHeader>
           <AlertDialogTitle class="tw:text-tpl-unit">{{ linkDecision?.action === 'approve' ? '核准加入分校' : '拒絕加入分校' }}</AlertDialogTitle>
@@ -611,9 +621,9 @@ import {
 } from '../components/ui/alert-dialog';
 import { Button } from '../components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../components/ui/dialog';
-import { PageHeader, StatItem, StatStrip, control } from '../components/ui/page';
+import { PageHeader, StatItem, StatStrip, control, pageTabs } from '../components/ui/page';
 import { Skeleton } from '../components/ui/skeleton';
-import AtTabs from '../components/design-system/AtTabs.vue';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '../components/ui/tabs';
 import { isCurrentListRequest, shouldShowInitialListSkeleton } from '../lib/listRefreshState.js';
 import { useToast } from '../composables/useToast';
 import { useDelayedLoading } from '../composables/useDelayedLoading';
@@ -624,6 +634,11 @@ const directoryField = 'tw:block tw:min-h-11 tw:min-w-0 tw:w-full tw:rounded-md 
 const teacherCardAction = `${control.row} tw:h-auto tw:min-h-11 tw:min-w-11 tw:max-w-full tw:whitespace-normal tw:py-2 tw:[overflow-wrap:anywhere]`;
 const bulkCard = 'tw:rounded-md tw:border tw:border-border tw:bg-background tw:p-3 tw:text-tpl-body tw:[overflow-wrap:anywhere]';
 const bulkFacts = 'tw:mt-1 tw:grid tw:grid-cols-[auto_minmax(0,1fr)] tw:gap-x-2 tw:gap-y-1 tw:text-tpl-caption';
+const teacherStatusTabs = [
+  { value: 'active', label: '正式老師' },
+  { value: 'pending', label: '待審核' },
+  { value: 'suspended', label: '停用' },
+];
 
 const props = defineProps({ branchId: [String, Number] });
 const emit = defineEmits(['navigate-to-schedule']);
@@ -647,6 +662,11 @@ const teacherFormTrigger = ref(null);
 const showBulkModal = ref(false);
 const editingId = ref(null);
 const tab = ref('active');
+function moveTeacherStatus(event, offset) {
+  const index = teacherStatusTabs.findIndex(status => status.value === tab.value);
+  const next = teacherStatusTabs[(index + offset + teacherStatusTabs.length) % teacherStatusTabs.length];
+  event.currentTarget.querySelector(`[data-teacher-status='${next.value}']`)?.focus();
+}
 const searchQ = ref('');
 const filterSubjectId = ref('');
 const selectedTeacherIds = ref([]);
@@ -1328,10 +1348,10 @@ function openTeacherCreate(event) {
   showAddModal.value = true;
 }
 
-function restoreTeacherFormTrigger(event, fallbackId = 'teacher-create-action') {
+function restoreTeacherFormTrigger(event, fallbackSelector = '#teacher-create-action') {
   event.preventDefault();
   const trigger = teacherFormTrigger.value;
-  (trigger?.isConnected && !trigger.disabled ? trigger : document.getElementById(fallbackId))?.focus();
+  (trigger?.isConnected && !trigger.disabled ? trigger : document.querySelector(fallbackSelector))?.focus();
 }
 
 const editTeacher = (teacher, event) => {

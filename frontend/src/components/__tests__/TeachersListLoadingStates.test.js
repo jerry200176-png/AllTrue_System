@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { flushPromises, shallowMount } from '@vue/test-utils';
+import { flushPromises, mount } from '@vue/test-utils';
 import { nextTick } from 'vue';
 
 const { getSession } = vi.hoisted(() => ({
@@ -26,9 +26,8 @@ const teacher = {
   status: 'active',
 };
 
-const mountTeachers = () => shallowMount(TeachersList, {
+const mountTeachers = () => mount(TeachersList, {
   props: { branchId: 1 },
-  global: { stubs: { AtTabs: false } },
 });
 
 const defaultFetch = (teachersResponse) => vi.fn((input) => {
@@ -152,7 +151,7 @@ describe('TeachersList loading and recovery states', () => {
     await flushPromises();
     expect(wrapper.find('.teachers-list-state--true-empty').exists()).toBe(true);
 
-    await wrapper.find('#teachers-tab-pending').trigger('click');
+    await wrapper.find('[data-teacher-status="pending"]').trigger('click');
     await flushPromises();
     expect(wrapper.find('.teachers-list-state--filtered-empty').exists()).toBe(true);
     expect(wrapper.find('.teachers-list-state--filtered-empty').text()).toContain('找不到符合條件的老師');
@@ -161,7 +160,7 @@ describe('TeachersList loading and recovery states', () => {
     await flushPromises();
     expect(wrapper.find('.teacher-profile-card').text()).toContain(teacher.username);
     expect(wrapper.find('#teachers-status-filter').exists()).toBe(false);
-    expect(wrapper.find('#teachers-tab-active').attributes('aria-selected')).toBe('true');
+    expect(wrapper.find('[data-teacher-status="active"]').attributes('aria-selected')).toBe('true');
     wrapper.unmount();
   });
 });

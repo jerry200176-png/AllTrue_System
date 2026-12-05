@@ -1439,13 +1439,21 @@ test.describe('UI foundation — real Vue page evidence', () => {
   test('teacher list tabs keep status workspace and RFID readable', async ({ page }) => {
     await openPilot(page, { pageName: 'teachers', mode: 'normal', viewport: { width: 390, height: 844 } });
 
-    const active = page.locator('#teachers-tab-active');
-    const pending = page.locator('#teachers-tab-pending');
-    const suspended = page.locator('#teachers-tab-suspended');
+    const active = page.getByRole('tab', { name: '正式老師', exact: true });
+    const pending = page.getByRole('tab', { name: /^待審核/ });
+    const suspended = page.getByRole('tab', { name: /^停用/ });
+    const activePanel = page.locator('[data-teacher-panel="active"]');
+    const pendingPanel = page.locator('[data-teacher-panel="pending"]');
+    const suspendedPanel = page.locator('[data-teacher-panel="suspended"]');
 
-    await expect(active).toHaveAttribute('aria-controls', 'teachers-panel-active');
-    await expect(page.locator('#teachers-panel-active')).toBeVisible();
-    await expect(page.locator('#teachers-panel-active')).toContainText('測試老師甲');
+    for (const [trigger, panel] of [[active, activePanel], [pending, pendingPanel], [suspended, suspendedPanel]]) {
+      await expect(trigger).toHaveAttribute('aria-controls', /.+/);
+      await expect(panel).toHaveAttribute('id', await trigger.getAttribute('aria-controls'));
+      await expect(panel).toHaveAttribute('aria-labelledby', await trigger.getAttribute('id'));
+      await expect(panel).toHaveAttribute('tabindex', '0');
+    }
+    await expect(activePanel).toBeVisible();
+    await expect(activePanel).toContainText('測試老師甲');
     await expect(page.locator('.status-tag.active')).toContainText('在職');
     await expect(page.locator('.rfid-tag').first()).toHaveText('TEACHER-A-001');
     const hasHorizontalOverflow = await page.evaluate(
@@ -1453,17 +1461,27 @@ test.describe('UI foundation — real Vue page evidence', () => {
     );
     expect(hasHorizontalOverflow).toBe(false);
 
-    await pending.click();
-    await expect(page.locator('#teachers-panel-pending')).toBeVisible();
-    await expect(page.locator('#teachers-panel-pending')).toContainText('測試老師乙');
-    await expect(page.locator('#teachers-panel-active')).toHaveCount(0);
+    await active.focus();
+    await page.keyboard.press('ArrowDown');
+    await expect(pending).toBeFocused();
+    await expect(pending).toHaveAttribute('aria-selected', 'true');
+    await expect(pendingPanel).toBeVisible();
+    await expect(pendingPanel).toContainText('測試老師乙');
+    await expect(activePanel).toBeHidden();
+    await expect(activePanel.locator('.teacher-profile-card')).toHaveCount(0);
     await expect(page.locator('.status-tag.pending')).toContainText('待審核');
 
-    await suspended.click();
-    await expect(page.locator('#teachers-panel-suspended')).toBeVisible();
-    await expect(page.locator('#teachers-panel-suspended')).toContainText('測試老師丙');
-    await expect(page.locator('#teachers-panel-pending')).toHaveCount(0);
+    await page.keyboard.press('End');
+    await expect(suspended).toBeFocused();
+    await expect(suspendedPanel).toBeVisible();
+    await expect(suspendedPanel).toContainText('測試老師丙');
+    await expect(pendingPanel).toBeHidden();
+    await expect(pendingPanel.locator('.teacher-profile-card')).toHaveCount(0);
     await expect(page.locator('.status-tag.suspended')).toContainText('停用');
+
+    await page.keyboard.press('ArrowRight');
+    await expect(active).toBeFocused();
+    await expect(activePanel).toBeVisible();
   });
 
   for (const width of [390, 1280]) {
