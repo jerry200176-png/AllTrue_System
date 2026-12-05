@@ -1,10 +1,123 @@
 // @ts-check
 import { test, expect } from '@playwright/test';
+import AxeBuilder from '@axe-core/playwright';
+import { readFile } from 'node:fs/promises';
 
 const viewports = [
   { name: '390', width: 390, height: 844 },
   { name: '1440', width: 1440, height: 900 },
 ];
+
+for (const role of ['director', 'teacher']) {
+  test(`learning review queue is accessible in portrait for ${role}`, async ({ page }) => {
+    await openLearningPilot(page, viewports[0], role);
+    const queue = page.locator('.lr-review-tabs');
+    await expect(queue.getByRole('tab', { selected: true })).toHaveCount(1);
+    const scan = new AxeBuilder({ page }).include('.lr-review-tabs').include('[data-guide="learning-header"]');
+    if (role === 'teacher') scan.include('.ts-today [role="status"]');
+    const { violations } = await scan.withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
+    expect(violations.map(({ id, nodes }) => ({ id, targets: nodes.map(node => node.target) }))).toEqual([]);
+  });
+}
+
+for (const viewport of [{ width: 390, height: 844 }, { width: 402, height: 874 }]) {
+  test(`learning header actions stay reachable in portrait @${viewport.width}`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await openLearningPilot(page, viewport, 'teacher');
+    const header = page.locator('[data-guide="learning-header"]');
+    const refresh = header.getByRole('button', { name: '重新整理' });
+    await expect(refresh).toBeEnabled();
+    const reloaded = page.waitForRequest(request => new URL(request.url()).pathname === '/api/v1/learning-records');
+    await refresh.click();
+    await reloaded;
+    await expect(refresh).toBeEnabled();
+
+    await header.getByRole('button', { name: '草稿' }).click();
+    await expect(page.getByText('目前沒有未完成的草稿')).toBeVisible();
+    await page.getByRole('button', { name: '關閉草稿' }).click();
+    await header.getByRole('button', { name: '匯出評量圖' }).click();
+    const exportDialog = page.getByRole('dialog', { name: '匯出學習評量圖' });
+    await expect(exportDialog).toBeVisible();
+    await exportDialog.getByRole('button', { name: '關閉' }).click();
+    await expect(header.getByRole('button', { name: '匯出評量圖' })).toBeFocused();
+
+    const requestSeen = Promise.withResolvers();
+    const responseHeld = Promise.withResolvers();
+    await page.route('**/api/v1/learning-records?**', async route => {
+      const params = new URL(route.request().url()).searchParams;
+      if (params.get('per_page') !== '200') return route.fallback();
+      requestSeen.resolve();
+      await responseHeld.promise;
+      return route.fulfill({ json: { data: [] } }).catch(() => {});
+    });
+    const exportButton = header.getByRole('button', { name: '匯出評量圖' });
+    await exportButton.click();
+    await exportDialog.getByRole('button', { name: '開始匯出' }).click();
+    await requestSeen.promise;
+    await expect(exportDialog.getByRole('status')).toContainText('正在查詢');
+    if (viewport.width === 390) await exportDialog.getByRole('button', { name: '取消' }).click();
+    else await page.keyboard.press('Escape');
+    responseHeld.resolve();
+    await expect(exportDialog).toHaveCount(0);
+    await expect(exportButton).toBeFocused();
+
+    const writeFromSchedule = header.getByRole('button', { name: '從課表填寫' });
+    await expect(writeFromSchedule).toBeInViewport({ ratio: 1 });
+    await writeFromSchedule.focus();
+    await page.keyboard.press('Enter');
+    const schedule = page.locator('[data-guide="learning-teacher-schedule"]');
+    await expect(schedule).toBeFocused();
+    await expect(schedule.getByRole('heading', { name: '課表' })).toBeInViewport();
+    await expect(schedule.getByRole('status')).toHaveText('今日無排課');
+
+    await page.getByRole('tab', { name: '家長回覆' }).click();
+    await expect(header.getByRole('heading', { name: '家長回覆' })).toBeVisible();
+    await expect(header.getByRole('button')).toHaveCount(0);
+  });
+}
+
+test('learning export downloads a PNG after retrying in portrait', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.addInitScript(() => Object.defineProperty(navigator, 'standalone', { value: true }));
+  await openLearningPilot(page, viewports[0]);
+  let attempts = 0;
+  await page.route('**/api/v1/learning-records?**', route => {
+    const params = new URL(route.request().url()).searchParams;
+    if (params.get('per_page') !== '200' || params.get('start_date') !== '2026-10-04' || params.get('end_date') !== '2026-10-06') return route.fallback();
+    attempts += 1;
+    if (attempts === 1) return route.fulfill({ status: 500, json: { message: 'Synthetic export failure' } });
+    return route.fulfill({ json: { data: [{
+      student_id: 1, student_name: '測試學生甲', teacher_name: '測試老師',
+      Subject: '數學', SessionDate: '2026-10-05', StartTime: '12:00', Progress: '正確計算分數。',
+    }] } });
+  });
+
+  const openExport = page.getByRole('button', { name: '匯出評量圖' });
+  await openExport.click();
+  const dialog = page.getByRole('dialog', { name: '匯出學習評量圖' });
+  await dialog.getByLabel('開始日期').fill('2026-10-04');
+  const end = dialog.getByLabel('結束日期');
+  await end.fill('2026-10-06');
+  await end.blur();
+  const submit = dialog.getByRole('button', { name: '開始匯出' });
+  await submit.click();
+  await expect.poll(() => attempts).toBe(1);
+  await expect(dialog.getByRole('alert')).toContainText('查詢評量資料失敗');
+  await expect(dialog.getByLabel('開始日期')).toHaveValue('2026-10-04');
+  await expect(dialog.getByLabel('結束日期')).toHaveValue('2026-10-06');
+
+  const downloadReady = page.waitForEvent('download');
+  await submit.click();
+  const download = await downloadReady;
+  expect(download.suggestedFilename()).toMatch(/^評量報告_測試學生甲_2026-10-04[~_]2026-10-06\.png$/);
+  expect(await download.failure()).toBeNull();
+  const png = await readFile(await download.path());
+  expect(png.subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a');
+  await expect(dialog.getByRole('status')).toContainText('全部匯出完成');
+  expect(attempts).toBe(2);
+  await dialog.getByRole('button', { name: '完成', exact: true }).click();
+  await expect(openExport).toBeFocused();
+});
 
 // in-app #523 / GitHub #5114: real page, local synthetic API only.
 for (const viewport of viewports) {
@@ -50,7 +163,7 @@ for (const viewport of viewports) {
   });
 }
 
-async function openLearningPilot(page, viewport) {
+async function openLearningPilot(page, viewport, role = 'director') {
   await page.setViewportSize({ width: viewport.width, height: viewport.height });
   await page.route('**/api/v1/**', async (route) => {
     const request = route.request();
@@ -84,7 +197,7 @@ async function openLearningPilot(page, viewport) {
     }
     return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data: [] }) });
   });
-  await page.goto(`/pilot-mount.html?page=learning&mode=polish`);
+  await page.goto(`/pilot-mount.html?page=learning&mode=polish&role=${role}`);
   await expect(page.locator('html')).toHaveAttribute('data-pilot-ready', '1');
 }
 
@@ -121,7 +234,7 @@ for (const viewport of viewports) {
       scrollWidth: document.documentElement.scrollWidth,
       clientWidth: document.documentElement.clientWidth,
       records: document.querySelectorAll('.lr-group, .lr-record-card').length,
-      activePills: document.querySelectorAll('.lr-review-tabs .lr-tab.active').length,
+      activePills: document.querySelectorAll('.lr-review-tabs [role="tab"][aria-selected="true"]').length,
     }));
     expect(layout.scrollWidth).toBeLessThanOrEqual(layout.clientWidth);
     expect(layout.records).toBeGreaterThan(0);

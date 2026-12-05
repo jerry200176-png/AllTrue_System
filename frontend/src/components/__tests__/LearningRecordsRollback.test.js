@@ -326,7 +326,7 @@ describe.each([1440, 390])('approval rollback through real page @%i', width => {
       };
       await click(modal(), '退回待審');
     }
-    const refresh = () => wrapper.findAll('button').find(b => b.text().endsWith('重新整理'));
+    const refresh = () => wrapper.get('[data-guide="learning-header"] button[aria-label="重新整理"]');
     const old = deferred();
     readResponse = () => old.promise;
     await refresh().trigger('click'); await flushPromises();

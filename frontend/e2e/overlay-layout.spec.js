@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { readFileSync } from 'node:fs';
+import AxeBuilder from '@axe-core/playwright';
 const fixture = '/overlay-layout.html';
 const dialog = '[data-slot="dialog-content"]';
 const alert = '[role="alertdialog"]';
@@ -217,38 +217,109 @@ for (const scenario of [
   });
 }
 
-// #5094: preserve the legacy global toast boundary while the real export error leaves its modal open.
-const learningModalZ = Number(readFileSync(new URL('../src/pages/LearningRecordsPage.vue', import.meta.url), 'utf8')
-  .match(/:deep\(\.lr-modal-overlay\)\s*\{\s*z-index:\s*(\d+)/)[1]);
-for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 }]) {
-  test(`export error toast stays above learning modal at ${viewport.width}px`, async ({ page }) => {
+// #5094: an export failure stays readable and retryable while the form remains open.
+for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 }, { width: 402, height: 874 }]) {
+  test(`export error remains readable and retryable at ${viewport.width}px`, async ({ page }) => {
     await page.setViewportSize(viewport);
     await page.addInitScript(() => {
       localStorage.setItem('alltrue_session', JSON.stringify({ access_token: 'synthetic-overlay-only' }));
     });
-    await page.route('**/api/v1/learning-records?**', (route) => route.fulfill({
-      status: 500, contentType: 'application/json', body: JSON.stringify({ message: 'Synthetic query failure' }),
-    }));
+    const requests = [];
+    let finishFirst;
+    const firstResponse = new Promise(resolve => { finishFirst = resolve; });
+    await page.route('**/api/v1/learning-records?**', async route => {
+      requests.push(Object.fromEntries(new URL(route.request().url()).searchParams));
+      if (requests.length === 1) {
+        await firstResponse;
+        return route.fulfill({ status: 500, json: { message: 'Synthetic query failure' } });
+      }
+      return route.fulfill({ json: { data: [] } });
+    });
     await page.goto(fixture);
-    await page.evaluate((value) => document.documentElement.style.setProperty('--fixture-lr-modal-z', String(value)), learningModalZ);
-    await page.getByRole('button', { name: '開啟評量匯出', exact: true }).click();
-    const modal = page.locator('.lr-modal-overlay');
+    await page.evaluate(() => { document.documentElement.dataset.textSize = 'large'; });
+    const opener = page.getByRole('button', { name: '開啟評量匯出', exact: true });
+    await opener.click();
+    const modal = page.getByRole('dialog', { name: '匯出學習評量圖' });
     await expect(modal).toBeVisible();
-    await expect(modal).toHaveCSS('z-index', String(learningModalZ));
-    await page.getByRole('button', { name: '開始匯出', exact: true }).click();
-    const toast = page.locator('.at-toast--error');
-    await expect(toast).toContainText('查詢評量資料失敗');
-    await expect(modal).toBeVisible();
-    await expect(page.getByRole('button', { name: '開始匯出', exact: true })).toBeEnabled();
-    await settled(page.locator('.at-toast-stack'));
-    expect(await z(page.locator('.at-toast-stack'))).toBeGreaterThan(learningModalZ);
-    const close = toast.getByRole('button', { name: '關閉', exact: true });
-    expect(await close.evaluate((el) => {
-      const r = el.getBoundingClientRect();
-      return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.closest('.at-toast') === el.closest('.at-toast');
-    })).toBe(true);
+    const start = modal.getByLabel('開始日期');
+    const end = modal.getByLabel('結束日期');
+    const submit = modal.getByRole('button', { name: '開始匯出', exact: true });
+    const close = modal.getByRole('button', { name: '關閉', exact: true });
+    await expect(start).toHaveCSS('font-size', '19px');
+    await expect(end).toHaveCSS('font-size', '19px');
+    await settled(modal);
+    for (const control of [start, end, submit, close]) {
+      const box = await rect(control);
+      expect(box.width).toBeGreaterThanOrEqual(44);
+      expect(box.height).toBeGreaterThanOrEqual(44);
+      expect(box.right).toBeLessThanOrEqual(viewport.width + 1);
+      expect(box.bottom).toBeLessThanOrEqual(viewport.height + 1);
+    }
+    await start.fill('2026-10-04');
+    await end.fill('2026-10-03');
+    await submit.click();
+    const error = modal.getByRole('alert');
+    await expect(error).toHaveText('結束日期不得早於開始日期。');
+    expect(requests).toHaveLength(0);
+
+    await end.fill('2026-10-06');
+    await expect(error).toHaveCount(0);
+    await submit.click();
+    await expect(start).toBeDisabled();
+    await expect(end).toBeDisabled();
+    await expect(close).toBeEnabled();
+    await expect.poll(() => requests.length).toBe(1);
+
+    finishFirst();
+    await expect(error).toContainText('查詢評量資料失敗');
+    await expect(error).toBeFocused();
+    await expect(error).toBeInViewport();
+    await expect(start).toHaveValue('2026-10-04');
+    await expect(end).toHaveValue('2026-10-06');
+    await expect(submit).toBeEnabled();
+
+    const { violations } = await new AxeBuilder({ page }).include('[data-slot="dialog-content"]')
+      .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
+    expect(violations.map(({ id, nodes }) => ({ id, targets: nodes.map(node => node.target) }))).toEqual([]);
+
+    await submit.click();
+    await expect(modal.getByRole('status')).toContainText('此日期區間內沒有評量資料');
+    expect(requests).toHaveLength(2);
+    expect(requests[1]).toEqual(requests[0]);
+    expect(requests[0]).toMatchObject({ start_date: '2026-10-04', end_date: '2026-10-06', status: 'approved', branch_id: '1', before_id: '0' });
     await close.click();
-    await expect(toast).toHaveCount(0);
-    await expect(modal).toBeVisible();
+    await expect(modal).toBeHidden();
+    await expect(opener).toBeFocused();
+  });
+
+  test(`pending export can be cancelled at ${viewport.width}px`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await page.addInitScript(() => {
+      localStorage.setItem('alltrue_session', JSON.stringify({ access_token: 'synthetic-overlay-only' }));
+    });
+    const responseHeld = Promise.withResolvers();
+    const requestSeen = Promise.withResolvers();
+    await page.route('**/api/v1/learning-records?**', async route => {
+      requestSeen.resolve();
+      await responseHeld.promise;
+      return route.fulfill({ json: { data: [{ student_name: '不應下載' }] } }).catch(() => {});
+    });
+    await page.goto(fixture);
+    const opener = page.getByRole('button', { name: '開啟評量匯出', exact: true });
+    await opener.click();
+    const modal = page.getByRole('dialog', { name: '匯出學習評量圖' });
+    await modal.getByRole('button', { name: '開始匯出', exact: true }).click();
+    await requestSeen.promise;
+    const aborted = page.waitForEvent('requestfailed', request => new URL(request.url()).pathname === '/api/v1/learning-records');
+    if (viewport.width === 390) await modal.getByRole('button', { name: '取消', exact: true }).click();
+    else if (viewport.width === 402) await page.keyboard.press('Escape');
+    else await modal.getByRole('button', { name: '關閉', exact: true }).click();
+    try {
+      await aborted;
+    } finally {
+      responseHeld.resolve();
+    }
+    await expect(modal).toBeHidden();
+    await expect(opener).toBeFocused();
   });
 }

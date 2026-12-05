@@ -560,6 +560,77 @@ const CURRICULUM_TEMPLATES = [
 
 const PAGES = [
   {
+    key: 'learning-record-export',
+    url: '/pilot-mount.html?page=learning',
+    names: ['匯出學習評量圖', '開始日期', '結束日期'],
+    allNames: true,
+    rows: [],
+    touch: ['[role="dialog"] button', '[role="dialog"] input[type="date"]'],
+    mock: page => installApiMocks(page, 'normal', 'learning'),
+    setup: async page => {
+      await page.getByRole('button', { name: '匯出評量圖' }).click();
+      const dialog = page.getByRole('dialog', { name: '匯出學習評量圖' });
+      const size = await page.locator('html').getAttribute('data-text-size');
+      const body = { standard: '17px', medium: '18px', large: '19px' }[size];
+      for (const name of ['開始日期', '結束日期']) {
+        const field = dialog.getByLabel(name);
+        await expect(field).toHaveCSS('font-size', body);
+        await expect(field).toBeInViewport({ ratio: 1 });
+      }
+      for (const name of ['開始匯出', '關閉', '取消']) {
+        await expect(dialog.getByRole('button', { name, exact: true })).toBeInViewport({ ratio: 1 });
+      }
+      expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    },
+  },
+  ...['director', 'teacher'].map(role => ({
+    key: `learning-review-queue-${role}`,
+    url: `/pilot-mount.html?page=learning&role=${role}`,
+    names: [role === 'director' ? '已退回' : '需修改'],
+    rows: [],
+    touch: ['.lr-review-tabs button', '[data-guide="learning-header"] button'],
+    mock: page => installApiMocks(page, 'normal', 'learning'),
+    setup: async page => {
+      const queue = page.locator('.lr-review-tabs');
+      const tabs = queue.getByRole('tab');
+      await expect(tabs).toHaveCount(role === 'director' ? 5 : 4);
+      const size = await page.locator('html').getAttribute('data-text-size');
+      const caption = { standard: '15px', medium: '16px', large: '17px' }[size];
+      const header = page.locator('[data-guide="learning-header"]');
+      const heading = header.getByRole('heading', { level: 2 });
+      await expect(heading).toHaveText(role === 'director' ? '學習評量表' : '評量待辦');
+      await expect(heading).toHaveCSS('font-size', { standard: '28px', medium: '31px', large: '34px' }[size]);
+      await expect(header.locator('[data-slot="page-context"]')).toHaveCSS('font-size', caption);
+      const headerButtons = await header.getByRole('button').all();
+      for (const button of headerButtons) {
+        const box = await button.boundingBox();
+        expect(box.width).toBeGreaterThanOrEqual(48);
+        expect(box.height).toBeGreaterThanOrEqual(48);
+        expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize().width + 1);
+      }
+      if (role === 'teacher') await expect(header.getByRole('button', { name: '從課表填寫' })).toBeInViewport({ ratio: 1 });
+      for (const button of await queue.getByRole('button').all()) await expect(button).toHaveCSS('font-size', caption);
+      await expect(tabs.first()).toHaveCSS('font-size', caption);
+      const inaccessible = await queue.locator('button:visible').evaluateAll(items => items.filter(el => {
+        const rect = el.getBoundingClientRect();
+        return rect.left < 0 || rect.right > innerWidth + 1 || rect.width < 44 || rect.height < 44;
+      }).map(el => el.textContent.trim()));
+      expect(inaccessible, 'every queue control fits and can be tapped before scrolling sideways').toEqual([]);
+      if (role === 'director') {
+        await expect(queue.getByRole('note')).toHaveCSS('font-size', caption);
+        const filled = queue.getByRole('button', { name: '已填', exact: true });
+        await filled.click();
+        await expect(filled).toHaveAttribute('aria-pressed', 'true');
+        await queue.getByRole('button', { name: '批次操作' }).click();
+        await expect(queue.getByRole('button', { name: '取消選取' })).toBeVisible();
+      }
+      await tabs.last().click();
+      await expect(tabs.last()).toHaveAttribute('aria-selected', 'true');
+      await expect(page.getByRole('tabpanel', { name: role === 'director' ? '全部' : /已核准/ })).toBeAttached();
+      if (role === 'director') await expect(queue.getByRole('button', { name: '取消選取' })).toHaveCount(0);
+    },
+  })),
+  {
     key: 'teacher-punch-history',
     url: '/pilot-mount.html?page=attendance',
     names: ['歐陽老師'],
