@@ -403,8 +403,9 @@ async function confirmUnbind() {
     await unbindBinding(target.id);
     unbindTarget.value = null;
     list.value = list.value.filter((r) => r.id !== target.id);
-    if (list.value.length === 0) await load();
-    loadStats();
+    // A pending list response can include the binding that was just removed.
+    if (loading.value || list.value.length === 0) void load();
+    void loadStats();
   } catch (e) {
     unbindError.value = e?.payload?.message || e?.message || '解除綁定失敗，請稍後再試';
   } finally {

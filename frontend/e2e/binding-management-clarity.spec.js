@@ -21,9 +21,9 @@ const rows = [
   { id: 102, student_id: 202, student_name: '陳小華', line_user_id_masked: 'U•••5678', campus_id: 1, campus_name: '內湖分校', bound_at: '2026-09-07T14:15:00+08:00', verified_at: null, status: 'unverified' },
 ];
 
-async function installMock(page, { rejectFirstUnbind = false, holdFirstUnbind = false, singleRow = false } = {}) {
+async function installMock(page, { rejectFirstUnbind = false, holdFirstUnbind = false, holdFirstSearch = false, singleRow = false } = {}) {
   let listErrors = 0;
-  const audit = { mutations: [], reads: [], release: null, releaseList: null, removed: [] };
+  const audit = { mutations: [], reads: [], release: null, releaseList: null, staleSearchRequest: null, releaseSearch: null, removed: [] };
   await page.route('**/api/v1/**', async (route) => {
     const url = new URL(route.request().url());
     const method = route.request().method();
@@ -61,6 +61,10 @@ async function installMock(page, { rejectFirstUnbind = false, holdFirstUnbind = 
       const data = mode === 'empty' ? [] : sourceRows.filter((row) => !audit.removed.includes(row.id)).map((row) => mode === 'long' && row.id === 101
         ? { ...row, student_name: '測試學生超長姓名驗證卡片折行與操作仍可達' }
         : row);
+      if (holdFirstSearch && url.searchParams.has('student_name') && !audit.releaseSearch) {
+        audit.staleSearchRequest = route.request();
+        await new Promise(resolve => { audit.releaseSearch = resolve; });
+      }
       return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data, meta: { last_page: 2, total: data.length + 20 } }) });
     }
     return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true }) });
@@ -155,6 +159,41 @@ test.describe('Binding Management clarity browser verification', () => {
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 2);
     expect(overflow).toBe(true);
   });
+});
+
+test('a late search cannot restore the binding removed at 402', async ({ page }) => {
+  const audit = await installMock(page, { holdFirstSearch: true });
+  await page.setViewportSize({ width: 402, height: 560 });
+  await page.goto('/binding-management-pilot-mount.html');
+  const firstCard = page.locator('.bmp-mobile-card').first();
+  await expect(firstCard).toContainText('林小明');
+  // Dispatch both events before the debounced search can replace the selected card.
+  await page.evaluate(() => {
+    const search = document.querySelector('#bmp-search');
+    const trigger = document.querySelector('.bmp-mobile-card__action');
+    if (!(search instanceof HTMLInputElement) || !(trigger instanceof HTMLElement)) throw new Error('Missing binding controls');
+    search.value = '小';
+    search.dispatchEvent(new Event('input', { bubbles: true }));
+    trigger.click();
+  });
+  const dialog = page.getByRole('alertdialog', { name: '解除 LINE 綁定' });
+  const list = page.locator('.bmp-mobile-list');
+  try {
+    await expect.poll(() => audit.releaseSearch !== null).toBe(true);
+    await dialog.getByRole('button', { name: '確認解除', exact: true }).click();
+    await expect(dialog).toBeHidden();
+    await expect(page.getByLabel('搜尋學生姓名')).toBeFocused();
+    const stale = page.waitForResponse(r => r.request() === audit.staleSearchRequest);
+    audit.releaseSearch?.();
+    await stale;
+    await page.waitForLoadState('networkidle');
+    await expect(list).toContainText('陳小華');
+    await expect(list).not.toContainText('林小明');
+    expect(audit.mutations).toEqual([{ method: 'DELETE', path: '/api/v1/bindings/101', body: null }]);
+    expect(audit.reads.filter(r => r.path === '/api/v1/bindings' && r.query.student_name === '小')).toHaveLength(2);
+  } finally {
+    audit.releaseSearch?.();
+  }
 });
 
 // Preserve #2660 coverage against deployed canonical #2846; never use production bindings.
