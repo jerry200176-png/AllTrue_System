@@ -43,8 +43,9 @@ for (const [width, height] of [[375, 800], [1536, 784]]) {
     test(`LINE settings controls stay readable @${width} ${size}`, async ({ page }) => {
       await installLineIntegrationMock(page);
       await page.setViewportSize({ width, height });
+      await page.addInitScript(textSize => localStorage.setItem('alltrue_text_size', textSize), size);
       await page.goto('/pilot-mount.html?page=line-integration');
-      await page.evaluate(textSize => { document.documentElement.dataset.textSize = textSize; }, size);
+      await expect(page.locator('html')).toHaveAttribute('data-text-size', size);
       await expect(page.getByRole('main')).toHaveCount(1);
       await expectSettingsLayout(page.getByTestId('line-integration'), fontSize);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 1);
