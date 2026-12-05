@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-12-05-course-workspace-one-subject
+    published_at: "2026-12-05"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 課程工作區只顯示點選的科目
+    summary: 學生管理展開學生後，點哪一科，下方就只顯示那一科的課程資料。
+    items:
+      - category: improved
+        text: 在課程總覽點國文就只看到國文，點英文就只看到英文，不用再往下找。
+    source_refs:
+      - "changelog:2026-12-05:course-workspace-one-subject"

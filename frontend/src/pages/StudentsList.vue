@@ -309,7 +309,7 @@
                         <p class="tw:m-0 tw:text-tpl-caption tw:text-tpl-secondary">逐筆核對合約與上課日期</p>
                       </div>
                       <div class="student-course-detail__tools tw:flex tw:flex-wrap tw:items-center tw:justify-end tw:gap-x-3 tw:gap-y-2 tw:max-md:flex-col tw:max-md:items-start">
-                        <span class="student-course-detail__hint tw:text-right tw:text-tpl-caption tw:text-tpl-secondary tw:max-md:text-left">每筆合約獨立列示，堂次不混合</span>
+                        <span class="student-course-detail__hint tw:text-right tw:text-tpl-caption tw:text-tpl-secondary tw:max-md:text-left">在上方點哪一科，這裡就顯示哪一科</span>
                         <button
                           v-if="hasExpandableStudentCourseDates(student.id)"
                           type="button"
@@ -323,7 +323,7 @@
                       </div>
                     </div>
                     <div class="student-course-cards tw:grid tw:border-0 tw:border-t tw:border-solid tw:border-border" data-testid="student-course-cards">
-                  <template v-for="course in getActiveStudentCourses(student.id)" :key="course.id">
+                  <template v-for="course in getWorkspaceStudentCourses(student.id)" :key="course.id">
                   <article
                     class="student-course-card tw:border-0 tw:border-b tw:border-solid tw:border-border tw:bg-background tw:p-4"
                     :class="{ 'student-course-card--attention': isCourseNeedsAttention(course) }"
@@ -1671,6 +1671,11 @@ const getFocusedStudentCourse = (studentId) => {
   return activeCourses.find((course) => String(course.id) === String(selectedId))
     || activeCourses.find(isCourseNeedsAttention)
     || activeCourses[0];
+};
+// in-app 621 / 628: the workspace shows only the course picked in the overview list, not every course at once.
+const getWorkspaceStudentCourses = (studentId) => {
+  const focused = getFocusedStudentCourse(studentId);
+  return focused ? [focused] : [];
 };
 const selectStudentCourse = (studentId, courseId, event) => {
   const scrollWrap = event?.currentTarget?.closest?.('.table-scroll-wrap');

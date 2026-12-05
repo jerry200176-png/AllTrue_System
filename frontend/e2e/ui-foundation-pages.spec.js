@@ -714,17 +714,20 @@ test.describe('UI foundation — real Vue page evidence', () => {
       const math = workspace.locator('[data-testid="course-picker-item"][data-course-id="5001"]');
       await expect(english.locator('button')).toHaveAttribute('aria-pressed', 'true');
       await expect(math.locator('button')).toHaveAttribute('aria-pressed', 'false');
-      await expect(workspace.locator('article.student-course-card[data-course-id="5002"]')).toBeVisible();
-      await expect(workspace.locator('article.student-course-card[data-course-id="5001"]')).toContainText('7 堂');
-      await expect(workspace.locator('article.student-course-card[data-course-id="5001"]').getByRole('button', { name: '再顯示 4 堂' })).toBeVisible();
-      await expect(workspace.locator('article.student-course-card[data-course-id="5002"]')).toContainText('4 堂');
-      await expect(workspace.locator('article.student-course-card[data-course-id="5002"]').getByRole('button', { name: '再顯示 1 堂' })).toBeVisible();
+      // in-app 621 / 628: only the picked course is shown in the workspace.
+      const card = (id) => workspace.locator(`article.student-course-card[data-course-id="${id}"]`);
+      await expect(card(5002)).toBeVisible();
+      await expect(card(5001)).toHaveCount(0);
+      await expect(card(5002)).toContainText('4 堂');
+      await expect(card(5002).getByRole('button', { name: '再顯示 1 堂' })).toBeVisible();
+      await expect(card(5002).locator('.student-course-card__next-step')).toContainText('先處理課程續報');
+      await expect(card(5002).locator('button.student-course-card__primary')).toHaveText(/續課/);
+      await math.locator('button').click();
+      await expect(card(5002)).toHaveCount(0);
+      await expect(card(5001)).toContainText('7 堂');
+      await expect(card(5001).getByRole('button', { name: '再顯示 4 堂' })).toBeVisible();
       await workspace.getByRole('button', { name: '全部展開上課日期' }).click();
-      await expect(workspace.locator('article.student-course-card[data-course-id="5001"]').getByRole('button', { name: '收合日期' })).toBeVisible();
-      await expect(workspace.locator('article.student-course-card[data-course-id="5002"]').getByRole('button', { name: '收合日期' })).toBeVisible();
-      await expect(workspace.locator('article.student-course-card[data-course-id="5002"] .student-course-card__next-step')).toContainText('先處理課程續報');
-      await expect(workspace.locator('article.student-course-card[data-course-id="5002"] button.student-course-card__primary')).toHaveText(/續課/);
-      await expect(workspace.locator('article.student-course-card[data-course-id="5002"] button.student-course-card__primary')).toBeVisible();
+      await expect(card(5001).getByRole('button', { name: '收合日期' })).toBeVisible();
 
       const historyToggle = page.locator('tr.course-detail-row').first().getByRole('button', { name: '歷史課程 1 筆' });
       await expect(historyToggle).toHaveAttribute('aria-expanded', 'false');
@@ -841,8 +844,9 @@ test.describe('UI foundation — real Vue page evidence', () => {
       return targetPage;
     };
 
+    // One picked active course + one history course (in-app 621 / 628: the workspace shows only the picked course).
     const failedPage = await openStudentWorkspace(page, 'error');
-    await expect(failedPage.locator('.student-course-dates__state--error')).toHaveCount(3);
+    await expect(failedPage.locator('.student-course-dates__state--error')).toHaveCount(2);
     // The error line must really be the danger colour: two text-colour classes on one element do not merge, the later CSS rule wins.
     expect(await failedPage.locator('.student-course-dates__state--error').first().evaluate((el) => {
       const probe = document.createElement('span');
@@ -852,13 +856,13 @@ test.describe('UI foundation — real Vue page evidence', () => {
       probe.remove();
       return same;
     })).toBe(true);
-    await expect(failedPage.getByText('上課日期暫時無法載入。')).toHaveCount(3);
+    await expect(failedPage.getByText('上課日期暫時無法載入。')).toHaveCount(2);
     await expect(failedPage.getByText('目前沒有可顯示的上課日期。')).toHaveCount(0);
 
     const emptyPage = await context.newPage();
     const emptyResultPage = await openStudentWorkspace(emptyPage, 'sessions-empty');
     await expect(emptyResultPage.locator('.student-course-dates__state--error')).toHaveCount(0);
-    await expect(emptyResultPage.getByText('目前沒有可顯示的上課日期。')).toHaveCount(3);
+    await expect(emptyResultPage.getByText('目前沒有可顯示的上課日期。')).toHaveCount(2);
   });
 
   for (const vp of [
