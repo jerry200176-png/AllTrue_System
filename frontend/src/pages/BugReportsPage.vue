@@ -145,98 +145,125 @@
         </div>
       </div>
 
-      <!-- Filters -->
-      <div class="card controls-card" data-guide="bugs-filters">
-        <!-- Row 1: dropdowns + keyword search -->
-        <div class="filter-row filter-row-main">
-          <div class="filter-field" :class="{ 'is-active': filterStatus }">
-            <span class="filter-icon material-symbols-outlined">flag</span>
-            <select v-model="filterStatus" @change="onFilterChange" class="filter-select">
-              <option value="">狀態</option>
-              <option value="new">新提交</option>
-              <option value="triaged">已分類</option>
-              <option value="in_progress">處理中</option>
-              <option value="resolved">已解決</option>
-              <option value="closed">已關閉</option>
-            </select>
-          </div>
-
-          <div class="filter-field" :class="{ 'is-active': filterSeverity }">
-            <span class="filter-icon material-symbols-outlined">warning</span>
-            <select v-model="filterSeverity" @change="onFilterChange" class="filter-select">
-              <option value="">嚴重度</option>
-              <option value="critical">嚴重</option>
-              <option value="high">高</option>
-              <option value="medium">中</option>
-              <option value="low">低</option>
-            </select>
-          </div>
-
-          <div class="filter-field" :class="{ 'is-active': filterSort }">
-            <span class="filter-icon material-symbols-outlined">sort</span>
-            <select v-model="filterSort" @change="onFilterChange" class="filter-select">
-              <option value="">排序</option>
-              <option value="created_at_desc">最新建立</option>
-              <option value="created_at_asc">最舊建立</option>
-              <option value="updated_at_desc">最近更新</option>
-              <option value="severity_desc">嚴重度優先</option>
-            </select>
-          </div>
-
-          <div class="filter-divider"></div>
-
-          <div class="filter-field filter-field-grow" :class="{ 'is-active': filterKeyword }">
-            <span class="filter-icon material-symbols-outlined">search</span>
+      <div class="card controls-card" role="group" aria-label="搜尋與篩選意見與建議" data-guide="bugs-filters">
+        <div class="report-filter-field tw:px-4">
+          <label for="report-filter-keyword" class="tw:text-tpl-caption tw:font-semibold tw:text-tpl-secondary">搜尋</label>
+          <div class="report-filter-search">
             <input
+              id="report-filter-keyword"
+              ref="keywordInput"
               v-model="filterKeyword"
+              :class="reportFilterControl"
+              placeholder="標題、描述、頁面"
               @input="onKeywordInput"
-              placeholder="搜尋標題、描述、頁面…"
-              class="filter-input"
             />
-            <button v-if="filterKeyword" class="filter-clear-x" @click="filterKeyword = ''; onFilterChange()">
-              <span class="material-symbols-outlined">close</span>
-            </button>
-          </div>
-
-          <div v-if="isSuperAdmin" class="filter-field" :class="{ 'is-active': filterReporter }">
-            <span class="filter-icon material-symbols-outlined">person_search</span>
-            <input
-              v-model="filterReporter"
-              @input="onKeywordInput"
-              placeholder="回報者姓名"
-              class="filter-input filter-input-narrow"
-            />
-            <button v-if="filterReporter" class="filter-clear-x" @click="filterReporter = ''; onFilterChange()">
-              <span class="material-symbols-outlined">close</span>
-            </button>
+            <Button
+              v-if="filterKeyword"
+              type="button"
+              variant="outline"
+              :class="filterClearControl"
+              aria-label="清除搜尋"
+              @click="filterKeyword = ''; keywordInput?.focus(); onFilterChange()"
+            >
+              <X aria-hidden="true" />
+            </Button>
           </div>
         </div>
 
-        <!-- Row 2: date range + per-page + clear -->
-        <div class="filter-row filter-row-secondary">
-          <div class="filter-date-group" :class="{ 'is-active': filterDateFrom || filterDateTo }">
-            <span class="filter-icon material-symbols-outlined">calendar_month</span>
-            <input type="date" v-model="filterDateFrom" @change="onFilterChange" class="filter-date" />
-            <span class="date-sep">—</span>
-            <input type="date" v-model="filterDateTo" @change="onFilterChange" class="filter-date" />
-          </div>
-
-          <div class="filter-field filter-field-perpage">
-            <span class="filter-icon material-symbols-outlined">format_list_numbered</span>
-            <select v-model.number="perPage" @change="onFilterChange" class="filter-select filter-select-sm">
-              <option :value="20">20 筆</option>
-              <option :value="50">50 筆</option>
-              <option :value="100">100 筆</option>
-            </select>
-          </div>
-
-          <transition name="fade">
-            <button v-if="hasActiveFilters" class="btn-clear-all" @click="clearAllFilters">
-              <span class="material-symbols-outlined">filter_alt_off</span>
+        <CollapsibleGroup
+          :expanded="advancedFiltersOpen"
+          controls="advanced-report-filters"
+          toggle-id="advanced-report-filters-toggle"
+          toggle-class="tw:min-h-11"
+          @toggle="advancedFiltersOpen = !advancedFiltersOpen"
+        >
+          <template #title>
+            進階篩選
+            <StatusBadge v-if="advancedFilterCount">{{ advancedFilterCount }} 個條件</StatusBadge>
+          </template>
+          <template v-if="hasActiveFilters" #actions>
+            <Button type="button" variant="ghost" :class="control.row" @click="clearAllFilters">
               清除篩選
-            </button>
-          </transition>
-        </div>
+            </Button>
+          </template>
+          <div v-show="advancedFiltersOpen" id="advanced-report-filters" class="report-filter-grid tw:px-4 tw:pt-2 tw:pb-3">
+            <div v-if="isSuperAdmin" class="report-filter-field">
+              <label for="report-filter-reporter" class="tw:text-tpl-caption tw:font-semibold tw:text-tpl-secondary">回報者姓名</label>
+              <div class="report-filter-search">
+                <input
+                  id="report-filter-reporter"
+                  ref="reporterInput"
+                  v-model="filterReporter"
+                  :class="reportFilterControl"
+                  @input="onKeywordInput"
+                />
+                <Button
+                  v-if="filterReporter"
+                  type="button"
+                  variant="outline"
+                  :class="filterClearControl"
+                  aria-label="清除回報者姓名"
+                  @click="filterReporter = ''; reporterInput?.focus(); onFilterChange()"
+                >
+                  <X aria-hidden="true" />
+                </Button>
+              </div>
+            </div>
+
+            <div class="report-filter-field">
+              <label for="report-filter-status" class="tw:text-tpl-caption tw:font-semibold tw:text-tpl-secondary">處理狀態</label>
+              <select id="report-filter-status" v-model="filterStatus" :class="reportFilterControl" @change="onFilterChange">
+                <option value="">全部狀態</option>
+                <option value="new">新提交</option>
+                <option value="triaged">已分類</option>
+                <option value="in_progress">處理中</option>
+                <option value="resolved">已解決</option>
+                <option value="closed">已關閉</option>
+              </select>
+            </div>
+
+            <div class="report-filter-field">
+              <label for="report-filter-severity" class="tw:text-tpl-caption tw:font-semibold tw:text-tpl-secondary">嚴重度</label>
+              <select id="report-filter-severity" v-model="filterSeverity" :class="reportFilterControl" @change="onFilterChange">
+                <option value="">全部嚴重度</option>
+                <option value="critical">嚴重</option>
+                <option value="high">高</option>
+                <option value="medium">中</option>
+                <option value="low">低</option>
+              </select>
+            </div>
+
+            <div class="report-filter-field">
+              <label for="report-filter-sort" class="tw:text-tpl-caption tw:font-semibold tw:text-tpl-secondary">排序</label>
+              <select id="report-filter-sort" v-model="filterSort" :class="reportFilterControl" @change="onFilterChange">
+                <option value="">預設順序</option>
+                <option value="created_at_desc">最新建立</option>
+                <option value="created_at_asc">最舊建立</option>
+                <option value="updated_at_desc">最近更新</option>
+                <option value="severity_desc">嚴重度優先</option>
+              </select>
+            </div>
+
+            <div class="report-filter-field">
+              <label for="report-filter-date-from" class="tw:text-tpl-caption tw:font-semibold tw:text-tpl-secondary">建立日期起</label>
+              <input id="report-filter-date-from" type="date" v-model="filterDateFrom" :class="reportFilterControl" @change="onFilterChange" />
+            </div>
+
+            <div class="report-filter-field">
+              <label for="report-filter-date-to" class="tw:text-tpl-caption tw:font-semibold tw:text-tpl-secondary">建立日期迄</label>
+              <input id="report-filter-date-to" type="date" v-model="filterDateTo" :class="reportFilterControl" @change="onFilterChange" />
+            </div>
+
+            <div class="report-filter-field">
+              <label for="report-filter-per-page" class="tw:text-tpl-caption tw:font-semibold tw:text-tpl-secondary">每頁筆數</label>
+              <select id="report-filter-per-page" v-model.number="perPage" :class="reportFilterControl" @change="onFilterChange">
+                <option :value="20">20 筆</option>
+                <option :value="50">50 筆</option>
+                <option :value="100">100 筆</option>
+              </select>
+            </div>
+          </div>
+        </CollapsibleGroup>
       </div>
 
       <!-- 意見與建議列表（只在主要頁籤顯示）-->
@@ -539,13 +566,14 @@
 
 <script setup>
 import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue';
+import { X } from 'lucide-vue-next';
 import BugReportAttachment from '../components/BugReportAttachment.vue';
 import AtButton from '../components/design-system/AtButton.vue';
 import AtEmpty from '../components/design-system/AtEmpty.vue';
 import AtInlineAlert from '../components/design-system/AtInlineAlert.vue';
 import AtSkeleton from '../components/design-system/AtSkeleton.vue';
 import { Button } from '../components/ui/button';
-import { PageHeader, StatusBadge, control } from '../components/ui/page';
+import { CollapsibleGroup, PageHeader, StatusBadge, control } from '../components/ui/page';
 import {
   fetchBugReports, fetchBugDetail, addBugComment,
   updateBugStatus, updateBugCommentVisibility, reporterVerifyBug,
@@ -641,6 +669,11 @@ const unreadCount = computed(() => bugs.value.filter(isUnread).length);
 const showBackToTop = ref(false);
 const listCardRef = ref(null);
 
+const advancedFiltersOpen = ref(false);
+const keywordInput = ref(null);
+const reporterInput = ref(null);
+const reportFilterControl = 'tw:block tw:w-full tw:min-h-11 tw:min-w-0 tw:rounded-md tw:border tw:border-input tw:bg-background tw:px-2 tw:text-tpl-body tw:text-foreground tw:placeholder:text-muted-foreground tw:focus-visible:border-ring tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50';
+const filterClearControl = 'tw:size-11 tw:shrink-0 tw:px-0 tw:shadow-none';
 let debounceTimer = null;
 let lastFocusedBugId = null;
 
@@ -779,10 +812,11 @@ const pageDesc = computed(() => {
   return '僅顯示你本人提交的問題與處理進度';
 });
 
-const hasActiveFilters = computed(() => {
-  return filterStatus.value || filterSeverity.value || filterReporter.value
-    || filterKeyword.value || filterSort.value || filterDateFrom.value || filterDateTo.value;
-});
+const advancedFilterCount = computed(() => [
+  filterStatus.value, filterSeverity.value, filterReporter.value,
+  filterSort.value, filterDateFrom.value, filterDateTo.value,
+].filter(Boolean).length);
+const hasActiveFilters = computed(() => Boolean(filterKeyword.value || advancedFilterCount.value));
 
 const TRANSITIONS = {
   new: ['triaged', 'in_progress', 'closed'],
@@ -816,6 +850,7 @@ const visiblePages = computed(() => {
 });
 
 function setQuickFilter(mode) {
+  clearTimeout(debounceTimer);
   quickFilter.value = mode;
   filterStatus.value = '';
   currentPage.value = 1;
@@ -823,6 +858,7 @@ function setQuickFilter(mode) {
 }
 
 function onFilterChange() {
+  clearTimeout(debounceTimer);
   quickFilter.value = '';
   currentPage.value = 1;
   loadBugs();
@@ -830,14 +866,12 @@ function onFilterChange() {
 
 function onKeywordInput() {
   clearTimeout(debounceTimer);
-  debounceTimer = setTimeout(() => {
-    quickFilter.value = '';
-    currentPage.value = 1;
-    loadBugs();
-  }, 400);
+  debounceTimer = setTimeout(onFilterChange, 400);
 }
 
 function clearAllFilters() {
+  clearTimeout(debounceTimer);
+  document.getElementById('advanced-report-filters-toggle')?.focus();
   filterStatus.value = '';
   filterSeverity.value = '';
   filterReporter.value = '';
@@ -1158,161 +1192,25 @@ function formatDate(iso) {
 /* Quick filter tabs */
 .quick-filter-card { padding: 8px 16px; }
 
-/* ── Filter bar ─────────────────────────────────────────────── */
-.controls-card { padding: 12px 16px; }
+.controls-card { padding: 12px 0 4px; }
 
-.filter-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-.filter-row-secondary {
-  margin-top: 8px;
-  padding-top: 8px;
-  border-top: 1px solid var(--border);
+.report-filter-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.75rem), 1fr));
+  gap: 12px;
 }
 
-/* Each pill-shaped field wrapper */
-.filter-field {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  min-height: 44px;
-  padding: 0 10px;
-  background: var(--input-bg, var(--ds-canvas));
-  border: 1.5px solid var(--border);
-  border-radius: 20px;
-  transition: border-color 0.15s, box-shadow 0.15s;
+.report-filter-field {
+  display: grid;
   min-width: 0;
-}
-.filter-field:focus-within {
-  border-color: var(--primary);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 15%, transparent);
-  background: var(--card-bg);
-}
-.filter-field.is-active {
-  border-color: var(--primary);
-  background: color-mix(in srgb, var(--primary) 8%, var(--card-bg));
-}
-.filter-field-grow { flex: 1; min-width: 180px; }
-.filter-field-perpage { min-width: 0; }
-
-.filter-icon {
-  font-size: 16px;
-  color: var(--text-light);
-  flex-shrink: 0;
-  pointer-events: none;
-}
-.filter-field.is-active .filter-icon,
-.filter-field:focus-within .filter-icon {
-  color: var(--ds-primary-text);
-}
-
-.filter-select {
-  border: none;
-  background: transparent;
-  font-size: 13px;
-  color: var(--text);
-  outline: none;
-  cursor: pointer;
-  padding: 0;
-  min-width: 60px;
-}
-.filter-select-sm { min-width: 56px; }
-
-.filter-input {
-  border: none;
-  background: transparent;
-  font-size: 13px;
-  color: var(--text);
-  outline: none;
-  flex: 1;
-  min-width: 0;
-}
-.filter-input::placeholder { color: var(--text-light); }
-.filter-input-narrow { width: 110px; flex: none; }
-
-.filter-clear-x {
-  display: flex;
-  align-items: center;
-  border: none;
-  background: none;
-  cursor: pointer;
-  color: var(--text-light);
-  padding: 0;
-  flex-shrink: 0;
-}
-.filter-clear-x:hover { color: var(--danger, var(--ds-danger)); }
-.filter-clear-x .material-symbols-outlined { font-size: 16px; }
-
-.filter-divider {
-  width: 1px;
-  height: 22px;
-  background: var(--border);
-  flex-shrink: 0;
-  margin: 0 2px;
-}
-
-/* Date range group */
-.filter-date-group {
-  display: flex;
-  align-items: center;
   gap: 4px;
-  min-height: 44px;
-  padding: 0 10px;
-  background: var(--input-bg, var(--ds-canvas));
-  border: 1.5px solid var(--border);
-  border-radius: 20px;
-  transition: border-color 0.15s, box-shadow 0.15s;
 }
-.filter-date-group:focus-within {
-  border-color: var(--primary);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 15%, transparent);
-  background: var(--card-bg);
-}
-.filter-date-group.is-active {
-  border-color: var(--primary);
-  background: color-mix(in srgb, var(--primary) 8%, var(--card-bg));
-}
-.filter-date-group .filter-icon { color: var(--text-light); }
-.filter-date-group.is-active .filter-icon { color: var(--ds-primary-text); }
 
-.filter-date {
-  border: none;
-  background: transparent;
-  font-size: 13px;
-  color: var(--text);
-  outline: none;
-  width: 118px;
-  cursor: pointer;
-}
-.date-sep { font-size: 13px; color: var(--text-light); padding: 0 2px; }
-
-/* Clear all button */
-.btn-clear-all {
+.report-filter-search {
   display: flex;
-  align-items: center;
-  gap: 5px;
-  height: 32px;
-  padding: 0 12px;
-  border: 1.5px solid var(--border);
-  border-radius: 20px;
-  background: transparent;
-  color: var(--text-light);
-  font-size: 12px;
-  font-weight: 500;
-  cursor: pointer;
-  white-space: nowrap;
-  margin-left: auto;
-  transition: border-color 0.15s, color 0.15s, background 0.15s;
+  min-width: 0;
+  gap: 4px;
 }
-.btn-clear-all:hover {
-  border-color: var(--danger, var(--ds-danger));
-  color: var(--danger, var(--ds-danger));
-  background: color-mix(in srgb, var(--danger, var(--ds-danger)) 6%, transparent);
-}
-.btn-clear-all .material-symbols-outlined { font-size: 15px; }
 
 /* List summary */
 .list-summary { font-size: 12px; color: var(--text-light); margin-bottom: 8px; padding: 0 4px; }

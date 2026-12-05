@@ -1,0 +1,15 @@
+updates:
+  - id: staff-2026-12-06-feedback-search-fields-portrait
+    published_at: "2026-12-06"
+    audiences:
+      - director
+      - teacher
+      - super_admin
+    importance: digest
+    title: 手機直向可搜尋及篩選意見與建議
+    summary: 搜尋欄位可直接使用，進階篩選可展開填寫日期和其他條件。
+    items:
+      - category: improved
+        text: 欄位跟隨字級。進階篩選收合後會顯示已使用的條件數。
+    source_refs:
+      - "changelog:2026-12-06:feedback-search-fields-portrait"

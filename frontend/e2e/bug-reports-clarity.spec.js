@@ -116,6 +116,77 @@ test.describe('Bug reports clarity browser verification', () => {
       expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
     });
 
+    test(`advanced report filters keep their labels and focus on ${model}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
+      await installMock(page);
+      const searches = [];
+      page.on('request', request => {
+        const url = new URL(request.url());
+        if (url.pathname === '/api/v1/bugs') searches.push(url.searchParams);
+      });
+      await page.goto('/bug-reports-pilot-mount.html?mode=admin');
+      await expect(page.locator('.bug-item')).toHaveCount(1);
+      const filters = page.getByRole('group', { name: '搜尋與篩選意見與建議' });
+      const keyword = filters.getByRole('textbox', { name: '搜尋' });
+      const advanced = filters.getByRole('button', { name: /^進階篩選/ });
+      const reporter = filters.getByRole('textbox', { name: '回報者姓名' });
+      const start = filters.getByLabel('建立日期起');
+      const end = filters.getByLabel('建立日期迄');
+      await expect(keyword).toHaveCSS('font-size', '19px');
+      await expect(advanced).toHaveAttribute('aria-expanded', 'false');
+      await expect(filters.getByRole('combobox')).toHaveCount(0);
+      await advanced.press('Enter');
+      await expect(advanced).toHaveAttribute('aria-expanded', 'true');
+      await expect(filters.getByRole('combobox')).toHaveCount(4);
+      await filters.getByLabel('處理狀態').selectOption('in_progress');
+      await filters.getByLabel('嚴重度').selectOption('medium');
+      await filters.getByLabel('排序').selectOption('created_at_desc');
+      await start.fill('2026-09-01');
+      await end.fill('2026-09-30');
+      await filters.getByLabel('每頁筆數').selectOption('50');
+      await reporter.fill('王老師');
+      await keyword.fill('課程');
+      await expect.poll(() => Object.fromEntries(searches.at(-1) || [])).toEqual({
+        branch_id: '1', per_page: '50', page: '1', status: 'in_progress', severity: 'medium',
+        reporter: '王老師', keyword: '課程', date_from: '2026-09-01', date_to: '2026-09-30', sort: 'created_at_desc',
+      });
+      const bounds = await filters.locator('button, input, select').evaluateAll(nodes =>
+        nodes.map(node => node.getBoundingClientRect().toJSON()));
+      expect(bounds.every(box => box.width >= 44 && box.height >= 44 && box.left >= 0 && box.right <= width)).toBe(true);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
+      await expect(advanced).toContainText('6 個條件');
+      await advanced.press('Enter');
+      await expect(advanced).toHaveAttribute('aria-expanded', 'false');
+      await expect(start).toBeHidden();
+      await advanced.press('Enter');
+      await expect(start).toHaveValue('2026-09-01');
+      await filters.getByRole('button', { name: '清除回報者姓名' }).press('Enter');
+      await expect(reporter).toBeFocused();
+      await expect.poll(() => searches.at(-1)?.has('reporter')).toBe(false);
+      await filters.getByRole('button', { name: '清除篩選', exact: true }).press('Enter');
+      await expect(advanced).toBeFocused();
+      await expect.poll(() => searches.at(-1)?.has('keyword')).toBe(false);
+      await expect(keyword).toHaveValue('');
+      await expect(start).toHaveValue('');
+      await expect(end).toHaveValue('');
+      const { violations } = await new AxeBuilder({ page }).include('[data-guide="bugs-filters"]')
+        .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
+      expect(violations).toEqual([]);
+
+      await page.clock.install();
+      await keyword.fill('附件');
+      const closed = page.getByRole('group', { name: '意見與建議狀態篩選' })
+        .getByRole('button', { name: '已關閉', exact: true });
+      const requestCount = searches.length;
+      await closed.press('Enter');
+      await expect.poll(() => searches.at(-1)?.get('status')).toBe('closed');
+      await page.clock.runFor(450);
+      await expect(closed).toHaveAttribute('aria-pressed', 'true');
+      expect(searches).toHaveLength(requestCount + 1);
+      expect(searches.at(-1)?.get('keyword')).toBe('附件');
+    });
+
     test(`home-screen attachment preview returns to the same report on ${model}`, async ({ page, context }) => {
       await page.setViewportSize({ width, height });
       await page.addInitScript(() => Object.defineProperty(navigator, 'standalone', { value: true }));
