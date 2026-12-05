@@ -713,7 +713,7 @@ async function doLock() {
           : `鎖帳時發現 ${anomalyCount} 筆點名異常。請重新載入薪資資料。`;
       }
     } else if (lockTarget.value === target) {
-      lockError.value = '鎖帳未完成，請稍後重試。';
+      lockError.value = e.conflictMessage || '鎖帳未完成，請稍後重試。';
     } else {
       await refreshAfterLock(target.key);
     }

@@ -163,6 +163,7 @@ test.describe('Part-time payroll clarity browser verification', () => {
           { id: 2, name: '大安分校', code: 'daan' },
         ]);
         const writes = [];
+        const lockConflict = '部分堂次已於其他分校完成薪資鎖帳，請先核對或重開原分校薪資單後再鎖帳。';
         let locked = false;
         await page.route('**/api/v1/finance/parttime-payroll?**', route => {
           const { searchParams } = new URL(route.request().url());
@@ -181,7 +182,11 @@ test.describe('Part-time payroll clarity browser verification', () => {
         await page.route('**/api/v1/finance/parttime-payroll/lock', route => {
           const request = route.request();
           writes.push({ method: request.method(), ...request.postDataJSON() });
-          if (writes.length === 1) return route.fulfill({ status: 503, json: { error: '合成鎖帳失敗' } });
+          if (writes.length === 1) return route.fulfill({
+            status: 409,
+            json: { error: lockConflict, conflicting_session_ids: [901] },
+          });
+          if (writes.length === 2) return route.fulfill({ status: 503, json: { error: '合成鎖帳失敗' } });
           locked = true;
           return route.fulfill({ json: { message: '合成鎖帳成功' } });
         });
@@ -218,12 +223,19 @@ test.describe('Part-time payroll clarity browser verification', () => {
         await lock.tap();
         await expect(dialog).toContainText('大安分校・2026-10');
         await confirm.tap();
+        await expect(dialog.getByRole('alert')).toHaveText(lockConflict);
+        await cancel.tap();
+        await expect(lock).toBeFocused();
+
+        await lock.tap();
+        await confirm.tap();
         await expect(dialog.getByRole('alert')).toContainText('鎖帳未完成');
         await confirm.tap();
         await expect(status.getByText('已鎖帳', { exact: true })).toBeVisible();
         await expect(status).toBeFocused();
         await expect(status.getByRole('button', { name: '重開', exact: true })).toHaveCount(0);
         expect(writes).toEqual([
+          { method: 'POST', month: '2026-10', branch_id: 2 },
           { method: 'POST', month: '2026-10', branch_id: 2 },
           { method: 'POST', month: '2026-10', branch_id: 2 },
         ]);
