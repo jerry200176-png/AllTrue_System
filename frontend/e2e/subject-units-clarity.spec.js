@@ -114,6 +114,21 @@ test.describe('Subject Units clarity browser verification', () => {
     await expectNoOverflowAndReachableControls(page);
   });
 
+  test('keeps all daily subtotals when details use cards on a tablet', async ({ page }) => {
+    await installSubjectUnitsMock(page);
+    await page.setViewportSize({ width: 1024, height: 900 });
+    await page.goto('/subject-units-pilot-mount.html?mode=normal');
+    const detail = page.getByRole('region', { name: '日明細', exact: true });
+    const september10 = detail.getByRole('region', { name: '09/10 日明細' });
+    const totals = september10.locator('dl[aria-label="當日小計"]');
+    await expect(totals).toBeVisible();
+    await expect(totals.locator('dd')).toHaveText(['4.00', '1.00', '5.00', '7']);
+    await detail.getByLabel('顯示').selectOption('tutoring_trial');
+    await expect(september10.getByRole('heading', { name: '高中英文' })).toBeVisible();
+    await expect(totals.locator('dd')).toHaveText(['4.00', '1.00', '5.00', '7']);
+    await expectNoOverflowAndReachableControls(page);
+  });
+
   for (const viewport of viewports.filter(({ width }) => width === 390 || width === 402)) {
     test(`filters daily details and opens lesson and scope explanations in portrait @${viewport.width}`, async ({ page }) => {
       await installSubjectUnitsMock(page);

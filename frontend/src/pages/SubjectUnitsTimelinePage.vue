@@ -267,6 +267,12 @@
                 {{ formatDate(group.date) }}
                 <span class="tw:text-tpl-caption tw:font-semibold tw:text-tpl-secondary">{{ group.entries.length }} 個科目明細</span>
               </h4>
+              <dl aria-label="當日小計" class="tw:mb-2 tw:hidden tw:grid-cols-4 tw:gap-2 tw:rounded-md tw:bg-muted tw:px-3 tw:py-2 tw:text-tpl-body tw:tabular-nums tw:min-[769px]:grid">
+                <div><dt :class="detailLabel">正課（原始）</dt><dd>{{ formatCount(group.summary.regular_subject_count) }}</dd></div>
+                <div><dt :class="detailLabel">輔導／試聽（原始）</dt><dd>{{ formatCount(group.summary.tutoring_trial_subject_count) }}</dd></div>
+                <div><dt :class="detailLabel">核薪（原始）</dt><dd class="tw:font-bold">{{ formatCount(group.summary.payroll_subject_count) }}</dd></div>
+                <div><dt :class="detailLabel">堂數</dt><dd>{{ group.summary.session_count }}</dd></div>
+              </dl>
               <ul role="list" class="tw:m-0 tw:grid tw:list-none tw:gap-2 tw:p-0">
                 <li v-for="entry in group.entries" :key="entryKey(entry)" class="tw:min-w-0 tw:rounded-md tw:border tw:border-border tw:px-3 tw:py-3 tw:[overflow-wrap:anywhere]">
                   <h5 class="tw:m-0 tw:text-tpl-body tw:font-semibold">{{ entry.subject_name }}</h5>
