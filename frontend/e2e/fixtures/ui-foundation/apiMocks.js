@@ -1,6 +1,8 @@
 // Shared API mock data for UI-foundation specs AND the PR preview build (single source).
 // Handler is written against Playwright's route API; the preview shims that API.
 
+import { TRUST_CENTER } from '../directorTrust.js';
+
 export const PARENT_DASHBOARD = {
   student: { id: 2000, name: '測試學生甲', grade: 'J1', school: '測試國中', campus_id: 1, campus_name: '測試分校', line_linked: false },
   enrollments: [],
@@ -281,14 +283,7 @@ export async function installApiMocks(page, mode, pageName = '', authProfile = n
       return route.fulfill({
         status: 200,
         contentType: 'application/json',
-        body: JSON.stringify({ data: { decision_center: {
-          score: 82,
-          max: 100,
-          status: 'yellow',
-          headline: '有 1 項課務風險需要確認',
-          decisions: [{ key: 'demo-risk', severity: 'warning', why: '測試課表需要主任確認。', next_step: '查看課表', action_label: '查看風險', target: 'course-mgmt', people_total: 0 }],
-          policy_notes: [],
-        }, generated_at: '2026-08-01T04:00:00Z' } }),
+        body: JSON.stringify({ data: { decision_center: TRUST_CENTER, generated_at: '2026-08-01T04:00:00Z' } }),
       });
     }
 

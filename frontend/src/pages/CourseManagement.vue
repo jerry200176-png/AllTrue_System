@@ -58,7 +58,7 @@
       <div class="course-filter-primary">
         <div class="filter-field">
           <label class="tw:text-tpl-caption" for="course-filter-student">搜尋學生</label>
-          <input class="tw:rounded-2xl tw:text-tpl-body" id="course-filter-student" v-model="filters.name" type="search" autocomplete="off" placeholder="學生姓名或課程編號…" @input="debouncedLoad" />
+          <input class="tw:rounded-2xl tw:text-tpl-body" id="course-filter-student" v-model="filters.name" type="search" autocomplete="off" placeholder="學生姓名或課程編號…" @input="onStudentSearch" />
         </div>
         <div class="filter-field">
           <label class="tw:text-tpl-caption" for="course-filter-status">課程狀態</label>
@@ -1779,6 +1779,7 @@ const schedulerTeachers = computed(() => (
   })).filter((t) => Number.isFinite(t.id) && t.id > 0)
 ));
 const filters = ref({ name: '', class_type: '', teacher_name: '', teacher_id: '', course_status: '' });
+const trustStudentId = ref(0);
 const pagination = ref({ page: 1, lastPage: 1, total: 0, perPage: 50 });
 const creationSuccessBanner = ref(null);
 let creationBannerTimer = null;
@@ -1849,6 +1850,7 @@ watch(focusedStudentKey, syncScrollLock);
 function applyExplicitNav(patch) {
   filters.value = { name: '', class_type: '', teacher_name: '', teacher_id: '', course_status: '', ...patch };
   focusedStudentKey.value = null;
+  trustStudentId.value = 0;
 }
 const visibleGroups = computed(() =>
   focusedStudentKey.value
@@ -4603,11 +4605,11 @@ const coursesBySubject = computed(() => {
 });
 
 const hasActiveCourseFilters = computed(() => (
-  ['name', 'class_type', 'teacher_name', 'teacher_id', 'course_status']
+  Boolean(trustStudentId.value) || ['name', 'class_type', 'teacher_name', 'teacher_id', 'course_status']
     .some((key) => String(filters.value[key] ?? '').trim() !== '')
 ));
 const activeCourseFilterLabels = computed(() => [
-  filters.value.name && `學生：${filters.value.name}`,
+  (filters.value.name || trustStudentId.value) && `學生：${filters.value.name || '已指定'}`,
   filters.value.class_type && `類型：${classTypeLabel(filters.value.class_type)}`,
   (filters.value.teacher_name || filters.value.teacher_id) && `老師：${filters.value.teacher_name || '已指定'}`,
   filters.value.course_status && `狀態：${filters.value.course_status === 'active' ? '進行中' : '已暫停'}`,
@@ -4615,6 +4617,7 @@ const activeCourseFilterLabels = computed(() => [
 
 function clearCourseFilters() {
   filters.value = { name: '', class_type: '', teacher_name: '', teacher_id: '', course_status: '' };
+  trustStudentId.value = 0;
   loadCourses(1);
 }
 
@@ -4774,7 +4777,8 @@ const loadCourses = async (page = 1) => {
   if (!quiet) coursesLoading.value = true;
   // Cleared only once this request wins, so a failed/superseded load keeps them (Codex r4289665973).
   const sessionCaches = [completedSessionDatesByCourse, sessionsByCourse];
-  const listKey = JSON.stringify([props.branchId, page, filters.value, pendingConvertTrialId.value, pendingManualSessionId.value, pendingLessonsCourseId.value, convertTrialStudentId.value]);
+  const selectedTrustStudentId = trustStudentId.value;
+  const listKey = JSON.stringify([props.branchId, page, filters.value, selectedTrustStudentId, pendingConvertTrialId.value, pendingManualSessionId.value, pendingLessonsCourseId.value, convertTrialStudentId.value]);
   try {
     const { data: { session: sess } } = await supabase.auth.getSession();
     let token = sess?.access_token;
@@ -4797,7 +4801,8 @@ const loadCourses = async (page = 1) => {
       if (!pinnedHandoff && filters.value.teacher_id) params.set('teacher_id', String(filters.value.teacher_id));
       if (!pinnedHandoff && filters.value.teacher_name?.trim()) params.set('teacher_name', filters.value.teacher_name.trim());
       if (!pinnedHandoff && filters.value.course_status) params.set('status', filters.value.course_status);
-      if (!pinnedHandoff && filters.value.name) params.set('name', filters.value.name);
+      if (!pinnedHandoff && !selectedTrustStudentId && filters.value.name) params.set('name', filters.value.name);
+      if (selectedTrustStudentId) params.set('student_id', String(selectedTrustStudentId));
       // convert-trial deep link: pin the target student so same-name/pagination can't hide the course.
       if ((pendingConvertTrialId.value || pendingManualSessionId.value || pendingLessonsCourseId.value) && convertTrialStudentId.value) params.set('student_id', String(convertTrialStudentId.value));
       if (pendingLessonsCourseId.value) {
@@ -4859,6 +4864,7 @@ const loadCourses = async (page = 1) => {
 
   if (filters.value.class_type) query = query.eq('class_type', filters.value.class_type);
   if (filters.value.teacher_id) query = query.eq('teacher_id', Number(filters.value.teacher_id));
+  if (selectedTrustStudentId) query = query.eq('student_id', selectedTrustStudentId);
   const { data, error: fallbackError } = await query;
   const fallbackRows = fallbackListRows({ data, error: fallbackError });
   if (fallbackRows === null) {
@@ -4892,7 +4898,7 @@ const loadCourses = async (page = 1) => {
     const id = String(filters.value.teacher_id);
     result = result.filter(c => String(c.teacher_id ?? c.TeacherID ?? '') === id);
   }
-  if (filters.value.name) {
+  if (!selectedTrustStudentId && filters.value.name) {
     const q = filters.value.name.toLowerCase();
     const courseNumber = courseNumberFromSearch(filters.value.name); // 「課程 004635」 typed in the search box
     result = result.filter(c => c.student_name.toLowerCase().includes(q) || (courseNumber !== null && Number(c.id) === courseNumber));
@@ -5241,6 +5247,10 @@ let _debouncedTimer = null;
 const debouncedLoad = () => {
   clearTimeout(_debouncedTimer);
   _debouncedTimer = setTimeout(() => loadCourses(1), 300);
+};
+const onStudentSearch = () => {
+  trustStudentId.value = 0;
+  debouncedLoad();
 };
 const goToPage = (p) => {
   if (p < 1 || p > pagination.value.lastPage) return;
@@ -5950,7 +5960,14 @@ const submitBackfill = async () => {
   loadCourses();
 };
 
-watch(() => props.branchId, () => { courseListBranchId = null; loadCourses(); loadStudents(); loadTeachers(); loadPartnerCampuses(); });
+watch(() => props.branchId, () => {
+  if (trustStudentId.value) applyExplicitNav({ ...filters.value, name: '' });
+  courseListBranchId = null;
+  loadCourses();
+  loadStudents();
+  loadTeachers();
+  loadPartnerCampuses();
+});
 watch(
   () => [props.initialTeacherId, teachers.value],
   () => {
@@ -6070,8 +6087,15 @@ function consumeTrustFocus() {
     sessionStorage.removeItem('alltrue_ops_trust_focus');
     const focus = JSON.parse(raw);
     const ageMs = Date.now() - Number(focus?.at || 0);
-    if (!(ageMs >= 0 && ageMs < 5 * 60 * 1000 && focus?.student_name)) return false;
-    applyExplicitNav({ name: String(focus.student_name).slice(0, 40) });
+    if (!(ageMs >= 0 && ageMs < 5 * 60 * 1000)) return false;
+    const id = Number(focus.student_id);
+    const studentId = Number.isSafeInteger(id) && id > 0 ? id : 0;
+    if (!focus.student_name && !studentId && focus.clear_filters !== true) return false;
+    if (focus.student_name) applyExplicitNav({ name: String(focus.student_name).slice(0, 40) });
+    else applyExplicitNav({});
+    trustStudentId.value = studentId;
+    courses.value = [];
+    courseListBranchId = null;
     return true;
   } catch (_) { return false; }
 }
