@@ -280,8 +280,8 @@
                    :key="'multi-'+b.id"
                    :class="['branch-chip', { selected: form.multi_branches.includes(b.id), disabled: form.branch_id === b.id }]"
                  >
-                   <input type="checkbox" :value="b.id" v-model="form.multi_branches" class="chip-checkbox" :disabled="form.branch_id === b.id" />
-                   <span class="chip-check">{{ form.multi_branches.includes(b.id) ? '✓' : (form.branch_id === b.id ? '主' : '') }}</span>
+                   <input type="checkbox" :value="b.id" v-model="form.multi_branches" class="tw:sr-only" :disabled="form.branch_id === b.id" />
+                   <span class="chip-check" aria-hidden="true">{{ form.multi_branches.includes(b.id) ? '✓' : (form.branch_id === b.id ? '主' : '') }}</span>
                    {{ b.name.split('(')[0].trim() }}{{ form.branch_id === b.id ? '（主分校）' : '' }}
                  </label>
                </div>
@@ -323,8 +323,8 @@
                   :key="'subj-'+s.id"
                   :class="['branch-chip', { selected: form.subject_ids.includes(s.id) }]"
                 >
-                  <input type="checkbox" :value="s.id" v-model="form.subject_ids" class="chip-checkbox" />
-                  <span class="chip-check">{{ form.subject_ids.includes(s.id) ? '✓' : '' }}</span>
+                  <input type="checkbox" :value="s.id" v-model="form.subject_ids" class="tw:sr-only" @change="formSubjectSelectionChanged = true" />
+                  <span class="chip-check" aria-hidden="true">{{ form.subject_ids.includes(s.id) ? '✓' : '' }}</span>
                   {{ s.name }}
                 </label>
               </div>
@@ -568,6 +568,7 @@ const teachersLoaded = ref(false);
 const teachersLoadError = ref('');
 const showAddModal = ref(false);
 const formSaving = ref(false);
+const formSubjectSelectionChanged = ref(false);
 const teacherFormTrigger = ref(null);
 const showBulkModal = ref(false);
 const editingId = ref(null);
@@ -664,6 +665,7 @@ function hasScope(subjectId, level) {
 }
 
 function toggleScope(subjectId, level) {
+  formSubjectSelectionChanged.value = true;
   const next = [...(form.value.subject_level_scopes || [])];
   const idx = next.findIndex(
     (s) => Number(s.subject_id) === Number(subjectId) && s.level === level
@@ -1246,6 +1248,7 @@ const managementBlocked = (teacher) => teacher?.profile_management_blocked_by_di
 
 function openTeacherCreate(event) {
   teacherFormTrigger.value = event.currentTarget;
+  form.value.branch_id = resolveDefaultFormBranchId();
   showAddModal.value = true;
 }
 
@@ -1279,7 +1282,7 @@ const editTeacher = (teacher, event) => {
     line_id: teacher.line_id || '',
     branch_id: teacher.branch_id,
     multi_branches: multiOnly,
-    subject_ids: (teacher.subject_ids || []).map(Number).filter((id) => subjects.value.some((s) => Number(s.id) === id)),
+    subject_ids: (teacher.subject_ids || []).map(Number).filter((id) => Number.isInteger(id) && id > 0),
     subject_level_scopes: Array.isArray(teacher.subject_level_scopes)
       ? teacher.subject_level_scopes
         .map((s) => ({ subject_id: Number(s.subject_id), level: String(s.level) }))
@@ -1546,10 +1549,12 @@ async function submitBulkTeachers() {
   }
 
   const headers = await getAuthHeaders();
+  const defaultBranchId = bulkDefaultBranchId.value || null;
+  const defaultStatus = bulkDefaultStatus.value;
   bulkSubmitting.value = true;
   try {
     const payload = {
-      default_branch_id: bulkDefaultBranchId.value || null,
+      default_branch_id: defaultBranchId,
       teachers: parsed.rows.map((row) => ({
         name: row.name,
         account: row.account,
@@ -1558,7 +1563,7 @@ async function submitBulkTeachers() {
         multi_branches: row.multi_branches,
         line_id: row.line_id,
         subject_ids: row.subject_ids,
-        status: row.status || bulkDefaultStatus.value,
+        status: row.status || defaultStatus,
       })),
     };
 
@@ -1612,6 +1617,7 @@ const closeModal = () => {
   showAddModal.value = false;
   editingId.value = null;
   formError.value = '';
+  formSubjectSelectionChanged.value = false;
   const branchId = resolveDefaultFormBranchId();
   form.value = {
     username: '', account: '', password: 'teacher123', phone: '', line_id: '',
@@ -1687,9 +1693,12 @@ const submitForm = async () => {
         phone: form.value.phone || null,
         line_id: form.value.line_id || null,
         rfid_by_branch: rfidByBranch,
-        subject_ids: subjectIds,
-        subject_level_scopes: normalizedSubjectLevelScopesForSubmit(),
       };
+      // Both fields replace stored assignments, so include them only after an explicit selection change.
+      if (formSubjectSelectionChanged.value) {
+        body.subject_ids = subjectIds;
+        body.subject_level_scopes = normalizedSubjectLevelScopesForSubmit();
+      }
       const res = await fetch(`${API_BASE}/profiles/${editingId.value}`, {
         method: 'PUT',
         headers,
@@ -1742,10 +1751,10 @@ const submitForm = async () => {
 
 watch(() => props.branchId, () => {
   const fallbackBranch = resolveDefaultFormBranchId();
-  if (!isEditing.value) {
+  if (!showAddModal.value && !isEditing.value) {
     form.value.branch_id = fallbackBranch;
   }
-  bulkDefaultBranchId.value = fallbackBranch;
+  if (!showBulkModal.value) bulkDefaultBranchId.value = fallbackBranch;
   loadTeachers();
 });
 onMounted(() => {
@@ -2329,10 +2338,6 @@ button.small.danger {
   color: var(--ds-ink-secondary);
   font-variant-numeric: tabular-nums;
   font-weight: 600;
-}
-
-.chip-checkbox {
-  display: none;
 }
 
 .chip-check {

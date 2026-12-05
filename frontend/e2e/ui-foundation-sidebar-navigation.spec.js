@@ -374,8 +374,102 @@ for (const { width, height } of [{ width: 390, height: 844 }, { width: 402, heig
     await expect(edit).toBeFocused();
     await expect(page.getByRole('heading', { name: '歐陽子安' })).toBeVisible();
     expect(profileUpdates).toHaveLength(2);
-    expect(profileUpdates[0]).toMatchObject({ username: '歐陽子安', account: 'synthetic.teacher-a', branch_id: 1, subject_ids: [1] });
+    expect(profileUpdates[0]).toMatchObject({ username: '歐陽子安', account: 'synthetic.teacher-a', branch_id: 1 });
+    expect(profileUpdates[0]).not.toHaveProperty('subject_ids');
     expect(profileUpdates[1]).toEqual(profileUpdates[0]);
     expect(mutations).toEqual([]);
   });
 }
+
+test('keeps existing subject and level assignments through a directory outage', async ({ page }) => {
+  await page.setViewportSize({ width: 402, height: 874 });
+  let catalogAvailable = false;
+  const profile = {
+    id: 501, username: '合成老師', account: 'synthetic.teacher', status: 'active', branch_id: 1,
+    subject_ids: [11], subject_level_scopes: [{ subject_id: 11, level: 'high' }],
+  };
+  const updates = [];
+  await page.route('**/api/v1/**', (route) => {
+    const request = route.request();
+    const pathname = new URL(request.url()).pathname;
+    if (request.method() === 'PUT' && pathname.endsWith('/profiles/501')) {
+      const update = request.postDataJSON();
+      updates.push(update);
+      Object.assign(profile, update);
+      return route.fulfill({ json: profile });
+    }
+    if (request.method() === 'POST' && pathname.endsWith('/engagement/ranks-for')) return route.fulfill({ json: { ranks: [] } });
+    if (request.method() !== 'GET') return route.fulfill({ status: 405, json: {} });
+    if (pathname.endsWith('/teachers')) return route.fulfill({ json: [profile] });
+    if (pathname.endsWith('/branches')) return route.fulfill({ json: [{ id: 1, name: '內湖分校' }] });
+    if (pathname.endsWith('/subjects')) {
+      return catalogAvailable
+        ? route.fulfill({ json: [{ id: 11, name: '數學' }] })
+        : route.fulfill({ status: 503, json: { message: '合成科目清單載入失敗' } });
+    }
+    return route.fulfill({ json: [] });
+  });
+  await page.goto('/pilot-mount.html?page=teachers');
+  const editor = page.getByRole('dialog', { name: '編輯老師', exact: true });
+  const open = page.getByRole('button', { name: '編輯', exact: true });
+  const save = editor.getByRole('button', { name: '儲存', exact: true });
+  await open.click();
+  await editor.getByRole('textbox', { name: '姓名', exact: true }).fill('合成修改姓名');
+  await save.click();
+  await expect(editor).toBeHidden();
+  expect(updates[0]).not.toHaveProperty('subject_ids');
+  expect(updates[0]).not.toHaveProperty('subject_level_scopes');
+  expect(profile.subject_ids).toEqual([11]);
+  expect(profile.subject_level_scopes).toEqual([{ subject_id: 11, level: 'high' }]);
+
+  catalogAvailable = true;
+  await page.reload();
+  await open.click();
+  await expect(editor.getByRole('checkbox', { name: '數學 高中', exact: true })).toBeChecked();
+  const selectedSubject = editor.getByRole('checkbox', { name: '數學', exact: true });
+  await selectedSubject.focus();
+  await page.keyboard.press('Space');
+  await expect(selectedSubject).not.toBeChecked();
+  await save.click();
+  await expect(editor).toBeHidden();
+  expect(updates[1]).toMatchObject({ subject_ids: [], subject_level_scopes: [] });
+});
+
+test('keeps a single teacher draft at its selected campus when the directory switches campuses', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const writes = [];
+  const reads = [];
+  await page.route('**/api/v1/**', route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (request.method() === 'POST' && url.pathname.endsWith('/profiles')) {
+      writes.push(request.postDataJSON());
+      return route.fulfill({ json: { id: 501 } });
+    }
+    if (request.method() !== 'GET') return route.fulfill({ status: 405, json: {} });
+    if (url.pathname.endsWith('/branches')) {
+      return route.fulfill({ json: [{ id: 1, name: '內湖分校' }, { id: 2, name: '大安分校' }] });
+    }
+    if (url.pathname.endsWith('/teachers')) reads.push(url.searchParams.get('branch_id'));
+    return route.fulfill({ json: [] });
+  });
+  await page.goto('/pilot-mount.html?page=teachers&mode=switch-branch');
+  const open = page.getByRole('button', { name: '新增老師', exact: true });
+  const editor = page.getByRole('dialog', { name: '新增老師', exact: true });
+  const campus = editor.getByLabel('主分校', { exact: true });
+  await open.click();
+  await expect(campus).toHaveValue('1');
+  await editor.getByLabel('登入帳號', { exact: true }).fill('synthetic.campus-one');
+  await editor.getByLabel('姓名', { exact: true }).fill('合成原校老師');
+  await editor.getByLabel('密碼', { exact: true }).fill('synthetic draft');
+  await page.evaluate(() => window.__setTeacherDirectoryBranch(2));
+  await expect.poll(() => reads).toContain('2');
+  await expect(campus).toHaveValue('1');
+  await editor.getByRole('button', { name: '儲存', exact: true }).click();
+  await expect(editor).toBeHidden();
+  expect(writes).toHaveLength(1);
+  expect(writes[0]).toMatchObject({ account: 'synthetic.campus-one', branch_id: 1, campus_id: 1 });
+  await open.click();
+  await expect(campus).toHaveValue('2');
+  await expect(editor.getByLabel('登入帳號', { exact: true })).toHaveValue('');
+});

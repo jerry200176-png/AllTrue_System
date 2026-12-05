@@ -164,6 +164,11 @@ createApp({
         },
       });
     }
+    if (page === 'teachers' && mode === 'switch-branch') {
+      const branchId = ref(1);
+      window.__setTeacherDirectoryBranch = (id) => { branchId.value = id; };
+      return () => h(PageComponent, { branchId: branchId.value });
+    }
     if (page === 'exam-grades') {
       return () => h(PageComponent, { branchId: 1, userRole: role });
     }
