@@ -675,6 +675,7 @@ const reporterInput = ref(null);
 const reportFilterControl = 'tw:block tw:w-full tw:min-h-11 tw:min-w-0 tw:rounded-md tw:border tw:border-input tw:bg-background tw:px-2 tw:text-tpl-body tw:text-foreground tw:placeholder:text-muted-foreground tw:focus-visible:border-ring tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50';
 const filterClearControl = 'tw:size-11 tw:shrink-0 tw:px-0 tw:shadow-none';
 let debounceTimer = null;
+let listRequestId = 0;
 let lastFocusedBugId = null;
 
 const isSuperAdmin = computed(() => props.userRole === 'super_admin');
@@ -903,6 +904,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   window.removeEventListener('scroll', handleScroll);
   clearTimeout(debounceTimer);
+  listRequestId += 1;
 });
 
 watch(() => props.branchId, () => {
@@ -945,7 +947,12 @@ function bugLoadErrorMessage(e, fallback) {
 }
 
 async function loadBugs() {
-  if (!props.branchId) return;
+  const requestId = ++listRequestId;
+  const branchId = props.branchId;
+  if (!branchId) {
+    loading.value = false;
+    return;
+  }
   loading.value = true;
   listError.value = '';
   try {
@@ -958,7 +965,8 @@ async function loadBugs() {
     if (filterSort.value) filters.sort = filterSort.value;
     if (filterDateFrom.value) filters.date_from = filterDateFrom.value;
     if (filterDateTo.value) filters.date_to = filterDateTo.value;
-    const data = await fetchBugReports(props.branchId, filters, perPage.value, currentPage.value);
+    const data = await fetchBugReports(branchId, filters, perPage.value, currentPage.value);
+    if (requestId !== listRequestId) return;
     bugs.value = data.data || [];
     currentPage.value = data.current_page || 1;
     lastPage.value = data.last_page || 1;
@@ -971,11 +979,12 @@ async function loadBugs() {
       await selectBug(requestedBug);
     }
   } catch (e) {
+    if (requestId !== listRequestId) return;
     console.error('[Bugs] loadBugs:', e);
     listError.value = bugLoadErrorMessage(e, '無法載入意見與建議，請稍後再試');
     bugs.value = [];
   } finally {
-    loading.value = false;
+    if (requestId === listRequestId) loading.value = false;
   }
 }
 

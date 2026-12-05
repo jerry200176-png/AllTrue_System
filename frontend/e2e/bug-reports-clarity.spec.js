@@ -187,6 +187,49 @@ test.describe('Bug reports clarity browser verification', () => {
       expect(searches.at(-1)?.get('keyword')).toBe('附件');
     });
 
+    test(`an older search cannot replace the active report filter on ${model}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      const { promise: lateReleased, resolve: releaseLate } = Promise.withResolvers();
+      const lateStatus = width === 390 ? 200 : 503;
+      const newest = { ...normalBug, id: 102, title: '已關閉的報表回報', status: 'closed' };
+      const old = { ...normalBug, title: '過時的關鍵字結果', status: 'new' };
+      await page.route('**/api/v1/bugs?*', async route => {
+        const query = new URL(route.request().url()).searchParams;
+        if (query.get('status') === 'closed') {
+          return route.fulfill({ json: { data: [newest], total: 1, current_page: 1, last_page: 1 } });
+        }
+        if (query.get('keyword') === '報表') {
+          await lateReleased;
+          return route.fulfill({
+            status: lateStatus,
+            json: lateStatus === 200
+              ? { data: [old], total: 90, current_page: 4, last_page: 12 }
+              : { message: '舊查詢暫時無法載入' },
+          });
+        }
+        return route.fulfill({ json: { data: [normalBug], total: 1, current_page: 1, last_page: 1 } });
+      });
+      await page.goto('/bug-reports-pilot-mount.html');
+      const list = page.locator('[data-guide="bugs-list"]');
+      await expect(list.getByRole('button', { name: new RegExp(normalBug.title) })).toBeVisible();
+      const isLateSearch = (url) => url.pathname === '/api/v1/bugs'
+        && url.searchParams.get('keyword') === '報表' && !url.searchParams.has('status');
+      const oldRequest = page.waitForRequest(request => isLateSearch(new URL(request.url())));
+      await page.getByRole('textbox', { name: '搜尋' }).fill('報表');
+      await oldRequest;
+      const closed = page.getByRole('button', { name: '已關閉', exact: true });
+      await closed.press('Enter');
+      await expect(list.getByRole('button', { name: new RegExp(newest.title) })).toBeVisible();
+      const oldResponse = page.waitForResponse(response => isLateSearch(new URL(response.url())));
+      releaseLate();
+      await (await oldResponse).finished();
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      await expect(closed).toHaveAttribute('aria-pressed', 'true');
+      await expect(list.getByRole('button', { name: new RegExp(newest.title) })).toBeVisible();
+      await expect(list.getByRole('alert')).toHaveCount(0);
+      await expect(list).toContainText('共 1 筆，第 1/1 頁');
+    });
+
     test(`home-screen attachment preview returns to the same report on ${model}`, async ({ page, context }) => {
       await page.setViewportSize({ width, height });
       await page.addInitScript(() => Object.defineProperty(navigator, 'standalone', { value: true }));
