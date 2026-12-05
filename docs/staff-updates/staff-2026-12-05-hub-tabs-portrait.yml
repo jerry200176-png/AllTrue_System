@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-12-05-hub-tabs-portrait
+    published_at: "2026-12-05"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 手機直向可直接切換設定與報表分頁
+    summary: 設定、報表與薪資及系統管理分頁在手機排成兩欄。
+    items:
+      - category: improved
+        text: 分頁標籤跟隨個人字級，往下即可看到所有入口。
+    source_refs:
+      - "changelog:2026-12-05:hub-tabs-portrait"
