@@ -1,82 +1,52 @@
 <template>
   <div class="payroll-page">
-    <AtPageHeader
+    <PageHeader
       title="兼職老師薪資"
-      description="依有效到班點名計薪；評量表不影響薪資計算。"
-      icon="payments"
+      context="依有效到班點名計薪；評量表不影響薪資計算。"
+      class="tw:mb-4"
       data-guide="payroll-header"
     >
       <template #actions>
-        <AtButton shape="rect" variant="ghost" icon="tune" :disabled="loading" @click="openRulesModal">薪資計算設定</AtButton>
-        <AtButton shape="rect" variant="secondary" icon="download" :loading="exporting" :disabled="loading" @click="doExport">匯出 CSV</AtButton>
+        <div class="tw:grid tw:w-full tw:grid-cols-2 tw:gap-2 tw:md:w-auto">
+          <Button type="button" variant="outline" :class="control.page" class="tw:h-auto tw:min-h-12 tw:min-w-0 tw:px-2 tw:whitespace-normal" :disabled="loading" @click="openRulesModal">
+            薪資計算設定
+          </Button>
+          <Button type="button" :class="control.page" class="tw:h-auto tw:min-h-12 tw:min-w-0 tw:px-2 tw:whitespace-normal" :disabled="loading || exporting" :aria-busy="exporting" @click="doExport">
+            {{ exporting ? '匯出中…' : '匯出 CSV' }}
+          </Button>
+        </div>
       </template>
-    </AtPageHeader>
+    </PageHeader>
 
     <div class="payroll-card">
-      <!-- Filters -->
-      <div class="filter-row">
-        <div class="filter-item">
-          <label>
-            <span class="material-symbols-outlined">calendar_month</span>
-            月份
-          </label>
-          <input type="month" v-model="selectedMonth" @change="loadData" />
-        </div>
-        <div class="filter-item filter-item-search">
-          <label>
-            <span class="material-symbols-outlined">search</span>
-            搜尋老師
-          </label>
-          <div class="search-input-wrap">
-            <input v-model="searchQ" placeholder="輸入姓名..." @input="debouncedLoad" />
-          </div>
-        </div>
+      <div role="group" aria-label="薪資篩選" class="tw:mb-4 tw:grid tw:min-w-0 tw:gap-3 tw:sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
+        <label class="tw:grid tw:min-w-0 tw:gap-1 tw:text-tpl-caption tw:font-semibold">
+          月份
+          <input v-model="selectedMonth" type="month" :class="payrollFilterField" @input="loadData" />
+        </label>
+        <label class="tw:grid tw:min-w-0 tw:gap-1 tw:text-tpl-caption tw:font-semibold">
+          搜尋老師
+          <input v-model="searchQ" type="search" :class="payrollFilterField" @input="debouncedLoad" />
+        </label>
       </div>
 
-      <!-- Summary Cards -->
-      <AtSkeleton v-if="loading" :rows="4" />
-      <AtInlineAlert v-else-if="error" tone="danger" title="無法載入兼職薪資">
-        <p>薪資資料暫時無法載入，請稍後再試。</p>
-        <template #action><AtButton type="button" shape="rect" size="md" variant="ghost" @click="loadData">重試</AtButton></template>
-      </AtInlineAlert>
-      <div v-else class="summary-row">
-        <div class="summary-card primary">
-          <div class="summary-card-icon">
-            <span class="material-symbols-outlined">account_balance_wallet</span>
-          </div>
-          <div class="summary-body">
-            <div class="summary-label">應付薪資總額</div>
-            <div class="summary-value big">NT$ {{ formatNum(summary.total_salary) }}</div>
-          </div>
+      <SectionCard v-if="loading" role="status" aria-label="正在載入兼職薪資" aria-busy="true">
+        <div class="tw:grid tw:grid-cols-2 tw:gap-3 tw:p-3 tw:lg:grid-cols-4" aria-hidden="true">
+          <Skeleton v-for="item in 4" :key="item" class="tw:h-18 tw:motion-reduce:animate-none" />
         </div>
-        <div class="summary-card teal">
-          <div class="summary-card-icon">
-            <span class="material-symbols-outlined">schedule</span>
-          </div>
-          <div class="summary-body">
-            <div class="summary-label">總教學時數</div>
-            <div class="summary-value">{{ summary.total_hours }} <span class="unit-text">h</span></div>
-          </div>
+      </SectionCard>
+      <Alert v-else-if="error" tone="danger" title="無法載入兼職薪資" class="tw:text-tpl-body">
+        <div class="tw:mt-2 tw:flex tw:flex-wrap tw:items-center tw:gap-3">
+          <p class="tw:min-w-0 tw:flex-1 tw:text-tpl-body">薪資資料暫時無法載入，請稍後再試。</p>
+          <Button type="button" variant="outline" :class="control.row" @click="loadData">重試</Button>
         </div>
-        <div class="summary-card purple">
-          <div class="summary-card-icon">
-            <span class="material-symbols-outlined">group</span>
-          </div>
-          <div class="summary-body">
-            <div class="summary-label">兼職老師數</div>
-            <div class="summary-value">{{ summary.teacher_count }} <span class="unit-text">人</span></div>
-          </div>
-        </div>
-        <div class="summary-card orange">
-          <div class="summary-card-icon">
-            <span class="material-symbols-outlined">trending_up</span>
-          </div>
-          <div class="summary-body">
-            <div class="summary-label">平均時薪<span class="summary-hint">（含併堂加給）</span></div>
-            <div class="summary-value">NT$ {{ formatNum(summary.avg_hourly_rate) }}</div>
-          </div>
-        </div>
-      </div>
+      </Alert>
+      <StatStrip v-else aria-label="兼職薪資摘要" class="tw:mb-4">
+        <StatItem label="應付薪資總額" :value="`NT$ ${formatNum(summary.total_salary)}`" />
+        <StatItem label="總教學時數" :value="`${summary.total_hours} 小時`" />
+        <StatItem label="兼職老師數" :value="`${summary.teacher_count} 人`" />
+        <StatItem label="平均時薪" :value="`NT$ ${formatNum(summary.avg_hourly_rate)}`" sub="含併堂加給" />
+      </StatStrip>
 
       <!-- Lock Status Bar -->
       <div v-if="!loading && !error" class="lock-bar">
@@ -203,8 +173,8 @@
               <span class="expand-btn" :class="{ expanded: expandedId === t.teacher_id }">
                 <span class="material-symbols-outlined" aria-hidden="true">expand_more</span>
               </span>
-              <span class="teacher-avatar">{{ t.teacher_name?.charAt(0) }}</span>
-              {{ t.teacher_name }}
+              <span class="teacher-avatar" aria-hidden="true">{{ t.teacher_name?.charAt(0) }}</span>
+              <span class="tw:min-w-0 tw:[overflow-wrap:anywhere]">{{ t.teacher_name }}</span>
               <span v-if="t.rule_source === 'teacher_override'" class="override-tag">自訂費率</span>
             </span>
             <span class="col-hours">{{ t.total_hours }}<span class="col-unit">h</span></span>
@@ -525,10 +495,13 @@ const lessonLabel = (item) => [
   [item.student_name, item.subject_name].filter(Boolean).join('・'),
 ].filter(Boolean).join('　');
 import { ref, computed, watch, onMounted } from 'vue';
+import { Alert } from '../components/ui/alert';
+import { Button } from '../components/ui/button';
+import { PageHeader, SectionCard, StatItem, StatStrip, control } from '../components/ui/page';
+import { Skeleton } from '../components/ui/skeleton';
 import AtButton from '../components/design-system/AtButton.vue';
 import AtEmpty from '../components/design-system/AtEmpty.vue';
 import AtInlineAlert from '../components/design-system/AtInlineAlert.vue';
-import AtPageHeader from '../components/design-system/AtPageHeader.vue';
 import AtSkeleton from '../components/design-system/AtSkeleton.vue';
 import ParttimeAdminBonusAdd from '../components/ParttimeAdminBonusAdd.vue';
 import ParttimeAdminBonusField from '../components/ParttimeAdminBonusField.vue';
@@ -544,6 +517,8 @@ import {
   updateTeacherPayrollRules,
   deleteTeacherPayrollRules,
 } from '../lib/parttimePayrollApi.js';
+
+const payrollFilterField = 'tw:block tw:min-h-11 tw:min-w-0 tw:w-full tw:rounded-md tw:border tw:border-input tw:bg-background tw:px-2.5 tw:text-tpl-body tw:font-normal tw:text-foreground tw:focus-visible:border-ring tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50';
 
 const props = defineProps({
   branchId: { type: [Number, String], default: null },
@@ -890,52 +865,6 @@ onMounted(loadData);
   padding: 0 0 32px;
 }
 
-/* ─── Page Header ────────────────────────── */
-.page-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 12px;
-  margin-bottom: 20px;
-}
-.page-header-left {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-}
-.page-icon {
-  width: 48px;
-  height: 48px;
-  background: linear-gradient(135deg, var(--ds-ink-mute) 0%, var(--ds-ink-mute) 100%);
-  border-radius: 14px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  box-shadow: 0 4px 12px rgba(79, 70, 229, 0.3);
-  flex-shrink: 0;
-}
-.page-icon .material-symbols-outlined {
-  color: var(--ds-canvas);
-  font-size: 1.5rem;
-}
-.title-group h2 {
-  margin: 0;
-  font-size: 1.4rem;
-  font-weight: 700;
-  color: var(--ds-ink);
-  line-height: 1.2;
-}
-.title-sub {
-  color: var(--ds-ink-mute);
-  font-size: 0.82rem;
-  margin: 3px 0 0;
-}
-.header-btns {
-  display: flex;
-  gap: 8px;
-}
-
 /* ─── Card ───────────────────────────────── */
 .payroll-card {
   background: var(--ds-canvas);
@@ -1085,124 +1014,6 @@ onMounted(loadData);
   font-size: 0.75rem;
 }
 .btn-outline.tiny .material-symbols-outlined { font-size: 0.9rem; }
-
-/* ─── Filters ────────────────────────────── */
-.filter-row {
-  display: flex;
-  gap: 14px;
-  flex-wrap: wrap;
-  margin-bottom: 20px;
-}
-.filter-item {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-}
-.filter-item label {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 0.72rem;
-  color: var(--ds-ink-mute);
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-}
-.filter-item label .material-symbols-outlined { font-size: 0.85rem; }
-.filter-item input {
-  padding: 8px 12px;
-  border: 1.5px solid var(--ds-canvas-soft);
-  border-radius: 8px;
-  font-size: 0.875rem;
-  color: var(--ds-ink);
-  background: var(--ds-canvas);
-  transition: border-color 0.15s, background 0.15s;
-}
-.filter-item input:focus {
-  outline: none;
-  border-color: var(--ds-ink-mute);
-  background: var(--ds-canvas);
-}
-.filter-item-search { flex: 1; min-width: 180px; }
-.filter-item-search input { width: 100%; }
-
-/* ─── Skeleton ───────────────────────────── */
-.skeleton-cards {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 14px;
-  margin-bottom: 20px;
-}
-.skeleton-card {
-  height: 96px;
-  background: linear-gradient(90deg, var(--ds-canvas-soft) 25%, var(--ds-canvas-soft) 50%, var(--ds-canvas-soft) 75%);
-  background-size: 200% 100%;
-  border-radius: 12px;
-  animation: shimmer 1.5s ease-in-out infinite;
-}
-@keyframes shimmer {
-  0% { background-position: 200% 0; }
-  100% { background-position: -200% 0; }
-}
-
-/* ─── Summary Cards ──────────────────────── */
-.summary-row {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 14px;
-  margin-bottom: 18px;
-}
-.summary-card {
-  border-radius: 14px;
-  padding: 18px 20px;
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  border: 1px solid transparent;
-  transition: transform 0.15s, box-shadow 0.15s;
-}
-.summary-card:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 4px 16px rgba(0,0,0,0.08);
-}
-.summary-card.primary {
-  background: linear-gradient(135deg, var(--ds-canvas-soft) 0%, var(--ds-canvas-soft) 100%);
-  border-color: var(--ds-canvas-soft);
-}
-.summary-card.teal {
-  background: linear-gradient(135deg, var(--ds-success-wash) 0%, var(--ds-success-wash) 100%);
-  border-color: var(--ds-success);
-}
-.summary-card.purple {
-  background: linear-gradient(135deg, var(--ds-canvas-soft) 0%, var(--ds-canvas-soft) 100%);
-  border-color: var(--ds-canvas-soft);
-}
-.summary-card.orange {
-  background: linear-gradient(135deg, var(--ds-warning-wash) 0%, var(--ds-warning-wash) 100%);
-  border-color: var(--ds-warning);
-}
-.summary-card-icon {
-  width: 44px;
-  height: 44px;
-  border-radius: 12px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-.summary-card.primary .summary-card-icon { background: var(--ds-ink-mute); }
-.summary-card.teal .summary-card-icon { background: var(--ds-success); }
-.summary-card.purple .summary-card-icon { background: var(--ds-ink-mute); }
-.summary-card.orange .summary-card-icon { background: var(--ds-warning); }
-.summary-card-icon .material-symbols-outlined { color: var(--ds-canvas); font-size: 1.3rem; }
-.summary-body { flex: 1; min-width: 0; }
-.summary-label { font-size: 0.72rem; font-weight: 600; color: var(--ds-ink-mute); text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 4px; }
-.summary-hint { font-size: 0.65rem; font-weight: 400; color: var(--ds-hairline); text-transform: none; letter-spacing: 0; margin-left: 2px; }
-.summary-value { font-size: 1.15rem; font-weight: 700; color: var(--ds-ink); }
-.summary-value.big { font-size: 1.6rem; color: var(--ds-ink-mute); }
-/* #696：薪資金額一律等寬數字（tabular），避免列間跳動（Xero payroll 取向）。 */
-.summary-value, .salary-chip, .s-salary { font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
-.unit-text { font-size: 0.75rem; font-weight: 500; color: var(--ds-ink-mute); margin-left: 2px; }
 
 /* ─── Lock Bar ───────────────────────────── */
 .lock-bar {
@@ -1648,24 +1459,15 @@ onMounted(loadData);
 
 /* ─── Responsive ─────────────────────────── */
 @media (max-width: 768px) {
-  .summary-row { grid-template-columns: repeat(2, 1fr); }
-  .skeleton-cards { grid-template-columns: repeat(2, 1fr); }
-  .summary-value.big { font-size: 1.25rem; }
   .table-header, .teacher-row { grid-template-columns: 2fr 1fr 1.6fr; }
   .session-header, .session-row { grid-template-columns: 0.9fr 1.2fr 0.7fr 0.6fr 0.8fr; }
   .hide-mobile { display: none !important; }
   .rules-grid { grid-template-columns: 1fr; }
   .rules-modal { max-width: 95vw; }
   .payroll-card { padding: 16px; }
-  .page-header { gap: 10px; }
-  .page-icon { width: 40px; height: 40px; border-radius: 11px; }
 }
 
 @media (max-width: 480px) {
-  .summary-card { flex-direction: column; align-items: flex-start; gap: 8px; padding: 14px; }
-  .summary-row { gap: 10px; }
-  .page-header { flex-direction: column; align-items: flex-start; }
-  .header-btns { width: 100%; }
   .btn-outline { flex: 1; justify-content: center; }
 }
 </style>

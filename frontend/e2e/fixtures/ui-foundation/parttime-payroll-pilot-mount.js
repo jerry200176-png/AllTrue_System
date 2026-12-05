@@ -1,10 +1,14 @@
-const [{ createApp, h }, styles, module] = await Promise.all([
+const [{ createApp, h }, styles, ui, { initTextSize }, module] = await Promise.all([
   import('vue'),
   import('../../../src/styles.css'),
+  import('../../../src/ui.css'),
+  import('../../../src/composables/useTextSize.js'),
   import('../../../src/pages/ParttimePayrollPage.vue'),
 ]);
 
 void styles;
+void ui;
+initTextSize();
 createApp({
   name: 'ParttimePayrollPilotMount',
   setup() {
