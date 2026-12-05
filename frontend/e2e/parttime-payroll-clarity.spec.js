@@ -1172,11 +1172,17 @@ for (const { width, height } of viewports.filter(viewport => viewport.width === 
     await installParttimePayrollMock(page);
     await page.setViewportSize({ width, height });
     const finishFirst = Promise.withResolvers();
+    const finishSummary = Promise.withResolvers();
+    const fetchingSavedSummary = Promise.withResolvers();
     const writes = [];
     let savedRate = 700;
-    await page.route('**/api/v1/finance/parttime-payroll?**', route => {
+    await page.route('**/api/v1/finance/parttime-payroll?**', async route => {
       const branchId = new URL(route.request().url()).searchParams.get('branch_id');
       const total = branchId === '1' && savedRate !== 700 ? 19999 : 18500;
+      if (total === 19999 && writes.length === 1) {
+        fetchingSavedSummary.resolve();
+        await finishSummary.promise;
+      }
       return route.fulfill({ json: {
         summary: { ...summary, total_salary: total },
         teachers: [{ ...teacher, total_salary: total }],
@@ -1203,6 +1209,7 @@ for (const { width, height } of viewports.filter(viewport => viewport.width === 
     const dialog = page.getByRole('dialog', { name: '個別費率設定' });
     const rate = dialog.getByRole('spinbutton', { name: '高中', exact: true });
     const save = dialog.getByRole('button', { name: '儲存個別費率' });
+    const lock = page.getByRole('button', { name: '鎖帳', exact: true });
     const changeCampus = branch => page.evaluate(id => window.__setParttimePayrollBranch(id), branch);
 
     await teacherRow.click();
@@ -1214,6 +1221,7 @@ for (const { width, height } of viewports.filter(viewport => viewport.width === 
     try {
       await changeCampus(2);
       await expect(dialog).toBeHidden();
+      await expect(lock).toBeEnabled();
       await teacherRow.click();
       await trigger.click();
       await expect(rate).toHaveValue('820');
@@ -1227,14 +1235,22 @@ for (const { width, height } of viewports.filter(viewport => viewport.width === 
       }
       await teacherRow.click();
       await expect(trigger).toBeDisabled();
+      await expect(lock).toBeDisabled({ timeout: 3000 });
+      await lock.dispatchEvent('click');
+      await expect(page.getByRole('alertdialog', { name: '鎖定這個月的兼職薪資？' })).toHaveCount(0);
       await trigger.dispatchEvent('click');
       await expect(dialog).toHaveCount(0);
+      finishFirst.resolve();
+      await fetchingSavedSummary.promise;
+      await expect(lock).toHaveCount(0);
     } finally {
       finishFirst.resolve();
+      finishSummary.resolve();
     }
     const payrollSummary = page.getByLabel('兼職薪資摘要');
     await expect(payrollSummary.getByText('NT$ 19,999', { exact: true })).toBeVisible();
     await expect(teacherRow.getByText('NT$ 19,999', { exact: true })).toBeVisible();
+    await expect(lock).toBeEnabled();
     if (await teacherRow.getAttribute('aria-expanded') === 'false') await teacherRow.click();
     await trigger.click();
     await expect(rate).toHaveValue('810');

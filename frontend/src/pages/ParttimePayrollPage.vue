@@ -8,7 +8,7 @@
     >
       <template #actions>
         <div class="tw:grid tw:w-full tw:grid-cols-2 tw:gap-2 tw:md:w-auto">
-          <Button type="button" variant="outline" :class="control.page" class="tw:h-auto tw:min-h-12 tw:min-w-0 tw:px-2 tw:whitespace-normal" :disabled="!canOpenRules" :aria-busy="hasPendingRulesSave" @click="openRulesModal">
+          <Button type="button" variant="outline" :class="control.page" class="tw:h-auto tw:min-h-12 tw:min-w-0 tw:px-2 tw:whitespace-normal" :disabled="!canOpenRules" :aria-busy="hasPendingRateSave" @click="openRulesModal">
             薪資計算設定
           </Button>
           <Button type="button" :class="control.page" class="tw:h-auto tw:min-h-12 tw:min-w-0 tw:px-2 tw:whitespace-normal" :disabled="loading || exporting" :aria-busy="exporting" @click="doExport">
@@ -76,8 +76,8 @@
             @click="openReopenModal"
           >{{ payrollMonthPending ? '處理中…' : '重開' }}</Button>
         </div>
-        <p v-if="hasPendingRulesSave" role="status" class="tw:text-tpl-caption tw:text-tpl-secondary">
-          分校薪資設定儲存中，完成後會重新載入薪資。
+        <p v-if="hasPendingRateSave" role="status" class="tw:text-tpl-caption tw:text-tpl-secondary">
+          薪資費率儲存中，完成後會重新載入薪資。
         </p>
         <p v-if="summary.lock_status === 'locked'" class="tw:text-tpl-caption tw:text-tpl-secondary">
           本月薪資已鎖定，以下資料來自逐堂薪資快照；後續點名或費率異動不會改變本次結果。
@@ -515,7 +515,7 @@ const pendingPayrollMonthChanges = reactive(new Set());
 const payrollMonthChanged = shallowRef(null);
 const pendingRulesSaves = reactive(new Set());
 const payrollRulesChanged = shallowRef(null);
-const pendingTeacherRuleSaves = reactive(new Set());
+const pendingTeacherRuleSaves = reactive(new Map());
 const teacherRuleSaved = shallowRef(null);
 </script>
 
@@ -533,7 +533,6 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { PageHeader, SectionCard, StatItem, StatStrip, StatusBadge, control } from '../components/ui/page';
 import { Skeleton } from '../components/ui/skeleton';
 import AtEmpty from '../components/design-system/AtEmpty.vue';
-import AtSkeleton from '../components/design-system/AtSkeleton.vue';
 import ParttimeAdminBonusAdd from '../components/ParttimeAdminBonusAdd.vue';
 import ParttimeAdminBonusField from '../components/ParttimeAdminBonusField.vue';
 import {
@@ -590,9 +589,9 @@ const lockTarget = ref(null);
 const lockError = ref('');
 const payrollStatusRegion = ref(null);
 const lockMonthInput = ref(null);
-const canLock = computed(() => Number(props.branchId) > 0 && summaryReady.value && !payrollMonthPending.value && !hasPendingRulesSave.value
+const canLock = computed(() => Number(props.branchId) > 0 && summaryReady.value && !payrollMonthPending.value && !hasPendingRateSave.value
   && ['draft', 'reviewed'].includes(summary.value.lock_status) && Number(summary.value.anomaly_count || 0) === 0);
-const canReopen = computed(() => Number(props.branchId) > 0 && summaryReady.value && !payrollMonthPending.value && !hasPendingRulesSave.value
+const canReopen = computed(() => Number(props.branchId) > 0 && summaryReady.value && !payrollMonthPending.value && !hasPendingRateSave.value
   && summary.value.lock_status === 'locked' && props.userRole === 'super_admin');
 let lockTrigger = null;
 let payrollViewActive = true;
@@ -846,7 +845,9 @@ const rulesFieldFocus = ref(null);
 const rulesBranchId = ref(null);
 const selectedBranchKey = computed(() => String(props.branchId ?? ''));
 const hasPendingRulesSave = computed(() => pendingRulesSaves.has(selectedBranchKey.value));
-const canOpenRules = computed(() => summaryReady.value && !payrollMonthPending.value && !hasPendingRulesSave.value);
+const hasPendingRateSave = computed(() => hasPendingRulesSave.value
+  || Array.from(pendingTeacherRuleSaves.values()).includes(selectedBranchKey.value));
+const canOpenRules = computed(() => summaryReady.value && !payrollMonthPending.value && !hasPendingRateSave.value);
 let rulesRequestSerial = 0;
 let rulesMounted = true;
 onBeforeUnmount(() => { rulesMounted = false; });
@@ -1006,7 +1007,8 @@ function teacherRuleSaveKey(teacherId) {
 }
 
 function canOpenTeacherRule(teacherId) {
-  return summaryReady.value && !pendingTeacherRuleSaves.has(teacherRuleSaveKey(teacherId));
+  return summaryReady.value && !payrollMonthPending.value && !hasPendingRulesSave.value
+    && !pendingTeacherRuleSaves.has(teacherRuleSaveKey(teacherId));
 }
 
 async function openTeacherRuleModal(teacherId, event) {
@@ -1090,7 +1092,7 @@ async function applyTeacherRule(action) {
   const scope = { branchId: target.branchId, teacherId: target.teacherId, effectiveFrom: trEffectiveFrom.value };
   const key = teacherRuleSaveKey(target.teacherId);
   trSaveError.value = '';
-  pendingTeacherRuleSaves.add(key);
+  pendingTeacherRuleSaves.set(key, selectedBranchKey.value);
   trSaving.value = true;
   try {
     if (restore) await deleteTeacherPayrollRules(scope);
