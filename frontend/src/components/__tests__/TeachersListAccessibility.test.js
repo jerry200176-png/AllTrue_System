@@ -29,6 +29,12 @@ describe('TeachersList status workspace accessibility', () => {
   });
 
   it('labels teacher management modal surfaces as dialogs', () => {
+    const dialogs = source.match(/<DialogContent\b[\s\S]*?<\/DialogContent>/g) ?? [];
+    expect(dialogs).toHaveLength(2);
+    expect(dialogs.map(dialog => ({
+      titles: (dialog.match(/<DialogTitle\b/g) ?? []).length,
+      descriptions: (dialog.match(/<DialogDescription\b/g) ?? []).length,
+    }))).toEqual([{ titles: 1, descriptions: 1 }, { titles: 1, descriptions: 1 }]);
     expect(source).toContain('<Dialog :open="showModal || showAddModal"');
     expect(source).toContain("{{ isEditing ? '編輯老師' : '新增老師' }}</DialogTitle>");
     expect(source).toContain('@close-auto-focus="restoreTeacherFormTrigger"');
