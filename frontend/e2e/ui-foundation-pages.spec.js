@@ -2481,7 +2481,8 @@ for (const vp of [{ width: 375, height: 812 }, { width: 390, height: 844 }, { wi
     await expect(confirm).toBeHidden();
     expect(writes).toEqual([]);
     // Opening and closing the overlays leaves the shell where it was.
-    expect(await page.evaluate(() => document.querySelector('.main-content').scrollLeft)).toBe(0);
+    const content = page.locator('.main-content').filter({ has: root });
+    expect(await content.evaluate((element) => element.scrollLeft)).toBe(0);
   });
 }
 
