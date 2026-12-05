@@ -33,7 +33,9 @@ describe('TeacherHome controls accessibility', () => {
   it('does not present an incomplete work queue as an all-clear state', () => {
     expect(source).toContain('const teacherTasksError = computed');
     expect(source).toContain('今天的工作清單尚未完整載入');
-    expect(source).toContain('為避免漏掉點名或評量，暫時不把空白清單當成已完成。');
+    expect(source).toMatch(/<Alert v-else-if="teacherTasksError" tone="danger" title="今天的工作清單尚未完整載入"/);
+    expect(source).toContain('重新整理今日待辦，確認是否還有點名或評量。');
+    expect(source).toMatch(/<div v-else-if="teacherTasks\.length === 0"[^>]+>\s*<p role="status"[^>]+>今天沒有待完成工作/);
     expect(source).toContain('role="alert"');
     expect(source).toContain('重新整理今日任務');
   });
