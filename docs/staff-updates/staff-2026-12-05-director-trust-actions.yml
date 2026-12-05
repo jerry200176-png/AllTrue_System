@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-12-05-director-trust-actions
+    published_at: "2026-12-05"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 課表提醒多了處理指引
+    summary: 打開主任首頁的「課表正確度」，每則提醒都會說明接下來要做的事。
+    items:
+      - category: fixed
+        text: 需要排課或聯繫時，從名單選擇學生再到課程查找。重疊課程可直接查看全部，也可從名單挑選學生。
+    source_refs:
+      - "changelog:2026-12-05:director-trust-actions"

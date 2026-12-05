@@ -53,10 +53,12 @@ assert.equal(parseTrustFocus(JSON.stringify({ at: Date.now(), decision_key: 'dor
 
 const groups = [
   { student_id: 172, student_name: '高瑞璋', _key: 'a' },
-  { student_id: 99, student_name: '其他', _key: 'b' },
+  { student_id: 99, student_name: '高瑞璋', _key: 'b' },
+  { student_id: 100, student_name: '高瑞璋恩', _key: 'c' },
 ];
 const filtered = filterGroupsByTrustFocus(groups, { studentName: '高瑞璋', studentId: 172 });
-assert.equal(filtered.length, 1);
-assert.equal(filtered[0].student_id, 172);
+assert.deepEqual(filtered.map(group => group.student_id), [172]);
+assert.deepEqual(filterGroupsByTrustFocus(groups, { studentName: '高瑞璋', studentId: 0 }), groups);
+assert.equal(trustDecisionTitle({ ...dupItem, people: groups.slice(0, 2) }), dupItem.title);
 
 console.log('trustDecisionDisplay.test.js: all assertions passed');

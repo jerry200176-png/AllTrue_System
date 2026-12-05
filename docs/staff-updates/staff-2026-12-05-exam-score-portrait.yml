@@ -1,0 +1,15 @@
+updates:
+  - id: staff-2026-12-05-exam-score-portrait
+    published_at: "2026-12-05"
+    audiences:
+      - director
+      - teacher
+      - super_admin
+    importance: digest
+    title: 手機直向可逐科登分
+    summary: 選好學生後，可向下查看所有科目，並在該名學生下方儲存分數和評語。
+    items:
+      - category: improved
+        text: 儲存失敗時會保留已填的分數和評語，錯誤原因會顯示在視窗下方。
+    source_refs:
+      - "changelog:2026-12-05:exam-score-portrait"

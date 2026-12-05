@@ -1,6 +1,10 @@
 import { test, expect } from '@playwright/test';
 import { CLASSMATES, DAY_LABELS, TODAY, mockStudyWeekApi } from './fixtures/ui-foundation/study-week-data.js';
 import { installApiMocks } from './fixtures/ui-foundation/apiMocks.js';
+import { mockLearningSchedule, scheduleStudent, scheduleSubject } from './fixtures/learningSchedule.js';
+import { TRUST_CENTER, TRUST_STUDENTS } from './fixtures/directorTrust.js';
+import { installParttimePayrollMock } from './fixtures/parttimePayroll.js';
+import { installSubjectUnitsMock } from './fixtures/subjectUnits.js';
 
 // Fixture-only: mounts pilot-mount.html on the fake-data Vite server, which the live site lacks.
 // UI Smoke (SMOKE_BASE_URL set) must skip it; the UI-foundation jobs run it.
@@ -29,6 +33,9 @@ const VIEWPORTS = process.env.ALLTRUE_IPHONE_PORTRAIT === '1'
 // Tablet widths, run for the 課程查找 entries only (the course rows change layout at 768 and 1024).
 const TABLET_VIEWPORTS = [{ name: 'tablet-768', width: 768, height: 1024 }, { name: 'laptop-1024', width: 1024, height: 768 }, { name: 'laptop-1099', width: 1099, height: 768 }];
 const json = (route, body) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+const waitForDialogMotion = (page) => page.getByRole('dialog').evaluate(async (dialog) => {
+  await Promise.allSettled(dialog.getAnimations().map((animation) => animation.finished));
+});
 
 const NAMES = ['林宥辰', '陳品妤', '王子謙', '張育豪', '李欣怡', '黃柏諺', '吳佳穎', '蔡承翰', '劉宇軒', '楊雅婷', '許家瑋', '鄭淑芬', '謝宗翰', '郭怡君', '洪瑞', '曾翊', '周小明', '蕭婉如', '賴冠廷', '歐陽子安'];
 const SUBJECTS = ['國中數學', '高中英文', '國小自然', '高二物理（先修班）', '國中理化與生物綜合複習衝刺班', '一對一作文'];
@@ -425,9 +432,12 @@ const COURSE_MGMT_EDIT_DIALOG = {
     await trigger.scrollIntoViewIfNeeded();
     await trigger.click();
     await page.getByRole('menuitem', { name: '編輯' }).first().click();
-    await expect(page.locator('[data-testid="course-edit-dialog"]')).toBeVisible();
+    const dialog = page.getByTestId('course-edit-dialog');
+    await expect(dialog).toBeVisible();
     await expect(page.locator('[data-testid="course-editability-panel"]')).toBeVisible();
-    await page.waitForTimeout(400); // open animation
+    await dialog.evaluate(async el => {
+      await Promise.allSettled(el.getAnimations().map(animation => animation.finished));
+    });
   },
   extra: {
     run: () => {
@@ -559,6 +569,203 @@ const CURRICULUM_TEMPLATES = [
 ];
 
 const PAGES = [
+  {
+    key: 'director-trust-actions',
+    url: '/pilot-mount.html?page=director&mode=dashboard',
+    names: [TRUST_STUDENTS[0].student_name],
+    rows: ['.director-trust-note article'],
+    touch: ['.director-trust-note summary', '.director-trust-note button'],
+    mock: page => installApiMocks(page, 'dashboard', 'director'),
+    setup: async page => {
+      const trust = page.getByRole('complementary', { name: '課表正確度' });
+      await trust.locator('summary').first().click();
+      const decision = TRUST_CENTER.decisions[0];
+      const size = await page.locator('html').getAttribute('data-text-size');
+      const body = { standard: '17px', medium: '18px', large: '19px' }[size];
+      await expect(trust.getByText(decision.next_step, { exact: true })).toHaveCSS('font-size', body);
+      await trust.getByText(decision.action_label, { exact: true }).click();
+      expect(await trust.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
+    },
+  },
+  {
+    key: 'parttime-payroll-header',
+    url: '/parttime-payroll-pilot-mount.html?mode=layout',
+    names: ['王老師', '歐陽子安'],
+    allNames: true,
+    rows: ['.teacher-row'],
+    touch: ['[data-guide="payroll-header"] button', '[aria-label="薪資篩選"] input', '[data-guide="payroll-status"] button'],
+    mock: installParttimePayrollMock,
+    setup: async page => {
+      const size = await page.locator('html').getAttribute('data-text-size');
+      const body = { standard: '17px', medium: '18px', large: '19px' }[size];
+      const caption = { standard: '15px', medium: '16px', large: '17px' }[size];
+      await expect(page.getByLabel('月份')).toHaveCSS('font-size', body);
+      await expect(page.getByRole('searchbox', { name: '搜尋老師' })).toHaveCSS('font-size', body);
+      const summary = page.getByLabel('兼職薪資摘要');
+      await expect(summary.getByText('應付薪資總額')).toHaveCSS('font-size', caption);
+      await expect(summary.getByText('NT$ 27,500')).toBeVisible();
+      expect(await summary.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+    },
+  },
+  {
+    key: 'subject-units-contributions',
+    url: '/subject-units-pilot-mount.html?mode=normal',
+    names: ['王老師', '李老師'],
+    allNames: true,
+    rows: ['[data-guide="subject-units-contributions"] li'],
+    touch: [
+      '[data-guide="subject-units-contributions"] button',
+      '[data-guide="subject-units-header"] :is(button, input, select)',
+      '[data-guide="subject-units-table"] :is(input, select, summary)',
+      '[data-guide="subject-units-formula"] button',
+      '[data-guide="subject-units-scope"] button',
+    ],
+    mock: installSubjectUnitsMock,
+    setup: async page => {
+      const section = page.locator('[data-guide="subject-units-contributions"]');
+      const header = page.locator('[data-guide="subject-units-header"]');
+      const size = await page.locator('html').getAttribute('data-text-size');
+      const body = { standard: '17px', medium: '18px', large: '19px' }[size];
+      const caption = { standard: '15px', medium: '16px', large: '17px' }[size];
+      await expect(header.getByLabel('起日')).toHaveCSS('font-size', body);
+      const summary = page.locator('[data-guide="subject-units-summary"]');
+      await expect(summary.getByText('完整區間核薪科目數', { exact: true })).toHaveCSS('font-size', caption);
+      for (const figure of ['1.13', '7.50', '1.50', '3']) await expect(summary.getByText(figure, { exact: true })).toBeVisible();
+      expect(await summary.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+      const detail = page.locator('[data-guide="subject-units-table"]');
+      await expect(detail.getByRole('searchbox')).toHaveCSS('font-size', body);
+      expect(await detail.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+      if (page.viewportSize().width < 768) {
+        await expect(section.getByRole('listitem')).toHaveCount(2);
+        await expect(section.getByRole('table')).toHaveCount(0);
+        const width = await section.getByRole('list').evaluate(list => list.scrollWidth - list.clientWidth);
+        expect(width).toBeLessThanOrEqual(1);
+      } else {
+        await expect(section.getByRole('table')).toBeVisible();
+      }
+    },
+  },
+  {
+    key: 'learning-teacher-schedule',
+    url: '/pilot-mount.html?page=learning&role=teacher',
+    names: [scheduleStudent],
+    rows: [],
+    touch: ['[data-guide="learning-teacher-schedule"] button'],
+    mock: async page => {
+      await installApiMocks(page, 'normal', 'learning');
+      await mockLearningSchedule(page);
+    },
+    setup: async page => {
+      const schedule = page.locator('[data-guide="learning-teacher-schedule"]');
+      const size = await page.locator('html').getAttribute('data-text-size');
+      const caption = { standard: '15px', medium: '16px', large: '17px' }[size];
+      await schedule.getByRole('button', { name: '今日', exact: true }).click();
+      const today = schedule.getByRole('list', { name: '今日課程' });
+      await expect(today.getByText(scheduleSubject, { exact: true }).first()).toHaveCSS('font-size', caption);
+      expect(await today.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+      await schedule.getByRole('button', { name: '本週', exact: true }).click();
+      await expect(schedule.getByRole('heading', { level: 4 })).toHaveCount(7);
+      const subject = schedule.getByText(scheduleSubject, { exact: true }).first();
+      await expect(subject).toHaveCSS('font-size', caption);
+      expect(await subject.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+      expect(await schedule.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    },
+  },
+  ...['director', 'teacher'].map(role => ({
+    key: `learning-advanced-filters-${role}`,
+    url: `/pilot-mount.html?page=learning&role=${role}`,
+    names: ['搜尋學生', '起始日期', '結束日期', '科目'],
+    allNames: true,
+    rows: [],
+    touch: ['[data-guide="learning-filters"] button', '[data-guide="learning-filters"] input', '[data-guide="learning-filters"] select'],
+    mock: page => installApiMocks(page, 'normal', 'learning'),
+    setup: async page => {
+      const filters = page.locator('[data-guide="learning-filters"]');
+      const toggle = filters.getByRole('button', { name: '篩選條件' });
+      await toggle.click();
+      const size = await page.locator('html').getAttribute('data-text-size');
+      const body = { standard: '17px', medium: '18px', large: '19px' }[size];
+      for (const label of ['搜尋學生', '科目', '起始日期', '結束日期']) {
+        await expect(filters.getByLabel(label, { exact: true })).toHaveCSS('font-size', body);
+      }
+      const oversized = await filters.locator('input:visible, select:visible').evaluateAll(fields => fields.some(field => {
+        const rect = field.getBoundingClientRect();
+        return rect.left < 0 || rect.right > innerWidth + 1;
+      }));
+      expect(oversized).toBe(false);
+    },
+  })),
+  {
+    key: 'learning-record-export',
+    url: '/pilot-mount.html?page=learning',
+    names: ['匯出學習評量圖', '開始日期', '結束日期'],
+    allNames: true,
+    rows: [],
+    touch: ['[role="dialog"] button', '[role="dialog"] input[type="date"]'],
+    mock: page => installApiMocks(page, 'normal', 'learning'),
+    setup: async page => {
+      await page.getByRole('button', { name: '匯出評量圖' }).click();
+      const dialog = page.getByRole('dialog', { name: '匯出學習評量圖' });
+      const size = await page.locator('html').getAttribute('data-text-size');
+      const body = { standard: '17px', medium: '18px', large: '19px' }[size];
+      for (const name of ['開始日期', '結束日期']) {
+        const field = dialog.getByLabel(name);
+        await expect(field).toHaveCSS('font-size', body);
+        await expect(field).toBeInViewport({ ratio: 1 });
+      }
+      for (const name of ['開始匯出', '關閉', '取消']) {
+        await expect(dialog.getByRole('button', { name, exact: true })).toBeInViewport({ ratio: 1 });
+      }
+      expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    },
+  },
+  ...['director', 'teacher'].map(role => ({
+    key: `learning-review-queue-${role}`,
+    url: `/pilot-mount.html?page=learning&role=${role}`,
+    names: [role === 'director' ? '已退回' : '需修改'],
+    rows: [],
+    touch: ['.lr-review-tabs button', '[data-guide="learning-header"] button'],
+    mock: page => installApiMocks(page, 'normal', 'learning'),
+    setup: async page => {
+      const queue = page.locator('.lr-review-tabs');
+      const tabs = queue.getByRole('tab');
+      await expect(tabs).toHaveCount(role === 'director' ? 5 : 4);
+      const size = await page.locator('html').getAttribute('data-text-size');
+      const caption = { standard: '15px', medium: '16px', large: '17px' }[size];
+      const header = page.locator('[data-guide="learning-header"]');
+      const heading = header.getByRole('heading', { level: 2 });
+      await expect(heading).toHaveText(role === 'director' ? '學習評量表' : '評量待辦');
+      await expect(heading).toHaveCSS('font-size', { standard: '28px', medium: '31px', large: '34px' }[size]);
+      await expect(header.locator('[data-slot="page-context"]')).toHaveCSS('font-size', caption);
+      const headerButtons = await header.getByRole('button').all();
+      for (const button of headerButtons) {
+        const box = await button.boundingBox();
+        expect(box.width).toBeGreaterThanOrEqual(48);
+        expect(box.height).toBeGreaterThanOrEqual(48);
+        expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize().width + 1);
+      }
+      if (role === 'teacher') await expect(header.getByRole('button', { name: '從課表填寫' })).toBeInViewport({ ratio: 1 });
+      for (const button of await queue.getByRole('button').all()) await expect(button).toHaveCSS('font-size', caption);
+      await expect(tabs.first()).toHaveCSS('font-size', caption);
+      const inaccessible = await queue.locator('button:visible').evaluateAll(items => items.filter(el => {
+        const rect = el.getBoundingClientRect();
+        return rect.left < 0 || rect.right > innerWidth + 1 || rect.width < 44 || rect.height < 44;
+      }).map(el => el.textContent.trim()));
+      expect(inaccessible, 'every queue control fits and can be tapped before scrolling sideways').toEqual([]);
+      if (role === 'director') {
+        await expect(queue.getByRole('note')).toHaveCSS('font-size', caption);
+        const filled = queue.getByRole('button', { name: '已填', exact: true });
+        await filled.click();
+        await expect(filled).toHaveAttribute('aria-pressed', 'true');
+        await queue.getByRole('button', { name: '批次操作' }).click();
+        await expect(queue.getByRole('button', { name: '取消選取' })).toBeVisible();
+      }
+      await tabs.last().click();
+      await expect(tabs.last()).toHaveAttribute('aria-selected', 'true');
+      await expect(page.getByRole('tabpanel', { name: role === 'director' ? '全部' : /已核准/ })).toBeAttached();
+      if (role === 'director') await expect(queue.getByRole('button', { name: '取消選取' })).toHaveCount(0);
+    },
+  })),
   {
     key: 'teacher-punch-history',
     url: '/pilot-mount.html?page=attendance',
@@ -787,7 +994,21 @@ const PAGES = [
         return json(r, path === '/api/v1/exam-rounds' ? { data: EXAM_ROUNDS } : path.endsWith('/students') ? { data: students } : { data: [] });
       });
     },
-    setup: async (page) => { await page.locator('.exam-round-card__actions button', { hasText: '登分' }).first().click(); },
+    setup: async (page) => {
+      await page.locator('.exam-round-card__actions button', { hasText: '登分' }).first().click();
+      await waitForDialogMotion(page);
+      const expectedFont = await page.evaluate(() => {
+        const probe = document.createElement('span');
+        probe.style.fontSize = matchMedia('(width < 48rem)').matches ? 'var(--tpl-text-body)' : 'var(--ds-font-size-lg)';
+        document.body.append(probe);
+        const font = getComputedStyle(probe).fontSize;
+        probe.remove();
+        return font;
+      });
+      const firstCell = page.locator('.score-cell').first();
+      await expect(firstCell.getByRole('spinbutton')).toHaveCSS('font-size', expectedFont);
+      await expect(firstCell.getByRole('button', { name: '清除' })).toHaveCSS('font-size', expectedFont);
+    },
   },
   {
     // 段考成績 form dialog (slice 2): the 開新段考 form on components/ui/dialog. Inside the viewport at 375 and 1536, focus in the
@@ -803,8 +1024,7 @@ const PAGES = [
     },
     setup: async (page) => {
       await page.getByRole('button', { name: '開新段考' }).click();
-      await expect(page.getByRole('dialog')).toBeVisible();
-      await page.waitForTimeout(400); // open animation
+      await waitForDialogMotion(page);
     },
     extra: {
       run: () => {
@@ -1146,6 +1366,228 @@ const PAGES = [
     },
   },
 ];
+
+test('exam grades dialog respects reduced motion in portrait @iphone-17e', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.route('**/api/v1/**', (route) => json(route,
+    new URL(route.request().url()).pathname === '/api/v1/exam-rounds' ? { data: EXAM_ROUNDS } : { data: [] }));
+  await page.goto('/pilot-mount.html?page=exam-grades');
+
+  await page.getByRole('button', { name: '開新段考', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toHaveCSS('animation-name', 'none');
+  await expect(page.locator('[data-slot="dialog-overlay"]')).toHaveCSS('animation-name', 'none');
+  await expect(dialog.getByRole('textbox', { name: '標題', exact: true })).toBeInViewport({ ratio: 1 });
+  await dialog.getByRole('button', { name: '取消', exact: true }).click();
+  await expect(dialog).toBeHidden();
+});
+
+test('exam grades discards the previous round response before saving @iphone-17', async ({ page }) => {
+  const subject = { id: 1, name: '數學', max_score: 100 };
+  const rounds = [1, 2].map(id => ({
+    ...EXAM_ROUNDS[0], id, title: `合成段考 ${id}`, entry_deadline: '2030-12-05', subjects: [subject],
+  }));
+  const students = [1, 2].map(round => ({
+    student_id: 4000 + round, student_name: `合成學生 ${round}`,
+    filled_subject_count: 0, required_subject_count: 1, is_complete: false, scores: [],
+  }));
+  const firstRequested = Promise.withResolvers();
+  const finishFirst = Promise.withResolvers();
+  const finishSave = Promise.withResolvers();
+  const writes = [];
+  await page.setViewportSize({ width: 402, height: 874 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.route('**/api/v1/**', async route => {
+    const request = route.request();
+    const { pathname } = new URL(request.url());
+    if (pathname === '/api/v1/exam-rounds') return json(route, { data: rounds });
+    if (pathname === '/api/v1/exam-rounds/1/students') {
+      firstRequested.resolve();
+      await finishFirst.promise;
+      return json(route, { data: [students[0]] });
+    }
+    if (pathname === '/api/v1/exam-rounds/2/students') return json(route, { data: [students[1]] });
+    if (request.method() === 'POST' && pathname === '/api/v1/exam-rounds/2/scores') {
+      const payload = request.postDataJSON();
+      writes.push(payload);
+      if (writes.length === 1) await finishSave.promise;
+      students[1].scores = payload.scores;
+      students[1].filled_subject_count = 1;
+      return json(route, {});
+    }
+    return json(route, { data: [] });
+  });
+
+  await page.goto('/pilot-mount.html?page=exam-grades');
+  const open = (round) => page.locator('.exam-round-card').filter({ hasText: round.title }).getByRole('button', { name: '登分', exact: true });
+  await open(rounds[0]).click();
+  await firstRequested.promise;
+  const dialog = page.getByRole('dialog');
+  try {
+    await dialog.locator('[data-slot="dialog-footer"]').getByRole('button', { name: '關閉', exact: true }).click();
+    await expect(dialog).toBeHidden();
+    await open(rounds[1]).click();
+    await expect(dialog.getByRole('rowheader', { name: /合成學生 2/ })).toBeVisible();
+    const stale = page.waitForResponse(response => response.url().endsWith('/exam-rounds/1/students'));
+    finishFirst.resolve();
+    await (await stale).finished();
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  } finally {
+    finishFirst.resolve();
+  }
+  await expect(dialog.getByRole('rowheader', { name: /合成學生 1/ })).toHaveCount(0);
+  const scoreInput = dialog.getByRole('spinbutton', { name: '合成學生 2 數學 分數', exact: true });
+  const save = dialog.getByRole('button', { name: '儲存 合成學生 2', exact: true });
+  const close = dialog.locator('[data-slot="dialog-footer"]').getByRole('button', { name: '關閉', exact: true });
+  await scoreInput.fill('85');
+  await save.click();
+  try {
+    await expect.poll(() => writes).toEqual([{ scores: [{ student_id: 4002, exam_round_subject_id: 1, score: 85, is_absent: false }] }]);
+    await expect(close).toBeDisabled();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeVisible();
+    await expect(page.getByRole('alertdialog')).toHaveCount(0);
+  } finally {
+    finishSave.resolve();
+  }
+  const table = dialog.getByRole('table', { name: '段考分數' });
+  await expect(table).toHaveAttribute('aria-busy', 'false');
+  await scoreInput.fill('91');
+  await save.click();
+  await expect(table).toHaveAttribute('aria-busy', 'false');
+  expect(writes.map(payload => payload.scores[0].score)).toEqual([85, 91]);
+  await expect(scoreInput).toHaveValue('91');
+});
+
+for (const [name, width, height] of [['iphone-17e', 390, 844], ['iphone-17', 402, 874]]) {
+  test(`exam grades keeps the latest student history in portrait @${name}`, async ({ page }) => {
+    const subject = { id: 1, name: '數學', max_score: 100 };
+    const round = { ...EXAM_ROUNDS[0], id: 42, entry_deadline: '2030-12-05', subjects: [subject] };
+    const rows = ['合成學生甲', '合成學生乙'].map((student_name, index) => ({
+      student_id: 4001 + index, student_name, filled_subject_count: 1, required_subject_count: 1, is_complete: true,
+      scores: [{ exam_round_subject_id: subject.id, score: 82, edited: true }],
+    }));
+    const olderResponses = [Promise.withResolvers(), Promise.withResolvers()];
+    let olderRequests = 0;
+    await page.setViewportSize({ width, height });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.route('**/api/v1/**', async route => {
+      const request = route.request();
+      expect(request.method()).toBe('GET');
+      const url = new URL(request.url());
+      if (url.pathname === '/api/v1/exam-rounds') return json(route, { data: [round] });
+      if (url.pathname === '/api/v1/exam-rounds/42/students') return json(route, { data: rows });
+      if (url.pathname === '/api/v1/exam-rounds/42/history') {
+        const studentId = Number(url.searchParams.get('student_id'));
+        if (studentId === 4001) {
+          const index = olderRequests++;
+          await olderResponses[index].promise;
+          if (index === 1 && width === 402) return route.fulfill({ status: 503, json: { error: '較早的修改紀錄無法載入' } });
+        }
+        return json(route, { data: [{
+          id: studentId, action: 'score_updated', exam_round_subject_id: subject.id,
+          before: { score: 81 }, after: { score: studentId === 4001 ? 83 : 84 },
+        }] });
+      }
+      return json(route, { data: [] });
+    });
+    await page.goto('/pilot-mount.html?page=exam-grades');
+    await page.getByRole('button', { name: '登分', exact: true }).click();
+    const dialog = page.getByRole('dialog');
+    const historyButton = student => dialog.getByRole('row', { name: new RegExp(student) }).getByRole('button', { name: '改過', exact: true });
+    const current = dialog.getByRole('heading', { name: '修改紀錄：合成學生乙', exact: true });
+    const earlier = dialog.getByRole('heading', { name: '修改紀錄：合成學生甲', exact: true });
+    const isEarlier = url => url.pathname.endsWith('/42/history') && url.searchParams.get('student_id') === '4001';
+    const waitForEarlier = () => page.waitForRequest(request => isEarlier(new URL(request.url())));
+    const resolveEarlier = async index => {
+      const pending = page.waitForResponse(response => isEarlier(new URL(response.url())));
+      olderResponses[index].resolve();
+      await (await pending).finished();
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    };
+    try {
+      const first = waitForEarlier();
+      await historyButton('合成學生甲').click();
+      await first;
+      await historyButton('合成學生乙').click();
+      await expect(current).toBeFocused();
+      await resolveEarlier(0);
+      await expect(current).toBeFocused();
+      await expect(earlier).toHaveCount(0);
+
+      const second = waitForEarlier();
+      await historyButton('合成學生甲').click();
+      await second;
+      await dialog.getByRole('button', { name: '收起', exact: true }).click();
+      await resolveEarlier(1);
+      await expect(current).toHaveCount(0);
+      await expect(earlier).toHaveCount(0);
+      await expect(dialog.getByRole('alert')).toHaveCount(0);
+    } finally {
+      for (const response of olderResponses) response.resolve();
+    }
+  });
+
+  test(`exam grades saves the last subject in portrait @${name}`, async ({ page }) => {
+    const studentName = 'Charlie Alexander International Schoolson';
+    const subjects = Array.from({ length: 20 }, (_, i) => ({ id: i + 1, name: `選修科目 ${i + 1}`, max_score: 100 }));
+    const round = { ...EXAM_ROUNDS[0], entry_deadline: '2030-12-05', subjects };
+    const student = { student_id: 4001, student_name: studentName, filled_subject_count: 0, required_subject_count: 20, is_complete: false, scores: [] };
+    const writes = [];
+    await page.setViewportSize({ width, height });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
+    await page.route('**/api/v1/**', (route) => {
+      const request = route.request();
+      const { pathname } = new URL(request.url());
+      if (request.method() === 'POST' && pathname === '/api/v1/exam-rounds/1/scores') {
+        const payload = request.postDataJSON();
+        writes.push(payload);
+        if (writes.length === 1) return route.fulfill({ status: 503, json: { message: '測試儲存失敗，請重試' } });
+        student.scores = payload.scores;
+        student.filled_subject_count = student.scores.length;
+        return json(route, {});
+      }
+      return json(route, { data: pathname === '/api/v1/exam-rounds' ? [round] : pathname.endsWith('/students') ? [student] : [] });
+    });
+
+    await page.goto('/pilot-mount.html?page=exam-grades');
+    await page.getByRole('button', { name: '登分', exact: true }).click();
+    const dialog = page.getByRole('dialog');
+    const table = dialog.getByRole('table', { name: '段考分數' });
+    const lastSubject = table.getByRole('spinbutton', { name: `${studentName} 選修科目 20 分數`, exact: true });
+    await expect(table.getByRole('spinbutton')).toHaveCount(20);
+    await expect(table.getByRole('rowheader', { name: new RegExp(studentName) })).toBeVisible();
+    const horizontalOverflow = () => table.evaluate((el) => el.parentElement.scrollWidth - el.parentElement.clientWidth);
+    expect(await horizontalOverflow()).toBeLessThanOrEqual(1);
+    await lastSubject.scrollIntoViewIfNeeded();
+    await expect(lastSubject).toBeInViewport({ ratio: 1 });
+    await lastSubject.fill('87.5');
+
+    await table.getByRole('button', { name: `${studentName} 老師的話`, exact: true }).click();
+    const comment = table.getByTestId('exam-comment-row').getByRole('textbox', { name: '選修科目 20', exact: true });
+    await comment.fill('測試評語');
+    const save = table.getByRole('button', { name: `儲存 ${studentName}`, exact: true });
+    await save.scrollIntoViewIfNeeded();
+    await expect(save).toBeInViewport({ ratio: 1 });
+    await save.click();
+    await expect(dialog.getByRole('alert')).toHaveText('測試儲存失敗，請重試');
+    await expect(dialog.getByRole('alert')).toBeInViewport({ ratio: 1 });
+    await expect(lastSubject).toHaveValue('87.5');
+    await expect(comment).toHaveValue('測試評語');
+
+    await save.click();
+    await expect(table).toHaveAttribute('aria-busy', 'false');
+    await expect(table.getByRole('rowheader')).toContainText('1/20');
+    await expect(dialog.getByRole('alert')).toHaveCount(0);
+    const expected = { scores: [{ student_id: 4001, exam_round_subject_id: 20, score: 87.5, is_absent: false, parent_comment: '測試評語' }] };
+    expect(writes).toEqual([expected, expected]);
+    expect(await horizontalOverflow()).toBeLessThanOrEqual(1);
+    await dialog.locator('[data-slot="dialog-footer"]').getByRole('button', { name: '關閉', exact: true }).click();
+    await expect(dialog).toBeHidden();
+  });
+}
 
 /** Runs in the browser: wrapped names, left edges per row group, page overflow. */
 function measure({ names, rows, touch = [] }) {

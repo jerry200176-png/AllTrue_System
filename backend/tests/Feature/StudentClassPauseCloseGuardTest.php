@@ -147,6 +147,8 @@ class StudentClassPauseCloseGuardTest extends TestCase
         $before = (array) DB::table('StudentClass')->where('ID', $course->ID)->first();
         $futureNote = DB::table('ClassSession')->where('id', $future)->value('Note');
 
+        // The next day the close is no longer the director's to undo (Founder 2026-12-05: same day only).
+        Carbon::setTestNow(Carbon::parse('2026-10-17 09:00:00'));
         $this->lifecycle($token, $course, ['action' => 'resume'])->assertStatus(409)
             ->assertJsonPath('error_code', 'course_closed_use_renewal')
             ->assertJsonPath('closed_reason', 'settled');
@@ -163,6 +165,7 @@ class StudentClassPauseCloseGuardTest extends TestCase
         [$token, $course] = $this->fixture(['Paid' => 0, 'Charge' => 8000]);
         $this->close($token, $course)->assertOk();
 
+        Carbon::setTestNow(Carbon::parse('2026-10-17 09:00:00')); // the next day: no longer the director's own same-day undo
         $this->lifecycle($token, $course, ['action' => 'resume'])->assertStatus(409)->assertJsonPath('error_code', 'course_closed_use_renewal');
 
         $course->refresh();
@@ -207,6 +210,7 @@ class StudentClassPauseCloseGuardTest extends TestCase
         [$token, $course] = $this->fixture(['ScheduleMode' => 'date', 'EndDate' => '2026-12-31']);
         $this->close($token, $course)->assertOk();
         $this->assertSame('settled', $course->fresh()->closed_reason);
+        Carbon::setTestNow(Carbon::parse('2026-10-17 09:00:00')); // past the closer's own same-day undo
         $this->lifecycle($token, $course, ['action' => 'resume'])->assertStatus(409)->assertJsonPath('error_code', 'course_closed_use_renewal');
     }
 
@@ -240,9 +244,11 @@ class StudentClassPauseCloseGuardTest extends TestCase
     /** Founder 2026-10-28: only a super admin undoes a mistaken close, with a reason; audited. */
     public function test_super_admin_reopens_a_committed_close_with_a_reason(): void
     {
+        Carbon::setTestNow(Carbon::parse('2026-10-16 10:00:00'));
         [$director, $course] = $this->fixture();
         $this->close($director, $course)->assertOk();
         $this->assertSame('settled', $course->fresh()->closed_reason);
+        Carbon::setTestNow(Carbon::parse('2026-10-17 09:00:00')); // past the closer's own same-day undo
         // A director keeps the 續課 answer, even with a reason.
         $this->lifecycle($director, $course, ['action' => 'resume', 'reopen_reason' => '按錯結案'])->assertStatus(409)
             ->assertJsonPath('error_code', 'course_closed_use_renewal');
@@ -256,6 +262,87 @@ class StudentClassPauseCloseGuardTest extends TestCase
         $audit = \Illuminate\Support\Facades\DB::table('security_audit_events')->where('event_type', 'student_class.close_reopened')->get();
         $this->assertCount(1, $audit);
         $this->assertSame('settled', json_decode($audit[0]->metadata, true)['reason_code']); // the undone close survives in the audit
+    }
+
+    /** 2026-12-05 (course 5197): the close moves EndDate to its own day; the reopen puts it back on the last restored lesson. */
+    public function test_reopen_restores_the_lessons_and_the_end_date_the_close_cut(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-10-16 10:00:00'));
+        [$director, $course] = $this->fixture(['EndDate' => '2026-11-30']);
+        $next = $this->createClassSession((int) $course->ID, '2026-10-20', 'scheduled');
+        $last = $this->createClassSession((int) $course->ID, '2026-11-30', 'scheduled');
+        $this->close($director, $course)->assertOk();
+        $this->assertSame('2026-10-16', substr((string) $course->fresh()->EndDate, 0, 10));
+
+        $this->lifecycle($this->createSuperAdminToken(), $course, ['action' => 'resume', 'reopen_reason' => '主任按錯結案'])
+            ->assertOk()->assertJsonPath('restored_count', 2);
+
+        $this->assertSame('2026-11-30', substr((string) $course->fresh()->EndDate, 0, 10));
+        $this->assertSame(['scheduled', 'scheduled'], DB::table('ClassSession')->whereIn('id', [$next, $last])->pluck('Status')->all());
+    }
+
+    /** Founder 2026-12-05 (course 5197): the person who closed a course by mistake undoes it the same day; nobody else may. */
+    public function test_the_director_who_closed_undoes_it_the_same_day_and_another_director_cannot(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-10-16 10:00:00'));
+        [$director, $course] = $this->fixture(['EndDate' => '2026-11-30']);
+        $next = $this->createClassSession((int) $course->ID, '2026-10-20', 'scheduled');
+        $this->close($director, $course)->assertOk();
+        $other = $this->createDirectorToken((int) Student::find($course->StudentID)->CampusID);
+
+        Carbon::setTestNow(Carbon::parse('2026-10-16 17:00:00'));
+        $this->lifecycle($other, $course, ['action' => 'resume'])->assertStatus(409)->assertJsonPath('error_code', 'course_closed_use_renewal');
+        $this->lifecycle($director, $course, ['action' => 'resume'])->assertOk()->assertJsonPath('restored_count', 1);
+
+        $this->assertSame(0, (int) $course->fresh()->Stop);
+        $this->assertNull($course->fresh()->closed_reason);
+        $this->assertSame('scheduled', DB::table('ClassSession')->where('id', $next)->value('Status'));
+        $this->assertSame(1, DB::table('security_audit_events')->where('event_type', 'student_class.close_reopened')->count());
+
+        // A close that came later by a path that writes no record (renewal, repair) is not undone with the old record,
+        // and a second director pressing close on a closed course gets no record of their own.
+        DB::table('StudentClass')->where('ID', $course->ID)->update(['Stop' => 1, 'closed_reason' => 'settled']);
+        $this->lifecycle($director, $course, ['action' => 'resume'])->assertStatus(409);
+        $this->close($other, $course);
+        $this->lifecycle($other, $course, ['action' => 'resume'])->assertStatus(409);
+        $this->assertSame(1, DB::table('security_audit_events')->where('event_type', 'student_class.closed')->count());
+    }
+
+    /** #5930 (course 5197): a wrong bill amount is fixed with 更正帳單, not by closing a course that still has lessons. */
+    public function test_close_is_refused_while_the_bill_differs_from_the_fee_and_lessons_remain(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-10-16 10:00:00'));
+        config(['billing.bill_correction_campus_ids' => 'all']);
+        [$director, $course] = $this->fixture(['Paid' => 0, 'Charge' => 8000, 'Rate' => 1000, 'RemainingSessions' => 7, 'UsedSessions' => 1]);
+        $future = $this->createClassSession((int) $course->ID, '2026-10-20', 'scheduled');
+        $bill = DB::table('Invoice')->insertGetId(['StudentID' => $course->StudentID, 'StudentClassID' => $course->ID, 'IssueDate' => '2026-10-01',
+            'TotalAmount' => 9600, 'PaidAmount' => 8000, 'Status' => 'partial', 'ScheduleModeAtIssue' => 'count']);
+        DB::table('Payment')->insert(['InvoiceID' => $bill, 'Amount' => 8000, 'PaidAt' => '2026-10-01', 'Method' => 'cash']);
+        $body = ['action' => 'pause', 'reason' => 'settled', 'forfeit_remaining' => true];
+
+        $this->lifecycle($director, $course, $body)->assertStatus(422)
+            ->assertJsonPath('error_code', 'bill_differs_from_fee')->assertJsonPath('correctable_invoice_id', $bill);
+        $this->assertSame([0, null], [(int) $course->fresh()->Stop, $course->fresh()->closed_reason]);
+        $this->assertSame('scheduled', DB::table('ClassSession')->where('id', $future)->value('Status'));
+
+        // Once the bill equals the fee the same close goes through.
+        DB::table('Invoice')->where('id', $bill)->update(['TotalAmount' => 8000, 'Status' => 'paid']);
+        $this->lifecycle($director, $course, $body)->assertOk();
+    }
+
+    /** Codex on #5931: a course with several live bills cannot use 更正帳單 (ambiguous_invoice), so its close is not held back. */
+    public function test_close_goes_through_when_the_bill_cannot_be_corrected(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-10-16 10:00:00'));
+        config(['billing.bill_correction_campus_ids' => 'all']);
+        [$director, $course] = $this->fixture(['Paid' => 0, 'Charge' => 8000, 'Rate' => 1000, 'RemainingSessions' => 7, 'UsedSessions' => 1]);
+        foreach ([4000, 2000] as $total) {
+            DB::table('Invoice')->insert(['StudentID' => $course->StudentID, 'StudentClassID' => $course->ID, 'IssueDate' => '2026-10-01',
+                'TotalAmount' => $total, 'PaidAmount' => 0, 'Status' => 'unpaid', 'ScheduleModeAtIssue' => 'count']);
+        }
+
+        $this->lifecycle($director, $course, ['action' => 'pause', 'reason' => 'settled', 'forfeit_remaining' => true])->assertOk();
+        $this->assertSame(1, (int) $course->fresh()->Stop);
     }
 
     public function test_super_admin_cannot_reopen_a_waived_or_converted_close(): void

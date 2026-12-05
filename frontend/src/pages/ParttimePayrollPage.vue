@@ -1,151 +1,113 @@
 <template>
   <div class="payroll-page">
-    <AtPageHeader
+    <PageHeader
       title="兼職老師薪資"
-      description="依有效到班點名計薪；評量表不影響薪資計算。"
-      icon="payments"
+      context="依有效到班點名計薪；評量表不影響薪資計算。"
+      class="tw:mb-4"
       data-guide="payroll-header"
     >
       <template #actions>
-        <AtButton shape="rect" variant="ghost" icon="tune" :disabled="loading" @click="openRulesModal">薪資計算設定</AtButton>
-        <AtButton shape="rect" variant="secondary" icon="download" :loading="exporting" :disabled="loading" @click="doExport">匯出 CSV</AtButton>
+        <div class="tw:grid tw:w-full tw:grid-cols-2 tw:gap-2 tw:md:w-auto">
+          <Button type="button" variant="outline" :class="control.page" class="tw:h-auto tw:min-h-12 tw:min-w-0 tw:px-2 tw:whitespace-normal" :disabled="!canOpenRules" :aria-busy="hasPendingRulesSave" @click="openRulesModal">
+            薪資計算設定
+          </Button>
+          <Button type="button" :class="control.page" class="tw:h-auto tw:min-h-12 tw:min-w-0 tw:px-2 tw:whitespace-normal" :disabled="loading || exporting" :aria-busy="exporting" @click="doExport">
+            {{ exporting ? '匯出中…' : '匯出 CSV' }}
+          </Button>
+        </div>
       </template>
-    </AtPageHeader>
+    </PageHeader>
 
     <div class="payroll-card">
-      <!-- Filters -->
-      <div class="filter-row">
-        <div class="filter-item">
-          <label>
-            <span class="material-symbols-outlined">calendar_month</span>
-            月份
-          </label>
-          <input type="month" v-model="selectedMonth" @change="loadData" />
-        </div>
-        <div class="filter-item filter-item-search">
-          <label>
-            <span class="material-symbols-outlined">search</span>
-            搜尋老師
-          </label>
-          <div class="search-input-wrap">
-            <input v-model="searchQ" placeholder="輸入姓名..." @input="debouncedLoad" />
-          </div>
-        </div>
+      <div ref="payrollFilters" role="group" aria-label="薪資篩選" tabindex="-1" class="tw:mb-4 tw:grid tw:min-w-0 tw:gap-3 tw:sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
+        <label class="tw:grid tw:min-w-0 tw:gap-1 tw:text-tpl-caption tw:font-semibold">
+          月份
+          <input ref="lockMonthInput" v-model="selectedMonth" type="month" :class="payrollFilterField" @input="loadData" />
+        </label>
+        <label class="tw:grid tw:min-w-0 tw:gap-1 tw:text-tpl-caption tw:font-semibold">
+          搜尋老師
+          <input v-model="searchQ" type="search" :class="payrollFilterField" @input="debouncedLoad" />
+        </label>
       </div>
 
-      <!-- Summary Cards -->
-      <AtSkeleton v-if="loading" :rows="4" />
-      <AtInlineAlert v-else-if="error" tone="danger" title="無法載入兼職薪資">
-        <p>薪資資料暫時無法載入，請稍後再試。</p>
-        <template #action><AtButton type="button" shape="rect" size="md" variant="ghost" @click="loadData">重試</AtButton></template>
-      </AtInlineAlert>
-      <div v-else class="summary-row">
-        <div class="summary-card primary">
-          <div class="summary-card-icon">
-            <span class="material-symbols-outlined">account_balance_wallet</span>
-          </div>
-          <div class="summary-body">
-            <div class="summary-label">應付薪資總額</div>
-            <div class="summary-value big">NT$ {{ formatNum(summary.total_salary) }}</div>
-          </div>
+      <SectionCard v-if="loading" role="status" aria-label="正在載入兼職薪資" aria-busy="true">
+        <div class="tw:grid tw:grid-cols-2 tw:gap-3 tw:p-3 tw:lg:grid-cols-4" aria-hidden="true">
+          <Skeleton v-for="item in 4" :key="item" class="tw:h-18 tw:motion-reduce:animate-none" />
         </div>
-        <div class="summary-card teal">
-          <div class="summary-card-icon">
-            <span class="material-symbols-outlined">schedule</span>
-          </div>
-          <div class="summary-body">
-            <div class="summary-label">總教學時數</div>
-            <div class="summary-value">{{ summary.total_hours }} <span class="unit-text">h</span></div>
-          </div>
+      </SectionCard>
+      <Alert v-else-if="error" tone="danger" title="無法載入兼職薪資" class="tw:text-tpl-body">
+        <div class="tw:mt-2 tw:flex tw:flex-wrap tw:items-center tw:gap-3">
+          <p class="tw:min-w-0 tw:flex-1 tw:text-tpl-body">薪資資料暫時無法載入，請稍後再試。</p>
+          <Button type="button" variant="outline" :class="control.row" @click="loadData">重試</Button>
         </div>
-        <div class="summary-card purple">
-          <div class="summary-card-icon">
-            <span class="material-symbols-outlined">group</span>
-          </div>
-          <div class="summary-body">
-            <div class="summary-label">兼職老師數</div>
-            <div class="summary-value">{{ summary.teacher_count }} <span class="unit-text">人</span></div>
-          </div>
-        </div>
-        <div class="summary-card orange">
-          <div class="summary-card-icon">
-            <span class="material-symbols-outlined">trending_up</span>
-          </div>
-          <div class="summary-body">
-            <div class="summary-label">平均時薪<span class="summary-hint">（含併堂加給）</span></div>
-            <div class="summary-value">NT$ {{ formatNum(summary.avg_hourly_rate) }}</div>
-          </div>
-        </div>
-      </div>
+      </Alert>
+      <StatStrip v-else aria-label="兼職薪資摘要" class="tw:mb-4">
+        <StatItem label="應付薪資總額" :value="`NT$ ${formatNum(summary.total_salary)}`" />
+        <StatItem label="總教學時數" :value="`${summary.total_hours} 小時`" />
+        <StatItem label="兼職老師數" :value="`${summary.teacher_count} 人`" />
+        <StatItem label="平均時薪" :value="`NT$ ${formatNum(summary.avg_hourly_rate)}`" sub="含併堂加給" />
+      </StatStrip>
 
-      <!-- Lock Status Bar -->
-      <div v-if="!loading && !error" class="lock-bar">
-        <div class="lock-bar-left">
-          <span :class="['lock-badge', summary.lock_status || 'draft']">
-            <span class="material-symbols-outlined lock-badge-icon">
-              {{ summary.lock_status === 'locked' ? 'lock' : summary.lock_status === 'reviewed' ? 'verified' : 'edit_note' }}
+      <section v-if="!loading && !error" ref="payrollStatusRegion" aria-label="薪資狀態" data-guide="payroll-status" tabindex="-1" class="tw:my-4 tw:space-y-3">
+        <div class="tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-3">
+          <div class="tw:flex tw:min-w-0 tw:flex-wrap tw:items-center tw:gap-2">
+            <StatusBadge :tone="summary.lock_status === 'locked' ? 'success' : 'neutral'">
+              {{ summary.lock_status === 'locked' ? '已鎖帳' : summary.lock_status === 'reviewed' ? '已確認' : '草稿' }}
+            </StatusBadge>
+            <span v-if="summary.locked_at" class="tw:text-tpl-caption tw:text-tpl-secondary tw:tabular-nums">
+              {{ summary.locked_at.substring(0, 16) }} 鎖定
             </span>
-            {{ summary.lock_status === 'locked' ? '已鎖帳' : summary.lock_status === 'reviewed' ? '已確認' : '草稿' }}
-          </span>
-          <span v-if="summary.locked_at" class="lock-info">
-            <span class="material-symbols-outlined" style="font-size:0.9rem;vertical-align:-2px">history</span>
-            {{ summary.locked_at?.substring(0, 16) }} 鎖定
-          </span>
-        </div>
-        <div class="lock-bar-right">
-          <button
+          </div>
+          <Button
             v-if="summary.lock_status !== 'locked'"
-            class="btn-primary small"
-            :disabled="locking || Number(summary.anomaly_count || 0) > 0"
-            :title="Number(summary.anomaly_count || 0) > 0 ? '請先處理點名異常' : ''"
-            @click="doLock"
-          >
-            <span class="material-symbols-outlined">lock</span>
-            {{ locking ? '處理中...' : '鎖帳' }}
-          </button>
-          <button
+            type="button"
+            variant="outline"
+            :class="control.row"
+            :disabled="!canLock"
+            :aria-describedby="Number(summary.anomaly_count || 0) > 0 ? anomalyTitleId : undefined"
+            @click="openLockConfirmation"
+          >{{ payrollMonthPending ? '處理中…' : '鎖帳' }}</Button>
+          <Button
             v-if="summary.lock_status === 'locked' && userRole === 'super_admin'"
-            class="btn-warning small"
-            @click="showReopenModal = true"
-          >
-            <span class="material-symbols-outlined">lock_open</span>
-            重開
-          </button>
+            type="button"
+            variant="outline"
+            :class="control.row"
+            :disabled="!canReopen"
+            @click="openReopenModal"
+          >{{ payrollMonthPending ? '處理中…' : '重開' }}</Button>
         </div>
-      </div>
+        <p v-if="hasPendingRulesSave" role="status" class="tw:text-tpl-caption tw:text-tpl-secondary">
+          分校薪資設定儲存中，完成後會重新載入薪資。
+        </p>
+        <p v-if="summary.lock_status === 'locked'" class="tw:text-tpl-caption tw:text-tpl-secondary">
+          本月薪資已鎖定，以下資料來自逐堂薪資快照；後續點名或費率異動不會改變本次結果。
+        </p>
+        <p v-else class="tw:text-tpl-caption tw:text-tpl-secondary">
+          計薪來源：有效到班點名。評量表可稍後補填，不會阻擋薪資草稿。
+        </p>
+      </section>
 
-      <div v-if="!loading && !error && summary.lock_status === 'locked'" class="payroll-basis-banner locked">
-        <span class="material-symbols-outlined">verified</span>
-        <span>本月薪資已鎖定，以下資料來自逐堂薪資快照；後續點名或費率異動不會改變本次結果。</span>
-      </div>
-      <div v-else-if="!loading && !error" class="payroll-basis-banner">
-        <span class="material-symbols-outlined">how_to_reg</span>
-        <span>計薪來源：有效到班點名。評量表可稍後補填，不會阻擋薪資草稿。</span>
-      </div>
+      <Alert v-if="!loading && !error && Number(summary.anomaly_count || 0) > 0" tone="warning" class="tw:mb-3" data-testid="payroll-anomaly-panel">
+        <p :id="anomalyTitleId" class="tw:text-tpl-body tw:font-semibold">有 {{ summary.anomaly_count }} 筆點名異常，處理後才能鎖帳</p>
+        <ul class="tw:mt-2 tw:list-none tw:divide-y tw:divide-border tw:p-0">
+          <li v-for="(item, index) in (summary.anomalies || [])" :key="`${item.code}-${item.class_session_id}-${index}`" :class="payrollNoticeLine">
+            <span class="tw:tabular-nums">{{ item.session_date || '日期未定' }}</span>
+            <span>{{ item.message }}</span>
+            <span v-if="lessonLabel(item)">{{ lessonLabel(item) }}</span>
+          </li>
+        </ul>
+      </Alert>
 
-      <div v-if="!loading && !error && Number(summary.anomaly_count || 0) > 0" class="payroll-anomaly-panel">
-        <div class="payroll-anomaly-title">
-          <span class="material-symbols-outlined">warning</span>
-          <strong>有 {{ summary.anomaly_count }} 筆點名異常，處理後才能鎖帳</strong>
-        </div>
-        <div v-for="(item, index) in (summary.anomalies || [])" :key="`${item.code}-${item.class_session_id}-${index}`" class="payroll-anomaly-row">
-          <span>{{ item.session_date || '日期未定' }}</span>
-          <span>{{ item.message }}</span>
-          <span v-if="lessonLabel(item)">{{ lessonLabel(item) }}</span>
-        </div>
-      </div>
-
-      <div v-if="!loading && !error && Number(summary.unmarked_count || 0) > 0" class="payroll-unmarked-notice" data-testid="payroll-unmarked-notice">
-        <div class="payroll-anomaly-title">
-          <span class="material-symbols-outlined">info</span>
-          <strong>有 {{ summary.unmarked_count }} 堂已結束但沒有點名，不會算進薪資。請補點名。</strong>
-        </div>
-        <div v-for="(item, index) in (summary.unmarked_lessons || [])" :key="`${item.class_session_id}-${index}`" class="payroll-anomaly-row">
-          <span>{{ item.session_date || '日期未定' }}</span>
-          <span>{{ item.message }}</span>
-          <span v-if="lessonLabel(item)">{{ lessonLabel(item) }}</span>
-        </div>
-      </div>
+      <Alert v-if="!loading && !error && Number(summary.unmarked_count || 0) > 0" class="tw:mb-3" data-testid="payroll-unmarked-notice">
+        <p class="tw:text-tpl-body tw:font-semibold">有 {{ summary.unmarked_count }} 堂已結束但沒有點名，不會算進薪資。請補點名。</p>
+        <ul class="tw:mt-2 tw:list-none tw:divide-y tw:divide-border tw:p-0">
+          <li v-for="(item, index) in (summary.unmarked_lessons || [])" :key="`${item.class_session_id}-${index}`" :class="payrollNoticeLine">
+            <span class="tw:tabular-nums">{{ item.session_date || '日期未定' }}</span>
+            <span>{{ item.message }}</span>
+            <span v-if="lessonLabel(item)">{{ lessonLabel(item) }}</span>
+          </li>
+        </ul>
+      </Alert>
 
       <!-- Empty state -->
       <AtEmpty
@@ -203,8 +165,8 @@
               <span class="expand-btn" :class="{ expanded: expandedId === t.teacher_id }">
                 <span class="material-symbols-outlined" aria-hidden="true">expand_more</span>
               </span>
-              <span class="teacher-avatar">{{ t.teacher_name?.charAt(0) }}</span>
-              {{ t.teacher_name }}
+              <span class="teacher-avatar" aria-hidden="true">{{ t.teacher_name?.charAt(0) }}</span>
+              <span class="tw:min-w-0 tw:[overflow-wrap:anywhere]">{{ t.teacher_name }}</span>
               <span v-if="t.rule_source === 'teacher_override'" class="override-tag">自訂費率</span>
             </span>
             <span class="col-hours">{{ t.total_hours }}<span class="col-unit">h</span></span>
@@ -223,7 +185,7 @@
 
           <!-- Expanded session detail -->
           <transition name="expand-slide">
-            <div v-if="expandedId === t.teacher_id" :id="`payroll-sessions-${t.teacher_id}`" class="session-detail">
+            <section v-if="expandedId === t.teacher_id" :id="`payroll-sessions-${t.teacher_id}`" :aria-label="`${t.teacher_name}逐堂薪資明細`" tabindex="-1" class="session-detail">
               <ParttimeAdminBonusField
                 :branch-id="props.branchId || summary.branch_id"
                 :teacher-id="t.teacher_id"
@@ -233,10 +195,45 @@
                 :locked="summary.lock_status === 'locked'"
                 @saved="loadData"
               />
-              <AtSkeleton v-if="sessionsLoading" :rows="3" />
-              <AtEmpty v-else-if="sessions.length === 0" icon="inbox" title="本月無堂次紀錄" />
-              <template v-else>
-                <div class="session-table">
+              <Alert v-if="sessionErrorPage !== null" tone="danger" class="tw:mb-3">
+                <div class="tw:flex tw:flex-col tw:items-start tw:gap-2 tw:text-tpl-body tw:sm:flex-row tw:sm:flex-wrap tw:sm:items-center tw:sm:justify-between">
+                  <p class="tw:m-0">無法載入第 {{ sessionErrorPage }} 頁的堂次明細。</p>
+                  <Button type="button" variant="outline" :class="control.row" @click="goToSessionPage($event, sessionErrorPage)">重試第 {{ sessionErrorPage }} 頁</Button>
+                </div>
+              </Alert>
+              <div v-if="sessionsLoading" role="status" aria-label="正在載入逐堂薪資明細" aria-busy="true" class="tw:grid tw:gap-2">
+                <Skeleton v-for="row in 3" :key="row" class="tw:h-12 tw:motion-reduce:animate-none" aria-hidden="true" />
+              </div>
+              <p v-else-if="sessions.length === 0 && sessionErrorPage === null" role="status" class="tw:my-2 tw:rounded-md tw:border tw:border-border tw:bg-background tw:p-3 tw:text-tpl-body">
+                本月無堂次紀錄
+              </p>
+              <template v-else-if="sessions.length">
+                <ul role="list" aria-label="逐堂薪資明細" class="tw:m-0 tw:list-none tw:space-y-2 tw:p-0 tw:min-[769px]:hidden">
+                  <li v-for="s in sessions" :key="s.learning_record_id" class="tw:min-w-0 tw:rounded-md tw:border tw:border-border tw:bg-background tw:p-3 tw:[overflow-wrap:anywhere]">
+                    <div class="tw:flex tw:items-baseline tw:justify-between tw:gap-2">
+                      <h4 class="tw:m-0 tw:min-w-0 tw:text-tpl-body tw:font-semibold">{{ s.student_name }}</h4>
+                      <time v-if="s.session_date" :datetime="s.session_date" class="tw:shrink-0 tw:text-tpl-caption tw:text-tpl-secondary tw:tabular-nums">{{ s.session_date }}</time>
+                    </div>
+                    <p class="tw:mt-1 tw:mb-2 tw:text-tpl-caption tw:text-tpl-secondary">
+                      {{ s.subject }} · {{ s.level_label }} · {{ classTypeLabel(s.class_type) }}
+                    </p>
+                    <dl class="tw:m-0 tw:grid tw:grid-cols-2 tw:gap-2 tw:text-tpl-body tw:tabular-nums">
+                      <div><dt :class="sessionFactLabel">時數</dt><dd>{{ s.hours }} 小時</dd></div>
+                      <div><dt :class="sessionFactLabel">堂次薪資</dt><dd class="tw:font-semibold">NT$ {{ formatNum(s.session_salary) }}</dd></div>
+                      <div>
+                        <dt :class="sessionFactLabel">時薪計算</dt>
+                        <dd>
+                          {{ formatNum(s.base_rate) }}<template v-if="s.headcount_bonus > 0"> + {{ formatNum(s.headcount_bonus) }} = {{ formatNum(s.effective_rate) }}</template>
+                        </dd>
+                      </div>
+                      <div><dt :class="sessionFactLabel">併堂加給</dt><dd>{{ s.concurrency_bonus_amount > 0 ? '+' + s.concurrency_bonus_amount : '—' }}</dd></div>
+                    </dl>
+                    <ul v-if="s.concurrency_segments?.length" class="tw:mt-2 tw:list-none tw:border-t tw:border-border tw:p-0 tw:pt-2 tw:text-tpl-caption tw:text-tpl-secondary">
+                      <li v-for="(seg, index) in s.concurrency_segments" :key="index">本段採用 ${{ seg.max_base }} 最高時薪（同時段 {{ seg.headcount }} 位學生 · {{ seg.minutes }} 分）</li>
+                    </ul>
+                  </li>
+                </ul>
+                <div class="session-table tw:hidden tw:min-[769px]:block">
                   <div class="session-header">
                     <span class="s-date">日期</span>
                     <span class="s-student">學生</span>
@@ -285,142 +282,135 @@
                     </div>
                   </template>
                 </div>
-                <div class="session-footer">
-                  <div class="session-subtotal">
-                    <span class="material-symbols-outlined">receipt</span>
-                    小計：<strong>NT$ {{ formatNum(sessionTeacher.total_salary) }}</strong>
-                    <span class="session-count-info">（{{ sessionTeacher.session_count }} 堂）</span>
-                    <button class="btn-outline tiny teacher-rule-btn" @click.stop="openTeacherRuleModal(expandedId)">
-                      <span class="material-symbols-outlined" style="font-size:1rem">tune</span>
-                      個別費率
-                    </button>
+                <div class="tw:mt-3 tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-3 tw:border-t tw:border-border tw:pt-3">
+                  <div class="session-subtotal tw:flex tw:min-w-0 tw:flex-wrap tw:items-center tw:gap-2 tw:text-tpl-body">
+                    <span>小計 <strong>NT$ {{ formatNum(sessionTeacher.total_salary) }}</strong>（{{ sessionTeacher.session_count }} 堂）</span>
+                    <Button type="button" variant="outline" :class="control.row" @click.stop="openTeacherRuleModal(expandedId)">個別費率</Button>
                   </div>
-                  <div v-if="sessionMeta.last_page > 1" class="session-paging">
-                    <button class="btn-outline tiny" :disabled="sessionMeta.current_page <= 1" @click="loadSessions(expandedId, sessionMeta.current_page - 1)">
-                      <span class="material-symbols-outlined">chevron_left</span>
-                    </button>
-                    <span class="paging-info">{{ sessionMeta.current_page }} / {{ sessionMeta.last_page }}</span>
-                    <button class="btn-outline tiny" :disabled="sessionMeta.current_page >= sessionMeta.last_page" @click="loadSessions(expandedId, sessionMeta.current_page + 1)">
-                      <span class="material-symbols-outlined">chevron_right</span>
-                    </button>
+                  <div v-if="sessionMeta.last_page > 1" role="group" aria-label="堂次明細分頁" class="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
+                    <Button type="button" variant="outline" :class="control.row" :disabled="sessionMeta.current_page <= 1" @click="goToSessionPage($event, sessionMeta.current_page - 1)">上一頁</Button>
+                    <span class="tw:text-tpl-caption tw:text-tpl-secondary tw:tabular-nums">{{ sessionMeta.current_page }} / {{ sessionMeta.last_page }}</span>
+                    <Button type="button" variant="outline" :class="control.row" :disabled="sessionMeta.current_page >= sessionMeta.last_page" @click="goToSessionPage($event, sessionMeta.current_page + 1)">下一頁</Button>
                   </div>
                 </div>
               </template>
-            </div>
+            </section>
           </transition>
         </div>
       </div>
     </div>
 
-    <!-- Reopen Modal -->
-    <div v-if="showReopenModal" class="modal-overlay" @click.self="showReopenModal = false">
-      <div class="modal" style="max-width:420px">
-        <div class="modal-header">
-          <span class="material-symbols-outlined modal-header-icon warning">lock_open</span>
-          <h3>重開月結</h3>
+    <Dialog :open="showReopenModal" @update:open="open => { if (!open && !reopening) showReopenModal = false; }">
+      <DialogContent
+        :show-close-button="false"
+        class="tw:max-h-[calc(100dvh-2rem)] tw:grid-rows-[auto_minmax(0,1fr)_auto] tw:gap-0 tw:overflow-hidden tw:p-0 tw:sm:max-w-sm"
+        @close-auto-focus="restoreReopenFocus"
+      >
+        <DialogHeader class="tw:px-5 tw:pt-4 tw:pb-3">
+          <DialogTitle class="tw:text-tpl-unit">重開月結</DialogTitle>
+          <DialogDescription class="tw:text-tpl-body tw:[overflow-wrap:anywhere]">
+            {{ reopenTarget?.branchName }}・{{ reopenTarget?.month }}。重開原因會留在月結紀錄。
+          </DialogDescription>
+        </DialogHeader>
+        <div class="tw:min-h-0 tw:overflow-y-auto tw:px-5 tw:pb-4">
+          <label class="tw:grid tw:gap-1 tw:text-tpl-caption tw:font-semibold">
+            原因
+            <textarea v-model="reopenReason" :class="payrollFilterField" class="tw:min-h-24 tw:py-2" rows="3" required :disabled="reopening" />
+          </label>
         </div>
-        <p class="modal-desc">鎖帳後重新開啟需填寫原因，此操作將被記錄。</p>
-        <div class="form-group">
-          <label>原因</label>
-          <textarea v-model="reopenReason" rows="3" placeholder="說明重開原因..."></textarea>
-        </div>
-        <div class="modal-actions">
-          <button class="btn-ghost" @click="showReopenModal = false">取消</button>
-          <button class="btn-warning" :disabled="!reopenReason.trim() || reopening" @click="doReopen">
-            {{ reopening ? '處理中...' : '確認重開' }}
-          </button>
-        </div>
-      </div>
-    </div>
+        <DialogFooter class="tw:flex-row tw:flex-wrap tw:justify-end tw:gap-2 tw:border-t tw:border-border tw:px-5 tw:py-3">
+          <Alert v-if="reopenError" tone="danger"><p class="tw:text-tpl-caption tw:[overflow-wrap:anywhere]">{{ reopenError }}</p></Alert>
+          <Button type="button" variant="outline" :class="control.row" :disabled="reopening" @click="showReopenModal = false">取消</Button>
+          <Button type="button" :class="control.row" :disabled="!reopenReason.trim() || reopening" :aria-busy="reopening" @click="doReopen">
+            {{ reopening ? '處理中…' : '確認重開' }}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
 
-    <!-- Rules Settings Modal -->
-    <div v-if="showRulesModal" class="modal-overlay" @click.self="confirmCloseRules">
-      <div class="modal rules-modal">
-        <div class="modal-header">
-          <span class="material-symbols-outlined modal-header-icon primary">tune</span>
-          <div>
-            <h3>薪資計算設定</h3>
-            <span v-if="rulesData.rule_version_id" class="rules-version">
+    <Dialog :open="showRulesModal" @update:open="open => { if (!open) confirmCloseRules(); }">
+      <DialogContent
+        :show-close-button="false"
+        class="tw:max-h-[calc(100dvh-2rem)] tw:grid-rows-[auto_minmax(0,1fr)_auto] tw:gap-0 tw:overflow-hidden tw:p-0"
+        @close-auto-focus="restoreRulesTrigger"
+      >
+        <DialogHeader class="tw:min-w-0 tw:px-5 tw:pt-4 tw:pb-3">
+          <DialogTitle class="tw:text-tpl-unit">薪資計算設定</DialogTitle>
+          <DialogDescription class="tw:text-tpl-caption">查看目前分校各學段的基礎時薪及併堂加給。</DialogDescription>
+        </DialogHeader>
+        <div class="tw:min-h-0 tw:min-w-0 tw:space-y-4 tw:overflow-y-auto tw:px-5 tw:pb-4">
+          <div v-if="rulesLoading" role="status" aria-label="正在載入薪資計算設定" aria-busy="true" class="tw:grid tw:gap-2">
+            <Skeleton v-for="item in 4" :key="item" class="tw:h-12 tw:motion-reduce:animate-none" aria-hidden="true" />
+          </div>
+          <Alert v-else-if="rulesError" tone="danger" title="無法載入薪資計算設定" class="tw:text-tpl-body">
+            <div class="tw:mt-2 tw:flex tw:flex-wrap tw:items-center tw:gap-2">
+              <p class="tw:min-w-0 tw:flex-1 tw:text-tpl-body tw:[overflow-wrap:anywhere]">{{ rulesError }}</p>
+              <Button type="button" variant="outline" :class="control.row" @click="loadRules">重試</Button>
+            </div>
+          </Alert>
+          <template v-else>
+            <p v-if="rulesData.rule_version_id" class="tw:text-tpl-caption tw:text-tpl-secondary tw:[overflow-wrap:anywhere]">
               版本 #{{ rulesData.rule_version_id }}
               <template v-if="rulesData.created_by_name"> · {{ rulesData.created_by_name }}</template>
               <template v-if="rulesData.created_at"> · {{ rulesData.created_at?.substring(0, 16) }}</template>
-            </span>
-          </div>
-        </div>
-
-        <div v-if="summary.lock_status === 'locked'" class="rules-banner info">
-          <span class="material-symbols-outlined">info</span>
-          本月已鎖帳，數字依鎖定當下規則計算。如需修改參數請 super_admin 重開後再調整。
-        </div>
-
-        <AtSkeleton v-if="rulesLoading" :rows="4" />
-        <AtInlineAlert v-else-if="rulesError" tone="danger" title="無法載入薪資計算設定">
-          <p>{{ rulesError }}</p>
-          <template #action><AtButton type="button" shape="rect" size="md" variant="ghost" @click="loadRules">重試</AtButton></template>
-        </AtInlineAlert>
-        <template v-else>
-          <fieldset class="rules-fieldset" :disabled="isRulesReadonly">
-            <legend>基礎時薪（元／小時）</legend>
-            <div class="rules-grid">
-              <div class="rules-field" v-for="item in rateFields" :key="item.key">
-                <label :for="'rate-' + item.key">
-                  <span :class="['level-dot', item.key]"></span>
-                  {{ item.label }}
-                </label>
-                <div class="input-with-unit">
+            </p>
+            <Alert v-if="isRulesReadonly">
+              <p class="tw:text-tpl-body">本月已鎖帳，依鎖定時的規則計算。總管理員重開後可修改參數。</p>
+            </Alert>
+            <fieldset :disabled="isRulesReadonly || rulesSaving || !summaryReady" class="tw:min-w-0">
+              <legend class="tw:mb-2 tw:text-tpl-body tw:font-semibold">基礎時薪（元／小時）</legend>
+              <div class="tw:grid tw:gap-3 tw:sm:grid-cols-2">
+                <div v-for="item in rateFields" :key="item.key" class="tw:min-w-0">
+                  <label :for="'rate-' + item.key" class="tw:mb-1 tw:block tw:text-tpl-caption tw:font-semibold">{{ item.label }}</label>
                   <input
                     :id="'rate-' + item.key"
-                    type="number"
-                    min="100" max="2000" step="1"
                     v-model.number="ruleForm.base_rates[item.key]"
-                    :class="{ 'has-error': ruleErrors[item.key] }"
+                    type="number"
+                    inputmode="numeric"
+                    min="100" max="2000" step="1"
+                    :class="payrollFilterField"
+                    :aria-invalid="Boolean(ruleErrors[item.key])"
                     :aria-describedby="ruleErrors[item.key] ? 'err-' + item.key : undefined"
                   />
-                  <span class="unit">元/h</span>
+                  <p v-if="ruleErrors[item.key]" :id="'err-' + item.key" class="tw:mt-1 tw:text-tpl-caption tw:text-[var(--ds-danger-text)]">{{ ruleErrors[item.key] }}</p>
                 </div>
-                <span v-if="ruleErrors[item.key]" :id="'err-' + item.key" class="field-error">{{ ruleErrors[item.key] }}</span>
               </div>
+            </fieldset>
+            <div>
+              <p class="tw:text-tpl-body tw:font-semibold">人數加成（併堂加給）</p>
+              <p class="tw:mt-1 tw:text-tpl-caption tw:text-tpl-secondary">同時段每多一位學生，時薪加 {{ ruleForm.headcount_bonus }} 元，依實際人數自動計算。</p>
             </div>
-          </fieldset>
-
-          <fieldset class="rules-fieldset" disabled>
-            <legend>人數加成（併堂加給）</legend>
-            <p class="rules-hint">
-              <span class="material-symbols-outlined" style="font-size:0.85rem;vertical-align:-1px">info</span>
-              同時段每多一位學生，時薪加 {{ ruleForm.headcount_bonus }} 元（依實際人數自動計算；這裡不能修改）
-            </p>
-          </fieldset>
-
-          <div class="modal-actions">
-            <button v-if="!isRulesReadonly" class="btn-ghost small" @click="resetToDefaults">
-              <span class="material-symbols-outlined">restart_alt</span>
-              還原預設
-            </button>
-            <div style="flex:1"></div>
-            <button class="btn-ghost" @click="confirmCloseRules">{{ isRulesReadonly ? '關閉' : '取消' }}</button>
-            <button v-if="!isRulesReadonly" class="btn-primary" :disabled="rulesSaving || !isRulesDirty" @click="saveRules">
-              <span class="material-symbols-outlined">save</span>
-              {{ rulesSaving ? '儲存中...' : '儲存' }}
-            </button>
-          </div>
-        </template>
-      </div>
-    </div>
-
-    <!-- Reset Defaults Confirmation -->
-    <div v-if="showResetConfirm" class="modal-overlay" @click.self="showResetConfirm = false" style="z-index:10001">
-      <div class="modal" style="max-width:380px">
-        <div class="modal-header">
-          <span class="material-symbols-outlined modal-header-icon warning">restart_alt</span>
-          <h3>還原系統預設</h3>
+          </template>
         </div>
-        <p class="modal-desc">將覆寫本校區目前參數為系統預設值，確定嗎？</p>
-        <div class="modal-actions">
-          <button class="btn-ghost" @click="showResetConfirm = false">取消</button>
-          <button class="btn-warning" @click="doResetDefaults">確認還原</button>
-        </div>
-      </div>
-    </div>
+        <DialogFooter class="tw:flex-row tw:flex-wrap tw:gap-2 tw:border-t tw:border-border tw:px-5 tw:py-3">
+          <Alert v-if="rulesSaveError" tone="danger">
+            <p class="tw:text-tpl-caption tw:[overflow-wrap:anywhere]">{{ rulesSaveError }}</p>
+          </Alert>
+          <Button v-if="!isRulesReadonly && !rulesLoading && !rulesError" type="button" variant="ghost" :class="control.row" class="tw:mr-auto" :disabled="rulesSaving" @click="resetToDefaults">還原預設</Button>
+          <Button type="button" variant="outline" :class="control.row" :disabled="rulesSaving" @click="confirmCloseRules">{{ isRulesReadonly ? '關閉' : '取消' }}</Button>
+          <Button v-if="!isRulesReadonly && !rulesLoading && !rulesError" type="button" :class="control.row" :disabled="rulesSaving || !summaryReady || !isRulesDirty" :aria-busy="rulesSaving" @click="saveRules">{{ rulesSaving ? '儲存中…' : '儲存' }}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+
+    <ConfirmDialog
+      v-model:open="showResetConfirm"
+      title="還原系統預設？"
+      description="將系統預設帶入表單。儲存後會更新分校設定。"
+      confirm-label="確認還原"
+      @confirm="doResetDefaults"
+      @close-auto-focus="restoreRulesFieldFocus"
+    />
+    <ConfirmDialog
+      v-model:open="showRulesDiscard"
+      title="放棄未儲存的變更？"
+      description="離開後，這次調整的內容將會捨棄。"
+      confirm-label="放棄變更"
+      cancel-label="繼續編輯"
+      destructive
+      @confirm="closeRulesScope"
+      @close-auto-focus="restoreRulesFieldFocus"
+    />
 
     <!-- Teacher Override Rules Modal -->
     <div v-if="showTeacherRuleModal" class="modal-overlay" @click.self="showTeacherRuleModal = false">
@@ -449,9 +439,19 @@
             <div class="rules-field" style="margin-bottom:12px">
               <label for="tr-effective-from">生效日</label>
               <div class="input-with-unit">
-                <input id="tr-effective-from" type="date" v-model="trEffectiveFrom" />
+                <input
+                  id="tr-effective-from"
+                  v-model="trEffectiveFrom"
+                  type="date"
+                  required
+                  min="0001-01-01"
+                  max="9999-12-31"
+                  :aria-invalid="!trHasValidDate || undefined"
+                  :aria-describedby="trHasValidDate ? 'tr-effective-hint' : 'tr-effective-hint tr-effective-error'"
+                />
               </div>
-              <p class="tr-effective-hint">此費率自「生效日」起適用（不追溯更早月份）。要修正某月薪資，請將生效日設為該月第一天，例：修正 6 月＝2026-06-01。</p>
+              <p v-if="!trHasValidDate" id="tr-effective-error" class="field-error">請選擇有效的生效日。</p>
+              <p id="tr-effective-hint" class="tr-effective-hint">此費率自「生效日」起適用（不追溯更早月份）。要修正某月薪資，請將生效日設為該月第一天，例：修正 6 月＝2026-06-01。</p>
             </div>
             <div class="rules-grid">
               <div class="rules-field" v-for="item in rateFields" :key="'tr-' + item.key">
@@ -491,13 +491,13 @@
           </fieldset>
 
           <div class="modal-actions">
-            <button v-if="trHasOverride" class="btn-ghost small" @click="revertTeacherRule" :disabled="trSaving">
+            <button v-if="trHasOverride" class="btn-ghost small" @click="revertTeacherRule" :disabled="trSaving || !trHasValidDate">
               <span class="material-symbols-outlined">restart_alt</span>
               恢復分校預設
             </button>
             <div style="flex:1"></div>
             <button class="btn-ghost" @click="showTeacherRuleModal = false">取消</button>
-            <button class="btn-primary" :disabled="trSaving" @click="saveTeacherRule">
+            <button class="btn-primary" :disabled="trSaving || !trHasValidDate" @click="saveTeacherRule">
               <span class="material-symbols-outlined">save</span>
               {{ trSaving ? '儲存中...' : '儲存個別費率' }}
             </button>
@@ -505,8 +505,31 @@
         </template>
       </div>
     </div>
+    <ConfirmDialog
+      :open="Boolean(lockTarget)"
+      title="鎖定這個月的兼職薪資？"
+      :description="lockTarget ? lockTarget.branchName + '・' + lockTarget.month + '\n保留本次逐堂薪資快照。\n日後點名或費率異動，不會重算。' : ''"
+      :confirm-label="payrollMonthPending ? '鎖帳中…' : '鎖帳'"
+      :loading="payrollMonthPending || loading"
+      destructive
+      @update:open="onLockConfirmationOpen"
+      @confirm="doLock"
+      @close-auto-focus="restoreLockFocus"
+    >
+      <p v-if="lockError" role="alert" class="tw:text-tpl-body tw:text-[var(--ds-danger-text)] tw:[overflow-wrap:anywhere]">{{ lockError }}</p>
+    </ConfirmDialog>
   </div>
 </template>
+
+<script>
+import { reactive, shallowRef } from 'vue';
+
+// The shell can remount payroll while a month or settings update is in flight.
+const pendingPayrollMonthChanges = reactive(new Set());
+const payrollMonthChanged = shallowRef(null);
+const pendingRulesSaves = reactive(new Set());
+const payrollRulesChanged = shallowRef(null);
+</script>
 
 <script setup>
 // in-app #482: a notice row names the lesson (time, student, subject), never a bare 堂次 id.
@@ -514,11 +537,14 @@ const lessonLabel = (item) => [
   item.start_time && item.end_time ? `${item.start_time}–${item.end_time}` : '',
   [item.student_name, item.subject_name].filter(Boolean).join('・'),
 ].filter(Boolean).join('　');
-import { ref, computed, watch, onMounted } from 'vue';
-import AtButton from '../components/design-system/AtButton.vue';
+import { ref, computed, watch, onMounted, onBeforeUnmount, useId } from 'vue';
+import { ConfirmDialog } from '../components/app-overlay';
+import { Alert } from '../components/ui/alert';
+import { Button } from '../components/ui/button';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../components/ui/dialog';
+import { PageHeader, SectionCard, StatItem, StatStrip, StatusBadge, control } from '../components/ui/page';
+import { Skeleton } from '../components/ui/skeleton';
 import AtEmpty from '../components/design-system/AtEmpty.vue';
-import AtInlineAlert from '../components/design-system/AtInlineAlert.vue';
-import AtPageHeader from '../components/design-system/AtPageHeader.vue';
 import AtSkeleton from '../components/design-system/AtSkeleton.vue';
 import ParttimeAdminBonusAdd from '../components/ParttimeAdminBonusAdd.vue';
 import ParttimeAdminBonusField from '../components/ParttimeAdminBonusField.vue';
@@ -535,8 +561,14 @@ import {
   deleteTeacherPayrollRules,
 } from '../lib/parttimePayrollApi.js';
 
+const payrollFilterField = 'tw:block tw:min-h-11 tw:min-w-0 tw:w-full tw:rounded-md tw:border tw:border-input tw:bg-background tw:px-2.5 tw:text-tpl-body tw:font-normal tw:text-foreground tw:focus-visible:border-ring tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50';
+const payrollNoticeLine = 'tw:grid tw:gap-1 tw:py-2 tw:text-tpl-caption tw:[overflow-wrap:anywhere] tw:lg:grid-cols-[7rem_minmax(0,1fr)_minmax(0,1fr)]';
+const sessionFactLabel = 'tw:text-tpl-caption tw:text-tpl-secondary';
+const anomalyTitleId = useId();
+
 const props = defineProps({
   branchId: { type: [Number, String], default: null },
+  branchName: { type: String, default: '' },
   userRole: { type: String, default: 'director' },
 });
 
@@ -546,22 +578,46 @@ const selectedMonth = ref(`${now.getFullYear()}-${String(now.getMonth() + 1).pad
 const loading = ref(false);
 const error = ref(false);
 const summary = ref({});
+const confirmedSummaryScope = ref(null);
+const summaryScope = computed(() => JSON.stringify([props.branchId, selectedMonth.value]));
+const summaryReady = computed(() => !loading.value && !error.value
+  && confirmedSummaryScope.value === summaryScope.value
+  && ['draft', 'reviewed', 'locked'].includes(summary.value.lock_status));
 const teachers = ref([]);
 const sortKey = ref('salary_desc');
 const searchQ = ref('');
+const payrollFilters = ref(null);
 
 const expandedId = ref(null);
 const sessionsLoading = ref(false);
+const sessionErrorPage = ref(null);
 const sessions = ref([]);
 const sessionTeacher = ref({});
 const sessionMeta = ref({});
 
 const exporting = ref(false);
-const locking = ref(false);
+const payrollMonthKey = computed(() => JSON.stringify([Number(props.branchId), selectedMonth.value]));
+const payrollMonthPending = computed(() => pendingPayrollMonthChanges.has(payrollMonthKey.value));
+const lockTarget = ref(null);
+const lockError = ref('');
+const payrollStatusRegion = ref(null);
+const lockMonthInput = ref(null);
+const canLock = computed(() => Number(props.branchId) > 0 && summaryReady.value && !payrollMonthPending.value && !hasPendingRulesSave.value
+  && ['draft', 'reviewed'].includes(summary.value.lock_status) && Number(summary.value.anomaly_count || 0) === 0);
+const canReopen = computed(() => Number(props.branchId) > 0 && summaryReady.value && !payrollMonthPending.value && !hasPendingRulesSave.value
+  && summary.value.lock_status === 'locked' && props.userRole === 'super_admin');
+let lockTrigger = null;
+let payrollViewActive = true;
+const payrollView = Symbol();
 const showReopenModal = ref(false);
 const reopenReason = ref('');
 const reopening = ref(false);
+const reopenError = ref('');
+const reopenTarget = ref(null);
+const reopenTrigger = ref(null);
 
+let summaryRequestSerial = 0;
+let sessionRequestSerial = 0;
 let debounceTimer = null;
 function debouncedLoad() {
   clearTimeout(debounceTimer);
@@ -569,9 +625,11 @@ function debouncedLoad() {
 }
 
 async function loadData() {
+  const serial = ++summaryRequestSerial;
+  const scope = summaryScope.value;
   loading.value = true;
   error.value = false;
-  expandedId.value = null;
+  closeSessionDetails();
   try {
     const data = await fetchPayrollSummary({
       month: selectedMonth.value,
@@ -579,27 +637,50 @@ async function loadData() {
       search: searchQ.value || undefined,
       sort: sortKey.value,
     });
+    if (serial !== summaryRequestSerial) return;
     summary.value = data.summary || {};
+    confirmedSummaryScope.value = scope;
     teachers.value = data.teachers || [];
   } catch (e) {
+    if (serial !== summaryRequestSerial) return;
     console.error('Payroll load error:', e);
     error.value = true;
   } finally {
-    loading.value = false;
+    if (serial === summaryRequestSerial) loading.value = false;
   }
+}
+
+function closeSessionDetails() {
+  sessionRequestSerial += 1;
+  expandedId.value = null;
+  sessionsLoading.value = false;
+  sessionErrorPage.value = null;
+  sessions.value = [];
+  sessionTeacher.value = {};
+  sessionMeta.value = {};
 }
 
 async function toggleExpand(teacherId) {
   if (expandedId.value === teacherId) {
-    expandedId.value = null;
+    closeSessionDetails();
     return;
   }
+  closeSessionDetails();
   expandedId.value = teacherId;
   await loadSessions(teacherId, 1);
 }
 
+function goToSessionPage(event, page) {
+  event.currentTarget.closest('.session-detail')?.focus();
+  loadSessions(expandedId.value, page);
+}
+
 async function loadSessions(teacherId, page = 1) {
+  if (teacherId !== expandedId.value) return;
+  const serial = ++sessionRequestSerial;
+  const isCurrent = () => serial === sessionRequestSerial && expandedId.value === teacherId;
   sessionsLoading.value = true;
+  sessionErrorPage.value = null;
   try {
     const data = await fetchTeacherSessions({
       teacherId,
@@ -607,14 +688,16 @@ async function loadSessions(teacherId, page = 1) {
       branchId: props.branchId,
       page,
     });
+    if (!isCurrent()) return;
     sessions.value = data.sessions || [];
     sessionTeacher.value = data.teacher || {};
     sessionMeta.value = data.meta || {};
   } catch (e) {
+    if (!isCurrent()) return;
     console.error('Sessions load error:', e);
-    sessions.value = [];
+    sessionErrorPage.value = page;
   } finally {
-    sessionsLoading.value = false;
+    if (isCurrent()) sessionsLoading.value = false;
   }
 }
 
@@ -634,35 +717,117 @@ async function doExport() {
   }
 }
 
+function openLockConfirmation(event) {
+  if (!canLock.value) return;
+  lockTrigger = event.currentTarget;
+  lockTarget.value = {
+    key: payrollMonthKey.value,
+    month: selectedMonth.value,
+    branchId: props.branchId,
+    branchName: props.branchName || '目前分校',
+  };
+  lockError.value = '';
+}
+
+function onLockConfirmationOpen(open) {
+  if (open) return;
+  const target = lockTarget.value;
+  queueMicrotask(() => {
+    if (lockTarget.value === target && !payrollMonthPending.value) lockTarget.value = null;
+  });
+}
+
+function restoreLockFocus(event) {
+  event.preventDefault();
+  const trigger = lockTrigger;
+  lockTrigger = null;
+  if (!trigger) return;
+  const destination = trigger.isConnected && !trigger.disabled ? trigger : payrollStatusRegion.value || lockMonthInput.value;
+  destination?.focus();
+}
+
+async function refreshPayrollMonth(key) {
+  if (payrollViewActive && key === payrollMonthKey.value) await loadData();
+  payrollMonthChanged.value = { key, view: payrollView };
+}
+
 async function doLock() {
-  if (Number(summary.value.anomaly_count || 0) > 0) {
-    alert('請先處理點名異常，再進行鎖帳。');
-    return;
-  }
-  if (!confirm(`確定要鎖帳 ${selectedMonth.value} 嗎？鎖帳後不可修改。`)) return;
-  locking.value = true;
+  const target = lockTarget.value;
+  if (!target || !canLock.value || target.key !== payrollMonthKey.value) return;
+  pendingPayrollMonthChanges.add(target.key);
+  lockError.value = '';
   try {
-    await lockPayroll({ month: selectedMonth.value, branchId: props.branchId });
-    await loadData();
+    await lockPayroll({ month: target.month, branchId: target.branchId });
+    await refreshPayrollMonth(target.key);
+    if (lockTarget.value === target) lockTarget.value = null;
   } catch (e) {
-    alert('鎖帳失敗：' + (e.message || '') + (e.anomaly_count ? `\n共有 ${e.anomaly_count} 筆異常。` : ''));
-    if (e.anomalies?.length) await loadData();
+    const anomalyCount = Number(e.anomaly_count) || 0;
+    const alreadyLocked = e.message === 'Already locked';
+    if (anomalyCount > 0 || alreadyLocked) {
+      await refreshPayrollMonth(target.key);
+      if (lockTarget.value !== target) return;
+      if (error.value || summary.value.lock_status === 'locked' || Number(summary.value.anomaly_count || 0) > 0) {
+        lockTarget.value = null;
+      } else {
+        lockError.value = alreadyLocked
+          ? '這個月的薪資已鎖帳，請重新載入薪資資料。'
+          : `鎖帳時發現 ${anomalyCount} 筆點名異常。請重新載入薪資資料。`;
+      }
+    } else if (lockTarget.value === target) {
+      lockError.value = e.conflictMessage || '鎖帳未完成，請稍後重試。';
+    } else {
+      await refreshPayrollMonth(target.key);
+    }
   } finally {
-    locking.value = false;
+    pendingPayrollMonthChanges.delete(target.key);
   }
 }
 
+function openReopenModal(event) {
+  if (!canReopen.value) return;
+  const month = selectedMonth.value;
+  const branchId = props.branchId;
+  const key = payrollMonthKey.value;
+  if (reopenTarget.value?.key !== key) reopenReason.value = '';
+  reopenTarget.value = { key, month, branchId, branchName: props.branchName || '目前分校' };
+  reopenTrigger.value = event.currentTarget;
+  reopenError.value = '';
+  showReopenModal.value = true;
+}
+
+function clearReopenScope() {
+  showReopenModal.value = false;
+  reopenTarget.value = null;
+  reopenReason.value = '';
+  reopenError.value = '';
+  reopening.value = false;
+}
+
+function restoreReopenFocus(event) {
+  event.preventDefault();
+  const trigger = reopenTrigger.value;
+  if (trigger?.isConnected) trigger.focus();
+  else if (payrollStatusRegion.value) payrollStatusRegion.value.focus();
+  else payrollFilters.value?.focus();
+}
+
 async function doReopen() {
+  const target = reopenTarget.value;
+  const reason = reopenReason.value;
+  if (!target || target.key !== payrollMonthKey.value || !canReopen.value || !reason.trim()) return;
+  reopenError.value = '';
   reopening.value = true;
+  pendingPayrollMonthChanges.add(target.key);
   try {
-    await reopenPayroll({ month: selectedMonth.value, branchId: props.branchId, reason: reopenReason.value });
-    showReopenModal.value = false;
-    reopenReason.value = '';
-    await loadData();
+    await reopenPayroll({ month: target.month, branchId: target.branchId, reason });
+    await refreshPayrollMonth(target.key);
+    if (reopenTarget.value === target) clearReopenScope();
   } catch (e) {
-    alert('重開失敗：' + (e.message || ''));
+    if (reopenTarget.value === target) reopenError.value = e.message ? `重開失敗，${e.message}` : '重開失敗，請稍後再試。';
+    else await refreshPayrollMonth(target.key);
   } finally {
-    reopening.value = false;
+    pendingPayrollMonthChanges.delete(target.key);
+    if (reopenTarget.value === target) reopening.value = false;
   }
 }
 
@@ -684,8 +849,19 @@ const rulesData = ref({});
 const ruleForm = ref({ base_rates: {}, headcount_bonus: 50 });
 const ruleFormSnapshot = ref('');
 const rulesSaving = ref(false);
+const rulesSaveError = ref('');
 const ruleErrors = ref({});
 const showResetConfirm = ref(false);
+const showRulesDiscard = ref(false);
+const rulesTrigger = ref(null);
+const rulesFieldFocus = ref(null);
+const rulesBranchId = ref(null);
+const selectedBranchKey = computed(() => String(props.branchId ?? ''));
+const hasPendingRulesSave = computed(() => pendingRulesSaves.has(selectedBranchKey.value));
+const canOpenRules = computed(() => summaryReady.value && !payrollMonthPending.value && !hasPendingRulesSave.value);
+let rulesRequestSerial = 0;
+let rulesMounted = true;
+onBeforeUnmount(() => { rulesMounted = false; });
 
 const rateFields = [
   { key: 'high', label: '高中' },
@@ -697,16 +873,28 @@ const rateFields = [
 const isRulesReadonly = computed(() => summary.value.lock_status === 'locked');
 const isRulesDirty = computed(() => JSON.stringify(ruleForm.value) !== ruleFormSnapshot.value);
 
-async function openRulesModal() {
+async function openRulesModal(event) {
+  if (!canOpenRules.value) return;
+  rulesTrigger.value = event.currentTarget;
+  rulesBranchId.value = props.branchId;
+  rulesSaveError.value = '';
   showRulesModal.value = true;
   await loadRules();
 }
 
+function isCurrentRulesRequest(serial) {
+  return rulesMounted && serial === rulesRequestSerial && showRulesModal.value && rulesBranchId.value === props.branchId;
+}
+
 async function loadRules() {
+  const serial = ++rulesRequestSerial;
+  if (!isCurrentRulesRequest(serial)) return;
   rulesLoading.value = true;
   rulesError.value = '';
+  ruleErrors.value = {};
   try {
-    const data = await fetchPayrollRules({ branchId: props.branchId });
+    const data = await fetchPayrollRules({ branchId: rulesBranchId.value });
+    if (!isCurrentRulesRequest(serial)) return;
     rulesData.value = data;
     ruleForm.value = {
       base_rates: { ...data.base_rates },
@@ -714,9 +902,9 @@ async function loadRules() {
     };
     ruleFormSnapshot.value = JSON.stringify(ruleForm.value);
   } catch (e) {
-    rulesError.value = e.message || '載入失敗';
+    if (isCurrentRulesRequest(serial)) rulesError.value = e.message || '載入失敗';
   } finally {
-    rulesLoading.value = false;
+    if (isCurrentRulesRequest(serial)) rulesLoading.value = false;
   }
 }
 
@@ -732,31 +920,65 @@ function validateRules() {
 }
 
 async function saveRules() {
+  const serial = rulesRequestSerial;
+  if (!isCurrentRulesRequest(serial)) return;
+  if (!canOpenRules.value || rulesLoading.value || rulesError.value || isRulesReadonly.value || !isRulesDirty.value) return;
+  rulesSaveError.value = '';
   if (!validateRules()) return;
+  const branchId = rulesBranchId.value;
+  const branchKey = selectedBranchKey.value;
+  pendingRulesSaves.add(branchKey);
   rulesSaving.value = true;
   try {
     await updatePayrollRules({
-      branchId: props.branchId,
+      branchId,
       baseRates: ruleForm.value.base_rates,
       headcountBonus: ruleForm.value.headcount_bonus,
     });
-    showRulesModal.value = false;
-    await loadData();
+    if (rulesMounted && branchKey === selectedBranchKey.value) await loadData();
+    payrollRulesChanged.value = { branchKey, view: payrollView };
+    if (isCurrentRulesRequest(serial)) closeRulesScope();
   } catch (e) {
-    alert('儲存失敗：' + (e.message || ''));
+    if (isCurrentRulesRequest(serial)) rulesSaveError.value = e.message ? `儲存失敗，${e.message}` : '儲存失敗，請稍後再試。';
   } finally {
-    rulesSaving.value = false;
+    pendingRulesSaves.delete(branchKey);
+    if (isCurrentRulesRequest(serial)) rulesSaving.value = false;
   }
 }
 
 function confirmCloseRules() {
-  if (isRulesDirty.value && !isRulesReadonly.value) {
-    if (!confirm('尚有未儲存的變更，確定要離開嗎？')) return;
+  if (rulesSaving.value) return;
+  if (!rulesLoading.value && !rulesError.value && isRulesDirty.value && !isRulesReadonly.value) {
+    rulesFieldFocus.value = document.activeElement;
+    showRulesDiscard.value = true;
+    return;
   }
+  closeRulesScope();
+}
+
+function closeRulesScope() {
+  rulesRequestSerial++;
+  rulesLoading.value = false;
+  rulesSaving.value = false;
+  showResetConfirm.value = false;
+  showRulesDiscard.value = false;
   showRulesModal.value = false;
 }
 
+function restoreRulesTrigger(event) {
+  event.preventDefault();
+  const trigger = rulesTrigger.value;
+  if (trigger?.isConnected && !trigger.disabled) trigger.focus();
+  else payrollFilters.value?.focus();
+}
+
+function restoreRulesFieldFocus(event) {
+  event.preventDefault();
+  if (showRulesModal.value) rulesFieldFocus.value?.focus();
+}
+
 function resetToDefaults() {
+  rulesFieldFocus.value = document.activeElement;
   showResetConfirm.value = true;
 }
 
@@ -766,6 +988,8 @@ function doResetDefaults() {
       base_rates: { ...rulesData.value.defaults.base_rates },
       headcount_bonus: rulesData.value.defaults.headcount_bonus,
     };
+    ruleErrors.value = {};
+    rulesSaveError.value = '';
   }
   showResetConfirm.value = false;
 }
@@ -782,6 +1006,7 @@ const trForm = ref({ base_rates: { high: 400, junior: 350, elementary: 300, tuto
 // VIEWED payroll month, not today — effective-dated rules are not retroactive, so
 // defaulting to today silently failed to correct the month the admin was reviewing.
 const trEffectiveFrom = ref(`${selectedMonth.value}-01`);
+const trHasValidDate = computed(() => /^\d{4}-\d{2}-\d{2}$/.test(trEffectiveFrom.value));
 const trHistory = ref([]);
 
 async function openTeacherRuleModal(teacherId) {
@@ -810,6 +1035,7 @@ async function openTeacherRuleModal(teacherId) {
 }
 
 async function saveTeacherRule() {
+  if (!trHasValidDate.value) return;
   trSaving.value = true;
   try {
     await updateTeacherPayrollRules({
@@ -829,6 +1055,8 @@ async function saveTeacherRule() {
 }
 
 async function revertTeacherRule() {
+  // An undated restore uses the legacy API path that deletes rate history.
+  if (!trHasValidDate.value) return;
   if (!confirm('確定要恢復此老師為分校預設費率嗎？')) return;
   trSaving.value = true;
   try {
@@ -846,7 +1074,29 @@ async function revertTeacherRule() {
   }
 }
 
-watch(() => props.branchId, () => loadData());
+watch(() => props.branchId, () => {
+  if (showRulesModal.value) closeRulesScope();
+  loadData();
+}, { flush: 'sync' });
+watch(payrollMonthChanged, ({ key, view }) => {
+  if (view !== payrollView && key === payrollMonthKey.value) loadData();
+}, { flush: 'sync' });
+watch(payrollRulesChanged, ({ branchKey, view }) => {
+  if (view !== payrollView && branchKey === selectedBranchKey.value) loadData();
+}, { flush: 'sync' });
+watch([() => props.branchId, selectedMonth], () => {
+  if (lockTarget.value) {
+    lockTrigger = null;
+    lockTarget.value = null;
+  }
+  if (reopenTarget.value) clearReopenScope();
+}, { flush: 'sync' });
+onBeforeUnmount(() => {
+  payrollViewActive = false;
+  lockTrigger = null;
+  lockTarget.value = null;
+  reopenTarget.value = null;
+});
 onMounted(loadData);
 </script>
 
@@ -876,52 +1126,6 @@ onMounted(loadData);
   padding: 0 0 32px;
 }
 
-/* ─── Page Header ────────────────────────── */
-.page-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 12px;
-  margin-bottom: 20px;
-}
-.page-header-left {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-}
-.page-icon {
-  width: 48px;
-  height: 48px;
-  background: linear-gradient(135deg, var(--ds-ink-mute) 0%, var(--ds-ink-mute) 100%);
-  border-radius: 14px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  box-shadow: 0 4px 12px rgba(79, 70, 229, 0.3);
-  flex-shrink: 0;
-}
-.page-icon .material-symbols-outlined {
-  color: var(--ds-canvas);
-  font-size: 1.5rem;
-}
-.title-group h2 {
-  margin: 0;
-  font-size: 1.4rem;
-  font-weight: 700;
-  color: var(--ds-ink);
-  line-height: 1.2;
-}
-.title-sub {
-  color: var(--ds-ink-mute);
-  font-size: 0.82rem;
-  margin: 3px 0 0;
-}
-.header-btns {
-  display: flex;
-  gap: 8px;
-}
-
 /* ─── Card ───────────────────────────────── */
 .payroll-card {
   background: var(--ds-canvas);
@@ -929,64 +1133,6 @@ onMounted(loadData);
   border: 1px solid var(--ds-canvas-soft);
   padding: 24px;
   box-shadow: 0 1px 4px rgba(0,0,0,0.05);
-}
-
-.payroll-basis-banner {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 14px 0 0;
-  padding: 10px 12px;
-  border-radius: 9px;
-  color: var(--ds-ink-mute);
-  background: var(--ds-canvas-soft);
-  font-size: 0.82rem;
-}
-.payroll-basis-banner.locked {
-  color: var(--ds-success);
-  background: var(--ds-success-wash);
-}
-.payroll-basis-banner .material-symbols-outlined,
-.payroll-anomaly-title .material-symbols-outlined {
-  font-size: 1.05rem;
-  flex-shrink: 0;
-}
-.payroll-anomaly-panel {
-  margin: 12px 0 0;
-  padding: 12px;
-  border: 1px solid var(--ds-warning);
-  border-radius: 9px;
-  background: var(--ds-warning-wash);
-  color: var(--ds-warning);
-  font-size: 0.82rem;
-}
-.payroll-unmarked-notice {
-  margin: 12px 0 0;
-  padding: 12px;
-  border: 1px solid var(--ds-border);
-  border-radius: var(--ds-radius-md);
-  background: var(--ds-surface-2);
-  color: var(--ds-ink);
-  font-size: var(--ds-font-size-sm);
-}
-.payroll-unmarked-notice .payroll-anomaly-row {
-  border-top-color: var(--ds-border);
-}
-.payroll-anomaly-title {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  margin-bottom: 7px;
-}
-.payroll-anomaly-row {
-  display: grid;
-  grid-template-columns: 100px 1fr auto;
-  gap: 10px;
-  padding: 5px 0;
-  border-top: 1px solid color-mix(in srgb, var(--ds-warning) 45%, transparent);
-}
-@media (max-width: 640px) {
-  .payroll-anomaly-row { grid-template-columns: 1fr; gap: 2px; }
 }
 
 /* ─── Buttons ────────────────────────────── */
@@ -1027,26 +1173,7 @@ onMounted(loadData);
 }
 .btn-primary:hover:not(:disabled) { background: var(--ds-ink-mute); box-shadow: 0 2px 8px rgba(37,99,235,0.3); }
 .btn-primary:disabled { opacity: 0.5; cursor: not-allowed; }
-.btn-primary.small { padding: 6px 12px; font-size: 0.8rem; }
 .btn-primary .material-symbols-outlined { font-size: 0.95rem; }
-
-.btn-warning {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 8px 16px;
-  border: none;
-  border-radius: 8px;
-  background: var(--ds-warning);
-  color: var(--ds-canvas);
-  font-size: 0.85rem;
-  font-weight: 600;
-  cursor: pointer;
-  transition: background 0.15s;
-}
-.btn-warning:hover:not(:disabled) { background: var(--ds-warning); }
-.btn-warning:disabled { opacity: 0.5; cursor: not-allowed; }
-.btn-warning.small { padding: 6px 12px; font-size: 0.8rem; }
 
 .btn-ghost {
   display: inline-flex;
@@ -1071,153 +1198,6 @@ onMounted(loadData);
   font-size: 0.75rem;
 }
 .btn-outline.tiny .material-symbols-outlined { font-size: 0.9rem; }
-
-/* ─── Filters ────────────────────────────── */
-.filter-row {
-  display: flex;
-  gap: 14px;
-  flex-wrap: wrap;
-  margin-bottom: 20px;
-}
-.filter-item {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-}
-.filter-item label {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 0.72rem;
-  color: var(--ds-ink-mute);
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-}
-.filter-item label .material-symbols-outlined { font-size: 0.85rem; }
-.filter-item input {
-  padding: 8px 12px;
-  border: 1.5px solid var(--ds-canvas-soft);
-  border-radius: 8px;
-  font-size: 0.875rem;
-  color: var(--ds-ink);
-  background: var(--ds-canvas);
-  transition: border-color 0.15s, background 0.15s;
-}
-.filter-item input:focus {
-  outline: none;
-  border-color: var(--ds-ink-mute);
-  background: var(--ds-canvas);
-}
-.filter-item-search { flex: 1; min-width: 180px; }
-.filter-item-search input { width: 100%; }
-
-/* ─── Skeleton ───────────────────────────── */
-.skeleton-cards {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 14px;
-  margin-bottom: 20px;
-}
-.skeleton-card {
-  height: 96px;
-  background: linear-gradient(90deg, var(--ds-canvas-soft) 25%, var(--ds-canvas-soft) 50%, var(--ds-canvas-soft) 75%);
-  background-size: 200% 100%;
-  border-radius: 12px;
-  animation: shimmer 1.5s ease-in-out infinite;
-}
-@keyframes shimmer {
-  0% { background-position: 200% 0; }
-  100% { background-position: -200% 0; }
-}
-
-/* ─── Summary Cards ──────────────────────── */
-.summary-row {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 14px;
-  margin-bottom: 18px;
-}
-.summary-card {
-  border-radius: 14px;
-  padding: 18px 20px;
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  border: 1px solid transparent;
-  transition: transform 0.15s, box-shadow 0.15s;
-}
-.summary-card:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 4px 16px rgba(0,0,0,0.08);
-}
-.summary-card.primary {
-  background: linear-gradient(135deg, var(--ds-canvas-soft) 0%, var(--ds-canvas-soft) 100%);
-  border-color: var(--ds-canvas-soft);
-}
-.summary-card.teal {
-  background: linear-gradient(135deg, var(--ds-success-wash) 0%, var(--ds-success-wash) 100%);
-  border-color: var(--ds-success);
-}
-.summary-card.purple {
-  background: linear-gradient(135deg, var(--ds-canvas-soft) 0%, var(--ds-canvas-soft) 100%);
-  border-color: var(--ds-canvas-soft);
-}
-.summary-card.orange {
-  background: linear-gradient(135deg, var(--ds-warning-wash) 0%, var(--ds-warning-wash) 100%);
-  border-color: var(--ds-warning);
-}
-.summary-card-icon {
-  width: 44px;
-  height: 44px;
-  border-radius: 12px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-.summary-card.primary .summary-card-icon { background: var(--ds-ink-mute); }
-.summary-card.teal .summary-card-icon { background: var(--ds-success); }
-.summary-card.purple .summary-card-icon { background: var(--ds-ink-mute); }
-.summary-card.orange .summary-card-icon { background: var(--ds-warning); }
-.summary-card-icon .material-symbols-outlined { color: var(--ds-canvas); font-size: 1.3rem; }
-.summary-body { flex: 1; min-width: 0; }
-.summary-label { font-size: 0.72rem; font-weight: 600; color: var(--ds-ink-mute); text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 4px; }
-.summary-hint { font-size: 0.65rem; font-weight: 400; color: var(--ds-hairline); text-transform: none; letter-spacing: 0; margin-left: 2px; }
-.summary-value { font-size: 1.15rem; font-weight: 700; color: var(--ds-ink); }
-.summary-value.big { font-size: 1.6rem; color: var(--ds-ink-mute); }
-/* #696：薪資金額一律等寬數字（tabular），避免列間跳動（Xero payroll 取向）。 */
-.summary-value, .salary-chip, .s-salary { font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
-.unit-text { font-size: 0.75rem; font-weight: 500; color: var(--ds-ink-mute); margin-left: 2px; }
-
-/* ─── Lock Bar ───────────────────────────── */
-.lock-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  margin-bottom: 18px;
-  padding: 10px 16px;
-  background: var(--ds-canvas-soft);
-  border: 1px solid var(--ds-canvas-soft);
-  border-radius: 10px;
-}
-.lock-bar-left { display: flex; align-items: center; gap: 10px; }
-.lock-bar-right { display: flex; align-items: center; gap: 8px; }
-.lock-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 0.75rem;
-  font-weight: 700;
-  padding: 4px 12px;
-  border-radius: 999px;
-}
-.lock-badge-icon { font-size: 0.9rem; }
-.lock-badge.draft { background: var(--ds-canvas-soft); color: var(--ds-ink); border: 1px solid var(--ds-canvas-soft); }
-.lock-badge.reviewed { background: var(--ds-canvas-soft); color: var(--ds-ink-mute); border: 1px solid var(--ds-canvas-soft); }
-.lock-badge.locked { background: var(--ds-success-wash); color: var(--ds-success); border: 1px solid var(--ds-success); }
-.lock-info { font-size: 0.78rem; color: var(--ds-hairline); display: flex; align-items: center; gap: 3px; }
 
 /* ─── Error / Empty States ───────────────── */
 .error-state { text-align: center; padding: 40px 16px; }
@@ -1335,10 +1315,6 @@ onMounted(loadData);
   background: var(--ds-canvas-soft);
   border-radius: 4px;
   white-space: nowrap;
-}
-.teacher-rule-btn {
-  margin-left: 8px;
-  gap: 2px;
 }
 .col-unit { font-size: 0.7rem; color: var(--ds-hairline); margin-left: 1px; }
 
@@ -1463,26 +1439,6 @@ onMounted(loadData);
 .session-concurrency-note .material-symbols-outlined { font-size: 1rem; color: var(--ds-success); }
 .session-concurrency-note .cc-seg { white-space: nowrap; }
 
-.session-footer {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 10px 2px 2px;
-  font-size: 0.83rem;
-  color: var(--ds-ink);
-  border-top: 1px solid var(--ds-canvas-soft);
-  margin-top: 4px;
-}
-.session-subtotal {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-}
-.session-subtotal .material-symbols-outlined { font-size: 0.95rem; color: var(--ds-hairline); }
-.session-count-info { color: var(--ds-hairline); font-weight: 400; }
-.session-paging { display: flex; align-items: center; gap: 6px; }
-.paging-info { font-size: 0.78rem; color: var(--ds-ink-mute); min-width: 36px; text-align: center; }
-
 /* ─── Modals ─────────────────────────────── */
 .modal-overlay {
   position: fixed;
@@ -1519,8 +1475,6 @@ onMounted(loadData);
 }
 /* trick: use the span as icon container */
 .modal-header-icon.primary { background: var(--ds-canvas-soft); color: var(--ds-ink-mute); }
-.modal-header-icon.warning { background: var(--ds-warning-wash); color: var(--ds-warning); }
-.modal-desc { color: var(--ds-ink-mute); font-size: 0.88rem; margin: 0 0 16px; }
 .modal-actions {
   display: flex;
   gap: 8px;
@@ -1528,18 +1482,6 @@ onMounted(loadData);
   margin-top: 20px;
   align-items: center;
 }
-.form-group { display: flex; flex-direction: column; gap: 6px; }
-.form-group label { font-size: 0.8rem; font-weight: 600; color: var(--ds-ink); }
-.form-group textarea {
-  padding: 10px 12px;
-  border: 1.5px solid var(--ds-canvas-soft);
-  border-radius: 8px;
-  font-size: 0.875rem;
-  resize: vertical;
-  transition: border-color 0.15s;
-}
-.form-group textarea:focus { outline: none; border-color: var(--ds-ink-mute); }
-
 /* ─── Rules Modal ────────────────────────── */
 .rules-modal { max-width: 540px; }
 .rules-version { display: block; font-size: 0.72rem; color: var(--ds-hairline); margin-top: 2px; }
@@ -1634,24 +1576,15 @@ onMounted(loadData);
 
 /* ─── Responsive ─────────────────────────── */
 @media (max-width: 768px) {
-  .summary-row { grid-template-columns: repeat(2, 1fr); }
-  .skeleton-cards { grid-template-columns: repeat(2, 1fr); }
-  .summary-value.big { font-size: 1.25rem; }
   .table-header, .teacher-row { grid-template-columns: 2fr 1fr 1.6fr; }
   .session-header, .session-row { grid-template-columns: 0.9fr 1.2fr 0.7fr 0.6fr 0.8fr; }
   .hide-mobile { display: none !important; }
   .rules-grid { grid-template-columns: 1fr; }
   .rules-modal { max-width: 95vw; }
   .payroll-card { padding: 16px; }
-  .page-header { gap: 10px; }
-  .page-icon { width: 40px; height: 40px; border-radius: 11px; }
 }
 
 @media (max-width: 480px) {
-  .summary-card { flex-direction: column; align-items: flex-start; gap: 8px; padding: 14px; }
-  .summary-row { gap: 10px; }
-  .page-header { flex-direction: column; align-items: flex-start; }
-  .header-btns { width: 100%; }
   .btn-outline { flex: 1; justify-content: center; }
 }
 </style>

@@ -300,12 +300,14 @@ export async function exportStudentCards({
   dateRange,
   branchName,
   onProgress,
+  signal,
 }) {
   const total = groupedRecords.length;
   let completed = 0;
   const errors = [];
 
   for (const group of groupedRecords) {
+    if (signal?.aborted) break;
     try {
       const teacherNames = [...new Set(
         group.records.map((r) => r.teacher_name).filter(Boolean)
@@ -319,6 +321,7 @@ export async function exportStudentCards({
         dateRange,
         branchName,
       );
+      if (signal?.aborted) break;
 
       const safeName = group.student_name.replace(/[\\/:*?"<>|]/g, '_');
       downloadBlob(blob, `評量報告_${safeName}_${dateRange.replace(/\s/g, '')}.png`);
@@ -330,6 +333,7 @@ export async function exportStudentCards({
         await new Promise((r) => setTimeout(r, 400));
       }
     } catch (err) {
+      if (signal?.aborted) break;
       console.error(`Export failed for ${group.student_name}:`, err);
       errors.push(group.student_name);
       completed++;

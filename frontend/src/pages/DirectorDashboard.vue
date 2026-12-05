@@ -177,11 +177,30 @@
                 <span class="tw:flex-1">課表正確度</span>
                 <strong class="director-num tw:text-tpl-body" :class="`director-trust-note__score--${decisionCenter.status}`">{{ decisionCenter.score }}/{{ decisionCenter.max }}</strong>
               </summary>
-              <p class="tw:text-tpl-caption tw:text-tpl-secondary">{{ decisionCenter.headline }}</p>
-              <div v-if="trustDecisions.length" ref="trustDecisionsEl" class="director-trust-note__list">
-                <article v-for="item in trustDecisions" :key="item.key" class="director-trust-note__item">
-                  <div><strong class="tw:text-tpl-body">{{ trustDecisionTitle(item) }}</strong><p class="tw:text-tpl-caption tw:text-tpl-secondary">{{ item.why }}</p></div>
-                  <button type="button" class="text-action tw:min-h-12 tw:text-tpl-caption" @click="handleTrustDecision(item)">{{ item.action_label }}</button>
+              <p class="tw:m-0 tw:pb-3 tw:text-tpl-caption tw:text-tpl-secondary">
+                {{ decisionCenter.critical_count > 0 ? `今天有 ${decisionCenter.critical_count} 件需要優先處理。` : decisionCenter.headline }}
+              </p>
+              <div v-if="trustDecisionRows.length" ref="trustDecisionsEl" class="tw:grid tw:gap-3 tw:pb-3">
+                <article v-for="{ item, students } in trustDecisionRows" :key="item.key" class="tw:min-w-0 tw:space-y-2 tw:border-t tw:border-border tw:pt-3 tw:[overflow-wrap:anywhere]">
+                  <h3 class="tw:m-0 tw:text-tpl-body tw:font-semibold">{{ trustDecisionTitle(item) }}</h3>
+                  <p v-if="item.why" class="tw:m-0 tw:text-tpl-caption tw:text-tpl-secondary">{{ item.why }}</p>
+                  <p v-if="item.next_step" class="tw:m-0 tw:text-tpl-body">{{ item.next_step }}</p>
+                  <details v-if="students.length" class="tw:group/trust-list">
+                    <summary class="tw:flex tw:min-h-11 tw:cursor-pointer tw:list-none tw:items-center tw:gap-2 tw:rounded-lg tw:text-tpl-caption tw:font-semibold tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50 tw:[&::-webkit-details-marker]:hidden">
+                      <ChevronRight class="tw:size-5 tw:shrink-0 tw:group-open/trust-list:rotate-90" aria-hidden="true" />
+                      {{ item.target === 'duplicate-review' ? '查看學生名單' : item.action_label }}
+                    </summary>
+                    <ul class="tw:m-0 tw:grid tw:max-w-xl tw:list-none tw:gap-1 tw:p-0">
+                      <li v-for="{ person, label } in students" :key="person.student_id" class="tw:min-w-0">
+                        <Button type="button" variant="outline" class="tw:h-auto tw:min-h-11 tw:w-full tw:justify-start tw:px-3 tw:py-2 tw:text-left tw:text-tpl-caption tw:whitespace-normal" @click="handleTrustDecision(item, person)">
+                          {{ label }}
+                        </Button>
+                      </li>
+                    </ul>
+                  </details>
+                  <Button v-if="!students.length || item.target === 'duplicate-review'" type="button" variant="outline" class="tw:h-auto tw:min-h-11 tw:max-w-full tw:py-2 tw:text-tpl-caption tw:whitespace-normal" @click="handleTrustDecision(item)">
+                    {{ !students.length && item.target === 'course-mgmt' ? '前往課程查找' : item.action_label }}
+                  </Button>
                 </article>
               </div>
             </details>
@@ -391,6 +410,8 @@ import {
   trustDecisionTitle,
 } from '../lib/trustDecisionDisplay.js';
 import { parseInboxCount } from '../lib/actionInboxContract.js';
+import { formatDirectorPersonName } from '../lib/studentClassDisplay.js';
+import { formatCourseRef } from '../lib/studentBillingRows.js';
 import { buildDirectorDashboardTasks, isLiveScheduleRow } from '../lib/directorDashboardTasks.js';
 import { runDashboardLoaders } from '../lib/dashboardLoadPlan.js';
 import { isUserEngagementRankDisplayEnabled } from '../lib/userEngagementDisplay';
@@ -790,6 +811,23 @@ const decisionCenter = computed(() => {
 const trustDecisions = computed(() =>
   Array.isArray(decisionCenter.value.decisions) ? decisionCenter.value.decisions : []
 );
+const trustDecisionRows = computed(() => trustDecisions.value.map(item => {
+  const people = new Map();
+  if (item.has_drilldown && (item.target === 'course-mgmt' || item.target === 'duplicate-review')) {
+    for (const person of trustPeople(item, 20)) {
+      if (person?.student_id && person.student_name?.trim() && !people.has(person.student_id)) people.set(person.student_id, person);
+    }
+  }
+  const students = [...people.values()];
+  return {
+    item,
+    students: students.map(person => {
+      const name = formatDirectorPersonName(person);
+      const sharesName = students.some(other => other !== person && formatDirectorPersonName(other) === name);
+      return { person, label: sharesName ? `${name}（${formatCourseRef(person.student_class_id)}）` : name };
+    }),
+  };
+}));
 
 const trustDecisionsEl = ref(null);
 let trustImpressionObserver = null;
@@ -831,12 +869,13 @@ function setupTrustImpressions() {
   });
 }
 
-function setOpsTrustFocus({ studentName = '', studentId = 0, decisionKey = '' } = {}) {
+function setOpsTrustFocus({ studentName = '', studentId = 0, decisionKey = '', clearFilters = false } = {}) {
   try {
     sessionStorage.setItem('alltrue_ops_trust_focus', JSON.stringify({
       student_name: String(studentName || '').slice(0, 40),
       student_id: Number(studentId) || 0,
       decision_key: String(decisionKey || ''),
+      clear_filters: clearFilters,
       at: Date.now(),
     }));
   } catch (_) { /* ignore */ }
@@ -860,8 +899,7 @@ function navigateTrustTarget(target) {
   }
 }
 
-/** First valid action on this decision instance (CTA or person row) = click. */
-function handleTrustDecision(item) {
+function handleTrustDecision(item, person) {
   const branch = Number(props.branchId) || 0;
   const key = item?.key || '';
   const people = trustPeople(item);
@@ -871,20 +909,18 @@ function handleTrustDecision(item) {
     severity: item?.severity || '',
     has_drilldown: Boolean(item?.has_drilldown),
     people_shown: people.length,
-    from: 'decision_cta',
+    from: person ? 'person_row' : 'decision_cta',
   }, key);
   markTrustProvidedPathUsed(branch, key);
 
-  // Shortest loop: pass first person into the target page (course-mgmt or duplicate-review).
-  if (people.length > 0 && (item?.target === 'course-mgmt' || item?.target === 'duplicate-review' || !item?.target)) {
-    const p = people[0];
+  if (person) {
     setOpsTrustFocus({
-      studentName: p?.student_name || '',
-      studentId: p?.student_id,
+      studentName: person.student_name,
+      studentId: person.student_id,
       decisionKey: key,
     });
-    navigateTrustTarget(item?.target || 'course-mgmt');
-    return;
+  } else if (item?.target === 'course-mgmt') {
+    setOpsTrustFocus({ decisionKey: key, clearFilters: true });
   }
   navigateTrustTarget(item?.target);
 }
@@ -3160,18 +3196,13 @@ onBeforeUnmount(() => {
 .director-top-risks__item strong { color: var(--ds-ink); font-size: 13px; font-weight: 700; }
 .director-top-risks__item span { color: var(--ds-ink-mute); font-size: 12px; }
 .director-trust-note { border: 1px solid var(--ds-hairline); }
-.director-trust-note summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; padding: 0 2px; color: var(--ds-ink-secondary); font-size: 12px; font-weight: 800; cursor: pointer; list-style: none; }
-.director-trust-note summary::-webkit-details-marker { display: none; }
-.director-trust-note summary::after { content: '＋'; color: var(--ds-ink-mute); font-size: 15px; }
-.director-trust-note[open] summary::after { content: '−'; }
-.director-trust-note > p { margin: 0 0 10px; color: var(--ds-ink-mute); font-size: 12px; line-height: 1.5; }
+.director-trust-note > summary { display: flex; align-items: center; justify-content: space-between; cursor: pointer; list-style: none; }
+.director-trust-note > summary::-webkit-details-marker { display: none; }
+.director-trust-note > summary::after { content: '＋'; color: var(--ds-ink-mute); }
+.director-trust-note[open] > summary::after { content: '−'; }
 .director-trust-note__score--green { color: var(--ds-success); }
 .director-trust-note__score--yellow { color: var(--ds-warning); }
 .director-trust-note__score--red { color: var(--ds-danger); }
-.director-trust-note__list { display: grid; gap: 10px; padding-bottom: 12px; }
-.director-trust-note__item { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding-top: 10px; border-top: 1px solid var(--ds-hairline); }
-.director-trust-note__item strong { font-size: 12px; }
-.director-trust-note__item p { margin: 3px 0 0; color: var(--ds-ink-mute); font-size: 11px; line-height: 1.5; }
 .director-workbench-v2__full { padding-top: 24px; }
 .director-workbench-v2__subheader { display: flex; align-items: flex-end; justify-content: space-between; gap: 20px; margin-bottom: 18px; }
 .director-workbench-v2__subheader h2 { font-size: 22px; font-weight: 800; }

@@ -1,7 +1,7 @@
 ---
 owner: jerry (CEO)
 review_cycle: quarterly
-last_reviewed: 2026-09-05
+last_reviewed: 2026-12-05
 ---
 
 # Role Playbook（角色操作手冊）
@@ -27,8 +27,7 @@ last_reviewed: 2026-09-05
    - 檢查衝堂、請假、補課安排
 4. 進入 `AttendancePage`：
    - 補登/修正當日出缺勤
-5. 進入 `Billing` / `Finance` 相關頁面：
-   - 跟進未繳清與逾期帳單
+5. 進入「帳務中心」（`TuitionCollectionPage`）跟進未繳清與逾期帳單。
 
 ### 常見錯誤與避免方式
 
@@ -98,8 +97,8 @@ last_reviewed: 2026-09-05
 ### 使用 SOP
 
 1. 進入 `ParentPortal` 登入（家長手機／`parent_phone` 驗證，見 `AI_REGRESSION_LESSONS` §R10）。
-2. **進度中心**（登入後首屏摘要）：**本週學習**、**下次課程**、**繳費狀態**；可點「想跟老師說什麼」前往學習分頁留言。
-3. **與您有關的更新**：只顯示 `docs/PARENT_UPDATES.yml` 明確撰寫的家長公告（最多兩則、有時效）；點擊可看獨立 title／summary／details。無公告時整塊隱藏。教職員 `STAFF_UPDATES.yml` 與 CHANGELOG 草稿都不會出現在此；需重新綁定／登入等行動事項走通知／Banner，不靠更新卡。
+2. **首頁**：查看下一堂課、本期學費與老師的新回饋。可點「查看回饋並回覆老師」進入學習分頁。
+3. **設定 → 與您有關的更新**：有有效的家長公告時顯示標題及摘要。家長公告來自 `docs/PARENT_UPDATES.yml` 與 `docs/parent-updates/`，詳見 [家長版本公告](PARENT_UPDATES.yml)。
 4. **學習**分頁：評量、出缺勤、逐堂留言／回饋。
 5. **課表**分頁：近期排課。
 6. **帳務**分頁：應繳與已繳狀態（家長繳費語意有別於主任續課提醒，見 §R38）。

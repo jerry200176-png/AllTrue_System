@@ -378,7 +378,8 @@ test('614 teacher opens the selected missing assessment on first entry and can r
   const form = page.locator('.lr-modal--learning-form');
   await expect(form.getByRole('heading', { name: '新增學習評量' })).toBeVisible();
   await expect(form.locator('.lr-readonly-field').filter({ hasText: '英文' })).toBeVisible();
-  await form.locator('.lr-modal-close').click();
+  await form.getByRole('button', { name: '關閉評量', exact: true }).click();
+  await expect(form).toBeHidden();
   await page.goBack();
   await expect(fill).toBeVisible();
   await page.getByRole('button', { name: /課表與評量/ }).first().click();

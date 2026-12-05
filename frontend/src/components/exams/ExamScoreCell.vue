@@ -1,13 +1,14 @@
 <template>
-  <div class="score-cell">
+  <div class="score-cell tw:text-tpl-body tw:md:text-[length:var(--ds-font-size-lg)]">
     <p v-if="!editable" class="score-cell__ro">
       <strong>{{ isAbsent ? '缺考' : (score ?? '—') }}</strong>
-      <small>已截止，請找主任更正</small>
+      <small class="tw:text-tpl-caption tw:md:text-[length:var(--ds-font-size-lg)]">已截止，請找主任更正</small>
     </p>
     <template v-else>
       <input
-        class="score-cell__input exam-score-input"
+        class="score-cell__input exam-score-input tw:text-[length:inherit]"
         type="number"
+        inputmode="decimal"
         min="0"
         :max="max"
         step="0.5"
@@ -41,15 +42,19 @@ const emit = defineEmits(['change', 'clear', 'history']);
 
 <style scoped>
 .score-cell { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 9rem; }
-.score-cell__input { width: 5rem; min-height: 44px; font-size: var(--ds-font-size-lg); padding: 6px 8px; }
-.score-cell__absent { display: inline-flex; align-items: center; gap: 4px; margin: 0; min-height: 44px; font-size: var(--ds-font-size-lg); }
+.score-cell__input { width: 5rem; min-height: 44px; padding: 6px 8px; }
+.score-cell__absent { display: inline-flex; align-items: center; gap: 4px; margin: 0; min-height: 44px; }
 .score-cell__absent input { width: 20px; height: 20px; margin: 0; display: inline; }
 .score-cell__btn, .score-cell__edited {
-  min-height: 44px; min-width: 44px; padding: 0 12px; font-size: var(--ds-font-size-lg); border-radius: var(--ds-radius-pill); cursor: pointer;
+  min-height: 44px; min-width: 44px; padding: 0 12px; border-radius: var(--ds-radius-pill); cursor: pointer;
   border: 1px solid var(--ds-ink); background: transparent; color: var(--ds-ink);
 }
+.score-cell__absent, .score-cell__btn, .score-cell__edited, .score-cell__ro { font-size: inherit; }
 .score-cell__edited { border-color: var(--ds-brand-amber); color: var(--ds-ink); }
 .score-cell__btn:disabled { opacity: 0.4; cursor: not-allowed; }
-.score-cell__ro { margin: 0; font-size: var(--ds-font-size-lg); display: grid; }
-.score-cell__ro small { font-size: var(--ds-font-size-lg); color: var(--text-light); }
+.score-cell__ro { margin: 0; display: grid; }
+.score-cell__ro small { color: var(--text-light); }
+@media (width < 48rem) {
+  .score-cell { min-width: 0; }
+}
 </style>

@@ -7269,6 +7269,27 @@ class StudentClassController extends Controller
                 && in_array((string) $reason, ['settled', 'completed'], true)
                 && $this->courseNeedsPaymentReconciliation($sc);
 
+            // #5930 (course 5197): staff closed a paid course with unused lessons because its bill did not match the fee and they
+            // had no other way to fix the amount. The amount is fixed with 更正帳單, never by closing; a super admin may still close.
+            // Only when 更正帳單 itself would accept this bill for this director (its own preview, no lock, no write): several
+            // live bills, a tutoring course or moved money are not this case and close as before.
+            if ($action === 'pause' && $remainingOwed > 0 && in_array((string) $reason, ['settled', 'completed'], true)
+                && $request->attributes->get('auth_role') !== 'super_admin'
+                && ($mismatchedBillId = \App\Services\Billing\BillCorrection::correctableInvoiceId((int) $sc->ID)) !== null
+                // The caller's access to this course was checked above; the preview is asked only whether the bill itself can be
+                // corrected, so the hold also covers a teacher account (which may close a course but not correct a bill).
+                && app(\App\Services\Billing\BillCorrection::class)->preview($mismatchedBillId, ['new_total' => (int) $sc->Charge, 'reason' => ''],
+                    ['id' => 0, 'role' => 'super_admin', 'campus_ids' => []])['status'] === 200) {
+                DB::rollBack();
+                return response()->json([
+                    'message' => sprintf('這門課的帳單是 NT$%d，學費是 NT$%d，兩個金額不一樣，而且還有 %d 堂沒上。結束課程會放棄這 %d 堂，也不會把金額改對。請先由主任在學生帳務按「更正帳單」把金額改對；改好後仍要結束，再按一次。如果「更正帳單」不能用，請用「回報問題」通知系統管理員處理。課程、堂次與帳款都沒有變更。',
+                        (int) Invoice::query()->whereKey($mismatchedBillId)->value('TotalAmount'), (int) $sc->Charge, $remainingOwed, $remainingOwed),
+                    'error_code' => 'bill_differs_from_fee',
+                    'correctable_invoice_id' => $mismatchedBillId,
+                    'remaining_sessions' => $remainingOwed,
+                ], 422);
+            }
+
             // #1839: count-mode still owes sessions — do not settle/complete and wipe
             // the leave-cascade tail. Pause (no settled/completed reason) stays allowed.
             if (
@@ -7287,6 +7308,7 @@ class StudentClassController extends Controller
             }
 
             if ($action === 'pause') {
+                $wasClosed = $this->courseCloseCommitted($sc); // a close on top of a close is not a new close to undo
                 $sc->setAttribute('Stop', 1);
                 if ($reason === 'completed') {
                     $sc->closed_reason = $pendingReconciliation ? 'settled_pending' : 'completed';
@@ -7302,6 +7324,14 @@ class StudentClassController extends Controller
                     $sc->closed_reason = null;
                 }
                 $sc->save();
+                if ($sc->closed_reason !== null && !$wasClosed) {
+                    // Founder 2026-12-05: who closed it and when, so that person may undo their own close the same day.
+                    SecurityAuditEvent::append('student_class.closed', 'success', [
+                        'actor_type' => 'user', 'actor_id' => $request->attributes->get('auth_user')?->id,
+                        'subject_type' => 'student_class', 'subject_id' => $sc->getKey(),
+                        'campus_id' => (int) (optional($sc->student)->CampusID ?: 0) ?: null,
+                    ], ['reason_code' => (string) $sc->closed_reason]);
+                }
 
                 $cancelled = $cancelRemaining
                     ? $this->cancelFutureScheduledSessions($sc, $reason)
@@ -7341,10 +7371,26 @@ class StudentClassController extends Controller
                 $monthlyPause = (string) ($sc->ScheduleMode ?? 'count') !== 'count'
                     && in_array($closedReason, ['completed', 'settled_pending'], true);
                 $closeToReopen = $this->courseCloseCommitted($sc) && !$monthlyPause;
-                if ($closeToReopen && !$superAdminReopen) {
+                // Founder 2026-12-05 (course 5197): the person who pressed the close may undo it themselves on the same day.
+                // The latest close record of this course must be theirs and from today; anything else stays super admin only.
+                $actorId = $request->attributes->get('auth_user')?->id;
+                $lastClose = $closeToReopen && !$superAdminReopen && $actorId
+                    && !in_array($closedReason, [...StudentClass::TERMINAL_MONEY_CLOSURES, 'converted_trial'], true)
+                    ? DB::table('security_audit_events')->where('event_type', 'student_class.closed')
+                        ->where('subject_ref', SecurityAuditEvent::ref('student_class', $sc->getKey()))
+                        ->orderByDesc('id')->first(['id', 'actor_ref', 'occurred_at', 'metadata'])
+                    : null;
+                // The record must be this very close: same reason as the row carries now, and not already undone once
+                // (a later close by another path writes no record and must not be undone with an old one).
+                $ownSameDayUndo = $lastClose !== null && substr((string) $lastClose->occurred_at, 0, 10) === $today
+                    && hash_equals((string) SecurityAuditEvent::ref('user', $actorId), (string) $lastClose->actor_ref)
+                    && (json_decode((string) $lastClose->metadata, true)['reason_code'] ?? null) === $closedReason
+                    && !DB::table('security_audit_events')->where('event_type', 'student_class.close_reopened')
+                        ->where('subject_ref', SecurityAuditEvent::ref('student_class', $sc->getKey()))->where('id', '>', $lastClose->id)->exists();
+                if ($closeToReopen && !$superAdminReopen && !$ownSameDayUndo) {
                     DB::rollBack();
                     return response()->json([
-                        'message' => '這門課已經結案，不能直接恢復。要繼續上課，請用「續課」建立新的一期；如果是誤結案，請用「回報問題」通知系統管理員處理。過去的上課、繳費與結案紀錄都會保留。',
+                        'message' => '這門課已經結案，不能直接恢復。要繼續上課，請用「續課」建立新的一期；如果是誤結案，按下結束的本人當天可以直接恢復；隔天之後請用「回報問題」通知系統管理員處理。過去的上課、繳費與結案紀錄都會保留。',
                         'error_code' => 'course_closed_use_renewal',
                         'closed_reason' => $sc->getAttribute('closed_reason'),
                     ], 409);
@@ -7356,13 +7402,22 @@ class StudentClassController extends Controller
                         'subject_type' => 'student_class',
                         'subject_id' => $sc->getKey(),
                         'campus_id' => (int) (optional($sc->student)->CampusID ?: 0) ?: null,
-                    ], ['reason_code' => $closedReason, 'reason_hash' => sha1($reopenReason)], true); // reason_code = the close being undone
+                    ], ['reason_code' => $closedReason, 'reason_hash' => sha1($reopenReason), 'source' => $ownSameDayUndo ? 'own_same_day_undo' : 'super_admin'], true); // reason_code = the close being undone
                 }
                 $sc->setAttribute('Stop', 0);
                 $sc->closed_reason = null;
                 $sc->save();
 
                 $restored = $this->restorePauseCancelledSessions($sc);
+                // 2026-12-05 (course 5197): the close pulled EndDate back to its own day. A reopened count course ends on its
+                // last live lesson again (what creation stores), or the restored lessons would sit after the contract end.
+                if ($closeToReopen && (string) ($sc->ScheduleMode ?? 'count') === 'count' && !empty($sc->EndDate)) {
+                    $last = substr((string) ClassSession::where('StudentClassID', $sc->ID)->where('Status', '!=', 'cancelled')->max('SessionDate'), 0, 10);
+                    if ($last > substr((string) $sc->EndDate, 0, 10)) {
+                        $sc->EndDate = $last;
+                        $sc->save();
+                    }
+                }
 
                 DB::commit();
                 return response()->json([

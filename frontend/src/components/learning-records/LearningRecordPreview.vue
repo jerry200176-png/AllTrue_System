@@ -1,10 +1,6 @@
 <template>
   <article class="learning-record-preview" aria-label="評量內容預覽">
-    <div class="learning-record-preview__header">
-      <span class="material-symbols-outlined" aria-hidden="true">visibility</span>
-      <strong>內容預覽</strong>
-      <span class="learning-record-preview__hint">只讀摘要，不會修改評量</span>
-    </div>
+    <h4 class="learning-record-preview__header">內容預覽</h4>
 
     <div v-if="preview.hasContent" class="learning-record-preview__body">
       <dl v-if="preview.signals.length" class="learning-record-preview__signals">
@@ -43,37 +39,21 @@ const preview = computed(() => buildLearningRecordPreview(props.record));
 <style scoped>
 .learning-record-preview {
   margin-top: 12px;
-  border: 1px solid var(--ds-hairline);
-  border-radius: 10px;
-  background: var(--ds-canvas-soft);
+  padding-top: 12px;
+  border-top: 1px solid var(--ds-hairline);
   color: var(--ds-ink);
-  overflow: hidden;
 }
 
 .learning-record-preview__header {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 8px 10px;
-  border-bottom: 1px solid var(--ds-hairline);
-  color: var(--ds-ink-secondary);
-  font-size: 12px;
-}
-
-.learning-record-preview__header .material-symbols-outlined {
-  font-size: 16px;
-  color: var(--ds-primary-text);
-}
-
-.learning-record-preview__hint {
-  margin-left: auto;
-  color: var(--ds-ink-mute);
-  font-size: 11px;
-  font-weight: 400;
+  margin: 0 0 12px;
+  font-size: var(--tpl-text-list);
+  line-height: 1.3;
+  font-weight: 700;
 }
 
 .learning-record-preview__body {
-  padding: 10px;
+  display: grid;
+  gap: 12px;
 }
 
 .learning-record-preview dl {
@@ -82,77 +62,56 @@ const preview = computed(() => buildLearningRecordPreview(props.record));
 
 .learning-record-preview__signals {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
-  margin-bottom: 10px !important;
+  grid-template-columns: repeat(auto-fit, minmax(min(5.5rem, 100%), 1fr));
+  gap: 12px;
 }
 
 .learning-record-preview__signals > div {
   min-width: 0;
-  padding: 7px 8px;
-  border: 1px solid var(--ds-hairline);
-  border-radius: 8px;
-  background: var(--ds-canvas);
 }
 
 .learning-record-preview dt {
-  color: var(--ds-ink-mute);
-  font-size: 11px;
+  color: var(--ds-ink-secondary);
+  font-size: var(--tpl-text-caption);
+  line-height: 1.4;
   font-weight: 600;
 }
 
 .learning-record-preview dd {
-  margin: 3px 0 0;
-  color: var(--ds-ink);
-  font-size: 13px;
-  line-height: 1.55;
+  margin: 0;
+  font-size: var(--tpl-text-body);
+  line-height: 1.5;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
 
 .learning-record-preview__signals dd {
-  font-weight: 650;
+  margin-top: 4px;
+  font-weight: 600;
 }
 
 .learning-record-preview__details {
   display: grid;
-  gap: 7px;
+  gap: 8px;
 }
 
 .learning-record-preview__details > div {
   display: grid;
-  grid-template-columns: 110px minmax(0, 1fr);
-  gap: 10px;
+  grid-template-columns: minmax(10rem, 25%) minmax(0, 1fr);
+  gap: 12px;
   align-items: start;
-}
-
-.learning-record-preview__details dt {
-  padding-top: 2px;
 }
 
 .learning-record-preview__empty {
   margin: 0;
-  padding: 12px 10px;
-  color: var(--ds-ink-mute);
-  font-size: 12px;
+  color: var(--ds-ink-secondary);
+  font-size: var(--tpl-text-body);
 }
 
 @media (max-width: 640px) {
-  .learning-record-preview__hint {
-    display: none;
-  }
-
-  .learning-record-preview__signals {
-    gap: 6px;
-  }
-
-  .learning-record-preview__signals > div {
-    padding: 6px;
-  }
-
   .learning-record-preview__details > div {
-    grid-template-columns: 1fr;
-    gap: 1px;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
   }
 }
 </style>

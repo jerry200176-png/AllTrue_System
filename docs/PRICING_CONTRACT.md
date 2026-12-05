@@ -1,7 +1,7 @@
 ---
 owner: jerry (CEO)
 review_cycle: quarterly
-last_reviewed: 2026-09-05
+last_reviewed: 2026-12-05
 ---
 
 # Pricing Contract (Course Management)
@@ -17,6 +17,7 @@ Prevent fee regressions where per-session price is accidentally treated as hourl
 - `price_per_session` / `rate_per_30min` is **per-session fee** by default.
 - Only when request explicitly passes `rate_unit=hour`, system uses hourly pricing.
 - Do not auto-infer hourly pricing from `day_time_slots` or `duration_minutes`.
+- Enrollment defaults are set in [EnrollmentService](../backend/app/Services/EnrollmentService.php). The course view uses [coursePricing.js](../frontend/src/lib/coursePricing.js) to interpret the explicit unit.
 
 ## Formula
 
@@ -28,3 +29,5 @@ Prevent fee regressions where per-session price is accidentally treated as hourl
 1. Create enrollment **without** `rate_unit`; verify `rate_unit=session`.
 2. Verify total fee equals `per_session_fee * session_count`.
 3. Create enrollment **with** `rate_unit=hour`; verify proportional hour-based charge.
+
+See [StudentClassLookupTest](../backend/tests/Feature/StudentClassLookupTest.php) for hourly and per-session examples.

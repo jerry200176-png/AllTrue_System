@@ -1,0 +1,19 @@
+updates:
+  - id: staff-2026-12-05-subject-units-details-portrait
+    published_at: "2026-12-05"
+    audiences:
+      - director
+      - teacher
+    importance: digest
+    title: 手機直向可查閱科目數日明細
+    summary: 可在日明細搜尋老師、分校或科目，並點「看是哪幾堂」展開課程。
+    items:
+      - category: improved
+        text: 依類別或日期篩選，清除日期篩選即可回到完整日期範圍。
+      - category: improved
+        text: 「查看計算方式」與「分組與資料範圍」跟隨使用者字級。
+      - category: improved
+        text: 桌面表格也會跟隨使用者字級，報表載入失敗可就地重試。
+    source_refs:
+      - "changelog:2026-12-05:subject-units-details-portrait"
+      - "changelog:2026-12-05:subject-units-shared-states"

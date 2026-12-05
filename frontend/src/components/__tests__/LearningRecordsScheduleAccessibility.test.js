@@ -6,41 +6,31 @@ import { fileURLToPath } from 'node:url';
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const source = readFileSync(resolve(__dirname, '../../pages/LearningRecordsPage.vue'), 'utf8');
 
+const lesson = readFileSync(resolve(__dirname, '../learning-records/LearningScheduleLesson.vue'), 'utf8');
+
 describe('LearningRecords schedule accessibility', () => {
   it('labels the today/week view switch as a pressed-button group', () => {
-    expect(source).toContain('class="ts-tabs ts-tabs--ios" role="group" aria-label="課表檢視"');
-
-    const scheduleButtons = [...source.matchAll(/<button[\s\S]*?>/g)]
-      .map((match) => match[0])
-      .filter((openingTag) => openingTag.includes('scheduleView ==='));
-
-    expect(scheduleButtons).toHaveLength(2);
-    for (const openingTag of scheduleButtons) {
-      expect(openingTag).toContain('type="button"');
-      expect(openingTag).toContain(':aria-pressed=');
-    }
+    expect(source).toContain('role="group" aria-label="課表檢視"');
+    expect(source).toContain(`:active="scheduleView === 'today'"`);
+    expect(source).toContain(`:active="scheduleView === 'week'"`);
+    expect(source).toContain(`@click="scheduleView = 'today'"`);
+    expect(source).toContain(`@click="scheduleView = 'week'"`);
+    expect(source.match(/<FilterChip :active="scheduleView ===/g)).toHaveLength(2);
+    expect(source).toContain('aria-label="今日課程"');
   });
 
   it('gives week navigation and fill actions explicit button semantics', () => {
-    expect(source).toContain('type="button" class="icon-btn" aria-label="上一週"');
-    expect(source).toContain('type="button" class="icon-btn" aria-label="下一週"');
-    const weekEvent = [...source.matchAll(/<div[\s\S]*?>/g)]
-      .map((match) => match[0])
-      .find((openingTag) => openingTag.includes('class="ts-event ts-event-sm"'));
-
-    expect(weekEvent).toBeTruthy();
-    expect(weekEvent).toContain('role="button"');
-    expect(weekEvent).toContain('tabindex="0"');
-    expect(weekEvent).toContain(':aria-label=');
-    expect(source).toContain('@keydown.enter.prevent="openFromScheduleMaybe(ev)"');
-    expect(source).toContain('@keydown.space.prevent="openFromScheduleMaybe(ev)"');
-    expect(source).toContain('.ts-event[role="button"]:focus-visible');
-
-    const fillButtons = [...source.matchAll(/<button[\s\S]*?>/g)]
-      .map((match) => match[0])
-      .filter((openingTag) => openingTag.includes('class="ts-fill-btn"'));
-
-    expect(fillButtons).toHaveLength(1);
-    expect(fillButtons[0]).toContain('type="button"');
+    expect(source).toContain('aria-label="上一週"');
+    expect(source).toContain('aria-label="下一週"');
+    expect(source).toContain('aria-live="polite"');
+    expect(source).toContain('<h4 :id="`learning-schedule-${day.date}`"');
+    expect(source).toContain(':aria-current="day.isToday');
+    expect(source.match(/@open="openScheduleLesson\(lesson, \$event\)"/g)).toHaveLength(2);
+    expect(lesson).toContain('<li ');
+    expect(lesson).toContain('v-if="canOpen"');
+    expect(lesson).toContain('type="button"');
+    expect(lesson).toContain('lesson.timeRange');
+    expect(lesson).toContain('lesson.studentName');
+    expect(lesson).toContain(':aria-label=');
   });
 });
