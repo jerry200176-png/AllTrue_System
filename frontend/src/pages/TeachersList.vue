@@ -215,8 +215,8 @@
           <Button type="button" variant="outline" :class="teacherCardAction" :disabled="managementBlocked(teacher)" :aria-describedby="managementBlocked(teacher) ? `teacher-management-${teacher.id}` : undefined" @click="resetTeacherPassword(teacher)">重設密碼</Button>
           <Button v-if="teacher.status === 'pending'" type="button" :class="teacherCardAction" @click="approveTeacher(teacher)">核准</Button>
           <template v-for="cid in approvableCampusIds(teacher)" :key="'link-' + teacher.id + '-' + cid">
-            <Button v-if="teacher.status !== 'pending'" type="button" class="tpc-link-approve" :class="teacherCardAction" :disabled="loading || linkDecisionSaving" @click="decideCampusLink(teacher, cid, 'approve', $event)">核准加入{{ shortBranchName(cid) }}</Button>
-            <Button type="button" variant="outline" class="tpc-link-reject" :class="teacherCardAction" :disabled="loading || linkDecisionSaving" @click="decideCampusLink(teacher, cid, 'reject', $event)">拒絕加入{{ shortBranchName(cid) }}</Button>
+            <Button v-if="teacher.status !== 'pending'" type="button" class="tpc-link-approve" :class="teacherCardAction" :disabled="!teacherRosterReady || linkDecisionSaving" @click="decideCampusLink(teacher, cid, 'approve', $event)">核准加入{{ shortBranchName(cid) }}</Button>
+            <Button type="button" variant="outline" class="tpc-link-reject" :class="teacherCardAction" :disabled="!teacherRosterReady || linkDecisionSaving" @click="decideCampusLink(teacher, cid, 'reject', $event)">拒絕加入{{ shortBranchName(cid) }}</Button>
           </template>
           <Button type="button" variant="ghost" :class="teacherCardAction" @click="navigateToSchedule(teacher.id, 'course-mgmt')">課程</Button>
           <Button type="button" variant="ghost" :class="teacherCardAction" @click="navigateToSchedule(teacher.id, 'calendar')">日曆</Button>
@@ -620,6 +620,9 @@ const allBranchOptions = ref([]);
 const loading = ref(false);
 const teachersLoaded = ref(false);
 const teachersLoadError = ref('');
+const confirmedTeacherCampus = ref(null);
+const teacherRosterReady = computed(() => teachersLoaded.value && !loading.value && !teachersLoadError.value
+  && confirmedTeacherCampus.value === props.branchId);
 const showAddModal = ref(false);
 const formSaving = ref(false);
 const formSubjectSelectionChanged = ref(false);
@@ -1176,12 +1179,13 @@ function debouncedLoad() {
 
 const loadTeachers = async () => {
   const requestId = ++loadRequestId;
+  const branch = props.branchId;
   loading.value = true;
   teachersLoadError.value = '';
   try {
     const params = new URLSearchParams();
     params.set('per_page', 'all');
-    if (props.branchId != null) params.set('branch_id', String(props.branchId));
+    if (branch != null) params.set('branch_id', String(branch));
     if (searchQ.value.trim()) params.set('q', searchQ.value.trim());
     const headers = await getAuthHeaders();
     const res = await fetch(`${API_BASE}/teachers?${params}`, { headers });
@@ -1193,8 +1197,9 @@ const loadTeachers = async () => {
       }
       return;
     }
-    if (!isCurrentListRequest(requestId, loadRequestId)) return;
+    if (!isCurrentListRequest(requestId, loadRequestId) || branch !== props.branchId) return;
     teachers.value = list;
+    confirmedTeacherCampus.value = branch;
     teachersLoaded.value = true;
     loadRanks(list.map((t) => t.id).filter((id) => id != null));
   } catch (err) {
@@ -1390,7 +1395,7 @@ const linkDecisionText = computed(() => {
 });
 
 function decideCampusLink(teacher, campusId, action, event) {
-  if (loading.value || linkDecisionSaving.value) return;
+  if (!teacherRosterReady.value || linkDecisionSaving.value) return;
   teacherFormTrigger.value = event.currentTarget;
   linkDecisionError.value = '';
   linkDecision.value = { teacher, campusId, action, viewingCampus: props.branchId };
@@ -1402,7 +1407,7 @@ function closeLinkDecision() {
 
 async function submitLinkDecision() {
   const d = linkDecision.value;
-  if (!d || linkDecisionSaving.value || d.viewingCampus !== props.branchId) return;
+  if (!d || !teacherRosterReady.value || linkDecisionSaving.value || d.viewingCampus !== props.branchId) return;
   const sameCampus = () => linkReviewMounted && d.viewingCampus === props.branchId;
   const stillOpen = () => sameCampus() && linkDecision.value === d;
   const verb = d.action === 'approve' ? '核准' : '拒絕';
@@ -1410,7 +1415,7 @@ async function submitLinkDecision() {
   linkDecisionError.value = '';
   try {
     const headers = await getAuthHeaders();
-    if (!stillOpen()) return;
+    if (!stillOpen() || !teacherRosterReady.value) return;
     const res = await fetch(`${API_BASE}/profiles/${d.teacher.id}/campus-links/${d.campusId}/${d.action}`, { method: 'POST', headers });
     const j = await res.json().catch(() => ({}));
     if (!res.ok) {
@@ -1827,6 +1832,12 @@ const submitForm = async () => {
 };
 
 watch(() => props.branchId, () => {
+  teachers.value = [];
+  teachersLoaded.value = false;
+  confirmedTeacherCampus.value = null;
+  teacherRanks.value = {};
+  rankRequestId += 1;
+  selectedTeacherIds.value = [];
   if (linkDecision.value) {
     teacherFormTrigger.value = null;
     linkDecision.value = null;
@@ -1837,7 +1848,7 @@ watch(() => props.branchId, () => {
   }
   if (!showBulkModal.value) bulkDefaultBranchId.value = fallbackBranch;
   loadTeachers();
-});
+}, { flush: 'sync' });
 onMounted(() => {
   loadAllBranchOptions();
   loadTeachers();

@@ -579,6 +579,7 @@ test('invalidates campus review on a directory switch and keeps a pending result
   const reads = [];
   const release = Promise.withResolvers();
   let decided = false;
+  let failSecondCampus = true;
   const teacher = {
     id: 501, username: '測試老師', account: 'synthetic.teacher', status: 'active', branch_id: 2, branch_ids: [1, 2],
   };
@@ -598,6 +599,9 @@ test('invalidates campus review on a directory switch and keeps a pending result
     if (url.pathname.endsWith('/teachers')) {
       const branch = Number(url.searchParams.get('branch_id'));
       reads.push(branch);
+      if (branch === 2 && failSecondCampus) {
+        return route.fulfill({ status: 503, json: { message: '合成分校名單載入失敗' } });
+      }
       const pending = branch === 1 && decided ? [] : [branch];
       return route.fulfill({ json: [{ ...teacher, pending_branch_ids: pending, approvable_branch_ids: pending }] });
     }
@@ -613,6 +617,11 @@ test('invalidates campus review on a directory switch and keeps a pending result
   await expect(dialog).toBeVisible();
   await changeCampus(2);
   await expect(dialog).toHaveCount(0);
+  await expect(page.getByText('合成分校名單載入失敗', { exact: true })).toBeVisible();
+  await expect(oldCampusAction).toHaveCount(0);
+  expect(writes).toEqual([]);
+  failSecondCampus = false;
+  await page.getByRole('button', { name: '重試', exact: true }).click();
   await expect(newCampusAction).toBeEnabled();
   expect(writes).toEqual([]);
 
@@ -630,7 +639,7 @@ test('invalidates campus review on a directory switch and keeps a pending result
   }
   await expect(newCampusAction).toBeEnabled();
   expect(writes).toEqual([['POST', '/api/v1/profiles/501/campus-links/1/reject']]);
-  expect(reads).toEqual([1, 2, 1, 2]);
+  expect(reads).toEqual([1, 2, 2, 1, 2]);
 });
 
 test('keeps existing subject and level assignments through a directory outage', async ({ page }) => {
