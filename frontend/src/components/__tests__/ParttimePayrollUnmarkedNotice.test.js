@@ -32,8 +32,8 @@ describe('ParttimePayrollPage unmarked lessons notice', () => {
     expect(notice.text()).toContain('14:00–16:00　王小明・數學');
     expect(notice.text()).not.toContain('堂次 #');
     expect(w.find('[data-testid="payroll-anomaly-panel"]').exists()).toBe(false);
-    const lock = w.findAll('button').find(button => button.text() === '鎖帳');
-    expect(lock).toBeDefined();
-    expect(lock.attributes('disabled')).toBeUndefined();
+    const lockButtons = w.get('[data-guide="payroll-status"]').findAll('button').filter(button => button.text() === '鎖帳');
+    expect(lockButtons).toHaveLength(1);
+    expect(lockButtons[0].attributes('disabled')).toBeUndefined();
   });
 });
