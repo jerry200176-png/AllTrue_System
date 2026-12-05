@@ -1,9 +1,9 @@
 <template>
-  <div class="bugs-page">
+  <main class="bugs-page" :class="cn(pageShell, 'tw:gap-0')">
     <PageHeader
       :title="pageTitle"
       :context="pageDesc"
-      class="tw:mx-4 tw:mb-3"
+      class="tw:mb-3"
       data-guide="bugs-header"
     />
 
@@ -126,7 +126,12 @@
       >
       <!-- Quick filter buttons（意見與建議；篩選狀態而非頁面分頁） -->
       <div class="card quick-filter-card" data-guide="bugs-quick-filter">
-        <div class="tw:grid tw:grid-cols-2 tw:gap-2 tw:sm:flex tw:sm:flex-wrap" role="group" aria-label="意見與建議狀態篩選">
+        <div
+          class="tw:grid tw:grid-cols-2 tw:gap-2 tw:sm:flex tw:sm:flex-wrap"
+          :class="{ 'tw:min-[375px]:grid-cols-4': isSuperAdmin }"
+          role="group"
+          aria-label="意見與建議狀態篩選"
+        >
           <Button
             v-for="[value, label] in quickFilters"
             :key="value"
@@ -270,7 +275,7 @@
         v-if="!isSuperAdmin || pageTab === 'bugs'"
         ref="listCardRef"
         :class="surface.card"
-        class="tw:mx-4 tw:mb-4 tw:scroll-mt-24 tw:p-4 tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50"
+        class="tw:mb-4 tw:scroll-mt-24 tw:p-4 tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50"
         aria-label="回報列表"
         data-guide="bugs-list"
         tabindex="-1"
@@ -632,7 +637,7 @@
       </transition>
       </div>
     </template>
-  </div>
+  </main>
 </template>
 
 <script setup>
@@ -649,7 +654,8 @@ import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { Skeleton } from '../components/ui/skeleton';
 import { Textarea } from '../components/ui/textarea';
-import { CollapsibleGroup, PageHeader, StatusBadge, control, surface } from '../components/ui/page';
+import { CollapsibleGroup, PageHeader, StatusBadge, control, pageShell, surface } from '../components/ui/page';
+import { cn } from '../lib/utils';
 import {
   fetchBugReports, fetchBugDetail, addBugComment,
   updateBugStatus, updateBugCommentVisibility, reporterVerifyBug,
@@ -1246,7 +1252,6 @@ function formatDate(iso) {
 </script>
 
 <style scoped>
-.bugs-page { padding-bottom: 24px; }
 .bugs-page :deep(.at-btn) { min-height: 44px; }
 .bugs-page button,
 .bugs-page select,
@@ -1255,7 +1260,7 @@ function formatDate(iso) {
 
 /* ═══ 頁面 Tab Bar（Bug 回報 / 家長回饋）═══ */
 .bugs-page-tabs {
-  display: flex; gap: var(--ds-space-2); margin: 0 16px 12px;
+  display: flex; gap: var(--ds-space-2); margin-bottom: 12px;
 }
 .bugs-page-tab {
   flex: 1; min-width: 0; font-size: var(--ds-font-size-md);
@@ -1314,7 +1319,7 @@ function formatDate(iso) {
   padding: 6px 14px; cursor: pointer; font-size: 1em;
 }
 .pf-page-btn:disabled { opacity: .4; cursor: not-allowed; }
-.card { background: var(--card-bg); border-radius: var(--radius); box-shadow: var(--shadow); margin: 0 16px 16px; padding: 16px; }
+.card { background: var(--card-bg); border-radius: var(--radius); box-shadow: var(--shadow); margin-bottom: 16px; padding: 16px; }
 .empty-card { text-align: center; padding: 32px; }
 
 /* Quick filter tabs */

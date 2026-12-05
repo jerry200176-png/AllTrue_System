@@ -184,10 +184,17 @@ test.describe('Bug reports clarity browser verification', () => {
       });
       await installMock(page);
       await page.goto('/pilot-mount.html?page=app&app_page=bugs&role=teacher&mode=long');
-      const header = page.locator('[data-guide="bugs-header"]');
-      const heading = header.getByRole('heading', { name: '我的意見與建議', exact: true });
+      const main = page.getByRole('main');
+      await expect(main).toHaveCount(1);
+      const header = main.locator('[data-guide="bugs-header"]');
+      const heading = header.getByRole('heading', { level: 2, name: '我的意見與建議', exact: true });
       await expect(heading).toHaveCSS('font-size', '34px');
+      const shellBounds = await page.locator('.main-content').boundingBox();
+      const headingBounds = await heading.boundingBox();
+      expect(headingBounds.x - shellBounds.x).toBeCloseTo(16, 0);
       const filters = page.getByRole('group', { name: '意見與建議狀態篩選' });
+      const filterCardBounds = await main.locator('[data-guide="bugs-quick-filter"]').boundingBox();
+      expect(filterCardBounds.x).toBeCloseTo(headingBounds.x, 0);
       const buttons = filters.getByRole('button');
       await expect(buttons).toHaveCount(5);
       const pending = filters.getByRole('button', { name: '處理中', exact: true });
@@ -201,6 +208,44 @@ test.describe('Bug reports clarity browser verification', () => {
       await expect(pending).toHaveAttribute('aria-pressed', 'true');
       await expect(pending).toBeFocused();
       await expect(page.locator('.bug-item')).toContainText('很長的意見與建議標題');
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
+    });
+
+    test(`administrator report filters leave room for the first report on ${model}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await page.addInitScript(() => {
+        localStorage.setItem('alltrue_text_size', 'large');
+        sessionStorage.setItem('alltrue_brand_intro_seen_token', 'e2e-foundation-token');
+        Object.defineProperty(navigator, 'standalone', { value: true });
+      });
+      await page.route('**/api/v1/**', route => {
+        const request = route.request();
+        const endpoint = new URL(request.url()).pathname;
+        if (request.method() !== 'GET') return route.abort();
+        if (endpoint.endsWith('/me')) return route.fulfill({ json: { id: 9001, role: 'super_admin', name: '測試超級管理員', campuses: [1] } });
+        if (endpoint.endsWith('/me/pin/status')) return route.fulfill({ json: { verified: true, pin_set: true } });
+        if (endpoint.endsWith('/branches') || endpoint.endsWith('/campuses')) {
+          return route.fulfill({ json: [{ id: 1, name: '內湖分校', code: 'neihu' }] });
+        }
+        return route.fulfill({ json: { data: [] } });
+      });
+      await installMock(page);
+      await page.goto('/pilot-mount.html?page=app&app_page=bugs&role=super_admin');
+      const main = page.getByRole('main');
+      await expect(main).toHaveCount(1);
+      const filters = main.getByRole('group', { name: '意見與建議狀態篩選' });
+      await expect(filters.getByRole('button')).toHaveCount(4);
+      const positions = await filters.getByRole('button').evaluateAll(nodes =>
+        nodes.map(node => node.getBoundingClientRect().toJSON()));
+      expect(new Set(positions.map(box => box.top)).size).toBe(1);
+      expect(positions.every(box => box.width >= 44 && box.height >= 44 && box.left >= 0 && box.right <= width)).toBe(true);
+      const firstState = page.locator('.bug-item').first().getByText('處理中', { exact: true });
+      const bottomNav = page.locator('.mobile-bottom-nav').first();
+      await expect(firstState).toBeVisible();
+      await expect(bottomNav).toBeVisible();
+      const stateBounds = await firstState.boundingBox();
+      const navBounds = await bottomNav.boundingBox();
+      expect(stateBounds.y + stateBounds.height).toBeLessThan(navBounds.y);
       expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
     });
 
