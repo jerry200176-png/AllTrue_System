@@ -407,14 +407,14 @@ test.describe('Part-time payroll clarity browser verification', () => {
       await mayRequest;
       await month.fill('2026-06');
       await row.click();
-      await expect(detail.getByText('六月學生', { exact: true })).toBeVisible();
+      await expect(detail.getByRole('heading', { name: '六月學生', exact: true })).toBeVisible();
       const mayResponse = page.waitForResponse(response => isMaySession(new URL(response.url())));
       releaseMay();
       await mayResponse;
       await page.waitForLoadState('networkidle');
       await expect(month).toHaveValue('2026-06');
-      await expect(detail.getByText('六月學生', { exact: true })).toBeVisible();
-      await expect(detail.getByText('五月學生', { exact: true })).toHaveCount(0);
+      await expect(detail.getByRole('heading', { name: '六月學生', exact: true })).toBeVisible();
+      await expect(detail.getByRole('heading', { name: '五月學生', exact: true })).toHaveCount(0);
       await expect(detail.getByText('NT$ 6,600', { exact: true })).toBeVisible();
       await expect(detail.getByText('1 / 3', { exact: true })).toBeVisible();
     });
