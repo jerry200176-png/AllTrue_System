@@ -411,10 +411,12 @@ for (const { width, height } of [{ width: 390, height: 844 }, { width: 402, heig
         unexpectedWrites.push(endpoint);
         return route.fulfill({ status: 405, json: {} });
       }
-      if (endpoint.endsWith('/branches')) return route.fulfill({ json: [{ id: 1, name: '內湖分校' }] });
+      if (endpoint.endsWith('/branches')) {
+        return route.fulfill({ json: [{ id: 1, name: '內湖分校' }, { id: 2, name: '大安分校' }] });
+      }
       return route.fulfill({ json: { data: [] } });
     });
-    await page.goto('/pilot-mount.html?page=teachers');
+    await page.goto('/pilot-mount.html?page=teachers&mode=switch-branch');
     const trigger = page.getByRole('button', { name: '批次新增老師' });
     await trigger.click();
     const dialog = page.getByRole('dialog', { name: '批次新增老師' });
@@ -423,6 +425,16 @@ for (const { width, height } of [{ width: 390, height: 844 }, { width: 402, heig
     const preview = dialog.getByRole('list', { name: '批次新增預覽' });
     await expect(preview.getByText(goodAccount)).toBeVisible();
     await expect(preview.getByText(failedAccount)).toBeVisible();
+    const defaultCampus = dialog.getByLabel('預設主分校');
+    await expect(defaultCampus).toHaveValue('1');
+    const switched = page.waitForRequest(request => {
+      const url = new URL(request.url());
+      return url.pathname.endsWith('/teachers') && url.searchParams.get('branch_id') === '2';
+    });
+    await page.evaluate(() => window.__setTeacherDirectoryBranch(2));
+    await switched;
+    await expect(defaultCampus).toHaveValue('1');
+    await expect(preview.getByText('內湖分校', { exact: true })).toHaveCount(2);
 
     await page.setViewportSize({ width, height: 560 });
     const submit = dialog.getByRole('button', { name: '送出批次建立' });
@@ -454,12 +466,16 @@ for (const { width, height } of [{ width: 390, height: 844 }, { width: 402, heig
     await expect(dialog).toHaveCount(0);
     await expect(trigger).toBeFocused();
     expect(submitted).toHaveLength(1);
-    expect(submitted[0]).toMatchObject({ default_branch_id: 1, teachers: [{ account: goodAccount }, { account: failedAccount }] });
+    expect(submitted[0]).toMatchObject({
+      default_branch_id: 1,
+      teachers: [{ account: goodAccount, branch_id: 1 }, { account: failedAccount, branch_id: 1 }],
+    });
     expect(unexpectedWrites).toEqual([]);
 
     await page.setViewportSize({ width: 1536, height: 784 });
     await trigger.click();
     await expect(dialog).toHaveCSS('max-width', '920px');
+    await expect(defaultCampus).toHaveValue('2');
     await close.click();
   });
 }
