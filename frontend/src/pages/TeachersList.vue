@@ -1396,8 +1396,9 @@ const approveTeacher = async (teacher) => {
   } catch {
     if (stillViewingCampus()) alert('核准失敗，請稍後再試');
   } finally {
+    const previousListRequest = loadRequestId;
     if (resolvedLinks.length) campusLinkResults.value = resolvedLinks;
-    if (approved && stillViewingCampus() && !loading.value) void loadTeachers();
+    if (approved && stillViewingCampus() && previousListRequest === loadRequestId) void loadTeachers();
     if (approved || resolvedLinks.length) window.dispatchEvent(new CustomEvent('alltrue-refresh-badges'));
     keys.forEach(key => pendingCampusLinks.delete(key));
   }

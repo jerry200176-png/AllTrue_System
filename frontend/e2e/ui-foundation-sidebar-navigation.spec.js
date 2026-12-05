@@ -693,6 +693,55 @@ test('keeps an in-flight campus review locked after leaving and returning to tea
   expect(submissions).toEqual([['POST', '/api/v1/profiles/501/campus-links/1/reject']]);
 });
 
+test('refreshes an approved teacher account while an older campus directory search is pending', async ({ page }) => {
+  await page.setViewportSize({ width: 402, height: 874 });
+  const approval = Promise.withResolvers();
+  const oldSearch = Promise.withResolvers();
+  let approved = false;
+  const listReads = [];
+  const teacher = { id: 501, username: '合成老師', account: 'synthetic.teacher', branch_id: 1 };
+  await page.route('**/api/v1/**', async route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (request.method() === 'PUT' && url.pathname.endsWith('/profiles/501')) {
+      await approval.promise;
+      approved = true;
+      return route.fulfill({ json: { ...teacher, status: 'active' } });
+    }
+    if (url.pathname.endsWith('/teachers')) {
+      const query = url.searchParams.get('q');
+      listReads.push(query);
+      const status = approved ? 'active' : 'pending';
+      if (query && !approved) await oldSearch.promise;
+      return route.fulfill({ json: [{ ...teacher, status }], headers: { 'x-synthetic-teacher-status': status } });
+    }
+    return route.fulfill({ json: [] });
+  });
+  await page.goto('/pilot-mount.html?page=teachers');
+  const name = page.getByRole('heading', { name: '合成老師' });
+  const pending = page.getByRole('tab', { name: /待審核/ });
+  await pending.click();
+  page.once('dialog', dialog => dialog.accept());
+  const put = page.waitForRequest(request => request.method() === 'PUT' && request.url().endsWith('/profiles/501'));
+  const staleSearch = page.waitForResponse(response => response.url().includes('&q=')
+    && response.headers()['x-synthetic-teacher-status'] === 'pending');
+  try {
+    await page.getByRole('button', { name: '核准', exact: true }).click();
+    await put;
+    await page.getByRole('searchbox', { name: '搜尋（姓名／電話）' }).fill('合成老師');
+    await expect.poll(() => listReads).toEqual([null, '合成老師']);
+    approval.resolve();
+    await expect.poll(() => listReads).toEqual([null, '合成老師', '合成老師']);
+    await expect(name).toBeVisible();
+  } finally {
+    approval.resolve();
+    oldSearch.resolve();
+  }
+  await staleSearch;
+  await pending.click();
+  await expect(name).toHaveCount(0);
+});
+
 test('keeps existing subject and level assignments through a directory outage', async ({ page }) => {
   await page.setViewportSize({ width: 402, height: 874 });
   let catalogAvailable = false;
