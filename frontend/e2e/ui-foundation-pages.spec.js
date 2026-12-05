@@ -2395,7 +2395,10 @@ for (const vp of [{ width: 375, height: 812 }, { width: 390, height: 844 }, { wi
 
     await expect(root.locator('main, [role="main"]')).toHaveCount(0);
     await expect(root.locator('[data-guide="classroom-header"]')).toBeVisible();
-    await expect(root.locator('[data-guide="classroom-table"]')).toHaveCount(1);
+    const guideList = root.locator('[data-guide="classroom-table"]');
+    await expect(guideList).toHaveCount(1);
+    await expect(guideList).toBeVisible();
+    await expect(guideList.locator(phone ? '.room-mobile-list' : '.room-table')).toBeVisible();
     const m = await page.evaluate(() => {
       const root = document.querySelector('[data-testid="classroom-page"]');
       const h2 = root.querySelector('h2');
@@ -2424,7 +2427,7 @@ for (const vp of [{ width: 375, height: 812 }, { width: 390, height: 844 }, { wi
       expect(m.thSize).toBeGreaterThanOrEqual(15);
       expect(m.thTransform).toBe('none');
       // The table fits its card: no sideways scroll inside it at 1280.
-      const fit = await root.locator('[data-guide="classroom-table"]').evaluate((el) => [el.scrollWidth, el.clientWidth]);
+      const fit = await guideList.locator('[data-slot="table-container"]').evaluate((el) => [el.scrollWidth, el.clientWidth]);
       expect(fit[0]).toBeLessThanOrEqual(fit[1]);
     }
     fs.mkdirSync(outDir, { recursive: true });

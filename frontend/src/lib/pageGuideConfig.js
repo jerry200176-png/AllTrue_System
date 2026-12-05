@@ -258,7 +258,7 @@ const pageGuideConfig = {
       target: '[data-guide="classroom-table"]',
       icon: 'assignment',
       title: '教室列表',
-      description: '每間教室可直接點擊名稱或容量進行行內編輯，也可停用或永久刪除。刪除前請確認該教室無未來排課。',
+      description: '每間教室都有編輯、啟用或停用及刪除按鈕。刪除前請確認該教室無未來排課。',
       placement: 'top',
     },
   ],

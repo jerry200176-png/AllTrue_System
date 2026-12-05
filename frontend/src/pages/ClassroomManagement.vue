@@ -24,9 +24,9 @@
         <p class="tw:max-w-prose tw:px-5 tw:text-tpl-body tw:text-tpl-secondary">新增教室後，排課時就能直接選擇上課地點。</p>
         <Button variant="outline" :class="[control.row, 'tw:mt-2']" @click="openAdd">新增教室</Button>
       </div>
-      <template v-else>
+      <div v-else data-guide="classroom-table">
         <div class="room-table-wrap tw:hidden tw:md:block">
-          <Table :class="['room-table', dataTable.table]" data-guide="classroom-table">
+          <Table :class="['room-table', dataTable.table]">
             <TableCaption class="tw:sr-only">目前分校教室清單</TableCaption>
             <TableHeader>
               <TableRow class="tw:hover:bg-transparent">
@@ -77,7 +77,7 @@
             </div>
           </li>
         </ul>
-      </template>
+      </div>
     </SectionCard>
 
     <!-- Add / edit. The save button stays enabled, so each required field says why nothing was saved. -->
