@@ -388,129 +388,163 @@
       </DialogContent>
     </Dialog>
 
-    <div v-if="showBulkModal" class="modal-overlay">
-      <div
-        class="modal modal-wide"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="teachers-bulk-modal-title"
+    <Dialog :open="showBulkModal" @update:open="open => { if (!open && !bulkSubmitting) closeBulkModal(); }">
+      <DialogContent
+        :show-close-button="false"
+        class="teacher-editor tw:max-h-[calc(100dvh-2rem)] tw:grid-rows-[auto_minmax(0,1fr)_auto] tw:gap-0 tw:overflow-hidden tw:p-0 tw:sm:max-w-[calc(100%-2rem)] tw:lg:max-w-[920px]"
+        @interact-outside.prevent
+        @close-auto-focus="restoreTeacherFormTrigger"
       >
-        <h3 id="teachers-bulk-modal-title">批次新增老師</h3>
-        <p class="hint">貼上資料或 CSV（建議欄位：帳號、姓名、電話、主分校、可授科目、兼職分校、LINE、狀態）。未填主分校時，會用下方預設主分校。</p>
-
-        <div class="bulk-row">
-          <div class="form-group">
-            <label>預設主分校</label>
-            <select v-model="bulkDefaultBranchId">
-              <option v-for="b in formBranchOptions" :key="'bulk-default-'+b.id" :value="b.id">{{ b.name }}</option>
-            </select>
-          </div>
-          <div class="form-group">
-            <label>預設狀態</label>
-            <select v-model="bulkDefaultStatus">
-              <option value="active">在職</option>
-              <option value="pending">待審核</option>
-            </select>
-          </div>
-        </div>
-
-        <div class="form-group">
-          <label>批次資料</label>
-          <textarea
-            v-model="bulkInputText"
-            rows="10"
-            placeholder="帳號,姓名,電話,主分校,可授科目,兼職分校,LINE,狀態&#10;teacher001,王老師,0912345678,大安,數學|英文,板橋,line001,在職"
-          />
-          <div class="hint">可授科目可填科目名稱（國文／英文／數學…）或編號；兼職分校可用｜、逗號或分號分隔。</div>
-        </div>
-
-        <div v-if="bulkParseSummary.rowCount > 0" class="bulk-preview">
-          <div class="bulk-preview-title">預覽：{{ bulkParseSummary.rowCount }} 筆</div>
-          <table class="teacher-table compact">
-            <thead>
-              <tr>
-                <th>#</th>
-                <th>帳號</th>
-                <th>姓名</th>
-                <th>主分校</th>
-                <th>科目</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="item in bulkParseSummary.previewRows" :key="'bulk-preview-'+item.row">
-                <td>{{ item.row }}</td>
-                <td>{{ item.account || '—' }}</td>
-                <td>{{ item.name || '—' }}</td>
-                <td>{{ getBranchName(item.branch_id) }}</td>
-                <td>{{ item.subject_ids.length > 0 ? item.subject_ids.join(',') : '—' }}</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-
-        <div v-if="bulkParseSummary.errors.length > 0" class="form-error">
-          <div v-for="(msg, idx) in bulkParseSummary.errors.slice(0, 5)" :key="'bulk-parse-err-'+idx">{{ msg }}</div>
-        </div>
-
-        <div v-if="bulkError" class="form-error">{{ bulkError }}</div>
-
-        <div v-if="bulkResult" class="bulk-result">
-          <div class="bulk-result-header">
-            <strong>結果：{{ bulkResult.summary?.created || 0 }} 成功 / {{ bulkResult.summary?.failed || 0 }} 失敗</strong>
-            <div class="bulk-result-actions">
-              <button type="button" class="small" @click="copyBulkCredentials" :disabled="!bulkResult.created?.length">複製帳密</button>
-              <button type="button" class="small" @click="downloadBulkCredentialsCsv" :disabled="!bulkResult.created?.length">下載 CSV</button>
-              <button type="button" class="small ghost" @click="refillBulkWithFailedRows" :disabled="!bulkResult.failed?.length">僅保留失敗筆</button>
+        <DialogHeader class="tw:px-5 tw:pt-4 tw:pb-3">
+          <DialogTitle class="tw:text-tpl-unit">批次新增老師</DialogTitle>
+          <DialogDescription class="tw:text-tpl-caption">貼上資料或 CSV。帳號和姓名必填，主分校可在下方設定。</DialogDescription>
+        </DialogHeader>
+        <div class="tw:min-h-0 tw:min-w-0 tw:space-y-3 tw:overflow-y-auto tw:px-5 tw:pb-4">
+          <fieldset :disabled="bulkSubmitting" class="tw:m-0 tw:min-w-0 tw:border-0 tw:p-0">
+            <div class="bulk-row">
+              <div class="form-group">
+                <label for="teacher-bulk-campus">預設主分校</label>
+                <select id="teacher-bulk-campus" v-model="bulkDefaultBranchId">
+                  <option v-for="b in formBranchOptions" :key="'bulk-default-'+b.id" :value="b.id">{{ b.name }}</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label for="teacher-bulk-status">預設狀態</label>
+                <select id="teacher-bulk-status" v-model="bulkDefaultStatus">
+                  <option value="active">在職</option>
+                  <option value="pending">待審核</option>
+                </select>
+              </div>
             </div>
+
+            <div class="form-group">
+              <label for="teacher-bulk-input">批次資料</label>
+              <textarea
+                id="teacher-bulk-input"
+                v-model="bulkInputText"
+                rows="10"
+                class="tw:text-tpl-body"
+                aria-describedby="teacher-bulk-hint"
+                placeholder="帳號,姓名,電話,主分校,可授科目,兼職分校,LINE,狀態&#10;teacher001,王老師,0912345678,大安,數學|英文,板橋,line001,在職"
+              />
+              <div id="teacher-bulk-hint" class="hint">可填帳號、姓名、電話、主分校、可授科目、兼職分校、LINE 和狀態。科目可填名稱或編號，兼職分校可用｜、逗號或分號分隔。</div>
+            </div>
+          </fieldset>
+
+          <div v-if="bulkParseSummary.rowCount > 0" class="bulk-preview">
+            <div class="bulk-preview-title">預覽 {{ bulkParseSummary.rowCount }} 筆</div>
+            <ul role="list" aria-label="批次新增預覽" class="tw:m-0 tw:list-none tw:space-y-2 tw:p-0 tw:md:hidden">
+              <li v-for="item in bulkParseSummary.previewRows" :key="item.row" :class="bulkCard">
+                <p class="tw:font-semibold">第 {{ item.row }} 筆 · {{ item.name || '—' }}</p>
+                <dl :class="bulkFacts">
+                  <dt>帳號</dt><dd>{{ item.account || '—' }}</dd>
+                  <dt>主分校</dt><dd>{{ getBranchName(item.branch_id) }}</dd>
+                  <dt>科目</dt><dd>{{ item.subject_ids.length > 0 ? item.subject_ids.join(',') : '—' }}</dd>
+                </dl>
+              </li>
+            </ul>
+            <table class="teacher-table compact tw:hidden tw:md:table">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>帳號</th>
+                  <th>姓名</th>
+                  <th>主分校</th>
+                  <th>科目</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="item in bulkParseSummary.previewRows" :key="'bulk-preview-'+item.row">
+                  <td>{{ item.row }}</td>
+                  <td>{{ item.account || '—' }}</td>
+                  <td>{{ item.name || '—' }}</td>
+                  <td>{{ getBranchName(item.branch_id) }}</td>
+                  <td>{{ item.subject_ids.length > 0 ? item.subject_ids.join(',') : '—' }}</td>
+                </tr>
+              </tbody>
+            </table>
           </div>
 
-          <table v-if="bulkResult.created?.length" class="teacher-table compact">
-            <thead>
-              <tr>
-                <th>#</th>
-                <th>帳號</th>
-                <th>姓名</th>
-                <th>初始密碼</th>
-                <th>主分校</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="item in bulkResult.created" :key="'bulk-created-'+item.row">
-                <td>{{ item.row }}</td>
-                <td>{{ item.account }}</td>
-                <td>{{ item.name || '—' }}</td>
-                <td class="mono">{{ item.initial_password }}</td>
-                <td>{{ getBranchName(item.branch_id) }}</td>
-              </tr>
-            </tbody>
-          </table>
+          <Alert v-if="bulkParseSummary.errors.length > 0" tone="warning" class="tw:[overflow-wrap:anywhere]">
+            <div v-for="(msg, idx) in bulkParseSummary.errors.slice(0, 5)" :key="'bulk-parse-err-'+idx">{{ msg }}</div>
+          </Alert>
 
-          <table v-if="bulkResult.failed?.length" class="teacher-table compact">
-            <thead>
-              <tr>
-                <th>#</th>
-                <th>帳號</th>
-                <th>錯誤</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="item in bulkResult.failed" :key="'bulk-failed-'+item.row">
-                <td>{{ item.row }}</td>
-                <td>{{ item.account || '—' }}</td>
-                <td>{{ item.error || '建立失敗' }}</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
+          <Alert v-if="bulkError" tone="danger" class="tw:[overflow-wrap:anywhere]">{{ bulkError }}</Alert>
 
-        <div class="actions">
-          <button type="button" @click="closeBulkModal">關閉</button>
-          <button type="button" class="primary" @click="submitBulkTeachers" :disabled="bulkSubmitting">
-            {{ bulkSubmitting ? '送出中...' : '送出批次建立' }}
-          </button>
+          <div v-if="bulkResult" class="bulk-result">
+            <div class="bulk-result-header">
+              <strong>結果：{{ bulkResult.summary?.created || 0 }} 成功 / {{ bulkResult.summary?.failed || 0 }} 失敗</strong>
+              <div class="bulk-result-actions">
+                <Button type="button" variant="outline" :class="control.row" @click="copyBulkCredentials" :disabled="!bulkResult.created?.length">複製帳密</Button>
+                <Button type="button" variant="outline" :class="control.row" @click="downloadBulkCredentialsCsv" :disabled="!bulkResult.created?.length">下載 CSV</Button>
+                <Button type="button" variant="ghost" :class="control.row" @click="refillBulkWithFailedRows" :disabled="!bulkResult.failed?.length">僅保留失敗筆</Button>
+              </div>
+            </div>
+
+            <p v-if="bulkResult.created?.length" class="tw:my-2 tw:text-tpl-caption tw:text-tpl-secondary">請立即下載或複製初始密碼。</p>
+            <ul v-if="bulkResult.created?.length" role="list" aria-label="成功建立的老師" class="tw:my-2 tw:list-none tw:space-y-2 tw:p-0 tw:md:hidden">
+              <li v-for="item in bulkResult.created" :key="item.row" :class="bulkCard">
+                <p class="tw:font-semibold">第 {{ item.row }} 筆 · {{ item.name || '—' }}</p>
+                <dl :class="bulkFacts">
+                  <dt>帳號</dt><dd>{{ item.account }}</dd>
+                  <dt>初始密碼</dt><dd class="mono">{{ item.initial_password }}</dd>
+                  <dt>主分校</dt><dd>{{ getBranchName(item.branch_id) }}</dd>
+                </dl>
+              </li>
+            </ul>
+            <table v-if="bulkResult.created?.length" class="teacher-table compact tw:hidden tw:md:table">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>帳號</th>
+                  <th>姓名</th>
+                  <th>初始密碼</th>
+                  <th>主分校</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="item in bulkResult.created" :key="'bulk-created-'+item.row">
+                  <td>{{ item.row }}</td>
+                  <td>{{ item.account }}</td>
+                  <td>{{ item.name || '—' }}</td>
+                  <td class="mono">{{ item.initial_password }}</td>
+                  <td>{{ getBranchName(item.branch_id) }}</td>
+                </tr>
+              </tbody>
+            </table>
+
+            <ul v-if="bulkResult.failed?.length" role="list" aria-label="建立失敗的老師" class="tw:my-2 tw:list-none tw:space-y-2 tw:p-0 tw:md:hidden">
+              <li v-for="item in bulkResult.failed" :key="item.row" :class="bulkCard">
+                <p class="tw:font-semibold">第 {{ item.row }} 筆 · {{ item.account || '—' }}</p>
+                <p>{{ item.error || '建立失敗' }}</p>
+              </li>
+            </ul>
+            <table v-if="bulkResult.failed?.length" class="teacher-table compact tw:hidden tw:md:table">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>帳號</th>
+                  <th>錯誤</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="item in bulkResult.failed" :key="'bulk-failed-'+item.row">
+                  <td>{{ item.row }}</td>
+                  <td>{{ item.account || '—' }}</td>
+                  <td>{{ item.error || '建立失敗' }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
         </div>
-      </div>
-    </div>
+        <DialogFooter class="tw:flex-row tw:flex-wrap tw:justify-end tw:gap-2 tw:border-t tw:border-border tw:p-4">
+          <Button type="button" variant="outline" :class="control.row" :disabled="bulkSubmitting" @click="closeBulkModal">關閉</Button>
+          <Button type="button" :class="control.row" :disabled="bulkSubmitting" :aria-busy="bulkSubmitting" @click="submitBulkTeachers">
+            {{ bulkSubmitting ? '送出中…' : '送出批次建立' }}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
 
     <AtDialog
       :open="Boolean(linkDecision)"
@@ -555,6 +589,8 @@ import { useToast } from '../composables/useToast';
 const API_BASE = (import.meta.env.VITE_API_BASE || '/api') + '/v1';
 const toast = useToast();
 const directoryField = 'tw:block tw:min-h-11 tw:min-w-0 tw:w-full tw:rounded-md tw:border tw:border-input tw:bg-background tw:px-2.5 tw:text-tpl-body tw:font-normal tw:text-foreground tw:focus-visible:border-ring tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50';
+const bulkCard = 'tw:rounded-md tw:border tw:border-border tw:bg-background tw:p-3 tw:text-tpl-body tw:[overflow-wrap:anywhere]';
+const bulkFacts = 'tw:mt-1 tw:grid tw:grid-cols-[auto_minmax(0,1fr)] tw:gap-x-2 tw:gap-y-1 tw:text-tpl-caption';
 
 const props = defineProps({ branchId: [String, Number] });
 const emit = defineEmits(['navigate-to-schedule']);
@@ -1450,7 +1486,8 @@ async function deleteTeacher(teacher) {
   }
 }
 
-function openBulkModal() {
+function openBulkModal(event) {
+  teacherFormTrigger.value = event.currentTarget;
   showBulkModal.value = true;
   bulkError.value = '';
   bulkResult.value = null;
@@ -1529,13 +1566,15 @@ function refillBulkWithFailedRows() {
   if (!failedRows.length) return;
 
   const failedSet = new Set(failedRows);
-  const rows = (bulkLastSubmittedRows.value || []).filter((item) => failedSet.has(Number(item.row)));
+  // The API numbers submitted items from 1. Preview row numbers include CSV headers.
+  const rows = (bulkLastSubmittedRows.value || []).filter((_, index) => failedSet.has(index + 1));
   bulkInputText.value = rowsToBulkInput(rows);
   bulkResult.value = null;
   bulkError.value = '';
 }
 
 async function submitBulkTeachers() {
+  if (bulkSubmitting.value) return;
   bulkError.value = '';
   const parsed = bulkParseSummary.value;
   if (!parsed.rows.length) {
@@ -1548,11 +1587,11 @@ async function submitBulkTeachers() {
     if (!shouldContinue) return;
   }
 
-  const headers = await getAuthHeaders();
   const defaultBranchId = bulkDefaultBranchId.value || null;
   const defaultStatus = bulkDefaultStatus.value;
   bulkSubmitting.value = true;
   try {
+    const headers = await getAuthHeaders();
     const payload = {
       default_branch_id: defaultBranchId,
       teachers: parsed.rows.map((row) => ({
@@ -1604,7 +1643,6 @@ async function submitBulkTeachers() {
 
     if ((bulkResult.value.created?.length || 0) > 0) {
       await loadTeachers();
-      alert('批次建立完成。請立即下載或複製初始密碼。');
     }
   } catch (error) {
     bulkError.value = error?.message || '批次建立失敗，請稍後再試。';
@@ -2207,27 +2245,6 @@ button.small.danger {
     color: var(--ds-danger);
 }
 
-/* Modal styles reused */
-.modal-overlay {
-  position: fixed;
-  top: 0; left: 0; right: 0; bottom: 0;
-  background: rgba(0,0,0,0.5);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 100;
-}
-.modal {
-  background: var(--ds-canvas);
-  padding: 24px;
-  border-radius: 8px;
-  width: 450px;
-  max-height: 90vh;
-  overflow-y: auto;
-}
-.modal-wide {
-  width: min(920px, 94vw);
-}
 .form-group { margin-bottom: 16px; }
 .form-group label { display: block; margin-bottom: 4px; font-weight: bold; }
 .form-group input, .form-group select { width: 100%; padding: 8px; border: 1px solid var(--ds-hairline); border-radius: 4px; }
@@ -2345,7 +2362,6 @@ button.small.danger {
   width: 14px;
   color: var(--ds-primary-text);
 }
-.actions { display: flex; justify-content: flex-end; gap: 8px; }
 
 .form-error {
   background: var(--ds-danger-wash);
@@ -2440,13 +2456,14 @@ button.small.danger {
 }
 
 .bulk-preview-title {
-  font-size: 13px;
+  font-size: var(--tpl-text-caption);
   color: var(--ds-ink-mute);
   margin-bottom: 8px;
 }
 
 .bulk-result-header {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
   gap: 10px;
@@ -2456,7 +2473,8 @@ button.small.danger {
 .teacher-table.compact th,
 .teacher-table.compact td {
   padding: 8px;
-  font-size: 12px;
+  font-size: var(--tpl-text-caption);
+  overflow-wrap: anywhere;
 }
 
 .mono {

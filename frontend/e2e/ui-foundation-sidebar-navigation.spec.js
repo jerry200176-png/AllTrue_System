@@ -379,6 +379,77 @@ for (const { width, height } of [{ width: 390, height: 844 }, { width: 402, heig
     expect(profileUpdates[1]).toEqual(profileUpdates[0]);
     expect(mutations).toEqual([]);
   });
+
+  test(`keeps teacher bulk preview, results and actions readable in portrait @${width}`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
+    const goodAccount = 'synthetic.teacher.with.long.account';
+    const failedAccount = 'synthetic.teacher.second.long.account';
+    const failedMessage = '合成錯誤訊息用來檢查手機直向版面與較長的多行說明';
+    const submitted = [];
+    const unexpectedWrites = [];
+    await page.route('**/api/v1/**', route => {
+      const request = route.request();
+      const endpoint = new URL(request.url()).pathname;
+      if (request.method() === 'POST' && endpoint.endsWith('/profiles/bulk-teachers')) {
+        submitted.push(request.postDataJSON());
+        return route.fulfill({ json: {
+          summary: { created: 1, failed: 1 },
+          created: [{ row: 1, user_id: 501, account: goodAccount, name: '歐陽子晴', initial_password: 'SYNTHETIC-ONLY', branch_id: 1 }],
+          failed: [{ row: 2, account: failedAccount, name: '王育軒', error: failedMessage }],
+        } });
+      }
+      if (request.method() !== 'GET') {
+        unexpectedWrites.push(endpoint);
+        return route.fulfill({ status: 405, json: {} });
+      }
+      if (endpoint.endsWith('/branches')) return route.fulfill({ json: [{ id: 1, name: '內湖分校' }] });
+      return route.fulfill({ json: { data: [] } });
+    });
+    await page.goto('/pilot-mount.html?page=teachers');
+    const trigger = page.getByRole('button', { name: '批次新增老師' });
+    await trigger.click();
+    const dialog = page.getByRole('dialog', { name: '批次新增老師' });
+    const input = dialog.getByRole('textbox', { name: '批次資料' });
+    await input.fill(`帳號,姓名\n${goodAccount},歐陽子晴\n${failedAccount},王育軒`);
+    const preview = dialog.getByRole('list', { name: '批次新增預覽' });
+    await expect(preview.getByText(goodAccount)).toBeVisible();
+    await expect(preview.getByText(failedAccount)).toBeVisible();
+
+    await page.setViewportSize({ width, height: 560 });
+    const submit = dialog.getByRole('button', { name: '送出批次建立' });
+    const close = dialog.getByRole('button', { name: '關閉', exact: true });
+    await expect(submit).toBeInViewport();
+    await expect(close).toBeInViewport();
+    expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    await submit.click();
+    const created = dialog.getByRole('list', { name: '成功建立的老師' });
+    const failed = dialog.getByRole('list', { name: '建立失敗的老師' });
+    await expect(created.getByText(goodAccount)).toBeVisible();
+    await expect(created.getByText('初始密碼')).toBeVisible();
+    await expect(failed.getByText(failedMessage)).toBeVisible();
+    expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    await expect(close).toBeInViewport();
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      dialog.getByRole('button', { name: '下載 CSV' }).click(),
+    ]);
+    expect(download.suggestedFilename()).toMatch(/\.csv$/);
+    await dialog.getByRole('button', { name: '僅保留失敗筆' }).click();
+    await expect(input).toHaveValue(new RegExp(failedAccount));
+    expect(await input.inputValue()).not.toContain(goodAccount);
+    await close.click();
+    await expect(dialog).toHaveCount(0);
+    await expect(trigger).toBeFocused();
+    expect(submitted).toHaveLength(1);
+    expect(submitted[0]).toMatchObject({ default_branch_id: 1, teachers: [{ account: goodAccount }, { account: failedAccount }] });
+    expect(unexpectedWrites).toEqual([]);
+
+    await page.setViewportSize({ width: 1536, height: 784 });
+    await trigger.click();
+    await expect(dialog).toHaveCSS('max-width', '920px');
+    await close.click();
+  });
 }
 
 test('keeps existing subject and level assignments through a directory outage', async ({ page }) => {

@@ -61,6 +61,7 @@
 @source "./pages/TeacherEligibilityPage.vue";
 @source "./pages/SubjectUnitsTimelinePage.vue";
 @source "./pages/ParttimePayrollPage.vue";
+@source "./pages/TeachersList.vue";
 @source "./components/CurriculumTemplatesPanel.vue";
 @source "./components/ParentTelegramBind.vue";
 @source "./components/SchoolExamPeriodsPanel.vue";
