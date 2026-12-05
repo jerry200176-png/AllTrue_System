@@ -230,3 +230,63 @@ test('#2679 samples controls after finite expansion motion completes without rel
   await expectNoOverflowAndReachableControls(page);
   expect(await page.evaluate(() => window.__payrollFiniteMotion.playState)).toBe('finished');
 });
+
+for (const { width, height } of [{ width: 390, height: 844 }, { width: 402, height: 874 }]) {
+  test(`requires an effective date to save or restore teacher payroll rates @${width}`, async ({ page }) => {
+    await installMock(page);
+    await page.clock.setFixedTime(new Date('2026-09-15T05:00:00Z'));
+    await page.setViewportSize({ width, height });
+    const writes = [];
+    const confirmRequests = [];
+    page.on('dialog', async dialog => {
+      confirmRequests.push(dialog.type());
+      await dialog.accept();
+    });
+    await page.route('**/api/v1/finance/parttime-payroll/teacher-rules**', async route => {
+      const request = route.request();
+      if (request.method() === 'GET') {
+        return route.fulfill({ json: {
+          has_override: true, base_rates: { high: 700, junior: 600, elementary: 500, tutoring: 400 },
+          headcount_bonus: 50, history: [{ id: 5, effective_from: '2026-08-01', use_branch_default: false }],
+        } });
+      }
+      writes.push({ method: request.method(), ...request.postDataJSON() });
+      await route.fulfill({ json: { ok: true } });
+    });
+    await page.goto('/parttime-payroll-pilot-mount.html');
+    const openRates = async () => {
+      await page.locator('.teacher-row').click();
+      await page.getByRole('button', { name: /個別費率$/ }).click();
+    };
+    await openRates();
+    const modal = page.locator('.rules-modal');
+    const date = modal.getByLabel('生效日');
+    const save = modal.getByRole('button', { name: /儲存個別費率/ });
+    const restore = modal.getByRole('button', { name: /恢復分校預設/ });
+    await expect(date).toHaveValue('2026-09-01');
+    await date.fill('');
+    await expect(date).toHaveAttribute('aria-invalid', 'true');
+    await expect(date).toHaveAccessibleDescription(/請選擇有效的生效日/);
+    await expect(save).toBeDisabled();
+    await expect(restore).toBeDisabled();
+    await save.dispatchEvent('click');
+    await restore.dispatchEvent('click');
+    expect(confirmRequests).toEqual([]);
+    expect(writes).toEqual([]);
+    await expect(modal.getByText('2026-08-01', { exact: true })).toBeVisible();
+
+    await date.fill('2026-09-02');
+    await expect(date).not.toHaveAttribute('aria-invalid', 'true');
+    await save.click();
+    await expect(modal).toBeHidden();
+    await openRates();
+    await expect(date).toHaveValue('2026-09-01');
+    await restore.click();
+    await expect(modal).toBeHidden();
+    expect(confirmRequests).toEqual(['confirm']);
+    expect(writes).toEqual([
+      { method: 'PUT', branch_id: 1, teacher_id: 701, base_rates: { high: 700, junior: 600, elementary: 500, tutoring: 400 }, headcount_bonus: 50, effective_from: '2026-09-02' },
+      { method: 'DELETE', branch_id: 1, teacher_id: 701, effective_from: '2026-09-01' },
+    ]);
+  });
+}
