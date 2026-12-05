@@ -179,8 +179,8 @@ test.describe('Subject Units clarity browser verification', () => {
       const trend = page.locator('[data-guide="subject-units-trend"]');
       await expect(trend.getByRole('listitem')).toHaveCount(31);
       const summary = page.locator('[data-guide="subject-units-summary"]');
-      const details = page.locator('[data-guide="subject-units-table"]');
-      const visibleEntries = details.locator('.mobile-entry-card:visible');
+      const details = page.getByRole('region', { name: '日明細', exact: true });
+      const visibleEntries = details.getByRole('heading', { level: 5 });
       await expect(visibleEntries).toHaveCount(2);
       await expect(summary.getByText('1.13', { exact: true })).toBeVisible();
       const last = trend.getByRole('button', { name: /10\/31/ });
@@ -190,8 +190,9 @@ test.describe('Subject Units clarity browser verification', () => {
       await last.press('Enter');
       await expect(last).toHaveAttribute('aria-pressed', 'true');
       await expect(visibleEntries).toHaveCount(1);
-      await expect(visibleEntries.first()).toContainText('國小自然');
-      await expect(details.getByRole('group', { name: /^10\/31，/ })).toBeVisible();
+      await expect(visibleEntries.first()).toHaveText('國小自然');
+      await expect(details.getByRole('region', { name: '10/31 日明細', exact: true })).toBeVisible();
+      await expect(details.getByRole('region', { name: '10/01 日明細', exact: true })).toHaveCount(0);
       await expect(summary.getByText('1.13', { exact: true })).toBeVisible();
       expect(await trend.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
       const { violations } = await new AxeBuilder({ page }).include('[data-guide="subject-units-trend"]')
