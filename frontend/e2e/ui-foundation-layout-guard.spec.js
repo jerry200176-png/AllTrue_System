@@ -3,6 +3,7 @@ import { CLASSMATES, DAY_LABELS, TODAY, mockStudyWeekApi } from './fixtures/ui-f
 import { installApiMocks } from './fixtures/ui-foundation/apiMocks.js';
 import { mockLearningSchedule, scheduleStudent, scheduleSubject } from './fixtures/learningSchedule.js';
 import { TRUST_CENTER, TRUST_STUDENTS } from './fixtures/directorTrust.js';
+import { installSubjectUnitsMock } from './fixtures/subjectUnits.js';
 
 // Fixture-only: mounts pilot-mount.html on the fake-data Vite server, which the live site lacks.
 // UI Smoke (SMOKE_BASE_URL set) must skip it; the UI-foundation jobs run it.
@@ -583,6 +584,35 @@ const PAGES = [
       await expect(trust.getByText(decision.next_step, { exact: true })).toHaveCSS('font-size', body);
       await trust.getByText(decision.action_label, { exact: true }).click();
       expect(await trust.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
+    },
+  },
+  {
+    key: 'subject-units-contributions',
+    url: '/subject-units-pilot-mount.html?mode=normal',
+    names: ['王老師', '李老師'],
+    allNames: true,
+    rows: ['[data-guide="subject-units-contributions"] li'],
+    touch: ['[data-guide="subject-units-contributions"] button', '[data-guide="subject-units-header"] :is(button, input, select)'],
+    mock: installSubjectUnitsMock,
+    setup: async page => {
+      const section = page.locator('[data-guide="subject-units-contributions"]');
+      const header = page.locator('[data-guide="subject-units-header"]');
+      const size = await page.locator('html').getAttribute('data-text-size');
+      const body = { standard: '17px', medium: '18px', large: '19px' }[size];
+      const caption = { standard: '15px', medium: '16px', large: '17px' }[size];
+      await expect(header.getByLabel('起日')).toHaveCSS('font-size', body);
+      const summary = page.locator('[data-guide="subject-units-summary"]');
+      await expect(summary.getByText('完整區間核薪科目數', { exact: true })).toHaveCSS('font-size', caption);
+      for (const figure of ['1.13', '7.50', '1.50', '3']) await expect(summary.getByText(figure, { exact: true })).toBeVisible();
+      expect(await summary.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+      if (page.viewportSize().width < 768) {
+        await expect(section.getByRole('listitem')).toHaveCount(2);
+        await expect(section.getByRole('table')).toHaveCount(0);
+        const width = await section.getByRole('list').evaluate(list => list.scrollWidth - list.clientWidth);
+        expect(width).toBeLessThanOrEqual(1);
+      } else {
+        await expect(section.getByRole('table')).toBeVisible();
+      }
     },
   },
   {

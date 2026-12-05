@@ -1,0 +1,21 @@
+updates:
+  - id: staff-2026-12-05-subject-contributions-portrait
+    published_at: "2026-12-05"
+    audiences:
+      - director
+      - teacher
+    importance: digest
+    title: 手機直向可查看老師的科目數貢獻
+    summary: 科目數統計支援在手機直向查看每位老師的數值，長姓名可換行。
+    items:
+      - category: improved
+        text: 主任可在手機點選欄位排序，再點一次切換方向。
+      - category: improved
+        text: 手機可分開操作起日、迄日與分校，也可直接切換月份。
+      - category: improved
+        text: 科目數摘要與每日趨勢跟隨使用者字級，點選日期可查看當日明細。
+    source_refs:
+      - "changelog:2026-12-05:subject-contributions-portrait"
+      - "changelog:2026-12-05:subject-units-date-controls"
+      - "changelog:2026-12-05:subject-units-summary-portrait"
+      - "changelog:2026-12-05:subject-units-trend-portrait"

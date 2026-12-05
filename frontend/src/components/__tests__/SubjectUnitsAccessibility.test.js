@@ -49,7 +49,8 @@ describe('SubjectUnitsPage disclosure accessibility', () => {
     expect(source).toContain('每日核薪科目數（原始）');
     expect(source).toContain('不在明細或區間統計逐筆除以 8');
     expect(source).toContain('整月符合既有核薪規則的原始科目數合計 ÷ 8');
-    expect(source).toContain('<p class="eyebrow">每日變化</p>');
+    expect(source).toContain('data-guide="subject-units-trend"');
+    expect(source).toContain(':aria-pressed="focusedDate === day.date"');
     expect(source).toContain('<p class="eyebrow">日明細</p>');
     expect(source).toContain('data-guide="subject-units-contributions"');
     expect(source).toContain('teacherContributions');
@@ -65,10 +66,10 @@ describe('SubjectUnitsPage disclosure accessibility', () => {
 
   it('supports simple director-only single-column sorting for contribution metrics', () => {
     expect(source).toContain('showContributionSorting');
-    expect(source).toContain('data-sort-key="teacher"');
-    expect(source).toContain('data-sort-key="raw"');
-    expect(source).toContain('data-sort-key="payroll"');
-    expect(source).toContain('data-sort-key="proportion"');
+    expect(source).toContain(':data-sort-key="column.key"');
+    for (const key of ['teacher', 'raw', 'payroll', 'proportion']) {
+      expect(source).toContain(`{ key: '${key}', label:`);
+    }
     expect(source).toContain('sortedTeacherContributions');
     expect(source).toContain("if (!showContributionSorting.value) return;");
     expect(source).toContain("contributionSortDirection.value === 'asc' ? 'desc' : 'asc'");
