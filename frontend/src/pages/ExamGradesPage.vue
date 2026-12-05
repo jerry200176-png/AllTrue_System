@@ -394,6 +394,8 @@ const studentQuery = ref('');
 const filteredStudents = computed(() => filterExamStudents(students.value, studentQuery.value));
 const scoreError = ref('');
 const savingStudentId = ref(null);
+let scoreContextId = 0;
+let rosterRequestId = 0;
 // Typing during a save or reload would be wiped when the saved scores are loaded again, so the table takes no input meanwhile.
 const tableBusy = computed(() => studentsLoading.value || savingStudentId.value !== null);
 const draftScores = reactive({});
@@ -413,12 +415,25 @@ const scoreDirty = computed(() => Object.keys(draftScores).length > 0 || Object.
 function onScoreOpen(open) {
   if (open) return;
   if (scoreDirty.value) askDiscardScores.value = true;
-  else selected.value = null;
+  else closeScoreRound();
 }
 function discardScores() {
   askDiscardScores.value = false;
   Object.keys(draftScores).forEach((k) => delete draftScores[k]);
   Object.keys(draftComments).forEach((k) => delete draftComments[k]);
+  closeScoreRound();
+}
+function resetScoreContext() {
+  ++scoreContextId;
+  ++rosterRequestId;
+  studentQuery.value = '';
+  studentsLoading.value = false;
+  savingStudentId.value = null;
+  reasonFor.value = null;
+  historyRows.value = null;
+}
+function closeScoreRound() {
+  resetScoreContext();
   selected.value = null;
 }
 
@@ -603,7 +618,7 @@ async function openRound(round) {
   // A different round starts empty (skeleton). Reloading the same round after a save keeps the table on screen, so the search
   // box, the scroll position and focus stay where they were.
   if (String(selected.value?.id) !== String(round?.id)) {
-    studentQuery.value = '';
+    resetScoreContext();
     students.value = [];
     Object.keys(openComments).forEach((k) => delete openComments[k]);
     // Drafts belong to one round. A same-round reload after a row save keeps the other rows' unsaved drafts.
@@ -611,17 +626,20 @@ async function openRound(round) {
     Object.keys(draftComments).forEach((k) => delete draftComments[k]);
   }
   selected.value = round;
+  const requestId = ++rosterRequestId;
   studentsLoading.value = true;
   studentsError.value = '';
   scoreError.value = '';
   try {
     const res = await api(`/exam-rounds/${round.id}/students`);
+    if (requestId !== rosterRequestId) return;
     students.value = res.data || [];
   } catch (e) {
+    if (requestId !== rosterRequestId) return;
     studentsError.value = e.message || '載入失敗';
     students.value = [];
   } finally {
-    studentsLoading.value = false;
+    if (requestId === rosterRequestId) studentsLoading.value = false;
   }
 }
 
@@ -662,16 +680,20 @@ function subjectName(id) {
 }
 
 async function openHistory(row) {
+  const contextId = scoreContextId;
   scoreError.value = '';
   try {
-    historyRows.value = await loadScoreHistory(api, selected.value.id, row.student_id);
+    const history = await loadScoreHistory(api, selected.value.id, row.student_id);
+    if (contextId !== scoreContextId) return;
+    historyRows.value = history;
     historyName.value = row.student_name;
     await nextTick();
+    if (contextId !== scoreContextId) return;
     const h = document.getElementById('exam-history-title');
     h?.focus();
     h?.scrollIntoView?.({ block: 'nearest' });
   } catch (e) {
-    scoreError.value = examErrorMessage(e);
+    if (contextId === scoreContextId) scoreError.value = examErrorMessage(e);
   }
 }
 
@@ -732,6 +754,8 @@ function rowScores(row) {
 }
 
 async function submitScores(row, reason) {
+  const round = selected.value;
+  const contextId = scoreContextId;
   const { scores = [], error } = rowScores(row);
   if (error) {
     scoreError.value = error;
@@ -739,25 +763,21 @@ async function submitScores(row, reason) {
   }
   savingStudentId.value = row.student_id;
   try {
-    await saveScores(api, selected.value.id, scores, (reason || '').trim());
+    await saveScores(api, round.id, scores, (reason || '').trim());
+    if (contextId !== scoreContextId) return;
     reasonFor.value = null;
     const mine = `${row.student_id}:`;
     [draftScores, draftComments].forEach((d) => Object.keys(d).filter((k) => k.startsWith(mine)).forEach((k) => delete d[k]));
-    await openRound(selected.value);
+    await openRound(round);
   } catch (e) {
+    if (contextId !== scoreContextId) return;
     reasonFor.value = null;
     scoreError.value = examErrorMessage(e);
   } finally {
-    savingStudentId.value = null;
+    if (contextId === scoreContextId) savingStudentId.value = null;
   }
 }
 
-watch(selected, (round) => {
-  if (round) return;
-  studentQuery.value = '';
-  reasonFor.value = null;
-  historyRows.value = null;
-});
 watch(reasonFor, async (row) => {
   if (!row) return;
   await nextTick();

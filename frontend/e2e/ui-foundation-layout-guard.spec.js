@@ -1269,6 +1269,60 @@ test('exam grades dialog respects reduced motion in portrait @iphone-17e', async
   await expect(dialog).toBeHidden();
 });
 
+test('exam grades discards the previous round response before saving @iphone-17', async ({ page }) => {
+  const subject = { id: 1, name: '數學', max_score: 100 };
+  const rounds = [1, 2].map(id => ({
+    ...EXAM_ROUNDS[0], id, title: `合成段考 ${id}`, entry_deadline: '2030-12-05', subjects: [subject],
+  }));
+  const students = [1, 2].map(round => ({
+    student_id: 4000 + round, student_name: `合成學生 ${round}`,
+    filled_subject_count: 0, required_subject_count: 1, is_complete: false, scores: [],
+  }));
+  const firstRequested = Promise.withResolvers();
+  const finishFirst = Promise.withResolvers();
+  const writes = [];
+  await page.setViewportSize({ width: 402, height: 874 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.route('**/api/v1/**', async route => {
+    const request = route.request();
+    const { pathname } = new URL(request.url());
+    if (pathname === '/api/v1/exam-rounds') return json(route, { data: rounds });
+    if (pathname === '/api/v1/exam-rounds/1/students') {
+      firstRequested.resolve();
+      await finishFirst.promise;
+      return json(route, { data: [students[0]] });
+    }
+    if (pathname === '/api/v1/exam-rounds/2/students') return json(route, { data: [students[1]] });
+    if (request.method() === 'POST' && pathname === '/api/v1/exam-rounds/2/scores') {
+      writes.push(request.postDataJSON());
+      return json(route, {});
+    }
+    return json(route, { data: [] });
+  });
+
+  await page.goto('/pilot-mount.html?page=exam-grades');
+  const open = (round) => page.locator('.exam-round-card').filter({ hasText: round.title }).getByRole('button', { name: '登分', exact: true });
+  await open(rounds[0]).click();
+  await firstRequested.promise;
+  const dialog = page.getByRole('dialog');
+  try {
+    await dialog.locator('[data-slot="dialog-footer"]').getByRole('button', { name: '關閉', exact: true }).click();
+    await expect(dialog).toBeHidden();
+    await open(rounds[1]).click();
+    await expect(dialog.getByRole('rowheader', { name: /合成學生 2/ })).toBeVisible();
+    const stale = page.waitForResponse(response => response.url().endsWith('/exam-rounds/1/students'));
+    finishFirst.resolve();
+    await (await stale).finished();
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  } finally {
+    finishFirst.resolve();
+  }
+  await expect(dialog.getByRole('rowheader', { name: /合成學生 1/ })).toHaveCount(0);
+  await dialog.getByRole('spinbutton', { name: '合成學生 2 數學 分數', exact: true }).fill('85');
+  await dialog.getByRole('button', { name: '儲存 合成學生 2', exact: true }).click();
+  await expect.poll(() => writes).toEqual([{ scores: [{ student_id: 4002, exam_round_subject_id: 1, score: 85, is_absent: false }] }]);
+});
+
 for (const [name, width, height] of [['iphone-17e', 390, 844], ['iphone-17', 402, 874]]) {
   test(`exam grades saves the last subject in portrait @${name}`, async ({ page }) => {
     const studentName = 'Charlie Alexander International Schoolson';
