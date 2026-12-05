@@ -2609,7 +2609,7 @@ for (const vp of [{ width: 375, height: 812 }, { width: 390, height: 844 }, { wi
 
 // #4989 綁定健康度 inside the REAL app shell (mocked API, fake data): 16px phone gutter, one title line, 44px+ controls,
 // no sideways scroll, the director's own campus only, and nothing but reads.
-for (const vp of [{ width: 375, height: 812 }, { width: 390, height: 844 }, { width: 1280, height: 900 }]) {
+for (const vp of [{ width: 375, height: 812 }, { width: 390, height: 844 }, { width: 402, height: 874 }, { width: 1280, height: 900 }]) {
   test(`binding health in the app shell @${vp.width}`, async ({ page }) => {
     await page.setViewportSize({ width: vp.width, height: vp.height });
     const metrics = {
@@ -2653,8 +2653,8 @@ for (const vp of [{ width: 375, height: 812 }, { width: 390, height: 844 }, { wi
     expect(reads.length).toBeGreaterThanOrEqual(1);
     expect([...new Set(reads)]).toEqual(['?campus_id=1']);
 
-    // The page never had a main landmark; the migration adds none (the shell decides that).
-    await expect(root.locator('main, [role="main"]')).toHaveCount(0);
+    await expect(page.getByRole('main')).toHaveCount(1);
+    await expect(page.getByRole('main').getByTestId('binding-health-page')).toBeVisible();
     const m = await page.evaluate(() => {
       const root = document.querySelector('[data-testid="binding-health-page"]');
       const h2 = root.querySelector('h2');

@@ -1,3 +1,7 @@
+import { initTextSize } from '../../../src/composables/useTextSize.js';
+
+initTextSize();
+
 const [{ createApp, h }, styles, , module] = await Promise.all([
   import('vue'),
   import('../../../src/styles.css'),

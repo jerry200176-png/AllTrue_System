@@ -46,19 +46,41 @@ const normalData = {
   ],
 };
 
-async function installMock(page, requests = []) {
+// The current BindingService::metrics response, as opposed to the richer dashboard fixture.
+const operationalData = {
+  generated_at: '2026-12-05T17:47:00+08:00',
+  period_days: 7,
+  campus_id: null,
+  total_bindings: 156,
+  active_bindings: 151,
+  orphan_bindings: 5,
+  cross_campus_conflicts: 3,
+  attempts: { total: 5, successes: 3, failures: 1, noops: 1, success_rate: 0.75 },
+  health: { status: 'warning', alerts: ['5 orphan binding(s) detected'] },
+};
+
+async function installMock(page, requests = [], loadingResponse = Promise.resolve()) {
   await page.addInitScript(() => { window.__bindingHealthRetryAllowed = false; });
   await page.route('**/api/v1/**', async (route) => {
     const url = new URL(route.request().url());
     requests.push(`${route.request().method()} ${url.pathname}${url.search}`);
     if (url.pathname !== '/api/v1/bindings/metrics') return route.fulfill({ status: 404, contentType: 'application/json', body: '{}' });
     const mode = new URL(page.url()).searchParams.get('mode') || 'normal';
-    if (mode === 'loading') await new Promise((resolve) => setTimeout(resolve, 500));
+    if (mode === 'loading') await loadingResponse;
     if (mode === 'error' && !await page.evaluate(() => Boolean(window.__bindingHealthRetryAllowed))) {
       return route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ message: '綁定健康資料暫時無法載入' }) });
     }
     if (mode === 'empty') {
       return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({}) });
+    }
+    if (mode === 'operational' || mode === 'operational-zero') {
+      const data = mode === 'operational' ? operationalData : {
+        ...operationalData,
+        total_bindings: 0, active_bindings: 0, orphan_bindings: 0, cross_campus_conflicts: 0,
+        attempts: { total: 0, successes: 0, failures: 0, noops: 0, success_rate: null },
+        health: { status: 'healthy', alerts: [] },
+      };
+      return route.fulfill({ json: data });
     }
     const data = mode === 'long'
       ? {
@@ -102,12 +124,15 @@ test.describe('Binding health clarity browser verification', () => {
       expect(chart.x + chart.width).toBeLessThanOrEqual(viewport.width);
       await expect(page.getByRole('button', { name: '日', exact: true })).toHaveAttribute('aria-pressed', 'true');
       await expect(page.getByRole('button', { name: '週', exact: true })).toHaveAttribute('aria-pressed', 'false');
-      const controls = await page.locator('button, input, select, textarea').evaluateAll((nodes) => nodes.filter((node) => {
-        const rect = node.getBoundingClientRect();
-        const style = getComputedStyle(node);
-        return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden';
-      }).map((node) => ({ height: node.getBoundingClientRect().height })));
-      expect(controls.filter((control) => control.height < 44)).toEqual([]);
+      const controls = page.locator('button, input, select, textarea');
+      await expect.poll(() => controls.evaluateAll(nodes => {
+        const visible = nodes.flatMap(node => {
+          const { width, height } = node.getBoundingClientRect();
+          if (!width || !height || getComputedStyle(node).visibility === 'hidden') return [];
+          return [{ label: node.getAttribute('aria-label') || node.textContent?.trim() || node.tagName, height }];
+        });
+        return visible.length ? visible.filter(control => control.height < 44) : 'No visible controls';
+      })).toEqual([]);
       await assertNoPageOverflow(page);
       await page.screenshot({ path: path.join(outDir, `populated-${viewport.name}.png`), fullPage: true });
     }
@@ -115,9 +140,35 @@ test.describe('Binding health clarity browser verification', () => {
     expect(failedRequests).toEqual([]);
   });
 
+  for (const viewport of [{ width: 390, height: 844 }, { width: 402, height: 874 }]) {
+    test(`shows the current endpoint's real metrics in portrait @${viewport.width}`, async ({ page }) => {
+      const requests = [];
+      await installMock(page, requests);
+      await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
+      await page.setViewportSize(viewport);
+      await page.goto('/binding-health-pilot-mount.html?mode=operational');
+      const summary = page.getByRole('region', { name: '綁定摘要', exact: true });
+      await expect(summary.getByText('156', { exact: true })).toBeVisible();
+      await expect(summary.getByText('151', { exact: true })).toBeVisible();
+      await expect(summary.getByText('跨分校衝突', { exact: true })).toBeVisible();
+      const attempts = page.getByRole('region', { name: '近 7 天的綁定嘗試', exact: true });
+      await expect(attempts.getByText('75.0%', { exact: true })).toBeVisible();
+      await expect(page.getByTestId('binding-health-empty')).toBeHidden();
+      await assertNoPageOverflow(page);
+
+      await page.goto('/binding-health-pilot-mount.html?mode=operational-zero');
+      await expect(summary.getByText('0', { exact: true })).toHaveCount(4);
+      await expect(attempts.getByText('—', { exact: true })).toBeVisible();
+      await expect(page.getByTestId('binding-health-empty')).toBeHidden();
+      expect([...new Set(requests)]).toEqual(['GET /api/v1/bindings/metrics']);
+    });
+  }
+
   test('supports keyboard granularity toggles and clear empty/loading/error recovery states', async ({ page }) => {
     const requests = [];
-    await installMock(page, requests);
+    let releaseLoading;
+    const loadingResponse = new Promise((resolve) => { releaseLoading = resolve; });
+    await installMock(page, requests, loadingResponse);
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto('/binding-health-pilot-mount.html?mode=normal');
     const week = page.getByRole('button', { name: '週', exact: true });
@@ -127,9 +178,13 @@ test.describe('Binding health clarity browser verification', () => {
     await expect(week).toHaveAttribute('aria-pressed', 'true');
     await expect(page.getByRole('button', { name: '日', exact: true })).toHaveAttribute('aria-pressed', 'false');
 
-    await page.goto('/binding-health-pilot-mount.html?mode=loading');
-    await expect(page.getByTestId('binding-health-loading')).toBeVisible();
-    await expect(page.getByTestId('binding-health-loading')).toHaveAttribute('role', 'status');
+    try {
+      await page.goto('/binding-health-pilot-mount.html?mode=loading');
+      await expect(page.getByTestId('binding-health-loading')).toHaveAttribute('role', 'status');
+      await expect(page.getByTestId('binding-health-loading')).toBeVisible();
+    } finally {
+      releaseLoading();
+    }
     await expect(page.locator('.bhd-stats')).toBeVisible();
     await expect(page.getByRole('heading', { name: '綁定健康度', exact: true })).toBeVisible();
 
@@ -152,24 +207,54 @@ test.describe('Binding health clarity browser verification', () => {
     for (const [width, columns] of [[767, 1], [768, 1], [769, 2]]) {
       await page.setViewportSize({ width, height: 900 });
       await page.goto('/binding-health-pilot-mount.html?mode=normal');
-      await expect(page.locator('.bhd-grid')).toHaveCount(2);
-      const counts = await page.locator('.bhd-grid').evaluateAll((grids) => grids.map((g) => getComputedStyle(g).gridTemplateColumns.split(' ').length));
-      expect(counts).toEqual([columns, columns]);
+      const grids = page.locator('.bhd-grid');
+      await expect(grids).toHaveCount(2);
+      await expect.poll(() => grids.evaluateAll(elements =>
+        elements.map(grid => getComputedStyle(grid).gridTemplateColumns.split(' ').length),
+      )).toEqual([columns, columns]);
       await assertNoPageOverflow(page);
     }
   });
 
-  test('every 查看 has its own name and opens the student list on that student without a request', async ({ page }) => {
-    const requests = [];
-    await installMock(page, requests);
+  test('查看 opens the selected student in the app without writing any data', async ({ page }) => {
+    const campuses = [{ id: 1, name: '內湖分校', code: 'neihu' }];
+    const students = normalData.unbound_active.map((student) => ({
+      id: student.student_id, name: student.student_name, grade: 'J1', status: 'active', branch_id: 1,
+    }));
+    const metricScopes = [];
+    const studentScopes = [];
+    const writes = [];
+    await page.addInitScript(() => {
+      sessionStorage.setItem('alltrue_brand_intro_seen_token', 'e2e-foundation-token');
+      localStorage.setItem('alltrue_text_size', 'large');
+    });
+    await page.route('**/api/**', async (route) => {
+      const request = route.request();
+      const { pathname, searchParams } = new URL(request.url());
+      if (request.method() !== 'GET' && /\/(bindings|students|student-classes)(\/|$)/.test(pathname)) writes.push(pathname);
+      if (pathname === '/api/v1/me') return route.fulfill({ json: { id: 9001, role: 'director', name: '測試主任', campuses: [1], must_change_password: false, capabilities: [] } });
+      if (pathname === '/api/v1/branches' || pathname === '/api/v1/campuses') return route.fulfill({ json: campuses });
+      if (pathname === '/api/v1/me/pin/status') return route.fulfill({ json: { verified: true, pin_set: true } });
+      if (pathname === '/api/v1/bindings/metrics') {
+        metricScopes.push(searchParams.get('campus_id'));
+        return route.fulfill({ json: { ...normalData, unbound_active: normalData.unbound_active.map((student) => ({ ...student, campus_id: 1, campus_name: '內湖分校' })) } });
+      }
+      if (pathname === '/api/v1/students') return route.fulfill({ json: students });
+      if (pathname === '/api/v1/student-classes') studentScopes.push(searchParams.get('student_id'));
+      return route.fulfill({ json: [] });
+    });
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto('/binding-health-pilot-mount.html?mode=normal');
+    await page.goto('/pilot-mount.html?page=app&app_page=binding-health');
     await expect(page.getByRole('button', { name: '查看：測試學生甲', exact: true })).toBeVisible();
-    const before = requests.length;
     await page.getByRole('button', { name: '查看：測試學生丙', exact: true }).click();
-    await expect(page).toHaveURL(/#\/students$/);
-    expect(await page.evaluate(() => JSON.parse(sessionStorage.getItem('alltrue_binding_student_focus')))).toEqual({ studentId: 12, studentName: '測試學生丙' });
-    expect(requests).toHaveLength(before);
+    await expect(page).toHaveURL(/[?&]app_page=students(?:&|$)/);
+    await expect(page.getByRole('heading', { name: '學生管理', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: '收合課程：測試學生丙', exact: true })).toHaveAttribute('aria-expanded', 'true');
+    await expect(page.getByRole('button', { name: '展開課程：測試學生甲', exact: true })).toHaveAttribute('aria-expanded', 'false');
+    expect(metricScopes).toEqual(['1']);
+    await expect.poll(() => studentScopes).toContain('12');
+    expect(studentScopes).not.toContain('11');
+    expect(writes).toEqual([]);
   });
 
   test('keeps long Chinese content reachable on mobile', async ({ page }) => {
@@ -184,11 +269,14 @@ test.describe('Binding health clarity browser verification', () => {
 
 
 for (const viewport of [{ name: 'phone', width: 390, height: 844 }, { name: 'desktop', width: 1280, height: 900 }]) {
-  test(`binding health has no axe violations with data, by week, empty and in the error state @${viewport.name}`, async ({ page }) => {
+  test(`binding health has no axe violations with metrics, trends, empty and error states @${viewport.name}`, async ({ page }) => {
     await installMock(page);
     await page.setViewportSize({ width: viewport.width, height: viewport.height });
     const scan = async () => (await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze())
       .violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`);
+    await page.goto('/binding-health-pilot-mount.html?mode=operational');
+    await expect(page.getByRole('region', { name: '綁定摘要', exact: true })).toBeVisible();
+    expect(await scan()).toEqual([]);
     await page.goto('/binding-health-pilot-mount.html?mode=normal');
     await expect(page.locator('.bhd-stats')).toBeVisible();
     expect(await scan()).toEqual([]);
