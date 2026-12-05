@@ -1,6 +1,7 @@
 // @ts-check
 import { test, expect } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
+import path from 'node:path';
 import { installLineIntegrationMock, lineStatus } from './fixtures/lineIntegration.js';
 
 async function openInstalledSettings(page, textSize = 'standard') {
@@ -15,7 +16,9 @@ async function openInstalledSettings(page, textSize = 'standard') {
   const more = page.getByRole('dialog', { name: '更多功能', exact: true });
   await more.getByRole('searchbox', { name: '搜尋學生、老師、課程或功能' }).fill('家長 LINE 通知');
   await more.getByRole('button', { name: /家長 LINE 通知/ }).tap();
-  return page.getByTestId('line-integration');
+  const main = page.getByRole('main');
+  await expect(main).toHaveCount(1);
+  return main.getByTestId('line-integration');
 }
 
 const campusStatuses = {
@@ -25,10 +28,11 @@ const campusStatuses = {
 const campuses = Object.values(campusStatuses).map(({ campus_id, campus_name }) => ({ id: campus_id, name: campus_name }));
 const settingsPath = '**/api/v1/line/settings';
 const statusPath = '**/api/v1/line/status**';
+const evidenceDir = process.env.UI_FOUNDATION_SHOT_DIR;
 
 /** @param {import('@playwright/test').Locator} settings @param {string} fontSize */
 async function expectSettingsLayout(settings, fontSize) {
-  await expect(settings).toHaveRole('main');
+  await expect(settings).toBeVisible();
   await expect(settings.getByText('設定分校：測試分校')).toBeVisible();
   await expect(settings.getByText('頻道授權碼', { exact: true })).toHaveCSS('font-size', fontSize);
   await expect(settings.getByRole('checkbox', { name: /學生刷卡時/ })).toBeChecked();
@@ -40,14 +44,15 @@ async function expectSettingsLayout(settings, fontSize) {
 
 for (const [width, height] of [[375, 800], [1536, 784]]) {
   for (const [size, fontSize] of Object.entries({ standard: '17px', medium: '18px', large: '19px' })) {
-    test(`LINE settings controls stay readable @${width} ${size}`, async ({ page }) => {
+    test(`LINE settings controls stay readable @${width} ${size}`, async ({ page, browserName }) => {
       await installLineIntegrationMock(page);
       await page.setViewportSize({ width, height });
       await page.addInitScript(textSize => localStorage.setItem('alltrue_text_size', textSize), size);
       await page.goto('/pilot-mount.html?page=line-integration');
       await expect(page.locator('html')).toHaveAttribute('data-text-size', size);
       await expect(page.getByRole('main')).toHaveCount(1);
-      await expectSettingsLayout(page.getByTestId('line-integration'), fontSize);
+      await expectSettingsLayout(page.getByRole('main').getByTestId('line-integration'), fontSize);
+      if (evidenceDir) await page.screenshot({ path: path.join(evidenceDir, 'line-integration', `${browserName}-${width}-${size}.png`) });
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 1);
     });
   }
@@ -110,12 +115,11 @@ test.describe('LINE settings in the installed app', () => {
 
   for (const { width, height } of [{ width: 390, height: 844 }, { width: 402, height: 874 }]) {
     for (const textSize of ['standard', 'medium', 'large']) {
-      test(`reads and toggles LINE settings by touch @${width} ${textSize}`, async ({ page }) => {
+      test(`reads and toggles LINE settings by touch @${width} ${textSize}`, async ({ page, browserName }) => {
         const notifyBodies = [];
         await installLineIntegrationMock(page, { notifyBodies });
         await page.setViewportSize({ width, height });
         const settings = await openInstalledSettings(page, textSize);
-        await expect(page.getByRole('main')).toHaveCount(1);
         await expectSettingsLayout(settings, { standard: '17px', medium: '18px', large: '19px' }[textSize]);
         const boundCount = settings.getByText('123 位', { exact: true });
         await expect(boundCount).toBeVisible();
@@ -131,6 +135,7 @@ test.describe('LINE settings in the installed app', () => {
             || bounds.top >= overlay.y + overlay.height || bounds.bottom <= overlay.y;
         }, feedbackBounds);
         expect(countClearsFeedback).toBe(true);
+        if (evidenceDir) await page.screenshot({ path: path.join(evidenceDir, 'line-integration', `${browserName}-${width}-${textSize}.png`) });
         const notification = settings.getByRole('checkbox', { name: /學生刷卡時/ });
         await notification.tap();
         await expect(notification).not.toBeChecked();

@@ -1,5 +1,5 @@
 <template>
-  <main class="tw:mx-auto tw:grid tw:w-full tw:min-w-0 tw:max-w-3xl tw:gap-4 tw:px-[calc(var(--ds-space-4)-10px)] tw:pb-24 tw:text-tpl-body tw:text-foreground tw:md:px-0 tw:md:pb-10" data-testid="line-integration">
+  <div class="tw:mx-auto tw:grid tw:w-full tw:min-w-0 tw:max-w-3xl tw:gap-4 tw:px-[calc(var(--ds-space-4)-10px)] tw:pb-24 tw:text-tpl-body tw:text-foreground tw:md:px-0 tw:md:pb-10" data-testid="line-integration">
     <PageHeader
       title="家長 LINE 通知設定"
       context="設定完成後，家長加入官方帳號即可收到學習報告連結。"
@@ -209,7 +209,7 @@
         </li>
       </ul>
     </SectionCard>
-  </main>
+  </div>
 </template>
 
 <script setup>
