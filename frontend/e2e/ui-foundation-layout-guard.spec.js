@@ -1345,6 +1345,39 @@ const PAGES = [
     },
   },
   {
+    key: 'binding-management',
+    url: '/binding-management-pilot-mount.html',
+    names: NAMES.slice(0, 2),
+    rows: ['.bmp-table tbody tr', '.bmp-mobile-card'],
+    touch: ['.bmp-page summary', '.bmp-page [role="search"] input', '.bmp-page [role="search"] select', '.bmp-page [role="search"] button'],
+    mock: async (page) => {
+      await page.route(/\/api\/v1\/bindings(?:\/stats)?(?:\?|$)/, (route) => {
+        if (new URL(route.request().url()).pathname.endsWith('/stats')) {
+          return json(route, { bound_count: 1304, student_total: 2501, unverified_bound_count: 75 });
+        }
+        return json(route, { data: NAMES.slice(0, 2).map((name, id) => ({
+          id, student_id: id, student_name: name, line_user_id_masked: 'U1111111…aaaa',
+          campus_id: 1, campus_name: '內湖分校', bound_at: '2026-10-01T12:00:00+08:00', status: 'verified',
+        })) });
+      });
+    },
+    setup: async (page) => {
+      const stats = page.locator('[data-guide="binding-stats"]');
+      await stats.locator('summary').click();
+      await expect(stats.getByText('1304', { exact: true })).toBeVisible();
+    },
+    extra: {
+      run: () => {
+        const stats = document.querySelector('[data-guide="binding-stats"]');
+        const filters = document.querySelector('[aria-label="綁定篩選"]');
+        return { statsWidth: stats.clientWidth, filtersWidth: filters.clientWidth };
+      },
+      assert: ({ statsWidth, filtersWidth }, vp) => {
+        if (vp.width < 768) expect(statsWidth).toBe(filtersWidth);
+      },
+    },
+  },
+  {
     key: 'binding-conflicts',
     url: '/pilot-mount.html?page=binding-conflicts&role=super_admin',
     names: NAMES.slice(0, 8),

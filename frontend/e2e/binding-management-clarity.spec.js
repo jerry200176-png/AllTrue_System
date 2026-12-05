@@ -117,6 +117,62 @@ test.describe('Binding Management clarity browser verification', () => {
     expect(diagnostics.failedRequests).toEqual([]);
   });
 
+  test('portrait keeps the search and scope controls ahead of expandable statistics', async ({ page }) => {
+    const audit = await installMock(page);
+    for (const [width, height] of [[390, 844], [402, 874]]) {
+      await page.setViewportSize({ width, height });
+      await page.goto('/binding-management-pilot-mount.html');
+      const filters = page.getByRole('search', { name: '綁定篩選' });
+      const search = filters.getByRole('searchbox', { name: '搜尋學生姓名' });
+      const campus = filters.getByLabel('分校');
+      const status = filters.getByLabel('狀態');
+      const stats = page.locator('[data-guide="binding-stats"]');
+      const disclosure = stats.locator('summary');
+      const guide = page.getByTestId('binding-guide').locator('summary');
+      await expect(disclosure).toContainText('25.0%');
+      await expect(campus).toBeDisabled();
+      await expect(campus.locator('option:checked')).toHaveText('內湖分校');
+      const standard = await search.evaluate(el => parseFloat(getComputedStyle(el).fontSize));
+      await page.evaluate(() => { document.documentElement.dataset.textSize = 'large'; });
+      await expect.poll(() => search.evaluate(el => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThan(standard);
+      await page.evaluate(() => document.fonts.ready);
+      const [searchBox, campusBox, statusBox] = await filters.locator('input, select').evaluateAll(
+        elements => elements.map(element => element.getBoundingClientRect().toJSON()),
+      );
+      const [statsBox, guideBox] = await Promise.all([disclosure.boundingBox(), guide.boundingBox()]);
+      for (const box of [searchBox, campusBox, statusBox, statsBox, guideBox]) {
+        expect(box.height).toBeGreaterThanOrEqual(44);
+        expect(box.x + box.width).toBeLessThanOrEqual(width);
+      }
+      expect(searchBox.bottom).toBeLessThan(campusBox.top);
+      expect(campusBox.right).toBeLessThan(statusBox.left);
+      expect(Math.abs(campusBox.bottom - statusBox.bottom)).toBeLessThanOrEqual(1);
+      expect(campusBox.bottom).toBeLessThan(statsBox.y);
+      await expect(stats.getByText('已綁定 LINE')).toBeHidden();
+      await disclosure.focus();
+      await page.keyboard.press('Enter');
+      await expect(stats.getByText('已綁定 LINE')).toBeVisible();
+      await expect(stats.getByText('2/8')).toBeVisible();
+      const expanded = await stats.boundingBox();
+      expect(expanded.width).toBeGreaterThanOrEqual(searchBox.width);
+      await page.keyboard.press('Enter');
+      await expect(stats.getByText('已綁定 LINE')).toBeHidden();
+      await guide.click();
+      await expect(page.getByTestId('binding-guide').getByText('家長換了手機號碼', { exact: true })).toBeVisible();
+      await guide.click();
+
+      const listRequest = page.waitForRequest(request => {
+        const url = new URL(request.url());
+        return request.method() === 'GET' && url.pathname.endsWith('/bindings') && url.searchParams.get('status') === 'unverified';
+      });
+      await status.selectOption('unverified');
+      const params = new URL((await listRequest).url()).searchParams;
+      expect(params.get('campus_id')).toBe('1');
+      expect(params.get('page')).toBe('1');
+    }
+    expect(audit.mutations).toEqual([]);
+  });
+
   test('unbind confirmation is keyboard reachable and preserves the destructive action boundary', async ({ page }) => {
     const audit = await installMock(page);
     await page.goto('/binding-management-pilot-mount.html');

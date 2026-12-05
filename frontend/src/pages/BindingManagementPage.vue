@@ -1,97 +1,71 @@
 <template>
-  <div class="bmp-page">
-    <!-- Header -->
-    <AtPageHeader
-      title="家長 LINE 綁定"
-      :description="headerDescription"
-      icon="link"
-    >
-      <template #meta>
-        <span>{{ scopeLabel }} <strong>{{ statsLabel }}</strong></span>
-        <span>列表 {{ list.length }} 筆</span>
-      </template>
-      <template #actions>
-        <AtButton shape="rect" variant="ghost" icon="refresh" @click="refresh">重新整理</AtButton>
-      </template>
-    </AtPageHeader>
+  <div class="bmp-page tw:min-w-0 tw:px-[calc(var(--ds-space-4)-10px)] tw:md:px-0">
+    <PageHeader title="家長 LINE 綁定" :context="headerDescription" class="tw:mb-3" />
 
-    <!-- 主任處理家長綁定問題的對照表；訊息文字對應 LineWebhookController 的回覆。 -->
-    <details class="bmp-guide" data-testid="binding-guide">
-      <summary>家長綁不上怎麼辦</summary>
-      <p>家長加入分校 LINE 官方帳號，傳「綁定 學生姓名 家長手機」，例：綁定 王小明 0912345678。</p>
-      <dl>
-        <div><dt>家長收到「找不到相符的資料」</dt><dd>為保護學生資料，這句不會說明是姓名還是手機不符，也不會說學生在不在系統裡。到「學生管理」逐項核對：學生姓名和家長輸入的是否一致；家長手機有沒有登記、和家長輸入的是否一致（沒登記就補上；登記錯了，請回報超級管理員更正）。改好後請家長再傳一次。都對還是失敗：先確認學生現在在哪個分校上課。分校登錯（例如轉校後沒改），請回報超級管理員更正學生的分校，改好後再請家長傳一次；確定在別的分校上課，才請家長改用該分校的 LINE 官方帳號。</dd></div>
-        <div><dt>同一學生在兩個分校都有綁定</dt><dd>記下學生姓名與兩個分校，回報超級管理員處理。</dd></div>
-        <div><dt>家長換了手機號碼</dt><dd>請回報超級管理員更新家長手機。LINE 帳號沒變的話，現有綁定照常有效，不用解除或重綁；之後重新綁定或其他家長綁定都要用新號碼。</dd></div>
-        <div><dt>家長換了 LINE 帳號</dt><dd>請回報超級管理員處理舊帳號，不要自己在下方清單解除；處理好後再請家長用新帳號綁定。</dd></div>
-      </dl>
-    </details>
-
-    <!-- 綁定率統計卡片 -->
-    <div class="bmp-stats" data-guide="binding-stats">
-      <AtMetric
-        label="已綁定 LINE"
-        :value="displayBoundCount"
-        :delta="statsDelta"
-        delta-tone="positive"
-        accent="var(--ds-success)"
-      />
-      <AtMetric
-        label="綁定率"
-        :value="bindingRateLabel"
-        :delta="stats ? `${stats.bound_count}/${stats.student_total}` : ''"
-        delta-tone="neutral"
-        accent="var(--ds-primary)"
-      />
-      <AtMetric
-        label="未驗證綁定"
-        :value="displayUnverifiedCount"
-        delta="待家長完成驗證"
-        delta-tone="neutral"
-        accent="var(--ds-warning)"
-      />
-      <AtMetric
-        label="總活躍學生"
-        :value="displayStudentTotal"
-        delta="含未綁定"
-        delta-tone="neutral"
-      />
-    </div>
-
-    <!-- 篩選列 -->
-    <AtFilterBar class="bmp-filter-bar" label="綁定篩選">
-      <div>
-        <label for="bmp-search">搜尋學生姓名</label>
-        <input
-          id="bmp-search"
-          ref="searchField"
-          v-model="filters.studentName"
-          type="search"
-          placeholder="輸入姓名…"
-          @input="onSearchInput"
-        />
+    <div role="search" aria-label="綁定篩選" class="tw:mb-3 tw:grid tw:min-w-0 tw:grid-cols-2 tw:items-end tw:gap-2 tw:sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)]">
+      <div class="tw:col-span-2 tw:flex tw:min-w-0 tw:items-end tw:gap-2 tw:sm:col-span-1">
+        <div class="tw:grid tw:min-w-0 tw:flex-1 tw:gap-1 tw:text-tpl-caption tw:font-semibold">
+          <label for="bmp-search">搜尋學生姓名</label>
+          <input
+            id="bmp-search"
+            ref="searchField"
+            v-model="filters.studentName"
+            type="search"
+            :class="filterField"
+            placeholder="輸入姓名…"
+            @input="onSearchInput"
+          />
+        </div>
+        <Button type="button" variant="outline" size="icon" :class="control.pageIcon" aria-label="重新整理" @click="refresh">
+          <RefreshCw class="tw:size-5" aria-hidden="true" />
+        </Button>
       </div>
-      <div>
+      <div class="tw:grid tw:min-w-0 tw:gap-1 tw:text-tpl-caption tw:font-semibold">
         <label for="bmp-campus">分校</label>
         <select
           id="bmp-campus"
           v-model="filters.campusId"
-          :disabled="!isSuperAdmin && branchId != null"
+          :class="filterField"
+          :disabled="campusFilterLocked"
           @change="page = 1; refresh()"
         >
-          <option value="">全部（限權限）</option>
+          <option value="">{{ campusFilterLocked && activeCampusId != null ? getBranchName(activeCampusId) : '全部（限權限）' }}</option>
           <option v-for="b in allBranches" :key="b.id" :value="b.id">{{ b.name }}</option>
         </select>
       </div>
-      <div>
+      <div class="tw:grid tw:min-w-0 tw:gap-1 tw:text-tpl-caption tw:font-semibold">
         <label for="bmp-status">狀態</label>
-        <select id="bmp-status" v-model="filters.status" @change="page = 1; load()">
+        <select id="bmp-status" v-model="filters.status" :class="filterField" @change="page = 1; load()">
           <option value="">全部</option>
           <option value="verified">已驗證</option>
           <option value="unverified">未驗證</option>
         </select>
       </div>
-    </AtFilterBar>
+    </div>
+
+    <div class="tw:mb-3 tw:grid tw:min-w-0 tw:grid-cols-2 tw:items-start tw:gap-x-2">
+      <details class="bmp-disclosure tw:[&[open]]:col-span-2 tw:md:[&[open]]:col-span-1" data-guide="binding-stats">
+        <summary>綁定率 <span class="tw:ml-1 tw:tabular-nums">{{ bindingRateLabel }}</span></summary>
+        <StatStrip aria-label="LINE 綁定統計" class="tw:mb-2 tw:lg:grid-cols-2 tw:lg:grid-flow-row">
+          <StatItem label="已綁定 LINE" :value="displayBoundCount" />
+          <StatItem label="綁定率" :value="bindingRateLabel" :sub="stats ? `${stats.bound_count}/${stats.student_total}` : ''" />
+          <StatItem label="未驗證綁定" :value="displayUnverifiedCount" sub="待家長完成驗證" />
+          <StatItem label="總活躍學生" :value="displayStudentTotal" sub="含未綁定" />
+        </StatStrip>
+      </details>
+
+      <!-- 主任處理家長綁定問題的對照表；訊息文字對應 LineWebhookController 的回覆。 -->
+      <details class="bmp-disclosure bmp-guide tw:[&[open]]:col-span-2 tw:md:[&[open]]:col-span-1" data-testid="binding-guide">
+        <summary>家長綁不上怎麼辦</summary>
+        <p>家長加入分校 LINE 官方帳號，傳「綁定 學生姓名 家長手機」，例：綁定 王小明 0912345678。</p>
+        <dl>
+          <div><dt>家長收到「找不到相符的資料」</dt><dd>為保護學生資料，這句不會說明是姓名還是手機不符，也不會說學生在不在系統裡。到「學生管理」逐項核對：學生姓名和家長輸入的是否一致；家長手機有沒有登記、和家長輸入的是否一致（沒登記就補上；登記錯了，請回報超級管理員更正）。改好後請家長再傳一次。都對還是失敗：先確認學生現在在哪個分校上課。分校登錯（例如轉校後沒改），請回報超級管理員更正學生的分校，改好後再請家長傳一次；確定在別的分校上課，才請家長改用該分校的 LINE 官方帳號。</dd></div>
+          <div><dt>同一學生在兩個分校都有綁定</dt><dd>記下學生姓名與兩個分校，回報超級管理員處理。</dd></div>
+          <div><dt>家長換了手機號碼</dt><dd>請回報超級管理員更新家長手機。LINE 帳號沒變的話，現有綁定照常有效，不用解除或重綁；之後重新綁定或其他家長綁定都要用新號碼。</dd></div>
+          <div><dt>家長換了 LINE 帳號</dt><dd>請回報超級管理員處理舊帳號，不要自己在下方清單解除；處理好後再請家長用新帳號綁定。</dd></div>
+        </dl>
+      </details>
+    </div>
 
     <!-- 狀態區塊 -->
     <AtSkeleton v-if="loading" rows="4" />
@@ -112,6 +86,7 @@
 
     <!-- 同一筆綁定資料：桌面保留表格，窄螢幕改為可掃讀的作業卡片。 -->
     <div v-else>
+      <p class="tw:mb-2 tw:text-tpl-caption tw:tabular-nums tw:text-tpl-secondary">列表 {{ list.length }} 筆</p>
       <div class="bmp-table-wrap bmp-desktop-table">
         <table class="bmp-table" data-guide="binding-table">
         <thead>
@@ -222,7 +197,8 @@
 
 <script setup>
 import { ref, computed, onMounted, watch } from 'vue';
-import { branches } from '../lib/useBranches';
+import { RefreshCw } from 'lucide-vue-next';
+import { branches, getBranchName } from '../lib/useBranches';
 import {
   fetchBindings,
   fetchBindingStats,
@@ -234,11 +210,8 @@ import {
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from '../components/ui/alert-dialog';
 import { Button } from '../components/ui/button';
-import { control } from '../components/ui/page';
-import AtPageHeader from '../components/design-system/AtPageHeader.vue';
+import { control, PageHeader, StatItem, StatStrip } from '../components/ui/page';
 import AtButton from '../components/design-system/AtButton.vue';
-import AtMetric from '../components/design-system/AtMetric.vue';
-import AtFilterBar from '../components/design-system/AtFilterBar.vue';
 import AtSkeleton from '../components/design-system/AtSkeleton.vue';
 import AtEmpty from '../components/design-system/AtEmpty.vue';
 import AtInlineAlert from '../components/design-system/AtInlineAlert.vue';
@@ -253,7 +226,9 @@ const props = defineProps({
 const emit = defineEmits(['clear-initial-student']);
 
 const isSuperAdmin = computed(() => props.userRole === 'super_admin');
+const campusFilterLocked = computed(() => !isSuperAdmin.value && props.branchId != null);
 const allBranches = computed(() => branches.value);
+const filterField = 'tw:block tw:min-h-11 tw:min-w-0 tw:w-full tw:rounded-md tw:border tw:border-input tw:bg-background tw:px-2.5 tw:text-tpl-body tw:font-normal tw:text-foreground tw:focus-visible:border-ring tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50 tw:disabled:bg-muted';
 
 const loading = ref(false);
 const loadError = ref('');
@@ -286,13 +261,6 @@ const activeCampusId = computed(() => {
 const headerDescription = computed(() => (activeCampusId.value == null
   ? '查家長是否已綁定。顯示你有權限的所有分校。'
   : '查家長是否已綁定。只顯示所選分校。'));
-const scopeLabel = computed(() => (activeCampusId.value == null ? '權限內分校' : '本分校'));
-
-/* ── 統計卡顯示 ── */
-const statsLabel = computed(() => {
-  if (!stats.value) return '—';
-  return `${stats.value.bound_count} / ${stats.value.student_total}`;
-});
 const displayBoundCount = computed(() => stats.value?.bound_count ?? '—');
 const displayUnverifiedCount = computed(() => stats.value?.unverified_bound_count ?? '—');
 const displayStudentTotal = computed(() => stats.value?.student_total ?? '—');
@@ -301,11 +269,6 @@ const bindingRateLabel = computed(() => {
   const rate = (stats.value.bound_count / stats.value.student_total) * 100;
   return `${rate.toFixed(1)}%`;
 });
-const statsDelta = computed(() => {
-  if (!stats.value) return '';
-  return `${stats.value.bound_count}/${stats.value.student_total}`;
-});
-
 function isVerified(row) {
   return Boolean(row.verified_at || row.status === 'verified');
 }
@@ -440,13 +403,6 @@ onMounted(() => { load(); loadStats(); });
   margin: 0 auto;
 }
 
-.bmp-stats {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-  gap: var(--ds-space-3);
-  margin-bottom: var(--ds-space-3);
-}
-
 .bmp-state {
   padding: var(--ds-space-4) 0;
 }
@@ -557,26 +513,30 @@ onMounted(() => { load(); loadStats(); });
 .bmp-page :deep(.at-icon-btn) { min-height: var(--ds-control-height-touch, 44px); }
 .bmp-page :deep(.at-icon-btn) { min-width: var(--ds-control-height-touch, 44px); }
 
-.bmp-filter-bar :deep(input),
-.bmp-filter-bar :deep(select),
-.bmp-pagination :deep(.at-btn) { min-height: var(--ds-control-height-touch, 44px); }
-
-@media (max-width: 768px) {
-  .bmp-stats {
-    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
-  }
-}
-
-.bmp-guide {
-  margin-bottom: 16px;
-  font-size: var(--ds-font-size-sm);
+.bmp-disclosure {
+  min-width: 0;
+  font-size: var(--tpl-text-caption);
   color: var(--ds-text-secondary);
 }
-.bmp-guide summary { cursor: pointer; font-weight: 600; color: var(--ds-text-primary); }
-.bmp-guide p { margin: 8px 0; }
+
+.bmp-disclosure summary {
+  box-sizing: border-box;
+  min-height: var(--ds-control-height-touch, 44px);
+  padding-block: var(--ds-space-2);
+  cursor: pointer;
+  font-weight: var(--ds-font-weight-semibold);
+  color: var(--ds-text-primary);
+}
+
+.bmp-disclosure summary:focus-visible {
+  outline: 2px solid var(--ds-primary);
+  outline-offset: -2px;
+}
+
+.bmp-guide p { margin: var(--ds-space-2) 0; }
 .bmp-guide dl { margin: 0; border-top: 1px solid var(--ds-border); }
-.bmp-guide dl > div { padding: 8px 0; border-bottom: 1px solid var(--ds-border); }
-.bmp-guide dt { font-weight: 600; color: var(--ds-text-primary); }
+.bmp-guide dl > div { padding: var(--ds-space-2) 0; border-bottom: 1px solid var(--ds-border); }
+.bmp-guide dt { font-weight: var(--ds-font-weight-semibold); color: var(--ds-text-primary); }
 .bmp-guide dd { margin: 2px 0 0; line-height: 1.5; }
 
 @media (max-width: 640px) {

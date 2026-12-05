@@ -39,7 +39,8 @@ describe('BindingManagementPage responsive presentation contract', () => {
   });
 
   it('routes the guide only to workflows that work today; broken ones escalate (#3915 review)', () => {
-    const guide = source.slice(source.indexOf('data-testid="binding-guide"'), source.indexOf('</details>'));
+    const guideStart = source.indexOf('data-testid="binding-guide"');
+    const guide = source.slice(guideStart, source.indexOf('</details>', guideStart));
     // Unbinding from the list does not revoke multi-guardian access, the conflict-review page cannot
     // resolve conflicts, and staff cannot change a student's campus or a multi-guardian phone.
     expect(guide).not.toContain('綁定衝突審查');
@@ -72,9 +73,8 @@ describe('BindingManagementPage responsive presentation contract', () => {
 
   it('describes the all-permitted-campus scope when no campus is selected (#3945)', () => {
     expect(source).not.toContain('description="查家長是否已綁定。只顯示所選分校。"');
-    expect(source).toContain(':description="headerDescription"');
+    expect(source).toContain(':context="headerDescription"');
     expect(source).toContain("activeCampusId.value == null\n  ? '查家長是否已綁定。顯示你有權限的所有分校。'");
-    expect(source).toContain("const scopeLabel = computed(() => (activeCampusId.value == null ? '權限內分校' : '本分校'));");
-    expect(source).toContain('<span>{{ scopeLabel }} <strong>{{ statsLabel }}</strong></span>');
+    expect(source).toContain(": '查家長是否已綁定。只顯示所選分校。'");
   });
 });
