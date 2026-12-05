@@ -1347,6 +1347,74 @@ test('exam grades discards the previous round response before saving @iphone-17'
 });
 
 for (const [name, width, height] of [['iphone-17e', 390, 844], ['iphone-17', 402, 874]]) {
+  test(`exam grades keeps the latest student history in portrait @${name}`, async ({ page }) => {
+    const subject = { id: 1, name: '數學', max_score: 100 };
+    const round = { ...EXAM_ROUNDS[0], id: 42, entry_deadline: '2030-12-05', subjects: [subject] };
+    const rows = ['合成學生甲', '合成學生乙'].map((student_name, index) => ({
+      student_id: 4001 + index, student_name, filled_subject_count: 1, required_subject_count: 1, is_complete: true,
+      scores: [{ exam_round_subject_id: subject.id, score: 82, edited: true }],
+    }));
+    const olderResponses = [Promise.withResolvers(), Promise.withResolvers()];
+    let olderRequests = 0;
+    await page.setViewportSize({ width, height });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.route('**/api/v1/**', async route => {
+      const request = route.request();
+      expect(request.method()).toBe('GET');
+      const url = new URL(request.url());
+      if (url.pathname === '/api/v1/exam-rounds') return json(route, { data: [round] });
+      if (url.pathname === '/api/v1/exam-rounds/42/students') return json(route, { data: rows });
+      if (url.pathname === '/api/v1/exam-rounds/42/history') {
+        const studentId = Number(url.searchParams.get('student_id'));
+        if (studentId === 4001) {
+          const index = olderRequests++;
+          await olderResponses[index].promise;
+          if (index === 1 && width === 402) return route.fulfill({ status: 503, json: { error: '較早的修改紀錄無法載入' } });
+        }
+        return json(route, { data: [{
+          id: studentId, action: 'score_updated', exam_round_subject_id: subject.id,
+          before: { score: 81 }, after: { score: studentId === 4001 ? 83 : 84 },
+        }] });
+      }
+      return json(route, { data: [] });
+    });
+    await page.goto('/pilot-mount.html?page=exam-grades');
+    await page.getByRole('button', { name: '登分', exact: true }).click();
+    const dialog = page.getByRole('dialog');
+    const historyButton = student => dialog.getByRole('row', { name: new RegExp(student) }).getByRole('button', { name: '改過', exact: true });
+    const current = dialog.getByRole('heading', { name: '修改紀錄：合成學生乙', exact: true });
+    const earlier = dialog.getByRole('heading', { name: '修改紀錄：合成學生甲', exact: true });
+    const isEarlier = url => url.pathname.endsWith('/42/history') && url.searchParams.get('student_id') === '4001';
+    const waitForEarlier = () => page.waitForRequest(request => isEarlier(new URL(request.url())));
+    const resolveEarlier = async index => {
+      const pending = page.waitForResponse(response => isEarlier(new URL(response.url())));
+      olderResponses[index].resolve();
+      await (await pending).finished();
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    };
+    try {
+      const first = waitForEarlier();
+      await historyButton('合成學生甲').click();
+      await first;
+      await historyButton('合成學生乙').click();
+      await expect(current).toBeFocused();
+      await resolveEarlier(0);
+      await expect(current).toBeFocused();
+      await expect(earlier).toHaveCount(0);
+
+      const second = waitForEarlier();
+      await historyButton('合成學生甲').click();
+      await second;
+      await dialog.getByRole('button', { name: '收起', exact: true }).click();
+      await resolveEarlier(1);
+      await expect(current).toHaveCount(0);
+      await expect(earlier).toHaveCount(0);
+      await expect(dialog.getByRole('alert')).toHaveCount(0);
+    } finally {
+      for (const response of olderResponses) response.resolve();
+    }
+  });
+
   test(`exam grades saves the last subject in portrait @${name}`, async ({ page }) => {
     const studentName = 'Charlie Alexander International Schoolson';
     const subjects = Array.from({ length: 20 }, (_, i) => ({ id: i + 1, name: `選修科目 ${i + 1}`, max_score: 100 }));

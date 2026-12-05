@@ -208,8 +208,8 @@
             </form>
             <section v-if="historyRows" class="exam-history-panel tw:mb-3 tw:rounded-xl tw:border tw:border-border tw:p-4" aria-labelledby="exam-history-title">
               <div class="tw:mb-2 tw:flex tw:items-center tw:justify-between tw:gap-3">
-                <h3 id="exam-history-title" tabindex="-1" class="tw:m-0 tw:text-tpl-body tw:font-semibold">修改紀錄：{{ historyName }}</h3>
-                <Button type="button" variant="outline" :class="control.row" @click="historyRows = null">收起</Button>
+                <h3 id="exam-history-title" ref="historyHeading" tabindex="-1" class="tw:m-0 tw:text-tpl-body tw:font-semibold">修改紀錄：{{ historyName }}</h3>
+                <Button type="button" variant="outline" :class="control.row" @click="closeHistory">收起</Button>
               </div>
               <p v-if="!historyRows.length" class="tw:m-0 tw:text-tpl-caption tw:text-tpl-secondary">沒有修改紀錄。</p>
               <ul v-else class="exam-history tw:m-0 tw:grid tw:list-none tw:gap-3 tw:p-0">
@@ -433,7 +433,7 @@ function resetScoreContext() {
   savingStudentId.value = null;
   askDiscardScores.value = false;
   reasonFor.value = null;
-  historyRows.value = null;
+  closeHistory();
 }
 function closeScoreRound() {
   resetScoreContext();
@@ -678,26 +678,33 @@ const reasonFor = ref(null);
 const reasonText = ref('');
 const historyRows = ref(null);
 const historyName = ref('');
+const historyHeading = ref(null);
+let historyRequestId = 0;
 
 function subjectName(id) {
   return (selected.value?.subjects || []).find((s) => Number(s.id) === Number(id))?.name || '';
 }
 
+function closeHistory() {
+  ++historyRequestId;
+  historyRows.value = null;
+  historyName.value = '';
+}
+
 async function openHistory(row) {
-  const contextId = scoreContextId;
+  const requestId = ++historyRequestId;
   scoreError.value = '';
   try {
     const history = await loadScoreHistory(api, selected.value.id, row.student_id);
-    if (contextId !== scoreContextId) return;
+    if (requestId !== historyRequestId) return;
     historyRows.value = history;
     historyName.value = row.student_name;
     await nextTick();
-    if (contextId !== scoreContextId) return;
-    const h = document.getElementById('exam-history-title');
-    h?.focus();
-    h?.scrollIntoView?.({ block: 'nearest' });
+    if (requestId !== historyRequestId) return;
+    historyHeading.value?.focus();
+    historyHeading.value?.scrollIntoView?.({ block: 'nearest' });
   } catch (e) {
-    if (contextId === scoreContextId) scoreError.value = examErrorMessage(e);
+    if (requestId === historyRequestId) scoreError.value = examErrorMessage(e);
   }
 }
 
