@@ -1,20 +1,21 @@
 <template>
-  <div class="teachers-page at-page">
-    <AtPageHeader
+  <main class="teachers-page at-page tw:min-w-0 tw:px-[calc(var(--ds-space-4)-10px)] tw:md:px-0">
+    <PageHeader
       title="老師管理"
-      description="管理老師資料、分校配置與登入帳號操作。"
-      icon="badge"
+      class="tw:mb-4"
       data-guide="teachers-header"
     >
-      <template #meta>
-        <span>共 {{ teachersLoaded ? teachers.length : '—' }} 位</span>
-        <span>目前列表 {{ teachersLoaded ? filteredTeachers.length : '—' }} 位</span>
+      <template #context>
+        管理老師資料、分校配置與登入帳號。
+        <span class="tw:block tw:tabular-nums">共 {{ teachersLoaded ? teachers.length : '—' }} 位 · 目前列表 {{ teachersLoaded ? filteredTeachers.length : '—' }} 位</span>
       </template>
       <template #actions>
-        <AtButton variant="ghost" shape="rect" icon="upload_file" @click="openBulkModal">批次新增老師</AtButton>
-        <AtButton variant="primary" shape="rect" icon="add" @click="showAddModal = true">新增老師</AtButton>
+        <div class="tw:grid tw:w-full tw:grid-cols-2 tw:gap-2 tw:md:w-auto">
+          <Button type="button" variant="outline" :class="control.page" class="tw:h-auto tw:min-h-12 tw:min-w-0 tw:px-2 tw:whitespace-normal" @click="openBulkModal">批次新增老師</Button>
+          <Button type="button" :class="control.page" class="tw:h-auto tw:min-h-12 tw:min-w-0 tw:px-2 tw:whitespace-normal" @click="showAddModal = true">新增老師</Button>
+        </div>
       </template>
-    </AtPageHeader>
+    </PageHeader>
 
   <div class="card teachers-card">
     <AtTabs
@@ -31,19 +32,19 @@
       </template>
     </AtTabs>
 
-    <AtFilterBar label="老師篩選" data-guide="teachers-filters">
-      <div class="filter-item filter-item-search">
+    <div role="group" aria-label="老師篩選" data-guide="teachers-filters" class="tw:mb-3 tw:grid tw:min-w-0 tw:gap-3 tw:sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+      <div class="tw:grid tw:min-w-0 tw:gap-1 tw:text-tpl-caption tw:font-semibold">
         <label for="teachers-search">搜尋（姓名／電話）</label>
-        <input id="teachers-search" v-model="searchQ" placeholder="輸入姓名或電話..." @input="debouncedLoad" />
+        <input id="teachers-search" v-model="searchQ" type="search" :class="directoryField" @input="debouncedLoad" />
       </div>
-      <div class="filter-item">
+      <div class="tw:grid tw:min-w-0 tw:gap-1 tw:text-tpl-caption tw:font-semibold">
         <label for="teachers-subject-filter">科目</label>
-        <select id="teachers-subject-filter" v-model="filterSubjectId" aria-label="依科目篩選">
+        <select id="teachers-subject-filter" v-model="filterSubjectId" :class="directoryField" aria-label="依科目篩選">
           <option value="">全部</option>
           <option v-for="s in subjects" :key="s.id" :value="s.id">{{ s.name }}</option>
         </select>
       </div>
-    </AtFilterBar>
+    </div>
 
     <details class="teachers-insights-disclosure">
       <summary>
@@ -520,7 +521,7 @@
       </template>
     </AtDialog>
   </div>
-  </div>
+  </main>
 </template>
 
 <script setup>
@@ -530,11 +531,11 @@ import { ref, onMounted, computed, watch } from 'vue';
 import { supabase } from '../supabase';
 import { branches as BRANCHES, getBranchName as _getBranchName } from '../lib/useBranches';
 import RocRankBadge from '../components/RocRankBadge.vue';
+import { Button } from '../components/ui/button';
+import { PageHeader, control } from '../components/ui/page';
 import AtButton from '../components/design-system/AtButton.vue';
 import AtDialog from '../components/design-system/AtDialog.vue';
-import AtFilterBar from '../components/design-system/AtFilterBar.vue';
 import AtMetric from '../components/design-system/AtMetric.vue';
-import AtPageHeader from '../components/design-system/AtPageHeader.vue';
 import AtSkeleton from '../components/design-system/AtSkeleton.vue';
 import AtTabs from '../components/design-system/AtTabs.vue';
 import { isCurrentListRequest, shouldShowInitialListSkeleton } from '../lib/listRefreshState.js';
@@ -542,6 +543,7 @@ import { useToast } from '../composables/useToast';
 
 const API_BASE = (import.meta.env.VITE_API_BASE || '/api') + '/v1';
 const toast = useToast();
+const directoryField = 'tw:block tw:min-h-11 tw:min-w-0 tw:w-full tw:rounded-md tw:border tw:border-input tw:bg-background tw:px-2.5 tw:text-tpl-body tw:font-normal tw:text-foreground tw:focus-visible:border-ring tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50';
 
 const props = defineProps({ branchId: [String, Number] });
 const emit = defineEmits(['navigate-to-schedule']);
@@ -1824,20 +1826,6 @@ watch(showBulkModal, (opened) => {
   border-color: var(--ds-danger);
 }
 
-.filter-item {
-  min-width: 150px;
-}
-
-.filter-item-search {
-  min-width: 260px;
-  flex: 1;
-}
-
-.filter-item-view {
-  min-width: auto;
-}
-
-
 .teacher-card-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
@@ -2068,12 +2056,6 @@ watch(showBulkModal, (opened) => {
   color: var(--ds-ink-secondary);
   font-size: var(--ds-font-size-sm);
   line-height: 1.4;
-}
-.teachers-card :deep(.at-filter-bar) {
-  margin-bottom: var(--ds-space-3);
-}
-.teachers-card :deep(.filter-item-search) {
-  min-width: min(260px, 100%);
 }
 .teachers-insights-disclosure {
   margin: 0 0 var(--ds-space-3);
