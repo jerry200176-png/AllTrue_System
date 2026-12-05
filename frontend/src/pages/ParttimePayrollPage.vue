@@ -489,6 +489,14 @@
   </div>
 </template>
 
+<script>
+import { reactive, shallowRef } from 'vue';
+
+// The shell can remount payroll before a lock response returns.
+const pendingPayrollLocks = reactive(new Set());
+const payrollLockChanged = shallowRef(null);
+</script>
+
 <script setup>
 // in-app #482: a notice row names the lesson (time, student, subject), never a bare 堂次 id.
 const lessonLabel = (item) => [
@@ -547,7 +555,8 @@ const sessionTeacher = ref({});
 const sessionMeta = ref({});
 
 const exporting = ref(false);
-const locking = ref(false);
+const lockKey = computed(() => JSON.stringify([Number(props.branchId), selectedMonth.value]));
+const locking = computed(() => pendingPayrollLocks.has(lockKey.value));
 const lockTarget = ref(null);
 const lockError = ref('');
 const lockStatusPanel = ref(null);
@@ -556,6 +565,7 @@ const canLock = computed(() => Number(props.branchId) > 0 && !loading.value && !
   && ['draft', 'reviewed'].includes(summary.value.lock_status) && Number(summary.value.anomaly_count || 0) === 0);
 let lockTrigger = null;
 let lockViewActive = true;
+const lockView = Symbol();
 const showReopenModal = ref(false);
 const reopenReason = ref('');
 const reopening = ref(false);
@@ -650,6 +660,7 @@ function openLockConfirmation(event) {
   if (!canLock.value) return;
   lockTrigger = event.currentTarget;
   lockTarget.value = {
+    key: lockKey.value,
     month: selectedMonth.value,
     branchId: props.branchId,
     branchName: props.branchName || '目前分校',
@@ -674,21 +685,25 @@ function restoreLockFocus(event) {
   destination?.focus();
 }
 
+async function refreshAfterLock(key) {
+  if (lockViewActive && key === lockKey.value) await loadData();
+  payrollLockChanged.value = { key, view: lockView };
+}
+
 async function doLock() {
   const target = lockTarget.value;
-  if (!target || !canLock.value || target.branchId !== props.branchId || target.month !== selectedMonth.value) return;
-  locking.value = true;
+  if (!target || !canLock.value || target.key !== lockKey.value) return;
+  pendingPayrollLocks.add(target.key);
   lockError.value = '';
   try {
     await lockPayroll({ month: target.month, branchId: target.branchId });
-    if (lockViewActive && target.branchId === props.branchId && target.month === selectedMonth.value) await loadData();
+    await refreshAfterLock(target.key);
     if (lockTarget.value === target) lockTarget.value = null;
   } catch (e) {
-    if (lockTarget.value !== target) return;
     const anomalyCount = Number(e.anomaly_count) || 0;
     const alreadyLocked = e.message === 'Already locked';
     if (anomalyCount > 0 || alreadyLocked) {
-      await loadData();
+      await refreshAfterLock(target.key);
       if (lockTarget.value !== target) return;
       if (error.value || summary.value.lock_status === 'locked' || Number(summary.value.anomaly_count || 0) > 0) {
         lockTarget.value = null;
@@ -697,11 +712,13 @@ async function doLock() {
           ? '這個月的薪資已鎖帳，請重新載入薪資資料。'
           : `鎖帳時發現 ${anomalyCount} 筆點名異常。請重新載入薪資資料。`;
       }
-    } else {
+    } else if (lockTarget.value === target) {
       lockError.value = '鎖帳未完成，請稍後重試。';
+    } else {
+      await refreshAfterLock(target.key);
     }
   } finally {
-    locking.value = false;
+    pendingPayrollLocks.delete(target.key);
   }
 }
 
@@ -904,6 +921,9 @@ async function revertTeacherRule() {
 }
 
 watch(() => props.branchId, () => loadData());
+watch(payrollLockChanged, ({ key, view }) => {
+  if (view !== lockView && key === lockKey.value) loadData();
+}, { flush: 'sync' });
 watch([() => props.branchId, selectedMonth], () => {
   if (!lockTarget.value) return;
   lockTrigger = null;

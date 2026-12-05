@@ -18,6 +18,13 @@ const viewports = [
 ];
 const iphoneViewports = viewports.filter(({ width }) => width === 390 || width === 402);
 
+async function openPayrollFromMore(page) {
+  await page.getByRole('navigation').getByRole('button', { name: /更多/ }).tap();
+  const more = page.getByRole('dialog', { name: '更多功能', exact: true });
+  await more.getByRole('searchbox').fill('兼職薪資');
+  await more.getByRole('button', { name: /兼職薪資/ }).tap();
+}
+
 async function expectNoOverflowAndReachableControls(page) {
   // Translation during finite expand motion can round a 44px DOM rect below 44.
   // Measure the settled rendered controls; retain the exact minimum assertion.
@@ -180,10 +187,7 @@ test.describe('Part-time payroll clarity browser verification', () => {
         });
         await page.goto('/pilot-mount.html?page=app');
         await page.getByRole('combobox', { name: '分校', exact: true }).selectOption('1');
-        await page.getByRole('navigation').getByRole('button', { name: /更多/ }).tap();
-        const more = page.getByRole('dialog', { name: '更多功能', exact: true });
-        await more.getByRole('searchbox').fill('兼職薪資');
-        await more.getByRole('button', { name: /兼職薪資/ }).tap();
+        await openPayrollFromMore(page);
 
         const status = page.getByRole('region', { name: '薪資狀態' });
         const lock = status.getByRole('button', { name: '鎖帳', exact: true });
@@ -225,6 +229,55 @@ test.describe('Part-time payroll clarity browser verification', () => {
         ]);
       });
     }
+
+    test('keeps the submitted payroll lock pending when the installed page remounts', async ({ page }) => {
+      await page.setViewportSize({ width: 402, height: 874 });
+      await page.clock.setFixedTime(new Date('2026-09-15T12:00:00Z'));
+      await page.addInitScript(() => {
+        sessionStorage.setItem('alltrue_brand_intro_seen_token', 'e2e-foundation-token');
+        Object.defineProperty(navigator, 'standalone', { value: true });
+      });
+      await installPayrollDirectorMock(page);
+      const pending = Promise.withResolvers();
+      const writes = [];
+      let locked = false;
+      let lockedReads = 0;
+      await page.route('**/api/v1/finance/parttime-payroll?**', route => {
+        if (locked) lockedReads++;
+        return route.fulfill({ json: { teachers: [teacher], summary: { ...summary, lock_status: locked ? 'locked' : 'draft' } } });
+      });
+      await page.route('**/api/v1/finance/parttime-payroll/lock', async route => {
+        writes.push(route.request().postDataJSON());
+        await pending.promise;
+        locked = true;
+        return route.fulfill({ json: { message: '合成鎖帳成功' } });
+      });
+
+      try {
+        await page.goto('/pilot-mount.html?page=app');
+        await page.getByRole('combobox', { name: '分校', exact: true }).selectOption('1');
+        await openPayrollFromMore(page);
+        const state = page.getByRole('region', { name: '薪資狀態', exact: true });
+        await state.getByRole('button', { name: '鎖帳', exact: true }).tap();
+        const dialog = page.getByRole('alertdialog', { name: '鎖定這個月的兼職薪資？', exact: true });
+        await Promise.all([
+          page.waitForRequest('**/api/v1/finance/parttime-payroll/lock'),
+          dialog.getByRole('button', { name: '鎖帳', exact: true }).tap(),
+        ]);
+        await page.evaluate(() => history.back());
+        await expect(page.getByRole('main', { name: '主任總覽', exact: true })).toBeVisible();
+        await openPayrollFromMore(page);
+        await expect(state.getByText('草稿', { exact: true })).toBeVisible();
+        await expect(state.getByRole('button', { name: '處理中…', exact: true })).toBeDisabled();
+
+        pending.resolve();
+        await expect(state.getByText('已鎖帳', { exact: true })).toBeVisible();
+        expect(writes).toEqual([{ month: '2026-09', branch_id: 1 }]);
+        expect(lockedReads).toBe(1);
+      } finally {
+        pending.resolve();
+      }
+    });
   });
 
   for (const viewport of iphoneViewports) {
