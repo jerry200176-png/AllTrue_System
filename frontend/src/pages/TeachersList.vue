@@ -1411,9 +1411,19 @@ async function submitLinkDecision() {
       linkDecisionError.value = `${verb}失敗：${j?.message || res.statusText}`;
       return;
     }
-    toast.success(j?.message || `已${verb}`);
-    await loadTeachers();
+    const otherCampuses = ids => (ids || []).filter(id => Number(id) !== d.campusId);
+    teachers.value = teachers.value.map(teacher => {
+      if (Number(teacher.id) !== Number(d.teacher.id)) return teacher;
+      return {
+        ...teacher,
+        pending_branch_ids: otherCampuses(teacher.pending_branch_ids),
+        approvable_branch_ids: otherCampuses(teacher.approvable_branch_ids),
+        branch_ids: d.action === 'reject' ? otherCampuses(teacher.branch_ids) : teacher.branch_ids,
+      };
+    });
     linkDecision.value = null;
+    toast.success(j?.message || `已${verb}`);
+    void loadTeachers();
     window.dispatchEvent(new CustomEvent('alltrue-refresh-badges'));
   } catch {
     linkDecisionError.value = `${verb}失敗，請稍後再試`;

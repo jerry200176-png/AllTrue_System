@@ -507,7 +507,10 @@ for (const { width, height } of [{ width: 390, height: 844 }, { width: 402, heig
     };
     const campus = '內湖青少年課後學習服務分校';
     const writes = [];
-    await page.route('**/api/v1/**', route => {
+    let releaseRefresh;
+    const refreshHeld = new Promise(resolve => { releaseRefresh = resolve; });
+    let reviewAccepted = false;
+    await page.route('**/api/v1/**', async route => {
       const request = route.request();
       const path = new URL(request.url()).pathname;
       if (path.endsWith('/engagement/ranks-for')) return route.fulfill({ json: { ranks: [] } });
@@ -515,11 +518,15 @@ for (const { width, height } of [{ width: 390, height: 844 }, { width: 402, heig
         writes.push([request.method(), path]);
         if (path !== '/api/v1/profiles/501/campus-links/1/reject') return route.fulfill({ status: 405, json: {} });
         if (writes.length === 1) return route.fulfill({ status: 503, json: { message: '合成錯誤，這次未完成分校審核' } });
+        reviewAccepted = true;
         teacher.pending_branch_ids = [];
         teacher.approvable_branch_ids = [];
         return route.fulfill({ json: { message: '已拒絕加入分校' } });
       }
-      if (path.endsWith('/teachers')) return route.fulfill({ json: [teacher] });
+      if (path.endsWith('/teachers')) {
+        if (reviewAccepted) await refreshHeld;
+        return route.fulfill({ json: [teacher] });
+      }
       if (path.endsWith('/branches')) return route.fulfill({ json: [{ id: 1, name: campus }, { id: 2, name: '其他分校' }] });
       return route.fulfill({ json: { data: [] } });
     });
@@ -546,10 +553,15 @@ for (const { width, height } of [{ width: 390, height: 844 }, { width: 402, heig
     await reject.click();
     await expect(rejectDialog.getByRole('alert')).toContainText('合成錯誤，這次未完成分校審核');
     await expect(reject).toBeInViewport();
-    await reject.click();
-    await expect(rejectDialog).toHaveCount(0);
-    await expect(pending).toHaveAttribute('aria-selected', 'true');
-    await expect(pending).toBeFocused();
+    try {
+      await reject.click();
+      await expect(rejectDialog).toHaveCount(0);
+      await expect(pending).toHaveAttribute('aria-selected', 'true');
+      await expect(pending).toBeFocused();
+      await expect(approve).toHaveCount(0);
+    } finally {
+      releaseRefresh();
+    }
     expect(writes).toEqual([
       ['POST', '/api/v1/profiles/501/campus-links/1/reject'],
       ['POST', '/api/v1/profiles/501/campus-links/1/reject'],
