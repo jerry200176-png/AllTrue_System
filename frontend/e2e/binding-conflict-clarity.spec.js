@@ -260,6 +260,48 @@ test.describe('Binding conflict review clarity browser verification', () => {
     expect(calls.writes).toEqual([]);
   });
 
+  test('returning to the conflict tab keeps an in-flight action locked', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.addInitScript(() => sessionStorage.setItem('alltrue_brand_intro_seen_token', 'e2e-foundation-token'));
+    const response = Promise.withResolvers();
+    const writes = [];
+    let resolved = false;
+    await page.route('**/api/v1/**', async route => {
+      const request = route.request();
+      const endpoint = new URL(request.url()).pathname;
+      if (endpoint.endsWith('/me')) return route.fulfill({ json: { id: 9001, role: 'director', name: '合成主任', campuses: [1] } });
+      if (endpoint.endsWith('/branches') || endpoint.endsWith('/campuses')) return route.fulfill({ json: [{ id: 1, name: '內湖分校' }] });
+      if (endpoint.endsWith('/bindings/conflicts')) return route.fulfill({ json: { conflicts: resolved ? [] : [conflicts[0]] } });
+      if (endpoint.endsWith('/bindings/conflicts/7/resolve')) {
+        writes.push(request.postDataJSON());
+        await response.promise;
+        resolved = true;
+        return route.fulfill({ json: { result: {} } });
+      }
+      return route.fulfill({ json: { data: [] } });
+    });
+
+    await page.goto('/pilot-mount.html?page=app&app_page=binding-health');
+    const tabs = page.getByRole('navigation', { name: '設定分頁', exact: true });
+    await tabs.getByRole('button', { name: '綁定衝突審查', exact: true }).click();
+    const root = page.getByTestId('binding-conflicts-page');
+    const action = root.getByRole('button', { name: /解除此綁定：測試學生甲 U1111111/ });
+    await action.click();
+    const dialog = page.getByRole('alertdialog', { name: '解除此綁定', exact: true });
+    await dialog.getByRole('button', { name: '確認解除', exact: true }).click();
+    try {
+      await expect.poll(() => writes.length).toBe(1);
+      await page.goBack();
+      await expect(root).toHaveCount(0);
+      await page.goForward();
+      await expect(action).toBeDisabled();
+    } finally {
+      response.resolve();
+    }
+    await expect(root.getByRole('heading', { name: '無待審衝突', exact: true })).toBeVisible();
+    expect(writes).toEqual([{ action: 'delete', binding_id: 11 }]);
+  });
+
   test('another campus can resolve a different conflict while the original request is pending', async ({ page }) => {
     const calls = await installMock(page);
     await page.setViewportSize({ width: 402, height: 874 });

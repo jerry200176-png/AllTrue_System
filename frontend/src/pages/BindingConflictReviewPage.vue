@@ -124,8 +124,16 @@
   </div>
 </template>
 
+<script>
+import { reactive, shallowRef } from 'vue';
+
+// The Settings route can unmount this page while an action is still saving.
+const pendingConflicts = reactive(new Set());
+const completedConflict = shallowRef(null);
+</script>
+
 <script setup>
-import { ref, reactive, computed, nextTick, onMounted, watch } from 'vue';
+import { ref, computed, nextTick, onBeforeUnmount, onMounted, watch } from 'vue';
 import { CircleCheck, RefreshCw } from 'lucide-vue-next';
 import { ConfirmDialog } from '@/components/app-overlay';
 import { Alert } from '@/components/ui/alert';
@@ -157,8 +165,6 @@ let resolveTrigger = null;
 const resolveOpen = ref(false);
 const resolveError = ref('');
 const resolveErrorId = ref(null);
-// A conflict ID is the student ID, so the same conflict stays protected across campus filters.
-const pendingConflicts = reactive(new Set());
 const isSubmitting = conflict => pendingConflicts.has(String(conflict?.id));
 const resolveBusy = computed(() => isSubmitting(resolveTarget.value?.conflict));
 let requestSequence = 0;
@@ -278,14 +284,8 @@ async function confirmResolve() {
       target.binding.id,
       isSuperAdmin.value ? 'keep' : 'delete',
     );
-    const current = isCurrent();
-    if (current) resolveOpen.value = false;
-    // A pending read may have captured the conflict before the write committed.
-    const affectsShownConflict = listScope === scopeKey.value
-      && conflicts.value.some(conflict => String(conflict.id) === conflictId);
-    if (current || loading.value || affectsShownConflict) {
-      void load();
-    }
+    if (isCurrent()) resolveOpen.value = false;
+    completedConflict.value = { id: conflictId };
   } catch (e) {
     if (!isCurrent()) return;
     // The reason is shown on the student's row (role="alert"): inside the open dialog it would not be announced.
@@ -296,6 +296,18 @@ async function confirmResolve() {
     pendingConflicts.delete(conflictId);
   }
 }
+
+watch(completedConflict, ({ id }) => {
+  // The visible or incoming list may have been read before the operation finished.
+  const includesConflict = listScope === scopeKey.value
+    && conflicts.value.some(conflict => String(conflict.id) === id);
+  if (loading.value || includesConflict) void load();
+}, { flush: 'sync' });
+
+onBeforeUnmount(() => {
+  scopeEpoch++;
+  requestSequence++;
+});
 
 watch(scopeKey, () => {
   scopeEpoch++;
