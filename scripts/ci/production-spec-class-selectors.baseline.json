@@ -1,7 +1,7 @@
 {
-  "total": 156,
+  "total": 150,
   "specs": {
-    "frontend/e2e/calendar-course-consistency.spec.js": 67,
+    "frontend/e2e/calendar-course-consistency.spec.js": 61,
     "frontend/e2e/calendar-print-production.spec.js": 13,
     "frontend/e2e/classroom-management-production-smoke.spec.js": 7,
     "frontend/e2e/feedback-launcher-production.spec.js": 6,

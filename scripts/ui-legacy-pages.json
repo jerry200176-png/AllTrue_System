@@ -53,7 +53,6 @@
   "src/pages/NotificationsCenter.vue",
   "src/pages/ParttimePayrollPage.vue",
   "src/pages/ProfileCenterPage.vue",
-  "src/pages/SubjectUnitsTimelinePage.vue",
   "src/pages/TeacherHomePage.vue",
   "src/pages/TeachersList.vue",
   "src/pages/TrueFitApp.vue",

@@ -211,6 +211,10 @@ function monthEndFor(value) {
   return new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10);
 }
 
+function subjectUnitsContributionTable(page) {
+  return page.getByRole('table', { name: '老師分校科目數貢獻', exact: true });
+}
+
 async function assertSubjectUnitsRenderedAgainstApi(page, request, token, start, end, branchId) {
   const payload = await getJson(request, subjectUnitsPath(start, end, branchId), token);
   expect(payload.scope?.role).toBe('director');
@@ -230,9 +234,11 @@ async function assertSubjectUnitsRenderedAgainstApi(page, request, token, start,
   }
 
   const firstApiTeacher = payload.teacher_contributions[0];
-  const row = page.locator('.contribution-table tbody tr').filter({ hasText: firstApiTeacher.teacher_name }).first();
+  const row = subjectUnitsContributionTable(page).getByRole('row').filter({
+    has: page.getByRole('rowheader', { name: firstApiTeacher.teacher_name, exact: true }),
+  }).first();
   await expect(row).toBeVisible({ timeout: 15_000 });
-  const cells = row.locator('td');
+  const cells = row.getByRole('cell');
   await expect(cells).toHaveCount(3);
   expect(displayedNumber(await cells.nth(0).innerText())).toBe(displayedNumberAtTwoDecimals(firstApiTeacher.raw_subject_count));
   expect(displayedNumber(await cells.nth(1).innerText())).toBe(displayedNumberAtTwoDecimals(firstApiTeacher.payroll_subject_count));
@@ -595,23 +601,24 @@ test.describe('production acceptance — calendar/course parity', () => {
     await switchAndAwaitSubjectUnits(page, 'initial period',
       { start: periodStart, end: periodEnd, branchId: initialBranch },
       () => dateInputs.nth(1).fill(periodEnd));
-    await expect(page.locator('.contribution-table tbody tr').first()).toBeVisible({ timeout: 15_000 });
     const initial = await assertSubjectUnitsRenderedAgainstApi(page, request, token, periodStart, periodEnd, initialBranch);
 
-    const rawSort = page.getByRole('button', { name: /原始科目數/ }).first();
+    const contributionTable = subjectUnitsContributionTable(page);
+    const rawSort = contributionTable.getByRole('button', { name: /原始科目數/ });
+    const rawCells = contributionTable.locator('tbody td:first-of-type');
+    const expectedRaw = initial.payload.teacher_contributions
+      .map(({ raw_subject_count }) => displayedNumberAtTwoDecimals(raw_subject_count))
+      .sort((a, b) => a - b);
     await expect(rawSort).toBeVisible();
     await rawSort.click();
-    const ascendingRaw = await page.locator('.contribution-table tbody tr td:nth-child(2)').evaluateAll((cells) => cells.map((cell) => Number(cell.textContent.replace(/[^0-9.-]/g, ''))));
-    expect(ascendingRaw).toEqual([...ascendingRaw].sort((a, b) => a - b));
+    expect((await rawCells.allTextContents()).map(displayedNumber)).toEqual(expectedRaw);
     await rawSort.click();
-    const descendingRaw = await page.locator('.contribution-table tbody tr td:nth-child(2)').evaluateAll((cells) => cells.map((cell) => Number(cell.textContent.replace(/[^0-9.-]/g, ''))));
-    expect(descendingRaw).toEqual([...descendingRaw].sort((a, b) => b - a));
+    expect((await rawCells.allTextContents()).map(displayedNumber)).toEqual([...expectedRaw].reverse());
 
     const switchedBranch = branchIds.find((branchId) => branchId !== initialBranch);
     await switchAndAwaitSubjectUnits(page, 'campus switch',
       { start: periodStart, end: periodEnd, branchId: switchedBranch },
       () => branchSelect.selectOption(switchedBranch));
-    await expect(page.locator('.contribution-table tbody tr').first()).toBeVisible({ timeout: 15_000 });
     const switchedCampus = await assertSubjectUnitsRenderedAgainstApi(page, request, token, periodStart, periodEnd, switchedBranch);
 
     const widerStart = `${periodStart.slice(0, 7)}-01`;
@@ -622,7 +629,6 @@ test.describe('production acceptance — calendar/course parity', () => {
     await switchAndAwaitSubjectUnits(page, 'period switch',
       { start: widerStart, end: widerEnd, branchId: switchedBranch },
       () => dateInputs.nth(1).fill(widerEnd));
-    await expect(page.locator('.contribution-table tbody tr').first()).toBeVisible({ timeout: 15_000 });
     const switchedPeriod = await assertSubjectUnitsRenderedAgainstApi(page, request, token, widerStart, widerEnd, switchedBranch);
 
     expect(switchedCampus.rawDenominator).not.toBe(initial.rawDenominator);
