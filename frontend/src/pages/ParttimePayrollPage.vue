@@ -109,16 +109,20 @@
         </ul>
       </Alert>
 
-      <!-- Empty state -->
-      <AtEmpty
-        v-if="!loading && !error && teachers.length === 0"
-        icon="person_search"
-        title="本月無授課紀錄"
-        description="該分校本月尚無兼職老師授課資料。"
-      />
+      <SectionCard v-if="!loading && !error && teachers.length === 0" class="tw:my-4">
+        <div role="status" class="tw:flex tw:items-start tw:gap-3 tw:p-4">
+          <component :is="appliedSearch ? SearchX : CalendarDays" class="tw:mt-0.5 tw:size-5 tw:shrink-0 tw:text-tpl-secondary" aria-hidden="true" />
+          <div class="tw:min-w-0 tw:space-y-1">
+            <p class="tw:text-tpl-body tw:font-semibold">{{ appliedSearch ? '找不到符合搜尋條件的老師' : '本月無授課紀錄' }}</p>
+            <p class="tw:text-tpl-caption tw:text-tpl-secondary">
+              {{ appliedSearch ? '可修改老師姓名或切換月份。' : '該分校本月尚無兼職老師授課資料。' }}
+            </p>
+          </div>
+        </div>
+      </SectionCard>
 
       <ParttimeAdminBonusAdd
-        v-if="!loading && !error && summary.lock_status !== 'locked' && !searchQ"
+        v-if="!loading && !error && summary.lock_status !== 'locked' && !normalizedSearch"
         :key="`${selectedMonth}-${props.branchId}`"
         :branch-id="props.branchId || summary.branch_id"
         :month="selectedMonth"
@@ -543,13 +547,13 @@ const lessonLabel = (item) => [
   [item.student_name, item.subject_name].filter(Boolean).join('・'),
 ].filter(Boolean).join('　');
 import { ref, computed, watch, onMounted, onBeforeUnmount, useId } from 'vue';
+import { CalendarDays, SearchX } from 'lucide-vue-next';
 import { ConfirmDialog } from '../components/app-overlay';
 import { Alert } from '../components/ui/alert';
 import { Button } from '../components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../components/ui/dialog';
 import { PageHeader, SectionCard, StatItem, StatStrip, StatusBadge, control } from '../components/ui/page';
 import { Skeleton } from '../components/ui/skeleton';
-import AtEmpty from '../components/design-system/AtEmpty.vue';
 import ParttimeAdminBonusAdd from '../components/ParttimeAdminBonusAdd.vue';
 import ParttimeAdminBonusField from '../components/ParttimeAdminBonusField.vue';
 import {
@@ -590,6 +594,8 @@ const summaryReady = computed(() => !loading.value && !error.value
 const teachers = ref([]);
 const sortKey = ref('salary_desc');
 const searchQ = ref('');
+const normalizedSearch = computed(() => searchQ.value.trim());
+const appliedSearch = ref('');
 const payrollFilters = ref(null);
 
 const expandedId = ref(null);
@@ -631,6 +637,7 @@ function debouncedLoad() {
 async function loadData() {
   const serial = ++summaryRequestSerial;
   const scope = summaryScope.value;
+  const search = normalizedSearch.value;
   loading.value = true;
   error.value = false;
   closeSessionDetails();
@@ -638,10 +645,11 @@ async function loadData() {
     const data = await fetchPayrollSummary({
       month: selectedMonth.value,
       branchId: props.branchId,
-      search: searchQ.value || undefined,
+      search: search || undefined,
       sort: sortKey.value,
     });
     if (serial !== summaryRequestSerial) return;
+    appliedSearch.value = search;
     summary.value = data.summary || {};
     confirmedSummaryScope.value = scope;
     teachers.value = data.teachers || [];
@@ -1196,36 +1204,6 @@ onMounted(loadData);
   box-shadow: 0 1px 4px rgba(0,0,0,0.05);
 }
 
-/* ─── Error / Empty States ───────────────── */
-.error-state { text-align: center; padding: 40px 16px; }
-.error-icon-wrap {
-  width: 56px;
-  height: 56px;
-  background: var(--ds-danger-wash);
-  border-radius: 50%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  margin: 0 auto 12px;
-}
-.error-icon-wrap .material-symbols-outlined { color: var(--ds-danger); font-size: 1.8rem; }
-.error-state p { color: var(--ds-ink-mute); margin-bottom: 12px; }
-
-.empty-state { text-align: center; padding: 56px 16px; }
-.empty-icon-wrap {
-  width: 64px;
-  height: 64px;
-  background: var(--ds-canvas-soft);
-  border-radius: 50%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  margin: 0 auto 14px;
-}
-.empty-icon-wrap .material-symbols-outlined { color: var(--ds-hairline); font-size: 2rem; }
-.empty-title { font-size: 1rem; font-weight: 600; color: var(--ds-ink); margin: 0 0 6px; }
-.empty-sub { font-size: 0.85rem; color: var(--ds-hairline); margin: 0; }
-
 /* ─── Teacher Table ──────────────────────── */
 .teacher-table {
   border: 1px solid var(--ds-canvas-soft);
@@ -1359,14 +1337,6 @@ onMounted(loadData);
   background: var(--ds-canvas-soft);
   padding: 14px 20px 14px 32px;
   border-top: 1px solid var(--ds-canvas-soft);
-}
-.session-loading, .session-empty {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--ds-hairline);
-  font-size: 0.85rem;
-  padding: 8px 0;
 }
 .session-table { font-size: 0.79rem; }
 .session-header,
