@@ -63,6 +63,8 @@ for (const { width, height } of [{ width: 390, height: 844 }, { width: 402, heig
     const unexpectedWrites = [];
     let releaseOldRead;
     const oldReadHeld = new Promise(resolve => { releaseOldRead = resolve; });
+    let releaseReadAfterUnbind;
+    const readBeforeUnbind = new Promise(resolve => { releaseReadAfterUnbind = resolve; });
     let reads = 0;
     await page.route('**/api/v1/**', async route => {
       const request = route.request();
@@ -75,13 +77,17 @@ for (const { width, height } of [{ width: 390, height: 844 }, { width: 402, heig
           await oldReadHeld;
           if (width === 402) return route.fulfill({ status: 503, json: { message: '合成讀卡暫時失敗' } });
         }
-        return route.fulfill({ json: { data: { rfid: read === 1 ? 'SYNTHETIC-CARD-A' : 'SYNTHETIC-CARD-B' } } });
+        if (read === 3) await readBeforeUnbind;
+        const cards = ['SYNTHETIC-CARD-A', 'SYNTHETIC-CARD-B', 'SYNTHETIC-CARD-LATE'];
+        return route.fulfill({ json: { data: { rfid: cards[read - 1] } } });
       }
       if (request.method() === 'POST' && url.pathname.endsWith('/engagement/ranks-for')) {
         return route.fulfill({ json: { ranks: [] } });
       }
       if (request.method() === 'PUT' && url.pathname.endsWith('/profiles/502')) {
-        updates.push(request.postDataJSON());
+        const update = request.postDataJSON();
+        updates.push(update);
+        teachers[1].rfid_by_branch = update.rfid_by_branch;
         return route.fulfill({ json: { id: 502 } });
       }
       if (request.method() !== 'GET') {
@@ -116,6 +122,23 @@ for (const { width, height } of [{ width: 390, height: 844 }, { width: 402, heig
     await expect(editor).toHaveCount(0);
     expect(updates).toHaveLength(1);
     expect(updates[0]).toMatchObject({ username: '王育軒', branch_id: 1, rfid_by_branch: { 1: 'SYNTHETIC-CARD-B' } });
+
+    await teacherCard('王育軒').getByRole('button', { name: '編輯', exact: true }).click();
+    await expect(rfid).toHaveValue('SYNTHETIC-CARD-B');
+    await Promise.all([
+      page.waitForRequest(request => new URL(request.url()).pathname.endsWith('/temp-rfid')),
+      editor.getByRole('button', { name: '重新讀取' }).click(),
+    ]);
+    await editor.getByRole('button', { name: '解除綁定' }).click();
+    const delayedResponse = page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/temp-rfid'));
+    releaseReadAfterUnbind();
+    await delayedResponse;
+    await page.waitForLoadState('networkidle');
+    await expect(rfid).toHaveValue('');
+    await editor.getByRole('button', { name: '儲存', exact: true }).click();
+    await expect(editor).toHaveCount(0);
+    expect(updates).toHaveLength(2);
+    expect(updates[1]).toMatchObject({ username: '王育軒', branch_id: 1, rfid_by_branch: { 1: '' } });
     expect(unexpectedWrites).toEqual([]);
   });
 }

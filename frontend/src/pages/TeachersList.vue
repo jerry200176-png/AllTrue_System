@@ -302,7 +302,7 @@
                 v-if="form.rfid_by_branch[String(bid)]"
                 type="button"
                 class="small ghost"
-                @click="form.rfid_by_branch = { ...form.rfid_by_branch, [String(bid)]: '' }"
+                @click="unbindRfidForCampus(bid)"
               >解除綁定</button>
             </div>
           </div>
@@ -1593,6 +1593,12 @@ const closeModal = () => {
 };
 
 const pendingRfidReads = new Map();
+
+function unbindRfidForCampus(campusId) {
+  pendingRfidReads.delete(campusId);
+  form.value.rfid_by_branch = { ...form.value.rfid_by_branch, [String(campusId)]: '' };
+}
+
 const bindRfidFromTempForCampus = async (campusId) => {
   const cid = Number(campusId);
   if (!formTeacherCampusIds.value.includes(cid)) {

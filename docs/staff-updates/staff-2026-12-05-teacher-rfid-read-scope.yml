@@ -10,5 +10,7 @@ updates:
     items:
       - category: fixed
         text: 切換老師後，可以在新視窗重新讀取暫存卡片。
+      - category: fixed
+        text: 解除綁定後儲存，系統會保留這次解除操作。
     source_refs:
       - "changelog:2026-12-05:teacher-rfid-read-scope"
