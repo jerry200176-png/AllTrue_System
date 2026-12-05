@@ -31,6 +31,9 @@ const VIEWPORTS = process.env.ALLTRUE_IPHONE_PORTRAIT === '1'
 // Tablet widths, run for the 課程查找 entries only (the course rows change layout at 768 and 1024).
 const TABLET_VIEWPORTS = [{ name: 'tablet-768', width: 768, height: 1024 }, { name: 'laptop-1024', width: 1024, height: 768 }, { name: 'laptop-1099', width: 1099, height: 768 }];
 const json = (route, body) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+const waitForDialogMotion = (page) => page.getByRole('dialog').evaluate(async (dialog) => {
+  await Promise.allSettled(dialog.getAnimations().map((animation) => animation.finished));
+});
 
 const NAMES = ['林宥辰', '陳品妤', '王子謙', '張育豪', '李欣怡', '黃柏諺', '吳佳穎', '蔡承翰', '劉宇軒', '楊雅婷', '許家瑋', '鄭淑芬', '謝宗翰', '郭怡君', '洪瑞', '曾翊', '周小明', '蕭婉如', '賴冠廷', '歐陽子安'];
 const SUBJECTS = ['國中數學', '高中英文', '國小自然', '高二物理（先修班）', '國中理化與生物綜合複習衝刺班', '一對一作文'];
@@ -888,7 +891,10 @@ const PAGES = [
         return json(r, path === '/api/v1/exam-rounds' ? { data: EXAM_ROUNDS } : path.endsWith('/students') ? { data: students } : { data: [] });
       });
     },
-    setup: async (page) => { await page.locator('.exam-round-card__actions button', { hasText: '登分' }).first().click(); },
+    setup: async (page) => {
+      await page.locator('.exam-round-card__actions button', { hasText: '登分' }).first().click();
+      await waitForDialogMotion(page);
+    },
   },
   {
     // 段考成績 form dialog (slice 2): the 開新段考 form on components/ui/dialog. Inside the viewport at 375 and 1536, focus in the
@@ -904,8 +910,7 @@ const PAGES = [
     },
     setup: async (page) => {
       await page.getByRole('button', { name: '開新段考' }).click();
-      await expect(page.getByRole('dialog')).toBeVisible();
-      await page.waitForTimeout(400); // open animation
+      await waitForDialogMotion(page);
     },
     extra: {
       run: () => {
@@ -1247,6 +1252,22 @@ const PAGES = [
     },
   },
 ];
+
+test('exam grades dialog respects reduced motion in portrait @iphone-17e', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.route('**/api/v1/**', (route) => json(route,
+    new URL(route.request().url()).pathname === '/api/v1/exam-rounds' ? { data: EXAM_ROUNDS } : { data: [] }));
+  await page.goto('/pilot-mount.html?page=exam-grades');
+
+  await page.getByRole('button', { name: '開新段考', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toHaveCSS('animation-name', 'none');
+  await expect(page.locator('[data-slot="dialog-overlay"]')).toHaveCSS('animation-name', 'none');
+  await expect(dialog.getByRole('textbox', { name: '標題', exact: true })).toBeInViewport({ ratio: 1 });
+  await dialog.getByRole('button', { name: '取消', exact: true }).click();
+  await expect(dialog).toBeHidden();
+});
 
 /** Runs in the browser: wrapped names, left edges per row group, page overflow. */
 function measure({ names, rows, touch = [] }) {
