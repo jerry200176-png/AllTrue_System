@@ -659,7 +659,7 @@
               <LearningRecordPreview v-if="showContentPreview" :record="record" />
               <div class="lr-record-card__actions" @click.stop>
                 <Button type="button" variant="outline" :class="control.row" @click="openRecordAction(record)">{{ primaryActionLabel(record) }}</Button>
-                <Button v-if="isDirectorRole && record.id" type="button" variant="ghost" :class="[control.row, 'lr-btn-director-note']" @click="openDirectorNoteModal(record)">主任評語</Button>
+                <Button v-if="isDirectorRole && record.id" type="button" variant="ghost" :class="[control.row, 'lr-btn-director-note']" @click="openDirectorNoteModal(record, $event)">主任評語</Button>
                 <Button v-if="canApprove(record)" type="button" :class="control.row" :disabled="isRollingBack(record)" @click="approveRecord(record)">核准</Button>
                 <Button v-if="canRequestChanges(record)" type="button" variant="ghost" :class="control.row" :disabled="isRollingBack(record)" @click="requestChangesRecord(record)">需修改</Button>
                 <Button v-if="canRollbackApproval(record)" type="button" variant="outline" :class="control.row" :disabled="isRollingBack(record) || submitInFlight" @click="rollbackApproval(record)">{{ isRollbackPending(record) ? '處理中…' : '退回待審' }}</Button>
@@ -830,7 +830,7 @@
                       <td class="lr-actions" @click.stop>
                         <div class="lr-actions-inner">
                           <button type="button" class="ghost xs" @click="openRecordAction(record)">{{ primaryActionLabel(record) }}</button>
-                          <button v-if="isDirectorRole && record.id" type="button" class="ghost xs lr-btn-director-note" @click="openDirectorNoteModal(record)">主任評語</button>
+                          <button v-if="isDirectorRole && record.id" type="button" class="ghost xs lr-btn-director-note" @click="openDirectorNoteModal(record, $event)">主任評語</button>
                           <button v-if="canChangeTeacher(record)" type="button" class="ghost xs" @click="openChangeTeacherModal(record)">換老師</button>
                           <span v-if="showTimeLockHint(record)" class="lr-lock-hint">未開放</span>
                           <button v-if="canApprove(record)" type="button" class="primary xs" :disabled="isRollingBack(record)" @click="approveRecord(record)">核准</button>
@@ -1291,7 +1291,9 @@
 
           <div v-if="form.id && _activeRecordRef?.author_snapshot_count > 0" class="lr-reject-note" role="note" data-testid="lr-author-snapshot-note">
             <p>原內容已保存，請新老師重填</p>
-            <button v-if="isDirectorRole" type="button" class="ghost xs" @click="openAuthorSnapshots">查看原作者內容（唯讀）</button>
+            <Button v-if="isDirectorRole" type="button" variant="outline" :class="control.row" @click="openAuthorSnapshots">
+              查看原作者內容（唯讀）
+            </Button>
           </div>
 
           <div v-if="form.Status === 'approved' && form.id" class="lr-approved-note">
@@ -1332,96 +1334,165 @@
     />
 
     <!-- ===== Draft List Panel ===== -->
-    <div v-if="showDraftPanel" class="modal-overlay lr-modal-overlay" @click.self="closeDraftPanel">
-      <div class="lr-modal lr-draft-panel lr-draft-panel--sheet" style="max-width: 480px;">
-        <div class="lr-modal-header">
-          <h3>
-            <span class="material-symbols-outlined" style="font-size:20px;vertical-align:-4px;margin-right:4px">drafts</span>
-            未完成草稿
-          </h3>
-          <button type="button" class="lr-modal-close" aria-label="關閉草稿" @click="closeDraftPanel">&times;</button>
-        </div>
-        <div class="lr-draft-panel-body">
-          <div v-if="draftList.length === 0" class="lr-draft-empty">
-            <span class="material-symbols-outlined lr-draft-empty-icon">note_stack</span>
-            <p class="lr-draft-empty-text">目前沒有未完成的草稿</p>
-            <p class="lr-draft-empty-hint">從課表點一筆課程開始填寫評量，中途離開時系統會自動儲存草稿。</p>
+    <Dialog v-model:open="showDraftPanel">
+      <DialogContent
+        :show-close-button="false"
+        class="lr-draft-panel tw:p-4"
+        @close-auto-focus="restoreDraftPanelTrigger"
+      >
+        <DialogHeader class="tw:grid tw:grid-cols-[minmax(0,1fr)_auto] tw:items-start tw:gap-3 tw:text-left">
+          <div>
+            <DialogTitle class="tw:text-tpl-unit">未完成草稿</DialogTitle>
+            <DialogDescription class="tw:mt-2 tw:text-tpl-caption tw:text-tpl-secondary">
+              從課表點一筆課程開始填寫評量，中途離開時系統會自動儲存草稿。
+            </DialogDescription>
           </div>
-          <div v-else class="lr-draft-items">
-            <div v-for="d in draftList" :key="d.key" class="lr-draft-item">
-              <div class="lr-draft-item-info" @click="closeDraftPanel">
+          <DialogClose as-child>
+            <Button ref="draftPanelClose" type="button" variant="ghost" class="tw:size-11 tw:p-0" aria-label="關閉草稿">
+              <X aria-hidden="true" />
+            </Button>
+          </DialogClose>
+        </DialogHeader>
+        <div class="lr-draft-panel-body">
+          <p v-if="draftList.length === 0" class="lr-draft-empty">目前沒有未完成的草稿</p>
+          <ul v-else class="lr-draft-items" role="list">
+            <li v-for="d in draftList" :key="d.key" class="lr-draft-item">
+              <div class="lr-draft-item-info">
                 <div class="lr-draft-item-student">{{ d.studentName }}</div>
                 <div class="lr-draft-item-meta">
-                  <span>{{ d.subject }}</span>
-                  <span v-if="d.sessionDate"> · {{ d.sessionDate }}</span>
-                  <span v-if="d.startTime"> · {{ d.startTime }}–{{ d.endTime }}</span>
+                  <span v-if="d.subject" class="lr-draft-item-subject">{{ d.subject }}</span>
+                  <span v-if="d.sessionDate">{{ d.sessionDate }}</span>
+                  <span v-if="d.startTime">{{ d.startTime }}–{{ d.endTime }}</span>
                 </div>
                 <div class="lr-draft-item-time">儲存於 {{ formatDraftTime(d.savedAt) }}</div>
               </div>
-              <button type="button" class="lr-draft-item-delete" @click.stop="deleteDraftFromList(d)" title="清除此草稿">
-                <span class="material-symbols-outlined">delete_outline</span>
-              </button>
-            </div>
-          </div>
+              <Button
+                type="button"
+                variant="ghost"
+                class="lr-draft-item-delete tw:size-11 tw:p-0"
+                :aria-label="`清除「${draftLessonLabel(d)}」的草稿`"
+                @click="requestDraftDeletion(d, $event)"
+              >
+                <span class="material-symbols-outlined" aria-hidden="true">delete_outline</span>
+              </Button>
+            </li>
+          </ul>
         </div>
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
+    <ConfirmDialog
+      v-model:open="showDraftDelete"
+      title="清除這份草稿？"
+      :description="draftDeleteDescription"
+      confirm-label="清除草稿"
+      destructive
+      @confirm="deleteDraftFromList"
+      @close-auto-focus="restoreDraftDeleteTrigger"
+    />
 
     <!-- #3824: director/super_admin read-only view of the original author's saved body -->
-    <AtDialog
-      :open="showAuthorSnapshots"
-      title="原作者內容（唯讀）"
-      size="sm"
-      close-label="關閉原作者內容"
-      @close="showAuthorSnapshots = false"
-    >
-      <p v-if="!authorSnapshots.length" class="lr-director-note-hint">載入中或沒有資料。</p>
-      <div v-for="snap in authorSnapshots" :key="snap.id" class="lr-director-note-body">
-        <p class="lr-director-note-meta">{{ snap.author_teacher_name }} · {{ snap.created_at }}</p>
-        <pre style="white-space:pre-wrap">{{ snap.payload?.Content }}</pre>
-        <template v-for="[key, label] in AUTHOR_SNAPSHOT_FIELDS" :key="key">
-          <p v-if="snap.payload?.[key]">{{ label }}：{{ snap.payload[key] }}</p>
-        </template>
-        <p v-if="safeAttachmentHref(snap.payload?.AttachmentUrl)">附件：<a :href="safeAttachmentHref(snap.payload.AttachmentUrl)" target="_blank" rel="noopener noreferrer">開啟附件</a></p>
-        <p v-if="snap.payload?.teacher_comment?.content">給家長的話：{{ snap.payload.teacher_comment.content }}</p>
-      </div>
-    </AtDialog>
+    <Dialog :open="showAuthorSnapshots" @update:open="open => !open && closeAuthorSnapshots()">
+      <DialogContent
+        :show-close-button="false"
+        class="lr-author-snapshots tw:p-4"
+        @close-auto-focus="focusAuthorSnapshotsTrigger"
+      >
+        <DialogHeader class="tw:grid tw:grid-cols-[minmax(0,1fr)_auto] tw:items-start tw:gap-3 tw:text-left">
+          <div>
+            <DialogTitle class="tw:text-tpl-unit">原作者內容（唯讀）</DialogTitle>
+            <DialogDescription class="tw:mt-2 tw:text-tpl-caption tw:text-tpl-secondary">
+              評量更換授課老師前保存的內容。
+            </DialogDescription>
+          </div>
+          <DialogClose as-child>
+            <Button type="button" variant="ghost" class="tw:size-11 tw:p-0" aria-label="關閉原作者內容">
+              <X aria-hidden="true" />
+            </Button>
+          </DialogClose>
+        </DialogHeader>
+        <div class="lr-author-snapshots-body">
+          <p v-if="authorSnapshotsBusy" role="status" class="tw:text-tpl-body">載入中…</p>
+          <Alert v-else-if="authorSnapshotsError" tone="danger">
+            <p class="tw:text-tpl-body">{{ authorSnapshotsError }}</p>
+            <Button type="button" variant="outline" class="tw:mt-2" :class="control.row" @click="loadAuthorSnapshots">
+              重新載入
+            </Button>
+          </Alert>
+          <p v-else-if="!authorSnapshots.length" class="tw:text-tpl-body">目前沒有已保存的原作者內容。</p>
+          <article v-for="snap in authorSnapshots" :key="snap.id" class="lr-author-snapshot">
+            <h4 class="tw:text-tpl-body tw:font-semibold">{{ snap.author_teacher_name }}</h4>
+            <p class="tw:text-tpl-caption tw:text-tpl-secondary">{{ snap.created_at }}</p>
+            <p v-if="snap.payload?.Content">{{ snap.payload.Content }}</p>
+            <template v-for="[key, label] in AUTHOR_SNAPSHOT_FIELDS" :key="key">
+              <p v-if="snap.payload?.[key]">{{ label }}：{{ snap.payload[key] }}</p>
+            </template>
+            <Button
+              v-if="safeAttachmentHref(snap.payload?.AttachmentUrl)"
+              as="a"
+              :href="safeAttachmentHref(snap.payload.AttachmentUrl)"
+              target="_blank"
+              rel="noopener noreferrer"
+              variant="outline"
+              :class="control.row"
+            >開啟附件</Button>
+            <p v-if="snap.payload?.teacher_comment?.content">給家長的話：{{ snap.payload.teacher_comment.content }}</p>
+          </article>
+        </div>
+      </DialogContent>
+    </Dialog>
 
     <!-- Director: quick internal note to teacher (no full edit flow) -->
-    <AtDialog
-      :open="showDirectorNoteModal"
-      title="主任給老師評語"
-      size="sm"
-      panel-class="lr-director-note-dialog"
-      close-label="關閉主任評語"
-      @close="closeDirectorNoteModal"
-    >
-        <div class="lr-director-note-body">
-          <p v-if="directorNoteTarget" class="lr-director-note-meta">
-            {{ directorNoteTarget.student_name }} · {{ directorNoteTarget.SessionDate }} {{ directorNoteTarget.StartTime || '' }}
-            <span v-if="directorNoteTarget.teacher_name"> · {{ directorNoteTarget.teacher_name }}</span>
+    <Dialog :open="showDirectorNoteModal" @update:open="requestDirectorNoteClose">
+      <DialogContent
+        :show-close-button="false"
+        class="tw:max-h-[calc(100dvh-env(safe-area-inset-top)-env(safe-area-inset-bottom)-2rem)] tw:overflow-y-auto tw:p-4 tw:sm:max-w-lg"
+        @close-auto-focus="focusDirectorNoteTrigger"
+      >
+        <DialogHeader class="tw:grid tw:grid-cols-[minmax(0,1fr)_auto] tw:items-start tw:gap-3 tw:text-left">
+          <div class="tw:min-w-0">
+            <DialogTitle class="tw:text-tpl-unit">主任給老師評語</DialogTitle>
+            <DialogDescription class="tw:mt-2 tw:text-tpl-caption tw:text-tpl-secondary">
+              內部留言，老師可見，不會顯示給家長。按「需修改」時寫的說明也會存在這裡，可補充或改寫，原審核狀態會保留。
+            </DialogDescription>
+          </div>
+          <DialogClose as-child>
+            <Button type="button" variant="ghost" class="tw:size-11 tw:p-0" aria-label="關閉主任評語" :disabled="directorNoteSaving">
+              <X aria-hidden="true" />
+            </Button>
+          </DialogClose>
+        </DialogHeader>
+        <form class="tw:grid tw:min-w-0 tw:gap-3" @submit.prevent="submitDirectorNoteModal">
+          <p v-if="directorNoteTarget" class="lr-director-note-context">
+            <span>{{ directorNoteTarget.student_name }}</span>
+            <span>{{ directorNoteTarget.SessionDate }} {{ directorNoteTarget.StartTime || '' }}</span>
+            <span v-if="directorNoteTarget.teacher_name">{{ directorNoteTarget.teacher_name }}</span>
           </p>
-          <p class="lr-director-note-hint">內部留言，老師可見，不會顯示給家長。按「需修改」時寫的說明也會存在這裡；這裡可以隨時補充或改寫，不會改變審核狀態。</p>
-          <textarea
-            v-model="directorNoteDraft"
-            class="lr-director-note-textarea"
-            rows="5"
-            maxlength="500"
-            placeholder="例：請補上週考錯題類型、或提醒下堂帶課本…"
-          ></textarea>
-          <div v-if="directorNoteError" class="lr-teacher-comment-error">{{ directorNoteError }}</div>
-        </div>
-      <template #actions>
-        <AtButton variant="ghost" shape="rect" @click="closeDirectorNoteModal">取消</AtButton>
-        <AtButton
-          variant="primary"
-          shape="rect"
-          :loading="directorNoteSaving"
-          :disabled="directorNoteSaving"
-          @click="submitDirectorNoteModal"
-        >儲存</AtButton>
-      </template>
-    </AtDialog>
+          <div class="tw:grid tw:min-w-0 tw:gap-1">
+            <label for="lr-director-note-text" class="tw:text-tpl-body tw:font-semibold">評語內容</label>
+            <Textarea
+              id="lr-director-note-text"
+              v-model="directorNoteDraft"
+              class="tw:text-tpl-body tw:md:text-tpl-body"
+              rows="5"
+              maxlength="500"
+              placeholder="例如請補上週考錯題類型，或提醒下堂帶課本…"
+              :disabled="directorNoteSaving"
+            />
+          </div>
+          <Alert v-if="directorNoteError" tone="danger">
+            <p class="tw:text-tpl-body tw:[overflow-wrap:anywhere]">{{ directorNoteError }}</p>
+          </Alert>
+          <DialogFooter class="tw:border-t tw:pt-3">
+            <DialogClose as-child>
+              <Button type="button" variant="outline" :class="control.row" :disabled="directorNoteSaving">取消</Button>
+            </DialogClose>
+            <Button type="submit" :class="control.row" :disabled="directorNoteSaving" :aria-busy="directorNoteSaving || undefined">
+              {{ directorNoteSaving ? '儲存中…' : '儲存' }}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
 
     <!-- Page-level toast: must stay outside the modal (closeModal hides showModal). -->
     <Transition name="lr-toast">
@@ -1453,6 +1524,7 @@ import SearchableSelect from '../components/SearchableSelect.vue';
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Eye, RefreshCw, Search, X } from 'lucide-vue-next';
 import { CollapsibleGroup, FilterChip, PageHeader, SectionCard, control } from '../components/ui/page';
 import { Button } from '../components/ui/button';
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../components/ui/dialog';
 import { Alert } from '../components/ui/alert';
 import { Input } from '../components/ui/input';
 import { Textarea } from '../components/ui/textarea';
@@ -1460,8 +1532,8 @@ import AtEmpty from '../components/design-system/AtEmpty.vue';
 import AtButton from '../components/design-system/AtButton.vue';
 import AtSelectAll from '../components/design-system/AtSelectAll.vue';
 import AtDisclosureCard from '../components/design-system/AtDisclosureCard.vue';
-import AtDialog from '../components/design-system/AtDialog.vue';
 import AtTabs from '../components/design-system/AtTabs.vue';
+import ConfirmDialog from '../components/app-overlay/ConfirmDialog.vue';
 import FeedbackInlinePreview from '../components/learning-records/FeedbackInlinePreview.vue';
 import LearningRecordPreview from '../components/learning-records/LearningRecordPreview.vue';
 import LessonPlanUnits from '../components/learning-records/LessonPlanUnits.vue';
@@ -1571,7 +1643,23 @@ const isEditing = ref(false);
 const _openedFromScheduleSession = ref(0);
 const showChangeTeacherModal = ref(false);
 const showDraftPanel = ref(false);
+const showDraftDelete = ref(false);
 const draftList = ref([]);
+const draftPanelClose = shallowRef(null);
+const draftToDelete = ref(null);
+let draftPanelTrigger = null;
+let draftDeleteTrigger = null;
+const draftLessonLabel = (draft) => [
+  draft.studentName,
+  draft.subject,
+  draft.sessionDate,
+  [draft.startTime, draft.endTime].filter(Boolean).join('–'),
+].filter(Boolean).join(' · ');
+const draftDeleteDescription = computed(() => {
+  const draft = draftToDelete.value;
+  if (!draft) return '';
+  return `「${draftLessonLabel(draft)}」的未完成草稿清除後就無法復原。`;
+});
 const draftStatusText = ref('');
 const draftSaveError = ref(false);
 const submitInFlight = ref(false);
@@ -2439,13 +2527,65 @@ const AUTHOR_SNAPSHOT_FIELDS = [
 const safeAttachmentHref = safeHttpHref;
 const showAuthorSnapshots = ref(false);
 const authorSnapshots = ref([]);
-const openAuthorSnapshots = async () => {
+const authorSnapshotsBusy = ref(false);
+const authorSnapshotsError = ref('');
+let authorSnapshotsTrigger = null;
+let authorSnapshotsRequest = null;
+
+const openAuthorSnapshots = (event) => {
   if (!isDirectorRole.value || !form.id) return;
-  authorSnapshots.value = [];
+  authorSnapshotsTrigger = event.currentTarget;
   showAuthorSnapshots.value = true;
-  const token = await getToken();
-  const res = await fetch(`/api/v1/learning-records/${form.id}/author-snapshots`, { headers: { Authorization: `Bearer ${token}` } });
-  if (res.ok) authorSnapshots.value = await res.json();
+  loadAuthorSnapshots();
+};
+
+const loadAuthorSnapshots = async () => {
+  if (!isDirectorRole.value || !showAuthorSnapshots.value || !form.id || authorSnapshotsBusy.value) return;
+  const recordId = form.id;
+  const controller = new AbortController();
+  authorSnapshotsRequest = controller;
+  authorSnapshots.value = [];
+  authorSnapshotsBusy.value = true;
+  authorSnapshotsError.value = '';
+  try {
+    const token = await getToken();
+    if (controller.signal.aborted) return;
+    if (!token) {
+      authorSnapshotsError.value = '請重新登入後再開啟原作者內容。';
+      return;
+    }
+    const res = await fetch(`/api/v1/learning-records/${recordId}/author-snapshots`, {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: controller.signal,
+    });
+    if (!res.ok) throw new Error('Failed to load author snapshots');
+    const snapshots = await res.json();
+    if (!controller.signal.aborted && form.id === recordId) authorSnapshots.value = snapshots;
+  } catch {
+    if (!controller.signal.aborted && form.id === recordId) {
+      authorSnapshotsError.value = '原作者內容載入失敗，請重新載入。';
+    }
+  } finally {
+    if (authorSnapshotsRequest === controller) {
+      authorSnapshotsBusy.value = false;
+      authorSnapshotsRequest = null;
+    }
+  }
+};
+
+const closeAuthorSnapshots = () => {
+  authorSnapshotsRequest?.abort();
+  authorSnapshotsRequest = null;
+  authorSnapshots.value = [];
+  authorSnapshotsBusy.value = false;
+  authorSnapshotsError.value = '';
+  showAuthorSnapshots.value = false;
+};
+
+const focusAuthorSnapshotsTrigger = (event) => {
+  event.preventDefault();
+  if (showModal.value && authorSnapshotsTrigger?.isConnected) authorSnapshotsTrigger.focus();
+  authorSnapshotsTrigger = null;
 };
 
 const showDirectorNoteModal = ref(false);
@@ -2453,9 +2593,11 @@ const directorNoteTarget = ref(null);
 const directorNoteDraft = ref('');
 const directorNoteSaving = ref(false);
 const directorNoteError = ref('');
+let directorNoteTrigger = null;
 
-const openDirectorNoteModal = (record) => {
+const openDirectorNoteModal = (record, event) => {
   if (!isDirectorRole.value || !record?.id) return;
+  directorNoteTrigger = event.currentTarget;
   directorNoteTarget.value = record;
   directorNoteDraft.value = String(record?.teacher_comment?.content || '').trim() || '';
   directorNoteError.value = '';
@@ -2470,6 +2612,16 @@ const closeDirectorNoteModal = () => {
   directorNoteSaving.value = false;
 };
 
+const requestDirectorNoteClose = (open) => {
+  if (!open && !directorNoteSaving.value) closeDirectorNoteModal();
+};
+
+const focusDirectorNoteTrigger = (event) => {
+  event.preventDefault();
+  if (directorNoteTrigger?.isConnected) directorNoteTrigger.focus();
+  directorNoteTrigger = null;
+};
+
 const submitDirectorNoteModal = async () => {
   const recordId = Number(directorNoteTarget.value?.id || 0);
   if (!recordId || directorNoteSaving.value) return;
@@ -2480,8 +2632,10 @@ const submitDirectorNoteModal = async () => {
   }
   directorNoteSaving.value = true;
   directorNoteError.value = '';
+  const savedOwnerEpoch = ownerEpoch.value;
   try {
     const token = await getToken();
+    if (savedOwnerEpoch !== ownerEpoch.value) return;
     if (!token) throw new Error('請重新登入');
     const res = await fetch(`/api/v1/learning-records/${recordId}/teacher-comment`, {
       method: 'PUT',
@@ -2492,6 +2646,7 @@ const submitDirectorNoteModal = async () => {
       body: JSON.stringify({ content }),
     });
     const json = await res.json().catch(() => ({}));
+    if (savedOwnerEpoch !== ownerEpoch.value) return;
     if (!res.ok) throw new Error(json?.message || '儲存主任評語失敗');
     updateRecordTeacherComment(recordId, json.comment || null);
     if (Number(form.id) === recordId) {
@@ -2499,9 +2654,9 @@ const submitDirectorNoteModal = async () => {
     }
     closeDirectorNoteModal();
   } catch (e) {
-    directorNoteError.value = e?.message || '儲存主任評語失敗';
+    if (savedOwnerEpoch === ownerEpoch.value) directorNoteError.value = e?.message || '儲存主任評語失敗';
   } finally {
-    directorNoteSaving.value = false;
+    if (savedOwnerEpoch === ownerEpoch.value) directorNoteSaving.value = false;
   }
 };
 const teacherChangeForm = reactive({
@@ -3854,6 +4009,7 @@ const editRecord = (record) => {
 
 const closeModal = ({ preserveDraft = true } = {}) => {
   scheduleOpenController?.abort();
+  closeAuthorSnapshots();
   contextEpoch.value += 1;
   if (_draftThrottleTimer.value) {
     clearTimeout(_draftThrottleTimer.value);
@@ -4480,19 +4636,38 @@ const refreshDraftList = () => {
   draftList.value = _listDraftsFromStorage(props.userId, props.branchId);
 };
 
-const openDraftPanel = () => {
+const openDraftPanel = (event) => {
+  draftPanelTrigger = event.currentTarget;
   refreshDraftList();
   showDraftPanel.value = true;
 };
 
-const closeDraftPanel = () => {
-  showDraftPanel.value = false;
+const restoreDraftPanelTrigger = (event) => {
+  event.preventDefault();
+  if (draftPanelTrigger?.isConnected) draftPanelTrigger.focus();
+  draftPanelTrigger = null;
 };
 
-const deleteDraftFromList = (draftItem) => {
-  if (!confirm(`確定清除「${draftItem.studentName} — ${draftItem.sessionDate}」的草稿嗎？`)) return;
-  removeDraftByKey(draftItem.key, { teacherId: props.userId, branchId: props.branchId });
+const requestDraftDeletion = (draft, event) => {
+  draftDeleteTrigger = event.currentTarget;
+  draftToDelete.value = draft;
+  showDraftDelete.value = true;
+};
+
+const deleteDraftFromList = () => {
+  if (!showDraftPanel.value || !draftToDelete.value) return;
+  removeDraftByKey(draftToDelete.value.key, { teacherId: props.userId, branchId: props.branchId });
   refreshDraftList();
+};
+
+const restoreDraftDeleteTrigger = (event) => {
+  event.preventDefault();
+  if (showDraftPanel.value) {
+    const target = draftDeleteTrigger?.isConnected ? draftDeleteTrigger : draftPanelClose.value?.$el;
+    target?.focus();
+  }
+  draftDeleteTrigger = null;
+  draftToDelete.value = null;
 };
 
 const formatDraftTime = (ts) => {
@@ -5040,7 +5215,9 @@ watch(() => [props.userId, props.branchId, props.userRole], () => {
 watch(() => [props.userId, props.branchId, props.userRole], () => {
   closeModal();
   _clearForm();
+  showDraftDelete.value = false;
   showDraftPanel.value = false;
+  closeDirectorNoteModal();
   refreshDraftList();
   fetchRecords();
   fetchTeachers();
@@ -6583,43 +6760,42 @@ tr.lr-row-unread { background: var(--ds-warning-wash); }
   overflow-wrap: anywhere;
 }
 
-.lr-director-note-body {
+:global(.lr-author-snapshots) {
+  max-height: calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 2rem);
+  grid-template-rows: auto minmax(0, 1fr);
+}
+.lr-author-snapshots-body {
+  min-width: 0;
+  overflow: auto;
+  overscroll-behavior-y: contain;
+  padding: 4px;
+}
+.lr-author-snapshot {
   display: grid;
-  gap: var(--ds-space-3);
+  gap: 8px;
+  padding-block: 12px;
+  border-top: 1px solid var(--ds-hairline);
+  font-size: var(--tpl-text-body);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
-.lr-director-note-meta {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text);
-  margin: 0 0 8px;
+.lr-author-snapshot > :is(p, h4) {
+  margin: 0;
 }
-.lr-director-note-hint {
-  font-size: 12px;
-  color: var(--text-light);
-  line-height: 1.45;
-  margin: 0 0 12px;
+.lr-author-snapshot > a {
+  justify-self: start;
 }
-.lr-director-note-textarea {
-  width: 100%;
-  box-sizing: border-box;
-  font-size: 15px;
-  padding: 12px;
-  border-radius: 8px;
-  border: 1px solid var(--border);
-  min-height: 120px;
-  resize: vertical;
+.lr-director-note-context {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 8px;
+  margin: 0;
+  color: var(--ds-ink-secondary);
+  font-size: var(--tpl-text-caption);
+  overflow-wrap: anywhere;
 }
-:global(.at-dialog__panel.lr-director-note-dialog) {
-  max-width: 440px;
-  animation: none;
-}
-
-:global(.at-dialog__panel.lr-director-note-dialog) .lr-director-note-textarea {
-  min-height: 120px;
-}
-
-:global(.at-dialog__panel.lr-director-note-dialog) .at-btn {
-  min-height: 44px;
+.lr-director-note-context > span {
+  min-width: 0;
 }
 
 :deep(.lr-modal-header) {
@@ -7215,133 +7391,79 @@ tr.lr-row-unread { background: var(--ds-warning-wash); }
 }
 
 /* ── Draft Panel Modal ── */
-.lr-draft-panel {
-  max-height: 80vh;
-  display: flex;
-  flex-direction: column;
+:global(.lr-draft-panel) {
+  max-height: calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 2rem);
+  grid-template-rows: auto minmax(0, 1fr);
 }
 .lr-draft-panel-body {
-  flex: 1;
-  overflow-y: auto;
-  padding: 0 16px 16px;
+  min-width: 0;
+  overflow: auto;
+  overscroll-behavior-y: contain;
+  padding: 4px;
 }
 
-/* Empty state */
 .lr-draft-empty {
-  text-align: center;
-  padding: 32px 16px;
-}
-.lr-draft-empty-icon {
-  font-size: 48px;
-  color: var(--ds-hairline);
-  margin-bottom: 12px;
-}
-.lr-draft-empty-text {
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--ds-ink-mute);
-  margin: 0 0 6px;
-}
-.lr-draft-empty-hint {
-  font-size: 13px;
-  color: var(--ds-hairline);
   margin: 0;
-  line-height: 1.5;
+  padding-block: 16px;
+  font-size: var(--tpl-text-body);
+  color: var(--ds-ink-mute);
+  text-align: center;
 }
 
-/* Draft items */
 .lr-draft-items {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding-top: 8px;
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 .lr-draft-item {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 8px;
-  padding: 10px 12px;
+  padding: 12px;
   border-radius: 8px;
   background: var(--ds-canvas);
-  border: 1px solid var(--ds-canvas-soft);
-  transition: background 0.15s;
-}
-.lr-draft-item:hover {
-  background: var(--ds-canvas-soft);
-  border-color: var(--ds-canvas-soft);
+  border: 1px solid var(--ds-hairline);
 }
 .lr-draft-item-info {
-  flex: 1;
-  min-width: 0;
-  cursor: default;
+  overflow-wrap: anywhere;
 }
 .lr-draft-item-student {
-  font-size: 14px;
+  font-size: var(--tpl-text-body);
   font-weight: 600;
   color: var(--ds-ink);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+}
+.lr-draft-item-meta,
+.lr-draft-item-time {
+  font-size: var(--tpl-text-caption);
+  color: var(--ds-ink-secondary);
+  margin-top: 2px;
 }
 .lr-draft-item-meta {
-  font-size: 12px;
-  color: var(--ds-ink-mute);
-  margin-top: 2px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 8px;
 }
-.lr-draft-item-time {
-  font-size: 11px;
-  color: var(--ds-hairline);
-  margin-top: 2px;
+.lr-draft-item-meta > span {
+  white-space: nowrap;
+}
+.lr-draft-item-meta > .lr-draft-item-subject {
+  min-width: 0;
+  white-space: normal;
 }
 .lr-draft-item-delete {
-  all: unset;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 32px;
-  height: 32px;
-  border-radius: 6px;
   color: var(--ds-danger);
-  flex-shrink: 0;
-}
-.lr-draft-item-delete:hover {
-  background: rgba(192, 57, 43, 0.08);
 }
 .lr-draft-item-delete .material-symbols-outlined {
   font-size: 18px;
 }
 
 @media (max-width: 600px) {
-  .lr-draft-panel--sheet {
-    max-width: 100% !important;
-    margin: 0;
-    border-radius: 12px 12px 0 0;
-    max-height: min(92dvh, calc(100dvh - env(safe-area-inset-top, 0px) - 8px)) !important;
-    height: auto;
-    align-self: flex-end;
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
-    padding-bottom: env(safe-area-inset-bottom, 0);
-  }
-  .lr-draft-panel--sheet .lr-draft-panel-body {
-    flex: 1 1 auto;
-    min-height: 0;
-    overflow-y: auto;
-    -webkit-overflow-scrolling: touch;
-    padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px));
-  }
   .lr-draft-bar {
     font-size: 11px;
     padding: 5px 10px;
-  }
-  .lr-draft-item {
-    padding: 12px;
-  }
-  .lr-draft-item-delete {
-    width: 44px;
-    height: 44px;
   }
 }
 
