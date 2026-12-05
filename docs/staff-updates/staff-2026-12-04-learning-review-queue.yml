@@ -16,3 +16,4 @@ updates:
         text: 匯出評量圖時若載入失敗，可在同一個視窗保留日期並重試。
     source_refs:
       - "changelog:2026-12-04:learning-review-queue"
+      - "changelog:2026-12-05:learning-advanced-filters"
