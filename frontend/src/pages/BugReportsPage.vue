@@ -1,9 +1,9 @@
 <template>
   <div class="bugs-page">
-    <AtPageHeader
+    <PageHeader
       :title="pageTitle"
-      :description="pageDesc"
-      icon="rate_review"
+      :context="pageDesc"
+      class="tw:mx-4 tw:mb-3"
       data-guide="bugs-header"
     />
 
@@ -126,24 +126,22 @@
       >
       <!-- Quick filter buttons（意見與建議；篩選狀態而非頁面分頁） -->
       <div class="card quick-filter-card" data-guide="bugs-quick-filter">
-        <div class="quick-tabs" role="group" aria-label="意見與建議狀態篩選">
-          <!-- Super admin tabs: 待處理 first (their default action queue) -->
-          <template v-if="isSuperAdmin">
-            <AtButton shape="rect" size="md" :variant="quickFilter === 'pending' ? 'secondary' : 'ghost'" class="quick-tab" :aria-pressed="quickFilter === 'pending' ? 'true' : 'false'" icon="pending_actions" @click="setQuickFilter('pending')">待處理</AtButton>
-            <AtButton shape="rect" size="md" :variant="quickFilter === 'all' ? 'secondary' : 'ghost'" class="quick-tab" :aria-pressed="quickFilter === 'all' ? 'true' : 'false'" icon="list" @click="setQuickFilter('all')">全部</AtButton>
-            <AtButton shape="rect" size="md" :variant="quickFilter === 'logged' ? 'secondary' : 'ghost'" class="quick-tab" :aria-pressed="quickFilter === 'logged' ? 'true' : 'false'" icon="bookmark" @click="setQuickFilter('logged')">已記錄未做</AtButton>
-            <AtButton shape="rect" size="md" :variant="quickFilter === 'closed' ? 'secondary' : 'ghost'" class="quick-tab" :aria-pressed="quickFilter === 'closed' ? 'true' : 'false'" icon="check_circle" @click="setQuickFilter('closed')">已關閉</AtButton>
-          </template>
-          <!-- Reporter tabs: 全部 first (see all progress), then filtering by status -->
-          <template v-else>
-            <AtButton shape="rect" size="md" :variant="quickFilter === 'all' ? 'secondary' : 'ghost'" class="quick-tab" :aria-pressed="quickFilter === 'all' ? 'true' : 'false'" icon="list" @click="setQuickFilter('all')">全部
-              <span v-if="unreadCount > 0" class="unread-badge">{{ unreadCount }}</span>
-            </AtButton>
-            <AtButton shape="rect" size="md" :variant="quickFilter === 'pending' ? 'secondary' : 'ghost'" class="quick-tab" :aria-pressed="quickFilter === 'pending' ? 'true' : 'false'" icon="pending_actions" @click="setQuickFilter('pending')">處理中</AtButton>
-            <AtButton shape="rect" size="md" :variant="quickFilter === 'resolved' ? 'secondary' : 'ghost'" class="quick-tab" :aria-pressed="quickFilter === 'resolved' ? 'true' : 'false'" icon="task_alt" @click="setQuickFilter('resolved')">已解決</AtButton>
-            <AtButton shape="rect" size="md" :variant="quickFilter === 'logged' ? 'secondary' : 'ghost'" class="quick-tab" :aria-pressed="quickFilter === 'logged' ? 'true' : 'false'" icon="bookmark" @click="setQuickFilter('logged')">已記錄未做</AtButton>
-            <AtButton shape="rect" size="md" :variant="quickFilter === 'closed' ? 'secondary' : 'ghost'" class="quick-tab" :aria-pressed="quickFilter === 'closed' ? 'true' : 'false'" icon="check_circle" @click="setQuickFilter('closed')">已關閉</AtButton>
-          </template>
+        <div class="tw:grid tw:grid-cols-2 tw:gap-2 tw:sm:flex tw:sm:flex-wrap" role="group" aria-label="意見與建議狀態篩選">
+          <Button
+            v-for="[value, label] in quickFilters"
+            :key="value"
+            type="button"
+            :variant="quickFilter === value ? 'default' : 'outline'"
+            :class="control.row"
+            class="tw:h-auto tw:min-h-11 tw:min-w-0 tw:flex-wrap tw:px-2 tw:whitespace-normal tw:sm:px-4"
+            :aria-pressed="quickFilter === value"
+            @click="setQuickFilter(value)"
+          >
+            {{ label }}
+            <StatusBadge v-if="value === 'all' && unreadCount > 0" tone="danger">
+              {{ unreadCount }}<span class="tw:sr-only"> 則未讀</span>
+            </StatusBadge>
+          </Button>
         </div>
       </div>
 
@@ -542,11 +540,12 @@
 <script setup>
 import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue';
 import BugReportAttachment from '../components/BugReportAttachment.vue';
-import AtPageHeader from '../components/design-system/AtPageHeader.vue';
 import AtButton from '../components/design-system/AtButton.vue';
 import AtEmpty from '../components/design-system/AtEmpty.vue';
 import AtInlineAlert from '../components/design-system/AtInlineAlert.vue';
 import AtSkeleton from '../components/design-system/AtSkeleton.vue';
+import { Button } from '../components/ui/button';
+import { PageHeader, StatusBadge, control } from '../components/ui/page';
 import {
   fetchBugReports, fetchBugDetail, addBugComment,
   updateBugStatus, updateBugCommentVisibility, reporterVerifyBug,
@@ -646,6 +645,9 @@ let debounceTimer = null;
 let lastFocusedBugId = null;
 
 const isSuperAdmin = computed(() => props.userRole === 'super_admin');
+const quickFilters = computed(() => isSuperAdmin.value
+  ? [['pending', '待處理'], ['all', '全部'], ['logged', '已記錄未做'], ['closed', '已關閉']]
+  : [['all', '全部'], ['pending', '處理中'], ['resolved', '已解決'], ['logged', '已記錄未做'], ['closed', '已關閉']]);
 
 const currentUserId = computed(() => {
   try {
@@ -1150,26 +1152,11 @@ function formatDate(iso) {
   padding: 6px 14px; cursor: pointer; font-size: 1em;
 }
 .pf-page-btn:disabled { opacity: .4; cursor: not-allowed; }
-.page-header { padding: 16px 24px 8px; }
-.page-header h2 { display: flex; align-items: center; gap: 8px; margin: 0; }
-.header-icon { font-size: 28px; color: var(--ds-primary-text); }
-.page-desc { color: var(--text-light); font-size: 14px; margin-top: 2px; }
-
 .card { background: var(--card-bg); border-radius: var(--radius); box-shadow: var(--shadow); margin: 0 16px 16px; padding: 16px; }
 .empty-card { text-align: center; padding: 32px; }
 
 /* Quick filter tabs */
 .quick-filter-card { padding: 8px 16px; }
-.quick-tabs { display: flex; gap: 4px; flex-wrap: wrap; }
-.quick-tab { flex: 0 1 auto; position: relative; }
-
-/* Unread badge on "全部" tab */
-.unread-badge {
-  display: inline-flex; align-items: center; justify-content: center;
-  min-width: 18px; height: 18px; padding: 0 5px;
-  background: var(--danger, var(--ds-danger)); color: var(--ds-canvas);
-  border-radius: 9px; font-size: 11px; font-weight: 700; line-height: 1;
-}
 
 /* ── Filter bar ─────────────────────────────────────────────── */
 .controls-card { padding: 12px 16px; }

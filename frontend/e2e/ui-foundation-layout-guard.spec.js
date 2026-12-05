@@ -598,6 +598,28 @@ const PAGES = [
     },
   },
   {
+    key: 'feedback-status-filters',
+    url: '/bug-reports-pilot-mount.html?mode=normal',
+    names: ['我的意見與建議'],
+    rows: ['.bug-item'],
+    touch: ['[data-guide="bugs-quick-filter"] button'],
+    mock: async page => {
+      const reports = ['附件內容顯示不全', '上課提醒需要補充'].map((title, index) => ({
+        id: 101 + index, title, status: 'in_progress', severity: 'medium', reporter_name: '歐陽子晴',
+        created_at: '2026-12-03T09:00:00Z', updated_at: '2026-12-03T10:00:00Z',
+      }));
+      await page.route('**/api/v1/bugs?**', route => json(route, {
+        data: reports, total: reports.length, current_page: 1, last_page: 1,
+      }));
+    },
+    setup: async page => {
+      const size = await page.locator('html').getAttribute('data-text-size');
+      const filters = page.getByRole('group', { name: '意見與建議狀態篩選' });
+      await expect(filters.getByRole('button', { name: '處理中', exact: true }))
+        .toHaveCSS('font-size', { standard: '15px', medium: '16px', large: '17px' }[size]);
+    },
+  },
+  {
     key: 'director-trust-actions',
     url: '/pilot-mount.html?page=director&mode=dashboard',
     names: [TRUST_STUDENTS[0].student_name],

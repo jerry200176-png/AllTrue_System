@@ -1,0 +1,15 @@
+updates:
+  - id: staff-2026-12-06-feedback-heading-and-status-filters
+    published_at: "2026-12-06"
+    audiences:
+      - director
+      - teacher
+      - super_admin
+    importance: digest
+    title: 意見與建議篩選跟隨字級
+    summary: 在手機直向即可切換回報狀態，查閱各筆處理進度。
+    items:
+      - category: improved
+        text: 頁首和篩選按鈕都會跟隨字級設定。
+    source_refs:
+      - "changelog:2026-12-06:feedback-heading-and-status-filters"
