@@ -714,17 +714,20 @@ test.describe('UI foundation — real Vue page evidence', () => {
       const math = workspace.locator('[data-testid="course-picker-item"][data-course-id="5001"]');
       await expect(english.locator('button')).toHaveAttribute('aria-pressed', 'true');
       await expect(math.locator('button')).toHaveAttribute('aria-pressed', 'false');
-      await expect(workspace.locator('article.student-course-card[data-course-id="5002"]')).toBeVisible();
-      await expect(workspace.locator('article.student-course-card[data-course-id="5001"]')).toContainText('7 堂');
-      await expect(workspace.locator('article.student-course-card[data-course-id="5001"]').getByRole('button', { name: '再顯示 4 堂' })).toBeVisible();
-      await expect(workspace.locator('article.student-course-card[data-course-id="5002"]')).toContainText('4 堂');
-      await expect(workspace.locator('article.student-course-card[data-course-id="5002"]').getByRole('button', { name: '再顯示 1 堂' })).toBeVisible();
+      // in-app 621 / 628: only the picked course is shown in the workspace.
+      const card = (id) => workspace.locator(`article.student-course-card[data-course-id="${id}"]`);
+      await expect(card(5002)).toBeVisible();
+      await expect(card(5001)).toHaveCount(0);
+      await expect(card(5002)).toContainText('4 堂');
+      await expect(card(5002).getByRole('button', { name: '再顯示 1 堂' })).toBeVisible();
+      await expect(card(5002).locator('.student-course-card__next-step')).toContainText('先處理課程續報');
+      await expect(card(5002).locator('button.student-course-card__primary')).toHaveText(/續課/);
+      await math.locator('button').click();
+      await expect(card(5002)).toHaveCount(0);
+      await expect(card(5001)).toContainText('7 堂');
+      await expect(card(5001).getByRole('button', { name: '再顯示 4 堂' })).toBeVisible();
       await workspace.getByRole('button', { name: '全部展開上課日期' }).click();
-      await expect(workspace.locator('article.student-course-card[data-course-id="5001"]').getByRole('button', { name: '收合日期' })).toBeVisible();
-      await expect(workspace.locator('article.student-course-card[data-course-id="5002"]').getByRole('button', { name: '收合日期' })).toBeVisible();
-      await expect(workspace.locator('article.student-course-card[data-course-id="5002"] .student-course-card__next-step')).toContainText('先處理課程續報');
-      await expect(workspace.locator('article.student-course-card[data-course-id="5002"] button.student-course-card__primary')).toHaveText(/續課/);
-      await expect(workspace.locator('article.student-course-card[data-course-id="5002"] button.student-course-card__primary')).toBeVisible();
+      await expect(card(5001).getByRole('button', { name: '收合日期' })).toBeVisible();
 
       const historyToggle = page.locator('tr.course-detail-row').first().getByRole('button', { name: '歷史課程 1 筆' });
       await expect(historyToggle).toHaveAttribute('aria-expanded', 'false');

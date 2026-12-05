@@ -424,7 +424,7 @@ test.describe('In-App #367 shared-pool ownership', () => {
       }
       await page.locator('[data-testid="student-name-cell"]').click();
       const cards = page.locator('.student-course-card');
-      await expect(cards).toHaveCount(2);
+      await expect(cards).toHaveCount(1); // in-app 621 / 628: only the picked course is shown
       await expect(page.locator('[data-testid="student-subject-chip"] strong')).toHaveText(['共用方案', '共用方案']);
       const pool = page.locator('.student-package-summary');
       await expect(pool).toHaveCount(1);
