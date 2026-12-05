@@ -155,3 +155,58 @@ test.describe('Product Clarity — Real Browser Verification', () => {
 
   }
 });
+
+const announcements = Array.from({ length: 12 }, (_, index) => ({
+  id: index + 1,
+  title: `合成公告第 ${index + 1} 則`,
+  content: '合成資料，請核對上課時間。',
+  campus_id: 1,
+  campus_name: '內湖分校',
+  student_id: 101,
+  student_name: '歐陽子安',
+  is_active: true,
+}));
+
+for (const [width, height] of [[375, 800], [390, 844], [402, 874], [1536, 784]]) {
+  for (const size of ['standard', 'medium', 'large']) {
+    test(`editing an announcement keeps the form and its original row reachable @${width} ${size}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await page.route('**/api/v1/announcements', route => route.fulfill({ json: { data: announcements } }));
+      await page.goto('/pilot-mount.html?page=announcements&role=director');
+      await page.evaluate(textSize => { document.documentElement.dataset.textSize = textSize; }, size);
+
+      const rows = page.getByTestId('announcement-row');
+      await expect(rows).toHaveCount(announcements.length);
+      const row = rows.filter({ hasText: '合成公告第 12 則' });
+      const edit = row.getByRole('button', { name: '編輯', exact: true });
+      await edit.click();
+      const editor = page.getByTestId('announcement-form');
+      const title = editor.getByRole('textbox', { name: '標題', exact: true });
+      await expect(title).toHaveValue('合成公告第 12 則');
+      await expect(title).toBeFocused();
+      await expect(title).toBeInViewport({ ratio: 1 });
+      const student = editor.getByText('歐陽子安', { exact: true });
+      await expect(student).toBeVisible();
+      const lines = await student.evaluate(element => {
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        const style = getComputedStyle(element);
+        const lineHeight = parseFloat(style.lineHeight) || parseFloat(style.fontSize) * 1.4;
+        return range.getBoundingClientRect().height / lineHeight;
+      });
+      expect(lines).toBeLessThanOrEqual(1.6);
+      const rowEdges = await rows.evaluateAll(elements => elements.map(row => row.getBoundingClientRect().left));
+      expect(Math.max(...rowEdges) - Math.min(...rowEdges)).toBeLessThanOrEqual(1);
+      const targets = await page.locator('[data-testid="announcement-row"] button, [data-testid="announcement-form"] button')
+        .evaluateAll(buttons => buttons.map(button => button.getBoundingClientRect().toJSON()));
+      expect(targets).toHaveLength(27);
+      expect(targets.every(box => box.width >= 44 && box.height >= 44)).toBe(true);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 1);
+
+      await editor.getByRole('button', { name: '取消', exact: true }).click();
+      await expect(editor).toBeHidden();
+      await expect(edit).toBeFocused();
+      await expect(edit).toBeInViewport();
+    });
+  }
+}
