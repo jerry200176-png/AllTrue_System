@@ -660,7 +660,7 @@ for (const { width, height } of [{ width: 390, height: 844 }, { width: 402, heig
       await page.getByRole('button', { name: /個別費率$/ }).click();
     };
     await openRates();
-    const modal = page.locator('.rules-modal');
+    const modal = page.getByRole('dialog', { name: '個別費率設定' });
     const date = modal.getByLabel('生效日');
     const save = modal.getByRole('button', { name: /儲存個別費率/ });
     const restore = modal.getByRole('button', { name: /恢復分校預設/ });
@@ -672,6 +672,7 @@ for (const { width, height } of [{ width: 390, height: 844 }, { width: 402, heig
     await expect(restore).toBeDisabled();
     await save.dispatchEvent('click');
     await restore.dispatchEvent('click');
+    await expect(page.getByRole('alertdialog')).toHaveCount(0);
     expect(confirmRequests).toEqual([]);
     expect(writes).toEqual([]);
     await expect(modal.getByText('2026-08-01', { exact: true })).toBeVisible();
@@ -683,8 +684,11 @@ for (const { width, height } of [{ width: 390, height: 844 }, { width: 402, heig
     await openRates();
     await expect(date).toHaveValue('2026-09-01');
     await restore.click();
+    const confirmRestore = page.getByRole('alertdialog', { name: '恢復此老師的分校預設費率？' });
+    await expect(confirmRestore).toContainText('2026-09-01');
+    await confirmRestore.getByRole('button', { name: '恢復分校預設', exact: true }).click();
     await expect(modal).toBeHidden();
-    expect(confirmRequests).toEqual(['confirm']);
+    expect(confirmRequests).toEqual([]);
     expect(writes).toEqual([
       { method: 'PUT', branch_id: 1, teacher_id: 701, base_rates: { high: 700, junior: 600, elementary: 500, tutoring: 400 }, headcount_bonus: 50, effective_from: '2026-09-02' },
       { method: 'DELETE', branch_id: 1, teacher_id: 701, effective_from: '2026-09-01' },
@@ -1077,5 +1081,183 @@ for (const { width, height } of viewports.filter(viewport => viewport.width === 
     await expect(status.getByText('草稿', { exact: true })).toBeVisible();
     await expect(status).toBeFocused();
     expect(writes).toEqual(Array(2).fill({ month: '2026-09', branch_id: 2, reason: '合成分校二重開測試' }));
+  });
+
+  test(`binds portrait teacher rate edits and restoration to their campus and effective date @${width}`, async ({ page }) => {
+    await installParttimePayrollMock(page);
+    await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
+    await page.clock.setFixedTime(new Date('2026-09-15T05:00:00Z'));
+    await page.setViewportSize({ width, height });
+    const reads = [];
+    const writes = [];
+    await page.route('**/api/v1/finance/parttime-payroll/teacher-rules**', route => {
+      const request = route.request();
+      const params = new URL(request.url()).searchParams;
+      if (request.method() === 'GET') {
+        reads.push([params.get('branch_id'), params.get('teacher_id')]);
+        return route.fulfill({ json: {
+          has_override: true, base_rates: { high: params.get('branch_id') === '1' ? 700 : 810, junior: 600, elementary: 500, tutoring: 400 },
+          headcount_bonus: 50, history: [{ id: 5, effective_from: '2026-08-01', use_branch_default: false }],
+        } });
+      }
+      if (request.method() === 'PUT') {
+        writes.push({ method: 'PUT', ...request.postDataJSON() });
+        if (writes.length === 1) return route.fulfill({ status: 503, json: { error: '合成費率暫時無法儲存' } });
+      } else {
+        expect(request.method()).toBe('DELETE');
+        writes.push({ method: 'DELETE', ...request.postDataJSON() });
+      }
+      return route.fulfill({ json: { ok: true } });
+    });
+    await page.goto('/parttime-payroll-pilot-mount.html');
+    const teacherRow = page.locator('#payroll-teacher-701');
+    const openRates = async () => {
+      await teacherRow.click();
+      await page.getByRole('button', { name: '個別費率', exact: true }).click();
+    };
+    const dialog = page.getByRole('dialog', { name: '個別費率設定' });
+    const date = dialog.getByLabel('生效日');
+    const rate = dialog.getByRole('spinbutton', { name: '高中', exact: true });
+    await openRates();
+    await expect(date).toHaveValue('2026-09-01');
+    await expect(rate).toHaveValue('700');
+    await rate.fill('777');
+    await page.evaluate(() => window.__setParttimePayrollBranch(2));
+    await expect(dialog).toBeHidden();
+    expect(writes).toEqual([]);
+
+    await openRates();
+    await expect(rate).toHaveValue('810');
+    await expect(rate).toHaveCSS('font-size', '19px');
+    await expect(dialog.getByText('2026-08-01', { exact: true })).toBeVisible();
+    const save = dialog.getByRole('button', { name: '儲存個別費率' });
+    const restoreTrigger = dialog.getByRole('button', { name: '恢復分校預設', exact: true });
+    await date.fill('');
+    await expect(date).toHaveAttribute('aria-invalid', 'true');
+    await expect(date).toHaveAccessibleDescription(/請選擇有效的生效日/);
+    await expect(save).toBeDisabled();
+    await expect(restoreTrigger).toBeDisabled();
+    await expect(dialog.getByText('2026-08-01', { exact: true })).toBeVisible();
+    expect(writes).toEqual([]);
+    await date.fill('2026-09-02');
+    await expect(date).not.toHaveAttribute('aria-invalid', 'true');
+    await rate.fill('820');
+    await page.setViewportSize({ width, height: 560 });
+    await expect(save).toBeInViewport();
+    const { violations } = await new AxeBuilder({ page }).include('[data-slot="dialog-content"]')
+      .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
+    expect(violations.map(({ id, nodes }) => [id, nodes.map(node => node.target)])).toEqual([]);
+    await save.click();
+    await expect(dialog.getByRole('alert')).toContainText('合成費率暫時無法儲存');
+    await expect(rate).toHaveValue('820');
+    await save.click();
+    await expect(dialog).toBeHidden();
+    await expect(teacherRow).toBeFocused();
+
+    await openRates();
+    await expect(date).toHaveValue('2026-09-01');
+    await restoreTrigger.click();
+    const restore = page.getByRole('alertdialog', { name: '恢復此老師的分校預設費率？' });
+    await expect(restore).toContainText('2026-09-01');
+    expect(writes).toHaveLength(2);
+    await restore.getByRole('button', { name: '恢復分校預設', exact: true }).click();
+    await expect(dialog).toBeHidden();
+    await expect(teacherRow).toBeFocused();
+    const savePayload = { method: 'PUT', branch_id: 2, teacher_id: 701, base_rates: { high: 820, junior: 600, elementary: 500, tutoring: 400 }, headcount_bonus: 50, effective_from: '2026-09-02' };
+    expect(writes).toEqual([savePayload, savePayload, { method: 'DELETE', branch_id: 2, teacher_id: 701, effective_from: '2026-09-01' }]);
+    expect(reads).toEqual([['1', '701'], ['2', '701'], ['2', '701']]);
+  });
+
+  test(`orders teacher rate saves across campus switches and remounts @${width}`, async ({ page }) => {
+    await installParttimePayrollMock(page);
+    await page.setViewportSize({ width, height });
+    const finishFirst = Promise.withResolvers();
+    const finishSummary = Promise.withResolvers();
+    const fetchingSavedSummary = Promise.withResolvers();
+    const writes = [];
+    let savedRate = 700;
+    await page.route('**/api/v1/finance/parttime-payroll?**', async route => {
+      const branchId = new URL(route.request().url()).searchParams.get('branch_id');
+      const total = branchId === '1' && savedRate !== 700 ? 19999 : 18500;
+      if (total === 19999 && writes.length === 1) {
+        fetchingSavedSummary.resolve();
+        await finishSummary.promise;
+      }
+      return route.fulfill({ json: {
+        summary: { ...summary, total_salary: total },
+        teachers: [{ ...teacher, total_salary: total }],
+      } });
+    });
+    await page.route('**/api/v1/finance/parttime-payroll/teacher-rules**', async route => {
+      const request = route.request();
+      const params = new URL(request.url()).searchParams;
+      if (request.method() === 'GET') {
+        return route.fulfill({ json: { has_override: true, base_rates: { high: params.get('branch_id') === '1' ? savedRate : 820, junior: 600, elementary: 500, tutoring: 400 }, headcount_bonus: 50 } });
+      }
+      expect(request.method()).toBe('PUT');
+      const payload = request.postDataJSON();
+      expect(payload.branch_id).toBe(1);
+      expect(payload.teacher_id).toBe(701);
+      writes.push(payload.base_rates.high);
+      if (writes.length === 1) await finishFirst.promise;
+      savedRate = payload.base_rates.high;
+      return route.fulfill({ json: { ok: true } });
+    });
+    await page.goto('/parttime-payroll-pilot-mount.html');
+    const teacherRow = page.locator('#payroll-teacher-701');
+    const trigger = page.getByRole('button', { name: '個別費率', exact: true });
+    const dialog = page.getByRole('dialog', { name: '個別費率設定' });
+    const rate = dialog.getByRole('spinbutton', { name: '高中', exact: true });
+    const save = dialog.getByRole('button', { name: '儲存個別費率' });
+    const lock = page.getByRole('button', { name: '鎖帳', exact: true });
+    const changeCampus = branch => page.evaluate(id => window.__setParttimePayrollBranch(id), branch);
+
+    await teacherRow.click();
+    await trigger.click();
+    await rate.fill('810');
+    const firstRequest = page.waitForRequest(request => request.method() === 'PUT' && new URL(request.url()).pathname.endsWith('/teacher-rules'));
+    await save.click();
+    await firstRequest;
+    try {
+      await changeCampus(2);
+      await expect(dialog).toBeHidden();
+      await expect(lock).toBeEnabled();
+      await teacherRow.click();
+      await trigger.click();
+      await expect(rate).toHaveValue('820');
+
+      await changeCampus(1);
+      await expect(dialog).toBeHidden();
+      if (width === 402) {
+        await teacherRow.evaluate(element => { element.dataset.beforeRemount = 'true'; });
+        await page.evaluate(() => window.__remountParttimePayroll());
+        await expect(page.locator('[data-before-remount]')).toHaveCount(0);
+      }
+      await teacherRow.click();
+      await expect(trigger).toBeDisabled();
+      await expect(lock).toBeDisabled({ timeout: 3000 });
+      await lock.dispatchEvent('click');
+      await expect(page.getByRole('alertdialog', { name: '鎖定這個月的兼職薪資？' })).toHaveCount(0);
+      await trigger.dispatchEvent('click');
+      await expect(dialog).toHaveCount(0);
+      finishFirst.resolve();
+      await fetchingSavedSummary.promise;
+      await expect(lock).toHaveCount(0);
+    } finally {
+      finishFirst.resolve();
+      finishSummary.resolve();
+    }
+    const payrollSummary = page.getByLabel('兼職薪資摘要');
+    await expect(payrollSummary.getByText('NT$ 19,999', { exact: true })).toBeVisible();
+    await expect(teacherRow.getByText('NT$ 19,999', { exact: true })).toBeVisible();
+    await expect(lock).toBeEnabled();
+    if (await teacherRow.getAttribute('aria-expanded') === 'false') await teacherRow.click();
+    await trigger.click();
+    await expect(rate).toHaveValue('810');
+    await rate.fill('915');
+    await save.click();
+    await expect(dialog).toBeHidden();
+    expect(writes).toEqual([810, 915]);
+    expect(savedRate).toBe(915);
   });
 }
