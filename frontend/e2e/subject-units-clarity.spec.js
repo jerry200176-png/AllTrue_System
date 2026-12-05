@@ -50,9 +50,20 @@ test.describe('Subject Units clarity browser verification', () => {
       await expectNoOverflowAndReachableControls(page);
       await page.screenshot({ path: path.join(outDir, `populated-${viewport.name}.png`), fullPage: true });
     }
-    const sortableHeader = page.getByRole('columnheader', { name: '原始科目數' });
-    await sortableHeader.getByRole('button').click();
+    const contributions = page.getByRole('table', { name: '老師分校科目數貢獻', exact: true });
+    const teacherRow = contributions.getByRole('row').filter({
+      has: page.getByRole('rowheader', { name: '王老師', exact: true }),
+    });
+    await expect(teacherRow.getByRole('cell')).toHaveText(['6.00', '0.75', '66.67%']);
+    const sortableHeader = contributions.getByRole('columnheader', { name: '原始科目數' });
+    const rawSort = sortableHeader.getByRole('button');
+    const rawCells = contributions.locator('tbody td:first-of-type');
+    await rawSort.click();
     await expect(sortableHeader).toHaveAttribute('aria-sort', 'ascending');
+    await expect(rawCells).toHaveText(['3.00', '6.00']);
+    await rawSort.click();
+    await expect(sortableHeader).toHaveAttribute('aria-sort', 'descending');
+    await expect(rawCells).toHaveText(['6.00', '3.00']);
     const desktopDetails = page.getByRole('table', { name: '科目數日明細' });
     await desktopDetails.locator('summary').click();
     await expect(desktopDetails.getByText('14:00 測試學生・輔導・1.0 小時 → 0.50')).toBeVisible();
