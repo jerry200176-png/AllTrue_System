@@ -261,6 +261,52 @@ test.describe('Bug reports clarity browser verification', () => {
       await expect(page.locator('.detail-card h3')).toBeFocused();
     });
 
+    test(`report pagination and retry fit portrait on ${model}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
+      const requestedPages = [];
+      const firstThirteen = Promise.withResolvers();
+      await page.route('**/api/v1/bugs?*', async route => {
+        const requested = Number(new URL(route.request().url()).searchParams.get('page'));
+        requestedPages.push(requested);
+        if (requested === 13 && requestedPages.filter(value => value === 13).length === 1) {
+          await firstThirteen.promise;
+          return route.fulfill({ status: 503, json: { message: '第 13 頁暫時無法載入' } });
+        }
+        const resultPage = requested === 1 ? 12 : requested;
+        return route.fulfill({ json: {
+          data: [{ ...normalBug, title: `第 ${resultPage} 頁的回報` }],
+          total: 500, current_page: resultPage, last_page: 25,
+        } });
+      });
+      await page.goto('/bug-reports-pilot-mount.html');
+      const list = page.locator('[data-guide="bugs-list"]');
+      await expect(list.locator('.bug-item')).toContainText('第 12 頁的回報');
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
+      const pager = list.getByRole('navigation', { name: '意見與建議分頁' });
+      await expect(pager.getByRole('button', { name: '第 12 頁' })).toHaveAttribute('aria-current', 'page');
+      const bounds = await pager.getByRole('button').evaluateAll(nodes =>
+        nodes.map(node => node.getBoundingClientRect().toJSON()));
+      expect(bounds.every(box => box.width >= 44 && box.height >= 44 && box.left >= 0 && box.right <= width)).toBe(true);
+      const { violations } = await new AxeBuilder({ page }).include('nav[aria-label="意見與建議分頁"]')
+        .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
+      expect(violations).toEqual([]);
+      await pager.getByRole('button', { name: '下一頁' }).press('Enter');
+      await expect(list.getByRole('status', { name: '正在載入意見與建議' })).toBeVisible();
+      await expect(list).toBeFocused();
+      firstThirteen.resolve();
+      const error = list.getByRole('alert');
+      await expect(error).toContainText('無法載入意見與建議，請稍後再試');
+      await error.getByRole('button', { name: '重試' }).press('Enter');
+      await expect(list.locator('.bug-item')).toContainText('第 13 頁的回報');
+      await expect(pager.getByRole('button', { name: '第 13 頁' })).toHaveAttribute('aria-current', 'page');
+      await expect(list).toBeFocused();
+      await pager.getByRole('button', { name: '最後一頁' }).click();
+      await expect(list.locator('.bug-item')).toContainText('第 25 頁的回報');
+      await expect(pager.getByRole('button', { name: '下一頁' })).toBeDisabled();
+      expect(requestedPages).toEqual([1, 13, 13, 25]);
+    });
+
     test(`home-screen attachment preview returns to the same report on ${model}`, async ({ page, context }) => {
       await page.setViewportSize({ width, height });
       await page.addInitScript(() => Object.defineProperty(navigator, 'standalone', { value: true }));
@@ -424,7 +470,7 @@ test.describe('Bug reports clarity browser verification', () => {
     await expect(pendingFilter).toHaveAttribute('aria-pressed', 'true');
 
     await page.goto('/bug-reports-pilot-mount.html?mode=loading');
-    await expect(page.getByTestId('at-skeleton').first()).toBeVisible();
+    await expect(page.getByRole('status', { name: '正在載入意見與建議' })).toBeVisible();
     await expect(page.getByRole('heading', { name: '我的意見與建議', exact: true })).toBeVisible();
 
     await page.goto('/bug-reports-pilot-mount.html?mode=empty');

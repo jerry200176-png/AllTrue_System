@@ -266,25 +266,43 @@
         </CollapsibleGroup>
       </div>
 
-      <!-- 意見與建議列表（只在主要頁籤顯示）-->
-      <div v-if="!isSuperAdmin || pageTab === 'bugs'" class="card" data-guide="bugs-list" ref="listCardRef">
-        <AtInlineAlert v-if="listError" tone="danger" title="無法載入意見與建議">
-          <p>{{ listError }}</p>
-          <template #action><AtButton shape="rect" size="md" variant="ghost" @click="loadBugs">重試</AtButton></template>
-        </AtInlineAlert>
-        <AtSkeleton v-else-if="loading" :rows="5" />
-        <AtEmpty
-          v-else-if="!listError && bugs.length === 0"
-          icon="check_circle"
-          :title="hasActiveFilters ? '沒有符合篩選條件的意見與建議' : '目前沒有意見與建議'"
-          :description="hasActiveFilters ? '請調整篩選條件，或清除篩選查看全部回報。' : '新的意見與建議會顯示在這裡。'"
-        >
-          <template v-if="hasActiveFilters" #action><AtButton shape="rect" size="md" variant="ghost" @click="clearAllFilters">清除篩選</AtButton></template>
-        </AtEmpty>
-        <template v-else>
-          <div class="list-summary">
-            共 {{ total }} 筆，第 {{ currentPage }}/{{ lastPage }} 頁
+      <section
+        v-if="!isSuperAdmin || pageTab === 'bugs'"
+        ref="listCardRef"
+        :class="surface.card"
+        class="tw:mx-4 tw:mb-4 tw:scroll-mt-24 tw:p-4 tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50"
+        aria-label="回報列表"
+        data-guide="bugs-list"
+        tabindex="-1"
+      >
+        <Alert v-if="listError" tone="danger" title="無法載入意見與建議" class="tw:text-tpl-body">
+          <p class="tw:text-tpl-body">{{ listError }}</p>
+          <Button type="button" variant="outline" :class="[control.row, 'tw:mt-2']" @click="listCardRef?.focus({ preventScroll: true }); loadBugs()">
+            重試
+          </Button>
+        </Alert>
+        <div v-else-if="loading" role="status" aria-label="正在載入意見與建議" class="tw:grid tw:gap-2">
+          <p class="tw:text-tpl-body tw:text-tpl-secondary">正在載入意見與建議</p>
+          <Skeleton v-for="row in 3" :key="row" aria-hidden="true" class="tw:h-16 tw:motion-reduce:animate-none" />
+        </div>
+        <div v-else-if="bugs.length === 0" class="tw:rounded-2xl tw:border tw:border-border tw:px-4 tw:py-6 tw:text-center">
+          <div role="status" class="tw:grid tw:justify-items-center tw:gap-2">
+            <ClipboardList aria-hidden="true" class="tw:size-7 tw:text-tpl-secondary" />
+            <p class="tw:text-tpl-body tw:font-semibold">
+              {{ hasActiveFilters ? '沒有符合篩選條件的意見與建議' : '目前沒有意見與建議' }}
+            </p>
+            <p class="tw:text-tpl-caption tw:text-tpl-secondary">
+              {{ hasActiveFilters ? '請調整篩選條件，或清除篩選查看全部回報。' : '新的意見與建議會顯示在這裡。' }}
+            </p>
           </div>
+          <Button v-if="hasActiveFilters" type="button" variant="outline" :class="[control.row, 'tw:mt-3']" @click="clearAllFilters">
+            清除篩選
+          </Button>
+        </div>
+        <template v-else>
+          <p role="status" class="tw:mb-2 tw:px-3 tw:text-tpl-caption tw:text-tpl-secondary">
+            共 {{ total }} 筆，第 {{ currentPage }}/{{ lastPage }} 頁
+          </p>
           <ul role="list" class="tw:m-0 tw:list-none tw:divide-y tw:divide-border tw:p-0">
             <li v-for="{ bug, title, pageLabel } in reportRows" :key="bug.id" class="tw:min-w-0">
               <button
@@ -319,29 +337,46 @@
             </li>
           </ul>
 
-          <!-- Pagination -->
-          <div v-if="lastPage > 1" class="pagination">
-            <button class="page-btn" :disabled="currentPage <= 1" @click="goToPage(1)" title="第一頁">
-              <span class="material-symbols-outlined">first_page</span>
-            </button>
-            <button class="page-btn" :disabled="currentPage <= 1" @click="goToPage(currentPage - 1)" title="上一頁">
-              <span class="material-symbols-outlined">chevron_left</span>
-            </button>
-            <template v-for="p in visiblePages" :key="p">
-              <span v-if="p === '...'" class="page-ellipsis">…</span>
-              <button v-else class="page-btn" :class="{ active: p === currentPage }" @click="goToPage(p)">
-                {{ p }}
-              </button>
-            </template>
-            <button class="page-btn" :disabled="currentPage >= lastPage" @click="goToPage(currentPage + 1)" title="下一頁">
-              <span class="material-symbols-outlined">chevron_right</span>
-            </button>
-            <button class="page-btn" :disabled="currentPage >= lastPage" @click="goToPage(lastPage)" title="最後一頁">
-              <span class="material-symbols-outlined">last_page</span>
-            </button>
-          </div>
+          <PaginationRoot
+            v-if="lastPage > 1"
+            :page="currentPage"
+            :total="total"
+            :items-per-page="perPage"
+            :sibling-count="1"
+            show-edges
+            aria-label="意見與建議分頁"
+            @update:page="goToPage"
+          >
+            <PaginationList v-slot="{ items }" class="tw:mt-4 tw:flex tw:flex-wrap tw:items-center tw:justify-center tw:gap-2 tw:border-t tw:border-border tw:pt-3">
+              <PaginationFirst as-child>
+                <Button type="button" variant="outline" :class="pageNumberControl" aria-label="第一頁"><ChevronFirst aria-hidden="true" /></Button>
+              </PaginationFirst>
+              <PaginationPrev as-child>
+                <Button type="button" variant="outline" :class="pageNumberControl" aria-label="上一頁"><ChevronLeft aria-hidden="true" /></Button>
+              </PaginationPrev>
+              <template v-for="(item, index) in items" :key="item.type === 'page' ? item.value : `ellipsis-${index}`">
+                <PaginationListItem v-if="item.type === 'page'" :value="item.value" as-child>
+                  <Button
+                    type="button"
+                    :variant="item.value === currentPage ? 'default' : 'outline'"
+                    :class="pageNumberControl"
+                    :aria-label="`第 ${item.value} 頁`"
+                  >
+                    {{ item.value }}
+                  </Button>
+                </PaginationListItem>
+                <PaginationEllipsis v-else :index="index" aria-hidden="true" class="tw:text-tpl-caption tw:text-tpl-secondary">…</PaginationEllipsis>
+              </template>
+              <PaginationNext as-child>
+                <Button type="button" variant="outline" :class="pageNumberControl" aria-label="下一頁"><ChevronRight aria-hidden="true" /></Button>
+              </PaginationNext>
+              <PaginationLast as-child>
+                <Button type="button" variant="outline" :class="pageNumberControl" aria-label="最後一頁"><ChevronLast aria-hidden="true" /></Button>
+              </PaginationLast>
+            </PaginationList>
+          </PaginationRoot>
         </template>
-      </div>
+      </section>
 
       <!-- Bug detail -->
       <div v-if="activeBug" ref="detailCardEl" class="card detail-card">
@@ -562,14 +597,17 @@
 
 <script setup>
 import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue';
-import { MessageSquare, Paperclip, X } from 'lucide-vue-next';
+import { ChevronFirst, ChevronLast, ChevronLeft, ChevronRight, ClipboardList, MessageSquare, Paperclip, X } from 'lucide-vue-next';
+import { PaginationEllipsis, PaginationFirst, PaginationLast, PaginationList, PaginationListItem, PaginationNext, PaginationPrev, PaginationRoot } from 'reka-ui';
 import BugReportAttachment from '../components/BugReportAttachment.vue';
 import AtButton from '../components/design-system/AtButton.vue';
 import AtEmpty from '../components/design-system/AtEmpty.vue';
 import AtInlineAlert from '../components/design-system/AtInlineAlert.vue';
 import AtSkeleton from '../components/design-system/AtSkeleton.vue';
+import { Alert } from '../components/ui/alert';
 import { Button } from '../components/ui/button';
-import { CollapsibleGroup, PageHeader, StatusBadge, control } from '../components/ui/page';
+import { Skeleton } from '../components/ui/skeleton';
+import { CollapsibleGroup, PageHeader, StatusBadge, control, surface } from '../components/ui/page';
 import {
   fetchBugReports, fetchBugDetail, addBugComment,
   updateBugStatus, updateBugCommentVisibility, reporterVerifyBug,
@@ -674,6 +712,7 @@ const keywordInput = ref(null);
 const reporterInput = ref(null);
 const reportFilterControl = 'tw:block tw:w-full tw:min-h-11 tw:min-w-0 tw:rounded-md tw:border tw:border-input tw:bg-background tw:px-2 tw:text-tpl-body tw:text-foreground tw:placeholder:text-muted-foreground tw:focus-visible:border-ring tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50';
 const filterClearControl = 'tw:size-11 tw:shrink-0 tw:px-0 tw:shadow-none';
+const pageNumberControl = [control.row, 'tw:h-auto tw:min-h-11 tw:min-w-11 tw:px-2'];
 let debounceTimer = null;
 let listRequestId = 0;
 let lastFocusedBugId = null;
@@ -832,24 +871,6 @@ const allowedTransitions = computed(() => {
   return TRANSITIONS[detail.value.status] || [];
 });
 
-const visiblePages = computed(() => {
-  const pages = [];
-  const lp = lastPage.value;
-  const cp = currentPage.value;
-  if (lp <= 7) {
-    for (let i = 1; i <= lp; i++) pages.push(i);
-    return pages;
-  }
-  pages.push(1);
-  if (cp > 3) pages.push('...');
-  const start = Math.max(2, cp - 1);
-  const end = Math.min(lp - 1, cp + 1);
-  for (let i = start; i <= end; i++) pages.push(i);
-  if (cp < lp - 2) pages.push('...');
-  pages.push(lp);
-  return pages;
-});
-
 function setQuickFilter(mode) {
   clearTimeout(debounceTimer);
   quickFilter.value = mode;
@@ -890,7 +911,8 @@ function goToPage(p) {
   currentPage.value = p;
   loadBugs();
   nextTick(() => {
-    if (listCardRef.value) listCardRef.value.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    listCardRef.value?.focus({ preventScroll: true });
+    listCardRef.value?.scrollIntoView({ block: 'start' });
   });
 }
 
@@ -1221,9 +1243,6 @@ function formatDate(iso) {
   gap: 4px;
 }
 
-/* List summary */
-.list-summary { font-size: 12px; color: var(--text-light); margin-bottom: 8px; padding: 0 4px; }
-
 .status-tag {
   display: inline-block; padding: 2px 8px; border-radius: 12px;
   font-size: 11px; font-weight: 600;
@@ -1245,25 +1264,6 @@ function formatDate(iso) {
 .loading-box { text-align: center; padding: 24px; color: var(--text-light); }
 .empty-box { text-align: center; padding: 32px; color: var(--text-light); }
 .empty-icon { font-size: 48px; opacity: 0.3; }
-
-/* Pagination */
-.pagination {
-  display: flex; align-items: center; justify-content: center;
-  gap: 4px; margin-top: 16px; padding-top: 12px;
-  border-top: 1px solid var(--border);
-}
-.page-btn {
-  display: flex; align-items: center; justify-content: center;
-  min-width: 36px; height: 36px; padding: 0 8px;
-  border: 1px solid var(--border); border-radius: 8px;
-  background: var(--card-bg); color: var(--text);
-  font-size: 13px; cursor: pointer; transition: all 0.15s;
-}
-.page-btn:hover:not(:disabled) { background: var(--primary-bg); border-color: var(--primary); }
-.page-btn.active { background: var(--primary); color: var(--ds-canvas); border-color: var(--primary); }
-.page-btn:disabled { opacity: 0.3; cursor: not-allowed; }
-.page-btn .material-symbols-outlined { font-size: 20px; }
-.page-ellipsis { padding: 0 4px; color: var(--text-light); font-size: 14px; }
 
 /* Back to top */
 .back-to-top {

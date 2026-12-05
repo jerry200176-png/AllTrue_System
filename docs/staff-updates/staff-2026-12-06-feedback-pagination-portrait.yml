@@ -1,0 +1,15 @@
+updates:
+  - id: staff-2026-12-06-feedback-pagination-portrait
+    published_at: "2026-12-06"
+    audiences:
+      - director
+      - teacher
+      - super_admin
+    importance: digest
+    title: 意見與建議可在手機直向翻頁
+    summary: 手機直向的頁碼可換行，翻頁後會回到清單開頭。
+    items:
+      - category: improved
+        text: 載入失敗可重試同一頁。
+    source_refs:
+      - "changelog:2026-12-06:feedback-pagination-portrait"
