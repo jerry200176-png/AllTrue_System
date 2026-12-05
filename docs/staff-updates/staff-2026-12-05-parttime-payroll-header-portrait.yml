@@ -1,0 +1,15 @@
+updates:
+  - id: staff-2026-12-05-parttime-payroll-header-portrait
+    published_at: "2026-12-05"
+    audiences:
+      - director
+    importance: digest
+    title: 手機直向可查看兼職老師薪資摘要
+    summary: 選擇月份後會更新目前分校的薪資資料，可再輸入老師姓名查找。
+    items:
+      - category: improved
+        text: 應付薪資、總教學時數、老師數與平均時薪依使用者字級顯示。
+      - category: improved
+        text: 頁首可直接匯出目前分校及月份的 CSV。
+    source_refs:
+      - "changelog:2026-12-05:parttime-payroll-header-portrait"

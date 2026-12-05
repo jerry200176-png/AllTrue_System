@@ -3,6 +3,7 @@ import { CLASSMATES, DAY_LABELS, TODAY, mockStudyWeekApi } from './fixtures/ui-f
 import { installApiMocks } from './fixtures/ui-foundation/apiMocks.js';
 import { mockLearningSchedule, scheduleStudent, scheduleSubject } from './fixtures/learningSchedule.js';
 import { TRUST_CENTER, TRUST_STUDENTS } from './fixtures/directorTrust.js';
+import { installParttimePayrollMock } from './fixtures/parttimePayroll.js';
 import { installSubjectUnitsMock } from './fixtures/subjectUnits.js';
 
 // Fixture-only: mounts pilot-mount.html on the fake-data Vite server, which the live site lacks.
@@ -584,6 +585,26 @@ const PAGES = [
       await expect(trust.getByText(decision.next_step, { exact: true })).toHaveCSS('font-size', body);
       await trust.getByText(decision.action_label, { exact: true }).click();
       expect(await trust.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
+    },
+  },
+  {
+    key: 'parttime-payroll-header',
+    url: '/parttime-payroll-pilot-mount.html?mode=layout',
+    names: ['王老師', '歐陽子安'],
+    allNames: true,
+    rows: ['.teacher-row'],
+    touch: ['[data-guide="payroll-header"] button', '[aria-label="薪資篩選"] input'],
+    mock: installParttimePayrollMock,
+    setup: async page => {
+      const size = await page.locator('html').getAttribute('data-text-size');
+      const body = { standard: '17px', medium: '18px', large: '19px' }[size];
+      const caption = { standard: '15px', medium: '16px', large: '17px' }[size];
+      await expect(page.getByLabel('月份')).toHaveCSS('font-size', body);
+      await expect(page.getByRole('searchbox', { name: '搜尋老師' })).toHaveCSS('font-size', body);
+      const summary = page.getByLabel('兼職薪資摘要');
+      await expect(summary.getByText('應付薪資總額')).toHaveCSS('font-size', caption);
+      await expect(summary.getByText('NT$ 27,500')).toBeVisible();
+      expect(await summary.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
     },
   },
   {
