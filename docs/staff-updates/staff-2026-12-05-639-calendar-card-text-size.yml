@@ -1,0 +1,15 @@
+updates:
+  - id: staff-2026-12-05-639-calendar-card-text-size
+    published_at: "2026-12-05"
+    audiences:
+      - teacher
+      - director
+      - super_admin
+    importance: digest
+    title: 行事曆課程卡的小字變大
+    summary: 課程卡上的科目、課別和點名標籤最小改成 11px，比較好讀。
+    items:
+      - category: improved
+        text: 窄卡、並排卡上的科目、課別、點名標籤不再小到看不清楚；太長時以「…」截斷。
+    source_refs:
+      - "changelog:2026-12-05:639-calendar-card-text-size"
