@@ -44,7 +44,7 @@
     </div>
 
     <div class="tw:mb-3 tw:grid tw:min-w-0 tw:grid-cols-2 tw:items-start tw:gap-x-2">
-      <details class="bmp-disclosure tw:[&[open]]:col-span-2 tw:md:[&[open]]:col-span-1" data-guide="binding-stats">
+      <details class="bmp-disclosure tw:text-tpl-caption tw:[&[open]]:col-span-2 tw:md:[&[open]]:col-span-1" data-guide="binding-stats">
         <summary>綁定率 <span class="tw:ml-1 tw:tabular-nums">{{ bindingRateLabel }}</span></summary>
         <StatStrip aria-label="LINE 綁定統計" class="tw:mb-2 tw:lg:grid-cols-2 tw:lg:grid-flow-row">
           <StatItem label="已綁定 LINE" :value="displayBoundCount" />
@@ -55,7 +55,7 @@
       </details>
 
       <!-- 主任處理家長綁定問題的對照表；訊息文字對應 LineWebhookController 的回覆。 -->
-      <details class="bmp-disclosure bmp-guide tw:[&[open]]:col-span-2 tw:md:[&[open]]:col-span-1" data-testid="binding-guide">
+      <details class="bmp-disclosure bmp-guide tw:text-tpl-caption tw:[&[open]]:col-span-2 tw:md:[&[open]]:col-span-1" data-testid="binding-guide">
         <summary>家長綁不上怎麼辦</summary>
         <p>家長加入分校 LINE 官方帳號，傳「綁定 學生姓名 家長手機」，例：綁定 王小明 0912345678。</p>
         <dl>
@@ -120,6 +120,7 @@
                 icon="link_off"
                 :label="`解除 ${row.student_name || ''} 的綁定`"
                 variant="danger"
+                :disabled="unbinding"
                 @click="openUnbindDialog(row, $event)"
               />
             </td>
@@ -147,6 +148,7 @@
             shape="rect"
             variant="danger"
             icon="link_off"
+            :disabled="unbinding"
             @click="openUnbindDialog(row, $event)"
           >解除此筆綁定</AtButton>
         </article>
@@ -196,7 +198,7 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, watch } from 'vue';
+import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue';
 import { RefreshCw } from 'lucide-vue-next';
 import { branches, getBranchName } from '../lib/useBranches';
 import {
@@ -242,6 +244,8 @@ const unbindTrigger = ref(null);
 const searchField = ref(null);
 const unbinding = ref(false);
 const unbindError = ref('');
+let bindingPageMounted = true;
+onBeforeUnmount(() => { bindingPageMounted = false; });
 
 const filters = ref({ studentName: '', campusId: '', status: '' });
 let searchTimer = null;
@@ -344,8 +348,9 @@ function changePage(p) {
 
 /* ── 解除綁定 ── */
 function openUnbindDialog(row, event) {
+  if (loading.value || loadError.value || unbinding.value) return;
   unbindTrigger.value = event.currentTarget;
-  unbindTarget.value = row;
+  unbindTarget.value = { ...row, viewedCampusId: activeCampusId.value };
   unbindError.value = '';
 }
 function closeUnbindDialog() {
@@ -355,26 +360,36 @@ function closeUnbindDialog() {
 function restoreUnbindFocus(event) {
   event.preventDefault();
   const trigger = unbindTrigger.value;
-  (trigger?.isConnected ? trigger : searchField.value)?.focus();
+  (trigger?.isConnected && !trigger.disabled ? trigger : searchField.value)?.focus();
 }
 async function confirmUnbind() {
   const target = unbindTarget.value;
-  if (!target || unbinding.value) return;
+  if (!target || unbinding.value || target.viewedCampusId !== activeCampusId.value) return;
+  const sameCampus = () => bindingPageMounted && target.viewedCampusId === activeCampusId.value;
   unbinding.value = true;
   unbindError.value = '';
   try {
     await unbindBinding(target.id);
-    unbindTarget.value = null;
+    if (!sameCampus()) return;
+    if (unbindTarget.value === target) unbindTarget.value = null;
     list.value = list.value.filter((r) => r.id !== target.id);
     // A pending list response can include the binding that was just removed.
     if (loading.value || list.value.length === 0) void load();
     void loadStats();
   } catch (e) {
-    unbindError.value = e?.payload?.message || e?.message || '解除綁定失敗，請稍後再試';
+    if (sameCampus() && unbindTarget.value === target) {
+      unbindError.value = e?.payload?.message || e?.message || '解除綁定失敗，請稍後再試';
+    }
   } finally {
     unbinding.value = false;
   }
 }
+
+watch(activeCampusId, () => {
+  unbindTarget.value = null;
+  unbindTrigger.value = null;
+  unbindError.value = '';
+}, { flush: 'sync' });
 
 watch(() => props.branchId, () => {
   page.value = 1;
@@ -515,7 +530,6 @@ onMounted(() => { load(); loadStats(); });
 
 .bmp-disclosure {
   min-width: 0;
-  font-size: var(--tpl-text-caption);
   color: var(--ds-text-secondary);
 }
 

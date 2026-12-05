@@ -133,8 +133,12 @@ test.describe('Binding Management clarity browser verification', () => {
       await expect(campus).toBeDisabled();
       await expect(campus.locator('option:checked')).toHaveText('內湖分校');
       const standard = await search.evaluate(el => parseFloat(getComputedStyle(el).fontSize));
+      await expect(disclosure).toHaveCSS('font-size', '15px');
+      await expect(guide).toHaveCSS('font-size', '15px');
       await page.evaluate(() => { document.documentElement.dataset.textSize = 'large'; });
       await expect.poll(() => search.evaluate(el => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThan(standard);
+      await expect(disclosure).toHaveCSS('font-size', '17px');
+      await expect(guide).toHaveCSS('font-size', '17px');
       await page.evaluate(() => document.fonts.ready);
       const [searchBox, campusBox, statusBox] = await filters.locator('input, select').evaluateAll(
         elements => elements.map(element => element.getBoundingClientRect().toJSON()),
@@ -250,6 +254,66 @@ test('a late search cannot restore the binding removed at 402', async ({ page })
   } finally {
     audit.releaseSearch?.();
   }
+});
+
+test('a campus switch invalidates an open unbind and isolates an in-flight result', async ({ page }) => {
+  await page.setViewportSize({ width: 402, height: 874 });
+  const accepted = Promise.withResolvers();
+  const writes = [];
+  const listReads = [];
+  const statsReads = [];
+  await page.route('**/api/v1/**', async route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (request.method() === 'DELETE') {
+      writes.push(url.pathname);
+      await accepted.promise;
+      return route.fulfill({ json: { ok: true } });
+    }
+    if (request.method() !== 'GET') return route.fulfill({ status: 405, json: {} });
+    const campus = Number(url.searchParams.get('campus_id'));
+    if (url.pathname.endsWith('/bindings/stats')) {
+      statsReads.push(campus);
+      return route.fulfill({ json: { student_total: 1, bound_count: 1, unverified_bound_count: 0 } });
+    }
+    if (url.pathname.endsWith('/bindings')) {
+      listReads.push(campus);
+      return route.fulfill({ json: { data: [{
+        id: campus === 1 ? 601 : 602, student_id: campus, student_name: campus === 1 ? '合成原校學生' : '合成新校學生',
+        campus_id: campus, campus_name: campus === 1 ? '內湖分校' : '大安分校', line_user_id_masked: 'U****TEST',
+        status: 'verified',
+      }] } });
+    }
+    return route.fulfill({ json: [] });
+  });
+  await page.goto('/binding-management-pilot-mount.html?mode=switch-branch');
+  const dialog = page.getByRole('alertdialog', { name: '解除 LINE 綁定' });
+  const action = name => page.locator('.bmp-mobile-card').filter({ hasText: name }).getByRole('button', { name: '解除此筆綁定' });
+  const oldCampusAction = action('合成原校學生');
+  const newCampusAction = action('合成新校學生');
+  const changeCampus = id => page.evaluate(id => window.__setBindingCampus(id), id);
+  await oldCampusAction.click();
+  await changeCampus(2);
+  await expect(dialog).toHaveCount(0);
+  await expect(newCampusAction).toBeEnabled();
+  expect(writes).toEqual([]);
+
+  await changeCampus(1);
+  await oldCampusAction.click();
+  const request = page.waitForRequest(req => req.method() === 'DELETE' && new URL(req.url()).pathname.endsWith('/bindings/601'));
+  try {
+    await dialog.getByRole('button', { name: '確認解除' }).click();
+    await request;
+    await changeCampus(2);
+    await expect(dialog).toHaveCount(0);
+    await expect(newCampusAction).toBeDisabled();
+  } finally {
+    accepted.resolve();
+  }
+  await expect(newCampusAction).toBeEnabled();
+  expect(writes).toEqual(['/api/v1/bindings/601']);
+  expect(listReads).toEqual([1, 2, 1, 2]);
+  expect(statsReads).toEqual([1, 2, 1, 2]);
 });
 
 // Preserve #2660 coverage against deployed canonical #2846; never use production bindings.

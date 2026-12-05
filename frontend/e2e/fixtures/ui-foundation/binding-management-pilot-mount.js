@@ -2,7 +2,7 @@ import { initTextSize } from '../../../src/composables/useTextSize.js';
 
 initTextSize();
 
-const [{ createApp, h }, styles, ui, module] = await Promise.all([
+const [{ createApp, h, ref }, styles, ui, module] = await Promise.all([
   import('vue'),
   import('../../../src/styles.css'),
   import('../../../src/ui.css'),
@@ -14,7 +14,13 @@ void ui;
 const PageComponent = module.default;
 createApp({
   name: 'BindingManagementPilotMount',
-  setup() { return () => h(PageComponent, { branchId: 1, userRole: 'director' }); },
+  setup() {
+    const branchId = ref(1);
+    if (new URLSearchParams(location.search).get('mode') === 'switch-branch') {
+      window.__setBindingCampus = (id) => { branchId.value = id; };
+    }
+    return () => h(PageComponent, { branchId: branchId.value, userRole: 'director' });
+  },
 }).mount('#app');
 
 document.documentElement.dataset.pilotPage = 'binding-management';
