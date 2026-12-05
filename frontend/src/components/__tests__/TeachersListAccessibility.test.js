@@ -29,14 +29,16 @@ describe('TeachersList status workspace accessibility', () => {
   });
 
   it('labels teacher management modal surfaces as dialogs', () => {
-    expect(source).toContain('aria-labelledby="teacher-modal-title"');
-    expect(source).toContain('id="teacher-modal-title"');
+    expect(source).toContain('<Dialog :open="showModal || showAddModal"');
+    expect(source).toContain("{{ isEditing ? '編輯老師' : '新增老師' }}</DialogTitle>");
+    expect(source).toContain('@close-auto-focus="restoreTeacherFormTrigger"');
     expect(source).toContain('aria-labelledby="teachers-bulk-modal-title"');
     expect(source).toContain('id="teachers-bulk-modal-title"');
-    expect((source.match(/role="dialog"/g) || []).length).toBe(2);
-    expect((source.match(/aria-modal="true"/g) || []).length).toBe(2);
-    expect(source).toContain('<button type="button" @click="closeModal">取消</button>');
-    expect(source).toContain('<button type="button" class="primary" @click="submitForm">儲存</button>');
+    expect((source.match(/role="dialog"/g) || []).length).toBe(1);
+    expect((source.match(/aria-modal="true"/g) || []).length).toBe(1);
+    expect(source).toContain('@click="closeModal">取消</Button>');
+    expect(source).toContain('type="submit" form="teacher-editor-form"');
+    expect(source).toContain('@submit.prevent="submitForm"');
     expect(source).toContain('<button type="button" class="small" @click="copyBulkCredentials"');
     expect(source).toContain('<button type="button" class="small" @click="downloadBulkCredentialsCsv"');
     expect(source).toContain('<button type="button" class="small ghost" @click="refillBulkWithFailedRows"');

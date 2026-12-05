@@ -12,7 +12,7 @@
       <template #actions>
         <div class="tw:grid tw:w-full tw:grid-cols-2 tw:gap-2 tw:md:w-auto">
           <Button type="button" variant="outline" :class="control.page" class="tw:h-auto tw:min-h-12 tw:min-w-0 tw:px-2 tw:whitespace-normal" @click="openBulkModal">批次新增老師</Button>
-          <Button type="button" :class="control.page" class="tw:h-auto tw:min-h-12 tw:min-w-0 tw:px-2 tw:whitespace-normal" @click="showAddModal = true">新增老師</Button>
+          <Button id="teacher-create-action" type="button" :class="control.page" class="tw:h-auto tw:min-h-12 tw:min-w-0 tw:px-2 tw:whitespace-normal" @click="openTeacherCreate">新增老師</Button>
         </div>
       </template>
     </PageHeader>
@@ -198,7 +198,7 @@
                 <span v-if="teacher.rfid" class="rfid-tag">{{ teacher.rfid }}</span>
                 <span v-else class="no-support">—</span>
               </template>
-              <button type="button" class="small ghost tpc-rfid-btn" :disabled="managementBlocked(teacher)" :aria-describedby="managementBlocked(teacher) ? `teacher-management-${teacher.id}` : undefined" @click="editTeacher(teacher)">
+              <button type="button" class="small ghost tpc-rfid-btn" :disabled="managementBlocked(teacher)" :aria-describedby="managementBlocked(teacher) ? `teacher-management-${teacher.id}` : undefined" @click="editTeacher(teacher, $event)">
                 {{ teacherHasAnyRfid(teacher) ? '重新綁定' : '綁定' }}
               </button>
             </div>
@@ -211,7 +211,7 @@
 
         <footer class="tpc-actions">
           <span v-if="managementBlocked(teacher)" :id="`teacher-management-${teacher.id}`" class="tpc-management-note">此帳號具主任權限，請由超級管理員處理</span>
-          <button type="button" class="small" :disabled="managementBlocked(teacher)" :aria-describedby="managementBlocked(teacher) ? `teacher-management-${teacher.id}` : undefined" @click="editTeacher(teacher)">編輯</button>
+          <button type="button" class="small" :disabled="managementBlocked(teacher)" :aria-describedby="managementBlocked(teacher) ? `teacher-management-${teacher.id}` : undefined" @click="editTeacher(teacher, $event)">編輯</button>
           <button type="button" class="small warning" :disabled="managementBlocked(teacher)" :aria-describedby="managementBlocked(teacher) ? `teacher-management-${teacher.id}` : undefined" @click="resetTeacherPassword(teacher)">重設密碼</button>
           <button v-if="teacher.status === 'pending'" type="button" class="small primary" @click="approveTeacher(teacher)">核准</button>
           <template v-for="cid in approvableCampusIds(teacher)" :key="'link-' + teacher.id + '-' + cid">
@@ -228,156 +228,164 @@
     </section>
 
 
-    <!-- Modal -->
-    <div v-if="showModal || showAddModal" class="modal-overlay">
-      <div
-        class="modal"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="teacher-modal-title"
+    <Dialog :open="showModal || showAddModal" @update:open="open => { if (!open && !formSaving) closeModal(); }">
+      <DialogContent
+        :show-close-button="false"
+        class="teacher-editor tw:max-h-[calc(100dvh-2rem)] tw:grid-rows-[auto_minmax(0,1fr)_auto] tw:gap-0 tw:overflow-hidden tw:p-0"
+        @interact-outside.prevent
+        @close-auto-focus="restoreTeacherFormTrigger"
       >
-        <h3 id="teacher-modal-title">{{ isEditing ? '編輯老師' : '新增老師' }}</h3>
-        
-        <div class="form-group">
-          <label>登入帳號</label>
-          <input v-model="form.account" type="text" :placeholder="isEditing ? '請輸入登入帳號' : '例如：teacher001'" />
-        </div>
-
-        <div v-if="!isEditing" class="form-group">
-          <label>密碼</label>
-          <input v-model="form.password" type="text" placeholder="至少 8 個字元" />
-        </div>
-
-        <div class="form-group">
-          <label>姓名</label>
-          <input v-model="form.username" />
-        </div>
-
-        <div class="form-group">
-          <label>電話</label>
-          <input v-model="form.phone" type="text" placeholder="選填" />
-        </div>
-        <div class="form-group">
-          <label>Line ID</label>
-          <input v-model="form.line_id" type="text" placeholder="選填" />
-        </div>
-        <div class="form-group">
-          <label>主分校 (Home Branch)</label>
-          <select v-model="form.branch_id">
-             <option v-for="b in formBranchOptions" :key="b.id" :value="b.id">{{ b.name }}</option>
-          </select>
-        </div>
-        
-        <div class="form-group">
-           <label>跨校支援 (Multi-Branch Access)</label>
-           <p class="hint">可勾選「除主分校以外」的其他分校，主分校不需重複勾選。</p>
-           <div class="branch-chip-group">
-             <label
-               v-for="b in formBranchOptions"
-               :key="'multi-'+b.id"
-               :class="['branch-chip', { selected: form.multi_branches.includes(b.id), disabled: form.branch_id === b.id }]"
-             >
-               <input type="checkbox" :value="b.id" v-model="form.multi_branches" class="chip-checkbox" :disabled="form.branch_id === b.id" />
-               <span class="chip-check">{{ form.multi_branches.includes(b.id) ? '✓' : (form.branch_id === b.id ? '主' : '') }}</span>
-               {{ b.name.split('(')[0].trim() }}{{ form.branch_id === b.id ? '（主分校）' : '' }}
-             </label>
-           </div>
-        </div>
-
-        <div class="form-group">
-          <label>RFID 卡片（依分校）</label>
-          <p class="hint">老師所屬的每一間分校可分別綁定不同卡片：請到該分校刷卡後，點該列的「讀取暫存」。</p>
-          <div v-for="bid in formTeacherCampusIds" :key="'form-rfid-' + bid" class="rfid-branch-block">
-            <div class="rfid-branch-title">{{ getBranchName(bid).split('(')[0].trim() }}</div>
-            <div class="rfid-bind-row">
-              <input
-                v-model="form.rfid_by_branch[String(bid)]"
-                readonly
-                placeholder="刷卡後點「讀取暫存」"
-              />
-              <button type="button" class="small" @click="bindRfidFromTempForCampus(bid)">
-                {{ form.rfid_by_branch[String(bid)] ? '重新讀取' : '讀取暫存' }}
-              </button>
-              <!-- in-app #381: clear the card for this campus; saving the form releases it (backend writes NULL). -->
-              <button
-                v-if="form.rfid_by_branch[String(bid)]"
-                type="button"
-                class="small ghost"
-                @click="unbindRfidForCampus(bid)"
-              >解除綁定</button>
+        <DialogHeader class="tw:px-5 tw:pt-4 tw:pb-3">
+          <DialogTitle class="tw:text-tpl-unit">{{ isEditing ? '編輯老師' : '新增老師' }}</DialogTitle>
+          <DialogDescription class="tw:text-tpl-caption">設定登入資料、可授課科目與分校。</DialogDescription>
+        </DialogHeader>
+        <form id="teacher-editor-form" class="tw:min-h-0 tw:min-w-0 tw:overflow-y-auto tw:px-5 tw:pb-4" @submit.prevent="submitForm">
+          <fieldset :disabled="formSaving" class="tw:m-0 tw:min-w-0 tw:border-0 tw:p-0">
+            <div class="form-group">
+              <label for="teacher-editor-account">登入帳號</label>
+              <input id="teacher-editor-account" v-model="form.account" type="text" :placeholder="isEditing ? '請輸入登入帳號' : '例如：teacher001'" />
             </div>
-          </div>
-          <p v-if="formTeacherCampusIds.length === 0" class="hint">請先選擇主分校（必要時加選跨校支援）。</p>
-        </div>
 
-        <div class="form-group">
-          <label>可授課科目</label>
-          <div class="branch-chip-group">
-            <label
-              v-for="s in subjects"
-              :key="'subj-'+s.id"
-              :class="['branch-chip', { selected: form.subject_ids.includes(s.id) }]"
-            >
-              <input type="checkbox" :value="s.id" v-model="form.subject_ids" class="chip-checkbox" />
-              <span class="chip-check">{{ form.subject_ids.includes(s.id) ? '✓' : '' }}</span>
-              {{ s.name }}
-            </label>
-          </div>
-          <p v-if="subjects.length === 0" class="hint">目前沒有可選科目，請先確認科目資料已建立。</p>
-        </div>
+            <div v-if="!isEditing" class="form-group">
+              <label for="teacher-editor-password">密碼</label>
+              <input id="teacher-editor-password" v-model="form.password" type="text" placeholder="至少 8 個字元" />
+            </div>
 
-        <div v-if="selectedSubjectsForForm.length > 0" class="form-group">
-          <label>授課學段（依科目勾選國小／國中／高中）</label>
-          <p class="hint">與「帳號設定」內邏輯相同；影響排課／入班時的學段檢核（<code>teacher_subject_levels</code>）。</p>
-          <div class="scope-table-wrap">
-            <table class="scope-table">
-              <thead>
-                <tr>
-                  <th>科目</th>
-                  <th v-for="lv in LEVEL_OPTIONS" :key="'hdr-' + lv.value">{{ lv.label }}</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr v-for="subject in selectedSubjectsForForm" :key="'scope-' + subject.id">
-                  <td>{{ subject.name }}</td>
-                  <td v-for="lv in LEVEL_OPTIONS" :key="'scope-' + subject.id + '-' + lv.value">
-                    <input
-                      type="checkbox"
-                      :checked="hasScope(subject.id, lv.value)"
-                      @change="toggleScope(subject.id, lv.value)"
-                    />
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
+            <div class="form-group">
+              <label for="teacher-editor-name">姓名</label>
+              <input id="teacher-editor-name" v-model="form.username" />
+            </div>
 
-        <div class="form-group">
-          <label>聘用類型</label>
-          <select v-model="form.employment_type">
-            <option value="full_time">正職</option>
-            <option value="part_time">兼職</option>
-          </select>
-        </div>
+            <div class="form-group">
+              <label for="teacher-editor-phone">電話</label>
+              <input id="teacher-editor-phone" v-model="form.phone" type="text" placeholder="選填" />
+            </div>
+            <div class="form-group">
+              <label for="teacher-editor-line">Line ID</label>
+              <input id="teacher-editor-line" v-model="form.line_id" type="text" placeholder="選填" />
+            </div>
+            <div class="form-group">
+              <label for="teacher-editor-campus">主分校</label>
+              <select id="teacher-editor-campus" v-model="form.branch_id">
+                 <option v-for="b in formBranchOptions" :key="b.id" :value="b.id">{{ b.name }}</option>
+              </select>
+            </div>
 
-        <div class="form-group">
-          <label>狀態</label>
-          <select v-model="form.status">
-              <option value="active">在職</option>
-              <option value="pending">待審核</option>
-              <option value="suspended">停用</option>
-          </select>
-        </div>
+            <div class="form-group">
+               <label>跨校支援 (Multi-Branch Access)</label>
+               <p class="hint">可勾選「除主分校以外」的其他分校，主分校不需重複勾選。</p>
+               <div class="branch-chip-group">
+                 <label
+                   v-for="b in formBranchOptions"
+                   :key="'multi-'+b.id"
+                   :class="['branch-chip', { selected: form.multi_branches.includes(b.id), disabled: form.branch_id === b.id }]"
+                 >
+                   <input type="checkbox" :value="b.id" v-model="form.multi_branches" class="chip-checkbox" :disabled="form.branch_id === b.id" />
+                   <span class="chip-check">{{ form.multi_branches.includes(b.id) ? '✓' : (form.branch_id === b.id ? '主' : '') }}</span>
+                   {{ b.name.split('(')[0].trim() }}{{ form.branch_id === b.id ? '（主分校）' : '' }}
+                 </label>
+               </div>
+            </div>
 
-        <div v-if="formError" class="form-error">{{ formError }}</div>
+            <div class="form-group">
+              <label>RFID 卡片（依分校）</label>
+              <p class="hint">老師所屬的每一間分校可分別綁定不同卡片：請到該分校刷卡後，點該列的「讀取暫存」。</p>
+              <div v-for="bid in formTeacherCampusIds" :key="'form-rfid-' + bid" class="rfid-branch-block">
+                <div class="rfid-branch-title">{{ getBranchName(bid).split('(')[0].trim() }}</div>
+                <div class="rfid-bind-row">
+                  <input
+                    v-model="form.rfid_by_branch[String(bid)]"
+                    :aria-label="`${getBranchName(bid).split('(')[0].trim()} RFID 卡片`"
+                    readonly
+                    placeholder="刷卡後點「讀取暫存」"
+                  />
+                  <button type="button" class="small" @click="bindRfidFromTempForCampus(bid)">
+                    {{ form.rfid_by_branch[String(bid)] ? '重新讀取' : '讀取暫存' }}
+                  </button>
+                  <!-- in-app #381: clear the card for this campus; saving the form releases it (backend writes NULL). -->
+                  <button
+                    v-if="form.rfid_by_branch[String(bid)]"
+                    type="button"
+                    class="small ghost"
+                    @click="unbindRfidForCampus(bid)"
+                  >解除綁定</button>
+                </div>
+              </div>
+              <p v-if="formTeacherCampusIds.length === 0" class="hint">請先選擇主分校（必要時加選跨校支援）。</p>
+            </div>
 
-        <div class="actions">
-          <button type="button" @click="closeModal">取消</button>
-          <button type="button" class="primary" @click="submitForm">儲存</button>
-        </div>
-      </div>
-    </div>
+            <div class="form-group">
+              <label>可授課科目</label>
+              <div class="branch-chip-group">
+                <label
+                  v-for="s in subjects"
+                  :key="'subj-'+s.id"
+                  :class="['branch-chip', { selected: form.subject_ids.includes(s.id) }]"
+                >
+                  <input type="checkbox" :value="s.id" v-model="form.subject_ids" class="chip-checkbox" />
+                  <span class="chip-check">{{ form.subject_ids.includes(s.id) ? '✓' : '' }}</span>
+                  {{ s.name }}
+                </label>
+              </div>
+              <p v-if="subjects.length === 0" class="hint">目前沒有可選科目，請先確認科目資料已建立。</p>
+            </div>
+
+            <div v-if="selectedSubjectsForForm.length > 0" class="form-group">
+              <label>授課學段（依科目勾選國小／國中／高中）</label>
+              <p class="hint">與「帳號設定」內邏輯相同；影響排課／入班時的學段檢核（<code>teacher_subject_levels</code>）。</p>
+              <div class="scope-table-wrap">
+                <table class="scope-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">科目</th>
+                      <th v-for="lv in LEVEL_OPTIONS" :key="'hdr-' + lv.value" scope="col">{{ lv.label }}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr v-for="subject in selectedSubjectsForForm" :key="'scope-' + subject.id">
+                      <th scope="row">{{ subject.name }}</th>
+                      <td v-for="lv in LEVEL_OPTIONS" :key="'scope-' + subject.id + '-' + lv.value">
+                      <label class="teacher-scope-choice">
+                        <input
+                          type="checkbox"
+                          :aria-label="`${subject.name} ${lv.label}`"
+                          :checked="hasScope(subject.id, lv.value)"
+                          @change="toggleScope(subject.id, lv.value)"
+                        />
+                      </label>
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="form-group">
+              <label for="teacher-editor-employment">聘用類型</label>
+              <select id="teacher-editor-employment" v-model="form.employment_type">
+                <option value="full_time">正職</option>
+                <option value="part_time">兼職</option>
+              </select>
+            </div>
+
+            <div class="form-group">
+              <label for="teacher-editor-status">狀態</label>
+              <select id="teacher-editor-status" v-model="form.status">
+                  <option value="active">在職</option>
+                  <option value="pending">待審核</option>
+                  <option value="suspended">停用</option>
+              </select>
+            </div>
+
+          </fieldset>
+        </form>
+        <DialogFooter class="tw:flex-row tw:flex-wrap tw:justify-end tw:gap-2 tw:border-t tw:border-border tw:p-4">
+          <Alert v-if="formError" tone="danger" class="tw:min-w-0 tw:text-tpl-caption tw:[overflow-wrap:anywhere]">{{ formError }}</Alert>
+          <Button type="button" variant="outline" :class="control.row" :disabled="formSaving" @click="closeModal">取消</Button>
+          <Button type="submit" form="teacher-editor-form" :class="control.row" :disabled="formSaving" :aria-busy="formSaving">{{ formSaving ? '儲存中…' : '儲存' }}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
 
     <div v-if="showBulkModal" class="modal-overlay">
       <div
@@ -531,7 +539,9 @@ import { ref, onMounted, computed, watch } from 'vue';
 import { supabase } from '../supabase';
 import { branches as BRANCHES, getBranchName as _getBranchName } from '../lib/useBranches';
 import RocRankBadge from '../components/RocRankBadge.vue';
+import { Alert } from '../components/ui/alert';
 import { Button } from '../components/ui/button';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../components/ui/dialog';
 import { PageHeader, control } from '../components/ui/page';
 import AtButton from '../components/design-system/AtButton.vue';
 import AtDialog from '../components/design-system/AtDialog.vue';
@@ -556,6 +566,8 @@ const loading = ref(false);
 const teachersLoaded = ref(false);
 const teachersLoadError = ref('');
 const showAddModal = ref(false);
+const formSaving = ref(false);
+const teacherFormTrigger = ref(null);
 const showBulkModal = ref(false);
 const editingId = ref(null);
 const tab = ref('active');
@@ -1231,8 +1243,20 @@ async function loadAllBranchOptions() {
 
 const managementBlocked = (teacher) => teacher?.profile_management_blocked_by_director_grant === true;
 
-const editTeacher = (teacher) => {
+function openTeacherCreate(event) {
+  teacherFormTrigger.value = event.currentTarget;
+  showAddModal.value = true;
+}
+
+function restoreTeacherFormTrigger(event) {
+  event.preventDefault();
+  const trigger = teacherFormTrigger.value;
+  (trigger?.isConnected ? trigger : document.getElementById('teacher-create-action'))?.focus();
+}
+
+const editTeacher = (teacher, event) => {
   if (managementBlocked(teacher)) return;
+  teacherFormTrigger.value = event?.currentTarget || document.activeElement;
   editingId.value = teacher.id;
   const mainId = teacher.branch_id != null ? Number(teacher.branch_id) : null;
   const branchIds = teacher.branch_ids || [];
@@ -1637,11 +1661,12 @@ const bindRfidFromTempForCampus = async (campusId) => {
 };
 
 const submitForm = async () => {
+  if (formSaving.value) return;
   formError.value = '';
   if (!form.value.username) { formError.value = '請輸入姓名'; return; }
-  const headers = await getAuthHeaders();
-
+  formSaving.value = true;
   try {
+    const headers = await getAuthHeaders();
     const subjectIds = (form.value.subject_ids || []).map(Number).filter((sid) => Number.isFinite(sid));
     if (isEditing.value) {
       if (!form.value.account) { formError.value = '請輸入登入帳號'; return; }
@@ -1709,6 +1734,8 @@ const submitForm = async () => {
     await loadTeachers();
   } catch (err) {
     formError.value = err?.message || '儲存失敗，請稍後再試';
+  } finally {
+    formSaving.value = false;
   }
 };
 
@@ -2031,6 +2058,21 @@ watch(showBulkModal, (opened) => {
   text-align: left;
 }
 
+.teacher-editor .scope-table {
+  table-layout: fixed;
+  overflow-wrap: anywhere;
+}
+.teacher-editor .scope-table th,
+.teacher-editor .scope-table td { padding: 4px; }
+.teacher-editor .scope-table tr > :first-child { width: 40%; }
+.teacher-editor .teacher-scope-choice {
+  display: grid;
+  place-items: center;
+  min-height: 44px;
+  margin: 0;
+}
+.teacher-editor .teacher-scope-choice input { width: auto; }
+
 .tpc-actions {
   display: flex;
   flex-wrap: wrap;
@@ -2181,6 +2223,15 @@ button.small.danger {
 .form-group input, .form-group select { width: 100%; padding: 8px; border: 1px solid var(--ds-hairline); border-radius: 4px; }
 .form-group textarea { width: 100%; padding: 8px; border: 1px solid var(--ds-hairline); border-radius: 4px; resize: vertical; font-family: monospace; }
 .checkbox-group { display: flex; flex-wrap: wrap; gap: 8px; }
+.teacher-editor .form-group input:not([type='checkbox']),
+.teacher-editor .form-group select { min-height: 44px; font-size: var(--tpl-text-body); }
+.teacher-editor .form-group > label,
+.teacher-editor .form-group .hint { font-size: var(--tpl-text-caption); }
+.teacher-editor .branch-chip { display: flex; min-height: 44px; }
+.teacher-editor .branch-chip:focus-within { outline: 2px solid var(--ds-focus-ring); outline-offset: 2px; }
+.teacher-editor .rfid-bind-row { flex-wrap: wrap; }
+.teacher-editor .rfid-bind-row input { flex-basis: 100%; }
+.teacher-editor .rfid-bind-row button { min-height: 44px; }
 
 .branch-chip-group {
   display: flex;

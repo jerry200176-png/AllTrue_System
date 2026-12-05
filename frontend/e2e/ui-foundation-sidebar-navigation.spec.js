@@ -279,6 +279,7 @@ for (const { width, height } of [{ width: 390, height: 844 }, { width: 402, heig
     ];
     const requests = [];
     const mutations = [];
+    const profileUpdates = [];
     await page.route('**/api/v1/**', route => {
       const request = route.request();
       const url = new URL(request.url());
@@ -286,6 +287,13 @@ for (const { width, height } of [{ width: 390, height: 844 }, { width: 402, heig
         const { user_ids } = request.postDataJSON();
         expect(user_ids.every(id => teachers.some(teacher => teacher.id === id))).toBe(true);
         return route.fulfill({ json: { ranks: [] } });
+      }
+      if (request.method() === 'PUT' && url.pathname.endsWith('/profiles/501')) {
+        const update = request.postDataJSON();
+        profileUpdates.push(update);
+        if (profileUpdates.length === 1) return route.fulfill({ status: 503, json: { message: '合成老師資料暫時無法儲存' } });
+        teachers[0].username = update.username;
+        return route.fulfill({ json: { id: 501 } });
       }
       if (request.method() !== 'GET') {
         mutations.push([request.method(), url.pathname]);
@@ -338,6 +346,33 @@ for (const { width, height } of [{ width: 390, height: 844 }, { width: 402, heig
     await expect(bulkDialog).toBeVisible();
     await bulkDialog.getByRole('button', { name: '關閉' }).click();
     await expect(bulkDialog).toHaveCount(0);
+    expect(mutations).toEqual([]);
+    expect(profileUpdates).toEqual([]);
+
+    const edit = page.getByRole('button', { name: '編輯', exact: true });
+    await edit.click();
+    const editor = page.getByRole('dialog', { name: '編輯老師', exact: true });
+    const account = editor.getByLabel('登入帳號');
+    await expect(account).toBeFocused();
+    await page.setViewportSize({ width, height: 560 });
+    const name = editor.getByRole('textbox', { name: '姓名', exact: true });
+    await name.fill('歐陽子安');
+    const save = editor.getByRole('button', { name: '儲存', exact: true });
+    await expect(save).toBeInViewport();
+    await expect(editor.getByRole('button', { name: '取消', exact: true })).toBeInViewport();
+    await expect(editor.getByRole('checkbox', { name: '數學 國中' })).toBeVisible();
+    await save.click();
+    await expect(editor.getByRole('alert')).toContainText('合成老師資料暫時無法儲存');
+    await expect(name).toHaveValue('歐陽子安');
+    await expect(save).toBeInViewport();
+    expect(await editor.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    await save.click();
+    await expect(editor).toHaveCount(0);
+    await expect(edit).toBeFocused();
+    await expect(page.getByRole('heading', { name: '歐陽子安' })).toBeVisible();
+    expect(profileUpdates).toHaveLength(2);
+    expect(profileUpdates[0]).toMatchObject({ username: '歐陽子安', account: 'synthetic.teacher-a', branch_id: 1, subject_ids: [1] });
+    expect(profileUpdates[1]).toEqual(profileUpdates[0]);
     expect(mutations).toEqual([]);
   });
 }
