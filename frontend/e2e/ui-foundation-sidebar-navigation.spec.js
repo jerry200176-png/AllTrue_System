@@ -76,9 +76,14 @@ for (const { width, height } of [
         sessionStorage.setItem('alltrue_brand_intro_seen_token', 'e2e-foundation-token');
       }, size);
       await mockDirectorNavigation(page);
+      const account = 'synthetic.teacher.with.an.unbroken.long.account.for.portrait';
+      const subjectName = '國中數學及進階應用演練';
+      const cardId = 'SYNTHETIC-CARD';
       await page.route('**/api/v1/teachers?**', route => route.fulfill({ json: [
-        { id: 501, username: '測試老師甲', account: 'synthetic.teacher-a', status: 'active', branch_id: 1 },
+        { id: 501, username: '歐陽子晴', account, status: 'active', branch_id: 1, subject_ids: [2], rfid_by_branch: { 1: cardId } },
+        { id: 502, username: '王育軒', account: 'synthetic.teacher-b', status: 'active', branch_id: 1, employment_type: 'part_time' },
       ] }));
+      await page.route(/\/api\/v1\/subjects(?:\?|$)/, route => route.fulfill({ json: [{ id: 2, name: subjectName }] }));
       await page.goto('/pilot-mount.html?page=app');
       await expect(page.locator('html')).toHaveAttribute('data-pilot-ready', '1');
       if (width < 640) {
@@ -96,16 +101,28 @@ for (const { width, height } of [
       await expect(main).toHaveCount(1);
       const header = main.locator('[data-guide="teachers-header"]');
       await expect(header.getByRole('heading', { level: 2, name: '老師管理' })).toBeVisible();
-      const teacherName = main.getByRole('heading', { name: '測試老師甲' }).locator('.tpc-name-text');
-      await expect(teacherName).toBeVisible();
-      const nameLines = await teacherName.evaluate(element => {
+      const cards = main.locator('.teacher-profile-card');
+      await expect(cards).toHaveCount(2);
+      const names = cards.locator('.tpc-name-text');
+      await expect(names).toHaveText(['歐陽子晴', '王育軒']);
+      for (const name of await names.all()) await expect(name).toBeVisible();
+      const lines = await names.evaluateAll(elements => elements.map(element => {
         const range = document.createRange();
         range.selectNodeContents(element);
         const style = getComputedStyle(element);
         const lineHeight = parseFloat(style.lineHeight) || parseFloat(style.fontSize) * 1.4;
         return range.getBoundingClientRect().height / lineHeight;
-      });
-      expect(nameLines).toBeLessThanOrEqual(1.6);
+      }));
+      expect(lines.every(nameLines => nameLines <= 1.6)).toBe(true);
+      const longAccount = cards.first().getByText(account, { exact: true });
+      await expect(longAccount).toHaveCSS('white-space', 'normal');
+      expect(await longAccount.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+      await expect(cards.first().getByText(subjectName, { exact: true })).toBeVisible();
+      await expect(cards.first().getByText(cardId, { exact: true })).toBeVisible();
+      const facts = await cards.first().locator('.tpc-row').evaluateAll(rows =>
+        rows.map(row => row.getBoundingClientRect().left));
+      expect(facts.length).toBeGreaterThan(1);
+      expect(Math.max(...facts) - Math.min(...facts)).toBeLessThanOrEqual(1);
       await expect(page.locator('html')).toHaveAttribute('data-text-size', size);
       const search = main.getByRole('searchbox', { name: '搜尋（姓名／電話）' });
       const subject = main.getByRole('combobox', { name: '依科目篩選' });
@@ -113,7 +130,21 @@ for (const { width, height } of [
       await expect(subject).toHaveCSS('font-size', font);
       const actions = header.getByRole('button');
       await expect(actions).toHaveCount(2);
-      for (const control of [search, subject, ...await actions.all()]) {
+      const statuses = main.getByRole('tablist', { name: '老師狀態' }).getByRole('tab');
+      await expect(statuses).toHaveCount(3);
+      const cardActions = cards.getByRole('button');
+      await expect(cardActions).toHaveCount(12);
+      const insights = main.locator('.teachers-insights-disclosure');
+      const disclosure = insights.locator('summary');
+      await disclosure.click();
+      const quickFilters = insights.getByRole('group', { name: '快速篩選老師（可多選）' });
+      const chips = quickFilters.getByRole('button');
+      await expect(chips).toHaveText(['歐陽子晴', '王育軒']);
+      const stats = insights.locator('[data-slot="stat-item"]');
+      await expect(stats).toHaveCount(3);
+      expect(await insights.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+      const controls = [search, subject, disclosure, ...await actions.all(), ...await statuses.all(), ...await chips.all(), ...await cardActions.all()];
+      for (const control of controls) {
         const bounds = await control.boundingBox();
         expect(bounds?.width).toBeGreaterThanOrEqual(44);
         expect(bounds?.height).toBeGreaterThanOrEqual(44);
@@ -324,6 +355,26 @@ for (const { width, height } of [{ width: 390, height: 844 }, { width: 402, heig
       .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
       .analyze();
     expect(violations).toEqual([]);
+
+    const insights = page.locator('.teachers-insights-disclosure > summary');
+    await insights.click();
+    const chips = page.getByRole('group', { name: '快速篩選老師（可多選）' });
+    const teacherChip = chips.getByRole('button', { name: '歐陽子晴', exact: true });
+    await expect(teacherChip).toHaveAttribute('aria-pressed', 'false');
+    expect((await teacherChip.boundingBox()).height).toBeGreaterThanOrEqual(44);
+    await teacherChip.click();
+    await expect(teacherChip).toHaveAttribute('aria-pressed', 'true');
+    const otherTeacher = page.getByRole('heading', { name: '王育軒' });
+    await expect(otherTeacher).toHaveCount(0);
+    await expect(header.getByText('共 2 位 · 目前列表 1 位')).toBeVisible();
+    const summary = page.locator('[aria-label="老師狀態摘要"]');
+    await expect(summary.getByText('正式老師')).toBeVisible();
+    await expect(summary.locator('[data-slot="stat-item"]')).toHaveCount(3);
+    await chips.getByRole('button', { name: '全清除', exact: true }).click();
+    await expect(teacherChip).toHaveAttribute('aria-pressed', 'false');
+    await expect(otherTeacher).toBeVisible();
+    await insights.click();
+
     await subject.selectOption({ label: '英文' });
     await expect(header.getByText('共 2 位 · 目前列表 1 位')).toBeVisible();
     await expect(page.getByRole('heading', { name: '王育軒' })).toBeVisible();
@@ -478,7 +529,250 @@ for (const { width, height } of [{ width: 390, height: 844 }, { width: 402, heig
     await expect(defaultCampus).toHaveValue('2');
     await close.click();
   });
+
+  test(`keeps teacher campus review and retry in the same portrait dialog @${width}`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: width === 390 ? 'reduce' : 'no-preference' });
+    await page.setViewportSize({ width, height: 560 });
+    await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
+    const teacher = {
+      id: 501, username: '歐陽子晴', account: 'synthetic.teacher-a', status: 'active', branch_id: 2,
+      branch_ids: [2, 1], pending_branch_ids: [1], approvable_branch_ids: [1], subject_ids: [],
+    };
+    const campus = '內湖青少年課後學習服務分校';
+    const writes = [];
+    let releaseRefresh;
+    const refreshHeld = new Promise(resolve => { releaseRefresh = resolve; });
+    let reviewAccepted = false;
+    await page.route('**/api/v1/**', async route => {
+      const request = route.request();
+      const path = new URL(request.url()).pathname;
+      if (path.endsWith('/engagement/ranks-for')) return route.fulfill({ json: { ranks: [] } });
+      if (request.method() !== 'GET') {
+        writes.push([request.method(), path]);
+        if (path !== '/api/v1/profiles/501/campus-links/1/reject') return route.fulfill({ status: 405, json: {} });
+        if (writes.length === 1) return route.fulfill({ status: 503, json: { message: '合成錯誤，這次未完成分校審核' } });
+        reviewAccepted = true;
+        teacher.pending_branch_ids = [];
+        teacher.approvable_branch_ids = [];
+        return route.fulfill({ json: { message: '已拒絕加入分校' } });
+      }
+      if (path.endsWith('/teachers')) {
+        if (reviewAccepted) await refreshHeld;
+        return route.fulfill({ json: [teacher] });
+      }
+      if (path.endsWith('/branches')) return route.fulfill({ json: [{ id: 1, name: campus }, { id: 2, name: '其他分校' }] });
+      return route.fulfill({ json: { data: [] } });
+    });
+    await page.goto('/pilot-mount.html?page=teachers');
+    const pending = page.getByRole('tab', { name: /待審核/ });
+    await pending.click();
+    const approve = page.getByRole('button', { name: `核准加入${campus}`, exact: true });
+    await approve.click();
+    const approveDialog = page.getByRole('alertdialog', { name: '核准加入分校' });
+    const cancel = approveDialog.getByRole('button', { name: '取消' });
+    const overlay = page.locator('[data-slot="alert-dialog-overlay"]');
+    await expect(approveDialog).toHaveCSS('animation-name', width === 390 ? 'none' : /enter/);
+    await expect(overlay).toHaveCSS('animation-name', width === 390 ? 'none' : /enter/);
+    await expect(cancel).toBeFocused();
+    await expect(approveDialog).toContainText(`核准「歐陽子晴」加入${campus}`);
+    await cancel.click();
+    await expect(approveDialog).toHaveCount(0);
+    await expect(approve).toBeFocused();
+    expect(writes).toEqual([]);
+
+    await page.getByRole('button', { name: `拒絕加入${campus}`, exact: true }).click();
+    const rejectDialog = page.getByRole('alertdialog', { name: '拒絕加入分校' });
+    const reject = rejectDialog.getByRole('button', { name: '拒絕', exact: true });
+    await expect(reject).toBeInViewport();
+    await expect(rejectDialog).toContainText(`拒絕「歐陽子晴」加入${campus}`);
+    expect(await rejectDialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    await reject.click();
+    await expect(rejectDialog.getByRole('alert')).toContainText('合成錯誤，這次未完成分校審核');
+    await expect(reject).toBeInViewport();
+    try {
+      await reject.click();
+      await expect(rejectDialog).toHaveCount(0);
+      await expect(pending).toHaveAttribute('aria-selected', 'true');
+      await expect(pending).toBeFocused();
+      await expect(approve).toHaveCount(0);
+    } finally {
+      releaseRefresh();
+    }
+    expect(writes).toEqual([
+      ['POST', '/api/v1/profiles/501/campus-links/1/reject'],
+      ['POST', '/api/v1/profiles/501/campus-links/1/reject'],
+    ]);
+  });
 }
+
+test('invalidates campus review on a directory switch and keeps a pending result in its original campus', async ({ page }) => {
+  await page.setViewportSize({ width: 402, height: 874 });
+  const writes = [];
+  const reads = [];
+  const release = Promise.withResolvers();
+  let decided = false;
+  let failSecondCampus = true;
+  const teacher = {
+    id: 501, username: '測試老師', account: 'synthetic.teacher', status: 'active', branch_id: 2, branch_ids: [1, 2],
+  };
+  await page.route('**/api/v1/**', async route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (url.pathname.endsWith('/engagement/ranks-for')) return route.fulfill({ json: { ranks: [] } });
+    if (request.method() !== 'GET') {
+      writes.push([request.method(), url.pathname]);
+      await release.promise;
+      decided = true;
+      return route.fulfill({ json: { message: '已處理原分校申請' } });
+    }
+    if (url.pathname.endsWith('/branches')) {
+      return route.fulfill({ json: [{ id: 1, name: '內湖分校' }, { id: 2, name: '大安分校' }] });
+    }
+    if (url.pathname.endsWith('/teachers')) {
+      const branch = Number(url.searchParams.get('branch_id'));
+      reads.push(branch);
+      if (branch === 2 && failSecondCampus) {
+        return route.fulfill({ status: 503, json: { message: '合成分校名單載入失敗' } });
+      }
+      const pending = branch === 1 && decided ? [] : [branch];
+      return route.fulfill({ json: [{ ...teacher, pending_branch_ids: pending, approvable_branch_ids: pending }] });
+    }
+    return route.fulfill({ json: { data: [] } });
+  });
+  await page.goto('/pilot-mount.html?page=teachers&mode=switch-branch');
+  await page.getByRole('tab', { name: /待審核/ }).click();
+  const oldCampusAction = page.getByRole('button', { name: '拒絕加入內湖分校' });
+  const newCampusAction = page.getByRole('button', { name: '拒絕加入大安分校' });
+  const dialog = page.getByRole('alertdialog', { name: '拒絕加入分校' });
+  const changeCampus = id => page.evaluate(id => window.__setTeacherDirectoryBranch(id), id);
+  await oldCampusAction.click();
+  await expect(dialog).toBeVisible();
+  await changeCampus(2);
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByText('合成分校名單載入失敗', { exact: true })).toBeVisible();
+  await expect(oldCampusAction).toHaveCount(0);
+  expect(writes).toEqual([]);
+  failSecondCampus = false;
+  await page.getByRole('button', { name: '重試', exact: true }).click();
+  await expect(newCampusAction).toBeEnabled();
+  expect(writes).toEqual([]);
+
+  await changeCampus(1);
+  await oldCampusAction.click();
+  const submitted = page.waitForRequest(request => request.method() === 'POST' && request.url().endsWith('/profiles/501/campus-links/1/reject'));
+  try {
+    await dialog.getByRole('button', { name: '拒絕', exact: true }).click();
+    await submitted;
+    await changeCampus(2);
+    await expect(dialog).toHaveCount(0);
+    await expect(newCampusAction).toBeDisabled();
+  } finally {
+    release.resolve();
+  }
+  await expect(newCampusAction).toBeEnabled();
+  expect(writes).toEqual([['POST', '/api/v1/profiles/501/campus-links/1/reject']]);
+  expect(reads).toEqual([1, 2, 2, 1, 2]);
+});
+
+test('keeps an in-flight campus review locked after leaving and returning to teacher management', async ({ page }) => {
+  await page.setViewportSize({ width: 402, height: 874 });
+  await page.addInitScript(() => sessionStorage.setItem('alltrue_brand_intro_seen_token', 'e2e-foundation-token'));
+  await mockDirectorNavigation(page);
+  const release = Promise.withResolvers();
+  const submissions = [];
+  let rejected = false;
+  const teacher = { id: 501, username: '合成老師甲', account: 'synthetic.teacher-a', status: 'active', branch_id: 2 };
+  const other = { ...teacher, id: 502, username: '合成老師乙', account: 'synthetic.teacher-b' };
+  const withPendingLink = (profile, pending) => ({ ...profile, pending_branch_ids: pending, approvable_branch_ids: pending });
+  await page.route('**/api/v1/teachers?**', route => route.fulfill({
+    json: [withPendingLink(teacher, rejected ? [] : [1]), withPendingLink(other, [1])],
+  }));
+  await page.route('**/api/v1/profiles/501/campus-links/1/**', async route => {
+    submissions.push([route.request().method(), new URL(route.request().url()).pathname]);
+    await release.promise;
+    rejected = true;
+    await route.fulfill({ json: { message: '已拒絕合成申請' } });
+  });
+  await page.goto('/pilot-mount.html?page=app');
+  await page.locator('#mobile-more-trigger').click();
+  const more = page.getByRole('dialog', { name: '更多功能', exact: true });
+  await more.getByRole('searchbox').fill('老師管理');
+  await more.getByRole('button', { name: /老師管理/ }).press('Enter');
+
+  const reviewTab = page.getByRole('tab', { name: /待審核/ });
+  const card = name => page.locator('.teacher-profile-card').filter({ has: page.getByRole('heading', { name }) });
+  const original = card('合成老師甲');
+  const decline = original.getByRole('button', { name: '拒絕加入內湖分校', exact: true });
+  const approve = original.getByRole('button', { name: '核准加入內湖分校', exact: true });
+  await reviewTab.click();
+  await decline.click();
+  const dialog = page.getByRole('alertdialog', { name: '拒絕加入分校' });
+  try {
+    await dialog.getByRole('button', { name: '拒絕', exact: true }).click();
+    await expect.poll(() => submissions.length).toBe(1);
+    await page.goBack();
+    await expect(page.getByRole('main', { name: '主任總覽' })).toBeVisible();
+    await page.goForward();
+    await reviewTab.click();
+    await expect(decline).toBeDisabled();
+    await expect(approve).toBeDisabled();
+    await expect(card('合成老師乙').getByRole('button', { name: '拒絕加入內湖分校', exact: true })).toBeEnabled();
+  } finally {
+    release.resolve();
+  }
+  await expect(original).toHaveCount(0);
+  await expect(card('合成老師乙')).toBeVisible();
+  expect(submissions).toEqual([['POST', '/api/v1/profiles/501/campus-links/1/reject']]);
+});
+
+test('refreshes an approved teacher account while an older campus directory search is pending', async ({ page }) => {
+  await page.setViewportSize({ width: 402, height: 874 });
+  const approval = Promise.withResolvers();
+  const oldSearch = Promise.withResolvers();
+  let approved = false;
+  const listReads = [];
+  const teacher = { id: 501, username: '合成老師', account: 'synthetic.teacher', branch_id: 1 };
+  await page.route('**/api/v1/**', async route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (request.method() === 'PUT' && url.pathname.endsWith('/profiles/501')) {
+      await approval.promise;
+      approved = true;
+      return route.fulfill({ json: { ...teacher, status: 'active' } });
+    }
+    if (url.pathname.endsWith('/teachers')) {
+      const query = url.searchParams.get('q');
+      listReads.push(query);
+      const status = approved ? 'active' : 'pending';
+      if (query && !approved) await oldSearch.promise;
+      return route.fulfill({ json: [{ ...teacher, status }], headers: { 'x-synthetic-teacher-status': status } });
+    }
+    return route.fulfill({ json: [] });
+  });
+  await page.goto('/pilot-mount.html?page=teachers');
+  const name = page.getByRole('heading', { name: '合成老師' });
+  const pending = page.getByRole('tab', { name: /待審核/ });
+  await pending.click();
+  page.once('dialog', dialog => dialog.accept());
+  const put = page.waitForRequest(request => request.method() === 'PUT' && request.url().endsWith('/profiles/501'));
+  const staleSearch = page.waitForResponse(response => response.url().includes('&q=')
+    && response.headers()['x-synthetic-teacher-status'] === 'pending');
+  try {
+    await page.getByRole('button', { name: '核准', exact: true }).click();
+    await put;
+    await page.getByRole('searchbox', { name: '搜尋（姓名／電話）' }).fill('合成老師');
+    await expect.poll(() => listReads).toEqual([null, '合成老師']);
+    approval.resolve();
+    await expect.poll(() => listReads).toEqual([null, '合成老師', '合成老師']);
+    await expect(name).toBeVisible();
+  } finally {
+    approval.resolve();
+    oldSearch.resolve();
+  }
+  await staleSearch;
+  await pending.click();
+  await expect(name).toHaveCount(0);
+});
 
 test('keeps existing subject and level assignments through a directory outage', async ({ page }) => {
   await page.setViewportSize({ width: 402, height: 874 });

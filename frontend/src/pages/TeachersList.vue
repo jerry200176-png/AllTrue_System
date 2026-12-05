@@ -17,20 +17,28 @@
       </template>
     </PageHeader>
 
-  <div class="card teachers-card">
-    <AtTabs
-      v-model="tab"
-      class="teachers-view-tabs"
-      label="老師狀態"
-      id-prefix="teachers"
-      :tabs="[{ value: 'active', label: '正式老師' }, { value: 'pending', label: '待審核' }, { value: 'suspended', label: '停用' }]"
+  <Tabs v-model="tab" :unmount-on-hide="true" class="card teachers-card tw:min-w-0 tw:gap-0">
+    <TabsList
+      loop
+      aria-label="老師狀態"
+      class="tw:mb-3 tw:grid tw:h-auto tw:w-full tw:grid-cols-3 tw:items-stretch tw:gap-1 tw:rounded-none tw:border-b tw:border-border tw:bg-transparent tw:p-0 tw:sm:flex tw:sm:justify-start"
+      @keydown.up.prevent="moveTeacherStatus($event, -1)"
+      @keydown.down.prevent="moveTeacherStatus($event, 1)"
     >
-      <template #tab="{ tab: t }">
-        {{ t.label }}
-        <span v-if="t.value === 'pending' && pendingCount > 0" class="badge badge--pending">{{ pendingCount }}</span>
-        <span v-if="t.value === 'suspended' && suspendedCount > 0" class="badge badge--suspended">{{ suspendedCount }}</span>
-      </template>
-    </AtTabs>
+      <TabsTrigger
+        v-for="status in teacherStatusTabs"
+        :key="status.value"
+        :value="status.value"
+        :data-teacher-status="status.value"
+        :class="pageTabs.tab(tab === status.value)"
+        class="tw:h-auto tw:min-h-12 tw:min-w-0 tw:flex-wrap tw:rounded-none tw:px-1 tw:text-center tw:whitespace-normal tw:[overflow-wrap:anywhere] tw:sm:flex-none tw:sm:px-4 tw:data-[state=active]:bg-transparent tw:data-[state=active]:shadow-none"
+        @click="tab = status.value"
+      >
+        {{ status.label }}
+        <span v-if="status.value === 'pending' && pendingCount > 0" class="badge badge--pending">{{ pendingCount }}</span>
+        <span v-if="status.value === 'suspended' && suspendedCount > 0" class="badge badge--suspended">{{ suspendedCount }}</span>
+      </TabsTrigger>
+    </TabsList>
 
     <div role="group" aria-label="老師篩選" data-guide="teachers-filters" class="tw:mb-3 tw:grid tw:min-w-0 tw:gap-3 tw:sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
       <div class="tw:grid tw:min-w-0 tw:gap-1 tw:text-tpl-caption tw:font-semibold">
@@ -54,37 +62,42 @@
         <span class="material-symbols-outlined" aria-hidden="true">expand_more</span>
       </summary>
       <div class="teachers-insights-disclosure__body">
-        <div v-if="teachers.length > 0" class="teacher-chips-row" role="group" aria-label="快速篩選老師（可多選）">
-          <span class="teacher-chips-label">老師</span>
-          <div class="teacher-chips-scroll">
-            <button
+        <div v-if="teachers.length > 0" class="tw:min-w-0 tw:rounded-xl tw:border tw:border-border tw:bg-background tw:p-3" role="group" aria-label="快速篩選老師（可多選）">
+          <div class="tw:mb-2 tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-2">
+            <span class="tw:text-tpl-caption tw:font-semibold">老師</span>
+            <Button v-if="selectedTeacherIds.length > 0" type="button" variant="ghost" :class="teacherCardAction" @click="selectedTeacherIds = []">全清除</Button>
+          </div>
+          <div class="tw:flex tw:max-h-48 tw:min-w-0 tw:flex-wrap tw:items-start tw:gap-2 tw:overflow-y-auto tw:p-1">
+            <Button
               v-for="t in chipTeacherOptions"
               :key="t.id"
               type="button"
+              :variant="selectedTeacherIdSet.has(String(t.id)) ? 'default' : 'outline'"
               :aria-pressed="selectedTeacherIdSet.has(String(t.id))"
-              :class="['teacher-chip', { active: selectedTeacherIdSet.has(String(t.id)) }]"
-              :style="selectedTeacherIdSet.has(String(t.id)) ? { background: teacherAvatarColor(t.id), borderColor: teacherAvatarColor(t.id), color: 'var(--ds-on-primary)' } : {}"
+              :class="teacherCardAction"
               @click="toggleTeacherChip(t.id)"
-            >{{ t.name }}</button>
+            >{{ t.name }}</Button>
           </div>
-          <button v-if="selectedTeacherIds.length > 0" type="button" class="teacher-chip-clear" @click="selectedTeacherIds = []">全清除</button>
         </div>
 
-        <div class="teacher-summary" aria-label="老師狀態摘要">
-          <AtMetric label="正式老師" :value="activeTeachersCount" accent="var(--ds-success)" />
-          <AtMetric label="待審核" :value="pendingCount" accent="var(--ds-primary)" />
-          <AtMetric label="停用" :value="suspendedCount" accent="var(--ds-ink-mute)" />
-        </div>
+        <StatStrip aria-label="老師狀態摘要" class="tw:md:grid-cols-3">
+          <StatItem label="正式老師" :value="activeTeachersCount" tone="success" />
+          <StatItem label="待審核" :value="pendingCount" tone="warning" />
+          <StatItem label="停用" :value="suspendedCount" class="tw:max-md:col-span-2" />
+        </StatStrip>
       </div>
     </details>
 
-    <section
-      :id="`teachers-panel-${tab}`"
-      role="tabpanel"
-      :aria-labelledby="`teachers-tab-${tab}`"
-      tabindex="0"
+    <TabsContent
+      v-for="status in teacherStatusTabs"
+      :key="status.value"
+      :value="status.value"
+      :data-teacher-panel="status.value"
+      class="tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50"
     >
-      <AtSkeleton v-if="shouldShowInitialListSkeleton(loading, teachers) && !teachersLoaded" rows="4" aria-label="老師資料載入中" />
+      <div v-if="initialTeachersLoading" role="status" aria-live="polite" aria-busy="true" aria-label="老師資料載入中" class="tw:grid tw:gap-2 tw:py-2">
+        <Skeleton v-for="row in 4" :key="row" aria-hidden="true" class="tw:h-4 tw:motion-reduce:animate-none" :class="[row === 4 ? 'tw:w-[70%]' : 'tw:w-full', { 'tw:invisible': !revealTeachersSkeleton }]" />
+      </div>
       <div v-else-if="!teachers.length && teachersLoadError" class="empty-state teachers-list-state teachers-list-state--error" role="alert">
         <strong>老師清單暫時無法載入</strong>
         <span>{{ teachersLoadError }}</span>
@@ -198,9 +211,9 @@
                 <span v-if="teacher.rfid" class="rfid-tag">{{ teacher.rfid }}</span>
                 <span v-else class="no-support">—</span>
               </template>
-              <button type="button" class="small ghost tpc-rfid-btn" :disabled="managementBlocked(teacher)" :aria-describedby="managementBlocked(teacher) ? `teacher-management-${teacher.id}` : undefined" @click="editTeacher(teacher, $event)">
+              <Button type="button" variant="outline" :class="teacherCardAction" class="tw:self-start" :disabled="managementBlocked(teacher)" :aria-describedby="managementBlocked(teacher) ? `teacher-management-${teacher.id}` : undefined" @click="editTeacher(teacher, $event)">
                 {{ teacherHasAnyRfid(teacher) ? '重新綁定' : '綁定' }}
-              </button>
+              </Button>
             </div>
           </div>
           <div class="tpc-row">
@@ -211,21 +224,30 @@
 
         <footer class="tpc-actions">
           <span v-if="managementBlocked(teacher)" :id="`teacher-management-${teacher.id}`" class="tpc-management-note">此帳號具主任權限，請由超級管理員處理</span>
-          <button type="button" class="small" :disabled="managementBlocked(teacher)" :aria-describedby="managementBlocked(teacher) ? `teacher-management-${teacher.id}` : undefined" @click="editTeacher(teacher, $event)">編輯</button>
-          <button type="button" class="small warning" :disabled="managementBlocked(teacher)" :aria-describedby="managementBlocked(teacher) ? `teacher-management-${teacher.id}` : undefined" @click="resetTeacherPassword(teacher)">重設密碼</button>
-          <button v-if="teacher.status === 'pending'" type="button" class="small primary" @click="approveTeacher(teacher)">核准</button>
+          <Button type="button" variant="outline" :class="teacherCardAction" :disabled="managementBlocked(teacher)" :aria-describedby="managementBlocked(teacher) ? `teacher-management-${teacher.id}` : undefined" @click="editTeacher(teacher, $event)">編輯</Button>
+          <Button type="button" variant="outline" :class="teacherCardAction" :disabled="managementBlocked(teacher)" :aria-describedby="managementBlocked(teacher) ? `teacher-management-${teacher.id}` : undefined" @click="resetTeacherPassword(teacher)">重設密碼</Button>
+          <Button v-if="teacher.status === 'pending'" type="button" :class="teacherCardAction" :disabled="!teacherRosterReady || approvableCampusIds(teacher).some(cid => isCampusLinkPending(teacher.id, cid))" @click="approveTeacher(teacher)">核准</Button>
           <template v-for="cid in approvableCampusIds(teacher)" :key="'link-' + teacher.id + '-' + cid">
-            <button v-if="teacher.status !== 'pending'" type="button" class="small primary tpc-link-approve" @click="decideCampusLink(teacher, cid, 'approve')">核准加入{{ shortBranchName(cid) }}</button>
-            <button type="button" class="small ghost tpc-link-reject" @click="decideCampusLink(teacher, cid, 'reject')">拒絕加入{{ shortBranchName(cid) }}</button>
+            <Button v-if="teacher.status !== 'pending'" type="button" class="tpc-link-approve" :class="teacherCardAction" :disabled="campusLinkUnavailable(teacher.id, cid)" @click="decideCampusLink(teacher, cid, 'approve', $event)">核准加入{{ shortBranchName(cid) }}</Button>
+            <Button type="button" variant="outline" class="tpc-link-reject" :class="teacherCardAction" :disabled="campusLinkUnavailable(teacher.id, cid)" @click="decideCampusLink(teacher, cid, 'reject', $event)">拒絕加入{{ shortBranchName(cid) }}</Button>
           </template>
-          <button type="button" class="small ghost" @click="navigateToSchedule(teacher.id, 'course-mgmt')">課程</button>
-          <button type="button" class="small ghost" @click="navigateToSchedule(teacher.id, 'calendar')">日曆</button>
-          <button type="button" class="small danger" :disabled="managementBlocked(teacher)" :aria-describedby="managementBlocked(teacher) ? `teacher-management-${teacher.id}` : undefined" @click="deleteTeacher(teacher)">刪除</button>
+          <Button type="button" variant="ghost" :class="teacherCardAction" @click="navigateToSchedule(teacher.id, 'course-mgmt')">課程</Button>
+          <Button type="button" variant="ghost" :class="teacherCardAction" @click="navigateToSchedule(teacher.id, 'calendar')">日曆</Button>
+          <Button
+            type="button"
+            variant="outline"
+            :class="teacherCardAction"
+            class="tw:border-destructive/30 tw:text-[var(--ds-danger-text)] tw:hover:text-[var(--ds-danger-text)]"
+            :disabled="managementBlocked(teacher)"
+            :aria-describedby="managementBlocked(teacher) ? `teacher-management-${teacher.id}` : undefined"
+            @click="deleteTeacher(teacher)"
+          >刪除</Button>
         </footer>
       </article>
       </div>
       </template>
-    </section>
+    </TabsContent>
+  </Tabs>
 
 
     <Dialog :open="showModal || showAddModal" @update:open="open => { if (!open && !formSaving) closeModal(); }">
@@ -546,51 +568,76 @@
       </DialogContent>
     </Dialog>
 
-    <AtDialog
-      :open="Boolean(linkDecision)"
-      :title="linkDecision?.action === 'approve' ? '核准加入分校' : '拒絕加入分校'"
-      title-id="teacher-link-dialog-title"
-      size="sm"
-      :close-on-backdrop="!linkDecisionSaving"
-      @close="closeLinkDecision"
-    >
-      <p>{{ linkDecisionText }}</p>
-      <div v-if="linkDecisionError" class="form-error" role="alert">{{ linkDecisionError }}</div>
-      <template #actions>
-        <AtButton shape="rect" variant="ghost" :disabled="linkDecisionSaving" @click="closeLinkDecision">取消</AtButton>
-        <AtButton shape="rect" class="teacher-link-confirm" :variant="linkDecision?.action === 'approve' ? 'primary' : 'danger'" :loading="linkDecisionSaving" @click="submitLinkDecision">
-          {{ linkDecision?.action === 'approve' ? '核准' : '拒絕' }}
-        </AtButton>
-      </template>
-    </AtDialog>
-  </div>
+    <AlertDialog :open="Boolean(linkDecision)" @update:open="open => { if (!open) closeLinkDecision(); }">
+      <AlertDialogContent
+        class="tw:max-h-[calc(100dvh-2rem)] tw:auto-rows-max tw:overflow-y-auto"
+        @close-auto-focus="event => restoreTeacherFormTrigger(event, `[data-teacher-status='${tab}']`)"
+      >
+        <AlertDialogHeader>
+          <AlertDialogTitle class="tw:text-tpl-unit">{{ linkDecision?.action === 'approve' ? '核准加入分校' : '拒絕加入分校' }}</AlertDialogTitle>
+          <AlertDialogDescription class="tw:text-tpl-body tw:[overflow-wrap:anywhere]">{{ linkDecisionText }}</AlertDialogDescription>
+        </AlertDialogHeader>
+        <Alert v-if="linkDecisionError" tone="danger" class="tw:[overflow-wrap:anywhere]">{{ linkDecisionError }}</Alert>
+        <AlertDialogFooter>
+          <AlertDialogCancel :class="control.row" :disabled="linkDecisionSaving">取消</AlertDialogCancel>
+          <Button
+            type="button"
+            :variant="linkDecision?.action === 'approve' ? 'default' : 'destructive'"
+            :class="control.row"
+            :disabled="linkDecisionSaving"
+            :aria-busy="linkDecisionSaving || undefined"
+            data-testid="teacher-campus-confirm"
+            @click="submitLinkDecision"
+          >{{ linkDecision?.action === 'approve' ? '核准' : '拒絕' }}</Button>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   </main>
 </template>
+
+<script>
+import { shallowReactive, shallowRef } from 'vue';
+
+// A decision can finish after the directory is unmounted and opened again.
+const pendingCampusLinks = shallowReactive(new Set());
+const campusLinkResults = shallowRef([]);
+
+const campusLinkKey = (teacherId, campusId) => `${teacherId}:${campusId}`;
+const isCampusLinkPending = (teacherId, campusId) => pendingCampusLinks.has(campusLinkKey(teacherId, campusId));
+</script>
 
 <script setup>
 import { trackedFetch as fetch } from '../lib/loadingBar';
 import { ymdInTaipei } from '@/lib/sessionDates.js';
-import { ref, onMounted, computed, watch } from 'vue';
+import { ref, onMounted, onBeforeUnmount, computed, watch } from 'vue';
 import { supabase } from '../supabase';
 import { branches as BRANCHES, getBranchName as _getBranchName } from '../lib/useBranches';
 import RocRankBadge from '../components/RocRankBadge.vue';
 import { Alert } from '../components/ui/alert';
+import {
+  AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
+  AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from '../components/ui/alert-dialog';
 import { Button } from '../components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../components/ui/dialog';
-import { PageHeader, control } from '../components/ui/page';
-import AtButton from '../components/design-system/AtButton.vue';
-import AtDialog from '../components/design-system/AtDialog.vue';
-import AtMetric from '../components/design-system/AtMetric.vue';
-import AtSkeleton from '../components/design-system/AtSkeleton.vue';
-import AtTabs from '../components/design-system/AtTabs.vue';
+import { PageHeader, StatItem, StatStrip, control, pageTabs } from '../components/ui/page';
+import { Skeleton } from '../components/ui/skeleton';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '../components/ui/tabs';
 import { isCurrentListRequest, shouldShowInitialListSkeleton } from '../lib/listRefreshState.js';
 import { useToast } from '../composables/useToast';
+import { useDelayedLoading } from '../composables/useDelayedLoading';
 
 const API_BASE = (import.meta.env.VITE_API_BASE || '/api') + '/v1';
 const toast = useToast();
 const directoryField = 'tw:block tw:min-h-11 tw:min-w-0 tw:w-full tw:rounded-md tw:border tw:border-input tw:bg-background tw:px-2.5 tw:text-tpl-body tw:font-normal tw:text-foreground tw:focus-visible:border-ring tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50';
+const teacherCardAction = `${control.row} tw:h-auto tw:min-h-11 tw:min-w-11 tw:max-w-full tw:whitespace-normal tw:py-2 tw:[overflow-wrap:anywhere]`;
 const bulkCard = 'tw:rounded-md tw:border tw:border-border tw:bg-background tw:p-3 tw:text-tpl-body tw:[overflow-wrap:anywhere]';
 const bulkFacts = 'tw:mt-1 tw:grid tw:grid-cols-[auto_minmax(0,1fr)] tw:gap-x-2 tw:gap-y-1 tw:text-tpl-caption';
+const teacherStatusTabs = [
+  { value: 'active', label: '正式老師' },
+  { value: 'pending', label: '待審核' },
+  { value: 'suspended', label: '停用' },
+];
 
 const props = defineProps({ branchId: [String, Number] });
 const emit = defineEmits(['navigate-to-schedule']);
@@ -602,6 +649,11 @@ const allBranchOptions = ref([]);
 const loading = ref(false);
 const teachersLoaded = ref(false);
 const teachersLoadError = ref('');
+const confirmedTeacherCampus = ref(null);
+const teacherRosterReady = computed(() => teachersLoaded.value && !loading.value && !teachersLoadError.value
+  && confirmedTeacherCampus.value === props.branchId);
+const initialTeachersLoading = computed(() => shouldShowInitialListSkeleton(loading.value, teachers.value) && !teachersLoaded.value);
+const revealTeachersSkeleton = useDelayedLoading(initialTeachersLoading, { minVisible: 0 });
 const showAddModal = ref(false);
 const formSaving = ref(false);
 const formSubjectSelectionChanged = ref(false);
@@ -609,6 +661,11 @@ const teacherFormTrigger = ref(null);
 const showBulkModal = ref(false);
 const editingId = ref(null);
 const tab = ref('active');
+function moveTeacherStatus(event, offset) {
+  const index = teacherStatusTabs.findIndex(status => status.value === tab.value);
+  const next = teacherStatusTabs[(index + offset + teacherStatusTabs.length) % teacherStatusTabs.length];
+  event.currentTarget.querySelector(`[data-teacher-status='${next.value}']`)?.focus();
+}
 const searchQ = ref('');
 const filterSubjectId = ref('');
 const selectedTeacherIds = ref([]);
@@ -1158,12 +1215,13 @@ function debouncedLoad() {
 
 const loadTeachers = async () => {
   const requestId = ++loadRequestId;
+  const branch = props.branchId;
   loading.value = true;
   teachersLoadError.value = '';
   try {
     const params = new URLSearchParams();
     params.set('per_page', 'all');
-    if (props.branchId != null) params.set('branch_id', String(props.branchId));
+    if (branch != null) params.set('branch_id', String(branch));
     if (searchQ.value.trim()) params.set('q', searchQ.value.trim());
     const headers = await getAuthHeaders();
     const res = await fetch(`${API_BASE}/teachers?${params}`, { headers });
@@ -1175,8 +1233,9 @@ const loadTeachers = async () => {
       }
       return;
     }
-    if (!isCurrentListRequest(requestId, loadRequestId)) return;
+    if (!isCurrentListRequest(requestId, loadRequestId) || branch !== props.branchId) return;
     teachers.value = list;
+    confirmedTeacherCampus.value = branch;
     teachersLoaded.value = true;
     loadRanks(list.map((t) => t.id).filter((id) => id != null));
   } catch (err) {
@@ -1288,10 +1347,10 @@ function openTeacherCreate(event) {
   showAddModal.value = true;
 }
 
-function restoreTeacherFormTrigger(event) {
+function restoreTeacherFormTrigger(event, fallbackSelector = '#teacher-create-action') {
   event.preventDefault();
   const trigger = teacherFormTrigger.value;
-  (trigger?.isConnected ? trigger : document.getElementById('teacher-create-action'))?.focus();
+  (trigger?.isConnected && !trigger.disabled ? trigger : document.querySelector(fallbackSelector))?.focus();
 }
 
 const editTeacher = (teacher, event) => {
@@ -1331,34 +1390,51 @@ const editTeacher = (teacher, event) => {
 };
 
 const approveTeacher = async (teacher) => {
+  const campusIds = approvableCampusIds(teacher);
+  const keys = campusIds.map(campusId => campusLinkKey(teacher.id, campusId));
+  if (!teacherRosterReady.value || keys.some(key => pendingCampusLinks.has(key))) return;
   if (!confirm('確認核准此老師？核准後將成為正式老師，可進行排課。')) return;
+  const viewingCampus = props.branchId;
+  const stillViewingCampus = () => linkReviewMounted && props.branchId === viewingCampus;
+  const resolvedLinks = [];
+  let approved = false;
+  keys.forEach(key => pendingCampusLinks.add(key));
   try {
     const headers = await getAuthHeaders();
+    if (!stillViewingCampus() || !teacherRosterReady.value) return;
     // #4433：先核准加入你分校的申請（管理權只來自已核准的分校），再把帳號改為在職。
     const steps = [
-      ...approvableCampusIds(teacher).map((cid) => [`profiles/${teacher.id}/campus-links/${cid}/approve`, { method: 'POST', headers }]),
-      [`profiles/${teacher.id}`, { method: 'PUT', headers, body: JSON.stringify({ status: 'active' }) }],
+      ...campusIds.map(campusId => ({ campusId, path: `profiles/${teacher.id}/campus-links/${campusId}/approve`, init: { method: 'POST', headers } })),
+      { path: `profiles/${teacher.id}`, init: { method: 'PUT', headers, body: JSON.stringify({ status: 'active' }) } },
     ];
-    for (const [path, init] of steps) {
+    for (const { campusId, path, init } of steps) {
       const res = await fetch(`${API_BASE}/${path}`, init);
       if (!res.ok) {
         const j = await res.json().catch(() => ({}));
-        alert('核准失敗：' + (j?.message || res.statusText));
+        if (stillViewingCampus()) alert('核准失敗：' + (j?.message || res.statusText));
         return;
       }
+      if (campusId != null) resolvedLinks.push({ teacherId: Number(teacher.id), campusId, action: 'approve' });
     }
-    tab.value = 'active';
-    await loadTeachers();
-    window.dispatchEvent(new CustomEvent('alltrue-refresh-badges'));
-  } catch (e) {
-    alert('核准失敗，請稍後再試');
+    approved = true;
+    if (stillViewingCampus()) tab.value = 'active';
+  } catch {
+    if (stillViewingCampus()) alert('核准失敗，請稍後再試');
+  } finally {
+    const previousListRequest = loadRequestId;
+    if (resolvedLinks.length) campusLinkResults.value = resolvedLinks;
+    if (approved && stillViewingCampus() && previousListRequest === loadRequestId) void loadTeachers();
+    if (approved || resolvedLinks.length) window.dispatchEvent(new CustomEvent('alltrue-refresh-badges'));
+    keys.forEach(key => pendingCampusLinks.delete(key));
   }
 };
 
 // #4433：只決定這一個分校的加入申請；老師的帳號狀態與其他分校不變。
-const linkDecision = ref(null); // { teacher, campusId, action: 'approve' | 'reject' }
+const linkDecision = ref(null);
 const linkDecisionSaving = ref(false);
 const linkDecisionError = ref('');
+let linkReviewMounted = true;
+onBeforeUnmount(() => { linkReviewMounted = false; });
 const linkDecisionText = computed(() => {
   const d = linkDecision.value;
   if (!d) return '';
@@ -1369,36 +1445,68 @@ const linkDecisionText = computed(() => {
     : `拒絕「${name}」加入${campus}？只會移除這個分校的申請，其他分校不受影響。`;
 });
 
-function decideCampusLink(teacher, campusId, action) {
+function decideCampusLink(teacher, campusId, action, event) {
+  if (campusLinkUnavailable(teacher.id, campusId)) return;
+  teacherFormTrigger.value = event.currentTarget;
   linkDecisionError.value = '';
-  linkDecision.value = { teacher, campusId, action };
+  linkDecision.value = { teacher, campusId, action, viewingCampus: props.branchId };
 }
 
 function closeLinkDecision() {
   if (!linkDecisionSaving.value) linkDecision.value = null;
 }
 
+function campusLinkUnavailable(teacherId, campusId) {
+  return !teacherRosterReady.value || linkDecisionSaving.value || isCampusLinkPending(teacherId, campusId);
+}
+
+watch(campusLinkResults, (results) => {
+  const showsResolvedLink = teachers.value.some(teacher => {
+    const pending = [...(teacher.pending_branch_ids || []).map(Number), ...approvableCampusIds(teacher)];
+    return results.some(result => result.teacherId === Number(teacher.id) && pending.includes(result.campusId));
+  });
+  if (!showsResolvedLink && !loading.value) return;
+  teachers.value = teachers.value.map(teacher => {
+    const decided = results.filter(result => result.teacherId === Number(teacher.id));
+    if (!decided.length) return teacher;
+    const remaining = ids => (ids || []).filter(id => !decided.some(result => result.campusId === Number(id)));
+    return {
+      ...teacher,
+      pending_branch_ids: remaining(teacher.pending_branch_ids),
+      approvable_branch_ids: remaining(teacher.approvable_branch_ids),
+      branch_ids: teacher.branch_ids?.filter(id => !decided.some(result => result.action === 'reject' && result.campusId === Number(id))),
+    };
+  });
+  void loadTeachers();
+}, { flush: 'sync' });
+
 async function submitLinkDecision() {
   const d = linkDecision.value;
-  if (!d || linkDecisionSaving.value) return;
+  if (!d || d.viewingCampus !== props.branchId || campusLinkUnavailable(d.teacher.id, d.campusId)) return;
+  const key = campusLinkKey(d.teacher.id, d.campusId);
+  const sameCampus = () => linkReviewMounted && d.viewingCampus === props.branchId;
+  const stillOpen = () => sameCampus() && linkDecision.value === d;
   const verb = d.action === 'approve' ? '核准' : '拒絕';
+  pendingCampusLinks.add(key);
   linkDecisionSaving.value = true;
   linkDecisionError.value = '';
   try {
     const headers = await getAuthHeaders();
+    if (!stillOpen() || !teacherRosterReady.value) return;
     const res = await fetch(`${API_BASE}/profiles/${d.teacher.id}/campus-links/${d.campusId}/${d.action}`, { method: 'POST', headers });
     const j = await res.json().catch(() => ({}));
     if (!res.ok) {
-      linkDecisionError.value = `${verb}失敗：${j?.message || res.statusText}`;
+      if (stillOpen()) linkDecisionError.value = `${verb}失敗：${j?.message || res.statusText}`;
       return;
     }
-    linkDecision.value = null;
-    toast.success(j?.message || `已${verb}`);
-    await loadTeachers();
+    if (stillOpen()) linkDecision.value = null;
+    if (sameCampus()) toast.success(j?.message || `已${verb}`);
+    campusLinkResults.value = [{ teacherId: Number(d.teacher.id), campusId: d.campusId, action: d.action }];
     window.dispatchEvent(new CustomEvent('alltrue-refresh-badges'));
   } catch {
-    linkDecisionError.value = `${verb}失敗，請稍後再試`;
+    if (stillOpen()) linkDecisionError.value = `${verb}失敗，請稍後再試`;
   } finally {
+    pendingCampusLinks.delete(key);
     linkDecisionSaving.value = false;
   }
 }
@@ -1790,13 +1898,23 @@ const submitForm = async () => {
 };
 
 watch(() => props.branchId, () => {
+  teachers.value = [];
+  teachersLoaded.value = false;
+  confirmedTeacherCampus.value = null;
+  teacherRanks.value = {};
+  rankRequestId += 1;
+  selectedTeacherIds.value = [];
+  if (linkDecision.value) {
+    teacherFormTrigger.value = null;
+    linkDecision.value = null;
+  }
   const fallbackBranch = resolveDefaultFormBranchId();
   if (!showAddModal.value && !isEditing.value) {
     form.value.branch_id = fallbackBranch;
   }
   if (!showBulkModal.value) bulkDefaultBranchId.value = fallbackBranch;
   loadTeachers();
-});
+}, { flush: 'sync' });
 onMounted(() => {
   loadAllBranchOptions();
   loadTeachers();
@@ -1834,78 +1952,9 @@ watch(showBulkModal, (opened) => {
 }
 
 
-.teacher-summary {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--ds-space-3);
-  margin-bottom: var(--ds-space-4);
-}
-
-.teacher-chips-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 14px;
-  padding: 8px 12px;
-  border: 1px solid var(--ds-hairline);
-  border-radius: 12px;
-  background: var(--ds-canvas-soft);
-  min-height: 40px;
-}
-.teacher-chips-label {
-  flex-shrink: 0;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--ds-ink-mute);
-}
-.teacher-chips-scroll {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  align-items: center;
-  min-width: 0;
-  max-height: 5.5rem;
-  overflow-y: auto;
-  padding: 2px 0;
-}
-.teacher-chip {
-  padding: 5px 12px;
-  border: 1px solid var(--ds-hairline);
-  border-radius: 999px;
-  font-size: 13px;
-  font-weight: 600;
-  line-height: 1.3;
-  color: var(--ds-ink);
-  background: var(--ds-canvas);
-  cursor: pointer;
-  transition: background 0.15s, border-color 0.15s, color 0.15s;
-}
-.teacher-chip:hover {
-  background: var(--ds-canvas-soft);
-  border-color: var(--ds-hairline);
-}
-.teacher-chip.active {
-  color: var(--ds-canvas);
-}
-.teacher-chip-clear {
-  flex-shrink: 0;
-  padding: 4px 10px;
-  border: 1px dashed var(--ds-hairline);
-  border-radius: 999px;
-  font-size: 12px;
-  color: var(--ds-ink-mute);
-  background: transparent;
-  cursor: pointer;
-  transition: color 0.15s, border-color 0.15s;
-}
-.teacher-chip-clear:hover {
-  color: var(--ds-danger);
-  border-color: var(--ds-danger);
-}
-
 .teacher-card-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
   gap: 16px;
   align-items: stretch;
 }
@@ -1927,7 +1976,7 @@ watch(showBulkModal, (opened) => {
 
 .tpc-head {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 12px;
   padding: 16px 16px 12px;
   border-bottom: 1px solid var(--ds-canvas-soft);
@@ -1954,20 +2003,19 @@ watch(showBulkModal, (opened) => {
 
 .tpc-name {
   margin: 0;
-  font-size: 17px;
+  font-size: var(--tpl-text-list);
   font-weight: 700;
   color: var(--ds-ink);
   line-height: 1.25;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   min-width: 0;
 }
 .tpc-name-text {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 .tpc-rank {
   display: inline-flex;
@@ -1981,13 +2029,11 @@ watch(showBulkModal, (opened) => {
   color: var(--ds-ink-mute);
 }
 
-.tpc-account {
+.tpc-account.mono {
   margin: 4px 0 0;
-  font-size: 12px;
+  font-size: var(--tpl-text-caption);
   color: var(--ds-ink-mute);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .tpc-status.status-tag {
@@ -2006,7 +2052,7 @@ watch(showBulkModal, (opened) => {
 .tpc-row {
   display: flex;
   gap: 10px;
-  font-size: 13px;
+  font-size: var(--tpl-text-body);
   line-height: 1.45;
 }
 
@@ -2015,10 +2061,10 @@ watch(showBulkModal, (opened) => {
 }
 
 .tpc-label {
-  flex: 0 0 52px;
+  flex: 0 0 4.3em;
   color: var(--ds-ink-mute);
   font-weight: 600;
-  font-size: 11px;
+  font-size: var(--tpl-text-caption);
   text-transform: uppercase;
   letter-spacing: 0.04em;
   padding-top: 2px;
@@ -2026,7 +2072,8 @@ watch(showBulkModal, (opened) => {
 
 .tpc-value {
   color: var(--ds-ink-mute);
-  word-break: break-all;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .tpc-tags {
@@ -2046,12 +2093,8 @@ watch(showBulkModal, (opened) => {
   gap: 6px;
 }
 
-.tpc-rfid-btn {
-  align-self: flex-start;
-}
-
-.tpc-temp-pw {
-  font-size: 12px;
+.tpc-temp-pw.mono {
+  font-size: var(--tpl-text-caption);
   color: var(--ds-ink-mute);
 }
 
@@ -2069,9 +2112,10 @@ watch(showBulkModal, (opened) => {
   display: inline-block;
   padding: 2px 8px;
   border-radius: 6px;
-  font-size: 12px;
+  font-size: var(--tpl-text-caption);
   font-weight: 600;
-  white-space: nowrap;
+  max-width: 100%;
+  overflow-wrap: anywhere;
   line-height: 1.6;
 }
 
@@ -2126,23 +2170,12 @@ watch(showBulkModal, (opened) => {
 .tpc-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 8px;
   padding: 12px 16px 16px;
   border-top: 1px solid var(--ds-canvas-soft);
-  background: rgba(248, 250, 252, 0.85);
+  background: var(--ds-canvas-soft);
 }
 
-.tpc-actions .small {
-  min-height: 30px;
-  border-radius: 8px;
-  font-size: 12px;
-  font-weight: 600;
-}
-.tpc-rfid-btn:disabled,
-.tpc-actions .small:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
 .tpc-management-note {
   flex-basis: 100%;
   color: var(--ds-ink-secondary);
@@ -2159,12 +2192,12 @@ watch(showBulkModal, (opened) => {
   display: grid;
   grid-template-columns: auto auto minmax(0, 1fr) auto;
   align-items: center;
-  gap: 8px;
-  min-height: 44px;
-  padding: 0 13px;
+  gap: 4px 8px;
+  min-height: 48px;
+  padding: 8px 13px;
   color: var(--ds-ink-secondary);
-  font-size: 12px;
-  font-weight: 800;
+  font-size: var(--tpl-text-caption);
+  font-weight: 700;
   cursor: pointer;
   list-style: none;
 }
@@ -2174,10 +2207,17 @@ watch(showBulkModal, (opened) => {
 .teachers-insights-disclosure[open] summary > .material-symbols-outlined:last-child { transform: rotate(180deg); }
 .teachers-insights-disclosure summary:focus-visible { outline: 3px solid var(--ds-info-wash); outline-offset: 2px; border-radius: 5px; }
 .teachers-insights-disclosure__title { color: var(--ds-ink); }
-.teachers-insights-disclosure__hint { overflow: hidden; color: var(--ds-ink-mute); font-size: 11px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.teachers-insights-disclosure__hint { color: var(--ds-ink-mute); font-weight: 500; }
 .teachers-insights-disclosure__body { display: grid; gap: 12px; padding: 0 13px 13px; }
-.teachers-insights-disclosure .teacher-chips-row { margin: 0; }
-.teachers-insights-disclosure .teacher-summary { margin: 0; }
+
+@media (max-width: 639px) {
+  .teachers-insights-disclosure summary { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .teachers-insights-disclosure__hint { grid-column: 2; }
+  .teachers-insights-disclosure summary > .material-symbols-outlined:last-child {
+    grid-column: 3;
+    grid-row: 1 / span 2;
+  }
+}
 
 .bulk-result-actions {
   display: flex;
@@ -2206,22 +2246,10 @@ watch(showBulkModal, (opened) => {
     border-radius: 4px;
     font-size: 0.8em;
 }
-.status-tag.active { background: var(--ds-success-wash); color: var(--ds-success); }
-.status-tag.pending { background: var(--ds-warning-wash); color: var(--ds-warning); }
-.status-tag.suspended { background: var(--ds-danger-wash); color: var(--ds-danger); }
+.status-tag.active { background: var(--ds-success-wash); color: var(--ds-success-text); }
+.status-tag.pending { background: var(--ds-warning-wash); color: var(--ds-warning-text); }
+.status-tag.suspended { background: var(--ds-danger-wash); color: var(--ds-danger-text); }
 .status-tag.tpc-parttime { background: var(--ds-canvas-soft); color: var(--ds-ink-mute); margin-left: 4px; }
-
-button.small.warning {
-  background: var(--ds-warning-wash);
-  border: 1px solid var(--ds-hairline);
-  color: var(--ds-warning);
-}
-
-button.small.danger {
-  background: var(--ds-danger-wash);
-  border: 1px solid var(--ds-hairline);
-  color: var(--ds-danger);
-}
 
 .badge {
     display: inline-flex;
@@ -2344,7 +2372,7 @@ button.small.danger {
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  font-size: 12px;
+  font-size: var(--tpl-text-caption);
 }
 .rfid-branch-mini {
   color: var(--ds-ink-mute);
@@ -2357,6 +2385,7 @@ button.small.danger {
   color: var(--ds-ink-secondary);
   font-variant-numeric: tabular-nums;
   font-weight: 600;
+  overflow-wrap: anywhere;
 }
 
 .chip-check {
@@ -2365,25 +2394,17 @@ button.small.danger {
   color: var(--ds-primary-text);
 }
 
-.form-error {
-  background: var(--ds-danger-wash);
-  color: var(--ds-danger);
-  padding: 8px 12px;
-  border-radius: 6px;
-  font-size: 13px;
-  margin-bottom: 12px;
-}
-
 .branch-tag {
   display: inline-block;
   background: var(--ds-canvas-soft);
   color: var(--ds-ink-mute);
   padding: 3px 9px;
   border-radius: 12px;
-  font-size: 12px;
+  font-size: var(--tpl-text-caption);
   font-weight: 600;
   margin: 2px 4px 2px 0;
-  white-space: nowrap;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 .no-support {
@@ -2486,10 +2507,6 @@ button.small.danger {
 }
 
 @media (max-width: 960px) {
-  .teacher-summary {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
   .action-group {
     min-width: 220px;
   }

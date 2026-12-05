@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-12-05-teacher-directory-filters-portrait
+    published_at: "2026-12-05"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 手機可使用老師快速篩選
+    summary: 展開快速篩選與統計，可在手機直向多選老師並查看各狀態人數。
+    items:
+      - category: improved
+        text: 老師姓名按鈕可換行，已選老師可一次清除。
+    source_refs:
+      - "changelog:2026-12-05:teacher-directory-filters-portrait"
