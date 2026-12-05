@@ -120,7 +120,10 @@ test.describe('Teacher daily workflow real Vue page', () => {
     await page.route('**/api/v1/**', async () => new Promise(() => {}));
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto('/pilot-mount.html?page=teacher&mode=loading');
-    await expect(page.locator('.th-work-task--skeleton').first()).toBeVisible();
+    const loading = page.getByRole('status', { name: '今日工作載入中', exact: true });
+    await expect(loading).toHaveAttribute('aria-busy', 'true');
+    await expect(loading.locator('[data-slot="skeleton"]')).toHaveCount(3);
+    await expect(loading.locator('[data-slot="skeleton"]').first()).toBeVisible();
     await expect(page.getByText('正在整理今天的任務，等一下就會顯示。')).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(await page.evaluate(() => document.documentElement.clientWidth));
     await page.locator('.th-page').screenshot({
@@ -418,6 +421,40 @@ test.describe('installed teacher workbench in iPhone portrait', () => {
       expect(request.method()).toBe('GET');
       await expect(refresh).toBeEnabled();
       expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
+    });
+
+    test(`retries the work queue in place without losing focus @${viewport.width}`, async ({ page }) => {
+      await page.setViewportSize(viewport);
+      await page.addInitScript(() => {
+        localStorage.setItem('alltrue_text_size', 'large');
+        sessionStorage.setItem('alltrue_brand_intro_seen_token', 'e2e-foundation-token');
+        Object.defineProperty(navigator, 'standalone', { value: true });
+      });
+      await installTeacherWorkbenchMocks(page);
+      let unavailable = true;
+      const retryMethods = [];
+      await page.route('**/api/v1/class-sessions**', route => {
+        if (unavailable) return route.fulfill({ status: 503, json: { message: '合成課表暫時無法載入' } });
+        retryMethods.push(route.request().method());
+        return route.fallback();
+      });
+      await page.goto('/app-pilot-mount.html?app_page=teacher-home&role=teacher&branch_id=1');
+
+      const queue = page.getByRole('region', { name: '今天要完成', exact: true });
+      const notice = queue.getByRole('alert').filter({ hasText: '今天的工作清單尚未完整載入' });
+      const retry = notice.getByRole('button', { name: '重新整理', exact: true });
+      await expect(notice.getByText(/點名或評量/)).toHaveCSS('font-size', '19px');
+      await expect.poll(() => retry.evaluate(node => node.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44);
+      await expect(queue.getByText('今天沒有待完成工作')).toHaveCount(0);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
+
+      unavailable = false;
+      await retry.tap();
+      await expect(notice).toBeHidden();
+      await expect(queue.getByRole('button', { name: '修改評量', exact: true })).toBeVisible();
+      await expect(queue.getByRole('heading', { name: '今天要完成', exact: true })).toBeFocused();
+      expect(retryMethods.length).toBeGreaterThan(0);
+      expect(retryMethods.every(method => method === 'GET')).toBe(true);
     });
   }
 });

@@ -86,9 +86,8 @@
       aria-labelledby="teacher-work-queue-title"
     >
       <div class="th-work-queue__header">
-        <div>
-          <p class="th-work-queue__eyebrow">今天</p>
-          <h3 id="teacher-work-queue-title" tabindex="-1">今天要完成</h3>
+        <div class="tw:min-w-0">
+          <h3 id="teacher-work-queue-title" ref="workQueueTitle" tabindex="-1" class="tw:m-0 tw:text-tpl-list tw:font-bold">今天要完成</h3>
           <p class="th-work-queue__description">依照期限與影響排序；完成後會從清單移除。</p>
         </div>
         <span class="th-work-queue__count" aria-live="polite">{{ teacherTasksLoading ? '載入中…' : (teacherTasksError ? '待確認' : (teacherTasksProgressive ? `至少 ${teacherTaskCount} 項` : `${teacherTaskCount} 項`)) }}</span>
@@ -115,42 +114,26 @@
         </section>
       </details>
 
-      <div v-if="teacherTasksLoading" class="th-work-queue__list" aria-label="今日工作載入中">
-        <div v-for="i in 3" :key="i" class="th-work-task th-work-task--skeleton"></div>
+      <div v-if="teacherTasksLoading" class="th-work-queue__list" role="status" aria-label="今日工作載入中" aria-busy="true">
+        <Skeleton v-for="i in 3" :key="i" class="tw:h-18 tw:motion-reduce:animate-none" aria-hidden="true" />
       </div>
-      <div v-else-if="teacherTasksError" class="th-work-queue__error" role="alert">
-        <span class="material-symbols-outlined" aria-hidden="true">cloud_off</span>
-        <div>
-          <strong>今天的工作清單尚未完整載入</strong>
-          <p>為避免漏掉點名或評量，暫時不把空白清單當成已完成。</p>
-        </div>
-        <AtButton type="button" shape="rect" size="sm" variant="ghost" :disabled="refreshing" @click="refreshAll">
+      <Alert v-else-if="teacherTasksError" tone="danger" title="今天的工作清單尚未完整載入" class="tw:mt-3 tw:text-tpl-body">
+        <p class="tw:mt-1 tw:text-tpl-body">重新整理今日待辦，確認是否還有點名或評量。</p>
+        <Button type="button" variant="outline" :class="control.row" class="tw:mt-2" :disabled="refreshing" @click="retryTeacherWorkQueue">
           {{ refreshing ? '整理中…' : '重新整理' }}
-        </AtButton>
-      </div>
-      <div v-else-if="teacherTasks.length === 0" class="th-work-queue__empty">
-        <span class="material-symbols-outlined" aria-hidden="true">task_alt</span>
-        <div>
-          <strong>今天沒有待完成工作</strong>
-          <p>可以查看本週課表，先準備下一堂課。</p>
-        </div>
-        <AtButton type="button" shape="rect" size="sm" variant="ghost" @click="scrollToWeekSchedule">查看本週課表</AtButton>
+        </Button>
+      </Alert>
+      <div v-else-if="teacherTasks.length === 0" class="tw:mt-3 tw:grid tw:justify-items-start tw:gap-2">
+        <p role="status" class="tw:m-0 tw:text-tpl-body tw:font-semibold">今天沒有待完成工作</p>
+        <Button type="button" variant="outline" :class="control.row" @click="scrollToWeekSchedule">查看本週課表</Button>
       </div>
       <div v-else class="th-work-queue__list">
-        <div v-if="teacherTasksProgressive" class="th-work-queue__partial-error" role="status">
-          <span class="material-symbols-outlined" aria-hidden="true">hourglass_top</span>
-          <div>
-            <strong>已載入的工作可以先處理</strong>
-            <p>其他待辦仍在整理，項目與順序可能變動。</p>
-          </div>
-        </div>
-        <div v-if="teacherTasksPartialError" class="th-work-queue__partial-error" role="alert">
-          <span class="material-symbols-outlined" aria-hidden="true">info</span>
-          <div>
-            <strong>部分待辦尚未載入</strong>
-            <p>{{ teacherTasksPartialError }}其他工作仍可繼續處理。</p>
-          </div>
-        </div>
+        <Alert v-if="teacherTasksProgressive" title="已載入的工作可以先處理" class="tw:text-tpl-body">
+          <p class="tw:mt-1 tw:text-tpl-body">其他待辦仍在整理，項目與順序可能變動。</p>
+        </Alert>
+        <Alert v-if="teacherTasksPartialError" tone="warning" title="部分待辦尚未載入" class="tw:text-tpl-body">
+          <p class="tw:mt-1 tw:text-tpl-body">{{ teacherTasksPartialError }}其他工作仍可繼續處理。</p>
+        </Alert>
         <article
           class="th-next-action"
           data-guide="teacher-next-action"
@@ -378,8 +361,10 @@ import TeacherMonthlyAttendance from '../components/TeacherMonthlyAttendance.vue
 import EngagementRankStrip from '../components/EngagementRankStrip.vue';
 import AttendanceDisclosureSummary from '../components/AttendanceDisclosureSummary.vue';
 import AtButton from '../components/design-system/AtButton.vue';
+import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { PageHeader, control, surface } from '@/components/ui/page';
+import { Skeleton } from '@/components/ui/skeleton';
 import {
   isUserEngagementRankDisplayEnabled,
   USER_ENGAGEMENT_DISPLAY_REFRESH_EVENT,
@@ -913,11 +898,18 @@ function teacherTaskTypeLabel(type) {
   return ({ attendance: '出缺勤', learning: '學習評量', feedback: '家長回饋', exam: '段考成績' }[type] || '待辦');
 }
 
+const workQueueTitle = ref(null);
+
 function focusTeacherWorkQueue(event) {
   event.preventDefault();
-  const target = document.getElementById('teacher-work-queue-title');
+  const target = workQueueTitle.value;
   target?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   target?.focus({ preventScroll: true });
+}
+
+function retryTeacherWorkQueue() {
+  workQueueTitle.value?.focus();
+  return refreshAll();
 }
 
 function openTeacherTask(task) {
@@ -1190,16 +1182,8 @@ onBeforeUnmount(() => {
   border-bottom: 1px solid var(--ds-hairline);
 }
 
-.th-work-queue__eyebrow {
-  margin: 0 0 4px;
-  color: var(--ds-primary-text);
-  font-size: 12px;
-  font-weight: 700;
-}
-
-.th-work-queue h3 { margin: 0; color: var(--ds-ink); font-size: 20px; }
-.th-work-queue__description { margin: 5px 0 0; color: var(--ds-ink-mute); font-size: 13px; }
-.th-work-queue__count { flex: 0 0 auto; color: var(--ds-ink); font-size: 18px; font-variant-numeric: tabular-nums; font-weight: 700; white-space: nowrap; }
+.th-work-queue__description { margin: 5px 0 0; color: var(--ds-ink-secondary); font-size: var(--tpl-text-caption); }
+.th-work-queue__count { flex: 0 0 auto; color: var(--ds-ink); font-size: var(--tpl-text-list); font-variant-numeric: tabular-nums; font-weight: 700; white-space: nowrap; }
 .th-priority-disclosure { margin: 12px 0 4px; border-top: 1px solid var(--ds-hairline); border-bottom: 1px solid var(--ds-hairline); }
 .th-priority-rules-panel { margin: 12px 0 4px; padding: 14px 16px; border: 1px solid var(--ds-hairline); border-radius: 12px; background: var(--ds-canvas-soft); }
 .th-priority-rules-panel h4 { margin: 0 0 8px; color: var(--ds-ink-secondary); font-size: 12px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.02em; }
@@ -1247,24 +1231,6 @@ onBeforeUnmount(() => {
 .th-work-task__main p { margin: 5px 0 0; color: var(--ds-ink-secondary); font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
 .th-work-task__main small { display: block; margin-top: 5px; color: var(--ds-ink-mute); font-size: 12px; font-variant-numeric: tabular-nums; }
 .th-work-task__cta { flex: 0 0 auto; min-width: 104px; min-height: var(--ds-control-height-touch, 44px); }
-.th-work-queue__empty { display: flex; align-items: center; gap: 12px; padding-top: 16px; color: var(--ds-ink-secondary); }
-.th-work-queue__empty > .material-symbols-outlined { color: var(--ds-success); font-size: 26px; }
-.th-work-queue__empty strong { color: var(--ds-ink); }
-.th-work-queue__empty p { margin: 4px 0 0; font-size: 13px; }
-.th-work-queue__empty button { margin-left: auto; }
-.th-work-queue__empty .at-btn,
-.th-work-queue__error .at-btn { min-height: var(--ds-control-height-touch, 44px); }
-.th-work-queue__error { display: flex; align-items: flex-start; gap: 12px; padding: 16px 0 2px; color: var(--ds-ink-secondary); }
-.th-work-queue__error > .material-symbols-outlined { flex: 0 0 auto; color: var(--ds-danger); font-size: 24px; }
-.th-work-queue__error strong { color: var(--ds-ink); }
-.th-work-queue__error p { margin: 4px 0 0; font-size: 13px; line-height: 1.5; }
-.th-work-queue__error button { flex: 0 0 auto; margin-left: auto; }
-.th-work-queue__partial-error { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border: 1px solid var(--ds-warning); border-radius: 8px; background: var(--ds-warning-wash); color: var(--ds-ink-secondary); }
-.th-work-queue__partial-error > .material-symbols-outlined { flex: 0 0 auto; color: var(--ds-warning); font-size: 20px; }
-.th-work-queue__partial-error strong { color: var(--ds-ink); }
-.th-work-queue__partial-error p { margin: 3px 0 0; font-size: 13px; line-height: 1.45; }
-.th-work-task--skeleton { height: 72px; border-radius: 8px; background: var(--ds-canvas-soft); animation: th-work-skeleton 1.2s ease-in-out infinite alternate; }
-@keyframes th-work-skeleton { to { opacity: 0.55; } }
 @media (max-width: 640px) {
   .th-work-queue { padding: 16px; }
   .th-work-queue__header { gap: 10px; }
@@ -1273,12 +1239,7 @@ onBeforeUnmount(() => {
   .th-next-action__cta { grid-column: 1 / -1; width: 100%; }
   .th-work-task { align-items: stretch; flex-direction: column; gap: 10px; }
   .th-work-task__cta { width: 100%; }
-  .th-work-queue__empty { align-items: flex-start; flex-wrap: wrap; }
-  .th-work-queue__empty button { width: 100%; margin-left: 38px; }
-  .th-work-queue__error { align-items: flex-start; flex-wrap: wrap; }
-  .th-work-queue__error button { width: 100%; margin-left: 36px; }
 }
-@media (prefers-reduced-motion: reduce) { .th-work-task--skeleton { animation: none; } }
 
 /* ──────── Page Layout ──────── */
 .th-page { max-width: 720px; margin: 0 auto; padding-bottom: 80px; }
