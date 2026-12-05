@@ -217,6 +217,8 @@
         v-if="activeTab === 'billing'"
         :payment-alerts="dashboard.payment_alerts || []"
         :invoices="dashboard.invoices || []"
+        :courses="dashboard.classes || []"
+        :due="parentHome.due"
       />
       <!-- ／帳務 Tab -->
 
