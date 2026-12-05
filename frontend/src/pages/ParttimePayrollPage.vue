@@ -192,13 +192,17 @@
                 @saved="loadData"
               />
               <Alert v-if="sessionErrorPage !== null" tone="danger" class="tw:mb-3">
-                <div class="tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-2 tw:text-tpl-body">
+                <div class="tw:flex tw:flex-col tw:items-start tw:gap-2 tw:text-tpl-body tw:sm:flex-row tw:sm:flex-wrap tw:sm:items-center tw:sm:justify-between">
                   <p class="tw:m-0">無法載入第 {{ sessionErrorPage }} 頁的堂次明細。</p>
-                  <Button type="button" variant="outline" :class="control.row" @click="retrySessions">重試第 {{ sessionErrorPage }} 頁</Button>
+                  <Button type="button" variant="outline" :class="control.row" @click="goToSessionPage($event, sessionErrorPage)">重試第 {{ sessionErrorPage }} 頁</Button>
                 </div>
               </Alert>
-              <AtSkeleton v-if="sessionsLoading" :rows="3" />
-              <AtEmpty v-else-if="sessions.length === 0 && sessionErrorPage === null" icon="inbox" title="本月無堂次紀錄" />
+              <div v-if="sessionsLoading" role="status" aria-label="正在載入逐堂薪資明細" aria-busy="true" class="tw:grid tw:gap-2">
+                <Skeleton v-for="row in 3" :key="row" class="tw:h-12 tw:motion-reduce:animate-none" aria-hidden="true" />
+              </div>
+              <p v-else-if="sessions.length === 0 && sessionErrorPage === null" role="status" class="tw:my-2 tw:rounded-md tw:border tw:border-border tw:bg-background tw:p-3 tw:text-tpl-body">
+                本月無堂次紀錄
+              </p>
               <template v-else-if="sessions.length">
                 <ul role="list" aria-label="逐堂薪資明細" class="tw:m-0 tw:list-none tw:space-y-2 tw:p-0 tw:min-[769px]:hidden">
                   <li v-for="s in sessions" :key="s.learning_record_id" class="tw:min-w-0 tw:rounded-md tw:border tw:border-border tw:bg-background tw:p-3 tw:[overflow-wrap:anywhere]">
@@ -280,9 +284,9 @@
                     <Button type="button" variant="outline" :class="control.row" @click.stop="openTeacherRuleModal(expandedId)">個別費率</Button>
                   </div>
                   <div v-if="sessionMeta.last_page > 1" role="group" aria-label="堂次明細分頁" class="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
-                    <Button type="button" variant="outline" :class="control.row" :disabled="sessionMeta.current_page <= 1" @click="loadSessions(expandedId, sessionMeta.current_page - 1)">上一頁</Button>
+                    <Button type="button" variant="outline" :class="control.row" :disabled="sessionMeta.current_page <= 1" @click="goToSessionPage($event, sessionMeta.current_page - 1)">上一頁</Button>
                     <span class="tw:text-tpl-caption tw:text-tpl-secondary tw:tabular-nums">{{ sessionMeta.current_page }} / {{ sessionMeta.last_page }}</span>
-                    <Button type="button" variant="outline" :class="control.row" :disabled="sessionMeta.current_page >= sessionMeta.last_page" @click="loadSessions(expandedId, sessionMeta.current_page + 1)">下一頁</Button>
+                    <Button type="button" variant="outline" :class="control.row" :disabled="sessionMeta.current_page >= sessionMeta.last_page" @click="goToSessionPage($event, sessionMeta.current_page + 1)">下一頁</Button>
                   </div>
                 </div>
               </template>
@@ -646,9 +650,9 @@ async function toggleExpand(teacherId) {
   await loadSessions(teacherId, 1);
 }
 
-function retrySessions(event) {
+function goToSessionPage(event, page) {
   event.currentTarget.closest('.session-detail')?.focus();
-  loadSessions(expandedId.value, sessionErrorPage.value);
+  loadSessions(expandedId.value, page);
 }
 
 async function loadSessions(teacherId, page = 1) {

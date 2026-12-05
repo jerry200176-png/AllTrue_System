@@ -240,6 +240,58 @@ test.describe('Part-time payroll clarity browser verification', () => {
           { method: 'POST', month: '2026-10', branch_id: 2 },
         ]);
       });
+
+      test(`keeps lesson details focused after pagination and retry in the installed app @${width}`, async ({ page }) => {
+        await page.setViewportSize({ width, height });
+        await page.clock.setFixedTime(new Date('2026-09-15T12:00:00Z'));
+        await page.addInitScript(() => {
+          localStorage.setItem('alltrue_text_size', 'large');
+          sessionStorage.setItem('alltrue_brand_intro_seen_token', 'e2e-foundation-token');
+          Object.defineProperty(navigator, 'standalone', { value: true });
+        });
+        await installPayrollDirectorMock(page);
+        await page.route('**/api/v1/finance/parttime-payroll?**', route => route.fulfill({ json: { summary, teachers: [teacher] } }));
+        const reads = [];
+        let pageTwoFails = true;
+        const secondStudent = '第二頁姓名很長也需要完整保留的合成學生';
+        await page.route('**/api/v1/finance/parttime-payroll/701/sessions?**', route => {
+          const request = route.request();
+          const params = new URL(request.url()).searchParams;
+          const number = Number(params.get('page'));
+          reads.push([request.method(), params.get('branch_id'), params.get('month'), number]);
+          if (number === 2 && pageTwoFails) {
+            pageTwoFails = false;
+            return route.fulfill({ status: 503, json: { error: '合成逐堂明細暫時失敗' } });
+          }
+          return route.fulfill({ json: {
+            ...sessions,
+            sessions: number === 2 ? [{ ...sessions.sessions[0], learning_record_id: 9002, student_name: secondStudent }] : sessions.sessions,
+            meta: { current_page: number, last_page: 2 },
+          } });
+        });
+
+        await page.goto('/pilot-mount.html?page=app');
+        await page.getByRole('combobox', { name: '分校', exact: true }).selectOption('1');
+        await openPayrollFromMore(page);
+        await page.getByRole('button', { name: /王老師/ }).tap();
+        const details = page.getByRole('region', { name: '王老師逐堂薪資明細', exact: true });
+        const lessons = details.getByRole('list', { name: '逐堂薪資明細', exact: true });
+        await expect(page.getByRole('button', { name: '提供意見與建議', exact: true })).toBeVisible();
+        await details.getByRole('button', { name: '下一頁', exact: true }).tap();
+        await expect(details.getByRole('alert')).toContainText('無法載入第 2 頁的堂次明細');
+        await expect(lessons.getByText('測試學生甲', { exact: true })).toBeVisible();
+        await expect(details).toBeFocused();
+
+        await details.getByRole('button', { name: '重試第 2 頁', exact: true }).tap();
+        await expect(lessons.getByText(secondStudent, { exact: true })).toBeVisible();
+        await expect(details.getByText('2 / 2', { exact: true })).toBeVisible();
+        await expect(details).toBeFocused();
+        expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
+        await details.getByRole('button', { name: '上一頁', exact: true }).tap();
+        await expect(details.getByText('1 / 2', { exact: true })).toBeVisible();
+        await expect(details).toBeFocused();
+        expect(reads).toEqual([1, 2, 2, 1].map(number => ['GET', '1', '2026-09', number]));
+      });
     }
 
     test('keeps the submitted payroll lock pending when the installed page remounts', async ({ page }) => {
@@ -479,17 +531,37 @@ test('#2679 locked authority snapshot stays readonly and closing sends no mutati
  await dialog.getByRole('button',{name:'關閉',exact:true}).click();await expect(dialog).toHaveCount(0);
  await expect(page.getByLabel('兼職薪資摘要').getByText('NT$ 18,500', {exact:true})).toBeVisible();expect(methods.every(m=>m==='GET')).toBe(true);
 });
-test('#2679 nested session loading and empty preserve readonly request contract',async({page})=>{
- let release;const held=new Promise(resolve=>{release=resolve;});const methods=[];
- await page.route('**/api/v1/finance/parttime-payroll**',async route=>{
-  methods.push(route.request().method());expect(route.request().method()).toBe('GET');
-  if(new URL(route.request().url()).pathname.endsWith('/sessions')){await held;return route.fulfill({json:{sessions:[],teacher:{},meta:{}}});}
-  await route.fulfill({json:{summary,teachers:[teacher]}});
- });
- await page.goto('/parttime-payroll-pilot-mount.html');await page.locator('.teacher-row').click();
- await expect(page.locator('.session-detail [data-testid="at-skeleton"]')).toBeVisible();release();
- await expect(page.locator('.session-detail')).toContainText('本月無堂次紀錄');
- await expect(page.locator('.session-detail .session-row')).toHaveCount(0);expect(methods.every(m=>m==='GET')).toBe(true);
+test('#2679 nested session loading and empty preserve readonly request contract', async ({ page }) => {
+  let release;
+  const held = new Promise(resolve => { release = resolve; });
+  const methods = [];
+
+  await page.route('**/api/v1/finance/parttime-payroll**', async route => {
+    const request = route.request();
+    methods.push(request.method());
+    expect(request.method()).toBe('GET');
+
+    if (new URL(request.url()).pathname.endsWith('/sessions')) {
+      await held;
+      return route.fulfill({ json: { sessions: [], teacher: {}, meta: {} } });
+    }
+    return route.fulfill({ json: { summary, teachers: [teacher] } });
+  });
+
+  const detail = page.locator('.session-detail');
+  const loading = detail.getByRole('status', { name: '正在載入逐堂薪資明細' });
+  try {
+    await page.goto('/parttime-payroll-pilot-mount.html');
+    await page.locator('.teacher-row').click();
+    await expect(loading).toBeVisible();
+    await expect(loading).toHaveAttribute('aria-busy', 'true');
+  } finally {
+    release();
+  }
+
+  await expect(detail.getByRole('status')).toHaveText('本月無堂次紀錄');
+  await expect(detail.locator('.session-row')).toHaveCount(0);
+  expect(methods.every(method => method === 'GET')).toBe(true);
 });
 test('#2679 samples controls after finite expansion motion completes without relaxing 44px', async ({ page }) => {
   await installParttimePayrollMock(page);
