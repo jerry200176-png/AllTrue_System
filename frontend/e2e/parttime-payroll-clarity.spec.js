@@ -850,8 +850,11 @@ for (const { width, height } of viewports.filter(viewport => viewport.width === 
     await expect(dialog).toBeHidden();
 
     await changeCampus(1);
+    const oldRequest = page.waitForRequest(request => new URL(request.url()).pathname.endsWith('/rules')
+      && new URL(request.url()).searchParams.get('branch_id') === '1');
     await trigger.click();
     await expect(dialog.getByRole('status', { name: '正在載入薪資計算設定' })).toBeVisible();
+    await oldRequest;
     await changeCampus(2);
     await expect(dialog).toBeHidden();
     await trigger.click();
@@ -863,5 +866,91 @@ for (const { width, height } of viewports.filter(viewport => viewport.width === 
     await page.waitForLoadState('networkidle');
     await expect(rate).toHaveValue('820');
     expect(reads).toEqual(['1', '2', '1', '2']);
+  });
+
+  test(`keeps a campus payroll save ordered across a campus switch @${width}`, async ({ page }) => {
+    await installParttimePayrollMock(page);
+    await page.setViewportSize({ width, height });
+    let releaseFirstSave;
+    const firstSaveHeld = new Promise(resolve => { releaseFirstSave = resolve; });
+    const writes = [];
+    let savedRate = 700;
+    await page.route('**/api/v1/finance/parttime-payroll/rules**', async route => {
+      const request = route.request();
+      if (request.method() === 'GET') {
+        const branch = new URL(request.url()).searchParams.get('branch_id');
+        return route.fulfill({ json: { base_rates: { high: branch === '1' ? savedRate : 820, junior: 600, elementary: 500, tutoring: 400 }, headcount_bonus: 50 } });
+      }
+      expect(request.method()).toBe('PUT');
+      const payload = request.postDataJSON();
+      expect(payload.branch_id).toBe(1);
+      writes.push(payload.base_rates.high);
+      if (writes.length === 1) await firstSaveHeld;
+      savedRate = payload.base_rates.high;
+      return route.fulfill({ json: { ok: true } });
+    });
+    await page.goto('/parttime-payroll-pilot-mount.html');
+    const trigger = page.getByRole('button', { name: '薪資計算設定' });
+    const dialog = page.getByRole('dialog', { name: '薪資計算設定' });
+    const rate = dialog.getByRole('spinbutton', { name: '高中', exact: true });
+    const save = dialog.getByRole('button', { name: '儲存', exact: true });
+    const changeCampus = branch => page.evaluate(id => window.__setParttimePayrollBranch(id), branch);
+    await trigger.click();
+    await rate.fill('810');
+    const firstRequest = page.waitForRequest(request => request.method() === 'PUT' && new URL(request.url()).pathname.endsWith('/rules'));
+    await save.click();
+    await firstRequest;
+    await changeCampus(2);
+    await expect(dialog).toBeHidden();
+    await trigger.click();
+    await expect(rate).toHaveValue('820');
+    await changeCampus(1);
+    await expect(dialog).toBeHidden();
+    if (width === 402) {
+      await trigger.evaluate(element => { element.dataset.beforeRemount = 'true'; });
+      await page.evaluate(() => window.__remountParttimePayroll());
+      await expect(page.locator('[data-before-remount]')).toHaveCount(0);
+    }
+    try {
+      await expect(page.getByLabel('兼職薪資摘要')).toBeVisible();
+      await expect(trigger).toBeDisabled();
+      await trigger.dispatchEvent('click');
+      await expect(dialog).toHaveCount(0);
+    } finally {
+      releaseFirstSave();
+    }
+    await trigger.click();
+    await expect(rate).toHaveValue('810');
+    await rate.fill('915');
+    await save.click();
+    await expect(dialog).toBeHidden();
+    expect(writes).toEqual([810, 915]);
+    expect(savedRate).toBe(915);
+  });
+
+  test(`requires the selected campus payroll summary before changing settings @${width}`, async ({ page }) => {
+    await installParttimePayrollMock(page);
+    await page.setViewportSize({ width, height });
+    let failBranch = true;
+    await page.route('**/api/v1/finance/parttime-payroll?**', route => {
+      const branch = new URL(route.request().url()).searchParams.get('branch_id');
+      if (branch === '2' && failBranch) return route.fulfill({ status: 503, json: { error: '分校摘要暫時無法載入' } });
+      return route.fulfill({ json: { summary: { ...summary, lock_status: branch === '2' ? 'locked' : 'draft' }, teachers: [teacher] } });
+    });
+    await page.goto('/parttime-payroll-pilot-mount.html');
+    const trigger = page.getByRole('button', { name: '薪資計算設定' });
+    const dialog = page.getByRole('dialog', { name: '薪資計算設定' });
+    await expect(trigger).toBeEnabled();
+    await page.evaluate(() => window.__setParttimePayrollBranch(2));
+    const error = page.getByRole('alert');
+    await expect(error).toContainText('無法載入兼職薪資');
+    await expect(trigger).toBeDisabled();
+    await trigger.dispatchEvent('click');
+    await expect(dialog).toHaveCount(0);
+    failBranch = false;
+    await error.getByRole('button', { name: '重試', exact: true }).click();
+    await trigger.click();
+    await expect(dialog.getByRole('spinbutton', { name: '高中', exact: true })).toBeDisabled();
+    await expect(dialog.getByRole('button', { name: '儲存', exact: true })).toHaveCount(0);
   });
 }

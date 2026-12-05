@@ -10,11 +10,13 @@ void styles;
 void ui;
 initTextSize();
 const branchId = ref(1);
+const mountKey = ref(0);
 window.__setParttimePayrollBranch = value => { branchId.value = value; };
+window.__remountParttimePayroll = () => { mountKey.value += 1; };
 createApp({
   name: 'ParttimePayrollPilotMount',
   setup() {
-    return () => h(module.default, { branchId: branchId.value, userRole: 'director' });
+    return () => h(module.default, { key: mountKey.value, branchId: branchId.value, userRole: 'director' });
   },
 }).mount('#app');
 

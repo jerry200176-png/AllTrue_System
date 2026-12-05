@@ -8,7 +8,7 @@
     >
       <template #actions>
         <div class="tw:grid tw:w-full tw:grid-cols-2 tw:gap-2 tw:md:w-auto">
-          <Button type="button" variant="outline" :class="control.page" class="tw:h-auto tw:min-h-12 tw:min-w-0 tw:px-2 tw:whitespace-normal" :disabled="loading" @click="openRulesModal">
+          <Button type="button" variant="outline" :class="control.page" class="tw:h-auto tw:min-h-12 tw:min-w-0 tw:px-2 tw:whitespace-normal" :disabled="!canOpenRules" :aria-busy="hasPendingRulesSave" @click="openRulesModal">
             薪資計算設定
           </Button>
           <Button type="button" :class="control.page" class="tw:h-auto tw:min-h-12 tw:min-w-0 tw:px-2 tw:whitespace-normal" :disabled="loading || exporting" :aria-busy="exporting" @click="doExport">
@@ -346,7 +346,7 @@
             <Alert v-if="isRulesReadonly">
               <p class="tw:text-tpl-body">本月已鎖帳，依鎖定時的規則計算。總管理員重開後可修改參數。</p>
             </Alert>
-            <fieldset :disabled="isRulesReadonly || rulesSaving" class="tw:min-w-0">
+            <fieldset :disabled="isRulesReadonly || rulesSaving || !summaryReady" class="tw:min-w-0">
               <legend class="tw:mb-2 tw:text-tpl-body tw:font-semibold">基礎時薪（元／小時）</legend>
               <div class="tw:grid tw:gap-3 tw:sm:grid-cols-2">
                 <div v-for="item in rateFields" :key="item.key" class="tw:min-w-0">
@@ -377,7 +377,7 @@
           </Alert>
           <Button v-if="!isRulesReadonly && !rulesLoading && !rulesError" type="button" variant="ghost" :class="control.row" class="tw:mr-auto" :disabled="rulesSaving" @click="resetToDefaults">還原預設</Button>
           <Button type="button" variant="outline" :class="control.row" :disabled="rulesSaving" @click="confirmCloseRules">{{ isRulesReadonly ? '關閉' : '取消' }}</Button>
-          <Button v-if="!isRulesReadonly && !rulesLoading && !rulesError" type="button" :class="control.row" :disabled="rulesSaving || !isRulesDirty" :aria-busy="rulesSaving" @click="saveRules">{{ rulesSaving ? '儲存中…' : '儲存' }}</Button>
+          <Button v-if="!isRulesReadonly && !rulesLoading && !rulesError" type="button" :class="control.row" :disabled="rulesSaving || !summaryReady || !isRulesDirty" :aria-busy="rulesSaving" @click="saveRules">{{ rulesSaving ? '儲存中…' : '儲存' }}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -516,6 +516,9 @@ import { reactive, shallowRef } from 'vue';
 // The shell can remount payroll before a lock response returns.
 const pendingPayrollLocks = reactive(new Set());
 const payrollLockChanged = shallowRef(null);
+
+// Navigation can remount this page while a branch settings request is still in flight.
+const pendingRulesSaves = reactive(new Set());
 </script>
 
 <script setup>
@@ -531,7 +534,6 @@ import { Button } from '../components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../components/ui/dialog';
 import { PageHeader, SectionCard, StatItem, StatStrip, StatusBadge, control } from '../components/ui/page';
 import { Skeleton } from '../components/ui/skeleton';
-import ConfirmDialog from '../components/app-overlay/ConfirmDialog.vue';
 import AtEmpty from '../components/design-system/AtEmpty.vue';
 import AtSkeleton from '../components/design-system/AtSkeleton.vue';
 import ParttimeAdminBonusAdd from '../components/ParttimeAdminBonusAdd.vue';
@@ -566,6 +568,11 @@ const selectedMonth = ref(`${now.getFullYear()}-${String(now.getMonth() + 1).pad
 const loading = ref(false);
 const error = ref(false);
 const summary = ref({});
+const confirmedSummaryScope = ref(null);
+const summaryScope = computed(() => JSON.stringify([props.branchId, selectedMonth.value]));
+const summaryReady = computed(() => !loading.value && !error.value
+  && confirmedSummaryScope.value === summaryScope.value
+  && ['draft', 'reviewed', 'locked'].includes(summary.value.lock_status));
 const teachers = ref([]);
 const sortKey = ref('salary_desc');
 const searchQ = ref('');
@@ -604,6 +611,7 @@ function debouncedLoad() {
 
 async function loadData() {
   const serial = ++summaryRequestSerial;
+  const scope = summaryScope.value;
   loading.value = true;
   error.value = false;
   closeSessionDetails();
@@ -616,6 +624,7 @@ async function loadData() {
     });
     if (serial !== summaryRequestSerial) return;
     summary.value = data.summary || {};
+    confirmedSummaryScope.value = scope;
     teachers.value = data.teachers || [];
   } catch (e) {
     if (serial !== summaryRequestSerial) return;
@@ -798,7 +807,12 @@ const showRulesDiscard = ref(false);
 const rulesTrigger = ref(null);
 const rulesFieldFocus = ref(null);
 const rulesBranchId = ref(null);
+const selectedBranchKey = computed(() => String(props.branchId ?? ''));
+const hasPendingRulesSave = computed(() => pendingRulesSaves.has(selectedBranchKey.value));
+const canOpenRules = computed(() => summaryReady.value && !hasPendingRulesSave.value);
 let rulesRequestSerial = 0;
+let rulesMounted = true;
+onBeforeUnmount(() => { rulesMounted = false; });
 
 const rateFields = [
   { key: 'high', label: '高中' },
@@ -811,6 +825,7 @@ const isRulesReadonly = computed(() => summary.value.lock_status === 'locked');
 const isRulesDirty = computed(() => JSON.stringify(ruleForm.value) !== ruleFormSnapshot.value);
 
 async function openRulesModal(event) {
+  if (!canOpenRules.value) return;
   rulesTrigger.value = event.currentTarget;
   rulesBranchId.value = props.branchId;
   rulesSaveError.value = '';
@@ -819,7 +834,7 @@ async function openRulesModal(event) {
 }
 
 function isCurrentRulesRequest(serial) {
-  return serial === rulesRequestSerial && showRulesModal.value && rulesBranchId.value === props.branchId;
+  return rulesMounted && serial === rulesRequestSerial && showRulesModal.value && rulesBranchId.value === props.branchId;
 }
 
 async function loadRules() {
@@ -858,22 +873,25 @@ function validateRules() {
 async function saveRules() {
   const serial = rulesRequestSerial;
   if (!isCurrentRulesRequest(serial)) return;
-  if (rulesSaving.value || rulesLoading.value || rulesError.value || isRulesReadonly.value || !isRulesDirty.value) return;
+  if (!canOpenRules.value || rulesLoading.value || rulesError.value || isRulesReadonly.value || !isRulesDirty.value) return;
   rulesSaveError.value = '';
   if (!validateRules()) return;
+  const branchId = rulesBranchId.value;
+  const branchKey = selectedBranchKey.value;
+  pendingRulesSaves.add(branchKey);
   rulesSaving.value = true;
   try {
     await updatePayrollRules({
-      branchId: rulesBranchId.value,
+      branchId,
       baseRates: ruleForm.value.base_rates,
       headcountBonus: ruleForm.value.headcount_bonus,
     });
-    if (!isCurrentRulesRequest(serial)) return;
-    await loadData();
+    if (rulesMounted && branchKey === selectedBranchKey.value) await loadData();
     if (isCurrentRulesRequest(serial)) closeRulesScope();
   } catch (e) {
     if (isCurrentRulesRequest(serial)) rulesSaveError.value = e.message ? `儲存失敗，${e.message}` : '儲存失敗，請稍後再試。';
   } finally {
+    pendingRulesSaves.delete(branchKey);
     if (isCurrentRulesRequest(serial)) rulesSaving.value = false;
   }
 }
