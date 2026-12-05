@@ -76,5 +76,6 @@ describe('BindingManagementPage responsive presentation contract', () => {
     expect(source).toContain(':context="headerDescription"');
     expect(source).toContain("activeCampusId.value == null\n  ? '查家長是否已綁定。顯示你有權限的所有分校。'");
     expect(source).toContain(": '查家長是否已綁定。只顯示所選分校。'");
+    expect(source).toContain("campusFilterLocked && activeCampusId != null ? getBranchName(activeCampusId) : '全部（限權限）'");
   });
 });
