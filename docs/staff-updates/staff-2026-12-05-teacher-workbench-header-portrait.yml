@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-05-teacher-workbench-header-portrait
+    published_at: "2026-12-05"
+    audiences:
+      - teacher
+    importance: digest
+    title: 教學工作台支援手機直向查閱
+    summary: 頁首文字跟隨字級設定，點頁首的圖示就能重新整理。
+    items:
+      - category: improved
+        text: 本月打卡紀錄和待辦排序規則可直接在手機直向展開或收合。
+    source_refs:
+      - "changelog:2026-12-05:teacher-workbench-header-portrait"

@@ -1,16 +1,18 @@
 <template>
-  <div class="th-page">
-    <!-- Page Header -->
-    <AtPageHeader
+  <div class="th-page tw:px-[calc(var(--ds-space-4)-10px)] tw:md:px-0">
+    <PageHeader
       title="教學工作台"
-      description="今日待辦一覽、本週跨分校課表。"
-      icon="today"
+      context="查看今日待辦與本週跨分校課表。"
+      class="tw:mb-4"
       data-guide="teacher-home-header"
     >
       <template #actions>
-        <AtButton variant="ghost" shape="rect" icon="refresh" :loading="refreshing" @click="refreshAll">重新整理</AtButton>
+        <Button type="button" variant="outline" :class="control.pageIcon" aria-label="重新整理" title="重新整理"
+          :disabled="refreshing" :aria-busy="refreshing || undefined" @click="refreshAll">
+          <RefreshCw aria-hidden="true" :class="{ 'tw:motion-safe:animate-spin': refreshing }" />
+        </Button>
       </template>
-    </AtPageHeader>
+    </PageHeader>
 
     <!-- Clock-in Status Card -->
     <button
@@ -69,9 +71,11 @@
       </div>
     </button>
 
-    <details class="card th-month-attendance">
-      <summary>我的本月打卡紀錄</summary>
-      <TeacherMonthlyAttendance title="我的月出勤表" />
+    <details :class="surface.card" class="tw:group tw:mb-3 tw:min-w-0">
+      <AttendanceDisclosureSummary title="我的本月打卡紀錄" />
+      <div class="tw:px-4 tw:pt-2 tw:pb-3">
+        <TeacherMonthlyAttendance title="我的月出勤表" />
+      </div>
     </details>
 
     <!-- Single source of truth for today's work. Secondary metrics stay below the fold. -->
@@ -90,12 +94,8 @@
         <span class="th-work-queue__count" aria-live="polite">{{ teacherTasksLoading ? '載入中…' : (teacherTasksError ? '待確認' : (teacherTasksProgressive ? `至少 ${teacherTaskCount} 項` : `${teacherTaskCount} 項`)) }}</span>
       </div>
 
-      <details v-if="!teacherTasksLoading && !teacherTasksError && !teacherTasksProgressive && teacherTasks.length" class="th-priority-disclosure">
-        <summary>
-          <span>查看排序規則</span>
-          <strong>依期限與影響</strong>
-          <span class="material-symbols-outlined" aria-hidden="true">expand_more</span>
-        </summary>
+      <details v-if="!teacherTasksLoading && !teacherTasksError && !teacherTasksProgressive && teacherTasks.length" class="th-priority-disclosure tw:group">
+        <AttendanceDisclosureSummary title="查看排序規則" />
         <section class="th-priority-rules-panel" aria-labelledby="th-priority-rules-title">
           <h4 id="th-priority-rules-title">今天的處理順序</h4>
           <ol class="th-priority-rules">
@@ -365,6 +365,7 @@
 
 <script setup>
 import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue';
+import { RefreshCw } from 'lucide-vue-next';
 import learningCompanionUrl from '../assets/alltrue-learning-companion.png';
 import { supabase } from '../supabase';
 import { branches, campusIdFrom, getBranchName } from '../lib/useBranches';
@@ -375,8 +376,10 @@ import { dedupeSessionsByStudentSlot } from '../lib/classSessionPick';
 import ReportDiscrepancyModal from '../components/ReportDiscrepancyModal.vue';
 import TeacherMonthlyAttendance from '../components/TeacherMonthlyAttendance.vue';
 import EngagementRankStrip from '../components/EngagementRankStrip.vue';
+import AttendanceDisclosureSummary from '../components/AttendanceDisclosureSummary.vue';
 import AtButton from '../components/design-system/AtButton.vue';
-import AtPageHeader from '../components/design-system/AtPageHeader.vue';
+import { Button } from '@/components/ui/button';
+import { PageHeader, control, surface } from '@/components/ui/page';
 import {
   isUserEngagementRankDisplayEnabled,
   USER_ENGAGEMENT_DISPLAY_REFRESH_EVENT,
@@ -1198,12 +1201,6 @@ onBeforeUnmount(() => {
 .th-work-queue__description { margin: 5px 0 0; color: var(--ds-ink-mute); font-size: 13px; }
 .th-work-queue__count { flex: 0 0 auto; color: var(--ds-ink); font-size: 18px; font-variant-numeric: tabular-nums; font-weight: 700; white-space: nowrap; }
 .th-priority-disclosure { margin: 12px 0 4px; border-top: 1px solid var(--ds-hairline); border-bottom: 1px solid var(--ds-hairline); }
-.th-priority-disclosure summary { display: flex; align-items: center; gap: 10px; min-height: 42px; color: var(--ds-ink-secondary); font-size: 11px; font-weight: 800; cursor: pointer; list-style: none; }
-.th-priority-disclosure summary::-webkit-details-marker { display: none; }
-.th-priority-disclosure summary::after { content: '＋'; margin-left: auto; color: var(--ds-ink-mute); font-size: 15px; }
-.th-priority-disclosure[open] summary::after { content: '−'; }
-.th-priority-disclosure summary strong { color: var(--ds-warning); font-size: 11px; }
-.th-priority-disclosure summary:focus-visible { outline: 3px solid var(--ds-info-wash); outline-offset: 2px; border-radius: 4px; }
 .th-priority-rules-panel { margin: 12px 0 4px; padding: 14px 16px; border: 1px solid var(--ds-hairline); border-radius: 12px; background: var(--ds-canvas-soft); }
 .th-priority-rules-panel h4 { margin: 0 0 8px; color: var(--ds-ink-secondary); font-size: 12px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.02em; }
 .th-priority-rules { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; }
@@ -1586,9 +1583,6 @@ onBeforeUnmount(() => {
   width: var(--ds-control-height-touch, 44px); height: var(--ds-control-height-touch, 44px); display: inline-flex; align-items: center; justify-content: center;
   padding: 0; font-size: 18px; font-weight: 700; border-radius: 8px;
 }
-
-.th-month-attendance { padding: 12px 16px; }
-.th-month-attendance > summary { cursor: pointer; font-weight: 600; margin-bottom: 8px; }
 
 /* ──────── Clock-in Card ──────── */
 .th-clockin-card {
