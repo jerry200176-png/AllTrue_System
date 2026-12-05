@@ -894,6 +894,17 @@ const PAGES = [
     setup: async (page) => {
       await page.locator('.exam-round-card__actions button', { hasText: '登分' }).first().click();
       await waitForDialogMotion(page);
+      const expectedFont = await page.evaluate(() => {
+        const probe = document.createElement('span');
+        probe.style.fontSize = matchMedia('(width < 48rem)').matches ? 'var(--tpl-text-body)' : 'var(--ds-font-size-lg)';
+        document.body.append(probe);
+        const font = getComputedStyle(probe).fontSize;
+        probe.remove();
+        return font;
+      });
+      const firstCell = page.locator('.score-cell').first();
+      await expect(firstCell.getByRole('spinbutton')).toHaveCSS('font-size', expectedFont);
+      await expect(firstCell.getByRole('button', { name: '清除' })).toHaveCSS('font-size', expectedFont);
     },
   },
   {

@@ -68,6 +68,7 @@
 @source "./components/motion/NumberTicker.vue";
 @source "./components/motion/TextReveal.vue";
 @source "./pages/ExamGradesPage.vue";
+@source "./components/exams/ExamScoreCell.vue";
 @source "./pages/ParentPortal.vue";
 @source "./components/BillingDataQualityCard.vue";
 @source "./components/AiActivityCard.vue";
