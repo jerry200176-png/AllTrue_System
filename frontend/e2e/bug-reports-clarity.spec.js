@@ -448,6 +448,42 @@ test.describe('Bug reports clarity browser verification', () => {
       await expect(panel.getByText('已確認問題修復。')).toHaveCount(0);
     });
 
+    test(`report descriptions and the comment composer fit large text on ${model}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
+      const longText = '很長的參考連結\n' + 'CourseScheduleSourceIdentifier'.repeat(8);
+      await installMock(page, {
+        ...detail, description: longText, comments: [{ ...detail.comments[0], body: longText }],
+      });
+      await page.goto(`/bug-reports-pilot-mount.html?mode=${width === 390 ? 'admin' : 'normal'}`);
+      await page.getByRole('button', { name: new RegExp(normalBug.title) }).press('Enter');
+      const panel = page.locator('.detail-card');
+      const draft = panel.getByRole('textbox', { name: '留言內容' });
+      const submit = panel.getByRole('button', { name: '送出', exact: true });
+      await expect(panel.locator('.detail-description p')).toHaveCSS('font-size', '19px');
+      await expect(panel.locator('.comment-body')).toHaveCSS('font-size', '19px');
+      await expect(draft).toHaveCSS('font-size', '19px');
+      await expect(submit).toBeDisabled();
+      if (width === 390) await expect(panel.getByRole('checkbox', { name: /內部備註/ })).toBeVisible();
+      await draft.fill('尚未送出的留言草稿');
+      await expect(submit).toBeEnabled();
+      await page.setViewportSize({ width, height: 560 });
+      await submit.scrollIntoViewIfNeeded();
+      await expect(submit).toBeInViewport({ ratio: 1 });
+      for (const control of [draft, submit]) {
+        const box = await control.boundingBox();
+        expect(box.width).toBeGreaterThanOrEqual(44);
+        expect(box.height).toBeGreaterThanOrEqual(44);
+        expect(box.x).toBeGreaterThanOrEqual(0);
+        expect(box.x + box.width).toBeLessThanOrEqual(width);
+      }
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
+      const { violations } = await new AxeBuilder({ page }).include('.comment-form')
+        .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
+      expect(violations).toEqual([]);
+      await expect(draft).toHaveValue('尚未送出的留言草稿');
+    });
+
     test(`home-screen attachment preview returns to the same report on ${model}`, async ({ page, context }) => {
       await page.setViewportSize({ width, height });
       await page.addInitScript(() => Object.defineProperty(navigator, 'standalone', { value: true }));

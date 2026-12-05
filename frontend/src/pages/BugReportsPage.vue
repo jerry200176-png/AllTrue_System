@@ -507,7 +507,7 @@
                 <span class="comment-author">{{ c.author_name }}</span>
                 <span v-if="c.origin === 'support'" class="comment-time" data-testid="support-comment-origin">支援回覆</span>
                 <span class="comment-time">{{ formatDate(c.created_at) }}</span>
-                <span v-if="c.is_internal_note" class="internal-tag">內部</span>
+                <StatusBadge v-if="c.is_internal_note" tone="warning">內部</StatusBadge>
                 <button
                   v-if="isSuperAdmin"
                   class="btn-sm btn-ghost"
@@ -521,14 +521,22 @@
             </div>
 
             <div class="comment-form">
-              <textarea v-model="newComment" placeholder="輸入留言..." rows="2" class="form-textarea"></textarea>
+              <label for="report-comment-draft" class="tw:sr-only">留言內容</label>
+              <Textarea
+                id="report-comment-draft"
+                v-model="newComment"
+                placeholder="輸入留言..."
+                rows="3"
+                class="tw:field-sizing-fixed tw:min-h-24 tw:resize-y tw:text-tpl-body tw:md:text-tpl-body"
+                :aria-describedby="replyHasPlaceholder ? 'report-comment-draft-hint' : undefined"
+              />
               <div class="comment-form-actions">
                 <label v-if="isSuperAdmin" class="checkbox-label">
                   <input type="checkbox" v-model="commentIsInternal" /> 內部備註（回報者不可見）
                 </label>
-                <button class="btn-sm btn-primary" :disabled="!newComment.trim() || replyHasPlaceholder" @click="doAddComment">送出</button>
+                <Button type="button" :class="[control.row, 'tw:ml-auto']" :disabled="!newComment.trim() || replyHasPlaceholder" @click="doAddComment">送出</Button>
               </div>
-              <div v-if="replyHasPlaceholder" class="evidence-hint" role="status">請先把「{{ RESOLVE_REPLY_PLACEHOLDER }}」改成實際修了什麼，再送出。</div>
+              <div v-if="replyHasPlaceholder" id="report-comment-draft-hint" class="tw:text-tpl-caption tw:text-tpl-secondary" role="status">請先把「{{ RESOLVE_REPLY_PLACEHOLDER }}」改成實際修了什麼，再送出。</div>
             </div>
           </div>
 
@@ -608,6 +616,7 @@ import AtSkeleton from '../components/design-system/AtSkeleton.vue';
 import { Alert } from '../components/ui/alert';
 import { Button } from '../components/ui/button';
 import { Skeleton } from '../components/ui/skeleton';
+import { Textarea } from '../components/ui/textarea';
 import { CollapsibleGroup, PageHeader, StatusBadge, control, surface } from '../components/ui/page';
 import {
   fetchBugReports, fetchBugDetail, addBugComment,
@@ -1394,13 +1403,16 @@ function formatDate(iso) {
 .btn-verify-reopen:hover:not(:disabled) { background: var(--ds-danger-wash); }
 .btn-verify-confirm:disabled, .btn-verify-reopen:disabled { opacity: 0.5; cursor: not-allowed; }
 
-.detail-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 16px 0; font-size: 14px; }
+.detail-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 16px 0; font-size: var(--tpl-text-body); overflow-wrap: anywhere; }
 .detail-description { margin: 12px 0; }
-.detail-description strong { display: block; margin-bottom: 4px; }
-.detail-description p { background: var(--ds-canvas); padding: 12px; border-radius: 8px; font-size: 14px; line-height: 1.6; white-space: pre-wrap; }
+.detail-description strong { display: block; margin-bottom: 4px; font-size: var(--tpl-text-body); }
+.detail-description p {
+  background: var(--ds-canvas); padding: 12px; border-radius: 8px;
+  font-size: var(--tpl-text-body); line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere;
+}
 .triage-context-card {
   margin: 12px 0; padding: 10px 12px; border: 1px solid var(--border);
-  border-radius: 8px; background: var(--ds-canvas-soft); font-size: 13px; line-height: 1.6;
+  border-radius: 8px; background: var(--ds-canvas-soft); font-size: var(--tpl-text-caption); line-height: 1.6;
   overflow-wrap: anywhere;
 }
 .triage-context-card > strong { display: block; margin-bottom: 4px; }
@@ -1441,20 +1453,15 @@ function formatDate(iso) {
 .log-note { color: var(--text); font-style: italic; }
 
 .comments-section { margin-top: 16px; }
-.comments-section strong { display: block; margin-bottom: 8px; }
+.comments-section strong { display: block; margin-bottom: 8px; font-size: var(--tpl-text-body); }
 .comment-item { padding: 10px 12px; background: var(--ds-canvas); border-radius: 8px; margin-bottom: 8px; }
 .comment-item.internal { background: var(--ds-warning-wash); border-left: 3px solid var(--warning); }
 .comment-header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 4px; }
-.comment-author { font-weight: 600; font-size: 13px; }
-.comment-time { font-size: 12px; color: var(--text-light); }
-.internal-tag { font-size: 10px; background: var(--warning); color: var(--ds-canvas); padding: 1px 6px; border-radius: 8px; }
-.comment-body { font-size: 14px; line-height: 1.5; white-space: pre-wrap; }
+.comment-author { font-weight: 600; font-size: var(--tpl-text-caption); overflow-wrap: anywhere; }
+.comment-time { font-size: var(--tpl-text-caption); color: var(--ds-text-secondary); }
+.comment-body { font-size: var(--tpl-text-body); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 .comment-form { margin-top: 12px; }
-.form-textarea {
-  width: 100%; padding: 10px; border: 1px solid var(--border);
-  border-radius: 8px; font-size: 14px; font-family: inherit; resize: vertical;
-}
-.comment-form-actions { display: flex; justify-content: space-between; align-items: center; margin-top: 8px; }
-.checkbox-label { font-size: 13px; cursor: pointer; display: flex; align-items: center; gap: 4px; }
+.comment-form-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
+.checkbox-label { font-size: var(--tpl-text-caption); min-height: 44px; cursor: pointer; display: flex; align-items: center; gap: 6px; }
 </style>
