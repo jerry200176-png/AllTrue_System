@@ -124,12 +124,15 @@ test.describe('Binding health clarity browser verification', () => {
       expect(chart.x + chart.width).toBeLessThanOrEqual(viewport.width);
       await expect(page.getByRole('button', { name: '日', exact: true })).toHaveAttribute('aria-pressed', 'true');
       await expect(page.getByRole('button', { name: '週', exact: true })).toHaveAttribute('aria-pressed', 'false');
-      const controls = await page.locator('button, input, select, textarea').evaluateAll((nodes) => nodes.filter((node) => {
-        const rect = node.getBoundingClientRect();
-        const style = getComputedStyle(node);
-        return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden';
-      }).map((node) => ({ height: node.getBoundingClientRect().height })));
-      expect(controls.filter((control) => control.height < 44)).toEqual([]);
+      const controls = page.locator('button, input, select, textarea');
+      await expect.poll(() => controls.evaluateAll(nodes => {
+        const visible = nodes.flatMap(node => {
+          const { width, height } = node.getBoundingClientRect();
+          if (!width || !height || getComputedStyle(node).visibility === 'hidden') return [];
+          return [{ label: node.getAttribute('aria-label') || node.textContent?.trim() || node.tagName, height }];
+        });
+        return visible.length ? visible.filter(control => control.height < 44) : 'No visible controls';
+      })).toEqual([]);
       await assertNoPageOverflow(page);
       await page.screenshot({ path: path.join(outDir, `populated-${viewport.name}.png`), fullPage: true });
     }
