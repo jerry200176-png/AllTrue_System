@@ -1505,11 +1505,13 @@ function closeBulkModal() {
 }
 
 function buildBulkCredentialText(createdRows = []) {
+  // Account and name are user inputs. Keep formula-like values literal in spreadsheets.
+  const spreadsheetText = (value) => String(value ?? '').replace(/^(?=[\t\r\n]|\s*[=+\-@＝＋－＠])/u, "'");
   const lines = ['帳號,姓名,初始密碼,主分校編號'];
   createdRows.forEach((row) => {
     lines.push([
-      row.account || '',
-      row.name || '',
+      spreadsheetText(row.account),
+      spreadsheetText(row.name),
       row.initial_password || '',
       row.branch_id ?? '',
     ].map((v) => `"${String(v).replaceAll('"', '""')}"`).join(','));

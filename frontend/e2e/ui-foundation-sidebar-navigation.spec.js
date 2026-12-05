@@ -1,4 +1,5 @@
 // @ts-check
+import { readFile } from 'node:fs/promises';
 import { test, expect } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { openPageFromSidebarSearch } from './fixtures/openPageFromSidebarSearch.js';
@@ -382,8 +383,15 @@ for (const { width, height } of [{ width: 390, height: 844 }, { width: 402, heig
 
   test(`keeps teacher bulk preview, results and actions readable in portrait @${width}`, async ({ page }) => {
     await page.setViewportSize({ width, height });
-    await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
-    const goodAccount = 'synthetic.teacher.with.long.account';
+    await page.addInitScript(() => {
+      localStorage.setItem('alltrue_text_size', 'large');
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: { writeText: async (text) => { document.documentElement.dataset.clipboardTest = text; } },
+      });
+    });
+    const goodAccount = '@synthetic.teacher.with.long.account';
+    const exportedName = '=1+1 "文字"';
     const failedAccount = 'synthetic.teacher.second.long.account';
     const failedMessage = '合成錯誤訊息用來檢查手機直向版面與較長的多行說明';
     const submitted = [];
@@ -395,7 +403,7 @@ for (const { width, height } of [{ width: 390, height: 844 }, { width: 402, heig
         submitted.push(request.postDataJSON());
         return route.fulfill({ json: {
           summary: { created: 1, failed: 1 },
-          created: [{ row: 1, user_id: 501, account: goodAccount, name: '歐陽子晴', initial_password: 'SYNTHETIC-ONLY', branch_id: 1 }],
+          created: [{ row: 1, user_id: 501, account: goodAccount, name: exportedName, initial_password: 'SYNTHETIC-ONLY', branch_id: 1 }],
           failed: [{ row: 2, account: failedAccount, name: '王育軒', error: failedMessage }],
         } });
       }
@@ -435,6 +443,10 @@ for (const { width, height } of [{ width: 390, height: 844 }, { width: 402, heig
       dialog.getByRole('button', { name: '下載 CSV' }).click(),
     ]);
     expect(download.suggestedFilename()).toMatch(/\.csv$/);
+    const csv = `帳號,姓名,初始密碼,主分校編號\n"'${goodAccount}","'=1+1 ""文字""","SYNTHETIC-ONLY","1"`;
+    expect(await readFile(await download.path(), 'utf8')).toBe(`\uFEFF${csv}`);
+    await dialog.getByRole('button', { name: '複製帳密' }).click();
+    await expect(page.locator('html')).toHaveAttribute('data-clipboard-test', csv);
     await dialog.getByRole('button', { name: '僅保留失敗筆' }).click();
     await expect(input).toHaveValue(new RegExp(failedAccount));
     expect(await input.inputValue()).not.toContain(goodAccount);
