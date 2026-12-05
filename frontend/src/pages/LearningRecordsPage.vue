@@ -522,7 +522,11 @@
       :role="pageMode === 'records' ? 'tabpanel' : undefined"
       :tabindex="pageMode === 'records' ? 0 : undefined"
       :aria-labelledby="pageMode === 'records' ? (isDirectorRole ? `lr-review-tab-${reviewTab}` : `lr-teacher-tab-${teacherFilterTab}`) : undefined"
-    >      <div v-if="(recordsPagination.loading || !recordsSettled) && records.length === 0 && !recordsLoadError" class="lr-record-skeleton-grid" aria-hidden="true">
+    >
+      <Alert v-if="recordsLoadError && records.length && teacherChangesRefreshing.size" tone="warning" title="更換已儲存，評量清單尚未更新" class="tw:mb-3">
+        <Button type="button" variant="outline" :class="control.row" @click="fetchRecords">重新載入評量清單</Button>
+      </Alert>
+      <div v-if="(recordsPagination.loading || !recordsSettled) && records.length === 0 && !recordsLoadError" class="lr-record-skeleton-grid" aria-hidden="true">
         <div v-for="i in 5" :key="i" class="lr-record-skeleton-card">
           <div class="lr-skel-line lr-skel-title"></div>
           <div class="lr-skel-line"></div>
@@ -1719,7 +1723,7 @@ const saveLearningRecord = createLearningRecordSaver();
 const _draftThrottleTimer = ref(null);
 const teacherChangeSubmitting = ref(false);
 const teacherChangeError = ref('');
-const teacherChangesRefreshing = reactive(new Set());
+const teacherChangesRefreshing = reactive(new Map());
 let teacherChangeTrigger = null;
 const teacherList = ref([]);
 const teacherListStatus = ref('loading');
@@ -3764,6 +3768,9 @@ const fetchRecords = () => runRecordsRead(async () => {
     if (!ownerIsCurrent()) return false;
     if (!validOffsetRecords(data)) throw new Error('Invalid records page');
     records.value = data.data;
+    for (const [recordId, refreshEpoch] of teacherChangesRefreshing) {
+      if (requestEpoch >= refreshEpoch) teacherChangesRefreshing.delete(recordId);
+    }
     recordsPagination.value = {
       currentPage: data.current_page || 1,
       lastPage: data.last_page || 1,
@@ -4430,20 +4437,18 @@ const submitTeacherChange = async () => {
       body: JSON.stringify(payload),
     });
 
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err?.message || '更新授課老師失敗');
-    }
+    const saved = await res.json().catch(() => null);
+    if (!res.ok) throw new Error(saved?.message || '更新授課老師失敗');
+    if (savedOwnerEpoch !== ownerEpoch.value) return;
 
-    if (savedOwnerEpoch === ownerEpoch.value) {
-      const changeKey = String(recordId);
-      teacherChangesRefreshing.add(changeKey);
-      closeChangeTeacherModal();
-      // The write has finished. Refresh the row without keeping the dialog open.
-      void fetchRecords().finally(() => {
-        if (savedOwnerEpoch === ownerEpoch.value) teacherChangesRefreshing.delete(changeKey);
-      });
+    const changeKey = String(recordId);
+    if (String(saved?.id) === changeKey && records.value.some(row => String(row.id) === changeKey)) {
+      upsertRecordInList(saved);
     }
+    // Keep this row's change action locked until a read started after the write succeeds.
+    teacherChangesRefreshing.set(changeKey, recordsRequestEpoch + 1);
+    closeChangeTeacherModal();
+    void fetchRecords();
   } catch (error) {
     if (savedOwnerEpoch === ownerEpoch.value) teacherChangeError.value = error?.message || '更新授課老師失敗';
   } finally {

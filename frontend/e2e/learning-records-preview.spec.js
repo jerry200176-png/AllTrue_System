@@ -96,6 +96,7 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 402, height: 874 }
     records.data[1].student_name = student;
     records.data[1].TeacherID = 701;
     const writes = [];
+    const updatedRecord = { ...records.data[1], TeacherID: 702, teacher_name: '合成新老師' };
     let listAttempts = 0;
     await openLearning(page, viewport, 'director', 'normal', records, async () => {
       await page.route('**/api/v1/teachers?**', route => {
@@ -111,7 +112,7 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 402, height: 874 }
         expect(route.request().method()).toBe('PATCH');
         writes.push(route.request().postDataJSON());
         if (writes.length === 1) return route.fulfill({ status: 422, json: { message: '合成錯誤，請重試' } });
-        return route.fulfill({ json: { ok: true } });
+        return route.fulfill({ json: updatedRecord });
       });
     });
     const trigger = page.getByRole('button', { name: '換老師', exact: true });
@@ -153,13 +154,14 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 402, height: 874 }
     await allLessons.check();
     const refreshRoute = '**/api/v1/learning-records?**';
     const releaseRefresh = Promise.withResolvers();
+    let refreshAttempts = 0;
     await page.route(refreshRoute, async route => {
       const params = new URL(route.request().url()).searchParams;
       if (params.has('with_status_counts')) return route.fallback();
+      refreshAttempts++;
       await releaseRefresh.promise;
-      return route.fulfill({ json: { ...records, data: records.data.map(row => row.id === 502
-        ? { ...row, TeacherID: 702, teacher_name: '合成新老師' }
-        : row) } });
+      if (viewport.width === 390 && refreshAttempts === 1) return route.fulfill({ status: 503, json: {} });
+      return route.fulfill({ json: { ...records, data: [records.data[0], updatedRecord] } });
     });
     const refreshed = page.waitForRequest(request => {
       const url = new URL(request.url());
@@ -177,8 +179,15 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 402, height: 874 }
     } finally {
       releaseRefresh.resolve();
     }
+    if (viewport.width === 390) {
+      await expect(page.getByText('更換已儲存，評量清單尚未更新', { exact: true })).toBeVisible();
+      await expect(page.getByText('合成新老師', { exact: true })).toBeVisible();
+      await expect(trigger).toBeDisabled();
+      await page.getByRole('button', { name: '重新載入評量清單' }).click();
+    }
     await expect(trigger).toBeEnabled();
     await expect(page.getByText('合成新老師', { exact: true })).toBeVisible();
+    await expect(page.getByText('更換已儲存，評量清單尚未更新', { exact: true })).toBeHidden();
     expect(writes).toEqual([
       { TeacherID: 702, reason: '合成原因', update_class: false },
       { TeacherID: 702, reason: '合成原因', update_class: true },
