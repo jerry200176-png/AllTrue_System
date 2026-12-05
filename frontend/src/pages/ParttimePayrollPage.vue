@@ -476,7 +476,7 @@
     <ConfirmDialog
       :open="Boolean(lockTarget)"
       title="鎖定這個月的兼職薪資？"
-      :description="lockTarget ? lockTarget.branchName + '・' + lockTarget.month + '\n鎖帳後會保留本次逐堂薪資結果，後續點名或費率異動不會改變本次結果。' : ''"
+      :description="lockTarget ? lockTarget.branchName + '・' + lockTarget.month + '\n保留本次逐堂薪資快照。\n日後點名或費率異動，不會重算。' : ''"
       :confirm-label="locking ? '鎖帳中…' : '鎖帳'"
       :loading="locking || loading"
       destructive
