@@ -48,74 +48,62 @@
         <StatItem label="平均時薪" :value="`NT$ ${formatNum(summary.avg_hourly_rate)}`" sub="含併堂加給" />
       </StatStrip>
 
-      <!-- Lock Status Bar -->
-      <div v-if="!loading && !error" class="lock-bar">
-        <div class="lock-bar-left">
-          <span :class="['lock-badge', summary.lock_status || 'draft']">
-            <span class="material-symbols-outlined lock-badge-icon">
-              {{ summary.lock_status === 'locked' ? 'lock' : summary.lock_status === 'reviewed' ? 'verified' : 'edit_note' }}
+      <section v-if="!loading && !error" aria-label="薪資狀態" data-guide="payroll-status" class="tw:my-4 tw:space-y-3">
+        <div class="tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-3">
+          <div class="tw:flex tw:min-w-0 tw:flex-wrap tw:items-center tw:gap-2">
+            <StatusBadge :tone="summary.lock_status === 'locked' ? 'success' : 'neutral'">
+              {{ summary.lock_status === 'locked' ? '已鎖帳' : summary.lock_status === 'reviewed' ? '已確認' : '草稿' }}
+            </StatusBadge>
+            <span v-if="summary.locked_at" class="tw:text-tpl-caption tw:text-tpl-secondary tw:tabular-nums">
+              {{ summary.locked_at.substring(0, 16) }} 鎖定
             </span>
-            {{ summary.lock_status === 'locked' ? '已鎖帳' : summary.lock_status === 'reviewed' ? '已確認' : '草稿' }}
-          </span>
-          <span v-if="summary.locked_at" class="lock-info">
-            <span class="material-symbols-outlined" style="font-size:0.9rem;vertical-align:-2px">history</span>
-            {{ summary.locked_at?.substring(0, 16) }} 鎖定
-          </span>
-        </div>
-        <div class="lock-bar-right">
-          <button
+          </div>
+          <Button
             v-if="summary.lock_status !== 'locked'"
-            class="btn-primary small"
+            type="button"
+            variant="outline"
+            :class="control.row"
             :disabled="locking || Number(summary.anomaly_count || 0) > 0"
-            :title="Number(summary.anomaly_count || 0) > 0 ? '請先處理點名異常' : ''"
+            :aria-describedby="Number(summary.anomaly_count || 0) > 0 ? anomalyTitleId : undefined"
             @click="doLock"
-          >
-            <span class="material-symbols-outlined">lock</span>
-            {{ locking ? '處理中...' : '鎖帳' }}
-          </button>
-          <button
+          >{{ locking ? '處理中…' : '鎖帳' }}</Button>
+          <Button
             v-if="summary.lock_status === 'locked' && userRole === 'super_admin'"
-            class="btn-warning small"
+            type="button"
+            variant="outline"
+            :class="control.row"
             @click="showReopenModal = true"
-          >
-            <span class="material-symbols-outlined">lock_open</span>
-            重開
-          </button>
+          >重開</Button>
         </div>
-      </div>
+        <p v-if="summary.lock_status === 'locked'" class="tw:text-tpl-caption tw:text-tpl-secondary">
+          本月薪資已鎖定，以下資料來自逐堂薪資快照；後續點名或費率異動不會改變本次結果。
+        </p>
+        <p v-else class="tw:text-tpl-caption tw:text-tpl-secondary">
+          計薪來源：有效到班點名。評量表可稍後補填，不會阻擋薪資草稿。
+        </p>
+      </section>
 
-      <div v-if="!loading && !error && summary.lock_status === 'locked'" class="payroll-basis-banner locked">
-        <span class="material-symbols-outlined">verified</span>
-        <span>本月薪資已鎖定，以下資料來自逐堂薪資快照；後續點名或費率異動不會改變本次結果。</span>
-      </div>
-      <div v-else-if="!loading && !error" class="payroll-basis-banner">
-        <span class="material-symbols-outlined">how_to_reg</span>
-        <span>計薪來源：有效到班點名。評量表可稍後補填，不會阻擋薪資草稿。</span>
-      </div>
+      <Alert v-if="!loading && !error && Number(summary.anomaly_count || 0) > 0" tone="warning" class="tw:mb-3" data-testid="payroll-anomaly-panel">
+        <p :id="anomalyTitleId" class="tw:text-tpl-body tw:font-semibold">有 {{ summary.anomaly_count }} 筆點名異常，處理後才能鎖帳</p>
+        <ul class="tw:mt-2 tw:list-none tw:divide-y tw:divide-border tw:p-0">
+          <li v-for="(item, index) in (summary.anomalies || [])" :key="`${item.code}-${item.class_session_id}-${index}`" :class="payrollNoticeLine">
+            <span class="tw:tabular-nums">{{ item.session_date || '日期未定' }}</span>
+            <span>{{ item.message }}</span>
+            <span v-if="lessonLabel(item)">{{ lessonLabel(item) }}</span>
+          </li>
+        </ul>
+      </Alert>
 
-      <div v-if="!loading && !error && Number(summary.anomaly_count || 0) > 0" class="payroll-anomaly-panel">
-        <div class="payroll-anomaly-title">
-          <span class="material-symbols-outlined">warning</span>
-          <strong>有 {{ summary.anomaly_count }} 筆點名異常，處理後才能鎖帳</strong>
-        </div>
-        <div v-for="(item, index) in (summary.anomalies || [])" :key="`${item.code}-${item.class_session_id}-${index}`" class="payroll-anomaly-row">
-          <span>{{ item.session_date || '日期未定' }}</span>
-          <span>{{ item.message }}</span>
-          <span v-if="lessonLabel(item)">{{ lessonLabel(item) }}</span>
-        </div>
-      </div>
-
-      <div v-if="!loading && !error && Number(summary.unmarked_count || 0) > 0" class="payroll-unmarked-notice" data-testid="payroll-unmarked-notice">
-        <div class="payroll-anomaly-title">
-          <span class="material-symbols-outlined">info</span>
-          <strong>有 {{ summary.unmarked_count }} 堂已結束但沒有點名，不會算進薪資。請補點名。</strong>
-        </div>
-        <div v-for="(item, index) in (summary.unmarked_lessons || [])" :key="`${item.class_session_id}-${index}`" class="payroll-anomaly-row">
-          <span>{{ item.session_date || '日期未定' }}</span>
-          <span>{{ item.message }}</span>
-          <span v-if="lessonLabel(item)">{{ lessonLabel(item) }}</span>
-        </div>
-      </div>
+      <Alert v-if="!loading && !error && Number(summary.unmarked_count || 0) > 0" class="tw:mb-3" data-testid="payroll-unmarked-notice">
+        <p class="tw:text-tpl-body tw:font-semibold">有 {{ summary.unmarked_count }} 堂已結束但沒有點名，不會算進薪資。請補點名。</p>
+        <ul class="tw:mt-2 tw:list-none tw:divide-y tw:divide-border tw:p-0">
+          <li v-for="(item, index) in (summary.unmarked_lessons || [])" :key="`${item.class_session_id}-${index}`" :class="payrollNoticeLine">
+            <span class="tw:tabular-nums">{{ item.session_date || '日期未定' }}</span>
+            <span>{{ item.message }}</span>
+            <span v-if="lessonLabel(item)">{{ lessonLabel(item) }}</span>
+          </li>
+        </ul>
+      </Alert>
 
       <!-- Empty state -->
       <AtEmpty
@@ -494,10 +482,10 @@ const lessonLabel = (item) => [
   item.start_time && item.end_time ? `${item.start_time}–${item.end_time}` : '',
   [item.student_name, item.subject_name].filter(Boolean).join('・'),
 ].filter(Boolean).join('　');
-import { ref, computed, watch, onMounted } from 'vue';
+import { ref, computed, watch, onMounted, useId } from 'vue';
 import { Alert } from '../components/ui/alert';
 import { Button } from '../components/ui/button';
-import { PageHeader, SectionCard, StatItem, StatStrip, control } from '../components/ui/page';
+import { PageHeader, SectionCard, StatItem, StatStrip, StatusBadge, control } from '../components/ui/page';
 import { Skeleton } from '../components/ui/skeleton';
 import AtButton from '../components/design-system/AtButton.vue';
 import AtEmpty from '../components/design-system/AtEmpty.vue';
@@ -519,6 +507,8 @@ import {
 } from '../lib/parttimePayrollApi.js';
 
 const payrollFilterField = 'tw:block tw:min-h-11 tw:min-w-0 tw:w-full tw:rounded-md tw:border tw:border-input tw:bg-background tw:px-2.5 tw:text-tpl-body tw:font-normal tw:text-foreground tw:focus-visible:border-ring tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50';
+const payrollNoticeLine = 'tw:grid tw:gap-1 tw:py-2 tw:text-tpl-caption tw:[overflow-wrap:anywhere] tw:lg:grid-cols-[7rem_minmax(0,1fr)_minmax(0,1fr)]';
+const anomalyTitleId = useId();
 
 const props = defineProps({
   branchId: { type: [Number, String], default: null },
@@ -888,64 +878,6 @@ onMounted(loadData);
   box-shadow: 0 1px 4px rgba(0,0,0,0.05);
 }
 
-.payroll-basis-banner {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 14px 0 0;
-  padding: 10px 12px;
-  border-radius: 9px;
-  color: var(--ds-ink-mute);
-  background: var(--ds-canvas-soft);
-  font-size: 0.82rem;
-}
-.payroll-basis-banner.locked {
-  color: var(--ds-success);
-  background: var(--ds-success-wash);
-}
-.payroll-basis-banner .material-symbols-outlined,
-.payroll-anomaly-title .material-symbols-outlined {
-  font-size: 1.05rem;
-  flex-shrink: 0;
-}
-.payroll-anomaly-panel {
-  margin: 12px 0 0;
-  padding: 12px;
-  border: 1px solid var(--ds-warning);
-  border-radius: 9px;
-  background: var(--ds-warning-wash);
-  color: var(--ds-warning);
-  font-size: 0.82rem;
-}
-.payroll-unmarked-notice {
-  margin: 12px 0 0;
-  padding: 12px;
-  border: 1px solid var(--ds-border);
-  border-radius: var(--ds-radius-md);
-  background: var(--ds-surface-2);
-  color: var(--ds-ink);
-  font-size: var(--ds-font-size-sm);
-}
-.payroll-unmarked-notice .payroll-anomaly-row {
-  border-top-color: var(--ds-border);
-}
-.payroll-anomaly-title {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  margin-bottom: 7px;
-}
-.payroll-anomaly-row {
-  display: grid;
-  grid-template-columns: 100px 1fr auto;
-  gap: 10px;
-  padding: 5px 0;
-  border-top: 1px solid color-mix(in srgb, var(--ds-warning) 45%, transparent);
-}
-@media (max-width: 640px) {
-  .payroll-anomaly-row { grid-template-columns: 1fr; gap: 2px; }
-}
-
 /* ─── Buttons ────────────────────────────── */
 .btn-outline {
   display: inline-flex;
@@ -984,7 +916,6 @@ onMounted(loadData);
 }
 .btn-primary:hover:not(:disabled) { background: var(--ds-ink-mute); box-shadow: 0 2px 8px rgba(37,99,235,0.3); }
 .btn-primary:disabled { opacity: 0.5; cursor: not-allowed; }
-.btn-primary.small { padding: 6px 12px; font-size: 0.8rem; }
 .btn-primary .material-symbols-outlined { font-size: 0.95rem; }
 
 .btn-warning {
@@ -1003,7 +934,6 @@ onMounted(loadData);
 }
 .btn-warning:hover:not(:disabled) { background: var(--ds-warning); }
 .btn-warning:disabled { opacity: 0.5; cursor: not-allowed; }
-.btn-warning.small { padding: 6px 12px; font-size: 0.8rem; }
 
 .btn-ghost {
   display: inline-flex;
@@ -1028,35 +958,6 @@ onMounted(loadData);
   font-size: 0.75rem;
 }
 .btn-outline.tiny .material-symbols-outlined { font-size: 0.9rem; }
-
-/* ─── Lock Bar ───────────────────────────── */
-.lock-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  margin-bottom: 18px;
-  padding: 10px 16px;
-  background: var(--ds-canvas-soft);
-  border: 1px solid var(--ds-canvas-soft);
-  border-radius: 10px;
-}
-.lock-bar-left { display: flex; align-items: center; gap: 10px; }
-.lock-bar-right { display: flex; align-items: center; gap: 8px; }
-.lock-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 0.75rem;
-  font-weight: 700;
-  padding: 4px 12px;
-  border-radius: 999px;
-}
-.lock-badge-icon { font-size: 0.9rem; }
-.lock-badge.draft { background: var(--ds-canvas-soft); color: var(--ds-ink); border: 1px solid var(--ds-canvas-soft); }
-.lock-badge.reviewed { background: var(--ds-canvas-soft); color: var(--ds-ink-mute); border: 1px solid var(--ds-canvas-soft); }
-.lock-badge.locked { background: var(--ds-success-wash); color: var(--ds-success); border: 1px solid var(--ds-success); }
-.lock-info { font-size: 0.78rem; color: var(--ds-hairline); display: flex; align-items: center; gap: 3px; }
 
 /* ─── Error / Empty States ───────────────── */
 .error-state { text-align: center; padding: 40px 16px; }

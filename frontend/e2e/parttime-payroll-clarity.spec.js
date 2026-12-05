@@ -320,7 +320,10 @@ test('#2679 locked authority snapshot stays readonly and closing sends no mutati
   methods.push(route.request().method());expect(route.request().method()).toBe('GET');
   await route.fulfill({json:new URL(route.request().url()).pathname.endsWith('/rules')?{base_rates:{high:700,junior:600,elementary:500,tutoring:400},headcount_bonus:50}:{summary:{...summary,lock_status:'locked'},teachers:[teacher]}});
  });
- await page.goto('/parttime-payroll-pilot-mount.html');await expect(page.locator('.lock-badge')).toContainText('已鎖帳');
+ await page.goto('/parttime-payroll-pilot-mount.html');
+ const payrollStatus = page.getByRole('region', {name:'薪資狀態'});
+ await expect(payrollStatus.getByText('已鎖帳', {exact:true})).toBeVisible();
+ await expect(payrollStatus).toContainText('以下資料來自逐堂薪資快照');
  await expect(page.getByRole('button',{name:'鎖帳',exact:true})).toHaveCount(0);await expect(page.getByRole('button',{name:'重開',exact:true})).toHaveCount(0);
  await page.getByRole('button',{name:'薪資計算設定'}).click();const dialog=page.locator('.rules-modal');
  await expect(dialog.locator('#rate-high')).toHaveValue('700');await expect(dialog.locator('#rate-high')).toBeDisabled();
@@ -411,5 +414,42 @@ for (const { width, height } of [{ width: 390, height: 844 }, { width: 402, heig
       { method: 'PUT', branch_id: 1, teacher_id: 701, base_rates: { high: 700, junior: 600, elementary: 500, tutoring: 400 }, headcount_bonus: 50, effective_from: '2026-09-02' },
       { method: 'DELETE', branch_id: 1, teacher_id: 701, effective_from: '2026-09-01' },
     ]);
+  });
+}
+
+for (const { width, height } of viewports.filter(viewport => viewport.width === 390 || viewport.width === 402)) {
+  test(`explains why payroll cannot be locked in portrait @${width}`, async ({ page }) => {
+    await installParttimePayrollMock(page);
+    await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
+    await page.setViewportSize({ width, height });
+    const lesson = { class_session_id: 901, session_date: '2026-12-01', start_time: '14:00', end_time: '15:00', student_name: '歐陽子安', subject_name: '高中數學' };
+    await page.route('**/api/v1/finance/parttime-payroll?**', route => {
+      expect(route.request().method()).toBe('GET');
+      return route.fulfill({ json: {
+        teachers: [teacher],
+        summary: {
+          ...summary,
+          anomaly_count: 1,
+          anomalies: [{ ...lesson, code: 'fixture_anomaly', message: '點名資料有重複紀錄' }],
+          unmarked_count: 1,
+          unmarked_lessons: [{ ...lesson, message: '已結束但沒有點名，不會算進薪資' }],
+        },
+      } });
+    });
+    await page.goto('/parttime-payroll-pilot-mount.html');
+    const state = page.getByRole('region', { name: '薪資狀態' });
+    await expect(state.getByText('草稿', { exact: true })).toHaveCSS('font-size', '17px');
+    const lock = state.getByRole('button', { name: '鎖帳', exact: true });
+    await expect(lock).toBeDisabled();
+    await expect(lock).toHaveAccessibleDescription('有 1 筆點名異常，處理後才能鎖帳');
+    await expect(page.getByTestId('payroll-anomaly-panel').getByRole('listitem')).toContainText('14:00–15:00　歐陽子安・高中數學');
+    const unmarked = page.getByTestId('payroll-unmarked-notice');
+    await expect(unmarked).toHaveAttribute('role', 'status');
+    await expect(unmarked).toContainText('有 1 堂已結束但沒有點名，不會算進薪資。請補點名。');
+    await expectNoOverflowAndReachableControls(page);
+    const { violations } = await new AxeBuilder({ page }).include('[data-guide="payroll-status"]')
+      .include('[data-testid="payroll-anomaly-panel"]').include('[data-testid="payroll-unmarked-notice"]')
+      .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
+    expect(violations.map(({ id, nodes }) => [id, nodes.map(node => node.target)])).toEqual([]);
   });
 }

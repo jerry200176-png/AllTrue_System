@@ -11,5 +11,8 @@ updates:
         text: 應付薪資、總教學時數、老師數與平均時薪依使用者字級顯示。
       - category: improved
         text: 頁首可直接匯出目前分校及月份的 CSV。
+      - category: improved
+        text: 鎖帳狀態、點名異常與未點名堂次可在手機直向閱讀。
     source_refs:
       - "changelog:2026-12-05:parttime-payroll-header-portrait"
+      - "changelog:2026-12-05:parttime-payroll-status-portrait"
