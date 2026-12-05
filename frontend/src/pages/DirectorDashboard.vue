@@ -190,10 +190,10 @@
                       <ChevronRight class="tw:size-5 tw:shrink-0 tw:group-open/trust-list:rotate-90" aria-hidden="true" />
                       {{ item.target === 'duplicate-review' ? '查看學生名單' : item.action_label }}
                     </summary>
-                    <ul class="tw:m-0 tw:grid tw:list-none tw:gap-1 tw:p-0">
-                      <li v-for="person in students" :key="person.student_id" class="tw:min-w-0">
+                    <ul class="tw:m-0 tw:grid tw:max-w-xl tw:list-none tw:gap-1 tw:p-0">
+                      <li v-for="{ person, label } in students" :key="person.student_id" class="tw:min-w-0">
                         <Button type="button" variant="outline" class="tw:h-auto tw:min-h-11 tw:w-full tw:justify-start tw:px-3 tw:py-2 tw:text-left tw:text-tpl-caption tw:whitespace-normal" @click="handleTrustDecision(item, person)">
-                          {{ formatDirectorPersonName(person) }}
+                          {{ label }}
                         </Button>
                       </li>
                     </ul>
@@ -411,6 +411,7 @@ import {
 } from '../lib/trustDecisionDisplay.js';
 import { parseInboxCount } from '../lib/actionInboxContract.js';
 import { formatDirectorPersonName } from '../lib/studentClassDisplay.js';
+import { formatCourseRef } from '../lib/studentBillingRows.js';
 import { buildDirectorDashboardTasks, isLiveScheduleRow } from '../lib/directorDashboardTasks.js';
 import { runDashboardLoaders } from '../lib/dashboardLoadPlan.js';
 import { isUserEngagementRankDisplayEnabled } from '../lib/userEngagementDisplay';
@@ -811,13 +812,21 @@ const trustDecisions = computed(() =>
   Array.isArray(decisionCenter.value.decisions) ? decisionCenter.value.decisions : []
 );
 const trustDecisionRows = computed(() => trustDecisions.value.map(item => {
-  const students = new Map();
+  const people = new Map();
   if (item.has_drilldown && (item.target === 'course-mgmt' || item.target === 'duplicate-review')) {
     for (const person of trustPeople(item, 20)) {
-      if (person.student_id && person.student_name?.trim()) students.set(person.student_id, person);
+      if (person.student_id && person.student_name?.trim() && !people.has(person.student_id)) people.set(person.student_id, person);
     }
   }
-  return { item, students: [...students.values()] };
+  const students = [...people.values()];
+  return {
+    item,
+    students: students.map(person => {
+      const name = formatDirectorPersonName(person);
+      const sharesName = students.some(other => other !== person && formatDirectorPersonName(other) === name);
+      return { person, label: sharesName ? `${name}（${formatCourseRef(person.student_class_id)}）` : name };
+    }),
+  };
 }));
 
 const trustDecisionsEl = ref(null);

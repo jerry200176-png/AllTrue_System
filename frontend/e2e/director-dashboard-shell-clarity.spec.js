@@ -45,7 +45,10 @@ const PAYMENT_NAVIGATION_ALERTS = [
 
 const TRUST_DECISIONS = TRUST_CENTER.decisions;
 
-async function openPilot(page, { mode = 'normal', viewport, pageName = 'director', paymentAlerts = [], trustCenter = null, textSize = 'standard' }) {
+async function openPilot(page, {
+  mode = 'normal', viewport, pageName = 'director', paymentAlerts = [], trustCenter = null,
+  textSize = 'standard', studentCourses = [], overlapGroups = [],
+}) {
   await page.setViewportSize({ width: viewport.width, height: viewport.height });
   await page.addInitScript(({ mode: initialMode, textSize: initialTextSize }) => {
     localStorage.setItem('alltrue_session', JSON.stringify({
@@ -115,6 +118,17 @@ async function openPilot(page, { mode = 'normal', viewport, pageName = 'director
     }
     if (p.includes('/director/operations-trust')) {
       await route.fulfill({ json: { data: trustCenter ? { decision_center: trustCenter } : null } });
+      return;
+    }
+    if (p.endsWith('/student-classes') && studentCourses.length) {
+      const studentId = url.searchParams.get('student_id');
+      const name = url.searchParams.get('name') || '';
+      const data = studentCourses.filter(course => studentId ? String(course.student_id) === studentId : course.student_name.includes(name));
+      await route.fulfill({ json: { data, current_page: 1, last_page: 1, total: data.length, page_by: 'student' } });
+      return;
+    }
+    if (p.endsWith('/admin/duplicate-sessions/p2-review') && overlapGroups.length) {
+      await route.fulfill({ json: { groups: overlapGroups, total: overlapGroups.length } });
       return;
     }
     if (p.endsWith('/me')) {
@@ -200,6 +214,50 @@ test('director can open overlap review with or without choosing a student', asyn
   await overlaps.getByRole('button', { name: '去審核重疊課', exact: true }).click();
   await expect(page.getByRole('heading', { name: '重複課程審核', exact: true })).toBeVisible();
   await expect(page.locator('.dsr-focus-banner')).toHaveCount(0);
+});
+
+test('director trust actions distinguish identical student names on both destination pages', async ({ page }) => {
+  const students = TRUST_STUDENTS.map(person => ({ ...person, student_name: '合成同名' }));
+  const second = students[1];
+  const contacts = [...students, { student_id: 9130, student_class_id: 8130, student_name: '合成同名其他人' }];
+  const studentCourses = contacts.map(person => ({
+    ...person, id: person.student_class_id, subject: 'Math', subject_name: '數學', teacher_name: '合成測試老師',
+    class_type: 'one_on_one', status: 'active', first_class_date: '2026-11-01', remaining_sessions: 4,
+  }));
+  const overlapGroups = contacts.map((person, i) => ({
+    id: `synthetic-${person.student_id}`, student_id: person.student_id, student_name: person.student_name,
+    session_date: `2026-11-0${i + 1}`, start_time: `1${i}:00`, sides: [],
+  }));
+  const trustCenter = { ...TRUST_CENTER, decisions: TRUST_DECISIONS.map(decision => (
+    decision.people.length ? { ...decision, people: students } : decision
+  )) };
+  await openPilot(page, { viewport: VIEWPORTS[0], pageName: 'app', trustCenter, studentCourses, overlapGroups });
+  const trust = page.getByRole('complementary', { name: '課表正確度' });
+  await trust.locator('summary').first().press('Enter');
+  const stranded = trust.locator('article').filter({ hasText: TRUST_DECISIONS[0].title });
+  await stranded.getByText('打開名單處理', { exact: true }).press('Enter');
+  await expect(stranded.getByRole('button', { name: '合成同名（課程 008110）', exact: true })).toBeVisible();
+  const courseRequest = page.waitForRequest(request => new URL(request.url()).pathname.endsWith('/student-classes'));
+  await stranded.getByRole('button', { name: '合成同名（課程 008120）', exact: true }).click();
+  const courseScope = new URL((await courseRequest).url()).searchParams;
+  expect(courseScope.get('student_id')).toBe(String(second.student_id));
+  expect(courseScope.get('branch_id')).toBe('1');
+  const courseIds = page.locator('.course-row[data-contract-id]');
+  await expect(courseIds).toHaveCount(1);
+  await expect(courseIds.first()).toHaveAttribute('data-contract-id', String(second.student_class_id));
+  await page.getByLabel('搜尋學生', { exact: true }).fill('合成同名其他人');
+  await expect(courseIds.first()).toHaveAttribute('data-contract-id', '8130');
+
+  await page.goto('/pilot-mount.html?page=app&mode=normal');
+  await trust.locator('summary').first().press('Enter');
+  const overlaps = trust.locator('article').filter({ hasText: TRUST_DECISIONS[1].title });
+  await overlaps.getByText('查看學生名單', { exact: true }).press('Enter');
+  await overlaps.getByRole('button', { name: '合成同名（課程 008120）', exact: true }).click();
+  const cards = page.locator('.dsr-mcard:visible');
+  await expect(cards).toHaveCount(1);
+  await expect(cards.first()).toContainText('11:00');
+  await page.getByRole('button', { name: '顯示全部', exact: true }).click();
+  await expect(cards).toHaveCount(3);
 });
 
 for (const viewport of [VIEWPORTS[0], VIEWPORTS.at(-1)]) {

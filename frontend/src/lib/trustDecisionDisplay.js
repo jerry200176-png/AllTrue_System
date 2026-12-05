@@ -18,6 +18,8 @@ export function trustDecisionTitle(item) {
   const summary = trustPeopleSummary(item);
   const people = trustPeopleSlice(item);
   if (!summary || !people.length) return item?.title || '';
+  const studentIds = new Set(trustPeopleSlice(item, 20).map(person => Number(person.student_id)).filter(Boolean));
+  if (studentIds.size > 1) return item?.title || '';
   const uniqueNames = summary.split('、').filter(Boolean);
   if (uniqueNames.length !== 1) return item?.title || '';
   const name = uniqueNames[0];
@@ -55,9 +57,5 @@ export function filterGroupsByTrustFocus(groups, focus) {
   const name = String(focus.studentName || '').trim();
   const sid = Number(focus.studentId) || 0;
   if (!name && sid <= 0) return groups;
-  return groups.filter((g) => {
-    if (sid > 0 && Number(g.student_id) === sid) return true;
-    if (name && String(g.student_name || '').includes(name)) return true;
-    return false;
-  });
+  return groups.filter((g) => sid > 0 ? Number(g.student_id) === sid : String(g.student_name || '').includes(name));
 }
