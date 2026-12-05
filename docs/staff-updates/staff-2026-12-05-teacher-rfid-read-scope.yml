@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-12-05-teacher-rfid-read-scope
+    published_at: "2026-12-05"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 讀卡結果綁定老師與分校
+    summary: 讀卡結果只會填入發出讀取時選定的老師及分校欄位。
+    items:
+      - category: fixed
+        text: 切換老師後，可以在新視窗重新讀取暫存卡片。
+    source_refs:
+      - "changelog:2026-12-05:teacher-rfid-read-scope"

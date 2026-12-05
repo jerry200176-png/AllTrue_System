@@ -1592,29 +1592,39 @@ const closeModal = () => {
   };
 };
 
+const pendingRfidReads = new Map();
 const bindRfidFromTempForCampus = async (campusId) => {
   const cid = Number(campusId);
-  if (!Number.isFinite(cid) || cid <= 0) {
+  if (!formTeacherCampusIds.value.includes(cid)) {
     formError.value = '分校無效';
     return;
   }
+  const targetForm = form.value;
+  const viewingCampus = props.branchId;
+  const request = Symbol();
+  pendingRfidReads.set(cid, request);
+  const isCurrent = () => form.value === targetForm && props.branchId === viewingCampus
+    && formTeacherCampusIds.value.includes(cid) && pendingRfidReads.get(cid) === request;
   try {
     const headers = await getAuthHeaders();
+    if (!isCurrent()) return;
     const res = await fetch(`${API_BASE}/temp-rfid?campus_id=${cid}`, { headers });
     const json = await res.json().catch(() => ({}));
+    if (!isCurrent()) return;
     if (!res.ok) {
       formError.value = `取得暫存 RFID 失敗（HTTP ${res.status}）${json?.message ? '：' + json.message : ''}`;
       return;
     }
     if (json?.data?.rfid) {
-      const next = { ...form.value.rfid_by_branch, [String(cid)]: json.data.rfid };
-      form.value.rfid_by_branch = next;
+      targetForm.rfid_by_branch = { ...targetForm.rfid_by_branch, [String(cid)]: json.data.rfid };
       formError.value = '';
     } else {
       formError.value = '暫無刷卡資料，請先於該分校刷卡後 5 分鐘內點擊讀取';
     }
   } catch (e) {
-    formError.value = '取得暫存 RFID 失敗';
+    if (isCurrent()) formError.value = '取得暫存 RFID 失敗';
+  } finally {
+    if (pendingRfidReads.get(cid) === request) pendingRfidReads.delete(cid);
   }
 };
 
