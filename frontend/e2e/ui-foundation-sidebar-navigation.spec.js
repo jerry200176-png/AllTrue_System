@@ -82,24 +82,35 @@ for (const { width, height } of [
 
       const main = page.getByRole('main');
       await expect(main).toHaveCount(1);
-      const heading = main.locator('[data-guide="teachers-header"]');
-      await expect(heading.getByRole('heading', { level: 2, name: '老師管理' })).toBeVisible();
-      await expect(main.getByRole('heading', { name: '測試老師甲' })).toBeVisible();
+      const header = main.locator('[data-guide="teachers-header"]');
+      await expect(header.getByRole('heading', { level: 2, name: '老師管理' })).toBeVisible();
+      const teacherName = main.getByRole('heading', { name: '測試老師甲' }).locator('.tpc-name-text');
+      await expect(teacherName).toBeVisible();
+      const nameLines = await teacherName.evaluate(element => {
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        const style = getComputedStyle(element);
+        const lineHeight = parseFloat(style.lineHeight) || parseFloat(style.fontSize) * 1.4;
+        return range.getBoundingClientRect().height / lineHeight;
+      });
+      expect(nameLines).toBeLessThanOrEqual(1.6);
       await expect(page.locator('html')).toHaveAttribute('data-text-size', size);
       const search = main.getByRole('searchbox', { name: '搜尋（姓名／電話）' });
       const subject = main.getByRole('combobox', { name: '依科目篩選' });
       await expect(search).toHaveCSS('font-size', font);
       await expect(subject).toHaveCSS('font-size', font);
-      for (const control of [search, subject, ...await heading.getByRole('button').all()]) {
+      const actions = header.getByRole('button');
+      await expect(actions).toHaveCount(2);
+      for (const control of [search, subject, ...await actions.all()]) {
         const bounds = await control.boundingBox();
         expect(bounds?.width).toBeGreaterThanOrEqual(44);
         expect(bounds?.height).toBeGreaterThanOrEqual(44);
       }
-      const { x: headerX } = await heading.boundingBox();
-      const { x: cardX } = await main.locator('.teachers-card').boundingBox();
+      const headerX = await header.evaluate(element => element.getBoundingClientRect().left);
+      const cardX = await main.locator('.teachers-card').evaluate(element => element.getBoundingClientRect().left);
       expect(Math.abs(headerX - cardX)).toBeLessThanOrEqual(1);
       if (width < 640) {
-        const { x: shellX } = await page.locator('.main-content').boundingBox();
+        const shellX = await page.locator('.main-content').evaluate(element => element.getBoundingClientRect().left);
         expect(Math.round(headerX - shellX)).toBe(16);
       }
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 1);
