@@ -11,6 +11,9 @@ updates:
         text: 本月打卡紀錄和待辦排序規則可直接在手機直向展開或收合。
       - category: improved
         text: 今日待辦的載入提示跟隨字級。清單讀取失敗時，可在提示內重試。
+      - category: improved
+        text: 待辦項目內較長的姓名與科目會在手機換行，點名或評量按鈕也會跟隨字級。
     source_refs:
       - "changelog:2026-12-05:teacher-workbench-header-portrait"
       - "changelog:2026-12-05:teacher-workbench-queue-states-portrait"
+      - "changelog:2026-12-05:teacher-workbench-task-rows-portrait"

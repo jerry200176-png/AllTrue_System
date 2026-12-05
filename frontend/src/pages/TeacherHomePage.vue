@@ -151,9 +151,9 @@
             <p class="th-next-action__summary">{{ teacherTasks[0].summary }}</p>
             <small>期限：{{ teacherTasks[0].dueAt || '今天' }}</small>
           </div>
-          <AtButton type="button" shape="rect" size="sm" variant="primary" class="th-next-action__cta" @click="openTeacherTask(teacherTasks[0])">
+          <Button type="button" variant="default" :class="control.row" class="th-next-action__cta" @click="openTeacherTask(teacherTasks[0])">
             {{ teacherTasks[0].actionLabel }}
-          </AtButton>
+          </Button>
         </article>
 
         <div v-if="teacherTasks.length > 1" class="th-work-queue__remaining" data-guide="teacher-secondary-actions">
@@ -167,9 +167,9 @@
               <p>{{ task.summary }}</p>
               <small>期限：{{ task.dueAt || '今天' }}</small>
             </div>
-            <AtButton type="button" shape="rect" size="sm" variant="ghost" class="th-work-task__cta" @click="openTeacherTask(task)">
+            <Button type="button" variant="ghost" :class="control.row" class="th-work-task__cta" @click="openTeacherTask(task)">
               {{ task.actionLabel }}
-            </AtButton>
+            </Button>
           </article>
         </div>
       </div>
@@ -360,7 +360,6 @@ import ReportDiscrepancyModal from '../components/ReportDiscrepancyModal.vue';
 import TeacherMonthlyAttendance from '../components/TeacherMonthlyAttendance.vue';
 import EngagementRankStrip from '../components/EngagementRankStrip.vue';
 import AttendanceDisclosureSummary from '../components/AttendanceDisclosureSummary.vue';
-import AtButton from '../components/design-system/AtButton.vue';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { PageHeader, control, surface } from '@/components/ui/page';
@@ -1186,11 +1185,11 @@ onBeforeUnmount(() => {
 .th-work-queue__count { flex: 0 0 auto; color: var(--ds-ink); font-size: var(--tpl-text-list); font-variant-numeric: tabular-nums; font-weight: 700; white-space: nowrap; }
 .th-priority-disclosure { margin: 12px 0 4px; border-top: 1px solid var(--ds-hairline); border-bottom: 1px solid var(--ds-hairline); }
 .th-priority-rules-panel { margin: 12px 0 4px; padding: 14px 16px; border: 1px solid var(--ds-hairline); border-radius: 12px; background: var(--ds-canvas-soft); }
-.th-priority-rules-panel h4 { margin: 0 0 8px; color: var(--ds-ink-secondary); font-size: 12px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.02em; }
+.th-priority-rules-panel h4 { margin: 0 0 8px; color: var(--ds-ink-secondary); font-size: var(--tpl-text-caption); font-weight: 700; }
 .th-priority-rules { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; }
 .th-priority-rules__item { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border-radius: 8px; background: var(--ds-canvas); }
-.th-priority-rules__item strong { color: var(--ds-ink); font-size: 13px; }
-.th-priority-rules__item span { color: var(--ds-ink-mute); font-size: 12px; }
+.th-priority-rules__item strong { color: var(--ds-ink); font-size: var(--tpl-text-body); }
+.th-priority-rules__item span { color: var(--ds-ink-secondary); font-size: var(--tpl-text-caption); }
 .th-work-queue__list { display: grid; gap: 8px; padding-top: 12px; }
 .th-next-action {
   display: grid;
@@ -1214,22 +1213,22 @@ onBeforeUnmount(() => {
 }
 .th-next-action__marker .material-symbols-outlined { font-size: 20px; }
 .th-next-action__content { min-width: 0; }
-.th-next-action__eyebrow { margin: 0 0 4px; color: var(--ds-primary-text); font-size: 12px; font-weight: 800; letter-spacing: 0.04em; }
+.th-next-action__eyebrow { margin: 0 0 4px; color: var(--ds-primary-text); font-size: var(--tpl-text-caption); font-weight: 700; }
 .th-next-action__title-row { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; }
-.th-next-action__title-row h4 { margin: 0; color: var(--ds-ink); font-size: 16px; }
-.th-next-action__summary { margin: 5px 0 0; color: var(--ds-ink-secondary); font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
-.th-next-action__content small { display: block; margin-top: 5px; color: var(--ds-ink-mute); font-size: 12px; font-variant-numeric: tabular-nums; }
+.th-next-action__title-row h4 { margin: 0; color: var(--ds-ink); font-size: var(--tpl-text-list); }
+.th-next-action__summary { margin: 5px 0 0; color: var(--ds-ink-secondary); font-size: var(--tpl-text-caption); line-height: 1.45; overflow-wrap: anywhere; }
+.th-next-action__content small { display: block; margin-top: 5px; color: var(--ds-ink-secondary); font-size: var(--tpl-text-caption); font-variant-numeric: tabular-nums; }
 .th-next-action__cta { flex: 0 0 auto; min-width: 104px; min-height: var(--ds-control-height-touch, 44px); }
 .th-work-queue__remaining { display: grid; gap: 0; padding-top: 4px; }
-.th-work-queue__remaining-label { margin: 4px 0 0; color: var(--ds-ink-mute); font-size: 12px; font-weight: 800; }
+.th-work-queue__remaining-label { margin: 4px 0 0; color: var(--ds-ink-secondary); font-size: var(--tpl-text-caption); font-weight: 700; }
 .th-work-task { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-width: 0; padding: 14px 0; border-bottom: 1px solid var(--ds-hairline); }
 .th-work-task:last-child { border-bottom: 0; }
 .th-work-task__main { min-width: 0; }
 .th-work-task__title-row { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; }
-.th-work-task__title-row strong { color: var(--ds-ink); font-size: 15px; }
-.th-work-task__type { color: var(--ds-ink-mute); font-size: 12px; font-weight: 700; }
-.th-work-task__main p { margin: 5px 0 0; color: var(--ds-ink-secondary); font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
-.th-work-task__main small { display: block; margin-top: 5px; color: var(--ds-ink-mute); font-size: 12px; font-variant-numeric: tabular-nums; }
+.th-work-task__title-row strong { color: var(--ds-ink); font-size: var(--tpl-text-body); }
+.th-work-task__type { color: var(--ds-ink-secondary); font-size: var(--tpl-text-caption); font-weight: 700; }
+.th-work-task__main p { margin: 5px 0 0; color: var(--ds-ink-secondary); font-size: var(--tpl-text-caption); line-height: 1.45; overflow-wrap: anywhere; }
+.th-work-task__main small { display: block; margin-top: 5px; color: var(--ds-ink-secondary); font-size: var(--tpl-text-caption); font-variant-numeric: tabular-nums; }
 .th-work-task__cta { flex: 0 0 auto; min-width: 104px; min-height: var(--ds-control-height-touch, 44px); }
 @media (max-width: 640px) {
   .th-work-queue { padding: 16px; }

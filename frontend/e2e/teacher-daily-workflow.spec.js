@@ -164,11 +164,11 @@ test.describe('Teacher daily workflow real Vue page', () => {
     await expect(nextAction.getByText('現在先做')).toBeVisible();
     await expect(nextAction.getByRole('heading', { name: '評量需要修改' })).toBeVisible();
     await expect(nextAction.getByRole('button', { name: '修改評量' })).toBeVisible();
-    await expect(nextAction.locator('.th-next-action__cta')).toHaveClass(/at-btn--primary/);
+    await expect(nextAction.locator('.th-next-action__cta')).toHaveAttribute('data-variant', 'default');
     const secondaryCta = page.locator('.th-work-task__cta').first();
     await expect(secondaryCta).toBeVisible();
-    await expect(secondaryCta).toHaveClass(/at-btn--ghost/);
-    await expect(secondaryCta).not.toHaveClass(/at-btn--primary/);
+    await expect(secondaryCta).toHaveAttribute('data-variant', 'ghost');
+    await expect(secondaryCta).not.toHaveClass(/(?:^|\s)tw:bg-primary(?:\s|$)/);
     await expect(page.getByRole('button', { name: '開始點名' }).first()).toBeVisible();
     await expect(page.locator('.th-work-task').getByText('請假學生')).toHaveCount(0);
     const clockinCard = page.getByRole('button', { name: /今日打卡狀態/ });
@@ -305,8 +305,8 @@ test.describe('Teacher daily workflow real Vue page', () => {
     await page.goto('/pilot-mount.html?page=teacher');
     await expect(page.getByRole('heading', { name: '今天要完成' })).toBeVisible();
     await expect(page.locator('[data-guide="teacher-next-action"]')).toBeVisible();
-    await expect(page.locator('[data-guide="teacher-next-action"] .th-next-action__cta')).toHaveClass(/at-btn--primary/);
-    await expect(page.locator('.th-work-task__cta').first()).toHaveClass(/at-btn--ghost/);
+    await expect(page.locator('[data-guide="teacher-next-action"] .th-next-action__cta')).toHaveAttribute('data-variant', 'default');
+    await expect(page.locator('.th-work-task__cta').first()).toHaveAttribute('data-variant', 'ghost');
     await expect(page.getByRole('button', { name: '修改評量' })).toBeVisible();
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth);
     expect(overflow).toBeTruthy();
@@ -365,9 +365,9 @@ test.describe('Teacher daily workflow real Vue page', () => {
   });
 });
 
-async function installTeacherWorkbenchMocks(page) {
+async function installTeacherWorkbenchMocks(page, mode = 'normal') {
   await page.clock.setFixedTime(new Date(2026, 10, 24, 16));
-  await installTeacherMocks(page);
+  await installTeacherMocks(page, mode);
   await page.route('**/api/v1/me', route => route.fulfill({ json: { ...session.user, campuses: [1] } }));
   await page.route('**/api/v1/branches', route => route.fulfill({ json: { data: [{ id: 1, name: '測試分校' }] } }));
 }
@@ -455,6 +455,33 @@ test.describe('installed teacher workbench in iPhone portrait', () => {
       await expect(queue.getByRole('heading', { name: '今天要完成', exact: true })).toBeFocused();
       expect(retryMethods.length).toBeGreaterThan(0);
       expect(retryMethods.every(method => method === 'GET')).toBe(true);
+    });
+
+    test(`keeps long task details and the attendance action usable in portrait @${viewport.width}`, async ({ page }) => {
+      await page.setViewportSize(viewport);
+      await page.addInitScript(() => {
+        localStorage.setItem('alltrue_text_size', 'large');
+        sessionStorage.setItem('alltrue_brand_intro_seen_token', 'e2e-foundation-token');
+        Object.defineProperty(navigator, 'standalone', { value: true });
+      });
+      await installTeacherWorkbenchMocks(page, 'long');
+      await page.goto('/app-pilot-mount.html?app_page=teacher-home&role=teacher&branch_id=1');
+
+      const priority = page.getByRole('article', { name: '評量需要修改', exact: true });
+      const details = priority.getByText(/測試學生超長姓名用於驗證課表操作區折行與可達性/);
+      const attendanceTask = page.locator('[data-guide="teacher-secondary-actions"]').getByRole('article').filter({ hasText: '測試學生乙' });
+      const attendance = attendanceTask.getByRole('button', { name: '開始點名', exact: true });
+      await expect(details).toHaveCSS('font-size', '17px');
+      await expect(priority.getByRole('button', { name: '修改評量', exact: true })).toHaveAttribute('data-variant', 'default');
+      await expect(attendance).toHaveAttribute('data-variant', 'ghost');
+      await expect.poll(() => attendance.evaluate(node => node.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
+
+      await attendance.tap();
+      await expect(page).toHaveURL(/app_page=attendance/);
+      await expect(page.getByRole('heading', { name: '出缺勤管理', exact: true })).toBeVisible();
+      await page.goBack();
+      await expect(priority.getByRole('button', { name: '修改評量', exact: true })).toBeVisible();
     });
   }
 });
