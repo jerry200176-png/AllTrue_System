@@ -80,6 +80,55 @@ async function assertNoConsoleOrFailedRequests(page) {
   return { consoleErrors, failedRequests };
 }
 
+for (const [width, height] of [[375, 800], [390, 844], [402, 874], [1536, 784]]) {
+  for (const size of ['standard', 'medium', 'large']) {
+    test(`binding search and expanded statistics fit @${width} ${size}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      const audit = await installMock(page);
+      await page.route('**/api/v1/bindings/stats*', route => route.fulfill({
+        json: { bound_count: 1304, student_total: 2501, unverified_bound_count: 75 },
+      }));
+      await page.goto('/binding-management-pilot-mount.html');
+      await page.evaluate(textSize => { document.documentElement.dataset.textSize = textSize; }, size);
+
+      const filters = page.getByRole('search', { name: '綁定篩選' });
+      const stats = page.locator('[data-guide="binding-stats"]');
+      const disclosure = stats.locator('summary');
+      await disclosure.click();
+      await expect(stats.getByText('1304', { exact: true })).toBeVisible();
+      const listRows = page.locator(width < 768 ? '.bmp-mobile-card' : '.bmp-table tbody tr');
+      await expect(listRows).toHaveCount(rows.length);
+      for (const [index, row] of rows.entries()) {
+        const name = listRows.nth(index).getByText(row.student_name, { exact: true });
+        await expect(name).toBeVisible();
+        const nameLines = await name.evaluate(element => {
+          const range = document.createRange();
+          range.selectNodeContents(element);
+          const style = getComputedStyle(element);
+          const lineHeight = parseFloat(style.lineHeight) || parseFloat(style.fontSize) * 1.4;
+          return range.getBoundingClientRect().height / lineHeight;
+        });
+        expect(nameLines).toBeLessThanOrEqual(1.6);
+      }
+      const rowEdges = await listRows.evaluateAll(elements => elements.map(row => row.getBoundingClientRect().left));
+      expect(Math.max(...rowEdges) - Math.min(...rowEdges)).toBeLessThanOrEqual(1);
+      const controls = filters.locator('input, select, button');
+      await expect(controls).toHaveCount(4);
+      for (const control of [disclosure, ...await controls.all()]) {
+        const bounds = await control.boundingBox();
+        expect(bounds?.height).toBeGreaterThanOrEqual(44);
+        expect(bounds?.width).toBeGreaterThanOrEqual(44);
+      }
+      if (width < 768) {
+        const filtersWidth = await filters.evaluate(element => element.clientWidth);
+        expect(await stats.evaluate(element => element.clientWidth)).toBe(filtersWidth);
+      }
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 1);
+      expect(audit.mutations).toEqual([]);
+    });
+  }
+}
+
 test.describe('Binding Management clarity browser verification', () => {
   test('populated list uses cards on mobile and remains a table on desktop', async ({ page }) => {
     await installMock(page);
