@@ -283,60 +283,30 @@
       <button type="button" class="primary" @click="switchToTeacherLogin">切換到老師登入</button>
     </div>
 
-    <!-- ===== TEACHER: Week Schedule Widget ===== -->
-    <div v-if="isTeacher && pageMode === 'records'" class="teacher-schedule card tw:scroll-mt-4" tabindex="-1" data-guide="learning-teacher-schedule">
-      <div class="ts-header">
-        <h3>課表</h3>
-        <div class="ts-tabs ts-tabs--ios" role="group" aria-label="課表檢視">
-          <button
-            type="button"
-            class="tw:min-h-11 tw:min-w-11"
-            :class="{ active: scheduleView === 'today' }"
-            :aria-pressed="scheduleView === 'today' ? 'true' : 'false'"
-            @click="scheduleView = 'today'"
-          >今日</button>
-          <button
-            type="button"
-            class="tw:min-h-11 tw:min-w-11"
-            :class="{ active: scheduleView === 'week' }"
-            :aria-pressed="scheduleView === 'week' ? 'true' : 'false'"
-            @click="scheduleView = 'week'"
-          >本週</button>
+    <SectionCard
+      v-if="isTeacher && pageMode === 'records'"
+      title="課表"
+      tabindex="-1"
+      data-guide="learning-teacher-schedule"
+      class="tw:scroll-mt-4 tw:my-3"
+    >
+      <template #actions>
+        <div role="group" aria-label="課表檢視" class="tw:flex tw:flex-wrap tw:gap-1">
+          <FilterChip :active="scheduleView === 'today'" @click="scheduleView = 'today'">今日</FilterChip>
+          <FilterChip :active="scheduleView === 'week'" @click="scheduleView = 'week'">本週</FilterChip>
         </div>
-      </div>
+      </template>
+
       <div v-if="teacherScheduleError" class="tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-2 tw:px-4 tw:py-3">
         <p class="tw:text-tpl-caption tw:text-tpl-secondary" role="alert">課表載入失敗，請再試一次。</p>
         <Button type="button" variant="outline" class="tw:min-h-11" @click="focusTeacherSchedule(); fetchTeacherClasses()">重新載入</Button>
       </div>
       <p v-if="teacherScheduleLoading" class="tw:px-4 tw:py-6 tw:text-center tw:text-tpl-caption tw:text-tpl-secondary" role="status">正在載入課表…</p>
       <template v-else-if="teacherSchedule?.owner === ownerEpoch && scheduleView === 'today'">
-        <div v-if="todayEvents.length === 0" class="tw:px-4 tw:py-6 tw:text-center tw:text-tpl-caption tw:text-tpl-secondary" role="status">今日無排課</div>
-        <div v-else class="ts-today" role="list" aria-label="今日課程">
-          <div
-            v-for="ev in todayEvents"
-            :key="ev.key"
-            role="listitem"
-            class="ts-event"
-            :class="{ 'ts-event-leave': ev.isLeave, 'ts-event-cancelled': ev.isCancelled }"
-          >
-            <div class="ts-time">{{ ev.timeRange }}</div>
-            <div class="ts-info">
-              <div class="ts-student">{{ ev.studentName }}</div>
-              <div class="ts-subject-row">
-                <span class="ts-subject">{{ ev.subjectName }}</span>
-                <span :class="['ts-status-chip', `status-${ev.formStatus}`]">{{ ev.formStatusLabel }}</span>
-              </div>
-            </div>
-            <button
-              type="button"
-              class="ts-fill-btn tw:min-h-11 tw:min-w-11"
-              :disabled="(!ev.recordId && ev.fillLocked) || ev.isLeave || ev.isCancelled"
-              :title="(ev.isLeave || ev.isCancelled) ? ev.fillLockReason : (!ev.recordId && ev.fillLocked ? ev.fillLockReason : '')"
-              @click="openScheduleLesson(ev, $event)"
-            >{{ scheduleActionLabel(ev) }}</button>
-            <p v-if="scheduleOpenErrorKey === ev.key" role="alert" class="tw:text-tpl-caption tw:text-destructive">無法開啟這堂評量，請再試一次。</p>
-          </div>
-        </div>
+        <p v-if="todayEvents.length === 0" class="ts-today tw:px-4 tw:py-6 tw:text-center tw:text-tpl-caption tw:text-tpl-secondary" role="status">今日無排課</p>
+        <ul v-else role="list" aria-label="今日課程" class="tw:m-0 tw:list-none tw:p-0">
+          <LearningScheduleLesson v-for="lesson in todayEvents" :key="lesson.key" :lesson="lesson" :action-label="scheduleActionLabel(lesson)" :open-error="scheduleOpenErrorKey === lesson.key" @open="openScheduleLesson(lesson, $event)" />
+        </ul>
       </template>
       <template v-else-if="teacherSchedule?.owner === ownerEpoch">
         <div class="tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-2 tw:border-y tw:border-border tw:px-4 tw:py-2">
@@ -363,7 +333,7 @@
           </section>
         </div>
       </template>
-    </div>
+    </SectionCard>
 
     <!-- ===== 一鍵補登 Modal ===== -->
     <div v-if="showBulkModal" class="modal-overlay lr-modal-overlay">
@@ -5369,68 +5339,6 @@ watch([reviewTab, resolvedDefaultWindowStart], ([rt, win], [prt, pwin]) => {
   flex: 1;
 }
 
-/* ── Teacher Schedule Widget ── */
-.teacher-schedule {
-  padding: 16px 20px;
-  margin-bottom: 16px;
-}
-
-.ts-header {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin-bottom: 14px;
-  flex-wrap: wrap;
-}
-
-.ts-header h3 {
-  margin: 0;
-  font-size: 15px;
-  font-weight: 700;
-}
-
-.ts-tabs {
-  display: flex;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  overflow: hidden;
-}
-
-.ts-tabs button {
-  padding: 8px 16px;
-  font-size: 14px;
-  min-height: 40px;
-  border: none;
-  background: none;
-  cursor: pointer;
-  color: var(--text-light);
-  transition: var(--transition);
-}
-
-.ts-tabs button.active {
-  background: var(--primary);
-  color: var(--ds-canvas);
-}
-
-.ts-tabs button:focus-visible,
-.icon-btn:focus-visible,
-.ts-fill-btn:focus-visible {
-  outline: 3px solid var(--ds-focus-ring);
-  outline-offset: 2px;
-}
-
-.icon-btn {
-  background: none;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  padding: 3px 8px;
-  cursor: pointer;
-  font-size: 16px;
-  color: var(--text);
-  line-height: 1;
-}
-
-
 .lr-readonly-field {
   width: 100%;
   min-height: 40px;
@@ -5442,157 +5350,6 @@ watch([reviewTab, resolvedDefaultWindowStart], ([rt, win], [prt, pwin]) => {
   font-size: 14px;
   display: flex;
   align-items: center;
-}
-
-/* Today view */
-.ts-today {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.ts-event {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 10px 12px;
-  min-height: 48px;
-  background: var(--primary-bg);
-  border-radius: 8px;
-  cursor: pointer;
-  transition: var(--transition);
-}
-
-.ts-event:hover {
-  background: var(--ds-canvas-soft);
-}
-
-.ts-time {
-  font-weight: 700;
-  font-size: 15px;
-  color: var(--ds-primary-text);
-  min-width: 48px;
-}
-
-.ts-info {
-  flex: 1;
-}
-
-.ts-student {
-  font-weight: 600;
-  font-size: 14px;
-}
-
-.ts-subject {
-  font-size: 12px;
-  color: var(--text-light);
-  margin-top: 1px;
-}
-
-.ts-subject-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: 1px;
-}
-
-.ts-status-chip {
-  display: inline-flex;
-  align-items: center;
-  padding: 1px 6px;
-  border-radius: 10px;
-  font-size: 10px;
-  font-weight: 700;
-  white-space: nowrap;
-}
-
-.ts-status-chip.status-missing {
-  background: var(--ds-danger-wash);
-  color: var(--ds-danger);
-}
-
-.ts-status-chip.status-pending {
-  background: var(--ds-warning-wash);
-  color: var(--ds-danger);
-}
-
-.ts-status-chip.status-approved {
-  background: var(--ds-success-wash);
-  color: var(--ds-success);
-}
-
-.ts-status-chip.status-changes_requested,
-.ts-status-chip.status-rejected {
-  background: var(--ds-canvas-soft);
-  color: var(--ds-ink-mute);
-}
-
-.ts-status-chip.status-substituted {
-  background: var(--ds-canvas-soft);
-  color: var(--ds-ink-mute);
-}
-
-.ts-status-chip.status-leave {
-  background: var(--ds-canvas-soft);
-  color: var(--ds-ink);
-}
-
-.ts-status-chip.status-leave_requested {
-  background: var(--ds-warning-wash);
-  color: var(--ds-ink);
-}
-
-.ts-status-chip.status-absent {
-  background: var(--ds-danger-wash);
-  color: var(--ds-danger);
-}
-
-.ts-status-chip.status-cancelled {
-  background: var(--ds-canvas-soft);
-  color: var(--ds-ink-mute);
-  text-decoration: line-through;
-}
-
-.ts-fill-btn {
-  background: var(--primary);
-  color: var(--ds-canvas);
-  border: none;
-  padding: 10px 16px;
-  border-radius: 8px;
-  font-size: 14px;
-  min-height: 44px;
-  cursor: pointer;
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-
-.ts-fill-btn:hover {
-  background: var(--primary-dark, var(--ds-ink-mute));
-}
-
-.ts-fill-btn:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
-  background: var(--ds-ink-mute);
-}
-
-/* Week view */
-
-.ts-event.ts-event-leave,
-.ts-event.ts-event-cancelled {
-  background: var(--ds-canvas-soft);
-}
-
-.ts-event.ts-event-leave .ts-fill-btn,
-.ts-event.ts-event-cancelled .ts-fill-btn {
-  background: var(--ds-canvas-soft);
-  color: var(--ds-ink);
-  cursor: not-allowed;
-}
-
-.ts-event.ts-event-leave .ts-fill-btn:hover,
-.ts-event.ts-event-cancelled .ts-fill-btn:hover {
-  background: var(--ds-canvas-soft);
 }
 
 /* ── Table ── */
@@ -7139,8 +6896,6 @@ tr.lr-row-unread { background: var(--ds-warning-wash); }
   background: var(--ds-success-wash);
 }
 
-/* ── Responsive: Tablet ── */
-
 @media (max-width: 768px) {
   .lr-empty-state {
     padding: 32px 16px;
@@ -7185,11 +6940,6 @@ tr.lr-row-unread { background: var(--ds-warning-wash); }
 
 
 
-
-  /* Teacher schedule on mobile */
-  .teacher-schedule {
-    padding: 12px;
-  }
 
   /* Modal: full screen bottom sheet on mobile */
   .modal-overlay {
@@ -7386,11 +7136,8 @@ tr.lr-row-unread { background: var(--ds-warning-wash); }
 }
 
 @media (max-width: 480px) {
-  .ts-header {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 8px;
-  }
+
+
 }
 
 /* ── Draft Status Bar (inside modal) ── */
@@ -7591,136 +7338,6 @@ tr.lr-row-unread { background: var(--ds-warning-wash); }
   --ios-label-tertiary: var(--ds-hairline);
   --ios-font: -apple-system, 'SF Pro Text', 'Helvetica Neue', system-ui, sans-serif;
 }
-
-/* Teacher schedule card */
-.lr-page--teacher .teacher-schedule {
-  background: var(--ios-surface);
-  border-radius: var(--ios-radius);
-  box-shadow: var(--ios-shadow);
-  border: none;
-  padding: 0;
-  overflow: hidden;
-}
-.lr-page--teacher .ts-header {
-  padding: 16px 18px 12px;
-  border-bottom: 1px solid var(--ios-separator);
-  gap: 10px;
-}
-.lr-page--teacher .ts-header h3 {
-  font-family: var(--ios-font);
-  font-size: 17px;
-  font-weight: 600;
-  color: var(--ios-label);
-}
-
-/* iOS segmented control */
-.lr-page--teacher .ts-tabs--ios {
-  display: flex;
-  background: var(--ios-surface-secondary);
-  border-radius: 9px;
-  padding: 2px;
-  border: none;
-  gap: 0;
-}
-.lr-page--teacher .ts-tabs--ios button {
-  padding: 6px 14px;
-  font-family: var(--ios-font);
-  font-size: 13px;
-  font-weight: 500;
-  min-height: 32px;
-  border-radius: 7px;
-  color: var(--ios-label-secondary);
-  background: transparent;
-  transition: background 0.18s, color 0.18s, box-shadow 0.18s;
-}
-.lr-page--teacher .ts-tabs--ios button.active {
-  background: var(--ios-surface);
-  color: var(--ios-label);
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12), 0 0 0 0.5px rgba(0, 0, 0, 0.04);
-}
-.lr-page--teacher .icon-btn {
-  border: none;
-  background: var(--ios-surface-secondary);
-  border-radius: 50%;
-  width: 30px;
-  height: 30px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 18px;
-  color: var(--ios-accent);
-  padding: 0;
-}
-
-/* Today events — iOS list rows */
-.lr-page--teacher .ts-today {
-  padding: 6px 0;
-  gap: 0;
-}
-.lr-page--teacher .ts-event {
-  padding: 13px 18px;
-  border-radius: 0;
-  background: var(--ios-surface);
-  border: none;
-  border-bottom: 1px solid var(--ios-separator);
-  gap: 14px;
-  min-height: 64px;
-}
-.lr-page--teacher .ts-today .ts-event:last-child {
-  border-bottom: none;
-}
-.lr-page--teacher .ts-time {
-  font-family: var(--ios-font);
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--ios-label-secondary);
-  min-width: 56px;
-}
-.lr-page--teacher .ts-student {
-  font-family: var(--ios-font);
-  font-size: 16px;
-  font-weight: 500;
-  color: var(--ios-label);
-}
-.lr-page--teacher .ts-subject {
-  font-family: var(--ios-font);
-  font-size: 13px;
-  color: var(--ios-label-secondary);
-}
-.lr-page--teacher .ts-fill-btn {
-  font-family: var(--ios-font);
-  font-size: 14px;
-  font-weight: 500;
-  color: var(--ios-accent);
-  background: none;
-  border: none;
-  padding: 0 4px;
-  cursor: pointer;
-  white-space: nowrap;
-  margin-left: auto;
-}
-.lr-page--teacher .ts-fill-btn:disabled {
-  color: var(--ios-label-tertiary);
-}
-
-
-/* Week view grid */
-
-/* Status chips → iOS pills */
-.lr-page--teacher .ts-status-chip {
-  font-family: var(--ios-font);
-  font-size: 11px;
-  font-weight: 600;
-  padding: 2px 8px;
-  border-radius: 10px;
-  letter-spacing: 0.2px;
-}
-.lr-page--teacher .ts-status-chip.status-pending { background: var(--ds-warning-wash); color: var(--ds-warning); }
-.lr-page--teacher .ts-status-chip.status-approved { background: var(--ds-success-wash); color: var(--ds-success); }
-.lr-page--teacher .ts-status-chip.status-rejected,
-.lr-page--teacher .ts-status-chip.status-changes_requested { background: var(--ds-danger-wash); color: var(--ds-danger); }
-.lr-page--teacher .ts-status-chip.status-unfilled { background: var(--ds-canvas-soft); color: var(--ds-ink-mute); }
-.lr-page--teacher .ts-status-chip.status-locked { background: var(--ios-surface-secondary); color: var(--ios-label-tertiary); }
 
 /* Teacher filter tabs → iOS segmented control */
 .lr-page--teacher .lr-tab-count {
@@ -7937,5 +7554,7 @@ tr.lr-row-unread { background: var(--ds-warning-wash); }
 }
 @media (prefers-reduced-motion: reduce) {
   .lr-page:not(.lr-page--teacher) * { transition-duration: 0.01ms !important; }
+}
+@media (max-width: 680px) {
 }
 </style>

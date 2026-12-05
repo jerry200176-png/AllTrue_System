@@ -197,6 +197,11 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 402, height: 874 }
     const lesson = schedule.getByRole('listitem').filter({ hasText: '09:00' });
     const fill = lesson.getByRole('button', { name: /填評量/ });
     await expect(lesson.getByText(scheduleStudent)).toBeVisible();
+    await expect(lesson.getByText(scheduleSubject)).toHaveCSS('font-size', '17px');
+    const leave = schedule.getByRole('listitem').filter({ hasText: '13:00' });
+    await expect(leave.getByText('請假(待審)')).toBeVisible();
+    await expect(leave.getByText('請假申請審核中，暫不需填寫評量')).toBeVisible();
+    await expect(leave.getByRole('button')).toHaveCount(0);
 
     const editor = page.getByRole('dialog', { name: '新增學習評量' });
     for (const view of ['今日', '本週']) {
@@ -216,12 +221,6 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 402, height: 874 }
       await expect(editor).toBeHidden();
       await expect(fill).toBeFocused();
     }
-
-    await expect(lesson.getByText(scheduleSubject)).toHaveCSS('font-size', '17px');
-    const leave = schedule.getByRole('listitem').filter({ hasText: '13:00' });
-    await expect(leave.getByText('請假(待審)')).toBeVisible();
-    await expect(leave.getByText('請假申請審核中，暫不需填寫評量')).toBeVisible();
-    await expect(leave.getByRole('button')).toHaveCount(0);
 
     const sunday = schedule.getByRole('heading', { name: /週日.*12\/6/ });
     await expect(sunday).toBeVisible();
