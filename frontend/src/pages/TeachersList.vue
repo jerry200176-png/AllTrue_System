@@ -215,8 +215,8 @@
           <Button type="button" variant="outline" :class="teacherCardAction" :disabled="managementBlocked(teacher)" :aria-describedby="managementBlocked(teacher) ? `teacher-management-${teacher.id}` : undefined" @click="resetTeacherPassword(teacher)">重設密碼</Button>
           <Button v-if="teacher.status === 'pending'" type="button" :class="teacherCardAction" @click="approveTeacher(teacher)">核准</Button>
           <template v-for="cid in approvableCampusIds(teacher)" :key="'link-' + teacher.id + '-' + cid">
-            <Button v-if="teacher.status !== 'pending'" type="button" class="tpc-link-approve" :class="teacherCardAction" @click="decideCampusLink(teacher, cid, 'approve', $event)">核准加入{{ shortBranchName(cid) }}</Button>
-            <Button type="button" variant="outline" class="tpc-link-reject" :class="teacherCardAction" @click="decideCampusLink(teacher, cid, 'reject', $event)">拒絕加入{{ shortBranchName(cid) }}</Button>
+            <Button v-if="teacher.status !== 'pending'" type="button" class="tpc-link-approve" :class="teacherCardAction" :disabled="loading || linkDecisionSaving" @click="decideCampusLink(teacher, cid, 'approve', $event)">核准加入{{ shortBranchName(cid) }}</Button>
+            <Button type="button" variant="outline" class="tpc-link-reject" :class="teacherCardAction" :disabled="loading || linkDecisionSaving" @click="decideCampusLink(teacher, cid, 'reject', $event)">拒絕加入{{ shortBranchName(cid) }}</Button>
           </template>
           <Button type="button" variant="ghost" :class="teacherCardAction" @click="navigateToSchedule(teacher.id, 'course-mgmt')">課程</Button>
           <Button type="button" variant="ghost" :class="teacherCardAction" @click="navigateToSchedule(teacher.id, 'calendar')">日曆</Button>
@@ -585,7 +585,7 @@
 <script setup>
 import { trackedFetch as fetch } from '../lib/loadingBar';
 import { ymdInTaipei } from '@/lib/sessionDates.js';
-import { ref, onMounted, computed, watch } from 'vue';
+import { ref, onMounted, onBeforeUnmount, computed, watch } from 'vue';
 import { supabase } from '../supabase';
 import { branches as BRANCHES, getBranchName as _getBranchName } from '../lib/useBranches';
 import RocRankBadge from '../components/RocRankBadge.vue';
@@ -1309,7 +1309,7 @@ function openTeacherCreate(event) {
 function restoreTeacherFormTrigger(event, fallbackId = 'teacher-create-action') {
   event.preventDefault();
   const trigger = teacherFormTrigger.value;
-  (trigger?.isConnected ? trigger : document.getElementById(fallbackId))?.focus();
+  (trigger?.isConnected && !trigger.disabled ? trigger : document.getElementById(fallbackId))?.focus();
 }
 
 const editTeacher = (teacher, event) => {
@@ -1374,9 +1374,11 @@ const approveTeacher = async (teacher) => {
 };
 
 // #4433：只決定這一個分校的加入申請；老師的帳號狀態與其他分校不變。
-const linkDecision = ref(null); // { teacher, campusId, action: 'approve' | 'reject' }
+const linkDecision = ref(null);
 const linkDecisionSaving = ref(false);
 const linkDecisionError = ref('');
+let linkReviewMounted = true;
+onBeforeUnmount(() => { linkReviewMounted = false; });
 const linkDecisionText = computed(() => {
   const d = linkDecision.value;
   if (!d) return '';
@@ -1388,9 +1390,10 @@ const linkDecisionText = computed(() => {
 });
 
 function decideCampusLink(teacher, campusId, action, event) {
+  if (loading.value || linkDecisionSaving.value) return;
   teacherFormTrigger.value = event.currentTarget;
   linkDecisionError.value = '';
-  linkDecision.value = { teacher, campusId, action };
+  linkDecision.value = { teacher, campusId, action, viewingCampus: props.branchId };
 }
 
 function closeLinkDecision() {
@@ -1399,34 +1402,39 @@ function closeLinkDecision() {
 
 async function submitLinkDecision() {
   const d = linkDecision.value;
-  if (!d || linkDecisionSaving.value) return;
+  if (!d || linkDecisionSaving.value || d.viewingCampus !== props.branchId) return;
+  const sameCampus = () => linkReviewMounted && d.viewingCampus === props.branchId;
+  const stillOpen = () => sameCampus() && linkDecision.value === d;
   const verb = d.action === 'approve' ? '核准' : '拒絕';
   linkDecisionSaving.value = true;
   linkDecisionError.value = '';
   try {
     const headers = await getAuthHeaders();
+    if (!stillOpen()) return;
     const res = await fetch(`${API_BASE}/profiles/${d.teacher.id}/campus-links/${d.campusId}/${d.action}`, { method: 'POST', headers });
     const j = await res.json().catch(() => ({}));
     if (!res.ok) {
-      linkDecisionError.value = `${verb}失敗：${j?.message || res.statusText}`;
+      if (stillOpen()) linkDecisionError.value = `${verb}失敗：${j?.message || res.statusText}`;
       return;
     }
-    const otherCampuses = ids => (ids || []).filter(id => Number(id) !== d.campusId);
-    teachers.value = teachers.value.map(teacher => {
-      if (Number(teacher.id) !== Number(d.teacher.id)) return teacher;
-      return {
-        ...teacher,
-        pending_branch_ids: otherCampuses(teacher.pending_branch_ids),
-        approvable_branch_ids: otherCampuses(teacher.approvable_branch_ids),
-        branch_ids: d.action === 'reject' ? otherCampuses(teacher.branch_ids) : teacher.branch_ids,
-      };
-    });
-    linkDecision.value = null;
-    toast.success(j?.message || `已${verb}`);
-    void loadTeachers();
-    window.dispatchEvent(new CustomEvent('alltrue-refresh-badges'));
+    if (sameCampus()) {
+      const otherCampuses = ids => (ids || []).filter(id => Number(id) !== d.campusId);
+      teachers.value = teachers.value.map(teacher => {
+        if (Number(teacher.id) !== Number(d.teacher.id)) return teacher;
+        return {
+          ...teacher,
+          pending_branch_ids: otherCampuses(teacher.pending_branch_ids),
+          approvable_branch_ids: otherCampuses(teacher.approvable_branch_ids),
+          branch_ids: d.action === 'reject' ? otherCampuses(teacher.branch_ids) : teacher.branch_ids,
+        };
+      });
+      if (stillOpen()) linkDecision.value = null;
+      toast.success(j?.message || `已${verb}`);
+      void loadTeachers();
+    }
+    if (linkReviewMounted) window.dispatchEvent(new CustomEvent('alltrue-refresh-badges'));
   } catch {
-    linkDecisionError.value = `${verb}失敗，請稍後再試`;
+    if (stillOpen()) linkDecisionError.value = `${verb}失敗，請稍後再試`;
   } finally {
     linkDecisionSaving.value = false;
   }
@@ -1819,6 +1827,10 @@ const submitForm = async () => {
 };
 
 watch(() => props.branchId, () => {
+  if (linkDecision.value) {
+    teacherFormTrigger.value = null;
+    linkDecision.value = null;
+  }
   const fallbackBranch = resolveDefaultFormBranchId();
   if (!showAddModal.value && !isEditing.value) {
     form.value.branch_id = fallbackBranch;

@@ -499,6 +499,7 @@ for (const { width, height } of [{ width: 390, height: 844 }, { width: 402, heig
   });
 
   test(`keeps teacher campus review and retry in the same portrait dialog @${width}`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: width === 390 ? 'reduce' : 'no-preference' });
     await page.setViewportSize({ width, height: 560 });
     await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
     const teacher = {
@@ -537,6 +538,9 @@ for (const { width, height } of [{ width: 390, height: 844 }, { width: 402, heig
     await approve.click();
     const approveDialog = page.getByRole('alertdialog', { name: '核准加入分校' });
     const cancel = approveDialog.getByRole('button', { name: '取消' });
+    const overlay = page.locator('[data-slot="alert-dialog-overlay"]');
+    await expect(approveDialog).toHaveCSS('animation-name', width === 390 ? 'none' : /enter/);
+    await expect(overlay).toHaveCSS('animation-name', width === 390 ? 'none' : /enter/);
     await expect(cancel).toBeFocused();
     await expect(approveDialog).toContainText(`核准「歐陽子晴」加入${campus}`);
     await cancel.click();
@@ -568,6 +572,66 @@ for (const { width, height } of [{ width: 390, height: 844 }, { width: 402, heig
     ]);
   });
 }
+
+test('invalidates campus review on a directory switch and keeps a pending result in its original campus', async ({ page }) => {
+  await page.setViewportSize({ width: 402, height: 874 });
+  const writes = [];
+  const reads = [];
+  const release = Promise.withResolvers();
+  let decided = false;
+  const teacher = {
+    id: 501, username: '測試老師', account: 'synthetic.teacher', status: 'active', branch_id: 2, branch_ids: [1, 2],
+  };
+  await page.route('**/api/v1/**', async route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (url.pathname.endsWith('/engagement/ranks-for')) return route.fulfill({ json: { ranks: [] } });
+    if (request.method() !== 'GET') {
+      writes.push([request.method(), url.pathname]);
+      await release.promise;
+      decided = true;
+      return route.fulfill({ json: { message: '已處理原分校申請' } });
+    }
+    if (url.pathname.endsWith('/branches')) {
+      return route.fulfill({ json: [{ id: 1, name: '內湖分校' }, { id: 2, name: '大安分校' }] });
+    }
+    if (url.pathname.endsWith('/teachers')) {
+      const branch = Number(url.searchParams.get('branch_id'));
+      reads.push(branch);
+      const pending = branch === 1 && decided ? [] : [branch];
+      return route.fulfill({ json: [{ ...teacher, pending_branch_ids: pending, approvable_branch_ids: pending }] });
+    }
+    return route.fulfill({ json: { data: [] } });
+  });
+  await page.goto('/pilot-mount.html?page=teachers&mode=switch-branch');
+  await page.getByRole('tab', { name: /待審核/ }).click();
+  const oldCampusAction = page.getByRole('button', { name: '拒絕加入內湖分校' });
+  const newCampusAction = page.getByRole('button', { name: '拒絕加入大安分校' });
+  const dialog = page.getByRole('alertdialog', { name: '拒絕加入分校' });
+  const changeCampus = id => page.evaluate(id => window.__setTeacherDirectoryBranch(id), id);
+  await oldCampusAction.click();
+  await expect(dialog).toBeVisible();
+  await changeCampus(2);
+  await expect(dialog).toHaveCount(0);
+  await expect(newCampusAction).toBeEnabled();
+  expect(writes).toEqual([]);
+
+  await changeCampus(1);
+  await oldCampusAction.click();
+  const submitted = page.waitForRequest(request => request.method() === 'POST' && request.url().endsWith('/profiles/501/campus-links/1/reject'));
+  try {
+    await dialog.getByRole('button', { name: '拒絕', exact: true }).click();
+    await submitted;
+    await changeCampus(2);
+    await expect(dialog).toHaveCount(0);
+    await expect(newCampusAction).toBeDisabled();
+  } finally {
+    release.resolve();
+  }
+  await expect(newCampusAction).toBeEnabled();
+  expect(writes).toEqual([['POST', '/api/v1/profiles/501/campus-links/1/reject']]);
+  expect(reads).toEqual([1, 2, 1, 2]);
+});
 
 test('keeps existing subject and level assignments through a directory outage', async ({ page }) => {
   await page.setViewportSize({ width: 402, height: 874 });
