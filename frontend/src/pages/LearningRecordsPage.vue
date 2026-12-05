@@ -290,87 +290,34 @@
         <div class="ts-tabs ts-tabs--ios" role="group" aria-label="課表檢視">
           <button
             type="button"
+            class="tw:min-h-11 tw:min-w-11"
             :class="{ active: scheduleView === 'today' }"
             :aria-pressed="scheduleView === 'today' ? 'true' : 'false'"
             @click="scheduleView = 'today'"
           >今日</button>
           <button
             type="button"
+            class="tw:min-h-11 tw:min-w-11"
             :class="{ active: scheduleView === 'week' }"
             :aria-pressed="scheduleView === 'week' ? 'true' : 'false'"
             @click="scheduleView = 'week'"
           >本週</button>
         </div>
-        <div class="ts-nav" v-if="scheduleView === 'week'">
-          <button type="button" class="icon-btn" aria-label="上一週" @click="weekOffset--">‹</button>
-          <span class="ts-week-label">{{ weekLabel }}</span>
-          <button type="button" class="icon-btn" aria-label="下一週" @click="weekOffset++">›</button>
-        </div>
       </div>
-
-      <!-- Today view -->
-      <div v-if="scheduleView === 'today'" class="ts-today">
+      <div v-if="teacherScheduleError" class="tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-2 tw:px-4 tw:py-3">
+        <p class="tw:text-tpl-caption tw:text-tpl-secondary" role="alert">課表載入失敗，請再試一次。</p>
+        <Button type="button" variant="outline" class="tw:min-h-11" @click="focusTeacherSchedule(); fetchTeacherClasses()">重新載入</Button>
+      </div>
+      <p v-if="teacherScheduleLoading" class="tw:px-4 tw:py-6 tw:text-center tw:text-tpl-caption tw:text-tpl-secondary" role="status">正在載入課表…</p>
+      <template v-else-if="teacherSchedule?.owner === ownerEpoch && scheduleView === 'today'">
         <div v-if="todayEvents.length === 0" class="tw:px-4 tw:py-6 tw:text-center tw:text-tpl-caption tw:text-tpl-secondary" role="status">今日無排課</div>
-        <div
-          v-for="ev in todayEvents"
-          :key="ev.key"
-          class="ts-event"
-          :class="{ 'ts-event-leave': ev.isLeave, 'ts-event-cancelled': ev.isCancelled }"
-        >
-          <div class="ts-time">{{ ev.timeRange }}</div>
-          <div class="ts-info">
-            <div class="ts-student">{{ ev.studentName }}</div>
-            <div class="ts-subject-row">
-              <span class="ts-subject">{{ ev.subjectName }}</span>
-              <span :class="['ts-status-chip', `status-${ev.formStatus}`]">{{ ev.formStatusLabel }}</span>
-            </div>
-          </div>
-          <button
-            type="button"
-            class="ts-fill-btn"
-            :disabled="(!ev.recordId && ev.fillLocked) || ev.isLeave || ev.isCancelled"
-            :title="(ev.isLeave || ev.isCancelled) ? ev.fillLockReason : (!ev.recordId && ev.fillLocked ? ev.fillLockReason : '')"
-            @click="openFromScheduleMaybe(ev)"
-          >{{ scheduleActionLabel(ev) }}</button>
-        </div>
-      </div>
-
-      <!-- Week view: summary when no items need filling -->
-      <div
-        v-if="scheduleView === 'week' && weekHasEvents && weekTotalMissingCount === 0"
-        class="ts-week-allclear"
-      >本週無待填評量</div>
-
-      <!-- Week view -->
-      <div v-if="scheduleView === 'week'" class="ts-week-scroll">
-      <div class="ts-week">
-        <div
-          v-for="day in weekDays"
-          :key="day.date"
-          :class="['ts-day', { today: day.isToday, 'has-events': day.events.length > 0 }]"
-        >
-          <div class="ts-day-header">
-            <span class="ts-day-name">{{ day.label }}<span v-if="day.missingCount > 0" class="ts-missing-pill">{{ day.missingCount }} 未填</span></span>
-            <span class="ts-day-date">{{ day.shortDate }}</span>
-          </div>
-          <div v-if="day.events.length === 0" class="ts-day-empty">—</div>
+        <div v-else class="ts-today" role="list" aria-label="今日課程">
           <div
-            v-for="ev in day.events"
+            v-for="ev in todayEvents"
             :key="ev.key"
-            role="button"
-            tabindex="0"
-            :aria-disabled="(ev.isLeave || ev.isCancelled) ? 'true' : 'false'"
-            :aria-label="`${ev.timeRange} ${ev.studentName} ${ev.subjectName}，${scheduleActionLabel(ev)}`"
-            class="ts-event ts-event-sm"
-            :class="{
-              locked: !ev.recordId && ev.fillLocked && !ev.isLeave && !ev.isCancelled,
-              substituted: ev.isSubstituted,
-              'ts-event-leave': ev.isLeave,
-              'ts-event-cancelled': ev.isCancelled,
-            }"
-            @click="openFromScheduleMaybe(ev)"
-            @keydown.enter.prevent="openFromScheduleMaybe(ev)"
-            @keydown.space.prevent="openFromScheduleMaybe(ev)"
+            role="listitem"
+            class="ts-event"
+            :class="{ 'ts-event-leave': ev.isLeave, 'ts-event-cancelled': ev.isCancelled }"
           >
             <div class="ts-time">{{ ev.timeRange }}</div>
             <div class="ts-info">
@@ -380,11 +327,42 @@
                 <span :class="['ts-status-chip', `status-${ev.formStatus}`]">{{ ev.formStatusLabel }}</span>
               </div>
             </div>
-            <span class="ts-fill-hint">{{ scheduleActionLabel(ev) }}</span>
+            <button
+              type="button"
+              class="ts-fill-btn tw:min-h-11 tw:min-w-11"
+              :disabled="(!ev.recordId && ev.fillLocked) || ev.isLeave || ev.isCancelled"
+              :title="(ev.isLeave || ev.isCancelled) ? ev.fillLockReason : (!ev.recordId && ev.fillLocked ? ev.fillLockReason : '')"
+              @click="openScheduleLesson(ev, $event)"
+            >{{ scheduleActionLabel(ev) }}</button>
+            <p v-if="scheduleOpenErrorKey === ev.key" role="alert" class="tw:text-tpl-caption tw:text-destructive">無法開啟這堂評量，請再試一次。</p>
           </div>
         </div>
-      </div>
-      </div>
+      </template>
+      <template v-else-if="teacherSchedule?.owner === ownerEpoch">
+        <div class="tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-2 tw:border-y tw:border-border tw:px-4 tw:py-2">
+          <Button type="button" variant="outline" class="tw:size-11 tw:p-0" aria-label="上一週" @click="weekOffset--"><ChevronLeft aria-hidden="true" /></Button>
+          <p class="ts-week-label tw:text-tpl-body tw:font-semibold tw:tabular-nums" aria-live="polite">{{ weekLabel }}</p>
+          <Button type="button" variant="outline" class="tw:size-11 tw:p-0" aria-label="下一週" @click="weekOffset++"><ChevronRight aria-hidden="true" /></Button>
+        </div>
+        <p v-if="weekHasEvents && weekTotalMissingCount === 0" class="tw:px-4 tw:py-2 tw:text-tpl-caption tw:text-tpl-secondary" role="status">本週無待填評量</p>
+        <div class="tw:grid tw:grid-cols-1 tw:md:grid-cols-2 tw:xl:grid-cols-7 tw:xl:divide-x tw:divide-border">
+          <section v-for="day in weekDays" :key="day.date" class="tw:min-w-0 tw:border-b tw:border-border" :aria-labelledby="`learning-schedule-${day.date}`">
+            <h4 :id="`learning-schedule-${day.date}`" class="tw:flex tw:flex-wrap tw:items-baseline tw:gap-x-2 tw:px-4 tw:pt-3 tw:pb-2 tw:text-tpl-body tw:font-semibold" :aria-current="day.isToday ? 'date' : undefined">
+              {{ day.label }}
+              <span class="tw:tabular-nums">{{ day.shortDate }}</span>
+              <span v-if="day.isToday" class="tw:text-tpl-caption tw:text-tpl-secondary">今日</span>
+              <span v-if="day.missingCount" class="tw:text-tpl-caption tw:text-tpl-secondary">{{ day.missingCount }} 未填</span>
+            </h4>
+            <p v-if="day.events.length === 0" class="tw:px-4 tw:pb-3 tw:text-tpl-caption tw:text-tpl-secondary">無排課</p>
+            <ul v-else role="list" class="tw:m-0 tw:list-none tw:p-0">
+              <LearningScheduleLesson
+                v-for="lesson in day.events" :key="lesson.key" :lesson="lesson" :action-label="scheduleActionLabel(lesson)"
+                :open-error="scheduleOpenErrorKey === lesson.key" compact @open="openScheduleLesson(lesson, $event)"
+              />
+            </ul>
+          </section>
+        </div>
+      </template>
     </div>
 
     <!-- ===== 一鍵補登 Modal ===== -->
@@ -1021,10 +999,10 @@
 
     <!-- ======== Modal Form ======== -->
     <div v-if="showModal" class="modal-overlay lr-modal-overlay">
-      <div class="modal lr-modal lr-modal--learning-form">
+      <div class="modal lr-modal lr-modal--learning-form" role="dialog" aria-modal="true" aria-labelledby="lr-learning-form-title" @keydown.tab="trapTab($event, $event.currentTarget)" @keydown.esc.stop="closeModal()">
         <!-- Modal Header -->
         <div class="lr-modal-header">
-          <h3>{{ isEditing ? (isReadOnly ? '檢視評量' : '編輯評量') : '新增學習評量' }}<span v-if="_activeRecordRef?.session_number" class="lr-modal-session-num">第{{ _activeRecordRef.session_number }}堂</span></h3>
+          <h3 id="lr-learning-form-title">{{ isEditing ? (isReadOnly ? '檢視評量' : '編輯評量') : '新增學習評量' }}<span v-if="_activeRecordRef?.session_number" class="lr-modal-session-num">第{{ _activeRecordRef.session_number }}堂</span></h3>
           <div class="lr-modal-header-actions">
             <button
               v-if="isReadOnly"
@@ -1037,7 +1015,9 @@
               <span class="material-symbols-outlined">download</span>
               <span class="lr-download-label">{{ downloadingPng ? '下載中…' : '下載圖檔' }}</span>
             </button>
-            <button type="button" class="lr-modal-close" @click="closeModal">&times;</button>
+            <Button ref="scheduleEditorClose" type="button" variant="ghost" class="lr-modal-close tw:size-11 tw:p-0" aria-label="關閉評量" @click="closeModal()">
+              <X aria-hidden="true" />
+            </Button>
           </div>
         </div>
 
@@ -1483,11 +1463,13 @@ import { trackedFetch as fetch } from '../lib/loadingBar';
 import { shallowRef, ref, onMounted, onBeforeUnmount, reactive, computed, watch, nextTick } from 'vue';
 import { safeHttpHref } from '../lib/safeHttpHref.js';
 import { deleteRecordConfirmText } from '../lib/learningRecordDeleteConfirm.js';
+import { trapTab } from '../lib/focusTrap.js';
 import { isDirectorRole as roleIsDirector } from '../lib/roleCapabilities.js';
 import { supabase } from '../supabase';
 import LearningRecordExportModal from '../components/learning-records/LearningRecordExportModal.vue';
+import LearningScheduleLesson from '../components/learning-records/LearningScheduleLesson.vue';
 import SearchableSelect from '../components/SearchableSelect.vue';
-import { RefreshCw, Search } from 'lucide-vue-next';
+import { ChevronLeft, ChevronRight, RefreshCw, Search, X } from 'lucide-vue-next';
 import { CollapsibleGroup, FilterChip, PageHeader, SectionCard, control } from '../components/ui/page';
 import { Button } from '../components/ui/button';
 import { Alert } from '../components/ui/alert';
@@ -1597,6 +1579,10 @@ const updateViewportMode = () => {
 const loadingAll = ref(false);
 const recordsLoadError = ref('');
 const showModal = ref(false);
+const scheduleEditorClose = shallowRef(null);
+const scheduleActionTrigger = shallowRef(null);
+const scheduleOpenErrorKey = ref(null);
+let scheduleOpenController = null;
 const isEditing = ref(false);
 // 從課表點選堂次開啟評量表時設為該 ClassSessionID（無 csId 則為 -1），用於阻擋 form watch 的 applyTeacherFormDefaults 覆蓋（Bug fix 2026-04-18）
 const _openedFromScheduleSession = ref(0);
@@ -1621,8 +1607,12 @@ const teacherChangeSubmitting = ref(false);
 const teacherList = ref([]);
 const studentList = ref([]);
 const courseList = ref([]);
-const teacherClassList = ref([]);  // teacher's own StudentClasses for schedule
-const sessionDatesByClassId = ref({});
+const teacherSchedule = shallowRef(null);
+const teacherScheduleLoading = ref(true);
+const teacherScheduleError = ref(false);
+let teacherScheduleRequest = 0;
+const teacherClassList = computed(() => teacherSchedule.value?.rows || []);
+const sessionDatesByClassId = computed(() => teacherSchedule.value?.byClass || {});
 /** Director: class-sessions keyed by student_class id (for form time binding). */
 const directorSessionsByClassId = ref({});
 /** Director 新增：時間已由課程／堂次帶入，與 ClassSessionID>0 一併鎖定。 */
@@ -2847,59 +2837,51 @@ const fetchSubjects = async () => {
 // ── Teacher: fetch own student-classes for schedule widget ──
 const fetchTeacherClasses = async () => {
   if (!isTeacher.value) return;
+  const branchId = props.branchId;
+  const owner = ownerEpoch.value;
+  const request = ++teacherScheduleRequest;
+  const isCurrent = () => owner === ownerEpoch.value && request === teacherScheduleRequest;
+  teacherScheduleLoading.value = teacherSchedule.value?.owner !== owner;
+  teacherScheduleError.value = false;
   try {
     const token = await getToken();
-    if (!token) return;
+    if (!isCurrent()) return;
+    if (!token) throw new Error('Teacher schedule requires a session');
     // Include inactive/closed classes as well. Teachers may still need to fill
     // recent learning records for sessions that were attended before closure.
-    const params = buildTeacherClassParams({ branchId: props.branchId, perPage: 200 });
+    const params = buildTeacherClassParams({ branchId, perPage: 200 });
     const res = await fetch(`/api/v1/student-classes?${params}`, {
       headers: { 'Authorization': `Bearer ${token}`, 'Accept': 'application/json' }
     });
-    if (res.ok) {
-      const json = await res.json();
-      const rows = json.data || json || [];
-      teacherClassList.value = rows;
-      await fetchTeacherSessionDates(rows);
-    }
-  } catch (e) { console.error('fetchTeacherClasses', e); }
-};
-
-const fetchTeacherSessionDates = async (rows = []) => {
-  if (!isTeacher.value) {
-    sessionDatesByClassId.value = {};
-    return;
-  }
-  try {
-    const token = await getToken();
-    if (!token) return;
-    const classIds = (rows || [])
+    if (!res.ok) throw new Error(`Teacher classes request failed (${res.status})`);
+    const json = await res.json();
+    if (!isCurrent()) return;
+    const rows = json.data || json || [];
+    const classIds = rows
       .map((c) => Number(c.id || c.ID || 0))
       .filter((id) => id > 0);
-    if (classIds.length === 0) {
-      sessionDatesByClassId.value = {};
-      return;
-    }
-
-    const now = new Date();
-    const rangeStart = new Date(now.getFullYear(), now.getMonth() - 2, 1);
-    const rangeEnd = new Date(now.getFullYear(), now.getMonth() + 2, 0);
-    const startStr = `${rangeStart.getFullYear()}-${String(rangeStart.getMonth() + 1).padStart(2, '0')}-01`;
-    const endStr = `${rangeEnd.getFullYear()}-${String(rangeEnd.getMonth() + 1).padStart(2, '0')}-${String(rangeEnd.getDate()).padStart(2, '0')}`;
-
-    const { byClass } = await fetchClassSessions({
-      token,
-      studentClassIds: classIds,
-      start: startStr,
-      end: endStr,
-      perPage: perfFlags.SESSION_MAX_PER_PAGE,
-    });
-
-    sessionDatesByClassId.value = byClass || {};
-  } catch (e) {
-    console.error('fetchTeacherSessionDates', e);
+    const byClass = classIds.length > 0 ? await getTeacherScheduleSessions(token, classIds) : {};
+    if (isCurrent()) teacherSchedule.value = { owner, rows, byClass };
+  } catch (error) {
+    if (!isCurrent()) return;
+    teacherScheduleError.value = true;
+    console.error('fetchTeacherClasses', error);
+  } finally {
+    if (isCurrent()) teacherScheduleLoading.value = false;
   }
 };
+
+async function getTeacherScheduleSessions(token, classIds) {
+  const now = new Date();
+  const rangeStart = new Date(now.getFullYear(), now.getMonth() - 2, 1);
+  const rangeEnd = new Date(now.getFullYear(), now.getMonth() + 2, 0);
+  const start = `${rangeStart.getFullYear()}-${String(rangeStart.getMonth() + 1).padStart(2, '0')}-01`;
+  const end = `${rangeEnd.getFullYear()}-${String(rangeEnd.getMonth() + 1).padStart(2, '0')}-${String(rangeEnd.getDate()).padStart(2, '0')}`;
+  const { byClass } = await fetchClassSessions({
+    token, studentClassIds: classIds, start, end, perPage: perfFlags.SESSION_MAX_PER_PAGE,
+  });
+  return byClass;
+}
 
 const fetchDirectorSessionsForCourses = async (courses) => {
   if (!isDirectorRole.value || !props.branchId) {
@@ -3168,8 +3150,10 @@ const buildEvents = (targetDates) => {
 
       events.push({
         key: eventKey,
+        owner: teacherSchedule.value?.owner,
         classSessionId: csId || null,
         classId,
+        branchId: rawSession.branchId ?? props.branchId,
         studentId: sc.student_id || sc.StudentID,
         studentName,
         subject: sc.subject || sc.Subject || '?',
@@ -3346,19 +3330,7 @@ const syncFormTimesFromCourseSchedule = () => {
   }
 };
 
-const openFromSchedule = async (ev) => {
-  if (ev.recordId) {
-    let existing = records.value.find((r) => Number(r.id) === Number(ev.recordId));
-    if (!existing) {
-      // 記錄存在於伺服器但不在本地清單（90 天視窗外）→ 重新拉取後重試
-      await fetchRecords();
-      existing = records.value.find((r) => Number(r.id) === Number(ev.recordId));
-    }
-    if (existing) {
-      openRecordAction(existing);
-      return;
-    }
-  }
+const openFromSchedule = (ev) => {
   _clearForm();
   forceReadOnly.value = false;
   Object.assign(form, {
@@ -3384,6 +3356,46 @@ const openFromSchedule = async (ev) => {
   }
 };
 
+async function openScheduleLesson(lesson, event) {
+  if (lesson.owner !== ownerEpoch.value) return;
+  const trigger = event.currentTarget;
+  scheduleOpenController?.abort();
+  const controller = new AbortController();
+  scheduleOpenController = controller;
+  scheduleOpenErrorKey.value = null;
+  const owner = ownerEpoch.value;
+  const context = contextEpoch.value;
+  const stillSelected = () => !controller.signal.aborted && owner === ownerEpoch.value
+    && context === contextEpoch.value && !showModal.value;
+
+  if (lesson.recordId) {
+    const record = await findTargetRecord(lesson.recordId, lesson, controller.signal, row =>
+      !Number(row.ClassSessionID || 0)
+        && Number(row.StudentClassID || row.student_class_id) === lesson.classId
+        && String(row.SessionDate || '').slice(0, 10) === lesson.date
+        && normalizeTime(row.StartTime) === lesson.startTime);
+    if (!stillSelected()) return;
+    if (!record) {
+      scheduleOpenErrorKey.value = lesson.key;
+      trigger?.focus({ preventScroll: true });
+      return;
+    }
+    openRecordAction(record);
+  } else {
+    if (!stillSelected()) return;
+    openFromScheduleMaybe(lesson);
+  }
+  if (!showModal.value) return;
+  scheduleActionTrigger.value = trigger;
+  await nextTick();
+  if (!controller.signal.aborted) scheduleEditorClose.value?.$el?.focus({ preventScroll: true });
+}
+
+watch([ownerEpoch, scheduleView, weekOffset, pageMode], () => {
+  scheduleOpenController?.abort();
+  scheduleOpenErrorKey.value = null;
+}, { flush: 'sync' });
+
 const openFromScheduleMaybe = (ev, handoff) => {
   if (ev?.isSubstituted) {
     alert('此堂已由代課老師處理');
@@ -3397,8 +3409,8 @@ const openFromScheduleMaybe = (ev, handoff) => {
     alert(ev.fillLockReason || '上課開始後開放填寫');
     return;
   }
-  if (ev?.recordId && handoff) {
-    void openTargetRecord(ev.recordId, handoff.target, handoff.signal);
+  if (ev?.recordId) {
+    if (handoff) void openTargetRecord(ev.recordId, handoff.target, handoff.signal);
     return;
   }
   openFromSchedule(ev);
@@ -3854,6 +3866,7 @@ const editRecord = (record) => {
 };
 
 const closeModal = ({ preserveDraft = true } = {}) => {
+  scheduleOpenController?.abort();
   contextEpoch.value += 1;
   if (_draftThrottleTimer.value) {
     clearTimeout(_draftThrottleTimer.value);
@@ -3869,6 +3882,12 @@ const closeModal = ({ preserveDraft = true } = {}) => {
   resetPreviousSummaryState();
   _openedFromScheduleSession.value = 0;
   if (isTeacher.value) refreshDraftList();
+  const returnFocus = scheduleActionTrigger.value;
+  scheduleActionTrigger.value = null;
+  if (returnFocus) nextTick(() => {
+    const target = returnFocus.isConnected ? returnFocus : document.querySelector('[data-guide="learning-teacher-schedule"]');
+    target?.focus({ preventScroll: true });
+  });
 };
 
 const downloadingPng = ref(false);
@@ -4498,9 +4517,9 @@ let markInitialRecordsLoaded;
 const initialRecordsReady = new Promise(resolve => { markInitialRecordsLoaded = resolve; });
 const targetRecordUnavailable = ref(false);
 
-const openTargetRecord = async (recordId, target, signal) => {
+const findTargetRecord = async (recordId, target, signal, matchesUnbound = () => false) => {
   const recordMatches = row => Number(row.id) === Number(recordId) && !row.VoidedAt
-    && (!target?.classSessionId || Number(row.ClassSessionID) === Number(target.classSessionId));
+    && (!target?.classSessionId || Number(row.ClassSessionID) === Number(target.classSessionId) || matchesUnbound(row));
   let record = records.value.find(recordMatches);
   if (!record && target?.classSessionId) {
     try {
@@ -4516,6 +4535,11 @@ const openTargetRecord = async (recordId, target, signal) => {
       // A stale or inaccessible existing assessment must never become a new one.
     }
   }
+  return signal.aborted ? undefined : record;
+};
+
+const openTargetRecord = async (recordId, target, signal) => {
+  const record = await findTargetRecord(recordId, target, signal);
   if (signal.aborted) return;
   if (record) openRecordAction(record);
   else if (target?.classSessionId) targetRecordUnavailable.value = true;
@@ -5010,6 +5034,8 @@ onMounted(async () => {
 });
 
 onBeforeUnmount(() => {
+  teacherScheduleRequest += 1;
+  scheduleOpenController?.abort();
   closeModal();
   window.removeEventListener('resize', updateViewportMode);
 });
@@ -5018,9 +5044,12 @@ watch(() => [props.userId, props.branchId, props.userRole], () => {
   showExportModal.value = false;
   ownerEpoch.value += 1;
   contextEpoch.value += 1;
+  teacherSchedule.value = null;
+  teacherScheduleError.value = false;
+  teacherScheduleLoading.value = isTeacher.value;
 }, { flush: 'sync' });
 
-watch(() => [props.userId, props.branchId], () => {
+watch(() => [props.userId, props.branchId, props.userRole], () => {
   closeModal();
   _clearForm();
   showDraftPanel.value = false;
@@ -5385,24 +5414,9 @@ watch([reviewTab, resolvedDefaultWindowStart], ([rt, win], [prt, pwin]) => {
 
 .ts-tabs button:focus-visible,
 .icon-btn:focus-visible,
-.ts-fill-btn:focus-visible,
-.ts-event[role="button"]:focus-visible {
+.ts-fill-btn:focus-visible {
   outline: 3px solid var(--ds-focus-ring);
   outline-offset: 2px;
-}
-
-.ts-nav {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-left: auto;
-}
-
-.ts-week-label {
-  font-size: 13px;
-  color: var(--text-light);
-  min-width: 110px;
-  text-align: center;
 }
 
 .icon-btn {
@@ -5563,121 +5577,6 @@ watch([reviewTab, resolvedDefaultWindowStart], ([rt, win], [prt, pwin]) => {
 }
 
 /* Week view */
-.ts-week-scroll {
-  width: 100%;
-}
-
-.ts-week {
-  display: grid;
-  grid-template-columns: repeat(7, 1fr);
-  gap: 6px;
-}
-
-.ts-week-allclear {
-  margin: 0 0 10px;
-  padding: 10px 14px;
-  background: var(--ds-success-wash);
-  color: var(--ds-success);
-  border: 1px solid var(--ds-success);
-  border-radius: 8px;
-  font-size: 13px;
-  font-weight: 600;
-  text-align: center;
-}
-
-.ts-day {
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  overflow: hidden;
-}
-
-.ts-day.today {
-  border-color: var(--primary);
-  box-shadow: 0 0 0 1px var(--primary);
-}
-
-.ts-day-header {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  padding: 6px 4px;
-  background: var(--ds-canvas);
-  font-size: 11px;
-}
-
-.ts-day.today .ts-day-header {
-  background: var(--primary);
-  color: var(--ds-canvas);
-}
-
-.ts-day-name {
-  font-weight: 700;
-  font-size: 12px;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.ts-missing-pill {
-  display: inline-flex;
-  align-items: center;
-  border-radius: 999px;
-  padding: 0 6px;
-  font-size: 10px;
-  line-height: 16px;
-  background: var(--ds-danger-wash);
-  color: var(--ds-danger);
-}
-
-.ts-day-date {
-  font-size: 11px;
-  opacity: 0.7;
-}
-
-.ts-day-empty {
-  text-align: center;
-  color: var(--ds-hairline);
-  padding: 8px;
-  font-size: 16px;
-}
-
-.ts-event-sm {
-  border-radius: 0;
-  border-left: none;
-  border-top: 1px solid rgba(0,0,0,0.05);
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 2px;
-  padding: 6px 8px;
-  background: var(--primary-bg);
-}
-
-.ts-event-sm.locked {
-  opacity: 0.72;
-}
-
-.ts-event-sm.substituted {
-  opacity: 0.6;
-  background: var(--ds-canvas-soft);
-}
-
-.ts-event-sm.ts-event-leave,
-.ts-event-sm.ts-event-cancelled {
-  opacity: 0.72;
-  background: var(--ds-canvas-soft);
-  cursor: not-allowed;
-}
-
-.ts-event-sm.ts-event-leave:hover,
-.ts-event-sm.ts-event-cancelled:hover {
-  background: var(--ds-canvas-soft);
-}
-
-.ts-event-sm.ts-event-leave .ts-fill-hint,
-.ts-event-sm.ts-event-cancelled .ts-fill-hint {
-  color: var(--ds-ink-mute);
-  font-weight: 500;
-}
 
 .ts-event.ts-event-leave,
 .ts-event.ts-event-cancelled {
@@ -5694,26 +5593,6 @@ watch([reviewTab, resolvedDefaultWindowStart], ([rt, win], [prt, pwin]) => {
 .ts-event.ts-event-leave .ts-fill-btn:hover,
 .ts-event.ts-event-cancelled .ts-fill-btn:hover {
   background: var(--ds-canvas-soft);
-}
-
-.ts-event-sm .ts-time {
-  font-size: 12px;
-  min-width: unset;
-}
-
-.ts-event-sm .ts-student {
-  font-size: 12px;
-}
-
-.ts-event-sm .ts-subject {
-  font-size: 11px;
-}
-
-.ts-fill-hint {
-  font-size: 10px;
-  color: var(--ds-primary-text);
-  font-weight: 600;
-  margin-top: 2px;
 }
 
 /* ── Table ── */
@@ -7261,16 +7140,6 @@ tr.lr-row-unread { background: var(--ds-warning-wash); }
 }
 
 /* ── Responsive: Tablet ── */
-@media (max-width: 900px) {
-  .ts-week-scroll {
-    overflow-x: auto;
-    -webkit-overflow-scrolling: touch;
-  }
-  .ts-week {
-    grid-template-columns: repeat(7, minmax(86px, 1fr));
-    min-width: 602px;
-  }
-}
 
 @media (max-width: 768px) {
   .lr-empty-state {
@@ -7289,9 +7158,6 @@ tr.lr-row-unread { background: var(--ds-warning-wash); }
     max-height: 100vh;
     max-height: 100dvh;
     border-radius: 0;
-  }
-  .ts-week {
-    grid-template-columns: repeat(4, 1fr);
   }
   :deep(.form-group input),
   :deep(.form-group select),
@@ -7323,70 +7189,6 @@ tr.lr-row-unread { background: var(--ds-warning-wash); }
   /* Teacher schedule on mobile */
   .teacher-schedule {
     padding: 12px;
-  }
-
-  .ts-week {
-    grid-template-columns: 1fr;
-    gap: 10px;
-  }
-
-  .ts-day {
-    border-radius: 8px;
-  }
-
-  .ts-day-header {
-    flex-direction: row;
-    justify-content: flex-start;
-    gap: 10px;
-    padding: 8px 12px;
-  }
-
-  .ts-day-name {
-    font-size: 14px;
-  }
-
-  .ts-day-date {
-    font-size: 13px;
-    opacity: 1;
-    color: var(--text-light);
-  }
-
-  .ts-day-empty {
-    padding: 8px 12px;
-    text-align: left;
-    font-size: 13px;
-    color: var(--text-light);
-  }
-
-  .ts-event-sm {
-    flex-direction: row;
-    align-items: center;
-    padding: 8px 12px;
-    gap: 10px;
-    border-radius: 0;
-    border-top: none;
-    margin: 2px 0;
-  }
-
-  .ts-event-sm .ts-time {
-    font-size: 13px;
-    font-weight: 700;
-    min-width: 44px;
-  }
-
-  .ts-event-sm .ts-info {
-    flex: 1;
-  }
-
-  .ts-event-sm .ts-student {
-    font-size: 14px;
-  }
-
-  .ts-fill-hint {
-    font-size: 12px;
-    padding: 4px 10px;
-    border: 1px solid var(--primary);
-    border-radius: 4px;
   }
 
   /* Modal: full screen bottom sheet on mobile */
@@ -7588,18 +7390,6 @@ tr.lr-row-unread { background: var(--ds-warning-wash); }
     flex-direction: column;
     align-items: flex-start;
     gap: 8px;
-  }
-
-  .ts-nav {
-    margin-left: 0;
-    width: 100%;
-    justify-content: space-between;
-  }
-
-  .ts-week-label {
-    min-width: 0;
-    flex: 1;
-    text-align: center;
   }
 }
 
@@ -7848,9 +7638,6 @@ tr.lr-row-unread { background: var(--ds-warning-wash); }
   color: var(--ios-label);
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12), 0 0 0 0.5px rgba(0, 0, 0, 0.04);
 }
-.lr-page--teacher .ts-nav {
-  margin-left: auto;
-}
 .lr-page--teacher .icon-btn {
   border: none;
   background: var(--ios-surface-secondary);
@@ -7863,12 +7650,6 @@ tr.lr-row-unread { background: var(--ds-warning-wash); }
   font-size: 18px;
   color: var(--ios-accent);
   padding: 0;
-}
-.lr-page--teacher .ts-week-label {
-  font-family: var(--ios-font);
-  font-size: 14px;
-  font-weight: 500;
-  color: var(--ios-label);
 }
 
 /* Today events — iOS list rows */
@@ -7921,81 +7702,9 @@ tr.lr-row-unread { background: var(--ds-warning-wash); }
 .lr-page--teacher .ts-fill-btn:disabled {
   color: var(--ios-label-tertiary);
 }
-.lr-page--teacher .ts-fill-hint {
-  font-family: var(--ios-font);
-  font-size: 13px;
-  color: var(--ios-accent);
-  margin-left: auto;
-}
 
 
 /* Week view grid */
-.lr-page--teacher .ts-week {
-  gap: 0;
-}
-.lr-page--teacher .ts-day {
-  padding: 14px 18px;
-  border-right: 1px solid var(--ios-separator);
-}
-.lr-page--teacher .ts-day:last-child { border-right: none; }
-.lr-page--teacher .ts-day-header {
-  margin-bottom: 10px;
-}
-.lr-page--teacher .ts-day-name {
-  font-family: var(--ios-font);
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--ios-label-secondary);
-  text-transform: uppercase;
-  letter-spacing: 0.4px;
-}
-.lr-page--teacher .ts-day-date {
-  font-family: var(--ios-font);
-  font-size: 11px;
-  color: var(--ios-label-tertiary);
-}
-.lr-page--teacher .ts-day.today .ts-day-name {
-  color: var(--ios-accent);
-}
-.lr-page--teacher .ts-event-sm {
-  padding: 9px 10px;
-  border-radius: 10px;
-  background: var(--ios-surface-secondary);
-  border: none;
-  margin-bottom: 6px;
-  gap: 6px;
-  min-height: 0;
-}
-.lr-page--teacher .ts-event-sm:last-child { margin-bottom: 0; }
-.lr-page--teacher .ts-event-sm .ts-time {
-  font-size: 11px;
-  min-width: 0;
-}
-.lr-page--teacher .ts-event-sm .ts-student {
-  font-size: 14px;
-}
-.lr-page--teacher .ts-missing-pill {
-  font-size: 10px;
-  background: var(--ds-danger);
-  color: var(--ds-canvas);
-  padding: 1px 6px;
-  border-radius: 10px;
-  margin-left: 5px;
-  font-weight: 600;
-}
-.lr-page--teacher .ts-week-allclear {
-  padding: 20px 18px;
-  font-family: var(--ios-font);
-  font-size: 15px;
-  color: var(--ds-success);
-  font-weight: 500;
-  text-align: center;
-}
-.lr-page--teacher .ts-day-empty {
-  font-family: var(--ios-font);
-  font-size: 13px;
-  color: var(--ios-label-tertiary);
-}
 
 /* Status chips → iOS pills */
 .lr-page--teacher .ts-status-chip {
@@ -8228,7 +7937,5 @@ tr.lr-row-unread { background: var(--ds-warning-wash); }
 }
 @media (prefers-reduced-motion: reduce) {
   .lr-page:not(.lr-page--teacher) * { transition-duration: 0.01ms !important; }
-}
-@media (max-width: 680px) {
 }
 </style>

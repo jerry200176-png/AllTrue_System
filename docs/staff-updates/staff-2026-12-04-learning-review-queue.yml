@@ -11,9 +11,10 @@ updates:
       - category: improved
         text: 主任可直接點選「全部」查看評量，也可用加大的「未填」、「已填」與「批次操作」按鈕處理待審紀錄。
       - category: improved
-        text: 老師可在手機頁首跳到課表。點「篩選條件」整列可開合，日期欄位分開顯示。
+        text: 老師可在手機直向查看一週課表，點「填評量」開啟該堂。點「篩選條件」整列可開合。
       - category: improved
         text: 匯出評量圖時若載入失敗，可在同一個視窗保留日期並重試。
     source_refs:
       - "changelog:2026-12-04:learning-review-queue"
       - "changelog:2026-12-05:learning-advanced-filters"
+      - "changelog:2026-12-05:learning-schedule-week"

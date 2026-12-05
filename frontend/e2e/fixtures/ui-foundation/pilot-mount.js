@@ -124,7 +124,16 @@ createApp({
       return () => h(PageComponent, { branchId: 1 });
     }
     if (page === 'learning') {
-      return () => h(PageComponent, { branchId: 1, userRole: role, userId: 9001 });
+      const branchId = ref(1);
+      const learning = () => h(PageComponent, { branchId: branchId.value, userRole: role, userId: 9001 });
+      if (mode === 'switch-branch') {
+        return () => [
+          h('button', { onClick: () => { branchId.value = 1; } }, '切換至分校一'),
+          h('button', { onClick: () => { branchId.value = 2; } }, '切換至分校二'),
+          learning(),
+        ];
+      }
+      return learning;
     }
     if (page === 'course') {
       return () => h(PageComponent, {

@@ -2,6 +2,7 @@
 import { test, expect } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { readFile } from 'node:fs/promises';
+import { mockLearningSchedule, scheduleDates, scheduleStudent, scheduleSubject } from './fixtures/learningSchedule.js';
 
 const viewports = [
   { name: '390', width: 390, height: 844 },
@@ -180,6 +181,189 @@ for (const { role, width, height } of [
   });
 }
 
+for (const viewport of [{ width: 390, height: 844 }, { width: 402, height: 874 }]) {
+  test(`teacher opens the correct lesson from both schedule views @${viewport.width}`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
+    await openLearningPilot(page, viewport, 'teacher', mockLearningSchedule);
+    const schedule = page.locator('[data-guide="learning-teacher-schedule"]');
+    const entry = page.getByRole('button', { name: '從課表填寫' });
+    await entry.click();
+    await expect(schedule).toBeFocused();
+    const lesson = schedule.getByRole('listitem').filter({ hasText: '09:00' });
+    const fill = lesson.getByRole('button', { name: /填評量/ });
+    await expect(lesson.getByText(scheduleStudent)).toBeVisible();
+
+    const editor = page.getByRole('dialog', { name: '新增學習評量' });
+    for (const view of ['今日', '本週']) {
+      await schedule.getByRole('button', { name: view, exact: true }).click();
+      await expect(fill).toBeVisible();
+      await fill.focus();
+      await page.keyboard.press('Enter');
+      await expect(editor).toBeVisible();
+      await expect(editor.locator('.lr-readonly-field').filter({ hasText: scheduleDates.today })).toBeVisible();
+      await expect(editor.locator('.lr-readonly-field').filter({ hasText: scheduleSubject })).toBeVisible();
+      const close = editor.getByRole('button', { name: '關閉評量' });
+      await expect(close).toBeFocused();
+      await page.keyboard.press('Shift+Tab');
+      expect(await editor.evaluate(el => el.contains(document.activeElement))).toBe(true);
+      if (view === '本週') await page.keyboard.press('Escape');
+      else await close.click();
+      await expect(editor).toBeHidden();
+      await expect(fill).toBeFocused();
+    }
+
+    await expect(lesson.getByText(scheduleSubject)).toHaveCSS('font-size', '17px');
+    const leave = schedule.getByRole('listitem').filter({ hasText: '13:00' });
+    await expect(leave.getByText('請假(待審)')).toBeVisible();
+    await expect(leave.getByText('請假申請審核中，暫不需填寫評量')).toBeVisible();
+    await expect(leave.getByRole('button')).toHaveCount(0);
+
+    const sunday = schedule.getByRole('heading', { name: /週日.*12\/6/ });
+    await expect(sunday).toBeVisible();
+    const future = schedule.getByRole('listitem').filter({ hasText: '15:00' });
+    await expect(future.getByText('上課開始後開放填寫')).toBeVisible();
+    await expect(future.getByRole('button')).toHaveCount(0);
+    await schedule.getByRole('button', { name: '下一週' }).click();
+    await expect(schedule.locator('.ts-week-label')).toHaveText('12/7 — 12/13');
+    await schedule.getByRole('button', { name: '上一週' }).click();
+    await expect(sunday).toBeVisible();
+    expect(await schedule.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    const { violations } = await new AxeBuilder({ page }).include('[data-guide="learning-teacher-schedule"]')
+      .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
+    expect(violations.map(({ id, nodes }) => ({ id, targets: nodes.map(node => node.target) }))).toEqual([]);
+  });
+}
+
+test('a delayed assessment lookup cannot replace the lesson selected later', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  let finishOldLookup;
+  const oldLookup = new Promise(resolve => { finishOldLookup = resolve; });
+  let confirmOldLookupFinished;
+  const oldLookupFinished = new Promise(resolve => { confirmOldLookupFinished = resolve; });
+  let reads = 0;
+  await openLearningPilot(page, { width: 402, height: 874 }, 'teacher', async page => {
+    await mockLearningSchedule(page);
+    await page.route('**/api/v1/class-sessions?**', route => route.fulfill({ json: { data: [
+      { id: 901, student_class_id: 201, student_id: 401, session_date: scheduleDates.today, start_time: '09:00',
+        end_time: '10:00', status: 'attended', learning_record_status: 'changes_requested', learning_record_id: 1201 },
+      { id: 902, student_class_id: 201, student_id: 401, session_date: scheduleDates.today, start_time: '13:00',
+        end_time: '14:00', status: 'attended', learning_record_status: 'missing' },
+    ], last_page: 1 } }));
+    await page.route('**/api/v1/learning-records?**', async route => {
+      const params = new URL(route.request().url()).searchParams;
+      if (params.get('for_conflict_lookup') !== '1') return route.fallback();
+      expect(params.get('class_session_id')).toBe('901');
+      const attempt = ++reads;
+      if (attempt === 1) {
+        await oldLookup;
+        await route.fulfill({ status: 500, json: {} }).catch(() => {});
+        confirmOldLookupFinished();
+        return;
+      }
+      if (attempt === 2) return route.fulfill({ status: 500, json: {} });
+      return route.fulfill({ json: { data: [{
+        id: 1201, ClassSessionID: 901, StudentClassID: 201, StudentID: 401, TeacherID: 9001, Subject: scheduleSubject,
+        SessionDate: scheduleDates.today, StartTime: '09:00', EndTime: '10:00',
+        Progress: '先前已填的九點進度', Status: 'changes_requested',
+      }] } });
+    });
+  });
+  const schedule = page.locator('[data-guide="learning-teacher-schedule"]');
+  const first = schedule.getByRole('listitem').filter({ hasText: '09:00' });
+  const edit = first.getByRole('button', { name: /編輯評量/ });
+  const later = schedule.getByRole('listitem').filter({ hasText: '13:00' }).getByRole('button', { name: /填評量/ });
+  await edit.click();
+  await expect.poll(() => reads).toBe(1);
+  await later.click();
+  const editor = page.getByRole('dialog', { name: '新增學習評量' });
+  await expect(editor.locator('.lr-readonly-time[title="13:00"]')).toBeVisible();
+  finishOldLookup();
+  await oldLookupFinished;
+  await expect(editor.locator('.lr-readonly-time[title="13:00"]')).toBeVisible();
+  await editor.getByRole('button', { name: '關閉評量' }).click();
+  await expect(later).toBeFocused();
+  await expect(first.getByRole('alert')).toHaveCount(0);
+
+  await edit.click();
+  await expect(first.getByRole('alert')).toContainText('無法開啟這堂評量');
+  await expect(edit).toBeFocused();
+  await expect(editor).toHaveCount(0);
+  await edit.click();
+  const existing = page.getByRole('dialog', { name: '編輯評量' });
+  await expect(existing.getByPlaceholder('紀錄本次上課內容...')).toHaveValue('先前已填的九點進度');
+  await expect(first.getByRole('alert')).toHaveCount(0);
+});
+
+test('switching branches hides old lessons and ignores late schedule responses', async ({ page }) => {
+  let releaseClasses;
+  const delayedClasses = new Promise(resolve => { releaseClasses = resolve; });
+  let releaseSessions;
+  const delayedSessions = new Promise(resolve => { releaseSessions = resolve; });
+  let branchTwoSessionReads = 0;
+  const courses = {
+    1: { id: 201, student_id: 401, student_name: '分校一學生', subject: '分校一數學' },
+    2: { id: 202, student_id: 402, student_name: '分校二學生', subject: '分校二英文' },
+  };
+  await openLearningPilot(page, { width: 402, height: 874 }, 'teacher', async page => {
+    await page.clock.setFixedTime(new Date(2026, 11, 2, 18));
+    await page.route('**/api/v1/student-classes?**', async route => {
+      const branch = new URL(route.request().url()).searchParams.get('branch_id');
+      if (branch === '2') await delayedClasses;
+      await route.fulfill({ json: { data: courses[branch] ? [courses[branch]] : [] } });
+    });
+    await page.route('**/api/v1/class-sessions?**', async route => {
+      const classId = new URL(route.request().url()).searchParams.get('student_class_ids');
+      if (classId !== '201' && classId !== '202') return route.fallback();
+      const branch = classId === '202' ? 2 : 1;
+      if (branch === 2) {
+        branchTwoSessionReads += 1;
+        if (branchTwoSessionReads === 1) await delayedSessions;
+        if (branchTwoSessionReads === 2) return route.fulfill({ status: 503, json: {} });
+      }
+      await route.fulfill({ json: { data: [{
+        id: 900 + branch, student_class_id: courses[branch].id, student_id: courses[branch].student_id,
+        branch_id: branch, teacher_id: 9001, session_date: scheduleDates.today,
+        start_time: branch === 1 ? '09:00' : '13:00', end_time: branch === 1 ? '10:00' : '14:00',
+        status: 'attended', learning_record_status: 'missing',
+      }], last_page: 1 } });
+    });
+  }, 'switch-branch');
+
+  const schedule = page.locator('[data-guide="learning-teacher-schedule"]');
+  const branchOne = page.getByRole('button', { name: '切換至分校一' });
+  const branchTwo = page.getByRole('button', { name: '切換至分校二' });
+  const firstLesson = schedule.getByRole('listitem').filter({ hasText: courses[1].student_name });
+  const secondLesson = schedule.getByRole('listitem').filter({ hasText: courses[2].student_name });
+  await expect(firstLesson).toBeVisible();
+  await branchTwo.click();
+  await expect(firstLesson).toHaveCount(0);
+  await expect(schedule.getByRole('status')).toHaveText('正在載入課表…');
+  releaseClasses();
+  await expect.poll(() => branchTwoSessionReads).toBe(1);
+  await expect(secondLesson).toHaveCount(0);
+  await branchOne.click();
+  await expect(firstLesson).toBeVisible();
+
+  const lateResponse = page.waitForResponse(response => new URL(response.url()).searchParams.get('student_class_ids') === '202');
+  releaseSessions();
+  await (await lateResponse).finished();
+  await firstLesson.getByRole('button', { name: /填評量/ }).click();
+  const editor = page.getByRole('dialog', { name: '新增學習評量' });
+  await expect(editor.locator('.lr-readonly-time[title="09:00"]')).toBeVisible();
+  await editor.getByRole('button', { name: '關閉評量' }).click();
+  await expect(secondLesson).toHaveCount(0);
+
+  await branchTwo.click();
+  await expect(schedule.getByRole('alert')).toContainText('課表載入失敗');
+  await expect(firstLesson).toHaveCount(0);
+  await schedule.getByRole('button', { name: '重新載入' }).click();
+  await expect(schedule).toBeFocused();
+  await secondLesson.getByRole('button', { name: /填評量/ }).click();
+  await expect(editor.locator('.lr-readonly-time[title="13:00"]')).toBeVisible();
+  await expect(firstLesson).toHaveCount(0);
+});
+
 // in-app #523 / GitHub #5114: real page, local synthetic API only.
 for (const viewport of viewports) {
   test(`approval rollback preserves editor inputs @${viewport.name}`, async ({ page }) => {
@@ -224,7 +408,7 @@ for (const viewport of viewports) {
   });
 }
 
-async function openLearningPilot(page, viewport, role = 'director') {
+async function openLearningPilot(page, viewport, role = 'director', setup = async () => {}, mode = 'polish') {
   await page.setViewportSize({ width: viewport.width, height: viewport.height });
   await page.route('**/api/v1/**', async (route) => {
     const request = route.request();
@@ -258,7 +442,8 @@ async function openLearningPilot(page, viewport, role = 'director') {
     }
     return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data: [] }) });
   });
-  await page.goto(`/pilot-mount.html?page=learning&mode=polish&role=${role}`);
+  await setup(page);
+  await page.goto(`/pilot-mount.html?page=learning&mode=${mode}&role=${role}`);
   await expect(page.locator('html')).toHaveAttribute('data-pilot-ready', '1');
 }
 

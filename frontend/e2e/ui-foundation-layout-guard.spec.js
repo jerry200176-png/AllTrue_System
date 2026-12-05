@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { CLASSMATES, DAY_LABELS, TODAY, mockStudyWeekApi } from './fixtures/ui-foundation/study-week-data.js';
 import { installApiMocks } from './fixtures/ui-foundation/apiMocks.js';
+import { mockLearningSchedule, scheduleStudent, scheduleSubject } from './fixtures/learningSchedule.js';
 
 // Fixture-only: mounts pilot-mount.html on the fake-data Vite server, which the live site lacks.
 // UI Smoke (SMOKE_BASE_URL set) must skip it; the UI-foundation jobs run it.
@@ -559,6 +560,28 @@ const CURRICULUM_TEMPLATES = [
 ];
 
 const PAGES = [
+  {
+    key: 'learning-teacher-schedule',
+    url: '/pilot-mount.html?page=learning&role=teacher',
+    names: [scheduleStudent],
+    rows: [],
+    touch: ['[data-guide="learning-teacher-schedule"] button'],
+    mock: async page => {
+      await installApiMocks(page, 'normal', 'learning');
+      await mockLearningSchedule(page);
+    },
+    setup: async page => {
+      const schedule = page.locator('[data-guide="learning-teacher-schedule"]');
+      await schedule.getByRole('button', { name: '本週', exact: true }).click();
+      await expect(schedule.getByRole('heading', { level: 4 })).toHaveCount(7);
+      const size = await page.locator('html').getAttribute('data-text-size');
+      const caption = { standard: '15px', medium: '16px', large: '17px' }[size];
+      const subject = schedule.getByText(scheduleSubject, { exact: true }).first();
+      await expect(subject).toHaveCSS('font-size', caption);
+      expect(await subject.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+      expect(await schedule.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    },
+  },
   ...['director', 'teacher'].map(role => ({
     key: `learning-advanced-filters-${role}`,
     url: `/pilot-mount.html?page=learning&role=${role}`,
