@@ -4,7 +4,7 @@
       v-for="tab in tabs"
       :key="tab.page"
       type="button"
-      class="hub-tab"
+      class="hub-tab tw:text-tpl-caption tw:min-[769px]:text-sm"
       :class="{ active: tab.page === active }"
       :aria-current="tab.page === active ? 'page' : undefined"
       @click="$emit('select', tab.page)"
@@ -40,20 +40,31 @@ function onKey(event) {
 
 <style scoped>
 .hub-tabs {
-  display: flex; gap: 4px; margin: 0 0 14px; padding: 0 0 0;
+  display: flex; flex-wrap: wrap; gap: 4px; margin: 0 0 14px;
   border-bottom: 1px solid var(--ds-hairline);
-  overflow-x: auto; scrollbar-width: thin;
 }
 .hub-tab {
   display: inline-flex; align-items: center; gap: 6px; flex: 0 0 auto;
+  min-width: 0; max-width: 100%;
   min-height: 44px; padding: 8px 14px; border: 0; border-bottom: 3px solid transparent;
-  background: transparent; color: var(--ds-ink-secondary); font-size: 14px; font-weight: 600; cursor: pointer;
+  background: transparent; color: var(--ds-ink-secondary); font-weight: 600; cursor: pointer;
 }
+.hub-tab > span:first-child { min-width: 0; overflow-wrap: anywhere; }
 .hub-tab:hover { color: var(--ds-ink); }
 .hub-tab:focus-visible { outline: 2px solid var(--ds-primary); outline-offset: -2px; border-radius: 6px; }
 .hub-tab.active { color: var(--ds-ink); border-bottom-color: var(--ds-primary); }
 .hub-tab-badge {
+  flex: 0 0 auto;
   min-width: 18px; padding: 0 5px; border-radius: 999px; background: var(--ds-primary); color: var(--ds-on-primary);
   font-size: 11px; line-height: 18px; text-align: center;
+}
+
+@media (max-width: 768px) {
+  .hub-tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .hub-tab {
+    justify-content: space-between; padding-inline: 8px; border-radius: var(--ds-radius-md) var(--ds-radius-md) 0 0;
+    text-align: start; white-space: normal;
+  }
+  .hub-tab.active { background: var(--ds-primary-wash); }
 }
 </style>
