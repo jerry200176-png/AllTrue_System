@@ -20,7 +20,7 @@ export function shouldApplyLearningRecordsDefaultWindow({
       'pending',
       'changes_requested',
     ].includes(String(teacherFilterTab || ''))
-      && !['unfilled', 'changes_requested'].includes(String(teacherPriorityFilter || ''));
+      && !['unfilled', 'changes_requested', 'overdue'].includes(String(teacherPriorityFilter || ''));
   }
 
   return !['pending', 'changes_requested'].includes(String(reviewTab || ''));

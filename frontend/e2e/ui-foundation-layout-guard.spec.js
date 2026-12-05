@@ -426,9 +426,12 @@ const COURSE_MGMT_EDIT_DIALOG = {
     await trigger.scrollIntoViewIfNeeded();
     await trigger.click();
     await page.getByRole('menuitem', { name: '編輯' }).first().click();
-    await expect(page.locator('[data-testid="course-edit-dialog"]')).toBeVisible();
+    const dialog = page.getByTestId('course-edit-dialog');
+    await expect(dialog).toBeVisible();
     await expect(page.locator('[data-testid="course-editability-panel"]')).toBeVisible();
-    await page.waitForTimeout(400); // open animation
+    await dialog.evaluate(async el => {
+      await Promise.allSettled(el.getAnimations().map(animation => animation.finished));
+    });
   },
   extra: {
     run: () => {

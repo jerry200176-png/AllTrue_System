@@ -55,7 +55,7 @@ function recordsPayload() {
   };
 }
 
-async function openLearning(page, viewport, role = 'teacher', mode = 'normal') {
+async function openLearning(page, viewport, role = 'teacher', mode = 'normal', records = recordsPayload()) {
   await page.setViewportSize({ width: viewport.width, height: viewport.height });
   await page.route('**/api/v1/**', async (route) => {
     const request = route.request();
@@ -71,7 +71,7 @@ async function openLearning(page, viewport, role = 'teacher', mode = 'normal') {
       if (mode === 'empty') {
         return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data: [], total: 0, current_page: 1, last_page: 1 }) });
       }
-      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(recordsPayload()) });
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(records) });
     }
     return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data: [] }) });
   });
@@ -132,6 +132,91 @@ test('director can turn the read-only preview on and off', async ({ page }) => {
   await expect(page.getByRole('button', { name: '收合完整評量', exact: true })).toBeVisible();
   await toggle.click();
   await expect(page.getByText('內容預覽', { exact: true })).toHaveCount(0);
+});
+
+for (const viewport of [{ width: 390, height: 844 }, { width: 402, height: 874 }]) {
+  test(`learning preview follows the large text size in portrait @${viewport.width}`, async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
+    await openLearning(page, viewport, 'teacher');
+    const toggle = page.getByRole('button', { name: '顯示完整評量', exact: true });
+    const height = await toggle.evaluate(el => el.offsetHeight);
+    expect(height).toBeGreaterThanOrEqual(44);
+    await toggle.press('Enter');
+    const preview = page.getByRole('article', { name: '評量內容預覽' }).first();
+    const value = preview.getByText('完成閱讀理解練習。');
+    await expect(preview.getByText('授課進度', { exact: true })).toHaveCSS('font-size', '17px');
+    await expect(value).toHaveCSS('font-size', '19px');
+    expect(await preview.evaluate(el => {
+      const bounds = el.getBoundingClientRect();
+      return el.scrollWidth <= el.clientWidth + 1 && bounds.left >= 0 && bounds.right <= window.innerWidth + 1;
+    })).toBe(true);
+    await expect(page.getByRole('button', { name: '收合完整評量', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  });
+}
+
+for (const viewport of [{ role: 'teacher', width: 390, height: 844 }, { role: 'director', width: 402, height: 874 }]) {
+  test(`assessment card controls stay reachable for ${viewport.role} on a phone`, async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
+    const name = 'SyntheticStudentNameWithoutSpaces'.repeat(3);
+    const records = recordsPayload();
+    records.data = records.data.map(record => ({ ...record, student_name: name }));
+    await openLearning(page, viewport, viewport.role, 'normal', records);
+    const group = page.locator('.lr-card-student-group').first();
+    const student = group.getByRole('button', { name, exact: true });
+    const heading = group.locator('.lr-card-student-head');
+    expect(await heading.evaluate(el => {
+      const button = el.querySelector('button');
+      const range = document.createRange();
+      range.selectNodeContents(button);
+      const bounds = button.getBoundingClientRect();
+      const lines = Array.from(range.getClientRects());
+      return lines.length > 1
+        && lines.every(line => line.left >= bounds.left - 1 && line.right <= bounds.right + 1)
+        && el.querySelector('.lr-group-count').getBoundingClientRect().right <= window.innerWidth + 1
+        && document.documentElement.scrollWidth <= window.innerWidth + 1;
+    })).toBe(true);
+    const card = group.locator('.lr-record-card').first();
+    const cardActions = card.locator('.lr-record-card__actions').getByRole('button');
+    await expect(card.locator('.lr-record-card__student')).toHaveCSS('font-size', '19px');
+    expect(await cardActions.count()).toBeGreaterThan(0);
+    for (const button of [student, ...await cardActions.all()]) {
+      const box = await button.evaluate(el => ({
+        width: el.offsetWidth,
+        height: el.offsetHeight,
+        right: el.getBoundingClientRect().right,
+      }));
+      expect(box.width).toBeGreaterThanOrEqual(44);
+      expect(box.height).toBeGreaterThanOrEqual(44);
+      expect(box.right).toBeLessThanOrEqual(viewport.width + 1);
+      await expect(button).toHaveCSS('font-size', '17px');
+    }
+    if (viewport.role === 'director') {
+      await page.getByRole('button', { name: '批次操作', exact: true }).click();
+      const selection = card.locator('.lr-record-card__selection');
+      const size = await selection.evaluate(el => ({ width: el.offsetWidth, height: el.offsetHeight }));
+      expect(size.width).toBeGreaterThanOrEqual(44);
+      expect(size.height).toBeGreaterThanOrEqual(44);
+      await selection.click({ position: { x: 2, y: 2 } });
+      await expect(selection.getByRole('checkbox')).toBeChecked();
+      await expect(page.getByRole('dialog', { name: /評量/ })).toHaveCount(0);
+    }
+  });
+}
+
+test('long parent messages wrap and keep the reply action reachable on iPhone 17e', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
+  const records = recordsPayload();
+  const english = 'FollowUp'.repeat(9);
+  records.data[1].parent_feedback = { content: `請老師回覆\n${english}`, updated_at: '2026-12-02T04:00:00Z' };
+  await openLearning(page, { width: 390, height: 844 }, 'teacher', 'normal', records);
+  await page.getByRole('button', { name: /預覽.*家長留言/ }).click();
+  const inline = page.locator('.lr-feedback-inline-preview');
+  await expect(inline.getByText(english, { exact: false })).toHaveCSS('font-size', '19px');
+  expect(await inline.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  const reply = inline.getByRole('button', { name: '回覆家長', exact: true });
+  expect(await reply.evaluate(el => el.offsetHeight)).toBeGreaterThanOrEqual(44);
+  await reply.click();
+  await expect(page.getByPlaceholder('例如：謝謝家長的留言，我們這週會加強單字默寫，下次小考再觀察。')).toBeVisible();
 });
 
 test('learning records distinguish API error from empty data', async ({ page }) => {
