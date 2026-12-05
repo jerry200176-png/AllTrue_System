@@ -165,7 +165,9 @@ async function closeForm() {
   const trigger = formTrigger;
   formTrigger = null;
   await nextTick();
-  (trigger?.isConnected ? trigger : newButton.value?.$el)?.focus();
+  const target = trigger?.isConnected ? trigger : newButton.value?.$el;
+  target?.focus({ preventScroll: true });
+  target?.scrollIntoView?.({ block: 'center' });
 }
 
 function clearStudent() { searchSeq++; form.studentId = ''; form.studentName = ''; studentHits.value = []; } // searchSeq++: drop a search still in flight

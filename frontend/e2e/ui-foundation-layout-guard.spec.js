@@ -1413,6 +1413,32 @@ const PAGES = [
       await page.route('**/api/v1/**', (r) => json(r, new URL(r.request().url()).pathname === '/api/v1/bindings/metrics' ? data : { data: [] }));
     },
   },
+  {
+    key: 'announcements',
+    url: '/pilot-mount.html?page=announcements&role=director',
+    names: ['開課通知', '家長說明會'],
+    allNames: true,
+    rows: ['[data-testid="announcement-row"]'],
+    touch: ['[data-testid="announcements-page"] button'],
+    mock: async (page) => {
+      await page.route('**/api/v1/**', route => {
+        const endpoint = new URL(route.request().url()).pathname;
+        if (endpoint.endsWith('/announcements')) {
+          return json(route, { data: ['開課通知', '家長說明會'].map((title, index) => ({
+            id: index + 1, title, content: '請核對本週上課時間。', campus_id: 1,
+            campus_name: '內湖分校', student_id: 101, student_name: '歐陽子安', is_active: index === 0,
+          })) });
+        }
+        return json(route, { data: [] });
+      });
+    },
+    setup: async (page) => {
+      const main = page.getByRole('main');
+      await expect(main).toHaveCount(1);
+      await expect(main.getByRole('heading', { name: '公告', exact: true })).toBeVisible();
+      await expect(main.getByRole('button', { name: '新增公告', exact: true })).toBeVisible();
+    },
+  },
 ];
 
 test('exam grades dialog respects reduced motion in portrait @iphone-17e', async ({ page }) => {

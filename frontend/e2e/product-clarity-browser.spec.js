@@ -169,14 +169,40 @@ const announcements = Array.from({ length: 12 }, (_, index) => ({
 
 for (const [width, height] of [[375, 800], [390, 844], [402, 874], [1536, 784]]) {
   for (const size of ['standard', 'medium', 'large']) {
-    test(`editing an announcement keeps the form and its original row reachable @${width} ${size}`, async ({ page }) => {
+    test(`editing an announcement keeps the form and its original row reachable @${width} ${size}`, async ({ page, browserName }) => {
       await page.setViewportSize({ width, height });
-      await page.route('**/api/v1/announcements', route => route.fulfill({ json: { data: announcements } }));
-      await page.goto('/pilot-mount.html?page=announcements&role=director');
-      await page.evaluate(textSize => { document.documentElement.dataset.textSize = textSize; }, size);
+      await page.addInitScript(textSize => {
+        localStorage.setItem('alltrue_text_size', textSize);
+        sessionStorage.setItem('alltrue_brand_intro_seen_token', 'e2e-foundation-token');
+      }, size);
+      const writes = [];
+      await page.route('**/api/v1/**', route => {
+        const request = route.request();
+        const endpoint = new URL(request.url()).pathname;
+        if (request.method() !== 'GET') {
+          writes.push(request.method());
+          return route.fulfill({ status: 405, json: {} });
+        }
+        if (endpoint.endsWith('/me')) return route.fulfill({ json: { id: 9001, role: 'director', name: '合成主任', campuses: [1] } });
+        if (endpoint.endsWith('/branches') || endpoint.endsWith('/campuses')) return route.fulfill({ json: [{ id: 1, name: '內湖分校' }] });
+        if (endpoint.endsWith('/announcements')) return route.fulfill({ json: { data: announcements } });
+        return route.fulfill({ json: { data: [] } });
+      });
+      const inShell = width === 390 || width === 402;
+      await page.goto(inShell
+        ? '/pilot-mount.html?page=app&app_page=announcements'
+        : '/pilot-mount.html?page=announcements&role=director');
+      await expect(page.locator('html')).toHaveAttribute('data-text-size', size);
 
-      const rows = page.getByTestId('announcement-row');
+      const main = page.getByRole('main');
+      await expect(main).toHaveCount(1);
+      const titleHeading = main.getByRole('heading', { name: '公告', exact: true });
+      await expect(titleHeading).toBeVisible();
+      if (inShell) expect((await titleHeading.boundingBox()).x).toBe(16);
+      const rows = main.getByTestId('announcement-row');
       await expect(rows).toHaveCount(announcements.length);
+      const evidenceDir = process.env.UI_FOUNDATION_SHOT_DIR;
+      if (evidenceDir) await page.screenshot({ path: path.join(evidenceDir, 'announcements', `${browserName}-${width}-${size}.png`) });
       const row = rows.filter({ hasText: '合成公告第 12 則' });
       const edit = row.getByRole('button', { name: '編輯', exact: true });
       await edit.click();
@@ -207,6 +233,7 @@ for (const [width, height] of [[375, 800], [390, 844], [402, 874], [1536, 784]])
       await expect(editor).toBeHidden();
       await expect(edit).toBeFocused();
       await expect(edit).toBeInViewport();
+      expect(writes).toEqual([]);
     });
   }
 }

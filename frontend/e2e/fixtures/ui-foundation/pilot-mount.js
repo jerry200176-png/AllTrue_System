@@ -222,7 +222,7 @@ createApp({
       return () => h('main', [h(PageComponent, { branchId: 1, userRole: role })]);
     }
     if (page === 'announcements') {
-      return () => h(PageComponent, { userRole: role });
+      return () => h('main', [h(PageComponent, { userRole: role })]);
     }
     if (page === 'release-notes') {
       return () => h(PageComponent, { userRole: role });
