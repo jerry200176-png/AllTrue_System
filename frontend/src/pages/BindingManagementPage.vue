@@ -120,7 +120,7 @@
                 icon="link_off"
                 :label="`解除 ${row.student_name || ''} 的綁定`"
                 variant="danger"
-                :disabled="unbinding"
+                :disabled="isUnbindPending(row)"
                 @click="openUnbindDialog(row, $event)"
               />
             </td>
@@ -148,7 +148,7 @@
             shape="rect"
             variant="danger"
             icon="link_off"
-            :disabled="unbinding"
+            :disabled="isUnbindPending(row)"
             @click="openUnbindDialog(row, $event)"
           >解除此筆綁定</AtButton>
         </article>
@@ -196,6 +196,14 @@
     </AlertDialog>
   </div>
 </template>
+
+<script>
+import { reactive, shallowRef } from 'vue';
+
+// A quick return to the directory can remount it before a request settles.
+const pendingUnbindIds = reactive(new Set());
+const completedUnbind = shallowRef(null);
+</script>
 
 <script setup>
 import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue';
@@ -347,8 +355,11 @@ function changePage(p) {
 }
 
 /* ── 解除綁定 ── */
+function isUnbindPending(row) {
+  return unbinding.value || pendingUnbindIds.has(String(row.id));
+}
 function openUnbindDialog(row, event) {
-  if (loading.value || loadError.value || unbinding.value) return;
+  if (loading.value || loadError.value || isUnbindPending(row)) return;
   unbindTrigger.value = event.currentTarget;
   unbindTarget.value = { ...row, viewedCampusId: activeCampusId.value };
   unbindError.value = '';
@@ -364,26 +375,32 @@ function restoreUnbindFocus(event) {
 }
 async function confirmUnbind() {
   const target = unbindTarget.value;
-  if (!target || unbinding.value || target.viewedCampusId !== activeCampusId.value) return;
-  const sameCampus = () => bindingPageMounted && target.viewedCampusId === activeCampusId.value;
+  if (!target || isUnbindPending(target) || target.viewedCampusId !== activeCampusId.value) return;
+  const id = String(target.id);
+  pendingUnbindIds.add(id);
   unbinding.value = true;
   unbindError.value = '';
   try {
     await unbindBinding(target.id);
-    if (!sameCampus()) return;
     if (unbindTarget.value === target) unbindTarget.value = null;
-    list.value = list.value.filter((r) => r.id !== target.id);
-    // A pending list response can include the binding that was just removed.
-    if (loading.value || list.value.length === 0) void load();
-    void loadStats();
+    completedUnbind.value = { id, campusId: Number(target.campus_id) };
   } catch (e) {
-    if (sameCampus() && unbindTarget.value === target) {
+    if (bindingPageMounted && unbindTarget.value === target) {
       unbindError.value = e?.payload?.message || e?.message || '解除綁定失敗，請稍後再試';
     }
   } finally {
+    pendingUnbindIds.delete(id);
     unbinding.value = false;
   }
 }
+
+watch(completedUnbind, ({ id, campusId }) => {
+  if (activeCampusId.value !== null && activeCampusId.value !== campusId) return;
+  list.value = list.value.filter((row) => String(row.id) !== id);
+  // A pending list response can include the binding that was just removed.
+  if (loading.value || list.value.length === 0) void load();
+  void loadStats();
+}, { flush: 'sync' });
 
 watch(activeCampusId, () => {
   unbindTarget.value = null;

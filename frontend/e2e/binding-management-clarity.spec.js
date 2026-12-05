@@ -316,6 +316,69 @@ test('a campus switch invalidates an open unbind and isolates an in-flight resul
   expect(statsReads).toEqual([1, 2, 1, 2]);
 });
 
+for (const role of ['director', 'super_admin']) {
+  test(`one unbind stays pending and removes its row across directory changes for ${role}`, async ({ page }) => {
+    await page.setViewportSize({ width: 402, height: 874 });
+    const finishWrite = Promise.withResolvers();
+    const writes = [];
+    let removed = false;
+    let listReads = 0;
+    await page.route('**/api/v1/**', async route => {
+      const request = route.request();
+      const url = new URL(request.url());
+      if (request.method() === 'DELETE') {
+        writes.push(url.pathname);
+        await finishWrite.promise;
+        removed = true;
+        return route.fulfill({ json: { ok: true } });
+      }
+      if (request.method() !== 'GET') return route.fulfill({ status: 405, json: {} });
+      if (url.pathname.endsWith('/bindings/stats')) {
+        return route.fulfill({ json: { student_total: 2, bound_count: removed ? 1 : 2, unverified_bound_count: 0 } });
+      }
+      if (url.pathname.endsWith('/bindings')) {
+        listReads += 1;
+        const student = { id: 601, student_id: 51, student_name: '合成解除學生', campus_id: 1, campus_name: '內湖分校', status: 'verified' };
+        const otherStudent = { ...student, id: 603, student_id: 53, student_name: '合成保留學生' };
+        return route.fulfill({ json: { data: removed ? [otherStudent] : [student, otherStudent] } });
+      }
+      return route.fulfill({ json: [] });
+    });
+    await page.goto(`/binding-management-pilot-mount.html?mode=switch-branch&role=${role}`);
+    const cards = page.locator('.bmp-mobile-card');
+    const target = cards.filter({ hasText: '合成解除學生' });
+    const trigger = target.getByRole('button', { name: '解除此筆綁定' });
+    const dialog = page.getByRole('alertdialog', { name: '解除 LINE 綁定' });
+    await trigger.click();
+    const sent = page.waitForRequest(req => req.method() === 'DELETE');
+    try {
+      await dialog.getByRole('button', { name: '確認解除' }).click();
+      await sent;
+      if (role === 'director') {
+        await page.evaluate(() => window.__remountBindingDirectory());
+      } else {
+        await page.locator('#bmp-campus').evaluate(element => {
+          const select = /** @type {HTMLSelectElement} */ (element);
+          // Trigger the model update independently of the dialog's modal overlay.
+          select.value = '1';
+          select.dispatchEvent(new Event('change', { bubbles: true }));
+        });
+      }
+      await expect.poll(() => listReads).toBe(2);
+      await expect(dialog).toHaveCount(0);
+      await expect(trigger).toBeDisabled();
+      await trigger.dispatchEvent('click');
+      await expect(dialog).toHaveCount(0);
+    } finally {
+      finishWrite.resolve();
+    }
+    await expect(target).toHaveCount(0);
+    await expect(cards.filter({ hasText: '合成保留學生' })).toBeVisible();
+    await expect(page.locator('[data-guide="binding-stats"] summary')).toContainText('50.0%');
+    expect(writes).toEqual(['/api/v1/bindings/601']);
+  });
+}
+
 // Preserve #2660 coverage against deployed canonical #2846; never use production bindings.
 test('shared pagination remains visible and campus-scoped on mobile and desktop', async ({ page }) => {
   const audit = await installMock(page);

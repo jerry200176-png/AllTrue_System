@@ -15,11 +15,18 @@ const PageComponent = module.default;
 createApp({
   name: 'BindingManagementPilotMount',
   setup() {
+    const params = new URLSearchParams(location.search);
     const branchId = ref(1);
-    if (new URLSearchParams(location.search).get('mode') === 'switch-branch') {
+    const mountKey = ref(0);
+    if (params.get('mode') === 'switch-branch') {
       window.__setBindingCampus = (id) => { branchId.value = id; };
+      window.__remountBindingDirectory = () => { mountKey.value += 1; };
     }
-    return () => h(PageComponent, { branchId: branchId.value, userRole: 'director' });
+    return () => h(PageComponent, {
+      key: mountKey.value,
+      branchId: branchId.value,
+      userRole: params.get('role') || 'director',
+    });
   },
 }).mount('#app');
 
