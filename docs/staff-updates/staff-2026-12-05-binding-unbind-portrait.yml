@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-12-05-binding-unbind-portrait
+    published_at: "2026-12-05"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 家長 LINE 綁定可在手機直向操作
+    summary: 首屏可搜尋學生並查看分校和綁定狀態，清單在手機排成卡片。
+    items:
+      - category: improved
+        text: 解除前可核對學生、分校和遮罩後的 LINE ID。如遇失敗，可在原視窗查看錯誤並重試。
+    source_refs:
+      - "changelog:2026-12-05:binding-unbind-portrait"

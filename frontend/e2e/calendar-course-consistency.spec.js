@@ -912,8 +912,18 @@ test.describe('production acceptance — calendar/course parity', () => {
       readySelector: '[data-guide="binding-stats"]',
     });
     await expect.poll(() => Boolean(bindings() && stats()), { timeout: 20_000, message: 'GET /bindings and /bindings/stats' }).toBe(true);
-    const metric = (label) => page.locator('[data-guide="binding-stats"] .at-metric')
-      .filter({ has: page.locator('.at-metric__label', { hasText: label }) });
+    const statsArea = page.locator('[data-guide="binding-stats"]');
+    const disclosure = statsArea.locator('summary');
+    // The same acceptance test can run against a deployment that still serves the previous screen.
+    const hasDisclosure = await disclosure.count() === 1;
+    if (hasDisclosure) {
+      await disclosure.click();
+      await expect(statsArea).toHaveJSProperty('open', true);
+    }
+    const metric = (label) => statsArea.locator(hasDisclosure ? '[data-slot="stat-item"]' : '.at-metric')
+      .filter({ has: page.getByText(label, { exact: true }) });
+    const value = (label) => metric(label).locator(hasDisclosure ? 'dd:first-of-type' : '.at-metric__value');
+    const rateTotal = metric('綁定率').locator(hasDisclosure ? 'dd:nth-of-type(2)' : '.at-metric__delta');
     const desktopRows = page.locator('.bmp-desktop-table tbody tr');
     let rowCount = 0;
     // Compare with the latest responses the page received (a campus watch may reload once).
@@ -926,15 +936,19 @@ test.describe('production acceptance — calendar/course parity', () => {
         expect(Number.isFinite(totals?.[key]), `GET /bindings/stats ${key}`).toBe(true);
       }
       const rate = totals.student_total ? `${((totals.bound_count / totals.student_total) * 100).toFixed(1)}%` : '—';
-      await expect(metric('已綁定 LINE').locator('.at-metric__value')).toHaveText(String(totals.bound_count), { timeout: 1_000 });
-      await expect(metric('綁定率').locator('.at-metric__value')).toHaveText(rate, { timeout: 1_000 });
-      await expect(metric('綁定率').locator('.at-metric__delta')).toHaveText(`${totals.bound_count}/${totals.student_total}`, { timeout: 1_000 });
-      await expect(metric('未驗證綁定').locator('.at-metric__value')).toHaveText(String(totals.unverified_bound_count), { timeout: 1_000 });
-      await expect(metric('總活躍學生').locator('.at-metric__value')).toHaveText(String(totals.student_total), { timeout: 1_000 });
+      await expect(value('已綁定 LINE')).toHaveText(String(totals.bound_count), { timeout: 1_000 });
+      await expect(value('綁定率')).toHaveText(rate, { timeout: 1_000 });
+      await expect(rateTotal).toHaveText(`${totals.bound_count}/${totals.student_total}`, { timeout: 1_000 });
+      await expect(value('未驗證綁定')).toHaveText(String(totals.unverified_bound_count), { timeout: 1_000 });
+      await expect(value('總活躍學生')).toHaveText(String(totals.student_total), { timeout: 1_000 });
       rowCount = list.data.length;
-      await expect(page.getByText(`列表 ${rowCount} 筆`, { exact: true })).toBeVisible({ timeout: 1_000 });
+      if (hasDisclosure && rowCount > 0) {
+        await expect(page.getByRole('heading', { name: `綁定清單 ${rowCount} 筆`, exact: true })).toBeVisible({ timeout: 1_000 });
+      } else if (!hasDisclosure) {
+        await expect(page.getByText(`列表 ${rowCount} 筆`, { exact: true })).toBeVisible({ timeout: 1_000 });
+      }
+      await expect(desktopRows).toHaveCount(rowCount, { timeout: 1_000 });
       if (rowCount > 0) {
-        await expect(desktopRows).toHaveCount(rowCount, { timeout: 1_000 });
         const verified = list.data.filter((row) => Boolean(row?.verified_at || row?.status === 'verified')).length;
         await expect(desktopRows.filter({ hasText: '已驗證' }), 'verified rows').toHaveCount(verified, { timeout: 1_000 });
       } else {

@@ -8,19 +8,22 @@ const source = readFileSync(resolve(__dirname, '../../pages/BindingManagementPag
 
 describe('BindingManagementPage responsive presentation contract', () => {
   it('keeps the dense desktop table while exposing the same rows as labelled mobile cards', () => {
-    expect(source).toContain('class="bmp-table-wrap bmp-desktop-table"');
-    expect(source).toContain('class="bmp-mobile-list" aria-label="LINE 綁定清單"');
-    expect(source).toContain('class="bmp-mobile-card"');
-    expect(source).toContain('@media (max-width: 640px)');
-    expect(source).toContain('.bmp-desktop-table { display: none; }');
-    expect(source).toContain('.bmp-mobile-list { display: block; }');
-    expect(source).toContain('min-height: var(--ds-control-height-touch, 44px)');
+    expect(source).toContain('<div class="bmp-page tw:min-w-0" :class="pageShell">');
+    expect(source).not.toContain('<main');
+    expect(source).toContain('<SectionCard v-else :aria-labelledby="listHeading" data-guide="binding-table">');
+    expect(source).toContain('class="bmp-desktop-table tw:hidden tw:md:block"');
+    expect(source).toContain('class="bmp-mobile-list tw:md:hidden"');
+    expect(source).toContain('v-for="row in list" :key="row.id" class="bmp-mobile-card ');
+    expect(source).toContain('<TableRow v-for="row in list" :key="row.id">');
+    expect(source).toContain('class="tw:size-11 tw:min-w-11 tw:shadow-none"');
+    expect(source).toMatch(/class="bmp-mobile-card__action[^"]*"\s+type="button"\s+variant="outline"\s+:class="control\.row"/);
+    expect(source).not.toContain('/components/design-system/');
   });
 
   it('names the page for parents and maps each LINE reply a parent can get to a director action (#3900)', () => {
     const webhook = readFileSync(resolve(__dirname, '../../../../backend/app/Http/Controllers/LineWebhookController.php'), 'utf8');
     expect(source).toContain('title="家長 LINE 綁定"');
-    expect(source).toContain('<summary>家長綁不上怎麼辦</summary>');
+    expect(source).toContain('<summary :class="disclosure">家長綁不上怎麼辦</summary>');
     // The guide quotes the parent's LINE reply; keep it tied to the replies the webhook really sends.
     // Every lookup-dependent failure gets this one reply (no student-existence oracle), so the guide has one row for it.
     expect(webhook).toContain('找不到相符的資料');
@@ -39,7 +42,8 @@ describe('BindingManagementPage responsive presentation contract', () => {
   });
 
   it('routes the guide only to workflows that work today; broken ones escalate (#3915 review)', () => {
-    const guide = source.slice(source.indexOf('data-testid="binding-guide"'), source.indexOf('</details>'));
+    const guideStart = source.indexOf('data-testid="binding-guide"');
+    const guide = source.slice(guideStart, source.indexOf('</details>', guideStart));
     // Unbinding from the list does not revoke multi-guardian access, the conflict-review page cannot
     // resolve conflicts, and staff cannot change a student's campus or a multi-guardian phone.
     expect(guide).not.toContain('綁定衝突審查');
@@ -60,10 +64,10 @@ describe('BindingManagementPage responsive presentation contract', () => {
   });
 
   it('keeps destructive unbinding on the existing confirmation and API path', () => {
-    expect(source).toContain('@click="openUnbindDialog(row)"');
-    expect(source).toContain('title="解除 LINE 綁定"');
+    expect(source).toContain('@click="openUnbindDialog(row, $event)"');
+    expect(source).toContain('解除 LINE 綁定</AlertDialogTitle>');
     expect(source).toContain('@click="confirmUnbind"');
-    expect(source).toContain('await unbindBinding(unbindTarget.value.id)');
+    expect(source).toContain('await unbindBinding(target.id)');
     expect(source).toContain('fetchBindings({');
     expect(source).toContain('campusId: activeCampusId.value');
     expect(source).toContain('studentName: filters.value.studentName || undefined');
@@ -72,9 +76,9 @@ describe('BindingManagementPage responsive presentation contract', () => {
 
   it('describes the all-permitted-campus scope when no campus is selected (#3945)', () => {
     expect(source).not.toContain('description="查家長是否已綁定。只顯示所選分校。"');
-    expect(source).toContain(':description="headerDescription"');
+    expect(source).toContain(':context="headerDescription"');
     expect(source).toContain("activeCampusId.value == null\n  ? '查家長是否已綁定。顯示你有權限的所有分校。'");
-    expect(source).toContain("const scopeLabel = computed(() => (activeCampusId.value == null ? '權限內分校' : '本分校'));");
-    expect(source).toContain('<span>{{ scopeLabel }} <strong>{{ statsLabel }}</strong></span>');
+    expect(source).toContain(": '查家長是否已綁定。只顯示所選分校。'");
+    expect(source).toContain("campusFilterLocked && activeCampusId != null ? getBranchName(activeCampusId) : '全部（限權限）'");
   });
 });

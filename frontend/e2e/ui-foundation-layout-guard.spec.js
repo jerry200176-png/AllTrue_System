@@ -1345,6 +1345,37 @@ const PAGES = [
     },
   },
   {
+    key: 'binding-management',
+    url: '/binding-management-pilot-mount.html',
+    names: ['歐陽子安', '范姜宜蓁', '許家瑋'],
+    allNames: true,
+    rows: ['.bmp-table tbody tr', '.bmp-mobile-card'],
+    touch: [
+      '.bmp-page [role="search"] :is(button, input, select)',
+      '.bmp-page details > summary', '[data-guide="binding-table"] button',
+    ],
+    mock: async (page) => {
+      const data = ['歐陽子安', '范姜宜蓁', '許家瑋'].map((student_name, index) => ({
+        id: 10 + index, student_id: 101 + index, student_name, campus_id: 1, campus_name: '內湖分校',
+        line_user_id_masked: 'U1111111…aaaa', bound_at: '2026-10-01T12:00:00+08:00',
+        status: index === 0 ? 'verified' : 'unverified',
+      }));
+      await page.route('**/api/v1/**', route => {
+        const endpoint = new URL(route.request().url()).pathname;
+        if (endpoint.endsWith('/bindings/stats')) return json(route, { bound_count: 3, student_total: 8, unverified_bound_count: 2 });
+        if (endpoint.endsWith('/bindings')) return json(route, { data, meta: { last_page: 2, total: 23 } });
+        if (endpoint.endsWith('/branches')) return json(route, [{ id: 1, name: '內湖分校' }]);
+        return json(route, { data: [] });
+      });
+    },
+    setup: async (page) => {
+      const main = page.getByRole('main');
+      await expect(main).toHaveCount(1);
+      await expect(main.getByRole('searchbox', { name: '搜尋學生姓名' })).toBeVisible();
+      await expect(main.getByRole('region', { name: /^綁定清單/ })).toBeVisible();
+    },
+  },
+  {
     key: 'binding-conflicts',
     url: '/pilot-mount.html?page=binding-conflicts&role=super_admin',
     names: NAMES.slice(0, 8),
