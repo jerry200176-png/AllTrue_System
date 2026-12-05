@@ -204,9 +204,11 @@ test.describe('Binding health clarity browser verification', () => {
     for (const [width, columns] of [[767, 1], [768, 1], [769, 2]]) {
       await page.setViewportSize({ width, height: 900 });
       await page.goto('/binding-health-pilot-mount.html?mode=normal');
-      await expect(page.locator('.bhd-grid')).toHaveCount(2);
-      const counts = await page.locator('.bhd-grid').evaluateAll((grids) => grids.map((g) => getComputedStyle(g).gridTemplateColumns.split(' ').length));
-      expect(counts).toEqual([columns, columns]);
+      const grids = page.locator('.bhd-grid');
+      await expect(grids).toHaveCount(2);
+      await expect.poll(() => grids.evaluateAll(elements =>
+        elements.map(grid => getComputedStyle(grid).gridTemplateColumns.split(' ').length),
+      )).toEqual([columns, columns]);
       await assertNoPageOverflow(page);
     }
   });
