@@ -215,10 +215,10 @@
 
 
     <!-- B. Weekly Schedule (merged across all branches) -->
-    <div class="th-week card" data-guide="teacher-home-week">
+    <section class="th-week card" data-guide="teacher-home-week" aria-labelledby="teacher-week-title">
       <div class="th-week-header">
-        <h3 class="th-section-title">
-          <span class="material-symbols-outlined th-section-icon">date_range</span>
+        <h3 id="teacher-week-title" ref="weekTitle" class="th-section-title" tabindex="-1">
+          <span class="material-symbols-outlined th-section-icon" aria-hidden="true">date_range</span>
           本週課表
           <span class="th-week-badge" v-if="allBranchNames.length > 1">{{ allBranchNames.length }} 校合併</span>
         </h3>
@@ -228,23 +228,15 @@
           <button type="button" class="ghost small icon-btn" @click="weekOffset++" title="下一週" aria-label="下一週">›</button>
         </div>
       </div>
-      <div v-if="weekLoadError && weekLoadedOnce" class="th-week-refresh-error" role="status">
-        <span class="material-symbols-outlined" aria-hidden="true">cloud_off</span>
-        <span>{{ weekLoadError }}，目前仍顯示上次成功載入的課表。</span>
-        <button type="button" class="ghost small" @click="loadWeekSchedule">重試</button>
-      </div>
+      <Alert v-if="weekLoadError" :tone="weekLoadedOnce ? 'info' : 'danger'" :title="weekLoadError" class="tw:my-3 tw:text-tpl-body">
+        <p v-if="weekLoadedOnce" class="tw:mt-1 tw:text-tpl-body">仍顯示這週上次成功載入的課表。</p>
+        <Button type="button" variant="outline" :class="control.row" class="tw:mt-2" @click="retryWeekSchedule">重試</Button>
+      </Alert>
 
-      <div v-if="loadingWeek && !weekLoadedOnce" class="th-loading">
-        <div class="th-skeleton" v-for="i in 3" :key="i"></div>
+      <div v-if="loadingWeek && !weekLoadedOnce" class="tw:grid tw:gap-2 tw:py-3" role="status" aria-label="課表載入中" aria-busy="true">
+        <Skeleton v-for="i in 3" :key="i" class="tw:h-11 tw:motion-reduce:animate-none" aria-hidden="true" />
       </div>
-      <div v-else-if="weekLoadError && !weekLoadedOnce" class="th-error">
-        <span class="material-symbols-outlined">error_outline</span>
-        {{ weekLoadError }}
-        <button type="button" class="ghost small" @click="loadWeekSchedule">重試</button>
-      </div>
-      <div v-else-if="weekDays.length === 0" class="th-empty">本週無排課</div>
-
-      <div v-else class="th-days" :aria-busy="loadingWeek ? 'true' : 'false'">
+      <div v-else-if="weekLoadedOnce" class="th-days" :aria-busy="loadingWeek ? 'true' : 'false'">
         <details
           v-for="day in weekDays"
           :key="day.date"
@@ -330,7 +322,7 @@
           </div>
         </details>
       </div>
-    </div>
+    </section>
 
   </div>
 
@@ -348,7 +340,7 @@
 </template>
 
 <script setup>
-import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue';
+import { ref, shallowReactive, computed, watch, onMounted, onBeforeUnmount } from 'vue';
 import { RefreshCw } from 'lucide-vue-next';
 import learningCompanionUrl from '../assets/alltrue-learning-companion.png';
 import { supabase } from '../supabase';
@@ -705,41 +697,42 @@ function formatDateUtil(d) {
 
 // ── Weekly schedule (merged across ALL teacher branches) ──
 const weekOffset = ref(0);
-const loadingWeek = ref(true);
-const weekLoadedOnce = ref(false);
-const weekLoadError = ref('');
-const weekSessions = ref([]);
-let weekLoadSequence = 0;
-// In-app #441: when the week list last loaded successfully. The poll skips the (heavy) week projection, so returning to the
-// foreground is what refreshes it: a lesson assigned or restored while the app sat in the background must not stay missing.
-let weekLoadedAt = 0;
+const todayStr = ref(localTodayYmd());
+const weekTitle = ref(null);
+const weekStates = shallowReactive(new Map());
+const pendingWeeks = new Map();
+const initialWeekState = { sessions: null, loading: true, error: '', checkedAt: 0 };
+const teacherScheduleScope = computed(() => JSON.stringify([props.userId, [...props.teacherBranchIds].sort()]));
 const WEEK_STALE_MS = 60000;
 
 const dayNames = ['日', '一', '二', '三', '四', '五', '六'];
 
-function getWeekStart(offset = 0) {
-  const d = new Date();
+function getWeekRange(offset) {
+  const d = new Date(`${todayStr.value}T12:00:00`);
   const day = d.getDay();
   const monday = new Date(d);
   monday.setDate(d.getDate() - ((day + 6) % 7) + offset * 7);
   monday.setHours(0, 0, 0, 0);
-  return monday;
+  const sunday = new Date(monday);
+  sunday.setDate(sunday.getDate() + 6);
+  const start = formatDate(monday);
+  return { monday, sunday, start, end: formatDate(sunday), key: `${teacherScheduleScope.value}:${start}` };
 }
 
 function formatDate(d) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
-const weekStart = computed(() => getWeekStart(weekOffset.value));
-const weekEnd = computed(() => {
-  const d = new Date(weekStart.value);
-  d.setDate(d.getDate() + 6);
-  return d;
-});
+const selectedWeek = computed(() => getWeekRange(weekOffset.value));
+const currentWeek = computed(() => getWeekRange(0));
+const selectedWeekState = computed(() => weekStates.get(selectedWeek.value.key) || initialWeekState);
+const currentWeekState = computed(() => weekStates.get(currentWeek.value.key) || initialWeekState);
+const loadingWeek = computed(() => selectedWeekState.value.loading);
+const weekLoadedOnce = computed(() => selectedWeekState.value.sessions !== null);
+const weekLoadError = computed(() => selectedWeekState.value.error);
 const weekLabel = computed(() => {
-  const s = weekStart.value;
-  const e = weekEnd.value;
-  return `${s.getMonth() + 1}/${s.getDate()} – ${e.getMonth() + 1}/${e.getDate()}`;
+  const { monday, sunday } = selectedWeek.value;
+  return `${monday.getMonth() + 1}/${monday.getDate()} – ${sunday.getMonth() + 1}/${sunday.getDate()}`;
 });
 
 const allBranchNames = computed(() => {
@@ -748,108 +741,128 @@ const allBranchNames = computed(() => {
   return ids.map(id => getBranchName(Number(id))).filter(Boolean);
 });
 
-async function loadWeekSchedule() {
-  // Multiple reactive inputs can refresh this view at once. The projection API
-  // is the completeness-safe contract for a whole week; ignore stale responses
-  // instead of allowing one to overwrite the current week/branch projection.
-  const requestSequence = ++weekLoadSequence;
-  loadingWeek.value = true;
-  weekLoadError.value = '';
+function readWeekSchedule({ key, start: startStr, end: endStr }) {
+  const existing = pendingWeeks.get(key);
+  if (existing) return existing.promise;
 
-  const token = await getToken();
-  if (!token) {
-    if (requestSequence === weekLoadSequence) loadingWeek.value = false;
-    return;
-  }
+  const previous = weekStates.get(key) || initialWeekState;
+  const pending = {};
+  pendingWeeks.set(key, pending);
+  weekStates.set(key, { ...previous, loading: true, error: '' });
 
-  const startStr = formatDate(weekStart.value);
-  const endStr = formatDate(weekEnd.value);
+  const isCurrent = () => pendingWeeks.get(key) === pending
+    && (key === selectedWeek.value.key || key === currentWeek.value.key);
+  pending.promise = (async () => {
+    try {
+      const token = await getToken();
+      if (!isCurrent()) return;
+      if (!token) throw new Error('Missing teacher schedule token');
 
-  // in-app bug 178 (GH-941): fetch the teacher's whole week WITHOUT branch_id. The class-sessions
-  // endpoint already scopes the teacher role to their own sessions (contract or
-  // substitute) across every campus they can access (auth_campus_ids). Passing a
-  // single branch_id collapsed that to one campus and hid cross-campus classes
-  // (e.g. a class at branch 9 while the workbench branch was 15) — even though the
-  // attendance page, which omits branch_id, showed them. This matches that path.
-  try {
-    const result = await fetchClassSessionsProjection({ token, start: startStr, end: endStr });
-    const items = dedupeSessionsByStudentSlot(result.items || []);
-    items.sort((a, b) => {
-      if (a.date !== b.date) return a.date.localeCompare(b.date);
-      if (a.startTime !== b.startTime) return a.startTime.localeCompare(b.startTime);
-      return (a.branchId || 0) - (b.branchId || 0);
-    });
-    if (requestSequence === weekLoadSequence) weekSessions.value = items;
-    if (requestSequence === weekLoadSequence) { weekLoadedOnce.value = true; weekLoadedAt = Date.now(); }
-  } catch {
-    if (requestSequence !== weekLoadSequence) return;
-    weekLoadError.value = '無法載入課表，請稍後重試';
-  }
-  if (requestSequence === weekLoadSequence) loadingWeek.value = false;
+      // The API scopes the teacher's projection across authorized campuses. A branch filter would hide valid classes (#941).
+      const result = await fetchClassSessionsProjection({ token, start: startStr, end: endStr });
+      if (!isCurrent()) return;
+      const sessions = dedupeSessionsByStudentSlot(result.items || []);
+      sessions.sort((a, b) => (
+        a.date.localeCompare(b.date) || a.startTime.localeCompare(b.startTime) || (a.branchId || 0) - (b.branchId || 0)
+      ));
+      weekStates.set(key, { sessions, loading: false, error: '', checkedAt: Date.now() });
+    } catch {
+      if (isCurrent()) {
+        weekStates.set(key, { ...previous, loading: false, error: '無法載入課表，請稍後重試', checkedAt: Date.now() });
+      }
+    } finally {
+      if (pendingWeeks.get(key) === pending) pendingWeeks.delete(key);
+    }
+  })();
+  return pending.promise;
 }
 
-const todayStr = computed(() => localTodayYmd());
+function loadWeekSchedule() {
+  return readWeekSchedule(selectedWeek.value);
+}
+
+function loadWorkbenchWeeks() {
+  return Promise.all([loadWeekSchedule(), readWeekSchedule(currentWeek.value)]);
+}
+
+function retryWeekSchedule() {
+  weekTitle.value?.focus();
+  return loadWeekSchedule();
+}
+
+watch(
+  [() => selectedWeek.value.key, () => currentWeek.value.key],
+  ([selected, current], [previousSelected, previousCurrent]) => {
+    for (const key of weekStates.keys()) {
+      if (key === selected || key === current) continue;
+      weekStates.delete(key);
+      pendingWeeks.delete(key);
+    }
+    if (selected !== previousSelected) loadWeekSchedule();
+    if (current !== previousCurrent && current !== selected) readWeekSchedule(currentWeek.value);
+  },
+);
+
+function eventsOnDate(sessions, dateStr) {
+  return (sessions || [])
+    .filter(s => s.date === dateStr && String(s.status || '').toLowerCase() !== 'cancelled')
+    .map(s => {
+      const status = String(s.status || '').toLowerCase();
+      const isLeave = status === 'leave' || status === 'leave_adjusted' || status === 'excused';
+      // 請假待審核：與出缺勤管理／課表與評量同一認定，不列入今日待填（in-app bug 194）
+      const isLeaveRequested = status === 'leave_requested';
+      return {
+        key: `${s.studentClassId}-${s.date}-${s.startTime}-${campusIdFrom(s.branchId) || 'none'}`,
+        id: s.id,
+        classSessionId: s.id,
+        studentId: s.studentId,
+        studentClassId: s.studentClassId,
+        studentName: s.studentName || '—',
+        subject: s.subjectName || s.subject || (s.teacherName ? `${s.teacherName}` : '—'),
+        classId: s.studentClassId,
+        date: s.date || dateStr,
+        sessionDate: s.date || dateStr,
+        startTime: s.startTime || '—',
+        endTime: s.endTime || '',
+        branchId: campusIdFrom(s.branchId),
+        status: s.status,
+        formStatus: isLeave
+          ? 'leave'
+          : (isLeaveRequested
+            ? 'leave_requested'
+            : resolveLearningSessionState({
+              sessionStatus: status,
+              learningRecordStatus: s.learningRecordStatus,
+              learningRecordBodyFilled: !!s.learningRecordBodyFilled,
+              sessionStarted: true,
+            }).formStatus),
+        recordId: s.learningRecordId || null,
+        isProjected: !!s.isProjected,
+      };
+    });
+}
 
 const weekDays = computed(() => {
   const days = [];
+  const { monday } = selectedWeek.value;
   for (let i = 0; i < 7; i++) {
-    const d = new Date(weekStart.value);
-    d.setDate(weekStart.value.getDate() + i);
+    const d = new Date(monday);
+    d.setDate(monday.getDate() + i);
     const dateStr = formatDate(d);
-    const events = weekSessions.value
-      .filter(s => s.date === dateStr && String(s.status || '').toLowerCase() !== 'cancelled')
-      .map(s => {
-        const status = String(s.status || '').toLowerCase();
-        const isLeave = status === 'leave' || status === 'leave_adjusted' || status === 'excused';
-        // 請假待審核：與出缺勤管理／課表與評量同一認定，不列入今日待填（in-app bug 194）
-        const isLeaveRequested = status === 'leave_requested';
-        return {
-          key: `${s.studentClassId}-${s.date}-${s.startTime}-${campusIdFrom(s.branchId) || 'none'}`,
-          id: s.id,
-          classSessionId: s.id,
-          studentId: s.studentId,
-          studentClassId: s.studentClassId,
-          studentName: s.studentName || '—',
-          subject: s.subjectName || s.subject || (s.teacherName ? `${s.teacherName}` : '—'),
-          classId: s.studentClassId,
-          date: s.date || dateStr,
-          sessionDate: s.date || dateStr,
-          startTime: s.startTime || '—',
-          endTime: s.endTime || '',
-          branchId: campusIdFrom(s.branchId),
-          status: s.status,
-          formStatus: isLeave
-            ? 'leave'
-            : (isLeaveRequested
-              ? 'leave_requested'
-              : resolveLearningSessionState({
-                sessionStatus: status,
-                learningRecordStatus: s.learningRecordStatus,
-                learningRecordBodyFilled: !!s.learningRecordBodyFilled,
-                sessionStarted: true,
-              }).formStatus),
-          recordId: s.learningRecordId || null,
-          isProjected: !!s.isProjected,
-        };
-      });
     days.push({
       date: dateStr,
       label: `週${dayNames[d.getDay()]}`,
       shortDate: `${d.getMonth() + 1}/${d.getDate()}`,
       isToday: dateStr === todayStr.value,
-      events,
+      events: eventsOnDate(selectedWeekState.value.sessions, dateStr),
     });
   }
   return days;
 });
 
-const todayPendingEvents = computed(() => {
-  const today = weekDays.value.find(d => d.isToday);
-  if (!today) return [];
-  return today.events
-    .filter(ev => ev.formStatus === 'missing' || ev.formStatus === 'changes_requested')
-    .sort((a, b) => (a.startTime || '').localeCompare(b.startTime || ''));
-});
+const todayPendingEvents = computed(() => eventsOnDate(currentWeekState.value.sessions, todayStr.value)
+  .filter(ev => ev.formStatus === 'missing' || ev.formStatus === 'changes_requested')
+  .sort((a, b) => (a.startTime || '').localeCompare(b.startTime || '')));
 
 const teacherTasks = computed(() => buildTeacherTasks({
   pendingAttendance: todayAllSessions.value.filter((row) => String(row?.status || '').toLowerCase() === 'scheduled'),
@@ -860,13 +873,13 @@ const teacherTasks = computed(() => buildTeacherTasks({
 }));
 const teacherTaskCount = computed(() => countTeacherTasks(teacherTasks.value));
 
-// Attendance and weekly projection are critical task sources: if either fails,
+// Attendance and the current week's projection are critical task sources: if either fails,
 // fail closed to avoid a false all-clear state. Overdue reminders and reply
 // counts are supplemental; when another known task exists, surface their
 // failure without hiding actionable attendance or assessment work.
 const teacherTasksCriticalError = computed(() => (
   attendanceLoadError.value
-  || weekLoadError.value
+  || currentWeekState.value.error
 ));
 const teacherTasksHasNonFeedbackWork = computed(() => teacherTasks.value.some((task) => task.type !== 'feedback'));
 const teacherTasksError = computed(() => (
@@ -875,7 +888,7 @@ const teacherTasksError = computed(() => (
   || (awaitingReplyLoadError.value && !teacherTasksHasNonFeedbackWork.value)
 ));
 const teacherTasksPhase = computed(() => teacherWorkQueuePhase({
-  criticalLoading: loadingAttendance.value || (loadingWeek.value && !weekLoadedOnce.value),
+  criticalLoading: loadingAttendance.value || (currentWeekState.value.loading && currentWeekState.value.sessions === null),
   supplementalLoading: loadingOverdue.value || awaitingReplyLoading.value,
   hasError: !!teacherTasksError.value,
   taskCount: teacherTasks.value.length,
@@ -1002,16 +1015,21 @@ function openCourseDetails(ev) {
 
 // ── Lifecycle ──
 async function refreshAll() {
+  if (refreshing.value) return;
   refreshing.value = true;
-  await Promise.all([
-    fetchPendingAttendance(),
-    fetchAwaitingReplyCount(),
-    fetchOverdueLearning(),
-    fetchPendingExams(),
-    loadWeekSchedule(),
-    fetchClockinStatus(),
-  ]);
-  refreshing.value = false;
+  todayStr.value = localTodayYmd();
+  try {
+    await Promise.all([
+      fetchPendingAttendance(),
+      fetchAwaitingReplyCount(),
+      fetchOverdueLearning(),
+      fetchPendingExams(),
+      loadWorkbenchWeeks(),
+      fetchClockinStatus(),
+    ]);
+  } finally {
+    refreshing.value = false;
+  }
 }
 
 let pollTimer = null;
@@ -1021,6 +1039,11 @@ function startPolling() {
   stopPolling();
   pollTimer = setInterval(() => {
     if (document.visibilityState === 'visible') {
+      const date = localTodayYmd();
+      if (date !== todayStr.value) {
+        todayStr.value = date;
+        quietly(loadWorkbenchWeeks);
+      }
       quietly(fetchPendingAttendance, fetchOverdueLearning, fetchAwaitingReplyCount, fetchPendingExams, fetchClockinStatus);
     }
   }, POLL_INTERVAL);
@@ -1032,6 +1055,7 @@ function stopPolling() {
 
 function onVisibilityChange() {
   if (document.visibilityState === 'visible') {
+    todayStr.value = localTodayYmd();
     refreshTeacherStreakUi();
     refreshEngagementUi();
     fetchPendingAttendance();
@@ -1039,7 +1063,11 @@ function onVisibilityChange() {
     fetchOverdueLearning();
     fetchPendingExams();
     fetchClockinStatus();
-    if (Date.now() - weekLoadedAt >= WEEK_STALE_MS) loadWeekSchedule();
+    const now = Date.now();
+    if (now - selectedWeekState.value.checkedAt >= WEEK_STALE_MS) loadWeekSchedule();
+    if (currentWeek.value.key !== selectedWeek.value.key && now - currentWeekState.value.checkedAt >= WEEK_STALE_MS) {
+      readWeekSchedule(currentWeek.value);
+    }
   }
 }
 
@@ -1053,7 +1081,7 @@ watch(
 );
 
 // ── Report discrepancy helpers ──
-watch([weekOffset, () => props.branchId, () => props.teacherBranchIds.join(',')], () => {
+watch([() => selectedWeek.value.key, () => props.branchId], () => {
   reportScope++;
   reportRequest++;
   reportFetching.value = false;
@@ -1131,7 +1159,7 @@ onMounted(() => {
     fetchPendingAttendance(),
     fetchOverdueLearning(),
     fetchPendingExams(),
-    loadWeekSchedule(),
+    loadWorkbenchWeeks(),
     fetchAwaitingReplyCount(),
     fetchClockinStatus(),
   ]);
@@ -1141,7 +1169,6 @@ onMounted(() => {
   window.addEventListener(USER_ENGAGEMENT_DISPLAY_REFRESH_EVENT, onEngagementDisplayRefreshEvent);
 });
 
-watch(weekOffset, () => loadWeekSchedule());
 watch(() => props.branchId, () => {
   fetchPendingAttendance();
   fetchOverdueLearning();
@@ -1149,15 +1176,13 @@ watch(() => props.branchId, () => {
 });
 watch(() => props.teacherBranchIds, () => {
   // The login payload can name only the current campus while /me later
-  // hydrates the full teacher campus list. Refresh both campus-scoped queues
-  // so overdue learning work is never left limited to that first campus.
+  // hydrates the full teacher campus list. The week keys update separately.
   fetchOverdueLearning();
-  loadWeekSchedule();
 }, { deep: true });
 onBeforeUnmount(() => {
   clockinLoadSequence++;
   overdueLoadSequence++;
-  weekLoadSequence++;
+  pendingWeeks.clear();
   stopPolling();
   document.removeEventListener('visibilitychange', onVisibilityChange);
   window.removeEventListener(TEACHER_STREAK_REFRESH_EVENT, onTeacherStreakRefreshEvent);
@@ -1406,23 +1431,6 @@ onBeforeUnmount(() => {
   font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 10px;
   background: var(--ds-primary); color: var(--ds-on-primary); margin-left: 6px;
 }
-
-.th-loading, .th-empty, .th-error {
-  padding: 24px 0; text-align: center; color: var(--text-light); font-size: 14px;
-}
-.th-error { color: var(--danger); display: flex; flex-direction: column; align-items: center; gap: 8px; }
-.th-week-refresh-error {
-  display: flex; align-items: center; gap: 8px; margin: 8px 0 10px; padding: 8px 10px;
-  border: 1px solid var(--ds-warning); border-radius: 8px; background: var(--ds-warning-wash);
-  color: var(--ds-ink-secondary); font-size: 12px;
-}
-.th-week-refresh-error .material-symbols-outlined { color: var(--ds-warning); font-size: 18px; }
-.th-week-refresh-error button { flex: 0 0 auto; margin-left: auto; }
-.th-skeleton {
-  height: 52px; border-radius: 10px; background: var(--border); opacity: 0.4;
-  margin-bottom: 8px; animation: th-pulse 1.2s ease-in-out infinite;
-}
-@keyframes th-pulse { 0%, 100% { opacity: 0.3; } 50% { opacity: 0.6; } }
 
 /* Day accordion */
 .th-days { display: flex; flex-direction: column; gap: 2px; }

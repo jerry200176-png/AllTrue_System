@@ -338,7 +338,7 @@ test.describe('Teacher daily workflow real Vue page', () => {
     await page.goto('/pilot-mount.html?page=teacher');
     await expect(page.getByRole('heading', { name: '今天要完成' })).toBeVisible();
     await expect(page.getByText('無法載入課表，請稍後重試')).toBeVisible();
-    await expect(page.getByRole('alert')).toContainText('今天的工作清單尚未完整載入');
+    await expect(page.getByRole('region', { name: '今天要完成', exact: true }).getByRole('alert')).toContainText('今天的工作清單尚未完整載入');
     await expect(page.getByText('今天沒有待完成工作')).toHaveCount(0);
     await expect(page.getByRole('button', { name: '重新整理今日任務' })).toBeVisible();
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth);
@@ -522,6 +522,63 @@ test.describe('installed teacher workbench in iPhone portrait', () => {
       await expect(page.getByRole('heading', { name: '出缺勤管理', exact: true })).toBeVisible();
       await page.goBack();
       await expect(priority.getByRole('button', { name: '修改評量', exact: true })).toBeVisible();
+    });
+
+    test(`keeps today's work available when the next week needs retry @${viewport.width}`, async ({ page }) => {
+      await page.setViewportSize(viewport);
+      await page.addInitScript(() => {
+        localStorage.setItem('alltrue_text_size', 'large');
+        sessionStorage.setItem('alltrue_brand_intro_seen_token', 'e2e-foundation-token');
+        Object.defineProperty(navigator, 'standalone', { value: true });
+      });
+      await installTeacherWorkbenchMocks(page);
+      let nextWeekUnavailable = true;
+      const requests = [];
+      await page.route('**/api/v1/class-sessions/projection?**', route => {
+        const request = route.request();
+        const params = new URL(request.url()).searchParams;
+        if (params.get('start') !== '2026-11-30') return route.fallback();
+        requests.push([request.method(), ...params.entries()]);
+        if (nextWeekUnavailable) return route.fulfill({ status: 503, json: { message: '合成下週課表載入失敗' } });
+        return route.fulfill({ json: { api_kind: 'projection', completeness: 'full', data: [{
+          id: 770, class_session_id: 770, student_id: 771, student_class_id: 772, branch_id: 1,
+          session_date: '2026-12-01', start_time: '14:00', end_time: '15:00', student_name: '下週合成學生',
+          subject_name: '數學', status: 'scheduled', learning_record_status: 'missing',
+        }], by_class: {} } });
+      });
+      await page.goto('/app-pilot-mount.html?app_page=teacher-home&role=teacher&branch_id=1');
+
+      const today = page.getByRole('region', { name: '今天要完成', exact: true });
+      const assessment = today.getByRole('article').filter({ hasText: '測試學生乙' }).getByRole('button', { name: '填寫評量', exact: true });
+      const schedule = page.locator('[data-guide="teacher-home-week"]');
+      const scheduleHeading = schedule.getByRole('heading', { name: /本週課表/ });
+      const retry = schedule.getByRole('button', { name: '重試', exact: true });
+      await expect(assessment).toBeVisible();
+      await schedule.getByRole('button', { name: '下一週', exact: true }).tap();
+      await expect(retry).toBeVisible();
+      await expect(assessment).toBeVisible();
+      await expect(schedule.getByText('無排課', { exact: true })).toHaveCount(0);
+      await expect(schedule.getByText(/仍顯示.*上次成功載入/)).toHaveCount(0);
+      await expect.poll(() => retry.evaluate(node => node.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44);
+
+      await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+      await expect(retry).toBeVisible();
+      nextWeekUnavailable = false;
+      await retry.tap();
+      await expect(retry).toBeHidden();
+      await expect(scheduleHeading).toBeFocused();
+      await schedule.locator('summary').filter({ hasText: '12/1' }).tap();
+      const nextLesson = schedule.getByRole('button', { name: /查看下週合成學生的數學課程詳情/ });
+      await expect(nextLesson).toBeVisible();
+      await expect(assessment).toBeVisible();
+
+      nextWeekUnavailable = true;
+      await page.locator('[data-guide="teacher-home-header"]').getByRole('button', { name: '重新整理', exact: true }).tap();
+      await expect(schedule.getByText(/仍顯示這週上次成功載入/)).toBeVisible();
+      await expect(nextLesson).toBeVisible();
+      await expect(assessment).toBeVisible();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
+      expect(requests).toEqual(Array(3).fill(['GET', ['start', '2026-11-30'], ['end', '2026-12-06']]));
     });
   }
 });

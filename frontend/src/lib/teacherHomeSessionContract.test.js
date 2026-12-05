@@ -62,13 +62,14 @@ assert.match(
 
 // #236: a reactive week reload must retain the last good projection while the
 // next request is loading, and must not let an older response replace it.
-assert.equal(source.includes('weekSessions.value = [];'), false,
-  'week reload must not blank the schedule before the replacement is ready');
-assert.match(source, /const requestSequence = \+\+weekLoadSequence[\s\S]*requestSequence === weekLoadSequence/,
-  'week reload must guard against stale async responses');
-assert.equal(source.includes('weekLoadedOnce.value = true'), true,
-  'a successful projection must mark the retained schedule as ready');
-assert.equal(source.includes('weekLoadError && weekLoadedOnce'), true,
-  'a failed refresh must preserve visible schedule data and expose retry state');
+assert.equal(source.includes("weekStates.set(key, { ...previous, loading: true, error: '' });"), true,
+  'week reload must retain the selected week before its replacement is ready');
+assert.match(source, /pendingWeeks\.get\(key\) === pending\s*&& \(key === selectedWeek\.value\.key \|\| key === currentWeek\.value\.key\)/,
+  'week reload must keep only the latest relevant request');
+assert.equal(source.includes("weekStates.set(key, { sessions, loading: false, error: '', checkedAt: Date.now() });"), true,
+  'a successful projection must save the result for the requested week');
+const refreshNotice = source.match(/v-if="weekLoadError"[^\n]*\n\s*<p v-if="weekLoadedOnce"[^>]*>([^<]+)<\/p>/);
+assert.equal(refreshNotice?.[1].trim(), '仍顯示這週上次成功載入的課表。',
+  'a failed refresh must distinguish retained data from an unavailable week');
 
 console.log('teacher home SessionViewModel contract tests passed');

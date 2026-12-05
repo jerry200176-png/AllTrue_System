@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { teacherWorkQueuePhase } from '../../lib/teacherWorkQueuePresentation.js';
+import { localTodayYmd } from '../../lib/learningRecordDate.js';
 import TeacherHomePage from '../../pages/TeacherHomePage.vue';
 import { fetchClassSessions, fetchClassSessionsProjection } from '../../lib/classSessionsApi';
 
@@ -35,7 +36,7 @@ describe('Teacher Home progressive work queue', () => {
 
   it('wires the progressive phase into the actual queue and labels provisional order/count', () => {
     expect(source).toContain('teacherWorkQueuePhase({');
-    expect(source).toContain('criticalLoading: loadingAttendance.value || (loadingWeek.value && !weekLoadedOnce.value)');
+    expect(source).toContain('criticalLoading: loadingAttendance.value || (currentWeekState.value.loading && currentWeekState.value.sessions === null)');
     expect(source).toContain('supplementalLoading: loadingOverdue.value || awaitingReplyLoading.value');
     expect(source).toContain("teacherTasksPhase.value === 'partial'");
     expect(source).toContain('至少 ${teacherTaskCount} 項');
@@ -79,6 +80,87 @@ describe('Teacher Home progressive work queue', () => {
     } finally {
       wrapper.unmount();
       globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('keeps the current week from the new campus scope when the earlier projection arrives late', async () => {
+    const earlierProjection = Promise.withResolvers();
+    const date = localTodayYmd();
+    const session = {
+      id: 17, studentClassId: 170, studentId: 171, date, startTime: '14:00', endTime: '15:00',
+      subjectName: '數學', status: 'scheduled', learningRecordStatus: 'missing',
+    };
+    fetchClassSessions.mockResolvedValue({ items: [] });
+    fetchClassSessionsProjection.mockReset()
+      .mockReturnValueOnce(earlierProjection.promise)
+      .mockResolvedValueOnce({ items: [{ ...session, studentName: '完整分校名單學生', branchId: 9 }] });
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async () => ({ ok: true, json: async () => ({ status: 'no_record' }) }));
+
+    const wrapper = mount(TeacherHomePage, {
+      props: { userId: 7, branchId: 1, teacherBranchIds: [1], userRole: 'teacher' },
+      global: { stubs: { ReportDiscrepancyModal: true, EngagementRankStrip: true } },
+    });
+    try {
+      await flushPromises();
+      expect(fetchClassSessionsProjection).toHaveBeenCalledTimes(1);
+      await wrapper.setProps({ teacherBranchIds: [1, 9] });
+      await flushPromises();
+      expect(fetchClassSessionsProjection).toHaveBeenCalledTimes(2);
+      const queue = wrapper.get('#teacher-work-queue');
+      const week = wrapper.get('[data-guide="teacher-home-week"]');
+      expect(queue.text()).toContain('完整分校名單學生');
+      expect(week.text()).toContain('完整分校名單學生');
+
+      earlierProjection.resolve({ items: [{ ...session, studentName: '舊分校名單學生', branchId: 1 }] });
+      await flushPromises();
+      expect(queue.text()).toContain('完整分校名單學生');
+      expect(week.text()).toContain('完整分校名單學生');
+      expect(week.text()).not.toContain('舊分校名單學生');
+    } finally {
+      earlierProjection.resolve({ items: [] });
+      wrapper.unmount();
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('keeps a recent schedule retry visible when the app returns to the foreground', async () => {
+    const startedAt = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(startedAt);
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    fetchClassSessions.mockResolvedValue({ items: [] });
+    fetchClassSessionsProjection.mockReset()
+      .mockResolvedValueOnce({ items: [] })
+      .mockRejectedValue(new Error('Synthetic projection failure'));
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async () => ({ ok: true, json: async () => ({ status: 'no_record' }) }));
+
+    const wrapper = mount(TeacherHomePage, {
+      props: { userId: 7, branchId: 1, teacherBranchIds: [1], userRole: 'teacher' },
+      global: { stubs: { ReportDiscrepancyModal: true, EngagementRankStrip: true } },
+    });
+    try {
+      await flushPromises();
+      await wrapper.get('button[aria-label="下一週"]').trigger('click');
+      await flushPromises();
+      const schedule = wrapper.get('[data-guide="teacher-home-week"]');
+      expect(schedule.text()).toContain('無法載入課表，請稍後重試');
+      expect(fetchClassSessionsProjection).toHaveBeenCalledTimes(2);
+
+      document.dispatchEvent(new Event('visibilitychange'));
+      await flushPromises();
+      expect(fetchClassSessionsProjection).toHaveBeenCalledTimes(2);
+      expect(schedule.text()).toContain('無法載入課表，請稍後重試');
+
+      clock.mockReturnValue(startedAt + 60_001);
+      document.dispatchEvent(new Event('visibilitychange'));
+      await flushPromises();
+      expect(fetchClassSessionsProjection).toHaveBeenCalledTimes(4);
+    } finally {
+      wrapper.unmount();
+      globalThis.fetch = originalFetch;
+      visibility.mockRestore();
+      clock.mockRestore();
     }
   });
 });
