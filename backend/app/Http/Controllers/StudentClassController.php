@@ -7276,7 +7276,7 @@ class StudentClassController extends Controller
             if ($action === 'pause' && $remainingOwed > 0 && in_array((string) $reason, ['settled', 'completed'], true)
                 && $request->attributes->get('auth_role') !== 'super_admin'
                 && ($mismatchedBillId = \App\Services\Billing\BillCorrection::correctableInvoiceId((int) $sc->ID)) !== null
-                && app(\App\Services\Billing\BillCorrection::class)->preview($mismatchedBillId, ['new_total' => (int) $sc->Charge], [
+                && app(\App\Services\Billing\BillCorrection::class)->preview($mismatchedBillId, ['new_total' => (int) $sc->Charge, 'reason' => ''], [
                     'id' => (int) ($request->attributes->get('auth_user_id') ?? $request->attributes->get('auth_user')?->id),
                     'role' => (string) $request->attributes->get('auth_role'),
                     'campus_ids' => array_map('intval', (array) $request->attributes->get('auth_campus_ids', [])),
