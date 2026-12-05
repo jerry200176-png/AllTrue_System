@@ -717,6 +717,7 @@ const pageNumberControl = [control.row, 'tw:h-auto tw:min-h-11 tw:min-w-11 tw:px
 let debounceTimer = null;
 let listRequestId = 0;
 let detailRequestId = 0;
+let detailSessionId = 0;
 let lastFocusedBugId = null;
 
 const isSuperAdmin = computed(() => props.userRole === 'super_admin');
@@ -738,15 +739,19 @@ const isReporter = computed(() =>
 const verifying = ref(false);
 
 async function doReporterVerify(verdict) {
-  if (verifying.value || !detail.value) return;
+  const scope = captureDetailScope();
+  if (verifying.value || !scope.bug || !detail.value) return;
   verifying.value = true;
   try {
-    const res = await reporterVerifyBug(detail.value.id, verdict, '', props.branchId);
+    const res = await reporterVerifyBug(scope.bug.id, verdict, '', scope.branchId);
+    if (!isCurrentDetailScope(scope)) return;
     detail.value = { ...detail.value, status: res.new_status };
     actionFeedback.value = { tone: 'success', text: verdict === 'confirmed' ? '已確認問題修復。' : '已重新開啟此問題，開發者會繼續處理。' };
     await loadBugs();
   } catch (e) {
-    actionFeedback.value = { tone: 'error', text: e.message || '操作失敗，請重試。' };
+    if (isCurrentDetailScope(scope)) {
+      actionFeedback.value = { tone: 'error', text: e.message || '操作失敗，請重試。' };
+    }
   } finally {
     verifying.value = false;
   }
@@ -930,6 +935,7 @@ onBeforeUnmount(() => {
   clearTimeout(debounceTimer);
   listRequestId += 1;
   detailRequestId += 1;
+  detailSessionId += 1;
 });
 
 watch(() => props.branchId, () => {
@@ -1012,8 +1018,19 @@ async function loadBugs() {
   }
 }
 
+function captureDetailScope() {
+  return { bug: activeBug.value, branchId: props.branchId, sessionId: detailSessionId };
+}
+
+function isCurrentDetailScope(scope) {
+  return scope.sessionId === detailSessionId
+    && scope.branchId === props.branchId
+    && scope.bug?.id === activeBug.value?.id;
+}
+
 function resetDetail() {
   detailRequestId += 1;
+  detailSessionId += 1;
   activeBug.value = null;
   detail.value = null;
   detailError.value = '';
@@ -1023,20 +1040,25 @@ function resetDetail() {
 function closeDetail() {
   const rowId = `report-row-${activeBug.value?.id}`;
   resetDetail();
+  const closedSessionId = detailSessionId;
   nextTick(() => {
-    if (activeBug.value) return;
-    const target = document.getElementById(rowId) || listCardRef.value;
+    const list = listCardRef.value;
+    if (detailSessionId !== closedSessionId || !list) return;
+    const row = document.getElementById(rowId);
+    const target = list.contains(row) ? row : list;
     target?.focus();
   });
 }
 
-async function selectBug(bug, event = null, { keepActionForm = false } = {}) {
+async function selectBug(bug, event = null, { keepActionForm = false, keepDraft = false } = {}) {
   if (!bug) return;
   const requestId = ++detailRequestId;
   // Keyboard activation should move the screen-reader cursor into the loaded
   // detail; mouse users keep their pointer context in the list.
   const focusDetail = event?.detail === 0;
-  if (activeBug.value?.id !== bug.id) detail.value = null;
+  const changedReport = activeBug.value?.id !== bug.id;
+  if (changedReport || event) detailSessionId += 1;
+  if (changedReport) detail.value = null;
   activeBug.value = bug;
   loadingDetail.value = true;
   detailError.value = '';
@@ -1051,7 +1073,7 @@ async function selectBug(bug, event = null, { keepActionForm = false } = {}) {
     githubIssueUrl.value = '';
     githubPrUrl.value = '';
   }
-  newComment.value = '';
+  if (!keepDraft) newComment.value = '';
   actionFeedback.value = null;
   // 手機單欄時 detail 排在長列表之後，選取後要滑過整個列表才看到詳情（in-app 166）。
   // 窄螢幕選取後把詳情捲入視野；桌面（list/detail 並排）不干擾。
@@ -1084,33 +1106,42 @@ async function selectBug(bug, event = null, { keepActionForm = false } = {}) {
 }
 
 async function doUpdateStatus() {
-  if (!newStatus.value || !activeBug.value) return;
+  const scope = captureDetailScope();
+  if (!newStatus.value || !scope.bug) return;
   try {
-    await updateBugStatus(activeBug.value.id, newStatus.value, statusNote.value || null, {
+    await updateBugStatus(scope.bug.id, newStatus.value, statusNote.value || null, {
       production_revision: productionRevision.value.trim() || null,
       deploy_run_id: deployRunId.value.trim() || null,
       disposition: disposition.value || null,
       github_issue_url: githubIssueUrl.value.trim() || null,
       github_pr_url: githubPrUrl.value.trim() || null,
     });
-    await selectBug(activeBug.value);
+    if (!isCurrentDetailScope(scope)) return;
+    await selectBug(scope.bug, null, { keepDraft: true });
+    if (!isCurrentDetailScope(scope)) return;
     actionFeedback.value = { tone: 'success', text: '狀態已更新。' };
     loadBugs();
   } catch (e) {
-    actionFeedback.value = { tone: 'error', text: '更新失敗：' + e.message };
+    if (isCurrentDetailScope(scope)) actionFeedback.value = { tone: 'error', text: '更新失敗：' + e.message };
   }
 }
 
 async function doAddComment() {
-  if (!newComment.value.trim() || !activeBug.value || replyHasPlaceholder.value) return;
+  const scope = captureDetailScope();
+  const submittedDraft = newComment.value;
+  const submittedAsInternal = commentIsInternal.value;
+  if (!submittedDraft.trim() || !scope.bug || replyHasPlaceholder.value) return;
   try {
-    await addBugComment(activeBug.value.id, newComment.value.trim(), commentIsInternal.value);
-    newComment.value = '';
-    commentIsInternal.value = false;
-    await selectBug(activeBug.value, null, { keepActionForm: true });
-    loadBugs();
+    await addBugComment(scope.bug.id, submittedDraft.trim(), submittedAsInternal);
+    if (!isCurrentDetailScope(scope)) return;
+    if (newComment.value === submittedDraft && commentIsInternal.value === submittedAsInternal) {
+      newComment.value = '';
+      commentIsInternal.value = false;
+    }
+    await selectBug(scope.bug, null, { keepActionForm: true, keepDraft: true });
+    if (isCurrentDetailScope(scope)) loadBugs();
   } catch (e) {
-    actionFeedback.value = { tone: 'error', text: '留言失敗：' + e.message };
+    if (isCurrentDetailScope(scope)) actionFeedback.value = { tone: 'error', text: '留言失敗：' + e.message };
   }
 }
 
@@ -1118,13 +1149,14 @@ async function doAddComment() {
 // comment shown on this screen, so a comment that arrives before the click is still screened.
 const SAFETY_RELEASE_PATTERN = /^\[safety_release:\d{1,18}\]$/;
 async function releaseSafetyHold() {
-  if (!activeBug.value) return;
+  const scope = captureDetailScope();
+  if (!scope.bug) return;
   try {
     const seen = Math.max(0, ...(detail.value?.comments || []).map((c) => Number(c.id) || 0));
-    await addBugComment(activeBug.value.id, `[safety_release:${seen}]`, true);
-    await selectBug(activeBug.value, null, { keepActionForm: true });
+    await addBugComment(scope.bug.id, `[safety_release:${seen}]`, true);
+    if (isCurrentDetailScope(scope)) await selectBug(scope.bug, null, { keepActionForm: true, keepDraft: true });
   } catch (e) {
-    actionFeedback.value = { tone: 'error', text: '解除鎖定失敗：' + e.message };
+    if (isCurrentDetailScope(scope)) actionFeedback.value = { tone: 'error', text: '解除鎖定失敗：' + e.message };
   }
 }
 
@@ -1133,14 +1165,15 @@ function isUpdatingCommentVisibility(commentId) {
 }
 
 async function toggleCommentVisibility(comment) {
-  if (!activeBug.value) return;
+  const scope = captureDetailScope();
+  if (!scope.bug) return;
   const nextValue = !Boolean(comment?.is_internal_note);
   updatingCommentVisibilityIds.value.add(comment.id);
   try {
-    await updateBugCommentVisibility(activeBug.value.id, comment.id, nextValue);
-    await selectBug(activeBug.value);
+    await updateBugCommentVisibility(scope.bug.id, comment.id, nextValue);
+    if (isCurrentDetailScope(scope)) await selectBug(scope.bug, null, { keepDraft: true });
   } catch (e) {
-    actionFeedback.value = { tone: 'error', text: '更新留言可見性失敗：' + e.message };
+    if (isCurrentDetailScope(scope)) actionFeedback.value = { tone: 'error', text: '更新留言可見性失敗：' + e.message };
   } finally {
     updatingCommentVisibilityIds.value.delete(comment.id);
   }

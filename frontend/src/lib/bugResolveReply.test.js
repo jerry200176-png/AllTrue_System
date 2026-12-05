@@ -72,7 +72,7 @@ describe('resolve reply template (GitHub #3750)', () => {
     const service = readFileSync(resolve(__dirname, '../../../backend/app/Services/BugReportService.php'), 'utf8');
     expect(service).toContain(`RESOLVE_REPLY_PLACEHOLDER = '${RESOLVE_REPLY_PLACEHOLDER}'`);
     expect(pageSource).toContain(':disabled="!newComment.trim() || replyHasPlaceholder"');
-    expect(pageSource).toContain('!activeBug.value || replyHasPlaceholder.value) return;');
+    expect(pageSource).toContain('if (!submittedDraft.trim() || !scope.bug || replyHasPlaceholder.value) return;');
     expect(pageSource).toContain('!commentIsInternal.value && hasResolveReplyPlaceholder(newComment.value)');
   });
 
@@ -87,6 +87,6 @@ describe('resolve reply template (GitHub #3750)', () => {
       pageSource.indexOf('async function doAddComment('),
       pageSource.indexOf('function isUpdatingCommentVisibility('),
     );
-    expect(addComment).toContain('await selectBug(activeBug.value, null, { keepActionForm: true });');
+    expect(addComment).toContain('await selectBug(scope.bug, null, { keepActionForm: true, keepDraft: true });');
   });
 });
