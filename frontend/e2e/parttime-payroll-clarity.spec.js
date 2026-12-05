@@ -445,8 +445,15 @@ for (const width of [390,1440]) {
   const row=page.locator('.teacher-row').filter({hasText:'王老師'});
   await expect(row.locator('.col-hours')).toContainText('24');await expect(row.locator('.col-salary')).toContainText('18,500');
   await row.focus();await page.keyboard.press('Space');await expect(row).toHaveAttribute('aria-expanded','true');
-  await expect(page.locator('#payroll-sessions-701 .session-row .s-hours')).toHaveText('2h');
-  await expect(page.locator('#payroll-sessions-701 .session-row .s-salary')).toHaveText('1,400');
+  const details = page.locator('#payroll-sessions-701');
+  if (width < 769) {
+    const mobileSessions = details.getByRole('list', {name:'逐堂薪資明細'});
+    await expect(mobileSessions.getByText('2 小時', {exact:true})).toBeVisible();
+    await expect(mobileSessions.getByText('NT$ 1,400', {exact:true})).toBeVisible();
+  } else {
+    await expect(details.locator('.session-row .s-hours')).toHaveText('2h');
+    await expect(details.locator('.session-row .s-salary')).toHaveText('1,400');
+  }
   await expect(page.locator('#payroll-sessions-701 .session-subtotal')).toContainText('18,500');
   await page.getByRole('button',{name:'薪資計算設定'}).click();const dialog=page.locator('.rules-modal');
   await expect(dialog.getByRole('alert')).toBeVisible();await dialog.getByRole('button',{name:'重試',exact:true}).click();
@@ -592,5 +599,74 @@ for (const { width, height } of viewports.filter(viewport => viewport.width === 
       .include('[data-testid="payroll-anomaly-panel"]').include('[data-testid="payroll-unmarked-notice"]')
       .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
     expect(violations.map(({ id, nodes }) => [id, nodes.map(node => node.target)])).toEqual([]);
+  });
+
+  test(`reads and pages through all lesson payroll fields in portrait @${width}`, async ({ page }) => {
+    await installParttimePayrollMock(page);
+    await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
+    await page.setViewportSize({ width, height });
+    const firstLesson = {
+      ...sessions.sessions[0], subject: '高中數學進階題型與長科目名稱驗證', class_type: 'one_on_two', headcount_bonus: 50,
+      effective_rate: 750, concurrency_bonus_amount: 120, session_salary: 1620,
+      concurrency_segments: [{ max_base: 700, headcount: 2, minutes: 90 }],
+    };
+    await page.route('**/api/v1/finance/parttime-payroll/701/sessions?**', route => {
+      const request = route.request();
+      const params = new URL(request.url()).searchParams;
+      expect(request.method()).toBe('GET');
+      expect(params.get('branch_id')).toBe('1');
+      const currentPage = Number(params.get('page'));
+      return route.fulfill({ json: {
+        ...sessions, meta: { current_page: currentPage, last_page: 2 },
+        sessions: [currentPage === 1 ? firstLesson : { ...firstLesson, learning_record_id: 9002, student_name: '第二頁學生' }],
+      } });
+    });
+    await page.goto('/parttime-payroll-pilot-mount.html');
+    await page.locator('.teacher-row').click();
+    const list = page.getByRole('list', { name: '逐堂薪資明細' });
+    await expect(list.getByRole('heading', { name: '測試學生甲' })).toBeVisible();
+    for (const field of ['高中數學進階題型與長科目名稱驗證 · 國中 · 一對二', '2 小時', '700 + 50 = 750', '+120', 'NT$ 1,620']) {
+      await expect(list.getByText(field, { exact: true })).toBeVisible();
+    }
+    await expect(list.getByText(/本段採用 \$700 最高時薪/)).toBeVisible();
+    const paging = page.getByRole('group', { name: '堂次明細分頁' });
+    await expect(paging.getByRole('button', { name: '上一頁' })).toBeDisabled();
+    await paging.getByRole('button', { name: '下一頁' }).click();
+    await expect(list.getByRole('heading', { name: '第二頁學生' })).toBeVisible();
+    await expect(paging.getByRole('button', { name: '下一頁' })).toBeDisabled();
+    await expectNoOverflowAndReachableControls(page);
+    const { violations } = await new AxeBuilder({ page }).include('[aria-label="逐堂薪資明細"]')
+      .include('[aria-label="堂次明細分頁"]').withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
+    expect(violations.map(({ id, nodes }) => [id, nodes.map(node => node.target)])).toEqual([]);
+  });
+
+  test(`ignores late lesson responses after choosing another teacher @${width}`, async ({ page }) => {
+    await installParttimePayrollMock(page);
+    await page.setViewportSize({ width, height });
+    let releaseFirstTeacher;
+    const held = new Promise(resolve => { releaseFirstTeacher = resolve; });
+    await page.route('**/api/v1/finance/parttime-payroll/*/sessions?**', async route => {
+      const request = route.request();
+      const firstTeacher = new URL(request.url()).pathname.endsWith('/701/sessions');
+      expect(request.method()).toBe('GET');
+      if (firstTeacher) await held;
+      return route.fulfill({ json: {
+        ...sessions,
+        sessions: [{ ...sessions.sessions[0], student_name: firstTeacher ? '舊堂次學生' : '目前堂次學生' }],
+      } });
+    });
+    await page.goto('/parttime-payroll-pilot-mount.html?mode=layout');
+    const oldRequest = page.waitForRequest(request => new URL(request.url()).pathname.endsWith('/701/sessions'));
+    await page.locator('.teacher-row').filter({ hasText: '王老師' }).click();
+    await oldRequest;
+    await page.locator('.teacher-row').filter({ hasText: '歐陽子安' }).click();
+    const list = page.locator('#payroll-sessions-702').getByRole('list', { name: '逐堂薪資明細' });
+    await expect(list.getByRole('heading', { name: '目前堂次學生' })).toBeVisible();
+    const oldResponse = page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/701/sessions'));
+    releaseFirstTeacher();
+    await oldResponse;
+    await page.waitForLoadState('networkidle');
+    await expect(list.getByRole('heading', { name: '目前堂次學生' })).toBeVisible();
+    await expect(list.getByRole('heading', { name: '舊堂次學生' })).toHaveCount(0);
   });
 }

@@ -194,7 +194,32 @@
               <AtSkeleton v-if="sessionsLoading" :rows="3" />
               <AtEmpty v-else-if="sessions.length === 0" icon="inbox" title="本月無堂次紀錄" />
               <template v-else>
-                <div class="session-table">
+                <ul role="list" aria-label="逐堂薪資明細" class="tw:m-0 tw:list-none tw:space-y-2 tw:p-0 tw:min-[769px]:hidden">
+                  <li v-for="s in sessions" :key="s.learning_record_id" class="tw:min-w-0 tw:rounded-md tw:border tw:border-border tw:bg-background tw:p-3 tw:[overflow-wrap:anywhere]">
+                    <div class="tw:flex tw:items-baseline tw:justify-between tw:gap-2">
+                      <h4 class="tw:m-0 tw:min-w-0 tw:text-tpl-body tw:font-semibold">{{ s.student_name }}</h4>
+                      <time v-if="s.session_date" :datetime="s.session_date" class="tw:shrink-0 tw:text-tpl-caption tw:text-tpl-secondary tw:tabular-nums">{{ s.session_date }}</time>
+                    </div>
+                    <p class="tw:mt-1 tw:mb-2 tw:text-tpl-caption tw:text-tpl-secondary">
+                      {{ s.subject }} · {{ s.level_label }} · {{ classTypeLabel(s.class_type) }}
+                    </p>
+                    <dl class="tw:m-0 tw:grid tw:grid-cols-2 tw:gap-2 tw:text-tpl-body tw:tabular-nums">
+                      <div><dt :class="sessionFactLabel">時數</dt><dd>{{ s.hours }} 小時</dd></div>
+                      <div><dt :class="sessionFactLabel">堂次薪資</dt><dd class="tw:font-semibold">NT$ {{ formatNum(s.session_salary) }}</dd></div>
+                      <div>
+                        <dt :class="sessionFactLabel">時薪計算</dt>
+                        <dd>
+                          {{ formatNum(s.base_rate) }}<template v-if="s.headcount_bonus > 0"> + {{ formatNum(s.headcount_bonus) }} = {{ formatNum(s.effective_rate) }}</template>
+                        </dd>
+                      </div>
+                      <div><dt :class="sessionFactLabel">併堂加給</dt><dd>{{ s.concurrency_bonus_amount > 0 ? '+' + s.concurrency_bonus_amount : '—' }}</dd></div>
+                    </dl>
+                    <ul v-if="s.concurrency_segments?.length" class="tw:mt-2 tw:list-none tw:border-t tw:border-border tw:p-0 tw:pt-2 tw:text-tpl-caption tw:text-tpl-secondary">
+                      <li v-for="(seg, index) in s.concurrency_segments" :key="index">本段採用 ${{ seg.max_base }} 最高時薪（同時段 {{ seg.headcount }} 位學生 · {{ seg.minutes }} 分）</li>
+                    </ul>
+                  </li>
+                </ul>
+                <div class="session-table tw:hidden tw:min-[769px]:block">
                   <div class="session-header">
                     <span class="s-date">日期</span>
                     <span class="s-student">學生</span>
@@ -243,24 +268,15 @@
                     </div>
                   </template>
                 </div>
-                <div class="session-footer">
-                  <div class="session-subtotal">
-                    <span class="material-symbols-outlined">receipt</span>
-                    小計：<strong>NT$ {{ formatNum(sessionTeacher.total_salary) }}</strong>
-                    <span class="session-count-info">（{{ sessionTeacher.session_count }} 堂）</span>
-                    <button class="btn-outline tiny teacher-rule-btn" @click.stop="openTeacherRuleModal(expandedId)">
-                      <span class="material-symbols-outlined" style="font-size:1rem">tune</span>
-                      個別費率
-                    </button>
+                <div class="tw:mt-3 tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-3 tw:border-t tw:border-border tw:pt-3">
+                  <div class="session-subtotal tw:flex tw:min-w-0 tw:flex-wrap tw:items-center tw:gap-2 tw:text-tpl-body">
+                    <span>小計 <strong>NT$ {{ formatNum(sessionTeacher.total_salary) }}</strong>（{{ sessionTeacher.session_count }} 堂）</span>
+                    <Button type="button" variant="outline" :class="control.row" @click.stop="openTeacherRuleModal(expandedId)">個別費率</Button>
                   </div>
-                  <div v-if="sessionMeta.last_page > 1" class="session-paging">
-                    <button class="btn-outline tiny" :disabled="sessionMeta.current_page <= 1" @click="loadSessions(expandedId, sessionMeta.current_page - 1)">
-                      <span class="material-symbols-outlined">chevron_left</span>
-                    </button>
-                    <span class="paging-info">{{ sessionMeta.current_page }} / {{ sessionMeta.last_page }}</span>
-                    <button class="btn-outline tiny" :disabled="sessionMeta.current_page >= sessionMeta.last_page" @click="loadSessions(expandedId, sessionMeta.current_page + 1)">
-                      <span class="material-symbols-outlined">chevron_right</span>
-                    </button>
+                  <div v-if="sessionMeta.last_page > 1" role="group" aria-label="堂次明細分頁" class="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
+                    <Button type="button" variant="outline" :class="control.row" :disabled="sessionMeta.current_page <= 1" @click="loadSessions(expandedId, sessionMeta.current_page - 1)">上一頁</Button>
+                    <span class="tw:text-tpl-caption tw:text-tpl-secondary tw:tabular-nums">{{ sessionMeta.current_page }} / {{ sessionMeta.last_page }}</span>
+                    <Button type="button" variant="outline" :class="control.row" :disabled="sessionMeta.current_page >= sessionMeta.last_page" @click="loadSessions(expandedId, sessionMeta.current_page + 1)">下一頁</Button>
                   </div>
                 </div>
               </template>
@@ -530,6 +546,7 @@ import {
 
 const payrollFilterField = 'tw:block tw:min-h-11 tw:min-w-0 tw:w-full tw:rounded-md tw:border tw:border-input tw:bg-background tw:px-2.5 tw:text-tpl-body tw:font-normal tw:text-foreground tw:focus-visible:border-ring tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50';
 const payrollNoticeLine = 'tw:grid tw:gap-1 tw:py-2 tw:text-tpl-caption tw:[overflow-wrap:anywhere] tw:lg:grid-cols-[7rem_minmax(0,1fr)_minmax(0,1fr)]';
+const sessionFactLabel = 'tw:text-tpl-caption tw:text-tpl-secondary';
 const anomalyTitleId = useId();
 
 const props = defineProps({
@@ -618,7 +635,9 @@ async function toggleExpand(teacherId) {
 }
 
 async function loadSessions(teacherId, page = 1) {
+  if (teacherId !== expandedId.value) return;
   const serial = ++sessionRequestSerial;
+  const isCurrent = () => serial === sessionRequestSerial && expandedId.value === teacherId;
   sessionsLoading.value = true;
   try {
     const data = await fetchTeacherSessions({
@@ -627,16 +646,16 @@ async function loadSessions(teacherId, page = 1) {
       branchId: props.branchId,
       page,
     });
-    if (serial !== sessionRequestSerial) return;
+    if (!isCurrent()) return;
     sessions.value = data.sessions || [];
     sessionTeacher.value = data.teacher || {};
     sessionMeta.value = data.meta || {};
   } catch (e) {
-    if (serial !== sessionRequestSerial) return;
+    if (!isCurrent()) return;
     console.error('Sessions load error:', e);
     sessions.value = [];
   } finally {
-    if (serial === sessionRequestSerial) sessionsLoading.value = false;
+    if (isCurrent()) sessionsLoading.value = false;
   }
 }
 
@@ -1170,10 +1189,6 @@ onMounted(loadData);
   border-radius: 4px;
   white-space: nowrap;
 }
-.teacher-rule-btn {
-  margin-left: 8px;
-  gap: 2px;
-}
 .col-unit { font-size: 0.7rem; color: var(--ds-hairline); margin-left: 1px; }
 
 .level-pill { font-size: 0.75rem; font-weight: 600; }
@@ -1296,26 +1311,6 @@ onMounted(loadData);
 }
 .session-concurrency-note .material-symbols-outlined { font-size: 1rem; color: var(--ds-success); }
 .session-concurrency-note .cc-seg { white-space: nowrap; }
-
-.session-footer {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 10px 2px 2px;
-  font-size: 0.83rem;
-  color: var(--ds-ink);
-  border-top: 1px solid var(--ds-canvas-soft);
-  margin-top: 4px;
-}
-.session-subtotal {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-}
-.session-subtotal .material-symbols-outlined { font-size: 0.95rem; color: var(--ds-hairline); }
-.session-count-info { color: var(--ds-hairline); font-weight: 400; }
-.session-paging { display: flex; align-items: center; gap: 6px; }
-.paging-info { font-size: 0.78rem; color: var(--ds-ink-mute); min-width: 36px; text-align: center; }
 
 /* ─── Modals ─────────────────────────────── */
 .modal-overlay {
