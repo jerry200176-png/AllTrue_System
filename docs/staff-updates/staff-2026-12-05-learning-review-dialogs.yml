@@ -1,0 +1,16 @@
+updates:
+  - id: staff-2026-12-05-learning-review-dialogs
+    published_at: "2026-12-05"
+    audiences:
+      - director
+      - teacher
+    importance: digest
+    title: 手機直向可使用評量草稿與評閱視窗
+    summary: 學習評量的草稿和評閱視窗可在手機直向操作，關閉後回到原本的位置。
+    items:
+      - category: improved
+        text: 老師清除草稿前可核對學生、科目與時間。
+      - category: improved
+        text: 主任評語儲存失敗會保留輸入，可重試。開啟原作者內容可直向讀長文，關閉後回到同一份評量。
+    source_refs:
+      - "changelog:2026-12-05:learning-review-dialogs"
