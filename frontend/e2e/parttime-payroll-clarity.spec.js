@@ -95,7 +95,7 @@ test.describe('Part-time payroll clarity browser verification', () => {
     await expectNoOverflowAndReachableControls(page);
 
     await page.getByRole('button', { name: '薪資計算設定' }).click();
-    const rulesModal = page.locator('.rules-modal:visible');
+    const rulesModal = page.getByRole('dialog', { name: '薪資計算設定' });
     await expect(rulesModal).toBeVisible();
     const modalBounds = await rulesModal.evaluate((node) => {
       const rect = node.getBoundingClientRect();
@@ -104,7 +104,7 @@ test.describe('Part-time payroll clarity browser verification', () => {
     expect(modalBounds.right).toBeLessThanOrEqual(390);
     expect(modalBounds.bottom).toBeLessThanOrEqual(844);
     await expectNoOverflowAndReachableControls(page);
-    await page.getByRole('button', { name: '取消' }).click();
+    await rulesModal.getByRole('button', { name: '取消' }).click();
   });
 
   test('keeps long Chinese labels usable on mobile', async ({ page }) => {
@@ -507,9 +507,9 @@ for (const width of [390,1440]) {
     await expect(details.locator('.session-row .s-salary')).toHaveText('1,400');
   }
   await expect(page.locator('#payroll-sessions-701 .session-subtotal')).toContainText('18,500');
-  await page.getByRole('button',{name:'薪資計算設定'}).click();const dialog=page.locator('.rules-modal');
+  await page.getByRole('button',{name:'薪資計算設定'}).click();const dialog=page.getByRole('dialog',{name:'薪資計算設定'});
   await expect(dialog.getByRole('alert')).toBeVisible();await dialog.getByRole('button',{name:'重試',exact:true}).click();
-  await expect(dialog.locator('#rate-high')).toHaveValue('700');await expect(dialog.locator('.modal-actions .btn-primary')).toBeDisabled();
+  await expect(dialog.locator('#rate-high')).toHaveValue('700');await expect(dialog.getByRole('button',{name:'儲存',exact:true})).toBeDisabled();
   await dialog.getByRole('button',{name:'取消',exact:true}).click();await expect(dialog).toHaveCount(0);
   expect(rulesAttempt).toBe(2);expect(requests.filter(r=>r.method!=='GET')).toEqual([]);
  });
@@ -525,9 +525,9 @@ test('#2679 locked authority snapshot stays readonly and closing sends no mutati
  await expect(payrollStatus.getByText('已鎖帳', {exact:true})).toBeVisible();
  await expect(payrollStatus).toContainText('以下資料來自逐堂薪資快照');
  await expect(page.getByRole('button',{name:'鎖帳',exact:true})).toHaveCount(0);await expect(page.getByRole('button',{name:'重開',exact:true})).toHaveCount(0);
- await page.getByRole('button',{name:'薪資計算設定'}).click();const dialog=page.locator('.rules-modal');
+ await page.getByRole('button',{name:'薪資計算設定'}).click();const dialog=page.getByRole('dialog',{name:'薪資計算設定'});
  await expect(dialog.locator('#rate-high')).toHaveValue('700');await expect(dialog.locator('#rate-high')).toBeDisabled();
- await expect(dialog.locator('.modal-actions .btn-primary')).toHaveCount(0);
+ await expect(dialog.getByRole('button',{name:'儲存',exact:true})).toHaveCount(0);
  await dialog.getByRole('button',{name:'關閉',exact:true}).click();await expect(dialog).toHaveCount(0);
  await expect(page.getByLabel('兼職薪資摘要').getByText('NT$ 18,500', {exact:true})).toBeVisible();expect(methods.every(m=>m==='GET')).toBe(true);
 });
@@ -765,5 +765,53 @@ for (const { width, height } of viewports.filter(viewport => viewport.width === 
     await page.waitForLoadState('networkidle');
     await expect(list.getByRole('heading', { name: '目前堂次學生' })).toBeVisible();
     await expect(list.getByRole('heading', { name: '舊堂次學生' })).toHaveCount(0);
+  });
+
+  test(`keeps draft, reset and retry actions reachable in payroll settings @${width}`, async ({ page }) => {
+    await installParttimePayrollMock(page);
+    await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
+    await page.setViewportSize({ width, height });
+    const baseRates = { high: 700, junior: 600, elementary: 500, tutoring: 400 };
+    const defaults = { base_rates: { ...baseRates, high: 810 }, headcount_bonus: 50 };
+    const writes = [];
+    await page.route('**/api/v1/finance/parttime-payroll/rules**', route => {
+      if (route.request().method() === 'GET') {
+        return route.fulfill({ json: { base_rates: baseRates, headcount_bonus: 50, defaults } });
+      }
+      expect(route.request().method()).toBe('PUT');
+      writes.push(route.request().postDataJSON());
+      return writes.length === 1
+        ? route.fulfill({ status: 503, json: { error: '合成儲存暫時失敗' } })
+        : route.fulfill({ json: { ok: true } });
+    });
+    await page.goto('/parttime-payroll-pilot-mount.html');
+    const trigger = page.getByRole('button', { name: '薪資計算設定' });
+    await trigger.click();
+    const dialog = page.getByRole('dialog', { name: '薪資計算設定' });
+    const rate = dialog.getByRole('spinbutton', { name: '高中', exact: true });
+    await expect(rate).toHaveValue('700');
+    await expect(rate).toHaveCSS('font-size', '19px');
+    await rate.fill('777');
+    await rate.press('Escape');
+    await page.getByRole('alertdialog', { name: '放棄未儲存的變更？' }).getByRole('button', { name: '繼續編輯' }).click();
+    await expect(rate).toHaveValue('777');
+    await dialog.getByRole('button', { name: '還原預設' }).click();
+    await page.getByRole('alertdialog', { name: '還原系統預設？' }).getByRole('button', { name: '確認還原' }).click();
+    await expect(rate).toHaveValue('810');
+    expect(writes).toEqual([]);
+    await page.setViewportSize({ width, height: 560 });
+    const save = dialog.getByRole('button', { name: '儲存', exact: true });
+    await expect(save).toBeInViewport();
+    await expect(dialog.getByRole('heading', { name: '薪資計算設定' })).toBeInViewport();
+    const { violations } = await new AxeBuilder({ page }).include('[data-slot="dialog-content"]')
+      .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
+    expect(violations.map(({ id, nodes }) => [id, nodes.map(node => node.target)])).toEqual([]);
+    await save.click();
+    await expect(dialog.getByRole('alert')).toContainText('合成儲存暫時失敗');
+    await expect(rate).toHaveValue('810');
+    await save.click();
+    await expect(dialog).toBeHidden();
+    await expect(trigger).toBeFocused();
+    expect(writes).toEqual(Array(2).fill({ branch_id: 1, base_rates: defaults.base_rates, headcount_bonus: 50 }));
   });
 }
