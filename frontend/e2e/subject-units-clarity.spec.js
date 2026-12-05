@@ -67,7 +67,7 @@ test.describe('Subject Units clarity browser verification', () => {
     await page.setViewportSize({ width: 390, height: 844 });
     try {
       await page.goto('/subject-units-pilot-mount.html?mode=loading');
-      await expect(page.getByTestId('at-skeleton')).toBeVisible();
+      await expect(page.getByRole('status', { name: '正在載入科目數資料' })).toBeVisible();
     } finally {
       releaseLoading();
     }

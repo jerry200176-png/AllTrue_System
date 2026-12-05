@@ -1,5 +1,5 @@
 <template>
-  <div class="subject-units-page">
+  <div class="tw:min-w-0 tw:text-foreground">
     <div class="tw:mb-4 tw:grid tw:min-w-0 tw:gap-3" data-guide="subject-units-header">
       <PageHeader title="科目數統計" context="按日期、分校與科目查看正課、輔導／試聽與核薪科目數的變化。">
         <template #actions>
@@ -35,14 +35,18 @@
       </div>
     </div>
 
-    <AtSkeleton v-if="loading" :rows="6" />
+    <SectionCard v-if="loading" role="status" aria-label="正在載入科目數資料" aria-busy="true">
+      <div class="tw:grid tw:gap-3 tw:p-4" aria-hidden="true">
+        <Skeleton v-for="row in 6" :key="row" class="tw:h-12 tw:w-full tw:motion-reduce:animate-none" />
+      </div>
+    </SectionCard>
 
-    <AtInlineAlert v-else-if="errorMessage" tone="danger" title="科目數資料載入失敗">
-      <p>{{ errorMessage }}</p>
-      <template #action>
-        <AtButton type="button" variant="ghost" shape="rect" @click="loadData">重新載入</AtButton>
-      </template>
-    </AtInlineAlert>
+    <Alert v-else-if="errorMessage" tone="danger" title="科目數資料載入失敗" class="tw:text-tpl-body">
+      <div class="tw:mt-2 tw:flex tw:flex-wrap tw:items-center tw:gap-3">
+        <p class="tw:min-w-0 tw:flex-1 tw:text-tpl-body tw:[overflow-wrap:anywhere]">{{ errorMessage }}</p>
+        <Button type="button" variant="outline" :class="control.row" @click="loadData">重新載入</Button>
+      </div>
+    </Alert>
 
     <template v-else>
       <StatStrip class="tw:mb-4" data-guide="subject-units-summary" aria-label="科目數摘要">
@@ -70,12 +74,10 @@
 
       <SectionCard title="老師在目前範圍的科目數貢獻" class="tw:mb-4" data-guide="subject-units-contributions">
         <p class="tw:m-0 tw:px-5 tw:pb-3 tw:text-tpl-caption tw:text-tpl-secondary">原始科目數先完整加總，最後總計才 ÷ 8</p>
-        <AtEmpty
-          v-if="teacherContributions.length === 0"
-          icon="groups"
-          title="這段期間沒有老師貢獻資料"
-          description="調整日期或分校範圍後再試。"
-        />
+        <div v-if="teacherContributions.length === 0" :class="emptyReportState">
+          <p class="tw:font-semibold">這段期間沒有老師貢獻資料</p>
+          <p class="tw:text-tpl-caption tw:text-tpl-secondary">調整日期或分校範圍後再試。</p>
+        </div>
         <template v-else>
           <div class="tw:md:hidden">
             <div v-if="showContributionSorting" role="group" aria-label="老師科目數排序" class="tw:grid tw:grid-cols-2 tw:gap-2 tw:border-t tw:border-border tw:px-4 tw:py-3">
@@ -116,36 +118,37 @@
               </li>
             </ul>
           </div>
-          <div class="contribution-wrap tw:hidden tw:md:block">
-            <table class="contribution-table">
-              <caption class="sr-only">老師分校科目數貢獻</caption>
+          <div class="tw:hidden tw:md:block">
+            <table :class="dataTable.table" class="tw:w-full">
+              <caption class="tw:sr-only">老師分校科目數貢獻</caption>
               <thead>
                 <tr>
                   <th
                     v-for="column in contributionColumns"
                     :key="column.key"
                     scope="col"
-                    :class="{ 'number-cell': column.key !== 'teacher' }"
+                    :class="column.key === 'teacher' ? dataTable.head : dataTable.numHead"
                     :aria-sort="showContributionSorting && contributionSortKey === column.key ? contributionAriaSort() : undefined"
                   >
-                    <button
+                    <Button
                       v-if="showContributionSorting"
                       type="button"
-                      class="contribution-sort-button tw:min-w-11"
-                      :class="{ 'contribution-sort-button--number': column.key !== 'teacher' }"
+                      variant="ghost"
+                      :class="[control.row, column.key === 'teacher' ? 'tw:justify-start' : 'tw:justify-end']"
+                      class="tw:h-auto tw:min-h-11 tw:w-full tw:min-w-11 tw:px-0 tw:whitespace-normal"
                       :data-sort-key="column.key"
                       @click="toggleContributionSort(column.key)"
-                    >{{ column.label }} <span aria-hidden="true">{{ contributionSortIndicator(column.key) }}</span></button>
+                    >{{ column.label }} <span aria-hidden="true">{{ contributionSortIndicator(column.key) }}</span></Button>
                     <span v-else>{{ column.label }}</span>
                   </th>
                 </tr>
               </thead>
               <tbody>
                 <tr v-for="teacher in sortedTeacherContributions" :key="teacher.teacher_id">
-                  <th scope="row">{{ teacher.teacher_name }}</th>
-                  <td class="number-cell">{{ formatCount(teacher.raw_subject_count) }}</td>
-                  <td class="number-cell highlight-cell"><strong>{{ formatCount(teacher.payroll_subject_count) }}</strong></td>
-                  <td v-if="showCampusProportion" class="number-cell">{{ formatPercent(teacher.campus_proportion_pct) }}</td>
+                  <th scope="row" :class="dataTable.cell" class="tw:text-left tw:font-semibold tw:[overflow-wrap:anywhere]">{{ teacher.teacher_name }}</th>
+                  <td :class="dataTable.num">{{ formatCount(teacher.raw_subject_count) }}</td>
+                  <td :class="dataTable.num"><strong>{{ formatCount(teacher.payroll_subject_count) }}</strong></td>
+                  <td v-if="showCampusProportion" :class="dataTable.num">{{ formatPercent(teacher.campus_proportion_pct) }}</td>
                 </tr>
               </tbody>
             </table>
@@ -176,12 +179,10 @@
             </Button>
           </li>
         </ul>
-        <AtEmpty
-          v-else
-          icon="calendar_month"
-          title="這段期間沒有已認列的科目數"
-          description="可調整日期或分校範圍。"
-        />
+        <div v-else :class="emptyReportState">
+          <p class="tw:font-semibold">這段期間沒有已認列的科目數</p>
+          <p class="tw:text-tpl-caption tw:text-tpl-secondary">可調整日期或分校範圍。</p>
+        </div>
       </SectionCard>
 
       <SectionCard title="日明細" class="tw:mb-4" data-guide="subject-units-table">
@@ -206,58 +207,56 @@
           </Button>
         </div>
 
-        <AtEmpty
-          v-if="filteredEntries.length === 0"
-          icon="filter_alt_off"
-          title="找不到符合條件的明細"
-          description="請調整搜尋或篩選條件。"
-        />
+        <div v-if="filteredEntries.length === 0" :class="emptyReportState">
+          <p class="tw:font-semibold">找不到符合條件的明細</p>
+          <p class="tw:text-tpl-caption tw:text-tpl-secondary">請調整搜尋或篩選條件。</p>
+        </div>
         <template v-else>
-          <div class="table-wrap tw:mx-4 tw:mb-4 tw:hidden tw:xl:block">
-            <table class="detail-table">
-            <caption class="sr-only">科目數日明細</caption>
-            <thead>
-              <tr>
-                <th scope="col">日期</th>
-                <th scope="col">老師</th>
-                <th scope="col">分校</th>
-                <th scope="col">科目</th>
-                <th scope="col" class="number-cell">正課（原始）</th>
-                <th scope="col" class="number-cell">輔導／試聽（原始）</th>
-                <th scope="col" class="number-cell highlight-cell">核薪（原始）</th>
-                <th scope="col" class="number-cell">堂數</th>
-              </tr>
-            </thead>
-            <tbody v-for="group in groupedEntries" :key="group.date">
-                <tr class="day-summary-row">
-                  <th colspan="4" scope="rowgroup">
-                    {{ formatDate(group.date) }}
-                    <span>{{ group.entries.length }} 個科目明細</span>
-                  </th>
-                  <td class="number-cell">{{ formatCount(group.summary.regular_subject_count) }}</td>
-                  <td class="number-cell">{{ formatCount(group.summary.tutoring_trial_subject_count) }}</td>
-                  <td class="number-cell highlight-cell">{{ formatCount(group.summary.payroll_subject_count) }}</td>
-                  <td class="number-cell">{{ group.summary.session_count }}</td>
+          <div class="tw:hidden tw:overflow-auto tw:xl:block">
+            <table :class="dataTable.table" class="tw:w-full">
+              <caption class="tw:sr-only">科目數日明細</caption>
+              <thead>
+                <tr>
+                  <th scope="col" :class="dataTable.head">日期</th>
+                  <th scope="col" :class="dataTable.head">老師</th>
+                  <th scope="col" :class="dataTable.head">分校</th>
+                  <th scope="col" :class="dataTable.head">科目</th>
+                  <th scope="col" :class="dataTable.numHead">正課（原始）</th>
+                  <th scope="col" :class="dataTable.numHead">輔導／試聽（原始）</th>
+                  <th scope="col" :class="dataTable.numHead">核薪（原始）</th>
+                  <th scope="col" :class="dataTable.numHead">堂數</th>
                 </tr>
-                <tr v-for="entry in group.entries" :key="entryKey(entry)" class="detail-row">
-                  <td class="date-cell">{{ formatDate(entry.date) }}</td>
-                  <td class="teacher-cell"><strong>{{ entry.teacher_name }}</strong></td>
-                  <td><span class="campus-pill">{{ entry.campus_name }}</span></td>
-                  <td><span class="subject-name">{{ entry.subject_name }}</span></td>
-                  <td class="number-cell">{{ formatCount(entry.regular_subject_count) }}</td>
-                  <td class="number-cell">{{ formatCount(entry.tutoring_trial_subject_count) }}</td>
-                  <td class="number-cell highlight-cell"><strong>{{ formatCount(entry.payroll_subject_count) }}</strong></td>
-                  <td class="number-cell lesson-cell">
-                    <details v-if="entry.lessons?.length" class="lesson-detail">
-                      <summary>{{ entry.session_count }}（看是哪幾堂）</summary>
-                      <ul>
+              </thead>
+              <tbody v-for="group in groupedEntries" :key="group.date">
+                <tr>
+                  <th colspan="4" scope="rowgroup" :class="dataTable.total" class="tw:text-left">
+                    {{ formatDate(group.date) }}
+                    <span class="tw:ml-2 tw:text-tpl-caption tw:font-medium tw:text-tpl-secondary">{{ group.entries.length }} 個科目明細</span>
+                  </th>
+                  <td :class="dataTable.total" class="tw:text-right tw:tabular-nums">{{ formatCount(group.summary.regular_subject_count) }}</td>
+                  <td :class="dataTable.total" class="tw:text-right tw:tabular-nums">{{ formatCount(group.summary.tutoring_trial_subject_count) }}</td>
+                  <td :class="dataTable.total" class="tw:text-right tw:tabular-nums">{{ formatCount(group.summary.payroll_subject_count) }}</td>
+                  <td :class="dataTable.total" class="tw:text-right tw:tabular-nums">{{ group.summary.session_count }}</td>
+                </tr>
+                <tr v-for="entry in group.entries" :key="entryKey(entry)" class="tw:hover:bg-muted/50">
+                  <td :class="dataTable.cell" class="tw:tabular-nums">{{ formatDate(entry.date) }}</td>
+                  <td :class="dataTable.cell" class="tw:font-semibold tw:[overflow-wrap:anywhere]">{{ entry.teacher_name }}</td>
+                  <td :class="dataTable.cell" class="tw:[overflow-wrap:anywhere]">{{ entry.campus_name }}</td>
+                  <td :class="dataTable.cell" class="tw:[overflow-wrap:anywhere]">{{ entry.subject_name }}</td>
+                  <td :class="dataTable.num">{{ formatCount(entry.regular_subject_count) }}</td>
+                  <td :class="dataTable.num">{{ formatCount(entry.tutoring_trial_subject_count) }}</td>
+                  <td :class="dataTable.num"><strong>{{ formatCount(entry.payroll_subject_count) }}</strong></td>
+                  <td :class="dataTable.cell" class="tw:text-right tw:tabular-nums">
+                    <details v-if="entry.lessons?.length" class="tw:text-left tw:text-tpl-caption">
+                      <summary class="tw:min-h-11 tw:cursor-pointer tw:rounded-md tw:py-3 tw:font-semibold tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50">{{ entry.session_count }}（看是哪幾堂）</summary>
+                      <ul class="tw:m-0 tw:list-disc tw:space-y-1 tw:pl-5 tw:pb-2 tw:[overflow-wrap:anywhere]">
                         <li v-for="(lesson, i) in entry.lessons" :key="i">{{ lessonLine(lesson) }}</li>
                       </ul>
                     </details>
                     <template v-else>{{ entry.session_count }}</template>
                   </td>
                 </tr>
-            </tbody>
+              </tbody>
             </table>
           </div>
 
@@ -349,19 +348,18 @@
 import { trackedFetch as fetch } from '../lib/loadingBar';
 import { computed, onMounted, ref, watch } from 'vue';
 import { branches, loadBranches } from '../lib/useBranches';
+import { Alert } from '../components/ui/alert';
 import { Button } from '../components/ui/button';
-import { CollapsibleGroup, PageHeader, SectionCard, StatItem, StatStrip, control } from '../components/ui/page';
-import AtButton from '../components/design-system/AtButton.vue';
-import AtEmpty from '../components/design-system/AtEmpty.vue';
-import AtInlineAlert from '../components/design-system/AtInlineAlert.vue';
-import AtSkeleton from '../components/design-system/AtSkeleton.vue';
+import { CollapsibleGroup, PageHeader, SectionCard, StatItem, StatStrip, control, dataTable } from '../components/ui/page';
+import { Skeleton } from '../components/ui/skeleton';
 
 const props = defineProps({
   branchId: [String, Number],
   userRole: { type: String, default: '' },
 });
 
-const rangeField = 'tw:block tw:min-h-11 tw:min-w-0 tw:w-full tw:rounded-md tw:border tw:border-input tw:bg-background tw:text-tpl-body tw:font-normal';
+const rangeField = 'tw:block tw:min-h-11 tw:min-w-0 tw:w-full tw:rounded-md tw:border tw:border-input tw:bg-background tw:px-2.5 tw:text-tpl-body tw:font-normal tw:text-foreground tw:focus-visible:border-ring tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50';
+const emptyReportState = 'tw:space-y-1 tw:border-t tw:border-border tw:px-4 tw:py-5 tw:text-tpl-body';
 const detailLabel = 'tw:text-tpl-caption tw:text-tpl-secondary';
 const explanationPanel = 'tw:space-y-2 tw:border-t tw:border-border tw:px-4 tw:py-3 tw:text-tpl-body tw:[overflow-wrap:anywhere]';
 
@@ -537,17 +535,3 @@ async function loadData() {
 watch(() => props.branchId, (value) => { selectedBranchId.value = value ? String(value) : 'all'; loadData(); });
 onMounted(async () => { await loadBranches(); loadData(); });
 </script>
-
-<style scoped>
-.subject-units-page { color: var(--ds-ink); }
-button, input, select { min-height: 44px; font: inherit; }
-.subject-units-page :deep(.at-btn) { min-height: var(--ds-control-height-touch, 44px); }
-input, select { border: 1px solid var(--ds-hairline-input); border-radius: 8px; background: var(--ds-canvas); color: var(--ds-ink); padding: 7px 10px; }
-button:focus-visible, input:focus-visible, select:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--ds-focus-ring); border-color: var(--ds-primary); }
-.table-wrap { overflow-x: auto; border: 1px solid var(--ds-hairline); border-radius: 8px; }.detail-table { width: 100%; min-width: 820px; border-collapse: collapse; font-size: 13px; }.detail-table th, .detail-table td { border-bottom: 1px solid var(--ds-hairline); padding: 11px 12px; text-align: left; white-space: nowrap; }.detail-table thead th { position: sticky; top: 0; z-index: 1; background: var(--ds-canvas-soft); color: var(--ds-ink-mute); font-size: 11px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; }.detail-table tbody tr.detail-row:hover { background: var(--ds-canvas-soft); }.detail-table tbody tr:last-child td { border-bottom: 0; }.number-cell { text-align: right !important; font-variant-numeric: tabular-nums; }.highlight-cell { color: var(--ds-cta); }.day-summary-row { background: var(--ds-primary-wash); }.day-summary-row th { color: var(--ds-ink); font-weight: 700; }.day-summary-row th span { margin-left: 8px; color: var(--ds-ink-mute); font-size: 11px; font-weight: 500; }.day-summary-row td { border-bottom-color: var(--ds-hairline-input); font-weight: 700; }.date-cell { color: var(--ds-ink-mute); font-variant-numeric: tabular-nums; }.teacher-cell { min-width: 100px; }.subject-name { font-weight: 600; }.campus-pill { display: inline-flex; border: 1px solid var(--ds-hairline-input); border-radius: 999px; padding: 3px 8px; color: var(--ds-ink-secondary); background: var(--ds-canvas); font-size: 12px; }
-.lesson-detail { text-align: left; font-size: 0.85em; }
-.lesson-detail summary { min-height: 44px; padding-block: 12px; cursor: pointer; }
-.lesson-detail ul { margin: 4px 0 0; padding-left: 1.2em; white-space: normal; overflow-wrap: anywhere; }
-.contribution-wrap { overflow-x: auto; border: 1px solid var(--ds-hairline); border-radius: 8px; }.contribution-table { width: 100%; border-collapse: collapse; font-size: 13px; }.contribution-table th, .contribution-table td { border-bottom: 1px solid var(--ds-hairline); padding: 11px 12px; text-align: left; white-space: nowrap; }.contribution-table thead th { background: var(--ds-canvas-soft); color: var(--ds-ink-mute); font-size: 11px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; }.contribution-table tbody tr:last-child th, .contribution-table tbody tr:last-child td { border-bottom: 0; }.contribution-sort-button { display: inline-flex; align-items: center; min-width: 44px; gap: 5px; border: 0; background: transparent; color: inherit; padding: 0; font: inherit; font-weight: inherit; letter-spacing: inherit; cursor: pointer; }.contribution-sort-button:hover { color: var(--ds-primary-text); }.contribution-sort-button--number { justify-content: flex-end; width: 100%; }
-.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; clip-path: inset(50%); }
-</style>
