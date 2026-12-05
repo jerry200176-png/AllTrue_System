@@ -26,12 +26,16 @@ async function expectNoOverflowAndReachableControls(page) {
       Number.isFinite(animation.effect?.getComputedTiming().iterations));
     await Promise.all(finite.map((animation) => animation.finished.catch(() => undefined)));
   });
-  const controls = await page.locator('button, input, textarea').evaluateAll((nodes) => nodes.filter((node) => {
-    const rect = node.getBoundingClientRect();
-    const style = getComputedStyle(node);
-    return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden';
-  }).map((node) => ({ height: node.getBoundingClientRect().height })));
-  expect(controls.filter((control) => control.height < 44)).toEqual([]);
+  // WebKit can expose the DOM before it applies dynamically imported styles.
+  await expect.poll(() => page.locator('button, input, textarea').evaluateAll((nodes) => {
+    const controls = nodes.flatMap((node) => {
+      const { width, height } = node.getBoundingClientRect();
+      return width > 0 && height > 0 && getComputedStyle(node).visibility !== 'hidden'
+        ? [{ label: node.getAttribute('aria-label') || node.textContent.trim() || node.tagName, height }]
+        : [];
+    });
+    return controls.length ? controls.filter(({ height }) => height < 44) : 'No visible controls';
+  })).toEqual([]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 2)).toBe(true);
 }
 
