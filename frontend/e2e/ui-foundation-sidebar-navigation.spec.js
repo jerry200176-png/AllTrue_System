@@ -105,6 +105,7 @@ for (const { width, height } of [
       await expect(cards).toHaveCount(2);
       const names = cards.locator('.tpc-name-text');
       await expect(names).toHaveText(['歐陽子晴', '王育軒']);
+      for (const name of await names.all()) await expect(name).toBeVisible();
       const lines = await names.evaluateAll(elements => elements.map(element => {
         const range = document.createRange();
         range.selectNodeContents(element);
