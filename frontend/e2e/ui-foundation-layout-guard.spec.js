@@ -1269,6 +1269,67 @@ test('exam grades dialog respects reduced motion in portrait @iphone-17e', async
   await expect(dialog).toBeHidden();
 });
 
+for (const [name, width, height] of [['iphone-17e', 390, 844], ['iphone-17', 402, 874]]) {
+  test(`exam grades saves the last subject in portrait @${name}`, async ({ page }) => {
+    const studentName = 'Charlie Alexander International Schoolson';
+    const subjects = Array.from({ length: 20 }, (_, i) => ({ id: i + 1, name: `選修科目 ${i + 1}`, max_score: 100 }));
+    const round = { ...EXAM_ROUNDS[0], entry_deadline: '2030-12-05', subjects };
+    const student = { student_id: 4001, student_name: studentName, filled_subject_count: 0, required_subject_count: 20, is_complete: false, scores: [] };
+    const writes = [];
+    await page.setViewportSize({ width, height });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
+    await page.route('**/api/v1/**', (route) => {
+      const request = route.request();
+      const { pathname } = new URL(request.url());
+      if (request.method() === 'POST' && pathname === '/api/v1/exam-rounds/1/scores') {
+        const payload = request.postDataJSON();
+        writes.push(payload);
+        if (writes.length === 1) return route.fulfill({ status: 503, json: { message: '測試儲存失敗，請重試' } });
+        student.scores = payload.scores;
+        student.filled_subject_count = student.scores.length;
+        return json(route, {});
+      }
+      return json(route, { data: pathname === '/api/v1/exam-rounds' ? [round] : pathname.endsWith('/students') ? [student] : [] });
+    });
+
+    await page.goto('/pilot-mount.html?page=exam-grades');
+    await page.getByRole('button', { name: '登分', exact: true }).click();
+    const dialog = page.getByRole('dialog');
+    const table = dialog.getByRole('table', { name: '段考分數' });
+    const lastSubject = table.getByRole('spinbutton', { name: `${studentName} 選修科目 20 分數`, exact: true });
+    await expect(table.getByRole('spinbutton')).toHaveCount(20);
+    await expect(table.getByRole('rowheader', { name: new RegExp(studentName) })).toBeVisible();
+    const horizontalOverflow = () => table.evaluate((el) => el.parentElement.scrollWidth - el.parentElement.clientWidth);
+    expect(await horizontalOverflow()).toBeLessThanOrEqual(1);
+    await lastSubject.scrollIntoViewIfNeeded();
+    await expect(lastSubject).toBeInViewport({ ratio: 1 });
+    await lastSubject.fill('87.5');
+
+    await table.getByRole('button', { name: `${studentName} 老師的話`, exact: true }).click();
+    const comment = table.getByTestId('exam-comment-row').getByRole('textbox', { name: '選修科目 20', exact: true });
+    await comment.fill('測試評語');
+    const save = table.getByRole('button', { name: `儲存 ${studentName}`, exact: true });
+    await save.scrollIntoViewIfNeeded();
+    await expect(save).toBeInViewport({ ratio: 1 });
+    await save.click();
+    await expect(dialog.getByRole('alert')).toHaveText('測試儲存失敗，請重試');
+    await expect(dialog.getByRole('alert')).toBeInViewport({ ratio: 1 });
+    await expect(lastSubject).toHaveValue('87.5');
+    await expect(comment).toHaveValue('測試評語');
+
+    await save.click();
+    await expect(table).toHaveAttribute('aria-busy', 'false');
+    await expect(table.getByRole('rowheader')).toContainText('1/20');
+    await expect(dialog.getByRole('alert')).toHaveCount(0);
+    const expected = { scores: [{ student_id: 4001, exam_round_subject_id: 20, score: 87.5, is_absent: false, parent_comment: '測試評語' }] };
+    expect(writes).toEqual([expected, expected]);
+    expect(await horizontalOverflow()).toBeLessThanOrEqual(1);
+    await dialog.locator('[data-slot="dialog-footer"]').getByRole('button', { name: '關閉', exact: true }).click();
+    await expect(dialog).toBeHidden();
+  });
+}
+
 /** Runs in the browser: wrapped names, left edges per row group, page overflow. */
 function measure({ names, rows, touch = [] }) {
   const visible = (el) => { const r = el.getBoundingClientRect(); const cs = getComputedStyle(el); return r.width > 0 && r.height > 0 && cs.visibility !== 'hidden' && cs.display !== 'none'; };

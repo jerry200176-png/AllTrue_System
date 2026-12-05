@@ -8,6 +8,7 @@
       <input
         class="score-cell__input exam-score-input"
         type="number"
+        inputmode="decimal"
         min="0"
         :max="max"
         step="0.5"
@@ -52,4 +53,9 @@ const emit = defineEmits(['change', 'clear', 'history']);
 .score-cell__btn:disabled { opacity: 0.4; cursor: not-allowed; }
 .score-cell__ro { margin: 0; font-size: var(--ds-font-size-lg); display: grid; }
 .score-cell__ro small { font-size: var(--ds-font-size-lg); color: var(--text-light); }
+@media (width < 48rem) {
+  .score-cell { min-width: 0; }
+  .score-cell__input, .score-cell__absent, .score-cell__btn, .score-cell__edited, .score-cell__ro { font-size: var(--tpl-text-body); }
+  .score-cell__ro small { font-size: var(--tpl-text-caption); }
+}
 </style>

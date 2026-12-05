@@ -166,7 +166,7 @@
       <DialogContent class="exam-score-dialog tw:max-h-[90dvh] tw:grid-rows-[auto_minmax(0,1fr)_auto] tw:gap-0 tw:overflow-hidden tw:p-0 tw:sm:max-w-5xl">
         <DialogHeader class="tw:p-6 tw:pb-4">
           <DialogTitle class="tw:pr-8 tw:text-tpl-list">{{ selected?.title || '登分' }}</DialogTitle>
-          <DialogDescription>{{ canEditScores ? '在每位學生的科目欄輸入分數，按「儲存」存下那一列。' : '此場次目前只能查看分數。' }}</DialogDescription>
+          <DialogDescription>{{ canEditScores ? '輸入分數後，按該名學生的「儲存」。' : '此場次目前只能查看分數。' }}</DialogDescription>
         </DialogHeader>
         <div class="tw:min-h-0 tw:overflow-y-auto tw:px-6 tw:pb-4">
           <div v-if="studentsLoading && !students.length" aria-busy="true"><Skeleton v-for="i in 3" :key="i" class="tw:my-2 tw:h-14 tw:w-full tw:rounded-xl tw:motion-reduce:animate-none" /></div>
@@ -184,7 +184,7 @@
                 v-model="studentQuery"
                 type="search"
                 class="tw:h-11 tw:flex-1 tw:basis-48 tw:text-[length:var(--tpl-text-body)] tw:md:text-[length:var(--tpl-text-body)]"
-                placeholder="找學生：輸入姓名或編號"
+                placeholder="輸入姓名或編號"
                 autocomplete="off"
               />
               <span class="tw:text-tpl-caption tw:text-tpl-secondary tw:tabular-nums" aria-live="polite">顯示 {{ filteredStudents.length }} / {{ students.length }} 位</span>
@@ -221,25 +221,26 @@
             </section>
 
             <p v-if="!filteredStudents.length" class="exam-score-no-match tw:my-2 tw:text-tpl-caption tw:text-tpl-secondary">找不到符合「{{ studentQuery.trim() }}」的學生。</p>
-            <!-- Names stay in view while scrolling across subjects; subject names stay in view while scrolling down. -->
-            <div v-else class="tw:max-h-[min(60dvh,480px)] tw:overflow-auto tw:rounded-xl tw:border tw:border-solid tw:border-border">
-              <!-- While the saved scores reload the table stays on screen but takes no input, so the refresh cannot overwrite typing. -->
-              <table :class="['exam-score-table tw:w-full tw:border-collapse', dataTable.table, tableBusy && 'tw:opacity-60']" :inert="tableBusy || undefined" :aria-busy="tableBusy">
-                <thead>
-                  <tr>
-                    <th :class="[dataTable.head, 'tw:sticky tw:top-0 tw:left-0 tw:z-2 tw:text-left']">學生</th>
-                    <th v-for="subject in selectedSubjects" :key="subject.id" :class="[dataTable.head, 'tw:sticky tw:top-0 tw:z-1 tw:text-left']">{{ subject.name }}</th>
-                    <th :class="[dataTable.head, 'tw:sticky tw:top-0 tw:right-0 tw:z-2']"><span class="tw:sr-only">操作</span></th>
+            <!-- The same controls stack by subject on phones, keeping draft values and focus when the viewport changes. -->
+            <div v-else class="tw:min-w-0 tw:rounded-xl tw:border tw:border-solid tw:border-border tw:md:max-h-[min(60dvh,480px)] tw:md:overflow-auto">
+              <!-- While the saved scores reload, prevent edits that the refresh would overwrite. -->
+              <table role="table" aria-label="段考分數" :class="['exam-score-table tw:w-full tw:border-collapse tw:max-md:block', dataTable.table, tableBusy && 'tw:opacity-60']" :inert="tableBusy || undefined" :aria-busy="tableBusy">
+                <thead role="rowgroup" class="tw:max-md:sr-only">
+                  <tr role="row">
+                    <th scope="col" role="columnheader" :class="[dataTable.head, 'tw:sticky tw:top-0 tw:left-0 tw:z-2 tw:text-left']">學生</th>
+                    <th v-for="subject in selectedSubjects" :key="subject.id" scope="col" role="columnheader" :class="[dataTable.head, 'tw:sticky tw:top-0 tw:z-1 tw:text-left']">{{ subject.name }}</th>
+                    <th scope="col" role="columnheader" :class="[dataTable.head, 'tw:sticky tw:top-0 tw:right-0 tw:z-2']"><span class="tw:sr-only">操作</span></th>
                   </tr>
                 </thead>
-                <tbody>
+                <tbody role="rowgroup" class="tw:max-md:block">
                   <template v-for="row in filteredStudents" :key="row.student_id">
-                  <tr>
-                    <td :class="stickyName">
+                  <tr role="row" class="tw:max-md:grid tw:max-md:min-w-0 tw:max-md:grid-cols-[minmax(0,1fr)]">
+                    <td role="rowheader" :class="stickyName">
                       <span>{{ row.student_name }}</span>
                       <span :class="[dataTable.sub, 'tw:tabular-nums', row.is_complete ? toneText.success : '']">{{ row.is_complete ? '已登完 ' : '' }}{{ row.filled_subject_count }}/{{ row.required_subject_count }}<template v-if="commentCount(row)"> · 已寫 {{ commentCount(row) }} 科</template></span>
                     </td>
-                    <td v-for="subject in selectedSubjects" :key="subject.id" :class="dataTable.cell">
+                    <td v-for="subject in selectedSubjects" :key="subject.id" role="cell" :class="[dataTable.cell, 'tw:max-md:block tw:max-md:h-auto tw:max-md:min-w-0']">
+                      <span class="tw:mb-1 tw:block tw:text-tpl-caption tw:font-semibold tw:text-tpl-secondary tw:[overflow-wrap:anywhere] tw:md:hidden" aria-hidden="true">{{ subject.name }}</span>
                       <ExamScoreCell
                         :score="cellOf(row, subject.id).score"
                         :is-absent="cellOf(row, subject.id).is_absent"
@@ -253,8 +254,8 @@
                         @history="openHistory(row)"
                       />
                     </td>
-                    <td :class="stickySave">
-                      <div class="tw:flex tw:items-center tw:justify-end tw:gap-2">
+                    <td role="cell" :class="stickySave">
+                      <div class="tw:flex tw:flex-wrap tw:items-center tw:justify-end tw:gap-2 tw:md:flex-nowrap">
                         <button
                           v-if="canEditScores || commentCount(row)"
                           type="button"
@@ -277,10 +278,10 @@
                       </div>
                     </td>
                   </tr>
-                  <!-- 老師的話: one box per subject, saved with the row's 儲存. Pinned to the left edge so it stays in view at 390px. -->
-                  <tr v-if="openComments[row.student_id]" :id="`exam-comments-${row.student_id}`" data-testid="exam-comment-row">
-                    <td :colspan="selectedSubjects.length + 2" class="tw:border-b tw:border-border tw:bg-muted tw:p-0">
-                      <div class="tw:sticky tw:left-0 tw:grid tw:w-[min(100%,calc(100dvw-3rem))] tw:max-w-2xl tw:gap-3 tw:p-3 tw:md:px-4">
+                  <!-- 老師的話: one box per subject, saved with the row's 儲存. -->
+                  <tr v-if="openComments[row.student_id]" :id="`exam-comments-${row.student_id}`" role="row" class="tw:max-md:block" data-testid="exam-comment-row">
+                    <td :colspan="selectedSubjects.length + 2" role="cell" class="tw:border-b tw:border-border tw:bg-muted tw:p-0 tw:max-md:block">
+                      <div class="tw:grid tw:min-w-0 tw:gap-3 tw:p-3 tw:md:sticky tw:md:left-0 tw:md:w-[min(100%,calc(100dvw-3rem))] tw:md:max-w-2xl tw:md:px-4">
                         <p class="tw:m-0 tw:text-tpl-caption tw:text-tpl-secondary">每科寫給家長的話，最多 500 字。</p>
                         <div v-for="subject in selectedSubjects" :key="subject.id" class="tw:grid tw:gap-1">
                           <Label :for="`exam-comment-${row.student_id}-${subject.id}`">{{ subject.name }}</Label>
@@ -303,10 +304,10 @@
               </table>
             </div>
           </template>
-          <p v-if="scoreError" class="exam-error tw:mt-3 tw:mb-0 tw:text-tpl-caption tw:text-destructive" role="alert">{{ scoreError }}</p>
         </div>
-        <DialogFooter class="tw:border-t tw:bg-background tw:p-4 tw:sm:px-6">
-          <Button type="button" variant="outline" @click="onScoreOpen(false)">關閉</Button>
+        <DialogFooter class="tw:flex-col tw:border-t tw:bg-background tw:p-4 tw:sm:items-center tw:sm:px-6">
+          <p v-if="scoreError" class="exam-error tw:m-0 tw:max-h-[min(20dvh,6rem)] tw:min-w-0 tw:flex-1 tw:overflow-y-auto tw:text-tpl-caption tw:text-destructive tw:[overflow-wrap:anywhere]" role="alert">{{ scoreError }}</p>
+          <Button type="button" variant="outline" class="tw:min-h-11" @click="onScoreOpen(false)">關閉</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -374,8 +375,8 @@ function toggleVoid() {
 }
 // The name column stays in view while scrolling across subjects: an opaque fill instead of dataTable.name's transparent one.
 // 儲存 stays in view at the right edge for the same reason.
-const stickySave = 'tw:sticky tw:right-0 tw:z-1 tw:h-14 tw:border-b tw:border-border tw:bg-[var(--ds-canvas)]! tw:px-3 tw:py-2 tw:md:px-4';
-const stickyName = 'tw:sticky tw:left-0 tw:z-1 tw:h-14 tw:border-b tw:border-border tw:bg-[var(--ds-canvas)]! tw:px-3 tw:py-2 tw:md:px-4 tw:font-semibold tw:whitespace-nowrap tw:text-foreground';
+const stickySave = 'tw:z-1 tw:border-b tw:border-border tw:bg-[var(--ds-canvas)]! tw:px-3 tw:py-2 tw:md:sticky tw:md:right-0 tw:md:h-14 tw:md:px-4';
+const stickyName = 'tw:z-1 tw:border-b tw:border-border tw:bg-[var(--ds-canvas)]! tw:px-3 tw:py-2 tw:font-semibold tw:text-foreground tw:max-md:min-w-0 tw:max-md:bg-muted! tw:max-md:text-tpl-body tw:max-md:[overflow-wrap:anywhere] tw:md:sticky tw:md:left-0 tw:md:h-14 tw:md:px-4 tw:md:whitespace-nowrap';
 const roundMenuGroups = [{ id: 'round', label: '', items: [{ id: 'edit', label: '編輯' }, { id: 'delete', label: '刪除', danger: true }] }];
 const pendingDelete = ref(null);
 const deleteReason = ref('');
