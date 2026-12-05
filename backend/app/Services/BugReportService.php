@@ -1052,7 +1052,7 @@ class BugReportService
      *
      * @return list<array{bug_id:int,resolved_at:string,retest_requested_at:string,days_resolved:int}>
      */
-    public static function listEligibleForReporterTimeout(int $days = 7, ?Carbon $now = null): array
+    public static function listEligibleForReporterTimeout(int $days = 7, ?Carbon $now = null, bool $ownResolveReply = false): array
     {
         $days = max(self::REPORTER_TIMEOUT_MIN_DAYS, $days);
         $now = $now ?: Carbon::now();
@@ -1082,10 +1082,17 @@ class BugReportService
                 // Exclusion: production-unverified resolve (legacy / pre-enforcement)
                 continue;
             }
+            // #5498 (Founder GO 2026-12-05, individually reviewed applies only): on a self-filed report the account that
+            // resolved it is the reporter's, so the reply posted with that resolve carries the reporter's id and has no
+            // origin receipt (written before #5515). A comment within 2 seconds of a resolve logged by the same account
+            // is that resolve's own reply, not the reporter answering it; anything later still blocks.
+            $ownReply = static fn (BugReportComment $comment): bool => $ownResolveReply
+                && (int) $resolveLog->changed_by === $rawReporterId && (int) $comment->author_user_id === $rawReporterId
+                && abs($comment->created_at->getTimestamp() - $resolvedAt->getTimestamp()) <= 2;
             $reporterComments = BugReportComment::query()->where('bug_report_id', $bugId)
                 ->where('author_user_id', $rawReporterId)->where('created_at', '>=', $resolvedAt)->get();
             $support = InappSupportCommentOrigin::ids($bug, $reporterComments);
-            if ($reporterComments->contains(fn (BugReportComment $comment) => !isset($support[$comment->id]))) {
+            if ($reporterComments->contains(fn (BugReportComment $comment) => !isset($support[$comment->id]) && !$ownReply($comment))) {
                 continue;
             }
 
@@ -1099,7 +1106,7 @@ class BugReportService
                 ->orderByDesc('id')
                 ->get();
             $support = InappSupportCommentOrigin::ids($bug, $public);
-            $retestRequest = $public->first(fn (BugReportComment $comment) => ((int) $comment->author_user_id !== $rawReporterId || isset($support[$comment->id]))
+            $retestRequest = $public->first(fn (BugReportComment $comment) => ((int) $comment->author_user_id !== $rawReporterId || isset($support[$comment->id]) || $ownReply($comment))
                     && preg_match(self::RETEST_REQUEST_PATTERN, (string) $comment->getAttribute('body')) === 1);
             if (!$retestRequest || $retestRequest->created_at->gt($cutoff)) {
                 continue;
@@ -1482,7 +1489,8 @@ class BugReportService
         int $bugId,
         int $actorUserId,
         bool $dryRun = false,
-        int $days = 7
+        int $days = 7,
+        bool $ownResolveReply = false
     ): array {
         $bug = BugReport::query()->where('id', $bugId)->first();
         if (!$bug) {
@@ -1505,7 +1513,7 @@ class BugReportService
         }
 
         $eligibleIds = array_column(
-            $awaiting ? self::listEligibleForAwaitingReporterTimeout() : self::listEligibleForReporterTimeout($days),
+            $awaiting ? self::listEligibleForAwaitingReporterTimeout() : self::listEligibleForReporterTimeout($days, null, $ownResolveReply),
             'bug_id'
         );
         if (!in_array($bugId, $eligibleIds, true)) {
@@ -1544,10 +1552,10 @@ class BugReportService
         } else {
             $note = 'closed_by_timeout — Evidence Contract ' . $days . '-day reporter-verify timeout; no reporter reply';
             // Same lock + recheck as above: reply and status commit together, a duplicate or racing run is a no-op.
-            $result = DB::transaction(function () use ($bugId, $actorUserId, $note, $days) {
+            $result = DB::transaction(function () use ($bugId, $actorUserId, $note, $days, $ownResolveReply) {
                 $locked = BugReport::query()->where('id', $bugId)->lockForUpdate()->first();
                 $stillEligible = $locked && $locked->status === 'resolved'
-                    && in_array($bugId, array_column(self::listEligibleForReporterTimeout($days), 'bug_id'), true);
+                    && in_array($bugId, array_column(self::listEligibleForReporterTimeout($days, null, $ownResolveReply), 'bug_id'), true);
                 if (!$stillEligible) {
                     return ['ok' => false, 'code' => 'not_eligible', 'message' => 'No longer eligible'];
                 }
