@@ -971,4 +971,54 @@ for (const { width, height } of viewports.filter(viewport => viewport.width === 
     await expect(dialog.getByRole('spinbutton', { name: '高中', exact: true })).toBeDisabled();
     await expect(dialog.getByRole('button', { name: '儲存', exact: true })).toHaveCount(0);
   });
+
+  test(`reopens only the selected campus and month with a reason in portrait @${width}`, async ({ page }) => {
+    await installParttimePayrollMock(page);
+    await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
+    await page.clock.setFixedTime(new Date('2026-09-15T05:00:00Z'));
+    await page.setViewportSize({ width, height });
+    const writes = [];
+    let reopened = false;
+    await page.route('**/api/v1/finance/parttime-payroll?**', route => {
+      expect(route.request().method()).toBe('GET');
+      return route.fulfill({ json: { summary: { ...summary, lock_status: reopened ? 'draft' : 'locked' }, teachers: [teacher] } });
+    });
+    await page.route('**/api/v1/finance/parttime-payroll/reopen', route => {
+      expect(route.request().method()).toBe('POST');
+      writes.push(route.request().postDataJSON());
+      if (writes.length === 1) return route.fulfill({ status: 503, json: { error: '合成重開暫時失敗' } });
+      reopened = true;
+      return route.fulfill({ json: { ok: true } });
+    });
+    await page.goto('/parttime-payroll-pilot-mount.html?role=super_admin');
+    const status = page.getByRole('region', { name: '薪資狀態' });
+    const trigger = status.getByRole('button', { name: '重開', exact: true });
+    await trigger.click();
+    const dialog = page.getByRole('dialog', { name: '重開月結' });
+    await expect(dialog).toContainText('重開 2026-09 的薪資月結');
+    const reason = dialog.getByRole('textbox', { name: '原因' });
+    const confirm = dialog.getByRole('button', { name: '確認重開' });
+    await expect(confirm).toBeDisabled();
+    await reason.fill('合成分校一草稿');
+    await page.evaluate(() => window.__setParttimePayrollBranch(2));
+    await expect(dialog).toBeHidden();
+    await trigger.click();
+    await expect(reason).toHaveValue('');
+    await expect(reason).toHaveCSS('font-size', '19px');
+    expect(writes).toEqual([]);
+    await reason.fill('合成分校二重開測試');
+    await page.setViewportSize({ width, height: 560 });
+    await expect(confirm).toBeInViewport();
+    const { violations } = await new AxeBuilder({ page }).include('[data-slot="dialog-content"]')
+      .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
+    expect(violations.map(({ id, nodes }) => [id, nodes.map(node => node.target)])).toEqual([]);
+    await confirm.click();
+    await expect(dialog.getByRole('alert')).toContainText('合成重開暫時失敗');
+    await expect(reason).toHaveValue('合成分校二重開測試');
+    await confirm.click();
+    await expect(dialog).toBeHidden();
+    await expect(status.getByText('草稿', { exact: true })).toBeVisible();
+    await expect(status).toBeFocused();
+    expect(writes).toEqual(Array(2).fill({ month: '2026-09', branch_id: 2, reason: '合成分校二重開測試' }));
+  });
 }
