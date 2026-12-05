@@ -2,14 +2,8 @@
 import { test, expect } from '@playwright/test';
 import { openPageFromSidebarSearch } from './fixtures/openPageFromSidebarSearch.js';
 
-/**
- * #4130 regression: the production acceptance reaches 科目數統計 through the shared
- * openPageFromSidebarSearch fixture. Run that same fixture against the real App
- * shell (mocked API) so a menu change that hides the page from it fails here in
- * seconds instead of timing out the production gate.
- */
-test('director reaches 科目數統計 (報表與薪資 hub tab) through the acceptance navigation path', async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 900 });
+/** @param {import('@playwright/test').Page} page */
+async function mockDirectorNavigation(page) {
   const timelineRequests = [];
   await page.route('**/api/v1/**', async (route) => {
     const url = new URL(route.request().url());
@@ -37,6 +31,18 @@ test('director reaches 科目數統計 (報表與薪資 hub tab) through the acc
     }
     await route.fulfill({ json: { data: [] } });
   });
+  return timelineRequests;
+}
+
+/**
+ * #4130 regression: the production acceptance reaches 科目數統計 through the shared
+ * openPageFromSidebarSearch fixture. Run that same fixture against the real App
+ * shell (mocked API) so a menu change that hides the page from it fails here in
+ * seconds instead of timing out the production gate.
+ */
+test('director reaches 科目數統計 (報表與薪資 hub tab) through the acceptance navigation path', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const timelineRequests = await mockDirectorNavigation(page);
 
   await page.goto('/pilot-mount.html?page=app');
   await expect(page.locator('html')).toHaveAttribute('data-pilot-ready', '1');
@@ -140,5 +146,43 @@ for (const { width, height } of [{ width: 390, height: 844 }, { width: 402, heig
     expect(updates).toHaveLength(2);
     expect(updates[1]).toMatchObject({ username: '王育軒', branch_id: 1, rfid_by_branch: { 1: '' } });
     expect(unexpectedWrites).toEqual([]);
+  });
+
+  test(`keeps all eight Settings pages reachable in portrait @${width}`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
+    await mockDirectorNavigation(page);
+    await page.goto('/pilot-mount.html?page=app&app_page=subject-settings');
+    await expect(page.getByRole('heading', { name: '科目管理' })).toBeVisible();
+
+    const tabs = page.getByRole('navigation', { name: '設定分頁' });
+    const buttons = tabs.getByRole('button');
+    await expect(buttons).toHaveText([
+      '老師管理', '教室', '科目', '家長 LINE 通知', '家長 LINE 綁定', '綁定衝突審查', '綁定健康度', '公告',
+    ]);
+    await expect(tabs.getByRole('button', { name: '科目', exact: true })).toHaveAttribute('aria-current', 'page');
+    await expect(buttons.first()).toHaveCSS('font-size', '17px');
+    const layout = await tabs.evaluate(nav => {
+      const width = document.documentElement.clientWidth;
+      return {
+        pageOverflow: document.documentElement.scrollWidth > width,
+        tabOverflow: nav.scrollWidth > nav.clientWidth,
+        usableButtons: [...nav.querySelectorAll('button')].every(button => {
+          const { height, left, right } = button.getBoundingClientRect();
+          return height >= 44 && left >= 0 && right <= width;
+        }),
+      };
+    });
+    expect(layout).toEqual({ pageOverflow: false, tabOverflow: false, usableButtons: true });
+
+    await tabs.getByRole('button', { name: '科目', exact: true }).focus();
+    await page.keyboard.press('End');
+    const announcements = tabs.getByRole('button', { name: '公告', exact: true });
+    await expect(announcements).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(announcements).toHaveAttribute('aria-current', 'page');
+    await expect(page).toHaveURL(/app_page=announcements/);
+    await tabs.getByRole('button', { name: '教室', exact: true }).click();
+    await expect(page.getByRole('heading', { name: '教室管理' })).toBeVisible();
   });
 }
