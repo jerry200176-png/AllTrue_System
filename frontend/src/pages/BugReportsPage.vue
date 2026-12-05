@@ -146,14 +146,14 @@
       </div>
 
       <div class="card controls-card" role="group" aria-label="搜尋與篩選意見與建議" data-guide="bugs-filters">
-        <div class="report-filter-field tw:px-4">
+        <div class="report-field tw:px-4">
           <label for="report-filter-keyword" class="tw:text-tpl-caption tw:font-semibold tw:text-tpl-secondary">搜尋</label>
           <div class="report-filter-search">
             <input
               id="report-filter-keyword"
               ref="keywordInput"
               v-model="filterKeyword"
-              :class="reportFilterControl"
+              :class="reportFieldControl"
               placeholder="標題、描述、頁面"
               @input="onKeywordInput"
             />
@@ -187,14 +187,14 @@
             </Button>
           </template>
           <div v-show="advancedFiltersOpen" id="advanced-report-filters" class="report-filter-grid tw:px-4 tw:pt-2 tw:pb-3">
-            <div v-if="isSuperAdmin" class="report-filter-field">
+            <div v-if="isSuperAdmin" class="report-field">
               <label for="report-filter-reporter" class="tw:text-tpl-caption tw:font-semibold tw:text-tpl-secondary">回報者姓名</label>
               <div class="report-filter-search">
                 <input
                   id="report-filter-reporter"
                   ref="reporterInput"
                   v-model="filterReporter"
-                  :class="reportFilterControl"
+                  :class="reportFieldControl"
                   @input="onKeywordInput"
                 />
                 <Button
@@ -210,9 +210,9 @@
               </div>
             </div>
 
-            <div class="report-filter-field">
+            <div class="report-field">
               <label for="report-filter-status" class="tw:text-tpl-caption tw:font-semibold tw:text-tpl-secondary">處理狀態</label>
-              <select id="report-filter-status" v-model="filterStatus" :class="reportFilterControl" @change="onFilterChange">
+              <select id="report-filter-status" v-model="filterStatus" :class="reportFieldControl" @change="onFilterChange">
                 <option value="">全部狀態</option>
                 <option value="new">新提交</option>
                 <option value="triaged">已分類</option>
@@ -222,9 +222,9 @@
               </select>
             </div>
 
-            <div class="report-filter-field">
+            <div class="report-field">
               <label for="report-filter-severity" class="tw:text-tpl-caption tw:font-semibold tw:text-tpl-secondary">嚴重度</label>
-              <select id="report-filter-severity" v-model="filterSeverity" :class="reportFilterControl" @change="onFilterChange">
+              <select id="report-filter-severity" v-model="filterSeverity" :class="reportFieldControl" @change="onFilterChange">
                 <option value="">全部嚴重度</option>
                 <option value="critical">嚴重</option>
                 <option value="high">高</option>
@@ -233,9 +233,9 @@
               </select>
             </div>
 
-            <div class="report-filter-field">
+            <div class="report-field">
               <label for="report-filter-sort" class="tw:text-tpl-caption tw:font-semibold tw:text-tpl-secondary">排序</label>
-              <select id="report-filter-sort" v-model="filterSort" :class="reportFilterControl" @change="onFilterChange">
+              <select id="report-filter-sort" v-model="filterSort" :class="reportFieldControl" @change="onFilterChange">
                 <option value="">預設順序</option>
                 <option value="created_at_desc">最新建立</option>
                 <option value="created_at_asc">最舊建立</option>
@@ -244,19 +244,19 @@
               </select>
             </div>
 
-            <div class="report-filter-field">
+            <div class="report-field">
               <label for="report-filter-date-from" class="tw:text-tpl-caption tw:font-semibold tw:text-tpl-secondary">建立日期起</label>
-              <input id="report-filter-date-from" type="date" v-model="filterDateFrom" :class="reportFilterControl" @change="onFilterChange" />
+              <input id="report-filter-date-from" type="date" v-model="filterDateFrom" :class="reportFieldControl" @change="onFilterChange" />
             </div>
 
-            <div class="report-filter-field">
+            <div class="report-field">
               <label for="report-filter-date-to" class="tw:text-tpl-caption tw:font-semibold tw:text-tpl-secondary">建立日期迄</label>
-              <input id="report-filter-date-to" type="date" v-model="filterDateTo" :class="reportFilterControl" @change="onFilterChange" />
+              <input id="report-filter-date-to" type="date" v-model="filterDateTo" :class="reportFieldControl" @change="onFilterChange" />
             </div>
 
-            <div class="report-filter-field">
+            <div class="report-field">
               <label for="report-filter-per-page" class="tw:text-tpl-caption tw:font-semibold tw:text-tpl-secondary">每頁筆數</label>
-              <select id="report-filter-per-page" v-model.number="perPage" :class="reportFilterControl" @change="onFilterChange">
+              <select id="report-filter-per-page" v-model.number="perPage" :class="reportFieldControl" @change="onFilterChange">
                 <option :value="20">20 筆</option>
                 <option :value="50">50 筆</option>
                 <option :value="100">100 筆</option>
@@ -550,38 +550,66 @@
             </div>
           </div>
 
-          <!-- Super Admin actions -->
-          <div v-if="isSuperAdmin" class="admin-actions">
-            <div class="action-row">
-              <label>更新狀態</label>
-              <select v-model="newStatus">
-                <option value="">-- 選擇 --</option>
-                <option v-for="s in allowedTransitions" :key="s" :value="s">{{ statusLabel(s) }}</option>
-              </select>
-              <input v-model="statusNote" placeholder="備註（選填）" class="action-input" />
+          <section v-if="isSuperAdmin" class="admin-actions" aria-label="更新回報狀態">
+            <div class="report-status-grid">
+              <div class="report-field">
+                <label for="report-status-next" class="tw:text-tpl-caption tw:font-semibold">更新狀態</label>
+                <select id="report-status-next" v-model="newStatus" :class="reportFieldControl">
+                  <option value="">請選擇</option>
+                  <option v-for="s in allowedTransitions" :key="s" :value="s">{{ statusLabel(s) }}</option>
+                </select>
+              </div>
+              <div class="report-field">
+                <label for="report-status-note" class="tw:text-tpl-caption tw:font-semibold">狀態備註（選填）</label>
+                <Input id="report-status-note" v-model="statusNote" :class="statusTextControl" />
+              </div>
               <template v-if="newStatus === 'resolved'">
-                <input v-model="productionRevision" placeholder="Production SHA（必填）" class="action-input action-input-evidence" />
-                <input v-model="deployRunId" placeholder="Deploy run ID（選填）" class="action-input action-input-evidence" />
-                <input v-model="githubPrUrl" placeholder="GitHub PR URL（選填）" class="action-input action-input-evidence" />
+                <div class="report-field">
+                  <label for="report-status-sha" class="tw:text-tpl-caption tw:font-semibold">正式站版本 SHA（必填）</label>
+                  <Input
+                    id="report-status-sha"
+                    v-model="productionRevision"
+                    :class="statusTextControl"
+                    aria-required="true"
+                    aria-describedby="report-status-evidence"
+                    autocapitalize="none"
+                    spellcheck="false"
+                  />
+                </div>
+                <div class="report-field">
+                  <label for="report-status-deploy" class="tw:text-tpl-caption tw:font-semibold">部署執行 ID（選填）</label>
+                  <Input id="report-status-deploy" v-model="deployRunId" :class="statusTextControl" inputmode="numeric" />
+                </div>
+                <div class="report-field">
+                  <label for="report-status-pr" class="tw:text-tpl-caption tw:font-semibold">GitHub PR 網址（選填）</label>
+                  <Input id="report-status-pr" v-model="githubPrUrl" :class="statusTextControl" inputmode="url" />
+                </div>
               </template>
-              <button class="btn-sm btn-primary" :disabled="!newStatus" @click="doUpdateStatus">更新</button>
+              <template v-if="showDispositionFields">
+                <div class="report-field">
+                  <label for="report-status-disposition" class="tw:text-tpl-caption tw:font-semibold">產品定性</label>
+                  <select id="report-status-disposition" v-model="disposition" :class="reportFieldControl">
+                    <option value="">選填</option>
+                    <option v-for="opt in dispositionOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
+                  </select>
+                </div>
+                <div class="report-field">
+                  <label for="report-status-issue" class="tw:text-tpl-caption tw:font-semibold">GitHub Issue 網址（選填）</label>
+                  <Input id="report-status-issue" v-model="githubIssueUrl" :class="statusTextControl" inputmode="url" />
+                </div>
+              </template>
             </div>
-            <div v-if="showDispositionFields" class="action-row action-row-disposition">
-              <label>產品定性</label>
-              <select v-model="disposition">
-                <option value="">-- 選填 --</option>
-                <option v-for="opt in dispositionOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
-              </select>
-              <input v-model="githubIssueUrl" placeholder="GitHub Issue URL（選填）" class="action-input action-input-evidence" />
-            </div>
-            <div v-if="newStatus === 'resolved'" class="evidence-hint">
+            <p v-if="newStatus === 'resolved'" id="report-status-evidence" class="tw:mt-3 tw:text-tpl-caption tw:text-tpl-secondary">
               已解決必須附上正式站版本 SHA；這會寫入狀態歷程與證據列，供回報者驗收與稽核。僅合併 PR 不算上線。
               留言框已預填回覆範本：補上修了什麼後先按「送出」，最新一則公開留言要同時寫出「{{ outcomeLabels.confirm }}」與「{{ outcomeLabels.reopen }}」，才能標記已解決。
-            </div>
-            <div v-else-if="showDispositionFields" class="evidence-hint">
+            </p>
+            <p v-else-if="showDispositionFields" class="tw:mt-3 tw:text-tpl-caption tw:text-tpl-secondary">
               建議填寫定性與工程連結，讓閉環摘要可追溯，不依賴聊天記憶。
+            </p>
+            <div class="tw:mt-3 tw:flex tw:justify-end">
+              <Button type="button" :class="control.row" :disabled="!newStatus" @click="doUpdateStatus">更新</Button>
             </div>
-          </div>
+          </section>
 
           <!-- Status logs -->
           <div v-if="detail.status_logs?.length" class="status-log-section">
@@ -618,6 +646,7 @@ import AtInlineAlert from '../components/design-system/AtInlineAlert.vue';
 import AtSkeleton from '../components/design-system/AtSkeleton.vue';
 import { Alert } from '../components/ui/alert';
 import { Button } from '../components/ui/button';
+import { Input } from '../components/ui/input';
 import { Skeleton } from '../components/ui/skeleton';
 import { Textarea } from '../components/ui/textarea';
 import { CollapsibleGroup, PageHeader, StatusBadge, control, surface } from '../components/ui/page';
@@ -723,8 +752,9 @@ const listCardRef = ref(null);
 const advancedFiltersOpen = ref(false);
 const keywordInput = ref(null);
 const reporterInput = ref(null);
-const reportFilterControl = 'tw:block tw:w-full tw:min-h-11 tw:min-w-0 tw:rounded-md tw:border tw:border-input tw:bg-background tw:px-2 tw:text-tpl-body tw:text-foreground tw:placeholder:text-muted-foreground tw:focus-visible:border-ring tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50';
+const reportFieldControl = 'tw:block tw:w-full tw:min-h-11 tw:min-w-0 tw:rounded-md tw:border tw:border-input tw:bg-background tw:px-2 tw:text-tpl-body tw:text-foreground tw:placeholder:text-muted-foreground tw:focus-visible:border-ring tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50';
 const reportIconControl = 'tw:size-11 tw:shrink-0 tw:px-0 tw:shadow-none';
+const statusTextControl = 'tw:h-11 tw:bg-background tw:text-tpl-body tw:md:text-tpl-body';
 const pageNumberControl = [control.row, 'tw:h-auto tw:min-h-11 tw:min-w-11 tw:px-2'];
 let debounceTimer = null;
 let listRequestId = 0;
@@ -1298,7 +1328,7 @@ function formatDate(iso) {
   gap: 12px;
 }
 
-.report-filter-field {
+.report-field {
   display: grid;
   min-width: 0;
   gap: 4px;
@@ -1435,12 +1465,11 @@ function formatDate(iso) {
 
 
 .admin-actions { margin: 16px 0; padding: 12px; background: var(--ds-warning-wash); border-radius: 8px; }
-.action-row { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
-.action-row:last-child { margin-bottom: 0; }
-.action-row label { font-size: 13px; font-weight: 600; min-width: 60px; }
-.action-row select, .action-input { padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px; font-size: 13px; }
-.action-input { flex: 1; min-width: 120px; }
-.action-input-evidence { min-width: 170px; }
+.report-status-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  gap: 12px;
+}
 .evidence-hint { color: var(--ds-text-secondary); font-size: 12px; line-height: 1.5; }
 
 .btn-sm { padding: 6px 14px; border: none; border-radius: 6px; font-size: 13px; cursor: pointer; }
@@ -1451,9 +1480,9 @@ function formatDate(iso) {
 
 .status-log-section { margin: 16px 0; }
 .status-log-section strong { display: block; margin-bottom: 8px; }
-.status-log-item { display: flex; align-items: center; gap: 8px; padding: 4px 0; font-size: 13px; }
-.log-meta { color: var(--text-light); font-size: 12px; }
-.log-note { color: var(--text); font-style: italic; }
+.status-log-item { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 4px 0; font-size: var(--tpl-text-caption); overflow-wrap: anywhere; }
+.log-meta { color: var(--ds-text-secondary); }
+.log-note { min-width: 0; color: var(--text); font-style: italic; }
 
 .comments-section { margin-top: 16px; }
 .comments-section strong { display: block; margin-bottom: 8px; font-size: var(--tpl-text-body); }

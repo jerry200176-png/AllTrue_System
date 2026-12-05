@@ -576,6 +576,71 @@ test.describe('Bug reports clarity browser verification', () => {
       await expect(draft).toHaveValue('尚未送出的留言草稿');
     });
 
+    test(`the report status form can submit its evidence in portrait on ${model}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
+      const writes = [];
+      const sha = 'a'.repeat(40);
+      const outcomes = { confirm: '已驗收此修正', reopen: '現象持續出現' };
+      await page.route('**/api/v1/bugs**', route => {
+        const request = route.request();
+        const pathname = new URL(request.url()).pathname;
+        if (request.method() !== 'GET') {
+          writes.push([request.method(), pathname, request.postDataJSON()]);
+          return route.fulfill({ json: { ok: true } });
+        }
+        if (pathname.endsWith('/101')) {
+          return route.fulfill({ json: {
+            ...detail,
+            status: writes.length ? 'resolved' : 'in_progress',
+            resolve_reply_outcomes: outcomes,
+          } });
+        }
+        return route.fulfill({ json: { data: [normalBug], total: 1, current_page: 1, last_page: 1 } });
+      });
+      await page.goto('/bug-reports-pilot-mount.html?mode=admin');
+      await page.getByRole('button', { name: new RegExp(normalBug.title) }).press('Enter');
+      const form = page.getByRole('region', { name: '更新回報狀態' });
+      const state = form.getByLabel('更新狀態', { exact: true });
+      const update = form.getByRole('button', { name: '更新', exact: true });
+      await expect(update).toBeDisabled();
+      await state.selectOption('resolved');
+      const revision = form.getByLabel(/正式站版本 SHA/);
+      await expect(revision).toHaveAttribute('aria-required', 'true');
+      await expect(revision).toHaveCSS('font-size', '19px');
+      await expect(revision).toHaveAccessibleDescription(/已解決必須附上正式站版本 SHA/);
+      await expect(page.getByRole('textbox', { name: '留言內容' })).toHaveValue(/已驗收此修正[\s\S]*現象持續出現/);
+      await expect(page.getByRole('button', { name: '送出', exact: true })).toBeDisabled();
+      await form.getByLabel(/狀態備註/).fill('合成的直向驗收');
+      await revision.fill(sha);
+      await form.getByLabel(/部署執行 ID/).fill('12345');
+      await form.getByLabel(/GitHub PR 網址/).fill('https://example.invalid/pull/22');
+      await form.getByLabel('產品定性', { exact: true }).selectOption('bug');
+      await form.getByLabel(/GitHub Issue 網址/).fill('https://example.invalid/issues/11');
+      await page.setViewportSize({ width, height: 560 });
+      await update.scrollIntoViewIfNeeded();
+      await expect(update).toBeInViewport({ ratio: 1 });
+      const boxes = await form.locator('button,input,select').evaluateAll(nodes =>
+        nodes.map(node => node.getBoundingClientRect().toJSON()));
+      expect(boxes.every(box => box.width >= 44 && box.height >= 44 && box.left >= 0 && box.right <= width)).toBe(true);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
+      const { violations } = await new AxeBuilder({ page }).include('.admin-actions')
+        .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
+      expect(violations).toEqual([]);
+      if (width === 390) await update.click();
+      else await update.press('Enter');
+      await expect(page.getByText('狀態已更新。', { exact: true })).toBeVisible();
+      expect(writes).toEqual([['POST', '/api/v1/bugs/101/status', {
+        status: 'resolved', note: '合成的直向驗收', production_revision: sha, deploy_run_id: '12345',
+        disposition: 'bug', github_issue_url: 'https://example.invalid/issues/11', github_pr_url: 'https://example.invalid/pull/22',
+      }]]);
+      await page.goto('/bug-reports-pilot-mount.html?mode=normal');
+      await page.getByRole('button', { name: new RegExp(normalBug.title) }).press('Enter');
+      await expect(page.locator('.detail-card .detail-grid')).toBeVisible();
+      await expect(form).toHaveCount(0);
+      expect(writes).toHaveLength(1);
+    });
+
     test(`home-screen attachment preview returns to the same report on ${model}`, async ({ page, context }) => {
       await page.setViewportSize({ width, height });
       await page.addInitScript(() => Object.defineProperty(navigator, 'standalone', { value: true }));
