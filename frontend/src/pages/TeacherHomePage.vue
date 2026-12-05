@@ -121,52 +121,44 @@
       @click="goAttendance"
     >
 
-      <!-- Header row: icon + title + badge + arrow -->
-      <div class="th-clockin-header">
-        <div class="th-clockin-icon-wrap" :class="clockinIconWrapClass" aria-hidden="true">
-          <span class="material-symbols-outlined">fingerprint</span>
-        </div>
-        <div class="th-clockin-title-group">
+      <span class="th-clockin-header">
+        <span class="th-clockin-icon-wrap" aria-hidden="true">
+          <Fingerprint class="tw:size-5" />
+        </span>
+        <span class="th-clockin-title-group">
           <span id="teacher-clockin-title" class="th-clockin-title">今日打卡狀態</span>
           <span id="teacher-clockin-status" class="th-clockin-badge" :class="clockinBadgeClass" aria-live="polite">{{ clockinBadgeLabel }}</span>
-        </div>
-        <span class="material-symbols-outlined th-clockin-arrow" aria-hidden="true">chevron_right</span>
-      </div>
+        </span>
+        <ChevronRight class="th-clockin-arrow" aria-hidden="true" />
+      </span>
 
-      <!-- Body: two time chips side by side -->
-      <div class="th-clockin-chips" v-if="!clockinLoading && !clockinError">
-        <!-- 簽到 chip -->
-        <div class="th-clockin-chip">
+      <span class="th-clockin-chips" v-if="!clockinLoading && !clockinError">
+        <span class="th-clockin-chip">
           <span class="th-chip-label">簽到</span>
           <span class="th-chip-val" v-if="clockinRecord.sign_in_dt">
             {{ formatTime(clockinRecord.sign_in_dt) }}
           </span>
           <span class="th-chip-val th-chip-empty" v-else>—</span>
-        </div>
-        <!-- 簽退 chip -->
-        <div class="th-clockin-chip">
+        </span>
+        <span class="th-clockin-chip">
           <span class="th-chip-label">簽退</span>
           <span class="th-chip-val" v-if="clockinRecord.sign_out_dt">
             {{ formatTime(clockinRecord.sign_out_dt) }}
           </span>
           <span class="th-chip-val th-chip-warn" v-else-if="clockinRecord.sign_in_dt">未簽退</span>
           <span class="th-chip-val th-chip-empty" v-else>—</span>
-        </div>
-      </div>
+        </span>
+      </span>
+      <span class="th-clockin-chips" v-else-if="clockinLoading" aria-hidden="true">
+        <span v-for="item in 2" :key="item" class="tw:h-15 tw:flex-1 tw:rounded-md tw:bg-primary/10 tw:motion-safe:animate-pulse" />
+      </span>
 
-      <!-- Skeleton while loading -->
-      <div class="th-clockin-chips" v-else-if="clockinLoading" aria-hidden="true">
-        <div class="th-clockin-chip th-chip-skeleton"></div>
-        <div class="th-clockin-chip th-chip-skeleton"></div>
-      </div>
+      <span v-else class="th-clockin-hint">打卡狀態無法載入，請稍後重新整理。</span>
 
-      <div v-else class="th-clockin-hint">打卡狀態無法載入，請稍後重新整理。</div>
-
-      <!-- Hint: first class time -->
-      <div class="th-clockin-hint" v-if="!clockinLoading && !clockinError && clockinRecord.first_class_start_time">
-        <span class="material-symbols-outlined" aria-hidden="true" style="font-size:13px;vertical-align:-2px">schedule</span>
-        第一堂課：{{ clockinRecord.first_class_start_time }}
-      </div>
+      <span class="th-clockin-hint" v-if="!clockinLoading && !clockinError && clockinRecord.first_class_start_time">
+        <Clock3 class="tw:size-4 tw:shrink-0" aria-hidden="true" />
+        <span>第一堂課：{{ clockinRecord.first_class_start_time }}</span>
+      </span>
     </button>
 
     <details :class="surface.card" class="tw:group tw:mb-3 tw:min-w-0">
@@ -354,7 +346,7 @@
 
 <script setup>
 import { ref, shallowReactive, computed, watch, onMounted, onBeforeUnmount } from 'vue';
-import { ChevronLeft, ChevronRight, CircleCheck, FilePenLine, Flag, LoaderCircle, RefreshCw } from 'lucide-vue-next';
+import { ChevronLeft, ChevronRight, CircleCheck, Clock3, FilePenLine, Fingerprint, Flag, LoaderCircle, RefreshCw } from 'lucide-vue-next';
 import learningCompanionUrl from '../assets/alltrue-learning-companion.png';
 import { supabase } from '../supabase';
 import { branches, campusIdFrom, getBranchName } from '../lib/useBranches';
@@ -480,17 +472,6 @@ const clockinCardClass = computed(() => {
   if (s === 'late')   return 'th-ckin-late';
   if (s === 'normal') return clockinRecord.value.sign_out_dt ? 'th-ckin-done' : 'th-ckin-working';
   return 'th-ckin-empty';
-});
-
-// Icon wrap colour class
-const clockinIconWrapClass = computed(() => {
-  if (clockinLoading.value || clockinError.value) return 'th-icon-empty';
-  const s = clockinRecord.value.status;
-  if ((s === 'normal' || s === 'late') && !clockinRecord.value.sign_in_dt) return 'th-icon-empty';
-  if (!s || s === 'no_record') return 'th-icon-empty';
-  if (s === 'late')   return 'th-icon-late';
-  if (s === 'normal') return clockinRecord.value.sign_out_dt ? 'th-icon-done' : 'th-icon-working';
-  return 'th-icon-empty';
 });
 
 async function fetchClockinStatus() {
@@ -1553,7 +1534,9 @@ onBeforeUnmount(() => {
   margin-bottom: 12px;
 }
 .th-clockin-card:hover  { background: var(--ds-canvas-soft); }
-.th-clockin-card:active { transform: scale(0.99); }
+@media (prefers-reduced-motion: no-preference) {
+  .th-clockin-card:active { transform: scale(0.99); }
+}
 .th-clockin-card:focus-visible { outline: 3px solid var(--ds-focus-ring); outline-offset: 2px; }
 
 /* Status: full-border tint (status text stays in the card header) */
@@ -1568,26 +1551,25 @@ onBeforeUnmount(() => {
 .th-clockin-icon-wrap {
   width: 40px; height: 40px; border-radius: 10px; flex-shrink: 0;
   display: flex; align-items: center; justify-content: center;
-  font-size: 22px;
+  background: var(--ds-canvas-soft); color: var(--ds-ink-mute);
 }
-.th-icon-empty   { background: var(--ds-canvas-soft); color: var(--ds-ink-mute); }
-.th-icon-working { background: var(--primary-bg); color: var(--ds-primary-text); }
-.th-icon-done    { background: var(--success-bg); color: var(--success); }
-.th-icon-late    { background: var(--ds-danger-wash); color: var(--ds-danger); }
+.th-ckin-working .th-clockin-icon-wrap { background: var(--ds-warning-wash); color: var(--ds-warning-text); }
+.th-ckin-done .th-clockin-icon-wrap { background: var(--ds-success-wash); color: var(--ds-success-text); }
+.th-ckin-late .th-clockin-icon-wrap { background: var(--ds-danger-wash); color: var(--ds-danger-text); }
 
 .th-clockin-title-group {
   flex: 1; min-width: 0;
   display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
 }
-.th-clockin-title  { font-weight: 600; font-size: 15px; white-space: nowrap; }
-.th-clockin-arrow  { color: var(--text-light); font-size: 22px; flex-shrink: 0; margin-left: auto; }
+.th-clockin-title  { font-weight: 700; font-size: var(--tpl-text-body); line-height: 1.4; }
+.th-clockin-arrow  { color: var(--text-light); width: 20px; height: 20px; flex-shrink: 0; margin-inline-start: auto; }
 
 .th-clockin-badge {
-  padding: 2px 8px; border-radius: 20px; font-size: 12px; font-weight: 600;
+  padding: 2px 8px; border-radius: 20px; font-size: var(--tpl-text-caption); line-height: 1.4; font-weight: 600;
 }
-.th-badge-ok   { background: var(--success-bg); color: var(--success); }
-.th-badge-warn { background: var(--primary-bg);  color: var(--ds-primary-text); }
-.th-badge-late { background: var(--ds-danger-wash); color: var(--ds-danger); }
+.th-badge-ok   { background: var(--ds-success-wash); color: var(--ds-success-text); }
+.th-badge-warn { background: var(--ds-warning-wash); color: var(--ds-warning-text); }
+.th-badge-late { background: var(--ds-danger-wash); color: var(--ds-danger-text); }
 
 /* Two chips row */
 .th-clockin-chips {
@@ -1599,21 +1581,14 @@ onBeforeUnmount(() => {
   padding: 10px 12px; border-radius: 10px; min-height: 44px;
   border: 1px solid var(--ds-hairline); background: var(--ds-canvas);
 }
-.th-chip-label { font-size: 11px; color: var(--text-light); font-weight: 500; }
-.th-chip-val   { font-size: 16px; font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums; }
+.th-chip-label { font-size: var(--tpl-text-caption); color: var(--text-light); font-weight: 500; }
+.th-chip-val   { font-size: var(--tpl-text-list); line-height: 1.3; font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .th-chip-empty { color: var(--text-light); font-weight: 400; }
-.th-chip-warn  { color: var(--ds-primary-text); font-size: 13px; font-weight: 600; }
-
-/* Skeleton animation */
-.th-chip-skeleton {
-  min-height: 44px; border: none;
-  background: var(--border); border-radius: 10px;
-  animation: skeleton-pulse 1.2s ease-in-out infinite;
-}
+.th-chip-warn  { color: var(--ds-warning-text); font-size: var(--tpl-text-body); font-weight: 600; }
 
 /* Hint row */
 .th-clockin-hint {
-  font-size: 12px; color: var(--text-light);
+  font-size: var(--tpl-text-caption); line-height: 1.4; color: var(--text-light);
   display: flex; align-items: center; gap: 4px;
 }
 </style>
