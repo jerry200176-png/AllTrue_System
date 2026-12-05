@@ -29,7 +29,7 @@
           </select>
         </label>
       </div>
-      <div class="tw:flex tw:min-w-0 tw:flex-wrap tw:items-baseline tw:gap-x-3 tw:gap-y-1 tw:text-tpl-caption tw:text-tpl-secondary" role="status">
+      <div ref="reportScope" class="tw:flex tw:min-w-0 tw:flex-wrap tw:items-baseline tw:gap-x-3 tw:gap-y-1 tw:text-tpl-caption tw:text-tpl-secondary" role="status" tabindex="-1">
         <span class="tw:[overflow-wrap:anywhere]">{{ scopeLabel }}</span>
         <span class="tw:tabular-nums">{{ periodLabel }}</span>
       </div>
@@ -44,7 +44,7 @@
     <Alert v-else-if="errorMessage" tone="danger" title="科目數資料載入失敗" class="tw:text-tpl-body">
       <div class="tw:mt-2 tw:flex tw:flex-wrap tw:items-center tw:gap-3">
         <p class="tw:min-w-0 tw:flex-1 tw:text-tpl-body tw:[overflow-wrap:anywhere]">{{ errorMessage }}</p>
-        <Button type="button" variant="outline" :class="control.row" @click="loadData">重新載入</Button>
+        <Button type="button" variant="outline" :class="control.row" @click="retryReport">重新載入</Button>
       </div>
     </Alert>
 
@@ -375,6 +375,7 @@ const endDate = ref(monthEnd(currentDate.value));
 const selectedBranchId = ref(props.branchId ? String(props.branchId) : 'all');
 const searchQuery = ref('');
 const detailCategory = ref(null);
+const reportScope = ref(null);
 const categoryFilter = ref('all');
 const focusedDate = ref('');
 const showCalcGuide = ref(false);
@@ -483,6 +484,10 @@ function toggleFocusedDate(date) { focusedDate.value = focusedDate.value === dat
 function clearFocusedDate() {
   focusedDate.value = '';
   detailCategory.value?.focus();
+}
+function retryReport() {
+  reportScope.value?.focus();
+  loadData();
 }
 
 function setReportMonth(date) {

@@ -79,6 +79,7 @@ test.describe('Subject Units clarity browser verification', () => {
     await page.evaluate(() => { window.__subjectUnitsRetryAllowed = true; });
     await page.getByRole('button', { name: '重新載入' }).click();
     await expect(page.getByRole('heading', { name: '國中數學' })).toBeVisible();
+    await expect(page.locator('[data-guide="subject-units-header"]').getByRole('status')).toBeFocused();
 
     const rawSort = page.getByRole('button', { name: /原始科目數/ }).first();
     await rawSort.click();
