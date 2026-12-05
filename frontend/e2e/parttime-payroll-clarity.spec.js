@@ -814,4 +814,54 @@ for (const { width, height } of viewports.filter(viewport => viewport.width === 
     await expect(trigger).toBeFocused();
     expect(writes).toEqual(Array(2).fill({ branch_id: 1, base_rates: defaults.base_rates, headcount_bonus: 50 }));
   });
+
+  test(`cannot carry old payroll settings into another campus @${width}`, async ({ page }) => {
+    await installParttimePayrollMock(page);
+    await page.setViewportSize({ width, height });
+    const reads = [];
+    let releaseOldRules;
+    const oldRulesHeld = new Promise(resolve => { releaseOldRules = resolve; });
+    await page.route('**/api/v1/finance/parttime-payroll/rules**', async route => {
+      const request = route.request();
+      expect(request.method()).toBe('GET');
+      const branch = new URL(request.url()).searchParams.get('branch_id');
+      reads.push(branch);
+      if (branch === '1' && reads.length === 3) await oldRulesHeld;
+      return route.fulfill({ json: {
+        base_rates: { high: branch === '1' ? 700 : 820, junior: 600, elementary: 500, tutoring: 400 },
+        headcount_bonus: 50,
+      } });
+    });
+    await page.goto('/parttime-payroll-pilot-mount.html');
+    const trigger = page.getByRole('button', { name: '薪資計算設定' });
+    const dialog = page.getByRole('dialog', { name: '薪資計算設定' });
+    const rate = dialog.getByRole('spinbutton', { name: '高中', exact: true });
+    const changeCampus = branch => page.evaluate(id => window.__setParttimePayrollBranch(id), branch);
+
+    await trigger.click();
+    await expect(rate).toHaveValue('700');
+    await rate.fill('811');
+    await changeCampus(2);
+    await expect(dialog).toBeHidden();
+    await trigger.click();
+    await expect(rate).toHaveValue('820');
+    await expect(dialog.getByRole('button', { name: '儲存', exact: true })).toBeDisabled();
+    await dialog.getByRole('button', { name: '取消' }).click();
+    await expect(dialog).toBeHidden();
+
+    await changeCampus(1);
+    await trigger.click();
+    await expect(dialog.getByRole('status', { name: '正在載入薪資計算設定' })).toBeVisible();
+    await changeCampus(2);
+    await expect(dialog).toBeHidden();
+    await trigger.click();
+    await expect(rate).toHaveValue('820');
+    const oldResponse = page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/rules')
+      && new URL(response.url()).searchParams.get('branch_id') === '1');
+    releaseOldRules();
+    await oldResponse;
+    await page.waitForLoadState('networkidle');
+    await expect(rate).toHaveValue('820');
+    expect(reads).toEqual(['1', '2', '1', '2']);
+  });
 }

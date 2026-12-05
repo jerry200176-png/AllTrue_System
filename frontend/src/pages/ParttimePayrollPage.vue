@@ -19,7 +19,7 @@
     </PageHeader>
 
     <div class="payroll-card">
-      <div role="group" aria-label="薪資篩選" class="tw:mb-4 tw:grid tw:min-w-0 tw:gap-3 tw:sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
+      <div ref="payrollFilters" role="group" aria-label="薪資篩選" tabindex="-1" class="tw:mb-4 tw:grid tw:min-w-0 tw:gap-3 tw:sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
         <label class="tw:grid tw:min-w-0 tw:gap-1 tw:text-tpl-caption tw:font-semibold">
           月份
           <input ref="lockMonthInput" v-model="selectedMonth" type="month" :class="payrollFilterField" @input="loadData" />
@@ -397,7 +397,7 @@
       confirm-label="放棄變更"
       cancel-label="繼續編輯"
       destructive
-      @confirm="discardRulesChanges"
+      @confirm="closeRulesScope"
       @close-auto-focus="restoreRulesFieldFocus"
     />
 
@@ -569,6 +569,7 @@ const summary = ref({});
 const teachers = ref([]);
 const sortKey = ref('salary_desc');
 const searchQ = ref('');
+const payrollFilters = ref(null);
 
 const expandedId = ref(null);
 const sessionsLoading = ref(false);
@@ -796,6 +797,7 @@ const showResetConfirm = ref(false);
 const showRulesDiscard = ref(false);
 const rulesTrigger = ref(null);
 const rulesFieldFocus = ref(null);
+const rulesBranchId = ref(null);
 let rulesRequestSerial = 0;
 
 const rateFields = [
@@ -810,19 +812,25 @@ const isRulesDirty = computed(() => JSON.stringify(ruleForm.value) !== ruleFormS
 
 async function openRulesModal(event) {
   rulesTrigger.value = event.currentTarget;
+  rulesBranchId.value = props.branchId;
   rulesSaveError.value = '';
   showRulesModal.value = true;
   await loadRules();
 }
 
+function isCurrentRulesRequest(serial) {
+  return serial === rulesRequestSerial && showRulesModal.value && rulesBranchId.value === props.branchId;
+}
+
 async function loadRules() {
   const serial = ++rulesRequestSerial;
+  if (!isCurrentRulesRequest(serial)) return;
   rulesLoading.value = true;
   rulesError.value = '';
   ruleErrors.value = {};
   try {
-    const data = await fetchPayrollRules({ branchId: props.branchId });
-    if (serial !== rulesRequestSerial) return;
+    const data = await fetchPayrollRules({ branchId: rulesBranchId.value });
+    if (!isCurrentRulesRequest(serial)) return;
     rulesData.value = data;
     ruleForm.value = {
       base_rates: { ...data.base_rates },
@@ -830,9 +838,9 @@ async function loadRules() {
     };
     ruleFormSnapshot.value = JSON.stringify(ruleForm.value);
   } catch (e) {
-    if (serial === rulesRequestSerial) rulesError.value = e.message || '載入失敗';
+    if (isCurrentRulesRequest(serial)) rulesError.value = e.message || '載入失敗';
   } finally {
-    if (serial === rulesRequestSerial) rulesLoading.value = false;
+    if (isCurrentRulesRequest(serial)) rulesLoading.value = false;
   }
 }
 
@@ -848,22 +856,25 @@ function validateRules() {
 }
 
 async function saveRules() {
+  const serial = rulesRequestSerial;
+  if (!isCurrentRulesRequest(serial)) return;
   if (rulesSaving.value || rulesLoading.value || rulesError.value || isRulesReadonly.value || !isRulesDirty.value) return;
   rulesSaveError.value = '';
   if (!validateRules()) return;
   rulesSaving.value = true;
   try {
     await updatePayrollRules({
-      branchId: props.branchId,
+      branchId: rulesBranchId.value,
       baseRates: ruleForm.value.base_rates,
       headcountBonus: ruleForm.value.headcount_bonus,
     });
+    if (!isCurrentRulesRequest(serial)) return;
     await loadData();
-    showRulesModal.value = false;
+    if (isCurrentRulesRequest(serial)) closeRulesScope();
   } catch (e) {
-    rulesSaveError.value = e.message ? `儲存失敗，${e.message}` : '儲存失敗，請稍後再試。';
+    if (isCurrentRulesRequest(serial)) rulesSaveError.value = e.message ? `儲存失敗，${e.message}` : '儲存失敗，請稍後再試。';
   } finally {
-    rulesSaving.value = false;
+    if (isCurrentRulesRequest(serial)) rulesSaving.value = false;
   }
 }
 
@@ -874,17 +885,23 @@ function confirmCloseRules() {
     showRulesDiscard.value = true;
     return;
   }
-  showRulesModal.value = false;
+  closeRulesScope();
 }
 
-function discardRulesChanges() {
+function closeRulesScope() {
+  rulesRequestSerial++;
+  rulesLoading.value = false;
+  rulesSaving.value = false;
+  showResetConfirm.value = false;
   showRulesDiscard.value = false;
   showRulesModal.value = false;
 }
 
 function restoreRulesTrigger(event) {
   event.preventDefault();
-  rulesTrigger.value?.focus();
+  const trigger = rulesTrigger.value;
+  if (trigger?.isConnected && !trigger.disabled) trigger.focus();
+  else payrollFilters.value?.focus();
 }
 
 function restoreRulesFieldFocus(event) {
@@ -989,7 +1006,10 @@ async function revertTeacherRule() {
   }
 }
 
-watch(() => props.branchId, () => loadData());
+watch(() => props.branchId, () => {
+  if (showRulesModal.value) closeRulesScope();
+  loadData();
+}, { flush: 'sync' });
 watch(payrollLockChanged, ({ key, view }) => {
   if (view !== lockView && key === lockKey.value) loadData();
 }, { flush: 'sync' });
