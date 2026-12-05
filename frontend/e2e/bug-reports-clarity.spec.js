@@ -186,6 +186,8 @@ test.describe('Bug reports clarity browser verification', () => {
       await page.goto('/pilot-mount.html?page=app&app_page=bugs&role=teacher&mode=long');
       const main = page.getByRole('main');
       await expect(main).toHaveCount(1);
+      await expect(main.getByRole('tablist')).toHaveCount(0);
+      await expect(main.getByRole('tabpanel')).toHaveCount(0);
       const header = main.locator('[data-guide="bugs-header"]');
       const heading = header.getByRole('heading', { level: 2, name: '我的意見與建議', exact: true });
       await expect(heading).toHaveCSS('font-size', '34px');
@@ -247,6 +249,67 @@ test.describe('Bug reports clarity browser verification', () => {
       const navBounds = await bottomNav.boundingBox();
       expect(stateBounds.y + stateBounds.height).toBeLessThan(navBounds.y);
       expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
+    });
+
+    test(`supports keyboard navigation between administrative report tabs on ${model}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
+      await installMock(page);
+      let feedbackLoads = 0;
+      await page.route('**/api/v1/parent-feedback/unread-count*', route => route.fulfill({ json: { count: 12 } }));
+      await page.route('**/api/v1/parent-feedback?**', route => {
+        feedbackLoads++;
+        const requestedPage = Number(new URL(route.request().url()).searchParams.get('page'));
+        return route.fulfill({ json: {
+          data: [{ id: requestedPage, student_name: '合成學生', category: 'schedule', is_read: true, content: `第 ${requestedPage} 頁家長回饋` }],
+          total: 21, current_page: requestedPage, last_page: 2,
+        } });
+      });
+
+      await page.goto('/bug-reports-pilot-mount.html?mode=admin');
+      const tabs = page.getByRole('tablist', { name: '意見與建議與家長回饋' });
+      const reports = tabs.getByRole('tab', { name: '意見與建議' });
+      const feedback = tabs.getByRole('tab', { name: /^家長回饋/ });
+      await expect(reports).toHaveAttribute('aria-selected', 'true');
+      await expect(feedback).toBeVisible();
+      await reports.press('ArrowRight');
+      await expect(feedback).toBeFocused();
+      await expect(feedback).toHaveAccessibleName('家長回饋 12 則未讀');
+      await expect(reports).toHaveAttribute('aria-selected', 'true');
+      expect(feedbackLoads).toBe(0);
+
+      await feedback.press('Enter');
+      const selectedTab = tabs.getByRole('tab', { name: /^家長回饋/, selected: true });
+      const feedbackPanel = page.getByRole('tabpanel', { name: /^家長回饋/ });
+      await expect(feedbackPanel).toContainText('第 1 頁家長回饋');
+      await expect(feedbackPanel).toHaveAttribute('id', await selectedTab.getAttribute('aria-controls'));
+      await expect(feedbackPanel).toHaveAttribute('aria-labelledby', await selectedTab.getAttribute('id'));
+      await expect(selectedTab).toBeFocused();
+      expect(feedbackLoads).toBe(1);
+      const activeInk = await selectedTab.evaluate(tab => getComputedStyle(tab).color);
+      await expect(selectedTab).toHaveCSS('border-bottom-color', activeInk);
+      await expect(reports).not.toHaveCSS('border-bottom-color', activeInk);
+      const boxes = await tabs.getByRole('tab').evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().toJSON()));
+      expect(boxes.every(box => box.width >= 44 && box.height >= 44 && box.left >= 0 && box.right <= width)).toBe(true);
+
+      await feedbackPanel.getByRole('button', { name: '下一頁' }).click();
+      await expect(feedbackPanel.getByText('2 / 2', { exact: true })).toBeVisible();
+      await selectedTab.click();
+      await selectedTab.press('Enter');
+      await expect(feedbackPanel.getByText('2 / 2', { exact: true })).toBeVisible();
+      await expect(feedbackPanel).toContainText('第 2 頁家長回饋');
+      expect(feedbackLoads).toBe(2);
+
+      await selectedTab.press('ArrowLeft');
+      await expect(reports).toBeFocused();
+      await reports.press('Space');
+      await expect(reports).toHaveAttribute('aria-selected', 'true');
+      await expect(feedbackPanel).toBeHidden();
+      await expect(page.getByRole('tabpanel', { name: '意見與建議' })).toBeVisible();
+      expect(feedbackLoads).toBe(2);
+      const { violations } = await new AxeBuilder({ page }).include('[data-guide="bugs-page-tabs"]')
+        .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
+      expect(violations).toEqual([]);
     });
 
     test(`long parent feedback stays readable with a named filter on ${model}`, async ({ page }) => {

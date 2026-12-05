@@ -15,44 +15,35 @@
       />
     </div>
 
-    <template v-else>
-
-      <!-- Super Admin: 頁面層級 Tab（意見與建議 / 家長回饋）-->
-      <div v-if="isSuperAdmin" class="bugs-page-tabs" role="tablist" aria-label="意見與建議與家長回饋">
-        <AtButton
-          id="bugs-tab"
-          shape="rect"
-          :variant="pageTab === 'bugs' ? 'secondary' : 'ghost'"
-          role="tab"
-          aria-controls="bugs-panel"
-          :aria-selected="pageTab === 'bugs' ? 'true' : 'false'"
-          class="bugs-page-tab"
-          icon="rate_review"
-          @click="pageTab = 'bugs'"
-        >意見與建議</AtButton>
-        <AtButton
-          id="feedback-tab"
-          shape="rect"
-          :variant="pageTab === 'feedback' ? 'secondary' : 'ghost'"
-          role="tab"
-          aria-controls="feedback-panel"
-          :aria-selected="pageTab === 'feedback' ? 'true' : 'false'"
-          class="bugs-page-tab"
-          icon="chat"
-          @click="switchToFeedbackTab"
-        >家長回饋
-          <span v-if="pfUnreadCount > 0" class="bugs-page-tab-badge">{{ pfUnreadCount }}</span>
-        </AtButton>
-      </div>
+    <TabsRoot
+      v-else
+      :model-value="pageTab"
+      activation-mode="manual"
+      :unmount-on-hide="true"
+      @update:model-value="selectPageTab"
+    >
+      <TabsList
+        v-if="isSuperAdmin"
+        :class="cn(pageTabs.list, 'tw:mb-3 tw:grid tw:grid-cols-2 tw:gap-2 tw:overflow-visible')"
+        aria-label="意見與建議與家長回饋"
+        data-guide="bugs-page-tabs"
+      >
+        <TabsTrigger value="bugs" :class="cn(pageTabs.tab(pageTab === 'bugs'), reportTabClass)">
+          意見與建議
+        </TabsTrigger>
+        <TabsTrigger value="feedback" :class="cn(pageTabs.tab(pageTab === 'feedback'), reportTabClass)">
+          家長回饋
+          <StatusBadge v-if="pfUnreadCount > 0" tone="warning" class="tw:tabular-nums">
+            {{ pfUnreadCount }}<span class="tw:sr-only"> 則未讀</span>
+          </StatusBadge>
+        </TabsTrigger>
+      </TabsList>
 
       <!-- ═══ 家長回饋 Tab（super_admin only）═══ -->
-      <div
-        v-if="isSuperAdmin && pageTab === 'feedback'"
-        id="feedback-panel"
+      <TabsContent
+        v-if="isSuperAdmin"
+        value="feedback"
         class="card pf-admin-card"
-        role="tabpanel"
-        aria-labelledby="feedback-tab"
-        tabindex="0"
       >
         <!-- 篩選 -->
         <div class="pf-filter-row">
@@ -113,16 +104,12 @@
           <span>{{ pfPage }} / {{ pfLastPage }}</span>
           <AtButton shape="rect" size="md" variant="ghost" icon="chevron_right" aria-label="下一頁" :disabled="pfPage >= pfLastPage" @click="loadFeedback(pfPage + 1)" />
         </div>
-      </div>
+      </TabsContent>
 
-      <div
-        v-if="!isSuperAdmin || pageTab === 'bugs'"
-        id="bugs-panel"
+      <component
+        :is="isSuperAdmin ? TabsContent : 'div'"
+        :value="isSuperAdmin ? 'bugs' : undefined"
         class="bugs-tab-panel"
-        role="tabpanel"
-        :aria-labelledby="isSuperAdmin ? 'bugs-tab' : undefined"
-        :aria-label="isSuperAdmin ? undefined : '意見與建議'"
-        tabindex="0"
       >
       <!-- Quick filter buttons（意見與建議；篩選狀態而非頁面分頁） -->
       <div class="card quick-filter-card" data-guide="bugs-quick-filter">
@@ -635,15 +622,18 @@
           <span class="material-symbols-outlined">arrow_upward</span>
         </button>
       </transition>
-      </div>
-    </template>
+      </component>
+    </TabsRoot>
   </main>
 </template>
 
 <script setup>
 import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue';
 import { ChevronFirst, ChevronLast, ChevronLeft, ChevronRight, ClipboardList, MessageSquare, Paperclip, X } from 'lucide-vue-next';
-import { PaginationEllipsis, PaginationFirst, PaginationLast, PaginationList, PaginationListItem, PaginationNext, PaginationPrev, PaginationRoot } from 'reka-ui';
+import {
+  PaginationEllipsis, PaginationFirst, PaginationLast, PaginationList, PaginationListItem, PaginationNext, PaginationPrev, PaginationRoot,
+  TabsContent, TabsList, TabsRoot, TabsTrigger,
+} from 'reka-ui';
 import BugReportAttachment from '../components/BugReportAttachment.vue';
 import AtButton from '../components/design-system/AtButton.vue';
 import AtEmpty from '../components/design-system/AtEmpty.vue';
@@ -654,7 +644,7 @@ import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { Skeleton } from '../components/ui/skeleton';
 import { Textarea } from '../components/ui/textarea';
-import { CollapsibleGroup, PageHeader, StatusBadge, control, pageShell, surface } from '../components/ui/page';
+import { CollapsibleGroup, PageHeader, StatusBadge, control, pageShell, pageTabs, surface } from '../components/ui/page';
 import { cn } from '../lib/utils';
 import {
   fetchBugReports, fetchBugDetail, addBugComment,
@@ -807,6 +797,7 @@ async function doReporterVerify(verdict) {
 
 // ─── 頁面層級 Tab（super_admin：意見與建議 / 家長回饋）──────────────
 const pageTab = ref('bugs');
+const reportTabClass = 'tw:h-auto tw:min-h-11 tw:min-w-0 tw:flex-wrap tw:justify-center tw:gap-2 tw:whitespace-normal tw:py-1';
 
 // ─── 家長回饋列表狀態 ─────────────────────────────────────────────
 const pfList = ref([]);
@@ -848,10 +839,13 @@ async function loadPfUnreadCount() {
   pfUnreadCount.value = await getParentFeedbackUnreadCount(token, props.branchId);
 }
 
-async function switchToFeedbackTab() {
-  pageTab.value = 'feedback';
-  await loadFeedback(1);
-  pfUnreadCount.value = 0;
+async function selectPageTab(tab) {
+  if (tab === pageTab.value) return;
+  pageTab.value = tab;
+  if (tab === 'feedback') {
+    await loadFeedback(1);
+    pfUnreadCount.value = 0;
+  }
 }
 
 async function markRead(fb) {
@@ -1257,18 +1251,6 @@ function formatDate(iso) {
 .bugs-page select,
 .bugs-page input:not([type="checkbox"]),
 .bugs-page textarea { min-height: 44px; }
-
-/* ═══ 頁面 Tab Bar（Bug 回報 / 家長回饋）═══ */
-.bugs-page-tabs {
-  display: flex; gap: var(--ds-space-2); margin-bottom: 12px;
-}
-.bugs-page-tab {
-  flex: 1; min-width: 0; font-size: var(--ds-font-size-md);
-}
-.bugs-page-tab-badge {
-  background: var(--ds-danger); color: var(--ds-canvas); border-radius: 10px;
-  font-size: 0.72em; padding: 1px 6px; font-weight: 700; min-width: 18px; text-align: center;
-}
 
 /* ═══ 家長回饋 Admin 列表 ═══ */
 .pf-admin-card { padding: 16px; }
