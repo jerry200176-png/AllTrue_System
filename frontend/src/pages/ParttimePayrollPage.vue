@@ -122,7 +122,7 @@
       </SectionCard>
 
       <ParttimeAdminBonusAdd
-        v-if="!loading && !error && summary.lock_status !== 'locked' && !searchQ"
+        v-if="!loading && !error && summary.lock_status !== 'locked' && !normalizedSearch"
         :key="`${selectedMonth}-${props.branchId}`"
         :branch-id="props.branchId || summary.branch_id"
         :month="selectedMonth"
@@ -594,6 +594,7 @@ const summaryReady = computed(() => !loading.value && !error.value
 const teachers = ref([]);
 const sortKey = ref('salary_desc');
 const searchQ = ref('');
+const normalizedSearch = computed(() => searchQ.value.trim());
 const appliedSearch = ref('');
 const payrollFilters = ref(null);
 
@@ -636,7 +637,7 @@ function debouncedLoad() {
 async function loadData() {
   const serial = ++summaryRequestSerial;
   const scope = summaryScope.value;
-  const search = searchQ.value;
+  const search = normalizedSearch.value;
   loading.value = true;
   error.value = false;
   closeSessionDetails();

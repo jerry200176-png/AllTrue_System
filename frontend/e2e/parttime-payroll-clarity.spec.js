@@ -192,6 +192,11 @@ test.describe('Part-time payroll clarity browser verification', () => {
         });
         expect(beforeReload.some(text => text.includes('找不到符合搜尋條件的老師'))).toBe(true);
         await expect(empty).toBeVisible();
+        await Promise.all([
+          page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1/finance/parttime-payroll'),
+          search.fill(' 　'),
+        ]);
+        await expect(empty).toBeVisible({ timeout: 3000 });
         await search.fill('暫時失敗');
         const error = page.getByRole('alert').filter({ hasText: '無法載入兼職薪資' });
         await expect(error).toBeVisible();
@@ -200,7 +205,7 @@ test.describe('Part-time payroll clarity browser verification', () => {
         await error.getByRole('button', { name: '重試', exact: true }).tap();
         await expect(noMatches).toBeVisible();
         expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
-        expect(requests).toEqual([null, '找不到的人', null, '暫時失敗', '暫時失敗'].map(query => ['GET', '1', '2026-09', query]));
+        expect(requests).toEqual([null, '找不到的人', null, null, '暫時失敗', '暫時失敗'].map(query => ['GET', '1', '2026-09', query]));
       });
 
       test(`confirms the selected payroll month and keeps lock failure in the installed app @${width}`, async ({ page }) => {
