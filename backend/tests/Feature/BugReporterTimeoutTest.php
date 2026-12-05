@@ -763,6 +763,32 @@ class BugReporterTimeoutTest extends TestCase
         return $token;
     }
 
+    /** #5498 (Founder GO 2026-12-05): a reviewed manual apply closes a self-filed report whose only reporter-id comment is its own resolve reply. */
+    public function test_5498_reviewed_manual_apply_closes_a_self_filed_resolve_and_auto_stays_strict(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-07-18 12:00:00'));
+        [$admin, $reporter] = $this->seedUsers();
+        $resolvedAt = Carbon::parse('2026-07-01 12:00:00');
+        $self = $this->makeResolvedBug($admin->id, $admin->id, $resolvedAt, true);
+        $replied = $this->makeResolvedBug($admin->id, $admin->id, $resolvedAt, true);
+        $this->comment($replied, $admin->id, $resolvedAt->copy()->addSeconds(3), false, '還是不行');
+        $other = $this->makeResolvedBug($admin->id, $reporter->id, $resolvedAt, true); // resolved by someone else, then the reporter replies at once
+        $this->comment($other, $reporter->id, $resolvedAt->copy()->addSecond(), false, '還是不行');
+
+        $this->assertNotContains($self->id, array_column(BugReportService::listEligibleForReporterTimeout(14), 'bug_id'));
+        $ids = array_column(BugReportService::listEligibleForReporterTimeout(14, null, true), 'bug_id');
+        $this->assertContains($self->id, $ids);
+        $this->assertNotContains($replied->id, $ids);
+        $this->assertNotContains($other->id, $ids);
+
+        $this->artisan('bugs:close-stale-resolved', ['--auto' => true, '--actor' => $admin->id])->assertSuccessful();
+        $this->assertSame('resolved', $self->fresh()->status);
+        $this->artisan('bugs:close-stale-resolved', ['--days' => 14, '--actor' => $admin->id, '--reviewed-ids' => (string) $self->id])->assertSuccessful();
+        $this->assertSame('closed', $self->fresh()->status);
+        $this->assertSame('resolved', $replied->fresh()->status);
+        Carbon::setTestNow();
+    }
+
     private function comment(BugReport $bug, int $authorId, Carbon $at, bool $internal = false, string $body = '訊息'): void
     {
         BugReportComment::create([
