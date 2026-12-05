@@ -1,4 +1,4 @@
-## 2026-12-05 — fix(learning): 手機直向可操作評量草稿與主任評閱視窗
+## 2026-12-05 — 手機直向可查看未完成評量與評閱內容
 <!-- release-notes: staff_update=staff-2026-12-05-learning-review-dialogs -->
 
 - 草稿清單在手機直向可捲動，清除前會顯示該筆草稿的學生、科目和時間。

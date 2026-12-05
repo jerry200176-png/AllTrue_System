@@ -5,7 +5,7 @@ updates:
       - director
       - teacher
     importance: digest
-    title: 手機直向可使用評量草稿與評閱視窗
+    title: 手機直向可查看未完成評量與評閱內容
     summary: 學習評量的草稿和評閱視窗可在手機直向操作，關閉後回到原本的位置。
     items:
       - category: improved
