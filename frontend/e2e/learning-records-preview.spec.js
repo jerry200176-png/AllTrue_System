@@ -151,9 +151,34 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 402, height: 874 }
     await expect(dialog.getByRole('alert')).toContainText('合成錯誤，請重試');
     await expect(reason).toHaveValue('合成原因');
     await allLessons.check();
-    await save.click();
-    await expect(dialog).toHaveCount(0);
-    await expect(trigger).toBeFocused();
+    const refreshRoute = '**/api/v1/learning-records?**';
+    const releaseRefresh = Promise.withResolvers();
+    await page.route(refreshRoute, async route => {
+      const params = new URL(route.request().url()).searchParams;
+      if (params.has('with_status_counts')) return route.fallback();
+      await releaseRefresh.promise;
+      return route.fulfill({ json: { ...records, data: records.data.map(row => row.id === 502
+        ? { ...row, TeacherID: 702, teacher_name: '合成新老師' }
+        : row) } });
+    });
+    const refreshed = page.waitForRequest(request => {
+      const url = new URL(request.url());
+      return request.method() === 'GET' && url.pathname === '/api/v1/learning-records'
+        && !url.searchParams.has('with_status_counts');
+    });
+    try {
+      await save.click();
+      await refreshed;
+      await expect(dialog).toHaveCount(0, { timeout: 3000 });
+      await expect(trigger).toBeFocused();
+      await expect(trigger).toBeDisabled();
+      await trigger.evaluate(element => element.click());
+      await expect(dialog).toHaveCount(0);
+    } finally {
+      releaseRefresh.resolve();
+    }
+    await expect(trigger).toBeEnabled();
+    await expect(page.getByText('合成新老師', { exact: true })).toBeVisible();
     expect(writes).toEqual([
       { TeacherID: 702, reason: '合成原因', update_class: false },
       { TeacherID: 702, reason: '合成原因', update_class: true },

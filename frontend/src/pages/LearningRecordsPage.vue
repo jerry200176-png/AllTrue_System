@@ -660,7 +660,11 @@
               <div class="lr-record-card__actions" @click.stop>
                 <Button type="button" variant="outline" :class="control.row" @click="openRecordAction(record, $event.currentTarget)">{{ primaryActionLabel(record) }}</Button>
                 <Button v-if="isDirectorRole && record.id" type="button" variant="ghost" :class="[control.row, 'lr-btn-director-note']" @click="openDirectorNoteModal(record, $event)">主任評語</Button>
-                <Button v-if="canChangeTeacher(record)" type="button" variant="ghost" :class="control.row" @click="openChangeTeacherModal(record, $event)">換老師</Button>
+                <Button
+                  v-if="canChangeTeacher(record)" type="button" variant="ghost" :class="control.row"
+                  class="tw:aria-disabled:opacity-50" :aria-disabled="isTeacherChangeRefreshing(record) || undefined"
+                  @click="openChangeTeacherModal(record, $event)"
+                >換老師</Button>
                 <Button v-if="canApprove(record)" type="button" :class="control.row" :disabled="isRollingBack(record)" @click="approveRecord(record)">核准</Button>
                 <Button v-if="canRequestChanges(record)" type="button" variant="ghost" :class="control.row" :disabled="isRollingBack(record)" @click="requestChangesRecord(record)">需修改</Button>
                 <Button v-if="canRollbackApproval(record)" type="button" variant="outline" :class="control.row" :disabled="isRollingBack(record) || submitInFlight" @click="rollbackApproval(record)">{{ isRollbackPending(record) ? '處理中…' : '退回待審' }}</Button>
@@ -832,7 +836,11 @@
                         <div class="lr-actions-inner">
                           <button type="button" class="ghost xs" @click="openRecordAction(record, $event.currentTarget)">{{ primaryActionLabel(record) }}</button>
                           <button v-if="isDirectorRole && record.id" type="button" class="ghost xs lr-btn-director-note" @click="openDirectorNoteModal(record, $event)">主任評語</button>
-                          <button v-if="canChangeTeacher(record)" type="button" class="ghost xs" @click="openChangeTeacherModal(record, $event)">換老師</button>
+                          <button
+                            v-if="canChangeTeacher(record)" type="button" class="ghost xs tw:aria-disabled:opacity-50"
+                            :aria-disabled="isTeacherChangeRefreshing(record) || undefined"
+                            @click="openChangeTeacherModal(record, $event)"
+                          >換老師</button>
                           <span v-if="showTimeLockHint(record)" class="lr-lock-hint">未開放</span>
                           <button v-if="canApprove(record)" type="button" class="primary xs" :disabled="isRollingBack(record)" @click="approveRecord(record)">核准</button>
                           <button v-if="canRequestChanges(record)" type="button" class="ghost xs" :disabled="isRollingBack(record)" @click="requestChangesRecord(record)">需修改</button>
@@ -1711,6 +1719,7 @@ const saveLearningRecord = createLearningRecordSaver();
 const _draftThrottleTimer = ref(null);
 const teacherChangeSubmitting = ref(false);
 const teacherChangeError = ref('');
+const teacherChangesRefreshing = reactive(new Set());
 let teacherChangeTrigger = null;
 const teacherList = ref([]);
 const teacherListStatus = ref('loading');
@@ -4348,8 +4357,10 @@ const { rollbackApproval, isRollingBack, isRollbackPending, rollbackIssue, reche
   },
 });
 
+const isTeacherChangeRefreshing = record => teacherChangesRefreshing.has(String(record.id));
+
 const openChangeTeacherModal = (record, event) => {
-  if (!canChangeTeacher(record)) return;
+  if (!canChangeTeacher(record) || isTeacherChangeRefreshing(record)) return;
   teacherChangeTrigger = event.currentTarget;
   teacherChangeError.value = '';
   teacherChangeForm.record_id = record.id;
@@ -4380,7 +4391,8 @@ const requestTeacherChangeClose = (open) => {
 
 const focusTeacherChangeTrigger = (event) => {
   event.preventDefault();
-  if (teacherChangeTrigger?.isConnected) teacherChangeTrigger.focus();
+  const target = teacherChangeTrigger?.isConnected ? teacherChangeTrigger : document.getElementById('lr-advanced-filters-toggle');
+  target?.focus({ preventScroll: true });
   teacherChangeTrigger = null;
 };
 
@@ -4424,8 +4436,13 @@ const submitTeacherChange = async () => {
     }
 
     if (savedOwnerEpoch === ownerEpoch.value) {
-      await fetchRecords();
-      if (savedOwnerEpoch === ownerEpoch.value) closeChangeTeacherModal();
+      const changeKey = String(recordId);
+      teacherChangesRefreshing.add(changeKey);
+      closeChangeTeacherModal();
+      // The write has finished. Refresh the row without keeping the dialog open.
+      void fetchRecords().finally(() => {
+        if (savedOwnerEpoch === ownerEpoch.value) teacherChangesRefreshing.delete(changeKey);
+      });
     }
   } catch (error) {
     if (savedOwnerEpoch === ownerEpoch.value) teacherChangeError.value = error?.message || '更新授課老師失敗';
@@ -5290,6 +5307,7 @@ watch(() => [props.userId, props.branchId, props.userRole], () => {
   showExportModal.value = false;
   ownerEpoch.value += 1;
   contextEpoch.value += 1;
+  teacherChangesRefreshing.clear();
   teacherList.value = [];
   teacherListStatus.value = 'loading';
   teacherSchedule.value = null;
