@@ -894,6 +894,17 @@ const PAGES = [
     setup: async (page) => {
       await page.locator('.exam-round-card__actions button', { hasText: '登分' }).first().click();
       await waitForDialogMotion(page);
+      const expectedFont = await page.evaluate(() => {
+        const probe = document.createElement('span');
+        probe.style.fontSize = matchMedia('(width < 48rem)').matches ? 'var(--tpl-text-body)' : 'var(--ds-font-size-lg)';
+        document.body.append(probe);
+        const font = getComputedStyle(probe).fontSize;
+        probe.remove();
+        return font;
+      });
+      const firstCell = page.locator('.score-cell').first();
+      await expect(firstCell.getByRole('spinbutton')).toHaveCSS('font-size', expectedFont);
+      await expect(firstCell.getByRole('button', { name: '清除' })).toHaveCSS('font-size', expectedFont);
     },
   },
   {
@@ -1268,6 +1279,212 @@ test('exam grades dialog respects reduced motion in portrait @iphone-17e', async
   await dialog.getByRole('button', { name: '取消', exact: true }).click();
   await expect(dialog).toBeHidden();
 });
+
+test('exam grades discards the previous round response before saving @iphone-17', async ({ page }) => {
+  const subject = { id: 1, name: '數學', max_score: 100 };
+  const rounds = [1, 2].map(id => ({
+    ...EXAM_ROUNDS[0], id, title: `合成段考 ${id}`, entry_deadline: '2030-12-05', subjects: [subject],
+  }));
+  const students = [1, 2].map(round => ({
+    student_id: 4000 + round, student_name: `合成學生 ${round}`,
+    filled_subject_count: 0, required_subject_count: 1, is_complete: false, scores: [],
+  }));
+  const firstRequested = Promise.withResolvers();
+  const finishFirst = Promise.withResolvers();
+  const finishSave = Promise.withResolvers();
+  const writes = [];
+  await page.setViewportSize({ width: 402, height: 874 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.route('**/api/v1/**', async route => {
+    const request = route.request();
+    const { pathname } = new URL(request.url());
+    if (pathname === '/api/v1/exam-rounds') return json(route, { data: rounds });
+    if (pathname === '/api/v1/exam-rounds/1/students') {
+      firstRequested.resolve();
+      await finishFirst.promise;
+      return json(route, { data: [students[0]] });
+    }
+    if (pathname === '/api/v1/exam-rounds/2/students') return json(route, { data: [students[1]] });
+    if (request.method() === 'POST' && pathname === '/api/v1/exam-rounds/2/scores') {
+      const payload = request.postDataJSON();
+      writes.push(payload);
+      if (writes.length === 1) await finishSave.promise;
+      students[1].scores = payload.scores;
+      students[1].filled_subject_count = 1;
+      return json(route, {});
+    }
+    return json(route, { data: [] });
+  });
+
+  await page.goto('/pilot-mount.html?page=exam-grades');
+  const open = (round) => page.locator('.exam-round-card').filter({ hasText: round.title }).getByRole('button', { name: '登分', exact: true });
+  await open(rounds[0]).click();
+  await firstRequested.promise;
+  const dialog = page.getByRole('dialog');
+  try {
+    await dialog.locator('[data-slot="dialog-footer"]').getByRole('button', { name: '關閉', exact: true }).click();
+    await expect(dialog).toBeHidden();
+    await open(rounds[1]).click();
+    await expect(dialog.getByRole('rowheader', { name: /合成學生 2/ })).toBeVisible();
+    const stale = page.waitForResponse(response => response.url().endsWith('/exam-rounds/1/students'));
+    finishFirst.resolve();
+    await (await stale).finished();
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  } finally {
+    finishFirst.resolve();
+  }
+  await expect(dialog.getByRole('rowheader', { name: /合成學生 1/ })).toHaveCount(0);
+  const scoreInput = dialog.getByRole('spinbutton', { name: '合成學生 2 數學 分數', exact: true });
+  const save = dialog.getByRole('button', { name: '儲存 合成學生 2', exact: true });
+  const close = dialog.locator('[data-slot="dialog-footer"]').getByRole('button', { name: '關閉', exact: true });
+  await scoreInput.fill('85');
+  await save.click();
+  try {
+    await expect.poll(() => writes).toEqual([{ scores: [{ student_id: 4002, exam_round_subject_id: 1, score: 85, is_absent: false }] }]);
+    await expect(close).toBeDisabled();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeVisible();
+    await expect(page.getByRole('alertdialog')).toHaveCount(0);
+  } finally {
+    finishSave.resolve();
+  }
+  const table = dialog.getByRole('table', { name: '段考分數' });
+  await expect(table).toHaveAttribute('aria-busy', 'false');
+  await scoreInput.fill('91');
+  await save.click();
+  await expect(table).toHaveAttribute('aria-busy', 'false');
+  expect(writes.map(payload => payload.scores[0].score)).toEqual([85, 91]);
+  await expect(scoreInput).toHaveValue('91');
+});
+
+for (const [name, width, height] of [['iphone-17e', 390, 844], ['iphone-17', 402, 874]]) {
+  test(`exam grades keeps the latest student history in portrait @${name}`, async ({ page }) => {
+    const subject = { id: 1, name: '數學', max_score: 100 };
+    const round = { ...EXAM_ROUNDS[0], id: 42, entry_deadline: '2030-12-05', subjects: [subject] };
+    const rows = ['合成學生甲', '合成學生乙'].map((student_name, index) => ({
+      student_id: 4001 + index, student_name, filled_subject_count: 1, required_subject_count: 1, is_complete: true,
+      scores: [{ exam_round_subject_id: subject.id, score: 82, edited: true }],
+    }));
+    const olderResponses = [Promise.withResolvers(), Promise.withResolvers()];
+    let olderRequests = 0;
+    await page.setViewportSize({ width, height });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.route('**/api/v1/**', async route => {
+      const request = route.request();
+      expect(request.method()).toBe('GET');
+      const url = new URL(request.url());
+      if (url.pathname === '/api/v1/exam-rounds') return json(route, { data: [round] });
+      if (url.pathname === '/api/v1/exam-rounds/42/students') return json(route, { data: rows });
+      if (url.pathname === '/api/v1/exam-rounds/42/history') {
+        const studentId = Number(url.searchParams.get('student_id'));
+        if (studentId === 4001) {
+          const index = olderRequests++;
+          await olderResponses[index].promise;
+          if (index === 1 && width === 402) return route.fulfill({ status: 503, json: { error: '較早的修改紀錄無法載入' } });
+        }
+        return json(route, { data: [{
+          id: studentId, action: 'score_updated', exam_round_subject_id: subject.id,
+          before: { score: 81 }, after: { score: studentId === 4001 ? 83 : 84 },
+        }] });
+      }
+      return json(route, { data: [] });
+    });
+    await page.goto('/pilot-mount.html?page=exam-grades');
+    await page.getByRole('button', { name: '登分', exact: true }).click();
+    const dialog = page.getByRole('dialog');
+    const historyButton = student => dialog.getByRole('row', { name: new RegExp(student) }).getByRole('button', { name: '改過', exact: true });
+    const current = dialog.getByRole('heading', { name: '修改紀錄：合成學生乙', exact: true });
+    const earlier = dialog.getByRole('heading', { name: '修改紀錄：合成學生甲', exact: true });
+    const isEarlier = url => url.pathname.endsWith('/42/history') && url.searchParams.get('student_id') === '4001';
+    const waitForEarlier = () => page.waitForRequest(request => isEarlier(new URL(request.url())));
+    const resolveEarlier = async index => {
+      const pending = page.waitForResponse(response => isEarlier(new URL(response.url())));
+      olderResponses[index].resolve();
+      await (await pending).finished();
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    };
+    try {
+      const first = waitForEarlier();
+      await historyButton('合成學生甲').click();
+      await first;
+      await historyButton('合成學生乙').click();
+      await expect(current).toBeFocused();
+      await resolveEarlier(0);
+      await expect(current).toBeFocused();
+      await expect(earlier).toHaveCount(0);
+
+      const second = waitForEarlier();
+      await historyButton('合成學生甲').click();
+      await second;
+      await dialog.getByRole('button', { name: '收起', exact: true }).click();
+      await resolveEarlier(1);
+      await expect(current).toHaveCount(0);
+      await expect(earlier).toHaveCount(0);
+      await expect(dialog.getByRole('alert')).toHaveCount(0);
+    } finally {
+      for (const response of olderResponses) response.resolve();
+    }
+  });
+
+  test(`exam grades saves the last subject in portrait @${name}`, async ({ page }) => {
+    const studentName = 'Charlie Alexander International Schoolson';
+    const subjects = Array.from({ length: 20 }, (_, i) => ({ id: i + 1, name: `選修科目 ${i + 1}`, max_score: 100 }));
+    const round = { ...EXAM_ROUNDS[0], entry_deadline: '2030-12-05', subjects };
+    const student = { student_id: 4001, student_name: studentName, filled_subject_count: 0, required_subject_count: 20, is_complete: false, scores: [] };
+    const writes = [];
+    await page.setViewportSize({ width, height });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
+    await page.route('**/api/v1/**', (route) => {
+      const request = route.request();
+      const { pathname } = new URL(request.url());
+      if (request.method() === 'POST' && pathname === '/api/v1/exam-rounds/1/scores') {
+        const payload = request.postDataJSON();
+        writes.push(payload);
+        if (writes.length === 1) return route.fulfill({ status: 503, json: { message: '測試儲存失敗，請重試' } });
+        student.scores = payload.scores;
+        student.filled_subject_count = student.scores.length;
+        return json(route, {});
+      }
+      return json(route, { data: pathname === '/api/v1/exam-rounds' ? [round] : pathname.endsWith('/students') ? [student] : [] });
+    });
+
+    await page.goto('/pilot-mount.html?page=exam-grades');
+    await page.getByRole('button', { name: '登分', exact: true }).click();
+    const dialog = page.getByRole('dialog');
+    const table = dialog.getByRole('table', { name: '段考分數' });
+    const lastSubject = table.getByRole('spinbutton', { name: `${studentName} 選修科目 20 分數`, exact: true });
+    await expect(table.getByRole('spinbutton')).toHaveCount(20);
+    await expect(table.getByRole('rowheader', { name: new RegExp(studentName) })).toBeVisible();
+    const horizontalOverflow = () => table.evaluate((el) => el.parentElement.scrollWidth - el.parentElement.clientWidth);
+    expect(await horizontalOverflow()).toBeLessThanOrEqual(1);
+    await lastSubject.scrollIntoViewIfNeeded();
+    await expect(lastSubject).toBeInViewport({ ratio: 1 });
+    await lastSubject.fill('87.5');
+
+    await table.getByRole('button', { name: `${studentName} 老師的話`, exact: true }).click();
+    const comment = table.getByTestId('exam-comment-row').getByRole('textbox', { name: '選修科目 20', exact: true });
+    await comment.fill('測試評語');
+    const save = table.getByRole('button', { name: `儲存 ${studentName}`, exact: true });
+    await save.scrollIntoViewIfNeeded();
+    await expect(save).toBeInViewport({ ratio: 1 });
+    await save.click();
+    await expect(dialog.getByRole('alert')).toHaveText('測試儲存失敗，請重試');
+    await expect(dialog.getByRole('alert')).toBeInViewport({ ratio: 1 });
+    await expect(lastSubject).toHaveValue('87.5');
+    await expect(comment).toHaveValue('測試評語');
+
+    await save.click();
+    await expect(table).toHaveAttribute('aria-busy', 'false');
+    await expect(table.getByRole('rowheader')).toContainText('1/20');
+    await expect(dialog.getByRole('alert')).toHaveCount(0);
+    const expected = { scores: [{ student_id: 4001, exam_round_subject_id: 20, score: 87.5, is_absent: false, parent_comment: '測試評語' }] };
+    expect(writes).toEqual([expected, expected]);
+    expect(await horizontalOverflow()).toBeLessThanOrEqual(1);
+    await dialog.locator('[data-slot="dialog-footer"]').getByRole('button', { name: '關閉', exact: true }).click();
+    await expect(dialog).toBeHidden();
+  });
+}
 
 /** Runs in the browser: wrapped names, left edges per row group, page overflow. */
 function measure({ names, rows, touch = [] }) {
