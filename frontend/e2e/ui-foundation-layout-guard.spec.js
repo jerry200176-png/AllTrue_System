@@ -1280,6 +1280,7 @@ test('exam grades discards the previous round response before saving @iphone-17'
   }));
   const firstRequested = Promise.withResolvers();
   const finishFirst = Promise.withResolvers();
+  const finishSave = Promise.withResolvers();
   const writes = [];
   await page.setViewportSize({ width: 402, height: 874 });
   await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -1294,7 +1295,11 @@ test('exam grades discards the previous round response before saving @iphone-17'
     }
     if (pathname === '/api/v1/exam-rounds/2/students') return json(route, { data: [students[1]] });
     if (request.method() === 'POST' && pathname === '/api/v1/exam-rounds/2/scores') {
-      writes.push(request.postDataJSON());
+      const payload = request.postDataJSON();
+      writes.push(payload);
+      if (writes.length === 1) await finishSave.promise;
+      students[1].scores = payload.scores;
+      students[1].filled_subject_count = 1;
       return json(route, {});
     }
     return json(route, { data: [] });
@@ -1318,9 +1323,27 @@ test('exam grades discards the previous round response before saving @iphone-17'
     finishFirst.resolve();
   }
   await expect(dialog.getByRole('rowheader', { name: /合成學生 1/ })).toHaveCount(0);
-  await dialog.getByRole('spinbutton', { name: '合成學生 2 數學 分數', exact: true }).fill('85');
-  await dialog.getByRole('button', { name: '儲存 合成學生 2', exact: true }).click();
-  await expect.poll(() => writes).toEqual([{ scores: [{ student_id: 4002, exam_round_subject_id: 1, score: 85, is_absent: false }] }]);
+  const scoreInput = dialog.getByRole('spinbutton', { name: '合成學生 2 數學 分數', exact: true });
+  const save = dialog.getByRole('button', { name: '儲存 合成學生 2', exact: true });
+  const close = dialog.locator('[data-slot="dialog-footer"]').getByRole('button', { name: '關閉', exact: true });
+  await scoreInput.fill('85');
+  await save.click();
+  try {
+    await expect.poll(() => writes).toEqual([{ scores: [{ student_id: 4002, exam_round_subject_id: 1, score: 85, is_absent: false }] }]);
+    await expect(close).toBeDisabled();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeVisible();
+    await expect(page.getByRole('alertdialog')).toHaveCount(0);
+  } finally {
+    finishSave.resolve();
+  }
+  const table = dialog.getByRole('table', { name: '段考分數' });
+  await expect(table).toHaveAttribute('aria-busy', 'false');
+  await scoreInput.fill('91');
+  await save.click();
+  await expect(table).toHaveAttribute('aria-busy', 'false');
+  expect(writes.map(payload => payload.scores[0].score)).toEqual([85, 91]);
+  await expect(scoreInput).toHaveValue('91');
 });
 
 for (const [name, width, height] of [['iphone-17e', 390, 844], ['iphone-17', 402, 874]]) {

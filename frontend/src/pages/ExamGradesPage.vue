@@ -163,7 +163,7 @@
     </FormDialog>
 
     <Dialog :open="!!selected" @update:open="onScoreOpen">
-      <DialogContent class="exam-score-dialog tw:max-h-[90dvh] tw:grid-rows-[auto_minmax(0,1fr)_auto] tw:gap-0 tw:overflow-hidden tw:p-0 tw:sm:max-w-5xl">
+      <DialogContent :show-close-button="!scoreSaving" class="exam-score-dialog tw:max-h-[90dvh] tw:grid-rows-[auto_minmax(0,1fr)_auto] tw:gap-0 tw:overflow-hidden tw:p-0 tw:sm:max-w-5xl">
         <DialogHeader class="tw:p-6 tw:pb-4">
           <DialogTitle class="tw:pr-8 tw:text-tpl-list">{{ selected?.title || '登分' }}</DialogTitle>
           <DialogDescription>{{ canEditScores ? '輸入分數後，按該名學生的「儲存」。' : '此場次目前只能查看分數。' }}</DialogDescription>
@@ -307,7 +307,8 @@
         </div>
         <DialogFooter class="tw:flex-col tw:border-t tw:bg-background tw:p-4 tw:sm:items-center tw:sm:px-6">
           <p v-if="scoreError" class="exam-error tw:m-0 tw:max-h-[min(20dvh,6rem)] tw:min-w-0 tw:flex-1 tw:overflow-y-auto tw:text-tpl-caption tw:text-destructive tw:[overflow-wrap:anywhere]" role="alert">{{ scoreError }}</p>
-          <Button type="button" variant="outline" class="tw:min-h-11" @click="onScoreOpen(false)">關閉</Button>
+          <p v-else-if="scoreSaving" class="tw:m-0 tw:text-tpl-caption tw:text-tpl-secondary" role="status">正在儲存分數…</p>
+          <Button type="button" variant="outline" class="tw:min-h-11" :disabled="scoreSaving" @click="onScoreOpen(false)">關閉</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -394,10 +395,11 @@ const studentQuery = ref('');
 const filteredStudents = computed(() => filterExamStudents(students.value, studentQuery.value));
 const scoreError = ref('');
 const savingStudentId = ref(null);
+const scoreSaving = computed(() => savingStudentId.value !== null);
 let scoreContextId = 0;
 let rosterRequestId = 0;
 // Typing during a save or reload would be wiped when the saved scores are loaded again, so the table takes no input meanwhile.
-const tableBusy = computed(() => studentsLoading.value || savingStudentId.value !== null);
+const tableBusy = computed(() => studentsLoading.value || scoreSaving.value);
 const draftScores = reactive({});
 // 老師的話 typed but not saved, by `${student_id}:${subject_id}`; which rows have the boxes open, by student_id.
 const draftComments = reactive({});
@@ -413,12 +415,12 @@ const onCloseOpen = (open) => { if (!open) queueMicrotask(() => { if (!closing.v
 const onDeleteOpen = (open) => { if (!open) queueMicrotask(() => { if (!deleting.value) pendingDelete.value = null; }); };
 const scoreDirty = computed(() => Object.keys(draftScores).length > 0 || Object.keys(draftComments).length > 0);
 function onScoreOpen(open) {
-  if (open) return;
+  if (open || scoreSaving.value) return;
   if (scoreDirty.value) askDiscardScores.value = true;
   else closeScoreRound();
 }
 function discardScores() {
-  askDiscardScores.value = false;
+  if (scoreSaving.value) return;
   Object.keys(draftScores).forEach((k) => delete draftScores[k]);
   Object.keys(draftComments).forEach((k) => delete draftComments[k]);
   closeScoreRound();
@@ -429,6 +431,7 @@ function resetScoreContext() {
   studentQuery.value = '';
   studentsLoading.value = false;
   savingStudentId.value = null;
+  askDiscardScores.value = false;
   reasonFor.value = null;
   historyRows.value = null;
 }
@@ -615,6 +618,7 @@ async function confirmCloseRound() {
 }
 
 async function openRound(round) {
+  if (scoreSaving.value) return;
   // A different round starts empty (skeleton). Reloading the same round after a save keeps the table on screen, so the search
   // box, the scroll position and focus stay where they were.
   if (String(selected.value?.id) !== String(round?.id)) {
@@ -755,6 +759,7 @@ function rowScores(row) {
 
 async function submitScores(row, reason) {
   const round = selected.value;
+  if (!round || tableBusy.value) return;
   const contextId = scoreContextId;
   const { scores = [], error } = rowScores(row);
   if (error) {
@@ -768,6 +773,7 @@ async function submitScores(row, reason) {
     reasonFor.value = null;
     const mine = `${row.student_id}:`;
     [draftScores, draftComments].forEach((d) => Object.keys(d).filter((k) => k.startsWith(mine)).forEach((k) => delete d[k]));
+    savingStudentId.value = null;
     await openRound(round);
   } catch (e) {
     if (contextId !== scoreContextId) return;
