@@ -547,6 +547,7 @@ const showReopenModal = ref(false);
 const reopenReason = ref('');
 const reopening = ref(false);
 
+let summaryRequestSerial = 0;
 let debounceTimer = null;
 function debouncedLoad() {
   clearTimeout(debounceTimer);
@@ -554,6 +555,7 @@ function debouncedLoad() {
 }
 
 async function loadData() {
+  const serial = ++summaryRequestSerial;
   loading.value = true;
   error.value = false;
   expandedId.value = null;
@@ -564,13 +566,15 @@ async function loadData() {
       search: searchQ.value || undefined,
       sort: sortKey.value,
     });
+    if (serial !== summaryRequestSerial) return;
     summary.value = data.summary || {};
     teachers.value = data.teachers || [];
   } catch (e) {
+    if (serial !== summaryRequestSerial) return;
     console.error('Payroll load error:', e);
     error.value = true;
   } finally {
-    loading.value = false;
+    if (serial === summaryRequestSerial) loading.value = false;
   }
 }
 

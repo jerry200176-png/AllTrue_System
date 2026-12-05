@@ -135,6 +135,42 @@ test.describe('Part-time payroll clarity browser verification', () => {
         .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
       expect(violations.map(({ id, nodes }) => [id, nodes.map(node => node.target)])).toEqual([]);
     });
+
+    test(`keeps the latest month when a previous payroll response arrives late @${viewport.width}`, async ({ page }) => {
+      await installParttimePayrollMock(page);
+      await page.setViewportSize({ width: viewport.width, height: viewport.height });
+      let releaseMay;
+      const mayHeld = new Promise(resolve => { releaseMay = resolve; });
+      await page.route('**/api/v1/finance/parttime-payroll?**', async route => {
+        const request = route.request();
+        const month = new URL(request.url()).searchParams.get('month');
+        expect(request.method()).toBe('GET');
+        if (month === '2026-05') {
+          await mayHeld;
+          if (viewport.width === 402) return route.fulfill({ status: 503, json: { error: '舊月份無法載入' } });
+          return route.fulfill({ json: { summary: { ...summary, total_salary: 55555 }, teachers: [] } });
+        }
+        const newSummary = month === '2026-06' ? { ...summary, total_salary: 66666 } : summary;
+        return route.fulfill({ json: { summary: newSummary, teachers: [teacher] } });
+      });
+      await page.goto('/parttime-payroll-pilot-mount.html');
+      const month = page.getByLabel('月份');
+      const totals = page.getByLabel('兼職薪資摘要');
+      await expect(totals.getByText('NT$ 18,500')).toBeVisible();
+      const mayRequest = page.waitForRequest(request => new URL(request.url()).searchParams.get('month') === '2026-05');
+      await month.fill('2026-05');
+      await mayRequest;
+      await month.fill('2026-06');
+      await expect(totals.getByText('NT$ 66,666')).toBeVisible();
+      const mayResponse = page.waitForResponse(response => new URL(response.url()).searchParams.get('month') === '2026-05');
+      releaseMay();
+      await mayResponse;
+      await page.waitForLoadState('networkidle');
+      await expect(month).toHaveValue('2026-06');
+      await expect(totals.getByText('NT$ 66,666')).toBeVisible();
+      await expect(page.locator('.teacher-row:visible')).toContainText('王老師');
+      await expect(page.getByRole('alert')).toHaveCount(0);
+    });
   }
 });
 
