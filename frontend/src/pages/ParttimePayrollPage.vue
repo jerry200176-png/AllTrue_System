@@ -286,7 +286,7 @@
                 <div class="tw:mt-3 tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-3 tw:border-t tw:border-border tw:pt-3">
                   <div class="session-subtotal tw:flex tw:min-w-0 tw:flex-wrap tw:items-center tw:gap-2 tw:text-tpl-body">
                     <span>小計 <strong>NT$ {{ formatNum(sessionTeacher.total_salary) }}</strong>（{{ sessionTeacher.session_count }} 堂）</span>
-                    <Button type="button" variant="outline" :class="control.row" @click.stop="openTeacherRuleModal(expandedId, $event)">個別費率</Button>
+                    <Button type="button" variant="outline" :class="control.row" :disabled="!canOpenTeacherRule(t.teacher_id)" @click.stop="openTeacherRuleModal(t.teacher_id, $event)">個別費率</Button>
                   </div>
                   <div v-if="sessionMeta.last_page > 1" role="group" aria-label="堂次明細分頁" class="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
                     <Button type="button" variant="outline" :class="control.row" :disabled="sessionMeta.current_page <= 1" @click="goToSessionPage($event, sessionMeta.current_page - 1)">上一頁</Button>
@@ -515,6 +515,7 @@ const pendingPayrollMonthChanges = reactive(new Set());
 const payrollMonthChanged = shallowRef(null);
 const pendingRulesSaves = reactive(new Set());
 const payrollRulesChanged = shallowRef(null);
+const pendingTeacherRuleSaves = reactive(new Set());
 </script>
 
 <script setup>
@@ -999,7 +1000,16 @@ const trEffectiveFrom = ref(`${selectedMonth.value}-01`);
 const trHasValidDate = computed(() => /^\d{4}-\d{2}-\d{2}$/.test(trEffectiveFrom.value));
 const trHistory = ref([]);
 
+function teacherRuleSaveKey(teacherId) {
+  return JSON.stringify([selectedBranchKey.value, String(teacherId)]);
+}
+
+function canOpenTeacherRule(teacherId) {
+  return summaryReady.value && !pendingTeacherRuleSaves.has(teacherRuleSaveKey(teacherId));
+}
+
 async function openTeacherRuleModal(teacherId, event) {
+  if (expandedId.value !== teacherId || !canOpenTeacherRule(teacherId)) return;
   const teacher = teachers.value.find(row => row.teacher_id === teacherId);
   if (!teacher) return;
   trScope.value = { teacherId, teacherName: teacher.teacher_name, month: selectedMonth.value, branchId: props.branchId };
@@ -1010,7 +1020,7 @@ async function openTeacherRuleModal(teacherId, event) {
 }
 
 function isCurrentTeacherRule(target) {
-  return target && trScope.value === target && target.month === selectedMonth.value && target.branchId === props.branchId;
+  return rulesMounted && target && trScope.value === target && target.month === selectedMonth.value && target.branchId === props.branchId;
 }
 
 async function loadTeacherRule() {
@@ -1059,7 +1069,8 @@ function restoreTeacherRuleFocus(event) {
 }
 
 function openTeacherRuleRestore(event) {
-  if (!trHasValidDate.value) return;
+  const target = trScope.value;
+  if (!isCurrentTeacherRule(target) || !canOpenTeacherRule(target.teacherId) || !trHasValidDate.value) return;
   trRestoreTrigger.value = event.currentTarget;
   showTeacherRuleRestore.value = true;
 }
@@ -1071,12 +1082,14 @@ function restoreTeacherRuleAction(event) {
 
 async function applyTeacherRule(action) {
   const target = trScope.value;
-  if (!isCurrentTeacherRule(target) || trLoading.value || trLoadError.value || trSaving.value) return;
+  if (!isCurrentTeacherRule(target) || !canOpenTeacherRule(target.teacherId) || trLoading.value || trLoadError.value) return;
   // An undated restore uses the legacy API path that deletes rate history.
   if (!trHasValidDate.value) return;
   const restore = action === 'restore';
   const scope = { branchId: target.branchId, teacherId: target.teacherId, effectiveFrom: trEffectiveFrom.value };
+  const key = teacherRuleSaveKey(target.teacherId);
   trSaveError.value = '';
+  pendingTeacherRuleSaves.add(key);
   trSaving.value = true;
   try {
     if (restore) await deleteTeacherPayrollRules(scope);
@@ -1089,6 +1102,7 @@ async function applyTeacherRule(action) {
       trSaveError.value = `${restore ? '恢復失敗' : '儲存失敗'}，${e.message || '請稍後再試。'}`;
     }
   } finally {
+    pendingTeacherRuleSaves.delete(key);
     if (isCurrentTeacherRule(target)) trSaving.value = false;
   }
 }

@@ -660,7 +660,7 @@ for (const { width, height } of [{ width: 390, height: 844 }, { width: 402, heig
       await page.getByRole('button', { name: /個別費率$/ }).click();
     };
     await openRates();
-    const modal = page.locator('.rules-modal');
+    const modal = page.getByRole('dialog', { name: '個別費率設定' });
     const date = modal.getByLabel('生效日');
     const save = modal.getByRole('button', { name: /儲存個別費率/ });
     const restore = modal.getByRole('button', { name: /恢復分校預設/ });
@@ -672,6 +672,7 @@ for (const { width, height } of [{ width: 390, height: 844 }, { width: 402, heig
     await expect(restore).toBeDisabled();
     await save.dispatchEvent('click');
     await restore.dispatchEvent('click');
+    await expect(page.getByRole('alertdialog')).toHaveCount(0);
     expect(confirmRequests).toEqual([]);
     expect(writes).toEqual([]);
     await expect(modal.getByText('2026-08-01', { exact: true })).toBeVisible();
@@ -683,8 +684,11 @@ for (const { width, height } of [{ width: 390, height: 844 }, { width: 402, heig
     await openRates();
     await expect(date).toHaveValue('2026-09-01');
     await restore.click();
+    const confirmRestore = page.getByRole('alertdialog', { name: '恢復此老師的分校預設費率？' });
+    await expect(confirmRestore).toContainText('2026-09-01');
+    await confirmRestore.getByRole('button', { name: '恢復分校預設', exact: true }).click();
     await expect(modal).toBeHidden();
-    expect(confirmRequests).toEqual(['confirm']);
+    expect(confirmRequests).toEqual([]);
     expect(writes).toEqual([
       { method: 'PUT', branch_id: 1, teacher_id: 701, base_rates: { high: 700, junior: 600, elementary: 500, tutoring: 400 }, headcount_bonus: 50, effective_from: '2026-09-02' },
       { method: 'DELETE', branch_id: 1, teacher_id: 701, effective_from: '2026-09-01' },
@@ -1162,5 +1166,70 @@ for (const { width, height } of viewports.filter(viewport => viewport.width === 
     const savePayload = { method: 'PUT', branch_id: 2, teacher_id: 701, base_rates: { high: 820, junior: 600, elementary: 500, tutoring: 400 }, headcount_bonus: 50, effective_from: '2026-09-02' };
     expect(writes).toEqual([savePayload, savePayload, { method: 'DELETE', branch_id: 2, teacher_id: 701, effective_from: '2026-09-01' }]);
     expect(reads).toEqual([['1', '701'], ['2', '701'], ['2', '701']]);
+  });
+
+  test(`orders teacher rate saves across campus switches and remounts @${width}`, async ({ page }) => {
+    await installParttimePayrollMock(page);
+    await page.setViewportSize({ width, height });
+    const finishFirst = Promise.withResolvers();
+    const writes = [];
+    let savedRate = 700;
+    await page.route('**/api/v1/finance/parttime-payroll/teacher-rules**', async route => {
+      const request = route.request();
+      const params = new URL(request.url()).searchParams;
+      if (request.method() === 'GET') {
+        return route.fulfill({ json: { has_override: true, base_rates: { high: params.get('branch_id') === '1' ? savedRate : 820, junior: 600, elementary: 500, tutoring: 400 }, headcount_bonus: 50 } });
+      }
+      expect(request.method()).toBe('PUT');
+      const payload = request.postDataJSON();
+      expect(payload.branch_id).toBe(1);
+      expect(payload.teacher_id).toBe(701);
+      writes.push(payload.base_rates.high);
+      if (writes.length === 1) await finishFirst.promise;
+      savedRate = payload.base_rates.high;
+      return route.fulfill({ json: { ok: true } });
+    });
+    await page.goto('/parttime-payroll-pilot-mount.html');
+    const teacher = page.locator('#payroll-teacher-701');
+    const trigger = page.getByRole('button', { name: '個別費率', exact: true });
+    const dialog = page.getByRole('dialog', { name: '個別費率設定' });
+    const rate = dialog.getByRole('spinbutton', { name: '高中', exact: true });
+    const save = dialog.getByRole('button', { name: '儲存個別費率' });
+    const changeCampus = branch => page.evaluate(id => window.__setParttimePayrollBranch(id), branch);
+
+    await teacher.click();
+    await trigger.click();
+    await rate.fill('810');
+    const firstRequest = page.waitForRequest(request => request.method() === 'PUT' && new URL(request.url()).pathname.endsWith('/teacher-rules'));
+    await save.click();
+    await firstRequest;
+    try {
+      await changeCampus(2);
+      await expect(dialog).toBeHidden();
+      await teacher.click();
+      await trigger.click();
+      await expect(rate).toHaveValue('820');
+
+      await changeCampus(1);
+      await expect(dialog).toBeHidden();
+      if (width === 402) {
+        await teacher.evaluate(element => { element.dataset.beforeRemount = 'true'; });
+        await page.evaluate(() => window.__remountParttimePayroll());
+        await expect(page.locator('[data-before-remount]')).toHaveCount(0);
+      }
+      await teacher.click();
+      await expect(trigger).toBeDisabled();
+      await trigger.dispatchEvent('click');
+      await expect(dialog).toHaveCount(0);
+    } finally {
+      finishFirst.resolve();
+    }
+    await trigger.click();
+    await expect(rate).toHaveValue('810');
+    await rate.fill('915');
+    await save.click();
+    await expect(dialog).toBeHidden();
+    expect(writes).toEqual([810, 915]);
+    expect(savedRate).toBe(915);
   });
 }
