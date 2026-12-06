@@ -441,7 +441,7 @@ import {
 } from '../lib/studentClassDisplay.js';
 import { humanizeApiErrorMessage } from '../lib/humanizeApiErrorMessage.js';
 import { confirmReport, voidReport as voidReportAction, voidInvoice as voidInvoiceAction } from '../lib/paymentActions.js';
-import { FREE_GIFT_LABEL, INVOICE_STATUS_LABELS, REPORT_STATUS_LABELS, ZERO_REASON_FREE_GIFT, LEGACY_CONFIRMED_REPORT_HELP, canResolveLegacyPaidFlag, isWaivedContract } from '../lib/courseMoneyState.js';
+import { FREE_GIFT_LABEL, INVOICE_STATUS_LABELS, REPORT_STATUS_LABELS, ZERO_REASON_FREE_GIFT, LEGACY_CONFIRMED_REPORT_HELP, canResolveLegacyPaidFlag, invoiceCoversCourse, isWaivedContract } from '../lib/courseMoneyState.js';
 import LedgerCoverageDates from './LedgerCoverageDates.vue';
 import BillingNotesPanel from './BillingNotesPanel.vue';
 import ContractCard from './tuition/ContractCard.vue';
@@ -792,12 +792,6 @@ function scrollToOpenedContract() {
   card?.scrollIntoView?.({ block: 'start' });
 }
 
-// #3912: a combined bill belongs to every course it has a line for (covered_student_class_ids), not only its anchor.
-const invoiceCoversCourse = (inv, id) => {
-  const covered = Array.isArray(inv?.covered_student_class_ids) && inv.covered_student_class_ids.length
-    ? inv.covered_student_class_ids : [inv?.student_class_id];
-  return covered.some((x) => Number(x) === Number(id));
-};
 function uniqueInvoiceForCourse(courseId) {
   const matches = (payload.value?.invoices || []).filter((invoice) => invoiceCoversCourse(invoice, courseId));
   return matches.length === 1 ? matches[0] : null;

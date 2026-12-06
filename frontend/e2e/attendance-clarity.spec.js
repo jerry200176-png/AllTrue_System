@@ -1692,7 +1692,11 @@ test.describe('Attendance clarity — real Director workflow', () => {
       const audit = await new AxeBuilder({ page }).include('[role="dialog"]').analyze();
       expect(audit.violations).toEqual([]);
       await submit.blur();
-      await expect(dialog).toHaveScreenshot(`teacher-adjust-${width}.png`, { animations: 'disabled' });
+      await expect(dialog).toHaveScreenshot(`teacher-adjust-${width}.png`, {
+        animations: 'disabled',
+        // Desktop CI can paint one antialiasing pixel differently.
+        maxDiffPixels: width === 1280 ? 1 : 0,
+      });
       if (width < 768) {
         await page.setViewportSize({ width, height: 440 });
         await expect(submit).toBeInViewport({ ratio: 1 });
