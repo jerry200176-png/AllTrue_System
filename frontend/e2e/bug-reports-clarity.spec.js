@@ -133,11 +133,18 @@ test.describe('installed App report attachment flow', () => {
         }
         await expect.poll(() => new URL(page.url()).searchParams.get('app_page')).toBe('bugs');
         const reportUrl = page.url();
-        const reports = page.getByRole('region', { name: '回報列表', exact: true });
+        const main = page.getByRole('main');
+        await expect(main).toHaveCount(1);
+        const reports = main.getByRole('region', { name: '回報列表', exact: true });
         const report = reports.getByRole('button', { name: new RegExp(normalBug.title) });
         await expect(report).toBeVisible();
+        const gutter = await reports.evaluate(region => {
+          const shell = region.closest('.main-content');
+          return Math.round(region.getBoundingClientRect().left - shell.getBoundingClientRect().left);
+        });
+        expect(gutter).toBe(16);
         await report.tap();
-        const reportDetail = page.locator('.detail-card');
+        const reportDetail = main.locator('.detail-card');
         const draft = reportDetail.getByRole('textbox', { name: '留言內容' });
         await draft.fill('在站內查看附件時保留這段草稿');
         const thumbnail = reportDetail.getByRole('button', { name: `查看附件 1：${attachment.original_name}` });
