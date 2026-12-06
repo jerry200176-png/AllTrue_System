@@ -413,10 +413,13 @@ describe('學生帳務 · 月結依月份收款 (in-app #432)', () => {
     await flushPromises();
     expect(w.findComponent(EntryStub).props('row')).toMatchObject({ id: 11, payable_status: 'unbilled', estimated_amount: 9600 });
     w.unmount();
-    const pkg = mountLedger({ courses: [course(11, { schedule_mode: 'count', charge: 9600, package_id: 3 })], props: { initialAction: 'record' } });
-    await flushPromises();
-    expect(pkg.findComponent(EntryStub).exists() ? pkg.findComponent(EntryStub).props('row')?.estimated_amount : undefined).toBeUndefined();
-    pkg.unmount();
+    for (const extra of [{ package_id: 3 }, { amount_pending_confirmation: true }, { stop: true }, { record_block: { message: 'x' } }]) {
+      const other = mountLedger({ courses: [course(11, { schedule_mode: 'count', charge: 9600, ...extra })], props: { initialAction: 'record' } });
+      await flushPromises();
+      const entry = other.findComponent(EntryStub);
+      if (entry.exists()) expect(entry.props('row')?.estimated_amount, JSON.stringify(extra)).toBeUndefined();
+      other.unmount();
+    }
   });
 
   it('an open bill still wins: its own period, no estimate', async () => {
