@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-12-06-4916-course-manager-settings-full-editor
+    published_at: "2026-12-06"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 管理課程的「設定」會回到完整編輯
+    summary: 用「只改上課時間」存完後，再進「設定」會看到完整欄位（含費用），不會卡在只改時間。
+    items:
+      - category: fixed
+        text: 在「管理課程」用「只改上課時間」存完，按「返回總覽」再按「設定」，現在會打開完整編輯，看得到費用與繳費。
+    source_refs:
+      - "changelog:2026-12-06:4916-course-manager-settings-full-editor"

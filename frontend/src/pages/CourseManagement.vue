@@ -2984,7 +2984,8 @@ async function onCourseManagerTab(tab) {
   if (courseManagerTab.value === 'settings' && !(await leaveCourseManagerSettings())) return;
   courseManagerTab.value = tab;
   const c = courseManagerCourse.value;
-  if (tab === 'settings' && c && Number(editingId.value) !== Number(c.id)) editCourse(c, { openModal: false });
+  // #4916: 設定 always opens the full editor; a finished 只改上課時間 (schedule-only) session does not stick.
+  if (tab === 'settings' && c && (Number(editingId.value) !== Number(c.id) || editScheduleOnly.value)) editCourse(c, { openModal: false });
 }
 const courseManagerActionModel = (c) => {
   const m = rowModelFor(c, { fallback: 'manage', details: false });

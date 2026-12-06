@@ -991,9 +991,7 @@ jobs:
         env:
           VITE_COURSE_MANAGER_V1: "true"
           UI_FOUNDATION_SHOT_DIR: ${{ github.workspace }}/docs/design/evidence/raw
-        # "paid schedule-only entry" has a flag-on branch that never ran before and is stale (follow-up in #4916);
-        # it still runs flag-off in shards 1-2.
-        run: npx playwright test -c playwright.ui-foundation.config.js ui-foundation-course-payment-entry.spec.js ui-foundation-pages.spec.js --grep-invert "paid schedule-only entry"
+        run: npx playwright test -c playwright.ui-foundation.config.js ui-foundation-course-payment-entry.spec.js ui-foundation-pages.spec.js
 
       - name: Upload UI foundation visual evidence
         if: always()
