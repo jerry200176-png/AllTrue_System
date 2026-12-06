@@ -298,6 +298,44 @@ final class PopOperationCatalogTest extends TestCase
         $roles->invoke($service, $entry);
     }
 
+    public function test_lesson_reassign_48562_requires_founder_approval_and_exact_pop_policy_shape(): void
+    {
+        $catalog = new PopOperationCatalog(dirname(__DIR__, 3) . '/operations/catalog.yaml');
+        $service = new PopOperationService($catalog);
+        $roles = new ReflectionMethod($service, 'approvalRoles');
+        $founder = new ReflectionMethod($service, 'assertFounderApprovalReference');
+        $entry = $catalog->operation('lesson-reassign-48562-20261207');
+        self::assertSame(
+            [true, false, false, 'pop-pi-local', ['decision_reference'], 'exact_manifest_two_courses_lesson_reassign_schedule_align'],
+            [$entry['founder_approval_required'], $entry['reversible'], $entry['rollback_supported'], $entry['execution_authority'], $entry['parameter_keys'], $entry['blast_radius']]
+        );
+        self::assertSame(['super_admin'], $roles->invoke($service, $entry));
+        self::assertTrue((new ReflectionMethod($service, 'dbOnlyExactRepair'))->invoke($service, $entry['strategy_class']));
+        $founder->invoke($service, $entry, 'founder-go-pop-lesson-reassign-48562');
+        try {
+            $founder->invoke($service, $entry, 'director-approval-48562');
+            self::fail('a non founder-go reference must be rejected');
+        } catch (RuntimeException) {
+        }
+        $badRadius = $entry;
+        $badRadius['blast_radius'] = 'global';
+        try {
+            $roles->invoke($service, $badRadius);
+            self::fail('another blast radius must be rejected');
+        } catch (RuntimeException) {
+        }
+        $badReversible = $entry;
+        $badReversible['reversible'] = true;
+        try {
+            $roles->invoke($service, $badReversible);
+            self::fail('reversible=true must be rejected when no rollback adapter exists');
+        } catch (RuntimeException) {
+        }
+        $entry['founder_approval_required'] = false;
+        $this->expectException(RuntimeException::class);
+        $roles->invoke($service, $entry);
+    }
+
     public function test_founder_scoped_policy_is_supported_only_for_the_safe_course_repair_shape(): void
     {
         $catalog = new PopOperationCatalog(dirname(__DIR__, 3) . '/operations/catalog.yaml');
