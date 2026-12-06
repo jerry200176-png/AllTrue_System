@@ -19,8 +19,8 @@ test('default smoke excludes the dedicated loopback overlay fixture for both bas
   }
 });
 
-test('the dedicated built overlay fixture still collects all 23 browser regressions', () => {
+test('the dedicated built overlay fixture still collects all 24 browser regressions', () => {
   const list = collect('playwright.overlay-layout.config.js', 'https://smoke-target.example.invalid');
-  assert.equal((list.match(/overlay-layout\.spec\.js:/g) || []).length, 23);
-  assert.match(list, /Total: 23 tests in 1 file/);
+  assert.equal((list.match(/overlay-layout\.spec\.js:/g) || []).length, 24);
+  assert.match(list, /Total: 24 tests in 1 file/);
 });
