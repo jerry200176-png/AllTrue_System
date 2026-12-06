@@ -9,7 +9,7 @@
     </template>
 
     <template v-else>
-      <Tabs as="main" unmount-on-hide :model-value="dashboardViewMode" class="director-workbench-v2 tw:block" aria-label="主任總覽" @update:model-value="setDashboardViewMode">
+      <Tabs as="main" unmount-on-hide :model-value="dashboardViewMode" :class="['director-workbench-v2', pageShell]" aria-label="主任總覽" @update:model-value="setDashboardViewMode">
         <header class="tpl-bar tw:sticky tw:top-0 tw:z-10 tw:flex tw:flex-wrap tw:items-end tw:justify-between tw:gap-3 tw:px-0 tw:py-3">
           <div class="tw:flex tw:items-center tw:gap-3.5">
             <img :src="logoUrl" alt="台北全真一對一" width="52" height="52" class="tw:size-13 tw:shrink-0 tw:rounded-full tw:bg-white tw:object-contain tw:shadow-md" />
@@ -373,6 +373,7 @@ import { Card } from '@/components/ui/card';
 import { ActivityRing } from '@/components/ui/activity-ring';
 import { Sparkline } from '@/components/ui/sparkline';
 import { Button } from '@/components/ui/button';
+import { pageShell } from '@/components/ui/page';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { BlurFade, NumberTicker, ShineBorder } from '@/components/motion';
 import { owedCard, renewalCount, oldestEvaluationAge, plainTaskTitle, sevenDayEvalCounts } from '../lib/directorHomeCards.js';
@@ -3091,13 +3092,6 @@ onBeforeUnmount(() => {
 .workbench__view-switch button.is-active { border-color: var(--ds-hairline); background: var(--ds-canvas); color: var(--ds-ink); box-shadow: var(--ds-shadow-1); }
 .workbench__view-hint { margin: 8px 2px 0; color: var(--ds-ink-mute); font-size: 11px; line-height: 1.5; }
 
-/* Director workbench v2: one surface, one hierarchy, one action language. */
-.director-workbench-v2 {
-  max-width: 1280px;
-  margin: 0 auto;
-  padding: 0 0 64px;
-  color: var(--ds-ink);
-}
 .director-workbench-v2__subheader h2,
 .surface-panel__header h2,
 .surface-panel__header h3 { margin: 0; color: var(--ds-ink); letter-spacing: -0.018em; }
@@ -3295,7 +3289,6 @@ onBeforeUnmount(() => {
 @media (prefers-reduced-motion: reduce) { .director-task--loading { animation: none; } }
 @media (max-width: 960px) { .director-workbench-v2__focus, .director-workbench-v2__full-grid { grid-template-columns: 1fr; } .director-workbench-v2__aside { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; } .director-trust-note { grid-column: 1 / -1; } }
 @media (max-width: 680px) {
-  .director-workbench-v2 { padding: 0 0 44px; }
   .director-workbench-v2__focus, .director-workbench-v2__full { padding-top: 16px; }
   .director-workbench-v2__aside { grid-template-columns: 1fr; gap: 12px; }
   .surface-panel__header { padding: 17px 16px 14px; }

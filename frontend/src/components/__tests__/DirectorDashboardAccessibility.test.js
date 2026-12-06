@@ -9,8 +9,8 @@ const source = readFileSync(resolve(__dirname, '../../pages/DirectorDashboard.vu
 describe('DirectorDashboard view switcher accessibility', () => {
   it('connects each view tab to its controlled panel', () => {
     expect(source).toContain('<TabsList aria-label="總覽檢視模式"');
-    expect(source).toContain('<TabsTrigger value="focus"');
-    expect(source).toContain('<TabsTrigger value="full"');
+    expect(source).toMatch(/<TabsTrigger\s+value="focus"/);
+    expect(source).toMatch(/<TabsTrigger\s+value="full"/);
   });
 
   it('exposes both dashboard views as labelled tab panels', () => {

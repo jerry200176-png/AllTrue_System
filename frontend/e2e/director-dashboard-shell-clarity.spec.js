@@ -358,6 +358,37 @@ for (const viewport of VIEWPORTS) {
   });
 }
 
+for (const viewport of [VIEWPORTS[0], { name: '402', width: 402, height: 874 }]) {
+  test(`director workbench tabs fit at large text @${viewport.width}`, async ({ page }) => {
+    await openPilot(page, { pageName: 'app', viewport });
+    const workbench = page.getByRole('main', { name: '主任總覽' });
+    await expect(page.getByRole('main')).toHaveCount(1);
+    await workbench.getByRole('radio', { name: '大', exact: true }).click();
+    await expect(page.locator('html')).toHaveAttribute('data-text-size', 'large');
+
+    const tabs = workbench.getByRole('tablist', { name: '總覽檢視模式' });
+    await expect(tabs).toBeVisible();
+    const gutter = await tabs.evaluate((element) => element.getBoundingClientRect().left);
+    expect(gutter).toBe(16);
+    for (const name of ['完整營運', '今天']) {
+      const tab = tabs.getByRole('tab', { name, exact: true });
+      await expect(tab).toBeInViewport();
+      const target = await tab.evaluate((element) => element.getBoundingClientRect().toJSON());
+      expect(target.height).toBeGreaterThanOrEqual(44);
+      expect(target.width).toBeGreaterThanOrEqual(44);
+      expect(target.left).toBeGreaterThanOrEqual(0);
+      expect(target.right).toBeLessThanOrEqual(viewport.width);
+
+      await tab.click();
+      await expect(tab).toHaveAttribute('aria-selected', 'true');
+      const panel = workbench.getByRole('tabpanel', { name, exact: true });
+      await expect(panel).toBeVisible();
+      expect(await panel.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport.width);
+    }
+  });
+}
+
 test('director shows queue counts once and keeps the notification action', async ({ page }) => {
   await openPilot(page, { viewport: VIEWPORTS[0], pageName: 'app', unreadNotifications: 4 });
   const workbench = page.getByRole('main', { name: '主任總覽' });
