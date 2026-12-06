@@ -130,6 +130,8 @@ for (const width of [375, 1280]) {
     expect(course.Charge).toBe(12000);
     if (managerEnabled) {
       await page.keyboard.press('Escape');
+      // #4916: the earlier 409 toast (fixed, bottom) can still cover the row's 管理課程 button; it times out on its own.
+      await expect(page.locator('.twu-stack').getByText('合成衝堂：老師於此時段已有課程，請選其他時間。', { exact: true })).toHaveCount(0, { timeout: 15_000 });
       await page.getByTestId('course-manager-open').click();
       await page.getByRole('tab', { name: '設定', exact: true }).click();
       await expect(page.getByTestId('course-schedule-only')).toHaveCount(0);
