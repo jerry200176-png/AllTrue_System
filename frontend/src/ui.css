@@ -18,6 +18,7 @@
 @source "./components/defineAsyncPage.js";
 @source "./components/ui";
 @source "./components/BugReportAttachment.vue";
+@source "./components/BugReportLauncher.vue";
 @source "./components/HubTabBar.vue";
 @source "./components/app-overlay";
 @source "./components/parent";
