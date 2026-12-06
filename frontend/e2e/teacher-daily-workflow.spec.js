@@ -2,6 +2,7 @@
 import { test, expect } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { isFontCdn } from './fixtures/fontCdn.js';
+import { openPageFromSidebarSearch } from './fixtures/openPageFromSidebarSearch.js';
 import { resolvePageGuideSteps } from '../src/lib/pageGuideConfig.js';
 
 const session = {
@@ -373,6 +374,21 @@ async function installTeacherWorkbenchMocks(page, mode = 'normal') {
   await page.route('**/api/v1/me', route => route.fulfill({ json: { ...session.user, campuses: [1] } }));
   await page.route('**/api/v1/branches', route => route.fulfill({ json: { data: [{ id: 1, name: '測試分校' }] } }));
 }
+
+test('teacher opens subject statistics through the staff search used by UI smoke', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await installTeacherWorkbenchMocks(page);
+  await page.route('**/api/v1/finance/subject-units/timeline?**', route => route.fulfill({
+    json: { scope: { role: 'teacher', campus_ids: [1] }, teacher_contributions: [], days: [] },
+  }));
+  await page.goto('/app-pilot-mount.html?app_page=teacher-home&role=teacher&branch_id=1');
+  await openPageFromSidebarSearch(page, {
+    role: 'teacher',
+    pageKey: 'subject-units',
+    readySelector: '[data-guide="subject-units-header"]',
+  });
+  await expect(page).toHaveURL(/app_page=subject-units/);
+});
 
 test.describe('installed teacher workbench in iPhone portrait', () => {
   test.use({ isMobile: true, hasTouch: true, deviceScaleFactor: 3 });
