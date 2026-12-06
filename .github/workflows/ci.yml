@@ -192,6 +192,7 @@ jobs:
             # missed ParttimePayroll*, so #4979 merged with a broken payroll spec and main went red (fixed by #4999).
             ui_foundation:
               - 'frontend/**'
+              - '.github/workflows/ci.yml'  # #4916: a change to these jobs runs them on its own PR
               - 'backend/tests/Fixtures/slip_receipt_states_3894.json'
               - 'scripts/check-no-public-ui-fixtures.sh'
 
@@ -932,7 +933,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        # #4916: "flag" = the course specs once more with production's VITE_COURSE_MANAGER_V1=true, in parallel
+        # (adding them to shard 1 would push it past the 25-minute limit).
+        shard: [1, 2, flag]
     runs-on: ubuntu-latest
     # Browsers + system deps are baked in; the tag must equal @playwright/test in frontend/package-lock.json.
     container: mcr.microsoft.com/playwright:v1.65.1-noble
@@ -962,7 +965,7 @@ jobs:
       # #5178: exercise the same acceptance spec against its loopback-only fixture
       # on the PR and merge-batch refs, once per run alongside the existing UI suite.
       - name: Calendar and course acceptance with synthetic data
-        if: matrix.shard == 1 && github.ref != 'refs/heads/main'
+        if: matrix.shard == '1' && github.ref != 'refs/heads/main'
         working-directory: frontend
         timeout-minutes: 3
         run: |
@@ -974,6 +977,7 @@ jobs:
             node ../.github/scripts/acceptance-report-gate.mjs
 
       - name: UI foundation page-level Playwright (real Vue + mocked API)
+        if: matrix.shard != 'flag'
         working-directory: frontend
         env:
           UI_FOUNDATION_SHOT_DIR: ${{ github.workspace }}/docs/design/evidence/raw
@@ -982,10 +986,11 @@ jobs:
       # #4916: production builds with VITE_COURSE_MANAGER_V1=true; run the course-row specs once with it on
       # (#4911 broke the live row payment entry with no CI job building that way).
       - name: UI foundation course specs with the production course-manager flag
-        if: matrix.shard == 1
+        if: matrix.shard == 'flag'
         working-directory: frontend
         env:
           VITE_COURSE_MANAGER_V1: "true"
+          UI_FOUNDATION_SHOT_DIR: ${{ github.workspace }}/docs/design/evidence/raw
         run: npx playwright test -c playwright.ui-foundation.config.js ui-foundation-course-payment-entry.spec.js ui-foundation-pages.spec.js
 
       - name: Upload UI foundation visual evidence
