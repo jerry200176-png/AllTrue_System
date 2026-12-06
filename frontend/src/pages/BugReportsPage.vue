@@ -161,7 +161,7 @@
               v-if="filterKeyword"
               type="button"
               variant="outline"
-              :class="filterClearControl"
+              :class="reportIconControl"
               aria-label="清除搜尋"
               @click="filterKeyword = ''; keywordInput?.focus(); onFilterChange()"
             >
@@ -201,7 +201,7 @@
                   v-if="filterReporter"
                   type="button"
                   variant="outline"
-                  :class="filterClearControl"
+                  :class="reportIconControl"
                   aria-label="清除回報者姓名"
                   @click="filterReporter = ''; reporterInput?.focus(); onFilterChange()"
                 >
@@ -266,28 +266,47 @@
         </CollapsibleGroup>
       </div>
 
-      <!-- 意見與建議列表（只在主要頁籤顯示）-->
-      <div v-if="!isSuperAdmin || pageTab === 'bugs'" class="card" data-guide="bugs-list" ref="listCardRef">
-        <AtInlineAlert v-if="listError" tone="danger" title="無法載入意見與建議">
-          <p>{{ listError }}</p>
-          <template #action><AtButton shape="rect" size="md" variant="ghost" @click="loadBugs">重試</AtButton></template>
-        </AtInlineAlert>
-        <AtSkeleton v-else-if="loading" :rows="5" />
-        <AtEmpty
-          v-else-if="!listError && bugs.length === 0"
-          icon="check_circle"
-          :title="hasActiveFilters ? '沒有符合篩選條件的意見與建議' : '目前沒有意見與建議'"
-          :description="hasActiveFilters ? '請調整篩選條件，或清除篩選查看全部回報。' : '新的意見與建議會顯示在這裡。'"
-        >
-          <template v-if="hasActiveFilters" #action><AtButton shape="rect" size="md" variant="ghost" @click="clearAllFilters">清除篩選</AtButton></template>
-        </AtEmpty>
-        <template v-else>
-          <div class="list-summary">
-            共 {{ total }} 筆，第 {{ currentPage }}/{{ lastPage }} 頁
+      <section
+        v-if="!isSuperAdmin || pageTab === 'bugs'"
+        ref="listCardRef"
+        :class="surface.card"
+        class="tw:mx-4 tw:mb-4 tw:scroll-mt-24 tw:p-4 tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50"
+        aria-label="回報列表"
+        data-guide="bugs-list"
+        tabindex="-1"
+      >
+        <Alert v-if="listError" tone="danger" title="無法載入意見與建議" class="tw:text-tpl-body">
+          <p class="tw:text-tpl-body">{{ listError }}</p>
+          <Button type="button" variant="outline" :class="[control.row, 'tw:mt-2']" @click="listCardRef?.focus({ preventScroll: true }); loadBugs()">
+            重試
+          </Button>
+        </Alert>
+        <div v-else-if="loading" role="status" aria-label="正在載入意見與建議" class="tw:grid tw:gap-2">
+          <p class="tw:text-tpl-body tw:text-tpl-secondary">正在載入意見與建議</p>
+          <Skeleton v-for="row in 3" :key="row" aria-hidden="true" class="tw:h-16 tw:motion-reduce:animate-none" />
+        </div>
+        <div v-else-if="bugs.length === 0" class="tw:rounded-2xl tw:border tw:border-border tw:px-4 tw:py-6 tw:text-center">
+          <div role="status" class="tw:grid tw:justify-items-center tw:gap-2">
+            <ClipboardList aria-hidden="true" class="tw:size-7 tw:text-tpl-secondary" />
+            <p class="tw:text-tpl-body tw:font-semibold">
+              {{ hasActiveFilters ? '沒有符合篩選條件的意見與建議' : '目前沒有意見與建議' }}
+            </p>
+            <p class="tw:text-tpl-caption tw:text-tpl-secondary">
+              {{ hasActiveFilters ? '請調整篩選條件，或清除篩選查看全部回報。' : '新的意見與建議會顯示在這裡。' }}
+            </p>
           </div>
+          <Button v-if="hasActiveFilters" type="button" variant="outline" :class="[control.row, 'tw:mt-3']" @click="clearAllFilters">
+            清除篩選
+          </Button>
+        </div>
+        <template v-else>
+          <p role="status" class="tw:mb-2 tw:px-3 tw:text-tpl-caption tw:text-tpl-secondary">
+            共 {{ total }} 筆，第 {{ currentPage }}/{{ lastPage }} 頁
+          </p>
           <ul role="list" class="tw:m-0 tw:list-none tw:divide-y tw:divide-border tw:p-0">
             <li v-for="{ bug, title, pageLabel } in reportRows" :key="bug.id" class="tw:min-w-0">
               <button
+                :id="`report-row-${bug.id}`"
                 type="button"
                 class="bug-item tw:block tw:min-h-11 tw:w-full tw:rounded-md tw:border-0 tw:px-3 tw:py-3 tw:text-left tw:text-foreground tw:transition-colors tw:hover:bg-muted tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50 tw:motion-reduce:transition-none"
                 :class="activeBug?.id === bug.id ? 'tw:bg-muted' : 'tw:bg-transparent'"
@@ -319,37 +338,54 @@
             </li>
           </ul>
 
-          <!-- Pagination -->
-          <div v-if="lastPage > 1" class="pagination">
-            <button class="page-btn" :disabled="currentPage <= 1" @click="goToPage(1)" title="第一頁">
-              <span class="material-symbols-outlined">first_page</span>
-            </button>
-            <button class="page-btn" :disabled="currentPage <= 1" @click="goToPage(currentPage - 1)" title="上一頁">
-              <span class="material-symbols-outlined">chevron_left</span>
-            </button>
-            <template v-for="p in visiblePages" :key="p">
-              <span v-if="p === '...'" class="page-ellipsis">…</span>
-              <button v-else class="page-btn" :class="{ active: p === currentPage }" @click="goToPage(p)">
-                {{ p }}
-              </button>
-            </template>
-            <button class="page-btn" :disabled="currentPage >= lastPage" @click="goToPage(currentPage + 1)" title="下一頁">
-              <span class="material-symbols-outlined">chevron_right</span>
-            </button>
-            <button class="page-btn" :disabled="currentPage >= lastPage" @click="goToPage(lastPage)" title="最後一頁">
-              <span class="material-symbols-outlined">last_page</span>
-            </button>
-          </div>
+          <PaginationRoot
+            v-if="lastPage > 1"
+            :page="currentPage"
+            :total="total"
+            :items-per-page="perPage"
+            :sibling-count="1"
+            show-edges
+            aria-label="意見與建議分頁"
+            @update:page="goToPage"
+          >
+            <PaginationList v-slot="{ items }" class="tw:mt-4 tw:flex tw:flex-wrap tw:items-center tw:justify-center tw:gap-2 tw:border-t tw:border-border tw:pt-3">
+              <PaginationFirst as-child>
+                <Button type="button" variant="outline" :class="pageNumberControl" aria-label="第一頁"><ChevronFirst aria-hidden="true" /></Button>
+              </PaginationFirst>
+              <PaginationPrev as-child>
+                <Button type="button" variant="outline" :class="pageNumberControl" aria-label="上一頁"><ChevronLeft aria-hidden="true" /></Button>
+              </PaginationPrev>
+              <template v-for="(item, index) in items" :key="item.type === 'page' ? item.value : `ellipsis-${index}`">
+                <PaginationListItem v-if="item.type === 'page'" :value="item.value" as-child>
+                  <Button
+                    type="button"
+                    :variant="item.value === currentPage ? 'default' : 'outline'"
+                    :class="pageNumberControl"
+                    :aria-label="`第 ${item.value} 頁`"
+                  >
+                    {{ item.value }}
+                  </Button>
+                </PaginationListItem>
+                <PaginationEllipsis v-else :index="index" aria-hidden="true" class="tw:text-tpl-caption tw:text-tpl-secondary">…</PaginationEllipsis>
+              </template>
+              <PaginationNext as-child>
+                <Button type="button" variant="outline" :class="pageNumberControl" aria-label="下一頁"><ChevronRight aria-hidden="true" /></Button>
+              </PaginationNext>
+              <PaginationLast as-child>
+                <Button type="button" variant="outline" :class="pageNumberControl" aria-label="最後一頁"><ChevronLast aria-hidden="true" /></Button>
+              </PaginationLast>
+            </PaginationList>
+          </PaginationRoot>
         </template>
-      </div>
+      </section>
 
       <!-- Bug detail -->
       <div v-if="activeBug" ref="detailCardEl" class="card detail-card">
         <div class="detail-header">
           <h3 ref="detailTitleEl" tabindex="-1">{{ detail?.title || activeBug.title }}</h3>
-          <button type="button" class="btn-close-detail" aria-label="關閉意見與建議詳情" title="關閉意見與建議詳情" @click="closeDetail">
-            <span class="material-symbols-outlined">close</span>
-          </button>
+          <Button type="button" variant="ghost" :class="reportIconControl" aria-label="關閉意見與建議詳情" @click="closeDetail">
+            <X aria-hidden="true" />
+          </Button>
         </div>
 
         <div v-if="actionFeedback" class="att-msg bugs-action-feedback" :class="actionFeedback.tone" :role="actionFeedback.tone === 'error' ? 'alert' : 'status'">
@@ -406,7 +442,10 @@
           <div class="detail-grid">
             <div><strong>狀態：</strong><span class="status-tag" :class="productLoop?.logged_not_done ? 'logged' : detail.status">{{ productLoop?.logged_not_done ? '已記錄，還沒做' : statusLabel(detail.status) }}</span></div>
             <div><strong>嚴重度：</strong><span class="severity-tag" :class="detail.severity">{{ severityLabel(detail.severity) }}</span></div>
-            <div><strong>回報者：</strong>{{ detail.reporter_name }}</div>
+            <div class="tw:col-span-full tw:flex tw:items-baseline tw:sm:col-span-1">
+              <strong class="tw:shrink-0">回報者：</strong>
+              <span class="tw:truncate" :title="detail.reporter_name">{{ detail.reporter_name }}</span>
+            </div>
             <div v-if="detail.page_key"><strong>頁面：</strong>{{ detail.page_key }}</div>
             <div><strong>時間：</strong>{{ formatDate(detail.created_at) }}</div>
           </div>
@@ -471,7 +510,7 @@
                 <span class="comment-author">{{ c.author_name }}</span>
                 <span v-if="c.origin === 'support'" class="comment-time" data-testid="support-comment-origin">支援回覆</span>
                 <span class="comment-time">{{ formatDate(c.created_at) }}</span>
-                <span v-if="c.is_internal_note" class="internal-tag">內部</span>
+                <StatusBadge v-if="c.is_internal_note" tone="warning">內部</StatusBadge>
                 <button
                   v-if="isSuperAdmin"
                   class="btn-sm btn-ghost"
@@ -485,14 +524,22 @@
             </div>
 
             <div class="comment-form">
-              <textarea v-model="newComment" placeholder="輸入留言..." rows="2" class="form-textarea"></textarea>
+              <label for="report-comment-draft" class="tw:sr-only">留言內容</label>
+              <Textarea
+                id="report-comment-draft"
+                v-model="newComment"
+                placeholder="輸入留言..."
+                rows="3"
+                class="tw:field-sizing-fixed tw:min-h-24 tw:resize-y tw:text-tpl-body tw:md:text-tpl-body"
+                :aria-describedby="replyHasPlaceholder ? 'report-comment-draft-hint' : undefined"
+              />
               <div class="comment-form-actions">
                 <label v-if="isSuperAdmin" class="checkbox-label">
                   <input type="checkbox" v-model="commentIsInternal" /> 內部備註（回報者不可見）
                 </label>
-                <button class="btn-sm btn-primary" :disabled="!newComment.trim() || replyHasPlaceholder" @click="doAddComment">送出</button>
+                <Button type="button" :class="[control.row, 'tw:ml-auto']" :disabled="!newComment.trim() || replyHasPlaceholder" @click="doAddComment">送出</Button>
               </div>
-              <div v-if="replyHasPlaceholder" class="evidence-hint" role="status">請先把「{{ RESOLVE_REPLY_PLACEHOLDER }}」改成實際修了什麼，再送出。</div>
+              <div v-if="replyHasPlaceholder" id="report-comment-draft-hint" class="tw:text-tpl-caption tw:text-tpl-secondary" role="status">請先把「{{ RESOLVE_REPLY_PLACEHOLDER }}」改成實際修了什麼，再送出。</div>
             </div>
           </div>
 
@@ -562,14 +609,18 @@
 
 <script setup>
 import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue';
-import { MessageSquare, Paperclip, X } from 'lucide-vue-next';
+import { ChevronFirst, ChevronLast, ChevronLeft, ChevronRight, ClipboardList, MessageSquare, Paperclip, X } from 'lucide-vue-next';
+import { PaginationEllipsis, PaginationFirst, PaginationLast, PaginationList, PaginationListItem, PaginationNext, PaginationPrev, PaginationRoot } from 'reka-ui';
 import BugReportAttachment from '../components/BugReportAttachment.vue';
 import AtButton from '../components/design-system/AtButton.vue';
 import AtEmpty from '../components/design-system/AtEmpty.vue';
 import AtInlineAlert from '../components/design-system/AtInlineAlert.vue';
 import AtSkeleton from '../components/design-system/AtSkeleton.vue';
+import { Alert } from '../components/ui/alert';
 import { Button } from '../components/ui/button';
-import { CollapsibleGroup, PageHeader, StatusBadge, control } from '../components/ui/page';
+import { Skeleton } from '../components/ui/skeleton';
+import { Textarea } from '../components/ui/textarea';
+import { CollapsibleGroup, PageHeader, StatusBadge, control, surface } from '../components/ui/page';
 import {
   fetchBugReports, fetchBugDetail, addBugComment,
   updateBugStatus, updateBugCommentVisibility, reporterVerifyBug,
@@ -673,9 +724,12 @@ const advancedFiltersOpen = ref(false);
 const keywordInput = ref(null);
 const reporterInput = ref(null);
 const reportFilterControl = 'tw:block tw:w-full tw:min-h-11 tw:min-w-0 tw:rounded-md tw:border tw:border-input tw:bg-background tw:px-2 tw:text-tpl-body tw:text-foreground tw:placeholder:text-muted-foreground tw:focus-visible:border-ring tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50';
-const filterClearControl = 'tw:size-11 tw:shrink-0 tw:px-0 tw:shadow-none';
+const reportIconControl = 'tw:size-11 tw:shrink-0 tw:px-0 tw:shadow-none';
+const pageNumberControl = [control.row, 'tw:h-auto tw:min-h-11 tw:min-w-11 tw:px-2'];
 let debounceTimer = null;
 let listRequestId = 0;
+let detailRequestId = 0;
+let detailSessionId = 0;
 let lastFocusedBugId = null;
 
 const isSuperAdmin = computed(() => props.userRole === 'super_admin');
@@ -697,15 +751,19 @@ const isReporter = computed(() =>
 const verifying = ref(false);
 
 async function doReporterVerify(verdict) {
-  if (verifying.value || !detail.value) return;
+  const scope = captureDetailScope();
+  if (verifying.value || !scope.bug || !detail.value) return;
   verifying.value = true;
   try {
-    const res = await reporterVerifyBug(detail.value.id, verdict, '', props.branchId);
+    const res = await reporterVerifyBug(scope.bug.id, verdict, '', scope.branchId);
+    if (!isCurrentDetailScope(scope)) return;
     detail.value = { ...detail.value, status: res.new_status };
     actionFeedback.value = { tone: 'success', text: verdict === 'confirmed' ? '已確認問題修復。' : '已重新開啟此問題，開發者會繼續處理。' };
     await loadBugs();
   } catch (e) {
-    actionFeedback.value = { tone: 'error', text: e.message || '操作失敗，請重試。' };
+    if (isCurrentDetailScope(scope)) {
+      actionFeedback.value = { tone: 'error', text: e.message || '操作失敗，請重試。' };
+    }
   } finally {
     verifying.value = false;
   }
@@ -832,24 +890,6 @@ const allowedTransitions = computed(() => {
   return TRANSITIONS[detail.value.status] || [];
 });
 
-const visiblePages = computed(() => {
-  const pages = [];
-  const lp = lastPage.value;
-  const cp = currentPage.value;
-  if (lp <= 7) {
-    for (let i = 1; i <= lp; i++) pages.push(i);
-    return pages;
-  }
-  pages.push(1);
-  if (cp > 3) pages.push('...');
-  const start = Math.max(2, cp - 1);
-  const end = Math.min(lp - 1, cp + 1);
-  for (let i = start; i <= end; i++) pages.push(i);
-  if (cp < lp - 2) pages.push('...');
-  pages.push(lp);
-  return pages;
-});
-
 function setQuickFilter(mode) {
   clearTimeout(debounceTimer);
   quickFilter.value = mode;
@@ -890,7 +930,8 @@ function goToPage(p) {
   currentPage.value = p;
   loadBugs();
   nextTick(() => {
-    if (listCardRef.value) listCardRef.value.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    listCardRef.value?.focus({ preventScroll: true });
+    listCardRef.value?.scrollIntoView({ block: 'start' });
   });
 }
 
@@ -905,11 +946,12 @@ onBeforeUnmount(() => {
   window.removeEventListener('scroll', handleScroll);
   clearTimeout(debounceTimer);
   listRequestId += 1;
+  detailRequestId += 1;
+  detailSessionId += 1;
 });
 
 watch(() => props.branchId, () => {
-  activeBug.value = null;
-  detail.value = null;
+  resetDetail();
   currentPage.value = 1;
   loadBugs();
 });
@@ -988,17 +1030,47 @@ async function loadBugs() {
   }
 }
 
-function closeDetail() {
+function captureDetailScope() {
+  return { bug: activeBug.value, branchId: props.branchId, sessionId: detailSessionId };
+}
+
+function isCurrentDetailScope(scope) {
+  return scope.sessionId === detailSessionId
+    && scope.branchId === props.branchId
+    && scope.bug?.id === activeBug.value?.id;
+}
+
+function resetDetail() {
+  detailRequestId += 1;
+  detailSessionId += 1;
   activeBug.value = null;
   detail.value = null;
   detailError.value = '';
+  loadingDetail.value = false;
 }
 
-async function selectBug(bug, event = null, { keepActionForm = false } = {}) {
+function closeDetail() {
+  const rowId = `report-row-${activeBug.value?.id}`;
+  resetDetail();
+  const closedSessionId = detailSessionId;
+  nextTick(() => {
+    const list = listCardRef.value;
+    if (detailSessionId !== closedSessionId || !list) return;
+    const row = document.getElementById(rowId);
+    const target = list.contains(row) ? row : list;
+    target?.focus();
+  });
+}
+
+async function selectBug(bug, event = null, { keepActionForm = false, keepDraft = false } = {}) {
   if (!bug) return;
+  const requestId = ++detailRequestId;
   // Keyboard activation should move the screen-reader cursor into the loaded
   // detail; mouse users keep their pointer context in the list.
   const focusDetail = event?.detail === 0;
+  const changedReport = activeBug.value?.id !== bug.id;
+  if (changedReport || event) detailSessionId += 1;
+  if (changedReport) detail.value = null;
   activeBug.value = bug;
   loadingDetail.value = true;
   detailError.value = '';
@@ -1013,60 +1085,75 @@ async function selectBug(bug, event = null, { keepActionForm = false } = {}) {
     githubIssueUrl.value = '';
     githubPrUrl.value = '';
   }
-  newComment.value = '';
+  if (!keepDraft) newComment.value = '';
   actionFeedback.value = null;
   // 手機單欄時 detail 排在長列表之後，選取後要滑過整個列表才看到詳情（in-app 166）。
   // 窄螢幕選取後把詳情捲入視野；桌面（list/detail 並排）不干擾。
   if (typeof window !== 'undefined' && window.matchMedia?.('(max-width: 720px)').matches) {
     await nextTick();
-    detailCardEl.value?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    if (requestId !== detailRequestId) return;
+    detailCardEl.value?.scrollIntoView({ block: 'start' });
   }
   try {
-    detail.value = await fetchBugDetail(bug.id);
+    const nextDetail = await fetchBugDetail(bug.id);
+    if (requestId !== detailRequestId) return;
+    detail.value = nextDetail;
     // Mark as read so unread dot clears after opening
     markBugRead(bug.id);
   } catch (e) {
+    if (requestId !== detailRequestId) return;
     console.error('[Bugs] fetchDetail:', e);
     detail.value = null;
     detailError.value = bugLoadErrorMessage(e, '無法載入詳情，請稍後再試');
   } finally {
-    loadingDetail.value = false;
-    if (focusDetail) {
-      await nextTick();
-      detailTitleEl.value?.focus({ preventScroll: true });
+    if (requestId === detailRequestId) {
+      loadingDetail.value = false;
+      window.dispatchEvent(new CustomEvent('alltrue-refresh-badges'));
+      if (focusDetail) {
+        await nextTick();
+        if (requestId === detailRequestId) detailTitleEl.value?.focus({ preventScroll: true });
+      }
     }
-    window.dispatchEvent(new CustomEvent('alltrue-refresh-badges'));
   }
 }
 
 async function doUpdateStatus() {
-  if (!newStatus.value || !activeBug.value) return;
+  const scope = captureDetailScope();
+  if (!newStatus.value || !scope.bug) return;
   try {
-    await updateBugStatus(activeBug.value.id, newStatus.value, statusNote.value || null, {
+    await updateBugStatus(scope.bug.id, newStatus.value, statusNote.value || null, {
       production_revision: productionRevision.value.trim() || null,
       deploy_run_id: deployRunId.value.trim() || null,
       disposition: disposition.value || null,
       github_issue_url: githubIssueUrl.value.trim() || null,
       github_pr_url: githubPrUrl.value.trim() || null,
     });
-    await selectBug(activeBug.value);
+    if (!isCurrentDetailScope(scope)) return;
+    await selectBug(scope.bug, null, { keepDraft: true });
+    if (!isCurrentDetailScope(scope)) return;
     actionFeedback.value = { tone: 'success', text: '狀態已更新。' };
     loadBugs();
   } catch (e) {
-    actionFeedback.value = { tone: 'error', text: '更新失敗：' + e.message };
+    if (isCurrentDetailScope(scope)) actionFeedback.value = { tone: 'error', text: '更新失敗：' + e.message };
   }
 }
 
 async function doAddComment() {
-  if (!newComment.value.trim() || !activeBug.value || replyHasPlaceholder.value) return;
+  const scope = captureDetailScope();
+  const submittedDraft = newComment.value;
+  const submittedAsInternal = commentIsInternal.value;
+  if (!submittedDraft.trim() || !scope.bug || replyHasPlaceholder.value) return;
   try {
-    await addBugComment(activeBug.value.id, newComment.value.trim(), commentIsInternal.value);
-    newComment.value = '';
-    commentIsInternal.value = false;
-    await selectBug(activeBug.value, null, { keepActionForm: true });
-    loadBugs();
+    await addBugComment(scope.bug.id, submittedDraft.trim(), submittedAsInternal);
+    if (!isCurrentDetailScope(scope)) return;
+    if (newComment.value === submittedDraft && commentIsInternal.value === submittedAsInternal) {
+      newComment.value = '';
+      commentIsInternal.value = false;
+    }
+    await selectBug(scope.bug, null, { keepActionForm: true, keepDraft: true });
+    if (isCurrentDetailScope(scope)) loadBugs();
   } catch (e) {
-    actionFeedback.value = { tone: 'error', text: '留言失敗：' + e.message };
+    if (isCurrentDetailScope(scope)) actionFeedback.value = { tone: 'error', text: '留言失敗：' + e.message };
   }
 }
 
@@ -1074,13 +1161,14 @@ async function doAddComment() {
 // comment shown on this screen, so a comment that arrives before the click is still screened.
 const SAFETY_RELEASE_PATTERN = /^\[safety_release:\d{1,18}\]$/;
 async function releaseSafetyHold() {
-  if (!activeBug.value) return;
+  const scope = captureDetailScope();
+  if (!scope.bug) return;
   try {
     const seen = Math.max(0, ...(detail.value?.comments || []).map((c) => Number(c.id) || 0));
-    await addBugComment(activeBug.value.id, `[safety_release:${seen}]`, true);
-    await selectBug(activeBug.value, null, { keepActionForm: true });
+    await addBugComment(scope.bug.id, `[safety_release:${seen}]`, true);
+    if (isCurrentDetailScope(scope)) await selectBug(scope.bug, null, { keepActionForm: true, keepDraft: true });
   } catch (e) {
-    actionFeedback.value = { tone: 'error', text: '解除鎖定失敗：' + e.message };
+    if (isCurrentDetailScope(scope)) actionFeedback.value = { tone: 'error', text: '解除鎖定失敗：' + e.message };
   }
 }
 
@@ -1089,14 +1177,15 @@ function isUpdatingCommentVisibility(commentId) {
 }
 
 async function toggleCommentVisibility(comment) {
-  if (!activeBug.value) return;
+  const scope = captureDetailScope();
+  if (!scope.bug) return;
   const nextValue = !Boolean(comment?.is_internal_note);
   updatingCommentVisibilityIds.value.add(comment.id);
   try {
-    await updateBugCommentVisibility(activeBug.value.id, comment.id, nextValue);
-    await selectBug(activeBug.value);
+    await updateBugCommentVisibility(scope.bug.id, comment.id, nextValue);
+    if (isCurrentDetailScope(scope)) await selectBug(scope.bug, null, { keepDraft: true });
   } catch (e) {
-    actionFeedback.value = { tone: 'error', text: '更新留言可見性失敗：' + e.message };
+    if (isCurrentDetailScope(scope)) actionFeedback.value = { tone: 'error', text: '更新留言可見性失敗：' + e.message };
   } finally {
     updatingCommentVisibilityIds.value.delete(comment.id);
   }
@@ -1221,9 +1310,6 @@ function formatDate(iso) {
   gap: 4px;
 }
 
-/* List summary */
-.list-summary { font-size: 12px; color: var(--text-light); margin-bottom: 8px; padding: 0 4px; }
-
 .status-tag {
   display: inline-block; padding: 2px 8px; border-radius: 12px;
   font-size: 11px; font-weight: 600;
@@ -1246,25 +1332,6 @@ function formatDate(iso) {
 .empty-box { text-align: center; padding: 32px; color: var(--text-light); }
 .empty-icon { font-size: 48px; opacity: 0.3; }
 
-/* Pagination */
-.pagination {
-  display: flex; align-items: center; justify-content: center;
-  gap: 4px; margin-top: 16px; padding-top: 12px;
-  border-top: 1px solid var(--border);
-}
-.page-btn {
-  display: flex; align-items: center; justify-content: center;
-  min-width: 36px; height: 36px; padding: 0 8px;
-  border: 1px solid var(--border); border-radius: 8px;
-  background: var(--card-bg); color: var(--text);
-  font-size: 13px; cursor: pointer; transition: all 0.15s;
-}
-.page-btn:hover:not(:disabled) { background: var(--primary-bg); border-color: var(--primary); }
-.page-btn.active { background: var(--primary); color: var(--ds-canvas); border-color: var(--primary); }
-.page-btn:disabled { opacity: 0.3; cursor: not-allowed; }
-.page-btn .material-symbols-outlined { font-size: 20px; }
-.page-ellipsis { padding: 0 4px; color: var(--text-light); font-size: 14px; }
-
 /* Back to top */
 .back-to-top {
   position: fixed; bottom: 80px; right: 20px; z-index: 100;
@@ -1281,8 +1348,14 @@ function formatDate(iso) {
 
 /* Detail */
 .detail-card { position: relative; }
-.detail-header { display: flex; justify-content: space-between; align-items: flex-start; }
-.detail-header h3 { margin: 0; font-size: 18px; }
+.detail-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.detail-header h3 {
+  min-width: 0;
+  margin: 0;
+  font-size: var(--tpl-text-unit);
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
 .bugs-action-feedback {
   display: flex;
   align-items: center;
@@ -1290,7 +1363,6 @@ function formatDate(iso) {
   gap: 10px;
   margin: 12px 0 0;
 }
-.btn-close-detail { background: none; border: none; cursor: pointer; color: var(--text-light); }
 
 /* Resolution banner */
 .resolution-banner {
@@ -1334,13 +1406,16 @@ function formatDate(iso) {
 .btn-verify-reopen:hover:not(:disabled) { background: var(--ds-danger-wash); }
 .btn-verify-confirm:disabled, .btn-verify-reopen:disabled { opacity: 0.5; cursor: not-allowed; }
 
-.detail-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 16px 0; font-size: 14px; }
+.detail-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 16px 0; font-size: var(--tpl-text-body); overflow-wrap: anywhere; }
 .detail-description { margin: 12px 0; }
-.detail-description strong { display: block; margin-bottom: 4px; }
-.detail-description p { background: var(--ds-canvas); padding: 12px; border-radius: 8px; font-size: 14px; line-height: 1.6; white-space: pre-wrap; }
+.detail-description strong { display: block; margin-bottom: 4px; font-size: var(--tpl-text-body); }
+.detail-description p {
+  background: var(--ds-canvas); padding: 12px; border-radius: 8px;
+  font-size: var(--tpl-text-body); line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere;
+}
 .triage-context-card {
   margin: 12px 0; padding: 10px 12px; border: 1px solid var(--border);
-  border-radius: 8px; background: var(--ds-canvas-soft); font-size: 13px; line-height: 1.6;
+  border-radius: 8px; background: var(--ds-canvas-soft); font-size: var(--tpl-text-caption); line-height: 1.6;
   overflow-wrap: anywhere;
 }
 .triage-context-card > strong { display: block; margin-bottom: 4px; }
@@ -1381,20 +1456,15 @@ function formatDate(iso) {
 .log-note { color: var(--text); font-style: italic; }
 
 .comments-section { margin-top: 16px; }
-.comments-section strong { display: block; margin-bottom: 8px; }
+.comments-section strong { display: block; margin-bottom: 8px; font-size: var(--tpl-text-body); }
 .comment-item { padding: 10px 12px; background: var(--ds-canvas); border-radius: 8px; margin-bottom: 8px; }
 .comment-item.internal { background: var(--ds-warning-wash); border-left: 3px solid var(--warning); }
 .comment-header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 4px; }
-.comment-author { font-weight: 600; font-size: 13px; }
-.comment-time { font-size: 12px; color: var(--text-light); }
-.internal-tag { font-size: 10px; background: var(--warning); color: var(--ds-canvas); padding: 1px 6px; border-radius: 8px; }
-.comment-body { font-size: 14px; line-height: 1.5; white-space: pre-wrap; }
+.comment-author { font-weight: 600; font-size: var(--tpl-text-caption); overflow-wrap: anywhere; }
+.comment-time { font-size: var(--tpl-text-caption); color: var(--ds-text-secondary); }
+.comment-body { font-size: var(--tpl-text-body); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 .comment-form { margin-top: 12px; }
-.form-textarea {
-  width: 100%; padding: 10px; border: 1px solid var(--border);
-  border-radius: 8px; font-size: 14px; font-family: inherit; resize: vertical;
-}
-.comment-form-actions { display: flex; justify-content: space-between; align-items: center; margin-top: 8px; }
-.checkbox-label { font-size: 13px; cursor: pointer; display: flex; align-items: center; gap: 4px; }
+.comment-form-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
+.checkbox-label { font-size: var(--tpl-text-caption); min-height: 44px; cursor: pointer; display: flex; align-items: center; gap: 6px; }
 </style>

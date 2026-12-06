@@ -1,0 +1,15 @@
+updates:
+  - id: staff-2026-12-06-feedback-comment-content-portrait
+    published_at: "2026-12-06"
+    audiences:
+      - director
+      - teacher
+      - super_admin
+    importance: digest
+    title: 回報描述與留言跟隨字級
+    summary: 長描述與留言可在手機直向換行，輸入欄也會跟隨字級。
+    items:
+      - category: improved
+        text: 留言欄有讀屏名稱。
+    source_refs:
+      - "changelog:2026-12-06:feedback-comment-content-portrait"

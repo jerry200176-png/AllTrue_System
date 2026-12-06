@@ -11,7 +11,7 @@ import AxeBuilder from '@axe-core/playwright';
 import { dismissOverlays } from './fixtures/dismissOverlays.js';
 import { installApiMocks } from './fixtures/ui-foundation/apiMocks.js';
 import { installTeacherWorkbenchLayoutMock } from './fixtures/teacherWorkbenchLayout.js';
-import { installFeedbackReportListLayoutMock } from './fixtures/feedbackReportListLayout.js';
+import { installFeedbackReportDetailLayoutMock, installFeedbackReportListLayoutMock } from './fixtures/feedbackReportListLayout.js';
 
 // #561/#562: exercise the actual paid-course entry and PUT, with synthetic records only.
 for (const width of [375, 1280]) {
@@ -1697,6 +1697,17 @@ test.describe('Visual regression @visual', () => {
         await expect(page.getByRole('heading', { name: heading, exact: true })).toBeVisible();
         await expect(page.locator('.bug-item')).toHaveCount(2);
         await expect(page).toHaveScreenshot(`feedback-report-list-${mode}-${vp.width}.png`, { fullPage: true });
+      });
+      test(`feedback report detail ${mode} @${vp.width}`, async ({ page }) => {
+        await page.setViewportSize(vp);
+        await page.clock.setFixedTime(new Date('2026-12-05T10:00:00+08:00'));
+        await installFeedbackReportDetailLayoutMock(page);
+        await page.goto(`/bug-reports-pilot-mount.html?mode=${mode}`);
+        await page.getByRole('button', { name: /附件內容顯示不全/ }).click();
+        const detail = page.locator('.detail-card');
+        await expect(detail.getByRole('heading', { name: '附件內容顯示不全', exact: true })).toBeVisible();
+        await expect(detail.getByRole('textbox', { name: '留言內容' })).toBeVisible();
+        await expect(page).toHaveScreenshot(`feedback-report-detail-${mode}-${vp.width}.png`, { fullPage: true });
       });
     }
   }

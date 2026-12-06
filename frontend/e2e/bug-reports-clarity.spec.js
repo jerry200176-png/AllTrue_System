@@ -74,6 +74,94 @@ async function expectNoOverflowAndReachableControls(page) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 2)).toBe(true);
 }
 
+test.describe('installed App report attachment flow', () => {
+  test.use({ isMobile: true, hasTouch: true });
+
+  for (const [model, width, height] of [['iPhone 17', 402, 874], ['iPhone 17e', 390, 844]]) {
+    for (const role of ['director', 'teacher']) {
+      test(`opens feedback from the App and returns from the attachment on ${model} (${role})`, async ({ page, context }) => {
+        await page.setViewportSize({ width, height });
+        await page.addInitScript(() => {
+          localStorage.setItem('alltrue_text_size', 'large');
+          sessionStorage.setItem('alltrue_brand_intro_seen_token', 'e2e-foundation-token');
+          Object.defineProperty(navigator, 'standalone', { value: true });
+        });
+        const attachment = { id: 1, original_name: '直向回報畫面.png', url: '/installed-report-image.svg' };
+        const otherReport = { ...normalBug, id: 102, title: '另一筆測試回報' };
+        const detailReads = [];
+        const writes = [];
+        await page.route('**/api/v1/**', route => {
+          const request = route.request();
+          const endpoint = new URL(request.url()).pathname;
+          if (endpoint === '/api/v1/adoption/events' && request.method() === 'POST') {
+            return route.fulfill({ status: 204 });
+          }
+          if (request.method() !== 'GET') {
+            writes.push(endpoint);
+            return route.fulfill({ status: 405, json: {} });
+          }
+          if (endpoint === '/api/v1/me') {
+            return route.fulfill({ json: { id: 9001, role, name: '合成帳號', campuses: [1], must_change_password: false } });
+          }
+          if (endpoint.endsWith('/branches') || endpoint.endsWith('/campuses')) {
+            return route.fulfill({ json: [{ id: 1, name: '合成測試分校', code: 'test' }] });
+          }
+          if (endpoint === '/api/v1/me/pin/status') {
+            return route.fulfill({ json: { verified: true, pin_set: true } });
+          }
+          if (endpoint === '/api/v1/bugs') {
+            return route.fulfill({ json: { data: [{ ...normalBug, attachments_count: 1 }, otherReport], total: 2, current_page: 1, last_page: 1 } });
+          }
+          if (endpoint === '/api/v1/bugs/101') {
+            detailReads.push(endpoint);
+            return route.fulfill({ json: { ...detail, attachments: [attachment] } });
+          }
+          return route.fulfill({ json: { data: [], unread_count: 0 } });
+        });
+        await page.route('**/installed-report-image.svg', route => route.fulfill({
+          contentType: 'image/svg+xml',
+          body: '<svg xmlns="http://www.w3.org/2000/svg" width="720" height="1800"><rect width="100%" height="100%" fill="steelblue"/></svg>',
+        }));
+
+        await page.goto(`/pilot-mount.html?page=app&role=${role}`);
+        await expect(page.locator('html')).toHaveAttribute('data-text-size', 'large');
+        if (role === 'director') {
+          await page.getByRole('button', { name: '意見與建議', exact: true }).tap();
+        } else {
+          await page.locator('#mobile-more-trigger').tap();
+          await page.getByRole('dialog', { name: '更多功能' }).getByText('意見與建議', { exact: true }).tap();
+        }
+        await expect.poll(() => new URL(page.url()).searchParams.get('app_page')).toBe('bugs');
+        const reportUrl = page.url();
+        const feedback = page.getByRole('tabpanel', { name: '意見與建議', exact: true });
+        const report = feedback.getByRole('button', { name: new RegExp(normalBug.title) });
+        await expect(report).toBeVisible();
+        await report.tap();
+        const draft = feedback.getByPlaceholder('輸入留言...');
+        await draft.fill('在站內查看附件時保留這段草稿');
+        const thumbnail = feedback.getByRole('button', { name: `查看附件 1：${attachment.original_name}` });
+        await thumbnail.tap();
+        const preview = page.getByRole('dialog', { name: attachment.original_name });
+        await expect.poll(() => preview.getByRole('img').evaluate(image => image.naturalHeight)).toBe(1800);
+        const back = preview.getByRole('button', { name: '返回回報', exact: true });
+        await expect(back).toBeInViewport({ ratio: 1 });
+        await expect.poll(async () => (await back.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+        await back.tap({ trial: true });
+        await back.tap();
+        await expect(preview).toHaveCount(0);
+        await expect(thumbnail).toBeFocused();
+        await expect(draft).toHaveValue('在站內查看附件時保留這段草稿');
+        await expect(feedback.getByRole('heading', { name: normalBug.title, exact: true })).toBeVisible();
+        await expect(page).toHaveURL(reportUrl);
+        expect(context.pages()).toHaveLength(1);
+        expect(detailReads).toEqual(['/api/v1/bugs/101']);
+        expect(writes).toEqual([]);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+      });
+    }
+  }
+});
+
 test.describe('Bug reports clarity browser verification', () => {
   for (const [model, width, height] of [['iPhone 17', 402, 874], ['iPhone 17e', 390, 844]]) {
     test(`report heading and status filters follow large text on ${model}`, async ({ page }) => {
@@ -261,6 +349,233 @@ test.describe('Bug reports clarity browser verification', () => {
       await expect(page.locator('.detail-card h3')).toBeFocused();
     });
 
+    test(`report pagination and retry fit portrait on ${model}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
+      const requestedPages = [];
+      const firstThirteen = Promise.withResolvers();
+      await page.route('**/api/v1/bugs?*', async route => {
+        const requested = Number(new URL(route.request().url()).searchParams.get('page'));
+        requestedPages.push(requested);
+        if (requested === 13 && requestedPages.filter(value => value === 13).length === 1) {
+          await firstThirteen.promise;
+          return route.fulfill({ status: 503, json: { message: '第 13 頁暫時無法載入' } });
+        }
+        const resultPage = requested === 1 ? 12 : requested;
+        return route.fulfill({ json: {
+          data: [{ ...normalBug, title: `第 ${resultPage} 頁的回報` }],
+          total: 500, current_page: resultPage, last_page: 25,
+        } });
+      });
+      await page.goto('/bug-reports-pilot-mount.html');
+      const list = page.locator('[data-guide="bugs-list"]');
+      await expect(list.locator('.bug-item')).toContainText('第 12 頁的回報');
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
+      const pager = list.getByRole('navigation', { name: '意見與建議分頁' });
+      await expect(pager.getByRole('button', { name: '第 12 頁' })).toHaveAttribute('aria-current', 'page');
+      const bounds = await pager.getByRole('button').evaluateAll(nodes =>
+        nodes.map(node => node.getBoundingClientRect().toJSON()));
+      expect(bounds.every(box => box.width >= 44 && box.height >= 44 && box.left >= 0 && box.right <= width)).toBe(true);
+      const { violations } = await new AxeBuilder({ page }).include('nav[aria-label="意見與建議分頁"]')
+        .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
+      expect(violations).toEqual([]);
+      await pager.getByRole('button', { name: '下一頁' }).press('Enter');
+      await expect(list.getByRole('status', { name: '正在載入意見與建議' })).toBeVisible();
+      await expect(list).toBeFocused();
+      firstThirteen.resolve();
+      const error = list.getByRole('alert');
+      await expect(error).toContainText('無法載入意見與建議，請稍後再試');
+      await error.getByRole('button', { name: '重試' }).press('Enter');
+      await expect(list.locator('.bug-item')).toContainText('第 13 頁的回報');
+      await expect(pager.getByRole('button', { name: '第 13 頁' })).toHaveAttribute('aria-current', 'page');
+      await expect(list).toBeFocused();
+      await pager.getByRole('button', { name: '最後一頁' }).click();
+      await expect(list.locator('.bug-item')).toContainText('第 25 頁的回報');
+      await expect(pager.getByRole('button', { name: '下一頁' })).toBeDisabled();
+      expect(requestedPages).toEqual([1, 13, 13, 25]);
+    });
+
+    test(`changing and closing report details keeps the selected report on ${model}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
+      const latest = { ...normalBug, id: 102, title: '第二筆回報 ' + 'AcrossCampusLongReportIdentifier'.repeat(5) };
+      const releaseFirst = Promise.withResolvers();
+      await page.route('**/api/v1/bugs**', async route => {
+        const url = new URL(route.request().url());
+        if (url.pathname.endsWith('/101')) {
+          await releaseFirst.promise;
+          return width === 390
+            ? route.fulfill({ json: detail })
+            : route.fulfill({ status: 503, json: { message: '第一筆回報暫時無法載入' } });
+        }
+        if (url.pathname.endsWith('/102')) {
+          return route.fulfill({ json: { ...detail, ...latest, description: '第二筆回報的詳情' } });
+        }
+        return route.fulfill({ json: { data: [normalBug, latest], total: 2, current_page: 1, last_page: 1 } });
+      });
+      await page.goto('/bug-reports-pilot-mount.html');
+      const firstRequested = page.waitForRequest(request => new URL(request.url()).pathname === '/api/v1/bugs/101');
+      await page.getByRole('button', { name: new RegExp(normalBug.title) }).press('Enter');
+      await firstRequested;
+      const selected = page.getByRole('button', { name: /^第二筆回報/ });
+      await selected.press('Enter');
+      const panel = page.locator('.detail-card');
+      const title = panel.getByRole('heading', { name: latest.title });
+      await expect(title).toBeFocused();
+      await expect(panel).toContainText('第二筆回報的詳情');
+      const firstResponse = page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1/bugs/101');
+      releaseFirst.resolve();
+      await (await firstResponse).finished();
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      await expect(panel).toContainText('第二筆回報的詳情');
+      await expect(panel.getByRole('alert')).toHaveCount(0);
+      await expect(title).toHaveCSS('font-size', '24px');
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
+      const close = panel.getByRole('button', { name: '關閉意見與建議詳情' });
+      const closeBox = await close.boundingBox();
+      expect(closeBox.width).toBeGreaterThanOrEqual(44);
+      expect(closeBox.height).toBeGreaterThanOrEqual(44);
+      expect(closeBox.x + closeBox.width).toBeLessThanOrEqual(width);
+      await close.press('Enter');
+      await expect(panel).toHaveCount(0);
+      await expect(selected).toBeFocused();
+    });
+
+    test(`an earlier reply leaves a newly opened report draft intact on ${model}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      const other = { ...normalBug, id: 102, title: '另一筆回報' };
+      const releaseReply = Promise.withResolvers();
+      const reads = [];
+      const writes = [];
+      await page.route('**/api/v1/bugs**', async route => {
+        const request = route.request();
+        const endpoint = new URL(request.url()).pathname;
+        if (request.method() !== 'GET') {
+          writes.push([endpoint, request.postDataJSON()]);
+          if (writes.length === 1) {
+            await releaseReply.promise;
+            if (width === 402) return route.fulfill({ status: 503, json: { message: '原回報的留言送出失敗' } });
+          }
+          return route.fulfill({ json: { id: 19 + writes.length, ...request.postDataJSON() } });
+        }
+        if (endpoint.endsWith('/101') || endpoint.endsWith('/102')) {
+          const selected = endpoint.endsWith('/101') ? normalBug : other;
+          reads.push(selected.id);
+          return route.fulfill({ json: { ...detail, ...selected } });
+        }
+        return route.fulfill({ json: { data: [normalBug, other], total: 2, current_page: 1, last_page: 1 } });
+      });
+      await page.goto('/bug-reports-pilot-mount.html');
+      const first = page.getByRole('button', { name: new RegExp(normalBug.title) });
+      await first.press('Enter');
+      const panel = page.locator('.detail-card');
+      const draft = panel.getByPlaceholder('輸入留言...');
+      await draft.fill('原回報的留言');
+      const replySent = page.waitForRequest(request => request.method() === 'POST');
+      await panel.getByRole('button', { name: '送出', exact: true }).click();
+      await replySent;
+      if (width === 390) {
+        await page.getByRole('button', { name: /^另一筆回報/ }).press('Enter');
+      } else {
+        await panel.getByRole('button', { name: '關閉意見與建議詳情' }).press('Enter');
+        await first.press('Enter');
+      }
+      await draft.fill('這段是重新開啟後的新草稿');
+      const replyResponse = page.waitForResponse(response => response.request().method() === 'POST');
+      releaseReply.resolve();
+      await (await replyResponse).finished();
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      await expect(draft).toHaveValue('這段是重新開啟後的新草稿');
+      await expect(panel.getByRole('alert')).toHaveCount(0);
+      await expect(panel.getByRole('heading', { name: width === 390 ? other.title : normalBug.title })).toBeVisible();
+      expect(reads).toEqual(width === 390 ? [101, 102] : [101, 101]);
+      expect(writes).toEqual([['/api/v1/bugs/101/comments', { body: '原回報的留言', is_internal_note: false }]]);
+      await panel.getByRole('button', { name: '送出', exact: true }).click();
+      await expect(draft).toHaveValue('');
+      expect(writes.at(-1)).toEqual([
+        `/api/v1/bugs/${width === 390 ? 102 : 101}/comments`,
+        { body: '這段是重新開啟後的新草稿', is_internal_note: false },
+      ]);
+    });
+
+    test(`a late fix confirmation stays with its original report on ${model}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await page.addInitScript(() => localStorage.setItem('alltrue_session', JSON.stringify({ user: { id: 42 } })));
+      const original = { ...normalBug, status: 'resolved', reporter_user_id: 42 };
+      const other = { ...normalBug, id: 102, title: '另一筆處理中的回報', reporter_user_id: 42 };
+      const releaseVerify = Promise.withResolvers();
+      await page.route('**/api/v1/bugs**', async route => {
+        const request = route.request();
+        const { pathname, searchParams } = new URL(request.url());
+        if (pathname === '/api/v1/bugs/101/reporter-verify') {
+          expect(request.method()).toBe('POST');
+          expect(searchParams.get('branch_id')).toBe('1');
+          expect(request.postDataJSON()).toEqual({ verdict: 'confirmed' });
+          await releaseVerify.promise;
+          return route.fulfill({ json: { new_status: 'closed' } });
+        }
+        if (pathname.endsWith('/101') || pathname.endsWith('/102')) {
+          return route.fulfill({ json: { ...detail, ...(pathname.endsWith('/101') ? original : other) } });
+        }
+        return route.fulfill({ json: { data: [original, other], total: 2, current_page: 1, last_page: 1 } });
+      });
+      await page.goto('/bug-reports-pilot-mount.html');
+      await page.getByRole('button', { name: new RegExp(original.title) }).press('Enter');
+      const panel = page.locator('.detail-card');
+      const sent = page.waitForRequest(request => request.method() === 'POST');
+      await panel.getByRole('button', { name: /確認已修好/ }).click();
+      await sent;
+      await page.getByRole('button', { name: /^另一筆處理中的回報/ }).press('Enter');
+      const status = panel.locator('.detail-grid').getByText('處理中', { exact: true });
+      await expect(status).toBeVisible();
+      const verified = page.waitForResponse(response => response.request().method() === 'POST');
+      releaseVerify.resolve();
+      await (await verified).finished();
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      await expect(status).toBeVisible();
+      await expect(panel.getByText('已確認問題修復。')).toHaveCount(0);
+    });
+
+    test(`report descriptions and the comment composer fit large text on ${model}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
+      const longText = '很長的參考連結\n' + 'CourseScheduleSourceIdentifier'.repeat(8);
+      await installMock(page, {
+        ...detail, reporter_name: '測試人員', description: longText,
+        comments: [{ ...detail.comments[0], body: longText }],
+      });
+      await page.goto(`/bug-reports-pilot-mount.html?mode=${width === 390 ? 'admin' : 'normal'}`);
+      await page.getByRole('button', { name: new RegExp(normalBug.title) }).press('Enter');
+      const panel = page.locator('.detail-card');
+      const draft = panel.getByRole('textbox', { name: '留言內容' });
+      const submit = panel.getByRole('button', { name: '送出', exact: true });
+      const reporter = panel.getByText('測試人員', { exact: true });
+      await expect(reporter).toHaveCSS('white-space', 'nowrap');
+      expect(await reporter.evaluate(name => name.scrollWidth - name.clientWidth)).toBeLessThanOrEqual(1);
+      await expect(panel.locator('.detail-description p')).toHaveCSS('font-size', '19px');
+      await expect(panel.locator('.comment-body')).toHaveCSS('font-size', '19px');
+      await expect(draft).toHaveCSS('font-size', '19px');
+      await expect(submit).toBeDisabled();
+      if (width === 390) await expect(panel.getByRole('checkbox', { name: /內部備註/ })).toBeVisible();
+      await draft.fill('尚未送出的留言草稿');
+      await expect(submit).toBeEnabled();
+      await page.setViewportSize({ width, height: 560 });
+      await submit.scrollIntoViewIfNeeded();
+      await expect(submit).toBeInViewport({ ratio: 1 });
+      for (const control of [draft, submit]) {
+        const box = await control.boundingBox();
+        expect(box.width).toBeGreaterThanOrEqual(44);
+        expect(box.height).toBeGreaterThanOrEqual(44);
+        expect(box.x).toBeGreaterThanOrEqual(0);
+        expect(box.x + box.width).toBeLessThanOrEqual(width);
+      }
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
+      const { violations } = await new AxeBuilder({ page }).include('.comment-form')
+        .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
+      expect(violations).toEqual([]);
+      await expect(draft).toHaveValue('尚未送出的留言草稿');
+    });
+
     test(`home-screen attachment preview returns to the same report on ${model}`, async ({ page, context }) => {
       await page.setViewportSize({ width, height });
       await page.addInitScript(() => Object.defineProperty(navigator, 'standalone', { value: true }));
@@ -424,7 +739,7 @@ test.describe('Bug reports clarity browser verification', () => {
     await expect(pendingFilter).toHaveAttribute('aria-pressed', 'true');
 
     await page.goto('/bug-reports-pilot-mount.html?mode=loading');
-    await expect(page.getByTestId('at-skeleton').first()).toBeVisible();
+    await expect(page.getByRole('status', { name: '正在載入意見與建議' })).toBeVisible();
     await expect(page.getByRole('heading', { name: '我的意見與建議', exact: true })).toBeVisible();
 
     await page.goto('/bug-reports-pilot-mount.html?mode=empty');
