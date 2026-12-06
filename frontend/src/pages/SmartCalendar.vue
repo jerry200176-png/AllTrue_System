@@ -2423,24 +2423,29 @@ const loadCourseEvalRecords = async (courseId) => {
   const request = ++latestEvalRecordsRequest;
   courseEvalRecords.value = [];
   evalRecordsStatus.value = 'loading';
-  let records;
+  let records = [];
+  let status = 'error';
   try {
     const token = await getToken();
     const resp = await trackedFetch(`/api/v1/learning-records?student_class_id=${courseId}&limit=100`, {
       headers: token ? { Authorization: `Bearer ${token}` } : {}
     });
-    if (!resp.ok) throw new Error('Failed to load course evaluations');
-    const json = await resp.json();
-    const rows = json?.data ?? json;
-    if (!Array.isArray(rows)) throw new Error('Invalid course evaluation response');
-    const today = ymdInTaipei();
-    records = rows.filter(record => record.session_date && record.session_date <= today);
+    if (resp.status === 401 || resp.status === 403) {
+      status = 'unavailable';
+    } else if (resp.ok) {
+      const json = await resp.json();
+      const rows = json?.data ?? json;
+      if (!Array.isArray(rows)) throw new Error('Invalid course evaluation response');
+      const today = ymdInTaipei();
+      records = rows.filter(record => record.session_date && record.session_date <= today);
+      status = 'ready';
+    }
   } catch {
-    records = null;
+    // A network or parse failure keeps the retryable error state.
   }
   if (request !== latestEvalRecordsRequest) return;
-  courseEvalRecords.value = records ?? [];
-  evalRecordsStatus.value = records ? 'ready' : 'error';
+  courseEvalRecords.value = records;
+  evalRecordsStatus.value = status;
 };
 
 const submitModal = async () => {

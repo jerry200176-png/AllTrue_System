@@ -6,7 +6,7 @@ updates:
       - teacher
     importance: digest
     title: 單堂詳情可重試載入評量
-    summary: 評量紀錄載入失敗時，課表的單堂詳情會顯示錯誤提示，並提供「重新載入評量」按鈕。
+    summary: 評量紀錄暫時載入失敗時，課表的單堂詳情會提示錯誤，並提供「重新載入評量」按鈕。
     items:
       - category: fixed
         text: 可以在原視窗重試，成功查詢且沒有紀錄時才顯示「尚無評量紀錄」。

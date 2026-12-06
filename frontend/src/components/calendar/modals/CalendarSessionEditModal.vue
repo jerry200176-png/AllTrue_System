@@ -229,6 +229,9 @@
             重新載入評量
           </Button>
         </div>
+        <p v-else-if="session.evalStatus === 'unavailable'" class="tw:m-0 tw:p-2 tw:text-tpl-body" role="alert">
+          評量紀錄無法查看，請確認登入狀態與存取權限。
+        </p>
         <div v-else-if="session.evalRecords.length > 0" class="eval-summary-box">
           <div class="eval-summary-title">評量表紀錄（今日前已上課程）</div>
           <table class="eval-summary-table">

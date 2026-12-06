@@ -90,6 +90,29 @@ test.describe('evaluation records in the calendar session sheet', () => {
     });
   }
 
+  test('explains access failures without offering an ineffective retry', async ({ page }) => {
+    await page.setViewportSize({ width: 402, height: 874 });
+    await installCalendarMocks(page);
+    let status = 401;
+    await page.route(/\/api\/v1\/learning-records\?student_class_id=101&limit=100$/, route => route.fulfill({
+      status,
+      json: { message: '合成評量存取失敗' },
+    }));
+    await page.goto('/pilot-mount.html?page=calendar&role=teacher');
+    const card = page.locator('.course-block').filter({ hasText: '王小明' }).first();
+    const sheet = page.locator('.session-edit-modal');
+    const evaluation = sheet.getByRole('region', { name: '評量紀錄' });
+    for (const responseStatus of [401, 403]) {
+      status = responseStatus;
+      await card.tap();
+      await expect(evaluation.getByRole('alert')).toHaveText('評量紀錄無法查看，請確認登入狀態與存取權限。');
+      await expect(evaluation.getByRole('button', { name: '重新載入評量' })).toHaveCount(0);
+      await expect(evaluation.getByText('（尚無評量紀錄）', { exact: true })).toHaveCount(0);
+      await sheet.getByRole('button', { name: '關閉單堂檢視', exact: true }).tap();
+      await expect(sheet).toHaveCount(0);
+    }
+  });
+
   test('keeps the selected course records when another course finishes loading late', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await installCalendarMocks(page);
