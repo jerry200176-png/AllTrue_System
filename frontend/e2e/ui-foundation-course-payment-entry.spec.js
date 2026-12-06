@@ -700,6 +700,50 @@ for (const width of [375, 1280]) {
 }
 }
 
+for (const [width, height] of [[390, 844], [402, 874], [1280, 900]]) {
+  test(`in-app 645 shows a shared monthly bill once without hiding another pending course @${width}`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
+    const { writes } = await installCourseLinkMocks(page);
+    const monthly = (id, subject, charge) => ({
+      ...course(id, 7201, '合成帳務學生', 'unpaid'),
+      subject, subject_name: subject, Charge: charge, payment_type: 'monthly', ScheduleMode: 'date',
+      StartDate: '2026-11-01', EndDate: '2026-11-30',
+      monthly_payment: { billing_period: '2026-11', payment_status: 'unpaid' },
+    });
+    const data = [monthly(7101, '數學', 4800), monthly(7102, '英文', 0), monthly(7103, '國文', 0)];
+    const invoice = { id: 8001, student_class_id: 7101, billing_period: '2026-11', status: 'unpaid',
+      total_amount: 4800, outstanding_amount: 4800, covered_student_class_ids: [7101, 7102] };
+    await page.route('**/api/v1/**', route => {
+      const { pathname } = new URL(route.request().url());
+      if (route.request().method() !== 'GET') return route.fallback();
+      if (pathname === '/api/v1/student-classes') return route.fulfill({ json: { data, total: data.length, current_page: 1, last_page: 1 } });
+      if (pathname === '/api/v1/accounting/ledger') return route.fulfill({ json: { invoices: [invoice] } });
+      if (pathname.endsWith('/invoices')) return route.fulfill({ json: { invoices: pathname.includes('/7101/') ? [invoice] : [] } });
+      return route.fallback();
+    });
+    await page.goto('/app-pilot-mount.html?app_page=course-mgmt&branch_id=1');
+    await page.getByRole('tab', { name: '帳務資料', exact: true }).first().click();
+    const rows = page.locator('.student-billing-table tbody tr');
+    await expect(rows).toHaveCount(3);
+    const rowFor = (code) => rows.filter({ has: page.getByText(`課程 ${code}`, { exact: true }) });
+    const anchor = rowFor('007101');
+    const covered = rowFor('007102');
+    const separate = rowFor('007103');
+    await expect(anchor.getByTestId('billing-amount')).toHaveText('應繳 $4,800');
+    await expect(anchor.getByRole('button', { name: '登記收款', exact: true })).toBeVisible();
+    await expect(covered.getByTestId('billing-amount')).toHaveText('已併入共用帳單');
+    await expect(covered.getByTestId('billing-package-follower')).toContainText('數學');
+    await expect(covered.getByRole('button', { name: '登記收款', exact: true })).toHaveCount(0);
+    await expect(covered.getByTestId('billing-payment-slip-action')).toHaveCount(0);
+    await expect(covered.locator('.action-menu-trigger')).toHaveCount(0);
+    await expect(separate.getByTestId('billing-amount').first()).toHaveText('應繳：待開單');
+    await expect(separate.getByRole('button', { name: '登記收款', exact: true })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+    expect(writes).toEqual([]);
+  });
+}
+
 test('616 ledger opens in front of the course and returns to its billing tab', async ({ page }) => {
   const { writes } = await installCourseLinkMocks(page);
   await page.goto('/app-pilot-mount.html?app_page=course-mgmt&branch_id=1&student_id=7201&course_id=7101');

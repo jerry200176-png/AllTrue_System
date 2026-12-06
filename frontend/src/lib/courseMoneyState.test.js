@@ -287,6 +287,26 @@ console.log('courseMoneyState passed');
   assert.equal(M.sharedPackageBillingLead({ id: 9 }, [m(1), m(2)]), null);
 }
 
+// in-app #645: only canonical coverage of the selected month can suppress a separate payment action.
+{
+  const anchor = { id: 1, payment_type: 'monthly' };
+  const course = { id: 2, payment_type: 'monthly', Charge: 0, monthly_payment: { billing_period: '2026-11' } };
+  const row = { course, invoicesKnown: true, invoices: [], reportsKnown: true, reports: [] };
+  const shared = { status: 'unpaid', student_class_id: 1, billing_period: '2026-11', covered_student_class_ids: [1, '2'] };
+  const rows = [{ course: anchor }, row];
+  assert.equal(M.sharedMonthlyBillingLead(row, rows, [shared]), anchor);
+  assert.equal(M.sharedMonthlyBillingLead(row, rows, [{ ...shared, status: 'paid' }]), anchor);
+  assert.equal(M.sharedMonthlyBillingLead(row, rows, [{ ...shared, billing_period: '2026-10' }]), null);
+  assert.equal(M.sharedMonthlyBillingLead(row, rows, [{ ...shared, covered_student_class_ids: [1, 3] }]), null);
+  assert.equal(M.sharedMonthlyBillingLead(row, rows, [{ ...shared, status: 'void' }]), null);
+  assert.equal(M.sharedMonthlyBillingLead(row, [row], [shared]), null);
+  assert.equal(M.sharedMonthlyBillingLead(row, rows, [shared, shared]), null);
+  assert.equal(M.sharedMonthlyBillingLead({ ...row, invoicesKnown: false }, rows, [shared]), null);
+  assert.equal(M.sharedMonthlyBillingLead({ ...row, reportsKnown: false }, rows, [shared]), null);
+  assert.equal(M.sharedMonthlyBillingLead({ ...row, invoices: [{ status: 'unpaid' }] }, rows, [shared]), null);
+  assert.equal(M.sharedMonthlyBillingLead({ ...row, reports: [{ status: 'pending' }] }, rows, [shared]), null);
+}
+
 // in-app #469: every 需核對 reason has a next step, and the two buttons map to the reasons they fix.
 {
   for (const code of Object.keys(M.REVIEW_REASON_LABELS)) assert.ok(M.REVIEW_REASON_FIX[code]?.text, `no next step for ${code}`);

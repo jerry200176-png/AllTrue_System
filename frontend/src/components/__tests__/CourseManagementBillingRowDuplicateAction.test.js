@@ -32,7 +32,7 @@ describe('課程帳務列 · 不重複顯示「在這裡看帳務」 (#3982)', (
   });
 
   it('the stacked (under 1024px) row decides its primary action with the same predicate and moves the rest into the 更多 menu', () => {
-    expect(source).toContain('const billingPrimaryIsNext = (row, group) => !billingPackageLead(row, group) && showsBillingRowNextAction(row.course);');
+    expect(source).toContain('const billingPrimaryIsNext = (row, group) => !billingLeadCourse(row, group) && showsBillingRowNextAction(row.course);');
     expect(source).toMatch(/const billingMenuGroups = [\s\S]*?id: 'payment-slip'[\s\S]*?if \(billingPrimaryIsNext\(row, group\)\) items\.push\(\{ id: 'ledger'/);
   });
 

@@ -364,6 +364,31 @@ const PAYMENT_BADGE_TONES = {
 export const coursePaymentStatusTone = (course, options) =>
   isPartialCoursePayment(course, options) ? 'warning' : (PAYMENT_BADGE_TONES[coursePaymentBadge(course, options).tone] || 'warning');
 
+// A combined bill belongs to its anchor and the courses identified by its ledger lines (#3912).
+export const invoiceCoversCourse = (invoice, courseId) => {
+  const covered = Array.isArray(invoice?.covered_student_class_ids) && invoice.covered_student_class_ids.length
+    ? invoice.covered_student_class_ids : [invoice?.student_class_id];
+  return covered.some(id => Number(id) === Number(courseId));
+};
+
+export function sharedMonthlyBillingLead(row, rows, ledgerInvoices) {
+  const course = row.course;
+  const courseId = Number(course?.id);
+  const period = course?.monthly_payment?.billing_period;
+  if (!(courseId > 0) || !isMonthlyPaymentType(course) || !/^\d{4}-(0[1-9]|1[0-2])$/.test(period || '')) return null;
+  if (!row.invoicesKnown || !row.reportsKnown || row.invoices.some(invoice => invoice?.status !== 'void')
+    || row.reports.some(report => report?.status === 'pending')) return null;
+
+  // Only the ledger establishes coverage. An estimate of zero, a matching subject, or a prior month's bill cannot do that.
+  const shared = ledgerInvoices.filter(invoice => invoice?.status !== 'void' && invoice?.billing_period === period
+    && Number(invoice?.student_class_id) > 0 && Number(invoice.student_class_id) !== courseId
+    && invoiceCoversCourse(invoice, courseId));
+  if (shared.length !== 1) return null;
+
+  return rows.find(({ course: lead }) => Number(lead?.id) === Number(shared[0].student_class_id)
+    && lead.class_type !== 'tutoring')?.course ?? null;
+}
+
 /**
  * in-app #442: members of one count-mode shared package are ONE payment obligation (PaymentReportController: one report
  * covers every member; the ledger gives the package a single lead card). Returns the member course whose billing row
