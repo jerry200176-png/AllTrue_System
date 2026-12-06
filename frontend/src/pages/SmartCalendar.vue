@@ -486,6 +486,7 @@
       @goto-attendance="goToAttendanceFromSession"
       @all-lessons="openAllLessonsInCourseMgmt"
       @goto-learning="goToLearningFromSession"
+      @retry-evaluations="loadCourseEvalRecords(editingCourseId)"
       @history="showModal = false; historyOpen = true"
     />
     <SessionHistorySheet v-model:open="historyOpen" :session-id="historySessionId" />
@@ -828,7 +829,8 @@ const editingActionDate = ref('');
 const editingException = ref(null); // When editing a rescheduled/extra schedule, holds the exception object
 const conflictWarning = ref('');
 const courseEvalRecords = ref([]);
-const evalRecordsLoading = ref(false);
+const evalRecordsStatus = ref('idle');
+let latestEvalRecordsRequest = 0;
 
 // Drag-to-reschedule state
 const draggingCourse = ref(null); // { course, originalDate }
@@ -2414,26 +2416,31 @@ const onCourseClick = (course, fullDateStr) => {
   syncRatePer2hFromModel();
   showModal.value = true;
   void loadSessionRecovery(clickedSession?.id);
-  // Load evaluation records for this course
-  loadCourseEvalRecords(baseId);
+  void loadCourseEvalRecords(baseId);
 };
 
 const loadCourseEvalRecords = async (courseId) => {
+  const request = ++latestEvalRecordsRequest;
   courseEvalRecords.value = [];
-  evalRecordsLoading.value = true;
+  evalRecordsStatus.value = 'loading';
+  let records;
   try {
     const token = await getToken();
     const resp = await trackedFetch(`/api/v1/learning-records?student_class_id=${courseId}&limit=100`, {
       headers: token ? { Authorization: `Bearer ${token}` } : {}
     });
+    if (!resp.ok) throw new Error('Failed to load course evaluations');
     const json = await resp.json();
-    const items = (json.data || json || []).filter(r => r.session_date && r.session_date <= ymdInTaipei());
-    courseEvalRecords.value = items;
-  } catch (e) {
-    courseEvalRecords.value = [];
-  } finally {
-    evalRecordsLoading.value = false;
+    const rows = json?.data ?? json;
+    if (!Array.isArray(rows)) throw new Error('Invalid course evaluation response');
+    const today = ymdInTaipei();
+    records = rows.filter(record => record.session_date && record.session_date <= today);
+  } catch {
+    records = null;
   }
+  if (request !== latestEvalRecordsRequest) return;
+  courseEvalRecords.value = records ?? [];
+  evalRecordsStatus.value = records ? 'ready' : 'error';
 };
 
 const submitModal = async () => {
@@ -2637,7 +2644,7 @@ const sessionEditSession = computed(() => {
     editingException: !!editingException.value,
     editingExceptionIsExtra: editingExceptionIsExtra.value,
     evalRecords: courseEvalRecords.value,
-    evalLoading: evalRecordsLoading.value,
+    evalStatus: evalRecordsStatus.value,
     roomName,
     branchName,
     rollCallStatus: currentRollCall.value,
