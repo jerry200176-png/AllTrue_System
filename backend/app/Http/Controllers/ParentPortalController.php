@@ -877,6 +877,7 @@ class ParentPortalController extends Controller
                         'free' => ['free', '免費（不適用）'],
                         'partial' => ['partial', '部分繳'],
                         'review_required' => ['review_required', '帳務確認中'],
+                        'estimate' => ['estimate', '預估學費'], // Founder 2026-12-06: shown, not owed
                         default => $cardStatus,
                     };
                 }
@@ -996,7 +997,7 @@ class ParentPortalController extends Controller
                     return false;
                 }
 
-                $paid = $this->isClassPaid($c, $courseStatuses);
+                $paid = $this->isClassPaid($c, $courseStatuses) || $this->courseState($c, $courseStatuses) === 'estimate'; // an estimate bill asks for no payment
                 $stopped = (bool) $c->Stop;
 
                 // Parent portal reminders are payment actions, not director renewal alerts.
@@ -2067,7 +2068,8 @@ class ParentPortalController extends Controller
                 'period' => $course->StartDate ? substr($course->StartDate, 0, 7) : null,
                 'charge' => $charge,
                 'paid' => min($paid, $charge),
-                'status' => ContractMoneyState::parentRecordStatus(ContractMoneyState::isWaived($course), $paid, $charge),
+                'status' => ($billed['status'] ?? null) === 'estimate' ? 'estimate'
+                    : ContractMoneyState::parentRecordStatus(ContractMoneyState::isWaived($course), $paid, $charge),
             ];
         })->values();
 

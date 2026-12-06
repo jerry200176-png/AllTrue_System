@@ -158,7 +158,7 @@ class FinanceController extends Controller
                 ->courseStatusesByStudentClassIds($chunk->pluck('ID')->all(), $chunk);
             foreach ($chunk as $c) {
                 $status = $statuses[(int) $c->ID]['status'] ?? null;
-                $unpaid = $status !== null && !in_array($status, ['paid', 'free'], true) && $c->closed_reason !== 'waived';
+                $unpaid = $status !== null && !in_array($status, ['paid', 'free', 'estimate'], true) && $c->closed_reason !== 'waived';
                 if ($unpaid || ($c->RemainingSessions !== null && (int) $c->RemainingSessions <= 2)) {
                     $statusByClass[(int) $c->ID] = $status;
                     $rows->push($c);

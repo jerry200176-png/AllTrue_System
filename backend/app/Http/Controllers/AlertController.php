@@ -192,7 +192,8 @@ class AlertController extends Controller
         $courseStatuses = $this->payableResolver->courseStatusesByStudentClassIds($allClassIds, $allResults);
         // #3203: courses the resolver calls `free` (tutoring or zero-fee, e.g. a 0-total trial) owe nothing,
         // so they never appear as unpaid — the same rule the SQL above already applies to tutoring.
-        $freeIds = collect($courseStatuses)->filter(fn ($s) => ($s['status'] ?? null) === 'free')->keys()->map(fn ($k) => (int) $k)->all();
+        // Founder 2026-12-06: a course whose bills are all 預估 owes nothing yet and is not "unbilled" either, so no row, no reminder.
+        $freeIds = collect($courseStatuses)->filter(fn ($s) => in_array($s['status'] ?? null, ['free', 'estimate'], true))->keys()->map(fn ($k) => (int) $k)->all();
         if ($freeIds !== []) {
             $notFree = fn ($c) => !in_array((int) $c->ID, $freeIds, true);
             $countResults = $countResults->filter($notFree)->values();
@@ -949,6 +950,10 @@ class AlertController extends Controller
         }
         if ($settlement === 'free') {
             return response()->json(['message' => '這門課是免費課程，不需要繳費單'], 422);
+        }
+        // Founder 2026-12-06: no payment slip for an estimate bill; the formal one is issued after the month's lessons are counted.
+        if ($settlement === 'estimate') {
+            return response()->json(['message' => '這是預估學費，月底依實際上課結算後才會開繳費單', 'code' => 'estimate_bill_not_collectible'], 422);
         }
         // Founder 2026-10-14: a count-mode contract whose Charge is empty ("not filled in") is never priced from Rate on a slip
         // a parent can download; the queue row keeps its estimate until a director fills in the Charge.

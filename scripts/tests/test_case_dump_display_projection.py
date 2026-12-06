@@ -40,6 +40,7 @@ class SyntheticModel {
 class StudentClass extends SyntheticModel {}
 class StudentClassPricingAmendment extends SyntheticModel {}
 class Invoice extends SyntheticModel {
+    public const STATUS_ESTIMATE = 'estimate'; // #6002: mirrors App\\Models\\Invoice
     // #4650: same rule as App\Models\Invoice::isFullDiscount(); the probe hydrates no zero_amount_reason.
     public function isFullDiscount(): bool { return (string) $this->getAttribute('zero_amount_reason') === 'full_discount'; }
     public function freeGiftHolds($course): bool { throw new \RuntimeException('unexpected freeGiftHolds'); }

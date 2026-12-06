@@ -87,6 +87,7 @@ final class MonthlyContractCorrectionService
         $moveInvoiceIds = [];
         foreach ($graph['invoices'] as $invoice) {
             if ($invoice['Status'] === 'void') continue;
+            $this->require($invoice['Status'] !== 'estimate', '這門課有預估學費帳單，月底結算成正式繳費單後才能更正'); // Founder 2026-12-06
             $this->require((int) $invoice['StudentID'] === (int) $source->getAttribute('StudentID'), '帳單學生歸屬不符，須先核對');
             $invoiceId = (int) $invoice['id'];
             $payments = array_values(array_filter($graph['payments'], fn ($p) => (int) $p['InvoiceID'] === $invoiceId));
