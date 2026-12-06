@@ -1263,6 +1263,9 @@ function openEntry(course, mode = 'record') {
   const oldest = oldestOpenInvoice(course.id);
   // in-app #432: no open bill on a monthly contract → the month and amount the server will check (collection_period).
   const collect = oldest ? null : course.collection_period;
+  // in-app #623: an unbilled count contract owes its fee (Founder Q3, #4582); show it as the estimate instead of a bare 還沒開帳單.
+  // Same test as 登記這筆 (isUnbilledCountOwingFee): package, stopped, 金額待確認 or server-blocked contracts get none.
+  const countFee = !oldest && !collect && mode === 'record' && isUnbilledCountOwingFee(course) ? Number(course.charge) : null;
   entryRow.value = {
     id: course.id,
     charge: mode === 'legacy-backfill' ? (course.current_contract_charge ?? course.charge) : course.charge,
@@ -1273,7 +1276,7 @@ function openEntry(course, mode = 'record') {
     billing_period: oldest ? oldest.billing_period : collect?.billing_period,
     billing_period_start: oldest?.period_start || undefined,
     billing_period_end: oldest?.period_end || undefined,
-    ...(collect ? { estimated_amount: Number(collect.amount) } : {}),
+    ...(collect ? { estimated_amount: Number(collect.amount) } : countFee != null ? { estimated_amount: countFee } : {}),
     payable_status: oldest ? 'invoiced' : 'unbilled',
     payable_amount: oldest ? Number(oldest.outstanding_amount) : null,
     payable_outstanding: oldest ? Number(oldest.outstanding_amount) : null,
@@ -1390,14 +1393,18 @@ async function runInitialAction(draftsReady) {
   // Say why the form did not open (the same conditions the card uses), instead of falling back silently.
   initialActionNote.value = recordBlockedReason(course);
 }
-function canRecordUnbilledCountCourse(course, id) {
-  const ledger = payload.value;
-  return canManageInvoices() && Number(ledger?.scope?.student_class_id) === id
-    && course.schedule_mode === 'count' && !course.in_package && !course.package_id
+/** An open, unbilled count contract that owes its fee (no live bill, not stopped / paid / 金額待確認 / server-blocked, not a package member). */
+function isUnbilledCountOwingFee(course) {
+  const id = Number(course.id);
+  return course.schedule_mode === 'count' && !course.in_package && !course.package_id
     && !course.stop && !course.paid && !course.amount_pending_confirmation
     && Number(course.charge) > 0
     && !course.record_block // the server would refuse this record (RecordGate)
-    && !ledger.invoices?.some((inv) => inv.status !== 'void' && invoiceCoversCourse(inv, id))
+    && !payload.value?.invoices?.some((inv) => inv.status !== 'void' && invoiceCoversCourse(inv, id));
+}
+function canRecordUnbilledCountCourse(course, id) {
+  return canManageInvoices() && Number(payload.value?.scope?.student_class_id) === id
+    && isUnbilledCountOwingFee(course)
     && allocContracts.value.some((c) => Number(c.id) === id);
 }
 function recordBlockedReason(c) {
