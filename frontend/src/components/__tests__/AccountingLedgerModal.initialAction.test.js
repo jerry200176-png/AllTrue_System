@@ -408,6 +408,21 @@ describe('學生帳務 · 月結依月份收款 (in-app #432)', () => {
     w.unmount();
   });
 
+  it('in-app #623: an unbilled count contract shows its fee as the estimate; a package member does not', async () => {
+    const w = mountLedger({ courses: [course(11, { schedule_mode: 'count', charge: 9600 })], props: { initialAction: 'record' } });
+    await flushPromises();
+    expect(w.findComponent(EntryStub).props('row')).toMatchObject({ id: 11, payable_status: 'unbilled', estimated_amount: 9600 });
+    w.unmount();
+    for (const extra of [{ package_id: 3 }, { amount_pending_confirmation: true }, { stop: true }, { record_block: { message: 'x' } }]) {
+      const other = mountLedger({ courses: [course(11, { schedule_mode: 'count', charge: 9600, ...extra })], props: { initialAction: 'record' } });
+      await flushPromises();
+      const entry = other.findComponent(EntryStub);
+      expect(entry.exists(), JSON.stringify(extra)).toBe(true);
+      expect(entry.props('row')?.estimated_amount, JSON.stringify(extra)).toBeUndefined();
+      other.unmount();
+    }
+  });
+
   it('an open bill still wins: its own period, no estimate', async () => {
     const monthly = course(11, { schedule_mode: 'date', collection_period: { billing_period: '2026-08', amount: 1650 } });
     const w = mountLedger({ courses: [monthly], invoices: [{ ...inv(1, 11), billing_period: '2026-09' }], props: { initialAction: 'record' } });
