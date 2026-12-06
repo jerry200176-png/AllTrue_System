@@ -17,7 +17,7 @@ use Tests\TestCase;
  * Tests for the Chat Enhancement (PRD: 內部聊天強化與 Bug 修正).
  *
  * Covers:
- *  - FR-001: AttachAuthUser teacher_branches fallback
+ *  - FR-001: campus access from UserCampus only (teacher_branches never grants it, #4425)
  *  - FR-003: read_count in message response
  *  - FR-004: typing endpoint – member validation
  */
@@ -25,53 +25,22 @@ class ChatEnhancementTest extends TestCase
 {
     use RefreshDatabase;
 
-    // ── FR-001: AttachAuthUser teacher_branches fallback ────────────
+    // ── FR-001: campus access comes only from UserCampus ────────────
 
     /**
-     * A teacher whose campus is only in teacher_branches (not UserCampus)
-     * must be able to call campus-protected chat endpoints without a 403.
-     *
-     * This validates FR-001: AttachAuthUser falls back to teacher_branches
-     * so the teacher passes the require_campus middleware.
+     * Founder decision 2026-11-01 (#4425, option A): UserCampus is the single source of campus access;
+     * teacher_branches is only a mirror and never grants it. A teacher linked only through teacher_branches
+     * is therefore rejected by require_campus on chat endpoints.
      */
-    public function test_teacher_with_only_teacher_branches_can_access_chat(): void
+    public function test_teacher_with_only_teacher_branches_is_rejected_from_chat(): void
     {
-        // FR-001 (teacher_branches → self-auth campus) is NOT implemented: the resolver reads only UserCampus
-        // (StaffCapabilityAuthorizer::legacyCampusIds), so such a teacher gets 403 from require_campus. Tracked in
-        // issue #4425; implementing it needs the production teacher_branches contents reviewed first. Skipped with a
-        // reason (was silently skipped when the table was absent) so the test-only fixture does not turn it red.
-        $this->markTestSkipped('teacher_branches self-auth fallback unimplemented; see #4425');
-
         [$token] = $this->makeTeacherWithBranchOnly(1, 'tb-teacher@test.com');
+        $headers = ['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'];
 
-        // GET /api/v1/chat/threads requires 'require_campus' middleware
-        $res = $this->withHeaders([
-            'Authorization' => "Bearer {$token}",
-            'Accept'        => 'application/json',
-        ])->getJson('/api/v1/chat/threads?branch_id=1');
-
-        $res->assertOk();
-    }
-
-    /**
-     * A teacher whose campus is only in teacher_branches passes require_campus.
-     * Verify the middleware correctly sets auth_has_campus = true.
-     */
-    public function test_teacher_with_only_teacher_branches_has_campus_set(): void
-    {
-        // See #4425: teacher_branches does not grant a self-auth campus; this FR-001 assertion is unimplemented.
-        $this->markTestSkipped('teacher_branches self-auth fallback unimplemented; see #4425');
-
-        [$token, $teacher] = $this->makeTeacherWithBranchOnly(1, 'tb-check@test.com');
-
-        // Unread count endpoint uses require_campus via chat route middleware
-        $res = $this->withHeaders([
-            'Authorization' => "Bearer {$token}",
-            'Accept'        => 'application/json',
-        ])->getJson('/api/v1/chat/unread-count');
-
-        // Should not be 403 (require_campus rejection)
-        $this->assertNotEquals(403, $res->status(), 'Teacher with teacher_branches should pass require_campus');
+        foreach (['/api/v1/chat/threads?branch_id=1', '/api/v1/chat/unread-count'] as $url) {
+            $this->withHeaders($headers)->getJson($url)->assertForbidden()
+                ->assertJsonPath('message', 'No campus assigned. Contact administrator.');
+        }
     }
 
     /**
