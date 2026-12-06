@@ -326,4 +326,58 @@ class SchoolMergeApiTest extends TestCase
         $this->assertSame('甲測國中', $s3->fresh()->SchoolName);
         $this->assertSame('丁測國中', $s4->fresh()->SchoolName);
     }
+
+    /** #5096: merging into a catalogued alias stores the display name on periods, and a later date edit still undoes cleanly. */
+    public function test_undo_restores_period_after_catalogued_alias_merge_and_later_period_edit(): void
+    {
+        $a = (int) CampusFactory::new()->create()->id;
+        $dir = $this->staff('A', $a);
+        $s = $this->student($a, '甲測國中');
+        $p = $this->period($a, '甲測國中', 1);
+
+        $id = $this->as($dir)->postJson('/api/v1/school-merge', [
+            'campus_id' => $a, 'canonical' => '大安國中', 'variants' => ['甲測國中'],
+        ])->assertCreated()
+            ->assertJsonPath('data.students_updated', 1)
+            ->assertJsonPath('data.periods_renamed', 1)
+            ->json('data.request_id');
+
+        $this->assertSame('大安國中', $s->fresh()->SchoolName);
+        $this->assertSame('臺北市立大安國民中學', $p->fresh()->school_name);
+
+        // Editing exam dates normalizes school_name via SchoolNameGrouper::display(); undo must still restore the period.
+        $this->as($dir)->patchJson("/api/v1/exam-periods/{$p->id}", [
+            'start_date' => '2026-10-21', 'end_date' => '2026-10-23',
+        ])->assertOk();
+        $this->assertSame('臺北市立大安國民中學', $p->fresh()->school_name);
+
+        $this->as($dir)->postJson("/api/v1/school-merge/$id/undo", ['campus_id' => $a])
+            ->assertOk()
+            ->assertJsonPath('data.students_restored', 1)
+            ->assertJsonPath('data.periods_restored', 1);
+        $this->assertSame('甲測國中', $s->fresh()->SchoolName);
+        $this->assertSame('甲測國中', $p->fresh()->school_name);
+    }
+
+    /** #5096: pre-fix historical merge records that stored raw alias names on periods also restore after normalization. */
+    public function test_undo_restores_legacy_raw_canonical_period_that_was_later_normalized(): void
+    {
+        $a = (int) CampusFactory::new()->create()->id;
+        $dir = $this->staff('A', $a);
+        $s = $this->student($a, '甲測國中');
+        $p = $this->period($a, '甲測國中', 1);
+
+        $id = $this->as($dir)->postJson('/api/v1/school-merge', [
+            'campus_id' => $a, 'canonical' => '大安國中', 'variants' => ['甲測國中'],
+        ])->assertCreated()->json('data.request_id');
+
+        // Simulate a period still carrying the pre-fix raw alias spelling on disk.
+        DB::table('school_exam_periods')->where('id', $p->id)->update(['school_name' => '大安國中']);
+
+        $this->as($dir)->postJson("/api/v1/school-merge/$id/undo", ['campus_id' => $a])
+            ->assertOk()
+            ->assertJsonPath('data.students_restored', 1)
+            ->assertJsonPath('data.periods_restored', 1);
+        $this->assertSame('甲測國中', $p->fresh()->school_name);
+    }
 }
