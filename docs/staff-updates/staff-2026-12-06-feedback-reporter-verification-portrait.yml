@@ -1,0 +1,15 @@
+updates:
+  - id: staff-2026-12-06-feedback-reporter-verification-portrait
+    published_at: "2026-12-06"
+    audiences:
+      - director
+      - teacher
+      - super_admin
+    importance: digest
+    title: 手機直向可確認回報修復結果
+    summary: 查看已解決的回報時，可在手機直向選擇確認結果。
+    items:
+      - category: improved
+        text: 「問題仍存在」與「確認已修好」分行顯示，並跟隨使用者字級。
+    source_refs:
+      - "changelog:2026-12-06:feedback-reporter-verification-portrait"
