@@ -65,6 +65,7 @@
     <!-- Add / rename. Enter and the save button both submit the form, so they share one pending guard (#4488). -->
     <FormDialog
       :open="showModal"
+      class="tw:[&_[data-slot=dialog-footer]_button]:text-tpl-body"
       :title="editingId ? '科目更名' : '新增科目'"
       description="最多 16 個字。"
       size="sm"
@@ -88,7 +89,11 @@
       :loading="deleting"
       @update:open="onDeleteOpenChange"
       @confirm="onDeleteConfirm"
-    />
+    >
+      <Alert v-if="deleteError" tone="danger">
+        <p class="tw:text-tpl-caption tw:[overflow-wrap:anywhere]">{{ deleteError }}</p>
+      </Alert>
+    </ConfirmDialog>
   </PageShell>
 </template>
 
@@ -103,6 +108,7 @@ import { Label } from '@/components/ui/label';
 import { PageHeader, PageShell, SectionCard, control, dataTable } from '@/components/ui/page';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { humanizeApiErrorMessage } from '../lib/humanizeApiErrorMessage';
 import { fetchSubjectOptions, createSubject, updateSubject, deleteSubject } from '../lib/subjectsApi';
 
 const props = defineProps({
@@ -122,6 +128,7 @@ const formName = ref('');
 const formError = ref('');
 const deletingSubject = ref(null);
 const deleteOpen = ref(false);
+const deleteError = ref('');
 const saving = ref(false);
 const deleting = ref(false);
 
@@ -189,6 +196,7 @@ async function onSubmit() {
 
 function confirmDelete(s) {
   if (!s.campus_id && !isSuperAdmin.value) return;
+  deleteError.value = '';
   deletingSubject.value = s;
   deleteOpen.value = true;
 }
@@ -205,6 +213,7 @@ async function onDeleteOpenChange(open) {
 // A failed delete keeps the dialog open (as before) so the director can retry or cancel.
 async function onDeleteConfirm() {
   if (deleting.value || !deletingSubject.value) return;
+  deleteError.value = '';
   deleting.value = true;
   try { await doDelete(); } finally { deleting.value = false; }
 }
@@ -218,7 +227,7 @@ async function doDelete() {
     await load();
     return true;
   } catch (e) {
-    alert(e.message || '刪除失敗');
+    deleteError.value = humanizeApiErrorMessage(e.message, '刪除失敗，請再試一次。');
     return false;
   }
 }

@@ -226,8 +226,18 @@ describe('SubjectSettingsPage on the template', () => {
     await tick();
     q('[data-testid="confirm-dialog-confirm"]').click();
     await tick();
-    expect(alertSpy).toHaveBeenCalledWith('仍有課程使用');
+    expect(q('[role=alertdialog] [role="alert"]').textContent).toContain('仍有課程使用');
     expect(q('[role=alertdialog]')).not.toBeNull();
+    expect(q('[data-testid="confirm-dialog-message"]').textContent).toContain('分校數學');
+    expect(fetchSubjectOptions).toHaveBeenCalledTimes(1);
+    expect(alertSpy).not.toHaveBeenCalled();
+
+    deleteSubject.mockResolvedValueOnce({});
+    q('[data-testid="confirm-dialog-confirm"]').click();
+    await tick();
+    expect(deleteSubject.mock.calls).toEqual([[2], [2]]);
+    expect(q('[role=alertdialog]')).toBeNull();
+    expect(fetchSubjectOptions).toHaveBeenCalledTimes(2);
     alertSpy.mockRestore();
   });
 

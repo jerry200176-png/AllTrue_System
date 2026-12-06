@@ -46,9 +46,10 @@
                 <TableCell :class="dataTable.cell">
                   <div class="tw:flex tw:flex-nowrap tw:items-center tw:gap-2">
                     <Button variant="outline" :class="control.row" :aria-label="`編輯教室：${r.name}`" @click="openEdit(r)">編輯</Button>
-                    <Button variant="outline" :class="control.row" :aria-label="`${toggleLabel(r)}教室：${r.name}`" @click="toggleActive(r)">{{ toggleLabel(r) }}</Button>
+                    <Button variant="outline" :class="control.row" :aria-label="`${toggleLabel(r)}教室：${r.name}`" :disabled="pendingToggles.has(r.id)" @click="toggleActive(r)">{{ toggleLabel(r) }}</Button>
                     <Button variant="outline" :class="[control.row, dangerButton]" :aria-label="`刪除教室：${r.name}`" @click="confirmDelete(r)">刪除</Button>
                   </div>
+                  <p v-if="toggleErrors.has(r.id)" role="alert" :class="rowError">{{ toggleErrors.get(r.id) }}</p>
                 </TableCell>
               </TableRow>
             </TableBody>
@@ -72,9 +73,10 @@
             </dl>
             <div class="tw:grid tw:grid-cols-3 tw:gap-2">
               <Button variant="outline" :class="[control.row, 'tw:px-2']" :aria-label="`編輯教室：${r.name}`" @click="openEdit(r)">編輯</Button>
-              <Button variant="outline" :class="[control.row, 'tw:px-2']" :aria-label="`${toggleLabel(r)}教室：${r.name}`" @click="toggleActive(r)">{{ toggleLabel(r) }}</Button>
+              <Button variant="outline" :class="[control.row, 'tw:px-2']" :aria-label="`${toggleLabel(r)}教室：${r.name}`" :disabled="pendingToggles.has(r.id)" @click="toggleActive(r)">{{ toggleLabel(r) }}</Button>
               <Button variant="outline" :class="[control.row, dangerButton, 'tw:px-2']" :aria-label="`刪除教室：${r.name}`" @click="confirmDelete(r)">刪除</Button>
             </div>
+            <p v-if="toggleErrors.has(r.id)" role="alert" :class="rowError">{{ toggleErrors.get(r.id) }}</p>
           </li>
         </ul>
       </div>
@@ -83,6 +85,7 @@
     <!-- Add / edit. The save button stays enabled, so each required field says why nothing was saved. -->
     <FormDialog
       :open="showModal"
+      class="tw:[&_[data-slot=dialog-footer]_button]:text-tpl-body"
       :title="editingId ? '編輯教室' : '新增教室'"
       description="標示 * 的欄位必填。"
       :loading="saving"
@@ -90,6 +93,9 @@
       @submit="onSubmit"
     >
       <div class="tw:flex tw:flex-col tw:gap-4">
+        <Alert v-if="saveError" id="classroom-save-error" tone="danger" title="無法儲存教室">
+          <p :class="errorDescription">{{ saveError }}</p>
+        </Alert>
         <div class="tw:flex tw:flex-col tw:gap-2">
           <Label for="classroom-name" :class="fieldLabel">教室名稱 <span class="tw:text-destructive">*</span></Label>
           <Input id="classroom-name" v-model="form.name" :class="fieldControl" placeholder="例如：教室1、201" maxlength="64" required :aria-invalid="nameError ? 'true' : undefined" :aria-describedby="nameError ? 'classroom-name-error' : undefined" />
@@ -120,13 +126,17 @@
       :loading="deleting"
       @update:open="onDeleteOpenChange"
       @confirm="onDeleteConfirm"
-    />
+    >
+      <Alert v-if="deleteError" tone="danger">
+        <p :class="errorDescription">{{ deleteError }}</p>
+      </Alert>
+    </ConfirmDialog>
   </PageShell>
 </template>
 
 <script setup>
 import { trackedFetch as fetch } from '../lib/loadingBar';
-import { computed, nextTick, ref, watch, onMounted } from 'vue';
+import { computed, nextTick, reactive, ref, watch, onMounted } from 'vue';
 import { DoorOpen, Plus } from 'lucide-vue-next';
 import { ConfirmDialog, FormDialog } from '@/components/app-overlay';
 import { Alert } from '@/components/ui/alert';
@@ -138,6 +148,7 @@ import { PageHeader, PageShell, SectionCard, StatusBadge, control, dataTable } f
 import { Skeleton } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Textarea } from '@/components/ui/textarea';
+import { humanizeApiErrorMessage } from '../lib/humanizeApiErrorMessage';
 import { supabase } from '../supabase';
 
 const props = defineProps({
@@ -156,6 +167,10 @@ const saving = ref(false);
 const deleting = ref(false);
 const nameError = ref('');
 const capacityError = ref('');
+const saveError = ref('');
+const deleteError = ref('');
+const pendingToggles = reactive(new Set());
+const toggleErrors = reactive(new Map());
 
 const form = ref({
   name: '',
@@ -167,6 +182,8 @@ const form = ref({
 const dangerButton = 'tw:border-[var(--ds-danger-text)] tw:text-[color:var(--ds-danger-text)] tw:hover:bg-[var(--ds-danger-wash)] tw:hover:text-[color:var(--ds-danger-text)]';
 const fieldLabel = 'tw:text-tpl-body tw:font-semibold';
 const fieldControl = 'tw:h-12 tw:text-[length:var(--tpl-text-body)] tw:md:text-[length:var(--tpl-text-body)]';
+const errorDescription = 'tw:text-tpl-caption tw:[overflow-wrap:anywhere]';
+const rowError = `tw:mt-2 tw:text-destructive ${errorDescription}`;
 const statusLabel = (r) => (r.is_active ? '啟用' : '停用');
 const toggleLabel = (r) => (r.is_active ? '停用' : '啟用');
 const statusTone = (r) => (r.is_active ? 'success' : 'neutral');
@@ -223,6 +240,7 @@ watch(() => form.value.name, () => { nameError.value = ''; });
 function clearFieldErrors() {
   nameError.value = '';
   capacityError.value = '';
+  saveError.value = '';
 }
 
 function openAdd() {
@@ -245,6 +263,7 @@ function openEdit(r) {
 }
 
 async function submit() {
+  saveError.value = '';
   // The save button is always enabled: say which field stopped the save, next to that field, and call no API.
   const nameMissing = !String(form.value.name ?? '').trim();
   const capacityMissing = !form.value.capacity || form.value.capacity < 1;
@@ -270,14 +289,20 @@ async function submit() {
     });
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
-      alert(err.message || '儲存失敗');
+      await showSaveError(err.message);
       return;
     }
     showModal.value = false;
     await loadRooms();
   } catch (e) {
-    alert('儲存失敗：' + (e.message || '網路錯誤'));
+    await showSaveError(e.message);
   }
+}
+
+async function showSaveError(message) {
+  saveError.value = humanizeApiErrorMessage(message, '儲存失敗，請再試一次。');
+  await nextTick();
+  document.getElementById('classroom-save-error')?.scrollIntoView({ block: 'nearest' });
 }
 
 // One request at a time: the dialog's buttons are disabled while `saving`, and Enter is ignored too.
@@ -288,6 +313,7 @@ async function onSubmit() {
 }
 
 function confirmDelete(r) {
+  deleteError.value = '';
   deletingRoom.value = r;
   deleteOpen.value = true;
 }
@@ -304,6 +330,7 @@ async function onDeleteOpenChange(open) {
 // A failed delete keeps the dialog open (as before) so the director can retry or cancel.
 async function onDeleteConfirm() {
   if (deleting.value || !deletingRoom.value) return;
+  deleteError.value = '';
   deleting.value = true;
   try { await doDelete(); } finally { deleting.value = false; }
 }
@@ -318,18 +345,21 @@ async function doDelete() {
       headers: await getAuthHeaders(),
     });
     if (!res.ok) {
-      alert('刪除失敗');
+      deleteError.value = '刪除失敗，請再試一次。';
       return;
     }
     deleteOpen.value = false;
     deletingRoom.value = null;
     await loadRooms();
   } catch (e) {
-    alert('刪除失敗：' + (e.message || '網路錯誤'));
+    deleteError.value = humanizeApiErrorMessage(e.message, '刪除失敗，請再試一次。');
   }
 }
 
 async function toggleActive(r) {
+  if (pendingToggles.has(r.id)) return;
+  pendingToggles.add(r.id);
+  toggleErrors.delete(r.id);
   const next = !r.is_active;
   try {
     const res = await fetch(`${API_BASE}/rooms/${r.id}`, {
@@ -339,15 +369,20 @@ async function toggleActive(r) {
       body: JSON.stringify({ is_active: next }),
     });
     if (!res.ok) {
-      alert('更新失敗');
+      toggleErrors.set(r.id, '更新失敗，請再試一次。');
       return;
     }
     r.is_active = next;
   } catch (e) {
-    alert('更新失敗：' + (e.message || '網路錯誤'));
+    toggleErrors.set(r.id, humanizeApiErrorMessage(e.message, '更新失敗，請再試一次。'));
+  } finally {
+    pendingToggles.delete(r.id);
   }
 }
 
-watch(() => props.branchId, () => loadRooms(), { immediate: true });
+watch(() => props.branchId, () => {
+  toggleErrors.clear();
+  loadRooms();
+}, { immediate: true });
 onMounted(() => loadRooms());
 </script>

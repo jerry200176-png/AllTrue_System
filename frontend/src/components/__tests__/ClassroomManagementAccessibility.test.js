@@ -265,18 +265,28 @@ describe('ClassroomManagement on the template', () => {
     const [url, init] = writes()[0];
     expect([url, init.method]).toEqual(['/api/v1/rooms/102', 'PUT']);
     expect(JSON.parse(init.body)).toEqual({ name: '多功能教室', capacity: 24, memo: '後方有櫃子', is_active: false });
-    expect(alertSpy).toHaveBeenCalledWith('教室名稱已存在');
+    expect(q('[role=dialog] [role="alert"]').textContent).toContain('教室名稱已存在');
     expect(q('[role=dialog]')).not.toBeNull();
+    expect(q('#classroom-memo').value).toBe('後方有櫃子');
 
     fetchMock.mockRejectedValueOnce(new Error('連線中斷'));
     await submitForm();
-    expect(alertSpy).toHaveBeenLastCalledWith('儲存失敗：連線中斷');
+    expect(q('[role=dialog] [role="alert"]').textContent).toContain('連線中斷');
     expect(q('[role=dialog] button[type="submit"]').disabled).toBe(false);
+    expect(alertSpy).not.toHaveBeenCalled();
   });
 
   it('啟用／停用 sends only is_active and flips the row; a failure reports 更新失敗 and changes nothing', async () => {
     const w = await mountPage();
-    await w.findAll('tbody tr')[0].findAll('button')[1].trigger('click');
+    const toggle = w.findAll('tbody tr')[0].findAll('button')[1];
+    let completeToggle;
+    fetchMock.mockReturnValueOnce(new Promise(resolve => { completeToggle = resolve; }));
+    await toggle.trigger('click');
+    await tick();
+    expect(toggle.element.disabled).toBe(true);
+    await toggle.trigger('click');
+    expect(writes()).toHaveLength(1);
+    completeToggle(json({}));
     await tick();
     const [url, init] = writes()[0];
     expect([url, init.method, init.body]).toEqual(['/api/v1/rooms/101', 'PUT', JSON.stringify({ is_active: false })]);
@@ -287,8 +297,9 @@ describe('ClassroomManagement on the template', () => {
     fetchMock.mockResolvedValueOnce(json({}, false));
     await w.findAll('tbody tr')[1].findAll('button')[1].trigger('click');
     await tick();
-    expect(alertSpy).toHaveBeenCalledWith('更新失敗');
+    expect(w.findAll('tbody tr')[1].get('[role="alert"]').text()).toContain('更新失敗');
     expect(w.findAll('tbody tr')[1].get('[data-slot="status-badge"]').text()).toBe('停用');
+    expect(alertSpy).not.toHaveBeenCalled();
   });
 
   it('delete confirm: same question, 取消 deletes nothing, 刪除 sends one DELETE and reloads; a failure keeps it open', async () => {
@@ -306,8 +317,9 @@ describe('ClassroomManagement on the template', () => {
     await open();
     q('[data-testid="confirm-dialog-confirm"]').click();
     await tick();
-    expect(alertSpy).toHaveBeenCalledWith('刪除失敗');
+    expect(q('[role=alertdialog] [role="alert"]').textContent).toContain('刪除失敗');
     expect(q('[role=alertdialog]')).not.toBeNull();
+    expect(alertSpy).not.toHaveBeenCalled();
 
     const loadsBefore = fetchMock.mock.calls.filter(([, i]) => !i?.method).length;
     q('[data-testid="confirm-dialog-confirm"]').click();
