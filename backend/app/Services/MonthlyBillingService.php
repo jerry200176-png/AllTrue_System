@@ -216,8 +216,13 @@ class MonthlyBillingService
         if ((string) $course->getAttribute('ScheduleMode') !== 'date' || !$start || !$end) {
             return null;
         }
-        $invoices ??= Invoice::query()->where('StudentClassID', $id)
-            ->where(fn ($q) => $q->whereNull('Status')->orWhere('Status', '!=', 'void'))->with('items')->get();
+        $live = fn ($q) => $q->where(fn ($q) => $q->whereNull('Status')->orWhere('Status', '!=', 'void'));
+        $invoices ??= $live(Invoice::query()->where('StudentClassID', $id))->with('items')->get();
+        // #4874: a month carried by an item on another course's live bill (a shared bill) is billed for this course too;
+        // its range comes from that item (serviceRangeForCourse). Without this the month stays "unbilled" and is refused
+        // forever as period_on_shared_bill. ponytail: one extra query per call, preload alongside $invoices if lists get slow.
+        $invoices = $invoices->concat($live(Invoice::query()->where('StudentClassID', '!=', $id))
+            ->whereHas('items', fn ($q) => $q->where('StudentClassID', $id))->with('items')->get());
         $ranges = [];
         foreach ($invoices as $invoice) {
             $period = (string) $invoice->billing_period;
