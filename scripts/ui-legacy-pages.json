@@ -41,7 +41,6 @@
   "src/pages/BranchManagementPage.vue",
   "src/pages/ChatPage.vue",
   "src/pages/DirectorAccountsPage.vue",
-  "src/pages/DirectorDashboard.vue",
   "src/pages/DuplicateSessionReviewPage.vue",
   "src/pages/ExamGradesPage.vue",
   "src/pages/LearningRecordsPage.vue",

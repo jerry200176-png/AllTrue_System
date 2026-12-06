@@ -907,7 +907,10 @@ test.describe('Bug reports clarity browser verification', () => {
 
     test(`a late fix confirmation stays with its original report on ${model}`, async ({ page }) => {
       await page.setViewportSize({ width, height });
-      await page.addInitScript(() => localStorage.setItem('alltrue_session', JSON.stringify({ user: { id: 42 } })));
+      await page.addInitScript(() => {
+        localStorage.setItem('alltrue_text_size', 'large');
+        localStorage.setItem('alltrue_session', JSON.stringify({ user: { id: 42 } }));
+      });
       const original = { ...normalBug, status: 'resolved', reporter_user_id: 42 };
       const other = { ...normalBug, id: 102, title: '另一筆處理中的回報', reporter_user_id: 42 };
       const releaseVerify = Promise.withResolvers();
@@ -929,8 +932,20 @@ test.describe('Bug reports clarity browser verification', () => {
       await page.goto('/bug-reports-pilot-mount.html');
       await page.getByRole('button', { name: new RegExp(original.title) }).press('Enter');
       const panel = page.locator('.detail-card');
+      const prompt = panel.getByRole('alert').filter({ hasText: '請確認問題是否已修好' });
+      const reopen = prompt.getByRole('button', { name: '問題仍存在', exact: true });
+      const confirm = prompt.getByRole('button', { name: '確認已修好', exact: true });
+      for (const button of [reopen, confirm]) {
+        await expect(button).toHaveCSS('font-size', '19px');
+        const box = await button.boundingBox();
+        expect(box.height).toBeGreaterThanOrEqual(44);
+        expect(box.x + box.width).toBeLessThanOrEqual(width);
+      }
+      const firstAction = await reopen.boundingBox();
+      const secondAction = await confirm.boundingBox();
+      expect(firstAction.y + firstAction.height).toBeLessThan(secondAction.y);
       const sent = page.waitForRequest(request => request.method() === 'POST');
-      await panel.getByRole('button', { name: /確認已修好/ }).click();
+      await confirm.click();
       await sent;
       await page.getByRole('button', { name: /^另一筆處理中的回報/ }).press('Enter');
       const status = panel.locator('.detail-grid').getByText('處理中', { exact: true });
