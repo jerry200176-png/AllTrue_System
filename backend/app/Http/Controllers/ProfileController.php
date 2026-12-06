@@ -1298,6 +1298,7 @@ class ProfileController extends Controller
             'StudentSingIn' => 'TeacherID',
             'TeacherSingIn' => 'TeacherID',
             'schedules' => 'teacher_id',
+            'parttime_payroll_admin_bonuses' => 'teacher_id',
         ];
 
         $counts = [];

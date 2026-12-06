@@ -88,12 +88,26 @@ class SchoolMergeService
                     ->whereRaw('BINARY SchoolName = ?', [$canonical])->update(['SchoolName' => (string) $old]);
             }
             $periods = 0;
+            $expectedPeriodNames = array_values(array_unique([$canonical, $this->grouper->display($canonical)]));
+            $matchExpectedPeriodName = static function ($query) use ($expectedPeriodNames): void {
+                $query->where(function ($q) use ($expectedPeriodNames): void {
+                    foreach ($expectedPeriodNames as $idx => $expectedName) {
+                        if ($idx === 0) {
+                            $q->whereRaw('BINARY school_name = ?', [$expectedName]);
+                        } else {
+                            $q->orWhereRaw('BINARY school_name = ?', [$expectedName]);
+                        }
+                    }
+                });
+            };
             foreach ($payload['p'] ?? [] as $old => $ids) {
-                foreach (SchoolExamPeriod::query()->where('campus_id', $campusId)->whereIn('id', $ids)
-                    ->whereRaw('BINARY school_name = ?', [$canonical])->lockForUpdate()->get() as $period) {
+                $periodQuery = SchoolExamPeriod::query()->where('campus_id', $campusId)->whereIn('id', $ids);
+                $matchExpectedPeriodName($periodQuery);
+                foreach ($periodQuery->lockForUpdate()->get() as $period) {
                     if (!$this->conflicts($period, (string) $old)) {
-                        $periods += SchoolExamPeriod::query()->whereKey($period->id)->whereRaw('BINARY school_name = ?', [$canonical])
-                            ->update(['school_name' => (string) $old]);
+                        $updateQuery = SchoolExamPeriod::query()->whereKey($period->id);
+                        $matchExpectedPeriodName($updateQuery);
+                        $periods += $updateQuery->update(['school_name' => (string) $old]);
                     }
                 }
             }
@@ -157,10 +171,11 @@ class SchoolMergeService
     {
         $renamed = [];
         $skipped = 0;
-        // Periods are stored as SchoolNameGrouper::display(), so match by school identity, not raw spelling.
+        // Periods are stored as SchoolNameGrouper::display(), so match and write using the display spelling.
+        $periodCanonical = $this->grouper->display($canonical);
         $keys = array_map(fn ($v) => $this->grouper->key($v), $variants);
         $periods = SchoolExamPeriod::query()->where('campus_id', $campusId)->lockForUpdate()->orderBy('id')->get()
-            ->filter(fn ($p) => $p->school_name !== $canonical && in_array($this->grouper->key($p->school_name), $keys, true));
+            ->filter(fn ($p) => $p->school_name !== $periodCanonical && in_array($this->grouper->key($p->school_name), $keys, true));
         // A period is shared by every spelling of its school: only move it when no student outside the merge uses it.
         // By student id (SQL DISTINCT/collation would fold U+3000 and ASCII spaces together), keyed in PHP.
         $staying = Student::query()->where('CampusID', $campusId)->where('enable', 1)->whereNotNull('SchoolName')
@@ -168,12 +183,12 @@ class SchoolMergeService
             ->reject(fn ($st) => in_array((int) $st->id, $mergedIds, true) || (string) $st->SchoolName === $canonical)
             ->map(fn ($st) => $this->grouper->key((string) $st->SchoolName))->unique()->all();
         foreach ($periods as $period) {
-            if (in_array($this->grouper->key($period->school_name), $staying, true) || $this->conflicts($period, $canonical)) {
+            if (in_array($this->grouper->key($period->school_name), $staying, true) || $this->conflicts($period, $periodCanonical)) {
                 $skipped++;
                 continue;
             }
             $old = (string) $period->school_name;
-            $period->update(['school_name' => $canonical]);
+            $period->update(['school_name' => $periodCanonical]);
             $renamed[$old][] = (int) $period->id;
         }
 
