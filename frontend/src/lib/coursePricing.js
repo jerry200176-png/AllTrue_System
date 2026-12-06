@@ -267,6 +267,11 @@ export const courseStoredBreakdown = (course) => {
 };
 
 /** Save result from the server response: only the amount the server returned is shown. */
+/** #5930 (b): the server says the fee edit left the issued bill at another amount; show its sentence as a warning toast. */
+export const billBehindFeeToast = (payload) => (payload?.bill_behind_fee?.message
+  ? { title: '帳單沒有跟著改', description: payload.bill_behind_fee.message, variant: 'warning', durationMs: 10000 }
+  : null);
+
 export const courseSaveResultTitle = (oldCharge, payload) => {
   if (oldCharge == null || oldCharge === '') return '已儲存';
   const before = toNumber(oldCharge);

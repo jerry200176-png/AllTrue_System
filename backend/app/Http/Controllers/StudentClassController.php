@@ -1760,6 +1760,7 @@ class StudentClassController extends Controller
 
     public function update(Request $request, StudentClass $studentClass)
     {
+        $chargeBeforeEdit = (int) ($studentClass->Charge ?? 0); // #5930 (b)
         $role = $request->attributes->get('auth_role');
         $campusIds = $role === 'super_admin' ? [] : $request->attributes->get('auth_campus_ids', []);
         $previousStartDate = ContractSessionSchedule::normalizeDateString($studentClass->StartDate ?? null);
@@ -2538,6 +2539,22 @@ class StudentClassController extends Controller
         );
         if (!empty($scopeResult['warnings'])) {
             $payload['scope_warning'] = implode(' ', $scopeResult['warnings']);
+        }
+        // #5930 (b), Founder 2026-12-06: a fee edit never reprices an issued bill. When this edit leaves the course's live bill
+        // at another amount and 更正帳單 can fix it, say so now instead of letting staff find it later (course 5197 was closed for it).
+        // Same test as the close hold (#5931): only when 更正帳單's own preview would accept this bill (no lock, no write).
+        if ((int) ($studentClass->Charge ?? 0) !== $chargeBeforeEdit
+            && ($billId = \App\Services\Billing\BillCorrection::correctableInvoiceId((int) $studentClass->ID)) !== null
+            && app(\App\Services\Billing\BillCorrection::class)->preview($billId, ['new_total' => (int) $studentClass->Charge, 'reason' => ''],
+                ['id' => 0, 'role' => 'super_admin', 'campus_ids' => []])['status'] === 200) {
+            $billTotal = (int) Invoice::query()->whereKey($billId)->value('TotalAmount');
+            $payload['bill_behind_fee'] = [
+                'invoice_id' => $billId,
+                'bill_total' => $billTotal,
+                'fee' => (int) $studentClass->Charge,
+                'message' => sprintf('學費改成 NT$%d 了，但這門課已經開的帳單還是 NT$%d，帳單不會自己跟著改。要讓帳單變成新學費，請到學生帳務按「更正帳單」。',
+                    (int) $studentClass->Charge, $billTotal),
+            ];
         }
 
         return response()->json($payload);

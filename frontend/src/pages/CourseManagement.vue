@@ -1517,7 +1517,7 @@ import { SUBJECTS, getSubjectLabel as getSubjectText } from '../lib/constants';
 import { fetchSubjectOptions } from '../lib/subjectsApi';
 import { fetchClassSessions, normalizeClassSessionsPayload, sessionViewModelPatchFromApi } from '../lib/classSessionsApi';
 import { getPerSessionFee, getCourseTotalFee, getRateUnitDisplayLabel } from '../lib/coursePricing';
-import { courseUnitPrice, courseSaveResultTitle, renewalSessionPrice } from '../lib/coursePricing';
+import { courseUnitPrice, courseSaveResultTitle, billBehindFeeToast, renewalSessionPrice } from '../lib/coursePricing';
 import {
   estimateMonthlyRenewalCharge,
 } from '../lib/coursePricing';
@@ -5493,7 +5493,10 @@ const persistEdit = async () => {
           if (courseManagerOpen.value && Number(courseManagerCourse.value?.id) === Number(id)) {
             editCourse(courseManagerCourse.value, { openModal: false, scheduleOnly: editScheduleOnly.value });
           }
-          if (sync?.warning) {
+          const billToast = billBehindFeeToast(payload); // #5930 (b)
+          if (billToast) {
+            toastRef.value?.show?.({ ...billToast, description: [billToast.description, sync?.warning].filter(Boolean).join('\n\n') });
+          } else if (sync?.warning) {
             toastRef.value?.show?.({
               title: '部分堂次未同步',
               description: sync.warning,
