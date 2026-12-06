@@ -370,7 +370,11 @@ class AlertController extends Controller
             $pkgMemberIds = $pkgMembers->pluck('ID')->map(fn ($id) => (int) $id)->all();
             // #4011 (Founder 2026-12-06): a shared package's money and receipt come from every member's current bill, anchor first.
             $ledgerIds = array_values(array_unique(array_merge([$anchorId], $pkgMemberIds)));
-            $paidAmount = (int) collect($ledgerIds)->sum(fn ($id) => (int) ($invoiceAggMap[$id]['paid_amount'] ?? 0));
+            // Same rule as a single row (ARCH2): an invoice-backed member counts its Verdict's applied Payment rows, not the
+            // stored PaidAmount, so a stale cache cannot make received + outstanding exceed the bills.
+            $paidAmount = (int) collect($ledgerIds)->sum(fn ($id) => ($courseStatuses[$id]['source'] ?? null) === 'invoice'
+                ? (int) ($courseStatuses[$id]['applied'] ?? 0)
+                : (int) ($invoiceAggMap[$id]['paid_amount'] ?? 0));
             $payable = $payableMap[$anchorId] ?? $this->payableResolver->unbilled();
             $payableClassId = $anchorId;
             if ((int) ($payable['payable_outstanding'] ?? 0) <= 0) {

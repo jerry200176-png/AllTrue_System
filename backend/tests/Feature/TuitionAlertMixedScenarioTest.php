@@ -374,6 +374,26 @@ class TuitionAlertMixedScenarioTest extends TestCase
         $this->assertNotNull($rows->firstWhere('id', $member->ID), 'the unbilled stopped member is still listed');
     }
 
+    public function test_package_row_counts_member_payments_not_a_stale_paid_cache(): void
+    {
+        // #4011 Codex P2: a member bill whose stored PaidAmount (10,000) is ahead of its Payment rows (4,000) counts 4,000.
+        $token = $this->makeDirectorToken('dir-4011g@test.com');
+        $student = $this->makeStudent();
+        $pkg = $this->makeSharedCountPackage($student->id);
+        $this->makeCountModeClass($student->id, ['SubjectID' => 1, 'PackageID' => $pkg->id, 'RemainingSessions' => 6]);
+        $member = $this->makeCountModeClass($student->id, ['SubjectID' => 2, 'PackageID' => $pkg->id, 'RemainingSessions' => 6]);
+        $bill = Invoice::create([
+            'StudentID' => $member->StudentID, 'StudentClassID' => $member->ID, 'IssueDate' => '2026-09-01',
+            'TotalAmount' => 10000, 'PaidAmount' => 10000, 'Status' => 'partial', 'Note' => '',
+        ]);
+        Payment::create(['InvoiceID' => $bill->id, 'Amount' => 4000, 'PaidAt' => '2026-09-02', 'Method' => 'cash', 'Note' => '']);
+
+        $row = collect($this->getAlerts($token)->assertOk()->json())->firstWhere('package_id', $pkg->id);
+
+        $this->assertSame(4000, $row['paid_amount']);
+        $this->assertSame(6000, $row['outstanding']);
+    }
+
     public function test_package_row_owes_while_a_member_bill_owes_even_above_the_estimate(): void
     {
         // #4011 Codex P2: bills above the 24,000 package estimate must not read as paid while one still owes.

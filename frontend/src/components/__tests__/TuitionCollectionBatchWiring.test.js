@@ -19,4 +19,9 @@ describe('page wiring (F-5a2)', () => {
     expect(page).toContain('data-testid="batch-report-fields"');
     expect(page).toContain("batchPreviewMode === 'report' && !batchForm.payment_date");
   });
+  it('撤銷收款 on a package row reverses the receipt the row shows (#4011)', () => {
+    const fn = page.slice(page.indexOf('async function confirmVoid('), page.indexOf('async function findConfirmedReportForClass('));
+    expect(fn).toMatch(/package_id != null \? Number\(voidTarget\.value\.receipt_report_id/);
+    expect(fn).toMatch(/report_id \|\| 0\) \|\| pkgReceipt \|\| await findConfirmedReportForClass/);
+  });
 });
