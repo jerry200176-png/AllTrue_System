@@ -22,6 +22,7 @@ class FinalizeMonthlyEstimateBills extends Command
             $this->warn("月結有課未點名，帳單還沒出：course {$courseId}，{$count} 堂未點名"); // staff mark attendance; the next run bills it
         }
 
-        return self::SUCCESS;
+        // A bill that threw stays an estimate nobody can collect: report the run as failed so scheduler evidence shows it.
+        return $r['failed'] > 0 ? self::FAILURE : self::SUCCESS;
     }
 }

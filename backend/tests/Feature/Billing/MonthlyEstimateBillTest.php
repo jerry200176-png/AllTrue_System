@@ -155,6 +155,17 @@ class MonthlyEstimateBillTest extends TestCase
         $this->assertSame($first, Invoice::query()->where('StudentClassID', $new->ID)->get()->map->getAttributes()->all(), 'a second run changes nothing');
     }
 
+    public function test_a_bill_that_throws_fails_the_run_and_stays_an_estimate(): void
+    {
+        [$new, $invoice] = $this->renewedDecember();
+        ClassSession::query()->where('StudentClassID', $new->ID)->update(['Status' => 'attended']);
+        Carbon::setTestNow(Carbon::parse('2027-01-01 03:00:00', 'Asia/Taipei'));
+        $this->partialMock(\App\Services\InvoiceAmountReconciliationService::class, fn ($m) => $m->shouldReceive('resolve')->andThrow(new \RuntimeException('boom')));
+
+        $this->assertSame(1, Artisan::call('billing:finalize-monthly-estimates'), 'a failed bill fails the run');
+        $this->assertSame('estimate', $invoice->fresh()->Status);
+    }
+
     public function test_a_month_with_no_held_lesson_is_voided_not_billed_at_zero(): void
     {
         [$new, $invoice] = $this->renewedDecember();
