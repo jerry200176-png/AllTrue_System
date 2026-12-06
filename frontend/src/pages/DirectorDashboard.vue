@@ -9,7 +9,7 @@
     </template>
 
     <template v-else>
-      <main class="director-workbench-v2" aria-label="主任總覽">
+      <Tabs as="main" unmount-on-hide :model-value="dashboardViewMode" :class="['director-workbench-v2', pageShell]" aria-label="主任總覽" @update:model-value="setDashboardViewMode">
         <header class="tpl-bar tw:sticky tw:top-0 tw:z-10 tw:flex tw:flex-wrap tw:items-end tw:justify-between tw:gap-3 tw:px-0 tw:py-3">
           <div class="tw:flex tw:items-center tw:gap-3.5">
             <img :src="logoUrl" alt="台北全真一對一" width="52" height="52" class="tw:size-13 tw:shrink-0 tw:rounded-full tw:bg-white tw:object-contain tw:shadow-md" />
@@ -39,24 +39,21 @@
           </div>
         </header>
 
-        <AtTabs
-          :model-value="dashboardViewMode"
-          class="director-workbench-v2__nav tw:[&_[role=tab]]:min-h-12 tw:[&_[role=tab]]:px-5 tw:[&_[role=tab]]:text-tpl-caption tw:[&_[role=tab]]:font-bold"
-          label="總覽檢視模式"
-          id-prefix="director-workbench"
-          variant="segmented"
-          :tabs="[{ value: 'focus', label: '今天' }, { value: 'full', label: '完整營運' }]"
-          @update:model-value="setDashboardViewMode"
-        />
+        <TabsList aria-label="總覽檢視模式" class="tw:h-auto tw:max-w-full">
+          <TabsTrigger
+            value="focus"
+            class="tw:min-h-12 tw:px-5 tw:text-tpl-caption tw:font-bold tw:data-[state=active]:bg-primary tw:data-[state=active]:text-primary-foreground tw:dark:data-[state=active]:bg-primary tw:dark:data-[state=active]:text-primary-foreground"
+          >今天</TabsTrigger>
+          <TabsTrigger
+            value="full"
+            class="tw:min-h-12 tw:px-5 tw:text-tpl-caption tw:font-bold tw:data-[state=active]:bg-primary tw:data-[state=active]:text-primary-foreground tw:dark:data-[state=active]:bg-primary tw:dark:data-[state=active]:text-primary-foreground"
+          >完整營運</TabsTrigger>
+        </TabsList>
 
-                <section
-          v-if="dashboardViewMode === 'focus'"
-          id="director-workbench-panel-focus"
-          class="director-workbench-v2__focus tw:grid tw:grid-cols-1 tw:gap-4 tw:text-tpl-body tw:lg:grid-cols-[1.1fr_1fr] tw:lg:grid-rows-[auto_1fr]"
-          role="tabpanel"
-          aria-label="今天的主任工作"
-          aria-labelledby="director-workbench-tab-focus"
-          tabindex="0"
+        <TabsContent
+          as="section"
+          value="focus"
+          class="director-workbench-v2__focus tw:grid tw:grid-cols-1 tw:gap-4 tw:text-tpl-body tw:data-[state=inactive]:hidden tw:lg:grid-cols-[1.1fr_1fr] tw:lg:grid-rows-[auto_1fr]"
         >
           <!-- 今天的課 -->
           <BlurFade class="tw:lg:col-start-1" data-testid="director-hero">
@@ -155,6 +152,7 @@
               :key="kpi.key"
               :delay="100 + 40 * i"
               :data-testid="`kpi-${kpi.key}`"
+              :class="{ 'tw:col-span-2': i === kpiCards.length - 1 && kpiCards.length % 2 === 1 }"
             >
               <button type="button" class="tw:block tw:h-full tw:w-full tw:cursor-pointer tw:appearance-none tw:rounded-3xl tw:border-0 tw:bg-transparent tw:p-0 tw:text-left tw:transition-transform tw:motion-safe:active:scale-[0.98] tw:motion-safe:lg:hover:-translate-y-0.5 tw:outline-none tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50" @click="kpi.open()">
                 <Card class="tpl-card tw:h-full tw:gap-0 tw:rounded-3xl tw:p-5 tw:shadow-tpl-card" :title="kpi.definition">
@@ -162,7 +160,7 @@
                     <span class="tpl-tile tw:rounded-[0.6875rem] tw:shadow-tpl-tile" :class="kpi.grad"><component :is="kpi.icon" :size="22" :stroke-width="1.5" aria-hidden="true" /></span>
                     {{ kpi.label }}
                   </div>
-                  <p class="director-num tw:mt-3 tw:text-tpl-num-sm tw:font-bold tw:leading-none tw:tracking-tighter"><NumberTicker :value="kpi.value" /><span class="tw:ml-1 tw:text-tpl-unit tw:font-bold">{{ kpi.unit }}</span></p>
+                  <p v-if="!kpi.countInQueue" class="director-num tw:mt-3 tw:text-tpl-num-sm tw:font-bold tw:leading-none tw:tracking-tighter"><NumberTicker :value="kpi.value" /><span class="tw:ml-1 tw:text-tpl-unit tw:font-bold">{{ kpi.unit }}</span></p>
                   <p class="tw:mt-1 tw:text-tpl-body tw:text-tpl-secondary">{{ kpi.sub }}</p>
                   <Sparkline v-if="kpi.spark" :values="kpi.spark" :tone="kpi.tone" :label="kpi.sparkLabel" />
                 </Card>
@@ -205,15 +203,12 @@
               </div>
             </details>
           </aside>
-        </section>
+        </TabsContent>
 
-        <section
-          v-else
-          id="director-workbench-panel-full"
-          class="director-workbench-v2__full"
-          role="tabpanel"
-          aria-labelledby="director-workbench-tab-full"
-          tabindex="0"
+        <TabsContent
+          as="section"
+          value="full"
+          class="director-workbench-v2__full tw:data-[state=inactive]:hidden"
         >
           <header class="director-workbench-v2__subheader">
             <div><h2 id="director-full-title">完整營運</h2><p>需要查完整課表、案件、帳務與分析時，再從這裡展開。</p></div>
@@ -336,7 +331,7 @@
               </details>
             </aside>
           </div>
-        </section>
+        </TabsContent>
 
         <div v-if="workflowDecisionModal" class="director-modal-backdrop" role="presentation" @click.self="closeWorkflowDecision">
           <section class="director-modal" role="dialog" aria-modal="true" aria-labelledby="director-modal-title">
@@ -358,7 +353,7 @@
           @close="paymentSlipOpen = false"
         />
 
-      </main>
+      </Tabs>
     </template>
   </div>
 </template>
@@ -372,13 +367,14 @@ import { getSubjectLabel as getSubjectText } from '../lib/constants';
 import { fetchDiscrepancySummary } from '../lib/scheduleDiscrepanciesApi';
 import { fetchP2ReviewGroups } from '../lib/duplicateReviewApi';
 import { authedFetchRetry401 } from '../lib/authedFetch';
-import AtTabs from '../components/design-system/AtTabs.vue';
 import logoUrl from '../assets/logo.png';
 import { Clock, Wallet, RefreshCw, ClipboardCheck, Bell, UserRound, CalendarDays, ChevronRight, RotateCcw, Copy, MessageCircle, ListChecks, ShieldCheck } from 'lucide-vue-next';
 import { Card } from '@/components/ui/card';
 import { ActivityRing } from '@/components/ui/activity-ring';
 import { Sparkline } from '@/components/ui/sparkline';
 import { Button } from '@/components/ui/button';
+import { pageShell } from '@/components/ui/page';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { BlurFade, NumberTicker, ShineBorder } from '@/components/motion';
 import { owedCard, renewalCount, oldestEvaluationAge, plainTaskTitle, sevenDayEvalCounts } from '../lib/directorHomeCards.js';
 import TextSizeToggle from '../components/TextSizeToggle.vue';
@@ -706,6 +702,7 @@ const kpiCards = computed(() => [
     key: 'evals', label: '評量要審', value: pendingEvaluationsTotal.value, unit: '份', tone: 'bronze', grad: 'tpl-g-violet', icon: ClipboardCheck, spark: evalSpark.value, sparkLabel: '近 7 天上課日的待審評量數',
     sub: evalAgeLabel.value,
     definition: DASHBOARD_SUMMARY_DEFINITIONS.pendingEvaluations,
+    countInQueue: dashboardPrimaryTasks.value.some((task) => task.id === 'evaluations'),
     open: () => emit('navigate', { target: 'learning' }),
   },
   {
@@ -714,7 +711,7 @@ const kpiCards = computed(() => [
     definition: DASHBOARD_SUMMARY_DEFINITIONS.unreadNotifications,
     open: goToNotifications,
   },
-]);
+].filter((card) => card.key !== 'notifications' || !dashboardPrimaryTasks.value.some((task) => task.id === 'inbox')));
 
 const exceptionWorkflowCount = computed(() => exceptionWorkflows.value.length);
 
@@ -3095,13 +3092,6 @@ onBeforeUnmount(() => {
 .workbench__view-switch button.is-active { border-color: var(--ds-hairline); background: var(--ds-canvas); color: var(--ds-ink); box-shadow: var(--ds-shadow-1); }
 .workbench__view-hint { margin: 8px 2px 0; color: var(--ds-ink-mute); font-size: 11px; line-height: 1.5; }
 
-/* Director workbench v2: one surface, one hierarchy, one action language. */
-.director-workbench-v2 {
-  max-width: 1280px;
-  margin: 0 auto;
-  padding: 0 0 64px;
-  color: var(--ds-ink);
-}
 .director-workbench-v2__subheader h2,
 .surface-panel__header h2,
 .surface-panel__header h3 { margin: 0; color: var(--ds-ink); letter-spacing: -0.018em; }
@@ -3299,7 +3289,6 @@ onBeforeUnmount(() => {
 @media (prefers-reduced-motion: reduce) { .director-task--loading { animation: none; } }
 @media (max-width: 960px) { .director-workbench-v2__focus, .director-workbench-v2__full-grid { grid-template-columns: 1fr; } .director-workbench-v2__aside { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; } .director-trust-note { grid-column: 1 / -1; } }
 @media (max-width: 680px) {
-  .director-workbench-v2 { padding: 0 0 44px; }
   .director-workbench-v2__focus, .director-workbench-v2__full { padding-top: 16px; }
   .director-workbench-v2__aside { grid-template-columns: 1fr; gap: 12px; }
   .surface-panel__header { padding: 17px 16px 14px; }
