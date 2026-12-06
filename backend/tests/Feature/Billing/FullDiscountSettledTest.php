@@ -74,7 +74,7 @@ class FullDiscountSettledTest extends TestCase
         $new = $this->renew(['type' => 'PERCENTAGE', 'value' => '50', 'reason' => 'half']);
         $invoice = Invoice::query()->where('StudentClassID', $new->ID)->firstOrFail();
         $this->assertSame(1200, (int) $invoice->TotalAmount);
-        $this->assertSame('unpaid', $invoice->Status);
+        $this->assertSame('estimate', $invoice->Status);
         $this->assertNull($invoice->zero_amount_reason);
         $this->assertNotSame('paid', app(ContractMoneyVerdict::class)->forCourse($new->fresh())->status);
     }

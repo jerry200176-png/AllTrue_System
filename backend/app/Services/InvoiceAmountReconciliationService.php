@@ -53,7 +53,8 @@ class InvoiceAmountReconciliationService
      *   voided_amount:int,
      *   applied_amount:int,
      *   overpaid_amount:int,
-     *   outstanding_amount:int
+     *   outstanding_amount:int,
+     *   is_estimate:bool
      * }
      */
     public function resolve(Invoice $invoice, ?StudentClass $course = null): array
@@ -155,7 +156,12 @@ class InvoiceAmountReconciliationService
             }
         }
 
+        // Founder 2026-12-06: an estimate keeps its issued amount for display; it is neither a discrepancy to review nor money owed.
+        $isEstimate = (string) ($invoice->getAttribute('Status') ?? '') === Invoice::STATUS_ESTIMATE;
+        $amountDiscrepancy = $amountDiscrepancy && !$isEstimate;
+
         return [
+            'is_estimate' => $isEstimate,
             'total_amount' => $totalAmount,
             'stored_total_amount' => $storedTotalAmount,
             'computed_total_amount' => $computedTotalAmount,
@@ -171,7 +177,7 @@ class InvoiceAmountReconciliationService
             // Capped at the total; the excess is overpaid. Void-status handling stays with the caller.
             'applied_amount' => min($totalAmount, $netApplied),
             'overpaid_amount' => max(0, $netApplied - $totalAmount),
-            'outstanding_amount' => max(0, $totalAmount - $netApplied),
+            'outstanding_amount' => $isEstimate ? 0 : max(0, $totalAmount - $netApplied),
         ];
     }
 }

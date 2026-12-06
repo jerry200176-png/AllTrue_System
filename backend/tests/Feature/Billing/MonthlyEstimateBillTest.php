@@ -1,0 +1,229 @@
+<?php
+
+namespace Tests\Feature\Billing;
+
+use App\Models\AuthToken;
+use App\Models\ClassSession;
+use App\Models\Invoice;
+use App\Models\Payment;
+use App\Models\PaymentReport;
+use App\Models\Student;
+use App\Models\StudentClass;
+use App\Models\User;
+use App\Models\UserCampus;
+use App\Services\Billing\ContractMoneyVerdict;
+use App\Services\Billing\ContractRenewal;
+use App\Services\BillingPayableResolver;
+use App\Services\InvoiceAmountReconciliationService;
+use Carbon\Carbon;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Artisan;
+use Tests\TestCase;
+
+/**
+ * Founder 2026-12-06: a monthly renewal bill is an estimate (預估) until the month is held. It is shown, never owed, never
+ * collected; after the month ends one command turns the same bill into the formal one (held lessons, due in 7 days).
+ */
+class MonthlyEstimateBillTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private string $token;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        Carbon::setTestNow(Carbon::parse('2026-11-29 08:00:00', 'Asia/Taipei'));
+        $this->token = $this->directorToken();
+    }
+
+    protected function tearDown(): void
+    {
+        Carbon::setTestNow();
+        parent::tearDown();
+    }
+
+    public function test_renew_monthly_issues_an_estimate_bill_without_a_due_date(): void
+    {
+        [$new, $invoice] = $this->renewedDecember();
+
+        $this->assertSame('estimate', $invoice->Status);
+        $this->assertSame(6600, (int) $invoice->TotalAmount);
+        $this->assertSame('2026-12', $invoice->billing_period);
+        $this->assertNull($invoice->DueDate);
+        $this->assertSame(1, Invoice::query()->where('StudentClassID', $new->ID)->count());
+    }
+
+    /** Acceptance: 4 planned lessons x 1,650, one on approved leave and not made up -> estimate 6,600, formal 4,950 due 7 days after issue. */
+    public function test_estimate_6600_becomes_formal_4950_due_seven_days_after_month_end_settlement(): void
+    {
+        [$new, $invoice] = $this->renewedDecember();
+        $lessons = ClassSession::query()->where('StudentClassID', $new->ID)->orderBy('SessionDate')->get();
+        $this->assertCount(4, $lessons);
+        foreach ($lessons as $i => $lesson) {
+            $lesson->update(['Status' => $i === 1 ? 'leave' : 'attended']);
+        }
+
+        // Start of December and through the month the bill reads 預估 6,600 and owes nothing.
+        Carbon::setTestNow(Carbon::parse('2026-12-20 08:00:00', 'Asia/Taipei'));
+        $projection = app(InvoiceAmountReconciliationService::class)->resolve($invoice->fresh(), $new->fresh());
+        $this->assertTrue($projection['is_estimate']);
+        $this->assertSame(6600, $projection['total_amount']);
+        $this->assertSame(0, $projection['outstanding_amount']);
+        Artisan::call('billing:finalize-monthly-estimates');
+        $this->assertSame('estimate', $invoice->fresh()->Status, 'a month that is not over is never finalized');
+
+        Carbon::setTestNow(Carbon::parse('2027-01-01 03:00:00', 'Asia/Taipei'));
+        Artisan::call('billing:finalize-monthly-estimates');
+
+        $formal = $invoice->fresh();
+        $this->assertSame('unpaid', $formal->Status);
+        $this->assertSame(4950, (int) $formal->TotalAmount);
+        $this->assertSame('2027-01-01', substr((string) $formal->IssueDate, 0, 10));
+        $this->assertSame('2027-01-08', substr((string) $formal->DueDate, 0, 10));
+        $this->assertSame(4950, (int) $formal->items()->value('Amount'));
+        $verdict = app(ContractMoneyVerdict::class)->forCourse($new->fresh());
+        $this->assertSame(['unpaid', 4950], [$verdict->status, $verdict->outstanding]);
+        $this->assertSame(1, Invoice::query()->where('StudentClassID', $new->ID)->count(), 'finalize never creates a second bill');
+    }
+
+    public function test_estimate_is_owed_nowhere_not_in_the_verdict_alerts_or_reminders(): void
+    {
+        [$new, $invoice] = $this->renewedDecember();
+        $control = $this->controlCourseOwingSoon();
+
+        $verdict = app(ContractMoneyVerdict::class)->forCourse($new->fresh());
+        $this->assertSame(['estimate', 0, 0], [$verdict->status, $verdict->owed, $verdict->outstanding]);
+        $status = app(BillingPayableResolver::class)->courseStatusesByStudentClassIds([(int) $new->ID])[(int) $new->ID];
+        $this->assertNotSame('unbilled', $status['status'], 'an estimate month is not an unbilled month');
+        $this->assertSame('estimate', app(BillingPayableResolver::class)->byStudentClassIds([(int) $new->ID], [$new])[(int) $new->ID]['payable_status']);
+        $this->assertArrayHasKey((int) $new->ID, app(BillingPayableResolver::class)->settledCourseIds([$new], 'test'), 'reminders skip an estimate course');
+
+        $rows = $this->withHeaders(['Authorization' => "Bearer {$this->token}", 'Accept' => 'application/json'])
+            ->getJson('/api/v1/alerts/tuition?branch_id=1')->assertOk();
+        $rows->assertJsonFragment(['id' => (int) $control->ID]); // the list works: a formal bill due tomorrow is there
+        $rows->assertJsonMissing(['id' => (int) $new->ID]);
+        $this->assertFalse(Invoice::query()->whereKey($invoice->id)->whereRaw(Invoice::mayOweSql())->exists(), 'the SQL "may owe" filter skips an estimate');
+    }
+
+    public function test_director_record_refuses_an_estimate_bill_and_opens_no_second_bill(): void
+    {
+        [$new, $invoice] = $this->renewedDecember();
+        $headers = ['Authorization' => "Bearer {$this->token}", 'Accept' => 'application/json'];
+        $body = ['student_class_id' => $new->ID, 'payment_date' => '2026-11-29', 'payment_method' => 'cash', 'amount' => 6600];
+
+        $named = $this->withHeaders($headers)->postJson('/api/v1/payment-reports/director-record', $body + ['invoice_id' => $invoice->id])->assertStatus(422);
+        $unnamed = $this->withHeaders($headers)->postJson('/api/v1/payment-reports/director-record', $body)->assertStatus(422);
+
+        foreach ([$named, $unnamed] as $res) {
+            $res->assertJsonPath('code', 'estimate_bill_not_collectible');
+            $this->assertStringContainsString('預估', (string) $res->json('message'));
+        }
+        $this->assertSame(1, Invoice::query()->where('StudentClassID', $new->ID)->count());
+        $this->assertSame('estimate', $invoice->fresh()->Status);
+        $this->assertSame(0, PaymentReport::query()->count());
+        $this->assertSame(0, Payment::query()->count());
+    }
+
+    public function test_confirming_a_report_filed_against_an_estimate_bill_is_refused(): void
+    {
+        [$new, $invoice] = $this->renewedDecember();
+        $report = PaymentReport::create([
+            'StudentID' => $new->StudentID, 'StudentClassID' => $new->ID, 'InvoiceID' => $invoice->id, 'reported_by_name' => 't',
+            'payment_date' => '2026-11-29', 'payment_method' => 'cash', 'reported_amount' => 6600, 'status' => 'pending',
+        ]);
+
+        $this->withHeaders(['Authorization' => "Bearer {$this->token}", 'Accept' => 'application/json'])
+            ->putJson("/api/v1/payment-reports/{$report->id}/confirm")->assertStatus(422)->assertJsonPath('code', 'estimate_bill_not_collectible');
+        $this->assertSame(0, Payment::query()->count());
+        $this->assertSame('estimate', $invoice->fresh()->Status);
+    }
+
+    public function test_finalize_command_is_idempotent(): void
+    {
+        [$new, $invoice] = $this->renewedDecember();
+        ClassSession::query()->where('StudentClassID', $new->ID)->update(['Status' => 'attended']);
+        Carbon::setTestNow(Carbon::parse('2027-01-01 03:00:00', 'Asia/Taipei'));
+
+        Artisan::call('billing:finalize-monthly-estimates');
+        $first = Invoice::query()->where('StudentClassID', $new->ID)->get()->map->getAttributes()->all();
+        Carbon::setTestNow(Carbon::parse('2027-01-03 03:00:00', 'Asia/Taipei'));
+        Artisan::call('billing:finalize-monthly-estimates');
+
+        $this->assertSame(6600, (int) $invoice->fresh()->TotalAmount);
+        $this->assertSame($first, Invoice::query()->where('StudentClassID', $new->ID)->get()->map->getAttributes()->all(), 'a second run changes nothing');
+    }
+
+    public function test_a_month_with_no_held_lesson_is_voided_not_billed_at_zero(): void
+    {
+        [$new, $invoice] = $this->renewedDecember();
+        ClassSession::query()->where('StudentClassID', $new->ID)->update(['Status' => 'leave']);
+        Carbon::setTestNow(Carbon::parse('2027-01-01 03:00:00', 'Asia/Taipei'));
+
+        Artisan::call('billing:finalize-monthly-estimates');
+
+        $this->assertSame('void', $invoice->fresh()->Status);
+        $this->assertSame(0, Invoice::query()->where('StudentClassID', $new->ID)->where('Status', 'unpaid')->count());
+        $this->assertSame(1, Invoice::query()->where('StudentClassID', $new->ID)->count());
+    }
+
+    public function test_a_month_another_bill_already_carries_is_left_alone(): void
+    {
+        [$new, $invoice] = $this->renewedDecember();
+        ClassSession::query()->where('StudentClassID', $new->ID)->update(['Status' => 'attended']);
+        Invoice::create(['StudentID' => $new->StudentID, 'StudentClassID' => $new->ID, 'IssueDate' => '2026-12-02', 'DueDate' => '2026-12-09', 'Note' => '',
+            'billing_period' => '2026-12', 'ScheduleModeAtIssue' => 'date', 'TotalAmount' => 6600, 'PaidAmount' => 0, 'Status' => 'unpaid']);
+        Carbon::setTestNow(Carbon::parse('2027-01-01 03:00:00', 'Asia/Taipei'));
+
+        Artisan::call('billing:finalize-monthly-estimates');
+
+        $this->assertSame('estimate', $invoice->fresh()->Status, 'one live bill per course + month');
+    }
+
+    /** @return array{0: StudentClass, 1: Invoice} the December course and its estimate bill (4 Fridays x 1,650) */
+    private function renewedDecember(): array
+    {
+        $source = $this->course([
+            'ScheduleMode' => 'date', 'SessionCount' => 0, 'RemainingSessions' => 0, 'settlement_day' => 15, 'monthly_sessions' => 4,
+            'StartDate' => '2026-11-01', 'EndDate' => '2026-11-30', 'Rate' => 1650, 'Charge' => 6600, 'Paid' => 1, 'week' => 5, 'time' => '18:00:00', 'SessionDuration' => 120,
+        ]);
+        $r = app(ContractRenewal::class)->renewMonthly($source, '2026-12-31', null, 1, 'director');
+        $this->assertSame(201, $r['status']);
+        $new = StudentClass::query()->findOrFail($r['body']['new_course']['id']);
+
+        return [$new, Invoice::query()->where('StudentClassID', $new->ID)->firstOrFail()];
+    }
+
+    private function controlCourseOwingSoon(): StudentClass
+    {
+        $course = $this->course(['ScheduleMode' => 'date', 'SessionCount' => 0, 'RemainingSessions' => 0, 'settlement_day' => 30, 'monthly_sessions' => 4,
+            'StartDate' => '2026-11-01', 'EndDate' => '2026-11-30', 'Rate' => 1650, 'Charge' => 6600]);
+        Invoice::create(['StudentID' => $course->StudentID, 'StudentClassID' => $course->ID, 'IssueDate' => '2026-11-23', 'DueDate' => '2026-11-30', 'Note' => '',
+            'billing_period' => '2026-11', 'ScheduleModeAtIssue' => 'date', 'TotalAmount' => 6600, 'PaidAmount' => 0, 'Status' => 'unpaid']);
+
+        return $course;
+    }
+
+    /** @param array<string, mixed> $over */
+    private function course(array $over): StudentClass
+    {
+        $student = Student::create(['name' => '預估帳單', 'CampusID' => 1, 'ClassID' => 1, 'enable' => 1, 'MDT' => now(), 'Notify_Token' => '']);
+
+        return StudentClass::create(array_merge([
+            'StudentID' => $student->id, 'GradeID' => 1, 'SubjectID' => 1, 'TeacherID' => 99, 'by1' => 1, 'Period' => 4,
+            'StartDate' => '2026-11-01', 'TotalHours' => 8, 'Charge' => 4000, 'Paid' => 0, 'Rate' => 500, 'MDate' => now(),
+            'Stop' => 0, 'ScheduleMode' => 'count', 'SessionCount' => 8, 'SessionDuration' => 60, 'RemainingSessions' => 8,
+            'ClassType' => 'one_on_one', 'UsedSessions' => 0, 'week' => 2, 'time' => '18:00:00',
+        ], $over));
+    }
+
+    private function directorToken(): string
+    {
+        $user = User::create(['LoginName' => 'director-estimate@example.com', 'Name' => '主任測試', 'PSW' => 'secret', 'type' => 'A', 'phone' => '0912345678']);
+        UserCampus::create(['CampusID' => 1, 'UserID' => $user->id, 'Admin' => 1, 'Approved' => 1]);
+        $token = bin2hex(random_bytes(16));
+        AuthToken::create(['user_id' => $user->id, 'token' => $token, 'expires_at' => now()->addDay()]);
+
+        return $token;
+    }
+}

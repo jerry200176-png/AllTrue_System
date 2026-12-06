@@ -209,6 +209,11 @@ class PaymentReportController extends Controller
             return $blockedTutoringPayment;
         }
 
+        // Founder 2026-12-06: a parent cannot report payment on an estimate bill (it is shown, not owed).
+        if ($this->courseMoneyBlockReason((int) $sc->getKey(), 0) === 'estimate') {
+            return $this->duplicateCoursePaymentResponse('estimate', $sc);
+        }
+
         // 確認不收（waived）為終態：鎖課程後再建立回報，避免與 waive 競爭。
         $refusal = null;
         $report = DB::transaction(function () use ($sc, $data, $tokenHash, $payload, &$refusal) {
@@ -418,6 +423,10 @@ class PaymentReportController extends Controller
             if ($sc && !$legacyFlagBackfill && ($blockReason = $this->courseMoneyBlockReason((int) $sc->getKey(), (int) ($sc->getAttribute('Paid') ?? 0)))) {
                 return $this->duplicateCoursePaymentResponse($blockReason, $sc);
             }
+            // Founder 2026-12-06: the legacy 補登 path skips the check above, but an estimate bill never takes money either.
+            if ($sc && $legacyFlagBackfill && $this->courseMoneyBlockReason((int) $sc->getKey(), 0) === 'estimate') {
+                return $this->duplicateCoursePaymentResponse('estimate', $sc);
+            }
             if ($sc && !$legacyFlagBackfill && ($over = $this->amountExceedsOutstandingResponse((int) $sc->getKey(), (float) $report->reported_amount))) {
                 return $over;
             }
@@ -434,6 +443,9 @@ class PaymentReportController extends Controller
                         'message' => '作廢帳單不可重新入帳，請使用目前有效帳單或讓系統建立新的對應帳單。',
                         'code' => 'void_invoice_cannot_confirm',
                     ], 422);
+                }
+                if ($invoice && $invoice->isEstimate()) {
+                    return response()->json(['message' => Invoice::ESTIMATE_REFUSAL, 'code' => 'estimate_bill_not_collectible'], 422);
                 }
             }
 
@@ -723,6 +735,9 @@ class PaymentReportController extends Controller
                         'message' => '作廢帳單不可重新登記，請讓系統建立新的對應帳單。',
                         'code' => 'void_invoice_cannot_record',
                     ], 422);
+                }
+                if ($invoice->isEstimate()) {
+                    return response()->json(['message' => Invoice::ESTIMATE_REFUSAL, 'code' => 'estimate_bill_not_collectible'], 422);
                 }
             }
 

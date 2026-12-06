@@ -64,17 +64,24 @@ last_reviewed: 2026-10-15
 
 若一筆堂數制課程觸發 `low_sessions`，但**同一學生、同一科目**已存在另一筆進行中（`Stop=0`）且 `RemainingSessions > 2` 的課程（代表已續課），則該 `low_sessions` 提醒會被**自動抑制**，不再出現在催繳名單。`unpaid` 類型不受此邏輯影響。
 
-## 月結制逐期帳單（2026-04-27 起）
+## 月結制逐期帳單（2026-04-27 起；2026-12-06 起先開「預估」）
 
 月結課程「月結續約」後，系統自動：
 1. 建立新一期 `StudentClass`，新課程 `Paid=0`、`PayDate=null`
 2. 舊期課程 `Stop=1`、`closed_reason='settled'`，保留原本 paid 歷史
-3. 在新課程底下建立新期 `Invoice`（`billing_period = YYYY-MM`，`Status='unpaid'`）
+3. 在新課程底下建立新期 `Invoice`（`billing_period = YYYY-MM`）。**Founder 2026-12-06：這張是預估帳單，`Status='estimate'`、`DueDate` 為空**，金額是續報當下依費率與預排堂數算出的預估學費。
+
+**預估帳單（`Status='estimate'`）的規則**：
+- 只顯示，不是應收：不算進家長端「目前還要繳」、不進主任 `alerts/tuition` 待收名單、不觸發催繳／提醒（`BillingPayableResolver` 課程狀態為 `estimate`，`outstanding=0`；該課程不會被當成「未開帳單」，也不會另開第二張帳單）。
+- 不能收款：`directorRecord`／`confirm`／家長回報／`BillingController::recordPayment`／收款搬移一律回 422 `estimate_bill_not_collectible`（「這是預估學費帳單，月底依實際上課結算後才會開正式繳費單，目前不能收款」）。
+- 月底結算：排程 `billing:finalize-monthly-estimates`（每日 01:30 台北）對「期間已結束」的預估帳單，在課程與帳單鎖內，依該期實際上課堂數（沿用既有請假、補課規則的 `InvoiceAmountReconciliationService`）重算並凍結金額，改為 `Status='unpaid'`，`IssueDate=結算當天`、`DueDate=結算當天+7 天`（1/1 開單 → 1/8 到期）。同一張帳單轉正，不開第二張；同課程同期間已有另一張有效帳單時略過不動。該期沒有任何實際上課（金額 0）時不開 NT$0 帳單，預估帳單作廢，該月由既有「該月沒有實際上課」規則列為需核對。
+- 家長端文字：「N 月預估學費，月底依實際上課結算」；轉正後「N 月學費」＋「繳費期限 M/D」。員工帳務明細顯示「預估」而非「未繳」。
+- 不轉換 2026-12-06 以前已開的未繳帳單（另案資料作業）。
 
 `directorRecord` 核帳時，優先找 `billing_period = 當月` 的未繳 Invoice；
 主任收費後 Invoice.Status 更新為 `paid`，同時新一期 `StudentClass.Paid=1`。
 
-主任提醒若存在 `Status in (unpaid, partial)` 的逐期 Invoice，必須優先使用最早未結清 Invoice 的 `DueDate` / `billing_period` 判斷是否進入 0～4 天或逾期提醒；不可用「今天所在月份 + settlement_day」覆蓋未來期帳單。
+主任提醒若存在 `Status in (unpaid, partial)` 的逐期 Invoice，必須優先使用最早未結清 Invoice 的 `DueDate` / `billing_period` 判斷是否進入 0～4 天或逾期提醒；不可用「今天所在月份 + settlement_day」覆蓋未來期帳單。預估帳單不在此集合內。
 
 舊月結課程（無 Invoice）行為不變，fallback `StudentClass.Paid` 欄位。
 

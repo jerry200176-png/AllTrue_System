@@ -47,7 +47,7 @@ class BillingPayableResolver
         }
 
         /** @var array<int, true> $settled Every selected course is mapped to the literal true. */
-        $settled = collect($statuses)->filter(fn ($s) => in_array($s['status'] ?? null, ['paid', 'free'], true))->map(fn () => true)->all();
+        $settled = collect($statuses)->filter(fn ($s) => in_array($s['status'] ?? null, ['paid', 'free', 'estimate'], true))->map(fn () => true)->all(); // an estimate bill is not chased either (Founder 2026-12-06)
 
         return $settled;
     }
@@ -230,6 +230,10 @@ class BillingPayableResolver
             'review_reasons' => array_values($monthly['review_reasons'] ?? []),
             'review_signature' => null, 'review_checked' => false,
         ];
+        // Founder 2026-12-06: an estimate bill is shown, never owed. It leaves every total below, and a course whose bills are
+        // all estimates is its own `estimate` state (not unbilled, not paid) until the month is finalized.
+        $estimates = $invoices->filter(fn ($invoice) => (string) $invoice->getAttribute('Status') === Invoice::STATUS_ESTIMATE)->values();
+        $invoices = $invoices->reject(fn ($invoice) => (string) $invoice->getAttribute('Status') === Invoice::STATUS_ESTIMATE)->values();
         $charge = max(0, (int) ($course->getAttribute('Charge') ?? 0));
         $hasBillableInvoice = $sharedBills->isNotEmpty() || $invoices->contains(fn ($invoice) => (int) $invoice->getAttribute('TotalAmount') > 0);
         $sharedBillOwes = $sharedBills->contains(fn ($invoice) => !(bool) $invoice->covered);
@@ -256,6 +260,13 @@ class BillingPayableResolver
         }
         if ($tutoring || $zeroFee) {
             return $result('free', 0, 0, 0, [], 'none', null);
+        }
+        if ($invoices->isEmpty() && $estimates->isNotEmpty()) {
+            $periods = $estimates->map(fn ($invoice) => ['billing_period' => $invoice->getAttribute('billing_period'), 'invoice_ids' => [(int) $invoice->getAttribute('id')],
+                'total' => 0, 'applied' => 0, 'overpaid' => 0, 'amount_discrepancy' => false, 'open_invoice_ids' => [], 'due_date' => null,
+                'outstanding' => 0, 'status' => 'estimate', 'estimate_total' => max(0, (int) $invoice->getAttribute('TotalAmount'))])->all();
+
+            return $result('estimate', 0, 0, 0, $periods, 'invoice', null);
         }
         if ($invoices->isEmpty() && $sharedBills->isNotEmpty()) {
             // Coverage is a fact about the whole bill. Keep amounts at its header instead of duplicating cash on its item courses.
@@ -435,7 +446,7 @@ class BillingPayableResolver
             $resolved[$classId] = [
                 'payable_amount' => $amount,
                 'payable_outstanding' => max(0, $amount - $applied),
-                'payable_status' => 'invoiced',
+                'payable_status' => $projection['is_estimate'] ? 'estimate' : 'invoiced',
                 'payable_source' => 'invoice',
                 'payable_invoice_id' => (int) $invoice->getAttribute('id'),
                 'payable_billing_period' => $projection['billing_period'],
@@ -470,7 +481,7 @@ class BillingPayableResolver
             ->select(
                 'StudentClassID',
                 DB::raw('COALESCE(SUM(PaidAmount), 0) as paid_amount'),
-                DB::raw('COALESCE(SUM(TotalAmount), 0) as total_amount'),
+                DB::raw("COALESCE(SUM(CASE WHEN Status = 'estimate' THEN 0 ELSE TotalAmount END), 0) as total_amount"), // an estimate is not billed money
                 DB::raw('COUNT(*) as active_invoice_count')
             )
             ->groupBy('StudentClassID')

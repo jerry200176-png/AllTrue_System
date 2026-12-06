@@ -309,7 +309,7 @@ class AccountingController extends Controller
             return (int) ($course->Charge ?? 0);
         }
 
-        return (int) $invoices->filter(fn ($i) => (string) ($i->Status ?? '') !== 'paid')
+        return (int) $invoices->filter(fn ($i) => !in_array((string) ($i->Status ?? ''), ['paid', Invoice::STATUS_ESTIMATE], true)) // an estimate bill is no write-off amount
             ->sum(fn ($i) => (int) $this->invoiceAmounts->resolve($i, $i->getRelationValue('studentClass'))['total_amount']);
     }
 

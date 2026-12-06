@@ -504,7 +504,7 @@ class NotificationSyncService
             }
             $resolved = $statuses[$classId] ?? null;
             // paid / free: nothing owed. review_required / unknown: keep the legacy decision (it is in the query).
-            if ($resolved && in_array($resolved['status'], ['paid', 'free'], true)) {
+            if ($resolved && in_array($resolved['status'], ['paid', 'free', 'estimate'], true)) {
                 continue;
             }
 

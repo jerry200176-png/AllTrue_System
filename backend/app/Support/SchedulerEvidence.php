@@ -51,6 +51,7 @@ final class SchedulerEvidence
     /** @var array<string,array{command:string,time:string}> */
     private const JOBS = [
         'teacher-signin-close-orphans' => ['command' => 'teacher-signin:close-orphans', 'time' => '00:05'],
+        'monthly-estimate-finalize' => ['command' => 'billing:finalize-monthly-estimates', 'time' => '01:30'],
         'reconcile-nightly' => ['command' => 'reconcile:nightly', 'time' => '02:00'],
         'student-signin-close-orphans' => ['command' => 'student-signin:close-orphans', 'time' => '02:30'],
         'rfid-prune-pending' => ['command' => 'rfid:prune-pending', 'time' => '03:00'],
