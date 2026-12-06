@@ -219,6 +219,7 @@ final class PopOperationService
             && !$this->isExactPackageLedgerNetRepair($entry)
             && !$this->isExactContractChargeCorrection($entry)
             && !$this->isExactUnusedLessonsCloseout($entry)
+            && !$this->isExactLessonReassign48562($entry)
             && !$this->isReviewedFinancialCase($entry)
             && $approverId !== null && (string) $request->actor === 'user:' . $approverId) {
             throw new RuntimeException('POP approval requires separation of duties.');
@@ -635,6 +636,7 @@ final class PopOperationService
             Strategies\TaughtLessonSignInRepairStrategy::class, Strategies\ForwardExtraCancelStrategy::class,
             Strategies\ForwardOverdeductReassignStrategy::class, Strategies\DuplicateAttendedCancelStrategy::class,
             Strategies\BackfilledPastLessonsRemovalStrategy::class,
+            Strategies\ExactLessonContractReassignStrategy::class,
         ], true);
     }
 
@@ -1238,6 +1240,22 @@ final class PopOperationService
             return $roles;
         }
 
+        if ($this->isExactLessonReassign48562($entry)
+            && ($entry['founder_approval_required'] ?? false) === true
+            && ($entry['risk'] ?? null) === 'critical'
+            && ($entry['blast_radius'] ?? null) === 'exact_manifest_two_courses_lesson_reassign_schedule_align'
+            // No production rollback adapter (not a native-recovery or co-commit strategy): undo is a new reviewed operation.
+            && ($entry['reversible'] ?? null) === false
+            && ($entry['snapshot_required'] ?? false) === true
+            && ($entry['transaction_required'] ?? false) === true
+            && ($entry['rollback_supported'] ?? null) === false
+            && ($entry['verification_required'] ?? false) === true
+            && ($entry['approval_required'] ?? false) === true
+            && ($entry['execution_authority'] ?? null) === 'pop-pi-local'
+            && $roles === ['super_admin']) {
+            return $roles;
+        }
+
         if ($this->isExactPackageLedgerNetRepair($entry)
             && ($entry['founder_approval_required'] ?? false) === true
             && ($entry['risk'] ?? null) === 'critical'
@@ -1595,6 +1613,15 @@ final class PopOperationService
         return ($entry['id'] ?? null) === 'unused-lessons-contract-closeout-5617'
             && ($entry['strategy_class'] ?? null) === \App\Operations\Strategies\UnusedLessonsContractCloseoutStrategy::class
             && ($entry['approval_policy'] ?? null) === 'founder-exact-unused-lessons-closeout'
+            && ($entry['parameter_keys'] ?? null) === ['decision_reference'];
+    }
+
+    /** Same single-super_admin Founder-exact shape (Founder 2026-12-07, lesson 48562 reassigned from 4804 to 4955). */
+    private function isExactLessonReassign48562(array $entry): bool
+    {
+        return ($entry['id'] ?? null) === 'lesson-reassign-48562-20261207'
+            && ($entry['strategy_class'] ?? null) === \App\Operations\Strategies\ExactLessonContractReassignStrategy::class
+            && ($entry['approval_policy'] ?? null) === 'founder-exact-lesson-reassign-48562'
             && ($entry['parameter_keys'] ?? null) === ['decision_reference'];
     }
 

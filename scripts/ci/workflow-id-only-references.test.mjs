@@ -66,6 +66,7 @@ test('pop workflow file names use the same vocabulary; other workflows are not j
   assert.equal(checkWorkflowFileName('pop-contract-charge-correction-3868.yml'), null);
   assert.equal(checkWorkflowFileName('pop-unused-lessons-closeout-5617.yml'), null);
   assert.equal(checkWorkflowFileName('pop-backfilled-past-lessons-5803.yml'), null);
+  assert.equal(checkWorkflowFileName('pop-lesson-reassign-48562.yml'), null);
   assert.equal(checkWorkflowFileName('pop-issue-5201-repair.yaml'), null);
   assert.notEqual(checkWorkflowFileName(`pop-${NAME}-billing-catchup.yml`), null);
   assert.notEqual(checkWorkflowFileName('pop-Invoice-1.yml'), null);
