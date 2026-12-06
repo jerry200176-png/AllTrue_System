@@ -1636,7 +1636,7 @@ class LearningRecordController extends Controller
             app(UserEngagementXpAwardService::class)->awardOnLearningRecordApprovedIfEligible($learningRecord->fresh());
 
             return response()->json($learningRecord->fresh());
-        });
+        }, DeadlockRetry::ATTEMPTS); // #4939: a deadlocked approval re-runs (the closure re-reads the row under lock)
 
         // in-app #300: clear learning_review ops cards after approve (post-commit).
         if ($response->getStatusCode() < 400 && $campusId > 0) {
@@ -1782,15 +1782,19 @@ class LearningRecordController extends Controller
         $syncCampusIds = !empty($campusIds) ? array_values(array_unique(array_map('intval', $campusIds))) : [];
 
         $response = DB::transaction(function () use ($records, $reviewerId, &$approved) {
-            // Same guard as approve(): current rows under lock, before any write. An evaluation voided since the
-            // selection (the lesson's attendance was taken back) fails the whole batch closed.
-            if (LearningRecord::whereIn('id', $records->pluck('id'))->lockForUpdate()->get()->contains(fn ($row) => $row->VoidedAt !== null)) {
+            $approved = 0; // #4939: a deadlock re-runs this closure
+            // Same guard as approve(): current rows under lock, before any write. An evaluation voided or already
+            // reviewed since the selection fails the whole batch closed. The writes use these fresh rows, so a re-run
+            // never saves a model the rolled-back attempt already marked clean.
+            $locked = LearningRecord::whereIn('id', $records->pluck('id'))->orderBy('id')->lockForUpdate()->get();
+            if ($locked->count() !== $records->count() || $locked->contains(fn ($row) => $row->VoidedAt !== null
+                || !in_array($row->Status, ['pending', 'changes_requested'], true))) {
                 return response()->json([
                     'message' => '部分勾選資料已不存在、無權限或不可核准，未執行任何變更。請重新整理後再試。',
                     'requested' => $records->count(), 'eligible' => 0, 'approved' => 0,
                 ], 422);
             }
-            foreach ($records as $learningRecord) {
+            foreach ($locked as $learningRecord) {
                 $learningRecord->Status = 'approved';
                 $learningRecord->ApprovedBy = $reviewerId;
                 $learningRecord->ApprovedAt = now();
@@ -1809,7 +1813,7 @@ class LearningRecordController extends Controller
                 $approved++;
             }
             return response()->json(['message' => "已核准 {$approved} 筆評量", 'approved' => $approved]);
-        });
+        }, DeadlockRetry::ATTEMPTS);
 
         // in-app #300: reconcile ops inbox after batch approve.
         if ($response->getStatusCode() < 400) {
