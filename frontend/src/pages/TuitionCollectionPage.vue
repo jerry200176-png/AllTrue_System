@@ -1920,7 +1920,7 @@ async function confirmVoid() {
 
   voidLoading.value = true;
   try {
-    // #4011: a package row's receipt can sit on a non-anchor member; reverse the report the row shows, not the anchor's.
+    // Issue 4011: a package row's receipt can sit on a non-anchor member; reverse the report the row shows, not the anchor's.
     const pkgReceipt = voidTarget.value.package_id != null ? Number(voidTarget.value.receipt_report_id || 0) : 0;
     const reportId = Number(voidTarget.value.report_id || 0) || pkgReceipt || await findConfirmedReportForClass(voidTarget.value);
     if (!reportId) {
