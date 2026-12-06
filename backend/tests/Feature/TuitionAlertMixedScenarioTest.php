@@ -323,6 +323,46 @@ class TuitionAlertMixedScenarioTest extends TestCase
         $this->assertSame($reportId, $row['receipt_report_id']);
     }
 
+    public function test_package_row_collects_the_member_bill_it_shows(): void
+    {
+        // #4011 Codex P1: 登記收款 from the row posts payable_class_id + payable_invoice_id, and the backend takes it.
+        $token = $this->makeDirectorToken('dir-4011c@test.com');
+        $student = $this->makeStudent();
+        $pkg = $this->makeSharedCountPackage($student->id);
+        $this->makeCountModeClass($student->id, ['SubjectID' => 1, 'PackageID' => $pkg->id, 'RemainingSessions' => 6]);
+        $member = $this->makeCountModeClass($student->id, ['SubjectID' => 2, 'PackageID' => $pkg->id, 'RemainingSessions' => 6]);
+        $bill = $this->makeBill($member, 24000, 10000);
+
+        $row = collect($this->getAlerts($token)->assertOk()->json())->firstWhere('package_id', $pkg->id);
+
+        $this->withHeaders(['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'])
+            ->postJson('/api/v1/payment-reports/director-record', [
+                'student_class_id' => $row['payable_class_id'], 'invoice_id' => $row['payable_invoice_id'], 'amount' => 14000,
+                'payment_method' => 'cash', 'payment_date' => '2026-09-03', 'reported_by_name' => 'Fixture payer',
+            ])->assertSuccessful();
+        $this->assertSame(24000, (int) Payment::where('InvoiceID', $bill->id)->sum('Amount'));
+    }
+
+    public function test_package_row_owes_while_a_member_bill_owes_even_above_the_estimate(): void
+    {
+        // #4011 Codex P2: bills above the 24,000 package estimate must not read as paid while one still owes.
+        $token = $this->makeDirectorToken('dir-4011d@test.com');
+        $student = $this->makeStudent();
+        $pkg = $this->makeSharedCountPackage($student->id);
+        $anchor = $this->makeCountModeClass($student->id, ['SubjectID' => 1, 'PackageID' => $pkg->id, 'RemainingSessions' => 6]);
+        $member = $this->makeCountModeClass($student->id, ['SubjectID' => 2, 'PackageID' => $pkg->id, 'RemainingSessions' => 6]);
+        $this->makeBill($anchor, 12000, 12000);
+        $this->makeBill($member, 24000, 12000);
+
+        $row = collect($this->getAlerts($token)->assertOk()->json())->firstWhere('package_id', $pkg->id);
+
+        $this->assertSame(24000, $row['paid_amount']);
+        $this->assertSame(12000, $row['outstanding']);
+        $this->assertFalse($row['paid']);
+        $this->assertSame('unpaid', $row['alert_type']);
+        $this->assertSame('partial', $row['payment_status']);
+    }
+
     public function test_package_row_with_only_anchor_bill_is_unchanged(): void
     {
         $token = $this->makeDirectorToken('dir-4011b@test.com');

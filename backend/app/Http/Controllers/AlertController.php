@@ -383,8 +383,11 @@ class AlertController extends Controller
                     }
                 }
             }
-            $isPaid = $this->isFullyPaid((bool) $pkg->paid, $paidAmount, $charge);
             $invoiceOutstanding = collect($ledgerIds)->map(fn ($id) => $this->courseOutstanding($courseStatuses[$id] ?? null))->filter(fn ($o) => $o !== null);
+            // #4011 review: once members have bills, the bills decide settled or not (a bill total above the package
+            // estimate must not read as paid while a member bill still owes); the estimate stays for unbilled packages.
+            $billedOwed = $invoiceOutstanding->isNotEmpty() ? (int) $invoiceOutstanding->sum() : null;
+            $isPaid = $billedOwed !== null ? $billedOwed <= 0 : $this->isFullyPaid((bool) $pkg->paid, $paidAmount, $charge);
             $pendingReportId = null;
             foreach ($pkgMemberIds as $mid) {
                 if (isset($pendingReportMap[$mid])) {
@@ -428,8 +431,12 @@ class AlertController extends Controller
                 'billing_period_end' => $payable['payable_period_end'] ?? null,
                 'paid_amount'        => $paidAmount,
                 // F7 S3b: one outstanding answer = the resolver's course-level value; no invoice => estimate.
-                'outstanding'        => ($invoiceOutstanding->isNotEmpty() ? (int) $invoiceOutstanding->sum() : null) ?? ($isPaid ? 0 : max(0, $charge - $paidAmount)),
-                'payment_status'     => $this->computePackageCountPaymentStatus($pkg, $paidAmount, $charge, $pendingReportId !== null),
+                'outstanding'        => $billedOwed ?? ($isPaid ? 0 : max(0, $charge - $paidAmount)),
+                'payment_status'     => $billedOwed === null
+                    ? $this->computePackageCountPaymentStatus($pkg, $paidAmount, $charge, $pendingReportId !== null)
+                    : ($pendingReportId !== null ? 'pending_report'
+                        : ($billedOwed > 0 ? ($paidAmount > 0 ? 'partial' : 'unpaid')
+                            : ((int) ($pkg->remaining_sessions ?? 0) <= 2 ? 'renew_needed' : 'paid'))),
                 'latest_payment_report_id' => $pendingReportId,
                 'has_newer_course'         => false,
                 'newer_course_id'          => null,
