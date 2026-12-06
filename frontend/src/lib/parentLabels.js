@@ -32,6 +32,7 @@ export const MONEY_STATUS_LABELS = {
   free: '不用繳',
   waived: '不用繳',
   review_required: '確認中',
+  estimate: '預估',
 };
 
 export const COURSE_TYPE_LABELS = {

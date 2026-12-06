@@ -230,6 +230,9 @@ class BillingController extends Controller
             if (!$fresh || (string) $fresh->getAttribute('Status') === 'void' || $fresh->zero_amount_reason !== null) { // #3991: a 免費／贈送 bill takes no payment
                 return response()->json(['message' => $fresh?->zero_amount_reason !== null ? '免費／贈送帳單不能登記收款；這門課要收費的話，請先作廢這張帳單再開立新帳單' : '作廢帳單不可登記收款'], 422);
             }
+            if ($fresh->isEstimate()) { // Founder 2026-12-06: an estimate bill is shown, never collected
+                return response()->json(['message' => Invoice::ESTIMATE_REFUSAL, 'code' => 'estimate_bill_not_collectible'], 422);
+            }
             $this->assertInvoiceOwnersUnchanged($fresh, $route, (int) $invoice->StudentID);
             $invoice = $fresh;
             // R28 (#3873 item 4), same rule as payment-report confirm: what is paid comes from Payment rows, never

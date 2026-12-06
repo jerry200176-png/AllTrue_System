@@ -160,7 +160,7 @@ class MonthlyRenewTest extends TestCase
         $invoice = Invoice::where('StudentClassID', $newCourse->ID)->first();
         $this->assertNotNull($invoice);
         $this->assertSame('2026-05', (string) $invoice->billing_period);
-        $this->assertSame('unpaid', (string) $invoice->Status);
+        $this->assertSame('estimate', (string) $invoice->Status); // Founder 2026-12-06: 預估 until the month is counted
     }
 
     public function test_monthly_renewal_preview_and_execute_share_start_month_and_clamped_due_date(): void
@@ -174,7 +174,7 @@ class MonthlyRenewTest extends TestCase
             ->assertOk()->assertJsonPath('proposed_course.start_date', '2026-09-11')->assertJsonPath('billing.invoice.billing_period', '2026-09')->assertJsonPath('billing.invoice.due_date', '2026-09-30');
         $response = $this->withHeaders($headers)->postJson("/api/v1/student-classes/{$course->ID}/renew-monthly", ['end_date' => '2026-10-31'])->assertCreated();
         $invoice = Invoice::where('StudentClassID', $response->json('new_course.id'))->firstOrFail();
-        $this->assertSame('2026-09', $invoice->billing_period); $this->assertSame('2026-09-30', $invoice->DueDate);
+        $this->assertSame('2026-09', $invoice->billing_period); $this->assertNull($invoice->DueDate, 'an estimate has no due date; the formal bill gets one');
         $this->assertSame((int) $response->json('new_course.id'), (int) $invoice->items()->firstOrFail()->StudentClassID);
     }
 
@@ -1322,7 +1322,7 @@ class MonthlyRenewTest extends TestCase
         $this->assertDatabaseHas('Invoice', [
             'StudentClassID' => $newCourseId,
             'billing_period' => '2026-05',
-            'Status'         => 'unpaid',
+            'Status'         => 'estimate',
         ]);
 
         $invoice = Invoice::where('StudentClassID', $newCourseId)
@@ -1389,7 +1389,7 @@ class MonthlyRenewTest extends TestCase
             'StudentID'      => $student->id,
             'StudentClassID' => $newCourseId,
             'billing_period' => '2026-05',
-            'Status'         => 'unpaid',
+            'Status'         => 'estimate', // #6002: the renewed month is an estimate until month end
         ]);
         $this->assertSame(2, Invoice::where('StudentID', $student->id)->count());
         // The unpaid old period must stay in the accounting queue (木柵 2026-10-05: unpaid months vanished as 'settled').

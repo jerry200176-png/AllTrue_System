@@ -1456,11 +1456,12 @@ final class ContractRenewal
                 'StudentID'      => (int) $newCourse->StudentID,
                 'StudentClassID' => (int) $newCourse->ID,
                 'IssueDate'      => Carbon::today()->toDateString(),
-                'DueDate'        => $dueDate,
+                'DueDate'        => $totalAmount > 0 ? null : $dueDate, // an estimate has no due date; finalize sets issue date + 7 days
                 'TotalAmount'    => $totalAmount,
                 'ScheduleModeAtIssue' => $newCourse->ScheduleMode,
                 'billing_period' => $billingPeriod,
-            ] + ($totalAmount <= 0 ? [ // #4018: a fully discounted term is settled; the discount's approver stays on the bill (reconciled_by) and the snapshot is the evidence
+            ] + ($totalAmount > 0 ? ['Status' => Invoice::STATUS_ESTIMATE] : []) // Founder 2026-12-06: 預估 until the month is held, then billing:finalize-monthly-estimates issues the formal bill
+              + ($totalAmount <= 0 ? [ // #4018: a fully discounted term is settled; the discount's approver stays on the bill (reconciled_by) and the snapshot is the evidence
                 'Status' => 'paid', 'zero_amount_reason' => Invoice::ZERO_REASON_FULL_DISCOUNT,
                 'reconciled_at' => now(), 'reconciled_by' => $actorId > 0 ? $actorId : null, 'billing_snapshot' => $discountSnapshot,
             ] : []), [[

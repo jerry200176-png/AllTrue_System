@@ -267,7 +267,7 @@ export const reviewReasonFixes = (codes) => (Array.isArray(codes) ? codes : [])
 export const reviewReasonsText = (codes) => (Array.isArray(codes) ? codes.map((code) => REVIEW_REASON_LABELS[code]).filter(Boolean).join('、') : '');
 export const reviewReasonText = (course) => reviewReasonsText(course?.monthly_payment?.review_reasons);
 export const PAUSED_PENDING_LABEL = '暫停中，未收';
-export const INVOICE_STATUS_LABELS = { paid: '已收', unpaid: '未繳', partial: '繳了一部分', void: '已作廢' };
+export const INVOICE_STATUS_LABELS = { paid: '已收', unpaid: '未繳', partial: '繳了一部分', void: '已作廢', estimate: '預估' };
 // #3991 (Founder 2026-10-13): a NT$0 bill exists only when marked free/gift. Mirrors Invoice::ZERO_REASON_FREE_GIFT.
 export const ZERO_REASON_FREE_GIFT = 'free_gift';
 export const FREE_GIFT_LABEL = '免費／贈送';
@@ -280,7 +280,7 @@ export const REVIEW_REQUIRED_LABEL = '月結帳單與上課堂數不符，請核
 export const REVIEW_REQUIRED_SHORT_LABEL = '月結待核對'; // chip text on the payment page; REVIEW_REQUIRED_LABEL goes in its title
 export const UNKNOWN_STATUS_LABEL = '狀態待確認';
 export const periodPaymentLabel = (status) => ({
-  paid: '已收', unpaid: '未繳', partial: '繳了一部分', pending_report: REPORT_STATUS_LABELS.pending,
+  paid: '已收', unpaid: '未繳', partial: '繳了一部分', pending_report: REPORT_STATUS_LABELS.pending, estimate: '預估',
   // 'unknown' = sessions with no bill (MonthlyPeriodPaymentService), itself a review case.
   review_required: REVIEW_REQUIRED_LABEL, unknown: REVIEW_REQUIRED_LABEL,
 })[status] || UNKNOWN_STATUS_LABEL;

@@ -64,7 +64,7 @@ final class ContractMoneyVerdict
         $invoices = Invoice::with(['items', 'studentClass', 'payments:id,InvoiceID,Amount,Method'])
             ->where(fn ($q) => $q->where('StudentClassID', $courseId)
                 ->orWhereHas('items', fn ($items) => $items->where('StudentClassID', $courseId)))
-            ->whereNotIn('Status', ['void', 'cancelled'])
+            ->whereNotIn('Status', ['void', 'cancelled', Invoice::STATUS_ESTIMATE]) // an estimate bill pays for no lesson
             ->get();
 
         $rank = ['unpaid' => 1, 'partial' => 2, 'paid' => 3];

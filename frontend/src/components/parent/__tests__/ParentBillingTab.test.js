@@ -32,6 +32,27 @@ describe('ParentBillingTab: a parent reads what is left to pay (parent report 20
     expect(findBannedTerms(w.text())).toEqual([]);
   });
 
+  it('says which month each monthly bill is for and when it is due, so a late bill does not read as a double charge (parent report 2026-12-06)', () => {
+    const year = new Date().getFullYear();
+    const monthly = [
+      { id: 21, StudentClassID: 40, IssueDate: `${year}-12-03`, DueDate: `${year}-12-03`, billing_period: `${year}-11`, TotalAmount: 13200, Status: 'unpaid', payments: [],
+        items: [{ StudentClassID: 40 }, { StudentClassID: 41 }] },
+      { id: 22, StudentClassID: 42, IssueDate: `${year}-12-01`, DueDate: `${year}-12-31`, billing_period: `${year}-12`, TotalAmount: 6600, Status: 'unpaid', payments: [] },
+      { id: 23, StudentClassID: 43, IssueDate: `${year}-12-01`, DueDate: `${year}-12-31`, billing_period: `${year - 1}-12`, TotalAmount: 8250, Status: 'paid', payments: [{ Amount: 8250, Method: 'cash' }] },
+      { id: 24, StudentClassID: 44, IssueDate: `${year}-12-01`, TotalAmount: 6000, Status: 'unpaid', payments: [] },
+    ];
+    const rows = mount(ParentBillingTab, { props: { invoices: monthly, courses: [{ id: 40, subject: '數學' }, { id: 41, subject: '英文' }, { id: 42, subject: '英文' }, { id: 43, subject: '數學' }, { id: 44, subject: '國文' }] } })
+      .findAll('[data-testid="parent-bill-row"]').map((r) => r.text());
+    expect(rows[0]).toContain('11 月學費');
+    expect(rows[0]).toContain('繳費期限 12/3');
+    expect(rows[1]).toContain('12 月學費');
+    expect(rows[1]).toContain('繳費期限 12/31');
+    expect(rows[2]).toContain(`${year - 1} 年 12 月學費`);
+    expect(rows[2]).not.toContain('繳費期限');
+    expect(rows[3]).toContain(`開單 ${year}-12-01`);
+    expect(rows[3]).not.toContain('月學費');
+  });
+
   it('names a course that owes but has no bill yet, without inventing an amount', () => {
     const paymentAlerts = [{ class_id: 12, subject: '國文', remaining_sessions: 4, paid: false }];
     const w = mount(ParentBillingTab, { props: { paymentAlerts, invoices: [], courses: [], due: pickAmountDue([], paymentAlerts) } });
@@ -71,5 +92,24 @@ describe('ParentBillingTab: a parent reads what is left to pay (parent report 20
       .toEqual({ total: 5000, paid: 3000, due: null, status: 'review_required' });
     expect(invoiceMoney({ TotalAmount: 5000, Status: 'unpaid', payments: [{ Amount: 3000, Method: 'cash' }, { Amount: 3000, Method: 'void' }] }))
       .toEqual({ total: 5000, paid: 0, due: 5000, status: 'unpaid' });
+  });
+
+  it('shows an estimate bill as 預估 and keeps it out of 目前還要繳 (Founder 2026-12-06)', () => {
+    const year = new Date().getFullYear();
+    const invoices = [
+      { id: 31, StudentClassID: 50, IssueDate: `${year}-12-01`, DueDate: null, billing_period: `${year}-12`, TotalAmount: 6600, Status: 'estimate', payments: [] },
+      { id: 32, StudentClassID: 51, IssueDate: `${year}-12-01`, DueDate: `${year}-12-08`, billing_period: `${year}-11`, TotalAmount: 4950, Status: 'unpaid', payments: [] },
+    ];
+    const due = pickAmountDue(invoices, []);
+    expect(due).toMatchObject({ amount: 4950, count: 1 });
+    const w = mount(ParentBillingTab, { props: { invoices, due, courses: [{ id: 50, subject: '數學' }, { id: 51, subject: '英文' }] } });
+    const rows = w.findAll('[data-testid="parent-bill-row"]').map((r) => r.text());
+    expect(rows[0]).toContain('12 月預估學費，月底依實際上課結算');
+    expect(rows[0]).toContain('預估 $6,600');
+    expect(rows[0]).not.toContain('還要繳');
+    expect(rows[0]).not.toContain('繳費期限');
+    expect(rows[1]).toContain('11 月學費');
+    expect(rows[1]).toContain('繳費期限 12/8');
+    expect(pickAmountDue([invoices[0]], [])).toBeNull();
   });
 });
