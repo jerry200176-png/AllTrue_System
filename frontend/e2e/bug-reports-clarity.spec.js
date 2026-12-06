@@ -74,6 +74,125 @@ async function expectNoOverflowAndReachableControls(page) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 2)).toBe(true);
 }
 
+test.describe('feedback composer in portrait', () => {
+  test.use({ isMobile: true, hasTouch: true });
+
+  for (const [width, height] of [[390, 844], [402, 874]]) {
+    for (const size of ['standard', 'medium', 'large']) {
+      test(`keeps a screenshot and draft editable @${width} ${size}`, async ({ page }) => {
+        await page.setViewportSize({ width, height });
+        await page.addInitScript((textSize) => {
+          localStorage.setItem('alltrue_text_size', textSize);
+          Object.defineProperty(navigator, 'standalone', { value: true });
+        }, size);
+        await installMock(page);
+        await page.goto('/bug-reports-pilot-mount.html?mode=launcher');
+        const launcher = page.getByRole('button', { name: '提供意見與建議' });
+        await launcher.tap();
+        const composer = page.getByRole('dialog', { name: '意見與建議' });
+        const description = composer.getByRole('textbox', { name: /請告訴我們發生了什麼/ });
+        const send = composer.getByRole('button', { name: '送出意見' });
+        const close = composer.getByRole('button', { name: '關閉回報視窗' });
+        await expect(composer).toBeFocused();
+        await expect(send).toBeInViewport({ ratio: 1 });
+        const metrics = await composer.evaluate((panel) => {
+          const body = panel.querySelector('.bug-report-form');
+          const input = panel.querySelector('#bug-report-description');
+          const label = panel.querySelector('label[for="bug-report-description"]');
+          if (!body || !input || !label) throw new Error('feedback composer fixture is incomplete');
+          return {
+            fits: panel.scrollWidth <= panel.clientWidth + 1 && body.scrollWidth <= body.clientWidth + 1,
+            scrolls: body.scrollHeight > body.clientHeight,
+            fieldFont: parseFloat(getComputedStyle(input).fontSize),
+            labelFont: parseFloat(getComputedStyle(label).fontSize),
+          };
+        });
+        const textSize = { standard: 17, medium: 18, large: 19 }[size];
+        expect(metrics).toEqual({ fits: true, scrolls: true, fieldFont: textSize, labelFont: textSize });
+        await description.fill('手機直向合成草稿');
+        if (size === 'large') {
+          const scan = await new AxeBuilder({ page }).include('.bug-report-dialog').analyze();
+          expect(scan.violations).toEqual([]);
+        }
+        const file = { name: `${'很長的截圖檔名'.repeat(10)}.png`, mimeType: 'image/png', buffer: Buffer.from(
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/m1sAAAAASUVORK5CYII=', 'base64',
+        ) };
+        await composer.locator('input[type="file"]').setInputFiles(file);
+        const remove = composer.getByRole('button', { name: `移除 ${file.name}` });
+        await expect(remove).toBeVisible();
+        expect(await remove.evaluate((button) => button.offsetHeight)).toBeGreaterThanOrEqual(44);
+        await expect(send).toBeInViewport({ ratio: 1 });
+        expect(await remove.evaluate((button) => {
+          const row = button.parentElement;
+          return row && row.scrollWidth <= row.clientWidth + 1;
+        })).toBe(true);
+
+        await description.focus();
+        await page.keyboard.press('Escape');
+        const discard = page.getByRole('alertdialog', { name: '放棄這筆回報草稿？' });
+        await expect(discard.getByRole('button', { name: '繼續編輯' })).toBeFocused();
+        await discard.getByRole('button', { name: '繼續編輯' }).tap();
+        await expect(discard).toBeHidden();
+        await expect(description).toBeFocused();
+        await expect(description).toHaveValue('手機直向合成草稿');
+        await expect(remove).toBeVisible();
+
+        await close.tap();
+        await discard.getByRole('button', { name: '放棄草稿' }).tap();
+        await expect(composer).toBeHidden();
+        await expect(launcher).toBeFocused();
+        await launcher.tap();
+        await expect(description).toBeEmpty();
+        await expect(composer.getByRole('button', { name: /^移除 / })).toHaveCount(0);
+        await expect(send).toBeDisabled();
+      });
+    }
+  }
+
+  test('keeps the draft and attachment after a failed submit and focuses the success action on retry', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await installMock(page);
+    const payloads = [];
+    await page.route('**/api/v1/bugs', async (route) => {
+      if (route.request().method() !== 'POST') return route.fallback();
+      payloads.push(route.request().postData());
+      if (payloads.length === 1) {
+        return route.fulfill({ status: 503, json: { message: '暫時無法提交，請重試' } });
+      }
+      return route.fulfill({ status: 201, json: { id: 101 } });
+    });
+    await page.goto('/bug-reports-pilot-mount.html?mode=launcher');
+    const launcher = page.getByRole('button', { name: '提供意見與建議' });
+    await launcher.tap();
+    const composer = page.getByRole('dialog', { name: '意見與建議' });
+    const description = composer.getByRole('textbox', { name: /請告訴我們發生了什麼/ });
+    const send = composer.getByRole('button', { name: '送出意見' });
+    await description.fill('synthetic report draft');
+    await composer.locator('input[type="file"]').setInputFiles({
+      name: 'synthetic-capture.png',
+      mimeType: 'image/png',
+      buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/m1sAAAAASUVORK5CYII=', 'base64'),
+    });
+
+    await send.tap();
+    const error = composer.getByRole('alert');
+    await expect(error).toContainText('暫時無法提交，請重試');
+    await expect(error).toBeInViewport({ ratio: 1 });
+    await expect(description).toHaveValue('synthetic report draft');
+    await expect(composer.getByRole('button', { name: '移除 synthetic-capture.png' })).toBeVisible();
+    await send.tap();
+    await expect(composer.getByRole('status').filter({ hasText: '#101' })).toBeVisible();
+    await expect(composer.getByRole('button', { name: '查看回報進度' })).toBeFocused();
+    expect(payloads).toHaveLength(2);
+    for (const payload of payloads) {
+      expect(payload).toContain('synthetic report draft');
+      expect(payload).toContain('name="attachments[]"; filename="synthetic-capture.png"');
+    }
+    await composer.getByRole('button', { name: '關閉', exact: true }).tap();
+    await expect(launcher).toBeFocused();
+  });
+});
+
 test.describe('installed App report attachment flow', () => {
   test.use({ isMobile: true, hasTouch: true });
 
@@ -1031,14 +1150,14 @@ test.describe('Bug reports clarity browser verification', () => {
     await page.goto('/bug-reports-pilot-mount.html?mode=launcher');
     await page.getByRole('button', { name: '提供意見與建議' }).click();
 
-    const overlay = page.locator('.at-dialog-overlay');
+    const overlay = page.locator('[data-slot="dialog-overlay"]');
     const nav = page.locator('.mobile-bottom-nav');
     const submit = page.getByRole('button', { name: '送出意見' });
     await expect(overlay).toBeVisible();
     await expect(submit).toBeVisible();
 
     const layers = await page.evaluate(() => {
-      const overlay = document.querySelector('.at-dialog-overlay');
+      const overlay = document.querySelector('[data-slot="dialog-overlay"]');
       const nav = document.querySelector('.mobile-bottom-nav');
       const submit = [...document.querySelectorAll('button')].find((node) => node.textContent?.trim() === '送出意見');
       if (!overlay || !nav || !submit) throw new Error('feedback dialog fixture is incomplete');

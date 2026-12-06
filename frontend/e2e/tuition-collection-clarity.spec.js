@@ -981,6 +981,10 @@ for (const width of [375, 1280]) {
     await page.goto('/tuition-collection-pilot-mount.html?with-report-form');
     await page.getByTestId('bill-search').fill('合成結案學生');
     const report = page.getByRole('dialog', { name: '意見與建議' });
+    async function discardReportDraft() {
+      await report.getByRole('button', { name: '關閉回報視窗' }).click();
+      await page.getByRole('alertdialog', { name: '放棄這筆回報草稿？' }).getByRole('button', { name: '放棄草稿' }).click();
+    }
     for (const id of [42, 44]) {
       const bill = page.getByTestId(`bill-row-c${id}`);
       await bill.getByRole('button', { name: /更多操作/ }).click();
@@ -992,8 +996,7 @@ for (const width of [375, 1280]) {
       });
       expect(context.join(' ')).toBe(id === 42 ? '共用方案編號 81' : '');
       await expect(report.getByRole('button', { name: '送出意見' })).toBeDisabled();
-      page.once('dialog', dialog => dialog.accept());
-      await report.getByRole('button', { name: '關閉回報視窗' }).click();
+      await discardReportDraft();
       await expect(report).toBeHidden();
     }
     await page.getByTestId('bill-documents-c42').click();
@@ -1021,8 +1024,7 @@ for (const width of [375, 1280]) {
     await report.screenshot({ path: formShot });
     await info.attach('package-close-report-form', { path: formShot, contentType: 'image/png' });
     await expect(writes).toEqual([]);
-    page.once('dialog', dialog => dialog.accept());
-    await report.getByRole('button', { name: '關閉回報視窗' }).click();
+    await discardReportDraft();
     await expect(report).toBeHidden();
     for (const id of [43, 45]) {
       const member = page.getByTestId(`contract-card-${id}`);
@@ -1033,8 +1035,7 @@ for (const width of [375, 1280]) {
         app_page: 'course-mgmt', branch_id: '1', student_id: '99', course_id: String(id),
       });
       expect(context.join(' ')).toBe(id === 43 ? '共用方案編號 81' : '');
-      page.once('dialog', dialog => dialog.accept());
-      await report.getByRole('button', { name: '關閉回報視窗' }).click();
+      await discardReportDraft();
       await expect(report).toBeHidden();
     }
     const single = page.getByTestId('contract-card-44');
