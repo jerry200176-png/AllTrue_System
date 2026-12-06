@@ -419,11 +419,19 @@ test.describe('Bug reports clarity browser verification', () => {
       const boxes = await tabs.getByRole('tab').evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().toJSON()));
       expect(boxes.every(box => box.width >= 44 && box.height >= 44 && box.left >= 0 && box.right <= width)).toBe(true);
 
-      await feedbackPanel.getByRole('button', { name: '下一頁' }).click();
-      await expect(feedbackPanel.getByText('2 / 2', { exact: true })).toBeVisible();
+      const pagination = feedbackPanel.getByRole('navigation', { name: '家長回饋分頁' });
+      const previous = pagination.getByRole('button', { name: '上一頁', exact: true });
+      const next = pagination.getByRole('button', { name: '下一頁', exact: true });
+      await expect(previous).toBeDisabled();
+      const pageButtonBoxes = await pagination.getByRole('button').evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().toJSON()));
+      expect(pageButtonBoxes.every(box => box.width >= 44 && box.height >= 44 && box.left >= 0 && box.right <= width)).toBe(true);
+      await next.click();
+      await expect(pagination.getByRole('status')).toHaveText('第 2 / 2 頁');
+      await expect(next).toBeDisabled();
+      await expect(previous).toBeEnabled();
       await selectedTab.click();
       await selectedTab.press('Enter');
-      await expect(feedbackPanel.getByText('2 / 2', { exact: true })).toBeVisible();
+      await expect(pagination.getByRole('status')).toHaveText('第 2 / 2 頁');
       await expect(feedbackPanel).toContainText('第 2 頁家長回饋');
       expect(feedbackLoads).toBe(2);
 
@@ -1195,6 +1203,15 @@ test.describe('Bug reports clarity browser verification', () => {
 
   test('provides keyboard-friendly filters and explicit loading, empty, error, and detail states', async ({ page }) => {
     await installMock(page);
+    const failedDetail = Promise.withResolvers();
+    let detailRequests = 0;
+    await page.route('**/api/v1/bugs/101', async route => {
+      if (++detailRequests === 1) {
+        await failedDetail.promise;
+        return route.fulfill({ status: 503, json: {} });
+      }
+      return route.fulfill({ json: detail });
+    });
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto('/bug-reports-pilot-mount.html?mode=normal');
     const pendingFilter = page.getByRole('button', { name: '處理中', exact: true });
@@ -1216,7 +1233,20 @@ test.describe('Bug reports clarity browser verification', () => {
     await expect(page.locator('.bug-item')).toHaveCount(1);
 
     await page.locator('.bug-item').click();
-    await expect(page.locator('.detail-card h3')).toContainText('課程頁面在手機上顯示不完整');
+    const reportDetail = page.locator('.detail-card');
+    const detailTitle = reportDetail.getByRole('heading', { name: normalBug.title, exact: true });
+    try {
+      await expect(reportDetail.getByRole('status')).toHaveText('正在載入意見與建議詳情');
+    } finally {
+      failedDetail.resolve();
+    }
+    const detailError = reportDetail.getByRole('alert');
+    await expect(detailError).toContainText('無法載入意見與建議詳情');
+    await detailError.getByRole('button', { name: '重試', exact: true }).press('Enter');
+    await expect(detailTitle).toBeFocused();
+    await expect(reportDetail.getByText(normalBug.description, { exact: true })).toBeVisible();
+    await expect(detailError).toHaveCount(0);
+    expect(detailRequests).toBe(2);
     await expect(page.getByRole('button', { name: '關閉意見與建議詳情' })).toBeVisible();
     await page.getByRole('button', { name: '關閉意見與建議詳情' }).click();
     await expect(page.locator('.detail-card')).toHaveCount(0);

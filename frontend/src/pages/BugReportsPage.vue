@@ -7,12 +7,10 @@
       data-guide="bugs-header"
     />
 
-    <div v-if="branchId == null" class="card empty-card">
-      <AtEmpty
-        icon="rate_review"
-        title="請先選擇分校"
-        description="選擇分校後，這裡會顯示意見與建議及處理進度。"
-      />
+    <div v-if="branchId == null" :class="surface.card" class="tw:grid tw:justify-items-center tw:gap-2 tw:px-4 tw:py-6 tw:text-center" role="status">
+      <ClipboardList aria-hidden="true" class="tw:size-7 tw:text-tpl-secondary" />
+      <p class="tw:text-tpl-body tw:font-semibold">請先選擇分校</p>
+      <p class="tw:text-tpl-caption tw:text-tpl-secondary">選擇分校後，這裡會顯示意見與建議及處理進度。</p>
     </div>
 
     <TabsRoot
@@ -73,12 +71,11 @@
         </Alert>
 
         <!-- Empty -->
-        <AtEmpty
-          v-else-if="!pfList.length"
-          icon="mark_chat_read"
-          title="目前沒有家長回饋"
-          description="收到家長回饋後，會在這裡顯示。"
-        />
+        <div v-else-if="!pfList.length" class="tw:grid tw:justify-items-center tw:gap-2 tw:px-4 tw:py-6 tw:text-center" role="status">
+          <MessageSquare aria-hidden="true" class="tw:size-7 tw:text-tpl-secondary" />
+          <p class="tw:text-tpl-body tw:font-semibold">目前沒有家長回饋</p>
+          <p class="tw:text-tpl-caption tw:text-tpl-secondary">收到家長回饋後，會在這裡顯示。</p>
+        </div>
 
         <!-- 列表 -->
         <div v-else class="pf-list">
@@ -108,11 +105,15 @@
         </div>
 
         <!-- 分頁 -->
-        <div v-if="!pfLoading && !pfLoadError && pfLastPage > 1" class="pf-pagination">
-          <AtButton shape="rect" size="md" variant="ghost" icon="chevron_left" aria-label="上一頁" :disabled="pfPage <= 1" @click="loadFeedback(pfPage - 1)" />
-          <span>{{ pfPage }} / {{ pfLastPage }}</span>
-          <AtButton shape="rect" size="md" variant="ghost" icon="chevron_right" aria-label="下一頁" :disabled="pfPage >= pfLastPage" @click="loadFeedback(pfPage + 1)" />
-        </div>
+        <nav v-if="!pfLoading && !pfLoadError && pfLastPage > 1" class="tw:mt-4 tw:flex tw:flex-wrap tw:items-center tw:justify-center tw:gap-2" aria-label="家長回饋分頁">
+          <Button type="button" variant="outline" :class="pageNumberControl" aria-label="上一頁" :disabled="pfPage <= 1" @click="loadFeedback(pfPage - 1)">
+            <ChevronLeft aria-hidden="true" />
+          </Button>
+          <span role="status" class="tw:text-tpl-caption tw:text-tpl-secondary tw:tabular-nums">第 {{ pfPage }} / {{ pfLastPage }} 頁</span>
+          <Button type="button" variant="outline" :class="pageNumberControl" aria-label="下一頁" :disabled="pfPage >= pfLastPage" @click="loadFeedback(pfPage + 1)">
+            <ChevronRight aria-hidden="true" />
+          </Button>
+        </nav>
       </TabsContent>
 
       <component
@@ -394,11 +395,16 @@
           <button type="button" class="btn-sm btn-ghost" @click="actionFeedback = null">關閉</button>
         </div>
 
-        <AtSkeleton v-if="loadingDetail" :rows="5" />
-        <AtInlineAlert v-else-if="detailError" tone="danger" title="無法載入意見與建議詳情">
-          <p>{{ detailError }}</p>
-          <template #action><AtButton shape="rect" size="md" variant="ghost" @click="selectBug(activeBug)">重試</AtButton></template>
-        </AtInlineAlert>
+        <div v-if="loadingDetail" class="tw:mt-3 tw:grid tw:gap-2" role="status">
+          <p class="tw:text-tpl-body tw:text-tpl-secondary">正在載入意見與建議詳情</p>
+          <Skeleton v-for="row in 5" :key="row" aria-hidden="true" class="tw:h-6 tw:motion-reduce:animate-none" />
+        </div>
+        <Alert v-else-if="detailError" tone="danger" title="無法載入意見與建議詳情" class="tw:mt-3 tw:text-tpl-body">
+          <p class="tw:text-tpl-body">{{ detailError }}</p>
+          <Button type="button" variant="outline" :class="[control.row, 'tw:mt-2']" @click="detailTitleEl?.focus({ preventScroll: true }); selectBug(activeBug)">
+            重試
+          </Button>
+        </Alert>
         <template v-else-if="detail">
           <!-- Resolved: reporter sees verification prompt; others see read-only banner -->
           <div v-if="detail.status === 'resolved' && isReporter" class="verify-prompt">
@@ -644,10 +650,6 @@ import {
   TabsContent, TabsList, TabsRoot, TabsTrigger,
 } from 'reka-ui';
 import BugReportAttachment from '../components/BugReportAttachment.vue';
-import AtButton from '../components/design-system/AtButton.vue';
-import AtEmpty from '../components/design-system/AtEmpty.vue';
-import AtInlineAlert from '../components/design-system/AtInlineAlert.vue';
-import AtSkeleton from '../components/design-system/AtSkeleton.vue';
 import { Alert } from '../components/ui/alert';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
@@ -1291,7 +1293,6 @@ function formatDate(iso) {
 </script>
 
 <style scoped>
-.bugs-page :deep(.at-btn) { min-height: 44px; }
 .bugs-page button,
 .bugs-page select,
 .bugs-page input:not([type="checkbox"]),
@@ -1300,9 +1301,6 @@ function formatDate(iso) {
 /* ═══ 家長回饋 Admin 列表 ═══ */
 .pf-admin-card { padding: 16px; }
 .pf-filter-row { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; flex-wrap: wrap; }
-.pf-loading { display: flex; align-items: center; gap: 8px; color: var(--ds-ink-mute); padding: 20px 0; }
-.pf-empty { text-align: center; padding: 32px 16px; color: var(--ds-ink-mute); }
-.pf-empty .material-symbols-outlined { font-size: 40px; display: block; margin: 0 auto 8px; }
 .pf-list { display: flex; flex-direction: column; gap: 10px; }
 .pf-item {
   border: 1px solid var(--ds-canvas-soft); border-radius: 10px; padding: 14px; background: var(--ds-canvas);
@@ -1314,22 +1312,7 @@ function formatDate(iso) {
 .pf-stars { display: flex; gap: 2px; margin-bottom: 6px; }
 .pf-star { font-size: 16px; }
 .pf-actions { display: flex; align-items: center; margin-top: 10px; }
-.pf-btn-read {
-  display: flex; align-items: center; gap: 5px;
-  background: var(--ds-canvas-soft); color: var(--ds-ink-mute); border: none; border-radius: 8px;
-  padding: 6px 14px; font-size: 0.82em; cursor: pointer; font-weight: 600;
-  transition: background .15s;
-}
-.pf-btn-read:hover { background: var(--ds-canvas-soft); }
-.pf-btn-read .material-symbols-outlined { font-size: 16px; }
-.pf-pagination { display: flex; align-items: center; justify-content: center; gap: 12px; margin-top: 14px; }
-.pf-page-btn {
-  border: 1px solid var(--ds-canvas-soft); background: var(--ds-canvas); border-radius: 6px;
-  padding: 6px 14px; cursor: pointer; font-size: 1em;
-}
-.pf-page-btn:disabled { opacity: .4; cursor: not-allowed; }
 .card { background: var(--card-bg); border-radius: var(--radius); box-shadow: var(--shadow); margin-bottom: 16px; padding: 16px; }
-.empty-card { text-align: center; padding: 32px; }
 
 /* Quick filter tabs */
 .quick-filter-card { padding: 8px 16px; }
