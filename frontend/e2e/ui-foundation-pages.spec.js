@@ -944,6 +944,30 @@ test.describe('UI foundation — real Vue page evidence', () => {
     });
   }
 
+  for (const viewport of [{ width: 390, height: 844 }, { width: 402, height: 874 }]) {
+    test(`director workbench tabs fit at large text @${viewport.width}`, async ({ page }) => {
+      await openPilot(page, { pageName: 'director', mode: 'normal', viewport });
+      await page.getByRole('radio', { name: '大', exact: true }).click();
+      await expect(page.locator('html')).toHaveAttribute('data-text-size', 'large');
+
+      const tabs = page.getByRole('tablist', { name: '總覽檢視模式' });
+      for (const name of ['完整營運', '今天']) {
+        const tab = tabs.getByRole('tab', { name, exact: true });
+        await expect(tab).toBeInViewport();
+        const target = await tab.evaluate((element) => element.getBoundingClientRect().toJSON());
+        expect(target.height).toBeGreaterThanOrEqual(44);
+        expect(target.width).toBeGreaterThanOrEqual(44);
+        expect(target.left).toBeGreaterThanOrEqual(0);
+        expect(target.right).toBeLessThanOrEqual(viewport.width);
+
+        await tab.click();
+        await expect(tab).toHaveAttribute('aria-selected', 'true');
+        await expect(page.getByRole('tabpanel', { name, exact: true })).toBeVisible();
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport.width);
+      }
+    });
+  }
+
   for (const vp of [
     { name: '390', width: 390, height: 844 },
     { name: '412', width: 412, height: 915 },
