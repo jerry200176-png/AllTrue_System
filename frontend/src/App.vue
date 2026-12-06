@@ -642,7 +642,7 @@
     </div>
 
     <AppLoadingBar />
-    <ToastStack above-mobile-nav />
+    <ToastStack v-if="!pinModalActive" above-mobile-nav />
   </div>
 
   <div
