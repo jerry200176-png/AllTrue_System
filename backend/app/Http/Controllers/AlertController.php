@@ -476,8 +476,11 @@ class AlertController extends Controller
                     ))->filter()
             )
             ->merge(
-                // #4011 review: a stopped package member's bill is already in its package row; never a second row for the same debt.
-                $pendingSettlementResults->filter(fn ($c) => !$countPkgMemberIds->contains($c->ID))
+                // #4011 review: a stopped package member's invoice balance is already in its package row; never a second row for
+                // the same debt. Only what the row counts: a review_required amount or an unbilled estimate keeps its own row.
+                $pendingSettlementResults->reject(fn ($c) => $countPkgMemberIds->contains($c->ID)
+                    && ($courseStatuses[(int) $c->ID]['status'] ?? null) !== 'review_required'
+                    && $this->courseOutstanding($courseStatuses[(int) $c->ID] ?? null) !== null)
                     ->map(fn ($c) => $this->mapPendingSettlementAlert($c, $subjectNameMap))
             )
             ->map(function ($row) use ($paidAtMap, $paymentHistoryMap, $allResults, $invoiceAggMap, $pendingReportMap, $newerCourseMap, $today, $openMonthlyInvoiceMap, $payableMap, $stoppedStatuses, $courseStatuses, $waiveBlocks) {
