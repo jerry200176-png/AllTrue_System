@@ -40,6 +40,7 @@
             <option value="">全部</option>
             <option value="verified">已驗證</option>
             <option value="unverified">未驗證</option>
+            <option v-if="isSuperAdmin" value="campus_mismatch">分校不符（轉校舊綁定）</option>
           </select>
         </div>
       </div>
@@ -52,6 +53,7 @@
             <StatItem label="綁定率" :value="bindingRateLabel" :sub="stats ? `${stats.bound_count}/${stats.student_total}` : ''" />
             <StatItem label="未驗證綁定" :value="displayUnverifiedCount" sub="待家長完成驗證" />
             <StatItem label="總活躍學生" :value="displayStudentTotal" sub="含未綁定" />
+            <StatItem v-if="isSuperAdmin && Number(stats?.campus_mismatch_count || 0) > 0" label="分校不符舊綁定" :value="stats.campus_mismatch_count" sub="學生已轉校，僅超級管理員可見" />
           </StatStrip>
         </details>
 
@@ -101,7 +103,10 @@
             <TableRow v-for="row in list" :key="row.id">
               <TableCell :class="dataTable.name"><strong>{{ row.student_name || `#${row.student_id}` }}</strong></TableCell>
               <TableCell :class="dataTable.cell"><code :class="maskedId">{{ row.line_user_id_masked || '—' }}</code></TableCell>
-              <TableCell :class="dataTable.cell" class="tw:whitespace-normal">{{ row.campus_name || `#${row.campus_id}` }}</TableCell>
+              <TableCell :class="dataTable.cell" class="tw:whitespace-normal">
+                <span>{{ row.campus_name || `#${row.campus_id}` }}</span>
+                <span v-if="row.campus_mismatch" class="tw:block tw:text-tpl-caption tw:text-destructive">舊綁定分校：{{ row.binding_campus_name || `#${row.binding_campus_id}` }}（已轉校）</span>
+              </TableCell>
               <TableCell :class="dataTable.cell" class="tw:whitespace-normal tw:tabular-nums">{{ formatDateTime(row.bound_at) }}</TableCell>
               <TableCell :class="dataTable.cell">
                 <StatusBadge :tone="isVerified(row) ? 'success' : 'warning'">{{ isVerified(row) ? '已驗證' : '未驗證' }}</StatusBadge>
@@ -132,7 +137,7 @@
           </div>
           <dl class="tw:m-0 tw:grid tw:grid-cols-[auto_minmax(0,1fr)] tw:gap-x-3 tw:gap-y-1 tw:text-tpl-caption tw:[&_dt]:font-semibold tw:[&_dd]:m-0 tw:[&_dd]:text-tpl-secondary tw:[&_dd]:[overflow-wrap:anywhere]">
             <dt>LINE ID</dt><dd><code :class="maskedId">{{ row.line_user_id_masked || '—' }}</code></dd>
-            <dt>分校</dt><dd>{{ row.campus_name || `#${row.campus_id}` }}</dd>
+            <dt>分校</dt><dd>{{ row.campus_name || `#${row.campus_id}` }}<span v-if="row.campus_mismatch" class="tw:block tw:text-destructive">舊綁定分校：{{ row.binding_campus_name || `#${row.binding_campus_id}` }}（已轉校）</span></dd>
             <dt>綁定時間</dt><dd class="tw:tabular-nums">{{ formatDateTime(row.bound_at) }}</dd>
           </dl>
           <Button
@@ -172,7 +177,7 @@
             的 LINE 綁定嗎？解除後家長將無法再收到該學生的學習通知連結。
           </AlertDialogDescription>
           <dl class="tw:m-0 tw:grid tw:grid-cols-[auto_minmax(0,1fr)] tw:gap-x-3 tw:gap-y-1 tw:text-tpl-caption">
-            <dt>分校</dt><dd class="tw:m-0 tw:[overflow-wrap:anywhere]">{{ unbindTarget?.campus_name || `#${unbindTarget?.campus_id}` }}</dd>
+            <dt>分校</dt><dd class="tw:m-0 tw:[overflow-wrap:anywhere]">{{ unbindTarget?.campus_name || `#${unbindTarget?.campus_id}` }}<span v-if="unbindTarget?.campus_mismatch" class="tw:block tw:text-destructive">舊綁定分校：{{ unbindTarget?.binding_campus_name || `#${unbindTarget?.binding_campus_id}` }}（已轉校）</span></dd>
             <dt>LINE ID</dt><dd class="tw:m-0 tw:[overflow-wrap:anywhere]">{{ unbindTarget?.line_user_id_masked || '—' }}</dd>
           </dl>
           <Alert v-if="unbindError" tone="danger" class="tw:[overflow-wrap:anywhere]">{{ unbindError }}</Alert>

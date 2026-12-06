@@ -187,6 +187,88 @@ class BindingManagementApiTest extends TestCase
             ->assertJsonFragment(['line_user_id' => $lineUserId]);
     }
 
+    public function test_multi_campus_director_does_not_see_stale_transferred_binding_across_their_campuses(): void
+    {
+        $campusA = CampusFactory::new()->create(['name' => '大安舊校']);
+        $campusB = CampusFactory::new()->create(['name' => '敦化新校']);
+        $director = $this->directorFor($campusA);
+        UserCampusFactory::new()->create([
+            'UserID' => $director->id,
+            'CampusID' => $campusB->id,
+            'Approved' => true,
+        ]);
+
+        // Student transferred to campus B, while the old binding still carries campus A.
+        $transferred = StudentFactory::new()->create(['CampusID' => $campusB->id, 'name' => '轉校學生']);
+        $staleBinding = $this->bindingFor($transferred, $campusA, 'U' . str_repeat('1', 32));
+
+        // Control: valid same-campus binding at campus B must remain visible.
+        $normal = StudentFactory::new()->create(['CampusID' => $campusB->id, 'name' => '正常學生']);
+        $normalBinding = $this->bindingFor($normal, $campusB, 'U' . str_repeat('2', 32));
+
+        $paged = $this->getJson('/api/v1/bindings?page=1&per_page=20', $this->authHeaders($director))
+            ->assertOk()
+            ->assertJsonPath('meta.total', 1);
+        $this->assertSame([$normalBinding->id], array_column($paged->json('data'), 'id'));
+
+        $this->getJson('/api/v1/bindings?page=1&status=campus_mismatch', $this->authHeaders($director))
+            ->assertOk()
+            ->assertJsonPath('meta.total', 0)
+            ->assertJsonCount(0, 'data');
+
+        $unpaged = $this->getJson('/api/v1/bindings', $this->authHeaders($director))
+            ->assertOk()
+            ->assertJsonPath('count', 1);
+        $this->assertNotContains($staleBinding->id, array_column($unpaged->json('bindings'), 'id'));
+
+        $this->getJson('/api/v1/bindings/stats', $this->authHeaders($director))
+            ->assertOk()
+            ->assertJsonPath('campus_mismatch_count', 0);
+    }
+
+    public function test_super_admin_can_list_filter_and_count_campus_mismatch_bindings_with_binding_campus_metadata(): void
+    {
+        $campusA = CampusFactory::new()->create(['name' => '大安舊校']);
+        $campusB = CampusFactory::new()->create(['name' => '敦化新校']);
+        $superAdmin = UserFactory::new()->superAdmin()->create();
+
+        $transferred = StudentFactory::new()->create(['CampusID' => $campusB->id, 'name' => '轉校學生']);
+        $staleBinding = $this->bindingFor($transferred, $campusA, 'U' . str_repeat('3', 32));
+
+        $normal = StudentFactory::new()->create(['CampusID' => $campusB->id, 'name' => '正常學生']);
+        $normalBinding = $this->bindingFor($normal, $campusB, 'U' . str_repeat('4', 32));
+
+        $allRes = $this->getJson('/api/v1/bindings?page=1&per_page=20', $this->authHeaders($superAdmin))
+            ->assertOk()
+            ->assertJsonPath('meta.total', 2);
+        $rowsById = collect($allRes->json('data'))->keyBy('id');
+
+        $this->assertTrue($rowsById[$staleBinding->id]['campus_mismatch']);
+        $this->assertSame($campusB->id, $rowsById[$staleBinding->id]['campus_id']);
+        $this->assertSame($campusA->id, $rowsById[$staleBinding->id]['binding_campus_id']);
+        $this->assertSame('大安舊校', $rowsById[$staleBinding->id]['binding_campus_name']);
+        $this->assertFalse($rowsById[$normalBinding->id]['campus_mismatch']);
+
+        $this->getJson('/api/v1/bindings?page=1&status=campus_mismatch', $this->authHeaders($superAdmin))
+            ->assertOk()
+            ->assertJsonPath('meta.total', 1)
+            ->assertJsonPath('data.0.id', $staleBinding->id);
+
+        // Filtering campus_mismatch by either the old binding campus or the student's new campus finds the stale row.
+        $this->getJson('/api/v1/bindings?page=1&status=campus_mismatch&campus_id=' . $campusA->id, $this->authHeaders($superAdmin))
+            ->assertOk()
+            ->assertJsonPath('meta.total', 1)
+            ->assertJsonPath('data.0.id', $staleBinding->id);
+        $this->getJson('/api/v1/bindings?page=1&status=campus_mismatch&campus_id=' . $campusB->id, $this->authHeaders($superAdmin))
+            ->assertOk()
+            ->assertJsonPath('meta.total', 1)
+            ->assertJsonPath('data.0.id', $staleBinding->id);
+
+        $this->getJson('/api/v1/bindings/stats', $this->authHeaders($superAdmin))
+            ->assertOk()
+            ->assertJsonPath('campus_mismatch_count', 1);
+    }
+
     private function directorFor(Campus $campus): User
     {
         $director = UserFactory::new()->director()->create();

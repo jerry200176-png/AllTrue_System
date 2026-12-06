@@ -51,7 +51,10 @@ final class BindingService
             $q->where('student_line_bindings.campus_id', $campusId);
         }
         if ($allowedCampusIds !== null) {
-            $q->whereIn('student_line_bindings.campus_id', $allowedCampusIds);
+            // #4075: a multi-campus director must only see bindings whose campus still matches the student's campus.
+            $q->whereIn('student_line_bindings.campus_id', $allowedCampusIds)
+                ->whereIn('Student.CampusID', $allowedCampusIds)
+                ->whereColumn('student_line_bindings.campus_id', 'Student.CampusID');
         }
         if ($studentId !== null) {
             $q->where('student_line_bindings.student_id', $studentId);
@@ -75,26 +78,39 @@ final class BindingService
     public function pageBindings(?int $campusId, ?array $allowedCampusIds, ?string $studentName, ?string $status, int $page, int $perPage, ?int $studentId = null, ?string $lineUserId = null): array
     {
         // A director sees a binding only when both its campus_id and the student's current
-        // campus are in scope: the same pair destroy() authorizes and ParentLinePush sends to.
-        // A transferred student's stale binding is left to super admins (null scope).
+        // campus are in scope and match: the same pair destroy() authorizes and ParentLinePush sends to.
+        // A transferred student's stale binding (campus_id != Student.CampusID) is visible only to super admins (null scope).
         $q = DB::table('student_line_bindings')
             ->join('Student', 'student_line_bindings.student_id', '=', 'Student.id')
             ->leftJoin('Campus', 'Student.CampusID', '=', 'Campus.id')
+            ->leftJoin('Campus as BindingCampus', 'student_line_bindings.campus_id', '=', 'BindingCampus.id')
             ->select([
                 'student_line_bindings.id',
                 'student_line_bindings.student_id',
                 'student_line_bindings.line_user_id',
                 'Student.CampusID as campus_id',
+                'student_line_bindings.campus_id as binding_campus_id',
                 'student_line_bindings.bound_at',
                 'student_line_bindings.verified_at',
                 'Student.name as student_name',
                 'Campus.name as campus_name',
+                'BindingCampus.name as binding_campus_name',
             ]);
         if ($campusId !== null) {
-            $q->where('Student.CampusID', $campusId)->where('student_line_bindings.campus_id', $campusId);
+            if ($status === 'campus_mismatch' && $allowedCampusIds === null) {
+                $q->where(function ($sub) use ($campusId): void {
+                    $sub->where('Student.CampusID', $campusId)
+                        ->orWhere('student_line_bindings.campus_id', $campusId);
+                });
+            } else {
+                $q->where('Student.CampusID', $campusId)->where('student_line_bindings.campus_id', $campusId);
+            }
         }
         if ($allowedCampusIds !== null) {
-            $q->whereIn('Student.CampusID', $allowedCampusIds)->whereIn('student_line_bindings.campus_id', $allowedCampusIds);
+            // #4075: multi-campus directors must not see stale rows whose binding campus != student campus.
+            $q->whereIn('Student.CampusID', $allowedCampusIds)
+                ->whereIn('student_line_bindings.campus_id', $allowedCampusIds)
+                ->whereColumn('student_line_bindings.campus_id', 'Student.CampusID');
         }
         if ($studentId !== null) {
             $q->where('student_line_bindings.student_id', $studentId);
@@ -109,6 +125,8 @@ final class BindingService
             $q->whereNotNull('student_line_bindings.verified_at');
         } elseif ($status === 'unverified') {
             $q->whereNull('student_line_bindings.verified_at');
+        } elseif ($status === 'campus_mismatch') {
+            $q->whereColumn('student_line_bindings.campus_id', '!=', 'Student.CampusID');
         }
 
         $total = (clone $q)->count();
@@ -120,6 +138,7 @@ final class BindingService
             ->get()
             ->map(function (\stdClass $row): \stdClass {
                 $row->line_user_id_masked = self::maskLineUserId((string) $row->line_user_id);
+                $row->campus_mismatch = (int) $row->binding_campus_id !== (int) $row->campus_id;
                 unset($row->line_user_id);
 
                 return $row;
@@ -133,9 +152,10 @@ final class BindingService
     /**
      * Binding-page stat cards (in-app #400), all scoped by the student's current
      * campus: enabled students, those with a verified same-campus binding (bound),
-     * and those whose same-campus bindings are all still unverified.
+     * those whose same-campus bindings are all still unverified, and (for super admins)
+     * stale bindings whose campus no longer matches the student's current campus (#4075).
      *
-     * @return array{bound_count:int, unverified_bound_count:int, student_total:int}
+     * @return array{bound_count:int, unverified_bound_count:int, student_total:int, campus_mismatch_count:int}
      */
     public function stats(?int $campusId = null, ?array $allowedCampusIds = null): array
     {
@@ -159,10 +179,25 @@ final class BindingService
                 ->when($verified, fn ($w) => $w->whereNotNull('slb.verified_at'));
         };
 
+        $campusMismatchCount = 0;
+        if ($allowedCampusIds === null) {
+            $mismatchQuery = DB::table('student_line_bindings')
+                ->join('Student', 'student_line_bindings.student_id', '=', 'Student.id')
+                ->whereColumn('student_line_bindings.campus_id', '!=', 'Student.CampusID');
+            if ($campusId !== null) {
+                $mismatchQuery->where(function ($sub) use ($campusId): void {
+                    $sub->where('Student.CampusID', $campusId)
+                        ->orWhere('student_line_bindings.campus_id', $campusId);
+                });
+            }
+            $campusMismatchCount = (int) $mismatchQuery->count();
+        }
+
         return [
             'bound_count' => (int) $students()->whereExists($hasBinding(true))->count(),
             'unverified_bound_count' => (int) $students()->whereExists($hasBinding(false))->whereNotExists($hasBinding(true))->count(),
             'student_total' => (int) $students()->count(),
+            'campus_mismatch_count' => $campusMismatchCount,
         ];
     }
 
