@@ -541,13 +541,17 @@ test.describe('Bug reports clarity browser verification', () => {
       await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
       const longText = '很長的參考連結\n' + 'CourseScheduleSourceIdentifier'.repeat(8);
       await installMock(page, {
-        ...detail, description: longText, comments: [{ ...detail.comments[0], body: longText }],
+        ...detail, reporter_name: '測試人員', description: longText,
+        comments: [{ ...detail.comments[0], body: longText }],
       });
       await page.goto(`/bug-reports-pilot-mount.html?mode=${width === 390 ? 'admin' : 'normal'}`);
       await page.getByRole('button', { name: new RegExp(normalBug.title) }).press('Enter');
       const panel = page.locator('.detail-card');
       const draft = panel.getByRole('textbox', { name: '留言內容' });
       const submit = panel.getByRole('button', { name: '送出', exact: true });
+      const reporter = panel.getByText('測試人員', { exact: true });
+      await expect(reporter).toHaveCSS('white-space', 'nowrap');
+      expect(await reporter.evaluate(name => name.scrollWidth - name.clientWidth)).toBeLessThanOrEqual(1);
       await expect(panel.locator('.detail-description p')).toHaveCSS('font-size', '19px');
       await expect(panel.locator('.comment-body')).toHaveCSS('font-size', '19px');
       await expect(draft).toHaveCSS('font-size', '19px');

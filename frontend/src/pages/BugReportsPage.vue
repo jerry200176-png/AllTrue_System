@@ -442,7 +442,10 @@
           <div class="detail-grid">
             <div><strong>狀態：</strong><span class="status-tag" :class="productLoop?.logged_not_done ? 'logged' : detail.status">{{ productLoop?.logged_not_done ? '已記錄，還沒做' : statusLabel(detail.status) }}</span></div>
             <div><strong>嚴重度：</strong><span class="severity-tag" :class="detail.severity">{{ severityLabel(detail.severity) }}</span></div>
-            <div><strong>回報者：</strong>{{ detail.reporter_name }}</div>
+            <div class="tw:col-span-full tw:flex tw:items-baseline tw:sm:col-span-1">
+              <strong class="tw:shrink-0">回報者：</strong>
+              <span class="tw:truncate" :title="detail.reporter_name">{{ detail.reporter_name }}</span>
+            </div>
             <div v-if="detail.page_key"><strong>頁面：</strong>{{ detail.page_key }}</div>
             <div><strong>時間：</strong>{{ formatDate(detail.created_at) }}</div>
           </div>
