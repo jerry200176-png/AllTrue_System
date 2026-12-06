@@ -47,7 +47,6 @@
   "src/pages/DuplicateSessionReviewPage.vue",
   "src/pages/ExamGradesPage.vue",
   "src/pages/LearningRecordsPage.vue",
-  "src/pages/LineIntegration.vue",
   "src/pages/NightlyReconcilePanel.vue",
   "src/pages/NotificationsCenter.vue",
   "src/pages/ProfileCenterPage.vue",

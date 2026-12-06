@@ -1,140 +1,137 @@
 <template>
-  <div class="li-page">
-
-    <AtPageHeader
+  <div class="tw:mx-auto tw:grid tw:w-full tw:min-w-0 tw:max-w-3xl tw:gap-4 tw:px-[calc(var(--ds-space-4)-10px)] tw:pb-24 tw:text-tpl-body tw:text-foreground tw:md:px-0 tw:md:pb-10" data-testid="line-integration">
+    <PageHeader
       title="家長 LINE 通知設定"
-      description="設定完成後，家長加入官方帳號即可收到學習報告連結。"
-      icon="chat"
+      context="設定完成後，家長加入官方帳號即可收到學習報告連結。"
       data-guide="line-header"
     >
       <template #actions>
-        <AtButton shape="rect" variant="ghost" icon="refresh" :disabled="loading || saving" @click="loadAll">重新整理</AtButton>
+        <Button type="button" variant="outline" :class="control.page" :disabled="loading || saving" @click="loadAll">
+          重新整理
+        </Button>
       </template>
-    </AtPageHeader>
+    </PageHeader>
 
-    <!-- 狀態總覽 -->
-    <div class="card" data-guide="line-status">
-      <div class="li-top">
-        <h3>目前連線狀態</h3>
-      </div>
-
-      <div v-if="status && !loadError" class="status-row">
-        <div class="sc" :class="status.channel_configured ? 'ok' : 'pending'">
-          <span class="sc-dot"></span>
-          <div>
-            <div class="sc-title">LINE 官方帳號</div>
-            <div class="sc-desc">{{ status.channel_configured ? '已連線' : '尚未設定' }}</div>
-          </div>
+    <SectionCard title="目前連線狀態" data-guide="line-status">
+      <dl v-if="status && !loadError" class="tw:grid tw:min-w-0 tw:border-t tw:border-border tw:sm:grid-cols-3">
+        <div :class="statusFact">
+          <dt>LINE 官方帳號</dt>
+          <dd class="tw:font-semibold">{{ status.channel_configured ? '已連線' : '尚未設定' }}</dd>
         </div>
-        <div class="sc" :class="status.liff_configured ? 'ok' : 'pending'">
-          <span class="sc-dot"></span>
-          <div>
-            <div class="sc-title">手機一鍵開啟</div>
-            <div class="sc-desc">{{ status.liff_configured ? '已設定' : '尚未設定' }}</div>
-          </div>
+        <div :class="statusFact">
+          <dt>手機一鍵開啟</dt>
+          <dd class="tw:font-semibold">{{ status.liff_configured ? '已設定' : '尚未設定' }}</dd>
         </div>
-        <div class="sc" :class="status.bound_count > 0 ? 'ok' : 'pending'" data-guide="line-bound-parents">
-          <span class="sc-dot"></span>
-          <div>
-            <div class="sc-title">已綁定家長</div>
-            <div class="sc-desc">{{ status.bound_count }} 位</div>
-          </div>
+        <div :class="statusFact" data-guide="line-bound-parents">
+          <dt>已綁定家長</dt>
+          <dd class="tw:font-semibold tw:tabular-nums">{{ status.bound_count }} 位</dd>
         </div>
+      </dl>
+      <div v-else-if="loading" role="status" aria-label="正在載入 LINE 設定" :class="sectionBody">
+        <Skeleton class="tw:h-11" />
       </div>
-      <div v-else-if="loading" class="hint li-state" role="status" aria-live="polite">載入中…</div>
-      <div v-else-if="loadError" class="hint err-banner" role="alert" aria-live="assertive">{{ loadError }}</div>
-    </div>
-
-    <!-- 設定表單 -->
-    <div class="card" data-guide="line-config">
-      <h3>🔑 填入 LINE 設定</h3>
-      <p class="hint mb">以下資訊從 LINE 官方帳號後台取得。先看「3 步驟快速開始」，卡住再看下方完整教學與排查。</p>
-
-      <div class="notify-warning mb">
-        <strong>重要更新：</strong>LINE Notify 已於 2025-03-31 結束。請使用 LINE Official Account + Messaging API 進行通知設定。
+      <div v-else-if="loadError" :class="sectionBody">
+        <Alert tone="danger" title="無法載入連線狀態">
+          <p class="tw:[overflow-wrap:anywhere]">{{ loadError }}</p>
+          <Button type="button" variant="outline" :class="control.row" class="tw:mt-2" @click="loadAll">重試</Button>
+        </Alert>
       </div>
+    </SectionCard>
 
-      <div v-if="status" class="campus-badge">設定分校：{{ status.campus_name }}</div>
-
-      <div class="quick-start mb">
-        <h4>⚡ 3 步驟快速開始（新手建議）</h4>
-        <ol>
-          <li v-for="(item, idx) in quickStart" :key="idx">{{ item }}</li>
-        </ol>
+    <SectionCard title="填入 LINE 設定" data-guide="line-config">
+      <div :class="sectionBody">
+        <p v-if="status" class="tw:[overflow-wrap:anywhere]">設定分校：<strong>{{ status.campus_name }}</strong></p>
+        <Alert tone="warning" title="LINE Notify 已停止服務">
+          <p>請使用 LINE 官方帳號和 Messaging API 設定通知。</p>
+        </Alert>
+        <details class="tw:min-w-0 tw:rounded-xl tw:border tw:border-border">
+          <summary :class="disclosure">快速開始</summary>
+          <ol class="tw:m-0 tw:list-decimal tw:space-y-2 tw:pb-4 tw:pl-9 tw:pr-4 tw:text-tpl-body">
+            <li v-for="item in quickStart" :key="item">{{ item }}</li>
+          </ol>
+        </details>
+        <form class="tw:min-w-0" @submit.prevent="saveSettings">
+          <fieldset class="tw:m-0 tw:grid tw:min-w-0 tw:gap-4 tw:border-0 tw:p-0" :disabled="saving">
+            <div :class="field">
+              <label for="line-channel-token" class="tw:text-tpl-body tw:font-semibold">頻道授權碼</label>
+              <div class="tw:grid tw:min-w-0 tw:grid-cols-[minmax(0,1fr)_auto] tw:gap-2">
+                <Input
+                  id="line-channel-token"
+                  v-model="form.messaging_channel_token"
+                  :type="show.token ? 'text' : 'password'"
+                  :placeholder="status?.has_channel_token ? '已設定，可輸入新值' : '貼上頻道授權碼'"
+                  aria-describedby="line-token-hint"
+                  :class="codeInput"
+                />
+                <Button type="button" variant="outline" :class="control.row" aria-controls="line-channel-token" @click="show.token = !show.token">
+                  {{ show.token ? '隱藏授權碼' : '顯示授權碼' }}
+                </Button>
+              </div>
+              <p id="line-token-hint" :class="hint">LINE Developers → Messaging API → Channel access token（請選長期授權碼）</p>
+            </div>
+            <div :class="field">
+              <label for="line-channel-secret" class="tw:text-tpl-body tw:font-semibold">頻道密鑰</label>
+              <div class="tw:grid tw:min-w-0 tw:grid-cols-[minmax(0,1fr)_auto] tw:gap-2">
+                <Input
+                  id="line-channel-secret"
+                  v-model="form.messaging_channel_secret"
+                  :type="show.secret ? 'text' : 'password'"
+                  :placeholder="status?.has_channel_secret ? '已設定，可輸入新值' : '貼上頻道密鑰'"
+                  aria-describedby="line-secret-hint"
+                  :class="codeInput"
+                />
+                <Button type="button" variant="outline" :class="control.row" aria-controls="line-channel-secret" @click="show.secret = !show.secret">
+                  {{ show.secret ? '隱藏密鑰' : '顯示密鑰' }}
+                </Button>
+              </div>
+              <p id="line-secret-hint" :class="hint">LINE Developers → Basic settings → Channel secret</p>
+            </div>
+            <div :class="field">
+              <label for="line-liff-id" class="tw:text-tpl-body tw:font-semibold">手機開啟代碼 <span class="tw:font-normal tw:text-tpl-secondary">（選填）</span></label>
+              <Input
+                id="line-liff-id"
+                v-model="form.liff_id"
+                type="text"
+                placeholder="例：1234567890-AbCdEfGh"
+                aria-describedby="line-liff-hint"
+                :class="codeInput"
+              />
+              <p id="line-liff-hint" :class="hint">從 LINE Developers 的 LIFF 分頁取得，讓家長在 LINE 內直接打開頁面。</p>
+            </div>
+            <div class="tw:flex tw:min-w-0 tw:flex-wrap tw:items-center tw:gap-3">
+              <Button type="submit" :class="control.page" class="tw:w-full tw:sm:w-auto" :disabled="!canSaveSettings">{{ saving ? '儲存中…' : '儲存設定' }}</Button>
+              <p v-if="saveMsg" role="status" :class="saveOk ? toneText.success : toneText.danger">{{ saveMsg }}</p>
+            </div>
+          </fieldset>
+        </form>
       </div>
+    </SectionCard>
 
-      <div class="field">
-        <label for="line-channel-token">頻道授權碼 <span class="required">*</span></label>
-        <div class="input-row">
+    <SectionCard v-if="notify" title="刷卡通知家長">
+      <div :class="sectionBody">
+        <label class="tw:relative tw:flex tw:min-h-11 tw:cursor-pointer tw:items-start tw:gap-3 tw:rounded-xl tw:border tw:border-border tw:p-3 tw:text-tpl-body tw:focus-within:ring-3 tw:focus-within:ring-ring/50">
           <input
-            id="line-channel-token"
-            v-model="form.messaging_channel_token"
-            :type="show.token ? 'text' : 'password'"
-            :placeholder="status?.has_channel_token ? '（已設定，輸入新值可覆蓋）' : '貼上 LINE 後台的頻道授權碼…'"
-            :disabled="saving"
-            class="mono-input"
+            type="checkbox"
+            class="tw:peer tw:absolute tw:inset-0 tw:z-10 tw:m-0 tw:h-full tw:w-full tw:cursor-pointer tw:opacity-0"
+            aria-describedby="line-notify-description"
+            aria-labelledby="line-notify-label"
+            :checked="notify.settings.swipe"
+            :disabled="notifySaving"
+            @change="toggleNotify('swipe', $event.target)"
           />
-          <AtButton type="button" shape="rect" size="sm" variant="ghost" class="toggle-btn" :disabled="saving" @click="show.token = !show.token">{{ show.token ? '隱藏' : '顯示' }}</AtButton>
-        </div>
-        <p class="field-hint">LINE Developers → Messaging API → Channel access token（請選長期授權碼）</p>
+          <span aria-hidden="true" class="tw:mt-0.5 tw:grid tw:size-5 tw:shrink-0 tw:place-items-center tw:rounded tw:border tw:border-input tw:text-transparent tw:peer-checked:border-primary tw:peer-checked:bg-primary tw:peer-checked:text-primary-foreground tw:peer-disabled:opacity-50">
+            <Check class="tw:size-4" />
+          </span>
+          <span class="tw:min-w-0">
+            <strong id="line-notify-label">學生刷卡時，用 LINE 通知家長（到班／離班＋照片）</strong>
+            <span id="line-notify-description" :class="hint" class="tw:mt-1 tw:block">關閉通知後，刷卡仍會記錄出勤。</span>
+          </span>
+        </label>
+        <p v-if="notifyMsg" role="status" :class="notifyOk ? toneText.success : toneText.danger">{{ notifyMsg }}</p>
       </div>
+    </SectionCard>
 
-      <div class="field">
-        <label for="line-channel-secret">頻道密鑰 <span class="required">*</span></label>
-        <div class="input-row">
-          <input
-            id="line-channel-secret"
-            v-model="form.messaging_channel_secret"
-            :type="show.secret ? 'text' : 'password'"
-            :placeholder="status?.has_channel_secret ? '（已設定，輸入新值可覆蓋）' : '貼上 LINE 後台的頻道密鑰…'"
-            :disabled="saving"
-            class="mono-input"
-          />
-          <AtButton type="button" shape="rect" size="sm" variant="ghost" class="toggle-btn" :disabled="saving" @click="show.secret = !show.secret">{{ show.secret ? '隱藏' : '顯示' }}</AtButton>
-        </div>
-        <p class="field-hint">LINE Developers → Basic settings → Channel secret</p>
-      </div>
-
-      <div class="field">
-        <label for="line-liff-id">手機開啟代碼 <span class="optional">（選填，讓家長在 LINE 內直接開啟頁面）</span></label>
-        <input
-          id="line-liff-id"
-          v-model="form.liff_id"
-          type="text"
-          placeholder="例：1234567890-AbCdEfGh"
-          :disabled="saving"
-          class="mono-input"
-        />
-        <p class="field-hint">LINE Developers → LIFF 分頁建立後會得到一組代碼</p>
-      </div>
-
-      <div class="save-row">
-        <AtButton shape="rect" variant="primary" :loading="saving" :disabled="!canSaveSettings" @click="saveSettings">
-          {{ saving ? '儲存中…' : '儲存設定' }}
-        </AtButton>
-        <span v-if="saveMsg" class="save-msg" :class="saveOk ? 'ok' : 'err'" role="status" aria-live="polite">{{ saveMsg }}</span>
-      </div>
-    </div>
-
-    <!-- 刷卡 LINE 通知開關（每間分校自己決定） -->
-    <div class="card" v-if="notify">
-      <h3>🔔 刷卡通知家長</h3>
-      <label class="notify-row">
-        <input
-          type="checkbox"
-          :checked="notify.settings.swipe"
-          :disabled="notifySaving"
-          @change="toggleNotify('swipe', $event.target)"
-        />
-        <span>
-          <strong>學生刷卡時，用 LINE 通知家長（到班／離班＋照片）</strong>
-          <span class="field-hint notify-desc">關掉後刷卡照常記錄出勤，只是不傳 LINE 給家長。</span>
-        </span>
-      </label>
-      <span v-if="notifyMsg" class="save-msg" :class="notifyOk ? 'ok' : 'err'" role="status" aria-live="polite">{{ notifyMsg }}</span>
-    </div>
-
-    <SectionCard v-if="status && !loadError" title="Webhook 網址" data-guide="line-webhook">
+    <SectionCard v-if="status" title="Webhook 網址" data-guide="line-webhook">
       <div :class="sectionBody">
         <div class="tw:grid tw:min-w-0 tw:gap-2">
           <h4 class="tw:font-semibold">LINE Webhook</h4>
@@ -218,20 +215,25 @@
 <script setup>
 import { trackedFetch as fetch } from '../lib/loadingBar';
 import { ref, onMounted, onBeforeUnmount, watch, computed } from 'vue';
-import { ChevronDown } from 'lucide-vue-next';
+import { Check, ChevronDown } from 'lucide-vue-next';
+import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
-import { SectionCard } from '@/components/ui/page';
-import { control } from '@/components/ui/page/tones.js';
-import AtButton from '../components/design-system/AtButton.vue';
-import AtPageHeader from '../components/design-system/AtPageHeader.vue';
+import { Input } from '@/components/ui/input';
+import { PageHeader, SectionCard } from '@/components/ui/page';
+import { control, toneText } from '@/components/ui/page/tones.js';
+import { Skeleton } from '@/components/ui/skeleton';
 import TelegramBindingReview from '../components/TelegramBindingReview.vue';
 import { supabase } from '../supabase';
 import { humanizeApiErrorMessage } from '../lib/humanizeApiErrorMessage.js';
 
 const sectionBody = 'tw:grid tw:min-w-0 tw:gap-4 tw:px-5 tw:pb-4';
+const statusFact = 'tw:grid tw:min-w-0 tw:grid-cols-2 tw:items-baseline tw:gap-x-3 tw:gap-y-1 tw:px-5 tw:py-3 tw:not-last:border-b tw:not-last:border-border tw:sm:block tw:sm:not-last:border-r tw:sm:not-last:border-b-0';
+const field = 'tw:grid tw:min-w-0 tw:gap-2';
 const hint = 'tw:text-tpl-caption tw:text-tpl-secondary tw:[overflow-wrap:anywhere]';
+const codeInput = 'tw:h-11 tw:font-mono tw:text-tpl-body';
 const copyRow = 'tw:flex tw:min-w-0 tw:flex-col tw:gap-2 tw:rounded-xl tw:bg-muted tw:p-3 tw:sm:flex-row tw:sm:items-center';
 const webhookCode = 'tw:min-w-0 tw:flex-1 tw:text-tpl-caption tw:[overflow-wrap:anywhere]';
+const disclosure = 'tw:min-h-11 tw:cursor-pointer tw:px-4 tw:py-2.5 tw:font-semibold tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50';
 
 const props = defineProps({ branchId: { type: Number, default: null } });
 
@@ -572,183 +574,3 @@ watch(() => props.branchId, () => {
   loadAll();
 }, { flush: 'sync' });
 </script>
-
-<style scoped>
-.li-page { max-width: 780px; margin: 0 auto; }
-
-.card {
-  background: var(--ds-canvas);
-  border-radius: 14px;
-  border: 1px solid var(--ds-canvas-soft);
-  box-shadow: 0 2px 8px rgba(15,23,42,0.05);
-  padding: 24px;
-  margin-bottom: 16px;
-}
-
-/* Critical setup actions use the shared touch target and focus treatment. */
-.li-page .at-btn,
-.li-page input,
-.step-head {
-  min-height: var(--ds-control-height-touch, 44px);
-}
-.li-state { padding: 12px 0; }
-.err-banner {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  justify-content: space-between;
-}
-.url-box .at-btn { flex-shrink: 0; }
-.url-box :deep(.at-copy) { flex-shrink: 0; }
-.url-box :deep(.at-copy .at-btn) { min-height: var(--ds-control-height-touch, 44px); }
-.save-row { flex-wrap: wrap; }
-
-h2 { margin: 0 0 4px; font-size: 20px; font-weight: 700; color: var(--ds-ink); }
-h3 { margin: 0 0 12px; font-size: 15px; font-weight: 700; color: var(--ds-ink); }
-.sub { margin: 0; font-size: 13px; color: var(--ds-ink-mute); }
-.hint { font-size: 12px; color: var(--ds-ink-mute); }
-.err-banner {
-  padding: 12px 14px;
-  border-radius: 8px;
-  background: var(--ds-danger-wash);
-  border: 1px solid var(--ds-danger-wash);
-  color: var(--ds-danger);
-  font-size: 13px;
-  font-weight: 600;
-}
-.hint.mb { margin-bottom: 14px; }
-.mb { margin-bottom: 14px; }
-
-.notify-warning {
-  padding: 10px 12px;
-  border-radius: 8px;
-  border: 1px solid var(--ds-warning);
-  background: var(--ds-warning-wash);
-  color: var(--ds-warning);
-  font-size: 12px;
-}
-
-.quick-start {
-  border: 1px solid var(--ds-success-wash);
-  background: var(--ds-success-wash);
-  border-radius: 10px;
-  padding: 12px 14px;
-}
-.quick-start h4 {
-  margin: 0 0 8px;
-  font-size: 13px;
-  color: var(--ds-success);
-}
-.quick-start ol {
-  margin: 0;
-  padding-left: 18px;
-}
-.quick-start li {
-  margin: 6px 0;
-  font-size: 13px;
-  color: var(--ds-ink);
-  line-height: 1.5;
-}
-
-.li-top {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 12px;
-  margin-bottom: 20px;
-}
-
-/* Status row */
-.status-row { display: flex; gap: 12px; flex-wrap: wrap; }
-.sc {
-  flex: 1;
-  min-width: 140px;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 12px 14px;
-  border-radius: 10px;
-  border: 1px solid var(--ds-canvas-soft);
-  background: var(--ds-canvas-soft);
-}
-.sc.ok    { border-color: var(--ds-success-wash); background: var(--ds-success-wash); }
-.sc.pending { border-color: var(--ds-warning-wash); background: var(--ds-warning-wash); }
-.sc-dot {
-  width: 10px; height: 10px;
-  border-radius: 50%;
-  background: var(--ds-ink-mute);
-  flex-shrink: 0;
-}
-.sc.ok .sc-dot    { background: var(--ds-success); }
-.sc.pending .sc-dot { background: var(--ds-warning); }
-.sc-title { font-size: 12px; font-weight: 700; color: var(--ds-ink); }
-.sc-desc  { font-size: 13px; color: var(--ds-ink-mute); margin-top: 1px; }
-
-/* Form */
-.field { margin-bottom: 18px; }
-.field label { display: block; font-size: 13px; font-weight: 600; color: var(--ds-ink); margin-bottom: 6px; }
-.required { color: var(--ds-danger); }
-.optional { font-size: 11px; color: var(--ds-ink-mute); font-weight: 400; }
-.field-hint { font-size: 11px; color: var(--ds-ink-mute); margin: 4px 0 0; }
-
-.input-row { display: flex; gap: 8px; }
-.input-row input { flex: 1; }
-
-.mono-input {
-  width: 100%;
-  padding: 10px 12px;
-  border: 1px solid var(--ds-canvas-soft);
-  border-radius: 8px;
-  font-size: 13px;
-  font-family: 'Courier New', monospace;
-  color: var(--ds-ink);
-  background: var(--ds-canvas-soft);
-  box-sizing: border-box;
-}
-.mono-input:focus { outline: none; border-color: var(--ds-success); background: var(--ds-canvas); }
-
-.toggle-btn {
-  padding: 0 14px;
-  border: 1px solid var(--ds-canvas-soft);
-  border-radius: 8px;
-  background: var(--ds-canvas-soft);
-  font-size: 12px;
-  cursor: pointer;
-  white-space: nowrap;
-  color: var(--ds-ink);
-}
-.toggle-btn:hover { background: var(--ds-canvas-soft); }
-
-.campus-badge {
-  display: inline-block;
-  background: var(--ds-canvas-soft);
-  color: var(--ds-ink-mute);
-  border: 1px solid var(--ds-canvas-soft);
-  border-radius: 8px;
-  padding: 4px 12px;
-  font-size: 12px;
-  font-weight: 600;
-  margin-bottom: 16px;
-}
-
-.save-row { display: flex; align-items: center; gap: 12px; margin-top: 4px; }
-.save-msg { font-size: 13px; font-weight: 600; }
-.notify-row { display: flex; gap: 10px; align-items: flex-start; padding: 6px 0; cursor: pointer; }
-.notify-row input { margin-top: 3px; }
-.notify-desc { display: block; }
-.save-msg.ok { color: var(--ds-success); }
-.save-msg.err { color: var(--ds-danger); }
-
-@media (max-width: 640px) {
-  .li-page { width: 100%; }
-  .card { padding: 16px; }
-  .status-row { flex-direction: column; }
-  .li-top { flex-direction: column; }
-  .save-row,
-  .err-banner {
-    align-items: stretch;
-    flex-direction: column;
-  }
-  .save-row .at-btn { width: 100%; }
-}
-</style>

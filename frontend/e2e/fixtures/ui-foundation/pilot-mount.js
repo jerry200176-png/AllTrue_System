@@ -215,6 +215,9 @@ createApp({
     if (page === 'branch-health') {
       return () => h(PageComponent, { token: 'e2e-branch-health-token' });
     }
+    if (page === 'line-integration') {
+      return () => h('main', [h(PageComponent, { branchId: 1 })]);
+    }
     if (page === 'binding-conflicts') {
       return () => h('main', [h(PageComponent, { branchId: 1, userRole: role })]);
     }

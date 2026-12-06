@@ -600,7 +600,9 @@
         @password-change-complete="onPasswordChangeComplete"
       />
       <ParentPortal v-if="!isPasswordChangeLocked && active === 'parent'" />
-      <LineIntegration v-if="!isPasswordChangeLocked && directorBranchReady && active === 'line-integration'" :branch-id="currentBranch" />
+      <main v-if="!isPasswordChangeLocked && directorBranchReady && active === 'line-integration'">
+        <LineIntegration :branch-id="currentBranch" />
+      </main>
       <main v-if="!isPasswordChangeLocked && directorBranchReady && active === 'binding-management'">
         <BindingManagementPage :branch-id="currentBranch" :user-role="role" :initial-student-name="bindingMgmtFocusStudentName" @clear-initial-student="bindingMgmtFocusStudentName = ''" />
       </main>

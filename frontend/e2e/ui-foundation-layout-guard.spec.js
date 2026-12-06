@@ -1465,6 +1465,21 @@ const PAGES = [
       await expect(main.getByRole('button', { name: '新增公告', exact: true })).toBeVisible();
     },
   },
+  {
+    key: 'line-integration',
+    url: '/pilot-mount.html?page=line-integration',
+    names: ['LINE 官方帳號', '手機一鍵開啟', '已綁定家長'],
+    allNames: true,
+    rows: ['[data-guide="line-config"] fieldset > div'],
+    touch: ['[data-testid="line-integration"] :is(button, input, summary)'],
+    mock: (page) => installLineIntegrationMock(page),
+    setup: async (page) => {
+      const main = page.getByRole('main');
+      await expect(main).toHaveCount(1);
+      await expect(main.getByRole('heading', { name: '家長 LINE 通知設定', exact: true })).toBeVisible();
+      await expect(main.getByLabel('頻道授權碼', { exact: true })).toHaveAttribute('type', 'password');
+    },
+  },
 ];
 
 test('exam grades dialog respects reduced motion in portrait @iphone-17e', async ({ page }) => {
