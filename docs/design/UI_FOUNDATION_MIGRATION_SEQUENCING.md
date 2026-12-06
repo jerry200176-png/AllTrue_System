@@ -23,6 +23,7 @@ Leaving `scripts/ui-legacy-pages.json` only means the page no longer imports `At
 |---|---|---|
 | Template foundation (shadcn-vue on `--ds-*`) | done, #4951 | |
 | Shared page parts (`components/ui/page`) | done, #5265 | add parts only on first need |
+| 全站介面（`App.vue`） | 載入較久時在通用介面的頁首顯示提示，完成後收起 | 依 PAGE_TEMPLATE §8 驗收全站導覽 |
 | 今日工作台 (`DirectorDashboard.vue`) | the reference page | |
 | 課程查找 (`CourseManagement.vue`) | done, last slice #5295 | |
 | 學生管理 (`StudentsList.vue`) | slices 1-10 merged: list, course cards, history section, student and course dialogs, renewal and promotion dialogs; slice 11 (cleanup: scoped CSS removed, last `At*` import removed, page left `ui-legacy-pages.json`) merged in #5831 | child modals (`course-management/*`, `UniversalClassScheduler`) belong to 課程查找 and 帳務中心; next page: 帳務中心 |

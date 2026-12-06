@@ -1,0 +1,15 @@
+updates:
+  - id: staff-2026-12-06-app-loading-indicator
+    published_at: "2026-12-06"
+    audiences:
+      - director
+      - teacher
+      - super_admin
+    importance: digest
+    title: 載入較久時會顯示頁首提示
+    summary: 手機及桌面載入較久時，頁首會顯示提示，完成後即收起。
+    items:
+      - category: improved
+        text: 提示留在頁首，手機直向導覽與頁面操作保留原位。
+    source_refs:
+      - "changelog:2026-12-06:app-loading-indicator"

@@ -1,6 +1,7 @@
 <script setup>
 import { ref, watch, onBeforeUnmount } from 'vue';
-import { pending, SHOW_DELAY_MS } from '../lib/loadingBar';
+import { ProgressIndicator, ProgressRoot } from 'reka-ui';
+import { pending, SHOW_DELAY_MS } from '@/lib/loadingBar';
 
 const visible = ref(false);
 const width = ref(0);
@@ -48,28 +49,38 @@ onBeforeUnmount(() => { clearTimeout(showTimer); clearTimeout(hideTimer); stopCr
 </script>
 
 <template>
-  <div
+  <ProgressRoot
     v-if="visible"
-    class="at-loading-bar"
-    role="progressbar"
+    :model-value="null"
+    class="app-loading-bar"
+    data-slot="app-loading-bar"
     aria-label="載入中"
-    aria-busy="true"
-    :style="{ width: width + '%' }"
-  />
+    :aria-busy="pending > 0"
+  >
+    <ProgressIndicator
+      class="app-loading-indicator"
+      data-slot="app-loading-indicator"
+      :style="{ width: width + '%' }"
+    />
+  </ProgressRoot>
 </template>
 
 <style scoped>
-.at-loading-bar {
+.app-loading-bar {
   position: fixed;
-  top: 0;
-  left: 0;
+  top: env(safe-area-inset-top, 0px);
+  inset-inline: 0;
   height: 3px;
-  background: var(--primary);
   z-index: 10000;
   pointer-events: none;
+}
+.app-loading-indicator {
+  display: block;
+  height: 100%;
+  background: var(--ds-primary);
   transition: width 0.2s ease-out;
 }
 @media (prefers-reduced-motion: reduce) {
-  .at-loading-bar { transition: none; }
+  .app-loading-indicator { transition: none; }
 }
 </style>

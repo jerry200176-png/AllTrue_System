@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { nextTick } from 'vue';
 import { mount } from '@vue/test-utils';
-import AtLoadingBar from '../AtLoadingBar.vue';
+import AppLoadingBar from '../app-overlay/AppLoadingBar.vue';
 import { pending, track, trackedFetch, trackLoader, quietly, SHOW_DELAY_MS } from '../../lib/loadingBar';
 
 const tick = async () => { await Promise.resolve(); await Promise.resolve(); await nextTick(); };
@@ -60,7 +60,7 @@ describe('loadingBar', () => {
   });
 
   it('stays hidden for fast work, shows for slow work, then finishes', async () => {
-    const w = mount(AtLoadingBar);
+    const w = mount(AppLoadingBar);
     let resolve;
     track(new Promise((r) => { resolve = r; }));
     await nextTick();
@@ -81,11 +81,13 @@ describe('loadingBar', () => {
     expect(bar.attributes('aria-label')).toBe('載入中');
     vi.advanceTimersByTime(5000);
     await nextTick();
-    expect(parseFloat(bar.element.style.width)).toBeLessThan(90);
+    expect(bar.attributes('aria-valuenow')).toBeUndefined();
+    expect(parseFloat(bar.get('[data-slot="app-loading-indicator"]').element.style.width)).toBeLessThan(90);
 
     resolve();
     await tick();
-    expect(w.find('[role="progressbar"]').element.style.width).toBe('100%');
+    expect(w.get('[data-slot="app-loading-indicator"]').element.style.width).toBe('100%');
+    expect(bar.attributes('aria-busy')).toBe('false');
     vi.advanceTimersByTime(300);
     await nextTick();
     expect(w.find('[role="progressbar"]').exists()).toBe(false);
@@ -94,7 +96,7 @@ describe('loadingBar', () => {
 
   it('shows work that started before the bar mounted (Codex P2)', async () => {
     track(new Promise(() => {}));
-    const w = mount(AtLoadingBar);
+    const w = mount(AppLoadingBar);
     vi.advanceTimersByTime(SHOW_DELAY_MS + 1);
     await nextTick();
     expect(w.find('[role="progressbar"]').exists()).toBe(true);
@@ -102,7 +104,7 @@ describe('loadingBar', () => {
   });
 
   it('drops back and keeps creeping when new work starts while finishing (Codex P2)', async () => {
-    const w = mount(AtLoadingBar);
+    const w = mount(AppLoadingBar);
     let resolve;
     track(new Promise((r) => { resolve = r; }));
     await nextTick();
@@ -110,14 +112,14 @@ describe('loadingBar', () => {
     await nextTick();
     resolve();
     await tick();
-    expect(w.find('[role="progressbar"]').element.style.width).toBe('100%');
+    expect(w.get('[data-slot="app-loading-indicator"]').element.style.width).toBe('100%');
     track(new Promise(() => {}));
     await nextTick();
     vi.advanceTimersByTime(5000);
     await nextTick();
     const bar = w.find('[role="progressbar"]');
     expect(bar.exists()).toBe(true);
-    expect(parseFloat(bar.element.style.width)).toBeLessThan(90);
+    expect(parseFloat(bar.get('[data-slot="app-loading-indicator"]').element.style.width)).toBeLessThan(90);
     w.unmount();
   });
 });
