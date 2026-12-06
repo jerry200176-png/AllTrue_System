@@ -1,0 +1,17 @@
+updates:
+  - id: staff-2026-12-06-647-calendar-course-preview
+    published_at: "2026-12-06"
+    audiences:
+      - teacher
+      - director
+      - super_admin
+    importance: digest
+    title: 行事曆並排課程也能看清大字詳情
+    summary: 桌面將滑鼠停在課程卡片上，即可看完整姓名、科目與上課時間。
+    items:
+      - category: added
+        text: 桌面以滑鼠停留或用鍵盤聚焦課程卡片即可預覽，按 Esc 關閉。
+      - category: improved
+        text: 手機點課程卡片後，「單堂檢視」上方會顯示學生姓名與科目。
+    source_refs:
+      - "changelog:2026-12-06:647-calendar-course-preview"

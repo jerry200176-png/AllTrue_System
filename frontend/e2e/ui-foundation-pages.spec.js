@@ -1191,8 +1191,13 @@ test.describe('UI foundation — real Vue page evidence', () => {
       expect(report.violations.map(v => ({ rule: v.id, nodes: v.nodes.map(n => n.target) }))).toEqual([]);
       if (width !== 375) {
         await page.waitForLoadState('networkidle');
+        const snapshot = `calendar-lesson-sheet-${width}`;
+        if (process.env.UI_FOUNDATION_SHOT_DIR) {
+          fs.mkdirSync(outDir, { recursive: true });
+          await sheet.screenshot({ path: path.join(outDir, `${snapshot}-actual.png`), animations: 'disabled' });
+        }
         // Chromium can shift the disabled native subject select's glyphs by one pixel.
-        await expect(sheet).toHaveScreenshot(`calendar-lesson-sheet-${width}.png`, {
+        await expect(sheet).toHaveScreenshot(`${snapshot}.png`, {
           animations: 'disabled', maxDiffPixels: 250,
         });
       }

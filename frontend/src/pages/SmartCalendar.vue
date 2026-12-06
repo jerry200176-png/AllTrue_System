@@ -237,29 +237,35 @@
                   :style="{ background: getSlotOccupancy(teacher.id, selectedDow, h).color }"
                   :title="getSlotOccupancy(teacher.id, selectedDow, h).tooltip"
                 >{{ getSlotOccupancy(teacher.id, selectedDow, h).label }}</span>
-                <div
+                <CalendarCoursePreview
                   v-for="(course, cIdx) in getCoursesForTeacherAt(teacher.id, h)"
                   :key="course.id"
-                  :class="['course-block', { 'course-block--focused': focusedCalendarCourseId === Number(course.id), 'course-block--split': getCoursesForTeacherAt(teacher.id, h).length > 1 }]"
-                  :style="getTeacherCourseBlockStyle(course, teacher.id, h, cIdx)"
-                  :draggable="!isTeacher"
-                  role="button"
-                  tabindex="0"
-                  :aria-label="getCourseAriaLabel(course, selectedDateStr, isTeacherGridCompact || getCoursesForTeacherAt(teacher.id, h).length > 1)"
-                  @click.stop="onCourseClick(course, selectedDateStr)"
-                  @keydown.enter.stop.prevent="onCourseClick(course, selectedDateStr)"
-                  @keydown.space.stop.prevent="onCourseClick(course, selectedDateStr)"
-                  @contextmenu.prevent="!isTeacher && onCourseRightClick(course, selectedDateStr, $event)"
-                  @dragstart.stop="!isTeacher && onCourseDragStart(course, selectedDateStr, $event)"
-                  @dragend="draggingCourse = null; dragOverSlot = null"
+                  :course="course"
+                  :date="selectedDateStr"
+                  :preview-disabled="coursePreviewsBlocked"
                 >
-                  <!-- #740 Step 5：課程卡內容剝離為 presentational 元件（日檢視） -->
-                  <CourseBlockContent
-                    :course="course"
-                    :badges="{ rollCall: rollCallBadge(course, selectedDateStr), evalMissing: evalBadge(course, selectedDateStr), teacherTag: null }"
-                    :layout="{ compact: isTeacherGridCompact, splitSlot: getCoursesForTeacherAt(teacher.id, h).length > 1, splitCount: getCoursesForTeacherAt(teacher.id, h).length, firstBadge: (cIdx === 0 && getSlotOccupancy(teacher.id, selectedDow, h).count > 0) ? (isTeacherGridCompact ? 'compact' : 'full') : null }"
-                  />
-                </div>
+                  <div
+                    :class="['course-block', { 'course-block--focused': focusedCalendarCourseId === Number(course.id), 'course-block--split': getCoursesForTeacherAt(teacher.id, h).length > 1 }]"
+                    :style="getTeacherCourseBlockStyle(course, teacher.id, h, cIdx)"
+                    :draggable="!isTeacher"
+                    role="button"
+                    tabindex="0"
+                    :aria-label="getCourseAriaLabel(course, selectedDateStr, isTeacherGridCompact || getCoursesForTeacherAt(teacher.id, h).length > 1)"
+                    @click.stop="onCourseClick(course, selectedDateStr)"
+                    @keydown.enter.stop.prevent="onCourseClick(course, selectedDateStr)"
+                    @keydown.space.stop.prevent="onCourseClick(course, selectedDateStr)"
+                    @contextmenu.prevent="!isTeacher && onCourseRightClick(course, selectedDateStr, $event)"
+                    @dragstart.stop="!isTeacher && onCourseDragStart(course, selectedDateStr, $event)"
+                    @dragend="draggingCourse = null; dragOverSlot = null"
+                  >
+                    <!-- #740 Step 5：課程卡內容剝離為 presentational 元件（日檢視） -->
+                    <CourseBlockContent
+                      :course="course"
+                      :badges="{ rollCall: rollCallBadge(course, selectedDateStr), evalMissing: evalBadge(course, selectedDateStr), teacherTag: null }"
+                      :layout="{ compact: isTeacherGridCompact, splitSlot: getCoursesForTeacherAt(teacher.id, h).length > 1, splitCount: getCoursesForTeacherAt(teacher.id, h).length, firstBadge: (cIdx === 0 && getSlotOccupancy(teacher.id, selectedDow, h).count > 0) ? (isTeacherGridCompact ? 'compact' : 'full') : null }"
+                    />
+                  </div>
+                </CalendarCoursePreview>
                 <button
                   v-for="(hold, hIdx) in holdsForTeacherAt(teacher.id, h)"
                   :key="'hold-' + hold.id"
@@ -317,29 +323,35 @@
                 @dragleave="dragOverSlot = null"
                 @drop.prevent="!isTeacher && onSlotDrop(idx + 1, h, getDisplayDateFull(idx + 1), weekViewTeacherIds.length === 1 ? weekViewTeacherIds[0] : '')"
               >
-                <div
+                <CalendarCoursePreview
                   v-for="(course, cIdx) in getCoursesForWeekCell(idx + 1, h)"
                   :key="course.id"
-                  :class="['course-block', { 'course-block--focused': focusedCalendarCourseId === Number(course.id), 'course-block--split': getCoursesForWeekCell(idx + 1, h).length > 1 }]"
-                  :style="getWeekCourseBlockStyle(course, idx + 1, h, cIdx)"
-                  :draggable="!isTeacher"
-                  role="button"
-                  tabindex="0"
-                  :aria-label="getCourseAriaLabel(course, getDisplayDateFull(idx + 1), getCoursesForWeekCell(idx + 1, h).length > 1, !isTeacher && weekViewTeacherIds.length !== 1)"
-                  @click.stop="onCourseClick(course, getDisplayDateFull(idx + 1))"
-                  @keydown.enter.stop.prevent="onCourseClick(course, getDisplayDateFull(idx + 1))"
-                  @keydown.space.stop.prevent="onCourseClick(course, getDisplayDateFull(idx + 1))"
-                  @contextmenu.prevent="!isTeacher && onCourseRightClick(course, getDisplayDateFull(idx + 1), $event)"
-                  @dragstart.stop="!isTeacher && onCourseDragStart(course, getDisplayDateFull(idx + 1), $event)"
-                  @dragend="draggingCourse = null; dragOverSlot = null"
+                  :course="course"
+                  :date="getDisplayDateFull(idx + 1)"
+                  :preview-disabled="coursePreviewsBlocked"
                 >
-                  <!-- #740 Step 5：課程卡內容剝離為 presentational 元件（週檢視，含老師標籤） -->
-                  <CourseBlockContent
-                    :course="course"
-                    :badges="{ rollCall: rollCallBadge(course, getDisplayDateFull(idx + 1)), evalMissing: evalBadge(course, getDisplayDateFull(idx + 1)), teacherTag: !isTeacher && weekViewTeacherIds.length !== 1 ? { name: course.teacher_name, color: getTeacherColor(course.teacher_id), textColor: getTeacherOnColor(course.teacher_id) } : null }"
-                    :layout="{ compact: false, splitSlot: getCoursesForWeekCell(idx + 1, h).length > 1, splitCount: getCoursesForWeekCell(idx + 1, h).length, firstBadge: null }"
-                  />
-                </div>
+                  <div
+                    :class="['course-block', { 'course-block--focused': focusedCalendarCourseId === Number(course.id), 'course-block--split': getCoursesForWeekCell(idx + 1, h).length > 1 }]"
+                    :style="getWeekCourseBlockStyle(course, idx + 1, h, cIdx)"
+                    :draggable="!isTeacher"
+                    role="button"
+                    tabindex="0"
+                    :aria-label="getCourseAriaLabel(course, getDisplayDateFull(idx + 1), getCoursesForWeekCell(idx + 1, h).length > 1, !isTeacher && weekViewTeacherIds.length !== 1)"
+                    @click.stop="onCourseClick(course, getDisplayDateFull(idx + 1))"
+                    @keydown.enter.stop.prevent="onCourseClick(course, getDisplayDateFull(idx + 1))"
+                    @keydown.space.stop.prevent="onCourseClick(course, getDisplayDateFull(idx + 1))"
+                    @contextmenu.prevent="!isTeacher && onCourseRightClick(course, getDisplayDateFull(idx + 1), $event)"
+                    @dragstart.stop="!isTeacher && onCourseDragStart(course, getDisplayDateFull(idx + 1), $event)"
+                    @dragend="draggingCourse = null; dragOverSlot = null"
+                  >
+                    <!-- #740 Step 5：課程卡內容剝離為 presentational 元件（週檢視，含老師標籤） -->
+                    <CourseBlockContent
+                      :course="course"
+                      :badges="{ rollCall: rollCallBadge(course, getDisplayDateFull(idx + 1)), evalMissing: evalBadge(course, getDisplayDateFull(idx + 1)), teacherTag: !isTeacher && weekViewTeacherIds.length !== 1 ? { name: course.teacher_name, color: getTeacherColor(course.teacher_id), textColor: getTeacherOnColor(course.teacher_id) } : null }"
+                      :layout="{ compact: false, splitSlot: getCoursesForWeekCell(idx + 1, h).length > 1, splitCount: getCoursesForWeekCell(idx + 1, h).length, firstBadge: null }"
+                    />
+                  </div>
+                </CalendarCoursePreview>
                 <button
                   v-for="(hold, hIdx) in holdsForWeekCell(idx + 1, h)"
                   :key="'hold-' + hold.id"
@@ -651,6 +663,7 @@ import TeacherColumnHeader from '../components/calendar/TeacherColumnHeader.vue'
 import DayTabsBar from '../components/calendar/DayTabsBar.vue';
 import WeekTeacherChips from '../components/calendar/WeekTeacherChips.vue';
 import CourseBlockContent from '../components/calendar/CourseBlockContent.vue';
+import CalendarCoursePreview from '../components/calendar/CalendarCoursePreview.vue';
 import CalendarSessionEditModal from '../components/calendar/modals/CalendarSessionEditModal.vue';
 import SessionHistorySheet from '../components/calendar/SessionHistorySheet.vue';
 import CalendarLeaveModal from '../components/calendar/modals/CalendarLeaveModal.vue';
@@ -1148,6 +1161,12 @@ const {
   exceptions,
   getSubjectLabel,
 });
+
+const coursePreviewsBlocked = computed(() =>
+  showModal.value || showLeaveModal.value || showExtraModal.value || showRescheduleModal.value
+  || showSubstituteModal.value || showSubstituteV2Modal.value || showTeacherLeaveBatchModal.value
+  || historyOpen.value || Boolean(draggingCourse.value) || contextMenu.value.show,
+);
 
 async function submitReschedule() {
   const workflowStep = 'reschedule';
@@ -2601,6 +2620,8 @@ const sessionEditSession = computed(() => {
 
   return {
     actionDate: editingActionDate.value,
+    studentName: c?.student_name || '',
+    subjectLabel: getSubjectLabel(modalForm.value.subject),
     dayName: dayNames[(modalForm.value.day_of_week || 1) - 1] || '',
     endTime: computedMainEndTime.value,
     chargeDisplay: currentSessionChargeDisplay.value,
