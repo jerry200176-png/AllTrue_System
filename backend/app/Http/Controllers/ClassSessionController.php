@@ -1798,9 +1798,16 @@ class ClassSessionController extends Controller
         ClassSession $session
     ): bool
     {
+        $isCrossDateDestination = $this->isCrossDateRescheduleDestination($schedule);
         if (!$this->isMaterializableScheduledException($schedule, $sessionDate, true)
-            && !$this->isCrossDateRescheduleDestination($schedule)) {
+            && !$isCrossDateDestination) {
             return false;
+        }
+
+        // #5069: a cross-date reschedule destination is owned by the materialized
+        // occurrence on that destination date even when assigned to a different teacher.
+        if ($isCrossDateDestination) {
+            return true;
         }
 
         $anchorId = (int) ($schedule->original_schedule_id ?? 0);
