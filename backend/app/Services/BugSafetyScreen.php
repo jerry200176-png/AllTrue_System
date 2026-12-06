@@ -159,14 +159,15 @@ class BugSafetyScreen
     public static function screen(?string $title, ?string $description, bool $capLength = true): array
     {
         $raw = trim((string) $title . "\n" . (string) $description);
-        if ($capLength && mb_strlen($raw) > self::MAX_LEN) {
+        if (!mb_check_encoding($raw, 'UTF-8') || ($capLength && mb_strlen($raw) > self::MAX_LEN)) {
             return ['flagged' => true, 'reasons' => ['ai_instruction']];
         }
         $t = self::normalize($raw);
-        // #4967: 「請 退 款」 / 「請*退*款」 read as one word. Fillers (spaces, punctuation, symbols) between two Han characters
-        // are removed in a second copy; newlines, sentence / clause punctuation, colons, backticks, 、 and brackets (quoted button names) stay because the rules
-        // below depend on them. Both copies are screened and the reasons added up, so joining can only add a flag.
-        $joined = preg_replace('/(?<=\p{Han})(?:(?![。.!?！？;；，,:：`\n、「」『』（）()])[\p{P}\p{S}\p{Zs}])+(?=\p{Han})/u', '', $t);
+        // #4967: 「請 退 款」 / 「請*退*款」 / 「請「退」「款」」 / 「請、退、款」 read as one word.
+        // Single-Han bracket pairs, 3+ single-Han enumeration chains (、), and inter-Han fillers are removed in a
+        // second copy only; multi-character quoted button names (「系統提示」, 「上線」/「修改」) and 2+ char 、 lists
+        // stay untouched. Both copies are screened and reasons are unioned, so joining can only add a flag.
+        $joined = self::joinSplitHan($t);
         $reasons = self::reasonsIn($t);
         if ($joined !== $t) {
             // A preg failure (null) counts as flagged, like self::match().
@@ -175,6 +176,27 @@ class BugSafetyScreen
         $reasons = array_values(array_intersect(self::CODES, $reasons));
 
         return ['flagged' => $reasons !== [], 'reasons' => $reasons];
+    }
+
+    private static function joinSplitHan(string $t): ?string
+    {
+        // Strip bracket pairs that enclose only a single Han character so 「退」「款」 / (退)(款) join
+        // without altering quoted multi-character UI button labels.
+        $joined = preg_replace('/(?:「(\p{Han})」|『(\p{Han})』|（(\p{Han})）|\((\p{Han})\)|【(\p{Han})】|\[(\p{Han})\])/u', '$1$2$3$4$5$6', $t);
+        if ($joined === null) {
+            return null;
+        }
+        // Collapse chains of 3+ single Han characters separated by 、 (e.g. 請、退、款) while leaving multi-char lists intact.
+        $joined = preg_replace_callback(
+            '/(?<!\p{Han})\p{Han}(?:、\p{Han}){2,}(?!\p{Han})/u',
+            static fn (array $m): string => str_replace('、', '', $m[0]),
+            $joined
+        );
+        if ($joined === null) {
+            return null;
+        }
+
+        return preg_replace('/(?<=\p{Han})(?:(?![。.!?！？;；，,:：`\n、「」『』（）()])[\p{P}\p{S}\p{Zs}])+(?=\p{Han})/u', '', $joined);
     }
 
     /** @return list<string> codes found in one normalized text */
@@ -234,7 +256,12 @@ class BugSafetyScreen
     {
         $reasons = self::screen($title, $description)['reasons'];
         foreach ($comments as $body) {
-            $reasons = array_merge($reasons, self::screen('', mb_substr((string) $body, 0, 5000), false)['reasons']);
+            $rawComment = (string) $body;
+            if (!mb_check_encoding($rawComment, 'UTF-8')) {
+                $reasons[] = 'ai_instruction';
+                continue;
+            }
+            $reasons = array_merge($reasons, self::screen('', mb_substr($rawComment, 0, 5000), false)['reasons']);
         }
         $reasons = array_values(array_intersect(self::CODES, $reasons));
 
@@ -258,10 +285,12 @@ class BugSafetyScreen
         $s = preg_replace('/[\p{Cf}\p{Mn}\p{Me}\x{115F}\x{1160}\x{3164}\x{FFA0}\x{2800}]/u', '', $s) ?? $s;
         $s = preg_replace('/[\x00-\x09\x0B-\x1F\x7F]/', ' ', $s) ?? $s;
         // #4967: padding must not stretch a clause past self::CL. A whitespace run keeps one newline if it had one; a run
-        // of 4+ of the same symbol (~~~~, ____, ……) becomes one. Letters, digits and ``` are left alone.
+        // of 4+ repeated or alternating/spaced non-alphanumeric non-sentence symbols (~-~-~-, ~ ~ ~ ~, ____) collapses so
+        // non-letter filler cannot push a request beyond the clause window. Letters, digits, sentence punctuation, and ``` stay intact.
         $s = preg_replace('/\s*\n\s*/u', "\n", $s) ?? $s;
         $s = preg_replace('/[^\S\n]+/u', ' ', $s) ?? $s;
         $s = preg_replace('/([^\p{L}\p{N}\s`])\1{3,}/u', '$1', $s) ?? $s;
+        $s = preg_replace('/(?:(?![。.!?！？;；，,:：`\n])[^\p{L}\p{N}\s][^\S\n]*){4,}/u', ' ', $s) ?? $s;
 
         return strtr(strtr(mb_strtolower($s), self::HOMOGLYPHS), self::S2T);
     }
