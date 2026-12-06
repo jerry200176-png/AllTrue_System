@@ -221,28 +221,39 @@
         </template>
       </div>
 
-      <div v-if="session.evalRecords.length > 0" class="eval-summary-box">
-        <div class="eval-summary-title">評量表紀錄（今日前已上課程）</div>
-        <table class="eval-summary-table">
-          <thead>
-            <tr><th>日期</th><th>科目</th><th>老師</th><th>狀態</th></tr>
-          </thead>
-          <tbody>
-            <tr v-for="ev in session.evalRecords" :key="ev.id">
-              <td>{{ ev.session_date }}</td>
-              <td>{{ ev.subject }}</td>
-              <td>{{ ev.teacher_name }}</td>
-              <td>
-                <span :class="['eval-status-tag', ev.status]">
-                  {{ ev.status === 'approved' ? '已審核' : ev.status === 'pending' ? '待審核' : ev.status }}
-                </span>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-      <div v-else-if="session.evalLoading" class="eval-loading">載入評量紀錄中…</div>
-      <div v-else class="eval-empty">（尚無評量紀錄）</div>
+      <section ref="evaluationSection" tabindex="-1" aria-label="評量紀錄">
+        <div v-if="session.evalStatus === 'loading'" class="eval-loading" role="status">載入評量紀錄中…</div>
+        <div v-else-if="session.evalStatus === 'error'" class="tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-2 tw:p-2">
+          <p class="tw:m-0 tw:text-tpl-body" role="alert">評量紀錄載入失敗</p>
+          <Button type="button" variant="outline" :class="control.row" @click="evaluationSection?.focus(); $emit('retry-evaluations')">
+            重新載入評量
+          </Button>
+        </div>
+        <p v-else-if="session.evalStatus === 'unavailable'" class="tw:m-0 tw:p-2 tw:text-tpl-body" role="alert">
+          評量紀錄無法查看，請確認登入狀態與存取權限。
+        </p>
+        <div v-else-if="session.evalRecords.length > 0" class="eval-summary-box">
+          <div class="eval-summary-title">評量表紀錄（今日前已上課程）</div>
+          <table class="eval-summary-table">
+            <thead>
+              <tr><th>日期</th><th>科目</th><th>老師</th><th>狀態</th></tr>
+            </thead>
+            <tbody>
+              <tr v-for="ev in session.evalRecords" :key="ev.id">
+                <td>{{ ev.session_date }}</td>
+                <td>{{ ev.subject }}</td>
+                <td>{{ ev.teacher_name }}</td>
+                <td>
+                  <span :class="['eval-status-tag', ev.status]">
+                    {{ ev.status === 'approved' ? '已審核' : ev.status === 'pending' ? '待審核' : ev.status }}
+                  </span>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div v-else-if="session.evalStatus === 'ready'" class="eval-empty">（尚無評量紀錄）</div>
+      </section>
 
     </div>
     <template #footer>
@@ -259,6 +270,7 @@
 </template>
 
 <script setup>
+import { ref } from 'vue';
 import { Button } from '../../ui/button';
 import { control } from '../../ui/page/tones.js';
 import DetailSheet from '../../app-overlay/DetailSheet.vue';
@@ -284,7 +296,7 @@ const props = defineProps({
       editingException: false,
       editingExceptionIsExtra: false,
       evalRecords: [],
-      evalLoading: false,
+      evalStatus: 'idle',
       roomName: '',
       branchName: '',
       rollCallStatus: null,
@@ -300,11 +312,12 @@ const props = defineProps({
     }),
   },
 });
+const evaluationSection = ref(null);
 defineEmits([
   'close', 'close-auto-focus', 'leave', 'reschedule', 'substitute', 'substitute-v2', 'goto-attendance', 'goto-learning', 'all-lessons', 'history',
   'show-cancel-confirm', 'dismiss-cancel-confirm', 'confirm-cancel',
   'restore-session', 'open-move-contract', 'submit-move-contract',
-  'delete-exception', 'cancel-makeup', 'teacher-change',
+  'delete-exception', 'cancel-makeup', 'teacher-change', 'retry-evaluations',
 ]);
 </script>
 
