@@ -166,10 +166,15 @@ class AlertController extends Controller
         $countPkgAnchorById = collect();
         $countPkgMembersByPkgId = collect();
         if ($countPkgs->isNotEmpty()) {
+            // #4011: the row now reads every member's bills and receipts, so a member is only a course of the package's own
+            // student. A stale PackageID on another student's course (legacy_flag_package_mismatch) never joins the row.
+            $pkgOwner = $countPkgs->pluck('student_id', 'id')->map(fn ($id) => (int) $id);
             $members = StudentClass::whereIn('PackageID', $countPkgs->pluck('id'))
                 ->orderBy('Stop')
                 ->orderBy('ID')
-                ->get(['ID', 'PackageID', 'Stop']);
+                ->get(['ID', 'PackageID', 'Stop', 'StudentID'])
+                ->filter(fn ($m) => (int) $m->StudentID === ($pkgOwner[(int) $m->PackageID] ?? -1))
+                ->values();
             $countPkgMemberIds = $members->pluck('ID');
             $countPkgMembersByPkgId = $members->groupBy('PackageID');
             $countPkgAnchorById = $countPkgMembersByPkgId
