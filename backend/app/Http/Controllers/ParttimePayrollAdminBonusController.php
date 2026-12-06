@@ -106,7 +106,8 @@ class ParttimePayrollAdminBonusController extends Controller
             return null;
         }
         $teacher = DB::table('User')->where('id', $data['teacher_id'])->first();
-        $inCampus = DB::table('UserCampus')->where('UserID', $data['teacher_id'])->where('CampusID', $data['branch_id'])->exists();
+        // #4981: same campus membership as the teacher directory, incl. a legacy teacher_branches-only link.
+        $inCampus = app(\App\Services\StaffCapabilityAuthorizer::class)->hasApprovedCampusLink((int) $data['teacher_id'], [(int) $data['branch_id']]);
         if (!$teacher || ($teacher->employment_type ?? 'full_time') !== 'part_time' || !$inCampus) {
             return response()->json(['error' => '只能替本分校的兼職老師登錄行政加給'], 422);
         }
