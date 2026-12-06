@@ -318,6 +318,14 @@ class MonthlyCalendarMonthCollectionTest extends TestCase
         $this->assertSame('2026-09', $billing->collectionPeriodFor($b->fresh(), null, collect()));  // callers that preload only B's own bills
         $bill->update(['Status' => 'void']);
         $this->assertSame('2026-08', $billing->unbilledPeriodFor($b->fresh()));  // a void shared bill covers nothing
+
+        // Codex P2: A's bill labelled August carries B's SEPTEMBER item. Only B's item dates count: B's August stays a clean,
+        // collectable month (A's header label does not make it "partly billed" for B).
+        $sept = Invoice::create(['StudentID' => $a->StudentID, 'StudentClassID' => $a->ID, 'IssueDate' => '2026-08-01', 'TotalAmount' => 2000,
+            'PaidAmount' => 0, 'Status' => 'unpaid', 'billing_period' => '2026-08']);
+        $sept->items()->create(['StudentClassID' => $b->ID, 'Description' => 'b', 'Amount' => 1000, 'PeriodStart' => '2026-09-01', 'PeriodEnd' => '2026-09-30']);
+        $this->assertSame('2026-08', $billing->unbilledPeriodFor($b->fresh()));
+        $this->assertNull($billing->partlyBilledMonth($b->fresh()));
     }
 
     /** Codex round 6 on #4867: a month already on a shared bill is refused through the other member, not collected again. */
