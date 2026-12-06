@@ -235,9 +235,9 @@ final class BillingCorrection
             if ($openInvoices->contains(fn (Invoice $invoice) => $invoice->isMarkedFreeGift() || $invoice->isFullDiscount())) {
                 abort(response()->json($this->freeGiftRefusal((string) Invoice::markedZeroBillLabel($classId)), 409));
             }
-            // in-app #466: a raise is only for a contract with no bill and only up to the lessons used, checked on the same
+            // Founder 2026-12-06: a raise is only for a contract with no bill (future lessons allowed), checked on the same
             // locked invoice read the writes below use.
-            if ($newCount > $oldCount && ($openInvoices->isNotEmpty() || $newCount > $currentObservedUsed)) {
+            if ($newCount > $oldCount && $openInvoices->isNotEmpty()) {
                 abort(response()->json([
                     'message' => '課程、帳單或出席狀態已變更，請重新預覽並再次確認。',
                     'code' => 'billing_correction_confirmation_stale',
