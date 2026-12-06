@@ -414,7 +414,7 @@ test('returning to a campus refreshes its month after an earlier confirmation su
 });
 
 test.describe('Attendance clarity — real Director workflow', () => {
-  test.describe.configure({ mode: 'serial' });
+  // Each case mounts its own fixture. Retry a failed case without repeating the entire suite.
   test.skip(beforeOnly, 'Separate baseline capture below; assertions remain mandatory after the change.');
 
   for (const viewport of viewports) {
