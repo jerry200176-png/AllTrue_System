@@ -11,6 +11,7 @@ import AxeBuilder from '@axe-core/playwright';
 import { dismissOverlays } from './fixtures/dismissOverlays.js';
 import { installApiMocks } from './fixtures/ui-foundation/apiMocks.js';
 import { installTeacherWorkbenchLayoutMock } from './fixtures/teacherWorkbenchLayout.js';
+import { installFeedbackReportListLayoutMock } from './fixtures/feedbackReportListLayout.js';
 
 // #561/#562: exercise the actual paid-course entry and PUT, with synthetic records only.
 for (const width of [375, 1280]) {
@@ -1676,6 +1677,23 @@ test.describe('Visual regression @visual', () => {
       });
     }
   }
+  for (const vp of [{ width: 1280, height: 900 }, { width: 390, height: 844 }]) {
+    for (const { mode, heading } of [
+      { mode: 'normal', heading: '我的意見與建議' },
+      { mode: 'admin', heading: '意見與建議（處理中心）' },
+    ]) {
+      test(`feedback report list ${mode} @${vp.width}`, async ({ page }) => {
+        await page.setViewportSize(vp);
+        await page.clock.setFixedTime(new Date('2026-12-05T10:00:00+08:00'));
+        await installFeedbackReportListLayoutMock(page);
+        await page.goto(`/bug-reports-pilot-mount.html?mode=${mode}`);
+        await expect(page.getByRole('heading', { name: heading, exact: true })).toBeVisible();
+        await expect(page.locator('.bug-item')).toHaveCount(2);
+        await expect(page).toHaveScreenshot(`feedback-report-list-${mode}-${vp.width}.png`, { fullPage: true });
+      });
+    }
+  }
+
   // #4918: 課程管理 drawer (overview, 月曆, 帳務) from fixture props, no API.
   for (const vp of [{ name: '1280', width: 1280, height: 900 }, { name: '375', width: 375, height: 812 }]) {
     for (const [name, tab, view] of [['course-manager-overview', 'overview'], ['course-manager-month', 'sessions', 'calendar'], ['course-manager-list', 'sessions', 'list'], ['course-manager-settings', 'settings'], ['course-manager-billing', 'billing']]) {

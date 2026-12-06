@@ -1,9 +1,9 @@
 <template>
   <div class="bugs-page">
-    <AtPageHeader
+    <PageHeader
       :title="pageTitle"
-      :description="pageDesc"
-      icon="rate_review"
+      :context="pageDesc"
+      class="tw:mx-4 tw:mb-3"
       data-guide="bugs-header"
     />
 
@@ -126,119 +126,144 @@
       >
       <!-- Quick filter buttons（意見與建議；篩選狀態而非頁面分頁） -->
       <div class="card quick-filter-card" data-guide="bugs-quick-filter">
-        <div class="quick-tabs" role="group" aria-label="意見與建議狀態篩選">
-          <!-- Super admin tabs: 待處理 first (their default action queue) -->
-          <template v-if="isSuperAdmin">
-            <AtButton shape="rect" size="md" :variant="quickFilter === 'pending' ? 'secondary' : 'ghost'" class="quick-tab" :aria-pressed="quickFilter === 'pending' ? 'true' : 'false'" icon="pending_actions" @click="setQuickFilter('pending')">待處理</AtButton>
-            <AtButton shape="rect" size="md" :variant="quickFilter === 'all' ? 'secondary' : 'ghost'" class="quick-tab" :aria-pressed="quickFilter === 'all' ? 'true' : 'false'" icon="list" @click="setQuickFilter('all')">全部</AtButton>
-            <AtButton shape="rect" size="md" :variant="quickFilter === 'logged' ? 'secondary' : 'ghost'" class="quick-tab" :aria-pressed="quickFilter === 'logged' ? 'true' : 'false'" icon="bookmark" @click="setQuickFilter('logged')">已記錄未做</AtButton>
-            <AtButton shape="rect" size="md" :variant="quickFilter === 'closed' ? 'secondary' : 'ghost'" class="quick-tab" :aria-pressed="quickFilter === 'closed' ? 'true' : 'false'" icon="check_circle" @click="setQuickFilter('closed')">已關閉</AtButton>
-          </template>
-          <!-- Reporter tabs: 全部 first (see all progress), then filtering by status -->
-          <template v-else>
-            <AtButton shape="rect" size="md" :variant="quickFilter === 'all' ? 'secondary' : 'ghost'" class="quick-tab" :aria-pressed="quickFilter === 'all' ? 'true' : 'false'" icon="list" @click="setQuickFilter('all')">全部
-              <span v-if="unreadCount > 0" class="unread-badge">{{ unreadCount }}</span>
-            </AtButton>
-            <AtButton shape="rect" size="md" :variant="quickFilter === 'pending' ? 'secondary' : 'ghost'" class="quick-tab" :aria-pressed="quickFilter === 'pending' ? 'true' : 'false'" icon="pending_actions" @click="setQuickFilter('pending')">處理中</AtButton>
-            <AtButton shape="rect" size="md" :variant="quickFilter === 'resolved' ? 'secondary' : 'ghost'" class="quick-tab" :aria-pressed="quickFilter === 'resolved' ? 'true' : 'false'" icon="task_alt" @click="setQuickFilter('resolved')">已解決</AtButton>
-            <AtButton shape="rect" size="md" :variant="quickFilter === 'logged' ? 'secondary' : 'ghost'" class="quick-tab" :aria-pressed="quickFilter === 'logged' ? 'true' : 'false'" icon="bookmark" @click="setQuickFilter('logged')">已記錄未做</AtButton>
-            <AtButton shape="rect" size="md" :variant="quickFilter === 'closed' ? 'secondary' : 'ghost'" class="quick-tab" :aria-pressed="quickFilter === 'closed' ? 'true' : 'false'" icon="check_circle" @click="setQuickFilter('closed')">已關閉</AtButton>
-          </template>
+        <div class="tw:grid tw:grid-cols-2 tw:gap-2 tw:sm:flex tw:sm:flex-wrap" role="group" aria-label="意見與建議狀態篩選">
+          <Button
+            v-for="[value, label] in quickFilters"
+            :key="value"
+            type="button"
+            :variant="quickFilter === value ? 'default' : 'outline'"
+            :class="control.row"
+            class="tw:h-auto tw:min-h-11 tw:min-w-0 tw:flex-wrap tw:px-2 tw:whitespace-normal tw:sm:px-4"
+            :aria-pressed="quickFilter === value"
+            @click="setQuickFilter(value)"
+          >
+            {{ label }}
+            <StatusBadge v-if="value === 'all' && unreadCount > 0" tone="danger">
+              {{ unreadCount }}<span class="tw:sr-only"> 則未讀</span>
+            </StatusBadge>
+          </Button>
         </div>
       </div>
 
-      <!-- Filters -->
-      <div class="card controls-card" data-guide="bugs-filters">
-        <!-- Row 1: dropdowns + keyword search -->
-        <div class="filter-row filter-row-main">
-          <div class="filter-field" :class="{ 'is-active': filterStatus }">
-            <span class="filter-icon material-symbols-outlined">flag</span>
-            <select v-model="filterStatus" @change="onFilterChange" class="filter-select">
-              <option value="">狀態</option>
-              <option value="new">新提交</option>
-              <option value="triaged">已分類</option>
-              <option value="in_progress">處理中</option>
-              <option value="resolved">已解決</option>
-              <option value="closed">已關閉</option>
-            </select>
-          </div>
-
-          <div class="filter-field" :class="{ 'is-active': filterSeverity }">
-            <span class="filter-icon material-symbols-outlined">warning</span>
-            <select v-model="filterSeverity" @change="onFilterChange" class="filter-select">
-              <option value="">嚴重度</option>
-              <option value="critical">嚴重</option>
-              <option value="high">高</option>
-              <option value="medium">中</option>
-              <option value="low">低</option>
-            </select>
-          </div>
-
-          <div class="filter-field" :class="{ 'is-active': filterSort }">
-            <span class="filter-icon material-symbols-outlined">sort</span>
-            <select v-model="filterSort" @change="onFilterChange" class="filter-select">
-              <option value="">排序</option>
-              <option value="created_at_desc">最新建立</option>
-              <option value="created_at_asc">最舊建立</option>
-              <option value="updated_at_desc">最近更新</option>
-              <option value="severity_desc">嚴重度優先</option>
-            </select>
-          </div>
-
-          <div class="filter-divider"></div>
-
-          <div class="filter-field filter-field-grow" :class="{ 'is-active': filterKeyword }">
-            <span class="filter-icon material-symbols-outlined">search</span>
+      <div class="card controls-card" role="group" aria-label="搜尋與篩選意見與建議" data-guide="bugs-filters">
+        <div class="report-filter-field tw:px-4">
+          <label for="report-filter-keyword" class="tw:text-tpl-caption tw:font-semibold tw:text-tpl-secondary">搜尋</label>
+          <div class="report-filter-search">
             <input
+              id="report-filter-keyword"
+              ref="keywordInput"
               v-model="filterKeyword"
+              :class="reportFilterControl"
+              placeholder="標題、描述、頁面"
               @input="onKeywordInput"
-              placeholder="搜尋標題、描述、頁面…"
-              class="filter-input"
             />
-            <button v-if="filterKeyword" class="filter-clear-x" @click="filterKeyword = ''; onFilterChange()">
-              <span class="material-symbols-outlined">close</span>
-            </button>
-          </div>
-
-          <div v-if="isSuperAdmin" class="filter-field" :class="{ 'is-active': filterReporter }">
-            <span class="filter-icon material-symbols-outlined">person_search</span>
-            <input
-              v-model="filterReporter"
-              @input="onKeywordInput"
-              placeholder="回報者姓名"
-              class="filter-input filter-input-narrow"
-            />
-            <button v-if="filterReporter" class="filter-clear-x" @click="filterReporter = ''; onFilterChange()">
-              <span class="material-symbols-outlined">close</span>
-            </button>
+            <Button
+              v-if="filterKeyword"
+              type="button"
+              variant="outline"
+              :class="filterClearControl"
+              aria-label="清除搜尋"
+              @click="filterKeyword = ''; keywordInput?.focus(); onFilterChange()"
+            >
+              <X aria-hidden="true" />
+            </Button>
           </div>
         </div>
 
-        <!-- Row 2: date range + per-page + clear -->
-        <div class="filter-row filter-row-secondary">
-          <div class="filter-date-group" :class="{ 'is-active': filterDateFrom || filterDateTo }">
-            <span class="filter-icon material-symbols-outlined">calendar_month</span>
-            <input type="date" v-model="filterDateFrom" @change="onFilterChange" class="filter-date" />
-            <span class="date-sep">—</span>
-            <input type="date" v-model="filterDateTo" @change="onFilterChange" class="filter-date" />
-          </div>
-
-          <div class="filter-field filter-field-perpage">
-            <span class="filter-icon material-symbols-outlined">format_list_numbered</span>
-            <select v-model.number="perPage" @change="onFilterChange" class="filter-select filter-select-sm">
-              <option :value="20">20 筆</option>
-              <option :value="50">50 筆</option>
-              <option :value="100">100 筆</option>
-            </select>
-          </div>
-
-          <transition name="fade">
-            <button v-if="hasActiveFilters" class="btn-clear-all" @click="clearAllFilters">
-              <span class="material-symbols-outlined">filter_alt_off</span>
+        <CollapsibleGroup
+          :expanded="advancedFiltersOpen"
+          controls="advanced-report-filters"
+          toggle-id="advanced-report-filters-toggle"
+          toggle-class="tw:min-h-11"
+          @toggle="advancedFiltersOpen = !advancedFiltersOpen"
+        >
+          <template #title>
+            進階篩選
+            <StatusBadge v-if="advancedFilterCount">{{ advancedFilterCount }} 個條件</StatusBadge>
+          </template>
+          <template v-if="hasActiveFilters" #actions>
+            <Button type="button" variant="ghost" :class="control.row" @click="clearAllFilters">
               清除篩選
-            </button>
-          </transition>
-        </div>
+            </Button>
+          </template>
+          <div v-show="advancedFiltersOpen" id="advanced-report-filters" class="report-filter-grid tw:px-4 tw:pt-2 tw:pb-3">
+            <div v-if="isSuperAdmin" class="report-filter-field">
+              <label for="report-filter-reporter" class="tw:text-tpl-caption tw:font-semibold tw:text-tpl-secondary">回報者姓名</label>
+              <div class="report-filter-search">
+                <input
+                  id="report-filter-reporter"
+                  ref="reporterInput"
+                  v-model="filterReporter"
+                  :class="reportFilterControl"
+                  @input="onKeywordInput"
+                />
+                <Button
+                  v-if="filterReporter"
+                  type="button"
+                  variant="outline"
+                  :class="filterClearControl"
+                  aria-label="清除回報者姓名"
+                  @click="filterReporter = ''; reporterInput?.focus(); onFilterChange()"
+                >
+                  <X aria-hidden="true" />
+                </Button>
+              </div>
+            </div>
+
+            <div class="report-filter-field">
+              <label for="report-filter-status" class="tw:text-tpl-caption tw:font-semibold tw:text-tpl-secondary">處理狀態</label>
+              <select id="report-filter-status" v-model="filterStatus" :class="reportFilterControl" @change="onFilterChange">
+                <option value="">全部狀態</option>
+                <option value="new">新提交</option>
+                <option value="triaged">已分類</option>
+                <option value="in_progress">處理中</option>
+                <option value="resolved">已解決</option>
+                <option value="closed">已關閉</option>
+              </select>
+            </div>
+
+            <div class="report-filter-field">
+              <label for="report-filter-severity" class="tw:text-tpl-caption tw:font-semibold tw:text-tpl-secondary">嚴重度</label>
+              <select id="report-filter-severity" v-model="filterSeverity" :class="reportFilterControl" @change="onFilterChange">
+                <option value="">全部嚴重度</option>
+                <option value="critical">嚴重</option>
+                <option value="high">高</option>
+                <option value="medium">中</option>
+                <option value="low">低</option>
+              </select>
+            </div>
+
+            <div class="report-filter-field">
+              <label for="report-filter-sort" class="tw:text-tpl-caption tw:font-semibold tw:text-tpl-secondary">排序</label>
+              <select id="report-filter-sort" v-model="filterSort" :class="reportFilterControl" @change="onFilterChange">
+                <option value="">預設順序</option>
+                <option value="created_at_desc">最新建立</option>
+                <option value="created_at_asc">最舊建立</option>
+                <option value="updated_at_desc">最近更新</option>
+                <option value="severity_desc">嚴重度優先</option>
+              </select>
+            </div>
+
+            <div class="report-filter-field">
+              <label for="report-filter-date-from" class="tw:text-tpl-caption tw:font-semibold tw:text-tpl-secondary">建立日期起</label>
+              <input id="report-filter-date-from" type="date" v-model="filterDateFrom" :class="reportFilterControl" @change="onFilterChange" />
+            </div>
+
+            <div class="report-filter-field">
+              <label for="report-filter-date-to" class="tw:text-tpl-caption tw:font-semibold tw:text-tpl-secondary">建立日期迄</label>
+              <input id="report-filter-date-to" type="date" v-model="filterDateTo" :class="reportFilterControl" @change="onFilterChange" />
+            </div>
+
+            <div class="report-filter-field">
+              <label for="report-filter-per-page" class="tw:text-tpl-caption tw:font-semibold tw:text-tpl-secondary">每頁筆數</label>
+              <select id="report-filter-per-page" v-model.number="perPage" :class="reportFilterControl" @change="onFilterChange">
+                <option :value="20">20 筆</option>
+                <option :value="50">50 筆</option>
+                <option :value="100">100 筆</option>
+              </select>
+            </div>
+          </div>
+        </CollapsibleGroup>
       </div>
 
       <!-- 意見與建議列表（只在主要頁籤顯示）-->
@@ -260,43 +285,39 @@
           <div class="list-summary">
             共 {{ total }} 筆，第 {{ currentPage }}/{{ lastPage }} 頁
           </div>
-          <div class="bug-list">
-            <button
-              v-for="bug in bugs"
-              :key="bug.id"
-              type="button"
-              class="bug-item"
-              :class="{ active: activeBug?.id === bug.id, unread: isUnread(bug) }"
-              :aria-current="activeBug?.id === bug.id ? 'true' : undefined"
-              @click="selectBug(bug, $event)"
-            >
-              <span class="severity-dot" :class="bug.severity"></span>
-              <span class="bug-item-info">
-                <span class="bug-title">
-                  {{ listDisplay(bug).title }}
-                  <span v-if="listDisplay(bug).pageLabel" class="bug-page-label">{{ listDisplay(bug).pageLabel }}</span>
-                  <span v-if="isUnread(bug)" class="unread-dot" title="有新動態"></span>
+          <ul role="list" class="tw:m-0 tw:list-none tw:divide-y tw:divide-border tw:p-0">
+            <li v-for="{ bug, title, pageLabel } in reportRows" :key="bug.id" class="tw:min-w-0">
+              <button
+                type="button"
+                class="bug-item tw:block tw:min-h-11 tw:w-full tw:rounded-md tw:border-0 tw:px-3 tw:py-3 tw:text-left tw:text-foreground tw:transition-colors tw:hover:bg-muted tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50 tw:motion-reduce:transition-none"
+                :class="activeBug?.id === bug.id ? 'tw:bg-muted' : 'tw:bg-transparent'"
+                :aria-current="activeBug?.id === bug.id ? 'true' : undefined"
+                @click="selectBug(bug, $event)"
+              >
+                <span class="bug-title tw:block tw:text-tpl-body tw:font-semibold tw:[overflow-wrap:anywhere]">
+                  {{ title }}
                 </span>
-                <span class="bug-meta">
-                  <span class="status-tag" :class="bug.logged_not_done ? 'logged' : bug.status">{{ bug.logged_not_done ? '已記錄，還沒做' : statusLabel(bug.status) }}</span>
-                  <span v-if="isUnread(bug) && !isSuperAdmin" class="new-activity-tag">新動態</span>
-                  <span v-if="bug.attachments_count > 0" class="bug-attach-hint" title="含截圖">
-                    <span class="material-symbols-outlined">attach_file</span>
-                    {{ bug.attachments_count }}
+                <span class="tw:mt-1.5 tw:flex tw:flex-wrap tw:items-center tw:gap-x-2 tw:gap-y-1 tw:text-tpl-caption tw:text-tpl-secondary">
+                  <StatusBadge :tone="reportStatusTones[bug.logged_not_done ? 'logged' : bug.status]">
+                    {{ bug.logged_not_done ? '已記錄，還沒做' : statusLabel(bug.status) }}
+                  </StatusBadge>
+                  <StatusBadge v-if="isUnread(bug)" tone="danger">新動態</StatusBadge>
+                  <span v-if="bug.severity">嚴重度 <strong>{{ severityLabel(bug.severity) }}</strong></span>
+                  <span v-if="pageLabel" class="tw:[overflow-wrap:anywhere]">{{ pageLabel }}</span>
+                  <span v-if="bug.attachments_count > 0" class="tw:inline-flex tw:items-center tw:gap-1">
+                    <Paperclip :size="16" aria-hidden="true" />
+                    <span>{{ bug.attachments_count }}<span class="tw:sr-only"> 個附件</span></span>
                   </span>
-                  <span v-if="bug.comments_count > 0" class="bug-comment-hint" title="有留言">
-                    <span class="material-symbols-outlined">chat_bubble</span>
-                    {{ bug.comments_count }}
+                  <span v-if="bug.comments_count > 0" class="tw:inline-flex tw:items-center tw:gap-1">
+                    <MessageSquare :size="16" aria-hidden="true" />
+                    <span>{{ bug.comments_count }}<span class="tw:sr-only"> 則留言</span></span>
                   </span>
-                  <span class="bug-date">{{ formatDate(bug.created_at) }}</span>
-                  <span v-if="bug.updated_at && bug.updated_at !== bug.created_at" class="bug-updated" title="最後更新">
-                    <span class="material-symbols-outlined">update</span>
-                    {{ formatDate(bug.updated_at) }}
-                  </span>
+                  <time v-if="bug.created_at" :datetime="bug.created_at">建立 {{ formatDate(bug.created_at) }}</time>
+                  <time v-if="bug.updated_at && bug.updated_at !== bug.created_at" :datetime="bug.updated_at">更新 {{ formatDate(bug.updated_at) }}</time>
                 </span>
-              </span>
-            </button>
-          </div>
+              </button>
+            </li>
+          </ul>
 
           <!-- Pagination -->
           <div v-if="lastPage > 1" class="pagination">
@@ -541,12 +562,14 @@
 
 <script setup>
 import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue';
+import { MessageSquare, Paperclip, X } from 'lucide-vue-next';
 import BugReportAttachment from '../components/BugReportAttachment.vue';
-import AtPageHeader from '../components/design-system/AtPageHeader.vue';
 import AtButton from '../components/design-system/AtButton.vue';
 import AtEmpty from '../components/design-system/AtEmpty.vue';
 import AtInlineAlert from '../components/design-system/AtInlineAlert.vue';
 import AtSkeleton from '../components/design-system/AtSkeleton.vue';
+import { Button } from '../components/ui/button';
+import { CollapsibleGroup, PageHeader, StatusBadge, control } from '../components/ui/page';
 import {
   fetchBugReports, fetchBugDetail, addBugComment,
   updateBugStatus, updateBugCommentVisibility, reporterVerifyBug,
@@ -568,7 +591,7 @@ const bugs = ref([]);
 const PAGE_LABELS = Object.fromEntries(
   ['director', 'teacher'].flatMap((role) => [...getNavigationGroups(role).flatMap((g) => g.items.flatMap((i) => i.tabs || [i])), ...getToolbarItems(role), ...getTodoPages(role)].map((t) => [t.page, t.label])),
 );
-const listDisplay = (bug) => bugListDisplay(bug, (key) => PAGE_LABELS[key]);
+const reportStatusTones = { logged: 'warning', triaged: 'warning', resolved: 'success' };
 const activeBug = ref(null);
 const detailCardEl = ref(null);
 const detailTitleEl = ref(null);
@@ -638,14 +661,27 @@ function isUnread(bug) {
 }
 
 const unreadCount = computed(() => bugs.value.filter(isUnread).length);
+const reportRows = computed(() => bugs.value.map(bug => ({
+  bug,
+  ...bugListDisplay(bug, key => PAGE_LABELS[key]),
+})));
 
 const showBackToTop = ref(false);
 const listCardRef = ref(null);
 
+const advancedFiltersOpen = ref(false);
+const keywordInput = ref(null);
+const reporterInput = ref(null);
+const reportFilterControl = 'tw:block tw:w-full tw:min-h-11 tw:min-w-0 tw:rounded-md tw:border tw:border-input tw:bg-background tw:px-2 tw:text-tpl-body tw:text-foreground tw:placeholder:text-muted-foreground tw:focus-visible:border-ring tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50';
+const filterClearControl = 'tw:size-11 tw:shrink-0 tw:px-0 tw:shadow-none';
 let debounceTimer = null;
+let listRequestId = 0;
 let lastFocusedBugId = null;
 
 const isSuperAdmin = computed(() => props.userRole === 'super_admin');
+const quickFilters = computed(() => isSuperAdmin.value
+  ? [['pending', '待處理'], ['all', '全部'], ['logged', '已記錄未做'], ['closed', '已關閉']]
+  : [['all', '全部'], ['pending', '處理中'], ['resolved', '已解決'], ['logged', '已記錄未做'], ['closed', '已關閉']]);
 
 const currentUserId = computed(() => {
   try {
@@ -777,10 +813,11 @@ const pageDesc = computed(() => {
   return '僅顯示你本人提交的問題與處理進度';
 });
 
-const hasActiveFilters = computed(() => {
-  return filterStatus.value || filterSeverity.value || filterReporter.value
-    || filterKeyword.value || filterSort.value || filterDateFrom.value || filterDateTo.value;
-});
+const advancedFilterCount = computed(() => [
+  filterStatus.value, filterSeverity.value, filterReporter.value,
+  filterSort.value, filterDateFrom.value, filterDateTo.value,
+].filter(Boolean).length);
+const hasActiveFilters = computed(() => Boolean(filterKeyword.value || advancedFilterCount.value));
 
 const TRANSITIONS = {
   new: ['triaged', 'in_progress', 'closed'],
@@ -814,6 +851,7 @@ const visiblePages = computed(() => {
 });
 
 function setQuickFilter(mode) {
+  clearTimeout(debounceTimer);
   quickFilter.value = mode;
   filterStatus.value = '';
   currentPage.value = 1;
@@ -821,6 +859,7 @@ function setQuickFilter(mode) {
 }
 
 function onFilterChange() {
+  clearTimeout(debounceTimer);
   quickFilter.value = '';
   currentPage.value = 1;
   loadBugs();
@@ -828,14 +867,12 @@ function onFilterChange() {
 
 function onKeywordInput() {
   clearTimeout(debounceTimer);
-  debounceTimer = setTimeout(() => {
-    quickFilter.value = '';
-    currentPage.value = 1;
-    loadBugs();
-  }, 400);
+  debounceTimer = setTimeout(onFilterChange, 400);
 }
 
 function clearAllFilters() {
+  clearTimeout(debounceTimer);
+  document.getElementById('advanced-report-filters-toggle')?.focus();
   filterStatus.value = '';
   filterSeverity.value = '';
   filterReporter.value = '';
@@ -867,6 +904,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   window.removeEventListener('scroll', handleScroll);
   clearTimeout(debounceTimer);
+  listRequestId += 1;
 });
 
 watch(() => props.branchId, () => {
@@ -909,7 +947,12 @@ function bugLoadErrorMessage(e, fallback) {
 }
 
 async function loadBugs() {
-  if (!props.branchId) return;
+  const requestId = ++listRequestId;
+  const branchId = props.branchId;
+  if (!branchId) {
+    loading.value = false;
+    return;
+  }
   loading.value = true;
   listError.value = '';
   try {
@@ -922,7 +965,8 @@ async function loadBugs() {
     if (filterSort.value) filters.sort = filterSort.value;
     if (filterDateFrom.value) filters.date_from = filterDateFrom.value;
     if (filterDateTo.value) filters.date_to = filterDateTo.value;
-    const data = await fetchBugReports(props.branchId, filters, perPage.value, currentPage.value);
+    const data = await fetchBugReports(branchId, filters, perPage.value, currentPage.value);
+    if (requestId !== listRequestId) return;
     bugs.value = data.data || [];
     currentPage.value = data.current_page || 1;
     lastPage.value = data.last_page || 1;
@@ -935,11 +979,12 @@ async function loadBugs() {
       await selectBug(requestedBug);
     }
   } catch (e) {
+    if (requestId !== listRequestId) return;
     console.error('[Bugs] loadBugs:', e);
     listError.value = bugLoadErrorMessage(e, '無法載入意見與建議，請稍後再試');
     bugs.value = [];
   } finally {
-    loading.value = false;
+    if (requestId === listRequestId) loading.value = false;
   }
 }
 
@@ -1150,241 +1195,34 @@ function formatDate(iso) {
   padding: 6px 14px; cursor: pointer; font-size: 1em;
 }
 .pf-page-btn:disabled { opacity: .4; cursor: not-allowed; }
-.page-header { padding: 16px 24px 8px; }
-.page-header h2 { display: flex; align-items: center; gap: 8px; margin: 0; }
-.header-icon { font-size: 28px; color: var(--ds-primary-text); }
-.page-desc { color: var(--text-light); font-size: 14px; margin-top: 2px; }
-
 .card { background: var(--card-bg); border-radius: var(--radius); box-shadow: var(--shadow); margin: 0 16px 16px; padding: 16px; }
 .empty-card { text-align: center; padding: 32px; }
 
 /* Quick filter tabs */
 .quick-filter-card { padding: 8px 16px; }
-.quick-tabs { display: flex; gap: 4px; flex-wrap: wrap; }
-.quick-tab { flex: 0 1 auto; position: relative; }
 
-/* Unread badge on "全部" tab */
-.unread-badge {
-  display: inline-flex; align-items: center; justify-content: center;
-  min-width: 18px; height: 18px; padding: 0 5px;
-  background: var(--danger, var(--ds-danger)); color: var(--ds-canvas);
-  border-radius: 9px; font-size: 11px; font-weight: 700; line-height: 1;
+.controls-card { padding: 12px 0 4px; }
+
+.report-filter-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.75rem), 1fr));
+  gap: 12px;
 }
 
-/* ── Filter bar ─────────────────────────────────────────────── */
-.controls-card { padding: 12px 16px; }
-
-.filter-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-.filter-row-secondary {
-  margin-top: 8px;
-  padding-top: 8px;
-  border-top: 1px solid var(--border);
-}
-
-/* Each pill-shaped field wrapper */
-.filter-field {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  min-height: 44px;
-  padding: 0 10px;
-  background: var(--input-bg, var(--ds-canvas));
-  border: 1.5px solid var(--border);
-  border-radius: 20px;
-  transition: border-color 0.15s, box-shadow 0.15s;
+.report-filter-field {
+  display: grid;
   min-width: 0;
-}
-.filter-field:focus-within {
-  border-color: var(--primary);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 15%, transparent);
-  background: var(--card-bg);
-}
-.filter-field.is-active {
-  border-color: var(--primary);
-  background: color-mix(in srgb, var(--primary) 8%, var(--card-bg));
-}
-.filter-field-grow { flex: 1; min-width: 180px; }
-.filter-field-perpage { min-width: 0; }
-
-.filter-icon {
-  font-size: 16px;
-  color: var(--text-light);
-  flex-shrink: 0;
-  pointer-events: none;
-}
-.filter-field.is-active .filter-icon,
-.filter-field:focus-within .filter-icon {
-  color: var(--ds-primary-text);
-}
-
-.filter-select {
-  border: none;
-  background: transparent;
-  font-size: 13px;
-  color: var(--text);
-  outline: none;
-  cursor: pointer;
-  padding: 0;
-  min-width: 60px;
-}
-.filter-select-sm { min-width: 56px; }
-
-.filter-input {
-  border: none;
-  background: transparent;
-  font-size: 13px;
-  color: var(--text);
-  outline: none;
-  flex: 1;
-  min-width: 0;
-}
-.filter-input::placeholder { color: var(--text-light); }
-.filter-input-narrow { width: 110px; flex: none; }
-
-.filter-clear-x {
-  display: flex;
-  align-items: center;
-  border: none;
-  background: none;
-  cursor: pointer;
-  color: var(--text-light);
-  padding: 0;
-  flex-shrink: 0;
-}
-.filter-clear-x:hover { color: var(--danger, var(--ds-danger)); }
-.filter-clear-x .material-symbols-outlined { font-size: 16px; }
-
-.filter-divider {
-  width: 1px;
-  height: 22px;
-  background: var(--border);
-  flex-shrink: 0;
-  margin: 0 2px;
-}
-
-/* Date range group */
-.filter-date-group {
-  display: flex;
-  align-items: center;
   gap: 4px;
-  min-height: 44px;
-  padding: 0 10px;
-  background: var(--input-bg, var(--ds-canvas));
-  border: 1.5px solid var(--border);
-  border-radius: 20px;
-  transition: border-color 0.15s, box-shadow 0.15s;
 }
-.filter-date-group:focus-within {
-  border-color: var(--primary);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 15%, transparent);
-  background: var(--card-bg);
-}
-.filter-date-group.is-active {
-  border-color: var(--primary);
-  background: color-mix(in srgb, var(--primary) 8%, var(--card-bg));
-}
-.filter-date-group .filter-icon { color: var(--text-light); }
-.filter-date-group.is-active .filter-icon { color: var(--ds-primary-text); }
 
-.filter-date {
-  border: none;
-  background: transparent;
-  font-size: 13px;
-  color: var(--text);
-  outline: none;
-  width: 118px;
-  cursor: pointer;
-}
-.date-sep { font-size: 13px; color: var(--text-light); padding: 0 2px; }
-
-/* Clear all button */
-.btn-clear-all {
+.report-filter-search {
   display: flex;
-  align-items: center;
-  gap: 5px;
-  height: 32px;
-  padding: 0 12px;
-  border: 1.5px solid var(--border);
-  border-radius: 20px;
-  background: transparent;
-  color: var(--text-light);
-  font-size: 12px;
-  font-weight: 500;
-  cursor: pointer;
-  white-space: nowrap;
-  margin-left: auto;
-  transition: border-color 0.15s, color 0.15s, background 0.15s;
+  min-width: 0;
+  gap: 4px;
 }
-.btn-clear-all:hover {
-  border-color: var(--danger, var(--ds-danger));
-  color: var(--danger, var(--ds-danger));
-  background: color-mix(in srgb, var(--danger, var(--ds-danger)) 6%, transparent);
-}
-.btn-clear-all .material-symbols-outlined { font-size: 15px; }
 
 /* List summary */
 .list-summary { font-size: 12px; color: var(--text-light); margin-bottom: 8px; padding: 0 4px; }
-
-.bug-list { display: flex; flex-direction: column; }
-.bug-item {
-  display: flex; align-items: flex-start; gap: 10px; padding: 12px;
-  width: 100%; border: 0; border-bottom: 1px solid var(--border);
-  background: transparent; color: inherit; font: inherit; text-align: left;
-  cursor: pointer; transition: background 0.15s;
-}
-.bug-item:last-child { border-bottom: none; }
-.bug-item:hover { background: var(--primary-bg); }
-.bug-item.active { background: var(--primary-bg); }
-.bug-item:focus-visible {
-  outline: 2px solid var(--ds-primary);
-  outline-offset: -2px;
-}
-
-.severity-dot { width: 10px; height: 10px; border-radius: 50%; margin-top: 5px; flex-shrink: 0; }
-.severity-dot.critical { background: var(--danger); }
-.severity-dot.high { background: var(--warning); }
-.severity-dot.medium { background: var(--ds-ink-mute); }
-.severity-dot.low { background: var(--ds-hairline); }
-
-.bug-item.unread { border-left: 3px solid var(--primary); padding-left: 9px; }
-
-.bug-item-info { display: block; flex: 1; min-width: 0; }
-.bug-page-label { font-weight: 400; font-size: 12px; color: var(--ds-text-secondary); }
-.bug-title { font-weight: 600; font-size: 14px; display: flex; align-items: center; gap: 6px; }
-
-/* Unread dot — inline with title */
-.unread-dot {
-  display: inline-block; width: 8px; height: 8px; border-radius: 50%;
-  background: var(--danger, var(--ds-danger)); flex-shrink: 0;
-}
-
-/* "新動態" tag in meta row */
-.new-activity-tag {
-  display: inline-block; padding: 1px 7px; border-radius: 10px;
-  font-size: 10px; font-weight: 700;
-  background: color-mix(in srgb, var(--danger, var(--ds-danger)) 12%, transparent);
-  color: var(--danger, var(--ds-danger)); white-space: nowrap;
-}
-
-.bug-meta { display: flex; align-items: center; gap: 8px; margin-top: 4px; flex-wrap: wrap; }
-.bug-date { font-size: 12px; color: var(--text-light); }
-.bug-updated { display: inline-flex; align-items: center; gap: 2px; font-size: 12px; color: var(--text-light); }
-.bug-updated .material-symbols-outlined { font-size: 14px; }
-.bug-attach-hint {
-  display: inline-flex; align-items: center; gap: 2px;
-  font-size: 12px; color: var(--text-light);
-}
-.bug-attach-hint .material-symbols-outlined { font-size: 16px; }
-.bug-comment-hint {
-  display: inline-flex; align-items: center; gap: 2px;
-  font-size: 12px; color: var(--text-light);
-}
-.bug-comment-hint .material-symbols-outlined { font-size: 16px; }
 
 .status-tag {
   display: inline-block; padding: 2px 8px; border-radius: 12px;

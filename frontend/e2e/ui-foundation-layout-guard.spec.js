@@ -7,6 +7,7 @@ import { installParttimePayrollMock } from './fixtures/parttimePayroll.js';
 import { installSubjectUnitsMock } from './fixtures/subjectUnits.js';
 import { installLineIntegrationMock } from './fixtures/lineIntegration.js';
 import { installTeacherWorkbenchLayoutMock, TEACHER_WORKBENCH_NAMES } from './fixtures/teacherWorkbenchLayout.js';
+import { installFeedbackReportListLayoutMock } from './fixtures/feedbackReportListLayout.js';
 
 // Fixture-only: mounts pilot-mount.html on the fake-data Vite server, which the live site lacks.
 // UI Smoke (SMOKE_BASE_URL set) must skip it; the UI-foundation jobs run it.
@@ -595,6 +596,20 @@ const PAGES = [
         expect(overflow).toHaveLength(2);
         for (const excess of overflow) expect(excess).toBeLessThanOrEqual(1);
       },
+    },
+  },
+  {
+    key: 'feedback-status-filters',
+    url: '/bug-reports-pilot-mount.html?mode=normal',
+    names: ['我的意見與建議'],
+    rows: ['.bug-item'],
+    touch: ['[data-guide="bugs-quick-filter"] button'],
+    mock: installFeedbackReportListLayoutMock,
+    setup: async page => {
+      const size = await page.locator('html').getAttribute('data-text-size');
+      const filters = page.getByRole('group', { name: '意見與建議狀態篩選' });
+      await expect(filters.getByRole('button', { name: '處理中', exact: true }))
+        .toHaveCSS('font-size', { standard: '15px', medium: '16px', large: '17px' }[size]);
     },
   },
   {

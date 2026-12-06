@@ -76,6 +76,191 @@ async function expectNoOverflowAndReachableControls(page) {
 
 test.describe('Bug reports clarity browser verification', () => {
   for (const [model, width, height] of [['iPhone 17', 402, 874], ['iPhone 17e', 390, 844]]) {
+    test(`report heading and status filters follow large text on ${model}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await page.addInitScript(() => {
+        localStorage.setItem('alltrue_text_size', 'large');
+        sessionStorage.setItem('alltrue_brand_intro_seen_token', 'e2e-foundation-token');
+        Object.defineProperty(navigator, 'standalone', { value: true });
+      });
+      await page.route('**/api/v1/**', route => {
+        const request = route.request();
+        const endpoint = new URL(request.url()).pathname;
+        if (request.method() !== 'GET') return route.abort();
+        if (endpoint.endsWith('/me')) return route.fulfill({ json: { id: 9001, role: 'teacher', name: '測試老師', campuses: [1] } });
+        if (endpoint.endsWith('/me/pin/status')) return route.fulfill({ json: { verified: true, pin_set: true } });
+        if (endpoint.endsWith('/branches') || endpoint.endsWith('/campuses')) {
+          return route.fulfill({ json: [{ id: 1, name: '內湖分校', code: 'neihu' }] });
+        }
+        return route.fulfill({ json: { data: [] } });
+      });
+      await installMock(page);
+      await page.goto('/pilot-mount.html?page=app&app_page=bugs&role=teacher&mode=long');
+      const header = page.locator('[data-guide="bugs-header"]');
+      const heading = header.getByRole('heading', { name: '我的意見與建議', exact: true });
+      await expect(heading).toHaveCSS('font-size', '34px');
+      const filters = page.getByRole('group', { name: '意見與建議狀態篩選' });
+      const buttons = filters.getByRole('button');
+      await expect(buttons).toHaveCount(5);
+      const pending = filters.getByRole('button', { name: '處理中', exact: true });
+      await expect(pending).toHaveCSS('font-size', '17px');
+      const actionBounds = await buttons.evaluateAll(nodes => nodes.map(node => {
+        const { width, height, left, right } = node.getBoundingClientRect();
+        return { width, height, left, right };
+      }));
+      expect(actionBounds.every(box => box.width >= 44 && box.height >= 44 && box.left >= 0 && box.right <= width)).toBe(true);
+      await pending.press('Enter');
+      await expect(pending).toHaveAttribute('aria-pressed', 'true');
+      await expect(pending).toBeFocused();
+      await expect(page.locator('.bug-item')).toContainText('很長的意見與建議標題');
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
+    });
+
+    test(`advanced report filters keep their labels and focus on ${model}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
+      await installMock(page);
+      const searches = [];
+      page.on('request', request => {
+        const url = new URL(request.url());
+        if (url.pathname === '/api/v1/bugs') searches.push(url.searchParams);
+      });
+      await page.goto('/bug-reports-pilot-mount.html?mode=admin');
+      await expect(page.locator('.bug-item')).toHaveCount(1);
+      const filters = page.getByRole('group', { name: '搜尋與篩選意見與建議' });
+      const keyword = filters.getByRole('textbox', { name: '搜尋' });
+      const advanced = filters.getByRole('button', { name: /^進階篩選/ });
+      const reporter = filters.getByRole('textbox', { name: '回報者姓名' });
+      const start = filters.getByLabel('建立日期起');
+      const end = filters.getByLabel('建立日期迄');
+      await expect(keyword).toHaveCSS('font-size', '19px');
+      await expect(advanced).toHaveAttribute('aria-expanded', 'false');
+      await expect(filters.getByRole('combobox')).toHaveCount(0);
+      await advanced.press('Enter');
+      await expect(advanced).toHaveAttribute('aria-expanded', 'true');
+      await expect(filters.getByRole('combobox')).toHaveCount(4);
+      await filters.getByLabel('處理狀態').selectOption('in_progress');
+      await filters.getByLabel('嚴重度').selectOption('medium');
+      await filters.getByLabel('排序').selectOption('created_at_desc');
+      await start.fill('2026-09-01');
+      await end.fill('2026-09-30');
+      await filters.getByLabel('每頁筆數').selectOption('50');
+      await reporter.fill('王老師');
+      await keyword.fill('課程');
+      await expect.poll(() => Object.fromEntries(searches.at(-1) || [])).toEqual({
+        branch_id: '1', per_page: '50', page: '1', status: 'in_progress', severity: 'medium',
+        reporter: '王老師', keyword: '課程', date_from: '2026-09-01', date_to: '2026-09-30', sort: 'created_at_desc',
+      });
+      const bounds = await filters.locator('button, input, select').evaluateAll(nodes =>
+        nodes.map(node => node.getBoundingClientRect().toJSON()));
+      expect(bounds.every(box => box.width >= 44 && box.height >= 44 && box.left >= 0 && box.right <= width)).toBe(true);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
+      await expect(advanced).toContainText('6 個條件');
+      await advanced.press('Enter');
+      await expect(advanced).toHaveAttribute('aria-expanded', 'false');
+      await expect(start).toBeHidden();
+      await advanced.press('Enter');
+      await expect(start).toHaveValue('2026-09-01');
+      await filters.getByRole('button', { name: '清除回報者姓名' }).press('Enter');
+      await expect(reporter).toBeFocused();
+      await expect.poll(() => searches.at(-1)?.has('reporter')).toBe(false);
+      await filters.getByRole('button', { name: '清除篩選', exact: true }).press('Enter');
+      await expect(advanced).toBeFocused();
+      await expect.poll(() => searches.at(-1)?.has('keyword')).toBe(false);
+      await expect(keyword).toHaveValue('');
+      await expect(start).toHaveValue('');
+      await expect(end).toHaveValue('');
+      const { violations } = await new AxeBuilder({ page }).include('[data-guide="bugs-filters"]')
+        .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
+      expect(violations).toEqual([]);
+
+      await page.clock.install();
+      await keyword.fill('附件');
+      const closed = page.getByRole('group', { name: '意見與建議狀態篩選' })
+        .getByRole('button', { name: '已關閉', exact: true });
+      const requestCount = searches.length;
+      await closed.press('Enter');
+      await expect.poll(() => searches.at(-1)?.get('status')).toBe('closed');
+      await page.clock.runFor(450);
+      await expect(closed).toHaveAttribute('aria-pressed', 'true');
+      expect(searches).toHaveLength(requestCount + 1);
+      expect(searches.at(-1)?.get('keyword')).toBe('附件');
+    });
+
+    test(`an older search cannot replace the active report filter on ${model}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      const { promise: lateReleased, resolve: releaseLate } = Promise.withResolvers();
+      const lateStatus = width === 390 ? 200 : 503;
+      const newest = { ...normalBug, id: 102, title: '已關閉的報表回報', status: 'closed' };
+      const old = { ...normalBug, title: '過時的關鍵字結果', status: 'new' };
+      await page.route('**/api/v1/bugs?*', async route => {
+        const query = new URL(route.request().url()).searchParams;
+        if (query.get('status') === 'closed') {
+          return route.fulfill({ json: { data: [newest], total: 1, current_page: 1, last_page: 1 } });
+        }
+        if (query.get('keyword') === '報表') {
+          await lateReleased;
+          return route.fulfill({
+            status: lateStatus,
+            json: lateStatus === 200
+              ? { data: [old], total: 90, current_page: 4, last_page: 12 }
+              : { message: '舊查詢暫時無法載入' },
+          });
+        }
+        return route.fulfill({ json: { data: [normalBug], total: 1, current_page: 1, last_page: 1 } });
+      });
+      await page.goto('/bug-reports-pilot-mount.html');
+      const list = page.locator('[data-guide="bugs-list"]');
+      await expect(list.getByRole('button', { name: new RegExp(normalBug.title) })).toBeVisible();
+      const isLateSearch = (url) => url.pathname === '/api/v1/bugs'
+        && url.searchParams.get('keyword') === '報表' && !url.searchParams.has('status');
+      const oldRequest = page.waitForRequest(request => isLateSearch(new URL(request.url())));
+      await page.getByRole('textbox', { name: '搜尋' }).fill('報表');
+      await oldRequest;
+      const closed = page.getByRole('button', { name: '已關閉', exact: true });
+      await closed.press('Enter');
+      await expect(list.getByRole('button', { name: new RegExp(newest.title) })).toBeVisible();
+      const oldResponse = page.waitForResponse(response => isLateSearch(new URL(response.url())));
+      releaseLate();
+      await (await oldResponse).finished();
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      await expect(closed).toHaveAttribute('aria-pressed', 'true');
+      await expect(list.getByRole('button', { name: new RegExp(newest.title) })).toBeVisible();
+      await expect(list.getByRole('alert')).toHaveCount(0);
+      await expect(list).toContainText('共 1 筆，第 1/1 頁');
+    });
+
+    test(`report rows show readable titles and facts at large text on ${model}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
+      const title = '課程回報 ' + 'AcrossCampusLessonMaterialIdentifier'.repeat(4);
+      const report = { ...normalBug, title, severity: 'critical', attachments_count: 2, comments_count: 3 };
+      await page.route('**/api/v1/bugs**', route => {
+        const url = new URL(route.request().url());
+        return route.fulfill({ json: url.pathname.endsWith('/101')
+          ? { ...detail, ...report }
+          : { data: [report], total: 1, current_page: 1, last_page: 1 } });
+      });
+      await page.goto('/bug-reports-pilot-mount.html');
+      const item = page.locator('.bug-item');
+      await expect(item.locator('.bug-title')).toHaveCSS('font-size', '19px');
+      await expect(item).toHaveAccessibleName(new RegExp(`^${title}.*處理中.*新動態.*嚴重.*2 個附件.*3 則留言`));
+      await expect(item.getByText('嚴重', { exact: true })).toBeVisible();
+      await expect(item.getByText('新動態', { exact: true })).toBeVisible();
+      const titleMetrics = await item.locator('.bug-title').evaluate(node => ({
+        wraps: node.getBoundingClientRect().height > parseFloat(getComputedStyle(node).lineHeight) * 2,
+        overflows: node.scrollWidth > node.clientWidth + 1,
+      }));
+      expect(titleMetrics).toEqual({ wraps: true, overflows: false });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
+      const { violations } = await new AxeBuilder({ page }).include('[data-guide="bugs-list"]')
+        .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
+      expect(violations).toEqual([]);
+      await item.press('Enter');
+      await expect(page.locator('.detail-card h3')).toHaveText(title);
+      await expect(page.locator('.detail-card h3')).toBeFocused();
+    });
+
     test(`home-screen attachment preview returns to the same report on ${model}`, async ({ page, context }) => {
       await page.setViewportSize({ width, height });
       await page.addInitScript(() => Object.defineProperty(navigator, 'standalone', { value: true }));
@@ -219,7 +404,7 @@ test.describe('Bug reports clarity browser verification', () => {
     for (const viewport of viewports) {
       await page.setViewportSize({ width: viewport.width, height: viewport.height });
       await page.goto('/bug-reports-pilot-mount.html?mode=normal');
-      await expect(page.getByTestId('at-page-header').getByRole('heading', { name: '我的意見與建議', exact: true })).toBeVisible();
+      await expect(page.locator('[data-guide="bugs-header"]').getByRole('heading', { name: '我的意見與建議', exact: true })).toBeVisible();
       await expect(page.getByRole('button', { name: /全部/ }).first()).toHaveAttribute('aria-pressed', 'true');
       await expect(page.locator('.bug-item')).toHaveCount(1);
       await expectNoOverflowAndReachableControls(page);

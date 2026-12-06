@@ -1,0 +1,15 @@
+updates:
+  - id: staff-2026-12-06-feedback-report-rows-portrait
+    published_at: "2026-12-06"
+    audiences:
+      - director
+      - teacher
+      - super_admin
+    importance: digest
+    title: 手機直向可閱讀長回報標題
+    summary: 回報清單的標題可換行，狀態、嚴重度及日期跟隨字級。
+    items:
+      - category: improved
+        text: 附件和留言數有讀屏名稱。
+    source_refs:
+      - "changelog:2026-12-06:feedback-report-rows-portrait"
