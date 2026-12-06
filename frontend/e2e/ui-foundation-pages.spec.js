@@ -130,8 +130,10 @@ for (const width of [375, 1280]) {
     expect(course.payment_status).toBe('paid');
     expect(course.Charge).toBe(12000);
     if (managerEnabled) {
-      await page.keyboard.press('Escape');
-      await page.getByTestId('course-manager-open').click();
+      // #4916: back to the window's overview, then 設定 again: the full editor (with fees) returns, not schedule-only.
+      // The earlier 409 toast (fixed, bottom) can cover the button; it times out on its own.
+      await expect(page.locator('.twu-stack').getByText('合成衝堂：老師於此時段已有課程，請選其他時間。', { exact: true })).toHaveCount(0, { timeout: 15_000 });
+      await page.getByTestId('course-manager-settings-back').click();
       await page.getByRole('tab', { name: '設定', exact: true }).click();
       await expect(page.getByTestId('course-schedule-only')).toHaveCount(0);
       await expect(page.locator('.course-form-wrapper')).toContainText('費用與繳費');
