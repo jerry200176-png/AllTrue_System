@@ -30,7 +30,9 @@ describe('DirectorDashboard 繳費單 gate', () => {
     }));
     const w = mount(DirectorDashboard, { props: { branchId: 1 }, global: { stubs: { teleport: true, OperationsQuickStart: true, TodayProgressCard: true, RecentSubstitutesCard: true, TeacherAssessmentFillRateCard: true, EngagementRankStrip: true, PaymentSlipModal: true } } });
     await flushPromises();
-    await w.findAll('button').find((b) => b.text().includes('完整營運')).trigger('click');
+    const operationsTab = w.get('button[role="tab"][aria-selected="false"]');
+    expect(operationsTab.text()).toBe('完整營運');
+    await operationsTab.trigger('keydown', { key: 'Enter' });
     await flushPromises();
     const rows = w.findAll('.director-payment-row');
     const row = (name) => rows.find((r) => r.text().includes(name));
