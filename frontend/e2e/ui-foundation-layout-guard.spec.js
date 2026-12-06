@@ -5,6 +5,7 @@ import { mockLearningSchedule, scheduleStudent, scheduleSubject } from './fixtur
 import { TRUST_CENTER, TRUST_STUDENTS } from './fixtures/directorTrust.js';
 import { installParttimePayrollMock } from './fixtures/parttimePayroll.js';
 import { installSubjectUnitsMock } from './fixtures/subjectUnits.js';
+import { installLineIntegrationMock } from './fixtures/lineIntegration.js';
 
 // Fixture-only: mounts pilot-mount.html on the fake-data Vite server, which the live site lacks.
 // UI Smoke (SMOKE_BASE_URL set) must skip it; the UI-foundation jobs run it.
@@ -570,6 +571,31 @@ const CURRICULUM_TEMPLATES = [
 ];
 
 const PAGES = [
+  {
+    key: 'line-setup-guide',
+    url: '/pilot-mount.html?page=line-integration',
+    names: ['Webhook 網址', '設定步驟', '家長綁定說明'],
+    allNames: true,
+    rows: ['[data-guide="line-setup-steps"] button[aria-controls]'],
+    touch: ['[data-guide="line-webhook"] button', '[data-guide="line-setup-steps"] button', '[data-guide="line-parent-guide"] button'],
+    mock: (page) => installLineIntegrationMock(page),
+    setup: async (page) => {
+      const webhook = page.getByRole('region', { name: 'Webhook 網址', exact: true });
+      await expect(webhook.getByRole('button', { name: '複製 LINE 網址', exact: true })).toBeVisible();
+      const steps = page.getByRole('region', { name: '設定步驟', exact: true });
+      const webhookStep = steps.getByRole('button', { name: /填入 Webhook 網址/ });
+      await webhookStep.click();
+      await expect(webhookStep).toHaveAttribute('aria-expanded', 'true');
+      await expect(steps.getByText('Use webhook', { exact: true })).toBeVisible();
+    },
+    extra: {
+      run: () => Array.from(document.querySelectorAll('[data-guide="line-webhook"] code'), code => code.scrollWidth - code.clientWidth),
+      assert: (overflow) => {
+        expect(overflow).toHaveLength(2);
+        for (const excess of overflow) expect(excess).toBeLessThanOrEqual(1);
+      },
+    },
+  },
   {
     key: 'director-trust-actions',
     url: '/pilot-mount.html?page=director&mode=dashboard',

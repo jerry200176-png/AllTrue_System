@@ -8,7 +8,7 @@
       data-guide="line-header"
     >
       <template #actions>
-        <AtButton shape="rect" variant="ghost" icon="refresh" :disabled="loading" @click="loadAll">重新整理</AtButton>
+        <AtButton shape="rect" variant="ghost" icon="refresh" :disabled="loading || saving" @click="loadAll">重新整理</AtButton>
       </template>
     </AtPageHeader>
 
@@ -18,7 +18,7 @@
         <h3>目前連線狀態</h3>
       </div>
 
-      <div v-if="status" class="status-row">
+      <div v-if="status && !loadError" class="status-row">
         <div class="sc" :class="status.channel_configured ? 'ok' : 'pending'">
           <span class="sc-dot"></span>
           <div>
@@ -71,9 +71,10 @@
             v-model="form.messaging_channel_token"
             :type="show.token ? 'text' : 'password'"
             :placeholder="status?.has_channel_token ? '（已設定，輸入新值可覆蓋）' : '貼上 LINE 後台的頻道授權碼…'"
+            :disabled="saving"
             class="mono-input"
           />
-          <AtButton type="button" shape="rect" size="sm" variant="ghost" class="toggle-btn" @click="show.token = !show.token">{{ show.token ? '隱藏' : '顯示' }}</AtButton>
+          <AtButton type="button" shape="rect" size="sm" variant="ghost" class="toggle-btn" :disabled="saving" @click="show.token = !show.token">{{ show.token ? '隱藏' : '顯示' }}</AtButton>
         </div>
         <p class="field-hint">LINE Developers → Messaging API → Channel access token（請選長期授權碼）</p>
       </div>
@@ -86,9 +87,10 @@
             v-model="form.messaging_channel_secret"
             :type="show.secret ? 'text' : 'password'"
             :placeholder="status?.has_channel_secret ? '（已設定，輸入新值可覆蓋）' : '貼上 LINE 後台的頻道密鑰…'"
+            :disabled="saving"
             class="mono-input"
           />
-          <AtButton type="button" shape="rect" size="sm" variant="ghost" class="toggle-btn" @click="show.secret = !show.secret">{{ show.secret ? '隱藏' : '顯示' }}</AtButton>
+          <AtButton type="button" shape="rect" size="sm" variant="ghost" class="toggle-btn" :disabled="saving" @click="show.secret = !show.secret">{{ show.secret ? '隱藏' : '顯示' }}</AtButton>
         </div>
         <p class="field-hint">LINE Developers → Basic settings → Channel secret</p>
       </div>
@@ -100,13 +102,14 @@
           v-model="form.liff_id"
           type="text"
           placeholder="例：1234567890-AbCdEfGh"
+          :disabled="saving"
           class="mono-input"
         />
         <p class="field-hint">LINE Developers → LIFF 分頁建立後會得到一組代碼</p>
       </div>
 
       <div class="save-row">
-        <AtButton shape="rect" variant="primary" :loading="saving" @click="saveSettings">
+        <AtButton shape="rect" variant="primary" :loading="saving" :disabled="!canSaveSettings" @click="saveSettings">
           {{ saving ? '儲存中…' : '儲存設定' }}
         </AtButton>
         <span v-if="saveMsg" class="save-msg" :class="saveOk ? 'ok' : 'err'" role="status" aria-live="polite">{{ saveMsg }}</span>
@@ -131,89 +134,104 @@
       <span v-if="notifyMsg" class="save-msg" :class="notifyOk ? 'ok' : 'err'" role="status" aria-live="polite">{{ notifyMsg }}</span>
     </div>
 
-    <!-- Webhook URL -->
-    <div class="card" v-if="status">
-      <h3>📡 Webhook 網址</h3>
-      <p class="hint mb">複製對應服務的 Webhook 網址，貼到 LINE 或 Telegram Bot 的後台設定。</p>
-      <div class="webhook-label">LINE Webhook</div>
-      <div class="url-box">
-        <code>{{ status.webhook_url }}</code>
-        <AtCopyButton variant="ghost" :text="status.webhook_url" />
-      </div>
-      <p class="field-hint">到 LINE Developers → Messaging API → Webhook settings，貼上此網址並開啟「Use webhook」。</p>
-      <div class="webhook-label mt">Telegram Webhook</div>
-      <div class="url-box">
-        <code>{{ telegramWebhookUrl }}</code>
-        <AtCopyButton variant="ghost" :text="telegramWebhookUrl" />
-      </div>
-      <p class="field-hint">Telegram Bot 請用 BotFather 或 setWebhook 將上方網址設為 webhook。</p>
-    </div>
-
-    <!-- 步驟說明 -->
-    <div class="card">
-      <h3>📋 設定步驟（點擊展開）</h3>
-
-      <div v-for="(step, i) in steps" :key="i" class="step" :class="{ open: openStep === i }">
-        <button
-          class="step-head"
-          :aria-expanded="openStep === i ? 'true' : 'false'"
-          :aria-controls="`line-step-${i}`"
-          @click="openStep = openStep === i ? -1 : i"
-        >
-          <span class="step-num">{{ i + 1 }}</span>
-          <span class="step-title">{{ step.title }}</span>
-          <span class="step-arrow">{{ openStep === i ? '▲' : '▼' }}</span>
-        </button>
-        <div :id="`line-step-${i}`" class="step-body" v-if="openStep === i">
-          <p v-for="(line, j) in step.lines" :key="j" v-html="line"></p>
+    <SectionCard v-if="status && !loadError" title="Webhook 網址" data-guide="line-webhook">
+      <div :class="sectionBody">
+        <div class="tw:grid tw:min-w-0 tw:gap-2">
+          <h4 class="tw:font-semibold">LINE Webhook</h4>
+          <div :class="copyRow">
+            <code :class="webhookCode">{{ status.webhook_url }}</code>
+            <Button type="button" variant="outline" :class="control.row" @click="copy(status.webhook_url, 'webhook-line')">
+              {{ copied === 'webhook-line' ? '已複製 LINE 網址' : '複製 LINE 網址' }}
+            </Button>
+          </div>
+          <p :class="hint">在 LINE Developers 的 Messaging API 貼上網址，並開啟「Use webhook」。</p>
+        </div>
+        <div class="tw:grid tw:min-w-0 tw:gap-2">
+          <h4 class="tw:font-semibold">Telegram Webhook</h4>
+          <div :class="copyRow">
+            <code :class="webhookCode">{{ telegramWebhookUrl }}</code>
+            <Button type="button" variant="outline" :class="control.row" @click="copy(telegramWebhookUrl, 'webhook-telegram')">
+              {{ copied === 'webhook-telegram' ? '已複製 Telegram 網址' : '複製 Telegram 網址' }}
+            </Button>
+          </div>
+          <p :class="hint">用 BotFather 或 setWebhook 設定 Telegram Webhook 網址。</p>
         </div>
       </div>
-    </div>
+    </SectionCard>
 
-    <!-- 家長綁定說明 -->
-    <div class="card">
-      <h3>👨‍👩‍👧 告訴家長怎麼做</h3>
-      <p class="hint mb">設定完成後，把以下說明傳給家長：</p>
-      <div class="parent-instruction">
-        <p>📱 加入補習班 LINE 官方帳號後，傳送：</p>
-        <div class="code-block">綁定 學生姓名<br>例：綁定 王小明</div>
-        <p>系統會自動回覆確認訊息，之後家長只要傳任何訊息，就會收到查看連結。</p>
-        <p style="margin-top:8px;font-size:12px;color:var(--ds-ink-mute);">※ 若有同名學生，系統會提示改用「綁定 學號」</p>
+    <SectionCard title="設定步驟" data-guide="line-setup-steps">
+      <div :class="sectionBody" class="tw:gap-2">
+        <div v-for="(step, i) in steps" :key="i" class="tw:rounded-xl tw:border tw:border-border">
+          <Button
+            type="button"
+            variant="ghost"
+            :class="control.row"
+            class="tw:h-auto tw:min-h-11 tw:w-full tw:justify-start tw:py-2 tw:text-left tw:whitespace-normal"
+            :aria-expanded="openStep === i"
+            :aria-controls="`line-step-${i}`"
+            @click="openStep = openStep === i ? -1 : i"
+          >
+            <span class="tw:min-w-0 tw:flex-1">{{ i + 1 }}. {{ step.title }}</span>
+            <ChevronDown aria-hidden="true" class="tw:size-4 tw:shrink-0" :class="{ 'tw:rotate-180': openStep === i }" />
+          </Button>
+          <div v-show="openStep === i" :id="`line-step-${i}`" class="tw:min-w-0 tw:space-y-2 tw:border-t tw:border-border tw:p-4 tw:[overflow-wrap:anywhere]">
+            <template v-if="openStep === i">
+              <p v-for="(line, j) in step.lines" :key="j" v-html="line"></p>
+            </template>
+          </div>
+        </div>
       </div>
-      <div class="copy-row">
-        <AtButton shape="rect" size="sm" variant="ghost" class="mt" @click="copyParentGuide('short')">
-          {{ copied === 'guide-short' ? '✓ 已複製（家長簡版）' : '複製家長簡版' }}
-        </AtButton>
-        <AtButton shape="rect" size="sm" variant="ghost" class="mt" @click="copyParentGuide('full')">
-          {{ copied === 'guide-full' ? '✓ 已複製（管理員長版）' : '複製管理員長版' }}
-        </AtButton>
+    </SectionCard>
+
+    <SectionCard title="家長綁定說明" data-guide="line-parent-guide">
+      <div :class="sectionBody">
+        <p>家長加入補習班 LINE 官方帳號後，可傳送以下指令完成綁定。</p>
+        <div class="tw:rounded-xl tw:bg-muted tw:p-3">
+          <code>綁定 學生姓名<br />例：綁定 王小明</code>
+        </div>
+        <p :class="hint">綁定成功後，家長傳送任意訊息即可取得查看連結。遇到同名學生，系統會提示改用「綁定 學號」。</p>
+        <div class="tw:flex tw:flex-wrap tw:gap-2">
+          <Button type="button" variant="outline" :class="control.row" @click="copyParentGuide('short')">
+            {{ copied === 'guide-short' ? '已複製家長簡版' : '複製家長簡版' }}
+          </Button>
+          <Button type="button" variant="outline" :class="control.row" @click="copyParentGuide('full')">
+            {{ copied === 'guide-full' ? '已複製管理員長版' : '複製管理員長版' }}
+          </Button>
+        </div>
       </div>
-    </div>
+    </SectionCard>
+    <span class="tw:sr-only" aria-live="polite">{{ copied ? '已複製' : '' }}</span>
 
     <TelegramBindingReview :branch-id="branchId" />
 
-    <div class="card">
-      <h3>🧯 常見錯誤排查</h3>
-      <ul class="troubleshooting-list">
-        <li v-for="(item, idx) in troubleshooting" :key="idx">
+    <SectionCard title="常見錯誤排查">
+      <ul :class="sectionBody" class="tw:m-0 tw:list-none">
+        <li v-for="item in troubleshooting" :key="item.title" class="tw:grid tw:gap-1">
           <strong>{{ item.title }}</strong>
-          <p>{{ item.desc }}</p>
+          <p :class="hint">{{ item.desc }}</p>
         </li>
       </ul>
-    </div>
-
+    </SectionCard>
   </div>
 </template>
 
 <script setup>
 import { trackedFetch as fetch } from '../lib/loadingBar';
-import { ref, onMounted, watch, computed } from 'vue';
+import { ref, onMounted, onBeforeUnmount, watch, computed } from 'vue';
+import { ChevronDown } from 'lucide-vue-next';
+import { Button } from '@/components/ui/button';
+import { SectionCard } from '@/components/ui/page';
+import { control } from '@/components/ui/page/tones.js';
 import AtButton from '../components/design-system/AtButton.vue';
-import AtCopyButton from '../components/design-system/AtCopyButton.vue';
 import AtPageHeader from '../components/design-system/AtPageHeader.vue';
 import TelegramBindingReview from '../components/TelegramBindingReview.vue';
 import { supabase } from '../supabase';
 import { humanizeApiErrorMessage } from '../lib/humanizeApiErrorMessage.js';
+
+const sectionBody = 'tw:grid tw:min-w-0 tw:gap-4 tw:px-5 tw:pb-4';
+const hint = 'tw:text-tpl-caption tw:text-tpl-secondary tw:[overflow-wrap:anywhere]';
+const copyRow = 'tw:flex tw:min-w-0 tw:flex-col tw:gap-2 tw:rounded-xl tw:bg-muted tw:p-3 tw:sm:flex-row tw:sm:items-center';
+const webhookCode = 'tw:min-w-0 tw:flex-1 tw:text-tpl-caption tw:[overflow-wrap:anywhere]';
 
 const props = defineProps({ branchId: { type: Number, default: null } });
 
@@ -223,14 +241,21 @@ const saving  = ref(false);
 const status  = ref(null);
 const saveMsg = ref('');
 const saveOk  = ref(true);
+const canSaveSettings = computed(() => Boolean(status.value) && !loading.value && !loadError.value && !saving.value);
+let campusRevision = 0;
+let statusReadRevision = 0;
+let saveResetTimer;
+let disposed = false;
 const copied  = ref('');
+let copyResetTimer;
 const openStep = ref(0);
 const notify = ref(null);
 const notifySaving = ref(false);
 const notifyMsg = ref('');
 const notifyOk = ref(true);
 
-const form = ref({ messaging_channel_token: '', messaging_channel_secret: '', liff_id: '' });
+const emptySettings = () => ({ messaging_channel_token: '', messaging_channel_secret: '', liff_id: '' });
+const form = ref(emptySettings());
 const show = ref({ token: false, secret: false });
 const quickStart = [
   '到 LINE Official Account Manager 啟用 Messaging API（會自動建立 channel）',
@@ -332,47 +357,53 @@ async function getAuthHeaders() {
 }
 
 async function loadStatus() {
+  const requestRevision = ++statusReadRevision;
+  const campus = props.branchId;
+  const previousLiff = status.value?.liff_id_value || '';
   loading.value = true;
   loadError.value = '';
   try {
-    const headers = await getAuthHeaders();
-    const url = props.branchId
-      ? `/api/v1/line/status?branch_id=${props.branchId}`
-      : '/api/v1/line/status';
-    const res = await fetch(url, { headers, credentials: 'include' });
+    const url = campus ? `/api/v1/line/status?branch_id=${campus}` : '/api/v1/line/status';
+    const res = await fetch(url, { headers: await getAuthHeaders(), credentials: 'include' });
+    const data = await res.json().catch(() => null);
+    if (requestRevision !== statusReadRevision) return;
     if (res.ok) {
-      status.value = await res.json();
-      // Pre-fill LIFF ID if already set (non-sensitive)
-      if (status.value.liff_id_value) form.value.liff_id = status.value.liff_id_value;
+      const confirmedCampus = Number(data?.campus_id);
+      if (!Number.isInteger(confirmedCampus) || confirmedCampus <= 0 || (campus && campus !== confirmedCampus)) {
+        loadError.value = '目前無法確認設定分校，請重新整理。';
+        return;
+      }
+      status.value = data;
+      if (form.value.liff_id === previousLiff) form.value.liff_id = data.liff_id_value || '';
     } else {
-      const t = await res.text();
-      let msg = `無法載入狀態（HTTP ${res.status}）`;
-      try {
-        const j = JSON.parse(t);
-        if (j.message) msg = j.message === 'Forbidden' ? '無權限檢視此分校的 LINE 設定' : humanizeApiErrorMessage(j.message, msg);
-      } catch (_) { /* ignore */ }
-      loadError.value = msg;
-      console.error('LINE status API error:', res.status, t);
+      const fallback = `無法載入狀態（HTTP ${res.status}）`;
+      loadError.value = res.status === 403
+        ? '無權限檢視此分校的 LINE 設定'
+        : humanizeApiErrorMessage(data?.message, fallback);
     }
-  } catch (e) {
-    loadError.value = '連線失敗，請確認網路後再按「重新整理」。';
-    console.error('Failed to load LINE status:', e);
+  } catch {
+    if (requestRevision === statusReadRevision) {
+      loadError.value = '連線失敗，請確認網路後再按「重新整理」。';
+    }
   } finally {
-    loading.value = false;
+    if (requestRevision === statusReadRevision) loading.value = false;
   }
 }
 
 async function saveSettings() {
+  if (!canSaveSettings.value) return;
+  const scope = campusRevision;
+  const campus = Number(status.value.campus_id);
+  const { messaging_channel_token, messaging_channel_secret, liff_id } = form.value;
+  const body = { branch_id: campus, liff_id: liff_id.trim() };
+  if (messaging_channel_token.trim()) body.messaging_channel_token = messaging_channel_token.trim();
+  if (messaging_channel_secret.trim()) body.messaging_channel_secret = messaging_channel_secret.trim();
   saving.value = true;
   saveMsg.value = '';
+  clearTimeout(saveResetTimer);
   try {
     const headers = await getAuthHeaders();
-    const body = {};
-    if (props.branchId != null && props.branchId !== '') body.branch_id = Number(props.branchId);
-    if (form.value.messaging_channel_token.trim()) body.messaging_channel_token = form.value.messaging_channel_token.trim();
-    if (form.value.messaging_channel_secret.trim()) body.messaging_channel_secret = form.value.messaging_channel_secret.trim();
-    body.liff_id = form.value.liff_id.trim();
-
+    if (scope !== campusRevision) return;
     const res = await fetch('/api/v1/line/settings', {
       method: 'POST',
       headers,
@@ -380,31 +411,50 @@ async function saveSettings() {
       body: JSON.stringify(body),
     });
     const data = await res.json();
+    if (scope !== campusRevision) return;
     if (res.ok) {
+      if (Number(data?.status?.campus_id) !== campus) {
+        saveOk.value = false;
+        saveMsg.value = '無法確認儲存結果，請重新整理。';
+        status.value = null;
+        loadError.value = saveMsg.value;
+        return;
+      }
       saveOk.value = true;
-      saveMsg.value = '✅ 已儲存！';
+      saveMsg.value = '已儲存設定';
       status.value = data.status;
-      // Clear sensitive fields after save
-      form.value.messaging_channel_token = '';
-      form.value.messaging_channel_secret = '';
+      resetForm(data.status.liff_id_value || '');
     } else {
       saveOk.value = false;
       saveMsg.value = data.message || '儲存失敗';
     }
-  } catch (e) {
-    saveOk.value = false;
-    saveMsg.value = '連線錯誤，請稍後再試';
+  } catch {
+    if (scope === campusRevision) {
+      saveOk.value = false;
+      saveMsg.value = '連線錯誤，請稍後再試';
+    }
   } finally {
     saving.value = false;
-    setTimeout(() => { saveMsg.value = ''; }, 4000);
+    if (scope === campusRevision) {
+      saveResetTimer = setTimeout(() => { saveMsg.value = ''; }, 4000);
+    } else if (!disposed && Number(props.branchId || status.value?.campus_id) === campus) {
+      loadStatus();
+    }
   }
 }
 
-function copy(text, key) {
-  navigator.clipboard.writeText(text).then(() => {
-    copied.value = key;
-    setTimeout(() => { copied.value = ''; }, 2000);
-  });
+async function copy(text, key) {
+  if (!text) return;
+  const scope = campusRevision;
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    return;
+  }
+  if (scope !== campusRevision) return;
+  copied.value = key;
+  clearTimeout(copyResetTimer);
+  copyResetTimer = setTimeout(() => { copied.value = ''; }, 2000);
 }
 
 function copyParentGuide(mode = 'short') {
@@ -469,7 +519,7 @@ async function toggleNotify(key, input) {
     });
     const data = await res.json();
     ok = res.ok;
-    msg = res.ok ? '✅ 已儲存' : (data.message || '儲存失敗');
+    msg = res.ok ? '已儲存通知設定' : (data.message || '儲存失敗');
     settings = data.settings;
   } catch {
     // msg 維持連線錯誤
@@ -496,8 +546,31 @@ function loadAll() {
   loadNotify();
 }
 
+function resetForm(liffId = '') {
+  form.value = { ...emptySettings(), liff_id: liffId };
+  show.value = { token: false, secret: false };
+}
+
 onMounted(loadAll);
-watch(() => props.branchId, () => { status.value = null; notify.value = null; loadAll(); });
+onBeforeUnmount(() => {
+  disposed = true;
+  campusRevision++;
+  statusReadRevision++;
+  clearTimeout(copyResetTimer);
+  clearTimeout(saveResetTimer);
+});
+watch(() => props.branchId, () => {
+  campusRevision++;
+  resetForm();
+  status.value = null;
+  saveMsg.value = '';
+  clearTimeout(saveResetTimer);
+  copied.value = '';
+  clearTimeout(copyResetTimer);
+  notify.value = null;
+  notifyMsg.value = '';
+  loadAll();
+}, { flush: 'sync' });
 </script>
 
 <style scoped>
@@ -545,7 +618,6 @@ h3 { margin: 0 0 12px; font-size: 15px; font-weight: 700; color: var(--ds-ink); 
 }
 .hint.mb { margin-bottom: 14px; }
 .mb { margin-bottom: 14px; }
-.mt { margin-top: 12px; }
 
 .notify-warning {
   padding: 10px 12px;
@@ -667,142 +739,16 @@ h3 { margin: 0 0 12px; font-size: 15px; font-weight: 700; color: var(--ds-ink); 
 .save-msg.ok { color: var(--ds-success); }
 .save-msg.err { color: var(--ds-danger); }
 
-/* Webhook URL */
-.webhook-label {
-  margin: 0 0 6px;
-  font-size: 12px;
-  font-weight: 700;
-  color: var(--ds-ink);
-}
-.url-box {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  background: var(--ds-canvas-soft);
-  border: 1px solid var(--ds-canvas-soft);
-  border-radius: 8px;
-  padding: 12px 14px;
-}
-.url-box code {
-  flex: 1;
-  font-size: 13px;
-  font-family: 'Courier New', monospace;
-  color: var(--ds-ink);
-  word-break: break-all;
-}
-
-/* Steps */
-.step {
-  border: 1px solid var(--ds-canvas-soft);
-  border-radius: 10px;
-  margin-bottom: 8px;
-  overflow: hidden;
-}
-.step.open { border-color: var(--ds-success); }
-
-.step-head {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 14px 16px;
-  background: none;
-  border: none;
-  cursor: pointer;
-  text-align: left;
-  font-size: 14px;
-}
-.step-head:hover { background: var(--ds-canvas-soft); }
-.step.open .step-head { background: var(--ds-success-wash); }
-
-.step-num {
-  width: 26px; height: 26px;
-  border-radius: 50%;
-  background: var(--ds-success);
-  color: var(--ds-canvas);
-  font-size: 13px;
-  font-weight: 700;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-.step-title { flex: 1; font-weight: 600; color: var(--ds-ink); }
-.step-arrow { color: var(--ds-ink-mute); font-size: 11px; }
-
-.step-body {
-  padding: 4px 16px 16px 54px;
-  border-top: 1px solid var(--ds-canvas-soft);
-}
-.step-body p {
-  font-size: 13px;
-  color: var(--ds-ink);
-  margin: 8px 0;
-  line-height: 1.7;
-}
-.step-body code {
-  background: var(--ds-canvas-soft);
-  padding: 1px 5px;
-  border-radius: 4px;
-  font-family: monospace;
-  font-size: 12px;
-}
-
-/* Parent guide */
-.parent-instruction {
-  background: var(--ds-success-wash);
-  border: 1px solid var(--ds-success-wash);
-  border-radius: 10px;
-  padding: 16px;
-}
-.parent-instruction p { font-size: 13px; color: var(--ds-ink); margin: 6px 0; }
-.code-block {
-  background: var(--ds-canvas);
-  border: 1px solid var(--ds-canvas-soft);
-  border-radius: 8px;
-  padding: 10px 14px;
-  font-family: monospace;
-  font-size: 13px;
-  color: var(--ds-ink);
-  margin: 8px 0;
-  line-height: 1.8;
-}
-
-.copy-row {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.troubleshooting-list {
-  margin: 0;
-  padding-left: 18px;
-}
-.troubleshooting-list li {
-  margin-bottom: 12px;
-}
-.troubleshooting-list p {
-  margin: 4px 0 0;
-  font-size: 12px;
-  color: var(--ds-ink);
-  line-height: 1.5;
-}
-
 @media (max-width: 640px) {
   .li-page { width: 100%; }
   .card { padding: 16px; }
   .status-row { flex-direction: column; }
   .li-top { flex-direction: column; }
   .save-row,
-  .url-box,
   .err-banner {
     align-items: stretch;
     flex-direction: column;
   }
-  .save-row .at-btn,
-  .url-box .at-btn,
-  .copy-row .at-btn { width: 100%; }
-  .url-box :deep(.at-copy),
-  .url-box :deep(.at-copy .at-btn) { width: 100%; }
+  .save-row .at-btn { width: 100%; }
 }
 </style>
