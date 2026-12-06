@@ -81,6 +81,7 @@
 @source "./components/calendar/SessionHistorySheet.vue";
 @source "./components/calendar/DayTabsBar.vue";
 @source "./components/calendar/TeacherColumnHeader.vue";
+@source "./components/calendar/CalendarCoursePreview.vue";
 @source "./components/calendar/modals/CalendarSessionEditModal.vue";
 @source "./components/calendar/modals/CalendarLeaveModal.vue";
 @source "./components/calendar/modals/CalendarSubstituteLegacyModal.vue";
