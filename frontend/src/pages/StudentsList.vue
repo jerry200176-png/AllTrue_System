@@ -1103,7 +1103,7 @@ import { updatePackage } from '../lib/coursePackagesApi';
 import CourseEditForm from '../components/CourseEditForm.vue';
 import CourseEditStatus from '../components/CourseEditStatus.vue';
 import { Loader2 } from 'lucide-vue-next';
-import { courseSaveResultTitle } from '../lib/coursePricing.js';
+import { courseSaveResultTitle, billBehindFeeToast } from '../lib/coursePricing.js';
 import { isAssignableTeacher } from '../lib/courseTeacherOptions.js';
 import { usePartnerCampuses, useTeachingCampusEditPickers } from '../composables/usePartnerCampuses';
 import UniversalClassScheduler from '../components/UniversalClassScheduler.vue';
@@ -3444,7 +3444,10 @@ const persistCourse = async () => {
         }
         const savedTitle = courseSaveResultTitle(rawCourse?.Charge ?? rawCourse?.charge, payload);
         if (editingCourseId.value === courseId) resetCourseModal();
-        if (sync?.warning) {
+        const billToast = billBehindFeeToast(payload); // #5930 (b)
+        if (billToast) {
+          toastRef.value?.show?.({ ...billToast, description: [billToast.description, sync?.warning].filter(Boolean).join('\n\n') });
+        } else if (sync?.warning) {
           toastRef.value?.show?.({ title: '部分堂次未同步', description: sync.warning, variant: 'warning', durationMs: 8000 });
         } else {
           toastRef.value?.show?.({ title: savedTitle, description: successMsg, variant: 'success', durationMs: 4000 });

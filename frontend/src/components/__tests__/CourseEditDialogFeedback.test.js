@@ -3,7 +3,7 @@ import { mount, flushPromises } from '@vue/test-utils';
 import { describe, expect, it, vi } from 'vitest';
 import CourseEditStatus from '../CourseEditStatus.vue';
 import CourseEditForm from '../CourseEditForm.vue';
-import { courseSaveResultTitle } from '../../lib/coursePricing.js';
+import { courseSaveResultTitle, billBehindFeeToast } from '../../lib/coursePricing.js';
 
 vi.mock('../../lib/substituteApi.js', () => ({ fetchTeacherAvailability: vi.fn(async () => []) }));
 
@@ -25,6 +25,13 @@ describe('edit-course dialog feedback', () => {
     expect(courseSaveResultTitle(18000, { Charge: 21000 })).toBe('已儲存：金額 NT$18,000 → NT$21,000');
     expect(courseSaveResultTitle(18000, { Charge: 18000 })).toBe('已儲存');
     expect(courseSaveResultTitle(null, {})).toBe('已儲存');
+  });
+
+  it('#5930 (b) the server\'s bill-behind-fee sentence becomes a warning toast; none without it', () => {
+    const msg = '學費改成 NT$9600 了，但這門課已經開的帳單還是 NT$8800';
+    expect(billBehindFeeToast({ bill_behind_fee: { invoice_id: 7, message: msg } })).toMatchObject({ title: '帳單沒有跟著改', description: msg, variant: 'warning' });
+    expect(billBehindFeeToast({ Charge: 9600 })).toBeNull();
+    for (const page of ['../../pages/CourseManagement.vue', '../../pages/StudentsList.vue']) expect(read(page)).toContain('billBehindFeeToast(payload)');
   });
 
   it('(c) a server error is shown as an alert; a blocked save explains why', () => {

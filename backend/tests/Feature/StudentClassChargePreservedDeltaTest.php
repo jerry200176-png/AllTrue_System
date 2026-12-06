@@ -137,6 +137,29 @@ class StudentClassChargePreservedDeltaTest extends TestCase
         $this->assertSame(14400, (int) $sc->fresh()->Charge);
     }
 
+    /** #5930 (b): a fee edit that leaves the live bill at the old amount says so in the save response (bill unchanged). */
+    public function test_fee_edit_that_leaves_the_bill_behind_returns_a_warning(): void
+    {
+        config(['billing.bill_correction_campus_ids' => 'all']);
+        $token = $this->createDirectorToken([1]);
+        $student = $this->createStudent();
+        $sc = $this->createStudentClass($student->id, ['Rate' => 1100, 'rate_unit' => 'session', 'SessionCount' => 8, 'Charge' => 8800, 'Paid' => 0]);
+        $bill = \App\Models\Invoice::create(['StudentID' => $student->id, 'StudentClassID' => $sc->ID, 'IssueDate' => now()->toDateString(),
+            'TotalAmount' => 8800, 'PaidAmount' => 0, 'Status' => 'unpaid']);
+        $auth = ['Authorization' => "Bearer {$token}"];
+
+        // Same fee: no warning.
+        $this->putJson("/api/v1/student-classes/{$sc->ID}", ['rate_per_30min' => 1100, 'sessions_purchased' => 8], $auth)
+            ->assertOk()->assertJsonMissingPath('bill_behind_fee');
+
+        $res = $this->putJson("/api/v1/student-classes/{$sc->ID}", ['rate_per_30min' => 1200, 'sessions_purchased' => 8], $auth)->assertOk();
+        $this->assertSame(9600, (int) $sc->fresh()->Charge);
+        $res->assertJsonPath('bill_behind_fee.invoice_id', $bill->id)->assertJsonPath('bill_behind_fee.bill_total', 8800)
+            ->assertJsonPath('bill_behind_fee.fee', 9600);
+        $this->assertStringContainsString('更正帳單', (string) $res->json('bill_behind_fee.message'));
+        $this->assertSame(8800, (int) $bill->fresh()->TotalAmount);  // the edit never reprices the bill
+    }
+
     /** A bill that names the course only on one of its lines (header on a sibling course) protects the fee as well. */
     public function test_unit_price_zero_leaves_the_fee_when_only_a_bill_line_names_the_contract(): void
     {

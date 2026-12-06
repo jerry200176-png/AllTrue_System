@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-12-06-5930-fee-edit-bill-warning
+    published_at: "2026-12-06"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 改學費後，帳單沒跟上會提醒你
+    summary: 學費改了但已開的帳單還是舊金額時，儲存後會提醒，並告訴你用「更正帳單」改。
+    items:
+      - category: improved
+        text: 儲存課程時，如果學費和已開帳單的金額不一樣，會跳出「帳單沒有跟著改」的提醒。帳單不會自動改，要到學生帳務按「更正帳單」。
+    source_refs:
+      - "changelog:2026-12-06:5930-fee-edit-bill-warning"
