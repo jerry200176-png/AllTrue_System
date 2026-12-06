@@ -223,4 +223,18 @@ class TelegramWebhookTest extends TestCase
         $this->assertSame('333', $student->fresh()->TelegramID2);
         Http::assertSent(fn ($r) => $r['chat_id'] === '444' && $r['text'] === '王小明 的通知名額已滿（最多三個 Telegram），請洽櫃台。');
     }
+
+    /** #5012: read-only guardian links may bind outbound Telegram notifications; pending links are refused. */
+    public function test_read_only_guardian_link_may_bind_telegram_notifications_while_pending_is_refused(): void
+    {
+        $campus = $this->campusWithTelegram(['code' => 'tw_ro']);
+        [$student, $roToken] = $this->verifiedGuardian($campus, [], ['status' => StudentGuardian::STATUS_READ_ONLY]);
+
+        $code = $this->issueCode($roToken);
+        $this->say('tw_ro', 888, "/start {$code}");
+        $this->assertSame('888', $student->fresh()->TelegramID);
+
+        [, $pendingToken] = $this->verifiedGuardian($campus, ['name' => '待審生'], ['status' => StudentGuardian::STATUS_PENDING]);
+        $this->postJson('/api/v1/parent/telegram-bind-code', [], ['Authorization' => 'Bearer ' . $pendingToken])->assertStatus(403);
+    }
 }

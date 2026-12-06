@@ -10,8 +10,10 @@ use Illuminate\Support\Facades\Cache;
 
 /**
  * #1139: one-time Telegram bind codes. A code is issued only to a LINE-verified parent session whose guardian link
- * to the anchor student is active, and redeems only for that (link, student, campus). Stored hashed in the cache
- * (no PII, no migration), single-use, TTL <= 15 min.
+ * to the anchor student is active (`active` or `read_only` via StudentGuardian::activeAccess()), and redeems only
+ * for that (link, student, campus). Read-only guardian links are intentionally allowed (#5012): Telegram bindings
+ * deliver outbound notifications only and grant no write or portal mutation capability; pending/suspended/revoked
+ * links remain refused. Stored hashed in the cache (no PII, no migration), single-use, TTL <= 15 min.
  */
 final class TelegramBindCodeService
 {
