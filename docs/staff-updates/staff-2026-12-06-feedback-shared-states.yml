@@ -1,0 +1,15 @@
+updates:
+  - id: staff-2026-12-06-feedback-shared-states
+    published_at: "2026-12-06"
+    audiences:
+      - director
+      - teacher
+      - super_admin
+    importance: digest
+    title: 回報載入狀態更清楚
+    summary: 回報詳情載入時會顯示文字，失敗可從原處重試。
+    items:
+      - category: improved
+        text: 管理員查看家長回饋時，手機直向也能查看目前頁碼和翻頁。
+    source_refs:
+      - "changelog:2026-12-06:feedback-shared-states"
