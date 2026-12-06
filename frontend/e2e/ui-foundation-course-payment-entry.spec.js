@@ -731,14 +731,23 @@ for (const [width, height] of [[390, 844], [402, 874], [1280, 900]]) {
     const covered = rowFor('007102');
     const separate = rowFor('007103');
     await expect(anchor.getByTestId('billing-amount')).toHaveText('應繳 $4,800');
-    await expect(anchor.getByRole('button', { name: '登記收款', exact: true })).toBeVisible();
     await expect(covered.getByTestId('billing-amount')).toHaveText('已併入共用帳單');
     await expect(covered.getByTestId('billing-package-follower')).toContainText('數學');
     await expect(covered.getByRole('button', { name: '登記收款', exact: true })).toHaveCount(0);
     await expect(covered.getByTestId('billing-payment-slip-action')).toHaveCount(0);
     await expect(covered.locator('.action-menu-trigger')).toHaveCount(0);
     await expect(separate.getByTestId('billing-amount').first()).toHaveText('應繳：待開單');
-    await expect(separate.getByRole('button', { name: '登記收款', exact: true })).toBeVisible();
+    for (const payableRow of [anchor, separate]) {
+      const payment = payableRow.getByRole('button', { name: '登記收款', exact: true });
+      await expect(payment).toBeVisible();
+      const target = await payment.evaluate((element) => element.getBoundingClientRect().toJSON());
+      expect(target.left).toBeGreaterThanOrEqual(0);
+      expect(target.right).toBeLessThanOrEqual(width);
+      expect(target.width).toBeGreaterThanOrEqual(44);
+      expect(target.height).toBeGreaterThanOrEqual(44);
+    }
+    expect(await rows.evaluateAll((elements) => elements.map((element) => element.scrollWidth - element.clientWidth)))
+      .toEqual([0, 0, 0]);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
     expect(writes).toEqual([]);
   });
