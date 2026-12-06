@@ -10,6 +10,7 @@ import { isFontCdn } from './fixtures/fontCdn.js';
 import AxeBuilder from '@axe-core/playwright';
 import { dismissOverlays } from './fixtures/dismissOverlays.js';
 import { installApiMocks } from './fixtures/ui-foundation/apiMocks.js';
+import { installTeacherWorkbenchLayoutMock } from './fixtures/teacherWorkbenchLayout.js';
 
 // #561/#562: exercise the actual paid-course entry and PUT, with synthetic records only.
 for (const width of [375, 1280]) {
@@ -1659,8 +1660,14 @@ test.describe('Visual regression @visual', () => {
     for (const [name, pageName, mode] of vp.scenarios) {
       test(`${name} @${vp.name}`, async ({ page }) => {
         await page.clock.setFixedTime(new Date('2026-09-15T10:00:00+08:00'));
-        await openPilot(page, { pageName, mode, viewport: vp });
+        const teacherWorkbench = name === 'teacher-home';
+        await openPilot(page, { pageName, mode, viewport: vp,
+          configure: teacherWorkbench ? installTeacherWorkbenchLayoutMock : null });
         await dismissOverlays(page);
+        if (teacherWorkbench) {
+          await expect(page.locator('[data-guide="teacher-next-action"]').getByRole('button')).toBeVisible();
+          await expect(page.locator('[data-guide="teacher-home-clockin"]')).toContainText('08:40');
+        }
         await page.waitForLoadState('networkidle');
         await expect(page).toHaveScreenshot(`${name}-${vp.name}.png`, {
           fullPage: true,

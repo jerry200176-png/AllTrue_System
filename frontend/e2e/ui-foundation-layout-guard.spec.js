@@ -6,6 +6,7 @@ import { TRUST_CENTER, TRUST_STUDENTS } from './fixtures/directorTrust.js';
 import { installParttimePayrollMock } from './fixtures/parttimePayroll.js';
 import { installSubjectUnitsMock } from './fixtures/subjectUnits.js';
 import { installLineIntegrationMock } from './fixtures/lineIntegration.js';
+import { installTeacherWorkbenchLayoutMock, TEACHER_WORKBENCH_NAMES } from './fixtures/teacherWorkbenchLayout.js';
 
 // Fixture-only: mounts pilot-mount.html on the fake-data Vite server, which the live site lacks.
 // UI Smoke (SMOKE_BASE_URL set) must skip it; the UI-foundation jobs run it.
@@ -1523,30 +1524,11 @@ const PAGES = [
   {
     key: 'teacher-home',
     url: '/app-pilot-mount.html?app_page=teacher-home&role=teacher&branch_id=1',
-    names: ['歐陽子安', '范姜宜蓁'],
+    names: TEACHER_WORKBENCH_NAMES,
     allNames: true,
     rows: ['.th-event'],
     touch: ['[data-guide="teacher-home-header"] button', '.th-clockin-card', '.th-day-summary', '.th-event button'],
-    mock: async (page) => {
-      await page.addInitScript(() => sessionStorage.setItem('alltrue_brand_intro_seen_token', 'e2e-foundation-token'));
-      const today = await page.evaluate(() => new Date().toLocaleDateString('sv-SE'));
-      const sessions = ['歐陽子安', '范姜宜蓁'].map((student_name, index) => ({
-        id: index + 101, class_session_id: index + 101, student_id: index + 51,
-        student_class_id: index + 201, student_name, branch_id: 1, subject_name: '數學',
-        session_date: today, start_time: '13:00', end_time: '14:00', status: 'scheduled',
-        learning_record_status: 'missing',
-      }));
-      await page.route('**/api/v1/**', route => {
-        const endpoint = new URL(route.request().url()).pathname;
-        if (endpoint.endsWith('/me')) return json(route, { id: 9001, role: 'teacher', name: '測試老師', campuses: [1], must_change_password: false });
-        if (endpoint.endsWith('/branches')) return json(route, { data: [{ id: 1, name: '測試分校' }] });
-        if (/\/class-sessions(?:\/projection)?$/.test(endpoint)) return json(route, { api_kind: 'projection', completeness: 'full', data: sessions, by_class: {} });
-        if (endpoint.endsWith('/me/learning-pending-summary')) return json(route, { total: 2 });
-        if (endpoint.endsWith('/me/awaiting-reply-count')) return json(route, { awaiting_reply_count: 0 });
-        if (endpoint.endsWith('/teacher-attendance/today')) return json(route, { status: 'normal', sign_in_dt: `${today} 08:40:00` });
-        return json(route, { data: [] });
-      });
-    },
+    mock: installTeacherWorkbenchLayoutMock,
     setup: async (page) => {
       const main = page.getByRole('main');
       await expect(main).toHaveCount(1);
