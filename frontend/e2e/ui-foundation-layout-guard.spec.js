@@ -1539,12 +1539,16 @@ const PAGES = [
   },
   {
     key: 'teacher-home',
+    layoutTest: test.extend({ timezoneId: 'Asia/Taipei' }),
     url: '/app-pilot-mount.html?app_page=teacher-home&role=teacher&branch_id=1',
     names: TEACHER_WORKBENCH_NAMES,
     allNames: true,
     rows: ['.th-event'],
     touch: ['[data-guide="teacher-home-header"] button', '.th-clockin-card', '.th-day-summary', '.th-event button'],
-    mock: installTeacherWorkbenchLayoutMock,
+    mock: async (page) => {
+      await page.clock.setFixedTime(new Date('2026-09-15T10:00:00+08:00'));
+      await installTeacherWorkbenchLayoutMock(page);
+    },
     setup: async (page) => {
       const main = page.getByRole('main');
       await expect(main).toHaveCount(1);
@@ -1801,9 +1805,10 @@ function measure({ names, rows, touch = [] }) {
 }
 
 for (const entry of PAGES) {
+  const layoutTest = entry.layoutTest ?? test;
   for (const size of TEXT_SIZES) {
     for (const vp of entry.key.startsWith('course-mgmt') ? [...VIEWPORTS, ...TABLET_VIEWPORTS] : ['teacher-eligibility', 'tuition-monthly-summary'].includes(entry.key) ? [...VIEWPORTS, { name: 'laptop-1280', width: 1280, height: 900 }] : VIEWPORTS) {
-      test(`layout guard: ${entry.key} @${vp.name} text-size ${size}`, async ({ page }) => {
+      layoutTest(`layout guard: ${entry.key} @${vp.name} text-size ${size}`, async ({ page }) => {
         await page.setViewportSize({ width: vp.width, height: vp.height });
         await page.addInitScript((s) => {
           try { localStorage.setItem('alltrue_text_size', s); } catch { /* storage blocked */ }
