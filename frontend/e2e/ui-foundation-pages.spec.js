@@ -1710,6 +1710,17 @@ test.describe('Visual regression @visual', () => {
         await expect(page).toHaveScreenshot(`feedback-report-detail-${mode}-${vp.width}.png`, { fullPage: true });
       });
     }
+    test(`feedback report verification @${vp.width}`, async ({ page }) => {
+      await page.setViewportSize(vp);
+      await page.clock.setFixedTime(new Date('2026-12-05T10:00:00+08:00'));
+      await page.addInitScript(() => localStorage.setItem('alltrue_session', JSON.stringify({ user: { id: 42 } })));
+      await installFeedbackReportDetailLayoutMock(page, { status: 'resolved', reporter_user_id: 42 });
+      await page.goto('/bug-reports-pilot-mount.html?mode=normal');
+      await page.getByRole('button', { name: /附件內容顯示不全/ }).click();
+      const prompt = page.getByRole('alert').filter({ hasText: '請確認問題是否已修好' });
+      await expect(prompt.getByRole('button', { name: '確認已修好', exact: true })).toBeVisible();
+      await expect(prompt).toHaveScreenshot(`feedback-report-verification-${vp.width}.png`);
+    });
   }
 
   // #4918: 課程管理 drawer (overview, 月曆, 帳務) from fixture props, no API.
