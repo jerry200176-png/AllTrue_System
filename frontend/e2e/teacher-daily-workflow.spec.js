@@ -1,5 +1,6 @@
 // @ts-check
 import { test, expect } from '@playwright/test';
+import AxeBuilder from '@axe-core/playwright';
 import { isFontCdn } from './fixtures/fontCdn.js';
 import { resolvePageGuideSteps } from '../src/lib/pageGuideConfig.js';
 
@@ -403,6 +404,13 @@ test.describe('installed teacher workbench in iPhone portrait', () => {
       })).toBe(true);
 
       const header = main.locator('[data-guide="teacher-home-header"]');
+      expect(await header.evaluate(element => {
+        const shell = element.closest('.main-content');
+        return Math.round(element.getBoundingClientRect().left - shell.getBoundingClientRect().left + shell.scrollLeft);
+      })).toBe(16);
+      const { violations } = await new AxeBuilder({ page }).include('[data-guide="teacher-home-today"]')
+        .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
+      expect(violations.map(({ id, nodes }) => [id, nodes.map(node => node.target)])).toEqual([]);
       const refresh = header.getByRole('button', { name: '重新整理', exact: true });
       const monthlySummary = page.locator('summary').filter({ hasText: '我的本月打卡紀錄' });
       const prioritySummary = page.locator('summary').filter({ hasText: '查看排序規則' });
