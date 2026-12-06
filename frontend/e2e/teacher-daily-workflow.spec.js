@@ -1,6 +1,7 @@
 // @ts-check
 import { test, expect } from '@playwright/test';
 import { isFontCdn } from './fixtures/fontCdn.js';
+import { resolvePageGuideSteps } from '../src/lib/pageGuideConfig.js';
 
 const session = {
   access_token: 'e2e-teacher-token',
@@ -386,7 +387,16 @@ test.describe('installed teacher workbench in iPhone portrait', () => {
       await installTeacherWorkbenchMocks(page);
       await page.goto('/app-pilot-mount.html?app_page=teacher-home&role=teacher&branch_id=1');
 
-      const header = page.locator('[data-guide="teacher-home-header"]');
+      const main = page.getByRole('main');
+      await expect(main).toHaveCount(1);
+      const workbenchSteps = resolvePageGuideSteps('teacher-home', { role: 'teacher' })
+        .filter(({ target }) => target.startsWith('[data-guide="teacher-home-'));
+      expect(workbenchSteps.map(({ title }) => title)).toContain('今日打卡狀態');
+      for (const { target } of workbenchSteps) {
+        await expect(main.locator(target)).toBeVisible();
+      }
+
+      const header = main.locator('[data-guide="teacher-home-header"]');
       const refresh = header.getByRole('button', { name: '重新整理', exact: true });
       const monthlySummary = page.locator('summary').filter({ hasText: '我的本月打卡紀錄' });
       const prioritySummary = page.locator('summary').filter({ hasText: '查看排序規則' });

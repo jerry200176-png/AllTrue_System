@@ -571,19 +571,20 @@
       </main>
       <SubjectUnitsPage v-if="!isPasswordChangeLocked && (!isDirector || directorBranchReady) && (isDirector || isTeacher) && active === 'subject-units'" :branch-id="currentBranch" :user-role="role" />
 
-      <TeacherHomePage
-        v-if="!isPasswordChangeLocked && isTeacher && active === 'teacher-home'"
-        :branch-id="currentBranch"
-        :user-id="session.user.id"
-        :user-role="role"
-        :teacher-branch-ids="teacherBranches.map(b => b.id)"
-        :unread-feedback-count="unreadFeedbackCount"
-        :feedback-queue-epoch="feedbackQueueEpoch"
-        :initial-engagement="userProfile?.engagement ?? null"
-        @navigate="setActivePage($event)"
-        @navigate-learning="onNavigateLearningFromTeacherHome"
-        @navigate-exam="onNavigateExamFromTeacherHome"
-      />
+      <main v-if="!isPasswordChangeLocked && isTeacher && active === 'teacher-home'">
+        <TeacherHomePage
+          :branch-id="currentBranch"
+          :user-id="session.user.id"
+          :user-role="role"
+          :teacher-branch-ids="teacherBranches.map(b => b.id)"
+          :unread-feedback-count="unreadFeedbackCount"
+          :feedback-queue-epoch="feedbackQueueEpoch"
+          :initial-engagement="userProfile?.engagement ?? null"
+          @navigate="setActivePage($event)"
+          @navigate-learning="onNavigateLearningFromTeacherHome"
+          @navigate-exam="onNavigateExamFromTeacherHome"
+        />
+      </main>
       <AttendancePage
         v-if="!isPasswordChangeLocked && (!isDirector || directorBranchReady) && (isDirector || isTeacher) && active === 'attendance'"
         :branch-id="currentBranch"

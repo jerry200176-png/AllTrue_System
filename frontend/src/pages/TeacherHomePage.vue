@@ -18,6 +18,7 @@
     <button
       type="button"
       class="th-clockin-card card"
+      data-guide="teacher-home-clockin"
       aria-describedby="teacher-clockin-status"
       :class="clockinCardClass"
       @click="goAttendance"

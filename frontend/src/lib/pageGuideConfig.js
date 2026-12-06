@@ -82,10 +82,10 @@ const pageGuideConfig = {
         placement: 'top',
       },
       {
-        target: '[data-guide="teacher-home-links"]',
-        icon: 'rocket_launch',
-        title: '快速入口',
-        description: '從這裡直接跳到點名、評量、排課等高頻功能，減少切頁時間。',
+        target: '[data-guide="teacher-home-clockin"]',
+        icon: 'fingerprint',
+        title: '今日打卡狀態',
+        description: '查看今天的簽到與簽退時間。點一下可進入出缺勤頁。',
         placement: 'top',
       },
     ];
