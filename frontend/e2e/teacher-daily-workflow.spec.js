@@ -384,7 +384,7 @@ test.describe('installed teacher workbench in iPhone portrait', () => {
         sessionStorage.setItem('alltrue_brand_intro_seen_token', 'e2e-foundation-token');
         Object.defineProperty(navigator, 'standalone', { value: true });
       });
-      await installTeacherWorkbenchMocks(page);
+      await installTeacherWorkbenchMocks(page, 'long');
       await page.goto('/app-pilot-mount.html?app_page=teacher-home&role=teacher&branch_id=1');
 
       const main = page.getByRole('main');
@@ -395,6 +395,12 @@ test.describe('installed teacher workbench in iPhone portrait', () => {
       for (const { target } of workbenchSteps) {
         await expect(main.locator(target)).toBeVisible();
       }
+      const primaryAction = main.locator('[data-guide="teacher-next-action"]').getByRole('button');
+      await expect(primaryAction).toBeInViewport({ ratio: 1 });
+      expect(await primaryAction.evaluate(button => {
+        const { x, y, width, height } = button.getBoundingClientRect();
+        return button.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+      })).toBe(true);
 
       const header = main.locator('[data-guide="teacher-home-header"]');
       const refresh = header.getByRole('button', { name: '重新整理', exact: true });

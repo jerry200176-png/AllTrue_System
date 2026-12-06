@@ -14,6 +14,103 @@
       </template>
     </PageHeader>
 
+    <!-- Single source of truth for today's work. Secondary metrics stay below the fold. -->
+    <section
+      id="teacher-work-queue"
+      class="th-work-queue card"
+      data-guide="teacher-home-today"
+      aria-labelledby="teacher-work-queue-title"
+    >
+      <div class="th-work-queue__header">
+        <div class="tw:min-w-0">
+          <h3 id="teacher-work-queue-title" ref="workQueueTitle" tabindex="-1" class="tw:m-0 tw:text-tpl-list tw:font-bold">今天要完成</h3>
+          <p class="th-work-queue__description">依照期限與影響排序；完成後會從清單移除。</p>
+        </div>
+        <span class="th-work-queue__count" aria-live="polite">{{ teacherTasksLoading ? '載入中…' : (teacherTasksError ? '待確認' : (teacherTasksProgressive ? `至少 ${teacherTaskCount} 項` : `${teacherTaskCount} 項`)) }}</span>
+      </div>
+
+      <div v-if="teacherTasksLoading" class="th-work-queue__list" role="status" aria-label="今日工作載入中" aria-busy="true">
+        <Skeleton v-for="i in 3" :key="i" class="tw:h-18 tw:motion-reduce:animate-none" aria-hidden="true" />
+      </div>
+      <Alert v-else-if="teacherTasksError" tone="danger" title="今天的工作清單尚未完整載入" class="tw:mt-3 tw:text-tpl-body">
+        <p class="tw:mt-1 tw:text-tpl-body">重新整理今日待辦，確認是否還有點名或評量。</p>
+        <Button type="button" variant="outline" :class="control.row" class="tw:mt-2" :disabled="refreshing" @click="retryTeacherWorkQueue">
+          {{ refreshing ? '整理中…' : '重新整理' }}
+        </Button>
+      </Alert>
+      <div v-else-if="teacherTasks.length === 0" class="tw:mt-3 tw:grid tw:justify-items-start tw:gap-2">
+        <p role="status" class="tw:m-0 tw:text-tpl-body tw:font-semibold">今天沒有待完成工作</p>
+        <Button type="button" variant="outline" :class="control.row" @click="scrollToWeekSchedule">查看本週課表</Button>
+      </div>
+      <div v-else class="th-work-queue__list">
+        <Alert v-if="teacherTasksProgressive" title="已載入的工作可以先處理" class="tw:text-tpl-body">
+          <p class="tw:mt-1 tw:text-tpl-body">其他待辦仍在整理，項目與順序可能變動。</p>
+        </Alert>
+        <Alert v-if="teacherTasksPartialError" tone="warning" title="部分待辦尚未載入" class="tw:text-tpl-body">
+          <p class="tw:mt-1 tw:text-tpl-body">{{ teacherTasksPartialError }}其他工作仍可繼續處理。</p>
+        </Alert>
+        <article
+          class="th-next-action"
+          data-guide="teacher-next-action"
+          aria-labelledby="teacher-next-action-title"
+        >
+          <div class="th-next-action__marker" aria-hidden="true">
+            <span class="material-symbols-outlined">arrow_forward</span>
+          </div>
+          <div class="th-next-action__content">
+            <p class="th-next-action__eyebrow">{{ teacherTasksProgressive ? '已載入，可先做' : '現在先做' }}</p>
+            <div class="th-next-action__title-row">
+              <span class="th-work-task__type">{{ teacherTaskTypeLabel(teacherTasks[0].type) }}</span>
+              <h4 id="teacher-next-action-title">{{ teacherTasks[0].title }}</h4>
+            </div>
+            <p class="th-next-action__summary">{{ teacherTasks[0].summary }}</p>
+            <small>期限：{{ teacherTasks[0].dueAt || '今天' }}</small>
+          </div>
+          <Button type="button" variant="default" :class="control.row" class="th-next-action__cta" @click="openTeacherTask(teacherTasks[0])">
+            {{ teacherTasks[0].actionLabel }}
+          </Button>
+        </article>
+
+        <details v-if="!teacherTasksProgressive" class="th-priority-disclosure tw:group">
+          <AttendanceDisclosureSummary title="查看排序規則" />
+          <section class="th-priority-rules-panel" aria-labelledby="th-priority-rules-title">
+            <h4 id="th-priority-rules-title">今天的處理順序</h4>
+            <ol class="th-priority-rules">
+              <li class="th-priority-rules__item">
+                <strong>先處理需修改或逾期</strong>
+                <span>先排除會影響後續工作的項目。</span>
+              </li>
+              <li class="th-priority-rules__item">
+                <strong>再處理今天尚未完成</strong>
+                <span>包含點名與學習評量。</span>
+              </li>
+              <li class="th-priority-rules__item">
+                <strong>最後查看家長回覆</strong>
+                <span>需要回覆的訊息會保留在工作列。</span>
+              </li>
+            </ol>
+          </section>
+        </details>
+
+        <div v-if="teacherTasks.length > 1" class="th-work-queue__remaining" data-guide="teacher-secondary-actions">
+          <p class="th-work-queue__remaining-label">{{ teacherTasksProgressive ? '其他已載入工作' : '接著處理' }}</p>
+          <article v-for="task in teacherTasks.slice(1)" :key="task.id" class="th-work-task">
+            <div class="th-work-task__main">
+              <div class="th-work-task__title-row">
+                <span class="th-work-task__type">{{ teacherTaskTypeLabel(task.type) }}</span>
+                <strong>{{ task.title }}</strong>
+              </div>
+              <p>{{ task.summary }}</p>
+              <small>期限：{{ task.dueAt || '今天' }}</small>
+            </div>
+            <Button type="button" variant="ghost" :class="control.row" class="th-work-task__cta" @click="openTeacherTask(task)">
+              {{ task.actionLabel }}
+            </Button>
+          </article>
+        </div>
+      </div>
+    </section>
+
     <!-- Clock-in Status Card -->
     <button
       type="button"
@@ -78,103 +175,6 @@
         <TeacherMonthlyAttendance title="我的月出勤表" />
       </div>
     </details>
-
-    <!-- Single source of truth for today's work. Secondary metrics stay below the fold. -->
-    <section
-      id="teacher-work-queue"
-      class="th-work-queue card"
-      data-guide="teacher-home-today"
-      aria-labelledby="teacher-work-queue-title"
-    >
-      <div class="th-work-queue__header">
-        <div class="tw:min-w-0">
-          <h3 id="teacher-work-queue-title" ref="workQueueTitle" tabindex="-1" class="tw:m-0 tw:text-tpl-list tw:font-bold">今天要完成</h3>
-          <p class="th-work-queue__description">依照期限與影響排序；完成後會從清單移除。</p>
-        </div>
-        <span class="th-work-queue__count" aria-live="polite">{{ teacherTasksLoading ? '載入中…' : (teacherTasksError ? '待確認' : (teacherTasksProgressive ? `至少 ${teacherTaskCount} 項` : `${teacherTaskCount} 項`)) }}</span>
-      </div>
-
-      <details v-if="!teacherTasksLoading && !teacherTasksError && !teacherTasksProgressive && teacherTasks.length" class="th-priority-disclosure tw:group">
-        <AttendanceDisclosureSummary title="查看排序規則" />
-        <section class="th-priority-rules-panel" aria-labelledby="th-priority-rules-title">
-          <h4 id="th-priority-rules-title">今天的處理順序</h4>
-          <ol class="th-priority-rules">
-            <li class="th-priority-rules__item">
-              <strong>先處理需修改或逾期</strong>
-              <span>先排除會影響後續工作的項目。</span>
-            </li>
-            <li class="th-priority-rules__item">
-              <strong>再處理今天尚未完成</strong>
-              <span>包含點名與學習評量。</span>
-            </li>
-            <li class="th-priority-rules__item">
-              <strong>最後查看家長回覆</strong>
-              <span>需要回覆的訊息會保留在工作列。</span>
-            </li>
-          </ol>
-        </section>
-      </details>
-
-      <div v-if="teacherTasksLoading" class="th-work-queue__list" role="status" aria-label="今日工作載入中" aria-busy="true">
-        <Skeleton v-for="i in 3" :key="i" class="tw:h-18 tw:motion-reduce:animate-none" aria-hidden="true" />
-      </div>
-      <Alert v-else-if="teacherTasksError" tone="danger" title="今天的工作清單尚未完整載入" class="tw:mt-3 tw:text-tpl-body">
-        <p class="tw:mt-1 tw:text-tpl-body">重新整理今日待辦，確認是否還有點名或評量。</p>
-        <Button type="button" variant="outline" :class="control.row" class="tw:mt-2" :disabled="refreshing" @click="retryTeacherWorkQueue">
-          {{ refreshing ? '整理中…' : '重新整理' }}
-        </Button>
-      </Alert>
-      <div v-else-if="teacherTasks.length === 0" class="tw:mt-3 tw:grid tw:justify-items-start tw:gap-2">
-        <p role="status" class="tw:m-0 tw:text-tpl-body tw:font-semibold">今天沒有待完成工作</p>
-        <Button type="button" variant="outline" :class="control.row" @click="scrollToWeekSchedule">查看本週課表</Button>
-      </div>
-      <div v-else class="th-work-queue__list">
-        <Alert v-if="teacherTasksProgressive" title="已載入的工作可以先處理" class="tw:text-tpl-body">
-          <p class="tw:mt-1 tw:text-tpl-body">其他待辦仍在整理，項目與順序可能變動。</p>
-        </Alert>
-        <Alert v-if="teacherTasksPartialError" tone="warning" title="部分待辦尚未載入" class="tw:text-tpl-body">
-          <p class="tw:mt-1 tw:text-tpl-body">{{ teacherTasksPartialError }}其他工作仍可繼續處理。</p>
-        </Alert>
-        <article
-          class="th-next-action"
-          data-guide="teacher-next-action"
-          aria-labelledby="teacher-next-action-title"
-        >
-          <div class="th-next-action__marker" aria-hidden="true">
-            <span class="material-symbols-outlined">arrow_forward</span>
-          </div>
-          <div class="th-next-action__content">
-            <p class="th-next-action__eyebrow">{{ teacherTasksProgressive ? '已載入，可先做' : '現在先做' }}</p>
-            <div class="th-next-action__title-row">
-              <span class="th-work-task__type">{{ teacherTaskTypeLabel(teacherTasks[0].type) }}</span>
-              <h4 id="teacher-next-action-title">{{ teacherTasks[0].title }}</h4>
-            </div>
-            <p class="th-next-action__summary">{{ teacherTasks[0].summary }}</p>
-            <small>期限：{{ teacherTasks[0].dueAt || '今天' }}</small>
-          </div>
-          <Button type="button" variant="default" :class="control.row" class="th-next-action__cta" @click="openTeacherTask(teacherTasks[0])">
-            {{ teacherTasks[0].actionLabel }}
-          </Button>
-        </article>
-
-        <div v-if="teacherTasks.length > 1" class="th-work-queue__remaining" data-guide="teacher-secondary-actions">
-          <p class="th-work-queue__remaining-label">{{ teacherTasksProgressive ? '其他已載入工作' : '接著處理' }}</p>
-          <article v-for="task in teacherTasks.slice(1)" :key="task.id" class="th-work-task">
-            <div class="th-work-task__main">
-              <div class="th-work-task__title-row">
-                <span class="th-work-task__type">{{ teacherTaskTypeLabel(task.type) }}</span>
-                <strong>{{ task.title }}</strong>
-              </div>
-              <p>{{ task.summary }}</p>
-              <small>期限：{{ task.dueAt || '今天' }}</small>
-            </div>
-            <Button type="button" variant="ghost" :class="control.row" class="th-work-task__cta" @click="openTeacherTask(task)">
-              {{ task.actionLabel }}
-            </Button>
-          </article>
-        </div>
-      </div>
-    </section>
 
     <!-- Keep the warm brand moment after the operational queue so it cannot hide
       the first action. The illustration remains decorative and the copy remains
