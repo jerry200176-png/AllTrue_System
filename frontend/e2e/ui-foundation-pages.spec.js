@@ -900,6 +900,7 @@ test.describe('UI foundation — real Vue page evidence', () => {
       const todayPanel = page.getByRole('tabpanel', { name: '今天', exact: true });
       await expect(todayView).toHaveAttribute('aria-selected', 'true');
       await expect(todayPanel).toBeVisible();
+      await expect(todayPanel).toHaveAttribute('tabindex', '0');
       await expect(todayView).toHaveAttribute('aria-controls', /.+/);
       expect(await todayView.getAttribute('aria-controls')).toBe(await todayPanel.getAttribute('id'));
       expect(await todayPanel.getAttribute('aria-labelledby')).toBe(await todayView.getAttribute('id'));
@@ -927,6 +928,7 @@ test.describe('UI foundation — real Vue page evidence', () => {
       await expect(page.locator('.director-workbench-v2__focus')).toBeHidden();
       const fullPanel = page.getByRole('tabpanel', { name: '完整營運', exact: true });
       await expect(fullPanel).toBeVisible();
+      await expect(fullPanel).toHaveAttribute('tabindex', '0');
       await expect(fullView).toHaveAttribute('aria-controls', /.+/);
       expect(await fullView.getAttribute('aria-controls')).toBe(await fullPanel.getAttribute('id'));
       expect(await fullPanel.getAttribute('aria-labelledby')).toBe(await fullView.getAttribute('id'));
