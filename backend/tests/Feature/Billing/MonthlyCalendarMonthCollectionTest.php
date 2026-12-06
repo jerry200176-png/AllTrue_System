@@ -340,6 +340,8 @@ class MonthlyCalendarMonthCollectionTest extends TestCase
         $bill->items()->create(['StudentClassID' => $b->ID, 'Description' => 'b10', 'Amount' => 1000, 'PeriodStart' => '2026-10-01', 'PeriodEnd' => '2026-10-31']);
 
         $this->assertSame('2026-09', app(\App\Services\MonthlyBillingService::class)->unbilledPeriodFor($b->fresh()));
+        // The recording gate (CollectionTarget::carrierOf) agrees: September is not refused as already on A's bill.
+        $this->record($b->fresh(), 1000)->assertOk();
     }
 
     /** Codex round 6 on #4867: a month already on a shared bill is refused through the other member, not collected again. */
