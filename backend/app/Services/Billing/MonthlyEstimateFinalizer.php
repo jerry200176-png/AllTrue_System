@@ -26,12 +26,16 @@ final class MonthlyEstimateFinalizer
     /** @var array<int, int> course id => past lessons still unmarked, for bills left as estimate this run */
     public array $waiting = [];
 
+    /** @var array<int, string> course id => why a bill is left as an estimate for a person to settle */
+    public array $manual = [];
+
     /** @return array{finalized: int, voided: int, skipped: int, waiting: int, failed: int} */
     public function run(?Carbon $now = null): array
     {
         $today = ($now ?? Carbon::now('Asia/Taipei'))->copy()->startOfDay();
         $out = ['finalized' => 0, 'voided' => 0, 'skipped' => 0, 'waiting' => 0, 'failed' => 0];
         $this->waiting = [];
+        $this->manual = [];
         foreach (Invoice::query()->where('Status', Invoice::STATUS_ESTIMATE)->orderBy('id')->pluck('id') as $id) {
             try { // one bad bill never stops the rest
                 $out[$this->finalize((int) $id, $today)]++;
@@ -40,8 +44,8 @@ final class MonthlyEstimateFinalizer
                 Log::error('monthly_estimate_finalize_failed', ['invoice_id' => (int) $id, 'error' => $e::class, 'message' => $e->getMessage()]);
             }
         }
-        if ($this->waiting !== []) {
-            Log::warning('monthly_estimate_waiting_for_attendance', ['courses' => $this->waiting]);
+        if ($out['waiting'] > 0) {
+            Log::warning('monthly_estimate_waiting', ['unmarked_lessons' => $this->waiting, 'needs_review' => $this->manual]);
         }
 
         return $out;
@@ -89,9 +93,15 @@ final class MonthlyEstimateFinalizer
             // Priced like any unpaid month bill: held lessons, existing leave / make-up rules (the resolver reprices only 'unpaid').
             $invoice->Status = 'unpaid';
             $invoice->setRelation('payments', collect()); // an estimate never takes money
-            if ((string) $course->ScheduleMode === 'date') {
-                $this->freeze->priceBeforeFirstPayment($invoice, $course, $this->amounts->resolve($invoice, $course), $today, $period ?: null);
+            $projection = $this->amounts->resolve($invoice, $course);
+            // Never charge an amount nobody verified: a bill the resolver cannot reprice from held lessons (a cross-month cycle,
+            // a multi-course bill, no lesson price) stays an estimate until a person settles it.
+            if ((string) $course->ScheduleMode !== 'date' || !$projection['repriceable']) {
+                $this->manual[$courseId] = '跨月週期，金額需人工核對';
+
+                return 'waiting';
             }
+            $this->freeze->priceBeforeFirstPayment($invoice, $course, $projection, $today, $period ?: null);
             $total = max(0, (int) $invoice->TotalAmount);
             // #3991 / #4018: a bill is never an unmarked NT$0. No held lesson means nothing to bill: void it, and the month then
             // shows as 需核對 (no_held_lesson) for staff instead of being read as settled.

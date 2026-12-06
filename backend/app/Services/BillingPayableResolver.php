@@ -21,16 +21,15 @@ class BillingPayableResolver
     /**
      * F7 S5 outbound reminders: ids of courses that owe nothing (paid/free). review_required / unknown are NOT
      * returned (callers keep their legacy decision). Resolver failure => [] (legacy fallback) plus a warning.
-     * Flag billing.paid_status_outbound_notifications=false => [] (callers then run the shadow comparison).
+     * Flag billing.paid_status_outbound_notifications=false => only estimate-only courses (callers then run the shadow comparison).
      *
      * @param iterable<StudentClass> $courses
      * @return array<int, true> keyed by StudentClass ID
      */
     public function settledCourseIds(iterable $courses, string $site): array
     {
-        if (!config('billing.paid_status_outbound_notifications', true)) {
-            return [];
-        }
+        // Founder 2026-12-06: an estimate-only course is never chased, whatever the paid-status switch says.
+        $settledStatuses = config('billing.paid_status_outbound_notifications', true) ? ['paid', 'free', 'estimate'] : ['estimate'];
         $courses = collect($courses);
         if ($courses->isEmpty()) {
             return [];
@@ -47,7 +46,7 @@ class BillingPayableResolver
         }
 
         /** @var array<int, true> $settled Every selected course is mapped to the literal true. */
-        $settled = collect($statuses)->filter(fn ($s) => in_array($s['status'] ?? null, ['paid', 'free', 'estimate'], true))->map(fn () => true)->all(); // an estimate bill is not chased either (Founder 2026-12-06)
+        $settled = collect($statuses)->filter(fn ($s) => in_array($s['status'] ?? null, $settledStatuses, true))->map(fn () => true)->all();
 
         return $settled;
     }

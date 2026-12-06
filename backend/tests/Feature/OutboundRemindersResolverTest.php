@@ -53,6 +53,20 @@ class OutboundRemindersResolverTest extends TestCase
         return str_contains($out->fetch(), 'Found 1 overdue');
     }
 
+    /** Founder 2026-12-06: an estimate-only course is never chased, even with the paid-status switch off. */
+    public function test_estimate_only_course_is_not_reminded_with_the_switch_off(): void
+    {
+        config(['billing.paid_status_outbound_notifications' => false]);
+        $course = $this->course(6600);
+        Invoice::create(['StudentID' => $course->StudentID, 'StudentClassID' => $course->ID, 'IssueDate' => '2026-08-01', 'DueDate' => null,
+            'TotalAmount' => 6600, 'PaidAmount' => 0, 'Status' => 'estimate', 'billing_period' => '2026-08']);
+
+        $this->assertFalse($this->reminded());
+        $this->assertSame(0, $this->dunned());
+        Invoice::query()->update(['Status' => 'unpaid', 'DueDate' => '2026-08-15']);
+        $this->assertTrue($this->reminded(), 'control: the same bill as a formal unpaid one is still reminded');
+    }
+
     public function test_fully_paid_invoice_with_stale_paid_flag_is_not_reminded(): void
     {
         $this->invoice($this->course(10000), 10000, 10000);

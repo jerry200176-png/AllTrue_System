@@ -497,9 +497,14 @@ class NotificationSyncService
                 Log::warning('notification_tuition_resolver_failed', ['error' => $e::class]); // fall back to the legacy decision
             }
         }
+        // Founder 2026-12-06: estimate-only courses are never chased, with the paid-status switch on or off.
+        $estimateOnly = $classes->isEmpty() ? [] : app(\App\Services\BillingPayableResolver::class)->settledCourseIds($classes, 'notification_tuition_estimate');
+        if ($onResolver) {
+            $estimateOnly = []; // the resolver branch below already skips them
+        }
         foreach ($classes->keyBy(fn (StudentClass $c) => (int) $c->getAttribute('ID')) as $classId => $class) {
             $student = $class->student;
-            if (!$student) {
+            if (!$student || isset($estimateOnly[$classId])) {
                 continue;
             }
             $resolved = $statuses[$classId] ?? null;

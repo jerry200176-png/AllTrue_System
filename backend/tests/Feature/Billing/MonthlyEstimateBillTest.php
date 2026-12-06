@@ -225,6 +225,30 @@ class MonthlyEstimateBillTest extends TestCase
         $this->assertSame('pending_reconciliation', $rows->firstWhere('id', (int) $b->ID)['alert_type'] ?? null);
     }
 
+    public function test_a_cross_month_cycle_estimate_is_never_finalized_at_the_planned_amount(): void
+    {
+        [$new, $invoice] = $this->renewedDecember();
+        $new->update(['StartDate' => '2026-12-06', 'EndDate' => '2027-01-05']);
+        $invoice->items()->update(['PeriodStart' => '2026-12-06', 'PeriodEnd' => '2027-01-05']);
+        ClassSession::query()->where('StudentClassID', $new->ID)->update(['Status' => 'attended']);
+        Carbon::setTestNow(Carbon::parse('2027-01-10 03:00:00', 'Asia/Taipei'));
+
+        Artisan::call('billing:finalize-monthly-estimates');
+
+        $this->assertStringContainsString('跨月週期，金額需人工核對', Artisan::output());
+        $this->assertSame(['estimate', 6600], [$invoice->fresh()->Status, (int) $invoice->fresh()->TotalAmount]);
+    }
+
+    public function test_bill_correction_preview_refuses_an_estimate_bill(): void
+    {
+        [, $invoice] = $this->renewedDecember();
+
+        $this->withHeaders(['Authorization' => "Bearer {$this->token}", 'Accept' => 'application/json'])
+            ->postJson("/api/v1/invoices/{$invoice->id}/correction/preview", ['new_total' => 5000])
+            ->assertStatus(422)->assertJsonPath('code', 'estimate_bill');
+        $this->assertSame(['estimate', 6600], [$invoice->fresh()->Status, (int) $invoice->fresh()->TotalAmount]);
+    }
+
     /** @return array{0: StudentClass, 1: Invoice} the December course and its estimate bill (4 Fridays x 1,650) */
     private function renewedDecember(): array
     {
