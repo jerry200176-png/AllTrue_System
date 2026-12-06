@@ -300,7 +300,6 @@ class MonthlyCalendarMonthCollectionTest extends TestCase
         $this->assertSame('paid', $row['payment_status']);
     }
 
-    /** Codex round 6 on #4867: a month already on a shared bill is refused through the other member, not collected again. */
     /** #4874: B's August sits on A's shared bill, so B's next month to collect is September, not August forever. */
     public function test_a_month_on_another_courses_shared_bill_counts_as_billed(): void
     {
@@ -321,6 +320,7 @@ class MonthlyCalendarMonthCollectionTest extends TestCase
         $this->assertSame('2026-08', $billing->unbilledPeriodFor($b->fresh()));  // a void shared bill covers nothing
     }
 
+    /** Codex round 6 on #4867: a month already on a shared bill is refused through the other member, not collected again. */
     public function test_shared_bill_month_is_refused_through_the_other_member(): void
     {
         $lessons = ['2026-10-05' => 'attended', '2026-10-12' => 'attended'];
