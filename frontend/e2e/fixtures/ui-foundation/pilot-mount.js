@@ -154,7 +154,7 @@ createApp({
       return () => h(PageComponent, { branchId: 1 });
     }
     if (page === 'teacher') {
-      return () => h(PageComponent, {
+      return () => h('main', [h(PageComponent, {
         branchId: 1,
         userId: 9001,
         userRole: 'teacher',
@@ -163,7 +163,7 @@ createApp({
         onNavigate: (payload) => {
           window.__pilotLastNavigation = payload;
         },
-      });
+      })]);
     }
     if (page === 'teachers' && mode === 'switch-branch') {
       const branchId = ref(1);

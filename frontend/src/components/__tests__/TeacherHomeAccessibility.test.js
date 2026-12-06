@@ -27,7 +27,7 @@ describe('TeacherHome controls accessibility', () => {
     expect(source).toContain('title="上一週" aria-label="上一週"');
     expect(source).toContain('title="下一週" aria-label="下一週"');
     expect(source).toContain(':aria-label="reportButtonLabel(ev.id)"');
-    expect(source).toContain('type="button"\n                class="th-report-btn"');
+    expect(source).toMatch(/<Button\s+v-if="!ev\.isProjected"\s+type="button"\s+class="th-report-btn"/);
   });
 
   it('does not present an incomplete work queue as an all-clear state', () => {
