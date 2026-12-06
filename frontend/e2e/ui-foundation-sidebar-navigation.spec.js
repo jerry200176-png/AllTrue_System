@@ -889,3 +889,106 @@ test('keeps a single teacher draft at its selected campus when the directory swi
   await expect(campus).toHaveValue('2');
   await expect(editor.getByLabel('登入帳號', { exact: true })).toHaveValue('');
 });
+
+test.describe('catalog retries in the installed app', () => {
+  test.use({ isMobile: true, hasTouch: true });
+
+  for (const [width, height] of [[390, 844], [402, 874]]) {
+    test(`keeps classroom and subject errors with the action in portrait @${width}`, async ({ page }, info) => {
+      await page.setViewportSize({ width, height });
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await page.addInitScript(() => {
+        localStorage.setItem('alltrue_text_size', 'large');
+        sessionStorage.setItem('alltrue_brand_intro_seen_token', 'e2e-foundation-token');
+        Object.defineProperty(navigator, 'standalone', { value: true });
+      });
+      await mockDirectorNavigation(page);
+      let room = { id: 101, name: '合成第二教室', capacity: 12, memo: '靠窗', is_active: true };
+      let subjectDeleted = false;
+      const attempts = { save: 0, toggle: 0, roomDelete: 0, subjectDelete: 0 };
+      const saveError = '教室名稱已存在。請確認使用相同名稱的教室是否已經在目前分校建立，修改名稱後可再次儲存。';
+      const subjectError = '這個科目仍有課程使用。請先核對使用這個科目的課程，再回來確認刪除。';
+      await page.route('**/api/v1/rooms**', async route => {
+        const request = route.request();
+        if (request.method() === 'GET') return route.fulfill({ json: room ? [room] : [] });
+        if (request.method() === 'DELETE') {
+          if (++attempts.roomDelete === 1) return route.fulfill({ status: 503, json: {} });
+          room = null;
+          return route.fulfill({ status: 204 });
+        }
+        const change = request.postDataJSON();
+        if (Object.hasOwn(change, 'name')) {
+          if (++attempts.save === 1) return route.fulfill({ status: 422, json: { message: saveError } });
+        } else if (++attempts.toggle === 1) {
+          return route.fulfill({ status: 503, json: {} });
+        }
+        room = { ...room, ...change };
+        return route.fulfill({ json: room });
+      });
+      await page.route('**/api/v1/subjects**', route => {
+        if (route.request().method() === 'GET') {
+          return route.fulfill({ json: subjectDeleted ? [] : [{ id: 41, name: '合成科目', campus_id: 1 }] });
+        }
+        if (++attempts.subjectDelete === 1) return route.fulfill({ status: 409, json: { message: subjectError } });
+        subjectDeleted = true;
+        return route.fulfill({ status: 204 });
+      });
+      const noHorizontalOverflow = (locator) => locator.evaluate(node => node.scrollWidth <= node.clientWidth + 1);
+      await page.goto('/pilot-mount.html?page=app&app_page=classroom');
+      const roomList = page.getByRole('list', { name: '教室清單' });
+      const roomName = '合成第二教室';
+      await roomList.getByRole('button', { name: `編輯教室：${roomName}` }).tap();
+      const edit = page.getByRole('dialog', { name: '編輯教室' });
+      const roomMemo = edit.getByLabel('備註');
+      await roomMemo.fill('合成保留輸入');
+      const save = edit.getByRole('button', { name: '儲存', exact: true });
+      await save.tap();
+      await expect(edit.getByRole('alert')).toContainText(saveError);
+      await expect(edit.getByRole('alert')).toBeInViewport({ ratio: 1 });
+      await expect(save).toBeEnabled();
+      await expect(save).toBeInViewport({ ratio: 1 });
+      await expect(save).toHaveCSS('font-size', '19px');
+      await expect(roomMemo).toHaveValue('合成保留輸入');
+      expect(await noHorizontalOverflow(edit)).toBe(true);
+      expect((await new AxeBuilder({ page }).include('[role="dialog"]').analyze()).violations).toEqual([]);
+      await page.screenshot({ path: info.outputPath(`classroom-save-error-${width}.png`) });
+      await save.tap();
+      await expect(edit).toBeHidden();
+      await expect(roomList).toContainText('合成保留輸入');
+
+      const disable = roomList.getByRole('button', { name: `停用教室：${roomName}` });
+      await disable.tap();
+      await expect(roomList.getByRole('alert')).toContainText('更新失敗');
+      await expect(disable).toBeEnabled();
+      await disable.tap();
+      await expect(roomList.getByRole('alert')).toHaveCount(0);
+      await expect(roomList.getByRole('button', { name: `啟用教室：${roomName}` })).toBeVisible();
+
+      await roomList.getByRole('button', { name: `刪除教室：${roomName}` }).tap();
+      const confirm = page.getByRole('alertdialog', { name: '確認刪除' });
+      const remove = confirm.getByRole('button', { name: '刪除', exact: true });
+      await remove.tap();
+      await expect(confirm.getByRole('alert')).toContainText('刪除失敗');
+      await expect(confirm).toContainText(roomName);
+      await expect(remove).toBeInViewport({ ratio: 1 });
+      await remove.tap();
+      await expect(confirm).toBeHidden();
+      await expect(page.getByText('目前此分校尚無教室')).toBeVisible();
+
+      await page.getByRole('navigation', { name: '設定分頁' }).getByRole('button', { name: '科目', exact: true }).tap();
+      const subjectList = page.getByRole('list', { name: '科目清單' });
+      await subjectList.getByRole('button', { name: '刪除', exact: true }).tap();
+      await remove.tap();
+      await expect(confirm.getByRole('alert')).toContainText(subjectError);
+      await expect(confirm).toContainText('合成科目');
+      await expect(remove).toBeInViewport({ ratio: 1 });
+      expect(await noHorizontalOverflow(confirm)).toBe(true);
+      expect((await new AxeBuilder({ page }).include('[role="alertdialog"]').analyze()).violations).toEqual([]);
+      await page.screenshot({ path: info.outputPath(`subject-delete-error-${width}.png`) });
+      await remove.tap();
+      await expect(confirm).toBeHidden();
+      await expect(page.getByText('目前沒有科目資料')).toBeVisible();
+      expect(attempts).toEqual({ save: 2, toggle: 2, roomDelete: 2, subjectDelete: 2 });
+    });
+  }
+});
