@@ -4154,6 +4154,7 @@ class StudentClassController extends Controller
             if (!StudentClass::query()->whereKey($studentClass->getKey())->lockForUpdate()->first(['ID'])) {
                 return response()->json(['message' => '找不到此課程，可能已被刪除'], 404);
             }
+            $studentClass->refresh(); // #4939: a deadlock re-run must not reuse counters the rolled-back attempt changed in memory
             $authUser = request()->attributes->get('auth_user');
             $authUserId = is_object($authUser) ? (int) ($authUser->id ?? 0) : 0;
             $hasLearningRecordSessionDeducted = Schema::hasColumn('LearningRecord', 'SessionDeducted');
@@ -4384,7 +4385,7 @@ class StudentClassController extends Controller
                 'no_total_increase' => $movedFromDate !== null || !$isSessionMode,
                 'package_planning' => $conflict['_package_planning'] ?? null,
             ], 201);
-        });
+        }, DeadlockRetry::ATTEMPTS); // #4939: a deadlocked add-session re-runs instead of a 500
     }
 
     /**
