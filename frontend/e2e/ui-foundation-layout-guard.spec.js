@@ -984,6 +984,7 @@ const PAGES = [
       await page.getByRole('dialog', { name: '單堂檢視', exact: true }).getByRole('button', { name: /請假/ }).press('Enter');
       await expect(page.getByRole('dialog', { name: '請假登記' })).toBeVisible();
       await waitForDialogMotion(page);
+      await expect(page.getByTestId('calendar-course-preview')).toHaveCount(0);
     },
     extra: {
       run: () => {

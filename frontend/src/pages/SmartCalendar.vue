@@ -242,7 +242,7 @@
                   :key="course.id"
                   :course="course"
                   :date="selectedDateStr"
-                  :preview-disabled="showModal || !!draggingCourse || contextMenu.show"
+                  :preview-disabled="coursePreviewsBlocked"
                 >
                   <div
                     :class="['course-block', { 'course-block--focused': focusedCalendarCourseId === Number(course.id), 'course-block--split': getCoursesForTeacherAt(teacher.id, h).length > 1 }]"
@@ -328,7 +328,7 @@
                   :key="course.id"
                   :course="course"
                   :date="getDisplayDateFull(idx + 1)"
-                  :preview-disabled="showModal || !!draggingCourse || contextMenu.show"
+                  :preview-disabled="coursePreviewsBlocked"
                 >
                   <div
                     :class="['course-block', { 'course-block--focused': focusedCalendarCourseId === Number(course.id), 'course-block--split': getCoursesForWeekCell(idx + 1, h).length > 1 }]"
@@ -1161,6 +1161,12 @@ const {
   exceptions,
   getSubjectLabel,
 });
+
+const coursePreviewsBlocked = computed(() =>
+  showModal.value || showLeaveModal.value || showExtraModal.value || showRescheduleModal.value
+  || showSubstituteModal.value || showSubstituteV2Modal.value || showTeacherLeaveBatchModal.value
+  || historyOpen.value || Boolean(draggingCourse.value) || contextMenu.value.show,
+);
 
 async function submitReschedule() {
   const workflowStep = 'reschedule';

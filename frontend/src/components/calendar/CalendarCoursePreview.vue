@@ -1,5 +1,5 @@
 <script setup>
-import { computed } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { courseCardTypeLabel } from '@/lib/calendarFormat.js';
 import { getSubjectLabel } from '@/lib/constants';
@@ -8,6 +8,11 @@ const props = defineProps({
   course: { type: Object, required: true },
   date: { type: String, required: true },
   previewDisabled: { type: Boolean, default: false },
+});
+
+const previewOpen = ref(false);
+watch(() => props.previewDisabled, (disabled) => {
+  if (disabled) previewOpen.value = false;
 });
 
 const timeRange = computed(() => [props.course.start_time, props.course.end_time]
@@ -21,7 +26,7 @@ const courseDetails = computed(() => [
 
 <template>
   <TooltipProvider :delay-duration="650" :skip-delay-duration="0" ignore-non-keyboard-focus>
-    <Tooltip :disabled="previewDisabled">
+    <Tooltip :open="previewOpen" :disabled="previewDisabled" @update:open="previewOpen = $event && !previewDisabled">
       <TooltipTrigger as-child>
         <slot />
       </TooltipTrigger>
