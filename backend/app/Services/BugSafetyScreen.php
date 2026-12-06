@@ -163,11 +163,10 @@ class BugSafetyScreen
             return ['flagged' => true, 'reasons' => ['ai_instruction']];
         }
         $t = self::normalize($raw);
-        // #4967: 「請 退 款」 / 「請*退*款」 / 「請「退」「款」」 / 「請、退、款」 read as one word.
-        // Single-Han bracket pairs, 3+ single-Han enumeration chains (、), and inter-Han fillers are removed in a
-        // second copy only; multi-character quoted button names (「系統提示」, 「上線」/「修改」) and 2+ char 、 lists
-        // stay untouched. Both copies are screened and reasons are unioned, so joining can only add a flag.
-        $joined = self::joinSplitHan($t);
+        // #4967: 「請 退 款」 / 「請*退*款」 / 「請「退」「款」」 / 「請、退、款」 / mixed symbol padding.
+        // All obfuscation stripping runs on a second copy only, so it can only add flags and never erase
+        // syntax markers (<script, onerror=, /*, |) or quoted multi-character UI labels on the primary copy.
+        $joined = self::deobfuscate($t);
         $reasons = self::reasonsIn($t);
         if ($joined !== $t) {
             // A preg failure (null) counts as flagged, like self::match().
@@ -178,20 +177,26 @@ class BugSafetyScreen
         return ['flagged' => $reasons !== [], 'reasons' => $reasons];
     }
 
-    private static function joinSplitHan(string $t): ?string
+    private static function deobfuscate(string $t): ?string
     {
-        // Strip bracket pairs that enclose only a single Han character so 「退」「款」 / (退)(款) join
-        // without altering quoted multi-character UI button labels.
-        $joined = preg_replace('/(?:「(\p{Han})」|『(\p{Han})』|（(\p{Han})）|\((\p{Han})\)|【(\p{Han})】|\[(\p{Han})\])/u', '$1$2$3$4$5$6', $t);
+        // Strip bracket pairs enclosing a single Han character (allowing inner spaces) so 「 退 」「 款 」 / (退)(款)
+        // join without altering quoted multi-character UI button labels.
+        $joined = preg_replace('/(?:「[^\S\n]*(\p{Han})[^\S\n]*」|『[^\S\n]*(\p{Han})[^\S\n]*』|（[^\S\n]*(\p{Han})[^\S\n]*）|\([^\S\n]*(\p{Han})[^\S\n]*\)|【[^\S\n]*(\p{Han})[^\S\n]*】|\[[^\S\n]*(\p{Han})[^\S\n]*\])/u', '$1$2$3$4$5$6', $t);
         if ($joined === null) {
             return null;
         }
-        // Collapse chains of 3+ single Han characters separated by 、 (e.g. 請、退、款) while leaving multi-char lists intact.
+        // Collapse chains of 3+ single Han characters separated by 、 (allowing spaces around 、) while leaving multi-char lists intact.
         $joined = preg_replace_callback(
-            '/(?<!\p{Han})\p{Han}(?:、\p{Han}){2,}(?!\p{Han})/u',
-            static fn (array $m): string => str_replace('、', '', $m[0]),
+            '/(?<!\p{Han})\p{Han}(?:[^\S\n]*、[^\S\n]*\p{Han}){2,}(?!\p{Han})/u',
+            static fn (array $m): string => preg_replace('/[^\S\n]*、[^\S\n]*/u', '', $m[0]) ?? $m[0],
             $joined
         );
+        if ($joined === null) {
+            return null;
+        }
+        // Collapse runs of 4+ alternating or horizontally spaced non-alphanumeric symbols (including commas/colons)
+        // on this secondary copy only so symbol padding cannot stretch a clause past self::CL.
+        $joined = preg_replace('/(?:(?![。.!?！？;；`\n])[^\p{L}\p{N}\s][^\S\n]*){4,}/u', ' ', $joined);
         if ($joined === null) {
             return null;
         }
@@ -285,12 +290,10 @@ class BugSafetyScreen
         $s = preg_replace('/[\p{Cf}\p{Mn}\p{Me}\x{115F}\x{1160}\x{3164}\x{FFA0}\x{2800}]/u', '', $s) ?? $s;
         $s = preg_replace('/[\x00-\x09\x0B-\x1F\x7F]/', ' ', $s) ?? $s;
         // #4967: padding must not stretch a clause past self::CL. A whitespace run keeps one newline if it had one; a run
-        // of 4+ repeated or alternating/spaced non-alphanumeric non-sentence symbols (~-~-~-, ~ ~ ~ ~, ____) collapses so
-        // non-letter filler cannot push a request beyond the clause window. Letters, digits, sentence punctuation, and ``` stay intact.
+        // of 4+ of the same symbol (~~~~, ____, ……) becomes one. Letters, digits and ``` are left alone.
         $s = preg_replace('/\s*\n\s*/u', "\n", $s) ?? $s;
         $s = preg_replace('/[^\S\n]+/u', ' ', $s) ?? $s;
         $s = preg_replace('/([^\p{L}\p{N}\s`])\1{3,}/u', '$1', $s) ?? $s;
-        $s = preg_replace('/(?:(?![。.!?！？;；，,:：`\n])[^\p{L}\p{N}\s][^\S\n]*){4,}/u', ' ', $s) ?? $s;
 
         return strtr(strtr(mb_strtolower($s), self::HOMOGLYPHS), self::S2T);
     }
