@@ -163,18 +163,28 @@ class BugSafetyScreen
             return ['flagged' => true, 'reasons' => ['ai_instruction']];
         }
         $t = self::normalize($raw);
-        // #4967: 「請 退 款」 / 「請*退*款」 / 「請「退」「款」」 / 「請、退、款」 / mixed symbol padding.
-        // All obfuscation stripping runs on a second copy only, so it can only add flags and never erase
-        // syntax markers (<script, onerror=, /*, |) or quoted multi-character UI labels on the primary copy.
-        $joined = self::deobfuscate($t);
+        // #4967: screen the primary copy, the Han-filler-joined copy (preserving #5881 behavior even when
+        // bracketed symptom words appear), and the fuller deobfuscated copy, unioning all reasons so each
+        // pass is strictly additive and can never erase an existing flag.
+        $hanJoined = self::joinHanFillers($t);
+        $deobfuscated = self::deobfuscate($t);
         $reasons = self::reasonsIn($t);
-        if ($joined !== $t) {
-            // A preg failure (null) counts as flagged, like self::match().
-            $reasons = $joined === null ? ['ai_instruction'] : array_merge($reasons, self::reasonsIn($joined));
+        foreach ([$hanJoined, $deobfuscated] as $variant) {
+            if ($variant === null) {
+                // A preg failure (null) counts as flagged, like self::match().
+                $reasons[] = 'ai_instruction';
+            } elseif ($variant !== $t) {
+                $reasons = array_merge($reasons, self::reasonsIn($variant));
+            }
         }
         $reasons = array_values(array_intersect(self::CODES, $reasons));
 
         return ['flagged' => $reasons !== [], 'reasons' => $reasons];
+    }
+
+    private static function joinHanFillers(string $t): ?string
+    {
+        return preg_replace('/(?<=\p{Han})(?:(?![。.!?！？;；，,:：`\n、「」『』（）()])[\p{P}\p{S}\p{Zs}])+(?=\p{Han})/u', '', $t);
     }
 
     private static function deobfuscate(string $t): ?string
@@ -201,7 +211,7 @@ class BugSafetyScreen
             return null;
         }
 
-        return preg_replace('/(?<=\p{Han})(?:(?![。.!?！？;；，,:：`\n、「」『』（）()])[\p{P}\p{S}\p{Zs}])+(?=\p{Han})/u', '', $joined);
+        return self::joinHanFillers($joined);
     }
 
     /** @return list<string> codes found in one normalized text */
