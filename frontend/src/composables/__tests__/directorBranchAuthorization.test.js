@@ -81,13 +81,14 @@ describe.each(['tuition', 'rooms'])('director %s branch readiness', (page) => {
   });
 });
 
-it('wires the gate to the real dashboard and classroom mounts', () => {
+it('wires the gate to the real dashboard, classroom and subject mounts', () => {
   const appPath = existsSync(`${process.cwd()}/src/App.vue`)
     ? `${process.cwd()}/src/App.vue`
     : `${process.cwd()}/frontend/src/App.vue`;
   const app = readFileSync(appPath, 'utf8');
   expect(app).toMatch(/<DirectorDashboard v-if="[^"]*directorBranchReady[^"]*active === 'director'/);
-  expect(app).toMatch(/<ClassroomManagement v-if="[^"]*directorBranchReady[^"]*active === 'classroom'/);
+  expect(app).toMatch(/<main v-if="!isPasswordChangeLocked && directorBranchReady && active === 'classroom'">\s*<ClassroomManagement :branch-id="currentBranch"\s*\/>\s*<\/main>/);
+  expect(app).toMatch(/<main v-if="!isPasswordChangeLocked && directorBranchReady && active === 'subject-settings'">\s*<SubjectSettingsPage :branch-id="currentBranch" :user-role="role"\s*\/>\s*<\/main>/);
   expect(app).toContain('directorBranchAuthorization.load(contextKey, () => loadBranchesForDirector(s.access_token)');
 });
 
