@@ -107,6 +107,28 @@ class LearningRecordReviewerFromLoginTest extends TestCase
         }
     }
 
+    public function test_batch_approve_refuses_a_record_reviewed_since_the_selection(): void
+    {
+        // #4939: another reviewer approves the record after this batch read it but before the batch takes its lock.
+        $record = $this->record('pending');
+        $flipped = false;
+        DB::listen(function ($query) use ($record, &$flipped) {
+            if (!$flipped && str_contains(strtolower($query->sql), 'from `learningrecord`') && in_array('pending', $query->bindings, true)) {
+                $flipped = true;
+                DB::table('LearningRecord')->where('id', $record->id)->update(['Status' => 'approved', 'ApprovedBy' => $this->colleagueId]);
+            }
+        });
+
+        $this->api($this->directorToken)
+            ->postJson('/api/v1/learning-records/batch-approve', ['ids' => [$record->id], 'branch_id' => 1])
+            ->assertStatus(422)->assertJsonPath('approved', 0);
+
+        $this->assertTrue($flipped);
+        $this->assertSame($this->colleagueId, (int) $record->fresh()->ApprovedBy, 'the earlier approval stands');
+        $this->assertSame(0, (int) User::whereKey($this->teacherId)->value('TeachingSessionCount'), 'no second teaching count');
+        $this->assertNull($this->approvalSignIn($record), 'no second approval sign-in');
+    }
+
     public function test_reject_and_request_changes_record_the_logged_in_director(): void
     {
         $single = ['reject' => $this->record('pending'), 'request-changes' => $this->record('pending', '2026-04-11')];
