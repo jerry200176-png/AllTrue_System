@@ -27,7 +27,11 @@ final class CollectionTarget
      */
     public static function gate(?StudentClass $sc, ?int $invoiceId = null, mixed $paymentDate = null): ?JsonResponse
     {
-        return self::courseGate($sc) ?? ($sc ? self::sharedBillRefusal($sc, $invoiceId, $paymentDate) : null);
+        // Founder 2026-12-06: an estimate bill takes no money, by confirm or by a receipt move.
+        $estimate = $invoiceId !== null && Invoice::query()->whereKey($invoiceId)->where('Status', Invoice::STATUS_ESTIMATE)->exists()
+            ? response()->json(['message' => Invoice::ESTIMATE_REFUSAL, 'code' => 'estimate_bill_not_collectible'], 422) : null;
+
+        return self::courseGate($sc) ?? $estimate ?? ($sc ? self::sharedBillRefusal($sc, $invoiceId, $paymentDate) : null);
     }
 
     /** The course half of {@see gate()} (waived / refunded, then tutoring / zero-fee), for callers that batch the shared-month half. */

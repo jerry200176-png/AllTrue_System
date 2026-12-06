@@ -255,6 +255,9 @@ final class BillCorrection
         if ((string) $bill->Status === 'void') {
             return $this->refuse('invoice_void', '這張帳單已作廢，不能更正。');
         }
+        if ((string) $bill->Status === \App\Models\Invoice::STATUS_ESTIMATE) { // Founder 2026-12-06: correcting would turn an estimate into a collectible bill
+            return $this->refuse('estimate_bill', '這是預估學費帳單，月底結算成正式繳費單後才能更正。');
+        }
         if ($reports->contains(fn ($r) => $r->status === 'pending')) {
             return $this->refuse('pending_report', '這門課還有待確認的繳費回報，請先確認或退回再更正。');
         }

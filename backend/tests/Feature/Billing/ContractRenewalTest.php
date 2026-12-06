@@ -153,7 +153,7 @@ class ContractRenewalTest extends TestCase
         $this->assertSame('renew_monthly', $r['body']['mode']);
         $this->assertTrue($r['body']['source_closed']);
         $this->assertSame('2032-05-01', $r['body']['new_course']['start_date']);
-        $this->assertSame('unpaid', $r['body']['invoice']['status']);
+        $this->assertSame('estimate', $r['body']['invoice']['status']);
         $source->refresh();
         $this->assertSame(1, (int) $source->Stop);
         $this->assertStringStartsWith('settled', (string) $source->closed_reason);

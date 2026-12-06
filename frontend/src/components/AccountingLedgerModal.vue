@@ -1571,6 +1571,7 @@ const invoiceStatusClass = (status) => labelMap({
   unpaid: 'chip--danger',
   partial: 'chip--warning',
   void: 'chip--muted',
+  estimate: 'chip--muted',
 }, status);
 const reportStatusClass = (status) => labelMap({
   confirmed: 'chip--success',

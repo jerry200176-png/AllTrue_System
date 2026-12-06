@@ -33,6 +33,8 @@ class Kernel extends ConsoleKernel
             });
 
         $this->scheduleObservedCommand($schedule, 'teacher-signin-close-orphans');
+        // Founder 2026-12-06: monthly 預估 bills whose month has ended become the formal bill (before the 02:00 reconcile reads them).
+        $this->scheduleObservedCommand($schedule, 'monthly-estimate-finalize');
         $this->scheduleObservedCommand($schedule, 'reconcile-nightly');
         $this->scheduleObservedCommand($schedule, 'student-signin-close-orphans');
         $this->scheduleObservedCommand($schedule, 'rfid-prune-pending');

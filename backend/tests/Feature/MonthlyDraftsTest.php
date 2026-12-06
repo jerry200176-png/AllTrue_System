@@ -70,7 +70,7 @@ class MonthlyDraftsTest extends TestCase
             ->assertCreated()->json('new_course.id');
         $invoice = Invoice::where('StudentClassID', $new)->firstOrFail();
         $this->assertSame($row['amount'], (int) $invoice->TotalAmount);
-        $this->assertSame($row['due_date'], substr((string) $invoice->DueDate, 0, 10));
+        $this->assertNull($invoice->DueDate); // 預估 bill: due date comes with the formal bill
         $this->assertSame($row['period_sessions'], (int) StudentClass::findOrFail($new)->SessionCount);
 
         // Renewal now exists -> no longer proposed.

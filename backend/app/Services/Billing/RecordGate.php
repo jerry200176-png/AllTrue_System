@@ -104,6 +104,12 @@ final class RecordGate
     /** @param  Collection<int, Invoice>|null  $own  this course's non-void bills, when already loaded */
     public function noBillRefusal(StudentClass $course, int $coursePaid, ?Collection $own = null): ?JsonResponse
     {
+        // Founder 2026-12-06: a month that already has an estimate bill is not "unbilled": no second bill is opened for it.
+        $hasEstimate = $own !== null ? $own->contains(fn (Invoice $i) => $i->isEstimate())
+            : Invoice::where('StudentClassID', $course->ID)->where('Status', Invoice::STATUS_ESTIMATE)->exists();
+        if ($hasEstimate) {
+            return $this->duplicateCoursePaymentResponse('estimate', $course, $own);
+        }
         $hasPaidInvoice = $own !== null ? $own->contains(fn (Invoice $i) => (string) $i->Status === 'paid')
             : Invoice::where('StudentClassID', $course->ID)->where('Status', 'paid')->exists();
         // #5703: with no open bill, a month that already has one gets no second bill, whatever the stored paid marks say.
@@ -146,6 +152,7 @@ final class RecordGate
             $status === null => 'unknown',
             $status === 'paid' => 'paid',
             $status === 'free' => 'free',
+            $status === 'estimate' => 'estimate',
             default => null,
         };
     }
@@ -194,7 +201,7 @@ final class RecordGate
     public function pickOpenInvoice(int $studentClassId, ?StudentClass $sc, bool $lock = false): ?Invoice
     {
         $query = Invoice::where('StudentClassID', $studentClassId)
-            ->where(fn ($q) => $q->whereNull('Status')->orWhere('Status', '!=', 'void'))->orderBy('id');
+            ->where(fn ($q) => $q->whereNull('Status')->orWhereNotIn('Status', ['void', Invoice::STATUS_ESTIMATE]))->orderBy('id'); // an estimate bill is never collected against
         $live = app(BillingPayableResolver::class)->collectionOrder(($lock ? $query->lockForUpdate() : $query)->get(), $sc);
 
         return $live->first(fn (Invoice $i) => !CollectionTarget::packagePaidHold((int) $i->StudentClassID, (string) $i->Status)
@@ -241,13 +248,14 @@ final class RecordGate
         }
         // Same code and status for every reason; only the sentence differs so the director knows what to do next.
         return response()->json([
+            'code'    => $reason === 'estimate' ? 'estimate_bill_not_collectible' : 'course_already_paid',
             'message' => match ($reason) {
                 'free' => '這門課是免費課程（輔導、試上或 0 元），不需要收款。',
+                'estimate' => Invoice::ESTIMATE_REFUSAL,
                 'paid' => '這門課的款項已收齊，不需要再登記；若收錯了，請先作廢原收款再重新登記。',
                 // Any other/unknown reason is the safe sentence, never "已收齊".
                 default => '暫時無法確認這門課的繳費狀態，沒有登記任何款項。請稍後再試；一直失敗請回報。',
             },
-            'code'    => 'course_already_paid',
         ], 422);
     }
 }

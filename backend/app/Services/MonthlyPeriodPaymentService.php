@@ -125,7 +125,9 @@ final class MonthlyPeriodPaymentService
                     === $amount['stored_total_amount'];
             $existing['amount_deferred'] = ($existing['amount_deferred'] ?? false) || $deferrable;
             $existing['amount_undeferrable'] = ($existing['amount_undeferrable'] ?? false) || ($amount['amount_discrepancy'] && !$deferrable);
-            $existing['charge'] += $amount['total_amount'];
+            // Founder 2026-12-06: an estimate bill covers its month but is not money owed (charge stays 0 until it is finalized).
+            $existing['charge'] += $amount['is_estimate'] ? 0 : $amount['total_amount'];
+            $existing['estimate'] = ($existing['estimate'] ?? false) || $amount['is_estimate'];
             $existing['paid_amount'] += $paid;
             $existing['invoice_ids'][] = (int) $invoice->id;
             $periods[$period] = $existing;
@@ -181,7 +183,8 @@ final class MonthlyPeriodPaymentService
         foreach ($periods as &$period) {
             $period['amount_discrepancy'] ??= false;
             $period['payment_status'] = $period['source'] === 'unattributed' ? 'unknown'
-                : ($period['paid_amount'] >= $period['charge'] ? 'paid' : ($period['paid_amount'] > 0 ? 'partial' : 'unpaid'));
+                : (($period['estimate'] ?? false) && $period['charge'] === 0 ? 'estimate'
+                : ($period['paid_amount'] >= $period['charge'] ? 'paid' : ($period['paid_amount'] > 0 ? 'partial' : 'unpaid')));
             $period['outstanding_amount'] = $period['charge'] === null ? null : max(0, $period['charge'] - $period['paid_amount']);
         }
         unset($period);
