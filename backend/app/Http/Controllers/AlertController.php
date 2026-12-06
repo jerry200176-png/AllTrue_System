@@ -361,13 +361,23 @@ class AlertController extends Controller
             }
             $anchorId = (int) $anchor->ID;
             $charge = $this->packageCountModeCharge($pkg);
-            $invoiceAgg = $invoiceAggMap[$anchorId] ?? null;
-            $payable = $payableMap[$anchorId] ?? $this->payableResolver->unbilled();
-            $paidAmount = $invoiceAgg ? (int) $invoiceAgg['paid_amount'] : 0;
-            $isPaid = $this->isFullyPaid((bool) $pkg->paid, $paidAmount, $charge);
-
             $pkgMembers = $countPkgMembersByPkgId->get($anchor->PackageID, collect());
             $pkgMemberIds = $pkgMembers->pluck('ID')->map(fn ($id) => (int) $id)->all();
+            // #4011 (Founder 2026-12-06): a shared package's money and receipt come from every member's current bill, anchor first.
+            $ledgerIds = array_values(array_unique(array_merge([$anchorId], $pkgMemberIds)));
+            $paidAmount = (int) collect($ledgerIds)->sum(fn ($id) => (int) ($invoiceAggMap[$id]['paid_amount'] ?? 0));
+            $payable = $payableMap[$anchorId] ?? $this->payableResolver->unbilled();
+            if ((int) ($payable['payable_outstanding'] ?? 0) <= 0) {
+                // the bill still owing money, so 收據 / 登記收款 stays reachable from the row
+                foreach ($ledgerIds as $id) {
+                    if ((int) ($payableMap[$id]['payable_outstanding'] ?? 0) > 0) {
+                        $payable = $payableMap[$id];
+                        break;
+                    }
+                }
+            }
+            $isPaid = $this->isFullyPaid((bool) $pkg->paid, $paidAmount, $charge);
+            $invoiceOutstanding = collect($ledgerIds)->map(fn ($id) => $this->courseOutstanding($courseStatuses[$id] ?? null))->filter(fn ($o) => $o !== null);
             $pendingReportId = null;
             foreach ($pkgMemberIds as $mid) {
                 if (isset($pendingReportMap[$mid])) {
@@ -409,7 +419,7 @@ class AlertController extends Controller
                 'billing_period_end' => $payable['payable_period_end'] ?? null,
                 'paid_amount'        => $paidAmount,
                 // F7 S3b: one outstanding answer = the resolver's course-level value; no invoice => estimate.
-                'outstanding'        => $this->courseOutstanding($courseStatuses[$anchorId] ?? null) ?? ($isPaid ? 0 : max(0, $charge - $paidAmount)),
+                'outstanding'        => ($invoiceOutstanding->isNotEmpty() ? (int) $invoiceOutstanding->sum() : null) ?? ($isPaid ? 0 : max(0, $charge - $paidAmount)),
                 'payment_status'     => $this->computePackageCountPaymentStatus($pkg, $paidAmount, $charge, $pendingReportId !== null),
                 'latest_payment_report_id' => $pendingReportId,
                 'has_newer_course'         => false,
@@ -591,15 +601,18 @@ class AlertController extends Controller
         $rows = $rows->merge($countPkgAlerts)->merge($monthlyPkgAlerts)->values();
 
         // #3942: the 收據 entry opens a confirmed report. A confirmed partial payment keeps the bill `partial` but already has
-        // a receipt, so the row carries the confirmed report of ITS CURRENT BILL, never an older term's receipt. A package row
-        // reads its anchor's bill, the same bill its amounts come from (member-wide package money + receipts: follow-up).
+        // a receipt, so the row carries the confirmed report of ITS CURRENT BILL, never an older term's receipt.
         // A report filed without InvoiceID but linked to a Payment on the bill (receipt_without_invoice) counts for that bill.
         $billOf = DB::raw('COALESCE(pr.InvoiceID, p.InvoiceID)');
+        // #4011: a package row looks for the newest confirmed report across every member's current bill.
+        $billsOfRow = fn (array $row) => isset($row['package_id'])
+            ? collect($row['member_class_ids'] ?? [])->map(fn ($id) => $payableMap[(int) $id]['payable_invoice_id'] ?? null)->push($row['payable_invoice_id'] ?? null)->filter()->unique()->values()->all()
+            : array_filter([$row['payable_invoice_id'] ?? null]);
         $receiptByInvoice = DB::table('payment_reports as pr')->leftJoin('Payment as p', 'p.id', '=', 'pr.payment_id')->where('pr.status', 'confirmed')
-            ->whereIn($billOf, $rows->pluck('payable_invoice_id')->filter()->all())
+            ->whereIn($billOf, $rows->flatMap($billsOfRow)->unique()->values()->all())
             ->groupBy($billOf)->selectRaw('COALESCE(pr.InvoiceID, p.InvoiceID) AS bill_id, MAX(pr.id) AS report_id')->pluck('report_id', 'bill_id');
-        $rows = $rows->map(function ($row) use ($receiptByInvoice) {
-            $reportId = $receiptByInvoice[$row['payable_invoice_id'] ?? 0] ?? null;
+        $rows = $rows->map(function ($row) use ($receiptByInvoice, $billsOfRow) {
+            $reportId = collect($billsOfRow($row))->map(fn ($id) => $receiptByInvoice[$id] ?? null)->filter()->max();
 
             return $row + ['has_confirmed_receipt' => $reportId !== null, 'receipt_report_id' => $reportId !== null ? (int) $reportId : null];
         })->values();

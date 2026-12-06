@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-12-06-4011-package-row-member-bills
+    published_at: "2026-12-06"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 共用方案那一列，金額和收據會看方案內所有課程的帳單
+    summary: 帳單開在方案裡另一門課時，這一列也會顯示正確的已收、未收，收據按鈕也點得到。
+    items:
+      - category: fixed
+        text: 學費提醒裡的共用方案（堂數制），已收、未收和狀態會合計方案內每一門課的帳單；收據取最新一張已確認的回報。以前只看主課程，款項收在另一門課時會顯示成全額未繳。
+    source_refs:
+      - "changelog:2026-12-06:4011-package-row-member-bills"
