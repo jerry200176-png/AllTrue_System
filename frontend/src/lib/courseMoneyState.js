@@ -373,7 +373,7 @@ export const invoiceCoversCourse = (invoice, courseId) => {
 
 const BILLING_PERIOD_PATTERN = /^\d{4}-(0[1-9]|1[0-2])$/;
 
-export function sharedMonthlyBillingLead(row, rows, ledgerInvoices) {
+export function sharedMonthlyBillForRow(row, rows, ledgerInvoices) {
   const course = row.course;
   const courseId = Number(course?.id);
   const period = course?.monthly_payment?.billing_period;
@@ -398,8 +398,10 @@ export function sharedMonthlyBillingLead(row, rows, ledgerInvoices) {
     && invoiceCoversCourse(invoice, courseId));
   if (shared.length !== 1) return null;
 
-  return rows.find(({ course: lead }) => Number(lead?.id) === Number(shared[0].student_class_id)
-    && lead.class_type !== 'tutoring')?.course ?? null;
+  const [invoice] = shared;
+  const leadCourse = rows.find(({ course: lead }) => Number(lead?.id) === Number(invoice.student_class_id)
+    && lead.class_type !== 'tutoring')?.course;
+  return leadCourse ? { leadCourse, isEstimate: invoice.status === 'estimate' } : null;
 }
 
 /**

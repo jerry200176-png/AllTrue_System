@@ -9,6 +9,6 @@ updates:
     summary: 學生帳務會標出已併入同一期共用帳單的課程。
     items:
       - category: fixed
-        text: 已併入的課程會指向處理繳費單與收款的課程列，避免重複登記。
+        text: 共用正式帳單會指向處理繳費單與收款的課程列。共用預估學費可從帳務查看。
     source_refs:
       - "changelog:2026-12-06:645-shared-monthly-course-row"

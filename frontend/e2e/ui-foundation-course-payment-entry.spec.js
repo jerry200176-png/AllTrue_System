@@ -711,19 +711,23 @@ for (const [width, height] of [[390, 844], [402, 874], [1280, 900]]) {
       StartDate: '2026-11-01', EndDate: '2026-11-30',
       monthly_payment: { billing_period: '2026-11', payment_status: 'unpaid' },
     });
-    const data = [monthly(7101, '數學', 4800), monthly(7102, '英文', 0), monthly(7103, '國文', 0)];
+    const data = [monthly(7101, '數學', 4800), monthly(7102, '英文', 0), monthly(7103, '國文', 0),
+      monthly(7104, '自然', 0), monthly(7105, '美術', 0)];
     const invoice = { id: 8001, student_class_id: 7101, billing_period: '2026-11', status: 'unpaid',
       total_amount: 4800, outstanding_amount: 4800, covered_student_class_ids: [7101, 7102] };
     const previousInvoice = { id: 8002, student_class_id: 7102, billing_period: '2026-10', status: 'paid',
       total_amount: 1800, paid_amount: 1800, outstanding_amount: '0.00' };
+    const estimate = { id: 8003, student_class_id: 7104, billing_period: '2026-11', status: 'estimate',
+      total_amount: 3200, outstanding_amount: 0, covered_student_class_ids: [7104, 7105] };
     await page.route('**/api/v1/**', route => {
       const { pathname } = new URL(route.request().url());
       if (route.request().method() !== 'GET') return route.fallback();
       if (pathname === '/api/v1/student-classes') return route.fulfill({ json: { data, total: data.length, current_page: 1, last_page: 1 } });
-      if (pathname === '/api/v1/accounting/ledger') return route.fulfill({ json: { invoices: [invoice] } });
+      if (pathname === '/api/v1/accounting/ledger') return route.fulfill({ json: { invoices: [invoice, estimate] } });
       if (pathname.endsWith('/invoices')) {
         if (pathname.includes('/7101/')) return route.fulfill({ json: { invoices: [invoice] } });
         if (pathname.includes('/7102/')) return route.fulfill({ json: { invoices: [previousInvoice] } });
+        if (pathname.includes('/7104/')) return route.fulfill({ json: { invoices: [estimate] } });
         return route.fulfill({ json: { invoices: [] } });
       }
       return route.fallback();
@@ -731,11 +735,21 @@ for (const [width, height] of [[390, 844], [402, 874], [1280, 900]]) {
     await page.goto('/app-pilot-mount.html?app_page=course-mgmt&branch_id=1');
     await page.getByRole('tab', { name: '帳務資料', exact: true }).first().click();
     const rows = page.locator('.student-billing-table tbody tr');
-    await expect(rows).toHaveCount(3);
+    await expect(rows).toHaveCount(5);
     const rowFor = (code) => rows.filter({ has: page.getByText(`課程 ${code}`, { exact: true }) });
     const anchor = rowFor('007101');
     const covered = rowFor('007102');
     const separate = rowFor('007103');
+    const estimateAnchor = rowFor('007104');
+    const estimateCovered = rowFor('007105');
+    await expect(estimateAnchor.getByTestId('billing-amount')).toHaveText('預估學費 $3,200');
+    await expect(estimateCovered.getByTestId('billing-amount')).toHaveText('已併入共用預估學費');
+    await expect(estimateCovered.getByTestId('billing-package-follower')).toContainText('查看預估學費');
+    for (const estimateRow of [estimateAnchor, estimateCovered]) {
+      await expect(estimateRow.getByRole('button', { name: '登記收款', exact: true })).toHaveCount(0);
+      await expect(estimateRow.getByTestId('billing-payment-slip-action')).toHaveCount(0);
+      await expect(estimateRow.locator('.action-menu-trigger')).toHaveCount(0);
+    }
     await expect(anchor.getByTestId('billing-amount')).toHaveText('應繳 $4,800');
     await expect(covered.getByTestId('billing-amount')).toHaveText('已併入共用帳單');
     await expect(covered.getByTestId('billing-package-follower')).toContainText('數學');
@@ -753,7 +767,7 @@ for (const [width, height] of [[390, 844], [402, 874], [1280, 900]]) {
       expect(target.height).toBeGreaterThanOrEqual(44);
     }
     expect(await rows.evaluateAll((elements) => elements.map((element) => element.scrollWidth - element.clientWidth)))
-      .toEqual([0, 0, 0]);
+      .toEqual([0, 0, 0, 0, 0]);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
     expect(writes).toEqual([]);
   });

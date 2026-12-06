@@ -728,10 +728,11 @@
                 <tr v-for="row in (studentBillingState[group.key]?.rows || [])" :key="row.course.id"             :class="['tw:hover:bg-muted/60', dataTable.stackRow]">
                   <td :class="[dataTable.cell, dataTable.stackCell, 'tw:min-w-[8em] tw:pl-5']">
                     <span class="tw:block tw:font-semibold">{{ getSubjectLabel(row.course.subject) }}</span>
-                    <span v-if="row.sharedMonthlyLead" data-testid="billing-amount" :class="dataTable.amountEstimate">已併入共用帳單</span>
+                    <span v-if="row.sharedMonthlyBill" data-testid="billing-amount" :class="dataTable.amountEstimate">{{ row.sharedMonthlyBill.isEstimate ? '已併入共用預估學費' : '已併入共用帳單' }}</span>
+                    <span v-else-if="isEstimateBillingRow(row)" data-testid="billing-amount" :class="dataTable.amountEstimate">預估學費<template v-if="currentInvoiceForBillingRow(row)"> ${{ formatMoney(currentInvoiceForBillingRow(row).total_amount ?? 0) }}</template></span>
                     <span v-else-if="currentInvoiceForBillingRow(row)" data-testid="billing-amount" :class="dataTable.amount">應繳 ${{ formatMoney(currentInvoiceForBillingRow(row).total_amount ?? 0) }}</span>
                     <span v-else data-testid="billing-amount" :class="dataTable.amountPending">應繳：待開單</span>
-                    <span v-if="!row.sharedMonthlyLead && !currentInvoiceForBillingRow(row) && (row.course.Charge ?? row.course.charge) != null" data-testid="billing-amount" :class="dataTable.amountEstimate">估算 ${{ formatMoney(row.course.Charge ?? row.course.charge) }}</span>
+                    <span v-if="!row.sharedMonthlyBill && !currentInvoiceForBillingRow(row) && (row.course.Charge ?? row.course.charge) != null" data-testid="billing-amount" :class="dataTable.amountEstimate">估算 ${{ formatMoney(row.course.Charge ?? row.course.charge) }}</span>
                   </td>
                   <td :class="[dataTable.cell, dataTable.stackCell, dataTable.stackWide]" data-testid="billing-contract-period">
                     <span :class="dataTable.stackLabel">合約／期間</span>
@@ -739,7 +740,8 @@
                     <div data-testid="billing-contract-period-range" :class="[dataTable.sub, 'tw:tabular-nums']"><template v-for="(part, pi) in billingPeriodParts(row.course)" :key="pi"><template v-if="pi"> ~ </template><span :class="dataTable.fact">{{ part }}</span></template></div>
                   </td>
                   <td :class="[dataTable.cell, dataTable.stackCell, dataTable.stackBeside]">
-                    <StatusBadge v-if="row.sharedMonthlyLead" tone="neutral">依共用帳單</StatusBadge>
+                    <StatusBadge v-if="isEstimateBillingRow(row)" tone="neutral">預估學費</StatusBadge>
+                    <StatusBadge v-else-if="row.sharedMonthlyBill" tone="neutral">依共用帳單</StatusBadge>
                     <StatusBadge
                       v-else
                       :tone="paymentStatusTone(row.course)"
@@ -766,7 +768,7 @@
                   <td :class="[dataTable.cell, dataTable.stackCell, dataTable.stackWide, 'tw:pr-5']">
                     <div class="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
                       <button
-                        v-if="isPaymentNoticeAvailable(row.course) && !billingLeadCourse(row, group)"
+                        v-if="showsBillingRowPaymentNotice(row, group)"
                         :class="[rowAction.secondary, 'btn-payment-slip', 'tw:max-lg:hidden']"
                         data-testid="billing-payment-slip-action"
                         type="button"
@@ -775,9 +777,9 @@
                       >繳費單</button>
                       <button :class="[rowAction.secondary, 'btn-invoices', 'tw:max-lg:hidden']" type="button" title="在這裡打開學生帳務" @click="openTuitionLedger(row.course)">在這裡看帳務</button>
                       <span v-if="billingLeadCourse(row, group)" :class="[dataTable.sub, 'tw:max-w-[22rem] tw:max-lg:order-last tw:max-lg:max-w-none tw:max-lg:basis-full']" data-testid="billing-package-follower">
-                        <template v-if="!row.sharedMonthlyLead">共用方案是一筆款項，</template>請在「{{ getSubjectLabel(billingLeadCourse(row, group).subject) }}」那列處理繳費單與繳費回報
+                        <template v-if="!row.sharedMonthlyBill">共用方案是一筆款項，</template>請在「{{ getSubjectLabel(billingLeadCourse(row, group).subject) }}」那列<template v-if="row.sharedMonthlyBill?.isEstimate">的帳務查看預估學費</template><template v-else>處理繳費單與繳費回報</template>
                       </span>
-                      <button v-else-if="showsBillingRowNextAction(row.course)" :class="[rowAction.primary, 'tw:max-lg:hidden']" type="button" @click="onPaymentNextAction(row.course)">{{ paymentNextActionLabel(row.course) }}</button>
+                      <button v-else-if="billingPrimaryIsNext(row, group)" :class="[rowAction.primary, 'tw:max-lg:hidden']" type="button" @click="onPaymentNextAction(row.course)">{{ paymentNextActionLabel(row.course) }}</button>
                       <!-- Under 1024px (PAGE_TEMPLATE §5 rule 9): one primary action, the rest in the 更多 menu. Same breakpoint as the stacked row (CSS only). -->
                       <button
                         v-if="billingPrimaryIsNext(row, group)"
@@ -1576,7 +1578,7 @@ import { useMonthlyCorrectionPreview } from '../composables/course-management/us
 import { loadNextMonthlyContract } from '../lib/nextMonthlyContract.js';
 import {
   REPORT_STATUS_LABELS, closedReason as effectiveClosedReason, classificationUnknown, isClosedReason, courseHistoryReason, isActiveCourse, isCourseManagementHistory, isLowRemaining, isMonthlyPaymentType, isPackageMember, TUITION_STATUS_CONFIG, ENDED_PENDING_LABEL, ENDED_REVIEW_LABEL, reviewReasonText, WAIVED_LABEL, coursePaymentBadge, coursePaymentStatusTone, shortPaymentLabel, isLegacyPaidFlagOnly, LEGACY_FLAG_ACTION_HELP,
-  ownRemainingSessions, poolTotalSessions, poolUsedSessions, closedPaymentState, PAYMENT_STATUS_LOADING_LABEL, sharedMonthlyBillingLead, sharedPackageBillingLead,
+  ownRemainingSessions, poolTotalSessions, poolUsedSessions, closedPaymentState, PAYMENT_STATUS_LOADING_LABEL, sharedMonthlyBillForRow, sharedPackageBillingLead,
 } from '../lib/courseMoneyState.js';
 import { nextManualSessionDate } from '../lib/manualSessionDate.js';
 import {
@@ -4690,10 +4692,11 @@ const BILLING_STATE = 'tw:px-5 tw:py-4 tw:text-tpl-body';
 // Under 1024px the table is a list of stacked cards (CSS `max-lg`, see dataTable.stack*): one primary action stays visible, the rest sit in the 更多 menu.
 // The period `start ~ end` breaks between its two dates, never inside one (each date is one non-breaking fact).
 const billingPeriodParts = (course) => String(formatCoursePeriod(course.first_class_date || course.StartDate, course.end_date || course.EndDate)).split(' ~ ');
-const billingPrimaryIsNext = (row, group) => !billingLeadCourse(row, group) && showsBillingRowNextAction(row.course);
+const billingPrimaryIsNext = (row, group) => !isEstimateBillingRow(row) && !billingLeadCourse(row, group) && showsBillingRowNextAction(row.course);
+const showsBillingRowPaymentNotice = (row, group) => !isEstimateBillingRow(row) && !billingLeadCourse(row, group) && isPaymentNoticeAvailable(row.course);
 const billingMenuGroups = (row, group) => {
   const items = [];
-  if (isPaymentNoticeAvailable(row.course) && !billingLeadCourse(row, group)) items.push({ id: 'payment-slip', label: '繳費單' });
+  if (showsBillingRowPaymentNotice(row, group)) items.push({ id: 'payment-slip', label: '繳費單' });
   if (billingPrimaryIsNext(row, group)) items.push({ id: 'ledger', label: '在這裡看帳務' });
   return items.length ? [{ id: 'billing', items }] : [];
 };
@@ -4708,6 +4711,11 @@ const remainingValueTone = (course) => {
 const currentInvoiceForBillingRow = (row) => {
   const invoices = Array.isArray(row?.invoices) ? row.invoices.filter((invoice) => invoice?.status !== 'void') : [];
   return invoices.find((invoice) => ['unpaid', 'partial'].includes(invoice?.status)) || invoices[0] || null;
+};
+const isEstimateBillingRow = (row) => {
+  const invoice = currentInvoiceForBillingRow(row);
+  return row.sharedMonthlyBill?.isEstimate === true || invoice?.status === 'estimate'
+    || (!invoice && row.course?.monthly_payment?.payment_status === 'estimate');
 };
 const paymentStatusButtonLabel = (course) => paymentBadge(course).label;
 // Chip text: long billing sentences shorten through the one helper (courseMoneyState); the full sentence stays in title / aria-label.
@@ -4734,7 +4742,7 @@ const paymentStatusHelpTitle = (course) => {
 const reportStatusLabel = (status) => REPORT_STATUS_LABELS[status] || status || '—';
 // Shared packages (#442) and a confirmed shared monthly bill (#645) each guide covered rows to the course carrying the payment.
 const billingLeadCourse = (row, group) => {
-  const lead = row.sharedMonthlyLead || sharedPackageBillingLead(row.course, studentBillingState.value[group.key]?.rows || []);
+  const lead = row.sharedMonthlyBill?.leadCourse || sharedPackageBillingLead(row.course, studentBillingState.value[group.key]?.rows || []);
   return lead && lead.id !== row.course.id && !isTutoringCourse(row.course) ? lead : null;
 };
 const hasMixedPackagePaymentStatuses = (key) => {
@@ -5695,7 +5703,7 @@ const loadStudentGroupBilling = async (group) => {
       ...studentBillingState.value,
       [key]: {
         loading: false, error: '',
-        rows: rows.map(row => ({ ...row, sharedMonthlyLead: sharedMonthlyBillingLead(row, rows, ledgerInvoices) })),
+        rows: rows.map(row => ({ ...row, sharedMonthlyBill: sharedMonthlyBillForRow(row, rows, ledgerInvoices) })),
         ledgerSummary: ledgerRes?.ok ? (ledgerJson?.summary || null) : null,
       },
     };
