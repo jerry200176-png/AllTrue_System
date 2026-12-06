@@ -6,7 +6,7 @@ import { recordUserMessage } from '../lib/recentApiFailures';
  *
  * 任何頁面：`import { useToast } from '@/composables/useToast'; const toast = useToast();`
  * 然後 `toast.success('已儲存')` / `toast.error('繳費失敗')` / `toast.undo({ title, onUndo })`。
- * 由 App.vue 掛一次 <AtToast/> 渲染整個 stack，不再各頁自刻 toast。
+ * 由 App.vue 掛一次 <ToastStack /> 渲染整個 stack，不再各頁自刻 toast。
  */
 
 let _id = 0;
@@ -21,6 +21,11 @@ function dismiss(id) {
     if (t._timer) clearTimeout(t._timer);
     state.toasts.splice(i, 1);
   }
+}
+
+function clear() {
+  for (const toast of state.toasts) clearTimeout(toast._timer);
+  state.toasts.splice(0);
 }
 
 function push(variant, message, opts = {}) {
@@ -53,8 +58,9 @@ export function useToast() {
     /** undo toast：opts = { title, description?, onUndo } */
     undo: (opts) => push('undo', opts.description || '', { ...opts }),
     dismiss,
+    clear,
   };
 }
 
-// 供 AtToast 直接讀取 store
+// 供 ToastStack 直接讀取 store
 export const toastState = state;

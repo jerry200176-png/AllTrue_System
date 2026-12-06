@@ -14,4 +14,9 @@ describe('PIN gate placeholder', () => {
     expect(source).toContain('暫不啟用，直接進入');
     expect(source).toContain('TuitionCollectionPage v-if="!isPasswordChangeLocked && directorBranchReady && active === \'tuition-collect\'"');
   });
+
+  it('keeps operation notifications unmounted while the PIN dialog is active', () => {
+    expect(source).toMatch(/<PinLockModal\s+v-if="pinModalActive"/);
+    expect(source).toContain('<ToastStack v-if="!pinModalActive" above-mobile-nav />');
+  });
 });
