@@ -319,6 +319,9 @@ class AccountingController extends Controller
         $invoiceTotal = $appliedTotal = $overpaidTotal = $outstandingTotal = 0;
         foreach ($invoices as $invoice) {
             $projection = $this->invoiceAmounts->resolve($invoice, $invoice->getRelationValue('studentClass'));
+            if ($projection['is_estimate']) {
+                continue; // not billed yet
+            }
             $invoiceTotal += $projection['total_amount'];
             $appliedTotal += $projection['applied_amount'];
             $overpaidTotal += $projection['overpaid_amount'];
@@ -808,8 +811,10 @@ class AccountingController extends Controller
         ]))->values();
 
         $appliedTotal = (int) $invoiceRows->sum('calculated_applied_amount');
-        $invoiceTotal = (int) $invoiceRows->sum('total_amount');
-        $openInvoiceTotal = (int) $invoiceRows->where('status', '!=', 'void')->sum('total_amount');
+        // Founder 2026-12-06: an estimate is money not billed yet; staff totals leave it out and report it apart.
+        $estimateTotal = (int) $invoiceRows->where('status', 'estimate')->sum('total_amount');
+        $invoiceTotal = (int) $invoiceRows->where('status', '!=', 'estimate')->sum('total_amount');
+        $openInvoiceTotal = (int) $invoiceRows->whereNotIn('status', ['void', 'estimate'])->sum('total_amount');
 
         // In-app #425: 金額待確認 only applies to a stopped contract (BillingPayableResolver::isAmountPendingConfirmation),
         // so the resolver runs for stopped courses only; none stopped = no extra query.
@@ -840,6 +845,7 @@ class AccountingController extends Controller
             ],
             'summary' => [
                 'invoice_total' => $invoiceTotal,
+                'estimate_total' => $estimateTotal,
                 'applied_total' => $appliedTotal,
                 'voided_total' => (int) $invoiceRows->sum('voided_amount'),
                 'overpaid_total' => (int) $invoiceRows->sum('overpaid_amount'),

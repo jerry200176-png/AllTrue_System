@@ -14,7 +14,10 @@ class FinalizeMonthlyEstimateBills extends Command
     public function handle(MonthlyEstimateFinalizer $finalizer): int
     {
         $r = $finalizer->run();
-        $this->info("finalized={$r['finalized']} voided={$r['voided']} skipped={$r['skipped']}");
+        $this->info("finalized={$r['finalized']} voided={$r['voided']} skipped={$r['skipped']} waiting={$r['waiting']} failed={$r['failed']}");
+        foreach ($finalizer->waiting as $courseId => $count) {
+            $this->warn("月結有課未點名，帳單還沒出：course {$courseId}，{$count} 堂未點名"); // staff mark attendance; the next run bills it
+        }
 
         return self::SUCCESS;
     }

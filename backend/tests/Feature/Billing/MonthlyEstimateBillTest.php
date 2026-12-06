@@ -131,6 +131,7 @@ class MonthlyEstimateBillTest extends TestCase
         $report = PaymentReport::create([
             'StudentID' => $new->StudentID, 'StudentClassID' => $new->ID, 'InvoiceID' => $invoice->id, 'reported_by_name' => 't',
             'payment_date' => '2026-11-29', 'payment_method' => 'cash', 'reported_amount' => 6600, 'status' => 'pending',
+            'report_token_hash' => hash('sha256', 'estimate-confirm'), 'token_expires_at' => now()->addDay(),
         ]);
 
         $this->withHeaders(['Authorization' => "Bearer {$this->token}", 'Accept' => 'application/json'])
@@ -178,6 +179,50 @@ class MonthlyEstimateBillTest extends TestCase
         Artisan::call('billing:finalize-monthly-estimates');
 
         $this->assertSame('estimate', $invoice->fresh()->Status, 'one live bill per course + month');
+    }
+
+    public function test_an_unmarked_past_lesson_keeps_the_bill_an_estimate_until_it_is_marked(): void
+    {
+        [$new, $invoice] = $this->renewedDecember();
+        $lessons = ClassSession::query()->where('StudentClassID', $new->ID)->orderBy('SessionDate')->get();
+        foreach ($lessons as $i => $lesson) {
+            $lesson->update(['Status' => $i === 0 ? 'scheduled' : ($i === 1 ? 'leave' : 'attended')]); // 12/4 never marked
+        }
+        Carbon::setTestNow(Carbon::parse('2027-01-01 03:00:00', 'Asia/Taipei'));
+
+        $this->assertSame(0, Artisan::call('billing:finalize-monthly-estimates'));
+        $this->assertStringContainsString("月結有課未點名，帳單還沒出：course {$new->ID}，1 堂未點名", Artisan::output());
+        $this->assertSame('estimate', $invoice->fresh()->Status);
+        $this->assertSame(6600, (int) $invoice->fresh()->TotalAmount);
+
+        $lessons->first()->update(['Status' => 'attended']);
+        Carbon::setTestNow(Carbon::parse('2027-01-02 03:00:00', 'Asia/Taipei'));
+        Artisan::call('billing:finalize-monthly-estimates');
+
+        $formal = $invoice->fresh();
+        $this->assertSame(['unpaid', 4950], [$formal->Status, (int) $formal->TotalAmount], 'once marked: 3 held lessons x 1,650');
+    }
+
+    public function test_a_course_renewed_before_month_end_is_pending_reconciliation_once_its_estimate_is_billed(): void
+    {
+        [$b, $invoice] = $this->renewedDecember();
+        Carbon::setTestNow(Carbon::parse('2026-12-20 08:00:00', 'Asia/Taipei'));
+        $lessons = ClassSession::query()->where('StudentClassID', $b->ID)->orderBy('SessionDate')->get();
+        foreach ($lessons->take(3) as $lesson) {
+            $lesson->update(['Status' => 'attended']);
+        }
+        $r = app(ContractRenewal::class)->renewMonthly($b->fresh(), '2027-01-31', null, 1, 'director');
+        $this->assertSame(201, $r['status']);
+        $this->assertSame('settled', $b->fresh()->closed_reason, 'closed while only an estimate: nothing open yet');
+
+        Carbon::setTestNow(Carbon::parse('2027-01-01 03:00:00', 'Asia/Taipei'));
+        Artisan::call('billing:finalize-monthly-estimates');
+
+        $this->assertSame(['unpaid', 4950], [$invoice->fresh()->Status, (int) $invoice->fresh()->TotalAmount]);
+        $this->assertSame('settled_pending', $b->fresh()->closed_reason);
+        $rows = collect($this->withHeaders(['Authorization' => "Bearer {$this->token}", 'Accept' => 'application/json'])
+            ->getJson('/api/v1/alerts/tuition?branch_id=1')->assertOk()->json());
+        $this->assertSame('pending_reconciliation', $rows->firstWhere('id', (int) $b->ID)['alert_type'] ?? null);
     }
 
     /** @return array{0: StudentClass, 1: Invoice} the December course and its estimate bill (4 Fridays x 1,650) */

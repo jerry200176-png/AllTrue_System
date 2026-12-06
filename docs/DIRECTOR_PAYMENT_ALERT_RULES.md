@@ -74,7 +74,7 @@ last_reviewed: 2026-10-15
 **預估帳單（`Status='estimate'`）的規則**：
 - 只顯示，不是應收：不算進家長端「目前還要繳」、不進主任 `alerts/tuition` 待收名單、不觸發催繳／提醒（`BillingPayableResolver` 課程狀態為 `estimate`，`outstanding=0`；該課程不會被當成「未開帳單」，也不會另開第二張帳單）。
 - 不能收款：`directorRecord`／`confirm`／家長回報／`BillingController::recordPayment`／收款搬移一律回 422 `estimate_bill_not_collectible`（「這是預估學費帳單，月底依實際上課結算後才會開正式繳費單，目前不能收款」）。
-- 月底結算：排程 `billing:finalize-monthly-estimates`（每日 01:30 台北）對「期間已結束」的預估帳單，在課程與帳單鎖內，依該期實際上課堂數（沿用既有請假、補課規則的 `InvoiceAmountReconciliationService`）重算並凍結金額，改為 `Status='unpaid'`，`IssueDate=結算當天`、`DueDate=結算當天+7 天`（1/1 開單 → 1/8 到期）。同一張帳單轉正，不開第二張；同課程同期間已有另一張有效帳單時略過不動。該期沒有任何實際上課（金額 0）時不開 NT$0 帳單，預估帳單作廢，該月由既有「該月沒有實際上課」規則列為需核對。
+- 月底結算：排程 `billing:finalize-monthly-estimates`（每日 01:30 台北）對「期間已結束」的預估帳單，在課程與帳單鎖內，依該期實際上課堂數（沿用既有請假、補課規則的 `InvoiceAmountReconciliationService`）重算並凍結金額，改為 `Status='unpaid'`，`IssueDate=結算當天`、`DueDate=結算當天+7 天`（1/1 開單 → 1/8 到期）。該期內若還有過去日期、未點名（scheduled／rescheduled）的課，帳單維持預估、隔天再試，不依不完整紀錄開單（指令輸出「月結有課未點名，帳單還沒出」）；結算時若課程已結案（settled／completed）則改為 `settled_pending`（欠款待核對）。同一張帳單轉正，不開第二張；同課程同期間已有另一張有效帳單時略過不動。該期沒有任何實際上課（金額 0）時不開 NT$0 帳單，預估帳單作廢，該月由既有「該月沒有實際上課」規則列為需核對。
 - 家長端文字：「N 月預估學費，月底依實際上課結算」；轉正後「N 月學費」＋「繳費期限 M/D」。員工帳務明細顯示「預估」而非「未繳」。
 - 不轉換 2026-12-06 以前已開的未繳帳單（另案資料作業）。
 
