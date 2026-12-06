@@ -155,16 +155,19 @@ class MonthlyEstimateBillTest extends TestCase
         $this->assertSame($first, Invoice::query()->where('StudentClassID', $new->ID)->get()->map->getAttributes()->all(), 'a second run changes nothing');
     }
 
-    public function test_an_all_absent_month_is_voided_not_left_waiting(): void
+    public function test_an_all_absent_month_waits_for_a_person_and_is_never_chased(): void
     {
         [$new, $invoice] = $this->renewedDecember();
         ClassSession::query()->where('StudentClassID', $new->ID)->update(['Status' => 'absent']);
         Carbon::setTestNow(Carbon::parse('2027-01-01 03:00:00', 'Asia/Taipei'));
 
-        Artisan::call('billing:finalize-monthly-estimates');
+        $this->assertSame(0, Artisan::call('billing:finalize-monthly-estimates'));
 
-        $this->assertSame('void', $invoice->fresh()->Status);
-        $this->assertSame(0, Invoice::query()->where('StudentClassID', $new->ID)->where('Status', 'unpaid')->count());
+        // Not voided (a void would fall back to the planned charge and be chased); stays an estimate nobody can collect.
+        $this->assertSame('estimate', $invoice->fresh()->Status);
+        $this->assertStringContainsString('該月沒有出席紀錄（有缺席），金額需人工核對', Artisan::output());
+        $status = app(\App\Services\BillingPayableResolver::class)->courseStatusesByStudentClassIds([(int) $new->ID], [$new->fresh()]);
+        $this->assertSame('estimate', $status[(int) $new->ID]['status'] ?? null, 'an estimate-only course: reminders and 待收 skip it');
     }
 
     public function test_a_bill_that_throws_fails_the_run_and_stays_an_estimate(): void
@@ -258,7 +261,7 @@ class MonthlyEstimateBillTest extends TestCase
 
         Artisan::call('billing:finalize-monthly-estimates');
 
-        $this->assertStringContainsString('跨月週期，金額需人工核對', Artisan::output());
+        $this->assertStringContainsString('金額無法依上課重算（跨月週期、多門課或沒有單價），需人工核對', Artisan::output());
         $this->assertSame(['estimate', 6600], [$invoice->fresh()->Status, (int) $invoice->fresh()->TotalAmount]);
     }
 

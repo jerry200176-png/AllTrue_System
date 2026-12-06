@@ -89,12 +89,18 @@ final class MonthlyEstimateFinalizer
 
                 return 'waiting';
             }
-            // Every lesson is marked and none was held (absent / leave / cancelled): nothing to bill, whatever the resolver can
-            // reprice (#6002 review: an all-absent month is not repriceable and would otherwise wait forever).
-            $held = ClassSession::query()->where('StudentClassID', $courseId)->whereBetween('SessionDate', [$start, $end])
-                ->whereIn('Status', \App\Services\MonthlyBillingService::BILLABLE_STATUSES)->count();
-            if ($held === 0) {
-                return $this->void($invoice, '該月沒有實際上課，預估帳單作廢');
+            // Every lesson is marked and none was held. Leave / cancelled only: nothing to bill, void (the month then reads 0, as
+            // MonthlyBillingService's known-zero rule does). Any absence: whether it is charged is not decided by the records, and a
+            // void would let the period fall back to its planned charge and be chased, so a person settles it (#6002 review).
+            $statuses = ClassSession::query()->where('StudentClassID', $courseId)->whereBetween('SessionDate', [$start, $end])
+                ->pluck('Status')->map(fn ($v) => strtolower(trim((string) $v)));
+            if (!$statuses->contains(fn ($v) => in_array($v, \App\Services\MonthlyBillingService::BILLABLE_STATUSES, true))) {
+                if ($statuses->every(fn ($v) => in_array($v, ['cancelled', 'voided', 'leave', 'rescheduled'], true))) {
+                    return $this->void($invoice, '該月沒有實際上課，預估帳單作廢');
+                }
+                $this->manual[$courseId] = '該月沒有出席紀錄（有缺席），金額需人工核對';
+
+                return 'waiting';
             }
 
             // Priced like any unpaid month bill: held lessons, existing leave / make-up rules (the resolver reprices only 'unpaid').
@@ -104,7 +110,7 @@ final class MonthlyEstimateFinalizer
             // Never charge an amount nobody verified: a bill the resolver cannot reprice from held lessons (a cross-month cycle,
             // a multi-course bill, no lesson price) stays an estimate until a person settles it.
             if ((string) $course->ScheduleMode !== 'date' || !$projection['repriceable']) {
-                $this->manual[$courseId] = '跨月週期，金額需人工核對';
+                $this->manual[$courseId] = '金額無法依上課重算（跨月週期、多門課或沒有單價），需人工核對';
 
                 return 'waiting';
             }
