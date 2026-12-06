@@ -122,8 +122,9 @@ describe('CourseManagement student billing tab', () => {
 
 describe('shared package billing rows (in-app #442)', () => {
   it('only the package lead row keeps 繳費單 / 登記收款; followers point to it', () => {
-    expect(source).toContain('const billingPackageLead = (row, group)');
-    expect(source).toContain('isPaymentNoticeAvailable(row.course) && !billingPackageLead(row, group)');
+    expect(source).toContain('const billingLeadCourse = (row, group)');
+    expect(source).toContain('row.sharedMonthlyLead || sharedPackageBillingLead');
+    expect(source).toContain('isPaymentNoticeAvailable(row.course) && !billingLeadCourse(row, group)');
     expect(source).toContain('data-testid="billing-package-follower"');
     expect(source).toContain('v-else-if="showsBillingRowNextAction(row.course)"');
   });
