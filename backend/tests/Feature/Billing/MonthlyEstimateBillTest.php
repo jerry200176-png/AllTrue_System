@@ -165,9 +165,20 @@ class MonthlyEstimateBillTest extends TestCase
 
         // Not voided (a void would fall back to the planned charge and be chased); stays an estimate nobody can collect.
         $this->assertSame('estimate', $invoice->fresh()->Status);
-        $this->assertStringContainsString('該月沒有出席紀錄（有缺席），金額需人工核對', Artisan::output());
+        $this->assertStringContainsString('該月沒有出席紀錄（有缺席或沒有課），金額需人工核對', Artisan::output());
         $status = app(\App\Services\BillingPayableResolver::class)->courseStatusesByStudentClassIds([(int) $new->ID], [$new->fresh()]);
         $this->assertSame('estimate', $status[(int) $new->ID]['status'] ?? null, 'an estimate-only course: reminders and 待收 skip it');
+    }
+
+    public function test_a_month_with_no_lessons_at_all_waits_for_a_person(): void
+    {
+        [$new, $invoice] = $this->renewedDecember();
+        ClassSession::query()->where('StudentClassID', $new->ID)->delete();
+        Carbon::setTestNow(Carbon::parse('2027-01-01 03:00:00', 'Asia/Taipei'));
+
+        Artisan::call('billing:finalize-monthly-estimates');
+
+        $this->assertSame('estimate', $invoice->fresh()->Status, 'no lesson is not evidence of zero');
     }
 
     public function test_a_bill_that_throws_fails_the_run_and_stays_an_estimate(): void

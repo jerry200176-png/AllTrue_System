@@ -95,10 +95,11 @@ final class MonthlyEstimateFinalizer
             $statuses = ClassSession::query()->where('StudentClassID', $courseId)->whereBetween('SessionDate', [$start, $end])
                 ->pluck('Status')->map(fn ($v) => strtolower(trim((string) $v)));
             if (!$statuses->contains(fn ($v) => in_array($v, \App\Services\MonthlyBillingService::BILLABLE_STATUSES, true))) {
-                if ($statuses->every(fn ($v) => in_array($v, ['cancelled', 'voided', 'leave', 'rescheduled'], true))) {
+                // No lesson at all is not evidence of zero (summarizePeriod falls back to the planned charge): a person settles it.
+                if ($statuses->isNotEmpty() && $statuses->every(fn ($v) => in_array($v, ['cancelled', 'voided', 'leave', 'rescheduled'], true))) {
                     return $this->void($invoice, '該月沒有實際上課，預估帳單作廢');
                 }
-                $this->manual[$courseId] = '該月沒有出席紀錄（有缺席），金額需人工核對';
+                $this->manual[$courseId] = '該月沒有出席紀錄（有缺席或沒有課），金額需人工核對';
 
                 return 'waiting';
             }
