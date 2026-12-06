@@ -267,6 +267,19 @@ class BindingManagementApiTest extends TestCase
         $this->getJson('/api/v1/bindings/stats', $this->authHeaders($superAdmin))
             ->assertOk()
             ->assertJsonPath('campus_mismatch_count', 1);
+        $this->getJson('/api/v1/bindings/stats?campus_id=' . $campusA->id, $this->authHeaders($superAdmin))
+            ->assertOk()
+            ->assertJsonPath('campus_mismatch_count', 1);
+        $this->getJson('/api/v1/bindings/stats?campus_id=' . $campusB->id, $this->authHeaders($superAdmin))
+            ->assertOk()
+            ->assertJsonPath('campus_mismatch_count', 1);
+
+        // Super admin can unbind the stale cross-campus row and mismatch count drops to 0.
+        $this->deleteJson('/api/v1/bindings/' . $staleBinding->id, [], $this->authHeaders($superAdmin))
+            ->assertOk();
+        $this->getJson('/api/v1/bindings/stats', $this->authHeaders($superAdmin))
+            ->assertOk()
+            ->assertJsonPath('campus_mismatch_count', 0);
     }
 
     private function directorFor(Campus $campus): User

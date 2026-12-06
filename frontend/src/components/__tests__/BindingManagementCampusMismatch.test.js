@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { ref } from 'vue';
 import { mount, flushPromises } from '@vue/test-utils';
 
 vi.mock('../../lib/bindingsApi.js', () => ({
@@ -7,16 +8,14 @@ vi.mock('../../lib/bindingsApi.js', () => ({
   unbindBinding: vi.fn(),
 }));
 
-vi.mock('../../composables/useBranches', () => ({
-  useBranches: () => ({
-    branches: { value: [{ id: 1, name: '大安舊校' }, { id: 2, name: '敦化新校' }] },
-    loadBranches: vi.fn().mockResolvedValue([]),
-    getBranchName: (id) => (Number(id) === 1 ? '大安舊校' : '敦化新校'),
-  }),
+vi.mock('../../lib/useBranches', () => ({
+  branches: ref([{ id: 1, name: '大安舊校' }, { id: 2, name: '敦化新校' }]),
+  loadBranches: vi.fn().mockResolvedValue([]),
+  getBranchName: (id) => (Number(id) === 1 ? '大安舊校' : '敦化新校'),
 }));
 
 import BindingManagementPage from '../../pages/BindingManagementPage.vue';
-import { fetchBindings, fetchBindingStats } from '../../lib/bindingsApi.js';
+import { fetchBindings, fetchBindingStats, unbindBinding } from '../../lib/bindingsApi.js';
 
 describe('BindingManagementPage (#4075 stale campus-mismatch bindings)', () => {
   beforeEach(() => {
@@ -84,6 +83,48 @@ describe('BindingManagementPage (#4075 stale campus-mismatch bindings)', () => {
     const statusOptions = wrapper.findAll('#bmp-status option').map((o) => o.element.value);
     expect(statusOptions).not.toContain('campus_mismatch');
     expect(wrapper.text()).not.toContain('分校不符舊綁定');
+    wrapper.unmount();
+  });
+
+  it('removes the stale row and refreshes stats when unbinding under the old binding campus filter', async () => {
+    unbindBinding.mockResolvedValue({ ok: true });
+    const wrapper = mount(BindingManagementPage, {
+      props: { userRole: 'super_admin', branchId: 1 },
+      attachTo: document.body,
+    });
+    await flushPromises();
+
+    await wrapper.find('#bmp-status').setValue('campus_mismatch');
+    await flushPromises();
+
+    // Subsequent refresh returns empty after the stale binding is deleted.
+    fetchBindings.mockResolvedValue({
+      data: [],
+      meta: { current_page: 1, last_page: 1, total: 0 },
+    });
+    fetchBindingStats.mockResolvedValue({
+      bound_count: 10,
+      unverified_bound_count: 1,
+      student_total: 20,
+      campus_mismatch_count: 0,
+    });
+
+    const statsCallsBefore = fetchBindingStats.mock.calls.length;
+    const unbindTrigger = wrapper.find('button[aria-label="解除 轉校學生 的綁定"]');
+    expect(unbindTrigger.exists()).toBe(true);
+    await unbindTrigger.trigger('click');
+    await flushPromises();
+
+    const confirmBtn = Array.from(document.body.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === '確認解除',
+    );
+    expect(confirmBtn).toBeTruthy();
+    confirmBtn.click();
+    await flushPromises();
+
+    expect(unbindBinding).toHaveBeenCalledWith(101);
+    expect(fetchBindingStats.mock.calls.length).toBeGreaterThan(statsCallsBefore);
+    expect(wrapper.text()).not.toContain('舊綁定分校：大安舊校（已轉校）');
     wrapper.unmount();
   });
 });

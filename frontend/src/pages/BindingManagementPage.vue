@@ -105,7 +105,7 @@
               <TableCell :class="dataTable.cell"><code :class="maskedId">{{ row.line_user_id_masked || '—' }}</code></TableCell>
               <TableCell :class="dataTable.cell" class="tw:whitespace-normal">
                 <span>{{ row.campus_name || `#${row.campus_id}` }}</span>
-                <span v-if="row.campus_mismatch" class="tw:block tw:text-tpl-caption tw:text-destructive">舊綁定分校：{{ row.binding_campus_name || `#${row.binding_campus_id}` }}（已轉校）</span>
+                <span v-if="row.campus_mismatch" class="tw:block tw:text-tpl-caption tw:text-destructive">舊綁定分校：{{ row.binding_campus_name || (row.binding_campus_id != null ? `#${row.binding_campus_id}` : '未指定分校') }}（已轉校）</span>
               </TableCell>
               <TableCell :class="dataTable.cell" class="tw:whitespace-normal tw:tabular-nums">{{ formatDateTime(row.bound_at) }}</TableCell>
               <TableCell :class="dataTable.cell">
@@ -137,7 +137,7 @@
           </div>
           <dl class="tw:m-0 tw:grid tw:grid-cols-[auto_minmax(0,1fr)] tw:gap-x-3 tw:gap-y-1 tw:text-tpl-caption tw:[&_dt]:font-semibold tw:[&_dd]:m-0 tw:[&_dd]:text-tpl-secondary tw:[&_dd]:[overflow-wrap:anywhere]">
             <dt>LINE ID</dt><dd><code :class="maskedId">{{ row.line_user_id_masked || '—' }}</code></dd>
-            <dt>分校</dt><dd>{{ row.campus_name || `#${row.campus_id}` }}<span v-if="row.campus_mismatch" class="tw:block tw:text-destructive">舊綁定分校：{{ row.binding_campus_name || `#${row.binding_campus_id}` }}（已轉校）</span></dd>
+            <dt>分校</dt><dd>{{ row.campus_name || `#${row.campus_id}` }}<span v-if="row.campus_mismatch" class="tw:block tw:text-destructive">舊綁定分校：{{ row.binding_campus_name || (row.binding_campus_id != null ? `#${row.binding_campus_id}` : '未指定分校') }}（已轉校）</span></dd>
             <dt>綁定時間</dt><dd class="tw:tabular-nums">{{ formatDateTime(row.bound_at) }}</dd>
           </dl>
           <Button
@@ -177,7 +177,7 @@
             的 LINE 綁定嗎？解除後家長將無法再收到該學生的學習通知連結。
           </AlertDialogDescription>
           <dl class="tw:m-0 tw:grid tw:grid-cols-[auto_minmax(0,1fr)] tw:gap-x-3 tw:gap-y-1 tw:text-tpl-caption">
-            <dt>分校</dt><dd class="tw:m-0 tw:[overflow-wrap:anywhere]">{{ unbindTarget?.campus_name || `#${unbindTarget?.campus_id}` }}<span v-if="unbindTarget?.campus_mismatch" class="tw:block tw:text-destructive">舊綁定分校：{{ unbindTarget?.binding_campus_name || `#${unbindTarget?.binding_campus_id}` }}（已轉校）</span></dd>
+            <dt>分校</dt><dd class="tw:m-0 tw:[overflow-wrap:anywhere]">{{ unbindTarget?.campus_name || `#${unbindTarget?.campus_id}` }}<span v-if="unbindTarget?.campus_mismatch" class="tw:block tw:text-destructive">舊綁定分校：{{ unbindTarget?.binding_campus_name || (unbindTarget?.binding_campus_id != null ? `#${unbindTarget?.binding_campus_id}` : '未指定分校') }}（已轉校）</span></dd>
             <dt>LINE ID</dt><dd class="tw:m-0 tw:[overflow-wrap:anywhere]">{{ unbindTarget?.line_user_id_masked || '—' }}</dd>
           </dl>
           <Alert v-if="unbindError" tone="danger" class="tw:[overflow-wrap:anywhere]">{{ unbindError }}</Alert>
@@ -383,7 +383,11 @@ async function confirmUnbind() {
   try {
     await unbindBinding(target.id);
     if (unbindTarget.value === target) unbindTarget.value = null;
-    completedUnbind.value = { id, campusId: Number(target.campus_id) };
+    completedUnbind.value = {
+      id,
+      campusId: Number(target.campus_id),
+      bindingCampusId: target.binding_campus_id != null ? Number(target.binding_campus_id) : null,
+    };
   } catch (e) {
     if (bindingPageMounted && unbindTarget.value === target) {
       unbindError.value = e?.payload?.message || e?.message || '解除綁定失敗，請稍後再試';
@@ -394,8 +398,8 @@ async function confirmUnbind() {
   }
 }
 
-watch(completedUnbind, ({ id, campusId }) => {
-  if (activeCampusId.value !== null && activeCampusId.value !== campusId) return;
+watch(completedUnbind, ({ id, campusId, bindingCampusId }) => {
+  if (activeCampusId.value !== null && activeCampusId.value !== campusId && activeCampusId.value !== bindingCampusId) return;
   list.value = list.value.filter((row) => String(row.id) !== id);
   // A pending list response can include the binding that was just removed.
   if (loading.value || list.value.length === 0) void load();

@@ -126,7 +126,7 @@ final class BindingService
         } elseif ($status === 'unverified') {
             $q->whereNull('student_line_bindings.verified_at');
         } elseif ($status === 'campus_mismatch') {
-            $q->whereColumn('student_line_bindings.campus_id', '!=', 'Student.CampusID');
+            $q->whereRaw('COALESCE(student_line_bindings.campus_id, 0) <> COALESCE(Student.CampusID, 0)');
         }
 
         $total = (clone $q)->count();
@@ -138,7 +138,7 @@ final class BindingService
             ->get()
             ->map(function (\stdClass $row): \stdClass {
                 $row->line_user_id_masked = self::maskLineUserId((string) $row->line_user_id);
-                $row->campus_mismatch = (int) $row->binding_campus_id !== (int) $row->campus_id;
+                $row->campus_mismatch = (int) ($row->binding_campus_id ?? 0) !== (int) ($row->campus_id ?? 0);
                 unset($row->line_user_id);
 
                 return $row;
@@ -183,7 +183,7 @@ final class BindingService
         if ($allowedCampusIds === null) {
             $mismatchQuery = DB::table('student_line_bindings')
                 ->join('Student', 'student_line_bindings.student_id', '=', 'Student.id')
-                ->whereColumn('student_line_bindings.campus_id', '!=', 'Student.CampusID');
+                ->whereRaw('COALESCE(student_line_bindings.campus_id, 0) <> COALESCE(Student.CampusID, 0)');
             if ($campusId !== null) {
                 $mismatchQuery->where(function ($sub) use ($campusId): void {
                     $sub->where('Student.CampusID', $campusId)
