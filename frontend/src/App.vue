@@ -642,6 +642,7 @@
     </div>
 
     <AppLoadingBar />
+    <ToastStack above-mobile-nav />
   </div>
 
   <div
@@ -839,7 +840,6 @@
         </div>
       </div>
     </div>
-    <AtToast />
   </div>
 
   <Transition name="onboarding-complete">
@@ -946,7 +946,7 @@ import EngagementRankStrip from './components/EngagementRankStrip.vue';
 import RoleFeatureMapSection from './components/RoleFeatureMapSection.vue';
 import BugReportLauncher from './components/BugReportLauncher.vue';
 import PinLockModal from './components/PinLockModal.vue';
-import AtToast from './components/AtToast.vue';
+import ToastStack from './components/app-overlay/ToastStack.vue';
 import AppLoadingBar from './components/app-overlay/AppLoadingBar.vue';
 import { trackLoader, quietly } from './lib/loadingBar';
 import { useDelayedLoading } from './composables/useDelayedLoading';
@@ -2891,8 +2891,11 @@ const onPasswordChangeComplete = async () => {
   }
 };
 
-// F15 privacy: breadcrumbs never cross a user or campus boundary.
-watch(() => [session.value?.user?.id ?? null, currentBranch.value], () => clearUiBreadcrumbs());
+// F15 privacy: breadcrumbs and visible messages belong to the current user and campus.
+watch(() => [session.value?.user?.id ?? null, currentBranch.value], () => {
+  clearUiBreadcrumbs();
+  toast.clear();
+});
 
 const logout = async () => {
     const uid = session.value?.user?.id;
@@ -2931,7 +2934,7 @@ watch(currentBranch, (value, previous) => {
     const branchList = Array.isArray(branches.value) && branches.value.length ? branches.value : (teacherBranches.value || []);
     const targetBranch = branchList.find((b) => Number(b.id) === Number(value));
     const branchName = targetBranch ? targetBranch.name.split('(')[0].trim() : `分校 #${value}`;
-    toast.info(`目前查看與操作範圍：${branchName}`, { title: `已切換分校：${branchName}` });
+    toast.info(`已切換分校：${branchName}`);
   }
   refreshUnreadNotifications();
 });

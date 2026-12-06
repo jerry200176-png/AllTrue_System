@@ -790,7 +790,6 @@
     </Dialog>
 
     <!-- Toast -->
-    <!-- issue 708：本地 toast 已改用全站統一 AtToast（App.vue 掛載），此處移除。 -->
     <!-- #4798: askConfirm() needs a host on this page; App.vue mounts pages without a shared one. -->
     <ConfirmDialogHost />
     </div>
@@ -1799,7 +1798,7 @@ function escapeHtml(value) {
 // ═══ Toast ═══
 const _toast = useToast();
 
-// issue 708：改用統一 toast（useToast / AtToast）；繳費錯誤等場景全站一致。
+// issue 708：繳費錯誤等場景沿用全站統一的通知。
 function showToast(msg, type = 'success') {
   ({ error: _toast.error, warning: _toast.warning, success: _toast.success }[type] || _toast.success)(msg);
 }

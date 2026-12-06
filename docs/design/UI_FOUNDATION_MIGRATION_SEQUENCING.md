@@ -23,7 +23,7 @@ Leaving `scripts/ui-legacy-pages.json` only means the page no longer imports `At
 |---|---|---|
 | Template foundation (shadcn-vue on `--ds-*`) | done, #4951 | |
 | Shared page parts (`components/ui/page`) | done, #5265 | add parts only on first need |
-| 全站介面（`App.vue`） | 載入較久時在通用介面的頁首顯示提示，完成後收起 | 依 PAGE_TEMPLATE §8 驗收全站導覽 |
+| 全站介面（`App.vue`） | 載入較久時在頁首顯示提示，完成後收起。操作結果在手機導覽上方顯示，可直接關閉。已移除最後一個 `At*` 元件 | 依 PAGE_TEMPLATE §8 驗收全站導覽 |
 | 今日工作台 (`DirectorDashboard.vue`) | 版型參考頁。「今天」與「完整營運」採共用分頁，支援手機大字級點按與鍵盤切換，首屏顯示今天的待辦。待辦列已顯示的未讀通知和待審評量數，在今日摘要省略重複顯示 | 正式發佈後用主任身分唯讀驗證 |
 | 課程查找 (`CourseManagement.vue`) | 主要版型已完成（#5295）。學生帳務會標出已併入同一期共用月結帳單的課程，並指向收款應使用的課程列。 | |
 | 學生管理 (`StudentsList.vue`) | slices 1-10 merged: list, course cards, history section, student and course dialogs, renewal and promotion dialogs; slice 11 (cleanup: scoped CSS removed, last `At*` import removed, page left `ui-legacy-pages.json`) merged in #5831 | child modals (`course-management/*`, `UniversalClassScheduler`) belong to 課程查找 and 帳務中心; next page: 帳務中心 |
@@ -91,7 +91,7 @@ Census (#4989, `node scripts/design/overlay-census.mjs`; `--json` adds line, tri
 
 | system | count |
 |---|---|
-| AtToast | 1 |
+| Reka UI Toast | 1 |
 | AtDialog | 43 |
 | prompt | 15 |
 | raw-teleport | 10 |
@@ -102,7 +102,7 @@ Census (#4989, `node scripts/design/overlay-census.mjs`; `--json` adds line, tri
 
 | page / component | systems (count) | destructive |
 |---|---|---|
-| `App.vue` | AtToast(1) | 0 |
+| `App.vue` | ToastStack（Reka UI） | 0 |
 | `components/AccountingLedgerModal.vue` | AtDialog(3) prompt(2) | 1 |
 | `components/ActionMenu.vue` | raw-teleport(1) | 0 |
 | `components/BugReportLauncher.vue` | AtDialog(1) window.confirm(1) | 0 |

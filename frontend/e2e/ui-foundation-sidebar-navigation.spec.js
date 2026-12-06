@@ -84,6 +84,51 @@ test.describe('loading feedback inside the staff app', () => {
   }
 });
 
+test.describe('app notifications above phone navigation', () => {
+  test.use({ isMobile: true, hasTouch: true });
+
+  for (const [width, height] of [[390, 844], [402, 874]]) {
+    test(`keeps the real campus switch notification reachable @${width}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await page.addInitScript(() => {
+        localStorage.setItem('alltrue_text_size', 'large');
+        sessionStorage.setItem('alltrue_brand_intro_seen_token', 'e2e-foundation-token');
+        Object.defineProperty(navigator, 'standalone', { value: true });
+      });
+      await mockDirectorNavigation(page);
+      const secondCampus = '合成青少年課後學習服務中心第二分校';
+      await page.route(/\/api\/v1\/me(?:\?|$)/, route => route.fulfill({
+        json: { id: 9001, name: '合成主任', role: 'director', campuses: [1, 2], must_change_password: false, capabilities: [] },
+      }));
+      await page.route(/\/api\/v1\/(branches|campuses)(?:\?|$)/, route => route.fulfill({
+        json: [{ id: 1, name: '合成第一分校', code: 'test-1' }, { id: 2, name: secondCampus, code: 'test-2' }],
+      }));
+      await page.goto('/pilot-mount.html?page=app&app_page=subject-settings');
+      const campuses = page.getByRole('combobox', { name: '分校', exact: true });
+      await expect(campuses).toHaveValue('1');
+      await campuses.selectOption('2');
+      const toast = page.locator('[data-slot="app-toast"]');
+      await expect(toast.getByText(`已切換分校：${secondCampus}`, { exact: true })).toHaveCSS('font-size', '19px');
+      await expect(toast).toBeInViewport({ ratio: 1 });
+      const close = toast.getByRole('button', { name: '關閉通知', exact: true });
+      expect(await close.evaluate((button) => button.offsetWidth)).toBeGreaterThanOrEqual(44);
+      const fitsAboveNavigation = await toast.evaluate((node) => {
+        const nav = document.querySelector('.mobile-bottom-nav')?.getBoundingClientRect();
+        const box = node.getBoundingClientRect();
+        return nav && box.bottom < nav.top && box.left >= 16
+          && box.right <= document.documentElement.clientWidth - 16 && node.scrollWidth <= node.clientWidth + 1;
+      });
+      expect(fitsAboveNavigation).toBe(true);
+      await campuses.selectOption('1');
+      await expect(toast).toHaveCount(1);
+      await expect(toast).toContainText('已切換分校：合成第一分校');
+      await toast.getByRole('button', { name: '關閉通知', exact: true }).tap();
+      await expect(toast).toHaveCount(0);
+      await expect(campuses).toHaveValue('1');
+    });
+  }
+});
+
 /**
  * #4130 regression: the production acceptance reaches 科目數統計 through the shared
  * openPageFromSidebarSearch fixture. Run that same fixture against the real App
