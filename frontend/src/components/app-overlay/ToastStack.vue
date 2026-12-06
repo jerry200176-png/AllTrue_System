@@ -36,7 +36,7 @@ function runAction(toast) {
       :duration="0"
       data-slot="app-toast"
       :data-tone="toast.variant"
-      class="tw:border-border tw:bg-popover tw:text-popover-foreground tw:shadow-tpl-card"
+      class="tw:rounded-lg tw:border-border tw:bg-popover tw:text-popover-foreground tw:shadow-tpl-card"
       @update:open="(open) => { if (!open) dismiss(toast.id); }"
     >
       <component :is="icons[toast.variant] || Info" class="app-toast-icon tw:size-5" aria-hidden="true" />
@@ -108,7 +108,6 @@ function runAction(toast) {
   gap: 4px 8px;
   padding: 8px 8px 8px 12px;
   border: 1px solid;
-  border-radius: var(--ui-radius);
   pointer-events: auto;
 }
 
