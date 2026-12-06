@@ -168,6 +168,15 @@ class ClassSessionIndexProjectionService
                     $scheduledByClass[$classId] ?? [],
                     $existingSet
                 );
+                // #5069: match /student-classes/session-dates — a cancelled ClassSession consumes
+                // its date so a cancelled cross-date destination cannot resurface as a projected chip.
+                $cancelledDates = $cancelledByClass[(int) $classId] ?? [];
+                if ($cancelledDates !== []) {
+                    $effectiveDates = array_values(array_filter(
+                        $effectiveDates,
+                        fn (string $date): bool => !isset($cancelledDates[$date])
+                    ));
+                }
             } elseif (
                 $includeTeacherCandidates
                 && (string) ($class->ScheduleMode ?? 'count') === 'count'
