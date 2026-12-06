@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-12-06-parent-bill-row-month
+    published_at: "2026-12-06"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 家長繳費頁會寫出每張帳單是幾月的學費
+    summary: 家長看帳單紀錄時，月繳帳單會寫「11 月學費」和繳費期限，不會再以為同一個月被收兩次。
+    items:
+      - category: improved
+        text: 家長端「繳費」的每張月繳帳單，會寫出是幾月的學費和繳費期限；堂數制帳單照舊顯示開單日期。
+    source_refs:
+      - "changelog:2026-12-06:parent-bill-row-month"

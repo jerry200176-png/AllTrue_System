@@ -35,9 +35,25 @@ const billSubject = (inv) => {
   return names.length ? names.join('、') : '課程';
 };
 
+// Parent report 2026-12-06: two bills dated 12-01 and one dated 12-03 read as a double charge. Each row says which
+// month's fee it is (monthly bills carry billing_period) and when it is due; a per-lesson bill keeps its issue date.
+const thisYear = new Date().getFullYear();
+const monthLabel = (period) => {
+  const m = /^(\d{4})-(\d{2})$/.exec(String(period || ''));
+  if (!m) return '';
+  const month = `${Number(m[2])} 月學費`;
+  return Number(m[1]) === thisYear ? month : `${m[1]} 年 ${month}`;
+};
+const shortDate = (v) => {
+  const m = /^\d{4}-(\d{2})-(\d{2})/.exec(String(v || ''));
+  return m ? `${Number(m[1])}/${Number(m[2])}` : '';
+};
+
 const bills = computed(() => props.invoices.map((inv) => ({
   id: inv.id,
   subject: billSubject(inv),
+  month: monthLabel(inv.billing_period),
+  dueBy: shortDate(inv.DueDate || inv.due_date),
   date: String(inv.IssueDate || inv.issue_date || '').slice(0, 10),
   campus: inv.campus_name || '',
   confirmed: !!inv.reconciled_at,
@@ -89,7 +105,9 @@ const toneOf = { paid: 'success', partial: 'warning', unpaid: 'warning', review_
             <div class="tw:min-w-0">
               <p class="tw:m-0 tw:truncate tw:text-tpl-body tw:font-semibold tw:text-foreground">{{ bill.subject }}</p>
               <p class="tw:m-0 tw:mt-0.5 tw:flex tw:flex-wrap tw:items-center tw:gap-x-2 tw:text-tpl-caption tw:tabular-nums tw:text-tpl-secondary">
-                <span>{{ bill.date || '—' }}</span>
+                <span v-if="bill.month" class="tw:font-medium tw:text-foreground">{{ bill.month }}</span>
+                <span v-else>開單 {{ bill.date || '—' }}</span>
+                <span v-if="bill.dueBy && bill.due > 0">繳費期限 {{ bill.dueBy }}</span>
                 <span v-if="bill.campus">{{ bill.campus }}</span>
                 <span v-if="bill.confirmed" class="tw:inline-flex tw:items-center tw:gap-1 tw:text-[var(--ds-success-text)]">
                   <Check class="tw:size-3.5" aria-hidden="true" />已確認
