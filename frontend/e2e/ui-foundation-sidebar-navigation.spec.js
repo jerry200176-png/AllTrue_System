@@ -40,6 +40,50 @@ async function mockDirectorNavigation(page) {
   return timelineRequests;
 }
 
+test.describe('loading feedback inside the staff app', () => {
+  test.use({ isMobile: true, hasTouch: true });
+
+  for (const [width, height] of [[390, 844], [402, 874]]) {
+    test(`shows loading without opening the guide and clears it on completion @${width}`, async ({ page }, info) => {
+      await page.setViewportSize({ width, height });
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await page.addInitScript(() => {
+        sessionStorage.setItem('alltrue_brand_intro_seen_token', 'e2e-foundation-token');
+        Object.defineProperty(navigator, 'standalone', { value: true });
+      });
+      await mockDirectorNavigation(page);
+      const request = Promise.withResolvers();
+      await page.route('**/api/v1/rooms?**', async route => {
+        await request.promise;
+        return route.fulfill({ json: [{ id: 101, name: '合成第二教室', capacity: 12, memo: '', is_active: true }] });
+      });
+
+      try {
+        await page.goto('/pilot-mount.html?page=app&app_page=classroom');
+        const loading = page.getByRole('progressbar', { name: '載入中', exact: true });
+        await expect(page.getByRole('heading', { name: '教室管理', exact: true })).toBeVisible();
+        await expect(page.locator('.guide-tour-popover-layer')).toHaveCount(0);
+        await expect(loading).toBeVisible();
+        await expect(loading).toHaveAttribute('aria-busy', 'true');
+        await expect(loading).not.toHaveAttribute('aria-valuenow');
+        await expect(loading.locator('[data-slot="app-loading-indicator"]')).toHaveCSS('transition-duration', '0s');
+        expect(await loading.evaluate((bar) => {
+          const bounds = bar.getBoundingClientRect();
+          const styles = getComputedStyle(bar);
+          return bounds.left === 0 && bounds.width === document.documentElement.clientWidth
+            && bounds.height === 3 && styles.position === 'fixed' && styles.pointerEvents === 'none';
+        })).toBe(true);
+        await page.screenshot({ path: info.outputPath(`app-loading-${width}.png`) });
+        request.resolve();
+        await expect(page.getByRole('list', { name: '教室清單' })).toContainText('合成第二教室');
+        await expect(loading).toBeHidden();
+      } finally {
+        request.resolve();
+      }
+    });
+  }
+});
+
 /**
  * #4130 regression: the production acceptance reaches 科目數統計 through the shared
  * openPageFromSidebarSearch fixture. Run that same fixture against the real App

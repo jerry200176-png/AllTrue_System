@@ -640,6 +640,7 @@
       </div>
     </div>
 
+    <AppLoadingBar />
   </div>
 
   <div
@@ -838,7 +839,6 @@
       </div>
     </div>
     <AtToast />
-    <AtLoadingBar />
   </div>
 
   <Transition name="onboarding-complete">
@@ -946,7 +946,7 @@ import RoleFeatureMapSection from './components/RoleFeatureMapSection.vue';
 import BugReportLauncher from './components/BugReportLauncher.vue';
 import PinLockModal from './components/PinLockModal.vue';
 import AtToast from './components/AtToast.vue';
-import AtLoadingBar from './components/AtLoadingBar.vue';
+import AppLoadingBar from './components/app-overlay/AppLoadingBar.vue';
 import { trackLoader, quietly } from './lib/loadingBar';
 import { useDelayedLoading } from './composables/useDelayedLoading';
 import { useToast } from './composables/useToast';
