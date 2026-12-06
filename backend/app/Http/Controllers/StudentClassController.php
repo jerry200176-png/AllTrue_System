@@ -2542,8 +2542,11 @@ class StudentClassController extends Controller
         }
         // #5930 (b), Founder 2026-12-06: a fee edit never reprices an issued bill. When this edit leaves the course's live bill
         // at another amount and 更正帳單 can fix it, say so now instead of letting staff find it later (course 5197 was closed for it).
+        // Same test as the close hold (#5931): only when 更正帳單's own preview would accept this bill (no lock, no write).
         if ((int) ($studentClass->Charge ?? 0) !== $chargeBeforeEdit
-            && ($billId = \App\Services\Billing\BillCorrection::correctableInvoiceId((int) $studentClass->ID)) !== null) {
+            && ($billId = \App\Services\Billing\BillCorrection::correctableInvoiceId((int) $studentClass->ID)) !== null
+            && app(\App\Services\Billing\BillCorrection::class)->preview($billId, ['new_total' => (int) $studentClass->Charge, 'reason' => ''],
+                ['id' => 0, 'role' => 'super_admin', 'campus_ids' => []])['status'] === 200) {
             $billTotal = (int) Invoice::query()->whereKey($billId)->value('TotalAmount');
             $payload['bill_behind_fee'] = [
                 'invoice_id' => $billId,

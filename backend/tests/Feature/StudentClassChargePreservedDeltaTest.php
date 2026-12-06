@@ -158,6 +158,10 @@ class StudentClassChargePreservedDeltaTest extends TestCase
             ->assertJsonPath('bill_behind_fee.fee', 9600);
         $this->assertStringContainsString('更正帳單', (string) $res->json('bill_behind_fee.message'));
         $this->assertSame(8800, (int) $bill->fresh()->TotalAmount);  // the edit never reprices the bill
+
+        // Fee and bill already differ, saved again without a fee change: no repeat warning.
+        $this->putJson("/api/v1/student-classes/{$sc->ID}", ['rate_per_30min' => 1200, 'sessions_purchased' => 8], $auth)
+            ->assertOk()->assertJsonMissingPath('bill_behind_fee');
     }
 
     /** A bill that names the course only on one of its lines (header on a sibling course) protects the fee as well. */
