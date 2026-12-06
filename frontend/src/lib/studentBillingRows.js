@@ -36,6 +36,8 @@ export function owedItems(r) {
   if (Array.isArray(r.open_periods) && r.open_periods.length) {
     return r.open_periods.map((p) => ({ amount: Number(p.outstanding || 0), due_date: p.due_date || null }));
   }
+  // #4011: a shared package row owes the sum of its member bills; payable_outstanding is only the bill 登記收款 collects.
+  if (r.package_id != null && r.outstanding != null) return [{ amount: Number(r.outstanding), due_date: r.due_date || null }];
   return [{ amount: Number(r.payable_outstanding ?? 0), due_date: r.due_date || null }];
 }
 

@@ -23,6 +23,11 @@ describe('billRows', () => {
     expect(b).toMatchObject({ kind: 'owing', owed: 500, owed_later: 500, overdue_days: 4, period: '剩 4 堂' });
   });
 
+  it('shows a shared package row owing the sum of its member bills, not only the bill it collects (#4011)', () => {
+    const [b] = billRows([r({ package_id: 9, payment_status: 'partial', payable_outstanding: 6000, outstanding: 12000, paid_amount: 24000 })], T);
+    expect(b).toMatchObject({ kind: 'owing', owed: 12000, payable: 36000 });
+  });
+
   it('treats a partial payment as owing', () => {
     const [b] = billRows([r({ payment_status: 'partial', payable_outstanding: 300, paid_amount: 700 })], T);
     expect(b).toMatchObject({ kind: 'owing', owed: 300, label: '繳了一部分', hint: 'NT$ 700'.replace('NT$ ', '已收 NT$ ') });
