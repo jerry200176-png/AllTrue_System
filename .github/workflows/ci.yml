@@ -935,7 +935,8 @@ jobs:
       matrix:
         # #4916: "flag" = the course specs once more with production's VITE_COURSE_MANAGER_V1=true, in parallel
         # (adding them to shard 1 would push it past the 25-minute limit).
-        shard: [1, 2, flag]
+        # Split the regular suite three ways to stay within the same job limit as coverage grows.
+        shard: [1, 2, 3, flag]
     runs-on: ubuntu-latest
     # Browsers + system deps are baked in; the tag must equal @playwright/test in frontend/package-lock.json.
     container: mcr.microsoft.com/playwright:v1.65.1-noble
@@ -981,7 +982,7 @@ jobs:
         working-directory: frontend
         env:
           UI_FOUNDATION_SHOT_DIR: ${{ github.workspace }}/docs/design/evidence/raw
-        run: npm run test:e2e:ui-foundation -- --shard=${{ matrix.shard }}/2
+        run: npm run test:e2e:ui-foundation -- --shard=${{ matrix.shard }}/3
 
       # #4916: production builds with VITE_COURSE_MANAGER_V1=true; run the course-row specs once with it on
       # (#4911 broke the live row payment entry with no CI job building that way).

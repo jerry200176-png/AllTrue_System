@@ -587,6 +587,7 @@
       </main>
       <AttendancePage
         v-if="!isPasswordChangeLocked && (!isDirector || directorBranchReady) && (isDirector || isTeacher) && active === 'attendance'"
+        app-shell
         :branch-id="currentBranch"
         :user-role="role"
         :user-id="session.user.id"
