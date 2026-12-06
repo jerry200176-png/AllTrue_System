@@ -6,6 +6,7 @@ import { TRUST_CENTER, TRUST_STUDENTS } from './fixtures/directorTrust.js';
 import { installParttimePayrollMock } from './fixtures/parttimePayroll.js';
 import { installSubjectUnitsMock } from './fixtures/subjectUnits.js';
 import { installLineIntegrationMock } from './fixtures/lineIntegration.js';
+import { installTeacherWorkbenchLayoutMock, TEACHER_WORKBENCH_NAMES } from './fixtures/teacherWorkbenchLayout.js';
 
 // Fixture-only: mounts pilot-mount.html on the fake-data Vite server, which the live site lacks.
 // UI Smoke (SMOKE_BASE_URL set) must skip it; the UI-foundation jobs run it.
@@ -1518,6 +1519,21 @@ const PAGES = [
       await expect(main).toHaveCount(1);
       await expect(main.getByRole('heading', { name: '家長 LINE 通知設定', exact: true })).toBeVisible();
       await expect(main.getByLabel('頻道授權碼', { exact: true })).toHaveAttribute('type', 'password');
+    },
+  },
+  {
+    key: 'teacher-home',
+    url: '/app-pilot-mount.html?app_page=teacher-home&role=teacher&branch_id=1',
+    names: TEACHER_WORKBENCH_NAMES,
+    allNames: true,
+    rows: ['.th-event'],
+    touch: ['[data-guide="teacher-home-header"] button', '.th-clockin-card', '.th-day-summary', '.th-event button'],
+    mock: installTeacherWorkbenchLayoutMock,
+    setup: async (page) => {
+      const main = page.getByRole('main');
+      await expect(main).toHaveCount(1);
+      await expect(main.getByRole('heading', { name: '教學工作台', exact: true })).toBeVisible();
+      await expect(main.locator('.th-event')).toHaveCount(2);
     },
   },
 ];

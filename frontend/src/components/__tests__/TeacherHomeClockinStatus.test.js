@@ -150,8 +150,8 @@ describe('teacher clock-in status reflects verified data', () => {
     const w = render();
     await flushPromises();
     expect(badge(w)).toBe('無法確認');
-    const refresh = w.findAll('button').find((button) => button.text().includes('重新整理'));
-    expect(refresh).toBeDefined();
+    const refresh = w.get('[data-guide="teacher-home-header"]').find('button[aria-label="重新整理"]');
+    expect(refresh.exists()).toBe(true);
     await refresh.trigger('click');
     await flushPromises();
     expect(badge(w)).toBe('上班中');

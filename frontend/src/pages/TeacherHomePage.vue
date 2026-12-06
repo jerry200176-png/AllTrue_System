@@ -1,21 +1,121 @@
 <template>
-  <div class="th-page">
-    <!-- Page Header -->
-    <AtPageHeader
+  <div class="th-page tw:px-[calc(var(--ds-space-4)-10px)] tw:md:px-0">
+    <PageHeader
       title="教學工作台"
-      description="今日待辦一覽、本週跨分校課表。"
-      icon="today"
+      context="查看今日待辦與本週跨分校課表。"
+      class="tw:mb-4"
       data-guide="teacher-home-header"
     >
       <template #actions>
-        <AtButton variant="ghost" shape="rect" icon="refresh" :loading="refreshing" @click="refreshAll">重新整理</AtButton>
+        <Button type="button" variant="outline" :class="control.pageIcon" aria-label="重新整理" title="重新整理"
+          :disabled="refreshing" :aria-busy="refreshing || undefined" @click="refreshAll">
+          <RefreshCw aria-hidden="true" :class="{ 'tw:motion-safe:animate-spin': refreshing }" />
+        </Button>
       </template>
-    </AtPageHeader>
+    </PageHeader>
+
+    <!-- Single source of truth for today's work. Secondary metrics stay below the fold. -->
+    <section
+      id="teacher-work-queue"
+      class="th-work-queue card"
+      data-guide="teacher-home-today"
+      aria-labelledby="teacher-work-queue-title"
+    >
+      <div class="th-work-queue__header">
+        <div class="tw:min-w-0">
+          <h3 id="teacher-work-queue-title" ref="workQueueTitle" tabindex="-1" class="tw:m-0 tw:text-tpl-list tw:font-bold">今天要完成</h3>
+          <p class="th-work-queue__description">依照期限與影響排序；完成後會從清單移除。</p>
+        </div>
+        <span class="th-work-queue__count" aria-live="polite">{{ teacherTasksLoading ? '載入中…' : (teacherTasksError ? '待確認' : (teacherTasksProgressive ? `至少 ${teacherTaskCount} 項` : `${teacherTaskCount} 項`)) }}</span>
+      </div>
+
+      <div v-if="teacherTasksLoading" class="th-work-queue__list" role="status" aria-label="今日工作載入中" aria-busy="true">
+        <Skeleton v-for="i in 3" :key="i" class="tw:h-18 tw:motion-reduce:animate-none" aria-hidden="true" />
+      </div>
+      <Alert v-else-if="teacherTasksError" tone="danger" title="今天的工作清單尚未完整載入" class="tw:mt-3 tw:text-tpl-body">
+        <p class="tw:mt-1 tw:text-tpl-body">重新整理今日待辦，確認是否還有點名或評量。</p>
+        <Button type="button" variant="outline" :class="control.row" class="tw:mt-2" :disabled="refreshing" @click="retryTeacherWorkQueue">
+          {{ refreshing ? '整理中…' : '重新整理' }}
+        </Button>
+      </Alert>
+      <div v-else-if="teacherTasks.length === 0" class="tw:mt-3 tw:grid tw:justify-items-start tw:gap-2">
+        <p role="status" class="tw:m-0 tw:text-tpl-body tw:font-semibold">今天沒有待完成工作</p>
+        <Button type="button" variant="outline" :class="control.row" @click="scrollToWeekSchedule">查看本週課表</Button>
+      </div>
+      <div v-else class="th-work-queue__list">
+        <Alert v-if="teacherTasksProgressive" title="已載入的工作可以先處理" class="tw:text-tpl-body">
+          <p class="tw:mt-1 tw:text-tpl-body">其他待辦仍在整理，項目與順序可能變動。</p>
+        </Alert>
+        <Alert v-if="teacherTasksPartialError" tone="warning" title="部分待辦尚未載入" class="tw:text-tpl-body">
+          <p class="tw:mt-1 tw:text-tpl-body">{{ teacherTasksPartialError }}其他工作仍可繼續處理。</p>
+        </Alert>
+        <article
+          class="th-next-action"
+          data-guide="teacher-next-action"
+          aria-labelledby="teacher-next-action-title"
+        >
+          <div class="th-next-action__marker" aria-hidden="true">
+            <span class="material-symbols-outlined">arrow_forward</span>
+          </div>
+          <div class="th-next-action__content">
+            <p class="th-next-action__eyebrow">{{ teacherTasksProgressive ? '已載入，可先做' : '現在先做' }}</p>
+            <div class="th-next-action__title-row">
+              <span class="th-work-task__type">{{ teacherTaskTypeLabel(teacherTasks[0].type) }}</span>
+              <h4 id="teacher-next-action-title">{{ teacherTasks[0].title }}</h4>
+            </div>
+            <p class="th-next-action__summary">{{ teacherTasks[0].summary }}</p>
+            <small>期限：{{ teacherTasks[0].dueAt || '今天' }}</small>
+          </div>
+          <Button type="button" variant="default" :class="control.row" class="th-next-action__cta" @click="openTeacherTask(teacherTasks[0])">
+            {{ teacherTasks[0].actionLabel }}
+          </Button>
+        </article>
+
+        <details v-if="!teacherTasksProgressive" class="th-priority-disclosure tw:group">
+          <AttendanceDisclosureSummary title="查看排序規則" />
+          <section class="th-priority-rules-panel" aria-labelledby="th-priority-rules-title">
+            <h4 id="th-priority-rules-title">今天的處理順序</h4>
+            <ol class="th-priority-rules">
+              <li class="th-priority-rules__item">
+                <strong>先處理需修改或逾期</strong>
+                <span>先排除會影響後續工作的項目。</span>
+              </li>
+              <li class="th-priority-rules__item">
+                <strong>再處理今天尚未完成</strong>
+                <span>包含點名與學習評量。</span>
+              </li>
+              <li class="th-priority-rules__item">
+                <strong>最後查看家長回覆</strong>
+                <span>需要回覆的訊息會保留在工作列。</span>
+              </li>
+            </ol>
+          </section>
+        </details>
+
+        <div v-if="teacherTasks.length > 1" class="th-work-queue__remaining" data-guide="teacher-secondary-actions">
+          <p class="th-work-queue__remaining-label">{{ teacherTasksProgressive ? '其他已載入工作' : '接著處理' }}</p>
+          <article v-for="task in teacherTasks.slice(1)" :key="task.id" class="th-work-task">
+            <div class="th-work-task__main">
+              <div class="th-work-task__title-row">
+                <span class="th-work-task__type">{{ teacherTaskTypeLabel(task.type) }}</span>
+                <strong>{{ task.title }}</strong>
+              </div>
+              <p>{{ task.summary }}</p>
+              <small>期限：{{ task.dueAt || '今天' }}</small>
+            </div>
+            <Button type="button" variant="ghost" :class="control.row" class="th-work-task__cta" @click="openTeacherTask(task)">
+              {{ task.actionLabel }}
+            </Button>
+          </article>
+        </div>
+      </div>
+    </section>
 
     <!-- Clock-in Status Card -->
     <button
       type="button"
       class="th-clockin-card card"
+      data-guide="teacher-home-clockin"
       aria-describedby="teacher-clockin-status"
       :class="clockinCardClass"
       @click="goAttendance"
@@ -69,128 +169,12 @@
       </div>
     </button>
 
-    <details class="card th-month-attendance">
-      <summary>我的本月打卡紀錄</summary>
-      <TeacherMonthlyAttendance title="我的月出勤表" />
+    <details :class="surface.card" class="tw:group tw:mb-3 tw:min-w-0">
+      <AttendanceDisclosureSummary title="我的本月打卡紀錄" />
+      <div class="tw:px-4 tw:pt-2 tw:pb-3">
+        <TeacherMonthlyAttendance title="我的月出勤表" />
+      </div>
     </details>
-
-    <!-- Single source of truth for today's work. Secondary metrics stay below the fold. -->
-    <section
-      id="teacher-work-queue"
-      class="th-work-queue card"
-      data-guide="teacher-home-today"
-      aria-labelledby="teacher-work-queue-title"
-    >
-      <div class="th-work-queue__header">
-        <div>
-          <p class="th-work-queue__eyebrow">今天</p>
-          <h3 id="teacher-work-queue-title" tabindex="-1">今天要完成</h3>
-          <p class="th-work-queue__description">依照期限與影響排序；完成後會從清單移除。</p>
-        </div>
-        <span class="th-work-queue__count" aria-live="polite">{{ teacherTasksLoading ? '載入中…' : (teacherTasksError ? '待確認' : (teacherTasksProgressive ? `至少 ${teacherTaskCount} 項` : `${teacherTaskCount} 項`)) }}</span>
-      </div>
-
-      <details v-if="!teacherTasksLoading && !teacherTasksError && !teacherTasksProgressive && teacherTasks.length" class="th-priority-disclosure">
-        <summary>
-          <span>查看排序規則</span>
-          <strong>依期限與影響</strong>
-          <span class="material-symbols-outlined" aria-hidden="true">expand_more</span>
-        </summary>
-        <section class="th-priority-rules-panel" aria-labelledby="th-priority-rules-title">
-          <h4 id="th-priority-rules-title">今天的處理順序</h4>
-          <ol class="th-priority-rules">
-            <li class="th-priority-rules__item">
-              <strong>先處理需修改或逾期</strong>
-              <span>先排除會影響後續工作的項目。</span>
-            </li>
-            <li class="th-priority-rules__item">
-              <strong>再處理今天尚未完成</strong>
-              <span>包含點名與學習評量。</span>
-            </li>
-            <li class="th-priority-rules__item">
-              <strong>最後查看家長回覆</strong>
-              <span>需要回覆的訊息會保留在工作列。</span>
-            </li>
-          </ol>
-        </section>
-      </details>
-
-      <div v-if="teacherTasksLoading" class="th-work-queue__list" aria-label="今日工作載入中">
-        <div v-for="i in 3" :key="i" class="th-work-task th-work-task--skeleton"></div>
-      </div>
-      <div v-else-if="teacherTasksError" class="th-work-queue__error" role="alert">
-        <span class="material-symbols-outlined" aria-hidden="true">cloud_off</span>
-        <div>
-          <strong>今天的工作清單尚未完整載入</strong>
-          <p>為避免漏掉點名或評量，暫時不把空白清單當成已完成。</p>
-        </div>
-        <AtButton type="button" shape="rect" size="sm" variant="ghost" :disabled="refreshing" @click="refreshAll">
-          {{ refreshing ? '整理中…' : '重新整理' }}
-        </AtButton>
-      </div>
-      <div v-else-if="teacherTasks.length === 0" class="th-work-queue__empty">
-        <span class="material-symbols-outlined" aria-hidden="true">task_alt</span>
-        <div>
-          <strong>今天沒有待完成工作</strong>
-          <p>可以查看本週課表，先準備下一堂課。</p>
-        </div>
-        <AtButton type="button" shape="rect" size="sm" variant="ghost" @click="scrollToWeekSchedule">查看本週課表</AtButton>
-      </div>
-      <div v-else class="th-work-queue__list">
-        <div v-if="teacherTasksProgressive" class="th-work-queue__partial-error" role="status">
-          <span class="material-symbols-outlined" aria-hidden="true">hourglass_top</span>
-          <div>
-            <strong>已載入的工作可以先處理</strong>
-            <p>其他待辦仍在整理，項目與順序可能變動。</p>
-          </div>
-        </div>
-        <div v-if="teacherTasksPartialError" class="th-work-queue__partial-error" role="alert">
-          <span class="material-symbols-outlined" aria-hidden="true">info</span>
-          <div>
-            <strong>部分待辦尚未載入</strong>
-            <p>{{ teacherTasksPartialError }}其他工作仍可繼續處理。</p>
-          </div>
-        </div>
-        <article
-          class="th-next-action"
-          data-guide="teacher-next-action"
-          aria-labelledby="teacher-next-action-title"
-        >
-          <div class="th-next-action__marker" aria-hidden="true">
-            <span class="material-symbols-outlined">arrow_forward</span>
-          </div>
-          <div class="th-next-action__content">
-            <p class="th-next-action__eyebrow">{{ teacherTasksProgressive ? '已載入，可先做' : '現在先做' }}</p>
-            <div class="th-next-action__title-row">
-              <span class="th-work-task__type">{{ teacherTaskTypeLabel(teacherTasks[0].type) }}</span>
-              <h4 id="teacher-next-action-title">{{ teacherTasks[0].title }}</h4>
-            </div>
-            <p class="th-next-action__summary">{{ teacherTasks[0].summary }}</p>
-            <small>期限：{{ teacherTasks[0].dueAt || '今天' }}</small>
-          </div>
-          <AtButton type="button" shape="rect" size="sm" variant="primary" class="th-next-action__cta" @click="openTeacherTask(teacherTasks[0])">
-            {{ teacherTasks[0].actionLabel }}
-          </AtButton>
-        </article>
-
-        <div v-if="teacherTasks.length > 1" class="th-work-queue__remaining" data-guide="teacher-secondary-actions">
-          <p class="th-work-queue__remaining-label">{{ teacherTasksProgressive ? '其他已載入工作' : '接著處理' }}</p>
-          <article v-for="task in teacherTasks.slice(1)" :key="task.id" class="th-work-task">
-            <div class="th-work-task__main">
-              <div class="th-work-task__title-row">
-                <span class="th-work-task__type">{{ teacherTaskTypeLabel(task.type) }}</span>
-                <strong>{{ task.title }}</strong>
-              </div>
-              <p>{{ task.summary }}</p>
-              <small>期限：{{ task.dueAt || '今天' }}</small>
-            </div>
-            <AtButton type="button" shape="rect" size="sm" variant="ghost" class="th-work-task__cta" @click="openTeacherTask(task)">
-              {{ task.actionLabel }}
-            </AtButton>
-          </article>
-        </div>
-      </div>
-    </section>
 
     <!-- Keep the warm brand moment after the operational queue so it cannot hide
       the first action. The illustration remains decorative and the copy remains
@@ -365,6 +349,7 @@
 
 <script setup>
 import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue';
+import { RefreshCw } from 'lucide-vue-next';
 import learningCompanionUrl from '../assets/alltrue-learning-companion.png';
 import { supabase } from '../supabase';
 import { branches, campusIdFrom, getBranchName } from '../lib/useBranches';
@@ -375,8 +360,11 @@ import { dedupeSessionsByStudentSlot } from '../lib/classSessionPick';
 import ReportDiscrepancyModal from '../components/ReportDiscrepancyModal.vue';
 import TeacherMonthlyAttendance from '../components/TeacherMonthlyAttendance.vue';
 import EngagementRankStrip from '../components/EngagementRankStrip.vue';
-import AtButton from '../components/design-system/AtButton.vue';
-import AtPageHeader from '../components/design-system/AtPageHeader.vue';
+import AttendanceDisclosureSummary from '../components/AttendanceDisclosureSummary.vue';
+import { Alert } from '@/components/ui/alert';
+import { Button } from '@/components/ui/button';
+import { PageHeader, control, surface } from '@/components/ui/page';
+import { Skeleton } from '@/components/ui/skeleton';
 import {
   isUserEngagementRankDisplayEnabled,
   USER_ENGAGEMENT_DISPLAY_REFRESH_EVENT,
@@ -910,11 +898,18 @@ function teacherTaskTypeLabel(type) {
   return ({ attendance: '出缺勤', learning: '學習評量', feedback: '家長回饋', exam: '段考成績' }[type] || '待辦');
 }
 
+const workQueueTitle = ref(null);
+
 function focusTeacherWorkQueue(event) {
   event.preventDefault();
-  const target = document.getElementById('teacher-work-queue-title');
+  const target = workQueueTitle.value;
   target?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   target?.focus({ preventScroll: true });
+}
+
+function retryTeacherWorkQueue() {
+  workQueueTitle.value?.focus();
+  return refreshAll();
 }
 
 function openTeacherTask(task) {
@@ -1187,29 +1182,15 @@ onBeforeUnmount(() => {
   border-bottom: 1px solid var(--ds-hairline);
 }
 
-.th-work-queue__eyebrow {
-  margin: 0 0 4px;
-  color: var(--ds-primary-text);
-  font-size: 12px;
-  font-weight: 700;
-}
-
-.th-work-queue h3 { margin: 0; color: var(--ds-ink); font-size: 20px; }
-.th-work-queue__description { margin: 5px 0 0; color: var(--ds-ink-mute); font-size: 13px; }
-.th-work-queue__count { flex: 0 0 auto; color: var(--ds-ink); font-size: 18px; font-variant-numeric: tabular-nums; font-weight: 700; white-space: nowrap; }
+.th-work-queue__description { margin: 5px 0 0; color: var(--ds-ink-secondary); font-size: var(--tpl-text-caption); }
+.th-work-queue__count { flex: 0 0 auto; color: var(--ds-ink); font-size: var(--tpl-text-list); font-variant-numeric: tabular-nums; font-weight: 700; white-space: nowrap; }
 .th-priority-disclosure { margin: 12px 0 4px; border-top: 1px solid var(--ds-hairline); border-bottom: 1px solid var(--ds-hairline); }
-.th-priority-disclosure summary { display: flex; align-items: center; gap: 10px; min-height: 42px; color: var(--ds-ink-secondary); font-size: 11px; font-weight: 800; cursor: pointer; list-style: none; }
-.th-priority-disclosure summary::-webkit-details-marker { display: none; }
-.th-priority-disclosure summary::after { content: '＋'; margin-left: auto; color: var(--ds-ink-mute); font-size: 15px; }
-.th-priority-disclosure[open] summary::after { content: '−'; }
-.th-priority-disclosure summary strong { color: var(--ds-warning); font-size: 11px; }
-.th-priority-disclosure summary:focus-visible { outline: 3px solid var(--ds-info-wash); outline-offset: 2px; border-radius: 4px; }
 .th-priority-rules-panel { margin: 12px 0 4px; padding: 14px 16px; border: 1px solid var(--ds-hairline); border-radius: 12px; background: var(--ds-canvas-soft); }
-.th-priority-rules-panel h4 { margin: 0 0 8px; color: var(--ds-ink-secondary); font-size: 12px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.02em; }
+.th-priority-rules-panel h4 { margin: 0 0 8px; color: var(--ds-ink-secondary); font-size: var(--tpl-text-caption); font-weight: 700; }
 .th-priority-rules { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; }
 .th-priority-rules__item { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border-radius: 8px; background: var(--ds-canvas); }
-.th-priority-rules__item strong { color: var(--ds-ink); font-size: 13px; }
-.th-priority-rules__item span { color: var(--ds-ink-mute); font-size: 12px; }
+.th-priority-rules__item strong { color: var(--ds-ink); font-size: var(--tpl-text-body); }
+.th-priority-rules__item span { color: var(--ds-ink-secondary); font-size: var(--tpl-text-caption); }
 .th-work-queue__list { display: grid; gap: 8px; padding-top: 12px; }
 .th-next-action {
   display: grid;
@@ -1233,41 +1214,23 @@ onBeforeUnmount(() => {
 }
 .th-next-action__marker .material-symbols-outlined { font-size: 20px; }
 .th-next-action__content { min-width: 0; }
-.th-next-action__eyebrow { margin: 0 0 4px; color: var(--ds-primary-text); font-size: 12px; font-weight: 800; letter-spacing: 0.04em; }
+.th-next-action__eyebrow { margin: 0 0 4px; color: var(--ds-primary-text); font-size: var(--tpl-text-caption); font-weight: 700; }
 .th-next-action__title-row { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; }
-.th-next-action__title-row h4 { margin: 0; color: var(--ds-ink); font-size: 16px; }
-.th-next-action__summary { margin: 5px 0 0; color: var(--ds-ink-secondary); font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
-.th-next-action__content small { display: block; margin-top: 5px; color: var(--ds-ink-mute); font-size: 12px; font-variant-numeric: tabular-nums; }
+.th-next-action__title-row h4 { margin: 0; color: var(--ds-ink); font-size: var(--tpl-text-list); }
+.th-next-action__summary { margin: 5px 0 0; color: var(--ds-ink-secondary); font-size: var(--tpl-text-caption); line-height: 1.45; overflow-wrap: anywhere; }
+.th-next-action__content small { display: block; margin-top: 5px; color: var(--ds-ink-secondary); font-size: var(--tpl-text-caption); font-variant-numeric: tabular-nums; }
 .th-next-action__cta { flex: 0 0 auto; min-width: 104px; min-height: var(--ds-control-height-touch, 44px); }
 .th-work-queue__remaining { display: grid; gap: 0; padding-top: 4px; }
-.th-work-queue__remaining-label { margin: 4px 0 0; color: var(--ds-ink-mute); font-size: 12px; font-weight: 800; }
+.th-work-queue__remaining-label { margin: 4px 0 0; color: var(--ds-ink-secondary); font-size: var(--tpl-text-caption); font-weight: 700; }
 .th-work-task { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-width: 0; padding: 14px 0; border-bottom: 1px solid var(--ds-hairline); }
 .th-work-task:last-child { border-bottom: 0; }
 .th-work-task__main { min-width: 0; }
 .th-work-task__title-row { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; }
-.th-work-task__title-row strong { color: var(--ds-ink); font-size: 15px; }
-.th-work-task__type { color: var(--ds-ink-mute); font-size: 12px; font-weight: 700; }
-.th-work-task__main p { margin: 5px 0 0; color: var(--ds-ink-secondary); font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
-.th-work-task__main small { display: block; margin-top: 5px; color: var(--ds-ink-mute); font-size: 12px; font-variant-numeric: tabular-nums; }
+.th-work-task__title-row strong { color: var(--ds-ink); font-size: var(--tpl-text-body); }
+.th-work-task__type { color: var(--ds-ink-secondary); font-size: var(--tpl-text-caption); font-weight: 700; }
+.th-work-task__main p { margin: 5px 0 0; color: var(--ds-ink-secondary); font-size: var(--tpl-text-caption); line-height: 1.45; overflow-wrap: anywhere; }
+.th-work-task__main small { display: block; margin-top: 5px; color: var(--ds-ink-secondary); font-size: var(--tpl-text-caption); font-variant-numeric: tabular-nums; }
 .th-work-task__cta { flex: 0 0 auto; min-width: 104px; min-height: var(--ds-control-height-touch, 44px); }
-.th-work-queue__empty { display: flex; align-items: center; gap: 12px; padding-top: 16px; color: var(--ds-ink-secondary); }
-.th-work-queue__empty > .material-symbols-outlined { color: var(--ds-success); font-size: 26px; }
-.th-work-queue__empty strong { color: var(--ds-ink); }
-.th-work-queue__empty p { margin: 4px 0 0; font-size: 13px; }
-.th-work-queue__empty button { margin-left: auto; }
-.th-work-queue__empty .at-btn,
-.th-work-queue__error .at-btn { min-height: var(--ds-control-height-touch, 44px); }
-.th-work-queue__error { display: flex; align-items: flex-start; gap: 12px; padding: 16px 0 2px; color: var(--ds-ink-secondary); }
-.th-work-queue__error > .material-symbols-outlined { flex: 0 0 auto; color: var(--ds-danger); font-size: 24px; }
-.th-work-queue__error strong { color: var(--ds-ink); }
-.th-work-queue__error p { margin: 4px 0 0; font-size: 13px; line-height: 1.5; }
-.th-work-queue__error button { flex: 0 0 auto; margin-left: auto; }
-.th-work-queue__partial-error { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border: 1px solid var(--ds-warning); border-radius: 8px; background: var(--ds-warning-wash); color: var(--ds-ink-secondary); }
-.th-work-queue__partial-error > .material-symbols-outlined { flex: 0 0 auto; color: var(--ds-warning); font-size: 20px; }
-.th-work-queue__partial-error strong { color: var(--ds-ink); }
-.th-work-queue__partial-error p { margin: 3px 0 0; font-size: 13px; line-height: 1.45; }
-.th-work-task--skeleton { height: 72px; border-radius: 8px; background: var(--ds-canvas-soft); animation: th-work-skeleton 1.2s ease-in-out infinite alternate; }
-@keyframes th-work-skeleton { to { opacity: 0.55; } }
 @media (max-width: 640px) {
   .th-work-queue { padding: 16px; }
   .th-work-queue__header { gap: 10px; }
@@ -1276,12 +1239,7 @@ onBeforeUnmount(() => {
   .th-next-action__cta { grid-column: 1 / -1; width: 100%; }
   .th-work-task { align-items: stretch; flex-direction: column; gap: 10px; }
   .th-work-task__cta { width: 100%; }
-  .th-work-queue__empty { align-items: flex-start; flex-wrap: wrap; }
-  .th-work-queue__empty button { width: 100%; margin-left: 38px; }
-  .th-work-queue__error { align-items: flex-start; flex-wrap: wrap; }
-  .th-work-queue__error button { width: 100%; margin-left: 36px; }
 }
-@media (prefers-reduced-motion: reduce) { .th-work-task--skeleton { animation: none; } }
 
 /* ──────── Page Layout ──────── */
 .th-page { max-width: 720px; margin: 0 auto; padding-bottom: 80px; }
@@ -1586,9 +1544,6 @@ onBeforeUnmount(() => {
   width: var(--ds-control-height-touch, 44px); height: var(--ds-control-height-touch, 44px); display: inline-flex; align-items: center; justify-content: center;
   padding: 0; font-size: 18px; font-weight: 700; border-radius: 8px;
 }
-
-.th-month-attendance { padding: 12px 16px; }
-.th-month-attendance > summary { cursor: pointer; font-weight: 600; margin-bottom: 8px; }
 
 /* ──────── Clock-in Card ──────── */
 .th-clockin-card {

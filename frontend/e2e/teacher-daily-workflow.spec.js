@@ -1,6 +1,9 @@
 // @ts-check
 import { test, expect } from '@playwright/test';
+import AxeBuilder from '@axe-core/playwright';
 import { isFontCdn } from './fixtures/fontCdn.js';
+import { openPageFromSidebarSearch } from './fixtures/openPageFromSidebarSearch.js';
+import { resolvePageGuideSteps } from '../src/lib/pageGuideConfig.js';
 
 const session = {
   access_token: 'e2e-teacher-token',
@@ -120,7 +123,10 @@ test.describe('Teacher daily workflow real Vue page', () => {
     await page.route('**/api/v1/**', async () => new Promise(() => {}));
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto('/pilot-mount.html?page=teacher&mode=loading');
-    await expect(page.locator('.th-work-task--skeleton').first()).toBeVisible();
+    const loading = page.getByRole('status', { name: '今日工作載入中', exact: true });
+    await expect(loading).toHaveAttribute('aria-busy', 'true');
+    await expect(loading.locator('[data-slot="skeleton"]')).toHaveCount(3);
+    await expect(loading.locator('[data-slot="skeleton"]').first()).toBeVisible();
     await expect(page.getByText('正在整理今天的任務，等一下就會顯示。')).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(await page.evaluate(() => document.documentElement.clientWidth));
     await page.locator('.th-page').screenshot({
@@ -161,11 +167,11 @@ test.describe('Teacher daily workflow real Vue page', () => {
     await expect(nextAction.getByText('現在先做')).toBeVisible();
     await expect(nextAction.getByRole('heading', { name: '評量需要修改' })).toBeVisible();
     await expect(nextAction.getByRole('button', { name: '修改評量' })).toBeVisible();
-    await expect(nextAction.locator('.th-next-action__cta')).toHaveClass(/at-btn--primary/);
+    await expect(nextAction.locator('.th-next-action__cta')).toHaveAttribute('data-variant', 'default');
     const secondaryCta = page.locator('.th-work-task__cta').first();
     await expect(secondaryCta).toBeVisible();
-    await expect(secondaryCta).toHaveClass(/at-btn--ghost/);
-    await expect(secondaryCta).not.toHaveClass(/at-btn--primary/);
+    await expect(secondaryCta).toHaveAttribute('data-variant', 'ghost');
+    await expect(secondaryCta).not.toHaveClass(/(?:^|\s)tw:bg-primary(?:\s|$)/);
     await expect(page.getByRole('button', { name: '開始點名' }).first()).toBeVisible();
     await expect(page.locator('.th-work-task').getByText('請假學生')).toHaveCount(0);
     const clockinCard = page.getByRole('button', { name: /今日打卡狀態/ });
@@ -302,8 +308,8 @@ test.describe('Teacher daily workflow real Vue page', () => {
     await page.goto('/pilot-mount.html?page=teacher');
     await expect(page.getByRole('heading', { name: '今天要完成' })).toBeVisible();
     await expect(page.locator('[data-guide="teacher-next-action"]')).toBeVisible();
-    await expect(page.locator('[data-guide="teacher-next-action"] .th-next-action__cta')).toHaveClass(/at-btn--primary/);
-    await expect(page.locator('.th-work-task__cta').first()).toHaveClass(/at-btn--ghost/);
+    await expect(page.locator('[data-guide="teacher-next-action"] .th-next-action__cta')).toHaveAttribute('data-variant', 'default');
+    await expect(page.locator('.th-work-task__cta').first()).toHaveAttribute('data-variant', 'ghost');
     await expect(page.getByRole('button', { name: '修改評量' })).toBeVisible();
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth);
     expect(overflow).toBeTruthy();
@@ -362,12 +368,163 @@ test.describe('Teacher daily workflow real Vue page', () => {
   });
 });
 
-async function installTeacherWorkbenchMocks(page) {
+async function installTeacherWorkbenchMocks(page, mode = 'normal') {
   await page.clock.setFixedTime(new Date(2026, 10, 24, 16));
-  await installTeacherMocks(page);
+  await installTeacherMocks(page, mode);
   await page.route('**/api/v1/me', route => route.fulfill({ json: { ...session.user, campuses: [1] } }));
   await page.route('**/api/v1/branches', route => route.fulfill({ json: { data: [{ id: 1, name: '測試分校' }] } }));
 }
+
+test('teacher opens subject statistics through the staff search used by UI smoke', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await installTeacherWorkbenchMocks(page);
+  await page.route('**/api/v1/finance/subject-units/timeline?**', route => route.fulfill({
+    json: { scope: { role: 'teacher', campus_ids: [1] }, teacher_contributions: [], days: [] },
+  }));
+  await page.goto('/app-pilot-mount.html?app_page=teacher-home&role=teacher&branch_id=1');
+  await openPageFromSidebarSearch(page, {
+    role: 'teacher',
+    pageKey: 'subject-units',
+    readySelector: '[data-guide="subject-units-header"]',
+  });
+  await expect(page).toHaveURL(/app_page=subject-units/);
+});
+
+test.describe('installed teacher workbench in iPhone portrait', () => {
+  test.use({ isMobile: true, hasTouch: true, deviceScaleFactor: 3 });
+
+  for (const viewport of [{ width: 390, height: 844 }, { width: 402, height: 874 }]) {
+    test(`teacher workbench follows the large text setting and opens details in portrait @${viewport.width}`, async ({ page }) => {
+      await page.setViewportSize(viewport);
+      await page.addInitScript(() => {
+        localStorage.setItem('alltrue_text_size', 'large');
+        sessionStorage.setItem('alltrue_brand_intro_seen_token', 'e2e-foundation-token');
+        Object.defineProperty(navigator, 'standalone', { value: true });
+      });
+      await installTeacherWorkbenchMocks(page, 'long');
+      await page.goto('/app-pilot-mount.html?app_page=teacher-home&role=teacher&branch_id=1');
+
+      const main = page.getByRole('main');
+      await expect(main).toHaveCount(1);
+      const workbenchSteps = resolvePageGuideSteps('teacher-home', { role: 'teacher' })
+        .filter(({ target }) => target.startsWith('[data-guide="teacher-home-'));
+      expect(workbenchSteps.map(({ title }) => title)).toContain('今日打卡狀態');
+      for (const { target } of workbenchSteps) {
+        await expect(main.locator(target)).toBeVisible();
+      }
+      const primaryAction = main.locator('[data-guide="teacher-next-action"]').getByRole('button');
+      await expect(primaryAction).toBeInViewport({ ratio: 1 });
+      expect(await primaryAction.evaluate(button => {
+        const { x, y, width, height } = button.getBoundingClientRect();
+        return button.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+      })).toBe(true);
+
+      const header = main.locator('[data-guide="teacher-home-header"]');
+      expect(await header.evaluate(element => {
+        const shell = element.closest('.main-content');
+        return Math.round(element.getBoundingClientRect().left - shell.getBoundingClientRect().left + shell.scrollLeft);
+      })).toBe(16);
+      const { violations } = await new AxeBuilder({ page }).include('[data-guide="teacher-home-today"]')
+        .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
+      expect(violations.map(({ id, nodes }) => [id, nodes.map(node => node.target)])).toEqual([]);
+      const refresh = header.getByRole('button', { name: '重新整理', exact: true });
+      const monthlySummary = page.locator('summary').filter({ hasText: '我的本月打卡紀錄' });
+      const prioritySummary = page.locator('summary').filter({ hasText: '查看排序規則' });
+      await expect(header.getByRole('heading', { name: '教學工作台', exact: true })).toHaveCSS('font-size', '34px');
+      await expect(refresh).toBeVisible();
+      await expect.poll(() => refresh.evaluate(node => {
+        const { width, height } = node.getBoundingClientRect();
+        return Math.min(width, height);
+      })).toBeGreaterThanOrEqual(48);
+      for (const summary of [monthlySummary, prioritySummary]) {
+        await expect(summary).toBeVisible();
+        await expect.poll(() => summary.evaluate(node => node.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44);
+      }
+
+      const monthlyReport = page.getByRole('heading', { name: /我的月出勤表/ });
+      await monthlySummary.press('Space');
+      await expect(monthlyReport).toBeVisible();
+      await monthlySummary.press('Space');
+      await expect(monthlyReport).toBeHidden();
+      await expect(monthlySummary).toBeFocused();
+
+      const priorityRules = page.getByRole('heading', { name: '今天的處理順序', exact: true });
+      await prioritySummary.tap();
+      await expect(priorityRules).toBeVisible();
+      await prioritySummary.tap();
+      await expect(priorityRules).toBeHidden();
+
+      const [request] = await Promise.all([
+        page.waitForRequest(request => new URL(request.url()).pathname.endsWith('/class-sessions/projection')),
+        refresh.tap(),
+      ]);
+      expect(request.method()).toBe('GET');
+      await expect(refresh).toBeEnabled();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
+    });
+
+    test(`retries the work queue in place without losing focus @${viewport.width}`, async ({ page }) => {
+      await page.setViewportSize(viewport);
+      await page.addInitScript(() => {
+        localStorage.setItem('alltrue_text_size', 'large');
+        sessionStorage.setItem('alltrue_brand_intro_seen_token', 'e2e-foundation-token');
+        Object.defineProperty(navigator, 'standalone', { value: true });
+      });
+      await installTeacherWorkbenchMocks(page);
+      let unavailable = true;
+      const retryMethods = [];
+      await page.route('**/api/v1/class-sessions**', route => {
+        if (unavailable) return route.fulfill({ status: 503, json: { message: '合成課表暫時無法載入' } });
+        retryMethods.push(route.request().method());
+        return route.fallback();
+      });
+      await page.goto('/app-pilot-mount.html?app_page=teacher-home&role=teacher&branch_id=1');
+
+      const queue = page.getByRole('region', { name: '今天要完成', exact: true });
+      const notice = queue.getByRole('alert').filter({ hasText: '今天的工作清單尚未完整載入' });
+      const retry = notice.getByRole('button', { name: '重新整理', exact: true });
+      await expect(notice.getByText(/點名或評量/)).toHaveCSS('font-size', '19px');
+      await expect.poll(() => retry.evaluate(node => node.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44);
+      await expect(queue.getByText('今天沒有待完成工作')).toHaveCount(0);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
+
+      unavailable = false;
+      await retry.tap();
+      await expect(notice).toBeHidden();
+      await expect(queue.getByRole('button', { name: '修改評量', exact: true })).toBeVisible();
+      await expect(queue.getByRole('heading', { name: '今天要完成', exact: true })).toBeFocused();
+      expect(retryMethods.length).toBeGreaterThan(0);
+      expect(retryMethods.every(method => method === 'GET')).toBe(true);
+    });
+
+    test(`keeps long task details and the attendance action usable in portrait @${viewport.width}`, async ({ page }) => {
+      await page.setViewportSize(viewport);
+      await page.addInitScript(() => {
+        localStorage.setItem('alltrue_text_size', 'large');
+        sessionStorage.setItem('alltrue_brand_intro_seen_token', 'e2e-foundation-token');
+        Object.defineProperty(navigator, 'standalone', { value: true });
+      });
+      await installTeacherWorkbenchMocks(page, 'long');
+      await page.goto('/app-pilot-mount.html?app_page=teacher-home&role=teacher&branch_id=1');
+
+      const priority = page.getByRole('article', { name: '評量需要修改', exact: true });
+      const details = priority.getByText(/測試學生超長姓名用於驗證課表操作區折行與可達性/);
+      const attendanceTask = page.locator('[data-guide="teacher-secondary-actions"]').getByRole('article').filter({ hasText: '測試學生乙' });
+      const attendance = attendanceTask.getByRole('button', { name: '開始點名', exact: true });
+      await expect(details).toHaveCSS('font-size', '17px');
+      await expect(priority.getByRole('button', { name: '修改評量', exact: true })).toHaveAttribute('data-variant', 'default');
+      await expect(attendance).toHaveAttribute('data-variant', 'ghost');
+      await expect.poll(() => attendance.evaluate(node => node.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
+
+      await attendance.tap();
+      await expect(page).toHaveURL(/app_page=attendance/);
+      await expect(page.getByRole('heading', { name: '出缺勤管理', exact: true })).toBeVisible();
+      await page.goBack();
+      await expect(priority.getByRole('button', { name: '修改評量', exact: true })).toBeVisible();
+    });
+  }
+});
 
 test('614 teacher opens the selected missing assessment on first entry and can return to the list', async ({ page }) => {
   await installTeacherWorkbenchMocks(page);

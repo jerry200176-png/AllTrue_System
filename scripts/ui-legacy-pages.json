@@ -50,7 +50,6 @@
   "src/pages/NightlyReconcilePanel.vue",
   "src/pages/NotificationsCenter.vue",
   "src/pages/ProfileCenterPage.vue",
-  "src/pages/TeacherHomePage.vue",
   "src/pages/TrueFitApp.vue",
   "src/pages/TrueFitDiagnosisPage.vue",
   "src/pages/TrueFitMasteryPage.vue",

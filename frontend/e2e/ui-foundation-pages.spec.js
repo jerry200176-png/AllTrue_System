@@ -10,6 +10,7 @@ import { isFontCdn } from './fixtures/fontCdn.js';
 import AxeBuilder from '@axe-core/playwright';
 import { dismissOverlays } from './fixtures/dismissOverlays.js';
 import { installApiMocks } from './fixtures/ui-foundation/apiMocks.js';
+import { installTeacherWorkbenchLayoutMock } from './fixtures/teacherWorkbenchLayout.js';
 
 // #561/#562: exercise the actual paid-course entry and PUT, with synthetic records only.
 for (const width of [375, 1280]) {
@@ -1639,9 +1640,10 @@ test('course page: 新增課程 opens the shared create-course form @create-cour
 // Visual regression (#4952). Tagged @visual: skipped by playwright.ui-foundation.config.js,
 // run only by playwright.visual.config.js inside the pinned Playwright Docker image (npm run test:visual).
 test.describe('Visual regression @visual', () => {
+  const teacherHome = ['teacher-home', 'teacher', 'normal'];
   const pages = [
     ['director-home', 'director', 'dashboard'],
-    ['teacher-home', 'teacher', 'normal'],
+    teacherHome,
     ['calendar', 'calendar', 'normal'],
     ['attendance', 'attendance', 'normal'],
     ['learning-records', 'learning', 'normal'],
@@ -1650,12 +1652,22 @@ test.describe('Visual regression @visual', () => {
     ['billing-center', 'tuition', 'normal'],
     ['login', 'login', 'normal'],
   ];
-  for (const vp of [{ name: '1280', width: 1280, height: 900 }, { name: '375', width: 375, height: 812 }]) {
-    for (const [name, pageName, mode] of pages) {
+  for (const vp of [
+    { name: '1280', width: 1280, height: 900, scenarios: pages },
+    { name: '375', width: 375, height: 812, scenarios: pages },
+    { name: '390', width: 390, height: 844, scenarios: [teacherHome] },
+  ]) {
+    for (const [name, pageName, mode] of vp.scenarios) {
       test(`${name} @${vp.name}`, async ({ page }) => {
         await page.clock.setFixedTime(new Date('2026-09-15T10:00:00+08:00'));
-        await openPilot(page, { pageName, mode, viewport: vp });
+        const teacherWorkbench = name === 'teacher-home';
+        await openPilot(page, { pageName, mode, viewport: vp,
+          configure: teacherWorkbench ? installTeacherWorkbenchLayoutMock : null });
         await dismissOverlays(page);
+        if (teacherWorkbench) {
+          await expect(page.locator('[data-guide="teacher-next-action"]').getByRole('button')).toBeVisible();
+          await expect(page.locator('[data-guide="teacher-home-clockin"]')).toContainText('08:40');
+        }
         await page.waitForLoadState('networkidle');
         await expect(page).toHaveScreenshot(`${name}-${vp.name}.png`, {
           fullPage: true,
