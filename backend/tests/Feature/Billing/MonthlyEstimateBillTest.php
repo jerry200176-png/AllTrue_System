@@ -314,7 +314,7 @@ class MonthlyEstimateBillTest extends TestCase
         $user = User::create(['LoginName' => 'director-estimate@example.com', 'Name' => '主任測試', 'PSW' => 'secret', 'type' => 'A', 'phone' => '0912345678']);
         UserCampus::create(['CampusID' => 1, 'UserID' => $user->id, 'Admin' => 1, 'Approved' => 1]);
         $token = bin2hex(random_bytes(16));
-        AuthToken::create(['user_id' => $user->id, 'token' => $token, 'expires_at' => now()->addDay()]);
+        AuthToken::create(['user_id' => $user->id, 'token' => $token, 'expires_at' => now()->addYears(2)]);
 
         return $token;
     }

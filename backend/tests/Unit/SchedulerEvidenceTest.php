@@ -166,7 +166,7 @@ class SchedulerEvidenceTest extends TestCase
     {
         $outputs = [
             'teacher-signin-close-orphans' => "Closed 0 orphan TeacherSingIn record(s).\n",
-            'monthly-estimate-finalize' => "finalized=1 voided=0 skipped=0\n",
+            'monthly-estimate-finalize' => "finalized=1 voided=0 skipped=0 waiting=0 failed=0\n",
             'reconcile-nightly' => "Checked: 3 courses | Mismatches: 3 | Report: /private/path\nCauses: {\"attendance_ahead\":2,\"ledger_ahead\":1}\n",
             'student-signin-close-orphans' => "Closed 0 orphan StudentSignIn record(s).\n",
             'rfid-prune-pending' => "Deleted 0 pending swipes.\n",

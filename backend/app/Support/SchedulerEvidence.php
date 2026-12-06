@@ -542,6 +542,7 @@ final class SchedulerEvidence
             'learning-records-backfill-missing' => '/total created:\s*(\d+)/',
             'learning-records-void-stale-leave' => '/total voided:\s*(\d+)/',
             'bugs-reporter-timeout' => '/^done acted=(\d+) skipped=\d+\r?$/m',
+            'monthly-estimate-finalize' => '/^finalized=(\d+) voided=\d+ skipped=\d+/m',
         ];
         if (isset($countPatterns[$job]) && preg_match($countPatterns[$job], $output, $matches)) {
             return ['affected_rows' => (int) $matches[1]];

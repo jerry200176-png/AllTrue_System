@@ -1389,7 +1389,7 @@ class MonthlyRenewTest extends TestCase
             'StudentID'      => $student->id,
             'StudentClassID' => $newCourseId,
             'billing_period' => '2026-05',
-            'Status'         => 'unpaid',
+            'Status'         => 'estimate', // #6002: the renewed month is an estimate until month end
         ]);
         $this->assertSame(2, Invoice::where('StudentID', $student->id)->count());
         // The unpaid old period must stay in the accounting queue (木柵 2026-10-05: unpaid months vanished as 'settled').
