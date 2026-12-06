@@ -89,6 +89,13 @@ final class MonthlyEstimateFinalizer
 
                 return 'waiting';
             }
+            // Every lesson is marked and none was held (absent / leave / cancelled): nothing to bill, whatever the resolver can
+            // reprice (#6002 review: an all-absent month is not repriceable and would otherwise wait forever).
+            $held = ClassSession::query()->where('StudentClassID', $courseId)->whereBetween('SessionDate', [$start, $end])
+                ->whereIn('Status', \App\Services\MonthlyBillingService::BILLABLE_STATUSES)->count();
+            if ($held === 0) {
+                return $this->void($invoice, '該月沒有實際上課，預估帳單作廢');
+            }
 
             // Priced like any unpaid month bill: held lessons, existing leave / make-up rules (the resolver reprices only 'unpaid').
             $invoice->Status = 'unpaid';

@@ -155,6 +155,18 @@ class MonthlyEstimateBillTest extends TestCase
         $this->assertSame($first, Invoice::query()->where('StudentClassID', $new->ID)->get()->map->getAttributes()->all(), 'a second run changes nothing');
     }
 
+    public function test_an_all_absent_month_is_voided_not_left_waiting(): void
+    {
+        [$new, $invoice] = $this->renewedDecember();
+        ClassSession::query()->where('StudentClassID', $new->ID)->update(['Status' => 'absent']);
+        Carbon::setTestNow(Carbon::parse('2027-01-01 03:00:00', 'Asia/Taipei'));
+
+        Artisan::call('billing:finalize-monthly-estimates');
+
+        $this->assertSame('void', $invoice->fresh()->Status);
+        $this->assertSame(0, Invoice::query()->where('StudentClassID', $new->ID)->where('Status', 'unpaid')->count());
+    }
+
     public function test_a_bill_that_throws_fails_the_run_and_stays_an_estimate(): void
     {
         [$new, $invoice] = $this->renewedDecember();
