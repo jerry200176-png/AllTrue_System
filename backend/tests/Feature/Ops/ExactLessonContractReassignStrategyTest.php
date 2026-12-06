@@ -5,6 +5,7 @@ namespace Tests\Feature\Ops;
 use App\Operations\Strategies\ExactLessonContractReassignStrategy;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use PHPUnit\Framework\Attributes\DataProvider;
 use RuntimeException;
 use Tests\TestCase;
 
@@ -155,8 +156,9 @@ final class ExactLessonContractReassignStrategyTest extends TestCase
         self::assertSame(48562, $result['moved_session_id']);
         self::assertGreaterThan(0, $result['created_session_id']);
 
-        // 48562 and all its mirrors now belong to 4955, with Get1byID synced to 4.
-        self::assertSame(4955, (int) DB::table('ClassSession')->where('id', 48562)->value('StudentClassID'));
+        // 48562 and all its mirrors now belong to 4955, with IsContractException cleared and Get1byID synced to 4.
+        $moved = DB::table('ClassSession')->where('id', 48562)->first();
+        self::assertSame([4955, 0], [(int) $moved->StudentClassID, (int) $moved->IsContractException]);
         $signIn = DB::table('StudentSingIn')->where('id', 18821)->first();
         self::assertSame([4955, 4], [(int) $signIn->StudentClassID, (int) $signIn->Get1byID]);
         self::assertSame(4955, (int) DB::table('LearningRecord')->where('id', 25465)->value('StudentClassID'));
@@ -187,8 +189,11 @@ final class ExactLessonContractReassignStrategyTest extends TestCase
             (int) $to->Charge, (int) $to->Paid,
         ]);
 
-        // Strict audit persisted and verify passes.
-        self::assertSame(1, DB::table('security_audit_events')->where('event_type', 'pop.lesson_reassign_48562')->where('outcome', 'success')->count());
+        // Strict audit persisted with allowlisted metadata keys and verify passes.
+        $audit = DB::table('security_audit_events')->where('event_type', 'pop.lesson_reassign_48562')->where('outcome', 'success')->first();
+        self::assertNotNull($audit);
+        $meta = json_decode((string) $audit->metadata, true, 512, JSON_THROW_ON_ERROR);
+        self::assertSame(['op-48562', 'sc4804->sc4955', 1], [$meta['pop_operation_id'] ?? null, $meta['source'] ?? null, $meta['row_count'] ?? null]);
         $verify = $strategy->verify($strategy->plan(self::REF), $result);
         self::assertTrue($verify['ok'], implode(',', $verify['errors']));
 
@@ -216,7 +221,7 @@ final class ExactLessonContractReassignStrategyTest extends TestCase
         }
     }
 
-    /** @dataProvider drifts */
+    #[DataProvider('drifts')]
     public function test_any_drift_refuses_and_writes_nothing(string $code, callable $arrange): void
     {
         $arrange();
@@ -277,6 +282,10 @@ final class ExactLessonContractReassignStrategyTest extends TestCase
                 'start_time' => '16:00:00', 'end_time' => '18:00:00', 'duration_hours' => 2,
                 'status' => 'scheduled', 'type' => 'extra', 'deduction' => 1,
                 'original_schedule_id' => 16256, 'created_at' => now(), 'updated_at' => now(),
+            ])],
+            'extra reverse ledger row on 48562' => ['moved_ledger_mismatch', fn () => DB::table('session_deduction_ledger')->insert([
+                'student_class_id' => 4804, 'class_session_id' => 48562, 'event_type' => 'reverse',
+                'source' => 'manual', 'created_at' => now(), 'updated_at' => now(),
             ])],
             'to course start date drifted' => ['to_course_dates_before_mismatch', fn () => DB::table('StudentClass')->where('ID', 4955)->update(['StartDate' => '2026-11-15 00:00:00'])],
         ];

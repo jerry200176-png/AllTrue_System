@@ -4,7 +4,11 @@ namespace App\Operations\Strategies;
 
 use App\Models\ClassSession;
 use App\Models\SecurityAuditEvent;
+use App\Models\StudentClass;
+use App\Services\ClassSessionMaterializationService;
+use App\Services\ContractScheduleMatcher;
 use App\Services\Scheduling\ClassSessionContractReassigner;
+use App\Services\Scheduling\ClassSessionDeleteGuard;
 use App\Services\SessionDeductionService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -84,21 +88,32 @@ final class ExactLessonContractReassignStrategy
             if (isset($moved['error']) || isset($moved['locked'])) {
                 throw new RuntimeException('lesson_reassign_48562_reassigner_refused:' . ($moved['error'] ?? 'locked'));
             }
-            $toBy1 = (int) DB::table('StudentClass')->where('ID', $toId)->value('by1');
-            if (DB::table('StudentSingIn')->where('ClassSessionID', $movedId)->where('StudentClassID', $toId)->whereNull('VoidedAt')->update(['Get1byID' => $toBy1]) !== 1) {
+            $toCourse = StudentClass::query()->whereKey($toId)->firstOrFail();
+            $isException = !app(ContractScheduleMatcher::class)->matchesContract(
+                (string) $m['moved_date'], (string) $m['moved_start_hm'], (string) $m['moved_end_hm'], $toCourse
+            );
+            DB::table('ClassSession')->where('id', $movedId)->where('StudentClassID', $toId)
+                ->update(['IsContractException' => $isException ? 1 : 0, 'updated_at' => now()]);
+            $toBy1 = (int) $toCourse->getAttribute('by1');
+            $signInRow = DB::table('StudentSingIn')->where('ClassSessionID', $movedId)->where('StudentClassID', $toId)->whereNull('VoidedAt')->first(['id', 'Get1byID']);
+            if (!$signInRow) throw new RuntimeException('lesson_reassign_48562_signin_by1_sync_failed');
+            if ((int) ($signInRow->Get1byID ?? 0) !== $toBy1) {
+                DB::table('StudentSingIn')->where('id', (int) $signInRow->id)->update(['Get1byID' => $toBy1]);
+            }
+            if ((int) DB::table('StudentSingIn')->where('id', (int) $signInRow->id)->value('Get1byID') !== $toBy1) {
                 throw new RuntimeException('lesson_reassign_48562_signin_by1_sync_failed');
             }
-            $destDel = DB::table('schedules')->where('id', (int) $m['reschedule_dest_schedule_id'])
-                ->where('student_course_id', $fromId)->where('original_schedule_id', (int) $m['reschedule_anchor_schedule_id'])->delete();
-            $anchorDel = DB::table('schedules')->where('id', (int) $m['reschedule_anchor_schedule_id'])
-                ->where('student_course_id', $fromId)->whereNull('original_schedule_id')->delete();
-            if ($destDel !== 1 || $anchorDel !== 1) throw new RuntimeException('lesson_reassign_48562_schedule_cleanup_failed');
+            if (!ClassSessionDeleteGuard::deleteReschedulePair($fromId, (int) $m['reschedule_anchor_schedule_id'], (int) $m['reschedule_dest_schedule_id'])) {
+                throw new RuntimeException('lesson_reassign_48562_schedule_cleanup_failed');
+            }
 
-            $restored = ClassSession::create([
+            $upserted = app(ClassSessionMaterializationService::class)->upsertSlot([
                 'StudentClassID' => $fromId, 'SubjectID' => null, 'SessionDate' => (string) $m['restore_date'],
                 'StartTime' => (string) $m['restore_start'], 'EndTime' => (string) $m['restore_end'],
-                'Status' => 'scheduled', 'IsContractException' => false, 'OriginalSessionDate' => (string) $m['restore_date'],
+                'Status' => 'scheduled', 'IsContractException' => false,
             ]);
+            if (!$upserted['created']) throw new RuntimeException('lesson_reassign_48562_restore_slot_exists');
+            $restored = $upserted['session'];
             $snapshot['created_session_id'] = (int) $restored->id;
 
             $tailCancelled = DB::table('ClassSession')->where('id', (int) $m['tail_session_id'])
@@ -125,12 +140,12 @@ final class ExactLessonContractReassignStrategy
                 'actor_type' => 'pop-runner', 'campus_id' => (int) $m['campus_id'],
                 'subject_type' => 'class_session', 'subject_id' => (string) $movedId, 'correlation_id' => $correlationId,
             ], [
-                'reason_code' => $reference, 'operation_id' => (string) ($context['operation_id'] ?? ''),
-                'from_course_id' => $fromId, 'to_course_id' => $toId, 'created_session_id' => (int) $restored->id,
-                'cancelled_tail_session_id' => (int) $m['tail_session_id'],
-                'deleted_schedule_ids' => [(int) $m['reschedule_dest_schedule_id'], (int) $m['reschedule_anchor_schedule_id']],
+                'reason_code' => $reference,
+                'pop_operation_id' => (string) ($context['operation_id'] ?? ''),
+                'source' => "sc{$fromId}->sc{$toId}",
+                'row_count' => 1,
                 'outcome' => 'success',
-            ]);
+            ], true);
             if (!DB::table('security_audit_events')->where('correlation_id', $correlationId)->exists()) {
                 throw new RuntimeException('lesson_reassign_48562_audit_not_persisted');
             }
@@ -181,13 +196,11 @@ final class ExactLessonContractReassignStrategy
     {
         $courseIds = [(int) $m['from_course_id'], (int) $m['to_course_id']];
         sort($courseIds);
-        $scheduleIds = [(int) $m['reschedule_anchor_schedule_id'], (int) $m['reschedule_dest_schedule_id']];
-        sort($scheduleIds);
         DB::table('StudentClass')->whereIn('ID', $courseIds)->orderBy('ID')->lockForUpdate()->get();
         DB::table('ClassSession')->whereIn('StudentClassID', $courseIds)->orderBy('id')->lockForUpdate()->get();
         DB::table('LearningRecord')->where('ClassSessionID', (int) $m['moved_session_id'])->orderBy('id')->lockForUpdate()->get();
         DB::table('StudentSingIn')->where('ClassSessionID', (int) $m['moved_session_id'])->orderBy('id')->lockForUpdate()->get();
-        DB::table('schedules')->whereIn('id', $scheduleIds)->orderBy('id')->lockForUpdate()->get();
+        ClassSessionDeleteGuard::reschedulePair((int) $m['reschedule_anchor_schedule_id'], (int) $m['reschedule_dest_schedule_id'], true);
     }
 
     /** @param array<string,int|string> $m @return array<string,mixed> */
@@ -224,8 +237,8 @@ final class ExactLessonContractReassignStrategy
         if ($signIns->count() !== 1 || strtolower((string) $signIns[0]->Status) !== 'present' || (int) $signIns[0]->SessionDeducted !== 1) $errors[] = 'moved_signin_mismatch';
         $records = DB::table('LearningRecord')->where('ClassSessionID', $movedId)->whereNull('VoidedAt')->orderBy('id')->get();
         if ($records->count() !== 1 || (int) $records[0]->TeacherID !== (int) $m['teacher_id']) $errors[] = 'moved_learning_record_mismatch';
-        $ledgers = DB::table('session_deduction_ledger')->where('class_session_id', $movedId)->where('event_type', 'deduct')->orderBy('id')->get();
-        if ($ledgers->count() !== 1) $errors[] = 'moved_ledger_mismatch';
+        $ledgers = DB::table('session_deduction_ledger')->where('class_session_id', $movedId)->orderBy('id')->get();
+        if ($ledgers->count() !== 1 || strtolower((string) $ledgers[0]->event_type) !== 'deduct') $errors[] = 'moved_ledger_mismatch';
 
         $tail = DB::table('ClassSession')->where('id', $tailId)->first();
         if (!$tail || (int) $tail->StudentClassID !== $toId || substr((string) $tail->SessionDate, 0, 10) !== $m['tail_date']
@@ -233,13 +246,14 @@ final class ExactLessonContractReassignStrategy
         if (DB::table('StudentSingIn')->where('ClassSessionID', $tailId)->exists() || DB::table('LearningRecord')->where('ClassSessionID', $tailId)->exists()
             || DB::table('session_deduction_ledger')->where('class_session_id', $tailId)->exists()
             || DB::table('class_session_reassignments')->where('class_session_id', $tailId)->exists()) $errors[] = 'tail_lesson_activity';
-        if (DB::table('schedules')->whereIn('original_schedule_id', [$anchorId, $destId])->whereNotIn('id', [$anchorId, $destId])->exists()) {
+        $pair = ClassSessionDeleteGuard::reschedulePair($anchorId, $destId);
+        if ($pair['has_extra_children']) {
             $errors[] = 'schedule_chain_children_present';
         }
 
         $notCancelled = fn ($q, string $col = 'Status') => $q->where(fn ($w) => $w->whereNull($col)->orWhere($col, '!=', 'cancelled'));
-        $anchorSch = DB::table('schedules')->where('id', $anchorId)->first();
-        $destSch = DB::table('schedules')->where('id', $destId)->first();
+        $anchorSch = $pair['anchor'];
+        $destSch = $pair['dest'];
         $reassigned = DB::table('class_session_reassignments')->where('class_session_id', $movedId)
             ->where('old_student_class_id', $fromId)->where('new_student_class_id', $toId)->exists();
         $restoredSlots = $notCancelled(DB::table('ClassSession')->where('StudentClassID', $fromId)->whereDate('SessionDate', (string) $m['restore_date']))->orderBy('id')->get();
@@ -261,7 +275,7 @@ final class ExactLessonContractReassignStrategy
             !$to || substr((string) $to->StartDate, 0, 10) !== $m['to_start_before'] || substr((string) $to->EndDate, 0, 10) !== $m['to_end_before'] ? 'to_course_dates_before_mismatch' : null,
         ]));
         $afterMisses = array_values(array_filter([
-            !$moved || (int) $moved->StudentClassID !== $toId ? 'moved_not_on_to_course' : null,
+            !$moved || (int) $moved->StudentClassID !== $toId || (int) $moved->IsContractException !== 0 ? 'moved_not_on_to_course' : null,
             $signIns->count() === 1 && ((int) $signIns[0]->StudentClassID !== $toId || !$to || (int) $signIns[0]->Get1byID !== (int) $to->by1) ? 'signin_not_on_to_course' : null,
             $records->count() === 1 && (int) $records[0]->StudentClassID !== $toId ? 'record_not_on_to_course' : null,
             $ledgers->count() === 1 && (int) $ledgers[0]->student_class_id !== $toId ? 'ledger_not_on_to_course' : null,

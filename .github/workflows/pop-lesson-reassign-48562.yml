@@ -102,44 +102,42 @@ jobs:
         run: |
           set -euo pipefail
           test -n "$PI_SSH_KEY" && test -n "$PI_HOST_KEY"
-          # All three values were allowlisted by the guard job (mode choice, one-digit attempt, 40-hex SHA).
-          [[ "$MODE" == dry-run || "$MODE" == approve ]] || exit 1
-          [[ "$ATTEMPT" =~ ^[1-9]$ ]] || exit 1
-          [[ "$TARGET_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 1
-          mkdir -p ~/.ssh
-          echo "$PI_SSH_KEY" | tr -d '[:space:]' | base64 -d > ~/.ssh/deploy_key
-          chmod 600 ~/.ssh/deploy_key
-          ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=yes -o ConnectTimeout=15 "${PI_SSH_USER}@${PI_SSH_HOST}" \
-            bash -s -- "$MODE" "$ATTEMPT" "$TARGET_SHA" <<'REMOTE'
+          # All three values were allowlisted by the guard job (mode choice, one-digit attempt, 40-hex SHA) before reaching the remote shell.
+          [[ "$MODE" == dry-run || "$MODE" == approve ]] && [[ "$ATTEMPT" =~ ^[1-9]$ ]] && [[ "$TARGET_SHA" =~ ^[0-9a-f]{40}$ ]]
+          SSH_DIR="$RUNNER_TEMP/pop-lesson48562-ssh"
+          install -d -m 700 "$SSH_DIR"
+          printf '%s' "$PI_SSH_KEY" | tr -d '[:space:]' | base64 -d > "$SSH_DIR/deploy_key"
+          chmod 600 "$SSH_DIR/deploy_key"
+          trap 'shred -u "$SSH_DIR/deploy_key" 2>/dev/null || true' EXIT
+          ssh -i "$SSH_DIR/deploy_key" \
+            -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=20 \
+            -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts" \
+            "$PI_SSH_USER@$PI_SSH_HOST" "MODE='$MODE' ATTEMPT='$ATTEMPT' TARGET_SHA='$TARGET_SHA' bash -s" <<'REMOTE'
           set -euo pipefail
-          MODE="$1"
-          ATTEMPT="$2"
-          TARGET_SHA="$3"
-          APP_DIR="${ALLTRUE_BACKEND_DIR:-/home/admin/backend}"
-          OPERATION="lesson-reassign-48562-20261207"
-          APPROVAL_REF="founder-go-pop-lesson-reassign-48562"
-          MANIFEST="$APP_DIR/storage/app/pop/deployment.json"
-          BASE_URL="https://daan.lifenet.com.tw"
-          WORK_DIR="$(mktemp -d /tmp/pop-lesson48562.XXXXXX)"
-          trap 'rm -rf "$WORK_DIR"' EXIT
-          cd "$APP_DIR"
-          test -f "$MANIFEST" || { echo '::error::deployment.json missing on Pi'; exit 1; }
-          LIVE_SHA="$(python3 - "$MANIFEST" <<'PY'
-          import json, sys
-          print(json.load(open(sys.argv[1])).get('backend_sha', ''))
-          PY
-          )"
-          [[ "$LIVE_SHA" == "$TARGET_SHA" ]] || { echo "::error::live backend_sha $LIVE_SHA != expected $TARGET_SHA"; exit 1; }
-          # Short-lived super_admin token read on Pi only; never echoed or persisted outside $WORK_DIR.
-          auth_file="$WORK_DIR/token"
           umask 077
+          cd /home/admin/backend
+          BASE_URL=https://daan.lifenet.com.tw
+          OPERATION=lesson-reassign-48562-20261207
+          APPROVAL_REF=founder-go-pop-lesson-reassign-48562
+          WORK_DIR="$(mktemp -d /tmp/pop-lesson48562.XXXXXX)"
+          TOKEN=''
+          cleanup() {
+            unset TOKEN
+            case "$WORK_DIR" in /tmp/pop-lesson48562.*) find "$WORK_DIR" -mindepth 1 -delete; rmdir "$WORK_DIR" ;; esac
+          }
+          trap cleanup EXIT
+          manifest="$WORK_DIR/manifest.json"
+          curl -sS --fail --proto '=https' --tlsv1.2 "$BASE_URL/deployment.json" -o "$manifest"
+          manifest_sha="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["backend_sha"])' "$manifest")"
+          [[ "$manifest_sha" == "$TARGET_SHA" ]] || { echo "::error::production backend SHA drifted: manifest=$manifest_sha expected=$TARGET_SHA"; exit 1; }
+          echo "production deployment gate passed: backend_sha=$manifest_sha"
+          auth_file="$WORK_DIR/auth"
           php artisan tinker --no-ansi --execute='
-          $row = \Illuminate\Support\Facades\DB::table("user_tokens")
-            ->join("User", "User.id", "=", "user_tokens.user_id")
-            ->where("User.Role", "super_admin")
-            ->where("user_tokens.expires_at", ">", now()->addMinutes(5))
-            ->orderByDesc("user_tokens.expires_at")
-            ->first(["user_tokens.token"]);
+          $row = \Illuminate\Support\Facades\DB::table("auth_tokens as t")
+            ->join("User as u", "u.id", "=", "t.user_id")
+            ->where("u.type", "S")->where("t.expires_at", ">", now())
+            ->where(function ($q) { $q->where("u.MustChangePassword", 0)->orWhereNull("u.MustChangePassword"); })
+            ->orderByDesc("t.expires_at")->select("t.token")->first();
           if (!$row) throw new \RuntimeException("no unexpired super_admin session available on Pi");
           echo (string) $row->token;
           ' > "$auth_file"
