@@ -7,6 +7,7 @@ import { installParttimePayrollMock } from './fixtures/parttimePayroll.js';
 import { installSubjectUnitsMock } from './fixtures/subjectUnits.js';
 import { installLineIntegrationMock } from './fixtures/lineIntegration.js';
 import { installTeacherWorkbenchLayoutMock, TEACHER_WORKBENCH_NAMES } from './fixtures/teacherWorkbenchLayout.js';
+import { installFeedbackReportListLayoutMock } from './fixtures/feedbackReportListLayout.js';
 
 // Fixture-only: mounts pilot-mount.html on the fake-data Vite server, which the live site lacks.
 // UI Smoke (SMOKE_BASE_URL set) must skip it; the UI-foundation jobs run it.
@@ -603,15 +604,7 @@ const PAGES = [
     names: ['我的意見與建議'],
     rows: ['.bug-item'],
     touch: ['[data-guide="bugs-quick-filter"] button'],
-    mock: async page => {
-      const reports = ['附件內容顯示不全', '上課提醒需要補充'].map((title, index) => ({
-        id: 101 + index, title, status: 'in_progress', severity: 'medium', reporter_name: '歐陽子晴',
-        created_at: '2026-12-03T09:00:00Z', updated_at: '2026-12-03T10:00:00Z',
-      }));
-      await page.route('**/api/v1/bugs?**', route => json(route, {
-        data: reports, total: reports.length, current_page: 1, last_page: 1,
-      }));
-    },
+    mock: installFeedbackReportListLayoutMock,
     setup: async page => {
       const size = await page.locator('html').getAttribute('data-text-size');
       const filters = page.getByRole('group', { name: '意見與建議狀態篩選' });
