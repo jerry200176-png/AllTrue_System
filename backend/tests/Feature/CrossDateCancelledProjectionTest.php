@@ -208,4 +208,57 @@ class CrossDateCancelledProjectionTest extends TestCase
         $projectedSplitDates = array_column($datesRes->json("{$course->ID}.projected") ?? [], 'session_date');
         $this->assertNotContains('2026-04-08', $projectedSplitDates);
     }
+
+    public function test_cancelling_projected_exception_preserves_same_day_substitute_schedule_row(): void
+    {
+        $headers = $this->createDirectorHeaders(1);
+        [$student, $course] = $this->createMonthlyCourse(1, 99);
+        $substituteTeacherId = 188;
+
+        $anchor = Schedule::create([
+            'student_id' => $student->id,
+            'teacher_id' => $course->TeacherID,
+            'subject' => '數學',
+            'day_of_week' => 1,
+            'start_time' => '10:00',
+            'end_time' => '12:00',
+            'branch_id' => 1,
+            'schedule_date' => '2026-04-06',
+            'status' => 'rescheduled',
+            'type' => 'normal',
+            'student_course_id' => $course->ID,
+        ]);
+        $sameDaySubstitute = Schedule::create([
+            'student_id' => $student->id,
+            'teacher_id' => $substituteTeacherId,
+            'subject' => '數學',
+            'day_of_week' => 1,
+            'start_time' => '10:00',
+            'end_time' => '12:00',
+            'branch_id' => 1,
+            'schedule_date' => '2026-04-06',
+            'status' => 'scheduled',
+            'type' => 'normal',
+            'student_course_id' => $course->ID,
+            'original_schedule_id' => $anchor->id,
+        ]);
+
+        $session = ClassSession::create([
+            'StudentClassID' => $course->ID,
+            'SubjectID' => $course->SubjectID,
+            'SessionDate' => '2026-04-06',
+            'StartTime' => '10:00:00',
+            'EndTime' => '12:00:00',
+            'Status' => 'scheduled',
+            'Note' => 'projected-monthly-materialized',
+            'IsContractException' => 1,
+        ]);
+
+        $this->withHeaders($headers)
+            ->patchJson("/api/v1/class-sessions/{$session->id}", ['status' => 'cancelled'])
+            ->assertOk();
+
+        // Same-day substitute row is an independent assignment and must survive cancellation.
+        $this->assertSame('scheduled', (string) $sameDaySubstitute->fresh()->status);
+    }
 }

@@ -1081,12 +1081,20 @@ class ClassSessionController extends Controller
             return false;
         }
 
+        // Cross-date destination must land on a different calendar date than its anchor;
+        // same-day substitute/reschedule rows are governed by isMaterializableScheduledException().
+        $anchorDate = $anchor->schedule_date ? Carbon::parse((string) $anchor->schedule_date)->toDateString() : '';
+        $scheduleDate = $schedule->schedule_date ? Carbon::parse((string) $schedule->schedule_date)->toDateString() : '';
+        if ($anchorDate === '' || $scheduleDate === '' || $anchorDate === $scheduleDate) {
+            return false;
+        }
+
         // #5072: a legacy reschedule-of-reschedule can leave a stale 'scheduled' destination row next to
         // a newer 'rescheduled' marker at the same date and time. Refuse to materialize a superseded destination.
         $slotStart = substr((string) ($schedule->start_time ?? ''), 0, 5);
         if ($slotStart !== '' && Schedule::query()
             ->where('student_course_id', (int) $schedule->student_course_id)
-            ->whereDate('schedule_date', Carbon::parse((string) $schedule->schedule_date)->toDateString())
+            ->whereDate('schedule_date', $scheduleDate)
             ->where('start_time', 'like', $slotStart . '%')
             ->where('status', 'rescheduled')
             ->where('id', '>', (int) $schedule->id)
@@ -1098,7 +1106,7 @@ class ClassSessionController extends Controller
         // leave two actionable sessions for one lesson, so keep refusing until the source is cancelled/moved.
         return !ClassSession::query()
             ->where('StudentClassID', (int) $schedule->student_course_id)
-            ->whereDate('SessionDate', Carbon::parse((string) $anchor->schedule_date)->toDateString())
+            ->whereDate('SessionDate', $anchorDate)
             ->where('StartTime', 'like', substr((string) $anchor->start_time, 0, 5) . '%')
             ->whereRaw("LOWER(COALESCE(Status, '')) <> 'cancelled'")
             ->exists();
