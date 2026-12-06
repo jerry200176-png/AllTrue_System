@@ -1,5 +1,5 @@
 <template>
-  <Tabs :model-value="isTeacher ? 'student' : activeTab" class="att-page at-page tw:block" @update:model-value="switchTab">
+  <Tabs as="main" :model-value="isTeacher ? 'student' : activeTab" class="att-page at-page tw:block" @update:model-value="switchTab">
     <PageHeader
       title="出缺勤管理"
       :context="isTeacher ? '查看今日堂次並完成點名，也可補登過去堂次。' : '追蹤學生到班狀態、點名核課與補登過往堂次。'"

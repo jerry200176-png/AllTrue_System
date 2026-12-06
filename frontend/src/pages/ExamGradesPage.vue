@@ -1,5 +1,5 @@
 <template>
-  <section :class="[pageShell, 'exam-grades-page']">
+  <main :class="[pageShell, 'exam-grades-page']">
     <PageHeader title="段考成績" context="主任開段考場次，老師登錄自己學生的學校各科分數。">
       <template #actions>
         <Button variant="outline" :class="control.pageIcon" aria-label="重新整理" :aria-busy="loading" :disabled="loading" @click="loadRounds">
@@ -322,7 +322,7 @@
       destructive
       @confirm="discardScores"
     />
-  </section>
+  </main>
 </template>
 
 <script setup>
