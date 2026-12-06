@@ -372,11 +372,13 @@ class AlertController extends Controller
             $ledgerIds = array_values(array_unique(array_merge([$anchorId], $pkgMemberIds)));
             $paidAmount = (int) collect($ledgerIds)->sum(fn ($id) => (int) ($invoiceAggMap[$id]['paid_amount'] ?? 0));
             $payable = $payableMap[$anchorId] ?? $this->payableResolver->unbilled();
+            $payableClassId = $anchorId;
             if ((int) ($payable['payable_outstanding'] ?? 0) <= 0) {
                 // the bill still owing money, so 收據 / 登記收款 stays reachable from the row
                 foreach ($ledgerIds as $id) {
                     if ((int) ($payableMap[$id]['payable_outstanding'] ?? 0) > 0) {
                         $payable = $payableMap[$id];
+                        $payableClassId = $id;
                         break;
                     }
                 }
@@ -419,6 +421,8 @@ class AlertController extends Controller
                 'payable_status'     => $payable['payable_status'],
                 'payable_source'     => $payable['payable_source'],
                 'payable_invoice_id' => $payable['payable_invoice_id'],
+                // #4011: the course that bill belongs to; 登記收款 posts it (the row id stays the anchor)
+                'payable_class_id'   => $payableClassId,
                 'billing_period'    => $payable['payable_billing_period'],
                 'billing_period_start' => $payable['payable_period_start'] ?? null,
                 'billing_period_end' => $payable['payable_period_end'] ?? null,

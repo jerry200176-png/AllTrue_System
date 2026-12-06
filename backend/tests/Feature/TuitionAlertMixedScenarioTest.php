@@ -318,6 +318,7 @@ class TuitionAlertMixedScenarioTest extends TestCase
         $this->assertSame(14000, $row['outstanding']);
         $this->assertSame('partial', $row['payment_status']);
         $this->assertSame($bill->id, $row['payable_invoice_id']);
+        $this->assertSame((int) $member->ID, $row['payable_class_id'], '登記收款 posts the course that owns the bill');
         $this->assertTrue($row['has_confirmed_receipt']);
         $this->assertSame($reportId, $row['receipt_report_id']);
     }
@@ -339,6 +340,7 @@ class TuitionAlertMixedScenarioTest extends TestCase
         $this->assertSame(14000, $row['outstanding']);
         $this->assertSame('partial', $row['payment_status']);
         $this->assertSame($bill->id, $row['payable_invoice_id']);
+        $this->assertSame((int) $anchor->ID, $row['payable_class_id']);
         $this->assertSame($reportId, $row['receipt_report_id']);
     }
 

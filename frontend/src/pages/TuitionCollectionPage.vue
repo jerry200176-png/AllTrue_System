@@ -1309,7 +1309,7 @@ async function submitBatchReport() {
         payment_method: batchForm.value.payment_method,
         note: batchForm.value.note || undefined,
         entries: rows.map((r) => ({
-          student_class_id: r.id,
+          student_class_id: Number(r.payable_class_id) || r.id, // #4011: the course the shown bill belongs to
           amount: Number(r.payable_outstanding ?? r.payable_amount ?? 0),
           // #3875: the bill this row shows; without it the backend fallback may pick an older one.
           invoice_id: r.payable_invoice_id || undefined,

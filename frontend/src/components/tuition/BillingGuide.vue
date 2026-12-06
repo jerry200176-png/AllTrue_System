@@ -233,7 +233,8 @@ const facts = computed(() => {
     receivable: Number(i.total_amount), received: Number(i.calculated_applied_amount), outstanding: Number(i.outstanding_amount) };
 });
 const renewal = computed(() => Boolean(bill.value) && isPaidCountRenewal(bill.value));
-const entryRow = computed(() => (bill.value ? { ...bill.value.src, id: bill.value.class_id } : null));
+// #4011: a package row may owe on a member's bill; 登記收款 collects on the course that bill belongs to.
+const entryRow = computed(() => (bill.value ? { ...bill.value.src, id: Number(bill.value.src?.payable_class_id) || bill.value.class_id } : null));
 const stageLabel = computed(() => (confirmedId.value ? '已確認入帳' : gone.value ? '不在要處理' : bill.value.label));
 
 const cell = (label, value, fallback = NO_DATA) => ({ label, value: value ?? fallback, missing: value == null });
