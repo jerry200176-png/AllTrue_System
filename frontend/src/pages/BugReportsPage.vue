@@ -138,7 +138,7 @@
             :aria-pressed="quickFilter === value"
             @click="setQuickFilter(value)"
           >
-            {{ label }}
+            <span class="tw:min-w-0 tw:text-balance">{{ label }}</span>
             <StatusBadge v-if="value === 'all' && unreadCount > 0" tone="danger">
               {{ unreadCount }}<span class="tw:sr-only"> 則未讀</span>
             </StatusBadge>
