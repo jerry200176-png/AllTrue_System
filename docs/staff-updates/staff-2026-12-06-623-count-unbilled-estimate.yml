@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-12-06-623-count-unbilled-estimate
+    published_at: "2026-12-06"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 登記收款會顯示預計要收多少
+    summary: 堂數制課程還沒開帳單時，「登記收款」上方會顯示課程學費作為估算金額。
+    items:
+      - category: improved
+        text: 從學生帳務按「登記收款」，堂數制課程還沒開帳單時，會顯示「估算 NT$…」（課程學費），不再只寫「還沒開帳單」。
+    source_refs:
+      - "changelog:2026-12-06:623-count-unbilled-estimate"
