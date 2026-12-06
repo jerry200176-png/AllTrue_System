@@ -1081,6 +1081,19 @@ class ClassSessionController extends Controller
             return false;
         }
 
+        // #5072: a legacy reschedule-of-reschedule can leave a stale 'scheduled' destination row next to
+        // a newer 'rescheduled' marker at the same date and time. Refuse to materialize a superseded destination.
+        $slotStart = substr((string) ($schedule->start_time ?? ''), 0, 5);
+        if ($slotStart !== '' && Schedule::query()
+            ->where('student_course_id', (int) $schedule->student_course_id)
+            ->whereDate('schedule_date', Carbon::parse((string) $schedule->schedule_date)->toDateString())
+            ->where('start_time', 'like', $slotStart . '%')
+            ->where('status', 'rescheduled')
+            ->where('id', '>', (int) $schedule->id)
+            ->exists()) {
+            return false;
+        }
+
         // Partial legacy move: the source ClassSession was not moved yet. Creating the destination now would
         // leave two actionable sessions for one lesson, so keep refusing until the source is cancelled/moved.
         return !ClassSession::query()

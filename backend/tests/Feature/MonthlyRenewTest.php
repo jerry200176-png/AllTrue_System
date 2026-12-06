@@ -660,6 +660,152 @@ class MonthlyRenewTest extends TestCase
         // row rather than treating every date occurrence as that ClassSession.
     }
 
+    public function test_ensure_projected_rejects_superseded_cross_date_reschedule_destination(): void
+    {
+        $token = $this->createDirectorToken([1], 'director-superseded-cross-date@example.com');
+        $student = $this->createStudent();
+
+        // Recurring slot is Mondays 10:00-12:00 (week=1); Tuesday/Wednesday/Thursday are off-contract.
+        $course = $this->createStudentClass($student->id, [
+            'ScheduleMode' => 'date',
+            'StartDate' => '2026-04-01',
+            'EndDate' => '2026-04-30',
+            'SessionCount' => 0,
+            'RemainingSessions' => 0,
+            'week' => 1,
+            'time' => '10:00:00',
+            'SessionDuration' => 120,
+        ]);
+
+        // Leg 1: Tue 2026-04-07 10:00 rescheduled -> Wed 2026-04-08 10:00 (stale scheduled destination).
+        $firstAnchor = Schedule::create([
+            'student_id' => $student->id,
+            'teacher_id' => $course->TeacherID,
+            'subject' => '數學',
+            'day_of_week' => 2,
+            'start_time' => '10:00',
+            'end_time' => '12:00',
+            'branch_id' => 1,
+            'schedule_date' => '2026-04-07',
+            'status' => 'rescheduled',
+            'type' => 'normal',
+            'student_course_id' => $course->ID,
+        ]);
+        Schedule::create([
+            'student_id' => $student->id,
+            'teacher_id' => $course->TeacherID,
+            'subject' => '數學',
+            'day_of_week' => 3,
+            'start_time' => '10:00',
+            'end_time' => '12:00',
+            'branch_id' => 1,
+            'schedule_date' => '2026-04-08',
+            'status' => 'scheduled',
+            'type' => 'normal',
+            'student_course_id' => $course->ID,
+            'original_schedule_id' => $firstAnchor->id,
+        ]);
+
+        // Leg 2: Wed 2026-04-08 10:00 rescheduled again -> Thu 2026-04-09 14:00 (newer rescheduled marker).
+        $secondAnchor = Schedule::create([
+            'student_id' => $student->id,
+            'teacher_id' => $course->TeacherID,
+            'subject' => '數學',
+            'day_of_week' => 3,
+            'start_time' => '10:00',
+            'end_time' => '12:00',
+            'branch_id' => 1,
+            'schedule_date' => '2026-04-08',
+            'status' => 'rescheduled',
+            'type' => 'normal',
+            'student_course_id' => $course->ID,
+        ]);
+        Schedule::create([
+            'student_id' => $student->id,
+            'teacher_id' => $course->TeacherID,
+            'subject' => '數學',
+            'day_of_week' => 4,
+            'start_time' => '14:00',
+            'end_time' => '16:00',
+            'branch_id' => 1,
+            'schedule_date' => '2026-04-09',
+            'status' => 'scheduled',
+            'type' => 'normal',
+            'student_course_id' => $course->ID,
+            'original_schedule_id' => $secondAnchor->id,
+        ]);
+
+        // Live session already exists at the final destination (2026-04-09 14:00).
+        ClassSession::create([
+            'StudentClassID' => $course->ID,
+            'SubjectID' => $course->SubjectID,
+            'SessionDate' => '2026-04-09',
+            'StartTime' => '14:00:00',
+            'EndTime' => '16:00:00',
+            'Status' => 'scheduled',
+        ]);
+
+        $headers = [
+            'Authorization' => "Bearer {$token}",
+            'Accept' => 'application/json',
+        ];
+
+        // Superseded intermediate destination (2026-04-08 10:00) must be rejected.
+        $this->withHeaders($headers)
+            ->postJson('/api/v1/class-sessions/ensure-projected', [
+                'student_class_id' => (int) $course->ID,
+                'session_date' => '2026-04-08',
+                'start_time' => '10:00',
+                'branch_id' => 1,
+            ])
+            ->assertStatus(422);
+
+        $this->assertDatabaseMissing('ClassSession', [
+            'StudentClassID' => $course->ID,
+            'SessionDate' => '2026-04-08',
+        ]);
+
+        // Control: a newer cross-date destination moved INTO a slot that only has an OLDER rescheduled marker still succeeds.
+        $laterAnchor = Schedule::create([
+            'student_id' => $student->id,
+            'teacher_id' => $course->TeacherID,
+            'subject' => '數學',
+            'day_of_week' => 5,
+            'start_time' => '10:00',
+            'end_time' => '12:00',
+            'branch_id' => 1,
+            'schedule_date' => '2026-04-10',
+            'status' => 'rescheduled',
+            'type' => 'normal',
+            'student_course_id' => $course->ID,
+        ]);
+        Schedule::create([
+            'student_id' => $student->id,
+            'teacher_id' => $course->TeacherID,
+            'subject' => '數學',
+            'day_of_week' => 3,
+            'start_time' => '10:00',
+            'end_time' => '12:00',
+            'branch_id' => 1,
+            'schedule_date' => '2026-04-08',
+            'status' => 'scheduled',
+            'type' => 'normal',
+            'student_course_id' => $course->ID,
+            'original_schedule_id' => $laterAnchor->id,
+        ]);
+
+        $this->withHeaders($headers)
+            ->postJson('/api/v1/class-sessions/ensure-projected', [
+                'student_class_id' => (int) $course->ID,
+                'session_date' => '2026-04-08',
+                'start_time' => '10:00',
+                'branch_id' => 1,
+            ])
+            ->assertOk()
+            ->assertJsonPath('session.session_date', '2026-04-08')
+            ->assertJsonPath('session.start_time', '10:00');
+    }
+
     public function test_cancelling_a_regular_session_does_not_cancel_same_day_substitute_schedule(): void
     {
         $token = $this->createDirectorToken([1], 'director-regular-session-cancel@example.com');
