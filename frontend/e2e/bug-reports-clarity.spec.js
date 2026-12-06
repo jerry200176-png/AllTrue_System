@@ -133,13 +133,21 @@ test.describe('installed App report attachment flow', () => {
         }
         await expect.poll(() => new URL(page.url()).searchParams.get('app_page')).toBe('bugs');
         const reportUrl = page.url();
-        const feedback = page.getByRole('tabpanel', { name: '意見與建議', exact: true });
-        const report = feedback.getByRole('button', { name: new RegExp(normalBug.title) });
+        const main = page.getByRole('main');
+        await expect(main).toHaveCount(1);
+        const reports = main.getByRole('region', { name: '回報列表', exact: true });
+        const report = reports.getByRole('button', { name: new RegExp(normalBug.title) });
         await expect(report).toBeVisible();
+        const gutter = await reports.evaluate(region => {
+          const shell = region.closest('.main-content');
+          return Math.round(region.getBoundingClientRect().left - shell.getBoundingClientRect().left);
+        });
+        expect(gutter).toBe(16);
         await report.tap();
-        const draft = feedback.getByPlaceholder('輸入留言...');
+        const reportDetail = main.locator('.detail-card');
+        const draft = reportDetail.getByRole('textbox', { name: '留言內容' });
         await draft.fill('在站內查看附件時保留這段草稿');
-        const thumbnail = feedback.getByRole('button', { name: `查看附件 1：${attachment.original_name}` });
+        const thumbnail = reportDetail.getByRole('button', { name: `查看附件 1：${attachment.original_name}` });
         await thumbnail.tap();
         const preview = page.getByRole('dialog', { name: attachment.original_name });
         await expect.poll(() => preview.getByRole('img').evaluate(image => image.naturalHeight)).toBe(1800);
@@ -151,7 +159,7 @@ test.describe('installed App report attachment flow', () => {
         await expect(preview).toHaveCount(0);
         await expect(thumbnail).toBeFocused();
         await expect(draft).toHaveValue('在站內查看附件時保留這段草稿');
-        await expect(feedback.getByRole('heading', { name: normalBug.title, exact: true })).toBeVisible();
+        await expect(reportDetail.getByRole('heading', { name: normalBug.title, exact: true })).toBeVisible();
         await expect(page).toHaveURL(reportUrl);
         expect(context.pages()).toHaveLength(1);
         expect(detailReads).toEqual(['/api/v1/bugs/101']);
@@ -184,10 +192,19 @@ test.describe('Bug reports clarity browser verification', () => {
       });
       await installMock(page);
       await page.goto('/pilot-mount.html?page=app&app_page=bugs&role=teacher&mode=long');
-      const header = page.locator('[data-guide="bugs-header"]');
-      const heading = header.getByRole('heading', { name: '我的意見與建議', exact: true });
+      const main = page.getByRole('main');
+      await expect(main).toHaveCount(1);
+      await expect(main.getByRole('tablist')).toHaveCount(0);
+      await expect(main.getByRole('tabpanel')).toHaveCount(0);
+      const header = main.locator('[data-guide="bugs-header"]');
+      const heading = header.getByRole('heading', { level: 2, name: '我的意見與建議', exact: true });
       await expect(heading).toHaveCSS('font-size', '34px');
+      const shellBounds = await page.locator('.main-content').boundingBox();
+      const headingBounds = await heading.boundingBox();
+      expect(headingBounds.x - shellBounds.x).toBeCloseTo(16, 0);
       const filters = page.getByRole('group', { name: '意見與建議狀態篩選' });
+      const filterCardBounds = await main.locator('[data-guide="bugs-quick-filter"]').boundingBox();
+      expect(filterCardBounds.x).toBeCloseTo(headingBounds.x, 0);
       const buttons = filters.getByRole('button');
       await expect(buttons).toHaveCount(5);
       const pending = filters.getByRole('button', { name: '處理中', exact: true });
@@ -202,6 +219,269 @@ test.describe('Bug reports clarity browser verification', () => {
       await expect(pending).toBeFocused();
       await expect(page.locator('.bug-item')).toContainText('很長的意見與建議標題');
       expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
+    });
+
+    test(`administrator report filters leave room for the first report on ${model}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await page.addInitScript(() => {
+        localStorage.setItem('alltrue_text_size', 'large');
+        sessionStorage.setItem('alltrue_brand_intro_seen_token', 'e2e-foundation-token');
+        Object.defineProperty(navigator, 'standalone', { value: true });
+      });
+      await page.route('**/api/v1/**', route => {
+        const request = route.request();
+        const endpoint = new URL(request.url()).pathname;
+        if (request.method() !== 'GET') return route.abort();
+        if (endpoint.endsWith('/me')) return route.fulfill({ json: { id: 9001, role: 'super_admin', name: '測試超級管理員', campuses: [1] } });
+        if (endpoint.endsWith('/me/pin/status')) return route.fulfill({ json: { verified: true, pin_set: true } });
+        if (endpoint.endsWith('/branches') || endpoint.endsWith('/campuses')) {
+          return route.fulfill({ json: [{ id: 1, name: '內湖分校', code: 'neihu' }] });
+        }
+        return route.fulfill({ json: { data: [] } });
+      });
+      await installMock(page);
+      await page.goto('/pilot-mount.html?page=app&app_page=bugs&role=super_admin');
+      const main = page.getByRole('main');
+      await expect(main).toHaveCount(1);
+      const filters = main.getByRole('group', { name: '意見與建議狀態篩選' });
+      await expect(filters.getByRole('button')).toHaveCount(4);
+      const positions = await filters.getByRole('button').evaluateAll(nodes =>
+        nodes.map(node => node.getBoundingClientRect().toJSON()));
+      expect(new Set(positions.map(box => box.top)).size).toBe(1);
+      expect(positions.every(box => box.width >= 44 && box.height >= 44 && box.left >= 0 && box.right <= width)).toBe(true);
+      const firstState = page.locator('.bug-item').first().getByText('處理中', { exact: true });
+      const bottomNav = page.locator('.mobile-bottom-nav').first();
+      await expect(firstState).toBeVisible();
+      await expect(bottomNav).toBeVisible();
+      const stateBounds = await firstState.boundingBox();
+      const navBounds = await bottomNav.boundingBox();
+      expect(stateBounds.y + stateBounds.height).toBeLessThan(navBounds.y);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
+    });
+
+    test(`supports keyboard navigation between administrative report tabs on ${model}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
+      await installMock(page);
+      let feedbackLoads = 0;
+      await page.route('**/api/v1/parent-feedback/unread-count*', route => route.fulfill({ json: { count: 12 } }));
+      await page.route('**/api/v1/parent-feedback?**', route => {
+        feedbackLoads++;
+        const requestedPage = Number(new URL(route.request().url()).searchParams.get('page'));
+        return route.fulfill({ json: {
+          data: [{ id: requestedPage, student_name: '合成學生', category: 'schedule', is_read: true, content: `第 ${requestedPage} 頁家長回饋` }],
+          total: 21, current_page: requestedPage, last_page: 2,
+        } });
+      });
+
+      await page.goto('/bug-reports-pilot-mount.html?mode=admin');
+      const tabs = page.getByRole('tablist', { name: '意見與建議與家長回饋' });
+      const reports = tabs.getByRole('tab', { name: '意見與建議' });
+      const feedback = tabs.getByRole('tab', { name: /^家長回饋/ });
+      await expect(reports).toHaveAttribute('aria-selected', 'true');
+      await expect(feedback).toBeVisible();
+      await reports.press('ArrowRight');
+      await expect(feedback).toBeFocused();
+      await expect(feedback).toHaveAccessibleName('家長回饋 12 則未讀');
+      await expect(reports).toHaveAttribute('aria-selected', 'true');
+      expect(feedbackLoads).toBe(0);
+
+      await feedback.press('Enter');
+      const selectedTab = tabs.getByRole('tab', { name: /^家長回饋/, selected: true });
+      const feedbackPanel = page.getByRole('tabpanel', { name: /^家長回饋/ });
+      await expect(feedbackPanel).toContainText('第 1 頁家長回饋');
+      await expect(feedbackPanel).toHaveAttribute('id', await selectedTab.getAttribute('aria-controls'));
+      await expect(feedbackPanel).toHaveAttribute('aria-labelledby', await selectedTab.getAttribute('id'));
+      await expect(selectedTab).toBeFocused();
+      expect(feedbackLoads).toBe(1);
+      const activeInk = await selectedTab.evaluate(tab => getComputedStyle(tab).color);
+      await expect(selectedTab).toHaveCSS('border-bottom-color', activeInk);
+      await expect(reports).not.toHaveCSS('border-bottom-color', activeInk);
+      const boxes = await tabs.getByRole('tab').evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().toJSON()));
+      expect(boxes.every(box => box.width >= 44 && box.height >= 44 && box.left >= 0 && box.right <= width)).toBe(true);
+
+      await feedbackPanel.getByRole('button', { name: '下一頁' }).click();
+      await expect(feedbackPanel.getByText('2 / 2', { exact: true })).toBeVisible();
+      await selectedTab.click();
+      await selectedTab.press('Enter');
+      await expect(feedbackPanel.getByText('2 / 2', { exact: true })).toBeVisible();
+      await expect(feedbackPanel).toContainText('第 2 頁家長回饋');
+      expect(feedbackLoads).toBe(2);
+
+      await selectedTab.press('ArrowLeft');
+      await expect(reports).toBeFocused();
+      await reports.press('Space');
+      await expect(reports).toHaveAttribute('aria-selected', 'true');
+      await expect(feedbackPanel).toBeHidden();
+      await expect(page.getByRole('tabpanel', { name: '意見與建議' })).toBeVisible();
+      expect(feedbackLoads).toBe(2);
+      const { violations } = await new AxeBuilder({ page }).include('[data-guide="bugs-page-tabs"]')
+        .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
+      expect(violations).toEqual([]);
+    });
+
+    test(`keeps parent feedback and read actions on the selected campus on ${model}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await page.addInitScript(() => {
+        localStorage.setItem('alltrue_text_size', 'large');
+        sessionStorage.setItem('alltrue_brand_intro_seen_token', 'e2e-foundation-token');
+      });
+      await page.route('**/api/v1/**', route => {
+        const request = route.request();
+        const endpoint = new URL(request.url()).pathname;
+        if (request.method() !== 'GET') return route.abort();
+        if (endpoint.endsWith('/me')) {
+          return route.fulfill({ json: { id: 9001, role: 'super_admin', name: '測試超級管理員', campuses: [1, 2] } });
+        }
+        if (endpoint.endsWith('/me/pin/status')) return route.fulfill({ json: { verified: true, pin_set: true } });
+        if (endpoint.endsWith('/branches') || endpoint.endsWith('/campuses')) {
+          return route.fulfill({ json: [{ id: 1, name: '甲分校', code: 'alpha' }, { id: 2, name: '乙分校', code: 'beta' }] });
+        }
+        return route.fulfill({ json: { data: [] } });
+      });
+      await installMock(page);
+      const newCampus = Promise.withResolvers();
+      const lateResponse = Promise.withResolvers();
+      const lateUnread = Promise.withResolvers();
+      const reads = [];
+      const marks = [];
+      let firstCampusUnreadRequests = 0;
+      await page.route('**/api/v1/parent-feedback/unread-count*', async route => {
+        const campus = new URL(route.request().url()).searchParams.get('campus_id');
+        if (campus === '1' && ++firstCampusUnreadRequests > 1) await lateUnread.promise;
+        return route.fulfill({ json: { count: campus === '2' ? 7 : 1 } });
+      });
+      await page.route('**/api/v1/parent-feedback?**', async route => {
+        const params = new URL(route.request().url()).searchParams;
+        const campus = params.get('campus_id');
+        reads.push([campus, params.get('category')]);
+        if (reads.length === 3 && campus === '2') {
+          await newCampus.promise;
+          return route.fulfill({ status: 503, json: { message: '合成分校暫時無法載入' } });
+        }
+        if (reads.length === 5 && campus === '1') await lateResponse.promise;
+        const row = campus === '1'
+          ? { id: 12, student_name: '甲校學生', content: '甲校回饋內容' }
+          : { id: 22, student_name: '乙校學生', content: '乙校回饋內容' };
+        return route.fulfill({
+          json: { data: [{ ...row, category: 'schedule', is_read: false }], total: 1, current_page: 1, last_page: 1 },
+        });
+      });
+      await page.route('**/api/v1/parent-feedback/*/mark-read', route => {
+        marks.push([route.request().method(), new URL(route.request().url()).pathname]);
+        return route.fulfill({ json: { ok: true } });
+      });
+
+      try {
+        await page.goto('/pilot-mount.html?page=app&app_page=bugs&role=super_admin');
+        const campus = page.getByRole('combobox', { name: '分校', exact: true });
+        await campus.selectOption('1');
+        await page.getByRole('tab', { name: '家長回饋 1 則未讀' }).click();
+        const panel = page.getByRole('tabpanel', { name: /^家長回饋/ });
+        const campusOne = panel.getByText('甲校回饋內容', { exact: true });
+        const campusTwo = panel.getByText('乙校回饋內容', { exact: true });
+        await expect(campusOne).toBeVisible();
+        const category = panel.getByRole('combobox', { name: '回饋類型' });
+        await category.selectOption('schedule');
+        await expect.poll(() => reads).toEqual([['1', null], ['1', 'schedule']]);
+        await expect(campusOne).toBeVisible();
+
+        await campus.selectOption('2');
+        await expect(campusOne).toHaveCount(0, { timeout: 3000 });
+        await expect(panel.getByRole('button', { name: '標記已讀' })).toHaveCount(0);
+        await expect.poll(() => reads.at(-1)).toEqual(['2', 'schedule']);
+        newCampus.resolve();
+        const error = panel.getByRole('alert').filter({ hasText: '無法載入家長回饋' });
+        await expect(error).toBeVisible();
+        await expect(panel.getByText('共 0 筆', { exact: true })).toHaveCount(0);
+        await expect(panel.getByText('目前沒有家長回饋', { exact: true })).toHaveCount(0);
+        await expect(category).toHaveValue('schedule');
+        await error.getByRole('button', { name: '重試', exact: true }).click();
+        await expect(category).toBeFocused();
+        await expect(campusTwo).toBeVisible();
+        await expect(error).toHaveCount(0);
+
+        await campus.selectOption('1');
+        await expect.poll(() => reads.at(-1)).toEqual(['1', 'schedule']);
+        await campus.selectOption('2');
+        await expect(campusTwo).toBeVisible();
+        const oldResponse = page.waitForResponse(response => {
+          const url = new URL(response.url());
+          return url.pathname === '/api/v1/parent-feedback' && url.searchParams.get('campus_id') === '1';
+        });
+        lateResponse.resolve();
+        await (await oldResponse).finished();
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+
+        await expect(campusOne).toHaveCount(0);
+        await expect(campusTwo).toBeVisible();
+        await panel.getByRole('button', { name: '標記已讀' }).click();
+        await expect(panel.getByText('已處理', { exact: true })).toBeVisible();
+        expect(reads).toEqual([['1', null], ...['1', '2', '2', '1', '2'].map(campusId => [campusId, 'schedule'])]);
+        expect(marks).toEqual([['POST', '/api/v1/parent-feedback/22/mark-read']]);
+
+        await page.getByRole('tab', { name: '意見與建議', exact: true }).click();
+        await campus.selectOption('1');
+        await expect.poll(() => firstCampusUnreadRequests).toBe(2);
+        await campus.selectOption('2');
+        const selectedUnread = page.getByRole('tab', { name: '家長回饋 7 則未讀' });
+        await expect(selectedUnread).toBeVisible();
+        const oldUnread = page.waitForResponse(response => {
+          const url = new URL(response.url());
+          return url.pathname === '/api/v1/parent-feedback/unread-count' && url.searchParams.get('campus_id') === '1';
+        });
+        lateUnread.resolve();
+        await (await oldUnread).finished();
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        await expect(selectedUnread).toBeVisible();
+      } finally {
+        newCampus.resolve();
+        lateResponse.resolve();
+        lateUnread.resolve();
+      }
+    });
+
+    test(`long parent feedback stays readable with a named filter on ${model}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
+      await installMock(page);
+      const content = '上課資訊 ' + 'feedbackreference'.repeat(20);
+      const row = {
+        id: 12, student_name: '合成學生', category: 'schedule', is_read: false,
+        created_at: '2026-12-05T09:00:00Z', content,
+      };
+      await page.route('**/api/v1/parent-feedback/unread-count*', route => route.fulfill({ json: { count: 1 } }));
+      await page.route('**/api/v1/parent-feedback?**', route => route.fulfill({
+        json: { data: [row], total: 1, current_page: 1, last_page: 1 },
+      }));
+      await page.route('**/api/v1/parent-feedback/12/mark-read', route => {
+        expect(route.request().method()).toBe('POST');
+        return route.fulfill({ json: { ok: true } });
+      });
+
+      await page.goto('/bug-reports-pilot-mount.html?mode=admin');
+      await page.getByRole('tab', { name: /^家長回饋/ }).click();
+      const panel = page.getByRole('tabpanel', { name: /^家長回饋/ });
+      const message = panel.getByText(content, { exact: true });
+      await expect(message).toBeVisible();
+      expect(await panel.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
+      await expect(message).toHaveCSS('font-size', '19px');
+      const category = panel.getByRole('combobox', { name: '回饋類型' });
+      const filtered = page.waitForRequest(request => new URL(request.url()).searchParams.get('category') === 'schedule');
+      await category.selectOption('schedule');
+      await filtered;
+      await expect(message).toBeVisible();
+      await expect(panel.getByText('未讀', { exact: true })).toBeVisible();
+      const markRead = panel.getByRole('button', { name: '標記已讀' });
+      for (const action of [category, markRead]) {
+        const box = await action.boundingBox();
+        expect(box.width).toBeGreaterThanOrEqual(44);
+        expect(box.height).toBeGreaterThanOrEqual(44);
+        expect(box.x).toBeGreaterThanOrEqual(0);
+        expect(box.x + box.width).toBeLessThanOrEqual(width);
+      }
+      await markRead.press('Enter');
+      await expect(panel.getByText('已處理', { exact: true })).toBeVisible();
     });
 
     test(`advanced report filters keep their labels and focus on ${model}`, async ({ page }) => {
@@ -574,6 +854,71 @@ test.describe('Bug reports clarity browser verification', () => {
         .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
       expect(violations).toEqual([]);
       await expect(draft).toHaveValue('尚未送出的留言草稿');
+    });
+
+    test(`the report status form can submit its evidence in portrait on ${model}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
+      const writes = [];
+      const sha = 'a'.repeat(40);
+      const outcomes = { confirm: '已驗收此修正', reopen: '現象持續出現' };
+      await page.route('**/api/v1/bugs**', route => {
+        const request = route.request();
+        const pathname = new URL(request.url()).pathname;
+        if (request.method() !== 'GET') {
+          writes.push([request.method(), pathname, request.postDataJSON()]);
+          return route.fulfill({ json: { ok: true } });
+        }
+        if (pathname.endsWith('/101')) {
+          return route.fulfill({ json: {
+            ...detail,
+            status: writes.length ? 'resolved' : 'in_progress',
+            resolve_reply_outcomes: outcomes,
+          } });
+        }
+        return route.fulfill({ json: { data: [normalBug], total: 1, current_page: 1, last_page: 1 } });
+      });
+      await page.goto('/bug-reports-pilot-mount.html?mode=admin');
+      await page.getByRole('button', { name: new RegExp(normalBug.title) }).press('Enter');
+      const form = page.getByRole('region', { name: '更新回報狀態' });
+      const state = form.getByLabel('更新狀態', { exact: true });
+      const update = form.getByRole('button', { name: '更新', exact: true });
+      await expect(update).toBeDisabled();
+      await state.selectOption('resolved');
+      const revision = form.getByLabel(/正式站版本 SHA/);
+      await expect(revision).toHaveAttribute('aria-required', 'true');
+      await expect(revision).toHaveCSS('font-size', '19px');
+      await expect(revision).toHaveAccessibleDescription(/已解決必須附上正式站版本 SHA/);
+      await expect(page.getByRole('textbox', { name: '留言內容' })).toHaveValue(/已驗收此修正[\s\S]*現象持續出現/);
+      await expect(page.getByRole('button', { name: '送出', exact: true })).toBeDisabled();
+      await form.getByLabel(/狀態備註/).fill('合成的直向驗收');
+      await revision.fill(sha);
+      await form.getByLabel(/部署執行 ID/).fill('12345');
+      await form.getByLabel(/GitHub PR 網址/).fill('https://example.invalid/pull/22');
+      await form.getByLabel('產品定性', { exact: true }).selectOption('bug');
+      await form.getByLabel(/GitHub Issue 網址/).fill('https://example.invalid/issues/11');
+      await page.setViewportSize({ width, height: 560 });
+      await update.scrollIntoViewIfNeeded();
+      await expect(update).toBeInViewport({ ratio: 1 });
+      const boxes = await form.locator('button,input,select').evaluateAll(nodes =>
+        nodes.map(node => node.getBoundingClientRect().toJSON()));
+      expect(boxes.every(box => box.width >= 44 && box.height >= 44 && box.left >= 0 && box.right <= width)).toBe(true);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
+      const { violations } = await new AxeBuilder({ page }).include('.admin-actions')
+        .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
+      expect(violations).toEqual([]);
+      if (width === 390) await update.click();
+      else await update.press('Enter');
+      await expect(page.getByText('狀態已更新。', { exact: true })).toBeVisible();
+      expect(writes).toEqual([['POST', '/api/v1/bugs/101/status', {
+        status: 'resolved', note: '合成的直向驗收', production_revision: sha, deploy_run_id: '12345',
+        disposition: 'bug', github_issue_url: 'https://example.invalid/issues/11', github_pr_url: 'https://example.invalid/pull/22',
+      }]]);
+      await page.goto('/bug-reports-pilot-mount.html?mode=normal');
+      await page.getByRole('button', { name: new RegExp(normalBug.title) }).press('Enter');
+      await expect(page.locator('.detail-card .detail-grid')).toBeVisible();
+      await expect(form).toHaveCount(0);
+      expect(writes).toHaveLength(1);
     });
 
     test(`home-screen attachment preview returns to the same report on ${model}`, async ({ page, context }) => {

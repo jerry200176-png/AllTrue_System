@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-06-feedback-admin-status-portrait
+    published_at: "2026-12-06"
+    audiences:
+      - super_admin
+    importance: digest
+    title: 手機直向可更新回報狀態
+    summary: 可在手機直向填寫狀態、備註與上線證據，輸入欄會跟隨字級。
+    items:
+      - category: improved
+        text: 狀態歷程的日期與長備註可換行。
+    source_refs:
+      - "changelog:2026-12-06:feedback-admin-status-portrait"
