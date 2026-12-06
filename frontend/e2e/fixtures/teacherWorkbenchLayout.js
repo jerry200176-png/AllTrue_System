@@ -4,7 +4,8 @@ export const TEACHER_WORKBENCH_NAMES = ['歐陽子安', '范姜宜蓁'];
 /** @param {import('@playwright/test').Page} page */
 export async function installTeacherWorkbenchLayoutMock(page) {
   await page.addInitScript(() => sessionStorage.setItem('alltrue_brand_intro_seen_token', 'e2e-foundation-token'));
-  const today = await page.evaluate(() => new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Taipei' }));
+  // Same local date the page uses (localTodayYmd); a Taipei date breaks 00:00–08:00 Taipei on UTC runners.
+  const today = await page.evaluate(() => new Date().toLocaleDateString('sv-SE'));
   const sessions = TEACHER_WORKBENCH_NAMES.map((student_name, index) => ({
     id: index + 101, class_session_id: index + 101, student_id: index + 51,
     student_class_id: index + 201, student_name, branch_id: 1, subject_name: '數學',
