@@ -133,13 +133,14 @@ test.describe('installed App report attachment flow', () => {
         }
         await expect.poll(() => new URL(page.url()).searchParams.get('app_page')).toBe('bugs');
         const reportUrl = page.url();
-        const feedback = page.getByRole('tabpanel', { name: '意見與建議', exact: true });
-        const report = feedback.getByRole('button', { name: new RegExp(normalBug.title) });
+        const reports = page.getByRole('region', { name: '回報列表', exact: true });
+        const report = reports.getByRole('button', { name: new RegExp(normalBug.title) });
         await expect(report).toBeVisible();
         await report.tap();
-        const draft = feedback.getByPlaceholder('輸入留言...');
+        const reportDetail = page.locator('.detail-card');
+        const draft = reportDetail.getByRole('textbox', { name: '留言內容' });
         await draft.fill('在站內查看附件時保留這段草稿');
-        const thumbnail = feedback.getByRole('button', { name: `查看附件 1：${attachment.original_name}` });
+        const thumbnail = reportDetail.getByRole('button', { name: `查看附件 1：${attachment.original_name}` });
         await thumbnail.tap();
         const preview = page.getByRole('dialog', { name: attachment.original_name });
         await expect.poll(() => preview.getByRole('img').evaluate(image => image.naturalHeight)).toBe(1800);
@@ -151,7 +152,7 @@ test.describe('installed App report attachment flow', () => {
         await expect(preview).toHaveCount(0);
         await expect(thumbnail).toBeFocused();
         await expect(draft).toHaveValue('在站內查看附件時保留這段草稿');
-        await expect(feedback.getByRole('heading', { name: normalBug.title, exact: true })).toBeVisible();
+        await expect(reportDetail.getByRole('heading', { name: normalBug.title, exact: true })).toBeVisible();
         await expect(page).toHaveURL(reportUrl);
         expect(context.pages()).toHaveLength(1);
         expect(detailReads).toEqual(['/api/v1/bugs/101']);
