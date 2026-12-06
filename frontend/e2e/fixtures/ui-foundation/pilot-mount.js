@@ -189,7 +189,7 @@ createApp({
       return attendance;
     }
     if (page === 'classroom') {
-      return () => h(PageComponent, { branchId: 1 });
+      return () => h('main', [h(PageComponent, { branchId: 1 })]);
     }
     if (page === 'parent') {
       return () => h(PageComponent, { standalone: true });
@@ -207,7 +207,7 @@ createApp({
       return () => h(PageComponent, { branchId, token: 'e2e-foundation-token', standalone: mode === 'public', enabled: true });
     }
     if (page === 'subject-settings') {
-      return () => h(PageComponent, { branchId: 1, userRole: role });
+      return () => h('main', [h(PageComponent, { branchId: 1, userRole: role })]);
     }
     if (page === 'branch-management') {
       return () => h(PageComponent, { branchId: 1, token: 'e2e-foundation-token', standalone: mode === 'public', enabled: true });

@@ -1,93 +1,84 @@
 <template>
-  <div class="classroom-page tw:mx-auto tw:flex tw:max-w-5xl tw:flex-col tw:gap-4 tw:px-[calc(var(--ds-space-4)-10px)] tw:pb-24 tw:text-foreground tw:md:px-0 tw:md:pb-0" data-testid="classroom-page">
-    <header class="tw:pb-2" data-guide="classroom-header">
-      <div class="tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-x-4 tw:gap-y-2">
-        <h2 class="tw:flex tw:items-center tw:gap-2 tw:text-tpl-page tw:font-bold tw:tracking-tight">
-          <DoorOpen class="tw:size-6 tw:shrink-0 tw:text-tpl-secondary" :stroke-width="2" aria-hidden="true" />
-          教室管理
-        </h2>
-        <Button class="tw:h-12 tw:px-5 tw:text-[length:var(--tpl-text-body)] tw:font-semibold tw:shadow-none" @click="openAdd">
+  <PageShell class="classroom-page tw:min-w-0" data-testid="classroom-page">
+    <PageHeader title="教室管理" context="管理目前分校的教室，供排課時選擇地點。" data-guide="classroom-header">
+      <template #actions>
+        <Button :class="control.page" @click="openAdd">
           <Plus class="tw:size-4" :stroke-width="2" aria-hidden="true" />
           新增教室
         </Button>
-      </div>
-      <p class="tw:mt-2 tw:text-tpl-body tw:text-tpl-secondary tw:text-pretty">管理目前分校的教室，供排課時選擇地點。</p>
-    </header>
+      </template>
+    </PageHeader>
 
-    <div class="tw:flex tw:flex-col tw:gap-4" :aria-busy="loading ? 'true' : 'false'" data-testid="classroom-content">
-      <div v-if="loading" class="tw:flex tw:flex-col tw:gap-3" role="status" aria-live="polite" data-testid="classroom-loading">
+    <SectionCard title="教室清單" :count="loading || loadError ? null : rooms.length" :aria-busy="loading" data-testid="classroom-content">
+      <div v-if="loading" class="tw:flex tw:flex-col tw:gap-3 tw:px-4 tw:pb-4 tw:md:px-5" role="status" aria-live="polite" data-testid="classroom-loading">
         <span class="tw:sr-only">載入中</span>
         <Skeleton v-for="n in 4" :key="n" class="tw:h-14 tw:w-full" />
       </div>
-      <Alert v-else-if="loadError" tone="danger" title="教室清單暫時無法載入，請重試。" class="classroom-error tw:text-tpl-body">
+      <Alert v-else-if="loadError" tone="danger" title="教室清單暫時無法載入，請重試。" class="classroom-error tw:mx-4 tw:mb-4 tw:text-tpl-body tw:md:mx-5">
         <p>{{ loadError }}</p>
-        <Button variant="outline" :class="[rowButton, 'tw:mt-3 tw:text-foreground']" @click="loadRooms">重試</Button>
+        <Button variant="outline" :class="[control.row, 'tw:mt-3 tw:text-foreground']" @click="loadRooms">重試</Button>
       </Alert>
-      <Card v-else-if="!rooms.length" class="tw:items-center tw:gap-2 tw:py-10 tw:text-center tw:shadow-none" data-testid="classroom-empty">
+      <div v-else-if="!rooms.length" class="tw:flex tw:flex-col tw:items-center tw:gap-2 tw:py-10 tw:text-center" data-testid="classroom-empty">
         <DoorOpen class="tw:size-8 tw:text-tpl-secondary" :stroke-width="1.75" aria-hidden="true" />
-        <h3 class="tw:text-tpl-list tw:font-bold">目前此分校尚無教室</h3>
+        <p class="tw:text-tpl-list tw:font-bold">目前此分校尚無教室</p>
         <p class="tw:max-w-prose tw:px-5 tw:text-tpl-body tw:text-tpl-secondary">新增教室後，排課時就能直接選擇上課地點。</p>
-        <Button variant="outline" :class="[rowButton, 'tw:mt-2']" @click="openAdd">新增教室</Button>
-      </Card>
-      <template v-else>
-        <Card class="room-table-wrap tw:gap-0 tw:py-0 tw:shadow-none tw:max-[720px]:hidden">
-          <Table class="room-table tw:text-[length:var(--tpl-text-body)] tw:[&_td]:text-[length:var(--tpl-text-body)] tw:[&_th]:text-[length:var(--tpl-text-caption)]" data-guide="classroom-table">
+        <Button variant="outline" :class="[control.row, 'tw:mt-2']" @click="openAdd">新增教室</Button>
+      </div>
+      <div v-else data-guide="classroom-table">
+        <div class="room-table-wrap tw:hidden tw:md:block">
+          <Table :class="['room-table', dataTable.table]">
             <TableCaption class="tw:sr-only">目前分校教室清單</TableCaption>
             <TableHeader>
               <TableRow class="tw:hover:bg-transparent">
-                <TableHead scope="col" :class="headCell">教室名稱</TableHead>
-                <TableHead scope="col" :class="headCell">容量</TableHead>
-                <TableHead scope="col" :class="headCell">備註</TableHead>
-                <TableHead scope="col" :class="headCell">狀態</TableHead>
-                <TableHead scope="col" :class="headCell">操作</TableHead>
+                <TableHead scope="col" :class="dataTable.head">教室名稱</TableHead>
+                <TableHead scope="col" :class="dataTable.numHead">容量</TableHead>
+                <TableHead scope="col" :class="dataTable.head">備註</TableHead>
+                <TableHead scope="col" :class="dataTable.head">狀態</TableHead>
+                <TableHead scope="col" :class="dataTable.head"><span class="tw:sr-only">操作</span></TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               <TableRow v-for="r in rooms" :key="r.id">
-                <TableCell class="tw:px-4 tw:py-3 tw:whitespace-normal tw:[overflow-wrap:anywhere]"><strong>{{ r.name }}</strong></TableCell>
-                <TableCell class="tw:px-4 tw:py-3 tw:tabular-nums">{{ r.capacity }}</TableCell>
-                <TableCell class="tw:px-4 tw:py-3 tw:whitespace-normal tw:text-tpl-secondary tw:[overflow-wrap:anywhere]">{{ r.memo || '—' }}</TableCell>
-                <TableCell class="tw:px-4 tw:py-3"><Badge variant="outline" :class="[pillBase, statusTone(r)]">{{ statusLabel(r) }}</Badge></TableCell>
-                <TableCell class="tw:px-4 tw:py-2">
+                <TableCell :class="[dataTable.cell, 'tw:whitespace-normal tw:[overflow-wrap:anywhere]']"><strong>{{ r.name }}</strong></TableCell>
+                <TableCell :class="dataTable.num">{{ r.capacity }}</TableCell>
+                <TableCell :class="[dataTable.cell, 'tw:whitespace-normal tw:text-tpl-secondary tw:[overflow-wrap:anywhere]']">{{ r.memo || '—' }}</TableCell>
+                <TableCell :class="dataTable.cell"><StatusBadge :tone="statusTone(r)">{{ statusLabel(r) }}</StatusBadge></TableCell>
+                <TableCell :class="dataTable.cell">
                   <div class="tw:flex tw:flex-nowrap tw:items-center tw:gap-2">
-                    <Button variant="outline" :class="rowButton" :aria-label="`編輯教室：${r.name}`" @click="openEdit(r)">編輯</Button>
-                    <Button variant="outline" :class="rowButton" :aria-label="`${toggleLabel(r)}教室：${r.name}`" @click="toggleActive(r)">{{ toggleLabel(r) }}</Button>
-                    <Button variant="outline" :class="[rowButton, dangerButton]" :aria-label="`刪除教室：${r.name}`" @click="confirmDelete(r)">刪除</Button>
+                    <Button variant="outline" :class="control.row" :aria-label="`編輯教室：${r.name}`" @click="openEdit(r)">編輯</Button>
+                    <Button variant="outline" :class="control.row" :aria-label="`${toggleLabel(r)}教室：${r.name}`" @click="toggleActive(r)">{{ toggleLabel(r) }}</Button>
+                    <Button variant="outline" :class="[control.row, dangerButton]" :aria-label="`刪除教室：${r.name}`" @click="confirmDelete(r)">刪除</Button>
                   </div>
                 </TableCell>
               </TableRow>
             </TableBody>
           </Table>
-        </Card>
-        <ul class="room-mobile-list tw:flex tw:list-none tw:flex-col tw:gap-3 tw:min-[721px]:hidden" aria-label="教室清單">
-          <li v-for="r in rooms" :key="r.id">
-            <Card class="room-mobile-card tw:gap-0 tw:py-4 tw:shadow-none">
-              <CardContent class="tw:flex tw:flex-col tw:gap-3 tw:px-4">
-                <div class="tw:flex tw:items-start tw:justify-between tw:gap-3">
-                  <strong class="tw:min-w-0 tw:text-tpl-list tw:[overflow-wrap:anywhere]">{{ r.name }}</strong>
-                  <Badge variant="outline" :class="[pillBase, statusTone(r), 'tw:shrink-0']">{{ statusLabel(r) }}</Badge>
-                </div>
-                <dl class="tw:grid tw:gap-2 tw:text-tpl-body">
-                  <div class="tw:grid tw:grid-cols-[3.5rem_minmax(0,1fr)] tw:gap-2">
-                    <dt class="tw:font-semibold tw:text-tpl-secondary">容量</dt>
-                    <dd class="tw:tabular-nums">{{ r.capacity }} 人</dd>
-                  </div>
-                  <div class="tw:grid tw:grid-cols-[3.5rem_minmax(0,1fr)] tw:gap-2">
-                    <dt class="tw:font-semibold tw:text-tpl-secondary">備註</dt>
-                    <dd class="tw:min-w-0 tw:[overflow-wrap:anywhere]">{{ r.memo || '—' }}</dd>
-                  </div>
-                </dl>
-                <div class="tw:grid tw:grid-cols-3 tw:gap-2">
-                  <Button variant="outline" :class="[rowButton, 'tw:px-2']" :aria-label="`編輯教室：${r.name}`" @click="openEdit(r)">編輯</Button>
-                  <Button variant="outline" :class="[rowButton, 'tw:px-2']" :aria-label="`${toggleLabel(r)}教室：${r.name}`" @click="toggleActive(r)">{{ toggleLabel(r) }}</Button>
-                  <Button variant="outline" :class="[rowButton, dangerButton, 'tw:px-2']" :aria-label="`刪除教室：${r.name}`" @click="confirmDelete(r)">刪除</Button>
-                </div>
-              </CardContent>
-            </Card>
+        </div>
+        <ul class="room-mobile-list tw:list-none tw:md:hidden" aria-label="教室清單">
+          <li v-for="r in rooms" :key="r.id" class="room-mobile-card tw:flex tw:flex-col tw:gap-3 tw:border-t tw:border-border tw:px-4 tw:py-4">
+            <div class="tw:flex tw:items-start tw:justify-between tw:gap-3">
+              <strong class="tw:min-w-0 tw:text-tpl-list tw:[overflow-wrap:anywhere]">{{ r.name }}</strong>
+              <StatusBadge :tone="statusTone(r)" class="tw:shrink-0">{{ statusLabel(r) }}</StatusBadge>
+            </div>
+            <dl class="tw:grid tw:gap-2 tw:text-tpl-body">
+              <div class="tw:grid tw:grid-cols-[3.5rem_minmax(0,1fr)] tw:gap-2">
+                <dt class="tw:font-semibold tw:text-tpl-secondary">容量</dt>
+                <dd class="tw:tabular-nums">{{ r.capacity }} 人</dd>
+              </div>
+              <div class="tw:grid tw:grid-cols-[3.5rem_minmax(0,1fr)] tw:gap-2">
+                <dt class="tw:font-semibold tw:text-tpl-secondary">備註</dt>
+                <dd class="tw:min-w-0 tw:[overflow-wrap:anywhere]">{{ r.memo || '—' }}</dd>
+              </div>
+            </dl>
+            <div class="tw:grid tw:grid-cols-3 tw:gap-2">
+              <Button variant="outline" :class="[control.row, 'tw:px-2']" :aria-label="`編輯教室：${r.name}`" @click="openEdit(r)">編輯</Button>
+              <Button variant="outline" :class="[control.row, 'tw:px-2']" :aria-label="`${toggleLabel(r)}教室：${r.name}`" @click="toggleActive(r)">{{ toggleLabel(r) }}</Button>
+              <Button variant="outline" :class="[control.row, dangerButton, 'tw:px-2']" :aria-label="`刪除教室：${r.name}`" @click="confirmDelete(r)">刪除</Button>
+            </div>
           </li>
         </ul>
-      </template>
-    </div>
+      </div>
+    </SectionCard>
 
     <!-- Add / edit. The save button stays enabled, so each required field says why nothing was saved. -->
     <FormDialog
@@ -130,7 +121,7 @@
       @update:open="onDeleteOpenChange"
       @confirm="onDeleteConfirm"
     />
-  </div>
+  </PageShell>
 </template>
 
 <script setup>
@@ -139,12 +130,11 @@ import { computed, nextTick, ref, watch, onMounted } from 'vue';
 import { DoorOpen, Plus } from 'lucide-vue-next';
 import { ConfirmDialog, FormDialog } from '@/components/app-overlay';
 import { Alert } from '@/components/ui/alert';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { PageHeader, PageShell, SectionCard, StatusBadge, control, dataTable } from '@/components/ui/page';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Textarea } from '@/components/ui/textarea';
@@ -174,16 +164,12 @@ const form = ref({
   is_active: true,
 });
 
-// Presentation only. Table heads override the global `th` rule; row buttons are 48px tall.
-const headCell = 'tw:h-12 tw:px-4 tw:font-semibold tw:normal-case tw:text-tpl-secondary';
-const rowButton = 'tw:h-12 tw:px-4 tw:text-[length:var(--tpl-text-body)] tw:font-semibold tw:shadow-none';
 const dangerButton = 'tw:border-[var(--ds-danger-text)] tw:text-[color:var(--ds-danger-text)] tw:hover:bg-[var(--ds-danger-wash)] tw:hover:text-[color:var(--ds-danger-text)]';
-const pillBase = 'tw:border-transparent tw:px-3 tw:py-1 tw:text-[length:var(--tpl-text-caption)] tw:font-bold';
 const fieldLabel = 'tw:text-tpl-body tw:font-semibold';
 const fieldControl = 'tw:h-12 tw:text-[length:var(--tpl-text-body)] tw:md:text-[length:var(--tpl-text-body)]';
 const statusLabel = (r) => (r.is_active ? '啟用' : '停用');
 const toggleLabel = (r) => (r.is_active ? '停用' : '啟用');
-const statusTone = (r) => (r.is_active ? 'tw:bg-[var(--ds-success-wash)] tw:text-[color:var(--ds-success-text)]' : 'tw:bg-secondary tw:text-tpl-secondary');
+const statusTone = (r) => (r.is_active ? 'success' : 'neutral');
 const activeId = computed(() => (editingId.value ? 'classroom-active-edit' : 'classroom-active-create'));
 
 /** Same token source as rest of app: Laravel session in localStorage (alltrue_session). */

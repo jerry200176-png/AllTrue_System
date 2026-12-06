@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-12-06-settings-catalog-portrait
+    published_at: "2026-12-06"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 手機直向可查看教室和科目
+    summary: 教室清單可直接查看容量、備註和啟用狀態，主要操作都在同一列。
+    items:
+      - category: improved
+        text: 科目清單會以文字標示分校專屬或共用。
+    source_refs:
+      - "changelog:2026-12-06:settings-catalog-portrait"
