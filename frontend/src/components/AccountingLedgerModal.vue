@@ -1263,6 +1263,10 @@ function openEntry(course, mode = 'record') {
   const oldest = oldestOpenInvoice(course.id);
   // in-app #432: no open bill on a monthly contract → the month and amount the server will check (collection_period).
   const collect = oldest ? null : course.collection_period;
+  // in-app #623: an unbilled count contract owes its fee (Founder Q3, #4582); show it as the estimate instead of a bare 還沒開帳單.
+  // Shared-package members are priced by the package, so they keep no estimate here.
+  const countFee = !oldest && !collect && mode === 'record' && course.schedule_mode === 'count' && !course.in_package && !course.package_id
+    && Number(course.charge) > 0 ? Number(course.charge) : null;
   entryRow.value = {
     id: course.id,
     charge: mode === 'legacy-backfill' ? (course.current_contract_charge ?? course.charge) : course.charge,
@@ -1273,7 +1277,7 @@ function openEntry(course, mode = 'record') {
     billing_period: oldest ? oldest.billing_period : collect?.billing_period,
     billing_period_start: oldest?.period_start || undefined,
     billing_period_end: oldest?.period_end || undefined,
-    ...(collect ? { estimated_amount: Number(collect.amount) } : {}),
+    ...(collect ? { estimated_amount: Number(collect.amount) } : countFee != null ? { estimated_amount: countFee } : {}),
     payable_status: oldest ? 'invoiced' : 'unbilled',
     payable_amount: oldest ? Number(oldest.outstanding_amount) : null,
     payable_outstanding: oldest ? Number(oldest.outstanding_amount) : null,
