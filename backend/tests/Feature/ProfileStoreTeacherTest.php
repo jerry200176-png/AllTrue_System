@@ -367,6 +367,65 @@ class ProfileStoreTeacherTest extends TestCase
             ->assertJsonStructure(['message', 'dependency_counts']);
     }
 
+    public function test_destroy_teacher_blocks_when_only_parttime_payroll_admin_bonus_exists(): void
+    {
+        $director = User::create([
+            'LoginName' => 'director-delete-bonus-check',
+            'Name' => '核對加給刪除主任',
+            'PSW' => password_hash('pass-1234', PASSWORD_DEFAULT),
+            'type' => 'D',
+            'status' => 'active',
+        ]);
+        UserCampus::create([
+            'CampusID' => 1,
+            'UserID' => $director->id,
+            'Admin' => 1,
+            'Approved' => 1,
+        ]);
+
+        $teacher = User::create([
+            'LoginName' => 'teacher-delete-bonus-only',
+            'Name' => '僅有行政加給老師',
+            'PSW' => password_hash('pass-1234', PASSWORD_DEFAULT),
+            'type' => 'T',
+            'status' => 'active',
+            'phone' => '0900123003',
+        ]);
+        UserCampus::create([
+            'CampusID' => 1,
+            'UserID' => $teacher->id,
+            'Admin' => 0,
+            'Approved' => 1,
+        ]);
+
+        DB::table('parttime_payroll_admin_bonuses')->insert([
+            'campus_id' => 1,
+            'teacher_id' => $teacher->id,
+            'month' => '2026-11',
+            'amount' => 500,
+            'reason' => '行政支援',
+            'created_by' => $director->id,
+            'updated_by' => $director->id,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $token = $this->issueToken($director->id);
+        $this->withHeaders([
+            'Authorization' => "Bearer {$token}",
+            'Accept' => 'application/json',
+        ])->deleteJson("/api/v1/profiles/{$teacher->id}")
+            ->assertStatus(409)
+            ->assertJsonPath('dependency_counts.parttime_payroll_admin_bonuses', 1);
+
+        $this->assertDatabaseHas('User', ['id' => $teacher->id]);
+        $this->assertDatabaseHas('parttime_payroll_admin_bonuses', [
+            'teacher_id' => $teacher->id,
+            'campus_id' => 1,
+            'month' => '2026-11',
+        ]);
+    }
+
     private function issueToken(int $userId): string
     {
         $token = bin2hex(random_bytes(16));
