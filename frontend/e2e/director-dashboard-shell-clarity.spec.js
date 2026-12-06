@@ -47,7 +47,7 @@ const TRUST_DECISIONS = TRUST_CENTER.decisions;
 
 async function openPilot(page, {
   mode = 'normal', viewport, pageName = 'director', paymentAlerts = [], trustCenter = null,
-  textSize = 'standard', studentCourses = [], overlapGroups = [],
+  textSize = 'standard', studentCourses = [], overlapGroups = [], unreadNotifications = 0,
 }) {
   await page.setViewportSize({ width: viewport.width, height: viewport.height });
   await page.addInitScript(({ mode: initialMode, textSize: initialTextSize }) => {
@@ -94,6 +94,10 @@ async function openPilot(page, {
     }
     if (p.includes('/notifications')) {
       await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data: [], unread_count: 0 }) });
+      return;
+    }
+    if (p.endsWith('/action-inbox/count')) {
+      await route.fulfill({ json: { notifications_unread: unreadNotifications } });
       return;
     }
     if (p.includes('/exception-workflows')) {
@@ -354,6 +358,22 @@ for (const viewport of VIEWPORTS) {
   });
 }
 
+test('director shows queue counts once and keeps the notification action', async ({ page }) => {
+  await openPilot(page, { viewport: VIEWPORTS[0], pageName: 'app', unreadNotifications: 4 });
+  const workbench = page.getByRole('main', { name: '主任總覽' });
+  const queue = workbench.locator('.director-task-list');
+  const notifications = queue.getByRole('button', { name: /新通知/ });
+  await expect(notifications).toContainText('4');
+  await expect(workbench.getByTestId('kpi-notifications')).toHaveCount(0);
+  await expect(queue.getByRole('button', { name: /評量要審/ })).toContainText('1');
+  const evaluations = workbench.getByTestId('kpi-evals');
+  await expect(evaluations.getByRole('button', { name: /評量要審/ })).toBeVisible();
+  await expect(evaluations.locator('.director-num')).toHaveCount(0);
+
+  await notifications.click();
+  await expect(page.getByRole('heading', { name: '主任收件匣' })).toBeVisible();
+});
+
 test('director dashboard shell exposes loading state', async ({ page }) => {
   await openPilot(page, { mode: 'loading', viewport: VIEWPORTS[0] });
   await expect(page.getByRole('button', { name: '重新整理', exact: true })).toHaveAttribute('aria-busy', 'true');
@@ -363,6 +383,8 @@ test('director dashboard shell exposes loading state', async ({ page }) => {
 test('director dashboard shell exposes empty state without overflow', async ({ page }) => {
   await openPilot(page, { mode: 'empty', viewport: VIEWPORTS[1] });
   await expect(page.getByText('今天沒有需要主任處理的事', { exact: true })).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByTestId('kpi-notifications').getByRole('button', { name: /新通知/ })).toBeVisible();
+  await expect(page.getByTestId('kpi-evals')).toContainText(/0\s*份/);
   await page.getByRole('tab', { name: '完整營運', exact: true }).click();
   await expect(page.locator('.director-workbench-v2__full')).toBeVisible();
   await expect(page.getByText('目前沒有待審核評量。', { exact: true })).toBeVisible();

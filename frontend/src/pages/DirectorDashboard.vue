@@ -40,8 +40,14 @@
         </header>
 
         <TabsList aria-label="總覽檢視模式" class="tw:h-auto tw:max-w-full">
-          <TabsTrigger value="focus" class="tw:min-h-12 tw:px-5 tw:text-tpl-caption tw:font-bold">今天</TabsTrigger>
-          <TabsTrigger value="full" class="tw:min-h-12 tw:px-5 tw:text-tpl-caption tw:font-bold">完整營運</TabsTrigger>
+          <TabsTrigger
+            value="focus"
+            class="tw:min-h-12 tw:px-5 tw:text-tpl-caption tw:font-bold tw:data-[state=active]:bg-primary tw:data-[state=active]:text-primary-foreground tw:dark:data-[state=active]:bg-primary tw:dark:data-[state=active]:text-primary-foreground"
+          >今天</TabsTrigger>
+          <TabsTrigger
+            value="full"
+            class="tw:min-h-12 tw:px-5 tw:text-tpl-caption tw:font-bold tw:data-[state=active]:bg-primary tw:data-[state=active]:text-primary-foreground tw:dark:data-[state=active]:bg-primary tw:dark:data-[state=active]:text-primary-foreground"
+          >完整營運</TabsTrigger>
         </TabsList>
 
         <TabsContent
@@ -146,6 +152,7 @@
               :key="kpi.key"
               :delay="100 + 40 * i"
               :data-testid="`kpi-${kpi.key}`"
+              :class="{ 'tw:col-span-2': i === kpiCards.length - 1 && kpiCards.length % 2 === 1 }"
             >
               <button type="button" class="tw:block tw:h-full tw:w-full tw:cursor-pointer tw:appearance-none tw:rounded-3xl tw:border-0 tw:bg-transparent tw:p-0 tw:text-left tw:transition-transform tw:motion-safe:active:scale-[0.98] tw:motion-safe:lg:hover:-translate-y-0.5 tw:outline-none tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50" @click="kpi.open()">
                 <Card class="tpl-card tw:h-full tw:gap-0 tw:rounded-3xl tw:p-5 tw:shadow-tpl-card" :title="kpi.definition">
@@ -153,7 +160,7 @@
                     <span class="tpl-tile tw:rounded-[0.6875rem] tw:shadow-tpl-tile" :class="kpi.grad"><component :is="kpi.icon" :size="22" :stroke-width="1.5" aria-hidden="true" /></span>
                     {{ kpi.label }}
                   </div>
-                  <p class="director-num tw:mt-3 tw:text-tpl-num-sm tw:font-bold tw:leading-none tw:tracking-tighter"><NumberTicker :value="kpi.value" /><span class="tw:ml-1 tw:text-tpl-unit tw:font-bold">{{ kpi.unit }}</span></p>
+                  <p v-if="!kpi.countInQueue" class="director-num tw:mt-3 tw:text-tpl-num-sm tw:font-bold tw:leading-none tw:tracking-tighter"><NumberTicker :value="kpi.value" /><span class="tw:ml-1 tw:text-tpl-unit tw:font-bold">{{ kpi.unit }}</span></p>
                   <p class="tw:mt-1 tw:text-tpl-body tw:text-tpl-secondary">{{ kpi.sub }}</p>
                   <Sparkline v-if="kpi.spark" :values="kpi.spark" :tone="kpi.tone" :label="kpi.sparkLabel" />
                 </Card>
@@ -694,6 +701,7 @@ const kpiCards = computed(() => [
     key: 'evals', label: '評量要審', value: pendingEvaluationsTotal.value, unit: '份', tone: 'bronze', grad: 'tpl-g-violet', icon: ClipboardCheck, spark: evalSpark.value, sparkLabel: '近 7 天上課日的待審評量數',
     sub: evalAgeLabel.value,
     definition: DASHBOARD_SUMMARY_DEFINITIONS.pendingEvaluations,
+    countInQueue: dashboardPrimaryTasks.value.some((task) => task.id === 'evaluations'),
     open: () => emit('navigate', { target: 'learning' }),
   },
   {
@@ -702,7 +710,7 @@ const kpiCards = computed(() => [
     definition: DASHBOARD_SUMMARY_DEFINITIONS.unreadNotifications,
     open: goToNotifications,
   },
-]);
+].filter((card) => card.key !== 'notifications' || !dashboardPrimaryTasks.value.some((task) => task.id === 'inbox')));
 
 const exceptionWorkflowCount = computed(() => exceptionWorkflows.value.length);
 

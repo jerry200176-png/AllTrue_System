@@ -10,5 +10,7 @@ updates:
     items:
       - category: improved
         text: 手機直向可點選兩個分頁，使用鍵盤時可按方向鍵切換。
+      - category: improved
+        text: 有待審評量或未讀通知時，可在「今天要處理」查看筆數並前往處理。
     source_refs:
       - "changelog:2026-12-06:director-home-tabs-portrait"
