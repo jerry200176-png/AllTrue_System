@@ -1,5 +1,5 @@
 <template>
-  <Tabs as="main" :model-value="isTeacher ? 'student' : activeTab" class="att-page at-page tw:block" @update:model-value="switchTab">
+  <Tabs as="main" :model-value="isTeacher ? 'student' : activeTab" :class="['att-page', appShell ? pageShell : 'at-page', 'tw:block']" @update:model-value="switchTab">
     <PageHeader
       title="出缺勤管理"
       :context="isTeacher ? '查看今日堂次並完成點名，也可補登過去堂次。' : '追蹤學生到班狀態、點名核課與補登過往堂次。'"
@@ -1051,7 +1051,7 @@ import { Button } from '../components/ui/button';
 import { ConfirmDialog } from '../components/app-overlay';
 import { PageHeader, SectionCard, SelectionBar, StatusBadge, StatStrip, StatItem } from '../components/ui/page';
 import AttendanceDisclosureSummary from '../components/AttendanceDisclosureSummary.vue';
-import { control, dataTable, surface } from '../components/ui/page/tones.js';
+import { control, dataTable, pageShell, surface } from '../components/ui/page/tones.js';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '../components/ui/tabs';
 import { useTimeoutFn } from '@vueuse/core';
 import { useSelection } from '../composables/useSelection';
@@ -1071,6 +1071,7 @@ const props = defineProps({
   branchId: [String, Number],
   userRole: String,
   userId: [String, Number],
+  appShell: Boolean,
 });
 const emit = defineEmits(['navigate', 'navigate-learning', 'navigate-context']);
 const leaveBlockers = ref([]);

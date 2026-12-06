@@ -1519,7 +1519,7 @@ test.describe('UI foundation — real Vue page evidence', () => {
     test(`attendance workspace header and daily summaries @${width}`, async ({ page }) => {
       await page.clock.setFixedTime(new Date('2026-09-14T10:00:00+08:00'));
       await openPilot(page, { pageName: 'attendance', mode: 'normal', viewport: { width, height: 800 } });
-      const header = page.getByRole('banner');
+      const header = page.getByRole('main').locator('[data-guide="attendance-header"]');
       await expect(header.getByRole('heading', { name: '出缺勤管理' })).toBeVisible();
       const student = page.getByRole('tabpanel', { name: '學生點名' });
       await student.locator('.att-secondary-summary > summary').first().click();
@@ -2174,6 +2174,11 @@ test.describe('installed App main landmarks', () => {
           const main = page.getByRole('main');
           await expect(main).toHaveCount(1);
           await expect(main.getByRole('heading', { name: title, exact: true })).toBeVisible();
+          const header = main.locator('[data-slot="page-header"]');
+          const bounds = await header.evaluate((element) => element.getBoundingClientRect().toJSON());
+          expect(bounds.left, `${appPage} left page gutter`).toBe(16);
+          expect(viewport.width - bounds.right, `${appPage} right page gutter`).toBe(16);
+          expect(await main.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
           expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
         }
       });

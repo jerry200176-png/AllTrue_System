@@ -9,7 +9,7 @@ const actionButtonTags = [...source.matchAll(/<[Bb]utton\b(?:[^>"']|"[^"]*"|'[^'
 
 describe('AttendancePage workspace accessibility', () => {
   it('connects director tabs to exactly one keyboard-focusable panel', () => {
-    expect(source).toContain(`<Tabs :model-value="isTeacher ? 'student' : activeTab"`);
+    expect(source).toMatch(/<Tabs\s+as="main"\s+:model-value="isTeacher \? 'student' : activeTab"/);
     expect(source).toContain('@update:model-value="switchTab"');
     expect(source).toContain('<TabsList v-if="!isTeacher" aria-label="出缺勤工作區"');
     expect(source).toContain('<TabsTrigger value="student"');
