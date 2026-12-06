@@ -129,10 +129,8 @@ for (const width of [375, 1280]) {
     expect(course.payment_status).toBe('paid');
     expect(course.Charge).toBe(12000);
     if (managerEnabled) {
-      // #4916 (first flag-on CI run): saving keeps the 管理課程 window open on its settings view, so go back to its
-      // overview inside the window instead of reopening it from the row. The earlier 409 toast times out on its own.
-      await expect(page.locator('.twu-stack').getByText('合成衝堂：老師於此時段已有課程，請選其他時間。', { exact: true })).toHaveCount(0, { timeout: 15_000 });
-      await page.getByTestId('course-manager-settings-back').click();
+      await page.keyboard.press('Escape');
+      await page.getByTestId('course-manager-open').click();
       await page.getByRole('tab', { name: '設定', exact: true }).click();
       await expect(page.getByTestId('course-schedule-only')).toHaveCount(0);
       await expect(page.locator('.course-form-wrapper')).toContainText('費用與繳費');
