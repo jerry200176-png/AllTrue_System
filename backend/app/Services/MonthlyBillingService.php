@@ -227,13 +227,20 @@ class MonthlyBillingService
         foreach ($invoices as $invoice) {
             $period = (string) $invoice->billing_period;
             $foreign = (int) $invoice->StudentClassID !== $id;
-            [$from, $to] = $this->serviceRangeForCourse($invoice, $id);
-            // #4874 (Codex P2): another course's bill counts only through this course's own item dates. Its header month is
-            // that course's label, so it neither marks a month "labelled" here nor, when unreadable, stops the whole scan.
-            if ($foreign && $from && $to) {
-                $ranges[] = ['', $from, $to];
-                continue;
+            // #4874 (Codex P2 x2): another course's bill counts only through this course's own item dates, one range per item
+            // (gaps between items stay open, as in BillingPeriod::datesCoveredByBills). Its header month is that course's
+            // label, so it neither marks a month "labelled" here nor, when unreadable, stops the whole scan.
+            if ($foreign) {
+                $linked = $invoice->getRelationValue('items')
+                    ->filter(fn ($item) => (int) ($item->StudentClassID ?? 0) === $id && $item->PeriodStart && $item->PeriodEnd);
+                foreach ($linked as $item) {
+                    $ranges[] = ['', Carbon::parse($item->PeriodStart)->toDateString(), Carbon::parse($item->PeriodEnd)->toDateString()];
+                }
+                if ($linked->isNotEmpty()) {
+                    continue;
+                }
             }
+            [$from, $to] = $this->serviceRangeForCourse($invoice, $id);
             if (!preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $period)) {
                 if ($foreign) {
                     continue;

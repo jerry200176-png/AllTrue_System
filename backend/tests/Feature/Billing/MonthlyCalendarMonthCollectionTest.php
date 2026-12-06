@@ -328,6 +328,20 @@ class MonthlyCalendarMonthCollectionTest extends TestCase
         $this->assertNull($billing->partlyBilledMonth($b->fresh()));
     }
 
+    /** #4874 Codex P2: B's August and October items on A's bill leave B's September open (gaps between items stay unbilled). */
+    public function test_gaps_between_items_on_another_courses_bill_stay_unbilled(): void
+    {
+        $a = $this->course('2026-08-01', '2026-10-31', ['2026-08-05' => 'attended'], ['Charge' => 0, 'Rate' => 1000]);
+        $b = $this->course('2026-08-01', '2026-10-31', ['2026-08-06' => 'attended', '2026-09-03' => 'attended', '2026-10-01' => 'attended'],
+            ['Charge' => 0, 'Rate' => 1000, 'StudentID' => $a->StudentID]);
+        $bill = Invoice::create(['StudentID' => $a->StudentID, 'StudentClassID' => $a->ID, 'IssueDate' => '2026-08-01', 'TotalAmount' => 2000,
+            'PaidAmount' => 0, 'Status' => 'unpaid', 'billing_period' => '2026-08']);
+        $bill->items()->create(['StudentClassID' => $b->ID, 'Description' => 'b8', 'Amount' => 1000, 'PeriodStart' => '2026-08-01', 'PeriodEnd' => '2026-08-31']);
+        $bill->items()->create(['StudentClassID' => $b->ID, 'Description' => 'b10', 'Amount' => 1000, 'PeriodStart' => '2026-10-01', 'PeriodEnd' => '2026-10-31']);
+
+        $this->assertSame('2026-09', app(\App\Services\MonthlyBillingService::class)->unbilledPeriodFor($b->fresh()));
+    }
+
     /** Codex round 6 on #4867: a month already on a shared bill is refused through the other member, not collected again. */
     public function test_shared_bill_month_is_refused_through_the_other_member(): void
     {
