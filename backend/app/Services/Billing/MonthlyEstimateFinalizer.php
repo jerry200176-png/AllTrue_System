@@ -75,11 +75,11 @@ final class MonthlyEstimateFinalizer
                 return $this->void($invoice, '合約已確認不收或退費，預估帳單作廢');
             }
             // Founder rule: settle from the month's records, never from incomplete ones. A past lesson nobody marked yet
-            // (scheduled / rescheduled) keeps the bill an estimate; the next night retries. Staff see it in the command output and log.
+            // (scheduled, or a leave nobody decided yet: leave_requested; a rescheduled row is a moved-away marker, not a lesson) keeps the bill an estimate; the next night retries. Staff see it in the command output and log.
             $start = substr((string) ($invoice->items->whereNotNull('PeriodStart')->min('PeriodStart')
                 ?: (preg_match('/^\d{4}-\d{2}$/', $period) ? $period . '-01' : $end)), 0, 10);
             $unmarked = ClassSession::query()->where('StudentClassID', $courseId)->whereBetween('SessionDate', [$start, $end])
-                ->whereDate('SessionDate', '<', $today->toDateString())->whereIn('Status', ['scheduled', 'rescheduled'])->count();
+                ->whereDate('SessionDate', '<', $today->toDateString())->whereIn('Status', ['scheduled', 'leave_requested'])->count();
             if ($unmarked > 0) {
                 $this->waiting[$courseId] = $unmarked;
 
