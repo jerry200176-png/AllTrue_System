@@ -216,17 +216,39 @@ class MonthlyBillingService
         if ((string) $course->getAttribute('ScheduleMode') !== 'date' || !$start || !$end) {
             return null;
         }
-        $invoices ??= Invoice::query()->where('StudentClassID', $id)
-            ->where(fn ($q) => $q->whereNull('Status')->orWhere('Status', '!=', 'void'))->with('items')->get();
+        $live = fn ($q) => $q->where(fn ($q) => $q->whereNull('Status')->orWhere('Status', '!=', 'void'));
+        $invoices ??= $live(Invoice::query()->where('StudentClassID', $id))->with('items')->get();
+        // #4874: a month carried by an item on another course's live bill (a shared bill) is billed for this course too;
+        // its range comes from that item (serviceRangeForCourse). Without this the month stays "unbilled" and is refused
+        // forever as period_on_shared_bill. ponytail: one extra query per call, preload alongside $invoices if lists get slow.
+        $invoices = $invoices->concat($live(Invoice::query()->where('StudentClassID', '!=', $id))
+            ->whereHas('items', fn ($q) => $q->where('StudentClassID', $id))->with('items')->get());
         $ranges = [];
         foreach ($invoices as $invoice) {
             $period = (string) $invoice->billing_period;
+            $foreign = (int) $invoice->StudentClassID !== $id;
+            // #4874 (Codex P2 x2): another course's bill counts only through this course's own item dates, one range per item
+            // (gaps between items stay open, as in BillingPeriod::datesCoveredByBills). Its header month is that course's
+            // label, so it neither marks a month "labelled" here nor, when unreadable, stops the whole scan.
+            if ($foreign) {
+                $linked = $invoice->getRelationValue('items')
+                    ->filter(fn ($item) => (int) ($item->StudentClassID ?? 0) === $id && $item->PeriodStart && $item->PeriodEnd);
+                foreach ($linked as $item) {
+                    $ranges[] = ['', Carbon::parse($item->PeriodStart)->toDateString(), Carbon::parse($item->PeriodEnd)->toDateString()];
+                }
+                if ($linked->isNotEmpty()) {
+                    continue;
+                }
+            }
+            [$from, $to] = $this->serviceRangeForCourse($invoice, $id);
             if (!preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $period)) {
+                if ($foreign) {
+                    continue;
+                }
                 return null;
             }
             $month = Carbon::createFromFormat('!Y-m', $period);
-            [$from, $to] = $this->serviceRangeForCourse($invoice, $id);
-            $ranges[] = [$period, $from ?? $month->copy()->startOfMonth()->toDateString(), $to ?? $month->copy()->endOfMonth()->toDateString()];
+            $ranges[] = [$foreign ? '' : $period, $from ?? $month->copy()->startOfMonth()->toDateString(), $to ?? $month->copy()->endOfMonth()->toDateString()];
         }
         $preloaded = $this->preloadedSessions[$id] ?? null;
         $dates = ($preloaded !== null

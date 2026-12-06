@@ -156,6 +156,14 @@ final class CollectionTarget
         $to = Carbon::createFromFormat('!Y-m', $period)->endOfMonth()->toDateString();
 
         return $carriers->first(function (Invoice $invoice) use ($id, $period, $from, $to, $monthlyBilling) {
+            // #4874: each dated item of this course counts on its own, so a gap between two items (B's Aug + Oct) is not
+            // refused; same rule as MonthlyBillingService::oldestUncoveredMonth.
+            $dated = $invoice->loadMissing('items')->getRelationValue('items')
+                ->filter(fn ($item) => (int) ($item->StudentClassID ?? 0) === $id && $item->PeriodStart && $item->PeriodEnd);
+            if ($dated->isNotEmpty()) {
+                return $dated->contains(fn ($item) => Carbon::parse($item->PeriodStart)->toDateString() <= $to
+                    && Carbon::parse($item->PeriodEnd)->toDateString() >= $from);
+            }
             [$start, $end] = $monthlyBilling->serviceRangeForCourse($invoice, $id);
 
             return $start !== null ? $start <= $to && $end >= $from : (string) $invoice->billing_period === $period;

@@ -300,6 +300,50 @@ class MonthlyCalendarMonthCollectionTest extends TestCase
         $this->assertSame('paid', $row['payment_status']);
     }
 
+    /** #4874: B's August sits on A's shared bill, so B's next month to collect is September, not August forever. */
+    public function test_a_month_on_another_courses_shared_bill_counts_as_billed(): void
+    {
+        $a = $this->course('2026-08-01', '2026-09-30', ['2026-08-05' => 'attended'], ['Charge' => 0, 'Rate' => 1000]);
+        $b = $this->course('2026-08-01', '2026-09-30', ['2026-08-06' => 'attended', '2026-09-03' => 'attended'],
+            ['Charge' => 0, 'Rate' => 1000, 'StudentID' => $a->StudentID]);
+        $billing = app(\App\Services\MonthlyBillingService::class);
+        $this->assertSame('2026-08', $billing->unbilledPeriodFor($b->fresh()));
+
+        $bill = Invoice::create(['StudentID' => $a->StudentID, 'StudentClassID' => $a->ID, 'IssueDate' => '2026-08-01', 'TotalAmount' => 2000,
+            'PaidAmount' => 2000, 'Status' => 'paid', 'billing_period' => '2026-08']);
+        $bill->items()->create(['StudentClassID' => $a->ID, 'Description' => 'a', 'Amount' => 1000, 'PeriodStart' => '2026-08-01', 'PeriodEnd' => '2026-08-31']);
+        $bill->items()->create(['StudentClassID' => $b->ID, 'Description' => 'b', 'Amount' => 1000, 'PeriodStart' => '2026-08-01', 'PeriodEnd' => '2026-08-31']);
+
+        $this->assertSame('2026-09', $billing->unbilledPeriodFor($b->fresh()));
+        $this->assertSame('2026-09', $billing->collectionPeriodFor($b->fresh(), null, collect()));  // callers that preload only B's own bills
+        $bill->update(['Status' => 'void']);
+        $this->assertSame('2026-08', $billing->unbilledPeriodFor($b->fresh()));  // a void shared bill covers nothing
+
+        // Codex P2: A's bill labelled August carries B's SEPTEMBER item. Only B's item dates count: B's August stays a clean,
+        // collectable month (A's header label does not make it "partly billed" for B).
+        $sept = Invoice::create(['StudentID' => $a->StudentID, 'StudentClassID' => $a->ID, 'IssueDate' => '2026-08-01', 'TotalAmount' => 2000,
+            'PaidAmount' => 0, 'Status' => 'unpaid', 'billing_period' => '2026-08']);
+        $sept->items()->create(['StudentClassID' => $b->ID, 'Description' => 'b', 'Amount' => 1000, 'PeriodStart' => '2026-09-01', 'PeriodEnd' => '2026-09-30']);
+        $this->assertSame('2026-08', $billing->unbilledPeriodFor($b->fresh()));
+        $this->assertNull($billing->partlyBilledMonth($b->fresh()));
+    }
+
+    /** #4874 Codex P2: B's August and October items on A's bill leave B's September open (gaps between items stay unbilled). */
+    public function test_gaps_between_items_on_another_courses_bill_stay_unbilled(): void
+    {
+        $a = $this->course('2026-08-01', '2026-10-31', ['2026-08-05' => 'attended'], ['Charge' => 0, 'Rate' => 1000]);
+        $b = $this->course('2026-08-01', '2026-10-31', ['2026-08-06' => 'attended', '2026-09-03' => 'attended', '2026-10-01' => 'attended'],
+            ['Charge' => 0, 'Rate' => 1000, 'StudentID' => $a->StudentID]);
+        $bill = Invoice::create(['StudentID' => $a->StudentID, 'StudentClassID' => $a->ID, 'IssueDate' => '2026-08-01', 'TotalAmount' => 2000,
+            'PaidAmount' => 0, 'Status' => 'unpaid', 'billing_period' => '2026-08']);
+        $bill->items()->create(['StudentClassID' => $b->ID, 'Description' => 'b8', 'Amount' => 1000, 'PeriodStart' => '2026-08-01', 'PeriodEnd' => '2026-08-31']);
+        $bill->items()->create(['StudentClassID' => $b->ID, 'Description' => 'b10', 'Amount' => 1000, 'PeriodStart' => '2026-10-01', 'PeriodEnd' => '2026-10-31']);
+
+        $this->assertSame('2026-09', app(\App\Services\MonthlyBillingService::class)->unbilledPeriodFor($b->fresh()));
+        // The recording gate (CollectionTarget::carrierOf) agrees: September is not refused as already on A's bill.
+        $this->record($b->fresh(), 1000)->assertOk();
+    }
+
     /** Codex round 6 on #4867: a month already on a shared bill is refused through the other member, not collected again. */
     public function test_shared_bill_month_is_refused_through_the_other_member(): void
     {
