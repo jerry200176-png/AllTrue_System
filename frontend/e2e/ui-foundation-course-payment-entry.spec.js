@@ -714,12 +714,18 @@ for (const [width, height] of [[390, 844], [402, 874], [1280, 900]]) {
     const data = [monthly(7101, '數學', 4800), monthly(7102, '英文', 0), monthly(7103, '國文', 0)];
     const invoice = { id: 8001, student_class_id: 7101, billing_period: '2026-11', status: 'unpaid',
       total_amount: 4800, outstanding_amount: 4800, covered_student_class_ids: [7101, 7102] };
+    const previousInvoice = { id: 8002, student_class_id: 7102, billing_period: '2026-10', status: 'paid',
+      total_amount: 1800, paid_amount: 1800, outstanding_amount: '0.00' };
     await page.route('**/api/v1/**', route => {
       const { pathname } = new URL(route.request().url());
       if (route.request().method() !== 'GET') return route.fallback();
       if (pathname === '/api/v1/student-classes') return route.fulfill({ json: { data, total: data.length, current_page: 1, last_page: 1 } });
       if (pathname === '/api/v1/accounting/ledger') return route.fulfill({ json: { invoices: [invoice] } });
-      if (pathname.endsWith('/invoices')) return route.fulfill({ json: { invoices: pathname.includes('/7101/') ? [invoice] : [] } });
+      if (pathname.endsWith('/invoices')) {
+        if (pathname.includes('/7101/')) return route.fulfill({ json: { invoices: [invoice] } });
+        if (pathname.includes('/7102/')) return route.fulfill({ json: { invoices: [previousInvoice] } });
+        return route.fulfill({ json: { invoices: [] } });
+      }
       return route.fallback();
     });
     await page.goto('/app-pilot-mount.html?app_page=course-mgmt&branch_id=1');

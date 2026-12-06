@@ -304,6 +304,12 @@ console.log('courseMoneyState passed');
   assert.equal(M.sharedMonthlyBillingLead({ ...row, invoicesKnown: false }, rows, [shared]), null);
   assert.equal(M.sharedMonthlyBillingLead({ ...row, reportsKnown: false }, rows, [shared]), null);
   assert.equal(M.sharedMonthlyBillingLead({ ...row, invoices: [{ status: 'unpaid' }] }, rows, [shared]), null);
+  const earlierPaid = { status: 'paid', billing_period: '2026-10', outstanding_amount: 0 };
+  assert.equal(M.sharedMonthlyBillingLead({ ...row, invoices: [earlierPaid] }, rows, [shared]), anchor);
+  assert.equal(M.sharedMonthlyBillingLead({ ...row, invoices: [{ ...earlierPaid, outstanding_amount: '0.00' }] }, rows, [shared]), anchor);
+  assert.equal(M.sharedMonthlyBillingLead({ ...row, invoices: [{ ...earlierPaid, outstanding_amount: null }] }, rows, [shared]), null);
+  assert.equal(M.sharedMonthlyBillingLead({ ...row, invoices: [{ ...earlierPaid, billing_period: '2026-11' }] }, rows, [shared]), null);
+  assert.equal(M.sharedMonthlyBillingLead({ ...row, invoices: [{ ...earlierPaid, outstanding_amount: 500 }] }, rows, [shared]), null);
   assert.equal(M.sharedMonthlyBillingLead({ ...row, reports: [{ status: 'pending' }] }, rows, [shared]), null);
 }
 

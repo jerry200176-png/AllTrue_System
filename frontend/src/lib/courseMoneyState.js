@@ -371,13 +371,26 @@ export const invoiceCoversCourse = (invoice, courseId) => {
   return covered.some(id => Number(id) === Number(courseId));
 };
 
+const BILLING_PERIOD_PATTERN = /^\d{4}-(0[1-9]|1[0-2])$/;
+
 export function sharedMonthlyBillingLead(row, rows, ledgerInvoices) {
   const course = row.course;
   const courseId = Number(course?.id);
   const period = course?.monthly_payment?.billing_period;
-  if (!(courseId > 0) || !isMonthlyPaymentType(course) || !/^\d{4}-(0[1-9]|1[0-2])$/.test(period || '')) return null;
-  if (!row.invoicesKnown || !row.reportsKnown || row.invoices.some(invoice => invoice?.status !== 'void')
-    || row.reports.some(report => report?.status === 'pending')) return null;
+  if (!(courseId > 0) || !isMonthlyPaymentType(course) || !BILLING_PERIOD_PATTERN.test(period || '')) return null;
+  if (!row.invoicesKnown || !row.reportsKnown || row.reports.some(report => report?.status === 'pending')) return null;
+
+  const hasSeparateInvoice = row.invoices.some((invoice) => {
+    if (invoice?.status === 'void') return false;
+    const invoicePeriod = invoice?.billing_period;
+    const balance = invoice?.outstanding_amount;
+    const hasNoBalance = balance === 0
+      || (typeof balance === 'string' && balance.trim() !== '' && Number(balance) === 0);
+    const settledEarlier = invoice?.status === 'paid' && hasNoBalance
+      && BILLING_PERIOD_PATTERN.test(invoicePeriod || '') && invoicePeriod < period;
+    return !settledEarlier;
+  });
+  if (hasSeparateInvoice) return null;
 
   // Only the ledger establishes coverage. An estimate of zero, a matching subject, or a prior month's bill cannot do that.
   const shared = ledgerInvoices.filter(invoice => invoice?.status !== 'void' && invoice?.billing_period === period
