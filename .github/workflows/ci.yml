@@ -933,8 +933,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Keep the regular suite within the 25-minute job limit as coverage grows.
-        # The separate flag job preserves #4916's production course-manager coverage.
+        # #4916: "flag" = the course specs once more with production's VITE_COURSE_MANAGER_V1=true, in parallel
+        # (adding them to shard 1 would push it past the 25-minute limit).
+        # Split the regular suite three ways to stay within the same job limit as coverage grows.
         shard: [1, 2, 3, flag]
     runs-on: ubuntu-latest
     # Browsers + system deps are baked in; the tag must equal @playwright/test in frontend/package-lock.json.
