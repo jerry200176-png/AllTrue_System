@@ -15,6 +15,10 @@
   >
     <div class="session-edit-body">
       <div v-if="session.actionDate" class="session-info-card">
+        <div v-if="session.studentName" class="tw:mb-2 tw:min-w-0 tw:break-words">
+          <p class="tw:m-0 tw:text-tpl-list tw:font-semibold" data-testid="calendar-session-student">{{ session.studentName }}</p>
+          <p v-if="session.subjectLabel" class="tw:m-0 tw:text-tpl-body tw:text-tpl-secondary">{{ session.subjectLabel }}</p>
+        </div>
         <div class="session-info-row">
           <span class="session-info-key">本堂日期</span>
           <span class="session-info-val"><strong>{{ session.actionDate }}</strong>（{{ session.dayName }}）</span>
