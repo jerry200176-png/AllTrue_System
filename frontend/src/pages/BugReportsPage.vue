@@ -407,21 +407,21 @@
         </Alert>
         <template v-else-if="detail">
           <!-- Resolved: reporter sees verification prompt; others see read-only banner -->
-          <div v-if="detail.status === 'resolved' && isReporter" class="verify-prompt">
-            <div class="verify-prompt__icon">🔍</div>
-            <div class="verify-prompt__body">
-              <strong>請確認問題是否已修好</strong>
-              <p>開發者已標記修復完成，請確認後讓此問題正式關閉。</p>
-              <div class="verify-prompt__btns">
-                <button class="btn-verify-reopen" :disabled="verifying" @click="doReporterVerify('reopened')">
-                  ❌ {{ outcomeLabels.reopen }}
-                </button>
-                <button class="btn-verify-confirm" :disabled="verifying" @click="doReporterVerify('confirmed')">
-                  ✅ {{ outcomeLabels.confirm }}
-                </button>
-              </div>
+          <Alert v-if="detail.status === 'resolved' && isReporter" tone="warning" title="請確認問題是否已修好" class="tw:mt-3">
+            <p class="tw:mt-1 tw:text-tpl-body">開發者已標記修復完成，請確認後讓此問題正式關閉。</p>
+            <div class="tw:mt-3 tw:grid tw:gap-2 tw:sm:flex tw:sm:flex-wrap">
+              <Button
+                type="button" variant="outline" :class="control.page"
+                class="tw:h-auto tw:min-h-12 tw:whitespace-normal tw:py-2"
+                :disabled="verifying" @click="doReporterVerify('reopened')"
+              >{{ outcomeLabels.reopen }}</Button>
+              <Button
+                type="button" :class="control.page"
+                class="tw:h-auto tw:min-h-12 tw:whitespace-normal tw:py-2"
+                :disabled="verifying" @click="doReporterVerify('confirmed')"
+              >{{ outcomeLabels.confirm }}</Button>
             </div>
-          </div>
+          </Alert>
           <div v-else-if="detail.status === 'resolved'" class="resolution-banner resolution-banner--resolved">
             <span class="material-symbols-outlined">task_alt</span>
             <div class="resolution-content">
@@ -1410,28 +1410,6 @@ function formatDate(iso) {
 .resolution-content strong { font-size: 15px; }
 .resolution-note { font-size: 13px; line-height: 1.5; }
 .resolution-note--empty { opacity: 0.7; font-style: italic; }
-
-.verify-prompt {
-  display: flex; gap: 14px; align-items: flex-start;
-  background: var(--ds-warning-wash); border: 1.5px solid var(--ds-warning); border-radius: 10px;
-  padding: 14px 16px; margin-bottom: 12px;
-}
-.verify-prompt__icon { font-size: 24px; flex-shrink: 0; }
-.verify-prompt__body { display: flex; flex-direction: column; gap: 6px; flex: 1; }
-.verify-prompt__body strong { font-size: 15px; }
-.verify-prompt__body p { font-size: 13px; margin: 0; color: var(--ds-warning); }
-.verify-prompt__btns { display: flex; gap: 10px; margin-top: 6px; }
-.btn-verify-confirm {
-  padding: 7px 16px; border-radius: 7px; border: none; cursor: pointer; font-size: 13px; font-weight: 600;
-  background: var(--ds-success); color: var(--ds-canvas);
-}
-.btn-verify-confirm:hover:not(:disabled) { background: var(--ds-success); }
-.btn-verify-reopen {
-  padding: 7px 16px; border-radius: 7px; border: 1.5px solid var(--ds-danger); cursor: pointer; font-size: 13px; font-weight: 600;
-  background: var(--ds-canvas); color: var(--ds-danger);
-}
-.btn-verify-reopen:hover:not(:disabled) { background: var(--ds-danger-wash); }
-.btn-verify-confirm:disabled, .btn-verify-reopen:disabled { opacity: 0.5; cursor: not-allowed; }
 
 .detail-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 16px 0; font-size: var(--tpl-text-body); overflow-wrap: anywhere; }
 .detail-description { margin: 12px 0; }
