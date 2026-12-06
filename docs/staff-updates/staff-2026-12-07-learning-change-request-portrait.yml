@@ -1,0 +1,15 @@
+updates:
+  - id: staff-2026-12-07-learning-change-request-portrait
+    published_at: "2026-12-07"
+    audiences:
+      - director
+    importance: digest
+    title: 手機直向可填寫評量需修改的說明
+    summary: 主任可在手機直向填寫單筆或批次「需修改」的評語。
+    items:
+      - category: improved
+        text: 批次送出前會顯示評語將套用到幾筆評量。
+      - category: improved
+        text: 送出失敗會保留評語，可在同一個視窗重試。
+    source_refs:
+      - "changelog:2026-12-07:learning-change-request-portrait"
