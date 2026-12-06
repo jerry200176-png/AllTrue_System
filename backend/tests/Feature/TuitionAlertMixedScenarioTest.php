@@ -343,6 +343,22 @@ class TuitionAlertMixedScenarioTest extends TestCase
         $this->assertSame(14000, (int) PaymentReport::where('InvoiceID', $bill->id)->where('StudentClassID', $member->ID)->value('reported_amount'));
     }
 
+    public function test_a_stopped_member_bill_is_owed_once_on_the_package_row(): void
+    {
+        // #4011 Codex P2: a stopped member's open bill is in the package row; no second 待結清 row for the same debt.
+        $token = $this->makeDirectorToken('dir-4011e@test.com');
+        $student = $this->makeStudent();
+        $pkg = $this->makeSharedCountPackage($student->id);
+        $this->makeCountModeClass($student->id, ['SubjectID' => 1, 'PackageID' => $pkg->id, 'RemainingSessions' => 6]);
+        $member = $this->makeCountModeClass($student->id, ['SubjectID' => 2, 'PackageID' => $pkg->id, 'RemainingSessions' => 0, 'Stop' => 1]);
+        $this->makeBill($member, 24000, 10000);
+
+        $rows = collect($this->getAlerts($token)->assertOk()->json())->where('student_id', $student->id);
+
+        $this->assertSame(14000, $rows->firstWhere('package_id', $pkg->id)['outstanding']);
+        $this->assertNull($rows->firstWhere('id', $member->ID), 'the stopped member has no row of its own');
+    }
+
     public function test_package_row_owes_while_a_member_bill_owes_even_above_the_estimate(): void
     {
         // #4011 Codex P2: bills above the 24,000 package estimate must not read as paid while one still owes.

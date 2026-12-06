@@ -476,7 +476,9 @@ class AlertController extends Controller
                     ))->filter()
             )
             ->merge(
-                $pendingSettlementResults->map(fn ($c) => $this->mapPendingSettlementAlert($c, $subjectNameMap))
+                // #4011 review: a stopped package member's bill is already in its package row; never a second row for the same debt.
+                $pendingSettlementResults->filter(fn ($c) => !$countPkgMemberIds->contains($c->ID))
+                    ->map(fn ($c) => $this->mapPendingSettlementAlert($c, $subjectNameMap))
             )
             ->map(function ($row) use ($paidAtMap, $paymentHistoryMap, $allResults, $invoiceAggMap, $pendingReportMap, $newerCourseMap, $today, $openMonthlyInvoiceMap, $payableMap, $stoppedStatuses, $courseStatuses, $waiveBlocks) {
                 $classId = (int) $row['id'];
