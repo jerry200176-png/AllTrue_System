@@ -1037,6 +1037,24 @@ class ParttimePayrollTest extends TestCase
         return '/api/v1/finance/parttime-payroll/admin-bonus';
     }
 
+    /** #4981: a part-time teacher linked to the campus only through legacy teacher_branches can get a bonus; another campus's cannot. */
+    public function test_admin_bonus_accepts_a_teacher_linked_only_through_teacher_branches(): void
+    {
+        $this->assertTrue(\Illuminate\Support\Facades\Schema::hasTable('teacher_branches'), 'test fixture must provide teacher_branches');
+        $dir = $this->createDirector('dir-ab-tb@test.com', [1]);
+        $legacy = User::create(['LoginName' => 'ab-tb@test.com', 'Name' => '舊連結', 'PSW' => 'secret', 'type' => 'T',
+            'phone' => '0922333333', 'MustChangePassword' => false, 'employment_type' => 'part_time']);
+        DB::table('teacher_branches')->insert(['teacher_id' => $legacy->id, 'branch_id' => 1]);
+        $foreign = User::create(['LoginName' => 'ab-tb2@test.com', 'Name' => '他校', 'PSW' => 'secret', 'type' => 'T',
+            'phone' => '0922444444', 'MustChangePassword' => false, 'employment_type' => 'part_time']);
+        DB::table('teacher_branches')->insert(['teacher_id' => $foreign->id, 'branch_id' => 2]);
+        $h = $this->authHeaders($dir['token']);
+        $body = ['branch_id' => 1, 'month' => '2026-04', 'amount' => 300, 'reason' => '行政支援'];
+
+        $this->withHeaders($h)->putJson($this->bonusUrl(), $body + ['teacher_id' => $legacy->id])->assertOk();
+        $this->withHeaders($h)->putJson($this->bonusUrl(), $body + ['teacher_id' => $foreign->id])->assertStatus(422);
+    }
+
     public function test_admin_bonus_create_edit_delete_adds_to_total_and_audits(): void
     {
         $dir = $this->createDirector('dir-ab-1@test.com', [1]);
