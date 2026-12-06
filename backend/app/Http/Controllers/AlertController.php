@@ -383,7 +383,10 @@ class AlertController extends Controller
                     }
                 }
             }
-            $invoiceOutstanding = collect($ledgerIds)->map(fn ($id) => $this->courseOutstanding($courseStatuses[$id] ?? null))->filter(fn ($o) => $o !== null);
+            // review_required (e.g. only an unmarked NT$0 bill) decides nothing, as on single rows (R8 待核對).
+            $invoiceOutstanding = collect($ledgerIds)
+                ->map(fn ($id) => ($courseStatuses[$id]['status'] ?? null) === 'review_required' ? null : $this->courseOutstanding($courseStatuses[$id] ?? null))
+                ->filter(fn ($o) => $o !== null);
             // #4011 review: once members have bills, the bills decide settled or not (a bill total above the package
             // estimate must not read as paid while a member bill still owes); the estimate stays for unbilled packages.
             $billedOwed = $invoiceOutstanding->isNotEmpty() ? (int) $invoiceOutstanding->sum() : null;

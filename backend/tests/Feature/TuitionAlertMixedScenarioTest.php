@@ -339,8 +339,8 @@ class TuitionAlertMixedScenarioTest extends TestCase
             ->postJson('/api/v1/payment-reports/director-record', [
                 'student_class_id' => $row['payable_class_id'], 'invoice_id' => $row['payable_invoice_id'], 'amount' => 14000,
                 'payment_method' => 'cash', 'payment_date' => '2026-09-03', 'reported_by_name' => 'Fixture payer',
-            ])->assertSuccessful();
-        $this->assertSame(24000, (int) Payment::where('InvoiceID', $bill->id)->sum('Amount'));
+            ])->assertSuccessful()->assertJsonPath('invoice_id', $bill->id)->assertJsonPath('status', 'pending');
+        $this->assertSame(14000, (int) PaymentReport::where('InvoiceID', $bill->id)->where('StudentClassID', $member->ID)->value('reported_amount'));
     }
 
     public function test_package_row_owes_while_a_member_bill_owes_even_above_the_estimate(): void
