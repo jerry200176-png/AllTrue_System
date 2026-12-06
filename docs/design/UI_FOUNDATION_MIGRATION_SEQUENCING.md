@@ -24,7 +24,7 @@ Leaving `scripts/ui-legacy-pages.json` only means the page no longer imports `At
 | Template foundation (shadcn-vue on `--ds-*`) | done, #4951 | |
 | Shared page parts (`components/ui/page`) | done, #5265 | add parts only on first need |
 | 全站介面（`App.vue`） | 載入較久時在通用介面的頁首顯示提示，完成後收起 | 依 PAGE_TEMPLATE §8 驗收全站導覽 |
-| 今日工作台 (`DirectorDashboard.vue`) | the reference page | |
+| 今日工作台 (`DirectorDashboard.vue`) | 版型參考頁。「今天」與「完整營運」採共用分頁，支援手機點按與鍵盤切換，首屏顯示今天的待辦 | |
 | 課程查找 (`CourseManagement.vue`) | done, last slice #5295 | |
 | 學生管理 (`StudentsList.vue`) | slices 1-10 merged: list, course cards, history section, student and course dialogs, renewal and promotion dialogs; slice 11 (cleanup: scoped CSS removed, last `At*` import removed, page left `ui-legacy-pages.json`) merged in #5831 | child modals (`course-management/*`, `UniversalClassScheduler`) belong to 課程查找 and 帳務中心; next page: 帳務中心 |
 | 帳務中心 (`TuitionCollectionPage.vue`) | done (#5859, #5861, #5862 + CSS cleanup): 帳單、月對帳表、登帳引導、收款紀錄、已結清課程與全部 5 個頁內彈窗皆改用 shadcn-vue / `components/ui/page`，移除全部 `At*` import（已移出 `ui-legacy-pages.json`）與 ~1,246 行舊 CSS | 子面板（`MonthlyBillingReview`, `FeeLedgerPanel`, `BillQuickView`, `ContractCard`, `RefundDialog`）後續分批收尾；next page: 班級行事曆 / 出缺勤 |

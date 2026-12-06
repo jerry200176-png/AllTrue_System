@@ -8,18 +8,14 @@ const source = readFileSync(resolve(__dirname, '../../pages/DirectorDashboard.vu
 
 describe('DirectorDashboard view switcher accessibility', () => {
   it('connects each view tab to its controlled panel', () => {
-    expect(source).toContain('id-prefix="director-workbench"');
-    expect(source).toContain("{ value: 'focus', label: '今天' }");
-    expect(source).toContain("{ value: 'full', label: '完整營運' }");
+    expect(source).toContain('<TabsList aria-label="總覽檢視模式"');
+    expect(source).toContain('<TabsTrigger value="focus"');
+    expect(source).toContain('<TabsTrigger value="full"');
   });
 
   it('exposes both dashboard views as labelled tab panels', () => {
-    expect(source).toContain('id="director-workbench-panel-focus"');
-    expect(source).toContain('aria-labelledby="director-workbench-tab-focus"');
-    expect(source).toContain('id="director-workbench-panel-full"');
-    expect(source).toContain('aria-labelledby="director-workbench-tab-full"');
-    expect(source).toContain('role="tabpanel"');
-    expect(source).toContain('tabindex="0"');
+    expect(source).toMatch(/<TabsContent\s+as="section"\s+value="focus"/);
+    expect(source).toMatch(/<TabsContent\s+as="section"\s+value="full"/);
   });
 
   it('keeps no-candidate leave cases actionable', () => {

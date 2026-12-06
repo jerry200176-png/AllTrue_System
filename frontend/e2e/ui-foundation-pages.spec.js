@@ -871,6 +871,7 @@ test.describe('UI foundation — real Vue page evidence', () => {
 
   for (const vp of [
     { name: '390', width: 390, height: 844 },
+    { name: '402', width: 402, height: 874 },
     { name: '412', width: 412, height: 915 },
     { name: '768', width: 768, height: 1024 },
     { name: '1280', width: 1280, height: 900 },
@@ -895,10 +896,14 @@ test.describe('UI foundation — real Vue page evidence', () => {
       expect(layout.scrollWidth).toBeLessThanOrEqual(layout.clientWidth);
       expect(layout.hiddenLegacyWorkbench).toBe(false);
       expect(layout.primaryDecisionCount).toBeLessThanOrEqual(7);
-      await expect(page.getByRole('tab', { name: '今天', exact: true })).toHaveAttribute('aria-selected', 'true');
-      await expect(page.getByRole('tab', { name: '今天', exact: true })).toHaveAttribute('aria-controls', 'director-workbench-panel-focus');
-      await expect(page.locator('#director-workbench-panel-focus')).toHaveAttribute('role', 'tabpanel');
-      await expect(page.locator('#director-workbench-panel-focus')).toHaveAttribute('aria-labelledby', 'director-workbench-tab-focus');
+      const todayView = page.getByRole('tab', { name: '今天', exact: true });
+      const todayPanel = page.getByRole('tabpanel', { name: '今天', exact: true });
+      await expect(todayView).toHaveAttribute('aria-selected', 'true');
+      await expect(todayPanel).toBeVisible();
+      await expect(todayView).toHaveAttribute('aria-controls', /.+/);
+      expect(await todayView.getAttribute('aria-controls')).toBe(await todayPanel.getAttribute('id'));
+      expect(await todayPanel.getAttribute('aria-labelledby')).toBe(await todayView.getAttribute('id'));
+      await expect(page.locator('.director-workbench-v2__full')).toBeHidden();
       if (layout.primaryCtaCount > 0) {
         await expect(page.locator('.director-task__action').first()).toBeVisible();
         if (vp.width <= 768) {
@@ -911,14 +916,29 @@ test.describe('UI foundation — real Vue page evidence', () => {
       await page.locator('.director-workbench-v2').screenshot({ path: path.join(outDir, `vue-director-v2-focus-${vp.name}.png`) });
 
       const fullView = page.getByRole('tab', { name: '完整營運', exact: true });
-      await fullView.click();
-      await expect(page.locator('.director-workbench-v2__full')).toBeVisible();
-      await expect(fullView).toHaveAttribute('aria-controls', 'director-workbench-panel-full');
-      await expect(page.locator('#director-workbench-panel-full')).toHaveAttribute('role', 'tabpanel');
-      await expect(page.locator('#director-workbench-panel-full')).toHaveAttribute('aria-labelledby', 'director-workbench-tab-full');
+      if (vp.width === 402) {
+        await todayView.focus();
+        await todayView.press('ArrowRight');
+        await expect(fullView).toBeFocused();
+      } else {
+        await fullView.click();
+      }
+      await expect(fullView).toHaveAttribute('aria-selected', 'true');
+      await expect(page.locator('.director-workbench-v2__focus')).toBeHidden();
+      const fullPanel = page.getByRole('tabpanel', { name: '完整營運', exact: true });
+      await expect(fullPanel).toBeVisible();
+      await expect(fullView).toHaveAttribute('aria-controls', /.+/);
+      expect(await fullView.getAttribute('aria-controls')).toBe(await fullPanel.getAttribute('id'));
+      expect(await fullPanel.getAttribute('aria-labelledby')).toBe(await fullView.getAttribute('id'));
       await expect.poll(() => secondaryRequests.length).toBeGreaterThan(0);
       await expect(page.getByText('近期紀錄與分析', { exact: true })).toBeVisible();
       await page.locator('.director-workbench-v2').screenshot({ path: path.join(outDir, `vue-director-v2-full-${vp.name}.png`) });
+      if (vp.width === 402) {
+        await fullView.press('Home');
+        await expect(todayView).toBeFocused();
+        await expect(todayView).toHaveAttribute('aria-selected', 'true');
+        await expect(page.locator('.director-workbench-v2__full')).toBeHidden();
+      }
     });
   }
 
@@ -1338,7 +1358,7 @@ test.describe('UI foundation — real Vue page evidence', () => {
       await expect(ctas.first()).toBeVisible();
       fs.mkdirSync(outDir, { recursive: true });
       await page.locator('.director-workbench-v2').screenshot({ path: path.join(outDir, `vue-director-v2-urgent-focus-${vp.name}.png`) });
-      const riskDisclosure = page.locator('#director-workbench-panel-focus .director-risk-disclosure');
+      const riskDisclosure = page.locator('.director-workbench-v2__focus .director-risk-disclosure');
       const riskSummary = riskDisclosure.locator('summary');
       await expect(riskSummary).toContainText('查看為什麼這些工作排在前面');
       if (vp.width === 390) {
@@ -1357,7 +1377,7 @@ test.describe('UI foundation — real Vue page evidence', () => {
       const leaveTask = page.getByRole('button', { name: /家長請假/ });
       await leaveTask.click();
       await expect(page.getByText('家長請假', { exact: true })).toBeVisible();
-      await expect(page.locator('#director-workbench-panel-full .director-risk-disclosure')).toHaveCount(0);
+      await expect(page.locator('.director-workbench-v2__full .director-risk-disclosure')).toHaveCount(0);
       await expect(page.getByRole('button', { name: '尋找補課時段', exact: true })).toBeVisible();
       await page.locator('.director-workbench-v2').screenshot({ path: path.join(outDir, `vue-director-v2-urgent-${vp.name}.png`) });
     });
@@ -1648,9 +1668,10 @@ test('course page: 新增課程 opens the shared create-course form @create-cour
 // Visual regression (#4952). Tagged @visual: skipped by playwright.ui-foundation.config.js,
 // run only by playwright.visual.config.js inside the pinned Playwright Docker image (npm run test:visual).
 test.describe('Visual regression @visual', () => {
+  const directorHome = ['director-home', 'director', 'dashboard'];
   const teacherHome = ['teacher-home', 'teacher', 'normal'];
   const pages = [
-    ['director-home', 'director', 'dashboard'],
+    directorHome,
     teacherHome,
     ['calendar', 'calendar', 'normal'],
     ['attendance', 'attendance', 'normal'],
@@ -1663,7 +1684,7 @@ test.describe('Visual regression @visual', () => {
   for (const vp of [
     { name: '1280', width: 1280, height: 900, scenarios: pages },
     { name: '375', width: 375, height: 812, scenarios: pages },
-    { name: '390', width: 390, height: 844, scenarios: [teacherHome] },
+    { name: '390', width: 390, height: 844, scenarios: [directorHome, teacherHome] },
   ]) {
     for (const [name, pageName, mode] of vp.scenarios) {
       test(`${name} @${vp.name}`, async ({ page }) => {
