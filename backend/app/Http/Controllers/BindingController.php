@@ -31,7 +31,7 @@ class BindingController extends Controller
             'student_id'  => ['sometimes', 'integer', 'min:1'],
             'line_user_id' => ['sometimes', 'string', 'max:64'],
             'student_name' => ['sometimes', 'string', 'max:64'],
-            'status'      => ['sometimes', 'in:verified,unverified'],
+            'status'      => ['sometimes', 'in:verified,unverified,campus_mismatch'],
             'limit'       => ['sometimes', 'integer', 'min:1', 'max:500'],
             'page'        => ['sometimes', 'integer', 'min:1'],
             'per_page'    => ['sometimes', 'integer', 'min:1', 'max:100'],
