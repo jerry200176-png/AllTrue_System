@@ -1058,9 +1058,13 @@ function onVisibilityChange() {
     fetchPendingExams();
     fetchClockinStatus();
     const now = Date.now();
-    if (now - selectedWeekState.value.checkedAt >= WEEK_STALE_MS) loadWeekSchedule();
-    if (currentWeek.value.key !== selectedWeek.value.key && now - currentWeekState.value.checkedAt >= WEEK_STALE_MS) {
+    // Today’s tasks use the current week even when the teacher is browsing another week.
+    const current = currentWeekState.value;
+    if (current.error || now - current.checkedAt >= WEEK_STALE_MS) {
       readWeekSchedule(currentWeek.value);
+    }
+    if (selectedWeek.value.key !== currentWeek.value.key && now - selectedWeekState.value.checkedAt >= WEEK_STALE_MS) {
+      loadWeekSchedule();
     }
   }
 }
