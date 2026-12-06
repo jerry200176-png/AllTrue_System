@@ -417,7 +417,8 @@ describe('學生帳務 · 月結依月份收款 (in-app #432)', () => {
       const other = mountLedger({ courses: [course(11, { schedule_mode: 'count', charge: 9600, ...extra })], props: { initialAction: 'record' } });
       await flushPromises();
       const entry = other.findComponent(EntryStub);
-      if (entry.exists()) expect(entry.props('row')?.estimated_amount, JSON.stringify(extra)).toBeUndefined();
+      expect(entry.exists(), JSON.stringify(extra)).toBe(true);
+      expect(entry.props('row')?.estimated_amount, JSON.stringify(extra)).toBeUndefined();
       other.unmount();
     }
   });
