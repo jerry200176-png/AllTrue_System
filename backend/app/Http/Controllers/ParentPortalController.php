@@ -415,8 +415,12 @@ class ParentPortalController extends Controller
                 $lineUserId
             );
             // Defence in depth: re-read after the insert and expire the session
-            // if access is gone. The response is built from this fresh set.
-            $students = $access->studentsForLineUser($lineUserId, $preferredCampusId);
+            // if access is gone. The response lists only students in both this
+            // fresh set and the locked one (#4346): a binding committed after the
+            // lock was never locked, so a concurrent unbind could beat this commit.
+            $lockedIds = $students->map(fn ($s) => (int) $s->id)->all();
+            $students = $access->studentsForLineUser($lineUserId, $preferredCampusId)
+                ->filter(fn ($s) => in_array((int) $s->id, $lockedIds, true))->values();
             if (!$students->contains(fn ($s) => (int) $s->id === (int) $firstStudent->id)) {
                 ParentSession::query()
                     ->where('TokenHash', hash('sha256', $result['token']))
