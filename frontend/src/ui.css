@@ -88,6 +88,7 @@
 @source "./components/calendar/modals/CalendarSubstituteLegacyModal.vue";
 @source "./components/calendar/modals/CalendarExtraLessonModal.vue";
 @source "./components/calendar/modals/CalendarRescheduleModal.vue";
+@source "./components/calendar/CalendarPrintDialog.vue";
 @source "./components/calendar/TrialHoldDialog.vue";
 @source "./components/BillCorrectionDialog.vue";
 @source "./components/ReceiptMoveDialog.vue";

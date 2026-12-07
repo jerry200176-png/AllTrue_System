@@ -3001,7 +3001,7 @@ onActivated(() => {
 });
 onDeactivated(() => {
   removeContextMenuListeners();
-  showCalendarPrint.value = false; // CalendarPrintDialog has its own Teleport + keydown listener; close via its normal path
+  showCalendarPrint.value = false;
 });
 onUnmounted(removeContextMenuListeners);
 </script>
