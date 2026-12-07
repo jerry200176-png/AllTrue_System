@@ -40,5 +40,10 @@ export default defineConfig({
       grep: /installed App home-screen attachment flow/,
       use: { browserName: 'webkit', isMobile: true, hasTouch: true, deviceScaleFactor: 3 },
     },
+    {
+      name: 'webkit-calendar-print-portrait',
+      testMatch: /calendar-print-portrait\.spec\.js$/,
+      use: { browserName: 'webkit', isMobile: true, hasTouch: true, deviceScaleFactor: 3 },
+    },
   ],
 });
