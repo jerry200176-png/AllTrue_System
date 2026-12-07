@@ -193,7 +193,7 @@ test.describe('feedback composer in portrait', () => {
   });
 });
 
-test.describe('installed App report attachment flow', () => {
+test.describe('installed App home-screen attachment flow', () => {
   test.use({ isMobile: true, hasTouch: true });
 
   for (const [model, width, height] of [['iPhone 17', 402, 874], ['iPhone 17e', 390, 844]]) {
@@ -205,7 +205,9 @@ test.describe('installed App report attachment flow', () => {
           sessionStorage.setItem('alltrue_brand_intro_seen_token', 'e2e-foundation-token');
           Object.defineProperty(navigator, 'standalone', { value: true });
         });
-        const attachment = { id: 1, original_name: '直向回報畫面.png', url: '/installed-report-image.svg' };
+        const image = { id: 1, original_name: '直向回報畫面.png', url: '/installed-report-image.svg' };
+        const unavailableImage = { id: 2, original_name: '暫時無法載入的畫面.png', url: '/unavailable-report-image.png' };
+        const attachments = [image, unavailableImage];
         const otherReport = { ...normalBug, id: 102, title: '另一筆測試回報' };
         const detailReads = [];
         const writes = [];
@@ -229,11 +231,11 @@ test.describe('installed App report attachment flow', () => {
             return route.fulfill({ json: { verified: true, pin_set: true } });
           }
           if (endpoint === '/api/v1/bugs') {
-            return route.fulfill({ json: { data: [{ ...normalBug, attachments_count: 1 }, otherReport], total: 2, current_page: 1, last_page: 1 } });
+            return route.fulfill({ json: { data: [{ ...normalBug, attachments_count: attachments.length }, otherReport], total: 2, current_page: 1, last_page: 1 } });
           }
           if (endpoint === '/api/v1/bugs/101') {
             detailReads.push(endpoint);
-            return route.fulfill({ json: { ...detail, attachments: [attachment] } });
+            return route.fulfill({ json: { ...detail, attachments } });
           }
           return route.fulfill({ json: { data: [], unread_count: 0 } });
         });
@@ -241,6 +243,7 @@ test.describe('installed App report attachment flow', () => {
           contentType: 'image/svg+xml',
           body: '<svg xmlns="http://www.w3.org/2000/svg" width="720" height="1800"><rect width="100%" height="100%" fill="steelblue"/></svg>',
         }));
+        await page.route('**/unavailable-report-image.png', route => route.fulfill({ status: 503 }));
 
         await page.goto(`/pilot-mount.html?page=app&role=${role}`);
         await expect(page.locator('html')).toHaveAttribute('data-text-size', 'large');
@@ -266,21 +269,27 @@ test.describe('installed App report attachment flow', () => {
         const reportDetail = main.locator('.detail-card');
         const draft = reportDetail.getByRole('textbox', { name: '留言內容' });
         await draft.fill('在站內查看附件時保留這段草稿');
-        const thumbnail = reportDetail.getByRole('button', { name: `查看附件 1：${attachment.original_name}` });
-        await thumbnail.tap();
-        const preview = page.getByRole('dialog', { name: attachment.original_name });
-        await expect.poll(() => preview.getByRole('img').evaluate(image => image.naturalHeight)).toBe(1800);
-        const back = preview.getByRole('button', { name: '返回回報', exact: true });
-        await expect(back).toBeInViewport({ ratio: 1 });
-        await expect.poll(async () => (await back.boundingBox())?.height).toBeGreaterThanOrEqual(44);
-        await back.tap({ trial: true });
-        await back.tap();
-        await expect(preview).toHaveCount(0);
-        await expect(thumbnail).toBeFocused();
-        await expect(draft).toHaveValue('在站內查看附件時保留這段草稿');
-        await expect(reportDetail.getByRole('heading', { name: normalBug.title, exact: true })).toBeVisible();
-        await expect(page).toHaveURL(reportUrl);
-        expect(context.pages()).toHaveLength(1);
+        for (const [index, attachment] of attachments.entries()) {
+          const thumbnail = reportDetail.getByRole('button', { name: `查看附件 ${index + 1}：${attachment.original_name}` });
+          await thumbnail.tap();
+          const preview = page.getByRole('dialog', { name: attachment.original_name });
+          if (attachment === unavailableImage) {
+            await expect(preview.getByText('此附件無法預覽。', { exact: true })).toBeVisible();
+          } else {
+            await expect.poll(() => preview.getByRole('img').evaluate(picture => picture.naturalHeight)).toBe(1800);
+          }
+          const back = preview.getByRole('button', { name: '返回回報', exact: true });
+          await expect(back).toBeInViewport({ ratio: 1 });
+          await expect.poll(async () => (await back.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+          await back.tap({ trial: true });
+          await back.tap();
+          await expect(preview).toHaveCount(0);
+          await expect(thumbnail).toBeFocused();
+          await expect(draft).toHaveValue('在站內查看附件時保留這段草稿');
+          await expect(reportDetail.getByRole('heading', { name: normalBug.title, exact: true })).toBeVisible();
+          await expect(page).toHaveURL(reportUrl);
+          expect(context.pages()).toHaveLength(1);
+        }
         expect(detailReads).toEqual(['/api/v1/bugs/101']);
         expect(writes).toEqual([]);
         expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);

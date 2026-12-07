@@ -34,5 +34,11 @@ export default defineConfig({
   },
   projects: [
     { name: 'chromium', use: { ...devices['Desktop Chrome'] } },
+    {
+      name: 'webkit-feedback-portrait',
+      testMatch: /bug-reports-clarity\.spec\.js$/,
+      grep: /installed App home-screen attachment flow/,
+      use: { browserName: 'webkit', isMobile: true, hasTouch: true, deviceScaleFactor: 3 },
+    },
   ],
 });
