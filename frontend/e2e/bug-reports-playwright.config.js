@@ -19,6 +19,10 @@ export default defineConfig({
   },
   projects: [
     { name: 'chromium', use: { ...devices['Desktop Chrome'] } },
-    { name: 'webkit-portrait', grep: /home-screen attachment/, use: { browserName: 'webkit', isMobile: true, hasTouch: true, deviceScaleFactor: 3 } },
+    {
+      name: 'webkit-portrait',
+      grep: /home-screen attachment|report descriptions and the comment composer|notes follow the large text setting|report status form can submit|long parent feedback stays readable/,
+      use: { browserName: 'webkit', isMobile: true, hasTouch: true, deviceScaleFactor: 3 },
+    },
   ],
 });
