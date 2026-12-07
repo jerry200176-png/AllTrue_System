@@ -143,7 +143,7 @@ class GuardianRevocationGapsTest extends TestCase
     /** #4346: a binding committed after the login locked its set is not listed in that login's response. */
     public function test_line_login_never_lists_a_binding_committed_after_the_lock(): void
     {
-        $line = $this->lineId('h');
+        $line = $this->lineId('7');
         $a = StudentFactory::new()->create(['CampusID' => $this->campusA->id, 'enable' => 1]);
         $late = StudentFactory::new()->create(['CampusID' => $this->campusA->id, 'enable' => 1]);
         $this->bindLine($a, $line, $this->campusA);
