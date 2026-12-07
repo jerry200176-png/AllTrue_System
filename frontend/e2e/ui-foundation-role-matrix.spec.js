@@ -464,6 +464,8 @@ test.describe('parent portal: portrait navigation', () => {
       await guide.tap();
       const dialog = page.getByRole('dialog', { name: '家長查詢入口' });
       const close = dialog.getByRole('button', { name: '關閉導覽' });
+      await expect(dialog.locator('#guide-tour-title')).toHaveCSS('font-size', '24px');
+      await expect(dialog.locator('.guide-tour-popover-text')).toHaveCSS('font-size', '19px');
       await expect(dialog.getByRole('button', { name: '跳過教學' })).toHaveCSS('font-size', '17px');
       await expect(close).toBeInViewport({ ratio: 1 });
       const closeBox = await close.boundingBox();

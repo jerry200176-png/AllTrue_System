@@ -767,7 +767,7 @@
   <div v-if="guideTour.isOpen.value && !guideTour.isPracticing.value" class="guide-tour-popover-layer" @click.self="guideTour.mode.value === 'onboarding' ? guideTour.practiceStep() : guideTour.skipTour()">
     <div
       ref="guidePopoverRef"
-      :class="['guide-tour-popover', `placement-${guideTour.effectivePlacement.value || 'bottom'}`, { 'guide-tour-parent': isStandaloneParent }]"
+      :class="['guide-tour-popover', `placement-${guideTour.effectivePlacement.value || 'bottom'}`, { 'guide-tour-parent tw:[&_.guide-tour-btn]:text-tpl-caption': isStandaloneParent }]"
       :style="guideTour.popoverStyle.value"
       role="dialog"
       aria-modal="true"
@@ -780,7 +780,7 @@
           <span v-if="guideTour.currentStep.value?.icon" class="guide-tour-icon material-symbols-outlined" aria-hidden="true">{{ guideTour.currentStep.value.icon }}</span>
           <div>
             <span v-if="guideTour.mode.value === 'onboarding'" class="guide-tour-mission-label">任務 {{ guideTour.stepIndex.value + 1 }} / {{ guideTour.steps.value.length }}</span>
-            <strong id="guide-tour-title">{{ guideTour.currentStep.value?.title }}</strong>
+            <strong id="guide-tour-title" :class="{ 'tw:text-tpl-unit': isStandaloneParent }">{{ guideTour.currentStep.value?.title }}</strong>
           </div>
         </div>
         <button type="button" class="guide-tour-close" @click.stop="guideTour.skipTour" aria-label="關閉導覽"><span class="material-symbols-outlined">close</span></button>
@@ -788,7 +788,7 @@
       <div v-if="guideTour.mode.value === 'onboarding'" class="guide-tour-trail" :aria-label="`已走過 ${guideTour.stepIndex.value} 個步驟，共 ${guideTour.steps.value.length} 個`">
         <span v-for="(_, index) in guideTour.steps.value" :key="index" :class="{ 'is-done': index < guideTour.stepIndex.value, 'is-current': index === guideTour.stepIndex.value }" />
       </div>
-      <p class="guide-tour-popover-text" aria-live="polite">{{ guideTour.currentStep.value?.description }}</p>
+      <p class="guide-tour-popover-text" :class="{ 'tw:text-tpl-body': isStandaloneParent }" aria-live="polite">{{ guideTour.currentStep.value?.description }}</p>
       <div v-if="guideTour.mode.value === 'onboarding' && guideTour.currentStep.value?.objective" class="guide-tour-objective">
         <span class="material-symbols-outlined" aria-hidden="true">flag</span>
         <div>
@@ -4398,16 +4398,7 @@ function formatBuildTime(rawIso) {
 }
 
 .guide-tour-parent .guide-tour-btn {
-  font-size: var(--tpl-text-caption);
   white-space: normal;
-}
-
-.guide-tour-parent .guide-tour-popover-head strong {
-  font-size: var(--tpl-text-unit);
-}
-
-.guide-tour-parent .guide-tour-popover-text {
-  font-size: var(--tpl-text-body);
 }
 
 .guide-tour-popover-text {
