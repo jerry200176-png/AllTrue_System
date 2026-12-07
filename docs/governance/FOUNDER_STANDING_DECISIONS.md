@@ -3,6 +3,16 @@
 > 本 repo 對 Founder 常設決定的**唯一**定義。`AGENTS.md`、`CLAUDE.md` 只放指向本檔的連結，不得另寫摘要或複本。
 > 艦隊層權威表：portfolio-ops `governance/AUTONOMY_POLICY.md`（portfolio-ops#134）。兩者不一致時開 PR 修正本檔；**較嚴格的規則優先**：艦隊層只能放寬本檔未另加限制之處，不得削弱本 repo 較嚴格的本地規則或安全規則（例如聚焦回歸測試、權威紀錄核對、產品 P0／紅線）。
 
+<a id="inapp-shipped-fix-resolve"></a>
+## 2026-12-07（一）（修好上線的回報不分分類都走自動結案；FSD-2026-12-07-INAPP-SHIPPED-FIX-RESOLVE）
+
+Founder 在對話中回答「照你推薦」。提問：in-app 631（需要資訊）、634（已解決過）、641（體驗問題）的修正都已上線、也已公開回覆，卻因 `inapp-report-resolve-after-deploy` 只收 `bug`／未分類而卡在處理中，沒有任何自動流程能關。選項（推薦）：修正已上線、證據齊全的回報，不管當初分類，都照 bug 結案；「重複回報」「決定不做」仍由人處理。
+
+1. `inapp-report-resolve-after-deploy` 的 bug 結案路徑接受 allowlist：未分類、`bug`、`suggestion`、`ux_friction`、`needs_info`、`already_solved`（`InappReportResolveAfterDeployStrategy::SHIPPABLE_KINDS`）。`duplicate`、`not_planned` 與日後新增的分類不在其內，仍是 hard error。
+2. 曾以「已記錄」結案（`[closed_as_logged]`，含其後重開）的建議只走既有上線通知分支，不走本路徑；逾時結案後被回報者重開的不算「已記錄」。
+3. 其餘不變：修正 commit 在正式版、修正 PR 指名該 issue、部署 job、部署後 smoke、health、可信 SourceRef、15 分鐘核讀證明、回覆含「確認已修好」「問題仍存在」、校區、safety、每日上限與 kill switches；回報者驗收或 14 天逾時才 `closed`，Agent 不代按。
+4. 本條擴充 2026-11-15 第 1 點的 allowlist（該點「其他人工處置不在新 allowlist」由本條取代，限於本路徑）；catalog21／policy9 升版，舊請求與舊核准依既有失效規則重建，不自動續送。
+
 <a id="patchless-exam-data-file"></a>
 ## 2026-11-28（六）（段考參考日期資料檔不因缺少 patch 而卡住上線）
 
