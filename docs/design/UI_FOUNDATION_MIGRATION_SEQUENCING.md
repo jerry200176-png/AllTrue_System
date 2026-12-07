@@ -30,7 +30,7 @@ Leaving `scripts/ui-legacy-pages.json` only means the page no longer imports `At
 | 帳務中心 (`TuitionCollectionPage.vue`) | done (#5859, #5861, #5862 + CSS cleanup): 帳單、月對帳表、登帳引導、收款紀錄、已結清課程與全部 5 個頁內彈窗皆改用 shadcn-vue / `components/ui/page`，移除全部 `At*` import（已移出 `ui-legacy-pages.json`）與 ~1,246 行舊 CSS | 子面板（`MonthlyBillingReview`, `FeeLedgerPanel`, `BillQuickView`, `ContractCard`, `RefundDialog`）後續分批收尾；next page: 班級行事曆 / 出缺勤 |
 | 當月學收 | migrated in #5270, page removed in #5464 | |
 | 段考成績 (`ExamGradesPage.vue`) | slices 1-2 done: shell, header, round list, score table; the six `AtDialog` overlays are now `ConfirmDialog` (close, delete, discard unsaved scores), `FormDialog` (create/edit, delete reason) and `components/ui/dialog` (score entry); correction reason and edit history are inline panels in the score dialog (no stacked dialog). 手機登分依學生逐科直向排列，儲存錯誤留在視窗下方。App 中可直接跳到這一頁的主要內容。 | slice 3 split: 3a 各校段考日期 panel done (school cards, slot rows, template controls); 3b 教材範本庫 panel done (one list card, hairline rows with status badge, inline editor card, archive and unit-remove confirms); next: 帳務中心 |
-| 班級行事曆 (`SmartCalendar.vue`) | 頁首、列印與檢視切換、日期導覽、篩選工具列、日檢視日期列及載入／空白／重試狀態已遷移；老師清單可展開，窄螢幕課程列會堆疊顯示；有課日／週檢視的課程卡已補齊讀屏名稱，文字對比依老師底色調整；老師欄和週表頭支援三種字級並對齊時間欄；單堂詳情已改用 DetailSheet，保留主任／老師角色操作；課程卡支援滑鼠和鍵盤大字預覽，手機點選可閱讀完整姓名與科目；請假登記與舊版換代課視窗已改用 `FormDialog`（`feat/ui-tpl-calendar-leave-substitute`）；調課與加課視窗也改用 `FormDialog`，補登已結束時段改用站內確認，`calendarModalRwd.css` 已移除（`feat/ui-tpl-calendar-reschedule-extra`） | 本頁主要檢視已遷移；其餘操作彈窗（單堂編輯 `CalendarSessionEditModal`、列印 `CalendarPrintDialog`）依下方 overlays 清單分批處理。下一頁：出缺勤 |
+| 班級行事曆 (`SmartCalendar.vue`) | 頁首、列印與檢視切換、日期導覽、篩選工具列、日檢視日期列及載入／空白／重試狀態已遷移；老師清單可展開，窄螢幕課程列會堆疊顯示；有課日／週檢視的課程卡已補齊讀屏名稱，文字對比依老師底色調整；老師欄和週表頭支援三種字級並對齊時間欄；單堂詳情已改用 DetailSheet，保留主任／老師角色操作；課程卡支援滑鼠和鍵盤大字預覽，手機點選可閱讀完整姓名與科目；請假登記與舊版換代課視窗已改用 `FormDialog`（`feat/ui-tpl-calendar-leave-substitute`）；調課與加課視窗也改用 `FormDialog`，補登已結束時段改用站內確認，`calendarModalRwd.css` 已移除（`feat/ui-tpl-calendar-reschedule-extra`） | 本頁主要檢視與單堂檢視已遷移。`CalendarSessionEditModal` 使用共用 `DetailSheet`，已以手機直向驗證操作。列印視窗 `CalendarPrintDialog` 待交付。下一頁：出缺勤 |
 | 出缺勤 (`AttendancePage.vue`) | 頁首與重新整理、主任工作區分頁、今日點名與老師打卡摘要、待點名區塊、全選、批次到班送出、逐堂操作、出缺勤紀錄、待補點名、主任手動登記、未識別刷卡清單、主任查閱的老師打卡紀錄、異常與未簽退追蹤、每日老師人數與行政簽到時間、補卡表單、批次點名結果、逐堂請假／缺席確認、刪除紀錄及自修轉到班視窗已遷移；老師直接進入學生點名；堂次資料不完整時可重新整理。老師月出勤支援直向逐日查閱；歷史打卡分頁補卡後保留原閱讀位置。手動登記換校會清除先前選取的學生與課程；老師補建表單可在手機直向完整操作，載入課程失敗可就地重試。未識別刷卡依所選分校列出，忽略前在站內確認並遮罩卡號，失敗可重試。歷史點名修改在原列顯示錯誤，請假確認保留堂數與月結影響說明，切換查詢日期後立即關閉舊編輯列。四個摺疊入口的標題與說明依使用者字級放大，手機直向可展開及收合；主任可在站內核對分校與月份後確認出勤，或填寫原因重新開啟，失敗可原地重試。課表出入回報支援直向填寫與站內撤銷確認，關閉後回到原堂次或缺課回報按鈕。今日已標記堂次使用共用狀態標籤，姓名、科目與備註支援直向換行及字級調整。App 中可直接跳到這一頁的主要內容，手機兩側沿用共用版型的 16px 留白。 | 依 PAGE_TEMPLATE §8 完成整頁驗收 |
 | 學習評量 | 頁首使用共用模板，老師直向第一屏可從課表填寫；主任及老師的審核狀態列、主任填寫狀態與批次選取入口已支援手機直向換行與三種字級。評量圖匯出支援手機直向、查詢取消及錯誤重試，並沿用學生範圍、讀完整段日期；進階篩選具共用開合控制、欄位標籤、字級及日期錯誤說明 | 老師課表直向列出七天，逐堂狀態與填寫入口支援三種字級；關閉編輯可回原堂次。評量表單的輸入欄、選項、快速語句與操作支援直向及三種字級；評量及留言快速篩選使用共用控制項，長學生範圍可直向換行及取消；列表內的完整評量可在原處展開，正文與欄名支援直向版面與三種字級；評量卡片操作及批次選取區域達 44px，姓名與課程資訊依字級換行；草稿清單支援直向捲動、長姓名換行與站內清除確認，關閉後回到草稿按鈕；主任評語以共用表單呈現，儲存失敗保留原文並可重試；單筆及批次「需修改」也使用站內表單，送出失敗保留評語；唯讀原作者內容支援長文換行、站內重試及關閉後返回同一份評量；主任可從手機卡片換老師，直向選擇單堂或連同後續堂次；評量編輯與檢視使用共用對話框，關閉後返回原堂次、清單按鈕或家長留言回覆入口；依 PAGE_TEMPLATE §8 完成整頁驗收 |
 | 報表與薪資 | 科目數統計使用共用樣式，手機直向可切月份、看老師貢獻、點選每日趨勢及查閱日明細；計算方式與資料範圍可展開閱讀；載入、重試及桌面欄位跟隨使用者字級，頁面已移除舊元件與 scoped CSS。兼職老師薪資的頁首、月份、老師搜尋、摘要、載入與鎖帳狀態已遷移，點名異常與未點名各有一則可直向查閱的提示；鎖帳前可在站內核對分校、月份及快照影響，切換查詢範圍會關閉原確認視窗；老師清單在手機完整列出各學段時數、堂次及應付薪資。逐堂明細在手機可讀取科目、課型、時薪、併堂與小計。分校薪資設定的欄位與操作支援直向，並保留儲存失敗的內容。重開月結使用共用對話框，手機直向可填寫原因、取消及重試。個別費率可在手機直向查看和設定生效日，恢復分校預設前有站內確認。薪資搜尋區分當月無紀錄、找不到老師及載入失敗，提示跟隨使用者字級 | 科目數統計及兼職薪資待整站預覽驗收，接續設定 |
@@ -87,39 +87,44 @@ Copy-paste source like shadcn, never npm dependencies. Sources: Inspira UI (`uno
 
 ## Overlays
 
-Census (#4989, `node scripts/design/overlay-census.mjs`; `--json` adds line, trigger and destructive flag per overlay). Gallery: the `ui-foundation-overlay-gallery` spec saves every overlay it can open at 1280 and 375 into the CI evidence artifact (`overlays/`); no baselines are committed.
+Census (#4989), generated from `2290c431b` by `node scripts/design/overlay-census.mjs --md`. Run `--json` for locations, triggers and destructive flags. Counts are direct syntax matches, including separate wrapper and content tags where applicable. Gallery: `ui-foundation-overlay-gallery` saves overlays it can open at 1280 and 375 in the CI evidence artifact (`overlays/`).
 
 | system | count |
 |---|---|
-| Reka UI Toast | 1 |
-| AtDialog | 43 |
-| prompt | 15 |
-| raw-teleport | 10 |
-| window.confirm | 41 |
-| hand-rolled | 52 |
-| ActionMenu | 7 |
-| AtRowMenu | 3 |
+| AtDialog | 20 |
+| raw-teleport | 7 |
+| shadcn | 100 |
+| hand-rolled | 30 |
+| window.confirm | 30 |
+| ActionMenu | 10 |
+| prompt | 8 |
+| AtRowMenu | 2 |
 
 | page / component | systems (count) | destructive |
 |---|---|---|
-| `App.vue` | ToastStack（Reka UI） | 0 |
-| `components/AccountingLedgerModal.vue` | AtDialog(3) prompt(2) | 1 |
+| `components/AccountingLedgerModal.vue` | AtDialog(3) | 0 |
 | `components/ActionMenu.vue` | raw-teleport(1) | 0 |
-| `components/BugReportLauncher.vue` | AtDialog(1) window.confirm(1) | 0 |
+| `components/BillCorrectionDialog.vue` | shadcn(2) | 1 |
+| `components/BugReportAttachment.vue` | shadcn(2) | 0 |
+| `components/BugReportLauncher.vue` | shadcn(2) | 0 |
 | `components/EngagementRankStrip.vue` | hand-rolled(1) | 0 |
 | `components/EnrollmentConflictDecisionModal.vue` | hand-rolled(1) | 0 |
 | `components/LatestPaymentInfoModal.vue` | hand-rolled(1) | 0 |
 | `components/PaymentSlipModal.vue` | hand-rolled(1) | 0 |
 | `components/PopInappAgentKeyPanel.vue` | AtDialog(2) | 1 |
 | `components/ReceiptModal.vue` | hand-rolled(1) | 0 |
+| `components/ReceiptMoveDialog.vue` | shadcn(2) | 2 |
 | `components/ReportDiscrepancyModal.vue` | shadcn(2) | 0 |
-| `components/TeacherAdjustModal.vue` | FormDialog | 0 |
 | `components/TeacherMonthlyAttendance.vue` | shadcn(2) | 0 |
 | `components/UniversalClassScheduler.vue` | hand-rolled(1) window.confirm(3) | 1 |
+| `components/app-overlay/ActionMenu.vue` | shadcn(4) | 0 |
+| `components/app-overlay/ConfirmDialog.vue` | shadcn(2) | 0 |
+| `components/app-overlay/DetailSheet.vue` | shadcn(2) ActionMenu(1) | 0 |
+| `components/app-overlay/FormDialog.vue` | shadcn(2) | 0 |
+| `components/app-overlay/ToastStack.vue` | raw-teleport(1) | 0 |
 | `components/calendar/CalendarPrintDialog.vue` | raw-teleport(1) | 0 |
-| `components/calendar/modals/CalendarSessionEditModal.vue` | hand-rolled(1) | 0 |
+| `components/calendar/TeacherColumnHeader.vue` | shadcn(2) | 0 |
 | `components/course-management/BulkLeaveModal.vue` | hand-rolled(1) | 0 |
-| `components/course-management/ConfirmDialogHost.vue` | AtDialog(1) | 0 |
 | `components/course-management/ContractAdjustmentChoiceModal.vue` | hand-rolled(1) | 0 |
 | `components/course-management/ContractAmendmentModal.vue` | hand-rolled(1) | 0 |
 | `components/course-management/ContractAmendmentRevertModal.vue` | hand-rolled(1) | 1 |
@@ -138,36 +143,48 @@ Census (#4989, `node scripts/design/overlay-census.mjs`; `--json` adds line, tri
 | `components/course-management/RestoreCancelledSessionDialog.vue` | AtDialog(1) | 0 |
 | `components/course-management/SessionEditModal.vue` | hand-rolled(1) | 0 |
 | `components/course-management/SiblingTransferModal.vue` | hand-rolled(1) | 0 |
+| `components/course-management/SubjectCreditTransferModal.vue` | hand-rolled(1) | 0 |
 | `components/course-management/TransferSessionsModal.vue` | hand-rolled(1) | 0 |
 | `components/design-system/AtDialog.vue` | raw-teleport(1) | 0 |
-| `components/learning-records/LearningRecordExportModal.vue` | hand-rolled(1) | 0 |
+| `components/learning-records/LearningRecordExportModal.vue` | shadcn(2) | 0 |
 | `components/students/IdentityLinkModal.vue` | hand-rolled(1) | 0 |
-| `components/students/StudentLearningTimeline.vue` | hand-rolled(1) | 0 |
+| `components/students/StudentLearningPlanGantt.vue` | shadcn(6) | 2 |
+| `components/students/StudentLearningTimeline.vue` | shadcn(2) | 0 |
+| `components/students/StudentStudyWeek.vue` | shadcn(4) | 0 |
 | `components/tuition/BillList.vue` | ActionMenu(2) | 0 |
 | `components/tuition/BillQuickView.vue` | AtDialog(3) ActionMenu(1) | 1 |
 | `components/tuition/ContractCard.vue` | ActionMenu(1) AtDialog(2) | 0 |
 | `components/tuition/FeeLedgerPanel.vue` | AtDialog(1) | 0 |
 | `components/tuition/LegacyPaidFlagActions.vue` | AtDialog(1) | 0 |
 | `components/tuition/MonthlyDraftsPanel.vue` | AtDialog(1) | 0 |
-| `components/tuition/RefundDialog.vue` | AtDialog(1) | 0 |
+| `components/tuition/RefundDialog.vue` | AtDialog(1) | 1 |
+| `composables/useLearningRecordRollback.js` | prompt(1) | 0 |
 | `lib/scheduleDisplay.js` | window.confirm(1) | 0 |
-| `pages/AttendancePage.vue` | raw-teleport(4) window.confirm(2) | 2 |
+| `pages/AttendancePage.vue` | raw-teleport(1) shadcn(4) window.confirm(1) | 3 |
+| `pages/BindingManagementPage.vue` | shadcn(2) | 0 |
 | `pages/BranchManagementPage.vue` | hand-rolled(2) | 1 |
 | `pages/ChatPage.vue` | AtDialog(3) | 1 |
-| `pages/CourseManagement.vue` | ActionMenu(1) hand-rolled(4) AtDialog(2) | 2 |
+| `pages/CourseManagement.vue` | ActionMenu(2) shadcn(12) | 3 |
 | `pages/DirectorAccountsPage.vue` | AtDialog(1) window.confirm(3) | 2 |
 | `pages/DirectorDashboard.vue` | hand-rolled(1) window.confirm(1) prompt(5) | 1 |
 | `pages/DuplicateSessionReviewPage.vue` | raw-teleport(1) | 0 |
-| `pages/ExamGradesPage.vue` | ActionMenu(1) AtDialog(6) | 2 |
-| `pages/LearningRecordsPage.vue` | hand-rolled(4) AtDialog(2) window.confirm(5) prompt(5) | 3 |
+| `pages/ExamGradesPage.vue` | ActionMenu(1) shadcn(2) | 2 |
+| `pages/LearningRecordsPage.vue` | hand-rolled(1) shadcn(10) window.confirm(4) | 2 |
 | `pages/NotificationsCenter.vue` | AtRowMenu(2) prompt(1) | 0 |
-| `pages/ParttimePayrollPage.vue` | hand-rolled(4) window.confirm(3) | 3 |
+| `pages/ParttimePayrollPage.vue` | shadcn(6) | 0 |
 | `pages/ScheduleDiscrepancyPage.vue` | raw-teleport(1) | 0 |
 | `pages/SmartCalendar.vue` | window.confirm(5) | 2 |
-| `pages/StudentsList.vue` | AtRowMenu(1) hand-rolled(4) window.confirm(7) | 5 |
+| `pages/StudentsList.vue` | ActionMenu(1) shadcn(10) window.confirm(7) | 4 |
 | `pages/TeacherEligibilityPage.vue` | window.confirm(1) prompt(1) | 0 |
-| `pages/TeachersList.vue` | hand-rolled(2) AtDialog(1) window.confirm(4) | 2 |
-| `pages/TuitionCollectionPage.vue` | AtDialog(1) | 0 |
+| `pages/TeachersList.vue` | shadcn(6) window.confirm(4) | 3 |
+| `pages/TuitionCollectionPage.vue` | shadcn(10) | 4 |
+
+Shared wrappers verified at their call sites:
+
+- `App.vue` uses `ToastStack` built on Reka UI Toast.
+- `BugReportLauncher.vue` uses the shared `Dialog` and `ConfirmDialog` for the compose and discard flows.
+- `CalendarSessionEditModal.vue` uses `DetailSheet` for the individual lesson.
+- `TeacherAdjustModal.vue` uses `FormDialog`.
 
 Target: one template per kind, built only on `components/ui` (Reka UI handles focus trap, Esc, aria, scroll lock). References: shadcn-vue, Material 3 (dialog vs side sheet vs full-screen on phone), Apple HIG (alerts, sheets), Atlassian modal sizes, GitLab Pajamas (button order, when not to use a modal).
 
@@ -177,7 +194,7 @@ Target: one template per kind, built only on `components/ui` (Reka UI handles fo
 | Form | `FormDialog` (sm / md) | `dialog` | short create/edit; unsaved-changes guard |
 | Detail | `DetailSheet` | `sheet` (right on desktop, full-screen on phone) | view/edit one record with tabs |
 | Menu | `ActionMenu` (same props) | `dropdown-menu` | row and overflow actions |
-| Result | `toast` helper | `sonner` | success results only; errors stay inline in the form |
+| Result | `useToast()` + `ToastStack` | Reka UI Toast | success results only; errors stay inline in the form |
 
 Pattern rules:
 
