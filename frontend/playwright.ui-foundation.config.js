@@ -35,9 +35,9 @@ export default defineConfig({
   projects: [
     { name: 'chromium', use: { ...devices['Desktop Chrome'] } },
     {
-      name: 'webkit-feedback-portrait',
-      testMatch: /bug-reports-clarity\.spec\.js$/,
-      grep: /installed App home-screen attachment flow/,
+      name: 'webkit-iphone-portrait',
+      testMatch: /(?:bug-reports-clarity|ui-foundation-role-matrix)\.spec\.js$/,
+      grep: /installed App home-screen attachment flow|parent portal: portrait navigation/,
       use: { browserName: 'webkit', isMobile: true, hasTouch: true, deviceScaleFactor: 3 },
     },
   ],
