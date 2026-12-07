@@ -210,18 +210,18 @@ final class InappReportResolveAfterDeployStrategy
     }
 
     /**
-     * A bug, an unclassified report, or a suggestion/UX item staff marked engineering-required that was never closed as
-     * logged (a timeout close after an earlier resolve does not count): its fix ships like a bug fix (both retest outcomes,
-     * timeout close). A logged or reopened logged item never does.
+     * Any report whose own fix shipped resolves like a bug (both retest outcomes, then reporter confirm or the 14-day
+     * timeout), whatever triage first called it: bug, unclassified, suggestion, ux_friction, needs_info, already_solved.
+     * The evidence gates (fix PR names the issue, fix in the deployed revision, smoke, health) are what prove a fix exists.
+     * Never: `duplicate`/`not_planned` (nothing to ship), or a report ever closed as logged (that has its own ship branch;
+     * a reporter-timeout close after an earlier resolve is not a logged close). In-app 631/634/641 sat in triaged for days.
      */
     private function resolvesLikeBug(int $bugId): bool
     {
-        $disposition = BugReportService::latestDispositionWithKind($bugId);
-        if (in_array($disposition['kind'] ?? null, [null, 'bug'], true)) return true;
+        if (in_array(BugReportService::latestDispositionWithKind($bugId)['kind'] ?? null, ['duplicate', 'not_planned'], true)) return false;
 
-        return in_array($disposition['kind'], InappStandingPolicy::LOGGED_DISPOSITIONS, true) && ($disposition['engineering_required'] ?? null) === true
-            && !BugReportStatusLog::query()->where('bug_report_id', $bugId)->where('to_status', 'closed')->pluck('note')
-                ->contains(fn ($note): bool => str_contains((string) $note, BugReportService::CLOSED_AS_LOGGED_NOTE));
+        return !BugReportStatusLog::query()->where('bug_report_id', $bugId)->where('to_status', 'closed')->pluck('note')
+            ->contains(fn ($note): bool => str_contains((string) $note, BugReportService::CLOSED_AS_LOGGED_NOTE));
     }
 
     /** Only this exact latest close cycle and its issue may use the newly authorized branch. */

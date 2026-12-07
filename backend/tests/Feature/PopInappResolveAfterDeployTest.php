@@ -285,12 +285,14 @@ final class PopInappResolveAfterDeployTest extends TestCase
         self::assertSame(2, BugReportComment::query()->where('bug_report_id', $bug)->count());
     }
 
-    #[\PHPUnit\Framework\Attributes\TestWith(['ux_friction'])]
-    #[\PHPUnit\Framework\Attributes\TestWith(['suggestion'])]
-    public function test_an_engineering_required_ux_item_never_logged_resolves_like_a_bug(string $kind): void
+    #[\PHPUnit\Framework\Attributes\TestWith(['ux_friction', true])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['suggestion', true])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['needs_info', false])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['already_solved', false])]
+    public function test_a_never_logged_report_whose_fix_shipped_resolves_like_a_bug(string $kind, bool $engineering): void
     {
         $bug = $this->bug('triaged');
-        self::assertTrue(BugReportService::restateDisposition($bug, $this->admin, ['disposition' => $kind, 'engineering_required' => true, 'github_issue_url' => $this->issueUrl()])['ok']);
+        self::assertTrue(BugReportService::restateDisposition($bug, $this->admin, ['disposition' => $kind, 'engineering_required' => $engineering, 'github_issue_url' => $this->issueUrl()])['ok']);
         $this->allowRequester();
         $id = $this->drafted($bug);
         self::assertSame([$id], $this->policy->approvePending($this->service)['approved']);
@@ -308,15 +310,6 @@ final class PopInappResolveAfterDeployTest extends TestCase
         BugReport::query()->whereKey($bug)->update(['status' => 'in_progress']);
         $plan = app(InappReportResolveAfterDeployStrategy::class)->plan($this->params($bug));
         self::assertNotContains('non_bug_requires_review', $plan['errors']);
-    }
-
-    public function test_a_ux_item_staff_marked_not_engineering_still_requires_review(): void
-    {
-        $bug = $this->bug('triaged');
-        self::assertTrue(BugReportService::restateDisposition($bug, $this->admin, ['disposition' => 'ux_friction', 'engineering_required' => false, 'github_issue_url' => $this->issueUrl()])['ok']);
-        $plan = app(InappReportResolveAfterDeployStrategy::class)->plan($this->params($bug));
-        self::assertContains('non_bug_requires_review', $plan['errors']);
-        self::assertSame('triaged', BugReport::query()->whereKey($bug)->value('status'));
     }
 
     #[\PHPUnit\Framework\Attributes\TestWith(['completed'])]
