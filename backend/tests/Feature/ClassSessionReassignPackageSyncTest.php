@@ -303,6 +303,40 @@ class ClassSessionReassignPackageSyncTest extends TestCase
         $this->assertSame([1, 9], [(int) $pkgB->fresh()->used_sessions, (int) $pkgB->fresh()->remaining_sessions]);
     }
 
+    public function test_package_seeded_absent_lesson_merged_by_retime_preserves_charge_on_reassign(): void
+    {
+        [$student1, $teacher] = $this->seedStudentAndTeacher();
+        [$student2] = $this->seedStudentAndTeacher();
+        $pkgA = $this->createPackage($student1->id, 17, 10, 1500);
+        $pkgB = $this->createPackage($student1->id, 17, 16, 1650);
+        $courseA1 = $this->createCourse($student1->id, $teacher->id, 65, $pkgA->id, 10);
+        $courseA2 = $this->createCourse($student2->id, $teacher->id, 65, $pkgA->id, 10);
+        $courseB = $this->createCourse($student1->id, $teacher->id, 65, $pkgB->id, 16);
+
+        // Peer occupies 18:00 on pkgA; seeded lesson starts at 16:00, gets marked absent, then retimed into 18:00.
+        $this->seedAttendedSession($courseA2, '2026-11-25', '18:00:00', '20:00:00', true);
+        $seeded = ClassSession::create([
+            'StudentClassID' => $courseA1->ID, 'SessionDate' => '2026-11-25',
+            'StartTime' => '16:00:00', 'EndTime' => '18:00:00', 'Status' => 'absent',
+        ]);
+        PackageDeductionService::deductUnderSlotRule((int) $pkgA->id, (int) $courseA1->ID, (int) $seeded->id, 'attended');
+        PackageDeductionService::recomputeCounters((int) $pkgA->id);
+        $this->assertSame([2, 8], [(int) $pkgA->fresh()->used_sessions, (int) $pkgA->fresh()->remaining_sessions]);
+
+        // Retime into peer's occupied 18:00 slot: reslotRetimedSession writes a +1 retime reversal (net = 0 on seeded).
+        DB::table('ClassSession')->where('id', $seeded->id)->update(['StartTime' => '18:00:00', 'EndTime' => '20:00:00', 'StartTimeHM' => '18:00']);
+        PackageDeductionService::reslotRetimedSession((int) $seeded->id, '16:00', 'absent');
+        $this->assertSame(0, (int) PackageSessionLedger::where('package_id', $pkgA->id)->where('class_session_id', $seeded->id)->sum('delta'));
+        $this->assertSame([1, 9], [(int) $pkgA->fresh()->used_sessions, (int) $pkgA->fresh()->remaining_sessions]);
+
+        // Reassign to pkgB: effective package charge is recognized -> pkgB debited (1/15), pkgA stays 1/9, durable ledger preserved.
+        $res = (new ClassSessionContractReassigner())->reassign((int) $seeded->id, (int) $courseB->ID, 'move retimed seed', null, false);
+        $this->assertArrayNotHasKey('error', $res);
+        $this->assertSame([1, 9], [(int) $pkgA->fresh()->used_sessions, (int) $pkgA->fresh()->remaining_sessions]);
+        $this->assertSame([1, 15], [(int) $pkgB->fresh()->used_sessions, (int) $pkgB->fresh()->remaining_sessions]);
+        $this->assertSame(1, SessionDeductionLedger::where('class_session_id', $seeded->id)->where('student_class_id', $courseB->ID)->count());
+    }
+
     public function test_package_locks_are_acquired_before_first_plain_read_and_group_slot_heir_keeps_debit(): void
     {
         [$student1, $teacher] = $this->seedStudentAndTeacher();

@@ -578,10 +578,20 @@ class PackageDeductionService
         ];
     }
 
-    /** Current-read check (under caller's package lock) for whether this session carries a net debit on $packageId. */
+    /**
+     * Current-read check (under caller's package lock) for whether this session carries effective package-ledger
+     * charge evidence on $packageId: mirrors chargedLessons() by also checking net excluding `retime` / `retime#N`
+     * rows that only neutralized a debit during group-slot merge.
+     */
     public static function hasPackageDebit(int $packageId, int $classSessionId): bool
     {
-        return $packageId > 0 && $classSessionId > 0 && self::sessionNet($packageId, $classSessionId) < 0;
+        if ($packageId <= 0 || $classSessionId <= 0) {
+            return false;
+        }
+        $rows = self::currentLedger($packageId)->where('class_session_id', $classSessionId);
+
+        return (int) $rows->sum('delta') < 0
+            || (int) $rows->reject(fn ($row) => preg_match('/^retime(#\d+)?$/', (string) $row->reason) === 1)->sum('delta') < 0;
     }
 
     /**
