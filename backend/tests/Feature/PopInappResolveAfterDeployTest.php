@@ -285,6 +285,33 @@ final class PopInappResolveAfterDeployTest extends TestCase
         self::assertSame(2, BugReportComment::query()->where('bug_report_id', $bug)->count());
     }
 
+    #[\PHPUnit\Framework\Attributes\TestWith(['ux_friction', true])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['suggestion', true])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['needs_info', false])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['already_solved', false])]
+    public function test_a_never_logged_report_whose_fix_shipped_resolves_like_a_bug(string $kind, bool $engineering): void
+    {
+        $bug = $this->bug('triaged');
+        self::assertTrue(BugReportService::restateDisposition($bug, $this->admin, ['disposition' => $kind, 'engineering_required' => $engineering, 'github_issue_url' => $this->issueUrl()])['ok']);
+        $this->allowRequester();
+        $id = $this->drafted($bug);
+        self::assertSame([$id], $this->policy->approvePending($this->service)['approved']);
+        self::assertSame('succeeded', $this->service->runApprovedLocally($id)['status']);
+        self::assertSame('resolved', BugReport::query()->whereKey($bug)->value('status'));
+    }
+
+    public function test_an_engineering_ux_item_reopened_after_a_timeout_close_still_resolves(): void
+    {
+        $bug = $this->bug('triaged');
+        self::assertTrue(BugReportService::restateDisposition($bug, $this->admin, ['disposition' => 'ux_friction', 'engineering_required' => true, 'github_issue_url' => $this->issueUrl()])['ok']);
+        // An earlier resolve closed by the reporter-verification timeout, then reopened by a reporter reply: not a logged close.
+        BugReportStatusLog::create(['bug_report_id' => $bug, 'changed_by' => $this->admin, 'from_status' => 'resolved', 'to_status' => 'closed', 'note' => 'reporter verification timeout']);
+        BugReportStatusLog::create(['bug_report_id' => $bug, 'changed_by' => $this->reporter, 'from_status' => 'closed', 'to_status' => 'in_progress', 'note' => 'reporter reply']);
+        BugReport::query()->whereKey($bug)->update(['status' => 'in_progress']);
+        $plan = app(InappReportResolveAfterDeployStrategy::class)->plan($this->params($bug));
+        self::assertNotContains('non_bug_requires_review', $plan['errors']);
+    }
+
     #[\PHPUnit\Framework\Attributes\TestWith(['completed'])]
     #[\PHPUnit\Framework\Attributes\TestWith(['new_reporter_reply'])]
     #[\PHPUnit\Framework\Attributes\TestWith(['waiting_on_reporter'])]

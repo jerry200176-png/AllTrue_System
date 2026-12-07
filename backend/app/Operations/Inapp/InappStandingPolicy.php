@@ -23,7 +23,8 @@ final class InappStandingPolicy
 {
     public const ID = 'founder-standing-inapp-lifecycle';
     public const FILE = 'inapp-lifecycle.yaml';
-    // Founder 2026-11-15: only these non-bug kinds may use the machine lifecycle.
+    // Founder 2026-11-15: only these non-bug kinds may be closed as logged. Founder 2026-12-07: shipped fixes resolve for the
+    // kinds in InappReportResolveAfterDeployStrategy::SHIPPABLE_KINDS.
     public const LOGGED_DISPOSITIONS = ['suggestion', 'ux_friction'];
     public const OPERATIONS = [
         InappReportFollowupCommentStrategy::OPERATION => InappReportFollowupCommentStrategy::class,
