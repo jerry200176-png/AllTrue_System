@@ -1428,7 +1428,7 @@ class BugReportService
     {
         $log = BugReportStatusLog::query()->where('bug_report_id', $bugId)->where('to_status', 'resolved')->orderByDesc('id')->first();
         // A report set to resolved before status logs existed has no log (in-app 127): its last update is when it was resolved.
-        $resolvedAt = Carbon::make($log?->created_at ?? BugReport::query()->whereKey($bugId)->value('updated_at'));
+        $resolvedAt = Carbon::make($log->created_at ?? BugReport::query()->whereKey($bugId)->value('updated_at'));
         if ($resolvedAt === null || $resolvedAt->gt($now->copy()->subDays(self::LEGACY_CLOSE_MIN_DAYS))
             || str_contains((string) $log?->note, self::RESOLUTION_EVIDENCE_MARKER)
             || self::hasValidAppendOnlyResolutionEvidence($bugId, $resolvedAt)) {
