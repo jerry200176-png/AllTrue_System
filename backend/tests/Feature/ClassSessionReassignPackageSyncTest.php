@@ -235,6 +235,36 @@ class ClassSessionReassignPackageSyncTest extends TestCase
         $this->assertSame(-1, (int) PackageSessionLedger::where('package_id', $pkgB->id)->where('class_session_id', $seeded->id)->sum('delta'));
     }
 
+    public function test_package_seeded_absent_lesson_moved_to_plain_contract_and_back_preserves_charge(): void
+    {
+        [$student, $teacher] = $this->seedStudentAndTeacher();
+        $pkg = $this->createPackage($student->id, 17, 8, 1500);
+        $pkgCourse = $this->createCourse($student->id, $teacher->id, 65, $pkg->id, 8);
+        $plain = $this->createCourse($student->id, $teacher->id, 65, null, 8);
+
+        $seeded = ClassSession::create([
+            'StudentClassID' => $pkgCourse->ID,
+            'SessionDate' => '2026-11-25',
+            'StartTime' => '17:00:00',
+            'EndTime' => '19:00:00',
+            'Status' => 'absent',
+        ]);
+        PackageDeductionService::deductUnderSlotRule((int) $pkg->id, (int) $pkgCourse->ID, (int) $seeded->id, 'attended');
+        PackageDeductionService::recomputeCounters((int) $pkg->id);
+
+        // Move package -> plain contract: package is credited and plain contract records durable charge (1 used / 7 remaining).
+        $toPlain = (new ClassSessionContractReassigner())->reassign((int) $seeded->id, (int) $plain->ID, 'to plain', null, false);
+        $this->assertArrayNotHasKey('error', $toPlain);
+        $this->assertSame([0, 8], [(int) $pkg->fresh()->used_sessions, (int) $pkg->fresh()->remaining_sessions]);
+        $this->assertSame([1, 7], [(int) $plain->fresh()->UsedSessions, (int) $plain->fresh()->RemainingSessions]);
+
+        // Move plain -> package (undo): plain returns to 0/8 and package is re-debited 1/7.
+        $back = (new ClassSessionContractReassigner())->reassign((int) $seeded->id, (int) $pkgCourse->ID, 'back to pkg', null, false);
+        $this->assertArrayNotHasKey('error', $back);
+        $this->assertSame([0, 8], [(int) $plain->fresh()->UsedSessions, (int) $plain->fresh()->RemainingSessions]);
+        $this->assertSame([1, 7], [(int) $pkg->fresh()->used_sessions, (int) $pkg->fresh()->remaining_sessions]);
+    }
+
     public function test_package_locks_are_acquired_before_first_plain_read_and_group_slot_heir_keeps_debit(): void
     {
         [$student1, $teacher] = $this->seedStudentAndTeacher();
