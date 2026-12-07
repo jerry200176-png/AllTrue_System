@@ -298,6 +298,18 @@ final class PopInappResolveAfterDeployTest extends TestCase
         self::assertSame('resolved', BugReport::query()->whereKey($bug)->value('status'));
     }
 
+    public function test_an_engineering_ux_item_reopened_after_a_timeout_close_still_resolves(): void
+    {
+        $bug = $this->bug('triaged');
+        self::assertTrue(BugReportService::restateDisposition($bug, $this->admin, ['disposition' => 'ux_friction', 'engineering_required' => true, 'github_issue_url' => $this->issueUrl()])['ok']);
+        // An earlier resolve closed by the reporter-verification timeout, then reopened by a reporter reply: not a logged close.
+        BugReportStatusLog::create(['bug_report_id' => $bug, 'changed_by' => $this->admin, 'from_status' => 'resolved', 'to_status' => 'closed', 'note' => 'reporter verification timeout']);
+        BugReportStatusLog::create(['bug_report_id' => $bug, 'changed_by' => $this->reporter, 'from_status' => 'closed', 'to_status' => 'in_progress', 'note' => 'reporter reply']);
+        BugReport::query()->whereKey($bug)->update(['status' => 'in_progress']);
+        $plan = app(InappReportResolveAfterDeployStrategy::class)->plan($this->params($bug));
+        self::assertNotContains('non_bug_requires_review', $plan['errors']);
+    }
+
     public function test_a_ux_item_staff_marked_not_engineering_still_requires_review(): void
     {
         $bug = $this->bug('triaged');

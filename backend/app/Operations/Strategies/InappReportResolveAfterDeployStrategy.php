@@ -211,7 +211,8 @@ final class InappReportResolveAfterDeployStrategy
 
     /**
      * A bug, an unclassified report, or a suggestion/UX item staff marked engineering-required that was never closed as
-     * logged: its fix ships like a bug fix (both retest outcomes, timeout close). A logged or reopened logged item never does.
+     * logged (a timeout close after an earlier resolve does not count): its fix ships like a bug fix (both retest outcomes,
+     * timeout close). A logged or reopened logged item never does.
      */
     private function resolvesLikeBug(int $bugId): bool
     {
@@ -219,7 +220,8 @@ final class InappReportResolveAfterDeployStrategy
         if (in_array($disposition['kind'] ?? null, [null, 'bug'], true)) return true;
 
         return in_array($disposition['kind'], InappStandingPolicy::LOGGED_DISPOSITIONS, true) && ($disposition['engineering_required'] ?? null) === true
-            && !BugReportStatusLog::query()->where('bug_report_id', $bugId)->where('to_status', 'closed')->exists();
+            && !BugReportStatusLog::query()->where('bug_report_id', $bugId)->where('to_status', 'closed')->pluck('note')
+                ->contains(fn ($note): bool => str_contains((string) $note, BugReportService::CLOSED_AS_LOGGED_NOTE));
     }
 
     /** Only this exact latest close cycle and its issue may use the newly authorized branch. */
