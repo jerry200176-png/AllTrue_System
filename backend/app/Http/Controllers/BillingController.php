@@ -267,7 +267,9 @@ class BillingController extends Controller
             if ($repriced) {
                 // Unpaid monthly bill priced from its held lessons: keep that amount, as confirm does.
                 $invoice->TotalAmount = (int) $before['total_amount'];
-                if (empty($invoice->billing_snapshot)) {
+                // #3949: a bill reversed back to unpaid is repriced from today's lessons, so its own lesson snapshot is
+                // replaced with them; any other kind of snapshot (package, discount, estimate) is never touched here.
+                if (empty($invoice->billing_snapshot) || ($invoice->billing_snapshot['source'] ?? null) === 'monthly_billable_sessions') {
                     // Same immutable evidence confirm stores, so later session edits cannot explain the amount away.
                     $period = (string) $before['billing_period'];
                     $course = StudentClass::query()->where('ID', (int) $invoice->getAttribute('StudentClassID'))->firstOrFail();

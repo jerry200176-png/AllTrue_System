@@ -153,6 +153,68 @@ class InvoiceRecordPaymentProjectionTest extends TestCase
         $this->assertSame(4500, (int) $invoice->TotalAmount);
     }
 
+    /** #3949: paid, reversed back to unpaid, a lesson removed, paid again: the snapshot follows the new amount. */
+    public function test_a_reversed_then_repaid_bill_replaces_its_lesson_snapshot(): void
+    {
+        $course = $this->course(
+            [['2026-07', 6000, 'unpaid', 0, []]],
+            ['ScheduleMode' => 'date', 'Rate' => 1500, 'Charge' => 6000],
+            ['2026-07-06', '2026-07-13', '2026-07-20'],
+        );
+        $invoice = Invoice::where('StudentClassID', $course->ID)->firstOrFail();
+        $this->pay($invoice, 4500)->assertOk();
+        $this->assertSame(4500, (int) $invoice->fresh()->billing_snapshot['charge']);
+
+        // The payment is reversed (as PaymentReportController::void leaves it: net zero, unpaid, snapshot kept).
+        Payment::create(['InvoiceID' => $invoice->id, 'Amount' => -4500, 'PaidAt' => now(), 'Method' => 'cash', 'Note' => 'reversal']);
+        $invoice->forceFill(['Status' => 'unpaid', 'PaidAmount' => 0])->save();
+        ClassSession::where('StudentClassID', $course->ID)->where('SessionDate', '2026-07-20')->delete();
+
+        $this->pay($invoice, 3000)->assertOk();
+
+        $invoice->refresh();
+        $this->assertSame(3000, (int) $invoice->TotalAmount);
+        $this->assertSame(3000, (int) $invoice->billing_snapshot['charge']);
+        $this->assertSame(2, (int) $invoice->billing_snapshot['period_sessions']);
+        $this->assertCount(2, $invoice->billing_snapshot['sessions']);
+    }
+
+    /** #3949: the confirm / receipt-move path (MonthlyBillFreeze) replaces the same stale lesson snapshot; a fixed bill keeps it. */
+    public function test_the_confirm_path_replaces_a_stale_lesson_snapshot_only_when_it_reprices(): void
+    {
+        $course = $this->course(
+            [['2026-07', 6000, 'unpaid', 0, []]],
+            ['ScheduleMode' => 'date', 'Rate' => 1500, 'Charge' => 6000],
+            ['2026-07-06', '2026-07-13', '2026-07-20'],
+        );
+        $invoice = Invoice::where('StudentClassID', $course->ID)->firstOrFail();
+        $this->pay($invoice, 4500)->assertOk();
+        Payment::create(['InvoiceID' => $invoice->id, 'Amount' => -4500, 'PaidAt' => now(), 'Method' => 'cash', 'Note' => 'reversal']);
+        $invoice->forceFill(['Status' => 'unpaid', 'PaidAmount' => 0])->save();
+        ClassSession::where('StudentClassID', $course->ID)->where('SessionDate', '2026-07-20')->delete();
+
+        $invoice->refresh();
+        $projection = app(\App\Services\InvoiceAmountReconciliationService::class)->resolve($invoice);
+        app(\App\Services\Billing\MonthlyBillFreeze::class)->priceBeforeFirstPayment($invoice, $course->fresh(), $projection, now());
+        $invoice->save();
+
+        $invoice->refresh();
+        $this->assertSame(3000, (int) $invoice->TotalAmount);
+        $this->assertSame(3000, (int) $invoice->billing_snapshot['charge']);
+        $this->assertSame(2, (int) $invoice->billing_snapshot['period_sessions']);
+
+        // A bill with money on it is not repriceable: its snapshot stays as it is.
+        Payment::create(['InvoiceID' => $invoice->id, 'Amount' => 1000, 'PaidAt' => now(), 'Method' => 'cash', 'Note' => '']);
+        $invoice->forceFill(['Status' => 'partial', 'PaidAmount' => 1000])->save();
+        ClassSession::where('StudentClassID', $course->ID)->where('SessionDate', '2026-07-13')->delete();
+        $invoice->refresh();
+        $projection = app(\App\Services\InvoiceAmountReconciliationService::class)->resolve($invoice);
+        app(\App\Services\Billing\MonthlyBillFreeze::class)->priceBeforeFirstPayment($invoice, $course->fresh(), $projection, now());
+        $invoice->save();
+        $this->assertSame(3000, (int) $invoice->fresh()->billing_snapshot['charge']);
+        $this->assertSame(3000, (int) $invoice->fresh()->TotalAmount);
+    }
+
     /**
      * A date-mode anchor course plus another course on one bill: the anchor's held lessons (4,500) do not price the
      * whole bill, so the stored 8,000 total stays the cap and is never rewritten.
