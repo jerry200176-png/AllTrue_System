@@ -693,7 +693,7 @@ test.describe('Tuition Collection clarity browser verification', () => {
     const roster = page.getByTestId('monthly-roster');
     const current = roster.locator('[data-slot="stat-item"]').filter({ hasText: '本月帳單未收' });
     await expect(current).toContainText('NT$0');
-    await expect(roster.getByText('其他月份帳單未收 NT$3,400・未開單合約餘額 NT$5,700')).toHaveCount(2);
+    await expect(roster.getByText('其他月份帳單未收 NT$3,400・未開單合約未繳 NT$5,700')).toHaveCount(2);
     await page.getByRole('button', { name: '上一月' }).click();
     await expect(current).toContainText('NT$3,400');
     await expect(roster.getByTestId('roster-record-42')).toBeVisible();

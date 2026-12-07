@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-12-07-roster-owed-wording
+    published_at: "2026-12-07"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 月對帳表的「餘額」改成「未繳」
+    summary: 繳費頁月對帳表的紅色標籤、合計與 Excel 欄名，原本寫「餘額」容易看成還有錢可用，現在一律寫「未繳」。
+    items:
+      - category: fixed
+        text: 紅色標籤改為「各期尚有未繳」，合計改為「各期帳款未繳」，Excel 欄名同步更新；金額計算不變。
+    source_refs:
+      - "changelog:2026-12-07:roster-owed-wording"
