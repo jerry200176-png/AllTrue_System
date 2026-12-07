@@ -6,15 +6,22 @@ import { installApiMocks } from './fixtures/ui-foundation/apiMocks.js';
 test.use({ isMobile: true, hasTouch: true, timezoneId: 'Asia/Taipei', serviceWorkers: 'block' });
 
 for (const viewport of [{ width: 390, height: 844 }, { width: 402, height: 874 }]) {
-  test(`calendar print settings work in portrait @${viewport.width}`, async ({ page, context }) => {
+  test(`installed App calendar print settings work in portrait @${viewport.width}`, async ({ page, context }) => {
     await page.setViewportSize(viewport);
     await context.route(url => url.hostname !== '127.0.0.1', route => route.abort());
     await page.clock.setFixedTime(new Date('2026-09-15T02:00:00Z'));
     await page.addInitScript(() => {
       localStorage.setItem('alltrue_text_size', 'large');
+      sessionStorage.setItem('alltrue_brand_intro_seen_token', 'e2e-foundation-token');
+      Object.defineProperty(navigator, 'standalone', { value: true });
       window.print = () => { document.documentElement.dataset.printRequested = 'true'; };
     });
     await installApiMocks(page, 'normal', 'calendar');
+    await page.route('**/api/v1/me', route => route.fulfill({ json: {
+      id: 9001, name: '合成主任', role: 'director', campuses: [1], must_change_password: false,
+    } }));
+    await page.route('**/api/v1/{branches,campuses}', route => route.fulfill({ json: [{ id: 1, name: '合成分校' }] }));
+    await page.route('**/api/v1/me/pin/status', route => route.fulfill({ json: { verified: true, pin_set: true } }));
     const lesson = {
       id: 101, student_id: 201, student_name: '合成列印測試長姓名',
       branch_id: 1, teacher_id: 901, teacher_name: '合成老師',
@@ -29,8 +36,14 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 402, height: 874 }
       data: [{ ...lesson, id: 301, student_class_id: lesson.id, session_date: '2026-09-15', status: 'scheduled' }],
     } }));
 
-    await page.goto('/pilot-mount.html?page=calendar&role=director');
+    await page.goto('/app-pilot-mount.html?role=director');
+    await expect(page.locator('html')).toHaveAttribute('data-text-size', 'large');
+    await expect(page.getByRole('main', { name: '主任總覽' })).toBeVisible();
+    const calendarTab = page.locator('.mobile-bottom-nav').getByRole('button', { name: /行事曆$/ });
+    await calendarTab.tap();
+    await expect(calendarTab).toHaveAttribute('aria-current', 'page');
     const opener = page.getByRole('button', { name: '列印課表', exact: true });
+    await expect(opener).toBeVisible();
     await opener.tap();
     const dialog = page.getByRole('dialog', { name: '列印課表' });
     const scope = dialog.getByLabel('範圍', { exact: true });
@@ -46,11 +59,18 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 402, height: 874 }
       await expect.poll(async () => (await control.boundingBox())?.height).toBeGreaterThanOrEqual(44);
     }
     expect(await dialog.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(1);
     const { violations } = await new AxeBuilder({ page })
       .include('[data-calendar-print-dialog]')
       .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
       .analyze();
     expect(violations.map(({ id, nodes }) => ({ id, targets: nodes.map(node => node.target) }))).toEqual([]);
+
+    await cancel.tap();
+    await expect(dialog).toBeHidden();
+    await expect(opener).toBeFocused();
+    await opener.tap();
+    await expect(print).toBeEnabled();
 
     await scope.focus();
     await page.keyboard.press('Shift+Tab');
