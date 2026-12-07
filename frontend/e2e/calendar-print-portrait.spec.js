@@ -1,5 +1,6 @@
 // @ts-check
 import { expect, test } from '@playwright/test';
+import AxeBuilder from '@axe-core/playwright';
 import { installApiMocks } from './fixtures/ui-foundation/apiMocks.js';
 
 test.use({ isMobile: true, hasTouch: true, timezoneId: 'Asia/Taipei', serviceWorkers: 'block' });
@@ -45,6 +46,11 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 402, height: 874 }
       await expect.poll(async () => (await control.boundingBox())?.height).toBeGreaterThanOrEqual(44);
     }
     expect(await dialog.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
+    const { violations } = await new AxeBuilder({ page })
+      .include('[data-calendar-print-dialog]')
+      .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
+      .analyze();
+    expect(violations.map(({ id, nodes }) => ({ id, targets: nodes.map(node => node.target) }))).toEqual([]);
 
     await scope.focus();
     await page.keyboard.press('Shift+Tab');
