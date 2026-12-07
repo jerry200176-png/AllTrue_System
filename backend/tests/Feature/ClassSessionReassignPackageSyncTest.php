@@ -324,7 +324,7 @@ class ClassSessionReassignPackageSyncTest extends TestCase
         $this->assertSame([2, 8], [(int) $pkgA->fresh()->used_sessions, (int) $pkgA->fresh()->remaining_sessions]);
 
         // Retime into peer's occupied 18:00 slot: reslotRetimedSession writes a +1 retime reversal (net = 0 on seeded).
-        DB::table('ClassSession')->where('id', $seeded->id)->update(['StartTime' => '18:00:00', 'EndTime' => '20:00:00', 'StartTimeHM' => '18:00']);
+        DB::table('ClassSession')->where('id', $seeded->id)->update(['StartTime' => '18:00:00', 'EndTime' => '20:00:00']);
         PackageDeductionService::reslotRetimedSession((int) $seeded->id, '16:00', 'absent');
         $this->assertSame(0, (int) PackageSessionLedger::where('package_id', $pkgA->id)->where('class_session_id', $seeded->id)->sum('delta'));
         $this->assertSame([1, 9], [(int) $pkgA->fresh()->used_sessions, (int) $pkgA->fresh()->remaining_sessions]);
