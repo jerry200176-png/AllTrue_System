@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-12-07-course-settings-portrait
+    published_at: "2026-12-07"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 課程設定支援手機直向大字級
+    summary: 課程設定的標題、欄位和說明會跟隨字級設定。
+    items:
+      - category: improved
+        text: 在手機可點費用、購買堂數或備註標籤，進入對應欄位。
+    source_refs:
+      - "changelog:2026-12-07:course-settings-portrait"

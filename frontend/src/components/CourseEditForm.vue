@@ -142,8 +142,8 @@
         </div>
 
         <div class="form-group">
-          <label>{{ form.class_type === 'tutoring' ? '課務與核薪參考單價（元）' : effectiveRateUnit === 'hour' ? '每小時費用（元）' : '單堂費用（元）' }}</label>
-          <input v-model.number="form.rate_per_30min" type="number" min="0" step="1" placeholder="1500" />
+          <label :for="`${fieldId}-rate`">{{ form.class_type === 'tutoring' ? '課務與核薪參考單價（元）' : effectiveRateUnit === 'hour' ? '每小時費用（元）' : '單堂費用（元）' }}</label>
+          <input :id="`${fieldId}-rate`" v-model.number="form.rate_per_30min" type="number" min="0" step="1" placeholder="1500" />
         </div>
 
         <div class="form-group">
@@ -177,8 +177,9 @@
         </div>
 
         <div v-if="form.payment_type === 'session'" class="form-group">
-          <label>購買堂數</label>
+          <label :for="`${fieldId}-sessions`">購買堂數</label>
           <input
+            :id="`${fieldId}-sessions`"
             v-model.number="form.sessions_purchased"
             type="number"
             min="0"
@@ -352,8 +353,9 @@
         </div>
 
         <div v-if="!scheduleOnly" class="form-group span-full">
-          <label>備註</label>
+          <label :for="`${fieldId}-memo`">備註</label>
           <textarea
+            :id="`${fieldId}-memo`"
             v-model="form.memo"
             rows="2"
             placeholder="課程或地點補充"
@@ -368,7 +370,7 @@
 
 <script setup>
 import { ymdInTaipei } from '@/lib/sessionDates.js';
-import { computed, nextTick, reactive, ref, watch } from 'vue';
+import { computed, nextTick, reactive, ref, useId, watch } from 'vue';
 import { checkTeacherScope, STUDENT_CLASS_MEMO_MAX_LENGTH } from '../lib/constants';
 import { fetchTeacherAvailability } from '../lib/substituteApi.js';
 import TeacherAvailabilityPlanner from './TeacherAvailabilityPlanner.vue';
@@ -381,6 +383,7 @@ import { monthlyScheduleEstimate } from '../lib/monthlyScheduleEstimate.js';
 import { TRIAL_TARGET_CLASS_TYPE_OPTIONS } from '../lib/trialTarget.js';
 import { trackedFetch } from '../lib/loadingBar';
 
+const fieldId = useId();
 const props = defineProps({
   modelValue: { type: Object, required: true },
   branchId: { type: [Number, String], default: 0 },
@@ -753,9 +756,14 @@ function computeEndTime(startRaw, durHours) {
   gap: 18px;
 }
 
+.edit-context-title,
+.package-info-pool,
+.package-info-warning {
+  font-size: var(--tpl-text-caption);
+}
+
 .edit-context-title {
   margin: 0;
-  font-size: 13px;
   color: var(--ds-ink-mute);
   line-height: 1.4;
 }
@@ -768,21 +776,19 @@ function computeEndTime(startRaw, durHours) {
   background: var(--ds-success-wash);
   border: 1px solid var(--ds-success);
   border-radius: 8px;
-  font-size: 13px;
-  color: var(--ds-success);
+  font-size: var(--tpl-text-caption);
+  color: var(--ds-success-text);
 }
 .package-info-icon { font-size: 18px; }
 .package-info-pool {
   display: block;
-  font-size: 12px;
-  color: var(--ds-success);
+  color: var(--ds-success-text);
   margin-top: 2px;
 }
 .package-info-warning {
   display: block;
   margin-top: 4px;
-  color: var(--ds-warning);
-  font-size: 12px;
+  color: var(--ds-warning-text);
   line-height: 1.45;
 }
 
@@ -795,7 +801,7 @@ function computeEndTime(startRaw, durHours) {
 
 .form-section-title {
   margin: 0 0 14px 0;
-  font-size: 14px;
+  font-size: var(--tpl-text-unit);
   font-weight: 600;
   color: var(--ds-ink);
   padding-bottom: 8px;
@@ -804,8 +810,26 @@ function computeEndTime(startRaw, durHours) {
 
 .form-section-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 14px 16px;
+}
+
+.form-section-grid > .form-group {
+  min-width: 0;
+}
+
+.form-section-grid > .form-group > label {
+  font-size: var(--tpl-text-body);
+  overflow-wrap: anywhere;
+}
+
+.form-group > :is(select, input, textarea),
+.teacher-effective-date > input {
+  min-width: 0;
+  max-width: 100%;
+  min-height: 44px;
+  /* This token stays above the app's 16px phone input-zoom floor. */
+  font-size: var(--tpl-text-body) !important;
 }
 
 .rate-unit-toggle {
@@ -842,7 +866,7 @@ function computeEndTime(startRaw, durHours) {
   .rate-unit-btn:active:not(:disabled), .monthly-plan-action:active { transform: none; }
 }
 .rate-unit-hint {
-  font-size: 0.75rem;
+  font-size: var(--tpl-text-caption);
   color: var(--ds-ink-mute);
   margin-top: 2px;
   display: block;
@@ -853,7 +877,7 @@ function computeEndTime(startRaw, durHours) {
 }
 
 .required-star {
-  color: var(--ds-danger);
+  color: var(--ds-danger-text);
   font-weight: 700;
 }
 
@@ -863,8 +887,8 @@ function computeEndTime(startRaw, durHours) {
 }
 .field-error {
   display: block;
-  font-size: 12px;
-  color: var(--ds-danger);
+  font-size: var(--tpl-text-caption);
+  color: var(--ds-danger-text);
   margin-top: 4px;
 }
 
@@ -874,8 +898,8 @@ function computeEndTime(startRaw, durHours) {
 }
 .field-warning {
   display: block;
-  font-size: 12px;
-  color: var(--ds-warning);
+  font-size: var(--tpl-text-caption);
+  color: var(--ds-warning-text);
   margin-top: 4px;
 }
 
@@ -886,7 +910,7 @@ function computeEndTime(startRaw, durHours) {
 .slot-help-text {
   margin: 0;
   color: var(--ds-ink-mute);
-  font-size: 12px;
+  font-size: var(--tpl-text-caption);
   line-height: 1.5;
 }
 
@@ -904,9 +928,9 @@ function computeEndTime(startRaw, durHours) {
   font-weight: 600;
 }
 
-.field-hint { font-size: 12px; margin-top: 4px; line-height: 1.4; }
-.field-hint--success { color: var(--ds-success); }
-.field-hint--warning { color: var(--ds-warning); }
+.field-hint { font-size: var(--tpl-text-caption); margin-top: 4px; line-height: 1.4; }
+.field-hint--success { color: var(--ds-success-text); }
+.field-hint--warning { color: var(--ds-warning-text); }
 .field-hint--info { color: var(--ds-ink-mute); font-style: italic; }
 .monthly-plan-count { display: block; font-variant-numeric: tabular-nums; }
 .monthly-plan-action {
@@ -927,7 +951,7 @@ function computeEndTime(startRaw, durHours) {
 
 @media (max-width: 720px) {
   .form-section-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -936,8 +960,8 @@ function computeEndTime(startRaw, durHours) {
   border: 1px solid var(--ds-warning);
   border-radius: 8px;
   padding: 10px 14px;
-  font-size: 13px;
-  color: var(--ds-warning);
+  font-size: var(--tpl-text-caption);
+  color: var(--ds-warning-text);
   line-height: 1.5;
 }
 
@@ -948,7 +972,7 @@ function computeEndTime(startRaw, durHours) {
   border-radius: 8px;
   background: var(--ds-warning-wash);
   color: var(--ds-ink);
-  font-size: 13px;
+  font-size: var(--tpl-text-caption);
   line-height: 1.5;
 }
 .editability-banner p { margin: 4px 0 0; }
@@ -961,18 +985,18 @@ function computeEndTime(startRaw, durHours) {
   gap: 4px;
 }
 .teacher-schedule-meta {
-  font-size: 11px;
+  font-size: var(--tpl-text-caption);
   color: var(--text-light, var(--ds-ink-mute));
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 .teacher-schedule-empty { font-style: italic; }
 .teacher-busy-chip {
   display: inline-block;
-  font-size: 11px;
+  font-size: var(--tpl-text-caption);
   padding: 2px 7px;
   border-radius: 999px;
   background: var(--ds-warning-wash);
-  color: var(--ds-warning);
-  white-space: nowrap;
+  color: var(--ds-warning-text);
+  overflow-wrap: anywhere;
 }
 </style>
