@@ -4,9 +4,11 @@ namespace App\Services\Scheduling;
 
 use App\Models\ClassSession;
 use App\Models\ClassSessionReassignment;
+use App\Models\CoursePackage;
 use App\Models\SecurityAuditEvent;
 use App\Models\Student;
 use App\Models\StudentClass;
+use App\Services\PackageDeductionService;
 use App\Services\SessionDeductionService;
 use App\Support\LearningRecordMutableOwnership;
 use Illuminate\Support\Facades\DB;
@@ -34,6 +36,14 @@ final class ClassSessionContractReassigner
             $contracts = StudentClass::query()->whereIn('ID', [$oldId, $newId])->orderBy('ID')->lockForUpdate()->get()->keyBy('ID');
             $old = $contracts->get($oldId);
             $new = $contracts->get($newId);
+            // Lock packages before the first plain read so REPEATABLE READ snapshots are newer than package locks (TD-102/TD-104).
+            $oldPkgId = (int) ($old?->getAttribute('PackageID') ?? 0);
+            $newPkgId = (int) ($new?->getAttribute('PackageID') ?? 0);
+            $pkgIds = array_values(array_unique(array_filter([$oldPkgId, $newPkgId], static fn (int $id): bool => $id > 0)));
+            if ($pkgIds !== []) {
+                sort($pkgIds);
+                CoursePackage::query()->whereIn('id', $pkgIds)->orderBy('id')->lockForUpdate()->get(['id']);
+            }
 
             $error = null;
             if (!$old) {
@@ -70,6 +80,22 @@ final class ClassSessionContractReassigner
 
             $before = ['old' => self::summary($old), 'new' => self::summary($new)];
             $stops = [$oldId => $old->getAttribute('Stop'), $newId => $new->getAttribute('Stop')];
+            // Determine authoritative charge state before reversing anything (preserve uncharged `completed` lessons and
+            // package-seeded `absent` lessons whose sole debit lives in package_session_ledger).
+            $ledgerNet = (int) (DB::table('session_deduction_ledger')
+                ->where('class_session_id', $session->id)
+                ->selectRaw("SUM(CASE WHEN event_type = 'deduct' THEN 1 ELSE 0 END) - SUM(CASE WHEN event_type = 'reverse' THEN 1 ELSE 0 END) as net")
+                ->value('net') ?? 0);
+            $hasDeductedSignIn = DB::table('StudentSingIn')
+                ->where('ClassSessionID', $session->id)
+                ->whereNull('VoidedAt')
+                ->where('SessionDeducted', 1)
+                ->exists();
+            $hasOldPackageDebit = PackageDeductionService::hasPackageDebit($oldPkgId, (int) $session->id);
+            $isCharged = in_array(strtolower((string) $session->Status), ['attended', 'late'], true)
+                || $hasDeductedSignIn
+                || $ledgerNet > 0
+                || $hasOldPackageDebit;
 
             DB::table('ClassSession')->where('id', $session->id)->update(['StudentClassID' => $newId, 'updated_at' => now()]);
             DB::table('StudentSingIn')->where('ClassSessionID', $session->id)->update(['StudentClassID' => $newId]);
@@ -80,6 +106,16 @@ final class ClassSessionContractReassigner
 
             SessionDeductionService::recomputeCounters($oldId);
             SessionDeductionService::recomputeCounters($newId);
+            PackageDeductionService::syncReassignedSession(
+                (int) $session->id,
+                $oldId,
+                $oldPkgId,
+                $newId,
+                $newPkgId,
+                $isCharged,
+                $actorId,
+                $reason
+            );
             foreach ($stops as $cid => $stop) {
                 DB::table('StudentClass')->where('ID', $cid)->update(['Stop' => $stop]);
             }
