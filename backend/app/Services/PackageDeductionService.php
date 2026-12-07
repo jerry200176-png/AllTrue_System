@@ -577,4 +577,55 @@ class PackageDeductionService
             'used_sessions'      => $pkg->used_sessions,
         ];
     }
+
+    /**
+     * Keep package ledgers and counters consistent when ClassSessionContractReassigner moves a lesson
+     * between contracts. Runs inside the caller's transaction after both courses and packages are locked.
+     */
+    public static function syncReassignedSession(
+        int $classSessionId,
+        int $oldStudentClassId,
+        int $oldPackageId,
+        int $newStudentClassId,
+        int $newPackageId,
+        bool $isCharged,
+        ?int $recordedBy = null,
+        ?string $note = null
+    ): void {
+        if ($oldPackageId <= 0 && $newPackageId <= 0) {
+            return;
+        }
+
+        if ($oldPackageId > 0 && $oldPackageId === $newPackageId) {
+            DB::table('package_session_ledger')
+                ->where('package_id', $oldPackageId)
+                ->where('class_session_id', $classSessionId)
+                ->update(['student_class_id' => $newStudentClassId]);
+            self::recomputeCounters($oldPackageId);
+
+            return;
+        }
+
+        if ($oldPackageId > 0) {
+            self::lockPackage($oldPackageId);
+            if (self::sessionNet($oldPackageId, $classSessionId) < 0) {
+                $slot = self::groupSlot($oldPackageId, $classSessionId);
+                self::reverseForSession($oldPackageId, $oldStudentClassId, $classSessionId, 'contract_reassign', $recordedBy, $note);
+                if ($slot !== null && self::slotNet($oldPackageId, $slot) >= 0) {
+                    $heir = self::chargedLessons($oldPackageId, $slot)->first();
+                    if ($heir !== null) {
+                        self::deductForSession($oldPackageId, (int) $heir->StudentClassID, (int) $heir->id, 'contract_reassign', $recordedBy, $note);
+                    }
+                }
+            }
+            self::recomputeCounters($oldPackageId);
+        }
+
+        if ($newPackageId > 0) {
+            if ($isCharged) {
+                self::deductUnderSlotRule($newPackageId, $newStudentClassId, $classSessionId, 'contract_reassign', $recordedBy, $note);
+            }
+            self::recomputeCounters($newPackageId);
+        }
+    }
 }
