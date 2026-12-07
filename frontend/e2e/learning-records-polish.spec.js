@@ -685,6 +685,89 @@ for (const viewport of viewports) {
   });
 }
 
+for (const viewport of [{ width: 390, height: 844 }, { width: 402, height: 874 }]) {
+  for (const textSize of ['standard', 'medium', 'large']) {
+    test(`assessment change requests stay in the app @${viewport.width} ${textSize}`, async ({ page }) => {
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await page.addInitScript(size => localStorage.setItem('alltrue_text_size', size), textSize);
+      const requests = [];
+      await openLearningPilot(page, viewport, 'director', async () => {
+        await page.route(/\/learning-records\/(?:\d+\/request-changes|batch-request-changes)$/, async route => {
+          const request = route.request();
+          requests.push({ path: new URL(request.url()).pathname, body: request.postDataJSON() });
+          if (requests.length === 1) {
+            return route.fulfill({ status: 503, json: { message: '暫時無法送出，請稍後再試。' } });
+          }
+          return route.fulfill({ json: { message: '已標記 1 筆需修改' } });
+        });
+      });
+
+      const pending = page.getByRole('tab', { name: /^待主任核准/ });
+      await pending.click();
+      await expect(page.locator('html')).toHaveAttribute('data-text-size', textSize);
+      const card = page.locator('.lr-record-card').filter({
+        has: page.getByText('審核：待主任核准', { exact: true }),
+      });
+      const trigger = card.getByRole('button', { name: '需修改', exact: true });
+      await expect(trigger).toBeVisible();
+      const dialog = page.getByRole('dialog', { name: '評量需修改' });
+      await trigger.click();
+      const note = dialog.getByRole('textbox', { name: '主任評語' });
+      await expect(note).toBeFocused();
+      for (const name of ['關閉', '取消', '送出評語']) {
+        const target = await dialog.getByRole('button', { name }).boundingBox();
+        expect(target.width, name).toBeGreaterThanOrEqual(44);
+        expect(target.height, name).toBeGreaterThanOrEqual(44);
+      }
+      await expect(dialog).toHaveAccessibleDescription(/老師看得到/);
+      await dialog.getByRole('button', { name: '取消' }).click();
+      await expect(dialog).toHaveCount(0);
+      await expect(trigger).toBeFocused();
+      expect(requests).toHaveLength(0);
+
+      await trigger.click();
+      const submit = dialog.getByRole('button', { name: '送出評語' });
+      await expect(submit).toBeDisabled();
+      await note.fill('改'.repeat(256));
+      await expect(note).toHaveAttribute('aria-invalid', 'true');
+      await expect(submit).toBeDisabled();
+      await note.fill('請補上學習重點。\n請加一個練習例子。');
+      await expect(submit).toBeEnabled();
+      const bounds = await dialog.boundingBox();
+      expect(bounds.x).toBeGreaterThanOrEqual(15);
+      expect(bounds.x + bounds.width).toBeLessThanOrEqual(viewport.width - 15);
+      expect(bounds.y + bounds.height).toBeLessThanOrEqual(viewport.height);
+      expect((await submit.boundingBox()).height).toBeGreaterThanOrEqual(44);
+      await expect(submit).toBeInViewport({ ratio: 1 });
+      await submit.click();
+      await expect(dialog.getByRole('alert')).toContainText('暫時無法送出');
+      await expect(note).toHaveValue('請補上學習重點。\n請加一個練習例子。');
+      await submit.click();
+      await expect(dialog).toHaveCount(0);
+      expect(requests).toEqual(Array.from({ length: 2 }, () => ({
+        path: '/api/v1/learning-records/501/request-changes',
+        body: { ReviewNote: '請補上學習重點。\n請加一個練習例子。' },
+      })));
+
+      const batchMode = page.getByRole('button', { name: '批次操作' });
+      await batchMode.click();
+      await card.getByRole('checkbox', { name: /^選取/ }).check();
+      await page.getByRole('button', { name: '批次需修改' }).click();
+      const batch = page.getByRole('dialog', { name: '批次需修改' });
+      await expect(batch).toHaveAccessibleDescription(/套用到選取的 1 筆評量/);
+      await batch.getByRole('textbox', { name: '主任評語' }).fill('請補上課堂例子。');
+      await batch.getByRole('button', { name: '送出評語' }).click();
+      await expect(batch).toHaveCount(0);
+      await expect(batchMode).toBeVisible();
+      await expect(pending).toBeFocused();
+      expect(requests[2]).toEqual({
+        path: '/api/v1/learning-records/batch-request-changes',
+        body: { ids: [501], ReviewNote: '請補上課堂例子。' },
+      });
+    });
+  }
+}
+
 async function openLearningPilot(page, viewport, role = 'director', setup = async () => {}, mode = 'polish') {
   await page.setViewportSize({ width: viewport.width, height: viewport.height });
   await page.route('**/api/v1/**', async (route) => {
