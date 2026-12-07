@@ -1497,8 +1497,17 @@ onBeforeUnmount(() => {
   padding: 1px 7px; border-radius: 6px; min-width: 0; overflow-wrap: anywhere;
 }
 .th-branch-chip {
-  border-inline-start: 3px solid var(--campus-color);
   background: var(--ds-canvas-soft); color: var(--text);
+}
+.th-branch-chip::before {
+  content: '';
+  display: inline-block;
+  inline-size: 6px;
+  block-size: 6px;
+  margin-inline-end: 4px;
+  border-radius: 50%;
+  vertical-align: 0.1em;
+  background: var(--campus-color);
 }
 .th-form-pending, .th-form-leave, .th-form-leave_requested { background: var(--ds-warning-wash); color: var(--ds-warning-text); }
 .th-form-approved { background: var(--ds-success-wash); color: var(--ds-success-text); }
