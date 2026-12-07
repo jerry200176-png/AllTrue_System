@@ -16,10 +16,15 @@ on:
     types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
     paths:
       - "backend/app/Http/Controllers/Alert*.php"
+      - "backend/app/Http/Controllers/Alert*/**/*.php"
       - "backend/app/Services/SessionDeduction*.php"
+      - "backend/app/Services/SessionDeduction*/**/*.php"
       - "backend/app/Services/ApprovalSessionSync*.php"
+      - "backend/app/Services/ApprovalSessionSync*/**/*.php"
       - "backend/app/Http/Controllers/SwipeRfid*.php"
+      - "backend/app/Http/Controllers/SwipeRfid*/**/*.php"
       - "backend/database/migrations/*.php"
+      - "backend/database/migrations/**/*.php"
       - ".github/workflows/high-risk-test-gate.yml"
 
 permissions:
