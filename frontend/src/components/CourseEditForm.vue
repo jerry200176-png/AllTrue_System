@@ -756,9 +756,14 @@ function computeEndTime(startRaw, durHours) {
   gap: 18px;
 }
 
+.edit-context-title,
+.package-info-pool,
+.package-info-warning {
+  font-size: var(--tpl-text-caption);
+}
+
 .edit-context-title {
   margin: 0;
-  font-size: var(--tpl-text-caption);
   color: var(--ds-ink-mute);
   line-height: 1.4;
 }
@@ -777,7 +782,6 @@ function computeEndTime(startRaw, durHours) {
 .package-info-icon { font-size: 18px; }
 .package-info-pool {
   display: block;
-  font-size: var(--tpl-text-caption);
   color: var(--ds-success-text);
   margin-top: 2px;
 }
@@ -785,7 +789,6 @@ function computeEndTime(startRaw, durHours) {
   display: block;
   margin-top: 4px;
   color: var(--ds-warning-text);
-  font-size: var(--tpl-text-caption);
   line-height: 1.45;
 }
 

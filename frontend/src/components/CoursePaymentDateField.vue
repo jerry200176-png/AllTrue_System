@@ -1,7 +1,7 @@
 <template>
   <div class="form-group">
-    <label :for="inputId">繳費日期（選填）</label>
-    <input :id="inputId" :value="modelValue" type="date" :disabled="locked || unavailable"
+    <label :for="inputId" class="tw:text-tpl-body!">繳費日期（選填）</label>
+    <input :id="inputId" :value="modelValue" type="date" class="tw:text-tpl-body!" :disabled="locked || unavailable"
       :aria-describedby="`${inputId}-hint`" @input="updateDate($event.target.value)" />
     <p :id="`${inputId}-hint`" class="field-hint" role="status">
       <template v-if="unavailable">請先確認課程狀態，再更正繳費日期。</template>
@@ -9,8 +9,8 @@
       <template v-else-if="modelValue">儲存後將標示為{{ PAID }}；若尚未收款，請改為{{ UNPAID }}。</template>
       <template v-else>儲存後將標示為{{ UNPAID }}；尚未收款請保留空白。</template>
     </p>
-    <button v-if="!unavailable && locked" type="button" class="ghost small" @click="$emit('open-billing')">前往帳務更正</button>
-    <button v-else-if="!unavailable && modelValue" type="button" class="ghost small" @click="updateDate('')">改為{{ UNPAID }}（儲存後生效）</button>
+    <button v-if="!unavailable && locked" type="button" class="ghost small tw:text-tpl-caption!" @click="$emit('open-billing')">前往帳務更正</button>
+    <button v-else-if="!unavailable && modelValue" type="button" class="ghost small tw:text-tpl-caption!" @click="updateDate('')">改為{{ UNPAID }}（儲存後生效）</button>
   </div>
 </template>
 
@@ -34,13 +34,8 @@ function updateDate(value) {
 </script>
 
 <style scoped>
-label { font-size: var(--tpl-text-body); }
 input, button { min-height: 44px; max-width: 100%; }
-input {
-  min-width: 0;
-  /* Match the course form while staying above the app's phone input-zoom floor. */
-  font-size: var(--tpl-text-body) !important;
-}
-button { font-size: var(--tpl-text-caption); white-space: normal; }
+input { min-width: 0; }
+button { white-space: normal; }
 .field-hint { color: var(--ds-ink-secondary); font-size: var(--tpl-text-caption); margin: 8px 0; }
 </style>
