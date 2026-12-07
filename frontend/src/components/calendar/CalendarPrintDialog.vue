@@ -224,11 +224,11 @@ onBeforeUnmount(cleanupPrint);
 @layer utilities {
 @media print {
   body.calendar-print-active > *:not([data-calendar-print-dialog]) { display: none !important; }
-  body.calendar-print-active { overflow: visible !important; height: auto !important; }
+  body.calendar-print-active { overflow: visible !important; height: auto !important; padding-right: 0 !important; margin-right: 0 !important; }
   body.calendar-print-active [data-calendar-print-dialog] { position: static !important; inset: auto !important; transform: none !important; translate: none !important; animation: none !important; max-width: none !important; max-height: none !important; width: auto !important; overflow: visible !important; border: 0 !important; border-radius: 0 !important; box-shadow: none !important; padding: 0 !important; background: white !important; display: block !important; }
   body.calendar-print-active .calendar-print-dialog__panel { padding: 0 !important; }
-  body.calendar-print-active .calendar-print-sheet { overflow: visible; }
-  body.calendar-print-active .calendar-print-sheet table, body.calendar-print-active .calendar-print-days { min-width: 0; }
+  body.calendar-print-active .calendar-print-sheet { overflow: visible !important; }
+  body.calendar-print-active .calendar-print-sheet table, body.calendar-print-active .calendar-print-days { min-width: 0 !important; }
   body.calendar-print-active .calendar-print-controls, body.calendar-print-active .calendar-print-toolbar, body.calendar-print-active .calendar-print-state { display: none !important; }
 }
 }
