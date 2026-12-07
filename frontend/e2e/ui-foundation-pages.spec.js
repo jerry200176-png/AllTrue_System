@@ -13,6 +13,45 @@ import { installApiMocks } from './fixtures/ui-foundation/apiMocks.js';
 import { installTeacherWorkbenchLayoutMock } from './fixtures/teacherWorkbenchLayout.js';
 import { installFeedbackReportDetailLayoutMock, installFeedbackReportListLayoutMock } from './fixtures/feedbackReportListLayout.js';
 
+test.describe('course settings on iPhone', () => {
+  for (const [model, width, height] of [['iPhone 17', 402, 874], ['iPhone 17e', 390, 844]]) {
+    test(`large labels and direct field editing on ${model}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
+      await page.route('**/api/v1/**', (route) => route.fulfill({ json: { data: [] } }));
+      await page.goto('/pilot-mount.html?page=course-manager&tab=settings');
+      const form = page.getByTestId('course-manager-settings').locator('.course-form-wrapper');
+
+      await expect(form.getByRole('heading', { name: '基本資料' })).toHaveCSS('font-size', '24px');
+      await expect(form.getByRole('combobox', { name: '科目' })).toHaveCSS('font-size', '19px');
+      await expect(form.getByRole('combobox', { name: '老師' }).locator('option:checked')).toHaveText('測試老師');
+      await expect(form.getByText(/每一列是一個固定時段/)).toHaveCSS('font-size', '17px');
+      for (const control of await form.locator('input, select, textarea').all()) {
+        if (!await control.isVisible()) continue;
+        const box = await control.boundingBox();
+        expect(box.height).toBeGreaterThanOrEqual(44);
+        expect(box.x).toBeGreaterThanOrEqual(0);
+        expect(box.x + box.width).toBeLessThanOrEqual(width + 1);
+      }
+
+      const rate = form.getByRole('spinbutton', { name: '單堂費用（元）' });
+      await form.locator('label').filter({ hasText: '單堂費用（元）' }).click();
+      await expect(rate).toBeFocused();
+      await expect(rate).toHaveValue('1500');
+      await expect(form.getByRole('spinbutton', { name: '購買堂數' })).toHaveValue('8');
+      const memo = form.getByRole('textbox', { name: '備註' });
+      await form.locator('label').filter({ hasText: /^備註$/ }).click();
+      await expect(memo).toBeFocused();
+      await memo.fill('教室已核對');
+      await expect(memo).toHaveValue('教室已核對');
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
+      const axe = await new AxeBuilder({ page }).include('.course-form-wrapper')
+        .withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze();
+      expect(axe.violations).toEqual([]);
+    });
+  }
+});
+
 // #561/#562: exercise the actual paid-course entry and PUT, with synthetic records only.
 for (const width of [375, 1280]) {
   test(`paid schedule-only entry preserves financial fields and errors @${width}`, async ({ page }, testInfo) => {

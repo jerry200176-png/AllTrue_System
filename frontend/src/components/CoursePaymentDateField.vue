@@ -34,5 +34,13 @@ function updateDate(value) {
 </script>
 
 <style scoped>
-.field-hint { color: var(--ds-ink-secondary); font-size: 13px; margin: 8px 0; }
+label { font-size: var(--tpl-text-body); }
+input, button { min-height: 44px; max-width: 100%; }
+input {
+  min-width: 0;
+  /* Match the course form while staying above the app's phone input-zoom floor. */
+  font-size: var(--tpl-text-body) !important;
+}
+button { font-size: var(--tpl-text-caption); white-space: normal; }
+.field-hint { color: var(--ds-ink-secondary); font-size: var(--tpl-text-caption); margin: 8px 0; }
 </style>
