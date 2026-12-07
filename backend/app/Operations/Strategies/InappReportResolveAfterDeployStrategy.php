@@ -213,12 +213,15 @@ final class InappReportResolveAfterDeployStrategy
      * Any report whose own fix shipped resolves like a bug (both retest outcomes, then reporter confirm or the 14-day
      * timeout), whatever triage first called it: bug, unclassified, suggestion, ux_friction, needs_info, already_solved.
      * The evidence gates (fix PR names the issue, fix in the deployed revision, smoke, health) are what prove a fix exists.
-     * Never: `duplicate`/`not_planned` (nothing to ship), or a report ever closed as logged (that has its own ship branch;
+     * An allowlist: `duplicate`/`not_planned` and any future kind stay with a person; so does a report ever closed as logged (that has its own ship branch;
      * a reporter-timeout close after an earlier resolve is not a logged close). In-app 631/634/641 sat in triaged for days.
      */
+    /** Kinds whose own shipped fix resolves like a bug (null = deliberately unclassified legacy data). */
+    private const SHIPPABLE_KINDS = [null, 'bug', 'suggestion', 'ux_friction', 'needs_info', 'already_solved'];
+
     private function resolvesLikeBug(int $bugId): bool
     {
-        if (in_array(BugReportService::latestDispositionWithKind($bugId)['kind'] ?? null, ['duplicate', 'not_planned'], true)) return false;
+        if (!in_array(BugReportService::latestDispositionWithKind($bugId)['kind'] ?? null, self::SHIPPABLE_KINDS, true)) return false;
 
         return !BugReportStatusLog::query()->where('bug_report_id', $bugId)->where('to_status', 'closed')->pluck('note')
             ->contains(fn ($note): bool => str_contains((string) $note, BugReportService::CLOSED_AS_LOGGED_NOTE));
