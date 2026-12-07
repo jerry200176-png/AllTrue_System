@@ -422,29 +422,19 @@
               >{{ outcomeLabels.confirm }}</Button>
             </div>
           </Alert>
-          <div v-else-if="detail.status === 'resolved'" class="resolution-banner resolution-banner--resolved">
-            <span class="material-symbols-outlined">task_alt</span>
-            <div class="resolution-content">
-              <strong>已解決（待回報者確認）</strong>
-              <span v-if="resolutionNote" class="resolution-note">{{ resolutionNote }}</span>
-              <span v-else class="resolution-note resolution-note--empty">等待原始回報者確認後正式關閉。</span>
-            </div>
-          </div>
-          <div v-else-if="productLoop?.logged_not_done" class="resolution-banner resolution-banner--closed">
-            <span class="material-symbols-outlined">bookmark</span>
-            <div class="resolution-content">
-              <strong>已記錄，還沒做</strong>
-              <span class="resolution-note">這項建議已收進產品清單，還沒開始做。做好上線時會在這裡通知；想補充直接在下方留言。</span>
-            </div>
-          </div>
-          <div v-else-if="detail.status === 'closed'" class="resolution-banner resolution-banner--closed">
-            <span class="material-symbols-outlined">lock</span>
-            <div class="resolution-content">
-              <strong>已關閉</strong>
-              <span v-if="resolutionNote" class="resolution-note">{{ resolutionNote }}</span>
-              <span v-else class="resolution-note resolution-note--empty">此問題已關閉，如需重新開啟請聯繫管理員；若是因逾期未回覆而結案，直接在下方留言即可重開。</span>
-            </div>
-          </div>
+          <Alert v-else-if="detail.status === 'resolved'" tone="success" title="已解決（待回報者確認）" class="tw:mt-3 tw:text-tpl-unit">
+            <p class="tw:mt-1 tw:whitespace-pre-wrap tw:text-tpl-body tw:[overflow-wrap:anywhere]">
+              {{ resolutionNote || '等待原始回報者確認後正式關閉。' }}
+            </p>
+          </Alert>
+          <Alert v-else-if="productLoop?.logged_not_done" title="已記錄，還沒做" class="tw:mt-3 tw:text-tpl-unit">
+            <p class="tw:mt-1 tw:text-tpl-body">這項建議已收進產品清單，還沒開始做。做好上線時會在這裡通知；想補充直接在下方留言。</p>
+          </Alert>
+          <Alert v-else-if="detail.status === 'closed'" title="已關閉" class="tw:mt-3 tw:text-tpl-unit">
+            <p class="tw:mt-1 tw:whitespace-pre-wrap tw:text-tpl-body tw:[overflow-wrap:anywhere]">
+              {{ resolutionNote || '此問題已關閉，如需重新開啟請聯繫管理員；若是因逾期未回覆而結案，直接在下方留言即可重開。' }}
+            </p>
+          </Alert>
 
           <div class="detail-grid">
             <div><strong>狀態：</strong><span class="status-tag" :class="productLoop?.logged_not_done ? 'logged' : detail.status">{{ productLoop?.logged_not_done ? '已記錄，還沒做' : statusLabel(detail.status) }}</span></div>
@@ -1390,26 +1380,6 @@ function formatDate(iso) {
   gap: 10px;
   margin: 12px 0 0;
 }
-
-/* Resolution banner */
-.resolution-banner {
-  display: flex; align-items: flex-start; gap: 12px;
-  padding: 14px 16px; border-radius: 10px; margin: 12px 0 4px;
-  font-size: 14px;
-}
-.resolution-banner .material-symbols-outlined { font-size: 24px; flex-shrink: 0; margin-top: 1px; }
-.resolution-banner--resolved {
-  background: color-mix(in srgb, var(--success, var(--ds-success)) 10%, transparent);
-  border: 1.5px solid color-mix(in srgb, var(--success, var(--ds-success)) 35%, transparent);
-  color: var(--success, var(--ds-success));
-}
-.resolution-banner--closed {
-  background: var(--ds-canvas-soft); border: 1.5px solid var(--ds-canvas-soft); color: var(--ds-ink-mute);
-}
-.resolution-content { display: flex; flex-direction: column; gap: 4px; }
-.resolution-content strong { font-size: 15px; }
-.resolution-note { font-size: 13px; line-height: 1.5; }
-.resolution-note--empty { opacity: 0.7; font-style: italic; }
 
 .detail-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 16px 0; font-size: var(--tpl-text-body); overflow-wrap: anywhere; }
 .detail-description { margin: 12px 0; }

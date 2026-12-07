@@ -811,6 +811,31 @@ test.describe('Bug reports clarity browser verification', () => {
       expect(requestedPages).toEqual([1, 13, 13, 25]);
     });
 
+    test(`report resolution notes follow the large text setting on ${model}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
+      const note = `已核對原回報\n${'LongResolutionReference'.repeat(6)}`;
+      await installMock(page, { ...detail, status: 'resolved', reporter_user_id: 42, status_logs: [{
+        id: 1, to_status: 'resolved', note_display: note, created_at: '2026-09-09T10:00:00Z',
+      }] });
+      await page.goto('/bug-reports-pilot-mount.html');
+      await page.getByRole('button', { name: new RegExp(normalBug.title) }).press('Enter');
+      const panel = page.locator('.detail-card');
+      const resolution = panel.getByText(/已核對原回報/).first();
+      await expect(resolution).toHaveCSS('font-size', '19px', { timeout: 4000 });
+      const banner = panel.getByRole('status').filter({ hasText: '已解決（待回報者確認）' });
+      await expect(banner).toContainText(note.replace('\n', ' '));
+      const metrics = await resolution.evaluate(node => ({
+        wraps: node.getBoundingClientRect().height > parseFloat(getComputedStyle(node).lineHeight),
+        overflows: node.scrollWidth > node.clientWidth + 1,
+      }));
+      expect(metrics).toEqual({ wraps: true, overflows: false });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
+      const { violations } = await new AxeBuilder({ page }).include('.detail-card [data-slot="alert"]')
+        .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
+      expect(violations).toEqual([]);
+    });
+
     test(`changing and closing report details keeps the selected report on ${model}`, async ({ page }) => {
       await page.setViewportSize({ width, height });
       await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
