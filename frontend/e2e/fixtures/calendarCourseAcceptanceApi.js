@@ -33,6 +33,18 @@ const orphan = {
   status: 'scheduled', original_schedule_id: 9220,
 };
 
+const billingCourses = ['英文', '國文', '自然', '美術'].map((subject, index) => ({
+  ...liveCourse, id: 9201 + index, student_id: 9210, student_name: '合成共用帳單學生',
+  subject, subject_name: subject, ScheduleMode: 'date', payment_type: 'monthly', payment_status: 'unpaid',
+  monthly_payment: { billing_period: '2026-08', payment_status: 'unpaid' },
+}));
+const billingInvoices = [
+  { id: 9301, student_class_id: 9201, billing_period: '2026-08', status: 'unpaid',
+    total_amount: 4800, outstanding_amount: 4800, covered_student_class_ids: [9201, 9202] },
+  { id: 9302, student_class_id: 9203, billing_period: '2026-08', status: 'estimate',
+    total_amount: 3200, outstanding_amount: 0, covered_student_class_ids: [9203, 9204] },
+];
+
 export function calendarCourseAcceptanceApi() {
   return {
     name: 'synthetic-campus9-case',
@@ -76,13 +88,22 @@ export function calendarCourseAcceptanceApi() {
           return send([{ id: 19, name: '合成教室', branch_id: 9 }]);
         }
         if (url.pathname === '/api/v1/schedules') return send({ data: [orphan], current_page: 1, last_page: 1, total: 1 });
+        if (url.pathname === '/api/v1/accounting/ledger') {
+          const courseId = Number(url.searchParams.get('student_class_id'));
+          return send({ invoices: billingCourses.some((item) => item.id === courseId) ? billingInvoices : [] });
+        }
+        const invoiceCourseId = /^\/api\/v1\/student-classes\/(\d+)\/invoices$/.exec(url.pathname)?.[1];
+        if (invoiceCourseId) {
+          return send({ invoices: billingInvoices.filter((invoice) => invoice.student_class_id === Number(invoiceCourseId)) });
+        }
+        if (url.pathname === '/api/v1/payment-reports') return send({ data: [] });
         if (url.pathname === '/api/v1/student-classes') {
           if (url.searchParams.get('branch_id') !== '9') return send({}, 403);
           const name = url.searchParams.get('name');
           // The older ended contract is absent from page one until the student search.
           const data = name
-            ? [course, liveCourse].filter((item) => item.student_name.includes(name))
-            : url.searchParams.get('per_page') === '2000' ? [course, liveCourse] : [liveCourse];
+            ? [course, liveCourse, ...billingCourses].filter((item) => item.student_name.includes(name))
+            : url.searchParams.get('per_page') === '2000' ? [course, liveCourse] : [liveCourse, ...billingCourses];
           return send({ data, total: data.length, current_page: 1, last_page: 1 });
         }
         if (url.pathname === '/api/v1/class-sessions/projection') {
