@@ -283,7 +283,18 @@ async function assertFeedbackChoices(page, viewport) {
     await expect(description).toHaveAttribute('placeholder', expected.placeholder);
   }
 
-  await dialog.getByRole('button', { name: '取消', exact: true }).click();
+  const cancel = dialog.getByRole('button', { name: '取消', exact: true });
+  await cancel.click();
+  const discard = page.getByRole('alertdialog', { name: '放棄這筆回報草稿？' });
+  await expect(discard).toBeVisible();
+  await discard.getByRole('button', { name: '繼續編輯', exact: true }).click();
+  await expect(discard).toBeHidden();
+  await expect(dialog).toBeVisible();
+  await expect(dialog.locator('input[type="radio"][value="feature"]')).toBeChecked();
+
+  await cancel.click();
+  await discard.getByRole('button', { name: '放棄草稿', exact: true }).click();
+  await expect(discard).toBeHidden();
   await expect(dialog).toBeHidden();
   await assertSyntheticGuards(page);
   const runtimeViolations = await page.evaluate(() => window.__feedbackAcceptance.runtimeViolations);
