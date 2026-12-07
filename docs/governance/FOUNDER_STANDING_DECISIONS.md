@@ -11,7 +11,7 @@ Founder 在對話中回答「照你推薦」。提問：in-app 631（需要資�
 1. `inapp-report-resolve-after-deploy` 的 bug 結案路徑接受 allowlist：未分類、`bug`、`suggestion`、`ux_friction`、`needs_info`、`already_solved`（`InappReportResolveAfterDeployStrategy::SHIPPABLE_KINDS`）。`duplicate`、`not_planned` 與日後新增的分類不在其內，仍是 hard error。
 2. 曾以「已記錄」結案（`[closed_as_logged]`，含其後重開）的建議只走既有上線通知分支，不走本路徑；逾時結案後被回報者重開的不算「已記錄」。
 3. 其餘不變：修正 commit 在正式版、修正 PR 指名該 issue、部署 job、部署後 smoke、health、可信 SourceRef、15 分鐘核讀證明、回覆含「確認已修好」「問題仍存在」、校區、safety、每日上限與 kill switches；回報者驗收或 14 天逾時才 `closed`，Agent 不代按。
-4. 本條擴充 2026-11-15 第 1 點的 allowlist（該點「其他人工處置不在新 allowlist」由本條取代，限於本路徑）；catalog21／policy9 升版，舊請求與舊核准依既有失效規則重建，不自動續送。
+4. 本條擴充 2026-11-15 第 1 點的 allowlist（該點「其他人工處置不在新 allowlist」由本條取代，限於本路徑）；catalog21／policy9 升版（policy 的 decision_reference 以 `#6022` 指向本條，因核准紀錄欄位上限 128 字元），舊請求與舊核准依既有失效規則重建，不自動續送。
 
 <a id="patchless-exam-data-file"></a>
 ## 2026-11-28（六）（段考參考日期資料檔不因缺少 patch 而卡住上線）

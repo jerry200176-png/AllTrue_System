@@ -4,5 +4,5 @@
 id: founder-standing-inapp-lifecycle
 version: 9
 lifecycle: active
-decision_reference: FSD-2026-10-14-II:#4069:#4073:FSD-2026-11-15-INAPP-SUGGESTION-WRITEBACK:FSD-2026-11-17-INAPP-SUBSTANTIVE-FOLLOWUP:FSD-2026-12-07-INAPP-SHIPPED-FIX-RESOLVE
+decision_reference: FSD-2026-10-14-II:#4069:#4073:FSD-2026-11-15-INAPP-SUGGESTION-WRITEBACK:FSD-2026-11-17-INAPP-SUBSTANTIVE-FOLLOWUP:#6022
 operations: [inapp-report-followup-comment, inapp-report-progress-reply, inapp-report-reporter-timeout, inapp-report-resolve-after-deploy, inapp-report-triage]
