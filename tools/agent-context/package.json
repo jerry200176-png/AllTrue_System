@@ -12,5 +12,8 @@
   "scripts": {
     "context": "repomix ../.. --no-file-summary --no-directory-structure --token-count-encoding o200k_base --token-budget 12000",
     "ast": "ast-grep"
+  },
+  "overrides": {
+    "tar": "8.1.4"
   }
 }
