@@ -25,6 +25,7 @@ test.describe('course settings on iPhone', () => {
       await expect(form.getByRole('heading', { name: '基本資料' })).toHaveCSS('font-size', '24px');
       await expect(form.getByRole('combobox', { name: '科目' })).toHaveCSS('font-size', '19px');
       await expect(form.getByRole('combobox', { name: '老師' }).locator('option:checked')).toHaveText('測試老師');
+      await expect(form.getByLabel('繳費日期（選填）')).toHaveCSS('font-size', '19px');
       await expect(form.getByText(/每一列是一個固定時段/)).toHaveCSS('font-size', '17px');
       for (const control of await form.locator('input, select, textarea').all()) {
         if (!await control.isVisible()) continue;
