@@ -1377,6 +1377,7 @@ let guideFabSuppressClick = false;
 const GUIDE_FAB_DRAG_THRESHOLD_PX = 6;
 
 function onGuideFabPointerDown(e) {
+  guideFabSuppressClick = false;
   if (window.matchMedia('(max-width: 640px)').matches || (e.pointerType === 'mouse' && e.button !== 0)) {
     return;
   }
@@ -1412,15 +1413,16 @@ function onGuideFabPointerUp(e) {
   const didDragFab = guideFabDragDidMove;
   guideFabDragDidMove = false;
   if (didDragFab) {
-    guideFabSuppressClick = true;
+    guideFabSuppressClick = e.type === 'pointerup';
     guideFabPos.value = snapGuideFabToNearestEdge(guideFabPos.value.x, guideFabPos.value.y);
     saveGuideFabPos(guideFabPos.value);
   }
 }
 
 function onGuideFabClick(e) {
-  if (guideFabSuppressClick) {
-    guideFabSuppressClick = false;
+  const suppressReleaseClick = guideFabSuppressClick;
+  guideFabSuppressClick = false;
+  if (suppressReleaseClick && e.detail > 0) {
     e.preventDefault();
     e.stopPropagation();
     return;
