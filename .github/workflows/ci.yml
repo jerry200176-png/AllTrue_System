@@ -161,7 +161,9 @@ jobs:
 
   changes:
     name: Detect changed areas
-    needs: control_plane
+    # Runs in parallel with control_plane (Control Plane Contract Lint is an independent
+    # required check and deploy.yml requires the whole CI workflow to succeed).
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 3
     outputs:
@@ -170,6 +172,16 @@ jobs:
       ci_config: ${{ steps.filter.outputs.ci_config }}
       ui_foundation: ${{ steps.filter.outputs.ui_foundation }}
     steps:
+      - name: PR dispatch guard (fail closed)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.pr_number != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+        run: |
+          read -r head base state < <(gh api "/repos/$REPO/pulls/$PR_NUMBER" --jq '[.head.sha,.base.ref,.state]|join(" ")')
+          [ "$head" = "$GITHUB_SHA" ] && [ "$base" = main ] && [ "$state" = open ] \
+            || { echo "::error::pr_number $PR_NUMBER is not an open PR to main with head $GITHUB_SHA"; exit 1; }
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -477,8 +489,16 @@ jobs:
           python3 - <<'PYEOF'
           import os, pathlib, re
           files = sorted(str(p) for d in ("tests/Unit", "tests/Feature") for p in pathlib.Path(d).rglob("*Test.php"))
-          # ponytail: the three ~4 min concurrency files go first so round-robin puts one per shard; re-measure if shards drift.
-          heavy = [f"tests/Feature/{n}Test.php" for n in ("Billing/AgreedFeeConcurrency", "Billing/InvoiceCorrectionReissue", "InvoiceVoidSerialization")]
+          # Top 6 slowest PHPUnit files (measured 2026-12-07 from run 47729895875 JUnit):
+          # snake-ordered so shards 1/2/3 pair [327+90, 293+108, 265+125] before round-robin of the rest.
+          heavy = [f"tests/Feature/{n}Test.php" for n in (
+              "Billing/InvoiceCorrectionReissue",
+              "InvoiceVoidSerialization",
+              "Billing/AgreedFeeConcurrency",
+              "OrdinaryCloseBillingCensus",
+              "BugReportAttachmentConcurrency",
+              "Billing/AgreedFeeSchemaLifecycle",
+          )]
           assert all(h in files for h in heavy), heavy
           files = heavy + [f for f in files if f not in heavy]
           mine = files[int(os.environ["SHARD"]) - 1::3]
@@ -781,7 +801,7 @@ jobs:
 
       - name: "Component unit tests + coverage gate (Vitest, #731)"
         working-directory: frontend
-        run: npm run test:unit:cov
+        run: npm run test:unit:cov -- --pool=threads
 
       - name: "Coverage report → step summary (#731)"
         if: always()
