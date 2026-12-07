@@ -245,7 +245,11 @@ final class ExactPackageReassign2219StrategyTest extends TestCase
         $verdict = app(BillingPayableResolver::class)->courseStatusesByStudentClassIds([$newEngId], [$lead])[$newEngId] ?? [];
         $this->assertFalse(BillingPayableResolver::isAmountPendingConfirmation($lead, $verdict));
 
-        // Assert audit row persisted and idempotent re-plan/re-execute.
+        // Assert audit row persisted, sign-in snapshot captured before overwrite, and idempotent re-plan/re-execute.
+        $this->assertSame(1, (int) ($result['snapshot']['moved_english_signin']['Get1byID'] ?? 0));
+        $this->assertSame(3328, (int) ($result['snapshot']['moved_english_signin']['StudentClassID'] ?? 0));
+        $this->assertSame(1, (int) ($result['snapshot']['moved_math_signin']['Get1byID'] ?? 0));
+        $this->assertSame(3327, (int) ($result['snapshot']['moved_math_signin']['StudentClassID'] ?? 0));
         $this->assertDatabaseHas('security_audit_events', ['event_type' => 'pop.package_reassign_2219', 'outcome' => 'success']);
         $afterPlan = $strategy->plan(self::REF);
         $this->assertTrue($afterPlan['ok']);
@@ -265,5 +269,27 @@ final class ExactPackageReassign2219StrategyTest extends TestCase
         $this->assertContains('lr_28420_not_blank_pending', $plan['errors']);
         $this->expectException(RuntimeException::class);
         $strategy->execute($plan, ['operation_id' => 'test-op-drift']);
+    }
+
+    public function test_refuses_when_teacher_has_cross_campus_conflict_on_new_future_slot(): void
+    {
+        $this->seedCase();
+        DB::table('Campus')->insertOrIgnore(['id' => 15, 'name' => 'Test Campus 15', 'code' => 'c15']);
+        DB::table('Student')->insert(['id' => 9901, 'name' => 'Other Student', 'CampusID' => 15, 'ClassID' => 7, 'enable' => 1, 'status' => 'active']);
+        DB::table('StudentClass')->insert([
+            'ID' => 9901, 'StudentID' => 9901, 'GradeID' => 7, 'SubjectID' => 65, 'TeacherID' => 151,
+            'by1' => 1, 'Period' => 4, 'StartDate' => '2027-01-01 00:00:00', 'TotalHours' => 16, 'Charge' => 13200,
+            'Pay' => 0, 'Paid' => 0, 'Disconunt' => 0, 'Rate' => 1650, 'rate_unit' => 'session',
+            'ScheduleMode' => 'count', 'ClassType' => 'one_on_one', 'SessionCount' => 8, 'RemainingSessions' => 8,
+            'UsedSessions' => 0, 'SessionDuration' => 120, 'PurchasedMinutes' => 960, 'RemainingMinutes' => 960, 'Stop' => 0,
+        ]);
+        DB::table('ClassSession')->insert([
+            'StudentClassID' => 9901, 'SessionDate' => '2027-01-22', 'StartTime' => '17:00:00', 'EndTime' => '19:00:00', 'Status' => 'scheduled',
+        ]);
+
+        $strategy = new ExactPackageReassign2219Strategy();
+        $plan = $strategy->plan(self::REF);
+        $this->assertFalse($plan['ok']);
+        $this->assertContains('teacher_conflict_eng', $plan['errors']);
     }
 }
