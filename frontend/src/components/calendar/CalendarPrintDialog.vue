@@ -111,10 +111,10 @@ function cleanupPrint() {
   if (printFallbackTimer) { window.clearTimeout(printFallbackTimer); printFallbackTimer = null; }
   document.body.classList.remove('calendar-print-active');
   if (printStyle) { printStyle.remove(); printStyle = null; }
-  window.removeEventListener('afterprint', onAfterPrint);
+  window.removeEventListener('afterprint', cleanupPrint);
 }
-async function printReport() {
-  if (!canPrint.value) return;
+function preparePrint() {
+  if (!props.open || !canPrint.value) return;
   serializePrintableRows(rows.value);
   cleanupPrint();
   printStyle = document.createElement('style');
@@ -122,29 +122,40 @@ async function printReport() {
   printStyle.textContent = printPageStyle(orientation.value);
   document.head.appendChild(printStyle);
   document.body.classList.add('calendar-print-active');
+  window.addEventListener('afterprint', cleanupPrint, { once: true });
+  // Some browsers do not emit afterprint when the dialog is cancelled.
+  printFallbackTimer = window.setTimeout(cleanupPrint, 120000);
+}
+async function printReport() {
+  if (!canPrint.value) return;
+  preparePrint();
   await nextTick();
-  window.addEventListener('afterprint', onAfterPrint, { once: true });
+  if (!props.open || !printStyle) return;
   try {
     window.print();
     trackPrintEvent('calendar_print_requested', 'success');
-  } finally {
-    // Some browsers do not emit afterprint when the dialog is cancelled.
-    printFallbackTimer = window.setTimeout(cleanupPrint, 120000);
+  } catch (cause) {
+    cleanupPrint();
+    throw cause;
   }
 }
-function onAfterPrint() { cleanupPrint(); }
 watch(() => props.open, (open) => {
   if (open) {
     opener.value = document.activeElement;
+    window.addEventListener('beforeprint', preparePrint);
     load();
   } else {
     requestToken.value += 1;
+    window.removeEventListener('beforeprint', preparePrint);
     cleanupPrint();
   }
 });
 watch(period, (value) => { if (value === 'day') orientation.value = 'landscape'; });
 watch([period, currentDate], () => { if (props.open) load(); });
-onBeforeUnmount(cleanupPrint);
+onBeforeUnmount(() => {
+  window.removeEventListener('beforeprint', preparePrint);
+  cleanupPrint();
+});
 </script>
 
 <template>
@@ -276,24 +287,24 @@ onBeforeUnmount(cleanupPrint);
 .calendar-print-card small { display: block; color: var(--calendar-print-muted); }
 .calendar-print-sheet footer { margin-top: 12px; font-size: 11px; color: var(--calendar-print-muted); }
 @media print {
-  body.calendar-print-active { overflow: visible !important; }
-  body.calendar-print-active > *:not(.calendar-print-dialog) { display: none !important; }
-  body.calendar-print-active .calendar-print-dialog {
+  body:is(.calendar-print-active, :has(> .calendar-print-dialog)) { overflow: visible !important; }
+  body:is(.calendar-print-active, :has(> .calendar-print-dialog)) > *:not(.calendar-print-dialog) { display: none !important; }
+  .calendar-print-dialog {
     transform: none;
     animation: none;
     max-height: none;
     padding: 0;
     background: white;
   }
-  body.calendar-print-active :is(.calendar-print-dialog__panel, .calendar-print-body) {
+  :is(.calendar-print-dialog__panel, .calendar-print-body) {
     display: block;
     overflow: visible;
   }
-  body.calendar-print-active :is(.calendar-print-body, .calendar-print-preview) { padding: 0; margin: 0; overflow: visible; }
-  body.calendar-print-active :is(.calendar-print-toolbar, .calendar-print-state) {
+  :is(.calendar-print-body, .calendar-print-preview) { padding: 0; margin: 0; overflow: visible; }
+  :is(.calendar-print-toolbar, .calendar-print-state) {
     display: none !important;
   }
-  body.calendar-print-active .calendar-print-sheet table { min-width: 0; }
-  body.calendar-print-active .calendar-print-days { grid-template-columns: repeat(7, 1fr); }
+  .calendar-print-sheet table { min-width: 0; }
+  .calendar-print-days { grid-template-columns: repeat(7, 1fr); }
 }
 </style>

@@ -51,9 +51,23 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 402, height: 874 }
     expect(await dialog.evaluate(node => node.contains(document.activeElement))).toBe(true);
 
     await orientation.selectOption('portrait');
+    const pageStyle = page.locator('style[data-calendar-print-page]');
+
+    // Browser Print may enter print media before dispatching a beforeprint event.
+    await page.emulateMedia({ media: 'print' });
+    await expect(dialog.locator('.calendar-print-sheet').first()).toBeVisible();
+    expect(await dialog.evaluate(node => Array.from(document.body.children)
+      .filter(child => child !== node && getComputedStyle(child).display !== 'none').length)).toBe(0);
+    await page.evaluate(() => window.dispatchEvent(new Event('beforeprint')));
+    await expect.poll(() => pageStyle.textContent()).toContain('A4 portrait');
+    await expect(page.locator('html[data-print-requested]')).toHaveCount(0);
+    await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
+    await expect(pageStyle).toHaveCount(0);
+    await page.emulateMedia({ media: 'screen' });
+
     await print.tap();
     await expect(page.locator('html')).toHaveAttribute('data-print-requested', 'true');
-    await expect.poll(() => page.locator('style[data-calendar-print-page]').textContent()).toContain('A4 portrait');
+    await expect.poll(() => pageStyle.textContent()).toContain('A4 portrait');
 
     await page.emulateMedia({ media: 'print' });
     await expect(dialog.locator('.calendar-print-sheet').first()).toBeVisible();
@@ -68,6 +82,6 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 402, height: 874 }
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
     await expect(opener).toBeFocused();
-    await expect(page.locator('style[data-calendar-print-page]')).toHaveCount(0);
+    await expect(pageStyle).toHaveCount(0);
   });
 }
