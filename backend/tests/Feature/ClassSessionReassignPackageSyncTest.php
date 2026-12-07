@@ -265,6 +265,44 @@ class ClassSessionReassignPackageSyncTest extends TestCase
         $this->assertSame([1, 7], [(int) $pkg->fresh()->used_sessions, (int) $pkg->fresh()->remaining_sessions]);
     }
 
+    public function test_package_seeded_absent_lesson_moved_to_occupied_group_package_slot_and_back_preserves_charge(): void
+    {
+        [$student1, $teacher] = $this->seedStudentAndTeacher();
+        [$student2] = $this->seedStudentAndTeacher();
+        $pkgA = $this->createPackage($student1->id, 17, 8, 1500);
+        $pkgB = $this->createPackage($student1->id, 17, 10, 1650);
+        $courseA = $this->createCourse($student1->id, $teacher->id, 65, $pkgA->id, 8);
+        $courseB1 = $this->createCourse($student1->id, $teacher->id, 65, $pkgB->id, 10);
+        $courseB2 = $this->createCourse($student2->id, $teacher->id, 65, $pkgB->id, 10);
+
+        // Peer already debits pkgB at 2026-11-25 17:00.
+        $this->seedAttendedSession($courseB2, '2026-11-25', '17:00:00', '19:00:00', true);
+        $this->assertSame([1, 9], [(int) $pkgB->fresh()->used_sessions, (int) $pkgB->fresh()->remaining_sessions]);
+
+        // Seeded absent lesson has package-only debit on pkgA.
+        $seeded = ClassSession::create([
+            'StudentClassID' => $courseA->ID,
+            'SessionDate' => '2026-11-25',
+            'StartTime' => '17:00:00',
+            'EndTime' => '19:00:00',
+            'Status' => 'absent',
+        ]);
+        PackageDeductionService::deductUnderSlotRule((int) $pkgA->id, (int) $courseA->ID, (int) $seeded->id, 'attended');
+        PackageDeductionService::recomputeCounters((int) $pkgA->id);
+
+        // Move pkgA -> occupied slot in pkgB: pkgA credited (0/8), pkgB slot suppressed (stays 1/9), durable course ledger preserved.
+        $toB = (new ClassSessionContractReassigner())->reassign((int) $seeded->id, (int) $courseB1->ID, 'to occupied slot', null, false);
+        $this->assertArrayNotHasKey('error', $toB);
+        $this->assertSame([0, 8], [(int) $pkgA->fresh()->used_sessions, (int) $pkgA->fresh()->remaining_sessions]);
+        $this->assertSame([1, 9], [(int) $pkgB->fresh()->used_sessions, (int) $pkgB->fresh()->remaining_sessions]);
+
+        // Move back pkgB -> pkgA: pkgA is re-debited (1/7) and pkgB stays 1/9 (peer debit intact).
+        $back = (new ClassSessionContractReassigner())->reassign((int) $seeded->id, (int) $courseA->ID, 'back to pkgA', null, false);
+        $this->assertArrayNotHasKey('error', $back);
+        $this->assertSame([1, 7], [(int) $pkgA->fresh()->used_sessions, (int) $pkgA->fresh()->remaining_sessions]);
+        $this->assertSame([1, 9], [(int) $pkgB->fresh()->used_sessions, (int) $pkgB->fresh()->remaining_sessions]);
+    }
+
     public function test_package_locks_are_acquired_before_first_plain_read_and_group_slot_heir_keeps_debit(): void
     {
         [$student1, $teacher] = $this->seedStudentAndTeacher();

@@ -100,8 +100,9 @@ final class ClassSessionContractReassigner
             DB::table('ClassSession')->where('id', $session->id)->update(['StudentClassID' => $newId, 'updated_at' => now()]);
             DB::table('StudentSingIn')->where('ClassSessionID', $session->id)->update(['StudentClassID' => $newId]);
             DB::table('session_deduction_ledger')->where('class_session_id', $session->id)->update(['student_class_id' => $newId]);
-            // Preserve package-only charge evidence (e.g. creation-seeded absent lesson) when moving to a non-package contract.
-            if ($newPkgId <= 0 && $hasOldPackageDebit && $ledgerNet <= 0 && !$hasDeductedSignIn) {
+            // Preserve package-only charge evidence (e.g. creation-seeded absent lesson) when leaving the source package,
+            // whether moving to a plain contract or to a group package whose target slot suppresses a duplicate debit.
+            if ($oldPkgId !== $newPkgId && $hasOldPackageDebit && $ledgerNet <= 0 && !$hasDeductedSignIn) {
                 DB::table('session_deduction_ledger')->insert([
                     'student_class_id' => $newId,
                     'class_session_id' => (int) $session->id,
