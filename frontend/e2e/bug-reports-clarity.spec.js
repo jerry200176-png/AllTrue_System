@@ -1050,12 +1050,29 @@ test.describe('Bug reports clarity browser verification', () => {
             ...detail,
             status: writes.length ? 'resolved' : 'in_progress',
             resolve_reply_outcomes: outcomes,
+            safety_hold: true,
           } });
         }
         return route.fulfill({ json: { data: [normalBug], total: 1, current_page: 1, last_page: 1 } });
       });
       await page.goto('/bug-reports-pilot-mount.html?mode=admin');
       await page.getByRole('button', { name: new RegExp(normalBug.title) }).press('Enter');
+      const report = page.locator('.detail-card');
+      const release = report.getByRole('button', { name: '我看過了，解除鎖定', exact: true });
+      const visibility = report.getByRole('button', { name: '設為內部', exact: true });
+      const expectTouchTarget = async (button) => {
+        await expect(button).toBeVisible();
+        const { x, width: buttonWidth, height: buttonHeight } = await button.boundingBox();
+        expect(buttonHeight).toBeGreaterThanOrEqual(44);
+        expect(buttonWidth).toBeGreaterThanOrEqual(44);
+        expect(x).toBeGreaterThanOrEqual(0);
+        expect(x + buttonWidth).toBeLessThanOrEqual(width);
+      };
+      await expectTouchTarget(release);
+      await expectTouchTarget(visibility);
+      await expect(report.getByTestId('safety-hold')).toHaveCSS('font-size', '19px');
+      await expect(release).toHaveCSS('font-size', '17px');
+      await expect(visibility).toHaveCSS('font-size', '17px');
       const form = page.getByRole('region', { name: '更新回報狀態' });
       const state = form.getByLabel('更新狀態', { exact: true });
       const update = form.getByRole('button', { name: '更新', exact: true });
@@ -1080,12 +1097,17 @@ test.describe('Bug reports clarity browser verification', () => {
         nodes.map(node => node.getBoundingClientRect().toJSON()));
       expect(boxes.every(box => box.width >= 44 && box.height >= 44 && box.left >= 0 && box.right <= width)).toBe(true);
       expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
-      const { violations } = await new AxeBuilder({ page }).include('.admin-actions')
+      const { violations } = await new AxeBuilder({ page }).include('.admin-actions').include('[data-testid="safety-hold"]')
         .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
       expect(violations).toEqual([]);
       if (width === 390) await update.click();
       else await update.press('Enter');
       await expect(page.getByText('狀態已更新。', { exact: true })).toBeVisible();
+      const dismiss = report.getByRole('button', { name: '關閉', exact: true });
+      await expectTouchTarget(dismiss);
+      await expect(dismiss).toHaveCSS('font-size', '17px');
+      await dismiss.click();
+      await expect(page.getByText('狀態已更新。', { exact: true })).toHaveCount(0);
       expect(writes).toEqual([['POST', '/api/v1/bugs/101/status', {
         status: 'resolved', note: '合成的直向驗收', production_revision: sha, deploy_run_id: '12345',
         disposition: 'bug', github_issue_url: 'https://example.invalid/issues/11', github_pr_url: 'https://example.invalid/pull/22',

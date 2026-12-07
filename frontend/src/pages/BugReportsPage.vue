@@ -392,7 +392,7 @@
 
         <div v-if="actionFeedback" class="att-msg bugs-action-feedback" :class="actionFeedback.tone" :role="actionFeedback.tone === 'error' ? 'alert' : 'status'">
           <span>{{ actionFeedback.text }}</span>
-          <button type="button" class="btn-sm btn-ghost" @click="actionFeedback = null">關閉</button>
+          <Button type="button" variant="outline" :class="control.row" @click="actionFeedback = null">關閉</Button>
         </div>
 
         <div v-if="loadingDetail" class="tw:mt-3 tw:grid tw:gap-2" role="status">
@@ -495,9 +495,9 @@
 
           <!-- 回覆／留言：移到描述下方、截圖與歷程之上，讓回報者（多為手機）
                點開即可讀開發者回覆，免往下長滑（in-app 166）。 -->
-          <div v-if="isSuperAdmin && detail.safety_hold" class="evidence-hint" role="status" data-testid="safety-hold">
-            這則回報的用字像是要求改金額、權限或資料，系統已暫停自動回覆，等你確認。看過內容沒問題，就解除鎖定，後續由系統代為回覆。
-            <button class="btn-sm btn-primary" @click="releaseSafetyHold">我看過了，解除鎖定</button>
+          <div v-if="isSuperAdmin && detail.safety_hold" class="tw:grid tw:justify-items-start tw:gap-2 tw:text-tpl-body tw:text-tpl-secondary" role="status" data-testid="safety-hold">
+            <p>這則回報的用字像是要求改金額、權限或資料，系統已暫停自動回覆，等你確認。看過內容沒問題，就解除鎖定，後續由系統代為回覆。</p>
+            <Button type="button" :class="control.row" @click="releaseSafetyHold">我看過了，解除鎖定</Button>
           </div>
 
           <div class="comments-section">
@@ -508,14 +508,16 @@
                 <span v-if="c.origin === 'support'" class="comment-time" data-testid="support-comment-origin">支援回覆</span>
                 <span class="comment-time">{{ formatDate(c.created_at) }}</span>
                 <StatusBadge v-if="c.is_internal_note" tone="warning">內部</StatusBadge>
-                <button
+                <Button
                   v-if="isSuperAdmin"
-                  class="btn-sm btn-ghost"
+                  type="button"
+                  variant="outline"
+                  :class="control.row"
                   :disabled="isUpdatingCommentVisibility(c.id)"
                   @click="toggleCommentVisibility(c)"
                 >
                   {{ c.is_internal_note ? '給回報者看' : '設為內部' }}
-                </button>
+                </Button>
               </div>
               <div class="comment-body">{{ c.is_internal_note && SAFETY_RELEASE_PATTERN.test(c.body) ? '已確認內容沒問題，解除安全鎖定。' : c.body }}</div>
             </div>
@@ -1375,10 +1377,12 @@ function formatDate(iso) {
 }
 .bugs-action-feedback {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
   margin: 12px 0 0;
+  overflow-wrap: anywhere;
 }
 
 .detail-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 16px 0; font-size: var(--tpl-text-body); overflow-wrap: anywhere; }
@@ -1415,14 +1419,6 @@ function formatDate(iso) {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
   gap: 12px;
 }
-.evidence-hint { color: var(--ds-text-secondary); font-size: 12px; line-height: 1.5; }
-
-.btn-sm { padding: 6px 14px; border: none; border-radius: 6px; font-size: 13px; cursor: pointer; }
-.btn-sm.btn-primary { background: var(--primary); color: var(--ds-canvas); }
-.btn-sm.btn-primary:disabled { opacity: 0.4; cursor: not-allowed; }
-.btn-sm.btn-ghost { background: var(--ds-canvas); border: 1px solid var(--border); color: var(--text); padding: 4px 10px; }
-.btn-sm.btn-ghost:disabled { opacity: 0.4; cursor: not-allowed; }
-
 .status-log-section { margin: 16px 0; }
 .status-log-section strong { display: block; margin-bottom: 8px; }
 .status-log-item { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 4px 0; font-size: var(--tpl-text-caption); overflow-wrap: anywhere; }
