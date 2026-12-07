@@ -25,7 +25,7 @@ permissions:
   pull-requests: read
 
 jobs:
-  # Contract I1–I5 gate — must pass before any test/build job (deploy triggers on this workflow).
+  # Contract I1–I5 gate — runs in parallel with changes; required check + workflow status gate deploy.
   control_plane:
     name: Control Plane Contract Lint
     if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
@@ -1066,6 +1066,8 @@ jobs:
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: "22"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
 
       - name: Install frontend dependencies (knip needs them to resolve imports)
         working-directory: frontend

@@ -15,9 +15,9 @@ export default defineConfig({
   grepInvert: /@visual/,
   timeout: 60_000,
   expect: { timeout: 15_000 },
-  fullyParallel: false,
+  fullyParallel: true,
   retries: process.env.CI ? 1 : 0,
-  workers: process.env.CI ? 3 : 1,
+  workers: process.env.CI ? 4 : 1,
   reporter: process.env.CI ? [['list'], ['html', { open: 'never' }]] : 'list',
   use: {
     baseURL: `http://127.0.0.1:${productionBoundary ? 5178 : 5177}`,

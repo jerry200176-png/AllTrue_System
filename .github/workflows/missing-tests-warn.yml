@@ -8,6 +8,12 @@ on:
   pull_request:
     branches: ["main"]
     types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - "backend/app/**/*.php"
+      - "frontend/src/**/*.vue"
+      - "frontend/src/**/*.js"
+      - "frontend/src/**/*.ts"
+      - ".github/workflows/missing-tests-warn.yml"
 
 permissions:
   contents: read
