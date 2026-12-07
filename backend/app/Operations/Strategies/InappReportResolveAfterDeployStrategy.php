@@ -60,7 +60,7 @@ final class InappReportResolveAfterDeployStrategy
         if (!in_array($status, self::FROM, true) && $logged === null) $errors[] = 'status_not_resolvable';
         if ($logged !== null) {
             array_push($errors, ...$this->loggedBlockers($bug, $logged, InappStandingPolicy::plannedAttributionUserId($context), $url));
-        } elseif ($answered === null && !in_array(BugReportService::latestDispositionWithKind($bugId)['kind'] ?? null, [null, 'bug'], true)) {
+        } elseif ($answered === null && !$this->resolvesLikeBug($bugId)) {
             $errors[] = 'non_bug_requires_review';
         }
         array_push($errors, ...InappReportReplyGuard::violations($p['public_reply'], $url, $logged === null && $answered === null));
@@ -127,7 +127,7 @@ final class InappReportResolveAfterDeployStrategy
 
                     return $from;
                 }
-                if (!in_array(BugReportService::latestDispositionWithKind($bugId)['kind'] ?? null, [null, 'bug'], true)) {
+                if (!$this->resolvesLikeBug($bugId)) {
                     throw new RuntimeException('inapp_resolve_non_bug_requires_review');
                 }
                 $note = 'pop ' . self::OPERATION . ' ' . $context['operation_id'];
@@ -207,6 +207,19 @@ final class InappReportResolveAfterDeployStrategy
         if (($result['ok'] ?? false) !== true) {
             throw new RuntimeException('inapp_resolve_rejected_' . preg_replace('/[^a-z_]/', '', (string) ($result['code'] ?? 'unknown')));
         }
+    }
+
+    /**
+     * A bug, an unclassified report, or a suggestion/UX item staff marked engineering-required that was never closed as
+     * logged: its fix ships like a bug fix (both retest outcomes, timeout close). A logged or reopened logged item never does.
+     */
+    private function resolvesLikeBug(int $bugId): bool
+    {
+        $disposition = BugReportService::latestDispositionWithKind($bugId);
+        if (in_array($disposition['kind'] ?? null, [null, 'bug'], true)) return true;
+
+        return in_array($disposition['kind'], InappStandingPolicy::LOGGED_DISPOSITIONS, true) && ($disposition['engineering_required'] ?? null) === true
+            && !BugReportStatusLog::query()->where('bug_report_id', $bugId)->where('to_status', 'closed')->exists();
     }
 
     /** Only this exact latest close cycle and its issue may use the newly authorized branch. */

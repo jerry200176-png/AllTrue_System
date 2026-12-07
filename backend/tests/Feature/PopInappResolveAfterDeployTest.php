@@ -285,6 +285,28 @@ final class PopInappResolveAfterDeployTest extends TestCase
         self::assertSame(2, BugReportComment::query()->where('bug_report_id', $bug)->count());
     }
 
+    #[\PHPUnit\Framework\Attributes\TestWith(['ux_friction'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['suggestion'])]
+    public function test_an_engineering_required_ux_item_never_logged_resolves_like_a_bug(string $kind): void
+    {
+        $bug = $this->bug('triaged');
+        self::assertTrue(BugReportService::restateDisposition($bug, $this->admin, ['disposition' => $kind, 'engineering_required' => true, 'github_issue_url' => $this->issueUrl()])['ok']);
+        $this->allowRequester();
+        $id = $this->drafted($bug);
+        self::assertSame([$id], $this->policy->approvePending($this->service)['approved']);
+        self::assertSame('succeeded', $this->service->runApprovedLocally($id)['status']);
+        self::assertSame('resolved', BugReport::query()->whereKey($bug)->value('status'));
+    }
+
+    public function test_a_ux_item_staff_marked_not_engineering_still_requires_review(): void
+    {
+        $bug = $this->bug('triaged');
+        self::assertTrue(BugReportService::restateDisposition($bug, $this->admin, ['disposition' => 'ux_friction', 'engineering_required' => false, 'github_issue_url' => $this->issueUrl()])['ok']);
+        $plan = app(InappReportResolveAfterDeployStrategy::class)->plan($this->params($bug));
+        self::assertContains('non_bug_requires_review', $plan['errors']);
+        self::assertSame('triaged', BugReport::query()->whereKey($bug)->value('status'));
+    }
+
     #[\PHPUnit\Framework\Attributes\TestWith(['completed'])]
     #[\PHPUnit\Framework\Attributes\TestWith(['new_reporter_reply'])]
     #[\PHPUnit\Framework\Attributes\TestWith(['waiting_on_reporter'])]

@@ -742,7 +742,7 @@ operations:
     blast_radius: one_bug_resolved_or_one_authorized_logged_suggestion_notified_with_one_public_reply
     strategy_class: App\Operations\Strategies\InappReportResolveAfterDeployStrategy
     parameter_keys: [bug_id, campus_id, deploy_run_id, fix_commit_sha, github_issue_url, public_reply, request_id, smoke_result_ref, writeback_proof]
-    notes: ADR-POP-015 (b), Founder 2026-11-15 extension. Existing bugs resolve with both retest outcomes. A suggestion/ux_friction closed as logged for the same issue instead gets one ship notice per latest close cycle and stays closed. Both require successful deploy.yml actual production job, current manifest, fix ancestry/linkage, post-deploy smoke, health, trusted SourceRef and fresh review proof rechecked under lock. Logged replies cannot be attributed to the reporter or bury an unanswered reporter message. Other dispositions never use this branch. Pi-local POP only.
+    notes: ADR-POP-015 (b), Founder 2026-11-15 extension. Existing bugs resolve with both retest outcomes. A suggestion/ux_friction closed as logged for the same issue instead gets one ship notice per latest close cycle and stays closed. Both require successful deploy.yml actual production job, current manifest, fix ancestry/linkage, post-deploy smoke, health, trusted SourceRef and fresh review proof rechecked under lock. Logged replies cannot be attributed to the reporter or bury an unanswered reporter message. Other dispositions never use this branch. A suggestion/ux_friction staff marked engineering_required and never closed as logged resolves like a bug (2026-12-07). Pi-local POP only.
 
   inapp-report-triage:
     lifecycle: active
