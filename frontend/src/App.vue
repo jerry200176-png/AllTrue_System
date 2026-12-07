@@ -42,12 +42,12 @@
     />
   </div>
 
-  <div v-else-if="isStandaloneParent" class="standalone-parent-shell">
-    <ParentPortal :standalone="true" />
+  <div v-else-if="isStandaloneParent" class="standalone-parent-shell" :inert="guideTour.isOpen.value">
     <button
+      ref="parentGuideTrigger"
       class="global-guide-btn"
       type="button"
-      title="開啟本頁導覽（可拖移，放開後靠齊最近邊）"
+      title="開啟本頁導覽"
       aria-label="開啟本頁導覽"
       :class="{ 'is-dragging': guideFabDragging }"
       :style="guideFabStyle"
@@ -57,6 +57,7 @@
       @pointercancel="onGuideFabPointerUp"
       @click="onGuideFabClick"
     >?</button>
+    <ParentPortal :standalone="true" />
   </div>
 
   <div v-else-if="loading || showBootSpinner" class="loading-screen" role="status" aria-busy="true" aria-label="載入中">
@@ -766,7 +767,7 @@
   <div v-if="guideTour.isOpen.value && !guideTour.isPracticing.value" class="guide-tour-popover-layer" @click.self="guideTour.mode.value === 'onboarding' ? guideTour.practiceStep() : guideTour.skipTour()">
     <div
       ref="guidePopoverRef"
-      :class="['guide-tour-popover', `placement-${guideTour.effectivePlacement.value || 'bottom'}`]"
+      :class="['guide-tour-popover', `placement-${guideTour.effectivePlacement.value || 'bottom'}`, { 'guide-tour-parent': isStandaloneParent }]"
       :style="guideTour.popoverStyle.value"
       role="dialog"
       aria-modal="true"
@@ -1108,6 +1109,10 @@ async function clearLocalIdentity(revision, { clearAuthStorage = false } = {}) {
 const toast = useToast();
 const guideTour = usePageGuideTour();
 const guidePopoverRef = ref(null);
+const parentGuideTrigger = ref(null);
+watch(guideTour.isOpen, (open) => {
+  if (!open && isStandaloneParent.value) parentGuideTrigger.value?.focus({ preventScroll: true });
+}, { flush: 'post' });
 const hadAppSessionBeforeLoad = (() => {
   try {
     return Boolean(localStorage.getItem('alltrue_session'));
@@ -1372,7 +1377,7 @@ let guideFabSuppressClick = false;
 const GUIDE_FAB_DRAG_THRESHOLD_PX = 6;
 
 function onGuideFabPointerDown(e) {
-  if (e.pointerType === 'mouse' && e.button !== 0) {
+  if (window.matchMedia('(max-width: 640px)').matches || (e.pointerType === 'mouse' && e.button !== 0)) {
     return;
   }
   guideFabPointerId = e.pointerId;
@@ -1420,7 +1425,7 @@ function onGuideFabClick(e) {
     e.stopPropagation();
     return;
   }
-  startGuideTour();
+  guideTour.startTour('parent', { role: 'parent' });
 }
 
 function onWindowResizeGuideFab() {
@@ -1598,27 +1603,8 @@ function isItemBadgeUrgent(item) {
   return item.badgeTypes.some((t) => (badgeByType.value[t]?.urgent || 0) > 0);
 }
 
-const currentGuidePage = computed(() => (isStandaloneParent.value ? 'parent' : active.value));
 const buildTimeDisplay = computed(() => formatBuildTime(__APP_BUILD_TIME__));
 const { updateAvailable, dismissed: updateDismissed, dismiss: dismissUpdate, reload: reloadForUpdate } = useUpdateChecker();
-
-function startGuideTour() {
-  if (isDirector.value || isTeacher.value) {
-    if (guideTour.isOpen.value && guideTour.mode.value === 'onboarding') {
-      if (guideTour.isPracticing.value) {
-        guideTour.resumeStep();
-        return;
-      }
-      return;
-    }
-    startRoleOnboarding({ force: true });
-    return;
-  }
-  const started = guideTour.startTour(currentGuidePage.value, { role: role.value });
-  if (!started) {
-    guideTour.startTour('role-home', { role: role.value });
-  }
-}
 
 function onboardingUserId() {
   return session.value?.user?.id || userProfile.value?.id || '';
@@ -4228,13 +4214,24 @@ function formatBuildTime(rawIso) {
   transition: none;
 }
 
-/* Keep the draggable guide control clear of the fixed mobile bottom nav. */
+/* Keep help in the parent page flow on phones so it cannot cover an action. */
 @media (max-width: 640px) {
+  .standalone-parent-shell {
+    padding-block-start: max(var(--ds-space-2), env(safe-area-inset-top, 0px));
+  }
+
   .global-guide-btn {
-    top: auto !important;
-    right: 8px !important;
-    bottom: calc(56px + env(safe-area-inset-bottom, 0px) + 8px) !important;
-    left: auto !important;
+    position: static;
+    display: grid;
+    place-items: center;
+    margin-inline-start: auto;
+    margin-inline-end: max(var(--ds-space-4), env(safe-area-inset-right, 0px));
+    border: 1px solid var(--ds-hairline);
+    background: var(--ds-surface-0);
+    color: var(--ds-text-primary);
+    box-shadow: none;
+    cursor: pointer;
+    touch-action: manipulation;
   }
 }
 
@@ -4392,6 +4389,25 @@ function formatBuildTime(rawIso) {
   cursor: pointer;
   font-size: 14px;
   flex-shrink: 0;
+}
+
+.guide-tour-parent .guide-tour-close,
+.guide-tour-parent .guide-tour-btn {
+  min-inline-size: 44px;
+  min-block-size: 44px;
+}
+
+.guide-tour-parent .guide-tour-btn {
+  font-size: var(--tpl-text-caption);
+  white-space: normal;
+}
+
+.guide-tour-parent .guide-tour-popover-head strong {
+  font-size: var(--tpl-text-unit);
+}
+
+.guide-tour-parent .guide-tour-popover-text {
+  font-size: var(--tpl-text-body);
 }
 
 .guide-tour-popover-text {
