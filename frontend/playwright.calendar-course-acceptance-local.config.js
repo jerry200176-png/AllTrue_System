@@ -14,7 +14,7 @@ process.env.SMOKE_DIRECTOR_SESSION_B64 = Buffer.from(JSON.stringify({
 export default {
   ...local,
   testMatch: /calendar-course-consistency\.spec\.js$/,
-  grep: /calendar and course management agree|contracted four-session|in-app 390|in-app 395\/403|in-app 400|in-app 417/,
+  grep: /calendar and course management agree|contracted four-session|in-app 390|in-app 395\/403|in-app 400|in-app 404|in-app 417/,
   metadata: { calendarCourseFixture: true },
   reporter: process.env.PLAYWRIGHT_JSON_OUTPUT_FILE ? [['list'], ['json']] : local.reporter,
   fullyParallel: true,
