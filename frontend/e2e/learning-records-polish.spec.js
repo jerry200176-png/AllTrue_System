@@ -81,6 +81,11 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 402, height: 874 }
   });
 
   test(`assessment drafts scroll and only clear the confirmed draft @${viewport.width}`, async ({ page }) => {
+    let iconFontRequests = 0;
+    await page.route(/\/material-symbols-outlined[^/]*\.woff2(?:\?.*)?$/, route => {
+      iconFontRequests++;
+      return route.fulfill({ status: 503 });
+    });
     const student = 'SyntheticDraftNameWithoutSpaces'.repeat(3);
     const currentKey = 'lr_draft_v1_9001_branch_1_901';
     const otherBranchKey = 'lr_draft_v1_9001_branch_2_901';
@@ -120,6 +125,8 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 402, height: 874 }
     await expect(close).toBeFocused();
     await expect(dialog.getByRole('listitem')).toHaveCount(10);
     await expect(dialog.getByText('其他分校草稿')).toHaveCount(0);
+    await page.evaluate(async () => { await document.fonts.ready; });
+    expect(iconFontRequests).toBeGreaterThan(0);
     const layout = await dialog.evaluate((element) => {
       const bounds = element.getBoundingClientRect();
       const body = element.querySelector('.lr-draft-panel-body');
@@ -134,6 +141,7 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 402, height: 874 }
       };
     });
     expect(layout).toEqual({ inside: true, wraps: true, scrolls: true, horizontal: false });
+    await expect(deleteButton.locator('svg')).toBeVisible();
     for (const control of [close, deleteButton]) {
       const size = await control.evaluate(element => [element.offsetWidth, element.offsetHeight]);
       expect(size.every(dimension => dimension >= 44)).toBe(true);
