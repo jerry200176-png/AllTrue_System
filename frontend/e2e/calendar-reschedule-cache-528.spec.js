@@ -70,6 +70,38 @@ async function installCalendar(page, context, { today = '2026-11-09', lessonDate
   return { card, writes, projections };
 }
 
+test.describe('Calendar reschedule controls in portrait', () => {
+  test.use({ hasTouch: true, isMobile: true });
+
+  for (const viewport of [{ width: 390, height: 844 }, { width: 402, height: 874 }]) {
+    test(`date, time and actions remain touchable at ${viewport.width}px`, async ({ page, context }) => {
+      await page.setViewportSize(viewport);
+      const { card, writes } = await installCalendar(page, context);
+      await card.click();
+      await page.getByRole('button', { name: '🔄 調課', exact: true }).click();
+
+      const dialog = page.getByRole('dialog', { name: '調課', exact: true });
+      const date = dialog.getByLabel('新日期');
+      const time = dialog.getByLabel('新開始時間');
+      const cancel = dialog.getByRole('button', { name: '取消', exact: true });
+      const submit = dialog.getByRole('button', { name: '確認調課', exact: true });
+      await date.fill('2026-11-09');
+      await time.selectOption('19:30');
+      await expect(submit).toBeEnabled();
+      for (const [label, control] of Object.entries({ 新日期: date, 新開始時間: time, 取消: cancel, 確認調課: submit })) {
+        await expect(control).toBeInViewport({ ratio: 1 });
+        await expect.poll(async () => (await control.boundingBox())?.height, {
+          message: `${label} remains at least 44px after the dialog opens`,
+        }).toBeGreaterThanOrEqual(44);
+      }
+      expect(await dialog.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+      await cancel.tap();
+      await expect(dialog).toBeHidden();
+      expect(writes).toHaveLength(0);
+    });
+  }
+});
+
 async function reschedule(page, card, date, start) {
   await card.click();
   await page.getByRole('button', { name: '🔄 調課', exact: true }).click();

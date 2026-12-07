@@ -1,108 +1,99 @@
 <!--
   CalendarExtraLessonModal（#740 Modals — 加課）
   Presentational：父層持有 extraForm 與 submitExtraLesson API 邏輯。
+  UI 模板（#4989）：FormDialog（components/ui/dialog），不再使用 .modal-overlay；補登已結束時段改用站內確認，不再 window.confirm。
 -->
 <template>
-  <div v-if="show" class="modal-overlay" @click.self="!submitting && $emit('close')">
-    <div class="modal" style="width: 480px;">
-      <h3>＋ 加課</h3>
-      <p class="hint" v-if="isMonthly">月結制加課需額外繳費，老師需上傳評量表</p>
-      <p class="hint" v-else>堂數制加課會提早用完堂數（不額外收費），老師需上傳評量表</p>
-      <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 16px;">
-        <div class="form-group">
-          <label>學生</label>
-          <SearchableSelect :disabled="true"
-            v-model="form.student_id"
-            :options="studentOptions"
-            placeholder="輸入學生姓名搜尋..."
-          />
+  <FormDialog
+    :open="show"
+    title="加課"
+    :description="isMonthly ? '月結制加課需額外繳費，老師需上傳評量表' : '堂數制加課會提早用完堂數（不額外收費），老師需上傳評量表'"
+    submit-label="確認加課"
+    :loading="submitting"
+    :submit-disabled="!canSubmit"
+    @update:open="(open) => { if (!open) $emit('close'); }"
+    @submit="handleSubmit"
+  >
+    <div class="tw:flex tw:flex-col tw:gap-4">
+      <dl class="tw:m-0 tw:grid tw:grid-cols-2 tw:gap-x-4 tw:gap-y-3">
+        <div class="tw:col-span-2 tw:min-w-0">
+          <dt class="tw:text-tpl-caption tw:text-tpl-secondary">學生</dt>
+          <dd class="tw:m-0 tw:break-words tw:text-tpl-body tw:font-semibold">{{ studentLabel }}</dd>
         </div>
-        <div class="form-group">
-          <label>科目</label>
-          <select disabled v-model="form.subject">
-            <option v-for="s in subjectOptions" :key="s.value" :value="s.value">{{ s.label }}</option>
+        <div class="tw:min-w-0">
+          <dt class="tw:text-tpl-caption tw:text-tpl-secondary">科目</dt>
+          <dd class="tw:m-0 tw:break-words tw:text-tpl-body">{{ subjectText }}</dd>
+        </div>
+        <div class="tw:min-w-0">
+          <dt class="tw:text-tpl-caption tw:text-tpl-secondary">老師</dt>
+          <dd class="tw:m-0 tw:break-words tw:text-tpl-body">{{ teacherLabel }}</dd>
+        </div>
+        <div class="tw:min-w-0">
+          <dt class="tw:text-tpl-caption tw:text-tpl-secondary">類型</dt>
+          <dd class="tw:m-0 tw:break-words tw:text-tpl-body">{{ classTypeLabel(form.class_type) }}</dd>
+        </div>
+      </dl>
+      <div class="tw:grid tw:grid-cols-1 tw:gap-4 tw:sm:grid-cols-2">
+        <div class="tw:flex tw:min-w-0 tw:flex-col tw:gap-2">
+          <Label for="calendar-extra-date">日期</Label>
+          <Input id="calendar-extra-date" v-model="form.schedule_date" type="date" :disabled="submitting" class="tw:h-11" @change="$emit('check')" />
+        </div>
+        <div class="tw:flex tw:min-w-0 tw:flex-col tw:gap-2">
+          <Label for="calendar-extra-duration">時長</Label>
+          <select
+            id="calendar-extra-duration"
+            v-model.number="form.duration_hours"
+            :disabled="submitting"
+            class="tw:h-11 tw:w-full tw:rounded-md tw:border tw:border-input tw:bg-background tw:px-3 tw:text-tpl-body"
+            @change="$emit('duration-change')"
+          >
+            <option v-for="h in durationOptions" :key="h" :value="h">{{ h }} 小時</option>
           </select>
         </div>
-        <div class="form-group">
-          <label>老師</label>
-          <select disabled v-model="form.teacher_id">
-            <option value="">請選擇</option>
-            <option v-for="t in teachers" :key="t.id" :value="t.id">{{ t.username }}</option>
-          </select>
+        <div class="tw:flex tw:min-w-0 tw:flex-col tw:gap-2">
+          <Label for="calendar-extra-start">開始時間</Label>
+          <Input id="calendar-extra-start" v-model="form.start_time" type="time" step="1800" :disabled="submitting" class="tw:h-11" aria-describedby="calendar-extra-start-hint" @change="$emit('start-time-change')" />
+          <p id="calendar-extra-start-hint" class="tw:m-0 tw:text-tpl-caption tw:text-tpl-secondary">僅可選整點或半點</p>
         </div>
-        <div class="form-group">
-          <label>類型</label>
-          <select disabled v-model="form.class_type">
-            <option value="one_on_one">一對一</option>
-            <option value="one_on_two">一對二</option>
-            <option value="one_on_three">一對三</option>
-            <option value="tutoring">輔導</option>
-            <option value="trial">試聽</option>
-          </select>
-        </div>
-        <div class="form-group">
-          <label>日期</label>
-          <input :disabled="submitting" v-model="form.schedule_date" type="date" @change="$emit('check')" />
-        </div>
-        <div class="form-group">
-          <label>時長</label>
-          <select :disabled="submitting" v-model.number="form.duration_hours" @change="$emit('duration-change')">
-            <option :value="1">1 小時</option>
-            <option :value="1.5">1.5 小時</option>
-            <option :value="2">2 小時</option>
-            <option :value="2.5">2.5 小時</option>
-            <option :value="3">3 小時</option>
-          </select>
-        </div>
-        <div class="form-group">
-          <label>開始時間</label>
-          <input
-            :disabled="submitting" v-model="form.start_time"
-            type="time"
-            step="1800"
-            @change="$emit('start-time-change')"
-          />
-          <p class="hint" style="margin-top: 4px;">僅可選整點或半點</p>
-        </div>
-        <div class="form-group">
-          <label>預計結束時間</label>
-          <p class="computed-time">{{ newEndTime }}</p>
+        <div class="tw:flex tw:min-w-0 tw:flex-col tw:gap-2">
+          <span class="tw:text-sm tw:font-medium">預計結束時間</span>
+          <p class="tw:m-0 tw:flex tw:h-11 tw:items-center tw:rounded-md tw:bg-muted tw:px-3 tw:text-tpl-body tw:font-semibold tw:tabular-nums">{{ newEndTime }}</p>
         </div>
       </div>
-      <div v-if="checking" class="check-status" role="status">正在檢查加課時段…</div>
-      <div v-else-if="checkError" class="check-status check-status--error" role="alert">
-        {{ checkError }}
-        <button type="button" class="ghost check-retry" @click="$emit('check')">重新檢查</button>
-      </div>
-      <div v-else-if="check && !check.can_add" class="check-status check-status--error" role="alert">
-        {{ check.message || '此時段無法加課。' }}
-        <button type="button" class="ghost check-retry" @click="$emit('check')">重新檢查</button>
-      </div>
-      <div v-else-if="check?.is_ended" class="check-status check-status--warning">
-        <label>
-          <input :disabled="submitting" v-model="form.auto_approve" type="checkbox" />
-          此時段已結束；我確認要直接補登、扣堂並自動核准評量
+      <p v-if="checking" class="tw:m-0 tw:text-tpl-caption tw:text-tpl-secondary" role="status">正在檢查加課時段…</p>
+      <Alert v-else-if="checkError" tone="danger">
+        <span class="tw:text-tpl-caption">{{ checkError }}</span>
+        <Button type="button" variant="outline" class="tw:mt-2 tw:min-h-11" @click="$emit('check')">重新檢查</Button>
+      </Alert>
+      <Alert v-else-if="check && !check.can_add" tone="danger">
+        <span class="tw:text-tpl-caption">{{ check.message || '此時段無法加課。' }}</span>
+        <Button type="button" variant="outline" class="tw:mt-2 tw:min-h-11" @click="$emit('check')">重新檢查</Button>
+      </Alert>
+      <Alert v-else-if="check?.is_ended" tone="warning">
+        <label class="tw:flex tw:min-h-11 tw:cursor-pointer tw:items-center tw:gap-3 tw:text-tpl-body">
+          <input v-model="form.auto_approve" type="checkbox" :disabled="submitting" class="tw:size-5 tw:shrink-0 tw:accent-primary" />
+          <span>此時段已結束；我確認要直接補登、扣堂並自動核准評量</span>
         </label>
-      </div>
-      <div class="actions">
-        <button class="ghost" :disabled="submitting" @click="!submitting && $emit('close')">取消</button>
-        <AtSubmitButton
-          shape="rect"
-          :pending="submitting || checking"
-          :disabled="!canSubmit && !submitting && !checking"
-          :pending-text="checking ? '檢查中…' : '送出中…'"
-          @click="handleSubmit"
-        >確認加課</AtSubmitButton>
-      </div>
+      </Alert>
     </div>
-  </div>
+  </FormDialog>
+  <ConfirmDialog
+    v-model:open="askBackfill"
+    title="補登已經過去的課？"
+    :description="`${form.schedule_date} ${form.start_time} 已經過去，送出後會直接標記為已上課並自動核准評量。`"
+    confirm-label="補登加課"
+    @confirm="$emit('submit')"
+  />
 </template>
 
 <script setup>
-import AtSubmitButton from '../../design-system/AtSubmitButton.vue';
-import { computed } from 'vue';
-import './calendarModalRwd.css';
-import SearchableSelect from '../../SearchableSelect.vue';
+import { computed, ref } from 'vue';
+import { ConfirmDialog, FormDialog } from '@/components/app-overlay';
+import { Alert } from '@/components/ui/alert';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { classTypeLabel } from '../../../lib/calendarFormat';
 
 const props = defineProps({
   show: { type: Boolean, default: false },
@@ -119,33 +110,19 @@ const props = defineProps({
   checkError: { type: String, default: '' },
 });
 const emit = defineEmits(['close', 'submit', 'duration-change', 'start-time-change', 'check']);
+const durationOptions = [1, 1.5, 2, 2.5, 3];
+const askBackfill = ref(false);
+// The student, subject, teacher and type come from the lesson that was clicked; they are shown, not edited.
+const studentLabel = computed(() => props.studentOptions.find((o) => String(o.value) === String(props.form.student_id))?.label || '—');
+const subjectText = computed(() => props.subjectOptions.find((o) => o.value === props.form.subject)?.label || props.form.subject || '—');
+const teacherLabel = computed(() => props.teachers.find((t) => String(t.id) === String(props.form.teacher_id))?.username || '—');
 const canSubmit = computed(() => !props.submitting && props.ready && !props.checking && !props.checkError && props.check?.can_add === true);
 function handleSubmit() {
   if (!canSubmit.value) return;
   if (props.check?.is_ended && props.form?.auto_approve) {
-    const ok = window.confirm(
-      `${props.form.schedule_date} ${props.form.start_time} 已經過去，送出後會直接標記為已上課並自動核准評量。確定要補登嗎？`,
-    );
-    if (!ok) return;
+    askBackfill.value = true;
+    return;
   }
   emit('submit');
 }
 </script>
-
-<style scoped>
-.computed-time {
-  margin: 0;
-  padding: 10px 12px;
-  background: var(--bg-muted, var(--ds-canvas-soft));
-  border-radius: 8px;
-  font-weight: 600;
-  font-size: 15px;
-  line-height: 1.4;
-  color: var(--text);
-}
-.check-status { margin: 14px 0 0; padding: 10px 12px; border: 1px solid var(--ds-hairline); border-radius: 8px; font-size: 13px; line-height: 1.5; }
-.check-status--error { color: var(--ds-danger); border-color: var(--ds-danger); }
-.check-status--warning { color: var(--ds-warning); border-color: var(--ds-warning); }
-.check-retry { margin-left: 8px; }
-button:disabled { opacity: 0.5; cursor: not-allowed; }
-</style>
