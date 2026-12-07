@@ -1033,6 +1033,15 @@ test.describe('Bug reports clarity browser verification', () => {
         .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
       expect(violations).toEqual([]);
       await expect(draft).toHaveValue('尚未送出的留言草稿');
+
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+      const backToTop = page.getByRole('button', { name: '回到頂部' });
+      await expect(backToTop).toBeVisible();
+      const panelBox = await panel.boundingBox();
+      expect((await backToTop.boundingBox()).y).toBeGreaterThanOrEqual(panelBox.y + panelBox.height);
+      await backToTop.click();
+      await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
     });
 
     test(`the report status form can submit its evidence in portrait on ${model}`, async ({ page }) => {
@@ -1105,12 +1114,13 @@ test.describe('Bug reports clarity browser verification', () => {
       expect(violations).toEqual([]);
       if (width === 390) await update.click();
       else await update.press('Enter');
-      await expect(page.getByText('狀態已更新。', { exact: true })).toBeVisible();
+      const statusUpdate = report.getByRole('status').filter({ hasText: '狀態已更新。' });
+      await expect(statusUpdate).toBeVisible();
       const dismiss = report.getByRole('button', { name: '關閉', exact: true });
       await expectTouchTarget(dismiss);
       await expect(dismiss).toHaveCSS('font-size', '17px');
       await dismiss.click();
-      await expect(page.getByText('狀態已更新。', { exact: true })).toHaveCount(0);
+      await expect(statusUpdate).toHaveCount(0);
       expect(writes).toEqual([['POST', '/api/v1/bugs/101/status', {
         status: 'resolved', note: '合成的直向驗收', production_revision: sha, deploy_run_id: '12345',
         disposition: 'bug', github_issue_url: 'https://example.invalid/issues/11', github_pr_url: 'https://example.invalid/pull/22',
