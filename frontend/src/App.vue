@@ -289,7 +289,7 @@
         :aria-controls="tab.page === 'more' ? 'mobile-more-sheet' : undefined"
         @click="tab.page === 'more' ? toggleMoreMenu() : (setActivePage(tab.page), closeMoreMenu(false))"
       >
-        <span class="material-symbols-outlined mob-tab-icon">{{ tab.icon }}</span>
+        <component :is="mobileTabIcons[tab.icon]" :size="22" aria-hidden="true" />
         <span class="mob-tab-label">{{ tab.label }}</span>
         <span
           v-if="getMobileTabBadgeCount(tab) > 0"
@@ -871,6 +871,7 @@
 
 <script setup>
 import { getActiveSpan, getRootSpan } from '@sentry/vue';
+import { CalendarDays, ClipboardCheck, ClipboardList, Grip, LayoutDashboard, MessagesSquare, Users } from 'lucide-vue-next';
 import { computed, nextTick, ref, watch, onMounted, onBeforeUnmount } from 'vue';
 import { isDirectorRole } from './lib/roleCapabilities.js';
 import TextSizeToggle from './components/TextSizeToggle.vue';
@@ -1481,7 +1482,17 @@ function toggleSidebarCollapsed() {
   }
 }
 
-// Mobile bottom nav: 5 tabs + More
+// The bottom nav renders inline icons so its buttons stay usable if a font fails to load.
+const mobileTabIcons = {
+  apps: Grip,
+  assignment: ClipboardList,
+  calendar_today: CalendarDays,
+  dashboard: LayoutDashboard,
+  fact_check: ClipboardCheck,
+  forum: MessagesSquare,
+  groups: Users,
+  space_dashboard: LayoutDashboard,
+};
 const showMoreMenu = ref(false);
 const mobileMoreSearchQuery = ref('');
 const mobileMoreSearchInput = ref(null);

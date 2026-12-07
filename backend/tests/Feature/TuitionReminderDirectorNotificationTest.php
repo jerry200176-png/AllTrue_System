@@ -349,6 +349,34 @@ class TuitionReminderDirectorNotificationTest extends TestCase
         $this->assertStringContainsString('應繳 3600', (string) $n->Body);
     }
 
+    /** #3963: a read overdue-invoice notice turns unread on a payment or a severity-tier change, not on the daily counter. */
+    public function test_invoice_notice_read_state_follows_payment_and_tier_not_day_counter(): void
+    {
+        [$campus, $director, $course, $s] = $this->fixture();
+        $inv = \App\Models\Invoice::create([
+            'StudentID' => $s->id, 'StudentClassID' => $course->ID, 'IssueDate' => now()->subDays(10)->toDateString(),
+            'DueDate' => now()->subDays(4)->toDateString(), 'TotalAmount' => 5000, 'PaidAmount' => 0, 'Status' => 'unpaid', 'Note' => '',
+        ]);
+        NotificationSyncService::sync([$campus->id]);
+        $n = Notification::where('SourceKey', "invoice_overdue:{$campus->id}:{$inv->id}")->firstOrFail();
+        $this->assertSame('medium', $n->Severity);
+
+        $this->markRead($n, $director);
+        $this->travel(1)->days(); // day counter only (5 days, still medium)
+        NotificationSyncService::sync([$campus->id]);
+        $this->assertSame(1, NotificationRead::where('NotificationID', $n->id)->count(), 'daily counter keeps read');
+
+        \App\Models\Payment::create(['InvoiceID' => $inv->id, 'Amount' => 1000, 'PaidAt' => now(), 'Method' => 'cash', 'Note' => '']);
+        NotificationSyncService::sync([$campus->id]);
+        $this->assertSame(0, NotificationRead::where('NotificationID', $n->id)->count(), 'partial payment: unread again');
+
+        $this->markRead($n, $director);
+        $this->travel(3)->days(); // 8 days: medium -> high
+        NotificationSyncService::sync([$campus->id]);
+        $this->assertSame('high', $n->fresh()->Severity);
+        $this->assertSame(0, NotificationRead::where('NotificationID', $n->id)->count(), 'tier change: unread again');
+    }
+
     public function test_suppressed_then_reopened_course_notice_is_unread_again(): void
     {
         [$campus, $director, $course, $s] = $this->fixture();

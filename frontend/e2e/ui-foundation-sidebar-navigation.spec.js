@@ -40,6 +40,44 @@ async function mockDirectorNavigation(page) {
   return timelineRequests;
 }
 
+test.describe('installed App bottom navigation', () => {
+  test.use({ isMobile: true, hasTouch: true });
+
+  for (const [width, height] of [[390, 844], [402, 874]]) {
+    test(`survives icon font failure @${width}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await page.addInitScript(() => {
+        sessionStorage.setItem('alltrue_brand_intro_seen_token', 'e2e-foundation-token');
+        Object.defineProperty(navigator, 'standalone', { value: true });
+      });
+      await page.route(/\/material-symbols-outlined[^/]*\.woff2(?:\?.*)?$/, route => route.fulfill({ status: 503 }));
+      await mockDirectorNavigation(page);
+      await page.goto('/pilot-mount.html?page=app');
+      await expect(page.locator('html')).toHaveAttribute('data-pilot-ready', '1');
+      const nav = page.locator('.mobile-bottom-nav');
+      const buttons = nav.getByRole('button');
+      await expect(buttons).toHaveCount(5);
+      await page.evaluate(async () => { await document.fonts.ready; });
+      const bounds = await buttons.evaluateAll(elements => elements.map(element => {
+        const { x, right, height } = element.getBoundingClientRect();
+        return { x, right, height };
+      }));
+      for (const button of bounds) {
+        expect(button.x).toBeGreaterThanOrEqual(0);
+        expect(button.right).toBeLessThanOrEqual(width + 1);
+        expect(button.height).toBeGreaterThanOrEqual(44);
+      }
+      const more = nav.getByRole('button', { name: '更多', exact: true });
+      await more.tap();
+      const sheet = page.getByRole('dialog', { name: '更多功能', exact: true });
+      await expect(sheet.getByRole('searchbox')).toBeFocused();
+      await page.keyboard.press('Escape');
+      await expect(sheet).toBeHidden();
+      await expect(more).toBeFocused();
+    });
+  }
+});
+
 test.describe('loading feedback inside the staff app', () => {
   test.use({ isMobile: true, hasTouch: true });
 

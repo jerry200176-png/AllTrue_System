@@ -609,7 +609,7 @@ class PaymentReportController extends Controller
                 'payment_id' => $payment->id,
                 'invoice_id' => $invoice->id,
             ]);
-        });
+        }, DeadlockRetry::ATTEMPTS); // #3986: a shared-package lock cycle with the other writer re-runs instead of a 500
     }
 
     /**
@@ -814,7 +814,7 @@ class PaymentReportController extends Controller
                 'invoice_id' => $invoice?->id,
                 'status'     => 'pending',
             ]);
-        });
+        }, DeadlockRetry::ATTEMPTS); // #3986: a shared-package lock cycle with the other writer re-runs instead of a 500
     }
 
     /**

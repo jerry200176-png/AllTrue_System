@@ -328,6 +328,20 @@ class BugReporterTimeoutTest extends TestCase
         Carbon::setTestNow();
     }
 
+    public function test_legacy_batch_lists_an_old_resolve_that_has_no_status_log(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-12-07 12:00:00'));
+        [$admin, $reporter] = $this->seedUsers();
+        $bug = BugReport::create(['CampusID' => 1, 'reporter_user_id' => $reporter->id, 'title' => 'T', 'description' => 'D', 'severity' => 'low', 'status' => 'resolved']);
+        BugReport::query()->whereKey($bug->id)->update(['updated_at' => Carbon::parse('2026-05-24 08:52:00')]);
+        $fresh = BugReport::create(['CampusID' => 1, 'reporter_user_id' => $reporter->id, 'title' => 'T', 'description' => 'D', 'severity' => 'low', 'status' => 'resolved']);
+
+        $this->assertSame([$bug->id], array_column(BugReportService::listLegacyResolvedWithoutEvidence(), 'bug_id'));
+        $this->artisan('bugs:close-stale-resolved', ['--legacy' => true, '--actor' => $admin->id, '--reviewed-ids' => (string) $bug->id])->assertSuccessful();
+        $this->assertSame('closed', $bug->fresh()->status);
+        $this->assertSame('resolved', $fresh->fresh()->status);
+    }
+
     public function test_legacy_batch_closes_only_reviewed_old_resolves_without_evidence_and_a_reply_reopens(): void
     {
         Carbon::setTestNow(Carbon::parse('2026-10-31 12:00:00'));

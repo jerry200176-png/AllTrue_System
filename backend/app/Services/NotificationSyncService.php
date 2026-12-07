@@ -390,8 +390,15 @@ class NotificationSyncService
         }
         // Every resolved->open transition (any source) must show unread again.
         $changed = $existing->ResolvedAt !== null;
-        // Content-change reset only for the per-course stream: invoice-overdue rows embed a day counter that changes daily.
+        // Invoice-overdue rows embed a day counter that changes daily: only a payment/status change or a severity-tier
+        // change makes them unread again (#3963).
         if (($payload['SourceType'] ?? null) !== 'StudentClass') {
+            $old = (array) ($existing->Payload ?? []);
+            $new = (array) ($payload['Payload'] ?? []);
+            $changed = $changed || (array_key_exists('Severity', $payload) && (string) $existing->Severity !== (string) $payload['Severity']);
+            foreach (['status', 'paid_amount', 'total_amount'] as $k) {
+                $changed = $changed || (array_key_exists($k, $old) && array_key_exists($k, $new) && (string) $old[$k] !== (string) $new[$k]);
+            }
             if ($changed) {
                 NotificationRead::query()->where('NotificationID', $existing->id)->delete();
             }

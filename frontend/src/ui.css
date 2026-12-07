@@ -38,6 +38,7 @@
 @source "./components/SchoolNameInput.vue";
 @source "./components/CourseEditForm.vue";
 @source "./components/CourseEditStatus.vue";
+@source "./components/CoursePaymentDateField.vue";
 @source "./components/students/StudentLearningTimeline.vue";
 @source "./components/students/StudentLearningPlanGantt.vue";
 @source "./components/students/StudentStudyWeek.vue";

@@ -427,3 +427,86 @@ for (const [name, viewport] of [
     await runPopulatedParentPortal(page, viewport);
   });
 }
+
+test.describe('parent portal: portrait navigation', () => {
+  test.use({ isMobile: true, hasTouch: true });
+
+  for (const [model, width, height] of [['iPhone 17', 402, 874], ['iPhone 17e', 390, 844]]) {
+    test(`large text and leave cancellation on ${model}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await page.clock.setFixedTime(new Date('2026-12-07T00:00:00+08:00'));
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await page.addInitScript(() => {
+        localStorage.setItem('parent_portal_token', 'e2e-parent-portrait');
+        localStorage.setItem('alltrue_text_size', 'large');
+        Object.defineProperty(navigator, 'standalone', { value: true });
+      });
+      const session = {
+        id: 9931, Subject: '直向驗收數學課', SessionDate: '2026-12-08', StartTime: '10:00', EndTime: '11:00',
+        Status: 'scheduled', is_past_or_started: false, is_late_leave: false,
+      };
+      const writes = [];
+      await page.route('**/api/v1/**', route => {
+        const pathname = new URL(route.request().url()).pathname;
+        if (pathname === '/api/v1/parent/events') return route.fulfill({ status: 204 });
+        if (route.request().method() !== 'GET') {
+          writes.push(pathname);
+          return route.fulfill({ status: 405, json: { message: 'Read-only fixture' } });
+        }
+        if (pathname.endsWith('/parent/dashboard')) {
+          return route.fulfill({ json: { ...PARENT_DASHBOARD, upcoming_sessions: [session] } });
+        }
+        return route.fulfill({ json: { data: [] } });
+      });
+
+      const expectPortrait = async (panel) => {
+        await expect(page.locator(`#parent-panel-${panel}`)).toBeVisible();
+        const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+        expect(overflow, panel).toBeLessThanOrEqual(1);
+      };
+      const expectTouchTarget = async (button) => {
+        await expect(button).toBeVisible();
+        const box = await button.boundingBox();
+        expect(box.width).toBeGreaterThanOrEqual(44);
+        expect(box.height).toBeGreaterThanOrEqual(44);
+        expect(box.x).toBeGreaterThanOrEqual(0);
+        expect(box.x + box.width).toBeLessThanOrEqual(width + 1);
+      };
+
+      await page.goto('/pilot-mount.html?page=parent');
+      await expect(page.locator('html')).toHaveAttribute('data-text-size', 'large');
+      await expect(page.locator('#parent-panel-home')).toContainText(session.Subject);
+      await expectPortrait('home');
+      for (const panel of ['schedule', 'learning', 'billing', 'home']) {
+        const tab = page.locator(`#parent-tab-${panel}`);
+        await expectTouchTarget(tab);
+        await expect(tab).toBeInViewport({ ratio: 0.99 });
+        await tab.tap();
+        await expect(tab).toHaveAttribute('aria-selected', 'true');
+        await expectPortrait(panel);
+      }
+
+      const settings = page.getByRole('button', { name: '設定', exact: true });
+      await expectTouchTarget(settings);
+      await settings.tap();
+      await expectPortrait('settings');
+      await expect(page.getByRole('radio', { name: '大', exact: true })).toHaveAttribute('aria-checked', 'true');
+      await settings.tap();
+      await expectPortrait('home');
+
+      await page.locator('#parent-tab-schedule').tap();
+      const leave = page.getByRole('button', { name: '請假', exact: true });
+      await leave.tap();
+      const reason = page.getByRole('textbox', { name: '請假原因（選填）' });
+      await expect(reason).toBeVisible();
+      await expectPortrait('schedule');
+      await expectTouchTarget(page.getByRole('button', { name: '送出請假', exact: true }));
+      const cancel = page.getByRole('button', { name: '取消', exact: true });
+      await expectTouchTarget(cancel);
+      await cancel.tap();
+      await expect(leave).toBeVisible();
+      await expect(reason).toHaveCount(0);
+      expect(writes).toEqual([]);
+    });
+  }
+});

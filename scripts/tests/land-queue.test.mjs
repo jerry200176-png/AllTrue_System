@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { BATCH_BASE_MESSAGE, BATCH_MAX, batchSerial, guardedSquash, isBatchBase, TRUSTED_AUTHORS, contextRuns, fromPinned, readCheckPages, rollupFor, suiteRuns, memberOf, staleReason, batchVerdict, canRetryStartup, checkStates, decide, marker, memberMessage, neutral, orderQueue, parseMember, planBatch, queuedAtHead, retryStartup, serialDecision, unresolvedCount, waitingNotice } from '../../.github/scripts/land-queue.mjs';
-import { CODEX_LOGIN, REVIEW_CHECK, automaticMerge, carryChecks, carryRepo, trivialRebase, withCarryRepo, classifyScope, decodeEntities, gateMarker, onlyMainMerged, patchId, reviewGate, reviewMarker, sameDiff, samePatchFor, verdictText } from '../../.github/scripts/review-gate.mjs';
+import { CODEX_LOGIN, REVIEW_CHECK, automaticMerge, carryChecks, carryRepo, sharedCarryRepo, trivialRebase, withCarryRepo, classifyScope, decodeEntities, gateMarker, onlyMainMerged, patchId, reviewGate, reviewMarker, sameDiff, samePatchFor, verdictText } from '../../.github/scripts/review-gate.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import { join } from 'node:path';
@@ -979,6 +979,30 @@ test('carryRepo: sets the gh credential helper before fetching, and cleans up wh
   let made;
   assert.throws(() => carryRepo(7, 'main', 'o/r', (a) => { made = a[1]; if (a[2] === 'fetch') throw new Error('net'); return ''; }), /net/);
   assert.equal(fs.existsSync(made), false); // temp repo removed on failure
+});
+
+test('sharedCarryRepo (#5051): one repo per run, each PR fetched once, kept by withCarryRepo, a failed fetch retried', () => {
+  const calls = [];
+  let fail = false;
+  const exec = (a) => { calls.push(a.slice(2)); if (fail && a[2] === 'fetch') throw new Error('net'); return ''; };
+  const cache = { repo: null, fetched: new Set() };
+  const open = (n, base) => sharedCarryRepo(n, base, 'o/r', exec, cache);
+  const fetches = () => calls.filter((a) => a[0] === 'fetch').length;
+  const first = open(7, 'main');
+  assert.equal(withCarryRepo(7, 'main', () => true, open), true);
+  assert.equal(open(7, 'main'), first);
+  assert.equal(fetches(), 1); // same PR again: no new fetch
+  assert.equal(calls.filter((a) => a[0] === 'init').length, 1);
+  assert.ok(fs.existsSync(first.dir)); // the shared repo survives withCarryRepo
+  open(8, 'main');
+  assert.equal(fetches(), 2); // another PR: one incremental fetch into the same repo
+  assert.ok(calls.at(-1).includes('+refs/pull/8/head:refs/pull/8/head'));
+  fail = true;
+  assert.throws(() => open(9, 'main'), /net/);
+  fail = false;
+  open(9, 'main');
+  assert.equal(fetches(), 4); // the failed PR is fetched again next time
+  fs.rmSync(first.dir, { recursive: true, force: true });
 });
 
 test('TRIVIAL_REBASE: an owner fail marker on the old head or any in-between head blocks the Codex carry', () => {

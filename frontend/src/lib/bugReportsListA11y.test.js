@@ -13,7 +13,7 @@ assert.match(rowButton, /@click="selectBug\(bug, \$event\)"/);
 assert.match(rowButton, /tw:focus-visible:ring-3\b/);
 assert.doesNotMatch(listBlock, /<div[^>]*v-for="[^"]*reportRows"/);
 assert.doesNotMatch(rowButton, /<div\b/);
-assert.match(source, /<h3 ref="detailTitleEl" tabindex="-1">/);
+assert.match(source, /<h3(?=[^>]*\bref="detailTitleEl")(?=[^>]*\btabindex="-1")[^>]*>/);
 assert.match(source, /const focusDetail = event\?\.detail === 0;/);
 assert.match(source, /detailTitleEl\.value\?\.focus\(\{ preventScroll: true \}\)/);
 
