@@ -36,8 +36,8 @@ export default defineConfig({
     { name: 'chromium', use: { ...devices['Desktop Chrome'] } },
     {
       name: 'webkit-iphone-portrait',
-      testMatch: /(?:bug-reports-clarity|ui-foundation-role-matrix|ui-foundation-sidebar-navigation)\.spec\.js$/,
-      grep: /installed App home-screen attachment flow|parent portal: portrait navigation|installed App bottom navigation survives icon font failure/,
+      testMatch: /(?:bug-reports-clarity|ui-foundation-role-matrix|ui-foundation-sidebar-navigation|ui-foundation-pages)\.spec\.js$/,
+      grep: /installed App home-screen attachment flow|parent portal: portrait navigation|installed App bottom navigation survives icon font failure|course settings on iPhone/,
       use: { browserName: 'webkit', isMobile: true, hasTouch: true, deviceScaleFactor: 3 },
     },
   ],

@@ -428,10 +428,94 @@ for (const [name, viewport] of [
   });
 }
 
+test('parent portal: a cancelled desktop guide drag does not consume the next activation', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.route('**/api/v1/**', route => route.fulfill({ json: { data: [] } }));
+  await page.goto('/pilot-mount.html?page=app&parent=1');
+  const guide = page.getByRole('button', { name: '開啟本頁導覽' });
+  await expect(page.locator('[data-guide="parent-login-card"]')).toBeVisible();
+  await guide.evaluate(button => {
+    button.addEventListener('pointerdown', event => {
+      button.dataset.testPointerId = String(event.pointerId);
+    }, { once: true });
+  });
+  const { x, y, width, height } = await guide.boundingBox();
+  await page.mouse.move(x + width / 2, y + height / 2);
+  await page.mouse.down();
+  await page.mouse.move(80, 380, { steps: 8 });
+  await expect(guide).toHaveClass(/is-dragging/);
+  await guide.dispatchEvent('pointercancel', {
+    pointerId: Number(await guide.getAttribute('data-test-pointer-id')),
+  });
+  await expect(guide).not.toHaveClass(/is-dragging/);
+
+  await guide.press('Enter');
+  const dialog = page.getByRole('dialog', { name: '家長查詢入口' });
+  await expect(dialog).toBeVisible();
+  await page.mouse.up();
+  await dialog.getByRole('button', { name: '關閉導覽' }).click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await guide.click();
+  await expect(dialog).toBeVisible();
+});
+
 test.describe('parent portal: portrait navigation', () => {
   test.use({ isMobile: true, hasTouch: true });
 
   for (const [model, width, height] of [['iPhone 17', 402, 874], ['iPhone 17e', 390, 844]]) {
+    test(`page guide returns to its parent opener on ${model}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await page.addInitScript(() => {
+        localStorage.setItem('parent_portal_token', 'e2e-parent-guide');
+        localStorage.setItem('alltrue_text_size', 'large');
+        Object.defineProperty(navigator, 'standalone', { value: true });
+      });
+      await page.route('**/api/v1/**', route => {
+        if (new URL(route.request().url()).pathname.endsWith('/parent/dashboard')) {
+          return route.fulfill({ json: PARENT_DASHBOARD });
+        }
+        return route.fulfill({ json: { data: [] } });
+      });
+
+      await page.goto('/pilot-mount.html?page=app&parent=1');
+      const parent = page.locator('[data-guide="parent-portal-root"]');
+      const selectedTab = page.locator('#parent-tab-schedule');
+      await selectedTab.tap();
+      await expect(selectedTab).toHaveAttribute('aria-selected', 'true');
+
+      const guide = page.getByRole('button', { name: '開啟本頁導覽' });
+      await expect(guide).toHaveCSS('position', 'static');
+      await guide.scrollIntoViewIfNeeded();
+      const firstControl = await guide.boundingBox();
+      const portalBox = await parent.boundingBox();
+      expect(firstControl.y + firstControl.height).toBeLessThanOrEqual(portalBox.y);
+      expect(firstControl.height).toBeGreaterThanOrEqual(44);
+      expect(firstControl.x + firstControl.width).toBeLessThanOrEqual(width);
+
+      await guide.tap();
+      const dialog = page.getByRole('dialog', { name: '家長查詢入口' });
+      const close = dialog.getByRole('button', { name: '關閉導覽' });
+      await expect(dialog.locator('#guide-tour-title')).toHaveCSS('font-size', '24px');
+      await expect(dialog.locator('.guide-tour-popover-text')).toHaveCSS('font-size', '19px');
+      await expect(dialog.getByRole('button', { name: '跳過教學' })).toHaveCSS('font-size', '17px');
+      await expect(close).toBeInViewport({ ratio: 1 });
+      const closeBox = await close.boundingBox();
+      expect(closeBox.height).toBeGreaterThanOrEqual(44);
+      expect(closeBox.width).toBeGreaterThanOrEqual(44);
+      await close.tap();
+      await expect(dialog).toHaveCount(0);
+      await expect(guide).toBeFocused();
+      await expect(selectedTab).toHaveAttribute('aria-selected', 'true');
+
+      await guide.press('Enter');
+      await expect(dialog).toBeVisible();
+      await close.press('Escape');
+      await expect(dialog).toHaveCount(0);
+      await expect(guide).toBeFocused();
+      await expect(selectedTab).toHaveAttribute('aria-selected', 'true');
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
+    });
+
     test(`large text and leave cancellation on ${model}`, async ({ page }) => {
       await page.setViewportSize({ width, height });
       await page.clock.setFixedTime(new Date('2026-12-07T00:00:00+08:00'));
