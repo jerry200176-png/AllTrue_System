@@ -418,88 +418,85 @@
         </ul>
       </section>
 
-      <section v-if="isTeacher" aria-labelledby="att-missing-heading" class="tw:mt-3 tw:min-w-0 tw:border-t tw:border-border tw:pt-3">
-        <div class="tw:flex tw:min-w-0 tw:flex-col tw:gap-2 tw:md:flex-row tw:md:items-center tw:md:justify-between">
-          <h3 id="att-missing-heading" class="tw:text-tpl-body tw:font-semibold">有課不在列表中？</h3>
-          <div class="tw:flex tw:flex-wrap tw:gap-2">
-            <Button
-              ref="quickAttendTrigger"
-              type="button"
-              :class="control.row"
-              :disabled="quickSubmitting"
-              :aria-expanded="quickAttendOpen"
-              aria-controls="att-teacher-quick-entry"
-              @click="quickAttendOpen = !quickAttendOpen"
-            >補建並點名</Button>
-            <Button type="button" variant="outline" :class="control.row" :disabled="pendingReportWrites.has(reportWriteKey(null))" @click="openReportModalMissing">點此回報</Button>
-          </div>
-        </div>
-
-        <div v-show="quickAttendOpen" id="att-teacher-quick-entry" class="tw:mt-3 tw:w-full tw:max-w-xl tw:min-w-0">
-          <fieldset :disabled="quickSubmitting" aria-label="補建堂次資料" class="tw:m-0 tw:grid tw:min-w-0 tw:grid-cols-2 tw:gap-3 tw:border-0 tw:p-0">
-            <div class="tw:col-span-2 tw:grid tw:min-w-0 tw:gap-1">
-              <template v-if="teacherCoursesLoading">
-                <p role="status" class="tw:text-tpl-caption tw:text-tpl-secondary">課程載入中…</p>
-                <Skeleton aria-hidden="true" class="tw:h-11 tw:motion-reduce:animate-none" />
-              </template>
-              <template v-else>
-                <Label for="att-quick-course" class="tw:text-tpl-body">課程 <span class="att-required">*</span></Label>
-                <SearchableSelect
-                  class="tw:min-w-0 tw:[&_input]:text-tpl-body!"
-                  :disabled="quickSubmitting"
-                  input-id="att-quick-course"
-                  v-model="quickForm.studentClassId"
-                  :options="teacherCourseOptions"
-                  placeholder="搜尋課程（學生／科目）…"
-                />
-              </template>
-              <div v-if="teacherCoursesError" class="tw:grid tw:justify-items-start tw:gap-1">
-                <p role="alert" class="tw:text-tpl-body tw:text-[var(--ds-danger-text)]">{{ teacherCoursesError }}</p>
-                <Button id="att-quick-retry" type="button" variant="outline" :class="control.row" @click="retryTeacherCourses">重新載入課程</Button>
-              </div>
-            </div>
-            <div class="tw:col-span-2 tw:grid tw:min-w-0 tw:gap-1">
-              <Label for="att-quick-date" class="tw:text-tpl-body">上課日期 <span class="att-required">*</span></Label>
-              <Input
-                id="att-quick-date"
-                v-model="quickForm.date"
-                :class="quickDateTimeField"
-                type="date"
-                :min="quickMinDate"
-                :max="localTodayYmd()"
-              />
-              <p v-if="quickForm.date && quickForm.date < quickMinDate" role="alert" class="tw:text-tpl-body tw:text-[var(--ds-danger-text)]">超出可補登範圍（14 天），請聯絡管理員</p>
-            </div>
-            <div class="tw:grid tw:min-w-0 tw:gap-1">
-              <Label for="att-quick-start" class="tw:text-tpl-body">開始時間 <span class="att-required">*</span></Label>
-              <Input id="att-quick-start" v-model="quickForm.startTime" :class="quickDateTimeField" type="time" step="1800" />
-            </div>
-            <div class="tw:grid tw:min-w-0 tw:gap-1">
-              <Label for="att-quick-end" class="tw:text-tpl-body">結束時間 <span class="att-required">*</span></Label>
-              <Input id="att-quick-end" v-model="quickForm.endTime" :class="quickDateTimeField" type="time" step="1800" />
-            </div>
-            <div class="tw:col-span-2 tw:grid tw:min-w-0 tw:gap-1">
-              <Label for="att-quick-status" class="tw:text-tpl-body">點名狀態 <span class="att-required">*</span></Label>
-              <select id="att-quick-status" v-model="quickForm.status" class="tw:h-11 tw:w-full tw:min-w-0 tw:rounded-md tw:border tw:border-input tw:bg-background tw:px-3 tw:py-1! tw:text-tpl-body! tw:text-foreground tw:disabled:opacity-50 tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50">
-                <option v-for="opt in allStatusOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
-              </select>
-            </div>
-          </fieldset>
-          <p v-if="quickTimeError" role="alert" class="tw:mt-2 tw:text-tpl-body tw:text-[var(--ds-danger-text)] tw:wrap-anywhere">{{ quickTimeError }}</p>
-          <div class="tw:mt-3 tw:flex tw:flex-wrap tw:justify-end tw:gap-2">
-            <Button type="button" variant="outline" :class="control.row" :disabled="quickSubmitting" @click="closeQuickAttend(true)">取消</Button>
-            <Button type="button" :class="control.row" :disabled="quickSubmitting" @click="submitQuickAttend">
-              {{ quickSubmitting ? '送出中…' : '補建並點名' }}
-            </Button>
-          </div>
-        </div>
-      </section>
-
-      <div v-else class="att-missing-cta">
+      <!-- "Class missing from system" entry point (always visible per FR-004) -->
+      <div class="att-missing-cta">
         <span class="material-symbols-outlined" aria-hidden="true">help</span>
         <span>有課不在列表中？</span>
         <div class="att-missing-cta-actions">
+          <Button
+            v-if="isTeacher"
+            ref="quickAttendTrigger"
+            type="button"
+            :class="control.row"
+            :disabled="quickSubmitting"
+            :aria-expanded="quickAttendOpen"
+            aria-controls="att-teacher-quick-entry"
+            @click="quickAttendOpen = !quickAttendOpen"
+          >
+            <span class="material-symbols-outlined" aria-hidden="true">add_task</span>
+            補建並點名
+          </Button>
           <button class="att-missing-link" type="button" :disabled="pendingReportWrites.has(reportWriteKey(null))" @click="openReportModalMissing">點此回報</button>
+        </div>
+      </div>
+
+      <!-- Teacher quick-attend inline form -->
+      <div v-if="isTeacher" v-show="quickAttendOpen" id="att-teacher-quick-entry" class="tw:mt-3 tw:w-full tw:max-w-xl tw:min-w-0">
+        <fieldset :disabled="quickSubmitting" aria-label="補建堂次資料" class="tw:m-0 tw:grid tw:min-w-0 tw:grid-cols-2 tw:gap-3 tw:border-0 tw:p-0">
+          <div class="tw:col-span-2 tw:grid tw:min-w-0 tw:gap-1">
+            <template v-if="teacherCoursesLoading">
+              <p role="status" class="tw:text-tpl-caption tw:text-tpl-secondary">課程載入中…</p>
+              <Skeleton aria-hidden="true" class="tw:h-11 tw:motion-reduce:animate-none" />
+            </template>
+            <template v-else>
+              <Label for="att-quick-course" class="tw:text-tpl-body">課程 <span class="att-required">*</span></Label>
+              <SearchableSelect
+                class="tw:min-w-0 tw:[&_input]:text-tpl-body!"
+                :disabled="quickSubmitting"
+                input-id="att-quick-course"
+                v-model="quickForm.studentClassId"
+                :options="teacherCourseOptions"
+                placeholder="搜尋課程（學生／科目）…"
+              />
+            </template>
+            <div v-if="teacherCoursesError" class="tw:grid tw:justify-items-start tw:gap-1">
+              <p role="alert" class="tw:text-tpl-body tw:text-[var(--ds-danger-text)]">{{ teacherCoursesError }}</p>
+              <Button id="att-quick-retry" type="button" variant="outline" :class="control.row" @click="retryTeacherCourses">重新載入課程</Button>
+            </div>
+          </div>
+          <div class="tw:col-span-2 tw:grid tw:min-w-0 tw:gap-1">
+            <Label for="att-quick-date" class="tw:text-tpl-body">上課日期 <span class="att-required">*</span></Label>
+            <Input
+              id="att-quick-date"
+              v-model="quickForm.date"
+              :class="quickDateTimeField"
+              type="date"
+              :min="quickMinDate"
+              :max="localTodayYmd()"
+            />
+            <p v-if="quickForm.date && quickForm.date < quickMinDate" role="alert" class="tw:text-tpl-body tw:text-[var(--ds-danger-text)]">超出可補登範圍（14 天），請聯絡管理員</p>
+          </div>
+          <div class="tw:grid tw:min-w-0 tw:gap-1">
+            <Label for="att-quick-start" class="tw:text-tpl-body">開始時間 <span class="att-required">*</span></Label>
+            <Input id="att-quick-start" v-model="quickForm.startTime" :class="quickDateTimeField" type="time" step="1800" />
+          </div>
+          <div class="tw:grid tw:min-w-0 tw:gap-1">
+            <Label for="att-quick-end" class="tw:text-tpl-body">結束時間 <span class="att-required">*</span></Label>
+            <Input id="att-quick-end" v-model="quickForm.endTime" :class="quickDateTimeField" type="time" step="1800" />
+          </div>
+          <div class="tw:col-span-2 tw:grid tw:min-w-0 tw:gap-1">
+            <Label for="att-quick-status" class="tw:text-tpl-body">點名狀態 <span class="att-required">*</span></Label>
+            <select id="att-quick-status" v-model="quickForm.status" class="tw:h-11 tw:w-full tw:min-w-0 tw:rounded-md tw:border tw:border-input tw:bg-background tw:px-3 tw:py-1! tw:text-tpl-body! tw:text-foreground tw:disabled:opacity-50 tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50">
+              <option v-for="opt in allStatusOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
+            </select>
+          </div>
+        </fieldset>
+        <p v-if="quickTimeError" role="alert" class="tw:mt-2 tw:text-tpl-body tw:text-[var(--ds-danger-text)] tw:wrap-anywhere">{{ quickTimeError }}</p>
+        <div class="tw:mt-3 tw:flex tw:flex-wrap tw:justify-end tw:gap-2">
+          <Button type="button" variant="outline" :class="control.row" :disabled="quickSubmitting" @click="closeQuickAttend(true)">取消</Button>
+          <Button type="button" :class="control.row" :disabled="quickSubmitting" @click="submitQuickAttend">
+            {{ quickSubmitting ? '送出中…' : '補建並點名' }}
+          </Button>
         </div>
       </div>
 
