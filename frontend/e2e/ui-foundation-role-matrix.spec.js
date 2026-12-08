@@ -432,6 +432,7 @@ test('parent portal: a cancelled desktop guide drag does not consume the next ac
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.route('**/api/v1/**', route => route.fulfill({ json: { data: [] } }));
   await page.goto('/pilot-mount.html?page=app&parent=1');
+  await page.locator('html[data-pilot-page="app"][data-pilot-ready="1"]').waitFor({ state: 'attached' });
   const guide = page.getByRole('button', { name: '開啟本頁導覽' });
   await expect(page.locator('[data-guide="parent-login-card"]')).toBeVisible();
   await guide.evaluate(button => {

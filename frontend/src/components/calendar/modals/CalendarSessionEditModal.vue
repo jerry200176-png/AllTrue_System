@@ -257,10 +257,15 @@
 
     </div>
     <template #footer>
+      <Alert v-if="session.exceptionDeleteError" tone="danger" role="alert" class="tw:text-tpl-body">
+        {{ session.exceptionDeleteError }}
+      </Alert>
       <div class="actions session-edit-actions">
         <template v-if="!session.isTeacher">
           <button v-if="session.editingException && session.editingExceptionIsExtra" class="danger" @click="$emit('cancel-makeup')">取消補課</button>
-          <button v-if="session.editingException && !session.editingExceptionIsExtra" class="danger" @click="$emit('delete-exception')">刪除此調課</button>
+          <button v-if="session.canDeleteException && !session.editingExceptionIsExtra" class="danger" :disabled="session.deletingException" @click="$emit('delete-exception')">
+            {{ session.deletingException ? '刪除中…' : '刪除此調課' }}
+          </button>
         </template>
         <div style="flex:1"></div>
         <Button type="button" variant="outline" :class="control.row" class="ghost" @click="$emit('close')">關閉</Button>
@@ -271,6 +276,7 @@
 
 <script setup>
 import { ref } from 'vue';
+import { Alert } from '../../ui/alert';
 import { Button } from '../../ui/button';
 import { control } from '../../ui/page/tones.js';
 import DetailSheet from '../../app-overlay/DetailSheet.vue';

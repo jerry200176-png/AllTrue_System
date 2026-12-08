@@ -906,9 +906,9 @@ import directorMissionSceneUrl from './assets/onboarding/director-daily-control-
 
 // Pages — lazy-loaded per route for code splitting (reduces initial bundle size)
 import Login from './pages/Login.vue';
-import ParentPortal from './pages/ParentPortal.vue';
 
 const asyncPage = (loader) => defineAsyncPage(trackLoader(loader));
+const ParentPortal = asyncPage(() => import('./pages/ParentPortal.vue'));
 const AdmissionInquiriesPage = asyncPage(() => import('./pages/AdmissionInquiriesPage.vue'));
 const TrueFitApp = asyncPage(() => import('./pages/TrueFitApp.vue'));
 const StudentsList          = asyncPage(() => import('./pages/StudentsList.vue'));
@@ -960,7 +960,8 @@ import { playTeacherUiSfx } from './lib/teacherUiSfx';
 import { recordTeacherVisitToday } from './lib/teacherLoginStreak';
 import { clearAllDraftsByTeacher } from './lib/learningRecordDrafts';
 import { clearUiBreadcrumbs } from './lib/recentApiFailures';
-import { latestReleaseVersionForRole, isReleaseTokenSeen, addSeenReleaseToken } from './lib/releaseNotes';
+import { isReleaseTokenSeen, addSeenReleaseToken } from './lib/staffReleasePolicy';
+import { latestStaffReleaseVersions } from './lib/staffReleaseTokens.generated';
 import {
   shouldShowPinModal,
   shouldBlurLock,
@@ -2998,7 +2999,7 @@ watch([session, role, isPasswordChangeLocked], () => {
     releaseNudgeOpen.value = false;
     return;
   }
-  const latestVersion = latestReleaseVersionForRole(role.value);
+  const latestVersion = latestStaffReleaseVersions[role.value] || '';
   releaseNudgeVersion.value = latestVersion;
   if (!latestVersion) {
     releaseNudgeOpen.value = false;

@@ -85,6 +85,7 @@ UI 名稱不排除帳務／權限效果；路徑、關鍵字或搜尋 top-k 不�
 | 合約只留已上堂數單案結清（#5617） | `docs/incidents/RM-UNUSED-LESSONS-CLOSEOUT-5617.md`、`docs/changes/2026-11-25-pop-unused-lessons-closeout-5617.md` |
 | 加購堂數補建的過去堂次移除（#5803） | `docs/incidents/RM-BACKFILLED-PAST-LESSONS-5803.md`、`docs/changes/2026-12-02-pop-backfilled-past-lessons-5803.md` |
 | 堂次 48562 改派輔導合約 4955 單案更正 | `docs/incidents/RM-LESSON-REASSIGN-48562.md`、`docs/changes/2026-12-07-pop-lesson-reassign-48562.md` |
+| 學生 2219 多科方案重建與改派單案更正 | `docs/incidents/RM-PACKAGE-REASSIGN-2219.md`、`docs/changes/2026-12-07-pop-package-reassign-2219.md` |
 | Founder 要批的事／誰可 merge | `docs/governance/FOUNDER_STANDING_DECISIONS.md` |
 | 找不到時 | `git grep -n '<關鍵字>' -- docs/changes docs/incidents`（changes 依日期命名） |
 
