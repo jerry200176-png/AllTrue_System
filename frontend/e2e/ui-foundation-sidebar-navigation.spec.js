@@ -141,6 +141,33 @@ test.describe('installed App bottom navigation', () => {
       await header.getByRole('button', { name: /^意見與建議/ }).tap();
       await expect(page).toHaveURL(/app_page=bugs/);
     });
+
+    test(`course search header leaves music controls tappable @${width}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await page.addInitScript(() => {
+        sessionStorage.setItem('alltrue_brand_intro_seen_token', 'e2e-foundation-token');
+        Object.defineProperty(navigator, 'standalone', { value: true });
+      });
+      await mockDirectorNavigation(page);
+      await page.goto('/pilot-mount.html?page=app&app_page=course-mgmt');
+      const courseHeader = page.locator('.course-workbench__header');
+      await expect(courseHeader).toBeVisible();
+
+      const music = page.getByRole('button', { name: '工作音樂', exact: true });
+      await music.tap();
+      const player = page.getByRole('dialog', { name: '工作音樂', exact: true });
+      const track = player.getByRole('button', { name: /^Paper Window/ });
+      await expect(track).toBeInViewport({ ratio: 1 });
+      const [headerBounds, trackBounds] = await Promise.all([courseHeader.boundingBox(), track.boundingBox()]);
+      const x = trackBounds.x + trackBounds.width / 2;
+      const y = trackBounds.y + trackBounds.height / 2;
+      expect(x).toBeGreaterThan(headerBounds.x);
+      expect(x).toBeLessThan(headerBounds.x + headerBounds.width);
+      expect(y).toBeGreaterThan(headerBounds.y);
+      expect(y).toBeLessThan(headerBounds.y + headerBounds.height);
+      await track.tap({ timeout: 3000 });
+      await expect(track).toHaveClass(/active/);
+    });
   }
 });
 
