@@ -1148,6 +1148,19 @@
           <!-- Section 2: 作業與進度 -->
           <div class="lr-form-section">
             <h4 class="lr-form-section-title">作業與進度</h4>
+            <div v-if="previousCheck?.next_check" class="lr-prev-summary lr-prev-check" data-testid="lr-prev-check">
+              <div id="lr-editor-prev-check" class="lr-prev-summary-head">
+                <span aria-hidden="true" class="material-symbols-outlined">fact_check</span>
+                <span>上次約定驗收：{{ previousCheck.next_check }}（{{ formatMonthDay(previousCheck.session_date) }}）</span>
+              </div>
+              <div class="lr-radio-group" data-group="check-result" role="radiogroup" aria-labelledby="lr-editor-prev-check">
+                <label v-for="opt in CHECK_RESULT_OPTIONS" :key="opt.value" class="lr-radio" :data-value="opt.value">
+                  <input v-model="form.CheckResult" type="radio" name="learning-check-result" :value="opt.value" :disabled="isReadOnly" @change="onCheckResultPicked(opt.value)">
+                  {{ opt.label }}
+                </label>
+                <Button v-if="form.CheckResult && !isReadOnly" variant="ghost" type="button" class="tw:min-h-11 tw:text-[length:var(--tpl-text-caption)]" data-testid="lr-check-clear" @click="clearCheckResult">清除</Button>
+              </div>
+            </div>
             <div class="lr-prev-summary" aria-live="polite">
               <div class="lr-prev-summary-head">
                 <span class="material-symbols-outlined">history</span>
@@ -1225,6 +1238,19 @@
               <div v-if="!isReadOnly" class="lr-phrase-row lr-phrase-row--hscroll">
                 <Button v-for="p in templatePhrases.Progress" :key="p" class="lr-phrase-btn tw:h-auto tw:whitespace-normal tw:text-[length:var(--tpl-text-caption)]" variant="outline" type="button" @click="insertPhrase('Progress', p)">{{ p }}</Button>
               </div>
+            </div>
+            <div class="form-group">
+              <label for="lr-editor-stuck">卡在哪裡</label>
+              <Textarea id="lr-editor-stuck" v-model="form.StuckPoints" :class="editorTextField" rows="2" :readonly="isReadOnly" maxlength="2000" placeholder="這堂卡住的觀念或題型..." />
+            </div>
+            <div class="form-group">
+              <label for="lr-editor-remedy">這次怎麼補強</label>
+              <Textarea id="lr-editor-remedy" v-model="form.Remedy" :class="editorTextField" rows="2" :readonly="isReadOnly" maxlength="2000" placeholder="用了什麼方法補強..." />
+            </div>
+            <div class="form-group">
+              <label for="lr-editor-next-check">下次要驗收什麼</label>
+              <Textarea id="lr-editor-next-check" v-model="form.NextCheck" :class="editorTextField" rows="2" :readonly="isReadOnly" maxlength="2000" placeholder="下一堂開頭要確認學生會的一件事..." />
+              <p v-if="!isReadOnly" class="lr-editor-hint">只給老師與主任看，家長看不到這三欄。</p>
             </div>
             <LessonPlanUnits ref="planUnitsRef" :class-session-id="form.ClassSessionID" :disabled="isReadOnly" :restore-ids="draftPlanUnitIds" @change="saveDraftThrottled" />
             <div class="form-group">
@@ -2617,6 +2643,12 @@ const form = reactive({
   NextWeekTestScope: '',
   Performance: 'good',
   Comment: '',
+  StuckPoints: '',
+  Remedy: '',
+  NextCheck: '',
+  CheckResult: '',
+  CheckOfRecordID: null,
+  CheckText: '',
   Status: '',
   ReviewNote: ''
 });
@@ -2626,7 +2658,39 @@ const _activeRecordRef = ref(null);
 const previousLessonSummary = ref(null);
 const previousSummaryLoading = ref(false);
 const previousSummaryError = ref('');
-const previousSummaryContext = ref({ studentClassId: 0, sessionDate: '', excludeId: 0 });
+const previousSummaryContext = ref({ studentClassId: 0, sessionDate: '', excludeId: 0, startTime: '' });
+// TrueFit V1 (#4970): the previous lesson's 下次要驗收什麼, graded here into CheckResult.
+const previousCheck = ref(null);
+const CHECK_RESULT_OPTIONS = [
+  { value: 'independent', label: '獨立完成' },
+  { value: 'hinted', label: '需要提示' },
+  { value: 'not_yet', label: '還不會' },
+];
+const formatMonthDay = (ymd) => String(ymd || '').slice(5, 10).replace('-', '/');
+// 還不會: carry the same check into this lesson unless the teacher already wrote a new one.
+// #6094: the result belongs to the check it was picked for; a draft keeps the pair, and a different check asks again.
+const onCheckResultPicked = (value) => {
+  form.CheckOfRecordID = previousCheck.value?.id ?? null;
+  form.CheckText = previousCheck.value?.next_check || '';
+  if (value === 'not_yet' && !String(form.NextCheck || '').trim() && previousCheck.value?.next_check) {
+    form.NextCheck = carriedNextCheck = previousCheck.value.next_check;
+  }
+};
+// A check copied by 還不會 belongs to that lesson: another lesson drops the card at once, and the copy unless edited since.
+let carriedNextCheck = '';
+const dropPreviousCheckCard = () => {
+  previousCheck.value = null;
+  if (carriedNextCheck && form.NextCheck === carriedNextCheck) form.NextCheck = '';
+  carriedNextCheck = '';
+};
+const clearCheckResult = () => { form.CheckResult = ''; form.CheckOfRecordID = null; form.CheckText = ''; };
+// A restored draft or saved record whose result graded another check than the one now shown: clear it to grade again.
+// A result stays only while the card shows the same check (record and text) it graded; a saved record learns its text here.
+watch(() => [previousCheck.value?.id, previousCheck.value?.next_check, form.CheckResult, form.CheckOfRecordID, form.CheckText], ([shownId, shownText, result, gradedId, gradedText]) => {
+  if (!shownId || !result) return;
+  if (Number(gradedId || 0) !== Number(shownId) || (gradedText && gradedText !== shownText)) clearCheckResult();
+  else if (!gradedText) form.CheckText = shownText || '';
+});
 const teacherCommentContent = ref('');
 const teacherCommentSaving = ref(false);
 const teacherCommentError = ref('');
@@ -2639,6 +2703,7 @@ const feedbackReplyError = ref('');
 const AUTHOR_SNAPSHOT_FIELDS = [
   ['Progress', '進度'], ['NextHomework', '作業'], ['NextWeekTestScope', '下週考試範圍'], ['QuizScore', '測驗成績'],
   ['HomeworkStatus', '作業完成度'], ['Performance', '課堂表現'], ['Comment', '備註'],
+  ['StuckPoints', '卡在哪裡'], ['Remedy', '補強方法'], ['NextCheck', '下次驗收'],
 ];
 const safeAttachmentHref = safeHttpHref;
 const showAuthorSnapshots = ref(false);
@@ -2978,29 +3043,41 @@ const homeworkStatusLabel = (status) => {
   return map[String(status || '').trim()] || '—';
 };
 
+// #6094: a newer load or a reset supersedes any in-flight summary request (its late answer is dropped).
+let previousSummaryRequest = 0;
 const resetPreviousSummaryState = () => {
+  previousSummaryRequest += 1;
   previousLessonSummary.value = null;
+  previousCheck.value = null;
   previousSummaryError.value = '';
   previousSummaryLoading.value = false;
-  previousSummaryContext.value = { studentClassId: 0, sessionDate: '', excludeId: 0 };
+  previousSummaryContext.value = { studentClassId: 0, sessionDate: '', excludeId: 0, startTime: '' };
+  carriedNextCheck = '';
 };
 
 const loadLatestApprovedSummary = async ({ studentClassId = 0, sessionDate = '', excludeId = 0 } = {}) => {
+  const requestId = ++previousSummaryRequest;
+  const isLatest = () => requestId === previousSummaryRequest;
   const sid = Number(studentClassId || 0);
   if (sid <= 0) {
     previousLessonSummary.value = null;
+    previousCheck.value = null;
     previousSummaryError.value = '';
     previousSummaryLoading.value = false;
     return;
   }
 
+  // #6094: an earlier lesson on the same day counts as the previous one, as the save check allows.
+  const startTime = normalizeTime(form.StartTime) || String(form.StartTime || '').slice(0, 5);
   previousSummaryContext.value = {
     studentClassId: sid,
     sessionDate: String(sessionDate || '').slice(0, 10),
     excludeId: Number(excludeId || 0),
+    startTime: /^\d{1,2}:\d{2}/.test(startTime) ? startTime : '',
   };
   previousSummaryLoading.value = true;
   previousSummaryError.value = '';
+  dropPreviousCheckCard(); // only a response for the current lesson can be graded or copied
 
   try {
     const token = await getToken();
@@ -3008,18 +3085,23 @@ const loadLatestApprovedSummary = async ({ studentClassId = 0, sessionDate = '',
     const params = new URLSearchParams({ student_class_id: String(sid) });
     if (previousSummaryContext.value.sessionDate) params.set('session_date', previousSummaryContext.value.sessionDate);
     if (previousSummaryContext.value.excludeId > 0) params.set('exclude_id', String(previousSummaryContext.value.excludeId));
+    if (previousSummaryContext.value.startTime) params.set('start_time', previousSummaryContext.value.startTime);
     const res = await fetch(`/api/v1/learning-records/latest-approved-summary?${params.toString()}`, {
       headers: { Authorization: `Bearer ${token}` },
     });
     const json = await res.json().catch(() => ({}));
+    if (!isLatest()) return;
     if (!res.ok) throw new Error(json?.message || '上一堂資料載入失敗');
     previousLessonSummary.value = json?.summary || null;
+    previousCheck.value = json?.previous_check || null;
   } catch (e) {
+    if (!isLatest()) return;
     console.error('[LR] load latest-approved-summary failed:', e);
     previousLessonSummary.value = null;
+    previousCheck.value = null;
     previousSummaryError.value = '上一堂資料暫時無法讀取，請稍後再試';
   } finally {
-    previousSummaryLoading.value = false;
+    if (isLatest()) previousSummaryLoading.value = false;
   }
 };
 
@@ -3294,16 +3376,22 @@ const resolveStudentClassIdForCurrentForm = () => {
 };
 
 watch(
-  () => [showModal.value, isEditing.value, form.StudentID, form.Subject, form.TeacherID, form.SessionDate],
+  () => [showModal.value, isEditing.value, form.StudentID, form.Subject, form.TeacherID, form.SessionDate, form.StartTime],
   ([visible, editing]) => {
     if (!visible || editing) return;
     const studentClassId = resolveStudentClassIdForCurrentForm();
-    if (studentClassId <= 0) return;
+    if (studentClassId <= 0) {
+      dropPreviousCheckCard();
+      resetPreviousSummaryState(); // a pending response is stale, and reselecting the course loads again
+      return;
+    }
     const sessionDate = String(form.SessionDate || '').slice(0, 10);
+    const startTime = normalizeTime(form.StartTime) || String(form.StartTime || '').slice(0, 5);
     const current = previousSummaryContext.value;
     if (
       Number(current.studentClassId || 0) === studentClassId &&
       String(current.sessionDate || '') === sessionDate &&
+      String(current.startTime || '') === (/^\d{1,2}:\d{2}/.test(startTime) ? startTime : '') &&
       Number(current.excludeId || 0) === 0
     ) {
       return;
@@ -4024,6 +4112,12 @@ const _fillForm = (record) => {
     NextWeekTestScope: record.NextWeekTestScope || '',
     Performance: record.Performance || 'good',
     Comment: record.Comment || '',
+    StuckPoints: record.StuckPoints || '',
+    Remedy: record.Remedy || '',
+    NextCheck: record.NextCheck || '',
+    CheckResult: record.CheckResult || '',
+    CheckOfRecordID: record.CheckOfRecordID || null,
+    CheckText: '',
     Status: record.Status,
     ReviewNote: record.ReviewNote || ''
   });
@@ -4062,6 +4156,12 @@ const _clearForm = () => {
     NextWeekTestScope: '',
     Performance: 'good',
     Comment: '',
+    StuckPoints: '',
+    Remedy: '',
+    NextCheck: '',
+    CheckResult: '',
+    CheckOfRecordID: null,
+    CheckText: '',
     Status: 'pending',
     ReviewNote: ''
   });
@@ -4261,10 +4361,20 @@ const submitForm = async () => {
     return;
   }
   if (submitInFlight.value || isRollingBack(_activeRecordRef.value)) return;
+  // PR 6094: a picked result needs its check confirmed; while that read is pending or failed, keep the form and draft.
+  if (form.CheckResult && !previousCheck.value?.next_check && (previousSummaryLoading.value || previousSummaryError.value)) {
+    submitError.value = '上一堂的驗收還沒載入，驗收結果無法確認。內容已保留，請稍候再送出或重新開啟評量表。';
+    return;
+  }
   submitInFlight.value = true;
   submitError.value = '';
   const submissionSnapshot = JSON.parse(JSON.stringify(form));
   if (!submissionSnapshot.ClassSessionID) submissionSnapshot.ClassSessionID = 0;
+  // PR 6094: the result grades the check the card showed; the server checks that record. No card: leave any saved result as is.
+  // Built apart from submissionSnapshot, which must stay equal to `form` for the unsaved-changes check below.
+  const payload = { ...submissionSnapshot };
+  if (previousCheck.value?.next_check) Object.assign(payload, { check_of_record_id: previousCheck.value.id, check_text: form.CheckText || previousCheck.value.next_check });
+  else delete payload.CheckResult;
   const submissionEpoch = contextEpoch.value;
   const submissionScope = { ..._draftKeyParams() };
   const ownerIsCurrent = () => String(props.userId) === String(submissionScope.teacherId)
@@ -4276,7 +4386,7 @@ const submitForm = async () => {
     const token = await getToken();
     if (!isCurrent()) return;
     if (!token) throw new Error('登入狀態無法確認');
-    const result = await saveLearningRecord({ fetchImpl: fetch, url, token, snapshot: submissionSnapshot });
+    const result = await saveLearningRecord({ fetchImpl: fetch, url, token, snapshot: payload });
     if (!isCurrent()) return;
     if (!result.ok) { submitError.value = result.message; return; }
     const savedRecord = result.record;
@@ -5063,7 +5173,7 @@ watch(
 );
 
 watch(
-  () => [form.Progress, form.NextHomework, form.NextWeekTestScope, form.Comment, form.HomeworkStatus, form.QuizScore, form.Performance],
+  () => [form.Progress, form.NextHomework, form.NextWeekTestScope, form.Comment, form.HomeworkStatus, form.QuizScore, form.Performance, form.StuckPoints, form.Remedy, form.NextCheck, form.CheckResult, form.CheckOfRecordID],
   () => { saveDraftThrottled(); },
   { deep: false }
 );
@@ -7113,6 +7223,14 @@ textarea.lr-editor-entry {
   border: 1px solid var(--border);
   border-radius: 10px;
   background: var(--ds-canvas-soft);
+}
+
+.lr-prev-check {
+  border-color: var(--primary);
+}
+
+.lr-prev-check .lr-prev-summary-head {
+  font-size: var(--ds-font-size-sm);
 }
 
 .lr-prev-summary-head {
