@@ -158,6 +158,7 @@ class AlertController extends Controller
                   ->orWhereExists(fn ($inv) => $inv->select(DB::raw(1))->from('Invoice')
                       ->join('StudentClass as owe_sc', 'owe_sc.ID', '=', 'Invoice.StudentClassID')
                       ->whereColumn('owe_sc.PackageID', 'course_packages.id')
+                      ->whereColumn('owe_sc.StudentID', 'course_packages.student_id') // only the owner's courses, as the row's money
                       ->whereRaw(Invoice::mayOweSql()));
                 if (!empty($pendingReportPkgIds)) {
                     $q->orWhereIn('id', $pendingReportPkgIds);
