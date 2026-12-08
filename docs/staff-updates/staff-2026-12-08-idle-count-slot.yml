@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-12-08-idle-count-slot
+    published_at: "2026-12-08"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 久未上課的堂數課不再卡老師時段
+    summary: 堂數課一個月都沒上課，老師在其他分校的同一時段就能排別的課。
+    items:
+      - category: improved
+        text: 學生要回來上課時，重新排課即可；排了課之後，這個時段又會照常保留。同一分校的排課規則不變。
+    source_refs:
+      - "changelog:2026-12-08:idle-count-slot"

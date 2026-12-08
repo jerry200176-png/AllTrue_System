@@ -942,6 +942,8 @@ class ScheduleGuardService
                 fn ($q) => $q->whereIn(DB::raw(StudentClass::teachingCampusSql()), \App\Support\TeachingCampus::sameSiteIds($branchId)))
             // In-app #373: used-up count courses no longer hold a weekly seat (F8 single rule).
             ->tap(fn ($q) => StudentClass::applyHoldsTemplateSeat($q, 'sc'))
+            // #5588 B3 (Founder 2026-12-08, option 1): an idle count course frees its weekly slot at other campuses.
+            ->when($otherCampuses, fn ($q) => StudentClass::applyNotIdleCountSeat($q, 'sc'))
             ->select([
                 'sc.ID',
                 'sc.StudentID',
