@@ -1,3 +1,5 @@
+import { ymdInTaipei } from './sessionDates';
+
 // In-app #420: filter the 段考 score-entry rows by student name or number so a
 // director can find one student without scrolling the whole round.
 export function filterExamStudents(rows, query) {
@@ -20,11 +22,15 @@ export function canEditExamRound(round, isDirector, now = new Date()) {
   if (status !== 'published') return false;
   const deadline = round?.entry_deadline;
   if (!deadline) return true;
-  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  const today = typeof now === 'string' ? now : ymdInTaipei(now);
   return today <= String(deadline).slice(0, 10);
 }
 
-export function examRoundActionLabel(round, isDirector) {
-  if (round?.status === 'published') return '登分';
-  return canEditExamRound(round, isDirector) ? '查看／登分' : '查看';
+export function examRoundDisplayStatus(round, now) {
+  return round?.status === 'published' && !canEditExamRound(round, false, now) ? 'expired' : round?.status;
+}
+
+export function examRoundActionLabel(round, isDirector, now) {
+  if (!canEditExamRound(round, isDirector, now)) return '查看';
+  return round.status === 'published' ? '登分' : '查看／登分';
 }
