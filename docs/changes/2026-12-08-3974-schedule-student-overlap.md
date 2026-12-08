@@ -1,0 +1,1 @@
+- #3974: a new booking through the schedule API is refused when the same student already has another live lesson in that slot, the same rule manual booking applies. Substitute and reschedule requests are unchanged.

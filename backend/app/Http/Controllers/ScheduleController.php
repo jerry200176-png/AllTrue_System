@@ -599,6 +599,17 @@ class ScheduleController extends Controller
                 $conflicts = $this->scheduleGuardService->validateScheduleOccurrence($capacityPayload, true);
                 if ($conflicts !== []) abort(response()->json(['message' => $conflicts[0]['message'], 'conflicts' => $conflicts,
                     'suggested_actions' => $conflicts[0]['suggested_actions'] ?? []], 409));
+                // #3974: a new booking (not a substitute or 調課 of an existing slot) may not overlap another live lesson
+                // of the same student, the rule manual booking already applies (in-app #530). Checked under the student lock.
+                if (!$origId && $courseId > 0 && !empty($data['schedule_date']) && ($course = StudentClass::find($courseId))) {
+                    $startHm = substr((string) $data['start_time'], 0, 5);
+                    $overlap = $this->scheduleGuardService->studentOverlapConflict($course, (string) $data['schedule_date'], $startHm, substr((string) $data['end_time'], 0, 5));
+                    // The course's own lesson at this exact start is the same slot (an idempotent retry), not a second lesson.
+                    $others = array_values(array_filter($overlap['overlap_details'] ?? [], fn (array $d) => !($d['same_contract'] && substr((string) $d['start_time'], 0, 5) === $startHm)));
+                    if ($others !== []) {
+                        abort(response()->json(['message' => $overlap['message'], 'code' => 'student_overlap', 'conflicts' => [$overlap]], 409));
+                    }
+                }
             }
 
             self::checkScheduleCourse($courseMeta);
