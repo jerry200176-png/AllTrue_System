@@ -33,6 +33,26 @@ async function mountPage(alertRows = [CONFIRMED, REVIEW]) {
 const badges = (w, id) => w.find(`[data-testid="bill-row-c${id}"]`).findAll('[data-slot="status-badge"]').map((b) => b.text());
 
 describe('金額待確認 rows in the student list (Founder D2)', () => {
+  it('loads review actions when first opened directly on the settled courses tab', async () => {
+    const row = {
+      student_name: '合成學生', subject: '數學', student_class_id: 6056,
+      payment_review_required: true, review_reasons: ['contract_not_covered_to_end'],
+    };
+    const request = vi.fn(async (url) => json(String(url).includes('/api/v1/accounting/settled-courses')
+      ? { data: [row], summary: { course_count: 1 } }
+      : []));
+    vi.stubGlobal('fetch', request);
+    const wrapper = mount(TuitionCollectionPage, { props: { branchId: 1, initialTab: 'settled' } });
+    try {
+      await flushPromises();
+      expect(request.mock.calls.filter(([url]) => String(url).includes('/api/v1/accounting/settled-courses'))).toHaveLength(1);
+      expect(wrapper.get('[data-testid="tc-review-hq-6056"]').text()).toBe('回報給總部');
+    } finally {
+      wrapper.unmount();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('marks the row 需核對 and keeps its amount out of the 未繳 total', async () => {
     const w = await mountPage();
     expect(badges(w, 2)).toEqual(['需核對']);

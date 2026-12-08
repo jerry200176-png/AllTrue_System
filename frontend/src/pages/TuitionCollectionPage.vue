@@ -2129,6 +2129,8 @@ onActivated(() => {
 
 loadAlerts();
 loadCampusStudents();
+// A direct link sets the tab before the tab-change watcher is registered.
+if (activeAccountingTab.value === 'settled') loadSettledCourses();
 if (activeAccountingTab.value === 'payments') loadAccountingPayments();
 </script>
 
