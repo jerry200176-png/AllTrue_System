@@ -1,6 +1,7 @@
 <script setup>
 import { ymdInTaipei } from '@/lib/sessionDates.js';
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
+import { ChevronDown } from 'lucide-vue-next';
 import { fetchAllPages } from '../../lib/pagedFetchAll';
 import { fetchCalendarCoursesAndSchedulesParallel, fetchCalendarStudentClassesApi, fetchCalendarSchedulesApi } from '../../lib/calendarCourseLoad';
 import { fetchClassSessionsProjection } from '../../lib/classSessionsApi';
@@ -134,6 +135,8 @@ async function printReport() {
 function onAfterPrint() { cleanupPrint(); }
 // Esc, the X and outside click reach close() through Dialog's update:open (focus trap and aria come from Reka).
 const fieldClass = 'tw:h-11 tw:w-full tw:rounded-lg tw:border tw:border-input tw:bg-background tw:px-3 tw:text-[length:var(--tpl-text-body)]';
+const selectClass = `${fieldClass} tw:appearance-none tw:pe-9 tw:focus-visible:outline-2 tw:focus-visible:outline-ring`;
+const selectIconClass = 'tw:pointer-events-none tw:absolute tw:end-3 tw:top-1/2 tw:size-4 tw:-translate-y-1/2 tw:text-tpl-secondary';
 const labelClass = 'tw:grid tw:gap-1 tw:text-[length:var(--tpl-text-caption)] tw:font-semibold tw:text-tpl-secondary';
 watch(() => props.open, (open) => {
   if (open) { opener.value = document.activeElement; load(); }
@@ -166,9 +169,21 @@ onBeforeUnmount(cleanupPrint);
           </div>
         </header>
         <section class="calendar-print-toolbar tw:mt-4 tw:grid tw:grid-cols-2 tw:gap-3 tw:border-y tw:border-border tw:py-4 tw:md:grid-cols-3 tw:lg:grid-cols-6" aria-label="列印設定">
-          <label :class="labelClass">範圍<select v-model="period" :class="fieldClass"><option value="day">當日</option><option value="week">本週</option><option value="month">當月</option></select></label>
+          <label :class="labelClass">
+            範圍
+            <span class="tw:relative tw:block">
+              <select v-model="period" :class="selectClass"><option value="day">當日</option><option value="week">本週</option><option value="month">當月</option></select>
+              <ChevronDown :class="selectIconClass" aria-hidden="true" />
+            </span>
+          </label>
           <label :class="labelClass">日期<Input v-model="currentDate" type="date" :class="fieldClass" /></label>
-          <label :class="labelClass">方向<select v-model="orientation" :class="fieldClass"><option value="landscape">橫向</option><option value="portrait">直向</option></select></label>
+          <label :class="labelClass">
+            方向
+            <span class="tw:relative tw:block">
+              <select v-model="orientation" :class="selectClass"><option value="landscape">橫向</option><option value="portrait">直向</option></select>
+              <ChevronDown :class="selectIconClass" aria-hidden="true" />
+            </span>
+          </label>
           <label :class="labelClass">老師<Input v-model="filters.teacher" type="search" placeholder="全部老師" :class="fieldClass" /></label>
           <label :class="labelClass">教室<Input v-model="filters.room" type="search" placeholder="全部教室" :class="fieldClass" /></label>
           <label :class="labelClass">學生<Input v-model="filters.student" type="search" placeholder="搜尋學生" :class="fieldClass" /></label>
@@ -185,7 +200,7 @@ onBeforeUnmount(cleanupPrint);
         <Alert v-else-if="error" tone="danger" class="calendar-print-state tw:mt-4" role="alert">{{ error }} <Button type="button" variant="outline" class="tw:ml-2 tw:h-11" @click="load">重試</Button></Alert>
         <div v-else-if="!allRows.length" class="calendar-print-state tw:mt-4 tw:text-tpl-body tw:text-tpl-secondary">此範圍沒有可列印的課程。</div>
         <div v-else-if="!rows.length" class="calendar-print-state tw:mt-4 tw:text-tpl-body tw:text-tpl-secondary">沒有符合篩選的課程。<Button type="button" variant="outline" class="tw:ml-2 tw:h-11" @click="clearFilters">清除篩選</Button></div>
-        <main v-else class="calendar-print-preview">
+        <section v-else aria-label="課表預覽" tabindex="0" class="calendar-print-preview tw:focus-visible:outline-2 tw:focus-visible:-outline-offset-2 tw:focus-visible:outline-ring">
           <div v-for="sheet in sheets" :key="sheet.page" class="calendar-print-sheet">
             <div class="calendar-print-sheet__header"><strong>{{ branchName || `分校 #${branchId}` }}｜課表核對</strong><span>{{ isDay ? `${range.start} ${summary.days[0]?.weekday || ''}` : `${range.start} ～ ${range.end}` }}｜{{ activeFilterText }}</span><span>內部人工核對用｜生成：{{ new Date().toLocaleString('zh-TW') }}<template v-if="!isDay">｜第 {{ sheet.page }} / {{ sheet.pages }} 頁</template></span></div>
             <section v-if="sheet.kind === 'day'" class="calendar-print-day"><table><thead><tr><th>時間</th><th v-for="col in dayGrid.columns" :key="col">{{ col }}</th></tr></thead><tbody><tr v-for="slot in dayGrid.slots" :key="slot.label"><th>{{ slot.label }}</th><td v-for="(cell, i) in slot.cells" :key="i"><div v-for="row in cell" :key="row.occurrenceKey" class="calendar-print-card"><b>{{ row.startTime }}–{{ row.endTime }}</b> {{ row.studentName }}<small>{{ row.subjectName }}／{{ dayGrid.by === '老師' ? row.roomLabel : row.effectiveTeacherName }}<template v-if="row.statusLabel !== '已排課' || row.markers.length">｜{{ [row.statusLabel !== '已排課' && row.statusLabel, ...row.markers].filter(Boolean).join('、') }}</template></small></div></td></tr></tbody></table></section>
@@ -193,7 +208,7 @@ onBeforeUnmount(cleanupPrint);
             <section v-else><h3>{{ sheet.date }} {{ sheet.continuation ? '（續）' : '' }}</h3><table><thead><tr><th>日期／星期</th><th>時間</th><th>學生</th><th>科目／班型</th><th>教師</th><th>教室</th><th>狀態／異動</th></tr></thead><tbody><tr v-for="row in sheet.rows" :key="row.occurrenceKey"><td>{{ row.date }} {{ row.weekday }}</td><td>{{ row.startTime }}–{{ row.endTime }}</td><td>{{ row.studentName }}</td><td>{{ row.subjectName }}／{{ row.classTypeLabel }}</td><td>{{ row.effectiveTeacherName }}<span v-if="row.markers.includes('代課')">（代課）</span></td><td>{{ row.roomLabel }}</td><td>{{ row.statusLabel }}<span v-if="row.markers.length">／{{ row.markers.join('、') }}</span></td></tr></tbody></table></section>
             <footer>本課表含學生姓名，僅供校內核對；列印後請妥善保管。</footer>
           </div>
-        </main>
+        </section>
       </div>
     </DialogContent>
   </Dialog>
@@ -202,8 +217,8 @@ onBeforeUnmount(cleanupPrint);
 <style>
 /* Preview sheets mimic the printed paper, so their sizes are print sizes, not screen type tokens. */
 .calendar-print-dialog__panel { --calendar-print-canvas: white; --calendar-print-ink: color-mix(in srgb, black 88%, white); --calendar-print-muted: color-mix(in srgb, black 65%, white); --calendar-print-border: color-mix(in srgb, black 28%, white); color: var(--calendar-print-ink); }
-.calendar-print-preview { margin-top: 18px; min-width: 0; }
-.calendar-print-sheet { background: var(--calendar-print-canvas); padding: 18px 0; break-after: page; page-break-after: always; overflow-x: auto; }
+.calendar-print-preview { margin-top: 18px; min-width: 0; overflow-x: auto; }
+.calendar-print-sheet { background: var(--calendar-print-canvas); padding: 18px 0; break-after: page; page-break-after: always; }
 .calendar-print-sheet:last-child { break-after: auto; page-break-after: auto; }
 .calendar-print-sheet__header { display: grid; gap: 3px; font-size: 12px; margin-bottom: 10px; }
 .calendar-print-days { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; }
@@ -227,7 +242,7 @@ onBeforeUnmount(cleanupPrint);
   body.calendar-print-active { overflow: visible !important; height: auto !important; padding-right: 0 !important; margin-right: 0 !important; }
   body.calendar-print-active [data-calendar-print-dialog] { position: static !important; inset: auto !important; transform: none !important; translate: none !important; animation: none !important; max-width: none !important; max-height: none !important; width: auto !important; overflow: visible !important; border: 0 !important; border-radius: 0 !important; box-shadow: none !important; padding: 0 !important; background: white !important; display: block !important; }
   body.calendar-print-active .calendar-print-dialog__panel { padding: 0 !important; }
-  body.calendar-print-active .calendar-print-sheet { overflow: visible !important; }
+  body.calendar-print-active .calendar-print-preview { overflow: visible !important; }
   body.calendar-print-active .calendar-print-sheet table, body.calendar-print-active .calendar-print-days { min-width: 0 !important; }
   body.calendar-print-active .calendar-print-controls, body.calendar-print-active .calendar-print-toolbar, body.calendar-print-active .calendar-print-state { display: none !important; }
 }
