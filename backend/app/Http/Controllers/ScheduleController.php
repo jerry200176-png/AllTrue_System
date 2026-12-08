@@ -602,10 +602,11 @@ class ScheduleController extends Controller
                 // #3974: a new booking (not a substitute or 調課 of an existing slot) may not overlap another live lesson
                 // of the same student, the rule manual booking already applies (in-app #530). Checked under the student lock.
                 if (!$origId && $courseId > 0 && !empty($data['schedule_date']) && ($course = StudentClass::find($courseId))) {
-                    $startHm = substr((string) $data['start_time'], 0, 5);
-                    $overlap = $this->scheduleGuardService->studentOverlapConflict($course, (string) $data['schedule_date'], $startHm, substr((string) $data['end_time'], 0, 5));
-                    // The course's own lesson at this exact start is the same slot (an idempotent retry), not a second lesson.
-                    $others = array_values(array_filter($overlap['overlap_details'] ?? [], fn (array $d) => !($d['same_contract'] && substr((string) $d['start_time'], 0, 5) === $startHm)));
+                    $startHm = ContractSlotParser::normalizeHm((string) $data['start_time']) ?? (string) $data['start_time'];
+                    $endHm = ContractSlotParser::normalizeHm((string) $data['end_time']) ?? (string) $data['end_time'];
+                    $overlap = $this->scheduleGuardService->studentOverlapConflict($course, (string) $data['schedule_date'], $startHm, $endHm);
+                    // The course's own lesson at this exact start is the same slot (a retry; the makeup/reuse paths decide it).
+                    $others = array_values(array_filter($overlap['overlap_details'] ?? [], fn (array $d) => !($d['same_contract'] && ContractSlotParser::normalizeHm((string) $d['start_time']) === $startHm)));
                     if ($others !== []) {
                         abort(response()->json(['message' => $overlap['message'], 'code' => 'student_overlap', 'conflicts' => [$overlap]], 409));
                     }
