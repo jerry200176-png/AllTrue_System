@@ -60,7 +60,7 @@ final class LearningRecordMutableOwnership
         $strip = fn (string $col) => "REPLACE(REPLACE(REPLACE(REPLACE(COALESCE({$lr}.{$col}, ''), CHAR(10), ''), CHAR(13), ''), CHAR(9), ''), ' ', '')";
         $c = $strip('Content');
         $parts = ["({$c} NOT IN ('', '（評量表）', '（系統自動核准）', '補登／納入科目數') AND {$c} NOT LIKE '（系統補登%')"];
-        foreach (['Progress', 'NextHomework', 'NextWeekTestScope', 'QuizScore', 'HomeworkStatus', 'Performance', 'Comment', 'AttachmentUrl'] as $col) {
+        foreach (['Progress', 'NextHomework', 'NextWeekTestScope', 'QuizScore', 'HomeworkStatus', 'Performance', 'Comment', 'AttachmentUrl', ...LearningRecord::LOOP_FIELDS] as $col) {
             $parts[] = $strip($col) . " <> ''";
         }
 
@@ -235,7 +235,8 @@ final class LearningRecordMutableOwnership
         if ($content !== '' && !in_array($content, self::PLACEHOLDER_CONTENT, true)) {
             return true;
         }
-        foreach (['Progress', 'NextHomework', 'NextWeekTestScope', 'QuizScore', 'HomeworkStatus', 'Performance', 'Comment'] as $field) {
+        // TrueFit V1 loop fields count too: a record holding only 卡在哪裡/下次驗收 is still the teacher's own (#6094 gate).
+        foreach (['Progress', 'NextHomework', 'NextWeekTestScope', 'QuizScore', 'HomeworkStatus', 'Performance', 'Comment', ...LearningRecord::LOOP_FIELDS] as $field) {
             if (trim((string) ($record->getAttribute($field) ?? '')) !== '') {
                 return true;
             }
@@ -301,7 +302,7 @@ final class LearningRecordMutableOwnership
                             ->whereRaw("TRIM({$lrTable}.Content) != ''")
                             ->whereRaw("TRIM({$lrTable}.Content) != ?", ['（評量表）']);
                     });
-                    foreach (['Progress', 'NextHomework', 'NextWeekTestScope', 'QuizScore', 'HomeworkStatus', 'Performance', 'Comment', 'AttachmentUrl'] as $col) {
+                    foreach (['Progress', 'NextHomework', 'NextWeekTestScope', 'QuizScore', 'HomeworkStatus', 'Performance', 'Comment', 'AttachmentUrl', ...LearningRecord::LOOP_FIELDS] as $col) {
                         $fields->orWhere(function ($p) use ($lrTable, $col) {
                             $p->whereNotNull("{$lrTable}.{$col}")->whereRaw("TRIM({$lrTable}.{$col}) != ''");
                         });

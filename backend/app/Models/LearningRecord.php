@@ -81,8 +81,8 @@ class LearningRecord extends Model
     ];
 
     /**
-     * TrueFit V1 learning loop (#4970). Teacher-internal (hidden from parents). Kept out of BODY_FIELDS on purpose:
-     * "filled by the teacher" (ownership lock, filledByTeacherSql parity) stays defined by the existing body.
+     * TrueFit V1 learning loop (#4970). Teacher-internal (hidden from parents). Kept out of BODY_FIELDS (the parent-visible
+     * body), but LearningRecordMutableOwnership counts them as teacher-written content.
      * CheckResult grades the PREVIOUS record's NextCheck.
      */
     public const LOOP_FIELDS = ['StuckPoints', 'Remedy', 'NextCheck', 'CheckResult'];
