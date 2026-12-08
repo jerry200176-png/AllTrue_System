@@ -428,6 +428,37 @@ for (const [name, viewport] of [
   });
 }
 
+test('parent portal: a cancelled desktop guide drag does not consume the next activation', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.route('**/api/v1/**', route => route.fulfill({ json: { data: [] } }));
+  await page.goto('/pilot-mount.html?page=app&parent=1');
+  const guide = page.getByRole('button', { name: '開啟本頁導覽' });
+  await expect(page.locator('[data-guide="parent-login-card"]')).toBeVisible();
+  await guide.evaluate(button => {
+    button.addEventListener('pointerdown', event => {
+      button.dataset.testPointerId = String(event.pointerId);
+    }, { once: true });
+  });
+  const { x, y, width, height } = await guide.boundingBox();
+  await page.mouse.move(x + width / 2, y + height / 2);
+  await page.mouse.down();
+  await page.mouse.move(80, 380, { steps: 8 });
+  await expect(guide).toHaveClass(/is-dragging/);
+  await guide.dispatchEvent('pointercancel', {
+    pointerId: Number(await guide.getAttribute('data-test-pointer-id')),
+  });
+  await expect(guide).not.toHaveClass(/is-dragging/);
+
+  await guide.press('Enter');
+  const dialog = page.getByRole('dialog', { name: '家長查詢入口' });
+  await expect(dialog).toBeVisible();
+  await page.mouse.up();
+  await dialog.getByRole('button', { name: '關閉導覽' }).click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await guide.click();
+  await expect(dialog).toBeVisible();
+});
+
 test.describe('parent portal: portrait navigation', () => {
   test.use({ isMobile: true, hasTouch: true });
 
