@@ -158,5 +158,43 @@ final class PackageManualOccurrenceBatchTest extends TestCase
             ],
         ])->assertStatus(409);
         $this->assertSame(0, CoursePackage::where('student_id', $student->id)->count());
+
+        // Invalid calendar date, invalid time, >730d date, and midnight-crossing slot -> all clean 422 (no 500).
+        foreach ([
+            ['date' => '2026-02-30', 'start_time' => '17:00'],
+            ['date' => $d1, 'start_time' => '25:99'],
+            ['date' => $d1, 'start_time' => '17:00abc'],
+            ['date' => Carbon::today()->addDays(735)->toDateString(), 'start_time' => '17:00'],
+            ['date' => $d1, 'start_time' => '23:00'],
+        ] as $badSlot) {
+            $this->withHeaders($this->headers($token))->postJson('/api/v1/course-packages/create-multi-subject', [
+                'student_id' => $student->id, 'branch_id' => 1, 'name' => 'Bad slot', 'total_sessions' => 4, 'rate' => 1500, 'class_type' => 'one_on_one',
+                'subjects' => [
+                    ['subject_id' => 1, 'teacher_id' => $teacher->id, 'duration_hours' => 2, 'planned_dates' => [$badSlot]],
+                    ['subject_id' => 2, 'teacher_id' => $teacher->id, 'duration_hours' => 2],
+                ],
+            ])->assertStatus(422);
+        }
+
+        // Mixed fixed-schedule + manual-occurrence one_on_one colliding on same date/time -> 409, 0 created.
+        $dow = Carbon::parse($d1)->dayOfWeekIso;
+        $this->withHeaders($this->headers($token))->postJson('/api/v1/course-packages/create-multi-subject', [
+            'student_id' => $student->id, 'branch_id' => 1, 'name' => 'Mixed overlap', 'total_sessions' => 4, 'rate' => 1500, 'class_type' => 'one_on_one',
+            'subjects' => [
+                ['subject_id' => 1, 'teacher_id' => $teacher->id, 'start_date' => $d1, 'days_of_week' => [$dow], 'start_time' => '17:00'],
+                ['subject_id' => 2, 'teacher_id' => $this->makeTeacher(1)->id, 'start_date' => $d1, 'start_time' => '17:00', 'planned_dates' => [$d1]],
+            ],
+        ])->assertStatus(409);
+        $this->assertSame(0, CoursePackage::where('student_id', $student->id)->count());
+
+        // Group package (one_on_two) allows two subjects sharing an exact slot at the same campus (counted as 1 slot).
+        $groupRes = $this->withHeaders($this->headers($token))->postJson('/api/v1/course-packages/create-multi-subject', [
+            'student_id' => $student->id, 'branch_id' => 1, 'name' => 'Group shared slot', 'total_sessions' => 1, 'rate' => 1500, 'class_type' => 'one_on_two',
+            'subjects' => [
+                ['subject_id' => 1, 'teacher_id' => $teacher->id, 'duration_hours' => 2, 'start_time' => '17:00', 'planned_dates' => [$d1]],
+                ['subject_id' => 2, 'teacher_id' => $this->makeTeacher(1)->id, 'duration_hours' => 2, 'start_time' => '17:00', 'planned_dates' => [$d1]],
+            ],
+        ])->assertStatus(201);
+        $this->assertSame(1, (int) $groupRes->json('planning.future_planned_sessions'));
     }
 }

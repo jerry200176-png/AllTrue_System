@@ -392,11 +392,12 @@ class CoursePackageController extends Controller
             $memberCampuses = [];
             $packageSlots = [];
             $packageOpenings = [];
-            $plannedStudentSlots = [];
+            $plannedToMaterialize = [];
             $plannedGroupKeys = [];
             $isGroupPackage = in_array((string) ($data['class_type'] ?? 'one_on_one'), SharedPackagePlanningService::GROUP_CLASS_TYPES, true);
             $confirmedCountTotal = 0;
             $plannedCountTotal = 0;
+            $maxPlannedDate = Carbon::today()->addDays(730)->toDateString();
             $rejectCrossCampus = static function (string $date, int $campusId): never {
                 $message = '同一位學生的方案科目不能在同一時段排在兩個分校。';
                 throw new HttpResponseException(response()->json(['message' => $message,
@@ -638,16 +639,25 @@ class CoursePackageController extends Controller
                         if (!is_string($pDateRaw) || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $pDateRaw)) {
                             throw new HttpResponseException(response()->json(['message' => '逐堂日期格式須為 YYYY-MM-DD'], 422));
                         }
-                        if (!is_string($pTimeRaw) || !preg_match('/^\d{2}:\d{2}/', $pTimeRaw)) {
-                            throw new HttpResponseException(response()->json(['message' => '逐堂開始時間格式須為 HH:MM'], 422));
+                        $parsedDate = Carbon::createFromFormat('!Y-m-d', $pDateRaw);
+                        if (!$parsedDate || $parsedDate->format('Y-m-d') !== $pDateRaw) {
+                            throw new HttpResponseException(response()->json(['message' => "無效的逐堂日期（{$pDateRaw}）"], 422));
                         }
-                        $pDate = Carbon::parse($pDateRaw)->toDateString();
+                        if ($pDateRaw > $maxPlannedDate) {
+                            throw new HttpResponseException(response()->json(['message' => '逐堂日期不可超過 2 年（730 天）'], 422));
+                        }
+                        if (!is_string($pTimeRaw) || !preg_match('/^([01]\d|2[0-3]):[0-5]\d(:00)?$/', $pTimeRaw)) {
+                            throw new HttpResponseException(response()->json(['message' => '逐堂開始時間格式須為 HH:MM（00:00–23:59）'], 422));
+                        }
+                        $pDate = $pDateRaw;
                         $pStart = substr($pTimeRaw, 0, 5);
-                        $pStartCarbon = Carbon::createFromFormat('H:i', $pStart);
+                        $pStartCarbon = Carbon::createFromFormat('!Y-m-d H:i', "{$pDate} {$pStart}");
                         $pEndCarbon = $pStartCarbon->copy()->addMinutes(max(30, $durationMinutes));
+                        if (!$pEndCarbon->isSameDay($pStartCarbon)) {
+                            throw new HttpResponseException(response()->json(['message' => "單堂課程不可跨日（{$pDate} {$pStart}）"], 422));
+                        }
                         $pEnd = $pEndCarbon->format('H:i');
-                        $endsAt = Carbon::parse($pDate)->setTimeFromTimeString($pStart)->addMinutes(max(30, $durationMinutes));
-                        if ($endsAt->lte(Carbon::now())) {
+                        if ($pEndCarbon->lte(Carbon::now())) {
                             throw new HttpResponseException(response()->json(['message' => "逐堂排課只能安排尚未結束的日期與時間（{$pDate} {$pStart}）"], 422));
                         }
                         $slotKey = "{$pDate}|{$pStart}";
@@ -656,20 +666,8 @@ class CoursePackageController extends Controller
                         }
                         $seenSubjectSlots[$slotKey] = true;
 
-                        foreach ($plannedStudentSlots[$pDate] ?? [] as $prior) {
-                            if ($pStart >= $prior['end'] || $pEnd <= $prior['start']) {
-                                continue;
-                            }
-                            if ($prior['campus'] !== $location) {
-                                $rejectCrossCampus($pDate, $prior['campus']);
-                            }
-                            if (!$isGroupPackage || $prior['start'] !== $pStart || $prior['end'] !== $pEnd) {
-                                throw new HttpResponseException(response()->json([
-                                    'message' => "方案內科目於 {$pDate} {$pStart}–{$pEnd} 時段重疊，請調整日期或時間。",
-                                    'conflicts' => [['type' => 'student_conflict', 'schedule_date' => $pDate, 'message' => "方案內科目於 {$pDate} {$pStart}–{$pEnd} 時段重疊"]],
-                                ], 409));
-                            }
-                        }
+                        // Validate against pre-existing student sessions before materializing any member's planned dates
+                        // so group-package sibling subjects sharing an exact slot are not falsely flagged.
                         $studentConflict = $guard->studentOverlapConflict($sc, $pDate, $pStart, $pEnd);
                         if ($studentConflict !== null) {
                             throw new HttpResponseException(response()->json([
@@ -690,8 +688,7 @@ class CoursePackageController extends Controller
                             ], 422));
                         }
 
-                        $plannedStudentSlots[$pDate][] = ['start' => $pStart, 'end' => $pEnd, 'campus' => $location];
-                        $materializer->upsertSlot([
+                        $plannedToMaterialize[] = [
                             'StudentClassID'      => (int) $sc->ID,
                             'SubjectID'           => $subjectId,
                             'SessionDate'         => $pDate,
@@ -702,7 +699,7 @@ class CoursePackageController extends Controller
                             'IsContractException' => 0,
                             '_extra_occurrence'   => true,
                             '_student_class'      => $sc,
-                        ]);
+                        ];
                     }
                 }
 
@@ -751,10 +748,13 @@ class CoursePackageController extends Controller
                 ];
             }
 
+            foreach ($plannedToMaterialize as $plannedSlot) {
+                $materializer->upsertSlot($plannedSlot);
+            }
             if ($poolMembers !== []) {
                 $scController->fillSharedPool($pkg->fresh(), $poolMembers, $totalSessions);
             }
-            if (count(array_unique($memberCampuses)) > 1) {
+            if (count(array_unique($memberCampuses)) > 1 || $plannedToMaterialize !== []) {
                 $now = Carbon::now();
                 $byDate = [];
                 $materialized = ClassSession::whereIn('StudentClassID', array_keys($memberCampuses))
@@ -768,8 +768,17 @@ class CoursePackageController extends Controller
                     $et = substr((string) $session->EndTime, 0, 5);
                     $campus = $memberCampuses[(int) $session->StudentClassID];
                     foreach ($byDate[$d] ?? [] as $prior) {
-                        if ($prior['campus'] !== $campus && $st < $prior['end'] && $et > $prior['start']) {
+                        if ($st >= $prior['end'] || $et <= $prior['start']) {
+                            continue;
+                        }
+                        if ($prior['campus'] !== $campus) {
                             $rejectCrossCampus($d, $prior['campus']);
+                        }
+                        if ($plannedToMaterialize !== [] && (!$isGroupPackage || $prior['start'] !== $st || $prior['end'] !== $et)) {
+                            throw new HttpResponseException(response()->json([
+                                'message' => "方案內科目於 {$d} {$st}–{$et} 時段重疊，請調整日期或時間。",
+                                'conflicts' => [['type' => 'student_conflict', 'schedule_date' => $d, 'message' => "方案內科目於 {$d} {$st}–{$et} 時段重疊"]],
+                            ], 409));
                         }
                     }
                     $byDate[$d][] = ['campus' => $campus, 'start' => $st, 'end' => $et];
@@ -779,7 +788,7 @@ class CoursePackageController extends Controller
                 $now = Carbon::now();
                 $slots = ClassSession::where('StudentClassID', $course->ID)->where('Status', 'scheduled')
                     ->where(fn ($q) => $q->where('SessionDate', '>', $now->toDateString())
-                        ->orWhere(fn ($q) => $q->where('SessionDate', $now->toDateString())->where('StartTime', '>=', $now->toTimeString())))
+                        ->orWhere(fn ($q) => $q->where('SessionDate', $now->toDateString())->where('EndTime', '>', $now->toTimeString())))
                     ->toBase()->get(['SessionDate as date', 'StartTime as start_time', 'EndTime as end_time'])
                     ->map(fn ($slot) => (array) $slot);
                 $conflicts = app(ScheduleGuardService::class)->validateOccurrences([
