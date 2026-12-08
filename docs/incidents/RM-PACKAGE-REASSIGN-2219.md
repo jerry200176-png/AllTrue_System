@@ -3,7 +3,7 @@
 Founder decision 2026-12-07 (campus 17, student 2219): old 16-session shared package `170` (`3328` subject 65 teacher 151 + `3327` subject 66 teacher 289) exhausted 16/16 on 2026-11-23, then two additional attended lessons (`48480` on 2026-11-28 10:00–12:00 and `48876` on 2026-11-30 17:00–19:00, both with approved learning records `27355` / `27568`) were recorded under `3328`/`3327`. Mistaken standalone renewals `5319` and `5339` created on 2026-12-07 had wrong start dates, no invoice, and a duplicate `completed` 2026-11-30 lesson (`52818`) with blank pending learning record (`28420`).
 
 ## Scope (`ExactPackageReassign2219Strategy::MANIFESTS['package-reassign-2219-20261207']`, one transaction)
-- Cancel all 8 lessons on `5319` (`52762..52769`) and all 8 lessons on `5339` (`52818..52825`), delete blank pending `LearningRecord 28420`, and close both contracts as `Stop=1`, `closed_reason='waived'`.
+- Cancel all 8 lessons on `5319` (`52762..52769`) and all 9 lessons on `5339` (`52818` completed, `52819` leave marked 2026-12-07 19:05, `52820..52825` + leave-extended `52963`), void `StudentSingIn 22138` (`leave`, 0 deduction), delete blank pending `LearningRecord 28420`, and close both contracts as `Stop=1`, `closed_reason='waived'`.
 - Cancel 3 stale past `scheduled` lessons: `41726` (on `3328`), `52256` (on `5244`), `52264` (on `5245`).
 - Create one new 16-session multi-subject package (`one_on_two`, NT$1,650/session, NT$26,400) with two member contracts:
   - Subject 65 (teacher 151): 7 future Friday slots `2026-12-11..2027-01-22` (`17:00–19:00`, incl. `2027-01-01`).

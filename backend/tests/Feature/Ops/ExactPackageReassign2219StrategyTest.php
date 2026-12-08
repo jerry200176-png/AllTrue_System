@@ -149,7 +149,7 @@ final class ExactPackageReassign2219StrategyTest extends TestCase
             ]);
         }
 
-        // 5339 sessions (52818 completed + blank pending LR 28420, plus 7 scheduled)
+        // 5339 sessions (52818 completed + blank pending LR 28420, 52819 leave + SignIn 22138, plus 7 scheduled incl. auto-extended 52963)
         DB::table('ClassSession')->insert([
             'id' => 52818, 'StudentClassID' => 5339, 'SessionDate' => '2026-11-30',
             'StartTime' => '19:00:00', 'EndTime' => '21:00:00', 'Status' => 'completed',
@@ -161,7 +161,18 @@ final class ExactPackageReassign2219StrategyTest extends TestCase
             'StartTime' => '19:00:00', 'EndTime' => '21:00:00', 'Status' => 'pending', 'Content' => '',
             'created_at' => '2026-12-07 14:28:46', 'updated_at' => '2026-12-07 14:28:46',
         ]);
-        $dates5339 = ['2026-12-07', '2026-12-14', '2026-12-21', '2026-12-28', '2027-01-04', '2027-01-11', '2027-01-18'];
+        DB::table('ClassSession')->insert([
+            'id' => 52819, 'StudentClassID' => 5339, 'SessionDate' => '2026-12-07',
+            'StartTime' => '19:00:00', 'EndTime' => '21:00:00', 'Status' => 'leave',
+            'created_at' => '2026-12-07 14:28:46', 'updated_at' => '2026-12-07 19:05:21',
+        ]);
+        DB::table('StudentSingIn')->insert([
+            'id' => 22138, 'StudentClassID' => 5339, 'StudentID' => 2219, 'TeacherID' => 289, 'RecordedByUserID' => 289,
+            'GradeID' => 7, 'SubjectID' => 66, 'Get1byID' => 2, 'Hours' => null,
+            'SignInDT' => '2026-12-07 19:00:00', 'SignOutDT' => '2026-12-07 21:00:00', 'MDT' => '2026-12-07 19:05:21',
+            'CampusID' => 17, 'ClassSessionID' => 52819, 'SessionDeducted' => 0, 'Status' => 'leave',
+        ]);
+        $dates5339 = ['2026-12-14', '2026-12-21', '2026-12-28', '2027-01-04', '2027-01-11', '2027-01-18', '2027-01-25'];
         foreach ($m['close_math_scheduled_session_ids'] as $i => $csId) {
             DB::table('ClassSession')->insert([
                 'id' => $csId, 'StudentClassID' => 5339, 'SessionDate' => $dates5339[$i],
@@ -211,6 +222,12 @@ final class ExactPackageReassign2219StrategyTest extends TestCase
         $this->assertSame(0, (int) DB::table('StudentClass')->where('ID', 5339)->value('UsedSessions'));
         $this->assertNull(LearningRecord::find(28420));
         $this->assertSame('cancelled', ClassSession::findOrFail(52818)->Status);
+        $this->assertSame('cancelled', ClassSession::findOrFail(52819)->Status);
+        $this->assertSame('cancelled', ClassSession::findOrFail(52963)->Status);
+        $this->assertNotNull(DB::table('StudentSingIn')->where('id', 22138)->value('VoidedAt'));
+        $this->assertSame('leave', $result['snapshot']['session_52819']['Status'] ?? null);
+        $this->assertArrayHasKey('VoidedAt', $result['snapshot']['signin_22138'] ?? []);
+        $this->assertNull($result['snapshot']['signin_22138']['VoidedAt']);
         foreach ([41726, 52256, 52264] as $staleId) {
             $this->assertSame('cancelled', ClassSession::findOrFail($staleId)->Status);
         }

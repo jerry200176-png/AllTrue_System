@@ -47,7 +47,8 @@ final class ExactPackageReassign2219Strategy
             'moved_math_session_id' => 48876, 'moved_math_date' => '2026-11-30', 'moved_math_start_hm' => '17:00', 'moved_math_end_hm' => '19:00',
             'close_english_course_id' => 5319, 'close_english_session_ids' => [52762, 52763, 52764, 52765, 52766, 52767, 52768, 52769],
             'close_math_course_id' => 5339, 'close_math_completed_session_id' => 52818, 'close_math_blank_lr_id' => 28420,
-            'close_math_scheduled_session_ids' => [52819, 52820, 52821, 52822, 52823, 52824, 52825],
+            'close_math_leave_session_id' => 52819, 'close_math_leave_signin_id' => 22138,
+            'close_math_scheduled_session_ids' => [52820, 52821, 52822, 52823, 52824, 52825, 52963],
             'stale_scheduled_sessions' => [41726 => 3328, 52256 => 5244, 52264 => 5245],
             'package_total_sessions' => 16, 'rate' => 1650, 'total_amount' => 26400, 'per_subject_amount' => 13200,
             'duration_minutes' => 120, 'class_type' => 'one_on_two',
@@ -96,6 +97,9 @@ final class ExactPackageReassign2219Strategy
             $blankLr = LearningRecord::query()->whereKey((int) $m['close_math_blank_lr_id'])->firstOrFail();
             $blankLr->delete(); // through the model so its `deleting` snapshot runs (TD-074)
             $cancel([(int) $m['close_math_completed_session_id']], (int) $m['close_math_course_id'], 'completed', 'cancel_52818_failed');
+            DB::table('StudentSingIn')->where('id', (int) $m['close_math_leave_signin_id'])->where('ClassSessionID', (int) $m['close_math_leave_session_id'])->whereNull('VoidedAt')
+                ->update(['VoidedAt' => now(), 'VoidedByUserID' => null, 'VoidReason' => "POP {$ref}: waive mistaken course 5339"]) === 1 ?: throw new RuntimeException('void_22138_failed');
+            $cancel([(int) $m['close_math_leave_session_id']], (int) $m['close_math_course_id'], 'leave', 'cancel_52819_failed');
             $cancel($m['close_math_scheduled_session_ids'], (int) $m['close_math_course_id'], 'scheduled', 'cancel_5339_failed');
             foreach ([(int) $m['close_english_course_id'], (int) $m['close_math_course_id']] as $cid) {
                 SessionDeductionService::recomputeCounters($cid);
@@ -196,11 +200,11 @@ final class ExactPackageReassign2219Strategy
         sort($cids);
         DB::table('StudentClass')->whereIn('ID', $cids)->orderBy('ID')->lockForUpdate()->get(['ID']);
         DB::table('course_packages')->where('student_id', (int) $m['student_id'])->orderBy('id')->lockForUpdate()->get(['id']);
-        $sids = array_values(array_unique([(int) $m['moved_english_session_id'], (int) $m['moved_math_session_id'], ...$m['close_english_session_ids'], (int) $m['close_math_completed_session_id'], ...$m['close_math_scheduled_session_ids'], ...array_keys($m['stale_scheduled_sessions'])]));
+        $sids = array_values(array_unique([(int) $m['moved_english_session_id'], (int) $m['moved_math_session_id'], ...$m['close_english_session_ids'], (int) $m['close_math_completed_session_id'], (int) $m['close_math_leave_session_id'], ...$m['close_math_scheduled_session_ids'], ...array_keys($m['stale_scheduled_sessions'])]));
         sort($sids);
         DB::table('ClassSession')->whereIn('id', $sids)->orderBy('id')->lockForUpdate()->get(['id']);
-        DB::table('LearningRecord')->whereIn('ClassSessionID', [(int) $m['moved_english_session_id'], (int) $m['moved_math_session_id'], (int) $m['close_math_completed_session_id']])->orderBy('id')->lockForUpdate()->get(['id']);
-        DB::table('StudentSingIn')->whereIn('ClassSessionID', [(int) $m['moved_english_session_id'], (int) $m['moved_math_session_id']])->orderBy('id')->lockForUpdate()->get(['id']);
+        DB::table('LearningRecord')->whereIn('ClassSessionID', [(int) $m['moved_english_session_id'], (int) $m['moved_math_session_id'], (int) $m['close_math_completed_session_id'], (int) $m['close_math_leave_session_id']])->orderBy('id')->lockForUpdate()->get(['id']);
+        DB::table('StudentSingIn')->whereIn('ClassSessionID', [(int) $m['moved_english_session_id'], (int) $m['moved_math_session_id'], (int) $m['close_math_leave_session_id']])->orderBy('id')->lockForUpdate()->get(['id']);
     }
 
     /** @param array<string,mixed> $m @return list<string> */
@@ -260,10 +264,15 @@ final class ExactPackageReassign2219Strategy
         $s5319 = DB::table('ClassSession')->whereIn('id', $m['close_english_session_ids'])->get()->keyBy('id');
         $s5339Sched = DB::table('ClassSession')->whereIn('id', $m['close_math_scheduled_session_ids'])->get()->keyBy('id');
         $s52818 = DB::table('ClassSession')->where('id', (int) $m['close_math_completed_session_id'])->first();
+        $s52819 = DB::table('ClassSession')->where('id', (int) $m['close_math_leave_session_id'])->first();
+        $si22138 = DB::table('StudentSingIn')->where('id', (int) $m['close_math_leave_signin_id'])->first();
         $lr28420 = DB::table('LearningRecord')->where('id', (int) $m['close_math_blank_lr_id'])->first();
         $staleRows = DB::table('ClassSession')->whereIn('id', array_keys($m['stale_scheduled_sessions']))->get()->keyBy('id');
-        if ($s5319->count() !== count($m['close_english_session_ids'])) $errors[] = 'close_english_sessions_missing';
-        if ($s5339Sched->count() !== count($m['close_math_scheduled_session_ids']) || !$s52818 || (int) $s52818->StudentClassID !== (int) $m['close_math_course_id']) $errors[] = 'close_math_sessions_missing';
+        if ($s5319->count() !== count($m['close_english_session_ids']) || DB::table('ClassSession')->where('StudentClassID', (int) $m['close_english_course_id'])->count() !== count($m['close_english_session_ids'])) $errors[] = 'close_english_sessions_missing';
+        if ($s5339Sched->count() !== count($m['close_math_scheduled_session_ids']) || !$s52818 || (int) $s52818->StudentClassID !== (int) $m['close_math_course_id'] || !$s52819 || (int) $s52819->StudentClassID !== (int) $m['close_math_course_id'] || DB::table('ClassSession')->where('StudentClassID', (int) $m['close_math_course_id'])->count() !== count($m['close_math_scheduled_session_ids']) + 2) $errors[] = 'close_math_sessions_missing';
+        if (!$si22138 || (int) $si22138->StudentClassID !== (int) $m['close_math_course_id'] || (int) $si22138->ClassSessionID !== (int) $m['close_math_leave_session_id'] || strtolower((string) $si22138->Status) !== 'leave' || (int) $si22138->SessionDeducted !== 0) $errors[] = 'leave_22138_signin_mismatch';
+        if (DB::table('StudentSingIn')->whereIn('StudentClassID', $closedIds)->whereNull('VoidedAt')->where('id', '!=', (int) $m['close_math_leave_signin_id'])->exists()) $errors[] = 'unexpected_active_signin_on_5319_or_5339';
+        if (DB::table('LearningRecord')->where('ClassSessionID', (int) $m['close_math_leave_session_id'])->whereNull('VoidedAt')->exists() || DB::table('session_deduction_ledger')->where('class_session_id', (int) $m['close_math_leave_session_id'])->exists()) $errors[] = 'leave_52819_has_unexpected_activity';
         if ($staleRows->count() !== count($m['stale_scheduled_sessions'])) $errors[] = 'stale_sessions_missing';
         foreach ($m['stale_scheduled_sessions'] as $sid => $owner) {
             if (($staleRows->get((int) $sid)->StudentClassID ?? 0) != $owner) $errors[] = "stale_session_{$sid}_owner_mismatch";
@@ -285,6 +294,8 @@ final class ExactPackageReassign2219Strategy
             !$sc5319 || (int) $sc5319->Stop !== 0 || trim((string) ($sc5319->closed_reason ?? '')) !== '' ? 'course_5319_not_open' : null,
             !$sc5339 || (int) $sc5339->Stop !== 0 || trim((string) ($sc5339->closed_reason ?? '')) !== '' ? 'course_5339_not_open' : null,
             ($s52818->Status ?? null) !== 'completed' ? 'session_52818_not_completed' : null,
+            ($s52819->Status ?? null) !== 'leave' ? 'session_52819_not_leave' : null,
+            !$si22138 || $si22138->VoidedAt !== null ? 'signin_22138_not_active_leave' : null,
             !$lr28420 ? 'lr_28420_missing' : null,
             DB::table('Invoice')->where('StudentID', $stuId)->where('Status', 'unpaid')->exists() ? 'unpaid_invoice_already_exists' : null,
         ]));
@@ -320,7 +331,8 @@ final class ExactPackageReassign2219Strategy
         if (!$oldEng || (int) $oldEng->UsedSessions !== 8 || !$oldMath || (int) $oldMath->UsedSessions !== 8) $after[] = 'old_courses_not_at_8_used';
         if (!$sc5319 || (int) $sc5319->Stop !== 1 || (string) ($sc5319->closed_reason ?? '') !== 'waived' || (int) $sc5319->UsedSessions !== 0 || !$sc5339 || (int) $sc5339->Stop !== 1 || (string) ($sc5339->closed_reason ?? '') !== 'waived' || (int) $sc5339->UsedSessions !== 0) $after[] = 'standalone_not_waived';
         if ($lr28420 !== null) $after[] = 'lr_28420_still_present';
-        foreach ([...$m['close_english_session_ids'], (int) $m['close_math_completed_session_id'], ...$m['close_math_scheduled_session_ids'], ...array_keys($m['stale_scheduled_sessions'])] as $sid) {
+        if (!$si22138 || $si22138->VoidedAt === null) $after[] = 'signin_22138_not_voided';
+        foreach ([...$m['close_english_session_ids'], (int) $m['close_math_completed_session_id'], (int) $m['close_math_leave_session_id'], ...$m['close_math_scheduled_session_ids'], ...array_keys($m['stale_scheduled_sessions'])] as $sid) {
             if (DB::table('ClassSession')->where('id', (int) $sid)->value('Status') !== 'cancelled') $after[] = "session_{$sid}_not_cancelled";
         }
 
@@ -328,8 +340,8 @@ final class ExactPackageReassign2219Strategy
         if ($state === 'before') array_push($errors, ...$this->teacherConflicts($m));
         elseif ($state === 'drift') { $errors[] = 'state_drift'; array_push($errors, ...$before); }
 
-        $counts = ['old_pkg_used' => $oldPkg ? (int) $oldPkg->used_sessions : -1, 'old_eng_used' => $oldEng ? (int) $oldEng->UsedSessions : -1, 'old_math_used' => $oldMath ? (int) $oldMath->UsedSessions : -1, 'new_pkg_used' => $newPkg ? (int) $newPkg->used_sessions : 0, 'new_pkg_remaining' => $newPkg ? (int) $newPkg->remaining_sessions : 0, 'close_sessions' => count($m['close_english_session_ids']) + count($m['close_math_scheduled_session_ids']) + 1, 'stale_sessions' => count($m['stale_scheduled_sessions'])];
-        $facts = ['state' => $state, 'counts' => $counts, 'moved_eng_course' => $movedEng ? (int) $movedEng->StudentClassID : null, 'moved_math_course' => $movedMath ? (int) $movedMath->StudentClassID : null, 's52818_status' => $s52818 ? strtolower((string) $s52818->Status) : null, 'lr28420_present' => $lr28420 !== null, 'new_pkg_id' => $newPkg ? (int) $newPkg->id : null, 'new_invoice_id' => $newInvoice ? (int) $newInvoice->id : null];
+        $counts = ['old_pkg_used' => $oldPkg ? (int) $oldPkg->used_sessions : -1, 'old_eng_used' => $oldEng ? (int) $oldEng->UsedSessions : -1, 'old_math_used' => $oldMath ? (int) $oldMath->UsedSessions : -1, 'new_pkg_used' => $newPkg ? (int) $newPkg->used_sessions : 0, 'new_pkg_remaining' => $newPkg ? (int) $newPkg->remaining_sessions : 0, 'close_sessions' => count($m['close_english_session_ids']) + count($m['close_math_scheduled_session_ids']) + 2, 'stale_sessions' => count($m['stale_scheduled_sessions'])];
+        $facts = ['state' => $state, 'counts' => $counts, 'moved_eng_course' => $movedEng ? (int) $movedEng->StudentClassID : null, 'moved_math_course' => $movedMath ? (int) $movedMath->StudentClassID : null, 's52818_status' => $s52818 ? strtolower((string) $s52818->Status) : null, 's52819_status' => $s52819 ? strtolower((string) $s52819->Status) : null, 'si22138_voided' => $si22138 ? ($si22138->VoidedAt !== null) : null, 'lr28420_present' => $lr28420 !== null, 'new_pkg_id' => $newPkg ? (int) $newPkg->id : null, 'new_invoice_id' => $newInvoice ? (int) $newInvoice->id : null];
 
         return [
             'state' => $state, 'errors' => array_values(array_unique($errors)), 'counts' => $counts,
@@ -343,7 +355,8 @@ final class ExactPackageReassign2219Strategy
                 'moved_math_session' => $movedMath ? (array) $movedMath : null,
                 'moved_english_signin' => $engSignIns->count() === 1 ? (array) $engSignIns[0] : null,
                 'moved_math_signin' => $mathSignIns->count() === 1 ? (array) $mathSignIns[0] : null,
-                'session_52818' => $s52818 ? (array) $s52818 : null, 'lr_28420' => $lr28420 ? (array) $lr28420 : null,
+                'session_52818' => $s52818 ? (array) $s52818 : null, 'session_52819' => $s52819 ? (array) $s52819 : null,
+                'signin_22138' => $si22138 ? (array) $si22138 : null, 'lr_28420' => $lr28420 ? (array) $lr28420 : null,
             ],
         ];
     }
