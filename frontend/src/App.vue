@@ -960,7 +960,8 @@ import { playTeacherUiSfx } from './lib/teacherUiSfx';
 import { recordTeacherVisitToday } from './lib/teacherLoginStreak';
 import { clearAllDraftsByTeacher } from './lib/learningRecordDrafts';
 import { clearUiBreadcrumbs } from './lib/recentApiFailures';
-import { latestReleaseVersionForRole, isReleaseTokenSeen, addSeenReleaseToken } from './lib/releaseNotes';
+import { isReleaseTokenSeen, addSeenReleaseToken } from './lib/staffReleasePolicy';
+import { latestStaffReleaseVersions } from './lib/staffReleaseTokens.generated';
 import {
   shouldShowPinModal,
   shouldBlurLock,
@@ -2998,7 +2999,7 @@ watch([session, role, isPasswordChangeLocked], () => {
     releaseNudgeOpen.value = false;
     return;
   }
-  const latestVersion = latestReleaseVersionForRole(role.value);
+  const latestVersion = latestStaffReleaseVersions[role.value] || '';
   releaseNudgeVersion.value = latestVersion;
   if (!latestVersion) {
     releaseNudgeOpen.value = false;
