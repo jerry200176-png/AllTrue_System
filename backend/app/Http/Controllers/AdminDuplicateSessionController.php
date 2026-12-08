@@ -13,6 +13,9 @@ use Illuminate\Support\Facades\Log;
 
 class AdminDuplicateSessionController extends Controller
 {
+    /** Ghost pairs are read-only on the review page (in-app 657); an operator resolves them. */
+    private const MANUAL_REVIEW_MESSAGE = '請聯絡系統管理員處理這組';
+
     private function allowedCampusIds(Request $request): array
     {
         return $request->attributes->get('auth_role') === 'super_admin'
@@ -64,9 +67,9 @@ class AdminDuplicateSessionController extends Controller
      */
     public function p2Review(Request $request)
     {
-        // In-app 657: same group source as the director 課表正確度 card. Ghost pairs (a 0-堂 shell
-        // contract beside a real one) are listed too: the p1-ghost repair is an operator-only console
-        // case with no screen, so hiding them here left the card counting groups nobody could act on.
+        // In-app 657: same group source as the director 課表正確度 card, so the card never counts a
+        // group this page hides. Ghost pairs (one side SessionCount=0) are listed read-only as
+        // manual_review: a 0-count side may be a real monthly contract, so only an operator resolves them.
         $groups = app(DuplicateSessionGroups::class)->groups($this->effectiveCampusIds($request));
         $p2Groups = [];
 
@@ -80,13 +83,11 @@ class AdminDuplicateSessionController extends Controller
                 array_map(fn ($r) => (int) $r->id, $g['rows'])
             );
 
-            $shellScId = DuplicateSessionGroups::ghostShellId($bySc);
             $sides = [];
             foreach ($bySc as $scId => $rows) {
                 $sessionIds = array_map(fn ($r) => (int) $r->id, $rows);
                 $sides[] = [
                     'student_class_id' => $scId,
-                    'is_shell' => $scId === $shellScId,
                     'teacher_name' => (string) ($rows[0]->teacher_name ?? ''),
                     'subject_name' => (string) ($rows[0]->subject_name ?? ''),
                     'session_count' => (int) $rows[0]->SessionCount,
@@ -121,7 +122,7 @@ class AdminDuplicateSessionController extends Controller
                 'start_time' => $g['hm'],
                 'sides' => $sides,
                 'is_shared_package' => $isSharedMultiSubject,
-                'is_ghost_pair' => $shellScId !== null,
+                'manual_review' => DuplicateSessionGroups::isGhostPair($bySc),
                 'resolved_keeper_sc_id' => null,
             ];
         }
@@ -168,6 +169,13 @@ class AdminDuplicateSessionController extends Controller
         if ($rows->isEmpty()) {
             return response()->json(['message' => '找不到對應的重複群組'], 404);
         }
+        $rowsBySc = [];
+        foreach ($rows as $row) {
+            $rowsBySc[(int) $row->StudentClassID][] = $row;
+        }
+        if (DuplicateSessionGroups::isGhostPair($rowsBySc)) {
+            return response()->json(['message' => self::MANUAL_REVIEW_MESSAGE], 422);
+        }
         if (!$rows->contains(fn ($row) => (int) $row->StudentClassID === $keepScId)) {
             return response()->json(['message' => 'keep_student_class_id 不在此重複群組內'], 422);
         }
@@ -178,24 +186,6 @@ class AdminDuplicateSessionController extends Controller
             return response()->json(['message' => '保留側必須有仍有效的已上課堂次'], 422);
         }
 
-        // Ghost pair (in-app 657): same safeguards as the p1-ghost console repair.
-        $rowsBySc = [];
-        foreach ($rows as $row) {
-            $rowsBySc[(int) $row->StudentClassID][] = $row;
-        }
-        $shellScId = DuplicateSessionGroups::ghostShellId($rowsBySc);
-        if ($shellScId !== null) {
-            if ($keepScId === $shellScId) {
-                return response()->json(['message' => '這組有一側是空殼合約（沒有買堂數），請保留有買堂數的課程'], 422);
-            }
-            $shellSessionIds = array_map(fn ($r) => (int) $r->id, $rowsBySc[$shellScId]);
-            $keepSessionIds = array_map(fn ($r) => (int) $r->id, $rowsBySc[$keepScId]);
-            $liveLr = $this->liveLearningRecordSessionIds(array_merge($shellSessionIds, $keepSessionIds));
-            if (array_intersect($shellSessionIds, $liveLr) !== [] && array_intersect($keepSessionIds, $liveLr) === []) {
-                return response()->json(['message' => '評量記在空殼合約的那一堂，請先把評量移到要保留的課程，再處理這組重疊'], 422);
-            }
-        }
-
         $cancelledCount = 0;
         $alreadyCancelledCount = 0;
         $keptSessionIds = [];
@@ -203,7 +193,6 @@ class AdminDuplicateSessionController extends Controller
         $voidedLearningRecordCount = 0;
         $voidedSignInCount = 0;
         $affectedStudentClassIds = [];
-        $stoppedShellScId = null;
         $actorId = $request->attributes->get('auth_user')?->id;
         $reason = trim((string) $request->input('reason', '')) ?: '跨合約重複課程審核';
 
@@ -218,9 +207,7 @@ class AdminDuplicateSessionController extends Controller
             &$reversedCount,
             &$voidedLearningRecordCount,
             &$voidedSignInCount,
-            &$affectedStudentClassIds,
-            $shellScId,
-            &$stoppedShellScId
+            &$affectedStudentClassIds
         ) {
             foreach ($rows as $row) {
                 if ((int) $row->StudentClassID === $keepScId) {
@@ -285,11 +272,6 @@ class AdminDuplicateSessionController extends Controller
             foreach (array_keys($affectedStudentClassIds) as $studentClassId) {
                 SessionDeductionService::recomputeCounters((int) $studentClassId);
             }
-
-            if ($shellScId !== null && !DuplicateSessionGroups::shellHasOtherLiveSessions($shellScId, [])) {
-                DB::table('StudentClass')->where('ID', $shellScId)->update(['Stop' => 1]);
-                $stoppedShellScId = $shellScId;
-            }
         });
 
         $decision = [
@@ -330,7 +312,6 @@ class AdminDuplicateSessionController extends Controller
                 'reversed_count' => $reversedCount,
                 'voided_learning_record_count' => $voidedLearningRecordCount,
                 'voided_sign_in_count' => $voidedSignInCount,
-                'stopped_shell_student_class_id' => $stoppedShellScId,
             ],
         ]);
     }

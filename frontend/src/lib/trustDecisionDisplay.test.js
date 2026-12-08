@@ -78,6 +78,6 @@ assert.deepEqual(slotRows[0].details, ['2026/12/03 15:00 有 2 門課重疊', '2
 const manySlots = trustStudentRows({
   people: [1, 2, 3, 4, 5].map(d => ({ student_id: 1, student_name: '甲同學', why: `12/0${d} 15:00` })),
 });
-assert.deepEqual(manySlots[0].details, ['12/01 15:00', '12/02 15:00', '12/03 15:00', '另 2 筆']);
+assert.deepEqual(manySlots[0].details, ['12/01 15:00', '12/02 15:00', '12/03 15:00', '另有更多']);
 
 console.log('trustDecisionDisplay.test.js: all assertions passed');

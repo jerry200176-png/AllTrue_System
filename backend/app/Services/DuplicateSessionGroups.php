@@ -92,37 +92,29 @@ class DuplicateSessionGroups
             $groups[$key]['rows'][] = $row;
         }
 
-        return array_values($groups);
+        // Recheck after the detail fetch: a director may resolve a group between the two queries,
+        // leaving one contract. Such a group is neither counted nor listed.
+        return array_values(array_filter($groups, fn (array $g) => count(array_unique(
+            array_map(fn ($r) => (int) $r->StudentClassID, $g['rows'])
+        )) > 1));
     }
 
     /**
-     * Ghost pair (#1130 p1): exactly two contracts, one a SessionCount=0 shell beside a real one.
-     * Returns the shell's StudentClass id, or null when the group is not a ghost pair.
+     * Ghost pair (#1130 p1, same rule as RepairDuplicateSessionSlots): exactly two contracts, one with
+     * SessionCount=0 beside one with SessionCount>0. A 0-count side can also be a legitimate monthly
+     * contract, so these groups are read-only on the review page.
      *
      * @param  array<int, list<\stdClass>>  $rowsBySc  StudentClassID => rows carrying SessionCount
      */
-    public static function ghostShellId(array $rowsBySc): ?int
+    public static function isGhostPair(array $rowsBySc): bool
     {
         if (count($rowsBySc) !== 2) {
-            return null;
+            return false;
         }
-        $counts = array_map(fn ($rows) => (int) $rows[0]->SessionCount, $rowsBySc);
-        $shell = array_search(0, $counts, true);
-        if ($shell === false || max($counts) <= 0) {
-            return null;
-        }
+        $counts = array_map(fn ($rows) => (int) $rows[0]->SessionCount, array_values($rowsBySc));
+        sort($counts);
 
-        return (int) $shell;
-    }
-
-    /** A shell is stopped only when no other live session (beyond the ones being cancelled) remains on it. */
-    public static function shellHasOtherLiveSessions(int $studentClassId, array $cancelledSessionIds): bool
-    {
-        return DB::table('ClassSession')
-            ->where('StudentClassID', $studentClassId)
-            ->whereRaw("LOWER(Status) NOT IN ('cancelled','voided')")
-            ->whereNotIn('id', $cancelledSessionIds)
-            ->exists();
+        return $counts[0] === 0 && $counts[1] > 0;
     }
 
     /** @param list<int> $campusIds */

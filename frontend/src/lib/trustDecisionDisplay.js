@@ -62,7 +62,8 @@ export function filterGroupsByTrustFocus(groups, focus) {
 
 /**
  * One row per student with every distinct `why` the server sent (in-app 658: a duplicate chip
- * must say which date and time overlaps). Shows up to `maxLines`, then 「另 N 筆」.
+ * must say which date and time overlaps). Shows up to `maxLines`, then 「另有更多」: the server
+ * caps the whole payload, so an exact remainder would undercount.
  */
 export function trustStudentRows(item, limit = 20, maxLines = 3) {
   const rows = new Map();
@@ -76,7 +77,7 @@ export function trustStudentRows(item, limit = 20, maxLines = 3) {
   return [...rows.values()].map(({ person, whys }) => ({
     person,
     details: whys.length > maxLines
-      ? [...whys.slice(0, maxLines), `另 ${whys.length - maxLines} 筆`]
+      ? [...whys.slice(0, maxLines), '另有更多']
       : whys,
   }));
 }
