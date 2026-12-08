@@ -359,6 +359,13 @@
                           <span v-if="upcomingSessionPreview(c, { todayYmd, limit: 1 }).total === 0" class="tw:text-tpl-secondary">{{ formatDayTimeSlotLines(c).length ? '暫無下一堂' : '未排定' }}</span>
                         </template>
                       </div>
+                      <button
+                        v-if="courseManagerEnabled"
+                        type="button"
+                        :class="[rowAction.secondaryWrap, 'tw:mt-2']"
+                        aria-haspopup="dialog"
+                        @click.stop="openCourseManager(c, 'sessions')"
+                      >查看上課日期</button>
                     </div>
                     <div data-col="remaining" :class="['cell-remaining', contractGrid.fact, { 'low': isSessionMode(c) && isLowRemaining(Number(displayRemainingSessions(c) ?? 0)) }]">
                       <span class="contract-field-label tw:mb-1 tw:block tw:text-tpl-caption tw:font-medium tw:text-tpl-secondary tw:lg:sr-only">堂數</span>
