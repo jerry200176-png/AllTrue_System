@@ -5,6 +5,8 @@ namespace Tests\Feature;
 use App\Models\AuthToken;
 use App\Models\ClassSession;
 use App\Models\CoursePackage;
+use App\Models\Invoice;
+use App\Models\Payment;
 use App\Models\PaymentReport;
 use App\Models\Student;
 use App\Models\StudentClass;
@@ -296,7 +298,193 @@ class TuitionAlertMixedScenarioTest extends TestCase
         $this->assertContains((int) $english->ID, $match['member_class_ids']);
     }
 
+    // ── #4011：共用方案列的金額與收據取自所有成員的現行帳單 ─────────────────
+
+    public function test_package_row_takes_money_and_receipt_from_non_anchor_member_bill(): void
+    {
+        $token = $this->makeDirectorToken('dir-4011@test.com');
+        $student = $this->makeStudent();
+        $pkg = $this->makeSharedCountPackage($student->id);
+        $anchor = $this->makeCountModeClass($student->id, ['SubjectID' => 1, 'PackageID' => $pkg->id, 'RemainingSessions' => 6]);
+        $member = $this->makeCountModeClass($student->id, ['SubjectID' => 2, 'PackageID' => $pkg->id, 'RemainingSessions' => 6]);
+
+        $bill = $this->makeBill($member, 24000, 10000);
+        $reportId = $this->makeConfirmedReport($member, $bill, 10000);
+
+        $row = collect($this->getAlerts($token)->assertOk()->json())->firstWhere('package_id', $pkg->id);
+
+        $this->assertNotNull($row);
+        $this->assertSame(10000, $row['paid_amount']);
+        $this->assertSame(14000, $row['outstanding']);
+        $this->assertSame('partial', $row['payment_status']);
+        $this->assertSame($bill->id, $row['payable_invoice_id']);
+        $this->assertSame((int) $member->ID, $row['payable_class_id'], '登記收款 posts the course that owns the bill');
+        $this->assertTrue($row['has_confirmed_receipt']);
+        $this->assertSame($reportId, $row['receipt_report_id']);
+    }
+
+    public function test_package_row_collects_the_member_bill_it_shows(): void
+    {
+        // #4011 Codex P1: 登記收款 from the row posts payable_class_id + payable_invoice_id, and the backend takes it.
+        $token = $this->makeDirectorToken('dir-4011c@test.com');
+        $student = $this->makeStudent();
+        $pkg = $this->makeSharedCountPackage($student->id);
+        $this->makeCountModeClass($student->id, ['SubjectID' => 1, 'PackageID' => $pkg->id, 'RemainingSessions' => 6]);
+        $member = $this->makeCountModeClass($student->id, ['SubjectID' => 2, 'PackageID' => $pkg->id, 'RemainingSessions' => 6]);
+        $bill = $this->makeBill($member, 24000, 10000);
+
+        $row = collect($this->getAlerts($token)->assertOk()->json())->firstWhere('package_id', $pkg->id);
+
+        $this->withHeaders(['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'])
+            ->postJson('/api/v1/payment-reports/director-record', [
+                'student_class_id' => $row['payable_class_id'], 'invoice_id' => $row['payable_invoice_id'], 'amount' => 14000,
+                'payment_method' => 'cash', 'payment_date' => '2026-09-03', 'reported_by_name' => 'Fixture payer',
+            ])->assertSuccessful()->assertJsonPath('invoice_id', $bill->id)->assertJsonPath('status', 'pending');
+        $this->assertSame(14000, (int) PaymentReport::where('InvoiceID', $bill->id)->where('StudentClassID', $member->ID)->value('reported_amount'));
+    }
+
+    public function test_a_stopped_member_bill_is_owed_once_on_the_package_row(): void
+    {
+        // #4011 Codex P2: a stopped member's open bill is in the package row; no second 待結清 row for the same debt.
+        $token = $this->makeDirectorToken('dir-4011e@test.com');
+        $student = $this->makeStudent();
+        $pkg = $this->makeSharedCountPackage($student->id);
+        $this->makeCountModeClass($student->id, ['SubjectID' => 1, 'PackageID' => $pkg->id, 'RemainingSessions' => 6]);
+        $member = $this->makeCountModeClass($student->id, ['SubjectID' => 2, 'PackageID' => $pkg->id, 'RemainingSessions' => 0, 'Stop' => 1]);
+        $this->makeBill($member, 24000, 10000);
+
+        $rows = collect($this->getAlerts($token)->assertOk()->json())->where('student_id', $student->id);
+
+        $this->assertSame(14000, $rows->firstWhere('package_id', $pkg->id)['outstanding']);
+        $this->assertNull($rows->firstWhere('id', $member->ID), 'the stopped member has no row of its own');
+    }
+
+    public function test_a_stopped_member_bill_not_yet_due_keeps_its_due_date_on_the_package_row(): void
+    {
+        // #4011 Codex P2: folding the stopped member's row into the package row must not turn a later due date into "due now".
+        $token = $this->makeDirectorToken('dir-4011f@test.com');
+        $student = $this->makeStudent();
+        $pkg = $this->makeSharedCountPackage($student->id);
+        $this->makeCountModeClass($student->id, ['SubjectID' => 1, 'PackageID' => $pkg->id, 'RemainingSessions' => 6]);
+        $member = $this->makeCountModeClass($student->id, ['SubjectID' => 2, 'PackageID' => $pkg->id, 'RemainingSessions' => 0, 'Stop' => 1]);
+        $due = Carbon::today()->addDays(14)->toDateString();
+        $this->makeBill($member, 24000, 10000)->forceFill(['DueDate' => $due])->save();
+
+        $row = collect($this->getAlerts($token)->assertOk()->json())->where('student_id', $student->id)->firstWhere('package_id', $pkg->id);
+
+        $this->assertSame(14000, $row['outstanding']);
+        $this->assertSame([14000], array_column($row['open_periods'], 'outstanding'));
+        $this->assertSame([$due], array_map(fn ($d) => substr((string) $d, 0, 10), array_column($row['open_periods'], 'due_date')));
+    }
+
+    public function test_a_stopped_unbilled_member_keeps_its_own_row_next_to_a_billed_package(): void
+    {
+        // #4011 review: the package row counts only invoice balances, so an unbilled stopped member's estimate stays on its own row.
+        $token = $this->makeDirectorToken('dir-4011f@test.com');
+        $student = $this->makeStudent();
+        $pkg = $this->makeSharedCountPackage($student->id);
+        $anchor = $this->makeCountModeClass($student->id, ['SubjectID' => 1, 'PackageID' => $pkg->id, 'RemainingSessions' => 6]);
+        $member = $this->makeCountModeClass($student->id, ['SubjectID' => 2, 'PackageID' => $pkg->id, 'RemainingSessions' => 0, 'Stop' => 1]);
+        $this->makeBill($anchor, 12000, 12000);
+
+        $rows = collect($this->getAlerts($token)->assertOk()->json())->where('student_id', $student->id);
+
+        $this->assertNotNull($rows->firstWhere('id', $member->ID), 'the unbilled stopped member is still listed');
+    }
+
+    public function test_package_row_counts_member_payments_not_a_stale_paid_cache(): void
+    {
+        // #4011 Codex P2: a member bill whose stored PaidAmount (10,000) is ahead of its Payment rows (4,000) counts 4,000.
+        $token = $this->makeDirectorToken('dir-4011g@test.com');
+        $student = $this->makeStudent();
+        $pkg = $this->makeSharedCountPackage($student->id);
+        $this->makeCountModeClass($student->id, ['SubjectID' => 1, 'PackageID' => $pkg->id, 'RemainingSessions' => 6]);
+        $member = $this->makeCountModeClass($student->id, ['SubjectID' => 2, 'PackageID' => $pkg->id, 'RemainingSessions' => 6]);
+        $bill = Invoice::create([
+            'StudentID' => $member->StudentID, 'StudentClassID' => $member->ID, 'IssueDate' => '2026-09-01',
+            'TotalAmount' => 10000, 'PaidAmount' => 10000, 'Status' => 'partial', 'Note' => '',
+        ]);
+        Payment::create(['InvoiceID' => $bill->id, 'Amount' => 4000, 'PaidAt' => '2026-09-02', 'Method' => 'cash', 'Note' => '']);
+
+        $row = collect($this->getAlerts($token)->assertOk()->json())->firstWhere('package_id', $pkg->id);
+
+        $this->assertSame(4000, $row['paid_amount']);
+        $this->assertSame(6000, $row['outstanding']);
+    }
+
+    public function test_package_row_owes_while_a_member_bill_owes_even_above_the_estimate(): void
+    {
+        // #4011 Codex P2: bills above the 24,000 package estimate must not read as paid while one still owes.
+        $token = $this->makeDirectorToken('dir-4011d@test.com');
+        $student = $this->makeStudent();
+        $pkg = $this->makeSharedCountPackage($student->id);
+        $anchor = $this->makeCountModeClass($student->id, ['SubjectID' => 1, 'PackageID' => $pkg->id, 'RemainingSessions' => 6]);
+        $member = $this->makeCountModeClass($student->id, ['SubjectID' => 2, 'PackageID' => $pkg->id, 'RemainingSessions' => 6]);
+        $this->makeBill($anchor, 12000, 12000);
+        $this->makeBill($member, 24000, 12000);
+
+        $row = collect($this->getAlerts($token)->assertOk()->json())->firstWhere('package_id', $pkg->id);
+
+        $this->assertSame(24000, $row['paid_amount']);
+        $this->assertSame(12000, $row['outstanding']);
+        $this->assertFalse($row['paid']);
+        $this->assertSame('unpaid', $row['alert_type']);
+        $this->assertSame('partial', $row['payment_status']);
+    }
+
+    public function test_package_row_with_only_anchor_bill_is_unchanged(): void
+    {
+        $token = $this->makeDirectorToken('dir-4011b@test.com');
+        $student = $this->makeStudent();
+        $pkg = $this->makeSharedCountPackage($student->id);
+        $anchor = $this->makeCountModeClass($student->id, ['SubjectID' => 1, 'PackageID' => $pkg->id, 'RemainingSessions' => 6]);
+        $this->makeCountModeClass($student->id, ['SubjectID' => 2, 'PackageID' => $pkg->id, 'RemainingSessions' => 6]);
+
+        $bill = $this->makeBill($anchor, 24000, 10000);
+        $reportId = $this->makeConfirmedReport($anchor, $bill, 10000);
+
+        $row = collect($this->getAlerts($token)->assertOk()->json())->firstWhere('package_id', $pkg->id);
+
+        $this->assertSame(10000, $row['paid_amount']);
+        $this->assertSame(14000, $row['outstanding']);
+        $this->assertSame('partial', $row['payment_status']);
+        $this->assertSame($bill->id, $row['payable_invoice_id']);
+        $this->assertSame((int) $anchor->ID, $row['payable_class_id']);
+        $this->assertSame($reportId, $row['receipt_report_id']);
+    }
+
     // ── Helpers ──────────────────────────────────────────────────────────
+
+    private function makeSharedCountPackage(int $studentId): CoursePackage
+    {
+        return CoursePackage::create([
+            'student_id' => $studentId, 'campus_id' => 1, 'name' => '共用方案 24 堂',
+            'billing_mode' => CoursePackage::BILLING_MODE_SESSION, 'total_sessions' => 24, 'remaining_sessions' => 12,
+            'used_sessions' => 12, 'rate' => 1000, 'rate_unit' => 'session', 'class_type' => 'one_on_one',
+            'paid' => false, 'stop' => false, 'enabled' => true,
+        ]);
+    }
+
+    private function makeBill(StudentClass $course, int $total, int $paid): Invoice
+    {
+        $bill = Invoice::create([
+            'StudentID' => $course->StudentID, 'StudentClassID' => $course->ID, 'IssueDate' => '2026-09-01',
+            'TotalAmount' => $total, 'PaidAmount' => $paid, 'Status' => $paid >= $total ? 'paid' : 'partial', 'Note' => '',
+        ]);
+        Payment::create(['InvoiceID' => $bill->id, 'Amount' => $paid, 'PaidAt' => '2026-09-02', 'Method' => 'cash', 'Note' => '']);
+
+        return $bill;
+    }
+
+    private function makeConfirmedReport(StudentClass $course, Invoice $bill, int $amount): int
+    {
+        return PaymentReport::create([
+            'StudentID' => $course->StudentID, 'StudentClassID' => $course->ID, 'InvoiceID' => $bill->id,
+            'reported_by_name' => 'p', 'payment_date' => '2026-09-02', 'payment_method' => 'cash', 'reported_amount' => $amount,
+            'status' => 'confirmed', 'confirmed_at' => now(), 'confirmed_by' => 1,
+            'report_token_hash' => hash('sha256', 'p4011-' . uniqid()), 'token_expires_at' => now()->addDay(),
+        ])->id;
+    }
 
     private function getAlerts(string $token)
     {
