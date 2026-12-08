@@ -572,6 +572,30 @@ class StudentClass extends Model
         });
     }
 
+    /** Days without a live lesson after which a count course stops holding its weekly slot at other campuses. */
+    public const IDLE_SEAT_RELEASE_DAYS = 30;
+
+    /**
+     * #5588 B3 (Founder 2026-12-08, option 1): a count course with lessons left but no live lesson in the last
+     * IDLE_SEAT_RELEASE_DAYS days (and started before then) no longer blocks its teacher's weekly slot at another
+     * campus; booking the student again schedules lessons, which hold the slot again. Same-campus seats are unchanged.
+     */
+    public static function applyNotIdleCountSeat($query, string $alias)
+    {
+        $cutoff = \Carbon\Carbon::today()->subDays(self::IDLE_SEAT_RELEASE_DAYS)->toDateString();
+
+        return $query->where(function ($q) use ($alias, $cutoff) {
+            $q->whereNull("$alias.ScheduleMode")
+                ->orWhere("$alias.ScheduleMode", '!=', 'count')
+                ->orWhereNull("$alias.StartDate")
+                ->orWhere("$alias.StartDate", '>=', $cutoff)
+                ->orWhereExists(fn ($live) => $live->select(DB::raw(1))->from('ClassSession as idle_cs')
+                    ->whereColumn('idle_cs.StudentClassID', "$alias.ID")
+                    ->where('idle_cs.SessionDate', '>=', $cutoff)
+                    ->whereNotIn('idle_cs.Status', \App\Support\SessionStatus::futureReservationExclusionStatuses()));
+        });
+    }
+
     /**
      * Scope a query to only include courses that are effectively paid.
      * Paid=1 OR belongs to a settled CoursePackage (paid=1).
