@@ -5,7 +5,7 @@ import { test, expect } from '@playwright/test';
 
 test.use({ viewport: { width: 390, height: 844 }, timezoneId: 'Asia/Taipei', serviceWorkers: 'block' });
 
-async function installCalendar(page, context, { today = '2026-11-09', lessonDate = today } = {}) {
+async function installCalendar(page, context, { today = '2026-11-09', lessonDate = today, legacyException = false, blockedDeleteId = null } = {}) {
   await page.clock.install({ time: new Date(today + 'T11:00:00Z') });
   await context.route(url => !['127.0.0.1', 'localhost'].includes(url.hostname), route => route.abort());
   const course = {
@@ -20,7 +20,13 @@ async function installCalendar(page, context, { today = '2026-11-09', lessonDate
   const otherSession = { ...session, id: 7002, student_class_id: 100, student_id: 2, teacher_id: 6, start_time: '17:00', end_time: '19:00' };
   const writes = [];
   const projections = [];
+  const deletions = [];
   let exceptions = [];
+  if (legacyException) {
+    const anchor = { id: 8002, student_course_id: 99, student_id: 1, teacher_id: 5,
+      schedule_date: lessonDate, start_time: '20:00', end_time: '22:00', status: 'rescheduled', type: 'normal' };
+    exceptions = [anchor, { ...anchor, id: 8003, start_time: '19:30', end_time: '21:30', status: 'scheduled' }];
+  }
   await page.route('**/api/v1/**', async route => {
     const request = route.request();
     const url = new URL(request.url());
@@ -37,6 +43,15 @@ async function installCalendar(page, context, { today = '2026-11-09', lessonDate
         schedule_date: session.session_date, start_time: session.start_time, end_time: session.end_time, status: 'scheduled' }];
       return json({ committed: true, session_id: 7001 });
     }
+    if (request.method() === 'DELETE' && url.pathname.startsWith('/api/v1/schedules/')) {
+      const id = Number(url.pathname.split('/').at(-1));
+      deletions.push(id);
+      if (id === blockedDeleteId) {
+        return route.fulfill({ status: 422, json: { message: '這筆排課已有核准評量，無法刪除。' } });
+      }
+      exceptions = exceptions.filter(row => row.id !== id);
+      return json({ message: 'Deleted' });
+    }
     if (!['GET', 'HEAD', 'OPTIONS'].includes(request.method())) {
       // Telemetry has no business effect in this local fixture.
       if (url.pathname === '/api/v1/adoption/events') return route.fulfill({ status: 204, body: '' });
@@ -48,7 +63,7 @@ async function installCalendar(page, context, { today = '2026-11-09', lessonDate
       expect(url.searchParams.get('branch_id')).toBe('1');
       const start = url.searchParams.get('start');
       const end = url.searchParams.get('end');
-      const rows = [session, otherSession].filter(row => row.session_date >= start && row.session_date <= end);
+      const rows = (legacyException ? [otherSession] : [session, otherSession]).filter(row => row.session_date >= start && row.session_date <= end);
       projections.push(rows.map(row => ({ ...row })));
       return json({ api_kind: 'projection', completeness: 'full', data: rows,
         by_class: Object.fromEntries([99, 100].map(id => [id, rows.filter(row => row.student_class_id === id)])) });
@@ -65,9 +80,9 @@ async function installCalendar(page, context, { today = '2026-11-09', lessonDate
   const card = page.locator('.course-block').filter({ hasText: 'Synthetic Move' });
   if (lessonDate === today) {
     await expect(card).toHaveCount(1);
-    await expect(card).toHaveAttribute('aria-label', /20:00/);
+    await expect(card).toHaveAttribute('aria-label', legacyException ? /19:30/ : /20:00/);
   }
-  return { card, writes, projections };
+  return { card, writes, projections, deletions };
 }
 
 test.describe('Calendar reschedule controls in portrait', () => {
@@ -118,6 +133,41 @@ async function reschedule(page, card, date, start) {
   await submit;
   await expect(page.locator('#cal-reschedule-date')).toHaveCount(0);
 }
+
+for (const failure of [
+  { title: '拒絕刪除調課時保留紀錄與對話框', id: 8003, width: 390, deletions: [8003], message: '這筆排課已有核准評量，無法刪除。', staysOpen: true },
+  { title: '原排課刪除失敗時說明部分結果', id: 8002, width: 402, deletions: [8003, 8002], message: '調課已刪除，原排課紀錄未能確認。這筆排課已有核准評量，無法刪除。', staysOpen: false },
+]) {
+  test(`6047: ${failure.title}`, async ({ page, context }) => {
+    await page.setViewportSize({ width: failure.width, height: failure.width === 390 ? 844 : 874 });
+    const { card, deletions } = await installCalendar(page, context, { legacyException: true, blockedDeleteId: failure.id });
+    await card.click();
+    const remove = page.getByRole('button', { name: '刪除此調課', exact: true });
+    const confirmation = page.waitForEvent('dialog');
+    const click = remove.click();
+    const confirm = await confirmation;
+    expect(confirm.type()).toBe('confirm');
+    const result = page.waitForEvent('dialog');
+    await confirm.accept();
+    const feedback = await result;
+    expect(feedback.type()).toBe('alert');
+    expect(feedback.message()).toBe(failure.message);
+    await feedback.accept();
+    await click;
+    expect(deletions).toEqual(failure.deletions);
+    if (failure.staysOpen) await expect(remove).toBeEnabled();
+    else await expect(remove).toBeHidden();
+  });
+}
+
+test('6047: 已排入堂次的調課使用單堂取消', async ({ page, context }) => {
+  const { card, deletions } = await installCalendar(page, context);
+  await reschedule(page, card, '2026-11-09', '19:30');
+  await card.click();
+  await expect(page.getByRole('button', { name: '刪除此調課', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /取消本堂/ })).toBeVisible();
+  expect(deletions).toHaveLength(0);
+});
 
 test('528: sequential earlier moves replace the old card after committed refresh', async ({ page, context }) => {
   const { card, writes, projections } = await installCalendar(page, context);

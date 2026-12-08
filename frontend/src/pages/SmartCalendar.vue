@@ -827,6 +827,7 @@ const editingCourseId = ref(null);
 /** 點擊的那一堂的實際日期（僅編輯單堂時有值），用於限定只能做請假/調課/加課 */
 const editingActionDate = ref('');
 const editingException = ref(null); // When editing a rescheduled/extra schedule, holds the exception object
+const deletingException = ref(false);
 const conflictWarning = ref('');
 const courseEvalRecords = ref([]);
 const evalRecordsStatus = ref('idle');
@@ -2531,33 +2532,46 @@ const submitModal = async () => {
 
 const deleteException = async () => {
   const exc = editingException.value;
-  if (!exc) return;
+  if (!exc || deletingException.value) return;
+  const originalId = exc.original_id;
+  if (!originalId || exc.class_session_id) {
+    alert('找不到這筆調課紀錄，請重新整理課表後再試。');
+    return;
+  }
   const label = exc.subject ? `${exc.student_name} ${getSubjectLabel(exc.subject)}` : '';
   if (!confirm(`確定刪除此調課/加課？${label}`)) return;
 
-  const originalId = exc.original_id;
-  if (originalId) {
-    await supabase.from('schedules').delete().eq('id', originalId);
-  }
-  const origSchedId = exc.original_schedule_id;
-  if (origSchedId) {
-    await supabase.from('schedules').delete().eq('id', origSchedId);
-  } else {
-    const paired = exceptions.value.find(ex =>
-      ex.status === 'rescheduled' &&
-      String(ex.student_course_id) === String(exc.student_course_id) &&
-      ex.id !== originalId &&
-      (!origSchedId || ex.id !== origSchedId)
-    );
-    if (paired) {
-      await supabase.from('schedules').delete().eq('id', paired.id);
+  const pairedId = exc.original_schedule_id || exceptions.value.find(ex =>
+    ex.status === 'rescheduled' &&
+    String(ex.student_course_id) === String(exc.student_course_id) &&
+    String(ex.id) !== String(originalId)
+  )?.id;
+  const ids = new Set([originalId, pairedId].filter(Boolean).map(String));
+  let destinationDeleted = false;
+  let deleteError = '';
+  deletingException.value = true;
+  try {
+    for (const id of ids) {
+      const { error } = await supabase.from('schedules').delete().eq('id', id);
+      if (error) throw new Error(error.message || '刪除失敗，請稍後再試。');
+      destinationDeleted = true;
     }
+  } catch (error) {
+    deleteError = error?.message || '無法確認刪除結果，請重新整理課表後再試。';
+  } finally {
+    deletingException.value = false;
   }
 
-  editingException.value = null;
-  showModal.value = false;
+  if (!destinationDeleted) {
+    alert(deleteError);
+    return;
+  }
+  if (editingException.value === exc) {
+    editingException.value = null;
+    showModal.value = false;
+  }
   await loadCourses();
-  alert('已刪除此調課');
+  alert(deleteError ? `調課已刪除，原排課紀錄未能確認。${deleteError}` : '已刪除此調課');
 };
 
 // ===== Cancel makeup class (取消補課) =====
@@ -2648,6 +2662,8 @@ const sessionEditSession = computed(() => {
     moveContract: moveContract.value,
     editingException: !!editingException.value,
     editingExceptionIsExtra: editingExceptionIsExtra.value,
+    canDeleteException: !!editingException.value?.original_id && !editingException.value.class_session_id,
+    deletingException: deletingException.value,
     evalRecords: courseEvalRecords.value,
     evalStatus: evalRecordsStatus.value,
     roomName,
