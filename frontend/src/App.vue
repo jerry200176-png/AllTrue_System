@@ -4921,6 +4921,19 @@ function formatBuildTime(rawIso) {
     padding: 5px 8px 5px 5px;
   }
 
+  .account-menu-panel {
+    max-width: calc(100vw - 20px);
+    /* Leave space for a two-row header and the fixed mobile navigation. */
+    max-height: max(44px, min(70dvh, calc(100dvh - 128px - 56px - env(safe-area-inset-bottom, 0px))));
+    overflow-y: auto;
+  }
+
+  .account-menu-btn,
+  .account-menu-tools .theme-btn,
+  .account-menu-shortcuts summary {
+    min-height: 44px;
+  }
+
   .account-name {
     max-width: 102px;
   }
