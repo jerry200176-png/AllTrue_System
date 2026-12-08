@@ -1072,8 +1072,18 @@ const PAGES = [
     },
     setup: async (page) => {
       await page.getByRole('button', { name: '列印課表' }).click();
-      await expect(page.getByRole('dialog', { name: '列印課表' })).toBeVisible();
+      const dialog = page.getByRole('dialog', { name: '列印課表' });
+      await expect(dialog).toBeVisible();
       await waitForDialogMotion(page);
+      await dialog.getByLabel('範圍').selectOption('month');
+      await expect(dialog.getByRole('heading', { name: '月總覽' })).toBeVisible();
+      const preview = dialog.getByRole('region', { name: '課表預覽' });
+      await preview.focus();
+      await expect(preview).toBeFocused();
+      if (await preview.evaluate(el => el.scrollWidth > el.clientWidth)) {
+        await preview.press('ArrowRight');
+        await expect.poll(() => preview.evaluate(el => el.scrollLeft)).toBeGreaterThan(0);
+      }
     },
     extra: {
       run: () => {
