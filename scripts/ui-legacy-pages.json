@@ -30,7 +30,6 @@
   "src/components/tuition/LegacyPaidFlagActions.vue",
   "src/components/tuition/MonthlyDraftsPanel.vue",
   "src/components/tuition/PaymentAllocation.vue",
-  "src/components/tuition/RefundDialog.vue",
   "src/pages/AdmissionInquiriesPage.vue",
   "src/pages/BranchManagementPage.vue",
   "src/pages/ChatPage.vue",
