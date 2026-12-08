@@ -906,9 +906,9 @@ import directorMissionSceneUrl from './assets/onboarding/director-daily-control-
 
 // Pages — lazy-loaded per route for code splitting (reduces initial bundle size)
 import Login from './pages/Login.vue';
-import ParentPortal from './pages/ParentPortal.vue';
 
 const asyncPage = (loader) => defineAsyncPage(trackLoader(loader));
+const ParentPortal = asyncPage(() => import('./pages/ParentPortal.vue'));
 const AdmissionInquiriesPage = asyncPage(() => import('./pages/AdmissionInquiriesPage.vue'));
 const TrueFitApp = asyncPage(() => import('./pages/TrueFitApp.vue'));
 const StudentsList          = asyncPage(() => import('./pages/StudentsList.vue'));
