@@ -35,9 +35,9 @@ const checks = computed(() => {
   for (const r of evaluations.values()) {
     const prev = CHECK_LABEL[r.check_result] && r.check_of_record_id ? evaluations.get(r.check_of_record_id) : null;
     const text = String(prev?.next_check || '').trim();
-    if (text) out.push({ id: r.id, course: r.course_id, subject: r.subject, date: r.date, result: r.check_result, text, remedy: String(prev.remedy || '').trim() });
+    if (text) out.push({ id: r.id, course: r.course_id, subject: r.subject, date: r.date, start: String(r.start_time || ''), result: r.check_result, text, remedy: String(prev.remedy || '').trim() });
   }
-  return out.filter(c => !subject.value || c.subject === subject.value).sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id);
+  return out.filter(c => !subject.value || c.subject === subject.value).sort((a, b) => b.date.localeCompare(a.date) || b.start.localeCompare(a.start) || b.id - a.id); // same day: later lesson wins
 });
 const latestChecks = computed(() => {
   const seen = new Set();

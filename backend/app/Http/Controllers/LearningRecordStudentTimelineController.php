@@ -79,7 +79,7 @@ class LearningRecordStudentTimelineController extends Controller
                 'approval_status' => $r->Status, 'attendance' => $statusLabel($signIns[$r->ClassSessionID] ?? null),
                 // TrueFit V1 (#4970): staff-only learning loop; the profile pairs check_result with the record check_of_record_id names.
                 'course_id' => (int) $r->StudentClassID, 'stuck_points' => $r->StuckPoints, 'remedy' => $r->Remedy,
-                'next_check' => $r->NextCheck, 'check_result' => $r->CheckResult,
+                'next_check' => $r->NextCheck, 'check_result' => $r->CheckResult, 'start_time' => $r->StartTime ? substr((string) $r->StartTime, 0, 5) : null,
                 'check_of_record_id' => $r->CheckOfRecordID ? (int) $r->CheckOfRecordID : null,
             ];
         }

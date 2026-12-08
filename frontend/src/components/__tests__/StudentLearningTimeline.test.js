@@ -115,4 +115,14 @@ describe('student learning profile (#4970 step3a)', () => {
     const text = w.get('[data-testid="mastery"]').text();
     expect(text).toContain('10/15 · 正班老師的驗收'); expect(text).toContain('畫數線（正班老師的驗收）'); expect(text).not.toContain('代課那堂的驗收');
   });
+  it('on one day the later lesson decides, whatever the record ids (#6094)', async () => {
+    authedFetch.mockImplementation(async url => response(url.endsWith('/exam-periods') ? { data: [] } : url.includes('/learning-plans') ? { data: [] } : { items: [
+      { type: 'evaluation', id: 90, course_id: 7, date: '2026-10-15', start_time: '09:00', subject: '數學', check_result: 'not_yet', check_of_record_id: 80 },
+      { type: 'evaluation', id: 85, course_id: 7, date: '2026-10-15', start_time: '18:00', subject: '數學', check_result: 'independent', check_of_record_id: 80 },
+      { type: 'evaluation', id: 80, course_id: 7, date: '2026-10-08', subject: '數學', next_check: '通分' },
+    ] }));
+    const w = profile(); await flushPromises();
+    const text = w.get('[data-testid="mastery"]').text();
+    expect(text).toContain('10/15 · 通分'); expect(text).not.toContain('通分（還不會）');
+  });
 });
