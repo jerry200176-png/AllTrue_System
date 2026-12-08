@@ -67,19 +67,16 @@ class LearningRecordStudentTimelineController extends Controller
         $signIns = DB::table('StudentSingIn')->whereIn('id', $latestSignIns)->pluck('Status', 'ClassSessionID');
         $statusLabel = fn ($code) => $code === null ? null : AttendanceStatus::label((string) $code);
 
-        // #6094: a result counts only while the lesson it graded is a live, non-cancelled record this reader may see;
-        // otherwise its link and copied notes are withheld (the copies stay stored for history).
-        $sourceQuery = LearningRecord::active()->whereIn('StudentClassID', $courseIds)
-            ->whereIn('id', $records->pluck('CheckOfRecordID')->filter()->unique()->values()->all())
-            ->excludeCancelledClassSessionForTeacherList();
-        if ($teacherId !== null) {
-            LearningRecordController::applyTeacherScopedLearningRecordConstraint($sourceQuery, $teacherId);
-        }
-        $validSources = array_flip($sourceQuery->pluck('id')->map(fn ($id) => (int) $id)->all());
+        // #6094: a result counts only while the record it graded is live, not on a cancelled lesson, in the same course
+        // and earlier (the save rules, re-checked on read); otherwise its link and copied notes are withheld.
+        $sources = LearningRecord::active()->whereIn('id', $records->pluck('CheckOfRecordID')->filter()->unique()->values()->all())
+            ->excludeCancelledClassSessionForTeacherList()->get(['id', 'StudentClassID', 'SessionDate', 'StartTime'])->keyBy('id');
+        $when = fn ($rec) => substr((string) $rec->SessionDate, 0, 10) . ' ' . substr((string) $rec->StartTime, 0, 5);
 
         $items = [];
         foreach ($records as $r) {
-            $graded = $r->CheckOfRecordID && isset($validSources[(int) $r->CheckOfRecordID]);
+            $src = $r->CheckOfRecordID ? $sources->get((int) $r->CheckOfRecordID) : null;
+            $graded = $src && (int) $src->StudentClassID === (int) $r->StudentClassID && $when($src) < $when($r);
             $subjectId = $courseSubject[$r->StudentClassID] ?? null;
             $items[] = [
                 'type' => 'evaluation', 'id' => $r->id, 'date' => substr((string) $r->SessionDate, 0, 10),

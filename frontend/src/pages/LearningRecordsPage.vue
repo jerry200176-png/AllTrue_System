@@ -2673,9 +2673,16 @@ const onCheckResultPicked = (value) => {
   form.CheckOfRecordID = previousCheck.value?.id ?? null;
   form.CheckText = previousCheck.value?.next_check || '';
   if (value === 'not_yet' && !String(form.NextCheck || '').trim() && previousCheck.value?.next_check) {
-    form.NextCheck = previousCheck.value.next_check;
+    form.NextCheck = carriedNextCheck = previousCheck.value.next_check;
   }
 };
+// A check copied by 還不會 belongs to that lesson: another lesson drops it, unless the teacher has edited it since.
+let carriedNextCheck = '';
+watch(() => [previousSummaryContext.value.studentClassId, previousSummaryContext.value.sessionDate], ([sid], [oldSid]) => {
+  if (!sid || !oldSid) return; // opening or closing the editor is not a lesson change
+  if (carriedNextCheck && form.NextCheck === carriedNextCheck) form.NextCheck = '';
+  carriedNextCheck = '';
+});
 const clearCheckResult = () => { form.CheckResult = ''; form.CheckOfRecordID = null; form.CheckText = ''; };
 // A restored draft or saved record whose result graded another check than the one now shown: clear it to grade again.
 // A result stays only while the card shows the same check (record and text) it graded; a saved record learns its text here.
@@ -3045,6 +3052,7 @@ const resetPreviousSummaryState = () => {
   previousSummaryError.value = '';
   previousSummaryLoading.value = false;
   previousSummaryContext.value = { studentClassId: 0, sessionDate: '', excludeId: 0, startTime: '' };
+  carriedNextCheck = '';
 };
 
 const loadLatestApprovedSummary = async ({ studentClassId = 0, sessionDate = '', excludeId = 0 } = {}) => {
@@ -4348,7 +4356,7 @@ const submitForm = async () => {
     return;
   }
   if (submitInFlight.value || isRollingBack(_activeRecordRef.value)) return;
-  // #6094: a picked result needs its check confirmed; while that read is pending or failed, keep the form and draft.
+  // PR 6094: a picked result needs its check confirmed; while that read is pending or failed, keep the form and draft.
   if (form.CheckResult && !previousCheck.value?.next_check && (previousSummaryLoading.value || previousSummaryError.value)) {
     submitError.value = '上一堂的驗收還沒載入，驗收結果無法確認。內容已保留，請稍候再送出或重新開啟評量表。';
     return;
@@ -4357,7 +4365,7 @@ const submitForm = async () => {
   submitError.value = '';
   const submissionSnapshot = JSON.parse(JSON.stringify(form));
   if (!submissionSnapshot.ClassSessionID) submissionSnapshot.ClassSessionID = 0;
-  // #6094: the result grades the check the card showed; the server checks that record. No card: leave any saved result as is.
+  // PR 6094: the result grades the check the card showed; the server checks that record. No card: leave any saved result as is.
   // Built apart from submissionSnapshot, which must stay equal to `form` for the unsaved-changes check below.
   const payload = { ...submissionSnapshot };
   if (previousCheck.value?.next_check) Object.assign(payload, { check_of_record_id: previousCheck.value.id, check_text: form.CheckText || previousCheck.value.next_check });

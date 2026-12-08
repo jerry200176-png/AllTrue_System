@@ -285,14 +285,8 @@ class LearningRecordController extends Controller
             'ReviewNote' => null,
             'SessionDeducted' => false,
         ]);
-        // #6094: the learning loop is rewritten only by a caller inside the student's campus and, for a teacher, by the
-        // lesson's own instructor; otherwise it is kept as it was.
-        $isTeacher = request()->attributes->get('auth_role') === 'teacher';
-        if ($this->callerHasCampus(request(), (int) (Student::whereKey((int) $studentClass->StudentID)->value('CampusID') ?? 0))
-            && (!$isTeacher || $lrTeacherId === (int) request()->attributes->get('auth_teacher_id', 0))) {
-            $voided->fill(collect([...LearningRecord::LOOP_FIELDS, ...LearningRecord::CHECK_LINK_FIELDS])
-                ->mapWithKeys(fn ($f) => [$f => $data[$f] ?? null])->all());
-        }
+        $voided->fill(collect([...LearningRecord::LOOP_FIELDS, ...LearningRecord::CHECK_LINK_FIELDS])
+            ->mapWithKeys(fn ($f) => [$f => $data[$f] ?? null])->all());
         $voided->save();
 
         return $voided;
@@ -586,40 +580,28 @@ class LearningRecordController extends Controller
     }
 
     /**
-     * Non-voided records of one course the caller may read: a teacher sees what the learning-record list shows them,
-     * and everyone but super_admin only their current campuses (an empty list grants none). Null when a teacher account
-     * is not linked.
+     * Non-voided records of one course, in the scope 上一堂摘要 has always used: a teacher sees what the learning-record
+     * list shows them, other staff their campuses. Null when a teacher account is not linked.
      *
      * @return Builder<LearningRecord>|null
      */
     private function courseRecordsVisibleTo(Request $request, int $studentClassId): ?Builder
     {
         $role = $request->attributes->get('auth_role');
-        $campusIds = $role === 'super_admin' ? [] : $request->attributes->get('auth_campus_ids', []);
+        $campusIds = $role === 'super_admin' ? [] : (array) $request->attributes->get('auth_campus_ids', []);
         $query = LearningRecord::active()->where('StudentClassID', $studentClassId);
         if ($role === 'teacher') {
-            $teacherId = (int) ($request->attributes->get('auth_teacher_id') ?? 0);
+            $teacherId = (int) $request->attributes->get('auth_teacher_id', 0);
             if ($teacherId <= 0) {
                 return null;
             }
             $this->applyTeacherScopedLearningRecordConstraint($query, $teacherId);
             $query->excludeCancelledClassSessionForTeacherList();
-        }
-        // #6094: teacher ownership alone must not outlive the teacher's campus access.
-        if ($role !== 'super_admin') {
-            $query->whereHas('studentClass.student', function ($q) use ($campusIds) {
-                $q->whereIn('CampusID', array_map('intval', (array) $campusIds));
-            });
+        } elseif ($role !== 'super_admin' && !empty($campusIds)) {
+            $query->whereHas('studentClass.student', fn ($q) => $q->whereIn('CampusID', $campusIds));
         }
 
         return $query;
-    }
-
-    /** #6094: learning-loop fields are read and written only inside the caller's current campuses (super_admin: all). */
-    private function callerHasCampus(Request $request, int $campusId): bool
-    {
-        return $request->attributes->get('auth_role') === 'super_admin'
-            || in_array($campusId, array_map('intval', (array) $request->attributes->get('auth_campus_ids', [])), true);
     }
 
     /**
@@ -638,6 +620,12 @@ class LearningRecordController extends Controller
             return ['CheckResult' => null, 'CheckOfRecordID' => null, 'CheckedText' => null, 'CheckedRemedy' => null];
         }
         $targetId = (int) ($data['check_of_record_id'] ?? 0);
+        $sent = trim((string) ($data['check_text'] ?? ''));
+        $samePair = $self !== null && (int) ($self->CheckOfRecordID ?? 0) === $targetId && trim((string) $self->CheckedText) !== '';
+        // An unchanged saved grade stays as it is, even if a lesson was moved since (an unrelated edit must not 422).
+        if ($samePair && $self->CheckResult === $result && ($sent === '' || $sent === trim((string) $self->CheckedText))) {
+            return ['CheckResult' => (string) $result, 'CheckOfRecordID' => $targetId, 'CheckedText' => $self->CheckedText, 'CheckedRemedy' => $self->CheckedRemedy];
+        }
         $date = $this->normalizeDateValue($sessionDate);
         $time = substr((string) ($this->normalizeTimeValue($startTime) ?? ''), 0, 5);
         $query = $targetId > 0 && $date !== null ? $this->courseRecordsVisibleTo($request, $studentClassId) : null;
@@ -647,7 +635,6 @@ class LearningRecordController extends Controller
                 ->orWhere(fn ($same) => $same->whereDate('SessionDate', '=', $date)
                     ->whereRaw("SUBSTRING(COALESCE(StartTime, ''), 1, 5) < ?", [$time])))
             ->first();
-        $samePair = $self !== null && (int) ($self->CheckOfRecordID ?? 0) === $targetId && trim((string) $self->CheckedText) !== '';
         $text = $samePair ? (string) $self->CheckedText : trim((string) ($target->NextCheck ?? ''));
         if ($target === null || $text === '') {
             throw \Illuminate\Validation\ValidationException::withMessages([
@@ -656,7 +643,6 @@ class LearningRecordController extends Controller
         }
         // The teacher graded the text the form showed (check_text); if what would be saved differs, grade again.
         // A re-save of the same pair may omit it; when sent it must match the saved copy too (two editors racing).
-        $sent = trim((string) ($data['check_text'] ?? ''));
         if ((!$samePair || $sent !== '') && $sent !== $text) {
             throw \Illuminate\Validation\ValidationException::withMessages([
                 'check_text' => ['上一堂的驗收內容剛被修改，請重新開啟評量表再選一次。'],
@@ -678,73 +664,42 @@ class LearningRecordController extends Controller
             'start_time' => ['nullable', 'string', 'regex:/^\d{1,2}:\d{2}/'],
         ]);
 
-        if ($this->courseRecordsVisibleTo($request, (int) $data['student_class_id']) === null) {
+        $base = $this->courseRecordsVisibleTo($request, (int) $data['student_class_id']);
+        if ($base === null) {
             return response()->json(['message' => 'Teacher not linked'], 403);
         }
-        // Same scope for both reads below: teacher-visible records, or the caller's campuses.
-        $scoped = function () use ($request, $data): Builder {
-            /** @var Builder<LearningRecord> $query checked non-null above */
-            $query = $this->courseRecordsVisibleTo($request, (int) $data['student_class_id']);
-            if (!empty($data['exclude_id'])) {
-                $query->where('id', '!=', (int) $data['exclude_id']);
-            }
-
-            return $query;
-        };
-
-        // The approved summary keeps its pre-#6094 scope (gate note): a teacher on a partner teaching campus still
-        // sees it. Only the learning-loop reads below use the stricter campus scope of courseRecordsVisibleTo().
-        $role = $request->attributes->get('auth_role');
-        $campusIds = $role === 'super_admin' ? [] : (array) $request->attributes->get('auth_campus_ids', []);
-        $query = LearningRecord::active()->where('StudentClassID', (int) $data['student_class_id'])->where('Status', 'approved');
         if (!empty($data['exclude_id'])) {
-            $query->where('id', '!=', (int) $data['exclude_id']);
+            $base->where('id', '!=', (int) $data['exclude_id']);
         }
-        if ($role === 'teacher') {
-            $this->applyTeacherScopedLearningRecordConstraint($query, (int) $request->attributes->get('auth_teacher_id'));
-            $query->excludeCancelledClassSessionForTeacherList();
-        } elseif ($role !== 'super_admin' && !empty($campusIds)) {
-            $query->whereHas('studentClass.student', fn ($q) => $q->whereIn('CampusID', $campusIds));
-        }
+        $query = (clone $base)->where('Status', 'approved');
         if (!empty($data['session_date'])) {
             $query->whereDate('SessionDate', '<=', $data['session_date']);
         }
 
-        // TrueFit V1 (#4970): the previous lesson of this course (any status, not voided) and the check it set.
-        // StudentClass is per student, so the same StudentClassID is the same student.
-        // ponytail: strictly earlier date; two lessons of one course on the same day do not chain.
-        // #6094: a record that already graded a check keeps showing that check (it may not be the nearest lesson).
+        // TrueFit V1 (#4970): the previous lesson of this course (any status, not on a cancelled lesson) and the check
+        // it set: an earlier date, or the same day with an earlier start time (the save check's rule).
+        $earlier = (clone $base)->excludeCancelledClassSessionForTeacherList();
+        if (!empty($data['session_date'])) {
+            $date = $data['session_date'];
+            $start = !empty($data['start_time']) ? substr((string) $this->normalizeTimeValue($data['start_time']), 0, 5) : '';
+            $earlier->where(fn ($q) => $q->whereDate('SessionDate', '<', $date)
+                ->when($start !== '', fn ($w) => $w->orWhere(fn ($same) => $same->whereDate('SessionDate', '=', $date)
+                    ->whereRaw("SUBSTRING(COALESCE(StartTime, ''), 1, 5) < ?", [$start]))));
+        }
+        // #6094: a record that already graded a check keeps showing it (with the text it graded) while that record
+        // still qualifies; otherwise the nearest previous check is offered and the editor asks for a new grade.
         /** @var LearningRecord|null $editing */
         $editing = !empty($data['exclude_id']) ? $this->courseRecordsVisibleTo($request, (int) $data['student_class_id'])
             ?->whereKey((int) $data['exclude_id'])->first(['id', 'CheckOfRecordID', 'CheckedText']) : null;
         $linkedId = (int) ($editing->CheckOfRecordID ?? 0);
-        $linkedText = trim((string) ($editing->CheckedText ?? ''));
-        // A link whose source was voided or its lesson cancelled no longer holds: offer the current previous check
-        // instead (the editor then asks for a new grade). A live source the caller cannot see stays hidden.
-        if ($linkedId > 0 && !LearningRecord::active()->whereKey($linkedId)->excludeCancelledClassSessionForTeacherList()->exists()) {
-            $linkedId = 0;
-        }
-        // A cancelled lesson sets no check (ClassSession.Status is authoritative).
-        /** @var Builder<LearningRecord> $previousQuery */
-        $previousQuery = $scoped();
-        $previousQuery->excludeCancelledClassSessionForTeacherList();
-        if ($linkedId > 0) {
-            $previousQuery->whereKey($linkedId);
-        } elseif (!empty($data['session_date'])) {
-            // Same rule as the save check: an earlier date, or the same day with an earlier start time.
-            $date = $data['session_date'];
-            $start = !empty($data['start_time']) ? substr((string) $this->normalizeTimeValue($data['start_time']), 0, 5) : '';
-            $previousQuery->where(fn ($q) => $q->whereDate('SessionDate', '<', $date)
-                ->when($start !== '', fn ($w) => $w->orWhere(fn ($same) => $same->whereDate('SessionDate', '=', $date)
-                    ->whereRaw("SUBSTRING(COALESCE(StartTime, ''), 1, 5) < ?", [$start]))));
-        }
+        $latest = fn ($q) => $q->orderBy('SessionDate', 'desc')->orderBy('StartTime', 'desc')->orderBy('id', 'desc')->first();
         /** @var LearningRecord|null $previous */
-        $previous = $previousQuery->orderBy('SessionDate', 'desc')->orderBy('StartTime', 'desc')->orderBy('id', 'desc')->first();
+        $previous = ($linkedId > 0 ? (clone $earlier)->whereKey($linkedId)->first() : null) ?? $latest($earlier);
+        $linkedText = $previous && (int) $previous->id === $linkedId ? trim((string) ($editing->CheckedText ?? '')) : '';
         $previousCheck = $previous ? [
             'id' => (int) $previous->id,
             'session_date' => $previous->SessionDate ? Carbon::parse($previous->SessionDate)->toDateString() : null,
-            // The graded record shows what it graded, even if that lesson's NextCheck was edited since.
-            'next_check' => $linkedId > 0 && $linkedText !== '' ? $linkedText : (string) ($previous->NextCheck ?? ''),
+            'next_check' => $linkedText !== '' ? $linkedText : (string) ($previous->NextCheck ?? ''),
         ] : null;
 
         /** @var LearningRecord|null $record */
@@ -1191,10 +1146,6 @@ class LearningRecordController extends Controller
             : [];
 
         $collection->transform(function ($record) use ($subjectMap, $teacherNameMap, $sessionNumbers, $feedbacks, $teacherComments, $authorNameMap, $effTidByRecordId, $repliesByFeedback, $replyAuthorNames) {
-            // #6094: a teacher may still list an old campus's lesson they own, but not its learning-loop notes.
-            if (!$this->callerHasCampus(request(), (int) ($record->studentClass->student->CampusID ?? 0))) {
-                $record->makeHidden(LearningRecord::LOOP_FIELDS);
-            }
             $record->student_name = $record->studentClass->student->name ?? '—';
             $record->student_id = $record->studentClass->student->id ?? null;
             $subjectId = $record->studentClass->SubjectID ?? null;
@@ -1327,12 +1278,6 @@ class LearningRecordController extends Controller
                 }
             }
 
-            $studentCampus = (int) (Student::whereKey($studentId)->value('CampusID') ?? 0);
-            $writesLoop = collect([...LearningRecord::LOOP_FIELDS, 'check_of_record_id'])->contains(fn ($f) => trim((string) ($data[$f] ?? '')) !== '');
-            if ($writesLoop && !$this->callerHasCampus(request(), $studentCampus)) {
-                return response()->json(['message' => 'Forbidden'], 403); // #6094: teacher ownership does not outlive campus access
-            }
-
             $classSessionId = !empty($data['ClassSessionID']) ? (int) $data['ClassSessionID'] : 0;
             if ($classSessionId > 0) {
                 $classSession = ClassSession::find($classSessionId);
@@ -1351,7 +1296,7 @@ class LearningRecordController extends Controller
             }
 
             if ($role === 'teacher') {
-                $authTid = (int) request()->attributes->get('auth_teacher_id', 0);
+                $authTid = (int) (request()->attributes->get('auth_teacher_id') ?? 0);
                 if (!$authTid || !$this->teacherAllowedToCreateLearningRecord($studentClass, $classSession, $authTid, (int) $data['TeacherID'])) {
                     return response()->json(['message' => 'Forbidden'], 403);
                 }
@@ -1430,10 +1375,6 @@ class LearningRecordController extends Controller
             );
             if ($lrTeacherId <= 0) {
                 $lrTeacherId = (int) ($data['TeacherID'] ?? 0);
-            }
-            // #6094: only the lesson's own instructor writes its learning loop (abort rolls back a just-created session).
-            if ($writesLoop && $role === 'teacher' && $lrTeacherId !== (int) request()->attributes->get('auth_teacher_id', 0)) {
-                abort(403, 'Forbidden');
             }
 
             try {

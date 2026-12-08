@@ -111,13 +111,6 @@ class LearningRecordLearningLoopTest extends TestCase
             ->assertOk()->assertJsonPath('previous_check.id', (int) $own->id);
         $items = $this->withAuth($director)->getJson("/api/v1/students/{$student->id}/learning-timeline")->assertOk()->json('items');
         $this->assertSame((int) $own->id, collect($items)->firstWhere('id', $editing->id)['check_of_record_id']);
-
-        // The director re-grades against the substitute lesson: the regular teacher may not read that lesson's copied notes.
-        $this->withAuth($director)->putJson("/api/v1/learning-records/{$editing->id}", ['Progress' => 'p', 'CheckResult' => 'hinted', 'check_of_record_id' => $subbed->id, 'check_text' => '代課的驗收'])->assertOk();
-        $mine = collect($this->withAuth($teacherToken)->getJson("/api/v1/students/{$student->id}/learning-timeline")->assertOk()->json('items'))->firstWhere('id', $editing->id);
-        $this->assertNull($mine['check_of_record_id']);
-        $this->assertNull($mine['checked_text']);
-        $this->assertNull($mine['checked_remedy']);
     }
 
     public function test_invalid_check_result_is_rejected(): void
@@ -153,7 +146,7 @@ class LearningRecordLearningLoopTest extends TestCase
         $res->assertJsonPath('summary.id', (int) $older->id);
     }
 
-    public function test_teacher_without_the_students_campus_reads_no_previous_check_but_keeps_the_summary(): void
+    public function test_a_partner_campus_teacher_reads_the_previous_check_like_the_summary(): void
     {
         [$campus, , , $student] = $this->setUpCourse();
         $otherCampus = (int) CampusFactory::new()->create()->id;
@@ -161,28 +154,9 @@ class LearningRecordLearningLoopTest extends TestCase
         $course = $this->course($student, $moved['user'], $campus);
         $prior = $this->record($course, $moved['user'], '2026-10-01', ['NextCheck' => '移項三題']);
 
-        // The loop note stays inside the student's campus; the pre-#6094 上一堂摘要 still shows (gate note on #6094).
+        // Loop notes follow the body fields' read rules (the pre-#6094 上一堂摘要 scope).
         $this->withAuth($moved['token'])->getJson("/api/v1/learning-records/latest-approved-summary?student_class_id={$course->ID}&session_date=2026-10-15")
-            ->assertOk()->assertJsonPath('previous_check', null)->assertJsonPath('summary.id', $prior->id);
-    }
-
-    public function test_teacher_without_the_students_campus_neither_lists_nor_writes_loop_notes(): void
-    {
-        [$campus, , , $student] = $this->setUpCourse();
-        $moved = $this->staff('T', (int) CampusFactory::new()->create()->id);
-        $course = $this->course($student, $moved['user'], $campus);
-        $listed = $this->record($course, $moved['user'], '2026-10-01', ['Progress' => 'p', 'StuckPoints' => '私下筆記', 'NextCheck' => '移項三題']);
-
-        $row = collect($this->withAuth($moved['token'])->getJson('/api/v1/learning-records')->assertOk()->json('data'))->firstWhere('id', $listed->id);
-        $this->assertNotNull($row, 'the owned lesson is still listed');
-        $this->assertArrayNotHasKey('StuckPoints', $row);
-        $this->assertArrayNotHasKey('NextCheck', $row);
-
-        $session = ClassSession::create(['StudentClassID' => $course->ID, 'SessionDate' => '2026-10-08', 'StartTime' => '16:00', 'EndTime' => '17:00', 'Status' => 'completed', 'Note' => '']);
-        $this->withAuth($moved['token'])->postJson('/api/v1/learning-records', [
-            'StudentID' => $student->id, 'TeacherID' => $moved['user']->id, 'ClassSessionID' => $session->id, 'Progress' => 'p', 'StuckPoints' => '寫不進去',
-        ])->assertForbidden();
-        $this->assertFalse(LearningRecord::where('ClassSessionID', $session->id)->exists());
+            ->assertOk()->assertJsonPath('previous_check.id', $prior->id)->assertJsonPath('summary.id', $prior->id);
     }
 
     public function test_the_editor_offers_an_earlier_same_day_lesson(): void
@@ -216,35 +190,20 @@ class LearningRecordLearningLoopTest extends TestCase
             ->assertOk()->assertJsonPath('previous_check.id', (int) $older->id)->assertJsonPath('previous_check.next_check', '更早的驗收');
     }
 
-    public function test_a_teacher_not_teaching_the_lesson_cannot_create_its_loop_notes(): void
+    public function test_an_unchanged_grade_survives_moving_its_lesson_but_stops_counting(): void
     {
-        [$campus, , $teacher, $student, $course] = $this->setUpCourse();
-        $other = $this->staff('T', $campus);
-        $session = ClassSession::create(['StudentClassID' => $course->ID, 'SessionDate' => '2026-10-08', 'StartTime' => '16:00', 'EndTime' => '17:00', 'Status' => 'completed', 'Note' => '']);
-        $this->withAuth($other['token'])->postJson('/api/v1/learning-records', [
-            'StudentID' => $student->id, 'TeacherID' => $other['user']->id, 'ClassSessionID' => $session->id, 'Progress' => 'p', 'NextCheck' => '不是我的課',
-        ])->assertForbidden();
-        $this->assertFalse(LearningRecord::where('ClassSessionID', $session->id)->exists());
-    }
-
-    public function test_a_teacher_outside_the_campus_does_not_wipe_loop_notes_when_a_voided_record_comes_back(): void
-    {
-        [, , $teacher, $student, $course] = $this->setUpCourse();
-        $session = ClassSession::create(['StudentClassID' => $course->ID, 'SessionDate' => '2026-10-08', 'StartTime' => '16:00', 'EndTime' => '17:00', 'Status' => 'attended', 'Note' => 'leave']);
-        $voided = LearningRecord::create([
-            'StudentClassID' => $course->ID, 'ClassSessionID' => $session->id, 'TeacherID' => $teacher->id, 'Content' => '舊', 'Status' => 'pending',
-            'SessionDate' => '2026-10-08', 'StartTime' => '16:00', 'EndTime' => '17:00', 'VoidedAt' => now()->subDay(), 'VoidReason' => '一般請假',
-            'StuckPoints' => '移項變號', 'NextCheck' => '保留的驗收', 'CheckResult' => 'hinted',
-        ]);
-        UserCampus::where('UserID', $teacher->id)->delete();
-
-        $this->withAuth($this->tokenFor($teacher))->postJson('/api/v1/learning-records', [
-            'StudentID' => $student->id, 'TeacherID' => $teacher->id, 'ClassSessionID' => $session->id, 'Progress' => 'p',
-        ]);
-        $voided->refresh();
-        $this->assertSame('保留的驗收', $voided->NextCheck);
-        $this->assertSame('移項變號', $voided->StuckPoints);
-        $this->assertSame('hinted', $voided->CheckResult);
+        [, $director, $teacher, $student, $course] = $this->setUpCourse();
+        $source = $this->record($course, $teacher, '2026-10-01', ['NextCheck' => '移項三題']);
+        $grading = $this->record($course, $teacher, '2026-10-08', ['Progress' => 'p']);
+        $this->withAuth($director)->putJson("/api/v1/learning-records/{$grading->id}", ['Progress' => 'p', 'CheckResult' => 'hinted', 'check_of_record_id' => $source->id, 'check_text' => '移項三題'])->assertOk();
+        // The graded lesson is corrected to a later date: an unrelated edit keeps the saved pair instead of failing.
+        LearningRecord::whereKey($source->id)->update(['SessionDate' => '2026-10-15']);
+        $this->withAuth($director)->putJson("/api/v1/learning-records/{$grading->id}", ['Progress' => '改進度', 'CheckResult' => 'hinted', 'check_of_record_id' => $source->id, 'check_text' => '移項三題'])->assertOk();
+        $this->assertSame('改進度', LearningRecord::findOrFail($grading->id)->Progress);
+        // The profile re-checks the save rules on read: a source that is no longer earlier does not count.
+        $item = collect($this->withAuth($director)->getJson("/api/v1/students/{$student->id}/learning-timeline")->assertOk()->json('items'))->firstWhere('id', $grading->id);
+        $this->assertNull($item['check_of_record_id']);
+        $this->assertNull($item['checked_text']);
     }
 
     public function test_a_cancelled_lesson_sets_no_check(): void
