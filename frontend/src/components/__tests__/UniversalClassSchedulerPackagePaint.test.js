@@ -68,18 +68,19 @@ describe('UniversalClassScheduler multi-subject package paint & AB quick draft (
     vm.pkgForm.subjects[1].start_time = '17:00';
     await nextTick();
 
-    // Quick-fill 8 alternating AB-week lessons starting in 2 days.
+    // Repeated alternating quick-fill (4 + 4 from same start date) must preserve AB sequence with zero overlapping weeks.
     vm.pkgQuickFill.start_date = futureYmd(2);
     vm.pkgQuickFill.pattern = 'alternating';
-    vm.pkgQuickFill.count = 8;
+    vm.pkgQuickFill.count = 4;
     await wrapper.get('[data-testid="pkg-quick-fill-btn"]').trigger('click');
     await nextTick();
+    expect(vm.pkgForm.subjects[0].planned_dates).toEqual([futureYmd(2), futureYmd(16)]);
+    expect(vm.pkgForm.subjects[1].planned_dates).toEqual([futureYmd(9), futureYmd(23)]);
 
-    expect(vm.pkgForm.subjects[0].planned_dates).toHaveLength(4);
-    expect(vm.pkgForm.subjects[1].planned_dates).toHaveLength(4);
-    expect(vm.pkgForm.subjects[0].planned_dates[0]).toBe(futureYmd(2));
-    expect(vm.pkgForm.subjects[1].planned_dates[0]).toBe(futureYmd(9));
-    expect(vm.pkgForm.subjects[0].planned_dates[1]).toBe(futureYmd(16));
+    await wrapper.get('[data-testid="pkg-quick-fill-btn"]').trigger('click');
+    await nextTick();
+    expect(vm.pkgForm.subjects[0].planned_dates).toEqual([futureYmd(2), futureYmd(16), futureYmd(30), futureYmd(44)]);
+    expect(vm.pkgForm.subjects[1].planned_dates).toEqual([futureYmd(9), futureYmd(23), futureYmd(37), futureYmd(51)]);
 
     // Toggle AB alternating paint mode and click an existing planned date to remove it, then re-paint.
     await wrapper.get('[data-testid="pkg-ab-toggle"]').trigger('click');

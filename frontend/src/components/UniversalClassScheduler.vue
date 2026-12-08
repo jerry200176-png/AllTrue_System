@@ -1480,18 +1480,21 @@ function applyPkgQuickDraft() {
   const cursor = new Date(`${startYmd}T12:00:00`);
   const activeIdx = manualIndices.includes(pkgActiveSubjectIdx.value) ? pkgActiveSubjectIdx.value : manualIndices[0];
   let added = 0;
-  let guard = 0;
-  while (added < count && guard < count * 4) {
-    guard++;
+  let stepIdx = 0;
+  const maxSteps = Math.max(count * 8, 64);
+  while (added < count && stepIdx < maxSteps) {
     const ymd = toYmd(cursor);
-    const targetIdx = pattern === 'alternating' ? manualIndices[added % manualIndices.length] : activeIdx;
+    const targetIdx = pattern === 'alternating' ? manualIndices[stepIdx % manualIndices.length] : activeIdx;
     const target = pkgForm.subjects[targetIdx];
     if (!Array.isArray(target.planned_dates)) target.planned_dates = [];
-    if (!target.planned_dates.includes(ymd)) {
+    const occupiedInAlternating = pattern === 'alternating'
+      && manualIndices.some((mi) => (pkgForm.subjects[mi]?.planned_dates || []).includes(ymd));
+    if (!occupiedInAlternating && !target.planned_dates.includes(ymd)) {
       target.planned_dates.push(ymd);
       target.planned_dates.sort();
       added++;
     }
+    stepIdx++;
     cursor.setDate(cursor.getDate() + stepDays);
   }
   pkgCurrentMonth.value = new Date(`${startYmd.slice(0, 7)}-01T12:00:00`);

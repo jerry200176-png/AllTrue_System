@@ -187,14 +187,29 @@ final class PackageManualOccurrenceBatchTest extends TestCase
         ])->assertStatus(409);
         $this->assertSame(0, CoursePackage::where('student_id', $student->id)->count());
 
-        // Group package (one_on_two) allows two subjects sharing an exact slot at the same campus (counted as 1 slot).
+        // Group package (one_on_two) allows two subjects sharing an exact slot at the same campus (counted as 1 slot),
+        // including mixed shared historical confirmed_dates (1 ledger debit) + 1 future planned slot in a 2-session pool.
+        $pastDate = Carbon::today()->subDays(3)->toDateString();
         $groupRes = $this->withHeaders($this->headers($token))->postJson('/api/v1/course-packages/create-multi-subject', [
-            'student_id' => $student->id, 'branch_id' => 1, 'name' => 'Group shared slot', 'total_sessions' => 1, 'rate' => 1500, 'class_type' => 'one_on_two',
+            'student_id' => $student->id, 'branch_id' => 1, 'name' => 'Group shared slot', 'total_sessions' => 2, 'rate' => 1500, 'class_type' => 'one_on_two',
             'subjects' => [
-                ['subject_id' => 1, 'teacher_id' => $teacher->id, 'duration_hours' => 2, 'start_time' => '17:00', 'planned_dates' => [$d1]],
-                ['subject_id' => 2, 'teacher_id' => $this->makeTeacher(1)->id, 'duration_hours' => 2, 'start_time' => '17:00', 'planned_dates' => [$d1]],
+                ['subject_id' => 1, 'teacher_id' => $teacher->id, 'duration_hours' => 2, 'start_time' => '17:00', 'confirmed_dates' => [$pastDate], 'planned_dates' => [$d1]],
+                ['subject_id' => 2, 'teacher_id' => $this->makeTeacher(1)->id, 'duration_hours' => 2, 'start_time' => '17:00', 'confirmed_dates' => [$pastDate], 'planned_dates' => [$d1]],
             ],
         ])->assertStatus(201);
+        $this->assertSame(1, (int) $groupRes->json('planning.actual_consumed'));
         $this->assertSame(1, (int) $groupRes->json('planning.future_planned_sessions'));
+        $this->assertSame(0, (int) $groupRes->json('planning.overage_sessions'));
+
+        // Rejects planned_dates earlier than the member's start_date (clean 422, 0 created).
+        $student2 = $this->makeStudent(1);
+        $this->withHeaders($this->headers($token))->postJson('/api/v1/course-packages/create-multi-subject', [
+            'student_id' => $student2->id, 'branch_id' => 1, 'name' => 'Before start_date', 'total_sessions' => 4, 'rate' => 1500, 'class_type' => 'one_on_one',
+            'subjects' => [
+                ['subject_id' => 1, 'teacher_id' => $teacher->id, 'start_date' => $d2, 'start_time' => '17:00', 'planned_dates' => [$d1]],
+                ['subject_id' => 2, 'teacher_id' => $teacher->id, 'start_date' => $d2, 'start_time' => '17:00'],
+            ],
+        ])->assertStatus(422);
+        $this->assertSame(0, CoursePackage::where('student_id', $student2->id)->count());
     }
 }

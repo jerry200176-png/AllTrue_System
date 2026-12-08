@@ -393,9 +393,7 @@ class CoursePackageController extends Controller
             $packageSlots = [];
             $packageOpenings = [];
             $plannedToMaterialize = [];
-            $plannedGroupKeys = [];
             $isGroupPackage = in_array((string) ($data['class_type'] ?? 'one_on_one'), SharedPackagePlanningService::GROUP_CLASS_TYPES, true);
-            $confirmedCountTotal = 0;
             $plannedCountTotal = 0;
             $maxPlannedDate = Carbon::today()->addDays(730)->toDateString();
             $rejectCrossCampus = static function (string $date, int $campusId): never {
@@ -601,7 +599,6 @@ class CoursePackageController extends Controller
                 $locationMembers[] = $sc;
 
                 $confirmedDates = $subjectSpec['confirmed_dates'] ?? [];
-                $confirmedCountTotal += count($confirmedDates);
                 foreach ($confirmedDates as $cDate) {
                     $endTime = Carbon::createFromFormat('H:i', $startTimeStr)
                         ->addMinutes($durationMinutes)
@@ -650,6 +647,9 @@ class CoursePackageController extends Controller
                             throw new HttpResponseException(response()->json(['message' => '逐堂開始時間格式須為 HH:MM（00:00–23:59）'], 422));
                         }
                         $pDate = $pDateRaw;
+                        if ($pDate < $startDate) {
+                            throw new HttpResponseException(response()->json(['message' => "逐堂日期不可早於該科開始日期（{$startDate}）"], 422));
+                        }
                         $pStart = substr($pTimeRaw, 0, 5);
                         $pStartCarbon = Carbon::createFromFormat('!Y-m-d H:i', "{$pDate} {$pStart}");
                         $pEndCarbon = $pStartCarbon->copy()->addMinutes(max(30, $durationMinutes));
@@ -676,18 +676,7 @@ class CoursePackageController extends Controller
                             ], 409));
                         }
 
-                        if (!$isGroupPackage || !isset($plannedGroupKeys[$slotKey])) {
-                            $plannedCountTotal++;
-                            if ($isGroupPackage) {
-                                $plannedGroupKeys[$slotKey] = true;
-                            }
-                        }
-                        if ($confirmedCountTotal + $plannedCountTotal > $totalSessions) {
-                            throw new HttpResponseException(response()->json([
-                                'message' => "已補登與逐堂預排合計超過方案總堂數（{$totalSessions} 堂）",
-                            ], 422));
-                        }
-
+                        $plannedCountTotal++;
                         $plannedToMaterialize[] = [
                             'StudentClassID'      => (int) $sc->ID,
                             'SubjectID'           => $subjectId,
