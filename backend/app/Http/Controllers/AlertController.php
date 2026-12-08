@@ -153,7 +153,12 @@ class AlertController extends Controller
             ->where(function ($q) use ($pendingReportPkgIds) {
                 $q->where('paid', false)
                   ->orWhereNull('paid')
-                  ->orWhere('remaining_sessions', '<=', 2);
+                  ->orWhere('remaining_sessions', '<=', 2)
+                  // #6001 (Founder Q2): a package marked paid still shows while a member bill may owe, as single courses do.
+                  ->orWhereExists(fn ($inv) => $inv->select(DB::raw(1))->from('Invoice')
+                      ->join('StudentClass as owe_sc', 'owe_sc.ID', '=', 'Invoice.StudentClassID')
+                      ->whereColumn('owe_sc.PackageID', 'course_packages.id')
+                      ->whereRaw(Invoice::mayOweSql()));
                 if (!empty($pendingReportPkgIds)) {
                     $q->orWhereIn('id', $pendingReportPkgIds);
                 }
@@ -486,7 +491,8 @@ class AlertController extends Controller
                         $c,
                         $today,
                         $openMonthlyInvoiceMap[(int) $c->ID] ?? null,
-                        $subjectNameMap
+                        $subjectNameMap,
+                        $courseStatuses[(int) $c->ID] ?? null
                     ))->filter()
             )
             ->merge(
@@ -819,7 +825,7 @@ class AlertController extends Controller
             && ($verdict['outstanding'] ?? null) === 0;
     }
 
-    private function mapMonthlyAlert(StudentClass $c, Carbon $today, ?array $openInvoice = null, array $subjectNameMap = []): ?array
+    private function mapMonthlyAlert(StudentClass $c, Carbon $today, ?array $openInvoice = null, array $subjectNameMap = [], ?array $verdict = null): ?array
     {
         $settlementDay = (int) ($c->settlement_day ?? 0);
         if ($settlementDay < 1 || $settlementDay > 31) {
@@ -836,7 +842,9 @@ class AlertController extends Controller
             return $this->monthlyAlertRow($c, $invoiceDue, $daysUntilDue, $openInvoice, $subjectNameMap);
         }
 
-        $isPaid = (int) ($c->Paid ?? 0) === 1 || $c->isEffectivelyPaid();
+        // #3873 item 2 (Founder Q2): Paid=1 never hides a bill the invoices + Payment rows say still owes.
+        $billOwes = ($verdict['source'] ?? null) === 'invoice' && (int) ($verdict['outstanding'] ?? 0) > 0;
+        $isPaid = !$billOwes && ((int) ($c->Paid ?? 0) === 1 || $c->isEffectivelyPaid());
         $thisDue = $this->settlementDateInMonth((int) $today->year, (int) $today->month, $settlementDay);
 
         if (!$isPaid) {
