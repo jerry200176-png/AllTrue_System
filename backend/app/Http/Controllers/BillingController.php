@@ -250,6 +250,15 @@ class BillingController extends Controller
                 ], 422);
             }
             $repriced = $before['amount_source'] === 'billable_sessions';
+            // Priced from the anchor course's held lessons (unpaid, no net payment, one course): the same rule MonthlyBillFreeze uses.
+            $repriceable = !$multiCourse && (bool) ($before['repriceable'] ?? false);
+            // #3949 item 2: an old bill whose anchor course belongs to another student is never priced from that student's lessons.
+            if ($repriceable && (int) DB::table('StudentClass')->where('ID', (int) $invoice->getAttribute('StudentClassID'))->value('StudentID') !== (int) $invoice->getAttribute('StudentID')) {
+                return response()->json([
+                    'message' => '這張帳單掛的課程不是這位學生的，請先在學生帳務更正帳單。沒有登記任何款項。',
+                    'code' => 'invoice_course_student_mismatch',
+                ], 422);
+            }
             if ((int) $before['total_amount'] > 0 && (int) $before['outstanding_amount'] <= 0) {
                 return response()->json([
                     'message' => '這張帳單已有確認的收款，不能再登記；若帳單狀態對不上，請在學生帳務核對收款紀錄。沒有登記任何款項。',
@@ -267,24 +276,24 @@ class BillingController extends Controller
             if ($repriced) {
                 // Unpaid monthly bill priced from its held lessons: keep that amount, as confirm does.
                 $invoice->TotalAmount = (int) $before['total_amount'];
-                // #3949: a bill reversed back to unpaid is repriced from today's lessons, so its own lesson snapshot is
-                // replaced with them; any other kind of snapshot (package, discount, estimate) is never touched here.
-                if (empty($invoice->billing_snapshot) || ($invoice->billing_snapshot['source'] ?? null) === 'monthly_billable_sessions') {
-                    // Same immutable evidence confirm stores, so later session edits cannot explain the amount away.
-                    $period = (string) $before['billing_period'];
-                    $course = StudentClass::query()->where('ID', (int) $invoice->getAttribute('StudentClassID'))->firstOrFail();
-                    $invoice->billing_period = $period;
-                    $invoice->billing_snapshot = [
-                        'version' => 1,
-                        'source' => 'monthly_billable_sessions',
-                        'billing_period' => $period,
-                        'period_start' => $before['period_start'],
-                        'period_end' => $before['period_end'],
-                        'period_sessions' => (int) $before['period_sessions'],
-                        'charge' => (int) $before['total_amount'],
-                        'sessions' => $this->monthlyBilling->billableSessionDetailsForPeriod($course, $period),
-                    ];
-                }
+            }
+            // #3949: the lesson evidence follows every repriceable payment (also when a swap keeps the same total); a lesson
+            // snapshot left by a reversed payment is replaced, any other kind (package, discount, estimate) is never touched.
+            if ($repriceable && (empty($invoice->billing_snapshot) || ($invoice->billing_snapshot['source'] ?? null) === 'monthly_billable_sessions')) {
+                // Same immutable evidence confirm stores, so later session edits cannot explain the amount away.
+                $period = (string) $before['billing_period'];
+                $course = StudentClass::query()->where('ID', (int) $invoice->getAttribute('StudentClassID'))->firstOrFail();
+                $invoice->billing_period = $period;
+                $invoice->billing_snapshot = [
+                    'version' => 1,
+                    'source' => 'monthly_billable_sessions',
+                    'billing_period' => $period,
+                    'period_start' => $before['period_start'],
+                    'period_end' => $before['period_end'],
+                    'period_sessions' => (int) $before['period_sessions'],
+                    'charge' => (int) $before['total_amount'],
+                    'sessions' => $this->monthlyBilling->billableSessionDetailsForPeriod($course, $period),
+                ];
             }
             $payment = Payment::create([
                 'InvoiceID' => $invoice->id,
