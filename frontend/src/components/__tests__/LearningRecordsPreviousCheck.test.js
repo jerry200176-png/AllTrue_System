@@ -19,7 +19,7 @@ beforeEach(() => {
   previousCheck = { id: 400, session_date: '2026-10-25', next_check: '移項三題' };
   vi.stubGlobal('fetch', vi.fn(async (url, init) => {
     const u = String(url);
-    if (u.includes('/latest-approved-summary')) return json({ summary: null, previous_check: previousCheck });
+    if (u.includes('/latest-approved-summary')) return previousCheck === 'fail' ? new Response('{}', { status: 500 }) : json({ summary: null, previous_check: previousCheck });
     if (u.includes('/learning-records?')) return json({ data: [record], current_page: 1, last_page: 1, total: 1, status_counts: { approved: 1, pending: 0 } });
     if (u.endsWith('/learning-records/501')) {
       const sent = JSON.parse(init?.body || '{}');
@@ -67,7 +67,7 @@ it('sends the graded check id but still closes after a save with no later edits'
   await modal().get('[data-testid="lr-prev-check"] input[value="independent"]').setValue(true);
   await modal().get('form').trigger('submit'); await flushPromises();
   expect(saved).toHaveLength(1);
-  expect(saved[0]).toMatchObject({ CheckResult: 'independent', check_of_record_id: 400 });
+  expect(saved[0]).toMatchObject({ CheckResult: 'independent', check_of_record_id: 400, check_text: '移項三題' });
   expect(modal().exists()).toBe(false); // #6094: the payload's extra key must not look like an unsaved edit
 });
 
@@ -84,6 +84,20 @@ it('asks again when the saved result graded another check, keeps it for the same
     await card.get('[data-testid="lr-check-clear"]').trigger('click');
     expect(card.findAll('input:checked')).toHaveLength(0);
     expect(card.find('[data-testid="lr-check-clear"]').exists()).toBe(false);
+  } finally {
+    delete record.CheckResult; delete record.CheckOfRecordID;
+  }
+});
+
+it('keeps the form when a picked result cannot be confirmed because the previous check failed to load (#6094)', async () => {
+  Object.assign(record, { CheckResult: 'independent', CheckOfRecordID: 400 });
+  previousCheck = 'fail';
+  try {
+    await openEditor();
+    await modal().get('form').trigger('submit'); await flushPromises();
+    expect(saved).toHaveLength(0);
+    expect(modal().exists()).toBe(true);
+    expect(modal().text()).toContain('上一堂的驗收還沒載入');
   } finally {
     delete record.CheckResult; delete record.CheckOfRecordID;
   }

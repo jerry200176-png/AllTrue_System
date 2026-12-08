@@ -3068,6 +3068,9 @@ const loadLatestApprovedSummary = async ({ studentClassId = 0, sessionDate = '',
     const params = new URLSearchParams({ student_class_id: String(sid) });
     if (previousSummaryContext.value.sessionDate) params.set('session_date', previousSummaryContext.value.sessionDate);
     if (previousSummaryContext.value.excludeId > 0) params.set('exclude_id', String(previousSummaryContext.value.excludeId));
+    // #6094: an earlier lesson on the same day counts as the previous one, as the save check allows.
+    const startTime = normalizeTime(form.StartTime) || String(form.StartTime || '').slice(0, 5);
+    if (/^\d{1,2}:\d{2}/.test(startTime)) params.set('start_time', startTime);
     const res = await fetch(`/api/v1/learning-records/latest-approved-summary?${params.toString()}`, {
       headers: { Authorization: `Bearer ${token}` },
     });
@@ -4335,6 +4338,11 @@ const submitForm = async () => {
     return;
   }
   if (submitInFlight.value || isRollingBack(_activeRecordRef.value)) return;
+  // #6094: a picked result needs its check confirmed; while that read is pending or failed, keep the form and draft.
+  if (form.CheckResult && !previousCheck.value?.next_check && (previousSummaryLoading.value || previousSummaryError.value)) {
+    submitError.value = '上一堂的驗收還沒載入，驗收結果無法確認。內容已保留，請稍候再送出或重新開啟評量表。';
+    return;
+  }
   submitInFlight.value = true;
   submitError.value = '';
   const submissionSnapshot = JSON.parse(JSON.stringify(form));
@@ -4342,7 +4350,7 @@ const submitForm = async () => {
   // #6094: the result grades the check the card showed; the server checks that record. No card: leave any saved result as is.
   // Built apart from submissionSnapshot, which must stay equal to `form` for the unsaved-changes check below.
   const payload = { ...submissionSnapshot };
-  if (previousCheck.value?.next_check) payload.check_of_record_id = previousCheck.value.id;
+  if (previousCheck.value?.next_check) Object.assign(payload, { check_of_record_id: previousCheck.value.id, check_text: previousCheck.value.next_check });
   else delete payload.CheckResult;
   const submissionEpoch = contextEpoch.value;
   const submissionScope = { ..._draftKeyParams() };

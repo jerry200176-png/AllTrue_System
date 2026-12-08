@@ -95,6 +95,12 @@ class LearningRecord extends Model
     /** Server-set evidence of what a CheckResult graded (#6094): a reference plus copies, not teacher-written text. */
     public const CHECK_LINK_FIELDS = ['CheckOfRecordID', 'CheckedText', 'CheckedRemedy'];
 
+    /**
+     * #6094: copies of another lesson's check and remedy. Never serialized by default (lists, save responses): only
+     * the profile timeline and the previous-check read return them, each after checking that lesson's visibility.
+     */
+    protected $hidden = ['CheckedText', 'CheckedRemedy'];
+
     protected $casts = [
         'SessionDeducted'        => 'boolean',
         'ExcludeFromSubjectCount' => 'boolean',
@@ -274,7 +280,7 @@ class LearningRecord extends Model
                 'author_teacher_id' => (int) $before->TeacherID ?: null,
                 'new_teacher_id' => 0,
                 'status_at_snapshot' => (string) $before->Status,
-                'payload' => $before->toArray(),
+                'payload' => $before->makeVisible(self::CHECK_LINK_FIELDS)->toArray(),
                 'created_by' => (int) (request()->attributes->get('auth_user')->id ?? 0) ?: null,
                 'reason' => 'edited',
             ]);
@@ -292,7 +298,7 @@ class LearningRecord extends Model
                 'author_teacher_id' => (int) $record->TeacherID ?: null,
                 'new_teacher_id' => 0, // no successor: the record is deleted
                 'status_at_snapshot' => (string) $record->Status,
-                'payload' => $record->toArray() + ['teacher_comment' => $comment?->toArray()],
+                'payload' => (clone $record)->makeVisible(self::CHECK_LINK_FIELDS)->toArray() + ['teacher_comment' => $comment?->toArray()],
                 'created_by' => (int) (request()->attributes->get('auth_user')->id ?? 0) ?: null,
                 'reason' => 'deleted',
             ]);

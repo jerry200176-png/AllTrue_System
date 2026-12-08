@@ -612,6 +612,13 @@ class LearningRecordController extends Controller
         return $query;
     }
 
+    /** #6094: learning-loop fields are read and written only inside the caller's current campuses (super_admin: all). */
+    private function callerHasCampus(Request $request, int $campusId): bool
+    {
+        return $request->attributes->get('auth_role') === 'super_admin'
+            || in_array($campusId, array_map('intval', (array) $request->attributes->get('auth_campus_ids', [])), true);
+    }
+
     /**
      * #6094: a CheckResult names the record whose NextCheck it grades (check_of_record_id): a non-voided record of
      * the same course, not on a cancelled lesson, earlier than this lesson (date, then start time), visible to the saver.
@@ -644,6 +651,12 @@ class LearningRecordController extends Controller
                 'check_of_record_id' => ['找不到這次驗收對應的上一堂紀錄，請重新開啟評量表再選一次。'],
             ]);
         }
+        // The teacher graded the text the form showed (check_text); if the earlier record changed since, grade again.
+        if (!$samePair && trim((string) ($data['check_text'] ?? '')) !== $text) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'check_text' => ['上一堂的驗收內容剛被修改，請重新開啟評量表再選一次。'],
+            ]);
+        }
 
         return [
             'CheckResult' => (string) $result, 'CheckOfRecordID' => $targetId, 'CheckedText' => $text,
@@ -657,6 +670,7 @@ class LearningRecordController extends Controller
             'student_class_id' => 'required|integer|min:1',
             'session_date' => 'nullable|date',
             'exclude_id' => 'nullable|integer|min:1',
+            'start_time' => ['nullable', 'string', 'regex:/^\d{1,2}:\d{2}/'],
         ]);
 
         if ($this->courseRecordsVisibleTo($request, (int) $data['student_class_id']) === null) {
@@ -690,7 +704,12 @@ class LearningRecordController extends Controller
         if ($linkedId > 0) {
             $previousQuery->whereKey($linkedId);
         } elseif (!empty($data['session_date'])) {
-            $previousQuery->whereDate('SessionDate', '<', $data['session_date']);
+            // Same rule as the save check: an earlier date, or the same day with an earlier start time.
+            $date = $data['session_date'];
+            $start = !empty($data['start_time']) ? substr((string) $this->normalizeTimeValue($data['start_time']), 0, 5) : '';
+            $previousQuery->where(fn ($q) => $q->whereDate('SessionDate', '<', $date)
+                ->when($start !== '', fn ($w) => $w->orWhere(fn ($same) => $same->whereDate('SessionDate', '=', $date)
+                    ->whereRaw("SUBSTRING(COALESCE(StartTime, ''), 1, 5) < ?", [$start]))));
         }
         /** @var LearningRecord|null $previous */
         $previous = $previousQuery->orderBy('SessionDate', 'desc')->orderBy('StartTime', 'desc')->orderBy('id', 'desc')->first();
@@ -1145,6 +1164,10 @@ class LearningRecordController extends Controller
             : [];
 
         $collection->transform(function ($record) use ($subjectMap, $teacherNameMap, $sessionNumbers, $feedbacks, $teacherComments, $authorNameMap, $effTidByRecordId, $repliesByFeedback, $replyAuthorNames) {
+            // #6094: a teacher may still list an old campus's lesson they own, but not its learning-loop notes.
+            if (!$this->callerHasCampus(request(), (int) ($record->studentClass->student->CampusID ?? 0))) {
+                $record->makeHidden(LearningRecord::LOOP_FIELDS);
+            }
             $record->student_name = $record->studentClass->student->name ?? '—';
             $record->student_id = $record->studentClass->student->id ?? null;
             $subjectId = $record->studentClass->SubjectID ?? null;
@@ -1221,6 +1244,7 @@ class LearningRecordController extends Controller
             'NextCheck' => 'nullable|string|max:2000',
             'CheckResult' => ['nullable', 'string', \Illuminate\Validation\Rule::in(LearningRecord::CHECK_RESULTS)],
             'check_of_record_id' => 'nullable|integer|min:1',
+            'check_text' => 'nullable|string|max:2000',
         ]);
 
         return DB::transaction(function () use ($data) {
@@ -1274,6 +1298,12 @@ class LearningRecordController extends Controller
                 if (!$allowed) {
                     return response()->json(['message' => 'Forbidden'], 403);
                 }
+            }
+
+            $studentCampus = (int) (Student::whereKey($studentId)->value('CampusID') ?? 0);
+            $writesLoop = collect([...LearningRecord::LOOP_FIELDS, 'check_of_record_id'])->contains(fn ($f) => trim((string) ($data[$f] ?? '')) !== '');
+            if ($writesLoop && !$this->callerHasCampus(request(), $studentCampus)) {
+                return response()->json(['message' => 'Forbidden'], 403); // #6094: teacher ownership does not outlive campus access
             }
 
             $classSessionId = !empty($data['ClassSessionID']) ? (int) $data['ClassSessionID'] : 0;
@@ -1395,13 +1425,13 @@ class LearningRecordController extends Controller
                     'NextWeekTestScope' => $data['NextWeekTestScope'] ?? null,
                     'Performance' => $data['Performance'] ?? null,
                     'Comment' => $data['Comment'] ?? null,
-            'StuckPoints' => $data['StuckPoints'] ?? null,
-            'Remedy' => $data['Remedy'] ?? null,
-            'NextCheck' => $data['NextCheck'] ?? null,
-            'CheckResult' => $data['CheckResult'] ?? null,
-            'CheckOfRecordID' => $data['CheckOfRecordID'] ?? null,
-            'CheckedText' => $data['CheckedText'] ?? null,
-            'CheckedRemedy' => $data['CheckedRemedy'] ?? null,
+                    'StuckPoints' => $data['StuckPoints'] ?? null,
+                    'Remedy' => $data['Remedy'] ?? null,
+                    'NextCheck' => $data['NextCheck'] ?? null,
+                    'CheckResult' => $data['CheckResult'] ?? null,
+                    'CheckOfRecordID' => $data['CheckOfRecordID'] ?? null,
+                    'CheckedText' => $data['CheckedText'] ?? null,
+                    'CheckedRemedy' => $data['CheckedRemedy'] ?? null,
                     'Status' => 'pending',
                 ]);
             } catch (\Illuminate\Database\QueryException $e) {
@@ -1445,6 +1475,7 @@ class LearningRecordController extends Controller
             'NextCheck' => 'nullable|string|max:2000',
             'CheckResult' => ['nullable', 'string', \Illuminate\Validation\Rule::in(LearningRecord::CHECK_RESULTS)],
             'check_of_record_id' => 'nullable|integer|min:1',
+            'check_text' => 'nullable|string|max:2000',
         ]);
 
         // #4661: lock and re-read the row before the ownership checks, so an edit and a concurrent change serialize.
