@@ -204,7 +204,7 @@
             全選本頁
           </label>
           <span class="tw:text-tpl-caption tw:font-normal tw:text-tpl-secondary tw:tabular-nums" role="status">
-            <template v-if="selection.count">已選 {{ selection.count }} 筆</template>
+            {{ selection.count ? `已選 ${selection.count} 筆` : '未選取' }}
           </span>
         </span>
         <template #actions>

@@ -785,7 +785,9 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 402, height: 874 }
       await expect(toolbar.getByRole('status')).toHaveText('已選 2 筆');
       await selectAll.press('Space');
       await expect(cardCheckbox).not.toBeChecked();
+      await expect(toolbar.getByRole('status')).toHaveText('未選取');
       await cardCheckbox.check();
+      await expect(selectAll).toHaveAttribute('aria-checked', 'mixed');
       await expect(toolbar.getByRole('status')).toHaveText('已選 1 筆');
       for (const action of [batchApprove, batchChanges]) {
         await expect(action).toBeEnabled();
