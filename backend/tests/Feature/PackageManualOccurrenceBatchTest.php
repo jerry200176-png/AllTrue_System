@@ -1,0 +1,162 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\AuthToken;
+use App\Models\ClassSession;
+use App\Models\CoursePackage;
+use App\Models\Student;
+use App\Models\StudentClass;
+use App\Models\User;
+use App\Models\UserCampus;
+use App\Services\ManualSessionBookingService;
+use Carbon\Carbon;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Tests\TestCase;
+
+final class PackageManualOccurrenceBatchTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private function createDirectorToken(array $campusIds): string
+    {
+        $user = User::create([
+            'LoginName' => 'dir-pkg-manual-' . uniqid() . '@test.com',
+            'Name'      => 'Director',
+            'PSW'       => 'secret',
+            'type'      => 'A',
+            'phone'     => 900000001,
+        ]);
+        foreach ($campusIds as $cid) {
+            UserCampus::create(['CampusID' => $cid, 'UserID' => $user->id, 'Admin' => 1, 'Approved' => 1]);
+        }
+        $token = bin2hex(random_bytes(16));
+        AuthToken::create(['user_id' => $user->id, 'token' => $token, 'expires_at' => now()->addDay()]);
+
+        return $token;
+    }
+
+    private function makeTeacher(int $campusId = 1): User
+    {
+        $teacher = User::create([
+            'LoginName' => 't-pkg-manual-' . uniqid() . '@test.com',
+            'Name'      => 'Teacher ' . uniqid(),
+            'PSW'       => 'secret',
+            'type'      => 'T',
+            'phone'     => 911000001,
+        ]);
+        UserCampus::create(['CampusID' => $campusId, 'UserID' => $teacher->id, 'Approved' => 1]);
+
+        return $teacher;
+    }
+
+    private function makeStudent(int $campusId = 1): Student
+    {
+        return Student::create([
+            'name'         => 'Student ' . uniqid(),
+            'CampusID'     => $campusId,
+            'ClassID'      => 1,
+            'enable'       => 1,
+            'MDT'          => now(),
+            'Notify_Token' => '',
+        ]);
+    }
+
+    private function seedSubjects(): void
+    {
+        DB::table('Subject')->insertOrIgnore([
+            ['id' => 1, 'Subject_Name' => 'English', 'School_id' => 1, 'Grade_no' => 1],
+            ['id' => 2, 'Subject_Name' => 'Chinese', 'School_id' => 1, 'Grade_no' => 1],
+        ]);
+    }
+
+    private function headers(string $token): array
+    {
+        return ['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'];
+    }
+
+    public function test_create_multi_subject_package_with_alternating_planned_dates_and_manual_policy(): void
+    {
+        $this->seedSubjects();
+        $token = $this->createDirectorToken([1]);
+        $student = $this->makeStudent(1);
+        $teacher = $this->makeTeacher(1);
+
+        $base = Carbon::today()->addDays(3);
+        $engDates = [0, 14, 28, 42];
+        $chiDates = [7, 21, 35, 49];
+        $engPlanned = array_map(fn (int $d) => ['date' => $base->copy()->addDays($d)->toDateString(), 'start_time' => '17:00'], $engDates);
+        $chiPlanned = array_map(fn (int $d) => ['date' => $base->copy()->addDays($d)->toDateString(), 'start_time' => '17:00'], $chiDates);
+
+        $res = $this->withHeaders($this->headers($token))->postJson('/api/v1/course-packages/create-multi-subject', [
+            'student_id'     => $student->id,
+            'branch_id'      => 1,
+            'name'           => '英中 8 堂交替共用方案',
+            'payment_type'   => 'session',
+            'total_sessions' => 8,
+            'rate'           => 1600,
+            'class_type'     => 'one_on_one',
+            'subjects'       => [
+                ['subject_id' => 1, 'teacher_id' => $teacher->id, 'duration_hours' => 2, 'start_time' => '17:00', 'planned_dates' => $engPlanned],
+                ['subject_id' => 2, 'teacher_id' => $teacher->id, 'duration_hours' => 2, 'start_time' => '17:00', 'planned_dates' => $chiPlanned],
+            ],
+        ])->assertStatus(201);
+
+        $pkgId = (int) $res->json('package_id');
+        $this->assertSame(8, (int) $res->json('package.total_sessions'));
+        $this->assertSame(8, (int) $res->json('planning.future_planned_sessions'));
+        $this->assertSame(0, (int) $res->json('planning.overage_sessions'));
+
+        $members = StudentClass::where('PackageID', $pkgId)->orderBy('ID')->get();
+        $this->assertCount(2, $members);
+        foreach ($members as $m) {
+            $this->assertSame(ManualSessionBookingService::POLICY, (string) $m->scheduling_policy);
+            $this->assertSame(4, ClassSession::where('StudentClassID', $m->ID)->where('Status', 'scheduled')->count());
+        }
+
+        // Raising total_sessions on a manual_occurrence package must NOT auto-generate weekly lessons.
+        $this->withHeaders($this->headers($token))
+            ->putJson("/api/v1/course-packages/{$pkgId}", ['total_sessions' => 10])
+            ->assertOk();
+        $this->assertSame(8, ClassSession::whereIn('StudentClassID', $members->pluck('ID'))->where('Status', 'scheduled')->count());
+
+        // GET /api/v1/course-packages surfaces scheduling_policy & default start_time for calendar paint mode.
+        $list = $this->withHeaders($this->headers($token))
+            ->getJson("/api/v1/course-packages?branch_id=1&student_id={$student->id}")
+            ->assertOk();
+        $this->assertSame(ManualSessionBookingService::POLICY, $list->json('0.members.0.scheduling_policy'));
+        $this->assertSame('17:00', $list->json('0.members.0.start_time'));
+    }
+
+    public function test_create_multi_subject_rejects_over_quota_or_overlapping_planned_dates_atomically(): void
+    {
+        $this->seedSubjects();
+        $token = $this->createDirectorToken([1]);
+        $student = $this->makeStudent(1);
+        $teacher = $this->makeTeacher(1);
+        $d1 = Carbon::today()->addDays(4)->toDateString();
+        $d2 = Carbon::today()->addDays(11)->toDateString();
+        $d3 = Carbon::today()->addDays(18)->toDateString();
+
+        // Over total_sessions (3 planned > 2 total) -> 422, 0 packages created.
+        $this->withHeaders($this->headers($token))->postJson('/api/v1/course-packages/create-multi-subject', [
+            'student_id' => $student->id, 'branch_id' => 1, 'name' => 'Over quota', 'total_sessions' => 2, 'rate' => 1500, 'class_type' => 'one_on_one',
+            'subjects' => [
+                ['subject_id' => 1, 'teacher_id' => $teacher->id, 'start_time' => '17:00', 'planned_dates' => [$d1, $d2]],
+                ['subject_id' => 2, 'teacher_id' => $teacher->id, 'start_time' => '17:00', 'planned_dates' => [$d3]],
+            ],
+        ])->assertStatus(422);
+        $this->assertSame(0, CoursePackage::where('student_id', $student->id)->count());
+
+        // Same date & overlapping time across two one_on_one subjects -> 409, 0 packages created.
+        $this->withHeaders($this->headers($token))->postJson('/api/v1/course-packages/create-multi-subject', [
+            'student_id' => $student->id, 'branch_id' => 1, 'name' => 'Overlap', 'total_sessions' => 4, 'rate' => 1500, 'class_type' => 'one_on_one',
+            'subjects' => [
+                ['subject_id' => 1, 'teacher_id' => $teacher->id, 'start_time' => '17:00', 'planned_dates' => [$d1]],
+                ['subject_id' => 2, 'teacher_id' => $this->makeTeacher(1)->id, 'start_time' => '18:00', 'planned_dates' => [$d1]],
+            ],
+        ])->assertStatus(409);
+        $this->assertSame(0, CoursePackage::where('student_id', $student->id)->count());
+    }
+}
