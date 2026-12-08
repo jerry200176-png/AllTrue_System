@@ -6,11 +6,11 @@ updates:
       - super_admin
     importance: digest
     title: 整間分校的月結課可以一次續報
-    summary: 學生管理頁上方新增「全部月結續報」，一次列出列表上學生還沒續的月結課，勾選後一起續。
+    summary: 學生管理頁上方新增「整間月結續報」，一次列出全分校還沒續的月結課，勾選後一起續。
     items:
       - category: added
         text: 每一列會寫學生姓名、科目、新一期的日期和預估學費；已經續好的課不會列出來。有問題的列會標紅並寫原因，不會被勾選。
       - category: added
-        text: 有用搜尋或篩選時，只包含篩選後的學生。
+        text: 不受上方搜尋或篩選影響，一定是整間分校。
     source_refs:
       - "changelog:2026-12-08:campus-monthly-renew"
