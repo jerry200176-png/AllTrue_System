@@ -40,7 +40,7 @@ class CourseEditGuardSyncParityTest extends TestCase
         [$token, $student, $course] = $this->seedCourse(['StartDate' => '2026-04-12', 'ScheduleMode' => 'count', 'SessionCount' => 3]);
         $dates = ['2026-04-12', '2026-04-19', '2026-04-26'];
         foreach ($dates as $date) {
-            $this->session($course, $date);
+            $this->makeSession($course, $date);
             Schedule::create([
                 'student_id' => $student->id, 'teacher_id' => 99, 'day_of_week' => 7,
                 'start_time' => '15:00', 'end_time' => '17:00', 'status' => 'scheduled', 'type' => 'normal',
@@ -66,14 +66,14 @@ class CourseEditGuardSyncParityTest extends TestCase
     public function test_sync_leaves_rows_after_contract_end_date_alone(): void
     {
         [$token, $student, $course] = $this->seedCourse(['StartDate' => '2026-03-01', 'EndDate' => '2026-04-26', 'ScheduleMode' => 'date', 'SessionCount' => null]);
-        $past = $this->session($course, '2026-03-08', 'attended');
+        $past = $this->makeSession($course, '2026-03-08', 'attended');
         StudentSignIn::create([
             'StudentClassID' => $course->ID, 'StudentID' => $student->id, 'TeacherID' => 99, 'GradeID' => 1, 'SubjectID' => 1,
             'CampusID' => 1, 'SignInDT' => '2026-03-08 15:00:00', 'MDT' => now(), 'ClassSessionID' => $past->id,
             'Status' => 'present', 'SessionDeducted' => 1,
         ]);
         foreach (['2026-04-19', '2026-04-26', '2026-05-03'] as $date) {
-            $this->session($course, $date);
+            $this->makeSession($course, $date);
         }
 
         $this->putSlot($token, $course, '13:00')->assertOk();
@@ -95,7 +95,7 @@ class CourseEditGuardSyncParityTest extends TestCase
             ]);
     }
 
-    private function session(StudentClass $course, string $date, string $status = 'scheduled'): ClassSession
+    private function makeSession(StudentClass $course, string $date, string $status = 'scheduled'): ClassSession
     {
         return ClassSession::create([
             'StudentClassID' => $course->ID, 'SessionDate' => $date,
