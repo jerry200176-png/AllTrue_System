@@ -7,8 +7,9 @@ use Illuminate\Support\Facades\Schema;
 /**
  * Additive (TrueFit V1, #4970): the teacher's learning loop on the 學習評量表.
  * StuckPoints 卡在哪裡 / Remedy 這次怎麼補強 / NextCheck 下次要驗收什麼 /
- * CheckResult = result of the PREVIOUS record's NextCheck (independent | hinted | not_yet).
- * Four nullable columns, no default, no index, no backfill. Teacher-internal: hidden from parents.
+ * CheckResult = result of a previous record's NextCheck (independent | hinted | not_yet);
+ * CheckOfRecordID = which record that result grades (#6094).
+ * Five nullable columns, no default, no index, no backfill. Teacher-internal: hidden from parents.
  */
 return new class extends Migration
 {
@@ -27,6 +28,9 @@ return new class extends Migration
         if (!Schema::hasColumn('LearningRecord', 'CheckResult')) {
             Schema::table('LearningRecord', fn (Blueprint $table) => $table->string('CheckResult', 16)->nullable());
         }
+        if (!Schema::hasColumn('LearningRecord', 'CheckOfRecordID')) {
+            Schema::table('LearningRecord', fn (Blueprint $table) => $table->unsignedBigInteger('CheckOfRecordID')->nullable());
+        }
     }
 
     public function down(): void
@@ -34,7 +38,7 @@ return new class extends Migration
         if (!Schema::hasTable('LearningRecord')) {
             return;
         }
-        foreach ([...self::TEXT_COLUMNS, 'CheckResult'] as $column) {
+        foreach ([...self::TEXT_COLUMNS, 'CheckResult', 'CheckOfRecordID'] as $column) {
             if (Schema::hasColumn('LearningRecord', $column)) {
                 Schema::table('LearningRecord', fn (Blueprint $table) => $table->dropColumn($column));
             }

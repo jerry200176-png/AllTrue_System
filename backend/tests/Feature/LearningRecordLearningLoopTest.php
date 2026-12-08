@@ -6,6 +6,7 @@ use App\Models\AuthToken;
 use App\Models\ClassSession;
 use App\Models\LearningRecord;
 use App\Models\ParentSession;
+use App\Models\Schedule;
 use App\Models\Student;
 use App\Models\StudentClass;
 use App\Models\User;
@@ -26,6 +27,7 @@ class LearningRecordLearningLoopTest extends TestCase
     public function test_director_saves_and_reads_the_loop_fields(): void
     {
         [$campus, $director, $teacher, $student, $course] = $this->setUpCourse();
+        $earlier = $this->record($course, $teacher, '2026-10-01', ['NextCheck' => '整數加減']);
         $record = $this->record($course, $teacher, '2026-10-08', ['Progress' => '一元一次方程式']);
 
         $this->withAuth($director)->putJson("/api/v1/learning-records/{$record->id}", [
@@ -34,6 +36,7 @@ class LearningRecordLearningLoopTest extends TestCase
             'Remedy' => '用天平圖解釋',
             'NextCheck' => '獨立解 3 題移項',
             'CheckResult' => 'hinted',
+            'check_of_record_id' => $earlier->id,
         ])->assertOk()
             ->assertJsonPath('StuckPoints', '移項變號')
             ->assertJsonPath('Remedy', '用天平圖解釋')
@@ -43,6 +46,7 @@ class LearningRecordLearningLoopTest extends TestCase
         $fresh = LearningRecord::findOrFail($record->id);
         $this->assertSame('移項變號', $fresh->StuckPoints);
         $this->assertSame('hinted', $fresh->CheckResult);
+        $this->assertSame((int) $earlier->id, (int) $fresh->CheckOfRecordID);
 
         $items = $this->withAuth($director)->getJson("/api/v1/students/{$student->id}/learning-timeline")->assertOk()->json('items');
         $evaluation = collect($items)->firstWhere('id', $record->id);
@@ -50,6 +54,62 @@ class LearningRecordLearningLoopTest extends TestCase
         $this->assertSame('獨立解 3 題移項', $evaluation['next_check']);
         $this->assertSame('用天平圖解釋', $evaluation['remedy']);
         $this->assertSame('hinted', $evaluation['check_result']);
+        $this->assertSame((int) $earlier->id, $evaluation['check_of_record_id']);
+
+        // Clearing the result clears the link.
+        $this->withAuth($director)->putJson("/api/v1/learning-records/{$record->id}", ['Progress' => '一元一次方程式', 'CheckResult' => null])->assertOk();
+        $this->assertNull(LearningRecord::findOrFail($record->id)->CheckOfRecordID);
+    }
+
+    public function test_a_result_must_name_an_earlier_visible_record_of_the_same_course(): void
+    {
+        [$campus, $director, $teacher, $student, $course] = $this->setUpCourse();
+        $otherCourse = $this->course($student, $teacher, $campus);
+        $record = $this->record($course, $teacher, '2026-10-08', ['Progress' => 'p']);
+        $cases = [
+            'other course' => $this->record($otherCourse, $teacher, '2026-10-01', ['NextCheck' => '別門課'])->id,
+            'later lesson' => $this->record($course, $teacher, '2026-10-15', ['NextCheck' => '之後'])->id,
+            'same day, later start' => $this->record($course, $teacher, '2026-10-08', ['NextCheck' => '晚上'], '18:00')->id,
+            'voided' => $this->record($course, $teacher, '2026-10-01', ['NextCheck' => '作廢', 'VoidedAt' => now()])->id,
+            'itself' => $record->id,
+            'missing' => null,
+        ];
+        foreach ($cases as $label => $id) {
+            $this->withAuth($director)->putJson("/api/v1/learning-records/{$record->id}", ['Progress' => 'p', 'CheckResult' => 'independent', 'check_of_record_id' => $id])
+                ->assertStatus(422, $label)->assertJsonValidationErrors('check_of_record_id');
+        }
+        $fresh = LearningRecord::findOrFail($record->id);
+        $this->assertNull($fresh->CheckResult);
+        $this->assertNull($fresh->CheckOfRecordID);
+
+        // Same day, earlier start time is a valid previous lesson.
+        $morning = $this->record($course, $teacher, '2026-10-08', ['NextCheck' => '早上'], '09:00');
+        $this->withAuth($director)->putJson("/api/v1/learning-records/{$record->id}", ['Progress' => 'p', 'CheckResult' => 'independent', 'check_of_record_id' => $morning->id])->assertOk();
+    }
+
+    public function test_teacher_grades_their_older_check_across_a_substitute_lesson_and_the_profile_keeps_that_pairing(): void
+    {
+        [$campus, $director, $teacher, $student, $course] = $this->setUpCourse();
+        $teacherToken = $this->tokenFor($teacher);
+        $substitute = $this->staff('T', $campus)['user'];
+        $own = $this->record($course, $teacher, '2026-10-01', ['NextCheck' => '移項三題']);
+        $subbed = $this->record($course, $substitute, '2026-10-08', ['NextCheck' => '代課的驗收']);
+        $this->substitute($course, $student, $teacher, $substitute, $campus, '2026-10-08');
+        $editing = $this->record($course, $teacher, '2026-10-15', ['Status' => 'pending', 'Progress' => 'p']);
+
+        // The teacher cannot see the substituted lesson, so the editor offers their own older check.
+        $this->withAuth($teacherToken)->getJson("/api/v1/learning-records/latest-approved-summary?student_class_id={$course->ID}&session_date=2026-10-15&exclude_id={$editing->id}")
+            ->assertOk()->assertJsonPath('previous_check.id', (int) $own->id);
+        $this->withAuth($teacherToken)->putJson("/api/v1/learning-records/{$editing->id}", ['Progress' => 'p', 'CheckResult' => 'independent', 'check_of_record_id' => $subbed->id])
+            ->assertStatus(422);
+        $this->withAuth($teacherToken)->putJson("/api/v1/learning-records/{$editing->id}", ['Progress' => 'p', 'CheckResult' => 'independent', 'check_of_record_id' => $own->id])
+            ->assertOk()->assertJsonPath('CheckOfRecordID', (int) $own->id);
+
+        // The director sees the substituted lesson too, yet the saved result still grades the older check.
+        $this->withAuth($director)->getJson("/api/v1/learning-records/latest-approved-summary?student_class_id={$course->ID}&session_date=2026-10-15&exclude_id={$editing->id}")
+            ->assertOk()->assertJsonPath('previous_check.id', (int) $own->id);
+        $items = $this->withAuth($director)->getJson("/api/v1/students/{$student->id}/learning-timeline")->assertOk()->json('items');
+        $this->assertSame((int) $own->id, collect($items)->firstWhere('id', $editing->id)['check_of_record_id']);
     }
 
     public function test_invalid_check_result_is_rejected(): void
@@ -90,7 +150,7 @@ class LearningRecordLearningLoopTest extends TestCase
         [, , $teacher, $student, $course] = $this->setUpCourse();
         $this->record($course, $teacher, '2026-10-08', [
             'Status' => 'approved', 'Progress' => '一元一次方程式', 'StuckPoints' => '移項變號',
-            'Remedy' => '天平圖', 'NextCheck' => '移項三題', 'CheckResult' => 'not_yet',
+            'Remedy' => '天平圖', 'NextCheck' => '移項三題', 'CheckResult' => 'not_yet', 'CheckOfRecordID' => 1,
         ]);
         $raw = Str::random(32);
         ParentSession::create(['StudentID' => $student->id, 'TokenHash' => hash('sha256', $raw), 'ExpiresAt' => now()->addHours(2)]);
@@ -99,7 +159,7 @@ class LearningRecordLearningLoopTest extends TestCase
 
         $this->assertCount(1, $records);
         $this->assertSame('一元一次方程式', $records[0]['Progress']);
-        foreach (LearningRecord::LOOP_FIELDS as $field) {
+        foreach ([...LearningRecord::LOOP_FIELDS, 'CheckOfRecordID'] as $field) {
             $this->assertArrayNotHasKey($field, $records[0], "{$field} is teacher-internal");
         }
     }
@@ -125,17 +185,35 @@ class LearningRecordLearningLoopTest extends TestCase
         ]);
     }
 
-    private function record(StudentClass $course, User $teacher, string $date, array $extra = []): LearningRecord
+    private function record(StudentClass $course, User $teacher, string $date, array $extra = [], string $start = '16:00'): LearningRecord
     {
+        $end = sprintf('%02d:00', (int) substr($start, 0, 2) + 1);
         $session = ClassSession::create([
-            'StudentClassID' => $course->ID, 'SessionDate' => $date, 'StartTime' => '16:00', 'EndTime' => '17:00',
+            'StudentClassID' => $course->ID, 'SessionDate' => $date, 'StartTime' => $start, 'EndTime' => $end,
             'Status' => 'completed', 'Note' => '',
         ]);
 
         return LearningRecord::create(array_merge([
             'StudentClassID' => $course->ID, 'ClassSessionID' => $session->id, 'TeacherID' => $teacher->id,
-            'Content' => '', 'Status' => 'approved', 'SessionDate' => $date, 'StartTime' => '16:00', 'EndTime' => '17:00',
+            'Content' => '', 'Status' => 'approved', 'SessionDate' => $date, 'StartTime' => $start, 'EndTime' => $end,
         ], $extra));
+    }
+
+    /** Same shape as ClassSessionsTeacherVisibilityAfterSubstituteTest: a rescheduled anchor plus the substitute row. */
+    private function substitute(StudentClass $course, Student $student, User $teacher, User $sub, int $campus, string $date): void
+    {
+        $row = ['student_id' => $student->id, 'day_of_week' => (int) date('w', strtotime($date)), 'start_time' => '16:00', 'end_time' => '17:00',
+            'type' => 'normal', 'deduction' => 1, 'branch_id' => $campus, 'schedule_date' => $date, 'student_course_id' => $course->ID];
+        $anchor = Schedule::create($row + ['teacher_id' => $teacher->id, 'status' => 'rescheduled']);
+        Schedule::create($row + ['teacher_id' => $sub->id, 'status' => 'scheduled', 'original_schedule_id' => $anchor->id]);
+    }
+
+    private function tokenFor(User $user): string
+    {
+        $token = bin2hex(random_bytes(16));
+        AuthToken::create(['user_id' => $user->id, 'token' => $token, 'expires_at' => now()->addDay()]);
+
+        return $token;
     }
 
     private function staff(string $type, int $campus): array

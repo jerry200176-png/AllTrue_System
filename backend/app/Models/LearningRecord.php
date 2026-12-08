@@ -40,6 +40,7 @@ use Illuminate\Database\Eloquent\Model;
  * @property string|null $Remedy
  * @property string|null $NextCheck
  * @property string|null $CheckResult
+ * @property int|null $CheckOfRecordID
  * @property \Carbon\CarbonInterface|null $VoidedAt
  * @property int|null $VoidedByUserID
  * @property string|null $VoidReason
@@ -71,7 +72,7 @@ class LearningRecord extends Model
         'SessionDate', 'StartTime', 'EndTime',
         'HomeworkStatus', 'QuizScore', 'Progress', 'NextHomework', 'NextWeekTestScope',
         'Performance', 'Comment',
-        'StuckPoints', 'Remedy', 'NextCheck', 'CheckResult',
+        'StuckPoints', 'Remedy', 'NextCheck', 'CheckResult', 'CheckOfRecordID',
         'VoidedAt', 'VoidedByUserID', 'VoidReason',
     ];
 
@@ -83,7 +84,7 @@ class LearningRecord extends Model
     /**
      * TrueFit V1 learning loop (#4970). Teacher-internal (hidden from parents). Kept out of BODY_FIELDS;
      * LearningRecordMutableOwnership still counts them as teacher-written content.
-     * CheckResult grades the PREVIOUS record's NextCheck.
+     * CheckResult grades the NextCheck of the record named by CheckOfRecordID (a reference, so not a loop field).
      */
     public const LOOP_FIELDS = ['StuckPoints', 'Remedy', 'NextCheck', 'CheckResult'];
 

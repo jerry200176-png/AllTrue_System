@@ -24,22 +24,18 @@ const scores = computed(() => visible.value.filter(i => ['assessment', 'exam_sco
 const latest = computed(() => history.value.find(i => i.session_status !== 'cancelled' && i.has_substantive_progress === true));
 const STATUS = { approved: '已核准', pending: '待審', submitted: '已送出', reviewed: '已覆核', rejected: '已退回', changes_requested: '待修改' };
 const scoreText = i => i.is_absent ? '缺考' : i.score == null ? '未登記' : `${i.score}/${i.max_score}`;
-// TrueFit V1 (#4970): a record's check_result grades the NextCheck of the course's previous record (strictly earlier date,
-// same rule as the editor's lookup). The latest result per check text decides mastered vs not yet.
+// TrueFit V1 (#4970): a record's check_result grades the NextCheck of the record its check_of_record_id names (#6094: stored,
+// never re-derived from sort order). Rows without that link, or whose linked record is not visible here, are skipped.
+// The latest result per check text decides mastered vs not yet.
 const CHECK_LABEL = { independent: '獨立完成', hinted: '需要提示', not_yet: '還不會' };
 const plans = ref([]);
 const checks = computed(() => {
-  const byCourse = {};
-  for (const i of items.value) if (i.type === 'evaluation' && i.course_id) (byCourse[i.course_id] ||= []).push(i);
+  const evaluations = new Map(items.value.filter(i => i.type === 'evaluation').map(i => [i.id, i]));
   const out = [];
-  for (const list of Object.values(byCourse)) {
-    list.sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id);
-    list.forEach((r, n) => {
-      if (!CHECK_LABEL[r.check_result]) return;
-      const prev = list.slice(0, n).reverse().find(p => p.date < r.date);
-      const text = String(prev?.next_check || '').trim();
-      if (text) out.push({ id: r.id, course: r.course_id, subject: r.subject, date: r.date, result: r.check_result, text, remedy: String(prev.remedy || '').trim() });
-    });
+  for (const r of evaluations.values()) {
+    const prev = CHECK_LABEL[r.check_result] && r.check_of_record_id ? evaluations.get(r.check_of_record_id) : null;
+    const text = String(prev?.next_check || '').trim();
+    if (text) out.push({ id: r.id, course: r.course_id, subject: r.subject, date: r.date, result: r.check_result, text, remedy: String(prev.remedy || '').trim() });
   }
   return out.filter(c => !subject.value || c.subject === subject.value).sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id);
 });
@@ -69,8 +65,10 @@ async function load() {
     coverage.value = body.coverage || { limit_per_source: 300, capped_sources: [] };
     loading.value = false; schoolLoading.value = true;
     // Plan units feed 已教過的單元 only; a failure leaves that list empty and never blocks the profile.
-    Promise.resolve().then(() => authedFetch(`/api/v1/students/${id}/learning-plans`, { headers: { Accept: 'application/json' } }))
-      .then(r => (r.ok ? r.json() : null)).then(b => { if (mine === seq && Array.isArray(b?.data)) plans.value = b.data; }).catch(() => {});
+    // Archived plans too (#6094): their completed units were still taught. Same endpoint, same access checks.
+    const readPlans = query => Promise.resolve().then(() => authedFetch(`/api/v1/students/${id}/learning-plans${query}`, { headers: { Accept: 'application/json' } }))
+      .then(r => (r.ok ? r.json() : null)).then(b => (Array.isArray(b?.data) ? b.data : [])).catch(() => []);
+    Promise.all([readPlans(''), readPlans('?status=archived')]).then(([current, archived]) => { if (mine === seq) plans.value = [...current, ...archived]; });
     // Only read secondary school dates after this student's primary permission succeeds.
     try {
       const school = await authedFetch(`/api/v1/students/${id}/exam-periods`, { headers: { Accept: 'application/json' } });

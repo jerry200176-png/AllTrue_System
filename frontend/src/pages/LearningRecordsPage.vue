@@ -4321,6 +4321,9 @@ const submitForm = async () => {
   submitError.value = '';
   const submissionSnapshot = JSON.parse(JSON.stringify(form));
   if (!submissionSnapshot.ClassSessionID) submissionSnapshot.ClassSessionID = 0;
+  // #6094: the result grades the check the card showed; the server checks that record. No card: leave any saved result as is.
+  if (previousCheck.value?.next_check) submissionSnapshot.check_of_record_id = previousCheck.value.id;
+  else delete submissionSnapshot.CheckResult;
   const submissionEpoch = contextEpoch.value;
   const submissionScope = { ..._draftKeyParams() };
   const ownerIsCurrent = () => String(props.userId) === String(submissionScope.teacherId)

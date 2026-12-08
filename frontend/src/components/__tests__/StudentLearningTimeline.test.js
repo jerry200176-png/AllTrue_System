@@ -86,20 +86,33 @@ describe('student learning profile (#4970 step3a)', () => {
     authedFetch.mockReset(); authedFetch.mockResolvedValue({ ok: false }); await w.setProps({ studentId: 3 }); await flushPromises();
     expect(w.text()).toContain('載入失敗'); expect(authedFetch).toHaveBeenCalledTimes(1);
   });
-  it('shows taught units, mastered checks, what is not yet mastered and the remedies that worked (TrueFit V1)', async () => {
+  it('shows taught units (archived plans too), mastered checks, what is not yet mastered and the remedies that worked (TrueFit V1)', async () => {
     const loop = [
-      { type: 'evaluation', id: 53, course_id: 7, date: '2026-10-15', subject: '數學', check_result: 'not_yet' },
-      { type: 'evaluation', id: 52, course_id: 7, date: '2026-10-08', subject: '數學', check_result: 'independent', next_check: '去括號', remedy: '' },
+      { type: 'evaluation', id: 55, course_id: 7, date: '2026-10-22', subject: '數學', check_result: 'independent' }, // legacy: no link, skipped
+      { type: 'evaluation', id: 53, course_id: 7, date: '2026-10-15', subject: '數學', check_result: 'not_yet', check_of_record_id: 52, next_check: '分配律' },
+      { type: 'evaluation', id: 52, course_id: 7, date: '2026-10-08', subject: '數學', check_result: 'independent', check_of_record_id: 51, next_check: '去括號', remedy: '' },
       { type: 'evaluation', id: 51, course_id: 7, date: '2026-10-01', subject: '數學', next_check: '移項三題', remedy: '天平圖' },
       { type: 'evaluation', id: 60, course_id: 8, date: '2026-10-09', subject: '英文', check_result: 'independent' },
     ];
     const plans = [{ id: 1, title: '數學計畫', units: [{ id: 1, title: '一元一次', completed_at: '2026-10-01' }, { id: 2, title: '二元一次', completed_at: null }] }];
+    const archived = [{ id: 2, title: '舊計畫', status: 'archived', units: [{ id: 3, title: '整數運算', completed_at: '2026-09-01' }] }];
     authedFetch.mockImplementation(async url => response(url.endsWith('/exam-periods') ? { data: [] }
-      : url.endsWith('/learning-plans') ? { data: plans } : { items: loop }));
+      : url.endsWith('/learning-plans') ? { data: plans } : url.endsWith('/learning-plans?status=archived') ? { data: archived } : { items: loop }));
     const w = profile(); await flushPromises();
     const text = w.get('[data-testid="mastery"]').text();
-    expect(text).toContain('數學計畫：一元一次'); expect(text).not.toContain('二元一次');
+    expect(text).toContain('數學計畫：一元一次'); expect(text).not.toContain('二元一次'); expect(text).toContain('舊計畫：整數運算');
     expect(text).toContain('10/08 · 移項三題'); expect(text).toContain('天平圖（移項三題）');
     expect(text).toContain('還沒掌握'); expect(text).toContain('10/15 · 去括號（還不會）');
+    expect(text).not.toContain('分配律');
+  });
+  it('pairs a result with the record it names, not the nearest earlier lesson (#6094 substitute case)', async () => {
+    authedFetch.mockImplementation(async url => response(url.endsWith('/exam-periods') ? { data: [] } : url.includes('/learning-plans') ? { data: [] } : { items: [
+      { type: 'evaluation', id: 73, course_id: 7, date: '2026-10-15', subject: '數學', check_result: 'independent', check_of_record_id: 71 },
+      { type: 'evaluation', id: 72, course_id: 7, date: '2026-10-08', subject: '數學', next_check: '代課那堂的驗收' },
+      { type: 'evaluation', id: 71, course_id: 7, date: '2026-10-01', subject: '數學', next_check: '正班老師的驗收', remedy: '畫數線' },
+    ] }));
+    const w = profile(); await flushPromises();
+    const text = w.get('[data-testid="mastery"]').text();
+    expect(text).toContain('10/15 · 正班老師的驗收'); expect(text).toContain('畫數線（正班老師的驗收）'); expect(text).not.toContain('代課那堂的驗收');
   });
 });
