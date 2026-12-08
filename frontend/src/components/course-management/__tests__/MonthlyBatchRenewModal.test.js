@@ -54,4 +54,29 @@ describe('MonthlyBatchRenewModal requests', () => {
     expect(authedFetch).not.toHaveBeenCalled();
     expect(w.text()).toContain('請重新登入後再試');
   });
+
+  it('whole-campus mode lists each student, hides courses already covered and previews a few at a time', async () => {
+    // in-app #462: no studentName = whole campus.
+    let inFlight = 0; let peak = 0;
+    authedFetch.mockImplementation(async () => {
+      inFlight += 1; peak = Math.max(peak, inFlight);
+      await new Promise((r) => setTimeout(r, 0));
+      inFlight -= 1;
+      return res(true, { proposed_course: { start_date: future } });
+    });
+    const due = Array.from({ length: 6 }, (_, i) => ({ id: 100 + i, student_name: `生${i}`, subject_name: '數學', teacher_name: '王', end_date: '2026-09-30' }));
+    const covered = { id: 200, student_name: 'Zed', subject_name: '英文', teacher_name: '李', end_date: '2099-12-31' };
+    const w = mount(MonthlyBatchRenewModal, { props: { show: false, studentName: '', courses: [...due, covered] } });
+    await w.setProps({ show: true });
+    await flushPromises();
+    await new Promise((r) => setTimeout(r, 20));
+    await flushPromises();
+
+    expect(w.text()).toContain('整間分校');
+    expect(w.text()).toContain('生0');
+    expect(w.text()).not.toContain('Zed');
+    expect(w.text()).toContain('另有 1 科已續好');
+    expect(authedFetch).toHaveBeenCalledTimes(6);
+    expect(peak).toBeLessThanOrEqual(4);
+  });
 });
