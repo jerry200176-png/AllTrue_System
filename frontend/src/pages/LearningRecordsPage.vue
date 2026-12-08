@@ -183,7 +183,7 @@
         </div>
         <div class="lr-batch-bar__actions">
           <button type="button" class="primary xs" :disabled="batchOperating || selection.count === 0" @click="batchApproveSelected">批次核准</button>
-          <button type="button" class="ghost xs" :disabled="batchOperating || selection.count === 0" @click="batchRequestChangesSelected">批次需修改</button>
+          <button type="button" class="ghost xs" :disabled="batchOperating || selection.count === 0" @click="openRequestChanges">批次需修改</button>
         </div>
       </div>
     </div>
@@ -670,7 +670,7 @@
                   @click="openChangeTeacherModal(record, $event)"
                 >換老師</Button>
                 <Button v-if="canApprove(record)" type="button" :class="control.row" :disabled="isRollingBack(record)" @click="approveRecord(record)">核准</Button>
-                <Button v-if="canRequestChanges(record)" type="button" variant="ghost" :class="control.row" :disabled="isRollingBack(record)" @click="requestChangesRecord(record)">需修改</Button>
+                <Button v-if="canRequestChanges(record)" type="button" variant="ghost" :class="control.row" :disabled="isRollingBack(record)" @click="openRequestChanges($event, record)">需修改</Button>
                 <Button v-if="canRollbackApproval(record)" type="button" variant="outline" :class="control.row" :disabled="isRollingBack(record) || submitInFlight" @click="rollbackApproval(record)">{{ isRollbackPending(record) ? '處理中…' : '退回待審' }}</Button>
                 <p v-if="rollbackIssue(record)" class="lr-record-card__action-status" role="status">
                   {{ rollbackIssue(record) }}
@@ -847,7 +847,7 @@
                           >換老師</button>
                           <span v-if="showTimeLockHint(record)" class="lr-lock-hint">未開放</span>
                           <button v-if="canApprove(record)" type="button" class="primary xs" :disabled="isRollingBack(record)" @click="approveRecord(record)">核准</button>
-                          <button v-if="canRequestChanges(record)" type="button" class="ghost xs" :disabled="isRollingBack(record)" @click="requestChangesRecord(record)">需修改</button>
+                          <button v-if="canRequestChanges(record)" type="button" class="ghost xs" :disabled="isRollingBack(record)" @click="openRequestChanges($event, record)">需修改</button>
                           <button v-if="canRollbackApproval(record)" type="button" class="ghost xs" :disabled="isRollingBack(record) || submitInFlight" @click="rollbackApproval(record)">{{ isRollbackPending(record) ? '處理中…' : '退回待審' }}</button>
                           <span v-if="rollbackIssue(record)" role="status">{{ rollbackIssue(record) }} <button type="button" class="ghost xs" :disabled="isRollbackPending(record)" @click="recheckRollback(record)">重新查詢狀態</button></span>
                           <button v-if="canDelete(record)" type="button" class="danger xs" @click="deleteRecord(record)">刪除</button>
@@ -1420,7 +1420,7 @@
                 :aria-label="`清除「${draftLessonLabel(d)}」的草稿`"
                 @click="requestDraftDeletion(d, $event)"
               >
-                <span class="material-symbols-outlined" aria-hidden="true">delete_outline</span>
+                <Trash2 aria-hidden="true" />
               </Button>
             </li>
           </ul>
@@ -1436,6 +1436,38 @@
       @confirm="deleteDraftFromList"
       @close-auto-focus="restoreDraftDeleteTrigger"
     />
+
+    <FormDialog
+      class="tw:[&_[data-slot=dialog-header]]:pr-16 tw:[&_[data-slot=dialog-close]]:grid tw:[&_[data-slot=dialog-close]]:size-11 tw:[&_[data-slot=dialog-close]]:place-items-center"
+      :open="Boolean(changeRequest)"
+      :title="changeRequest?.batch ? '批次需修改' : '評量需修改'"
+      :description="changeRequestDescription"
+      submit-label="送出評語"
+      :loading="changeRequestSaving"
+      :dirty="Boolean(changeRequestDraft)"
+      :submit-disabled="!changeRequestNote || changeRequestTooLong"
+      @update:open="open => !open && resetChangeRequest()"
+      @close-auto-focus="restoreChangeRequestFocus"
+      @submit="submitChangeRequest"
+    >
+      <label for="lr-change-request-note" class="tw:mb-2 tw:block tw:text-tpl-label">主任評語</label>
+      <Textarea
+        id="lr-change-request-note"
+        v-model="changeRequestDraft"
+        class="tw:min-h-24 tw:text-tpl-body"
+        rows="4"
+        required
+        :disabled="changeRequestSaving"
+        :aria-invalid="changeRequestTooLong || undefined"
+        aria-describedby="lr-change-request-note-limit"
+      />
+      <p id="lr-change-request-note-limit" class="tw:mt-2 tw:text-tpl-caption" :class="changeRequestTooLong ? 'tw:text-destructive' : 'tw:text-tpl-secondary'">
+        最多 {{ CHANGE_REQUEST_NOTE_LIMIT }} 字
+      </p>
+      <Alert v-if="changeRequestError" tone="danger" class="tw:mt-3 tw:[overflow-wrap:anywhere]">
+        {{ changeRequestError }}
+      </Alert>
+    </FormDialog>
 
     <!-- #3824: director/super_admin read-only view of the original author's saved body -->
     <Dialog :open="showAuthorSnapshots" @update:open="open => !open && closeAuthorSnapshots()">
@@ -1567,7 +1599,7 @@ import { supabase } from '../supabase';
 import LearningRecordExportModal from '../components/learning-records/LearningRecordExportModal.vue';
 import LearningScheduleLesson from '../components/learning-records/LearningScheduleLesson.vue';
 import SearchableSelect from '../components/SearchableSelect.vue';
-import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Eye, RefreshCw, Search, X } from 'lucide-vue-next';
+import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Eye, RefreshCw, Search, Trash2, X } from 'lucide-vue-next';
 import { CollapsibleGroup, FilterChip, PageHeader, SectionCard, control } from '../components/ui/page';
 import { Button } from '../components/ui/button';
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../components/ui/dialog';
@@ -1580,6 +1612,8 @@ import AtSelectAll from '../components/design-system/AtSelectAll.vue';
 import AtDisclosureCard from '../components/design-system/AtDisclosureCard.vue';
 import AtTabs from '../components/design-system/AtTabs.vue';
 import ConfirmDialog from '../components/app-overlay/ConfirmDialog.vue';
+import FormDialog from '../components/app-overlay/FormDialog.vue';
+import { useToast } from '../composables/useToast';
 import FeedbackInlinePreview from '../components/learning-records/FeedbackInlinePreview.vue';
 import LearningRecordPreview from '../components/learning-records/LearningRecordPreview.vue';
 import LessonPlanUnits from '../components/learning-records/LessonPlanUnits.vue';
@@ -4617,51 +4651,82 @@ const batchApproveSelected = async () => {
   finally { batchOperating.value = false; }
 };
 
-const batchRequestChangesSelected = async () => {
-  const ids = [...selection.keys];
+const CHANGE_REQUEST_NOTE_LIMIT = 255;
+const changeRequest = ref(null);
+const changeRequestDraft = ref('');
+const changeRequestNote = computed(() => changeRequestDraft.value.trim());
+const changeRequestTooLong = computed(() => [...changeRequestNote.value].length > CHANGE_REQUEST_NOTE_LIMIT);
+const changeRequestSaving = ref(false);
+const changeRequestError = ref('');
+const changeRequestDescription = computed(() => {
+  const visibility = '評語只有老師看得到。';
+  return changeRequest.value?.batch
+    ? `此評語會套用到選取的 ${changeRequest.value.ids.length} 筆評量。${visibility}`
+    : `請填寫這份評量要修改的地方。${visibility}`;
+});
+let changeRequestTrigger = null;
+const reviewToast = useToast();
+
+function openRequestChanges(event, record = null) {
+  if (!isDirectorRole.value || batchOperating.value || changeRequest.value) return;
+  if (record && (!canRequestChanges(record) || isRollingBack(record))) return;
+
+  const ids = record ? [record.id] : [...selection.keys];
   if (ids.length === 0) return;
-  const note = prompt(`請寫要老師修改的地方（將套用到 ${ids.length} 筆；會存成主任評語，老師看得到，家長看不到）：`);
-  if (!note) return;
-  batchOperating.value = true;
+  changeRequestTrigger = event.currentTarget;
+  changeRequest.value = { ids, batch: !record };
+}
+
+function resetChangeRequest() {
+  changeRequest.value = null;
+  changeRequestDraft.value = '';
+  changeRequestError.value = '';
+  changeRequestSaving.value = false;
+}
+
+function restoreChangeRequestFocus(event) {
+  event.preventDefault();
+  const target = changeRequestTrigger?.isConnected
+    ? changeRequestTrigger
+    : document.getElementById(`lr-review-tab-${reviewTab.value}`);
+  target?.focus();
+  changeRequestTrigger = null;
+}
+
+async function submitChangeRequest() {
+  const target = changeRequest.value;
+  const note = changeRequestNote.value;
+  if (!target || !note || changeRequestTooLong.value || changeRequestSaving.value || !isDirectorRole.value) return;
+
+  const scopeEpoch = ownerEpoch.value;
+  const isCurrent = () => changeRequest.value === target && ownerEpoch.value === scopeEpoch;
+  const endpoint = target.batch ? 'batch-request-changes' : `${target.ids[0]}/request-changes`;
+  const body = target.batch ? { ids: target.ids, ReviewNote: note } : { ReviewNote: note };
+  changeRequestSaving.value = true;
+  changeRequestError.value = '';
   try {
     const token = await getToken();
-    const res = await fetch('/api/v1/learning-records/batch-request-changes', {
+    if (!isCurrent()) return;
+    if (!token) throw new Error('請重新登入');
+    const res = await fetch(`/api/v1/learning-records/${endpoint}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-      body: JSON.stringify({ ids, ReviewNote: note })
+      body: JSON.stringify(body),
     });
-    if (res.ok) {
-      const json = await res.json();
-      alert(json.message || '批次標記需修改完成');
-      exitSelectionMode();
-      await fetchRecords();
-      fetchStatusCounts();
-    } else {
-      const err = await res.json().catch(() => ({}));
-      alert('操作失敗: ' + (err.message || ''));
-    }
-  } catch (e) { alert('操作失敗: ' + e.message); }
-  finally { batchOperating.value = false; }
-};
-
-const requestChangesRecord = async (record) => {
-  if (isRollingBack(record)) return;
-  const note = prompt('請寫要老師修改的地方（會存成主任評語，老師看得到，家長看不到）：');
-  if (!note) return;
-  const token = await getToken();
-  const res = await fetch(`/api/v1/learning-records/${record.id}/request-changes`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-    body: JSON.stringify({ ReviewNote: note })
-  });
-  if (res.ok) {
+    const json = await res.json().catch(() => ({}));
+    if (!isCurrent()) return;
+    if (!res.ok) throw new Error(json.message || '送出評語失敗，請重試。');
+    if (target.batch) exitSelectionMode();
+    resetChangeRequest();
+    reviewToast.success(target.batch ? json.message || '已標記所選評量需修改' : '已送出主任評語');
     fetchRecords();
     fetchStatusCounts();
-  } else {
-    const err = await res.json().catch(() => ({}));
-    alert('操作失敗: ' + (err.message || ''));
+  } catch (error) {
+    if (isCurrent()) changeRequestError.value = error.message || '送出評語失敗，請重試。';
+  } finally {
+    if (isCurrent()) changeRequestSaving.value = false;
   }
-};
+}
 
 const insertPhrase = (field, phrase) => {
   const current = form[field] || '';
@@ -5304,6 +5369,7 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   teacherScheduleRequest += 1;
   scheduleOpenController?.abort();
+  resetChangeRequest();
   closeModal();
   window.removeEventListener('resize', updateViewportMode);
 });
@@ -5327,6 +5393,7 @@ watch(() => [props.userId, props.branchId, props.userRole], () => {
   showDraftPanel.value = false;
   closeDirectorNoteModal();
   closeChangeTeacherModal();
+  resetChangeRequest();
   refreshDraftList();
   fetchRecords();
   fetchTeachers();
@@ -7573,9 +7640,6 @@ textarea.lr-editor-entry {
 }
 .lr-draft-item-delete {
   color: var(--ds-danger);
-}
-.lr-draft-item-delete .material-symbols-outlined {
-  font-size: 18px;
 }
 
 @media (max-width: 600px) {

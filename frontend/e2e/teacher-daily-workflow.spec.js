@@ -584,6 +584,9 @@ test.describe('installed teacher workbench in iPhone portrait', () => {
         Object.defineProperty(navigator, 'standalone', { value: true });
       });
       await installTeacherWorkbenchMocks(page, 'long-weekly');
+      await page.route('**/api/v1/branches', route => route.fulfill({
+        json: [{ id: 1, name: '測試分校', code: 'test' }],
+      }));
       const lookups = [];
       await page.route('**/active-for-session?**', route => {
         lookups.push(new URL(route.request().url()).searchParams.get('class_session_id'));
@@ -605,6 +608,7 @@ test.describe('installed teacher workbench in iPhone portrait', () => {
       await expect(student).toHaveCSS('font-size', '19px');
       await expect(student).toHaveCSS('white-space', 'normal');
       await expect(lesson.getByText('英文進階閱讀與寫作', { exact: true })).toBeVisible();
+      await expect(details.getByText('測試', { exact: true })).toBeVisible();
       await expect(lesson.getByText('需修改', { exact: true })).toBeVisible();
       expect(await student.evaluate(node => node.getBoundingClientRect().height / parseFloat(getComputedStyle(node).lineHeight))).toBeGreaterThan(1);
       for (const control of [details, report, viewAssessment, lesson.getByRole('button', { name: '開啟需修改的評量' }),

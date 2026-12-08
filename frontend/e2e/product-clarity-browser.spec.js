@@ -15,6 +15,10 @@ const VIEWPORTS = [
 
 const auditLog = [];
 
+// Preserves a single-worker module-level auditLog so afterAll writes the complete
+// artifacts/product-clarity-browser-evidence.json when suite-wide fullyParallel is on.
+test.describe.configure({ mode: 'serial' });
+
 test.afterAll(() => {
   const logPath = path.resolve(__dirname, '../../artifacts/product-clarity-browser-evidence.json');
   fs.mkdirSync(path.dirname(logPath), { recursive: true });

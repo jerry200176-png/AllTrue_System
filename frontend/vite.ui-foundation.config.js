@@ -24,6 +24,8 @@ export default defineConfig({
     host: '127.0.0.1',
     port: 5177,
     strictPort: true,
+    // Hot updates can remount the fixture while Playwright is interacting with it.
+    hmr: false,
   },
   build: {
     target: 'esnext',

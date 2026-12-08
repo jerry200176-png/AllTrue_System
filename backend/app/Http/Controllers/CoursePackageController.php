@@ -1156,7 +1156,7 @@ class CoursePackageController extends Controller
             }
 
             return [];
-        });
+        }, DeadlockRetry::ATTEMPTS); // #3989: a member bound concurrently can invert the lock order; the deadlock victim re-runs
         if ($changed !== []) {
             return response()->json([
                 'message' => '課程狀態剛剛有變動（例如已有繳費回報），沒有綁定任何課程，請重新檢查。',

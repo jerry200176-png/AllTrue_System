@@ -153,3 +153,9 @@ Origin is derived from one exact successful native execute record bound to reque
 New followup comments co-commit with their receipt using the existing native transaction mechanism. Genuine receipt-persistence fault injection must leave no new support comment. A later human message, including copied support wording, stays human, invalidates the full source proof and blocks timeout as before. This is no reporter acceptance, automatic historical closeout or change to the >20 whole-queue policy.
 
 Normal version invalidation applies: old pending requests and approvals must be reread/recreated, never silently repinned. Code rollback does not retract public replies. No production data, migration, auth setup or SSH action is part of this source change.
+
+## Shipped-fix resolve for every never-logged kind (policy v9 / catalog21)
+
+FSD-2026-12-07-INAPP-SHIPPED-FIX-RESOLVE amends the v5 clause "the bug resolution path accepts only an explicit bug or deliberately unclassified legacy data" for this one path. The bug resolution path now accepts an allowlist: unclassified, `bug`, `suggestion`, `ux_friction`, `needs_info`, `already_solved`. `duplicate`, `not_planned` and any kind added later remain hard errors, also under human fallback approval. A report ever closed as logged (`[closed_as_logged]`, also after a reopen) keeps the logged ship branch only; a reporter-timeout close after an earlier resolve is not a logged close.
+
+Every other hard check is unchanged (fix ancestry, issue linkage, actual deploy job, post-deploy smoke, health, trusted SourceRef, fresh read proof under lock, both retest phrases, campus, safety, daily caps, kill switches). Reporter acceptance or the 14-day timeout still closes. Normal version invalidation applies: old pending requests and approvals must be reread and recreated.

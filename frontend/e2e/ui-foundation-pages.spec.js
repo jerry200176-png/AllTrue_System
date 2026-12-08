@@ -13,6 +13,46 @@ import { installApiMocks } from './fixtures/ui-foundation/apiMocks.js';
 import { installTeacherWorkbenchLayoutMock } from './fixtures/teacherWorkbenchLayout.js';
 import { installFeedbackReportDetailLayoutMock, installFeedbackReportListLayoutMock } from './fixtures/feedbackReportListLayout.js';
 
+test.describe('course settings on iPhone', () => {
+  for (const [model, width, height] of [['iPhone 17', 402, 874], ['iPhone 17e', 390, 844]]) {
+    test(`large labels and direct field editing on ${model}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
+      await page.route('**/api/v1/**', (route) => route.fulfill({ json: { data: [] } }));
+      await page.goto('/pilot-mount.html?page=course-manager&tab=settings');
+      const form = page.getByTestId('course-manager-settings').locator('.course-form-wrapper');
+
+      await expect(form.getByRole('heading', { name: '基本資料' })).toHaveCSS('font-size', '24px');
+      await expect(form.getByRole('combobox', { name: '科目' })).toHaveCSS('font-size', '19px');
+      await expect(form.getByRole('combobox', { name: '老師' }).locator('option:checked')).toHaveText('測試老師');
+      await expect(form.getByLabel('繳費日期（選填）')).toHaveCSS('font-size', '19px');
+      await expect(form.getByText(/每一列是一個固定時段/)).toHaveCSS('font-size', '17px');
+      for (const control of await form.locator('input, select, textarea').all()) {
+        if (!await control.isVisible()) continue;
+        const box = await control.boundingBox();
+        expect(box.height).toBeGreaterThanOrEqual(44);
+        expect(box.x).toBeGreaterThanOrEqual(0);
+        expect(box.x + box.width).toBeLessThanOrEqual(width + 1);
+      }
+
+      const rate = form.getByRole('spinbutton', { name: '單堂費用（元）' });
+      await form.locator('label').filter({ hasText: '單堂費用（元）' }).click();
+      await expect(rate).toBeFocused();
+      await expect(rate).toHaveValue('1500');
+      await expect(form.getByRole('spinbutton', { name: '購買堂數' })).toHaveValue('8');
+      const memo = form.getByRole('textbox', { name: '備註' });
+      await form.locator('label').filter({ hasText: /^備註$/ }).click();
+      await expect(memo).toBeFocused();
+      await memo.fill('教室已核對');
+      await expect(memo).toHaveValue('教室已核對');
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
+      const axe = await new AxeBuilder({ page }).include('.course-form-wrapper')
+        .withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze();
+      expect(axe.violations).toEqual([]);
+    });
+  }
+});
+
 // #561/#562: exercise the actual paid-course entry and PUT, with synthetic records only.
 for (const width of [375, 1280]) {
   test(`paid schedule-only entry preserves financial fields and errors @${width}`, async ({ page }, testInfo) => {
@@ -1519,7 +1559,7 @@ test.describe('UI foundation — real Vue page evidence', () => {
     test(`attendance workspace header and daily summaries @${width}`, async ({ page }) => {
       await page.clock.setFixedTime(new Date('2026-09-14T10:00:00+08:00'));
       await openPilot(page, { pageName: 'attendance', mode: 'normal', viewport: { width, height: 800 } });
-      const header = page.getByRole('banner');
+      const header = page.getByRole('main').locator('[data-guide="attendance-header"]');
       await expect(header.getByRole('heading', { name: '出缺勤管理' })).toBeVisible();
       const student = page.getByRole('tabpanel', { name: '學生點名' });
       await student.locator('.att-secondary-summary > summary').first().click();
@@ -2145,6 +2185,46 @@ for (const scenario of [
     await page.screenshot({ path: path.join(outDir, `course-workbench-${scenario.width}-root${scenario.root}.png`), fullPage: scenario.root === 16 });
   });
 }
+
+test.describe('installed App main landmarks', () => {
+  test.use({ isMobile: true, hasTouch: true });
+
+  for (const viewport of [{ width: 390, height: 844 }, { width: 402, height: 874 }]) {
+    for (const role of ['director', 'teacher']) {
+      test(`attendance and exam grades each expose one main for ${role} @${viewport.width}`, async ({ page }) => {
+        await page.setViewportSize(viewport);
+        await page.addInitScript(() => {
+          localStorage.setItem('alltrue_text_size', 'large');
+          sessionStorage.setItem('alltrue_brand_intro_seen_token', 'e2e-foundation-token');
+          Object.defineProperty(navigator, 'standalone', { value: true });
+        });
+        await page.route('**/api/v1/**', route => {
+          const { pathname } = new URL(route.request().url());
+          if (pathname === '/api/v1/me') {
+            return route.fulfill({ json: { id: 9001, role, name: '測試人員', campuses: [1], must_change_password: false } });
+          }
+          if (pathname.endsWith('/branches') || pathname.endsWith('/campuses')) {
+            return route.fulfill({ json: [{ id: 1, name: '測試分校', code: 'test' }] });
+          }
+          if (pathname === '/api/v1/me/pin/status') return route.fulfill({ json: { verified: true, pin_set: true } });
+          return route.fulfill({ json: { data: [], unread_count: 0 } });
+        });
+        for (const [appPage, title] of [['attendance', '出缺勤管理'], ['exam-grades', '段考成績']]) {
+          await page.goto(`/app-pilot-mount.html?app_page=${appPage}&role=${role}&branch_id=1`);
+          const main = page.getByRole('main');
+          await expect(main).toHaveCount(1);
+          await expect(main.getByRole('heading', { name: title, exact: true })).toBeVisible();
+          const header = main.locator('[data-slot="page-header"]');
+          const bounds = await header.evaluate((element) => element.getBoundingClientRect().toJSON());
+          expect(bounds.left, `${appPage} left page gutter`).toBe(16);
+          expect(viewport.width - bounds.right, `${appPage} right page gutter`).toBe(16);
+          expect(await main.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
+          expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+        }
+      });
+    }
+  }
+});
 
 // #5190: exercise the real shell, whose clipped overflow is invisible to document-width checks.
 for (const width of [390, 412]) {

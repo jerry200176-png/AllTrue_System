@@ -5,6 +5,7 @@
 import assert from 'assert';
 import { changelogDraftNotes } from './changelogDraft.generated.js';
 import { staffUpdates } from './staffUpdates.generated.js';
+import { latestStaffReleaseVersions } from './staffReleaseTokens.generated.js';
 import {
   latestReleaseVersionForRole,
   isReleaseTokenSeen,
@@ -24,6 +25,10 @@ assert.ok(notesForRole('teacher').length > 0);
 assert.ok(notesForRole('super_admin').length >= notesForRole('director').length);
 assert.equal(notesForRole('admin').length, notesForRole('super_admin').length);
 assert.ok(latestReleaseVersionForRole('super_admin'));
+for (const role of ['director', 'teacher', 'super_admin', 'admin']) {
+  assert.equal(latestStaffReleaseVersions[role], latestReleaseVersionForRole(role));
+}
+assert.equal(Object.hasOwn(latestStaffReleaseVersions, 'parent'), false);
 
 const latest = notesForRole('director')[0];
 const latestDirectorUpdate = allStaffUpdates.find((note) => note.audiences.includes('director'));

@@ -110,6 +110,7 @@
             <h4>合約（每一堂課與付款）</h4>
             <p class="ledger-muted">待確認入帳、未繳及待開帳單優先；同科依開課日由新到舊</p>
             <AtHelpDisclosure v-if="contractCourses.some(hasMultiplePackageBills)" label="共用方案" data-testid="ledger-package-batch-note"><p>共用方案有多門課的帳單待收，請從要處理的課程卡「登記這筆」；不加入下方批次收款。</p></AtHelpDisclosure>
+            <p v-for="[reason, noticeId] in sharedPackageCloseNotices" :id="noticeId" :key="noticeId" class="ledger-muted" data-testid="ledger-shared-package-close">{{ reason }}</p>
             <div class="ledger-contracts">
               <ContractCard
                 v-for="c in displayContractCourses"
@@ -135,6 +136,7 @@
                 :has-confirmed-report="hasConfirmedReportFor(c.id)"
                 :auto-confirm="autoConfirmId === Number(c.id)"
                 :row-actions="actionsForCourse(c)"
+                :package-close-notice-id="sharedPackageCloseNotices.get(actionsForCourse(c)?.settleBlockedReason)"
                 @row-action="(kind) => onContractRowAction(c, kind)"
                 @record="openEntry"
                 @legacy-backfill="openEntry($event, 'legacy-backfill')"
@@ -423,7 +425,7 @@
 
 <script setup>
 import { ymdInTaipei } from '@/lib/sessionDates.js';
-import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, reactive, ref, useId, watch } from 'vue';
 import { formatDate as fmtDate } from '../lib/billingDocumentView.js';
 import { splitOwed } from '../lib/studentBillingRows.js';
 import { isDirectorRole } from '../lib/roleCapabilities.js';
@@ -441,7 +443,7 @@ import {
 } from '../lib/studentClassDisplay.js';
 import { humanizeApiErrorMessage } from '../lib/humanizeApiErrorMessage.js';
 import { confirmReport, voidReport as voidReportAction, voidInvoice as voidInvoiceAction } from '../lib/paymentActions.js';
-import { FREE_GIFT_LABEL, INVOICE_STATUS_LABELS, REPORT_STATUS_LABELS, ZERO_REASON_FREE_GIFT, LEGACY_CONFIRMED_REPORT_HELP, canResolveLegacyPaidFlag, isWaivedContract } from '../lib/courseMoneyState.js';
+import { FREE_GIFT_LABEL, INVOICE_STATUS_LABELS, REPORT_STATUS_LABELS, ZERO_REASON_FREE_GIFT, LEGACY_CONFIRMED_REPORT_HELP, canResolveLegacyPaidFlag, invoiceCoversCourse, isWaivedContract } from '../lib/courseMoneyState.js';
 import LedgerCoverageDates from './LedgerCoverageDates.vue';
 import BillingNotesPanel from './BillingNotesPanel.vue';
 import ContractCard from './tuition/ContractCard.vue';
@@ -792,12 +794,6 @@ function scrollToOpenedContract() {
   card?.scrollIntoView?.({ block: 'start' });
 }
 
-// #3912: a combined bill belongs to every course it has a line for (covered_student_class_ids), not only its anchor.
-const invoiceCoversCourse = (inv, id) => {
-  const covered = Array.isArray(inv?.covered_student_class_ids) && inv.covered_student_class_ids.length
-    ? inv.covered_student_class_ids : [inv?.student_class_id];
-  return covered.some((x) => Number(x) === Number(id));
-};
 function uniqueInvoiceForCourse(courseId) {
   const matches = (payload.value?.invoices || []).filter((invoice) => invoiceCoversCourse(invoice, courseId));
   return matches.length === 1 ? matches[0] : null;
@@ -1225,6 +1221,17 @@ const displayContractCourses = computed(() => contractCourses.value
     || contractOrderDate(b).localeCompare(contractOrderDate(a))
     || Number(b.id) - Number(a.id))
   .map(({ course }) => course));
+const packageCloseNoticePrefix = useId();
+const sharedPackageCloseNotices = computed(() => {
+  const counts = new Map();
+  for (const course of displayContractCourses.value) {
+    const reason = actionsForCourse(course)?.settleBlockedReason;
+    if (reason) counts.set(reason, (counts.get(reason) || 0) + 1);
+  }
+  return new Map([...counts]
+    .filter(([, count]) => count > 1)
+    .map(([reason], index) => [reason, `${packageCloseNoticePrefix}-package-close-${index}`]));
+});
 const openIssue = (draft) => { issueError.value = ''; issueDraft.value = draft; };
 const closeIssue = () => { issueDraft.value = null; };
 async function submitIssue() {
@@ -1571,6 +1578,7 @@ const invoiceStatusClass = (status) => labelMap({
   unpaid: 'chip--danger',
   partial: 'chip--warning',
   void: 'chip--muted',
+  estimate: 'chip--muted',
 }, status);
 const reportStatusClass = (status) => labelMap({
   confirmed: 'chip--success',

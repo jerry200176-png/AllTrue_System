@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DOMWrapper, flushPromises, mount } from '@vue/test-utils';
 import LearningRecordsPage from '../../pages/LearningRecordsPage.vue';
-import AtToast from '../AtToast.vue';
+import ToastStack from '../app-overlay/ToastStack.vue';
 import { useToast } from '../../composables/useToast';
 import { supabase } from '../../supabase';
 
@@ -19,6 +19,7 @@ let wrapper, toastWrapper, fetchMock, rollbackResponse, serverRecords, readRespo
 const buttons = (root, text) => root.findAll('button').filter(b => b.text() === text);
 const click = async (root, text) => { const b = buttons(root, text)[0]; expect(b, text).toBeTruthy(); await b.trigger('click'); await flushPromises(); };
 const modal = () => new DOMWrapper(document.body).find('.lr-modal--learning-form');
+const toastText = () => [...document.querySelectorAll('[data-slot="app-toast"]')].map(node => node.textContent).join(' ');
 const rollbackCalls = () => fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/rollback-approval'));
 const listResponse = url => {
   const params = new URL(String(url), 'http://local').searchParams;
@@ -53,7 +54,7 @@ function expectDraft() {
 
 beforeEach(() => {
   localStorage.clear();
-  toastWrapper = mount(AtToast, { attachTo: document.body });
+  toastWrapper = mount(ToastStack, { attachTo: document.body });
   vi.spyOn(window, 'prompt').mockReturnValue('重新確認');
   vi.spyOn(window, 'alert').mockImplementation(() => {});
   serverRecords = [record(), record(502, 'pending')];
@@ -215,7 +216,7 @@ describe.each([1440, 390])('approval rollback through real page @%i', width => {
     await start({ width }); await edit();
     rollbackResponse = () => Promise.resolve(json({ message: '拒絕此操作' }, 403));
     await click(modal(), '退回待審');
-    expect(toastWrapper.text()).toContain('退回待審未執行');
+    expect(toastText()).toContain('退回待審未執行');
     expect(modal().text()).toContain('✓ 已核准'); expectDraft();
     expect(buttons(modal(), '退回待審')[0].element.disabled).toBe(false);
   });
@@ -245,7 +246,7 @@ describe.each([1440, 390])('approval rollback through real page @%i', width => {
     await click(modal(), '退回待審');
     await wrapper.setProps({ branchId: 2 }); await flushPromises();
     pending.resolve(json({ message: 'old failure' }, 409)); await flushPromises();
-    expect(toastWrapper.text()).toBe(''); expect(modal().exists()).toBe(false);
+    expect(toastText()).toBe(''); expect(modal().exists()).toBe(false);
   });
   it('does not send a request after token lookup outlives the editor', async () => {
     await start({ width }); await edit();
@@ -270,7 +271,7 @@ describe.each([1440, 390])('approval rollback through real page @%i', width => {
     await start({ width }); await edit();
     rollbackResponse = () => Promise.resolve(json({ message: '狀態已變更' }, 409));
     await click(modal(), '退回待審');
-    expect(toastWrapper.text()).toContain('退回待審未執行'); expectDraft();
+    expect(toastText()).toContain('退回待審未執行'); expectDraft();
     expect(modal().text()).toContain('✓ 已核准');
   });
   it.each(['network', 'invalid-json', 'malformed', 'wrong-id'])('%s after server completion requires a read before retry', async kind => {
@@ -282,7 +283,7 @@ describe.each([1440, 390])('approval rollback through real page @%i', width => {
       return Promise.resolve(json(kind === 'malformed' ? {} : { ...record(999), Status: 'pending' }));
     };
     await click(modal(), '退回待審'); expectDraft();
-    expect(toastWrapper.text()).toBe('');
+    expect(toastText()).toBe('');
     expect(wrapper.text()).toContain('無法確認退回結果');
     expect(buttons(modal(), '退回待審')[0].element.disabled).toBe(true);
     expect(buttons(modal(), '儲存變更')[0].element.disabled).toBe(true);

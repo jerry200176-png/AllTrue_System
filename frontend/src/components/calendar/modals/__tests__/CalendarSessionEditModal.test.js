@@ -26,7 +26,7 @@ const session = {
   conflictWarning: null, isTeacher: false, featureSubstituteV2: true, canCancelSession: true,
   cancelState: { show: false, loading: false },
   editingException: false, editingExceptionIsExtra: false,
-  evalRecords: [], evalLoading: false,
+  evalRecords: [], evalStatus: 'ready',
 };
 
 describe('CalendarSessionEditModal', () => {

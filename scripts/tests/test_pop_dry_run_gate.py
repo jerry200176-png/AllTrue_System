@@ -36,6 +36,8 @@ SPLIT = {
     "pop-unpaid-hidden-closures.yml": "repair",
     "pop-unused-lessons-closeout-5617.yml": "repair",
     "pop-backfilled-past-lessons-5803.yml": "repair",
+    "pop-lesson-reassign-48562.yml": "repair",
+    "pop-package-reassign-2219.yml": "repair",
 }
 GATE_IF = "if: ${{ needs.guard.result == 'success' && inputs.mode == 'approve' }}"
 REPAIR_IF = (

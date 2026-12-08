@@ -230,10 +230,26 @@ export function carryRepo(n, base, repo = REPO, exec = (a) => execFileSync('git'
   return { git, dir };
 }
 
-// Runs fn(git) against a fresh carry repo and always removes it (also when fn or the fetch throws).
+// One carry repo per process (#5051): the first check creates it, each PR's head (with main) is fetched once, and later
+// checks reuse it; removed at process exit. A failed fetch throws (the caller's check fails closed) and is retried next time.
+const carryShared = { repo: null, fetched: new Set() };
+export function sharedCarryRepo(n, base, repo = REPO, exec = undefined, cache = carryShared) {
+  const key = `${base}\0${n}`;
+  if (!cache.repo) {
+    cache.repo = { ...(exec ? carryRepo(n, base, repo, exec) : carryRepo(n, base, repo)), keep: true };
+    const { dir } = cache.repo;
+    process.once('exit', () => fs.rmSync(dir, { recursive: true, force: true }));
+  } else if (!cache.fetched.has(key)) {
+    cache.repo.git('fetch', '--no-tags', '--filter=blob:none', `https://github.com/${repo}.git`, `+refs/heads/${base}:refs/remotes/origin/${base}`, `+refs/pull/${n}/head:refs/pull/${n}/head`);
+  }
+  cache.fetched.add(key);
+  return cache.repo;
+}
+
+// Runs fn(git) against a carry repo and removes it unless it is the shared one (also when fn or the fetch throws).
 export function withCarryRepo(n, base, fn, open = carryRepo) {
   const repo = open(n, base);
-  try { return fn(repo.git); } finally { fs.rmSync(repo.dir, { recursive: true, force: true }); }
+  try { return fn(repo.git); } finally { if (!repo.keep) fs.rmSync(repo.dir, { recursive: true, force: true }); }
 }
 
 // Gerrit changekind:TRIVIAL_REBASE for PR n: carry old's review to head only if the PR's diff against main is the same
@@ -257,7 +273,7 @@ export function trivialRebase(n, head, old, io = {}, notRun = []) {
     if (!added) return false;
     if (!Array.isArray(notRun) || !notRun.every((sha) => oldC.some((c) => c.sha === sha))) return false;
     if (notRun.length && reviews.some((r) => r?.user?.login === CODEX_LOGIN && r.commit_id === old)) return false;
-    if (added.length && !withCarryRepo(n, base, (git) => added.every((sha) => automaticMerge(git, sha, `origin/${base}`)), io.open)) return false;
+    if (added.length && !withCarryRepo(n, base, (git) => added.every((sha) => automaticMerge(git, sha, `origin/${base}`)), io.open || sharedCarryRepo)) return false;
     const diff = (sha) => get(`/compare/${encodeURIComponent(base)}...${sha}`, '-H', 'Accept: application/vnd.github.diff');
     return sameDiff(diff(old), diff(head));
   } catch { return false; }

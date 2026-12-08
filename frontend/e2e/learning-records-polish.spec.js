@@ -81,6 +81,11 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 402, height: 874 }
   });
 
   test(`assessment drafts scroll and only clear the confirmed draft @${viewport.width}`, async ({ page }) => {
+    let iconFontRequests = 0;
+    await page.route(/\/material-symbols-outlined[^/]*\.woff2(?:\?.*)?$/, route => {
+      iconFontRequests++;
+      return route.fulfill({ status: 503 });
+    });
     const student = 'SyntheticDraftNameWithoutSpaces'.repeat(3);
     const currentKey = 'lr_draft_v1_9001_branch_1_901';
     const otherBranchKey = 'lr_draft_v1_9001_branch_2_901';
@@ -120,6 +125,8 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 402, height: 874 }
     await expect(close).toBeFocused();
     await expect(dialog.getByRole('listitem')).toHaveCount(10);
     await expect(dialog.getByText('其他分校草稿')).toHaveCount(0);
+    await page.evaluate(async () => { await document.fonts.ready; });
+    expect(iconFontRequests).toBeGreaterThan(0);
     const layout = await dialog.evaluate((element) => {
       const bounds = element.getBoundingClientRect();
       const body = element.querySelector('.lr-draft-panel-body');
@@ -134,6 +141,7 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 402, height: 874 }
       };
     });
     expect(layout).toEqual({ inside: true, wraps: true, scrolls: true, horizontal: false });
+    await expect(deleteButton.locator('svg')).toBeVisible();
     for (const control of [close, deleteButton]) {
       const size = await control.evaluate(element => [element.offsetWidth, element.offsetHeight]);
       expect(size.every(dimension => dimension >= 44)).toBe(true);
@@ -683,6 +691,89 @@ for (const viewport of viewports) {
     await expect(editor.getByRole('button', { name: '儲存變更', exact: true })).toBeEnabled();
     expect(pageErrors).toEqual([]);
   });
+}
+
+for (const viewport of [{ width: 390, height: 844 }, { width: 402, height: 874 }]) {
+  for (const textSize of ['standard', 'medium', 'large']) {
+    test(`assessment change requests stay in the app @${viewport.width} ${textSize}`, async ({ page }) => {
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await page.addInitScript(size => localStorage.setItem('alltrue_text_size', size), textSize);
+      const requests = [];
+      await openLearningPilot(page, viewport, 'director', async () => {
+        await page.route(/\/learning-records\/(?:\d+\/request-changes|batch-request-changes)$/, async route => {
+          const request = route.request();
+          requests.push({ path: new URL(request.url()).pathname, body: request.postDataJSON() });
+          if (requests.length === 1) {
+            return route.fulfill({ status: 503, json: { message: '暫時無法送出，請稍後再試。' } });
+          }
+          return route.fulfill({ json: { message: '已標記 1 筆需修改' } });
+        });
+      });
+
+      const pending = page.getByRole('tab', { name: /^待主任核准/ });
+      await pending.click();
+      await expect(page.locator('html')).toHaveAttribute('data-text-size', textSize);
+      const card = page.locator('.lr-record-card').filter({
+        has: page.getByText('審核：待主任核准', { exact: true }),
+      });
+      const trigger = card.getByRole('button', { name: '需修改', exact: true });
+      await expect(trigger).toBeVisible();
+      const dialog = page.getByRole('dialog', { name: '評量需修改' });
+      await trigger.click();
+      const note = dialog.getByRole('textbox', { name: '主任評語' });
+      await expect(note).toBeFocused();
+      for (const name of ['關閉', '取消', '送出評語']) {
+        const target = await dialog.getByRole('button', { name }).boundingBox();
+        expect(target.width, name).toBeGreaterThanOrEqual(44);
+        expect(target.height, name).toBeGreaterThanOrEqual(44);
+      }
+      await expect(dialog).toHaveAccessibleDescription(/老師看得到/);
+      await dialog.getByRole('button', { name: '取消' }).click();
+      await expect(dialog).toHaveCount(0);
+      await expect(trigger).toBeFocused();
+      expect(requests).toHaveLength(0);
+
+      await trigger.click();
+      const submit = dialog.getByRole('button', { name: '送出評語' });
+      await expect(submit).toBeDisabled();
+      await note.fill('改'.repeat(256));
+      await expect(note).toHaveAttribute('aria-invalid', 'true');
+      await expect(submit).toBeDisabled();
+      await note.fill('請補上學習重點。\n請加一個練習例子。');
+      await expect(submit).toBeEnabled();
+      const bounds = await dialog.boundingBox();
+      expect(bounds.x).toBeGreaterThanOrEqual(15);
+      expect(bounds.x + bounds.width).toBeLessThanOrEqual(viewport.width - 15);
+      expect(bounds.y + bounds.height).toBeLessThanOrEqual(viewport.height);
+      expect((await submit.boundingBox()).height).toBeGreaterThanOrEqual(44);
+      await expect(submit).toBeInViewport({ ratio: 1 });
+      await submit.click();
+      await expect(dialog.getByRole('alert')).toContainText('暫時無法送出');
+      await expect(note).toHaveValue('請補上學習重點。\n請加一個練習例子。');
+      await submit.click();
+      await expect(dialog).toHaveCount(0);
+      expect(requests).toEqual(Array.from({ length: 2 }, () => ({
+        path: '/api/v1/learning-records/501/request-changes',
+        body: { ReviewNote: '請補上學習重點。\n請加一個練習例子。' },
+      })));
+
+      const batchMode = page.getByRole('button', { name: '批次操作' });
+      await batchMode.click();
+      await card.getByRole('checkbox', { name: /^選取/ }).check();
+      await page.getByRole('button', { name: '批次需修改' }).click();
+      const batch = page.getByRole('dialog', { name: '批次需修改' });
+      await expect(batch).toHaveAccessibleDescription(/套用到選取的 1 筆評量/);
+      await batch.getByRole('textbox', { name: '主任評語' }).fill('請補上課堂例子。');
+      await batch.getByRole('button', { name: '送出評語' }).click();
+      await expect(batch).toHaveCount(0);
+      await expect(batchMode).toBeVisible();
+      await expect(pending).toBeFocused();
+      expect(requests[2]).toEqual({
+        path: '/api/v1/learning-records/batch-request-changes',
+        body: { ids: [501], ReviewNote: '請補上課堂例子。' },
+      });
+    });
+  }
 }
 
 async function openLearningPilot(page, viewport, role = 'director', setup = async () => {}, mode = 'polish') {

@@ -1011,6 +1011,104 @@ const PAGES = [
     },
   },
   {
+    // 班級行事曆 調課 dialog (FormDialog, issue 4989): a long student name stays readable, the dialog sits inside the viewport at every 字級,
+    // focus ends inside it, 取消 and 確認調課 stay on screen and are 44px targets, and 確認請假 stays off until the impact is confirmed.
+    key: 'calendar-reschedule-dialog',
+    url: '/pilot-mount.html?page=calendar',
+    names: ['測試學生超長姓名驗證行事曆卡片折行'],
+    allNames: false,
+    rows: [],
+    touch: ['[role="dialog"] [data-slot="dialog-footer"] button'],
+    mock: async (page) => {
+      await page.clock.setFixedTime(new Date('2026-09-14T10:00:00+08:00'));
+      await installApiMocks(page, 'long', 'calendar');
+    },
+    setup: async (page) => {
+      await page.locator('.course-block').first().press('Enter');
+      await page.getByRole('dialog', { name: '單堂檢視', exact: true }).getByRole('button', { name: /調課/ }).press('Enter');
+      await expect(page.getByRole('dialog', { name: '調課' })).toBeVisible();
+      await waitForDialogMotion(page);
+      await expect(page.getByTestId('calendar-course-preview')).toHaveCount(0);
+    },
+    extra: {
+      run: () => {
+        const dialog = document.querySelector('[role="dialog"][data-slot="dialog-content"]');
+        const box = dialog.getBoundingClientRect();
+        const buttons = [...dialog.querySelectorAll('[data-slot="dialog-footer"] button')];
+        const submit = dialog.querySelector('button[type="submit"]');
+        const sticks = [...dialog.querySelectorAll('*')].filter((el) => { const r = el.getBoundingClientRect(); return r.width > 0 && (r.right > box.right + 1 || r.left < box.left - 1) && getComputedStyle(el).position !== 'absolute'; }).map((el) => `${el.tagName}.${String(el.className).slice(0, 40)}`);
+        return {
+          inView: box.left >= 0 && box.right <= window.innerWidth && box.top >= 0 && box.bottom <= window.innerHeight + 1,
+          sticks,
+          footerOnScreen: buttons.length === 2 && buttons.every((b) => { const r = b.getBoundingClientRect(); return r.bottom <= window.innerHeight && r.top >= box.top; }),
+          submitOn: !submit.disabled,
+          named: !!dialog.getAttribute('aria-labelledby') && !!dialog.getAttribute('aria-describedby'),
+        };
+      },
+      assert: (r) => {
+        expect(r.inView, 'the dialog sits inside the viewport').toBe(true);
+        expect(r.sticks, 'nothing inside the dialog sticks out sideways').toEqual([]);
+        expect(r.footerOnScreen, '取消 and 確認調課 stay on screen').toBe(true);
+        expect(r.submitOn, '確認調課 stays on for a prefilled date').toBe(true);
+        expect(r.named, 'the dialog has a name and a description').toBe(true);
+      },
+    },
+  },
+  {
+    // 班級行事曆 列印課表 dialog (shared Dialog, issue 4989): the settings sit inside the viewport at every 字級, the dialog is named and described,
+    // 取消 and 列印／另存 PDF are 44px targets, and nothing inside the dialog (apart from the paper preview, which scrolls on its own) sticks out sideways.
+    key: 'calendar-print-dialog',
+    url: '/pilot-mount.html?page=calendar',
+    names: ['測試學生甲'],
+    allNames: false,
+    rows: [],
+    touch: ['.calendar-print-actions button', '.calendar-print-toolbar button', '.calendar-print-toolbar input:not([type="checkbox"])', '.calendar-print-toolbar select'],
+    mock: async (page) => {
+      await page.clock.setFixedTime(new Date('2026-09-14T10:00:00+08:00'));
+      await installApiMocks(page, 'normal', 'calendar');
+      await page.addInitScript(() => localStorage.setItem('alltrue_session', JSON.stringify({ access_token: 'layout-guard-token', user: { role: 'director' } })));
+      const sessions = ['2026-09-14', '2026-09-16', '2026-09-18'].map((date, i) => ({ id: 7100 + i, student_class_id: 5101, session_date: date, start_time: '10:00', end_time: '12:00', status: 'scheduled', teacher_id: 3000, student_name: '測試學生甲', branch_id: 1 }));
+      await page.route('**/class-sessions/projection*', (r) => json(r, { api_kind: 'projection', completeness: 'full', data: sessions, by_class: { 5101: sessions } }));
+    },
+    setup: async (page) => {
+      await page.getByRole('button', { name: '列印課表' }).click();
+      const dialog = page.getByRole('dialog', { name: '列印課表' });
+      await expect(dialog).toBeVisible();
+      await waitForDialogMotion(page);
+      await dialog.getByLabel('範圍').selectOption('month');
+      await expect(dialog.getByRole('heading', { name: '月總覽' })).toBeVisible();
+      const preview = dialog.getByRole('region', { name: '課表預覽' });
+      await preview.focus();
+      await expect(preview).toBeFocused();
+      if (await preview.evaluate(el => el.scrollWidth > el.clientWidth)) {
+        await preview.press('ArrowRight');
+        await expect.poll(() => preview.evaluate(el => el.scrollLeft)).toBeGreaterThan(0);
+      }
+    },
+    extra: {
+      run: () => {
+        const dialog = document.querySelector('[role="dialog"][data-calendar-print-dialog]');
+        const box = dialog.getBoundingClientRect();
+        const sticks = [...dialog.querySelectorAll('.calendar-print-controls *, .calendar-print-toolbar *')].filter((el) => { const r = el.getBoundingClientRect(); return r.width > 0 && (r.right > box.right + 1 || r.left < box.left - 1); }).map((el) => `${el.tagName}.${String(el.className).slice(0, 40)}`);
+        const actions = [...dialog.querySelectorAll('.calendar-print-actions button')].map((b) => b.getBoundingClientRect());
+        return {
+          inView: box.left >= 0 && box.right <= window.innerWidth && box.top >= 0 && box.bottom <= window.innerHeight + 1,
+          sticks,
+          actionsOnScreen: actions.length === 2 && actions.every((r) => r.right <= window.innerWidth && r.left >= box.left - 1),
+          named: !!dialog.getAttribute('aria-labelledby') && !!dialog.getAttribute('aria-describedby'),
+          oneTitle: document.querySelectorAll('#calendar-print-title').length === 1,
+        };
+      },
+      assert: (r) => {
+        expect(r.inView, 'the dialog sits inside the viewport').toBe(true);
+        expect(r.sticks, 'no setting or action sticks out of the dialog').toEqual([]);
+        expect(r.actionsOnScreen, '取消 and 列印 stay on screen').toBe(true);
+        expect(r.named, 'the dialog has a name and a description').toBe(true);
+        expect(r.oneTitle, 'one dialog title').toBe(true);
+      },
+    },
+  },
+  {
     // 段考成績 (issue 4989): header actions, the round list card (one row per round, status badge, row actions) and the score dialog.
     // Round titles are the "names": they stay on one line; the title column of every row starts at the same x.
     key: 'exam-grades',

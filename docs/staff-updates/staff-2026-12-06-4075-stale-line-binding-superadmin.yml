@@ -1,0 +1,16 @@
+updates:
+  - id: staff-2026-12-06-4075-stale-line-binding-superadmin
+    published_at: "2026-12-06"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 可篩選轉校後的舊 LINE 綁定
+    summary: 學生轉校後留存在舊分校的失效 LINE 綁定，超級管理員可在綁定管理頁直接篩選並解除。
+    items:
+      - category: improved
+        text: 超級管理員在「家長 LINE 綁定」狀態篩選新增「分校不符（轉校舊綁定）」，清單與解除視窗同步顯示舊綁定分校。
+      - category: fixed
+        text: 跨多校區主任的綁定清單不再混入分校不符的舊綁定紀錄。
+    source_refs:
+      - "changelog:2026-12-06:4075-stale-line-binding-superadmin"

@@ -24,7 +24,7 @@ const contract = (id, date, reason = null, extra = {}) => ({
 const order = () => wrapper.findAll('.course-row, .history-course-card').map((row) => Number(row.text().match(/測試老師(\d+)/)?.[1]));
 async function open(courses, role = 'director') {
   fixture.courses = courses;
-  wrapper = shallowMount(CourseManagement, { props: { branchId: 15, userRole: role }, global: { stubs: { PageHeader: false, SectionCard: false, CollapsibleGroup: false, StatusBadge: false } } });
+  wrapper = shallowMount(CourseManagement, { props: { branchId: 15, userRole: role }, global: { stubs: { PageHeader: false, SectionCard: false, CollapsibleGroup: false, StatusBadge: false, CoursePaymentReviewNotice: false } } });
   await flushPromises();
 }
 const expandHistory = async () => {
@@ -38,6 +38,26 @@ beforeEach(() => {
 afterEach(() => { wrapper?.unmount(); vi.unstubAllGlobals(); });
 
 describe('#527: real CourseManagement newest-first contracts', () => {
+  it('shows the next step on an ended course requiring invoice review', async () => {
+    await open([
+      contract(2543, '2026-07-02', 'settled_pending', {
+        payment_status: 'review_required',
+        monthly_payment: { review_reasons: ['contract_not_covered_to_end'] },
+      }),
+      contract(812, '2026-03-01', 'settled'),
+    ]);
+    await expandHistory();
+
+    const course = wrapper.get('[data-contract-id="2543"]');
+    expect(course.text()).toContain(ENDED_REVIEW_LABEL);
+    expect(course.text()).toContain('合約後段沒有帳單涵蓋');
+    expect(course.text()).toContain('回報給總部');
+    expect(course.text()).not.toContain('已結案');
+    expect(wrapper.get('[data-contract-id="812"]').find('[data-testid="course-payment-review"]').exists()).toBe(false);
+    await course.get('[data-testid="course-payment-review"] button').trigger('click');
+    expect(wrapper.emitted('navigate')).toEqual([[{ target: 'tuition-collect', intent: 'settled' }]]);
+  });
+
   it('renders new working contracts before pending reconciliation and older history', async () => {
     await open([
       contract(3612, '2026-09-06'),
@@ -140,6 +160,7 @@ describe('#527: real CourseManagement newest-first contracts', () => {
     expect(wrapper.findAll('.history-course-card')).toHaveLength(7);
     const review = wrapper.get('[data-contract-id="90"]');
     expect(review.text()).toContain(ENDED_REVIEW_LABEL);
+    expect(review.text()).toContain('請核對這門課的帳單期間與收款紀錄');
     const detail = review.get('button.tag-usage-review--action');
     expect(detail.text()).toContain('堂數待對帳');
     expect(detail.text()).toContain('查看對帳明細');

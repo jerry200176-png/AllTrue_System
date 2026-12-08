@@ -415,8 +415,12 @@ class ParentPortalController extends Controller
                 $lineUserId
             );
             // Defence in depth: re-read after the insert and expire the session
-            // if access is gone. The response is built from this fresh set.
-            $students = $access->studentsForLineUser($lineUserId, $preferredCampusId);
+            // if access is gone. The response lists only students in both this
+            // fresh set and the locked one (#4346): a binding committed after the
+            // lock was never locked, so a concurrent unbind could beat this commit.
+            $lockedIds = $students->map(fn ($s) => (int) $s->id)->all();
+            $students = $access->studentsForLineUser($lineUserId, $preferredCampusId)
+                ->filter(fn ($s) => in_array((int) $s->id, $lockedIds, true))->values();
             if (!$students->contains(fn ($s) => (int) $s->id === (int) $firstStudent->id)) {
                 ParentSession::query()
                     ->where('TokenHash', hash('sha256', $result['token']))
@@ -877,6 +881,7 @@ class ParentPortalController extends Controller
                         'free' => ['free', '免費（不適用）'],
                         'partial' => ['partial', '部分繳'],
                         'review_required' => ['review_required', '帳務確認中'],
+                        'estimate' => ['estimate', '預估學費'], // Founder 2026-12-06: shown, not owed
                         default => $cardStatus,
                     };
                 }
@@ -996,7 +1001,7 @@ class ParentPortalController extends Controller
                     return false;
                 }
 
-                $paid = $this->isClassPaid($c, $courseStatuses);
+                $paid = $this->isClassPaid($c, $courseStatuses) || $this->courseState($c, $courseStatuses) === 'estimate'; // an estimate bill asks for no payment
                 $stopped = (bool) $c->Stop;
 
                 // Parent portal reminders are payment actions, not director renewal alerts.
@@ -2067,7 +2072,8 @@ class ParentPortalController extends Controller
                 'period' => $course->StartDate ? substr($course->StartDate, 0, 7) : null,
                 'charge' => $charge,
                 'paid' => min($paid, $charge),
-                'status' => ContractMoneyState::parentRecordStatus(ContractMoneyState::isWaived($course), $paid, $charge),
+                'status' => ($billed['status'] ?? null) === 'estimate' ? 'estimate'
+                    : ContractMoneyState::parentRecordStatus(ContractMoneyState::isWaived($course), $paid, $charge),
             ];
         })->values();
 

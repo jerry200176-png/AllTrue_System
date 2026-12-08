@@ -15,9 +15,9 @@ export default defineConfig({
   grepInvert: /@visual/,
   timeout: 60_000,
   expect: { timeout: 15_000 },
-  fullyParallel: false,
+  fullyParallel: true,
   retries: process.env.CI ? 1 : 0,
-  workers: 1,
+  workers: process.env.CI ? 4 : 1,
   reporter: process.env.CI ? [['list'], ['html', { open: 'never' }]] : 'list',
   use: {
     baseURL: `http://127.0.0.1:${productionBoundary ? 5178 : 5177}`,
@@ -34,5 +34,11 @@ export default defineConfig({
   },
   projects: [
     { name: 'chromium', use: { ...devices['Desktop Chrome'] } },
+    {
+      name: 'webkit-iphone-portrait',
+      testMatch: /(?:bug-reports-clarity|learning-records-polish|ui-foundation-role-matrix|ui-foundation-sidebar-navigation|ui-foundation-pages)\.spec\.js$/,
+      grep: /installed App home-screen attachment flow|parent portal: portrait navigation|installed App bottom navigation survives icon font failure|course settings on iPhone|assessment drafts scroll and only clear the confirmed draft/,
+      use: { browserName: 'webkit', isMobile: true, hasTouch: true, deviceScaleFactor: 3 },
+    },
   ],
 });

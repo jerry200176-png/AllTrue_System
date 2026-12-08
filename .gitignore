@@ -213,6 +213,7 @@ tmp-cutover/
 # Generated in-app release notes (built from docs/CHANGELOG.md + docs/changes, docs/*-updates fragments)
 frontend/src/lib/changelogDraft.generated.js
 frontend/src/lib/staffUpdates.generated.js
+frontend/src/lib/staffReleaseTokens.generated.js
 frontend/src/lib/parentUpdates.generated.js
 
 # Personal Claude Code client state (account email/UUID) — never commit (public repo)

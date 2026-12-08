@@ -1,0 +1,15 @@
+updates:
+  - id: staff-2026-12-07-feedback-page-template
+    published_at: "2026-12-07"
+    audiences:
+      - director
+      - teacher
+      - super_admin
+    importance: digest
+    title: 手機直向查看意見與建議
+    summary: 回報的篩選、詳情、留言和處理紀錄跟隨字級設定。
+    items:
+      - category: improved
+        text: 看完長回報，可從頁尾點「回到頂部」。
+    source_refs:
+      - "changelog:2026-12-07:feedback-page-template"

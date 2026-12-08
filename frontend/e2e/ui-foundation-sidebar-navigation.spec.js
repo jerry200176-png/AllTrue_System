@@ -40,6 +40,44 @@ async function mockDirectorNavigation(page) {
   return timelineRequests;
 }
 
+test.describe('installed App bottom navigation', () => {
+  test.use({ isMobile: true, hasTouch: true });
+
+  for (const [width, height] of [[390, 844], [402, 874]]) {
+    test(`survives icon font failure @${width}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await page.addInitScript(() => {
+        sessionStorage.setItem('alltrue_brand_intro_seen_token', 'e2e-foundation-token');
+        Object.defineProperty(navigator, 'standalone', { value: true });
+      });
+      await page.route(/\/material-symbols-outlined[^/]*\.woff2(?:\?.*)?$/, route => route.fulfill({ status: 503 }));
+      await mockDirectorNavigation(page);
+      await page.goto('/pilot-mount.html?page=app');
+      await expect(page.locator('html')).toHaveAttribute('data-pilot-ready', '1');
+      const nav = page.locator('.mobile-bottom-nav');
+      const buttons = nav.getByRole('button');
+      await expect(buttons).toHaveCount(5);
+      await page.evaluate(async () => { await document.fonts.ready; });
+      const bounds = await buttons.evaluateAll(elements => elements.map(element => {
+        const { x, right, height } = element.getBoundingClientRect();
+        return { x, right, height };
+      }));
+      for (const button of bounds) {
+        expect(button.x).toBeGreaterThanOrEqual(0);
+        expect(button.right).toBeLessThanOrEqual(width + 1);
+        expect(button.height).toBeGreaterThanOrEqual(44);
+      }
+      const more = nav.getByRole('button', { name: '更多', exact: true });
+      await more.tap();
+      const sheet = page.getByRole('dialog', { name: '更多功能', exact: true });
+      await expect(sheet.getByRole('searchbox')).toBeFocused();
+      await page.keyboard.press('Escape');
+      await expect(sheet).toBeHidden();
+      await expect(more).toBeFocused();
+    });
+  }
+});
+
 test.describe('loading feedback inside the staff app', () => {
   test.use({ isMobile: true, hasTouch: true });
 
@@ -80,6 +118,51 @@ test.describe('loading feedback inside the staff app', () => {
       } finally {
         request.resolve();
       }
+    });
+  }
+});
+
+test.describe('app notifications above phone navigation', () => {
+  test.use({ isMobile: true, hasTouch: true });
+
+  for (const [width, height] of [[390, 844], [402, 874]]) {
+    test(`keeps the real campus switch notification reachable @${width}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await page.addInitScript(() => {
+        localStorage.setItem('alltrue_text_size', 'large');
+        sessionStorage.setItem('alltrue_brand_intro_seen_token', 'e2e-foundation-token');
+        Object.defineProperty(navigator, 'standalone', { value: true });
+      });
+      await mockDirectorNavigation(page);
+      const secondCampus = '合成青少年課後學習服務中心第二分校';
+      await page.route(/\/api\/v1\/me(?:\?|$)/, route => route.fulfill({
+        json: { id: 9001, name: '合成主任', role: 'director', campuses: [1, 2], must_change_password: false, capabilities: [] },
+      }));
+      await page.route(/\/api\/v1\/(branches|campuses)(?:\?|$)/, route => route.fulfill({
+        json: [{ id: 1, name: '合成第一分校', code: 'test-1' }, { id: 2, name: secondCampus, code: 'test-2' }],
+      }));
+      await page.goto('/pilot-mount.html?page=app&app_page=subject-settings');
+      const campuses = page.getByRole('combobox', { name: '分校', exact: true });
+      await expect(campuses).toHaveValue('1');
+      await campuses.selectOption('2');
+      const toast = page.locator('[data-slot="app-toast"]');
+      await expect(toast.getByText(`已切換分校：${secondCampus}`, { exact: true })).toHaveCSS('font-size', '19px');
+      await expect(toast).toBeInViewport({ ratio: 1 });
+      const close = toast.getByRole('button', { name: '關閉通知', exact: true });
+      expect(await close.evaluate((button) => button.offsetWidth)).toBeGreaterThanOrEqual(44);
+      const fitsAboveNavigation = await toast.evaluate((node) => {
+        const nav = document.querySelector('.mobile-bottom-nav')?.getBoundingClientRect();
+        const box = node.getBoundingClientRect();
+        return nav && box.bottom < nav.top && box.left >= 16
+          && box.right <= document.documentElement.clientWidth - 16 && node.scrollWidth <= node.clientWidth + 1;
+      });
+      expect(fitsAboveNavigation).toBe(true);
+      await campuses.selectOption('1');
+      await expect(toast).toHaveCount(1);
+      await expect(toast).toContainText('已切換分校：合成第一分校');
+      await toast.getByRole('button', { name: '關閉通知', exact: true }).tap();
+      await expect(toast).toHaveCount(0);
+      await expect(campuses).toHaveValue('1');
     });
   }
 });

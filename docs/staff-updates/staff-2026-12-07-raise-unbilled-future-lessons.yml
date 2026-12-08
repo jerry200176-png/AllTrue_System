@@ -1,0 +1,15 @@
+updates:
+  - id: staff-2026-12-07-raise-unbilled-future-lessons
+    published_at: "2026-12-07"
+    audiences:
+      - director
+    importance: digest
+    title: 還沒開帳單的合約可以直接加堂
+    summary: 合約還沒開帳單也還沒收款時，可以直接把購買堂數改多，包含還沒上的課，維持同一份合約。
+    items:
+      - category: improved
+        text: 到課程的「設定」，按「更正未付款堂數」，把堂數改多；金額會是單堂價格乘以堂數。
+      - category: improved
+        text: 已經開了帳單或已收款的合約，要加課一樣請用「續課」。
+    source_refs:
+      - "changelog:2026-12-07:raise-unbilled-future-lessons"

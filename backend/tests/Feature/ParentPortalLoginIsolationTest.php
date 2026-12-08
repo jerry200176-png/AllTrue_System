@@ -682,6 +682,24 @@ class ParentPortalLoginIsolationTest extends TestCase
         $this->assertSame('課程老師甲', $attendance->first()['teacher_name'] ?? null);
     }
 
+    /** Founder 2026-12-06: a monthly renewal's estimate bill reaches the parent as 預估, and asks for no payment. */
+    public function test_estimate_bill_is_shown_but_is_not_a_payment_alert(): void
+    {
+        $student = $this->createStudent(1, '預估家長學生', '0912777000');
+        $course = $this->createStudentClass($student->id, ['ScheduleMode' => 'date', 'SessionCount' => 0, 'RemainingSessions' => 0, 'settlement_day' => 15,
+            'monthly_sessions' => 4, 'StartDate' => '2026-12-01', 'EndDate' => '2026-12-31', 'Charge' => 6600, 'Rate' => 1650, 'Paid' => 0, 'Stop' => 0]);
+        $bill = Invoice::create([
+            'StudentID' => $student->id, 'StudentClassID' => $course->ID, 'IssueDate' => '2026-12-01', 'DueDate' => null,
+            'TotalAmount' => 6600, 'PaidAmount' => 0, 'Status' => 'estimate', 'Note' => '', 'billing_period' => '2026-12',
+        ]);
+
+        $res = $this->getJson('/api/v1/parent/dashboard', ['Authorization' => 'Bearer ' . $this->parentLogin('預估家長學生', '0912777000')])->assertOk();
+
+        $this->assertNotContains($course->ID, collect($res->json('payment_alerts'))->pluck('class_id')->all());
+        $this->assertSame('estimate', collect($res->json('invoices'))->firstWhere('id', $bill->id)['Status']);
+        $this->assertSame('estimate', collect($res->json('classes'))->firstWhere('id', $course->ID)['payment_status']);
+    }
+
     private function createStudent(int $campusId, string $name, ?string $phone = null): Student
     {
         return Student::create([
