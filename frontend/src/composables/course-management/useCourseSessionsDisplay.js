@@ -472,8 +472,8 @@ export function useCourseSessionsDisplay({
 
   const effectiveSessionCount = (course) => {
     const rows = getCourseSessionRows(course);
-    if (rows.length > 0) return rows.filter((row) => rowOccupiesPurchasedQuota(row)).length;
-    return countNonLeaveSessions(course);
+    if (!rows.length && isPackageMember(course)) return countNonLeaveSessions(course);
+    return rows.filter(rowOccupiesPurchasedQuota).length;
   };
 
   const leaveSessionCount = (course) =>
@@ -487,6 +487,7 @@ export function useCourseSessionsDisplay({
       leaveCount: leaveSessionCount(course),
       sessionLoadFailed,
       hasAnySessionRows: rows.length > 0,
+      hasProjectedDates: getCourseSessions(course).some((row) => row.isProjected),
     });
   };
 

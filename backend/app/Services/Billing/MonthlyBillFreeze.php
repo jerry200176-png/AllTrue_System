@@ -30,6 +30,7 @@ final class MonthlyBillFreeze
             ? (string) $invoice->billing_period
             : (preg_match('/^\d{4}-\d{2}$/', (string) $period) ? (string) $period : $this->monthlyBilling->defaultPeriodFor($sc, $paymentDate));
         $billing = $this->monthlyBilling->summarizePeriod($sc, $billingPeriod);
+        $repriced = false;
 
         if (
             (string) ($invoice->Status ?? 'unpaid') === 'unpaid'
@@ -39,6 +40,7 @@ final class MonthlyBillFreeze
             && (!$projection || $projection['repriceable'])
         ) {
             $invoice->TotalAmount = (int) $billing['charge'];
+            $repriced = true;
             // A one-member package month bill is repriced like any single-course bill, so its stored lessons follow the new
             // price (the receipt reads them); persisted by the same caller save as TotalAmount.
             if (PackageMonthBill::isOf($invoice)) {
@@ -51,7 +53,9 @@ final class MonthlyBillFreeze
         }
 
         // A fixed (non-repriceable) bill keeps its own evidence: never snapshot today's sessions onto it (#3888 review).
-        if (empty($invoice->billing_snapshot) && (!$projection || $projection['repriceable'])) {
+        // #3949: a lesson snapshot left from a payment that was reversed is replaced when the bill is repriced again.
+        $staleLessonSnapshot = $repriced && ($invoice->billing_snapshot['source'] ?? null) === 'monthly_billable_sessions';
+        if ((empty($invoice->billing_snapshot) || $staleLessonSnapshot) && (!$projection || $projection['repriceable'])) {
             $invoice->billing_period = $billingPeriod;
             $invoice->billing_snapshot = [
                 'version' => 1,

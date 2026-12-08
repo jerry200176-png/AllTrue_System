@@ -65,6 +65,12 @@ final class BillRowText
             return array_map(fn ($p) => ['amount' => (int) round((float) ($p['outstanding'] ?? 0)), 'due' => $p['due_date'] ?? null], $r['open_periods']);
         }
 
+        // #4011: mirrors owedItems() — a billed count package row owes the sum of its member bills.
+        if (($r['package_id'] ?? null) !== null && ($r['schedule_mode'] ?? null) === 'count'
+            && ($r['payable_status'] ?? null) !== 'unbilled' && ($r['outstanding'] ?? null) !== null) {
+            return [['amount' => (int) round((float) $r['outstanding']), 'due' => $r['due_date'] ?? null]];
+        }
+
         return [['amount' => (int) round((float) ($r['payable_outstanding'] ?? 0)), 'due' => $r['due_date'] ?? null]];
     }
 

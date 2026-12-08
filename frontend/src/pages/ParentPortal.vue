@@ -269,7 +269,7 @@ import { BookOpen, CalendarDays, Home, Loader2, ReceiptText, Settings } from 'lu
 import { onMounted, ref, computed, reactive, nextTick, watch } from 'vue';
 import { getParentDashboard, parentLogin, parentLoginLine, parentSwitchStudent, upsertParentLearningRecordFeedback, parentReplyLearningRecordFeedback, getParentLearningRecordFeedback, submitParentFeedback, parentRequestLeave, getParentNotificationPreferences, setParentNotificationPreferences } from '../api';
 import { trackParentPortalEvent } from '../lib/adoptionTelemetry';
-import { notesForRole } from '../lib/releaseNotes';
+import { listActiveParentUpdates } from '../lib/parentReleaseNotes';
 import ParentHome from '../components/parent/ParentHome.vue';
 import ParentScheduleTab from '../components/parent/ParentScheduleTab.vue';
 import ParentBillingTab from '../components/parent/ParentBillingTab.vue';
@@ -369,7 +369,7 @@ async function openAttendanceTimeline() {
   document.getElementById('pp-attendance-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 const activeTab = ref('home');
-const parentReleaseNotes = computed(() => notesForRole('parent'));
+const parentReleaseNotes = computed(() => listActiveParentUpdates());
 const parentTabKeys = ['home', 'schedule', 'learning', 'billing'];
 const leaveSessionId = ref(null);
 const leaveReason = ref('');

@@ -420,6 +420,9 @@
 
         <div class="tw:flex tw:flex-col tw:gap-1">
           <p class="tw:m-0 tw:text-tpl-caption tw:text-tpl-secondary tw:text-pretty">「已結案課程」包含已收與課已結束、尚未收款的結案課程；「收據紀錄」是一筆筆收款與更正紀錄，兩邊統計方式不同。</p>
+          <p v-if="settledRows.some(row => row.pending_reconciliation && row.closed_reason)" class="tw:m-0 tw:text-tpl-caption tw:text-tpl-secondary tw:text-pretty" role="note" aria-label="未收款核對指引">
+            結束課程後，原有未收款仍保留。請從同一列的「繳費明細」核對帳單與收款紀錄。
+          </p>
           <p class="tw:m-0 tw:text-tpl-caption tw:text-tpl-secondary tw:text-pretty" role="note" aria-label="帳務標籤說明">
             舊制無帳單：課程已標記繳費，但目前沒有有效帳單。例外待處理：至少一張有效帳單的淨收款超過帳單金額。
             請從同一列的「繳費明細」查看既有紀錄，再與帳務負責人核對；標籤本身不會自動處理款項。
@@ -1308,7 +1311,7 @@ async function submitBatchReport() {
         payment_method: batchForm.value.payment_method,
         note: batchForm.value.note || undefined,
         entries: rows.map((r) => ({
-          student_class_id: r.id,
+          student_class_id: Number(r.payable_class_id) || r.id, // #4011: the course the shown bill belongs to
           amount: Number(r.payable_outstanding ?? r.payable_amount ?? 0),
           // #3875: the bill this row shows; without it the backend fallback may pick an older one.
           invoice_id: r.payable_invoice_id || undefined,
@@ -1321,7 +1324,7 @@ async function submitBatchReport() {
     if (!resp.ok && resp.status !== 207) {
       throw new Error(humanizeApiErrorMessage(json.message || `送出失敗（${resp.status}）`));
     }
-    const partial = resp.status === 207 ? summarizeBatchResults(json, rows, (r) => r.id, batchRowLabel) : null;
+    const partial = resp.status === 207 ? summarizeBatchResults(json, rows, (r) => Number(r.payable_class_id) || r.id, batchRowLabel) : null;
     showToast(partial?.text ? `${json.message}\n${partial.text}` : (json.message || `已送出，狀態改為「${REPORT_STATUS_LABELS.pending}」`), partial?.text ? 'warning' : 'success');
     batchPreviewOpen.value = false;
     // Keep the entries that did not go through selected so the director can see and retry them.
@@ -1919,7 +1922,9 @@ async function confirmVoid() {
 
   voidLoading.value = true;
   try {
-    const reportId = Number(voidTarget.value.report_id || 0) || await findConfirmedReportForClass(voidTarget.value);
+    // Issue 4011: a package row's receipt can sit on a non-anchor member; reverse the report the row shows, not the anchor's.
+    const pkgReceipt = voidTarget.value.package_id != null ? Number(voidTarget.value.receipt_report_id || 0) : 0;
+    const reportId = Number(voidTarget.value.report_id || 0) || pkgReceipt || await findConfirmedReportForClass(voidTarget.value);
     if (!reportId) {
       showToast('找不到此課程的已確認核帳紀錄', 'error');
       return;
@@ -2129,6 +2134,8 @@ onActivated(() => {
 
 loadAlerts();
 loadCampusStudents();
+// A direct link sets the tab before the tab-change watcher is registered.
+if (activeAccountingTab.value === 'settled') loadSettledCourses();
 if (activeAccountingTab.value === 'payments') loadAccountingPayments();
 </script>
 

@@ -49,6 +49,7 @@ export function buildSessionPlanningStatus({
   leaveCount = 0,
   sessionLoadFailed = false,
   hasAnySessionRows = false,
+  hasProjectedDates = false,
 } = {}) {
   if (sessionLoadFailed) {
     return {
@@ -83,6 +84,10 @@ export function buildSessionPlanningStatus({
     packageFuturePlanned, packageOverage,
   };
 
+  const projectedDatesNote = hasProjectedDates
+    ? '標記「預排」的日期依固定時段推算，完成排課後才會計入已排堂數。'
+    : '';
+
   if (!hasAnySessionRows && effective === 0) {
     return {
       code: 'empty_schedule',
@@ -90,7 +95,7 @@ export function buildSessionPlanningStatus({
       title: '此科尚未排入堂次',
       message: isPackage
         ? '這是共用方案中的成員課程；新增排課後，日期會顯示在這裡。'
-        : `購買 ${purchased} 堂；新增排課後，日期會顯示在這裡。`,
+        : `購買 ${purchased} 堂。${projectedDatesNote || '新增排課後，日期會顯示在這裡。'}`,
       action: 'quick_add',
       counts,
     };
@@ -169,7 +174,7 @@ export function buildSessionPlanningStatus({
     code: 'course_partially_scheduled',
     severity: 'info',
     title: '尚未排滿',
-    message: `已排 ${effective}／購買 ${purchased} 堂，尚有 ${unscheduled} 堂未安排；下方日期清單只列已實際排定的堂次。`,
+    message: `已排 ${effective}／購買 ${purchased} 堂，尚有 ${unscheduled} 堂未安排。${projectedDatesNote || '下方日期清單只列已實際排定的堂次。'}`,
     action: 'quick_add',
     counts: { ...counts, unscheduled },
   };

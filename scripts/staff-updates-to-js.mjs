@@ -4,15 +4,16 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { readUpdatesYaml } from './lib/changeFragments.mjs';
 import { assertUserFacingCopy, countChars } from './lib/userFacingCopyGate.mjs';
+import { compareStaffNotes, releaseSeenToken, staffNotesForRole } from '../frontend/src/lib/staffReleasePolicy.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const outPath = path.join(root, 'frontend', 'src', 'lib', 'staffUpdates.generated.js');
+const tokensPath = path.join(root, 'frontend', 'src', 'lib', 'staffReleaseTokens.generated.js');
 
 // super_admin: a screen only super admins see (frontend releaseNotes.js hides it from directors/teachers).
 const ALLOWED_AUDIENCES = new Set(['director', 'teacher', 'super_admin']);
 const ALLOWED_IMPORTANCE = new Set(['digest', 'major', 'action_required']);
 const ALLOWED_CATEGORY = new Set(['added', 'fixed', 'improved', 'action_required']);
-const IMPORTANCE_RANK = { action_required: 3, major: 2, digest: 1 };
 const TITLE_MAX = 18;
 const SUMMARY_MAX = 45;
 const ITEM_MAX = 60;
@@ -179,13 +180,7 @@ function validateAndNormalize(rawList) {
     });
   }
 
-  out.sort((a, b) => {
-    const d = String(b.publishedAt).localeCompare(String(a.publishedAt));
-    if (d) return d;
-    const r = (IMPORTANCE_RANK[b.importance] || 0) - (IMPORTANCE_RANK[a.importance] || 0);
-    return r || String(b.id).localeCompare(String(a.id));
-  });
-  return out;
+  return out.sort(compareStaffNotes);
 }
 
 const data = validateAndNormalize(parseStaffUpdatesYml(readUpdatesYaml(root, 'STAFF_UPDATES.yml', 'docs/staff-updates')));
@@ -194,4 +189,8 @@ const banner = `/**
  * Regenerate: (cd frontend && npm run sync-release-notes)
  */\n`;
 fs.writeFileSync(outPath, `${banner}export const staffUpdates = ${JSON.stringify(data, null, 2)};\n`, 'utf8');
+const latestStaffReleaseVersions = Object.fromEntries(
+  [...ALLOWED_AUDIENCES, 'admin'].map((role) => [role, releaseSeenToken(staffNotesForRole(data, role))]),
+);
+fs.writeFileSync(tokensPath, `${banner}export const latestStaffReleaseVersions = ${JSON.stringify(latestStaffReleaseVersions, null, 2)};\n`, 'utf8');
 console.error(`staff-updates-to-js: wrote ${data.length} updates → ${outPath}`);

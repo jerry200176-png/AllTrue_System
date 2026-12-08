@@ -153,6 +153,109 @@ class InvoiceRecordPaymentProjectionTest extends TestCase
         $this->assertSame(4500, (int) $invoice->TotalAmount);
     }
 
+    /** #3949: paid, reversed back to unpaid, a lesson removed, paid again: the snapshot follows the new amount. */
+    public function test_a_reversed_then_repaid_bill_replaces_its_lesson_snapshot(): void
+    {
+        $course = $this->course(
+            [['2026-07', 6000, 'unpaid', 0, []]],
+            ['ScheduleMode' => 'date', 'Rate' => 1500, 'Charge' => 6000],
+            ['2026-07-06', '2026-07-13', '2026-07-20'],
+        );
+        $invoice = Invoice::where('StudentClassID', $course->ID)->firstOrFail();
+        $this->pay($invoice, 4500)->assertOk();
+        $this->assertSame(4500, (int) $invoice->fresh()->billing_snapshot['charge']);
+
+        // The payment is reversed (as PaymentReportController::void leaves it: net zero, unpaid, snapshot kept).
+        Payment::create(['InvoiceID' => $invoice->id, 'Amount' => -4500, 'PaidAt' => now(), 'Method' => 'cash', 'Note' => 'reversal']);
+        Invoice::whereKey($invoice->id)->update(['Status' => 'unpaid', 'PaidAmount' => 0]); // the in-memory model is stale after the request
+        \Illuminate\Support\Facades\DB::table('ClassSession')->where('StudentClassID', $course->ID)->where('SessionDate', '2026-07-20')->update(['Status' => 'cancelled']); // a lesson that no longer bills
+
+        $before = app(\App\Services\InvoiceAmountReconciliationService::class)->resolve($invoice->fresh());
+        $this->assertSame([3000, 0, true], [$before['computed_total_amount'], $before['net_applied'], $before['repriceable']], json_encode($before));
+        $this->pay($invoice, 3000)->assertOk();
+
+        $invoice->refresh();
+        $this->assertSame(3000, (int) $invoice->TotalAmount);
+        $this->assertSame(3000, (int) $invoice->billing_snapshot['charge']);
+        $this->assertSame(2, (int) $invoice->billing_snapshot['period_sessions']);
+        $this->assertCount(2, $invoice->billing_snapshot['sessions']);
+    }
+
+    /** #3949: a lesson swap that keeps the same total still refreshes the lesson list on a re-pay. */
+    public function test_a_same_total_lesson_swap_refreshes_the_lesson_snapshot(): void
+    {
+        $course = $this->course(
+            [['2026-07', 6000, 'unpaid', 0, []]],
+            ['ScheduleMode' => 'date', 'Rate' => 1500, 'Charge' => 6000],
+            ['2026-07-06', '2026-07-13', '2026-07-20'],
+        );
+        $invoice = Invoice::where('StudentClassID', $course->ID)->firstOrFail();
+        $this->pay($invoice, 4500)->assertOk();
+        Payment::create(['InvoiceID' => $invoice->id, 'Amount' => -4500, 'PaidAt' => now(), 'Method' => 'cash', 'Note' => 'reversal']);
+        Invoice::whereKey($invoice->id)->update(['Status' => 'unpaid', 'PaidAmount' => 0]);
+        \Illuminate\Support\Facades\DB::table('ClassSession')->where('StudentClassID', $course->ID)->where('SessionDate', '2026-07-20')->update(['Status' => 'cancelled']);
+        ClassSession::create(['StudentClassID' => $course->ID, 'SessionDate' => '2026-07-27', 'StartTime' => '18:00', 'EndTime' => '20:00', 'Status' => 'attended']);
+
+        $this->pay($invoice, 4500)->assertOk();
+
+        $snapshot = $invoice->fresh()->billing_snapshot;
+        $this->assertSame(4500, (int) $snapshot['charge']);
+        $this->assertContains('2026-07-27', collect($snapshot['sessions'])->map(fn ($s) => substr((string) ($s['date'] ?? $s['SessionDate'] ?? ''), 0, 10))->all());
+    }
+
+    /** #3949 item 2: an old bill whose anchor course belongs to another student is refused before any reprice. */
+    public function test_a_cross_student_bill_is_never_priced_from_the_other_students_lessons(): void
+    {
+        $course = $this->course(
+            [['2026-07', 6000, 'unpaid', 0, []]],
+            ['ScheduleMode' => 'date', 'Rate' => 1500, 'Charge' => 6000],
+            ['2026-07-06', '2026-07-13', '2026-07-20'],
+        );
+        $invoice = Invoice::where('StudentClassID', $course->ID)->firstOrFail();
+        $other = $this->course([], ['Charge' => 1000], [])->StudentID; // a second student in the same campus
+        Invoice::whereKey($invoice->id)->update(['StudentID' => $other]);
+
+        $this->pay($invoice, 4500)->assertStatus(422)->assertJsonPath('code', 'invoice_course_student_mismatch');
+        $this->assertSame(6000, (int) $invoice->fresh()->TotalAmount);
+        $this->assertSame(0, Payment::where('InvoiceID', $invoice->id)->count());
+    }
+
+    /** #3949: the confirm / receipt-move path (MonthlyBillFreeze) replaces the same stale lesson snapshot; a fixed bill keeps it. */
+    public function test_the_confirm_path_replaces_a_stale_lesson_snapshot_only_when_it_reprices(): void
+    {
+        $course = $this->course(
+            [['2026-07', 6000, 'unpaid', 0, []]],
+            ['ScheduleMode' => 'date', 'Rate' => 1500, 'Charge' => 6000],
+            ['2026-07-06', '2026-07-13', '2026-07-20'],
+        );
+        $invoice = Invoice::where('StudentClassID', $course->ID)->firstOrFail();
+        $this->pay($invoice, 4500)->assertOk();
+        Payment::create(['InvoiceID' => $invoice->id, 'Amount' => -4500, 'PaidAt' => now(), 'Method' => 'cash', 'Note' => 'reversal']);
+        Invoice::whereKey($invoice->id)->update(['Status' => 'unpaid', 'PaidAmount' => 0]); // the in-memory model is stale after the request
+        \Illuminate\Support\Facades\DB::table('ClassSession')->where('StudentClassID', $course->ID)->where('SessionDate', '2026-07-20')->update(['Status' => 'cancelled']); // a lesson that no longer bills
+
+        $invoice->refresh();
+        $projection = app(\App\Services\InvoiceAmountReconciliationService::class)->resolve($invoice);
+        app(\App\Services\Billing\MonthlyBillFreeze::class)->priceBeforeFirstPayment($invoice, $course->fresh(), $projection, now());
+        $invoice->save();
+
+        $invoice->refresh();
+        $this->assertSame(3000, (int) $invoice->TotalAmount);
+        $this->assertSame(3000, (int) $invoice->billing_snapshot['charge']);
+        $this->assertSame(2, (int) $invoice->billing_snapshot['period_sessions']);
+
+        // A bill with money on it is not repriceable: its snapshot stays as it is.
+        Payment::create(['InvoiceID' => $invoice->id, 'Amount' => 1000, 'PaidAt' => now(), 'Method' => 'cash', 'Note' => '']);
+        Invoice::whereKey($invoice->id)->update(['Status' => 'partial', 'PaidAmount' => 1000]);
+        \Illuminate\Support\Facades\DB::table('ClassSession')->where('StudentClassID', $course->ID)->where('SessionDate', '2026-07-13')->update(['Status' => 'cancelled']); // a lesson that no longer bills
+        $invoice->refresh();
+        $projection = app(\App\Services\InvoiceAmountReconciliationService::class)->resolve($invoice);
+        app(\App\Services\Billing\MonthlyBillFreeze::class)->priceBeforeFirstPayment($invoice, $course->fresh(), $projection, now());
+        $invoice->save();
+        $this->assertSame(3000, (int) $invoice->fresh()->billing_snapshot['charge']);
+        $this->assertSame(3000, (int) $invoice->fresh()->TotalAmount);
+    }
+
     /**
      * A date-mode anchor course plus another course on one bill: the anchor's held lessons (4,500) do not price the
      * whole bill, so the stored 8,000 total stays the cap and is never rewritten.
