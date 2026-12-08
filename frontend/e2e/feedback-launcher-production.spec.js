@@ -268,9 +268,9 @@ async function assertFeedbackChoices(page, viewport) {
   await expect(page.locator('#login-account')).toHaveCount(0, { timeout: 20_000 });
   await dismissOverlays(page);
 
-  const launcher = page.locator('.bug-launcher');
-  await expect(launcher.locator('.fab')).toBeVisible({ timeout: 20_000 });
-  await launcher.locator('.fab').click();
+  const launcherButton = page.locator('.bug-launcher').locator('.fab');
+  await expect(launcherButton).toBeVisible({ timeout: 20_000 });
+  await launcherButton.click();
   const dialog = page.locator('.bug-report-dialog');
   await expect(dialog).toBeVisible();
   const description = dialog.locator('#bug-report-description');
@@ -284,7 +284,7 @@ async function assertFeedbackChoices(page, viewport) {
   }
 
   await discardFeedbackDraft(page, dialog);
-  await expect(launcher.locator('.fab')).toBeFocused();
+  await expect(launcherButton).toBeFocused();
   await assertSyntheticGuards(page);
   const runtimeViolations = await page.evaluate(() => window.__feedbackAcceptance.runtimeViolations);
   expect(runtimeViolations).toEqual([]);
