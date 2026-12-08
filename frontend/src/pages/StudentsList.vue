@@ -1530,17 +1530,21 @@ const isHistoricalCourse = (course) => isHistoryCourseByReason(course)
   && (!course?.closed_reason || ['settled_pending', 'waived'].includes(courseHistoryReason(course)));
 const getActiveStudentCourses = (id) => getStudentAllCourses(id).filter((c) => !isHistoryCourseByReason(c));
 /** Active, billable monthly courses: what the one-dialog 月結續報 offers. */
-const getRenewableMonthlyCourses = (id) => getActiveStudentCourses(id).filter((c) => (
-  isMonthlyPaymentType(c)
+const renewableMonthly = (courses) => courses.filter((c) => (
+  !isHistoryCourseByReason(c)
+  && isMonthlyPaymentType(c)
   && !isTutoringCourse(c)
   && !isTrialCourse(c)
   && String(c?.status || '').toLowerCase() !== 'inactive'
 ));
+const getRenewableMonthlyCourses = (id) => renewableMonthly(getStudentAllCourses(id));
 const openBatchRenew = (student) => { batchRenewStudent.value = student; };
 // in-app #462: every active monthly course of this campus in one renewal pass (same modal, same per-course endpoints).
-// Built from the campus-wide course map, not the (search/grade/status-filtered) student list.
+// Built from its own branch-scoped snapshot of the campus course load: not the (search/grade/status-filtered)
+// student list, and not studentCourses, which an expanded row refills with that student's other-campus courses.
 const campusRenewOpen = ref(false);
-const campusRenewCourses = computed(() => Object.keys(studentCourses.value).flatMap((sid) => getRenewableMonthlyCourses(sid)));
+const campusCourseMap = ref({});
+const campusRenewCourses = computed(() => Object.values(campusCourseMap.value).flatMap(renewableMonthly));
 const getHistoryStudentCourses = (id) => {
   // History is a detail disclosure inside an expanded student, so it must remain
   // available even when the top-level list is showing active courses only.
@@ -2267,6 +2271,7 @@ const loadStudentCourses = async (studentId) => {
 };
 
 const loadAllStudentCourses = async () => {
+  campusCourseMap.value = {};
   if (!props.branchId) {
     studentCourses.value = {};
     return;
@@ -2349,6 +2354,7 @@ const loadAllStudentCourses = async () => {
           });
         });
         studentCourses.value = map;
+        campusCourseMap.value = map;
         return;
       }
     }
