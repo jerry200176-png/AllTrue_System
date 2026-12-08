@@ -6870,11 +6870,15 @@ class StudentClassController extends Controller
     private function retargetScheduleAnchors(int $classId, array $old): void
     {
         $new = $this->futureScheduledSessionSlots($classId);
+        // Conservative (#6093 review): only a one-to-one rebuild is retargeted. A rebuild that changes the lesson
+        // count, or a course with a substitute row (teacher availability is not re-checked here), keeps its anchors
+        // where they were, the pre-#3512 behaviour.
+        if (count($old) !== count($new) || Schedule::query()->where('student_course_id', $classId)
+            ->whereNotNull('original_schedule_id')->whereDate('schedule_date', '>=', Carbon::today()->toDateString())->exists()) {
+            return;
+        }
         $anchors = [];
         foreach ($old as $i => $o) {
-            if (!isset($new[$i])) {
-                break;
-            }
             if ($o !== $new[$i]) {
                 $anchors[$i] = Schedule::query()->where('student_course_id', $classId)
                     ->whereDate('schedule_date', $o[0])->where('start_time', $o[1])->pluck('id')->all();

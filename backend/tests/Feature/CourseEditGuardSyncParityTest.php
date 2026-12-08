@@ -62,6 +62,33 @@ class CourseEditGuardSyncParityTest extends TestCase
         );
     }
 
+    /** #6093 review: with a substitute row the rebuild keeps every anchor (the substitute's new time is not re-checked). */
+    public function test_rebuild_keeps_anchors_when_the_course_has_a_substitute_row(): void
+    {
+        [$token, $student, $course] = $this->seedCourse(['StartDate' => '2026-04-12', 'ScheduleMode' => 'count', 'SessionCount' => 3]);
+        $first = null;
+        foreach (['2026-04-12', '2026-04-19', '2026-04-26'] as $date) {
+            $this->makeSession($course, $date);
+            $row = Schedule::create([
+                'student_id' => $student->id, 'teacher_id' => 99, 'day_of_week' => 7,
+                'start_time' => '15:00', 'end_time' => '17:00', 'status' => 'scheduled', 'type' => 'normal',
+                'deduction' => 1, 'branch_id' => 1, 'schedule_date' => $date, 'student_course_id' => $course->ID,
+            ]);
+            $first ??= $row;
+        }
+        Schedule::create([
+            'student_id' => $student->id, 'teacher_id' => 98, 'day_of_week' => 7,
+            'start_time' => '15:00', 'end_time' => '17:00', 'status' => 'scheduled', 'type' => 'normal',
+            'deduction' => 1, 'branch_id' => 1, 'schedule_date' => '2026-04-19', 'student_course_id' => $course->ID,
+            'original_schedule_id' => $first->id,
+        ]);
+
+        $this->putSlot($token, $course, '13:00')->assertOk();
+
+        $this->assertSame(['15:00'], Schedule::where('student_course_id', $course->ID)->get()
+            ->map(fn ($s) => substr((string) $s->start_time, 0, 5))->unique()->values()->all());
+    }
+
     /** Item 2: the sync must not move scheduled rows outside the contract window (the guard never checked them). */
     public function test_sync_leaves_rows_after_contract_end_date_alone(): void
     {
