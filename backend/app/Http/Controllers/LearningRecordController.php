@@ -281,6 +281,8 @@ class LearningRecordController extends Controller
             'NextCheck' => $data['NextCheck'] ?? null,
             'CheckResult' => $data['CheckResult'] ?? null,
             'CheckOfRecordID' => $data['CheckOfRecordID'] ?? null,
+            'CheckedText' => $data['CheckedText'] ?? null,
+            'CheckedRemedy' => $data['CheckedRemedy'] ?? null,
             'Status' => 'pending',
             'VoidedAt' => null,
             'VoidedByUserID' => null,
@@ -584,7 +586,8 @@ class LearningRecordController extends Controller
 
     /**
      * Non-voided records of one course the caller may read: a teacher sees what the learning-record list shows them,
-     * other staff their campuses (super_admin all). Null when a teacher account is not linked.
+     * and everyone but super_admin only their current campuses (an empty list grants none). Null when a teacher account
+     * is not linked.
      */
     private function courseRecordsVisibleTo(Request $request, int $studentClassId): ?Builder
     {
@@ -598,9 +601,11 @@ class LearningRecordController extends Controller
             }
             $this->applyTeacherScopedLearningRecordConstraint($query, $teacherId);
             $query->excludeCancelledClassSessionForTeacherList();
-        } elseif ($role !== 'super_admin' && !empty($campusIds)) {
+        }
+        // #6094: teacher ownership alone must not outlive the teacher's campus access.
+        if ($role !== 'super_admin') {
             $query->whereHas('studentClass.student', function ($q) use ($campusIds) {
-                $q->whereIn('CampusID', $campusIds);
+                $q->whereIn('CampusID', array_map('intval', (array) $campusIds));
             });
         }
 
@@ -609,33 +614,41 @@ class LearningRecordController extends Controller
 
     /**
      * #6094: a CheckResult names the record whose NextCheck it grades (check_of_record_id): a non-voided record of
-     * the same course, earlier than this lesson (date, then start time), visible to the saver. No result, no link.
+     * the same course, not on a cancelled lesson, earlier than this lesson (date, then start time), visible to the saver.
+     * The graded check text and that lesson's remedy are copied (CheckedText / CheckedRemedy), so a later edit of the
+     * earlier record never changes what this result proved. Re-saving the same pair keeps the copy. No result, no link.
+     * Throws a 422 ValidationException, so a caller's transaction rolls back (e.g. a session store() just created).
      *
-     * @return array{CheckResult: ?string, CheckOfRecordID: ?int}|\Illuminate\Http\JsonResponse
+     * @return array{CheckResult: ?string, CheckOfRecordID: ?int, CheckedText: ?string, CheckedRemedy: ?string}
      */
-    private function checkResultLink(Request $request, array $data, int $studentClassId, $sessionDate, $startTime, int $selfId)
+    private function checkResultLink(Request $request, array $data, int $studentClassId, $sessionDate, $startTime, ?LearningRecord $self = null): array
     {
         $result = $data['CheckResult'] ?? null;
         if ($result === null) {
-            return ['CheckResult' => null, 'CheckOfRecordID' => null];
+            return ['CheckResult' => null, 'CheckOfRecordID' => null, 'CheckedText' => null, 'CheckedRemedy' => null];
         }
         $targetId = (int) ($data['check_of_record_id'] ?? 0);
         $date = $this->normalizeDateValue($sessionDate);
         $time = substr((string) ($this->normalizeTimeValue($startTime) ?? ''), 0, 5);
         $query = $targetId > 0 && $date !== null ? $this->courseRecordsVisibleTo($request, $studentClassId) : null;
-        $valid = $query !== null && $query->whereKey($targetId)->where('id', '!=', $selfId)
+        /** @var LearningRecord|null $target */
+        $target = $query?->excludeCancelledClassSessionForTeacherList()->whereKey($targetId)->where('id', '!=', (int) ($self?->id ?? 0))
             ->where(fn ($q) => $q->whereDate('SessionDate', '<', $date)
                 ->orWhere(fn ($same) => $same->whereDate('SessionDate', '=', $date)
                     ->whereRaw("SUBSTRING(COALESCE(StartTime, ''), 1, 5) < ?", [$time])))
-            ->exists();
-        if (!$valid) {
-            return response()->json([
-                'message' => '找不到這次驗收對應的上一堂紀錄，請重新開啟評量表再選一次。',
-                'errors' => ['check_of_record_id' => ['驗收對應的紀錄無效。']],
-            ], 422);
+            ->first();
+        $samePair = $self !== null && (int) ($self->CheckOfRecordID ?? 0) === $targetId && trim((string) $self->CheckedText) !== '';
+        $text = $samePair ? (string) $self->CheckedText : trim((string) ($target?->NextCheck ?? ''));
+        if ($target === null || $text === '') {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'check_of_record_id' => ['找不到這次驗收對應的上一堂紀錄，請重新開啟評量表再選一次。'],
+            ]);
         }
 
-        return ['CheckResult' => (string) $result, 'CheckOfRecordID' => $targetId];
+        return [
+            'CheckResult' => (string) $result, 'CheckOfRecordID' => $targetId, 'CheckedText' => $text,
+            'CheckedRemedy' => $samePair ? $self->CheckedRemedy : (trim((string) ($target->Remedy ?? '')) ?: null),
+        ];
     }
 
     public function latestApprovedSummary(Request $request): \Illuminate\Http\JsonResponse
@@ -668,9 +681,12 @@ class LearningRecordController extends Controller
         // StudentClass is per student, so the same StudentClassID is the same student.
         // ponytail: strictly earlier date; two lessons of one course on the same day do not chain.
         // #6094: a record that already graded a check keeps showing that check (it may not be the nearest lesson).
-        $linkedId = !empty($data['exclude_id']) ? (int) (LearningRecord::query()->whereKey((int) $data['exclude_id'])
-            ->where('StudentClassID', (int) $data['student_class_id'])->value('CheckOfRecordID') ?? 0) : 0;
-        $previousQuery = $scoped();
+        /** @var LearningRecord|null $editing */
+        $editing = !empty($data['exclude_id']) ? $this->courseRecordsVisibleTo($request, (int) $data['student_class_id'])
+            ?->whereKey((int) $data['exclude_id'])->first(['id', 'CheckOfRecordID', 'CheckedText']) : null;
+        $linkedId = (int) ($editing?->CheckOfRecordID ?? 0);
+        // A cancelled lesson sets no check (ClassSession.Status is authoritative).
+        $previousQuery = $scoped()->excludeCancelledClassSessionForTeacherList();
         if ($linkedId > 0) {
             $previousQuery->whereKey($linkedId);
         } elseif (!empty($data['session_date'])) {
@@ -681,7 +697,8 @@ class LearningRecordController extends Controller
         $previousCheck = $previous ? [
             'id' => (int) $previous->id,
             'session_date' => $previous->SessionDate ? Carbon::parse($previous->SessionDate)->toDateString() : null,
-            'next_check' => (string) ($previous->NextCheck ?? ''),
+            // The graded record shows what it graded, even if that lesson's NextCheck was edited since.
+            'next_check' => $linkedId > 0 && trim((string) $editing?->CheckedText) !== '' ? (string) $editing->CheckedText : (string) ($previous->NextCheck ?? ''),
         ] : null;
 
         /** @var LearningRecord|null $record */
@@ -1290,11 +1307,7 @@ class LearningRecordController extends Controller
             if ($timeGateResponse) {
                 return $timeGateResponse;
             }
-            $link = $this->checkResultLink(request(), $data, (int) $studentClass->ID, $classSession->SessionDate, $classSession->StartTime, 0);
-            if ($link instanceof \Illuminate\Http\JsonResponse) {
-                return $link;
-            }
-            $data = array_merge($data, $link);
+            $data = array_merge($data, $this->checkResultLink(request(), $data, (int) $studentClass->ID, $classSession->SessionDate, $classSession->StartTime));
 
             // 409：同一 ClassSession 僅能一筆 LearningRecord（unique）；作廢列仍占用鍵值。
             $rowForSession = LearningRecord::where('ClassSessionID', $classSessionId)
@@ -1387,6 +1400,8 @@ class LearningRecordController extends Controller
             'NextCheck' => $data['NextCheck'] ?? null,
             'CheckResult' => $data['CheckResult'] ?? null,
             'CheckOfRecordID' => $data['CheckOfRecordID'] ?? null,
+            'CheckedText' => $data['CheckedText'] ?? null,
+            'CheckedRemedy' => $data['CheckedRemedy'] ?? null,
                     'Status' => 'pending',
                 ]);
             } catch (\Illuminate\Database\QueryException $e) {
@@ -1488,12 +1503,9 @@ class LearningRecordController extends Controller
 
         if (array_key_exists('CheckResult', $data)) {
             $link = $this->checkResultLink($request, $data, (int) $learningRecord->StudentClassID,
-                $boundSession->SessionDate ?? $learningRecord->SessionDate, $boundSession->StartTime ?? $learningRecord->StartTime, (int) $learningRecord->id);
-            if ($link instanceof \Illuminate\Http\JsonResponse) {
-                return $link;
-            }
+                $boundSession->SessionDate ?? $learningRecord->SessionDate, $boundSession->StartTime ?? $learningRecord->StartTime, $learningRecord);
             $data = array_merge($data, $link);
-            $learningRecord->CheckOfRecordID = $link['CheckOfRecordID'];
+            $learningRecord->fill(['CheckOfRecordID' => $link['CheckOfRecordID'], 'CheckedText' => $link['CheckedText'], 'CheckedRemedy' => $link['CheckedRemedy']]);
         }
 
         // #3979: protection comes from the assessment text, so an approved record may not be edited down to no content.

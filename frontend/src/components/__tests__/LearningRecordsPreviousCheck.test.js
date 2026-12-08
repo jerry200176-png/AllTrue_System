@@ -70,3 +70,21 @@ it('sends the graded check id but still closes after a save with no later edits'
   expect(saved[0]).toMatchObject({ CheckResult: 'independent', check_of_record_id: 400 });
   expect(modal().exists()).toBe(false); // #6094: the payload's extra key must not look like an unsaved edit
 });
+
+it('asks again when the saved result graded another check, keeps it for the same check, and can be cleared (#6094)', async () => {
+  Object.assign(record, { CheckResult: 'independent', CheckOfRecordID: 399 });
+  try {
+    await openEditor();
+    expect(modal().get('[data-testid="lr-prev-check"] input[value="independent"]').element.checked).toBe(false);
+    wrapper.unmount(); wrapper = null; document.body.innerHTML = '';
+    record.CheckOfRecordID = 400;
+    await openEditor();
+    const card = modal().get('[data-testid="lr-prev-check"]');
+    expect(card.get('input[value="independent"]').element.checked).toBe(true);
+    await card.get('[data-testid="lr-check-clear"]').trigger('click');
+    expect(card.findAll('input:checked')).toHaveLength(0);
+    expect(card.find('[data-testid="lr-check-clear"]').exists()).toBe(false);
+  } finally {
+    delete record.CheckResult; delete record.CheckOfRecordID;
+  }
+});

@@ -100,6 +100,7 @@ describe('student learning plan Gantt (#4970 step 4b)', () => {
     expect(patch.url).toBe('/api/v1/learning-plans/5/units/2');
     expect(patch.body).toEqual({ completed: true });
     expect(calls.filter((c) => c.method === 'GET' && c.url.includes('/learning-plans')).length).toBe(2);
+    expect(w.emitted('changed')).toHaveLength(1); // the profile overview re-reads its taught units (#6094)
   });
 
   it('hides write controls after the first 403 and stays readable', async () => {
@@ -108,6 +109,7 @@ describe('student learning plan Gantt (#4970 step 4b)', () => {
     await w.findAll('[data-testid="unit-item"] input[type="checkbox"]')[1].setValue(true); await flushPromises();
     expect(w.text()).toContain('你不是這門課的授課老師');
     expect(w.findAll('input[type="checkbox"]')).toHaveLength(0);
+    expect(w.emitted('changed')).toBeUndefined();
     expect(button(w, '調整計畫期間')).toBeUndefined();
     expect(w.findAll('[data-testid="gantt-bar"]')).toHaveLength(4);
   });

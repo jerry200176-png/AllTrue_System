@@ -41,6 +41,8 @@ use Illuminate\Database\Eloquent\Model;
  * @property string|null $NextCheck
  * @property string|null $CheckResult
  * @property int|null $CheckOfRecordID
+ * @property string|null $CheckedText
+ * @property string|null $CheckedRemedy
  * @property \Carbon\CarbonInterface|null $VoidedAt
  * @property int|null $VoidedByUserID
  * @property string|null $VoidReason
@@ -72,7 +74,7 @@ class LearningRecord extends Model
         'SessionDate', 'StartTime', 'EndTime',
         'HomeworkStatus', 'QuizScore', 'Progress', 'NextHomework', 'NextWeekTestScope',
         'Performance', 'Comment',
-        'StuckPoints', 'Remedy', 'NextCheck', 'CheckResult', 'CheckOfRecordID',
+        'StuckPoints', 'Remedy', 'NextCheck', 'CheckResult', 'CheckOfRecordID', 'CheckedText', 'CheckedRemedy',
         'VoidedAt', 'VoidedByUserID', 'VoidReason',
     ];
 
@@ -89,6 +91,9 @@ class LearningRecord extends Model
     public const LOOP_FIELDS = ['StuckPoints', 'Remedy', 'NextCheck', 'CheckResult'];
 
     public const CHECK_RESULTS = ['independent', 'hinted', 'not_yet'];
+
+    /** Server-set evidence of what a CheckResult graded (#6094): a reference plus copies, not teacher-written text. */
+    public const CHECK_LINK_FIELDS = ['CheckOfRecordID', 'CheckedText', 'CheckedRemedy'];
 
     protected $casts = [
         'SessionDeducted'        => 'boolean',
@@ -257,7 +262,7 @@ class LearningRecord extends Model
         // TD-074: changing a teacher-written body keeps the previous version. new_teacher_id=0 rows are history only:
         // never authorship evidence, never the 「原內容已保存」 note (both read new_teacher_id > 0).
         static::updating(function (self $record): void {
-            if (!$record->isDirty([...self::BODY_FIELDS, ...self::LOOP_FIELDS])) {
+            if (!$record->isDirty([...self::BODY_FIELDS, ...self::LOOP_FIELDS, ...self::CHECK_LINK_FIELDS])) {
                 return;
             }
             $before = (new self())->setRawAttributes($record->getRawOriginal(), true);

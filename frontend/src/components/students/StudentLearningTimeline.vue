@@ -24,18 +24,18 @@ const scores = computed(() => visible.value.filter(i => ['assessment', 'exam_sco
 const latest = computed(() => history.value.find(i => i.session_status !== 'cancelled' && i.has_substantive_progress === true));
 const STATUS = { approved: '已核准', pending: '待審', submitted: '已送出', reviewed: '已覆核', rejected: '已退回', changes_requested: '待修改' };
 const scoreText = i => i.is_absent ? '缺考' : i.score == null ? '未登記' : `${i.score}/${i.max_score}`;
-// TrueFit V1 (#4970): a record's check_result grades the NextCheck of the record its check_of_record_id names (#6094: stored,
-// never re-derived from sort order). Rows without that link, or whose linked record is not visible here, are skipped.
-// The latest result per check text decides mastered vs not yet.
+// TrueFit V1 (#4970): a record's check_result grades the check its check_of_record_id names; checked_text / checked_remedy
+// are the server's copies of that check and remedy when graded (#6094: stored, never re-derived from sort order or later
+// edits). Rows without them, and results on cancelled lessons, are skipped. The latest result per check text decides
+// mastered vs not yet.
 const CHECK_LABEL = { independent: '獨立完成', hinted: '需要提示', not_yet: '還不會' };
-const plans = ref([]);
+const plans = ref([]), plansState = ref('loading');
 const checks = computed(() => {
-  const evaluations = new Map(items.value.filter(i => i.type === 'evaluation').map(i => [i.id, i]));
   const out = [];
-  for (const r of evaluations.values()) {
-    const prev = CHECK_LABEL[r.check_result] && r.check_of_record_id ? evaluations.get(r.check_of_record_id) : null;
-    const text = String(prev?.next_check || '').trim();
-    if (text) out.push({ id: r.id, course: r.course_id, subject: r.subject, date: r.date, start: String(r.start_time || ''), result: r.check_result, text, remedy: String(prev.remedy || '').trim() });
+  for (const r of items.value) {
+    if (r.type !== 'evaluation' || !CHECK_LABEL[r.check_result] || !r.check_of_record_id || r.session_status === 'cancelled') continue;
+    const text = String(r.checked_text || '').trim();
+    if (text) out.push({ id: r.id, course: r.course_id, subject: r.subject, date: r.date, start: String(r.start_time || ''), result: r.check_result, text, remedy: String(r.checked_remedy || '').trim() });
   }
   return out.filter(c => !subject.value || c.subject === subject.value).sort((a, b) => b.date.localeCompare(a.date) || b.start.localeCompare(a.start) || b.id - a.id); // same day: later lesson wins
 });
@@ -50,11 +50,25 @@ const taughtUnits = computed(() => plans.value.map(p => ({ id: p.id, title: p.ti
 const md = ymd => String(ymd || '').slice(5, 10).replace('-', '/');
 let seq = 0;
 let opener;
+// Plan units feed 已教過的單元 only; a failure shows as such and never blocks the profile. Archived plans too (#6094):
+// their completed units were still taught. Same endpoint, same access checks. Re-read after a plan edit in this dialog.
+let plansSeq = 0;
+function loadPlans() {
+  const mine = ++plansSeq, id = props.studentId;
+  plansState.value = 'loading';
+  const readPlans = query => Promise.resolve().then(() => authedFetch(`/api/v1/students/${id}/learning-plans${query}`, { headers: { Accept: 'application/json' } }))
+    .then(r => (r.ok ? r.json() : null)).then(b => (Array.isArray(b?.data) ? b.data : null)).catch(() => null);
+  Promise.all([readPlans(''), readPlans('?status=archived')]).then(([current, archived]) => {
+    if (mine !== plansSeq) return;
+    plans.value = [...(current || []), ...(archived || [])];
+    plansState.value = current && archived ? 'ready' : 'error';
+  });
+}
 function restoreFocus(event) { event.preventDefault(); if (opener?.isConnected) opener.focus(); }
 async function load() {
   const mine = ++seq, id = props.studentId;
   loading.value = true; error.value = ''; schoolError.value = false; schoolLoading.value = false;
-  items.value = []; plans.value = []; nextExam.value = null; subject.value = ''; from.value = ''; until.value = ''; tab.value = 'overview';
+  items.value = []; plans.value = []; plansState.value = 'loading'; plansSeq += 1; nextExam.value = null; subject.value = ''; from.value = ''; until.value = ''; tab.value = 'overview';
   try {
     const res = await authedFetch(`/api/v1/students/${id}/learning-timeline`, { headers: { Accept: 'application/json' } });
     if (!res.ok) throw new Error('refused');
@@ -64,11 +78,7 @@ async function load() {
     items.value = body.items;
     coverage.value = body.coverage || { limit_per_source: 300, capped_sources: [] };
     loading.value = false; schoolLoading.value = true;
-    // Plan units feed 已教過的單元 only; a failure leaves that list empty and never blocks the profile.
-    // Archived plans too (#6094): their completed units were still taught. Same endpoint, same access checks.
-    const readPlans = query => Promise.resolve().then(() => authedFetch(`/api/v1/students/${id}/learning-plans${query}`, { headers: { Accept: 'application/json' } }))
-      .then(r => (r.ok ? r.json() : null)).then(b => (Array.isArray(b?.data) ? b.data : [])).catch(() => []);
-    Promise.all([readPlans(''), readPlans('?status=archived')]).then(([current, archived]) => { if (mine === seq) plans.value = [...current, ...archived]; });
+    loadPlans();
     // Only read secondary school dates after this student's primary permission succeeds.
     try {
       const school = await authedFetch(`/api/v1/students/${id}/exam-periods`, { headers: { Accept: 'application/json' } });
@@ -113,7 +123,9 @@ watch(() => [props.show, props.studentId], () => { if (props.show && props.stude
             <Card data-testid="mastery"><CardHeader><CardTitle class="tw:text-tpl-list">掌握狀況</CardTitle></CardHeader><CardContent class="tw:space-y-3 tw:break-words">
               <section><h3 class="tw:font-semibold">已教過的單元</h3>
                 <p v-for="p in taughtUnits" :key="p.id">{{ p.title }}：{{ p.units.join('、') }}</p>
-                <p v-if="!taughtUnits.length" class="tw:text-muted-foreground">學習計畫還沒有勾選完成的單元。</p></section>
+                <p v-if="plansState === 'loading'" role="status" class="tw:text-muted-foreground">學習計畫載入中…</p>
+                <p v-else-if="plansState === 'error'" role="status" class="tw:text-muted-foreground">學習計畫暫時無法完整載入，已教過的單元可能不齊。</p>
+                <p v-else-if="!taughtUnits.length" class="tw:text-muted-foreground">學習計畫還沒有勾選完成的單元。</p></section>
               <section><h3 class="tw:font-semibold">已掌握</h3>
                 <ul v-if="mastered.length" class="tw:list-none tw:p-0 tw:space-y-1"><li v-for="c in mastered" :key="c.id">{{ md(c.date) }} · {{ c.text }}</li></ul>
                 <p v-else class="tw:text-muted-foreground">還沒有「獨立完成」的驗收。</p></section>
@@ -129,7 +141,7 @@ watch(() => [props.show, props.studentId], () => { if (props.show && props.stude
               <p v-else>目前沒有符合學校、年級與本學期的後續校考日期。</p>
             </CardContent></Card>
           </TabsContent>
-          <TabsContent value="plan"><StudentLearningPlanGantt :student-id="studentId" :branch-id="branchId" :student-grade="studentGrade" /></TabsContent>
+          <TabsContent value="plan"><StudentLearningPlanGantt :student-id="studentId" :branch-id="branchId" :student-grade="studentGrade" @changed="loadPlans" /></TabsContent>
           <TabsContent value="study"><StudentStudyWeek :student-id="studentId" :timeline-items="items" :capped-sources="coverage.capped_sources || []" :teacher-scope="userRole === 'teacher'" /></TabsContent>
           <TabsContent value="history">
             <p v-if="!history.length">尚無符合篩選的上課紀錄。</p>

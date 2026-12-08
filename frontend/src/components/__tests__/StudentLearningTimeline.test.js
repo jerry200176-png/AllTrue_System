@@ -11,6 +11,7 @@ vi.mock('../../lib/authedFetch', () => ({ authedFetch: vi.fn() }));
 vi.mock('../../lib/sessionDates', () => ({ ymdInTaipei: () => '2026-11-10' }));
 import { authedFetch } from '../../lib/authedFetch';
 import StudentLearningTimeline from '../students/StudentLearningTimeline.vue';
+import StudentLearningPlanGantt from '../students/StudentLearningPlanGantt.vue';
 const response = body => ({ ok: true, json: async () => body });
 const wrappers = [];
 const profile = () => { const w = mount(StudentLearningTimeline, { props: { show: true, studentId: 1, studentName: '合成學生' }, global: { stubs: { DialogContent: { template: '<section><slot /></section>' } } } }); wrappers.push(w); return w; };
@@ -89,9 +90,10 @@ describe('student learning profile (#4970 step3a)', () => {
   it('shows taught units (archived plans too), mastered checks, what is not yet mastered and the remedies that worked (TrueFit V1)', async () => {
     const loop = [
       { type: 'evaluation', id: 55, course_id: 7, date: '2026-10-22', subject: '數學', check_result: 'independent' }, // legacy: no link, skipped
-      { type: 'evaluation', id: 53, course_id: 7, date: '2026-10-15', subject: '數學', check_result: 'not_yet', check_of_record_id: 52, next_check: '分配律' },
-      { type: 'evaluation', id: 52, course_id: 7, date: '2026-10-08', subject: '數學', check_result: 'independent', check_of_record_id: 51, next_check: '去括號', remedy: '' },
-      { type: 'evaluation', id: 51, course_id: 7, date: '2026-10-01', subject: '數學', next_check: '移項三題', remedy: '天平圖' },
+      { type: 'evaluation', id: 53, course_id: 7, date: '2026-10-15', subject: '數學', check_result: 'not_yet', check_of_record_id: 52, checked_text: '去括號', next_check: '分配律' },
+      { type: 'evaluation', id: 52, course_id: 7, date: '2026-10-08', subject: '數學', check_result: 'independent', check_of_record_id: 51, checked_text: '移項三題', checked_remedy: '天平圖', next_check: '去括號' },
+      { type: 'evaluation', id: 51, course_id: 7, date: '2026-10-01', subject: '數學', next_check: '已改成別的驗收', remedy: '後來改的補強' },
+      { type: 'evaluation', id: 56, course_id: 7, date: '2026-10-23', subject: '數學', check_result: 'independent', check_of_record_id: 53, checked_text: '分配律', session_status: 'cancelled' },
       { type: 'evaluation', id: 60, course_id: 8, date: '2026-10-09', subject: '英文', check_result: 'independent' },
     ];
     const plans = [{ id: 1, title: '數學計畫', units: [{ id: 1, title: '一元一次', completed_at: '2026-10-01' }, { id: 2, title: '二元一次', completed_at: null }] }];
@@ -101,13 +103,14 @@ describe('student learning profile (#4970 step3a)', () => {
     const w = profile(); await flushPromises();
     const text = w.get('[data-testid="mastery"]').text();
     expect(text).toContain('數學計畫：一元一次'); expect(text).not.toContain('二元一次'); expect(text).toContain('舊計畫：整數運算');
-    expect(text).toContain('10/08 · 移項三題'); expect(text).toContain('天平圖（移項三題）');
+    // What was graded, as copied when graded; later edits of the earlier record do not count.
+    expect(text).toContain('10/08 · 移項三題'); expect(text).toContain('天平圖（移項三題）'); expect(text).not.toContain('已改成別的驗收');
     expect(text).toContain('還沒掌握'); expect(text).toContain('10/15 · 去括號（還不會）');
-    expect(text).not.toContain('分配律');
+    expect(text).not.toContain('分配律'); // only a cancelled lesson graded it
   });
-  it('pairs a result with the record it names, not the nearest earlier lesson (#6094 substitute case)', async () => {
+  it('pairs a result with the check it graded, not the nearest earlier lesson (#6094 substitute case)', async () => {
     authedFetch.mockImplementation(async url => response(url.endsWith('/exam-periods') ? { data: [] } : url.includes('/learning-plans') ? { data: [] } : { items: [
-      { type: 'evaluation', id: 73, course_id: 7, date: '2026-10-15', subject: '數學', check_result: 'independent', check_of_record_id: 71 },
+      { type: 'evaluation', id: 73, course_id: 7, date: '2026-10-15', subject: '數學', check_result: 'independent', check_of_record_id: 71, checked_text: '正班老師的驗收', checked_remedy: '畫數線' },
       { type: 'evaluation', id: 72, course_id: 7, date: '2026-10-08', subject: '數學', next_check: '代課那堂的驗收' },
       { type: 'evaluation', id: 71, course_id: 7, date: '2026-10-01', subject: '數學', next_check: '正班老師的驗收', remedy: '畫數線' },
     ] }));
@@ -117,12 +120,31 @@ describe('student learning profile (#4970 step3a)', () => {
   });
   it('on one day the later lesson decides, whatever the record ids (#6094)', async () => {
     authedFetch.mockImplementation(async url => response(url.endsWith('/exam-periods') ? { data: [] } : url.includes('/learning-plans') ? { data: [] } : { items: [
-      { type: 'evaluation', id: 90, course_id: 7, date: '2026-10-15', start_time: '09:00', subject: '數學', check_result: 'not_yet', check_of_record_id: 80 },
-      { type: 'evaluation', id: 85, course_id: 7, date: '2026-10-15', start_time: '18:00', subject: '數學', check_result: 'independent', check_of_record_id: 80 },
+      { type: 'evaluation', id: 90, course_id: 7, date: '2026-10-15', start_time: '09:00', subject: '數學', check_result: 'not_yet', check_of_record_id: 80, checked_text: '通分' },
+      { type: 'evaluation', id: 85, course_id: 7, date: '2026-10-15', start_time: '18:00', subject: '數學', check_result: 'independent', check_of_record_id: 80, checked_text: '通分' },
       { type: 'evaluation', id: 80, course_id: 7, date: '2026-10-08', subject: '數學', next_check: '通分' },
     ] }));
     const w = profile(); await flushPromises();
     const text = w.get('[data-testid="mastery"]').text();
     expect(text).toContain('10/15 · 通分'); expect(text).not.toContain('通分（還不會）');
+  });
+  it('tells loading and failed plan reads apart from no units, and re-reads after a plan edit (#6094)', async () => {
+    let planBody = null; let release;
+    const gate = new Promise(r => { release = r; });
+    authedFetch.mockImplementation(async url => {
+      if (url.endsWith('/exam-periods')) return response({ data: [] });
+      if (url.includes('/learning-plans')) { await gate; return planBody ? response(planBody) : { ok: false, json: async () => ({}) }; }
+      return response({ items: [] });
+    });
+    const w = profile(); await flushPromises();
+    expect(w.get('[data-testid="mastery"]').text()).toContain('學習計畫載入中');
+    release(); await flushPromises();
+    expect(w.get('[data-testid="mastery"]').text()).toContain('暫時無法完整載入');
+    expect(w.get('[data-testid="mastery"]').text()).not.toContain('還沒有勾選完成的單元');
+    planBody = { data: [{ id: 1, title: '數學計畫', units: [{ id: 1, title: '一元一次', completed_at: '2026-12-01' }] }] };
+    await activate(w, '學習計畫');
+    w.findComponent(StudentLearningPlanGantt).vm.$emit('changed'); await flushPromises();
+    await activate(w, '總覽');
+    expect(w.get('[data-testid="mastery"]').text()).toContain('數學計畫：一元一次');
   });
 });

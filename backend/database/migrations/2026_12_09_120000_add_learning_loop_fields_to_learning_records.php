@@ -8,12 +8,12 @@ use Illuminate\Support\Facades\Schema;
  * Additive (TrueFit V1, #4970): the teacher's learning loop on the 學習評量表.
  * StuckPoints 卡在哪裡 / Remedy 這次怎麼補強 / NextCheck 下次要驗收什麼 /
  * CheckResult = result of a previous record's NextCheck (independent | hinted | not_yet);
- * CheckOfRecordID = which record that result grades (#6094).
- * Five nullable columns, no default, no index, no backfill. Teacher-internal: hidden from parents.
+ * CheckOfRecordID = which record that result grades; CheckedText / CheckedRemedy = copies of that record's NextCheck
+ * and Remedy when graded (#6094). Seven nullable columns, no default, no index, no backfill. Teacher-internal: hidden from parents.
  */
 return new class extends Migration
 {
-    private const TEXT_COLUMNS = ['StuckPoints', 'Remedy', 'NextCheck'];
+    private const TEXT_COLUMNS = ['StuckPoints', 'Remedy', 'NextCheck', 'CheckedText', 'CheckedRemedy'];
 
     public function up(): void
     {

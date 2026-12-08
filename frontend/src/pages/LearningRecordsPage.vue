@@ -1158,6 +1158,7 @@
                   <input v-model="form.CheckResult" type="radio" name="learning-check-result" :value="opt.value" :disabled="isReadOnly" @change="onCheckResultPicked(opt.value)">
                   {{ opt.label }}
                 </label>
+                <Button v-if="form.CheckResult && !isReadOnly" variant="ghost" type="button" class="tw:min-h-11 tw:text-[length:var(--tpl-text-caption)]" data-testid="lr-check-clear" @click="clearCheckResult">清除</Button>
               </div>
             </div>
             <div class="lr-prev-summary" aria-live="polite">
@@ -2646,6 +2647,7 @@ const form = reactive({
   Remedy: '',
   NextCheck: '',
   CheckResult: '',
+  CheckOfRecordID: null,
   Status: '',
   ReviewNote: ''
 });
@@ -2665,11 +2667,18 @@ const CHECK_RESULT_OPTIONS = [
 ];
 const formatMonthDay = (ymd) => String(ymd || '').slice(5, 10).replace('-', '/');
 // 還不會: carry the same check into this lesson unless the teacher already wrote a new one.
+// #6094: the result belongs to the check it was picked for; a draft keeps the pair, and a different check asks again.
 const onCheckResultPicked = (value) => {
+  form.CheckOfRecordID = previousCheck.value?.id ?? null;
   if (value === 'not_yet' && !String(form.NextCheck || '').trim() && previousCheck.value?.next_check) {
     form.NextCheck = previousCheck.value.next_check;
   }
 };
+const clearCheckResult = () => { form.CheckResult = ''; form.CheckOfRecordID = null; };
+// A restored draft or saved record whose result graded another check than the one now shown: clear it to grade again.
+watch(() => [previousCheck.value?.id, form.CheckResult, form.CheckOfRecordID], ([shownId, result, gradedId]) => {
+  if (shownId && result && Number(gradedId || 0) !== Number(shownId)) clearCheckResult();
+});
 const teacherCommentContent = ref('');
 const teacherCommentSaving = ref(false);
 const teacherCommentError = ref('');
@@ -4083,6 +4092,7 @@ const _fillForm = (record) => {
     Remedy: record.Remedy || '',
     NextCheck: record.NextCheck || '',
     CheckResult: record.CheckResult || '',
+    CheckOfRecordID: record.CheckOfRecordID || null,
     Status: record.Status,
     ReviewNote: record.ReviewNote || ''
   });
@@ -4125,6 +4135,7 @@ const _clearForm = () => {
     Remedy: '',
     NextCheck: '',
     CheckResult: '',
+    CheckOfRecordID: null,
     Status: 'pending',
     ReviewNote: ''
   });
@@ -5131,7 +5142,7 @@ watch(
 );
 
 watch(
-  () => [form.Progress, form.NextHomework, form.NextWeekTestScope, form.Comment, form.HomeworkStatus, form.QuizScore, form.Performance, form.StuckPoints, form.Remedy, form.NextCheck, form.CheckResult],
+  () => [form.Progress, form.NextHomework, form.NextWeekTestScope, form.Comment, form.HomeworkStatus, form.QuizScore, form.Performance, form.StuckPoints, form.Remedy, form.NextCheck, form.CheckResult, form.CheckOfRecordID],
   () => { saveDraftThrottled(); },
   { deep: false }
 );

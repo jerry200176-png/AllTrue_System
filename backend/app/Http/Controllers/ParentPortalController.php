@@ -734,7 +734,7 @@ class ParentPortalController extends Controller
                 : collect();
 
             $records = $recordsRaw->map(function ($rec) use ($classes, $sessionNumbers, $feedbacks, $repliesByFeedback, $replyAuthorNames, $recordTeacherNames, $studentCampusMap) {
-                    $rec->makeHidden([...LearningRecord::LOOP_FIELDS, 'CheckOfRecordID']); // TrueFit V1: teacher-internal, never shown to parents
+                    $rec->makeHidden([...LearningRecord::LOOP_FIELDS, ...LearningRecord::CHECK_LINK_FIELDS]); // TrueFit V1: teacher-internal, never shown to parents
                     $rec->teacher_name = $rec->TeacherID ? ($recordTeacherNames[$rec->TeacherID] ?? null) : null;
                     $sc = $classes->firstWhere('ID', $rec->StudentClassID);
                     $campus = $sc ? $studentCampusMap->get((int) $sc->StudentID, []) : [];

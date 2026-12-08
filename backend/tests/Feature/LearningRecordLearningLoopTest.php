@@ -145,12 +145,72 @@ class LearningRecordLearningLoopTest extends TestCase
         $res->assertJsonPath('summary.id', (int) $older->id);
     }
 
+    public function test_teacher_without_the_students_campus_reads_no_previous_check(): void
+    {
+        [$campus, , , $student] = $this->setUpCourse();
+        $otherCampus = (int) CampusFactory::new()->create()->id;
+        $moved = $this->staff('T', $otherCampus); // still the course teacher, but no longer at the student's campus
+        $course = $this->course($student, $moved['user'], $campus);
+        $this->record($course, $moved['user'], '2026-10-01', ['NextCheck' => '移項三題']);
+
+        $this->withAuth($moved['token'])->getJson("/api/v1/learning-records/latest-approved-summary?student_class_id={$course->ID}&session_date=2026-10-15")
+            ->assertOk()->assertJsonPath('previous_check', null)->assertJsonPath('summary', null);
+    }
+
+    public function test_a_cancelled_lesson_sets_no_check(): void
+    {
+        [, $director, $teacher, , $course] = $this->setUpCourse();
+        $kept = $this->record($course, $teacher, '2026-10-01', ['NextCheck' => '移項三題']);
+        $cancelled = $this->record($course, $teacher, '2026-10-08', ['NextCheck' => '取消那堂']);
+        ClassSession::whereKey($cancelled->ClassSessionID)->update(['Status' => 'cancelled']);
+        $editing = $this->record($course, $teacher, '2026-10-15', ['Progress' => 'p']);
+
+        $this->withAuth($director)->getJson("/api/v1/learning-records/latest-approved-summary?student_class_id={$course->ID}&session_date=2026-10-15&exclude_id={$editing->id}")
+            ->assertOk()->assertJsonPath('previous_check.id', (int) $kept->id);
+        $this->withAuth($director)->putJson("/api/v1/learning-records/{$editing->id}", ['Progress' => 'p', 'CheckResult' => 'independent', 'check_of_record_id' => $cancelled->id])
+            ->assertStatus(422)->assertJsonValidationErrors('check_of_record_id');
+    }
+
+    public function test_a_rejected_link_on_store_keeps_no_new_lesson(): void
+    {
+        [, $director, $teacher, $student, $course] = $this->setUpCourse();
+        $later = $this->record($course, $teacher, '2026-10-25', ['NextCheck' => '之後']);
+
+        $this->withAuth($director)->postJson('/api/v1/learning-records', [
+            'StudentID' => $student->id, 'TeacherID' => $teacher->id, 'SessionDate' => '2026-10-20', 'StartTime' => '16:00', 'EndTime' => '17:00',
+            'Progress' => 'p', 'CheckResult' => 'independent', 'check_of_record_id' => $later->id,
+        ])->assertStatus(422)->assertJsonValidationErrors('check_of_record_id');
+
+        $this->assertFalse(ClassSession::where('StudentClassID', $course->ID)->whereDate('SessionDate', '2026-10-20')->exists(), 'the session store() made is rolled back');
+        $this->assertFalse(LearningRecord::where('StudentClassID', $course->ID)->whereDate('SessionDate', '2026-10-20')->exists());
+    }
+
+    public function test_the_result_keeps_the_check_it_graded_when_the_earlier_record_is_edited(): void
+    {
+        [, $director, $teacher, $student, $course] = $this->setUpCourse();
+        $earlier = $this->record($course, $teacher, '2026-10-01', ['NextCheck' => '移項三題', 'Remedy' => '天平圖', 'Progress' => 'p']);
+        $editing = $this->record($course, $teacher, '2026-10-08', ['Progress' => 'p']);
+        $this->withAuth($director)->putJson("/api/v1/learning-records/{$editing->id}", ['Progress' => 'p', 'CheckResult' => 'independent', 'check_of_record_id' => $earlier->id])
+            ->assertOk()->assertJsonPath('CheckedText', '移項三題')->assertJsonPath('CheckedRemedy', '天平圖');
+
+        $this->withAuth($director)->putJson("/api/v1/learning-records/{$earlier->id}", ['Progress' => 'p', 'NextCheck' => '去括號', 'Remedy' => '改過'])->assertOk();
+        // Re-saving the same grade keeps what it graded.
+        $this->withAuth($director)->putJson("/api/v1/learning-records/{$editing->id}", ['Progress' => 'p', 'CheckResult' => 'independent', 'check_of_record_id' => $earlier->id])
+            ->assertOk()->assertJsonPath('CheckedText', '移項三題');
+
+        $item = collect($this->withAuth($director)->getJson("/api/v1/students/{$student->id}/learning-timeline")->assertOk()->json('items'))->firstWhere('id', $editing->id);
+        $this->assertSame('移項三題', $item['checked_text']);
+        $this->assertSame('天平圖', $item['checked_remedy']);
+        $this->withAuth($director)->getJson("/api/v1/learning-records/latest-approved-summary?student_class_id={$course->ID}&session_date=2026-10-08&exclude_id={$editing->id}")
+            ->assertOk()->assertJsonPath('previous_check.next_check', '移項三題');
+    }
+
     public function test_parent_dashboard_never_shows_the_loop_fields(): void
     {
         [, , $teacher, $student, $course] = $this->setUpCourse();
         $this->record($course, $teacher, '2026-10-08', [
             'Status' => 'approved', 'Progress' => '一元一次方程式', 'StuckPoints' => '移項變號',
-            'Remedy' => '天平圖', 'NextCheck' => '移項三題', 'CheckResult' => 'not_yet', 'CheckOfRecordID' => 1,
+            'Remedy' => '天平圖', 'NextCheck' => '移項三題', 'CheckResult' => 'not_yet', 'CheckOfRecordID' => 1, 'CheckedText' => '整數', 'CheckedRemedy' => '數線',
         ]);
         $raw = Str::random(32);
         ParentSession::create(['StudentID' => $student->id, 'TokenHash' => hash('sha256', $raw), 'ExpiresAt' => now()->addHours(2)]);
@@ -159,7 +219,7 @@ class LearningRecordLearningLoopTest extends TestCase
 
         $this->assertCount(1, $records);
         $this->assertSame('一元一次方程式', $records[0]['Progress']);
-        foreach ([...LearningRecord::LOOP_FIELDS, 'CheckOfRecordID'] as $field) {
+        foreach ([...LearningRecord::LOOP_FIELDS, ...LearningRecord::CHECK_LINK_FIELDS] as $field) {
             $this->assertArrayNotHasKey($field, $records[0], "{$field} is teacher-internal");
         }
     }
