@@ -1,0 +1,1 @@
+- #3974: a new booking through the schedule API now runs the student slot guard on past dates too (before, only future dates were checked), so it cannot add a second lesson on a slot the student already had. Shared-package and trial exemptions are unchanged; substitute and reschedule requests are unchanged.
