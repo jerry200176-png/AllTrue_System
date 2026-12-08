@@ -359,6 +359,24 @@ class TuitionAlertMixedScenarioTest extends TestCase
         $this->assertNull($rows->firstWhere('id', $member->ID), 'the stopped member has no row of its own');
     }
 
+    public function test_a_stopped_member_bill_not_yet_due_keeps_its_due_date_on_the_package_row(): void
+    {
+        // #4011 Codex P2: folding the stopped member's row into the package row must not turn a later due date into "due now".
+        $token = $this->makeDirectorToken('dir-4011f@test.com');
+        $student = $this->makeStudent();
+        $pkg = $this->makeSharedCountPackage($student->id);
+        $this->makeCountModeClass($student->id, ['SubjectID' => 1, 'PackageID' => $pkg->id, 'RemainingSessions' => 6]);
+        $member = $this->makeCountModeClass($student->id, ['SubjectID' => 2, 'PackageID' => $pkg->id, 'RemainingSessions' => 0, 'Stop' => 1]);
+        $due = Carbon::today()->addDays(14)->toDateString();
+        $this->makeBill($member, 24000, 10000)->forceFill(['DueDate' => $due])->save();
+
+        $row = collect($this->getAlerts($token)->assertOk()->json())->where('student_id', $student->id)->firstWhere('package_id', $pkg->id);
+
+        $this->assertSame(14000, $row['outstanding']);
+        $this->assertSame([14000], array_column($row['open_periods'], 'outstanding'));
+        $this->assertSame([$due], array_map(fn ($d) => substr((string) $d, 0, 10), array_column($row['open_periods'], 'due_date')));
+    }
+
     public function test_a_stopped_unbilled_member_keeps_its_own_row_next_to_a_billed_package(): void
     {
         // #4011 review: the package row counts only invoice balances, so an unbilled stopped member's estimate stays on its own row.

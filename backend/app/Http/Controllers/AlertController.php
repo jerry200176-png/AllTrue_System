@@ -394,6 +394,14 @@ class AlertController extends Controller
             // #4011 review: once members have bills, the bills decide settled or not (a bill total above the package
             // estimate must not read as paid while a member bill still owes); the estimate stays for unbilled packages.
             $billedOwed = $invoiceOutstanding->isNotEmpty() ? (int) $invoiceOutstanding->sum() : null;
+            // #4011 review (Codex P2): the members' open bills keep their own due dates, so a balance not yet due stays
+            // 之後到期 on the student list (owedItems reads open_periods first). Same filter as a single row.
+            $openPeriods = collect($ledgerIds)
+                ->filter(fn ($id) => ($courseStatuses[$id]['source'] ?? null) === 'invoice' && ($courseStatuses[$id]['status'] ?? null) !== 'review_required')
+                ->flatMap(fn ($id) => $courseStatuses[$id]['periods'] ?? [])
+                ->filter(fn ($p) => ($p['invoice_ids'] ?? []) !== [] && (int) ($p['outstanding'] ?? 0) > 0)
+                ->map(fn ($p) => ['billing_period' => $p['billing_period'], 'outstanding' => (int) $p['outstanding'], 'due_date' => $p['due_date'] ?? null])
+                ->values()->all();
             $isPaid = $billedOwed !== null ? $billedOwed <= 0 : $this->isFullyPaid((bool) $pkg->paid, $paidAmount, $charge);
             $pendingReportId = null;
             foreach ($pkgMemberIds as $mid) {
@@ -421,6 +429,7 @@ class AlertController extends Controller
                 'days_until_settlement' => null,
                 'settlement_day'     => null,
                 'due_date'           => null,
+                'open_periods'       => $openPeriods,
                 'paid_at'            => $pkg->paid_at ? substr((string) $pkg->paid_at, 0, 10) : null,
                 'last_paid_at'       => ($pkg->paid_at ? substr((string) $pkg->paid_at, 0, 10) : null) ?? ($paidAtMap[$anchorId] ?? null),
                 'charge'             => $charge,
