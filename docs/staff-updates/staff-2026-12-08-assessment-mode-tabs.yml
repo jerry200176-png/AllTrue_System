@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-12-08-assessment-mode-tabs
+    published_at: "2026-12-08"
+    audiences:
+      - director
+      - teacher
+    importance: digest
+    title: 學習評量分頁切換
+    summary: 學習評量與家長留言使用同一套分頁樣式。
+    items:
+      - category: improved
+        text: 手機直向大字可直接點按分頁，也可用方向鍵切換。
+    source_refs:
+      - "changelog:2026-12-08:assessment-mode-tabs"
