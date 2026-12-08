@@ -1420,7 +1420,7 @@
                 :aria-label="`清除「${draftLessonLabel(d)}」的草稿`"
                 @click="requestDraftDeletion(d, $event)"
               >
-                <span class="material-symbols-outlined" aria-hidden="true">delete_outline</span>
+                <Trash2 aria-hidden="true" />
               </Button>
             </li>
           </ul>
@@ -1599,7 +1599,7 @@ import { supabase } from '../supabase';
 import LearningRecordExportModal from '../components/learning-records/LearningRecordExportModal.vue';
 import LearningScheduleLesson from '../components/learning-records/LearningScheduleLesson.vue';
 import SearchableSelect from '../components/SearchableSelect.vue';
-import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Eye, RefreshCw, Search, X } from 'lucide-vue-next';
+import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Eye, RefreshCw, Search, Trash2, X } from 'lucide-vue-next';
 import { CollapsibleGroup, FilterChip, PageHeader, SectionCard, control } from '../components/ui/page';
 import { Button } from '../components/ui/button';
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../components/ui/dialog';
@@ -7640,9 +7640,6 @@ textarea.lr-editor-entry {
 }
 .lr-draft-item-delete {
   color: var(--ds-danger);
-}
-.lr-draft-item-delete .material-symbols-outlined {
-  font-size: 18px;
 }
 
 @media (max-width: 600px) {
