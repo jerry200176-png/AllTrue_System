@@ -14,7 +14,9 @@ for (const role of ['director', 'teacher']) {
     await openLearningPilot(page, viewports[0], role);
     const queue = page.locator('.lr-review-tabs');
     await expect(queue.getByRole('tab', { selected: true })).toHaveCount(1);
-    const scan = new AxeBuilder({ page }).include('.lr-review-tabs').include('[data-guide="learning-header"]');
+    const modeLabel = role === 'teacher' ? '評量待辦與家長回覆' : '學習評量與家長留言';
+    const scan = new AxeBuilder({ page }).include('.lr-review-tabs').include('[data-guide="learning-header"]')
+      .include(`[role="tablist"][aria-label="${modeLabel}"]`);
     if (role === 'teacher') {
       const scheduleStatus = '[data-guide="learning-teacher-schedule"] [role="status"]';
       await expect(page.locator(scheduleStatus)).toHaveText('今日無排課');
@@ -75,9 +77,21 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 402, height: 874 }
     await expect(schedule.getByRole('heading', { name: '課表' })).toBeInViewport();
     await expect(schedule.getByRole('status')).toHaveText('今日無排課');
 
-    await page.getByRole('tab', { name: '家長回覆' }).click();
+    const modeTabs = page.getByRole('tablist', { name: '評量待辦與家長回覆' });
+    const assessmentsTab = modeTabs.getByRole('tab', { name: '評量待辦' });
+    const repliesTab = modeTabs.getByRole('tab', { name: '家長回覆' });
+    const modePanel = page.locator('#lr-mode-panel');
+    for (const tab of [assessmentsTab, repliesTab]) {
+      await expect(tab).toHaveAttribute('aria-controls', 'lr-mode-panel');
+      expect((await tab.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+    }
+    await repliesTab.click();
     await expect(header.getByRole('heading', { name: '家長回覆' })).toBeVisible();
     await expect(header.getByRole('button')).toHaveCount(0);
+    await expect(modePanel).toHaveAttribute('aria-labelledby', 'lr-mode-parent-messages');
+    await repliesTab.press('ArrowUp');
+    await expect(assessmentsTab).toBeFocused();
+    await expect(modePanel).toHaveAttribute('aria-labelledby', 'lr-mode-records');
   });
 
   test(`assessment drafts scroll and only clear the confirmed draft @${viewport.width}`, async ({ page }) => {

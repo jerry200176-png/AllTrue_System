@@ -1,5 +1,5 @@
 <template>
-  <div :class="['lr-page', 'at-page', { 'lr-page--teacher': isTeacher }]">
+  <Tabs :model-value="pageMode" :class="['lr-page', 'at-page', 'tw:block', { 'lr-page--teacher': isTeacher }]" @update:model-value="setPageMode">
     <PageHeader
       :title="pageMode === 'parent_messages' ? (isTeacher ? '家長回覆' : '家長留言') : (isTeacher ? '評量待辦' : '學習評量表')"
       :context="pageMode === 'parent_messages' ? (isTeacher ? '先看新留言與尚未回覆；範圍為我的所有分校' : '查看範圍：目前分校（可改）') : (isTeacher ? '先處理未填與需修改；完整評量需要時再展開' : '先處理待審與需修改的評量；已核准僅供查閱')"
@@ -29,17 +29,30 @@
       無法開啟所選評量。請回教學工作台重新整理，再選一次。
     </p>
 
-    <AtTabs
+    <TabsList
       v-if="isTeacher || isDirectorRole"
-      :model-value="pageMode"
-      class="lr-mode-tabs"
-      :label="isTeacher ? '評量待辦與家長回覆' : '學習評量與家長留言'"
-      :tabs="[
-        { value: 'records', label: isTeacher ? '評量待辦' : '學習評量' },
-        { value: 'parent_messages', label: isTeacher ? '家長回覆' : '家長留言' },
-      ]"
-      @update:model-value="setPageMode"
-    />
+      :aria-label="isTeacher ? '評量待辦與家長回覆' : '學習評量與家長留言'"
+      :class="[pageTabs.list, 'tw:mb-3 tw:h-auto tw:w-full tw:justify-start tw:overflow-visible tw:rounded-none tw:bg-transparent tw:p-0']"
+      @keydown.up.prevent="focusOtherLearningMode"
+      @keydown.down.prevent="focusOtherLearningMode"
+    >
+      <TabsTrigger as-child value="records" :class="learningModeTab(pageMode === 'records')">
+        <button id="lr-mode-records" type="button" aria-controls="lr-mode-panel">
+          {{ isTeacher ? '評量待辦' : '學習評量' }}
+        </button>
+      </TabsTrigger>
+      <TabsTrigger as-child value="parent_messages" :class="learningModeTab(pageMode === 'parent_messages')">
+        <button id="lr-mode-parent-messages" type="button" aria-controls="lr-mode-panel">
+          {{ isTeacher ? '家長回覆' : '家長留言' }}
+        </button>
+      </TabsTrigger>
+    </TabsList>
+
+    <div
+      id="lr-mode-panel"
+      :role="isTeacher || isDirectorRole ? 'tabpanel' : undefined"
+      :aria-labelledby="isTeacher || isDirectorRole ? (pageMode === 'records' ? 'lr-mode-records' : 'lr-mode-parent-messages') : undefined"
+    >
 
     <!-- Teacher quick-filter tabs -->
     <div v-if="isTeacher && pageMode === 'records'" class="lr-review-tabs" data-guide="learning-teacher-tabs">
@@ -911,6 +924,8 @@
       </transition>
     </div>
 
+    </div>
+
     <Dialog :open="showChangeTeacherModal" @update:open="requestTeacherChangeClose">
       <DialogContent
         :show-close-button="false"
@@ -1586,7 +1601,7 @@
         {{ downloadToast }}
       </div>
     </Transition>
-  </div>
+  </Tabs>
 </template>
 
 <script setup>
@@ -1600,17 +1615,17 @@ import LearningRecordExportModal from '../components/learning-records/LearningRe
 import LearningScheduleLesson from '../components/learning-records/LearningScheduleLesson.vue';
 import SearchableSelect from '../components/SearchableSelect.vue';
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Eye, RefreshCw, Search, Trash2, X } from 'lucide-vue-next';
-import { CollapsibleGroup, FilterChip, PageHeader, SectionCard, control } from '../components/ui/page';
+import { CollapsibleGroup, FilterChip, PageHeader, SectionCard, control, pageTabs } from '../components/ui/page';
 import { Button } from '../components/ui/button';
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../components/ui/dialog';
 import { Alert } from '../components/ui/alert';
 import { Input } from '../components/ui/input';
 import { Textarea } from '../components/ui/textarea';
+import { Tabs, TabsList, TabsTrigger } from '../components/ui/tabs';
 import AtEmpty from '../components/design-system/AtEmpty.vue';
 import AtButton from '../components/design-system/AtButton.vue';
 import AtSelectAll from '../components/design-system/AtSelectAll.vue';
 import AtDisclosureCard from '../components/design-system/AtDisclosureCard.vue';
-import AtTabs from '../components/design-system/AtTabs.vue';
 import ConfirmDialog from '../components/app-overlay/ConfirmDialog.vue';
 import FormDialog from '../components/app-overlay/FormDialog.vue';
 import { useToast } from '../composables/useToast';
@@ -5107,6 +5122,15 @@ async function applyFeedbackFocus() {
   });
 }
 
+const learningModeTab = (active) => [
+  ...pageTabs.tab(active),
+  'tw:flex-none tw:rounded-none tw:data-[state=active]:bg-transparent tw:data-[state=active]:shadow-none tw:dark:data-[state=active]:bg-transparent tw:dark:data-[state=active]:border-current tw:motion-reduce:transition-none',
+];
+
+function focusOtherLearningMode(event) {
+  event.currentTarget.querySelector('[role="tab"][aria-selected="false"]')?.focus();
+}
+
 function setPageMode(mode) {
   fillRateAttendance.value = false;
   pageMode.value = mode === 'parent_messages' ? 'parent_messages' : 'records';
@@ -7777,7 +7801,6 @@ textarea.lr-editor-entry {
 .lr-page:not(.lr-page--teacher) {
   padding-bottom: 48px;
 }
-.lr-page:not(.lr-page--teacher) .lr-mode-tabs,
 .lr-page:not(.lr-page--teacher) .lr-review-tabs {
   border: 0;
   border-radius: 0;
