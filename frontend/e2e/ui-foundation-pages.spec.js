@@ -56,10 +56,10 @@ test.describe('course settings on iPhone', () => {
 
 test.describe('course dates on iPhone', () => {
   test.use({ hasTouch: true, isMobile: true });
-  test.skip(process.env.VITE_COURSE_MANAGER_V1 !== 'true', 'Uses the course manager drawer');
+  const managerEnabled = process.env.VITE_COURSE_MANAGER_V1 === 'true';
 
   for (const [model, width, height] of [['iPhone 17', 402, 874], ['iPhone 17e', 390, 844]]) {
-    test(`opens the dates list in one tap on ${model}`, async ({ page, baseURL }) => {
+    test(`opens the dates list ${managerEnabled ? 'in one tap' : 'through course details'} on ${model}`, async ({ page, baseURL }) => {
       const origin = new URL(baseURL).origin;
       await page.setViewportSize({ width, height });
       await page.clock.setFixedTime(new Date('2026-08-01T12:00:00+08:00'));
@@ -87,9 +87,21 @@ test.describe('course dates on iPhone', () => {
       await page.goto('/pilot-mount.html?page=course&mode=normal');
       await expect(page.locator('html')).toHaveAttribute('data-pilot-ready', '1');
       await dismissOverlays(page);
-      const button = page.locator('[data-contract-id="801"]').getByRole('button', {
+      const row = page.locator('[data-contract-id="801"]');
+      const button = row.getByRole('button', {
         name: '查看上課日期：測試學生甲，數學，2026-08-05', exact: true,
       });
+      if (!managerEnabled) {
+        await expect(button).toHaveCount(0);
+        await row.getByRole('button', { name: '數學 的更多課程操作' }).tap();
+        await page.getByRole('menuitem', { name: '詳情', exact: true }).tap();
+        const sessionDates = page.locator('.dates-panel .dates-chip-grid .chip-date');
+        await expect(sessionDates).toHaveCount(2);
+        await expect(sessionDates.nth(0)).toContainText('08/05');
+        await expect(sessionDates.nth(1)).toContainText('08/12');
+        return;
+      }
+
       await expect(button).toBeVisible();
       await button.scrollIntoViewIfNeeded();
       const box = await button.boundingBox();
@@ -98,7 +110,7 @@ test.describe('course dates on iPhone', () => {
       expect(box.x + box.width).toBeLessThanOrEqual(width + 1);
       await button.tap();
 
-      const drawer = page.getByTestId('course-manager');
+      const drawer = page.getByRole('dialog').and(page.getByTestId('course-manager'));
       await expect(drawer).toBeVisible();
       await expect(drawer.getByRole('tab', { name: '堂次', exact: true })).toHaveAttribute('aria-selected', 'true');
       const sessionDates = drawer.locator('.cmw__session-list .cmw__session-date');
