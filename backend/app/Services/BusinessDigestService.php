@@ -134,7 +134,7 @@ class BusinessDigestService
                 'risk_kind' => 'data_quality',
                 'title' => "偵測到 {$dup} 組跨約重複堂",
                 'why' => '同學生同時段可能兩張卡，點名/評量會亂。',
-                'next_step' => '打開「重疊課程審核」逐組確認要保留哪一側。',
+                'next_step' => '打開「重疊課程審核」逐組確認要保留哪一側；標「需人工處理」的組請聯絡系統管理員。',
                 'action_label' => '去審核重疊課',
                 'target' => 'duplicate-review',
                 'owner' => 'director',
@@ -142,7 +142,7 @@ class BusinessDigestService
                 'has_drilldown' => true,
                 'detail' => null,
                 'people' => $people,
-                'people_total' => count($people),
+                'people_total' => $dup, // full group count (the page lists all), not the capped preview
             ];
         }
 

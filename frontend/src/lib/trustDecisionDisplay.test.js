@@ -86,4 +86,17 @@ const capped = trustStudentRows({
 });
 assert.deepEqual(capped[0].details, ['12/01 15:00', '另 24 筆']);
 
+// Capped preview shows one student, but the campus has groups for others too: keep the full title.
+const cappedDup = {
+  key: 'calendar_duplicate',
+  title: '偵測到 21 組跨約重複堂',
+  people_total: 21,
+  people: [{ student_id: 1, student_name: '甲同學', student_slot_total: 20 }],
+};
+assert.equal(trustDecisionTitle(cappedDup), '偵測到 21 組跨約重複堂');
+assert.equal(
+  trustDecisionTitle({ ...cappedDup, people: [{ ...cappedDup.people[0], student_slot_total: 21 }] }),
+  '甲同學：21 組跨約重複堂',
+);
+
 console.log('trustDecisionDisplay.test.js: all assertions passed');

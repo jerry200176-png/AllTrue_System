@@ -27,6 +27,9 @@ export function trustDecisionTitle(item) {
   if (title.includes(name)) return title;
   if (item?.key === 'calendar_duplicate') {
     const n = Number(item?.people_total || people.length) || people.length;
+    // The preview is capped; only name the student when all n groups are theirs.
+    const own = Number(people[0]?.student_slot_total);
+    if (own && own !== n) return item?.title || '';
     return `${name}：${n} 組跨約重複堂`;
   }
   if (item?.key === 'dormant_hold') return `${name}：已付休眠要聯繫`;
