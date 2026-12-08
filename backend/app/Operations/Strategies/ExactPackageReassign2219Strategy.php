@@ -93,7 +93,8 @@ final class ExactPackageReassign2219Strategy
                 ->whereIn('id', $ids)->where('StudentClassID', $cid)->where('Status', $from)
                 ->update(['Status' => 'cancelled', 'updated_at' => now()]) === count($ids) ?: throw new RuntimeException($err);
             $cancel($m['close_english_session_ids'], (int) $m['close_english_course_id'], 'scheduled', 'cancel_5319_failed');
-            LearningRecord::query()->whereKey((int) $m['close_math_blank_lr_id'])->firstOrFail()->delete();
+            $blankLr = LearningRecord::query()->whereKey((int) $m['close_math_blank_lr_id'])->firstOrFail();
+            $blankLr->delete(); // through the model so its `deleting` snapshot runs (TD-074)
             $cancel([(int) $m['close_math_completed_session_id']], (int) $m['close_math_course_id'], 'completed', 'cancel_52818_failed');
             $cancel($m['close_math_scheduled_session_ids'], (int) $m['close_math_course_id'], 'scheduled', 'cancel_5339_failed');
             foreach ([(int) $m['close_english_course_id'], (int) $m['close_math_course_id']] as $cid) {
