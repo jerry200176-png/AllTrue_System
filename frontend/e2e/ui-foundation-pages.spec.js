@@ -79,14 +79,13 @@ test.describe('course dates on iPhone', () => {
       await page.goto('/pilot-mount.html?page=course&mode=normal');
       await expect(page.locator('html')).toHaveAttribute('data-pilot-ready', '1');
       await dismissOverlays(page);
-      const button = page.locator('[data-contract-id="801"]').getByRole('button', { name: '查看上課日期' });
+      const button = page.locator('[data-contract-id="801"]').getByRole('button', { name: /^查看上課日期：測試學生甲，數學/ });
       await expect(button).toBeVisible();
       await button.scrollIntoViewIfNeeded();
       const box = await button.boundingBox();
       expect(box.height).toBeGreaterThanOrEqual(44);
       expect(box.x).toBeGreaterThanOrEqual(0);
       expect(box.x + box.width).toBeLessThanOrEqual(width + 1);
-      await button.focus();
       await button.tap();
 
       const drawer = page.getByTestId('course-manager');
@@ -97,6 +96,12 @@ test.describe('course dates on iPhone', () => {
       await expect(sessionDates.nth(0)).toContainText('08/05');
       await expect(sessionDates.nth(1)).toContainText('08/12');
       await drawer.getByTestId('course-manager-close').tap();
+      await expect(drawer).toHaveCount(0);
+
+      await button.focus();
+      await button.press('Enter');
+      await expect(drawer.getByRole('tab', { name: '堂次', exact: true })).toHaveAttribute('aria-selected', 'true');
+      await page.keyboard.press('Escape');
       await expect(drawer).toHaveCount(0);
       await expect(button).toBeFocused();
     });

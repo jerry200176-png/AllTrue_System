@@ -363,6 +363,7 @@
                         v-if="courseManagerEnabled"
                         type="button"
                         :class="[rowAction.secondaryWrap, 'tw:mt-2']"
+                        :aria-label="`查看上課日期：${[c.student_name, getSubjectLabel(c.subject), contractStartDate(c)].filter(Boolean).join('，')}`"
                         aria-haspopup="dialog"
                         @click.stop="openCourseManager(c, 'sessions')"
                       >查看上課日期</button>
