@@ -31,6 +31,7 @@ const CONTENT_FIELDS = [
   'NextCheck',
   'CheckResult',
   'CheckOfRecordID', // #6094: which check the result graded; the editor asks again when another check is shown
+  'CheckText', // #6094: the check text the result graded; a changed text asks again too
 ];
 
 const positiveId = value => Number.isInteger(Number(value)) && Number(value) > 0;

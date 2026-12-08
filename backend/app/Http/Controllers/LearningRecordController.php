@@ -276,13 +276,6 @@ class LearningRecordController extends Controller
             'NextWeekTestScope' => $data['NextWeekTestScope'] ?? null,
             'Performance' => $data['Performance'] ?? null,
             'Comment' => $data['Comment'] ?? null,
-            'StuckPoints' => $data['StuckPoints'] ?? null,
-            'Remedy' => $data['Remedy'] ?? null,
-            'NextCheck' => $data['NextCheck'] ?? null,
-            'CheckResult' => $data['CheckResult'] ?? null,
-            'CheckOfRecordID' => $data['CheckOfRecordID'] ?? null,
-            'CheckedText' => $data['CheckedText'] ?? null,
-            'CheckedRemedy' => $data['CheckedRemedy'] ?? null,
             'Status' => 'pending',
             'VoidedAt' => null,
             'VoidedByUserID' => null,
@@ -292,6 +285,14 @@ class LearningRecordController extends Controller
             'ReviewNote' => null,
             'SessionDeducted' => false,
         ]);
+        // #6094: the learning loop is rewritten only by a caller inside the student's campus and, for a teacher, by the
+        // lesson's own instructor; otherwise it is kept as it was.
+        $isTeacher = request()->attributes->get('auth_role') === 'teacher';
+        if ($this->callerHasCampus(request(), (int) (Student::whereKey((int) $studentClass->StudentID)->value('CampusID') ?? 0))
+            && (!$isTeacher || $lrTeacherId === (int) request()->attributes->get('auth_teacher_id', 0))) {
+            $voided->fill(collect([...LearningRecord::LOOP_FIELDS, ...LearningRecord::CHECK_LINK_FIELDS])
+                ->mapWithKeys(fn ($f) => [$f => $data[$f] ?? null])->all());
+        }
         $voided->save();
 
         return $voided;
@@ -588,6 +589,8 @@ class LearningRecordController extends Controller
      * Non-voided records of one course the caller may read: a teacher sees what the learning-record list shows them,
      * and everyone but super_admin only their current campuses (an empty list grants none). Null when a teacher account
      * is not linked.
+     *
+     * @return Builder<LearningRecord>|null
      */
     private function courseRecordsVisibleTo(Request $request, int $studentClassId): ?Builder
     {
@@ -639,20 +642,22 @@ class LearningRecordController extends Controller
         $time = substr((string) ($this->normalizeTimeValue($startTime) ?? ''), 0, 5);
         $query = $targetId > 0 && $date !== null ? $this->courseRecordsVisibleTo($request, $studentClassId) : null;
         /** @var LearningRecord|null $target */
-        $target = $query?->excludeCancelledClassSessionForTeacherList()->whereKey($targetId)->where('id', '!=', (int) ($self?->id ?? 0))
+        $target = $query?->excludeCancelledClassSessionForTeacherList()->whereKey($targetId)->where('id', '!=', (int) ($self->id ?? 0))
             ->where(fn ($q) => $q->whereDate('SessionDate', '<', $date)
                 ->orWhere(fn ($same) => $same->whereDate('SessionDate', '=', $date)
                     ->whereRaw("SUBSTRING(COALESCE(StartTime, ''), 1, 5) < ?", [$time])))
             ->first();
         $samePair = $self !== null && (int) ($self->CheckOfRecordID ?? 0) === $targetId && trim((string) $self->CheckedText) !== '';
-        $text = $samePair ? (string) $self->CheckedText : trim((string) ($target?->NextCheck ?? ''));
+        $text = $samePair ? (string) $self->CheckedText : trim((string) ($target->NextCheck ?? ''));
         if ($target === null || $text === '') {
             throw \Illuminate\Validation\ValidationException::withMessages([
                 'check_of_record_id' => ['找不到這次驗收對應的上一堂紀錄，請重新開啟評量表再選一次。'],
             ]);
         }
-        // The teacher graded the text the form showed (check_text); if the earlier record changed since, grade again.
-        if (!$samePair && trim((string) ($data['check_text'] ?? '')) !== $text) {
+        // The teacher graded the text the form showed (check_text); if what would be saved differs, grade again.
+        // A re-save of the same pair may omit it; when sent it must match the saved copy too (two editors racing).
+        $sent = trim((string) ($data['check_text'] ?? ''));
+        if ((!$samePair || $sent !== '') && $sent !== $text) {
             throw \Illuminate\Validation\ValidationException::withMessages([
                 'check_text' => ['上一堂的驗收內容剛被修改，請重新開啟評量表再選一次。'],
             ]);
@@ -678,6 +683,7 @@ class LearningRecordController extends Controller
         }
         // Same scope for both reads below: teacher-visible records, or the caller's campuses.
         $scoped = function () use ($request, $data): Builder {
+            /** @var Builder<LearningRecord> $query checked non-null above */
             $query = $this->courseRecordsVisibleTo($request, (int) $data['student_class_id']);
             if (!empty($data['exclude_id'])) {
                 $query->where('id', '!=', (int) $data['exclude_id']);
@@ -698,9 +704,17 @@ class LearningRecordController extends Controller
         /** @var LearningRecord|null $editing */
         $editing = !empty($data['exclude_id']) ? $this->courseRecordsVisibleTo($request, (int) $data['student_class_id'])
             ?->whereKey((int) $data['exclude_id'])->first(['id', 'CheckOfRecordID', 'CheckedText']) : null;
-        $linkedId = (int) ($editing?->CheckOfRecordID ?? 0);
+        $linkedId = (int) ($editing->CheckOfRecordID ?? 0);
+        $linkedText = trim((string) ($editing->CheckedText ?? ''));
+        // A link whose source was voided or its lesson cancelled no longer holds: offer the current previous check
+        // instead (the editor then asks for a new grade). A live source the caller cannot see stays hidden.
+        if ($linkedId > 0 && !LearningRecord::active()->whereKey($linkedId)->excludeCancelledClassSessionForTeacherList()->exists()) {
+            $linkedId = 0;
+        }
         // A cancelled lesson sets no check (ClassSession.Status is authoritative).
-        $previousQuery = $scoped()->excludeCancelledClassSessionForTeacherList();
+        /** @var Builder<LearningRecord> $previousQuery */
+        $previousQuery = $scoped();
+        $previousQuery->excludeCancelledClassSessionForTeacherList();
         if ($linkedId > 0) {
             $previousQuery->whereKey($linkedId);
         } elseif (!empty($data['session_date'])) {
@@ -717,7 +731,7 @@ class LearningRecordController extends Controller
             'id' => (int) $previous->id,
             'session_date' => $previous->SessionDate ? Carbon::parse($previous->SessionDate)->toDateString() : null,
             // The graded record shows what it graded, even if that lesson's NextCheck was edited since.
-            'next_check' => $linkedId > 0 && trim((string) $editing?->CheckedText) !== '' ? (string) $editing->CheckedText : (string) ($previous->NextCheck ?? ''),
+            'next_check' => $linkedId > 0 && $linkedText !== '' ? $linkedText : (string) ($previous->NextCheck ?? ''),
         ] : null;
 
         /** @var LearningRecord|null $record */
@@ -1324,7 +1338,7 @@ class LearningRecordController extends Controller
             }
 
             if ($role === 'teacher') {
-                $authTid = (int) (request()->attributes->get('auth_teacher_id') ?? 0);
+                $authTid = (int) request()->attributes->get('auth_teacher_id', 0);
                 if (!$authTid || !$this->teacherAllowedToCreateLearningRecord($studentClass, $classSession, $authTid, (int) $data['TeacherID'])) {
                     return response()->json(['message' => 'Forbidden'], 403);
                 }
@@ -1403,6 +1417,10 @@ class LearningRecordController extends Controller
             );
             if ($lrTeacherId <= 0) {
                 $lrTeacherId = (int) ($data['TeacherID'] ?? 0);
+            }
+            // #6094: only the lesson's own instructor writes its learning loop (abort rolls back a just-created session).
+            if ($writesLoop && $role === 'teacher' && $lrTeacherId !== (int) request()->attributes->get('auth_teacher_id', 0)) {
+                abort(403, 'Forbidden');
             }
 
             try {

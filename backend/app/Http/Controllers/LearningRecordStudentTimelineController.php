@@ -67,8 +67,19 @@ class LearningRecordStudentTimelineController extends Controller
         $signIns = DB::table('StudentSingIn')->whereIn('id', $latestSignIns)->pluck('Status', 'ClassSessionID');
         $statusLabel = fn ($code) => $code === null ? null : AttendanceStatus::label((string) $code);
 
+        // #6094: a result counts only while the lesson it graded is a live, non-cancelled record this reader may see;
+        // otherwise its link and copied notes are withheld (the copies stay stored for history).
+        $sourceQuery = LearningRecord::active()->whereIn('StudentClassID', $courseIds)
+            ->whereIn('id', $records->pluck('CheckOfRecordID')->filter()->unique()->values()->all())
+            ->excludeCancelledClassSessionForTeacherList();
+        if ($teacherId !== null) {
+            LearningRecordController::applyTeacherScopedLearningRecordConstraint($sourceQuery, $teacherId);
+        }
+        $validSources = array_flip($sourceQuery->pluck('id')->map(fn ($id) => (int) $id)->all());
+
         $items = [];
         foreach ($records as $r) {
+            $graded = $r->CheckOfRecordID && isset($validSources[(int) $r->CheckOfRecordID]);
             $subjectId = $courseSubject[$r->StudentClassID] ?? null;
             $items[] = [
                 'type' => 'evaluation', 'id' => $r->id, 'date' => substr((string) $r->SessionDate, 0, 10),
@@ -80,8 +91,8 @@ class LearningRecordStudentTimelineController extends Controller
                 // TrueFit V1 (#4970): staff-only learning loop; checked_text / checked_remedy are what check_result graded.
                 'course_id' => (int) $r->StudentClassID, 'stuck_points' => $r->StuckPoints, 'remedy' => $r->Remedy,
                 'next_check' => $r->NextCheck, 'check_result' => $r->CheckResult, 'start_time' => $r->StartTime ? substr((string) $r->StartTime, 0, 5) : null,
-                'check_of_record_id' => $r->CheckOfRecordID ? (int) $r->CheckOfRecordID : null,
-                'checked_text' => $r->CheckedText, 'checked_remedy' => $r->CheckedRemedy,
+                'check_of_record_id' => $graded ? (int) $r->CheckOfRecordID : null,
+                'checked_text' => $graded ? $r->CheckedText : null, 'checked_remedy' => $graded ? $r->CheckedRemedy : null,
             ];
         }
 

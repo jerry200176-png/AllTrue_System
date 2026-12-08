@@ -81,9 +81,15 @@ it('asks again when the saved result graded another check, keeps it for the same
     await openEditor();
     const card = modal().get('[data-testid="lr-prev-check"]');
     expect(card.get('input[value="independent"]').element.checked).toBe(true);
-    await card.get('[data-testid="lr-check-clear"]').trigger('click');
-    expect(card.findAll('input:checked')).toHaveLength(0);
-    expect(card.find('[data-testid="lr-check-clear"]').exists()).toBe(false);
+    // The kept result grades the text the card shows, and that text is what gets sent.
+    await modal().get('form').trigger('submit'); await flushPromises();
+    expect(saved.at(-1)).toMatchObject({ CheckResult: 'independent', check_of_record_id: 400, check_text: '移項三題' });
+    wrapper.unmount(); wrapper = null; document.body.innerHTML = '';
+    await openEditor();
+    await modal().get('[data-testid="lr-prev-check"] [data-testid="lr-check-clear"]').trigger('click');
+    const card2 = modal().get('[data-testid="lr-prev-check"]');
+    expect(card2.findAll('input:checked')).toHaveLength(0);
+    expect(card2.find('[data-testid="lr-check-clear"]').exists()).toBe(false);
   } finally {
     delete record.CheckResult; delete record.CheckOfRecordID;
   }

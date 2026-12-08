@@ -2648,6 +2648,7 @@ const form = reactive({
   NextCheck: '',
   CheckResult: '',
   CheckOfRecordID: null,
+  CheckText: '',
   Status: '',
   ReviewNote: ''
 });
@@ -2657,7 +2658,7 @@ const _activeRecordRef = ref(null);
 const previousLessonSummary = ref(null);
 const previousSummaryLoading = ref(false);
 const previousSummaryError = ref('');
-const previousSummaryContext = ref({ studentClassId: 0, sessionDate: '', excludeId: 0 });
+const previousSummaryContext = ref({ studentClassId: 0, sessionDate: '', excludeId: 0, startTime: '' });
 // TrueFit V1 (#4970): the previous lesson's 下次要驗收什麼, graded here into CheckResult.
 const previousCheck = ref(null);
 const CHECK_RESULT_OPTIONS = [
@@ -2670,14 +2671,18 @@ const formatMonthDay = (ymd) => String(ymd || '').slice(5, 10).replace('-', '/')
 // #6094: the result belongs to the check it was picked for; a draft keeps the pair, and a different check asks again.
 const onCheckResultPicked = (value) => {
   form.CheckOfRecordID = previousCheck.value?.id ?? null;
+  form.CheckText = previousCheck.value?.next_check || '';
   if (value === 'not_yet' && !String(form.NextCheck || '').trim() && previousCheck.value?.next_check) {
     form.NextCheck = previousCheck.value.next_check;
   }
 };
-const clearCheckResult = () => { form.CheckResult = ''; form.CheckOfRecordID = null; };
+const clearCheckResult = () => { form.CheckResult = ''; form.CheckOfRecordID = null; form.CheckText = ''; };
 // A restored draft or saved record whose result graded another check than the one now shown: clear it to grade again.
-watch(() => [previousCheck.value?.id, form.CheckResult, form.CheckOfRecordID], ([shownId, result, gradedId]) => {
-  if (shownId && result && Number(gradedId || 0) !== Number(shownId)) clearCheckResult();
+// A result stays only while the card shows the same check (record and text) it graded; a saved record learns its text here.
+watch(() => [previousCheck.value?.id, previousCheck.value?.next_check, form.CheckResult, form.CheckOfRecordID, form.CheckText], ([shownId, shownText, result, gradedId, gradedText]) => {
+  if (!shownId || !result) return;
+  if (Number(gradedId || 0) !== Number(shownId) || (gradedText && gradedText !== shownText)) clearCheckResult();
+  else if (!gradedText) form.CheckText = shownText || '';
 });
 const teacherCommentContent = ref('');
 const teacherCommentSaving = ref(false);
@@ -3039,7 +3044,7 @@ const resetPreviousSummaryState = () => {
   previousCheck.value = null;
   previousSummaryError.value = '';
   previousSummaryLoading.value = false;
-  previousSummaryContext.value = { studentClassId: 0, sessionDate: '', excludeId: 0 };
+  previousSummaryContext.value = { studentClassId: 0, sessionDate: '', excludeId: 0, startTime: '' };
 };
 
 const loadLatestApprovedSummary = async ({ studentClassId = 0, sessionDate = '', excludeId = 0 } = {}) => {
@@ -3054,10 +3059,13 @@ const loadLatestApprovedSummary = async ({ studentClassId = 0, sessionDate = '',
     return;
   }
 
+  // #6094: an earlier lesson on the same day counts as the previous one, as the save check allows.
+  const startTime = normalizeTime(form.StartTime) || String(form.StartTime || '').slice(0, 5);
   previousSummaryContext.value = {
     studentClassId: sid,
     sessionDate: String(sessionDate || '').slice(0, 10),
     excludeId: Number(excludeId || 0),
+    startTime: /^\d{1,2}:\d{2}/.test(startTime) ? startTime : '',
   };
   previousSummaryLoading.value = true;
   previousSummaryError.value = '';
@@ -3068,9 +3076,7 @@ const loadLatestApprovedSummary = async ({ studentClassId = 0, sessionDate = '',
     const params = new URLSearchParams({ student_class_id: String(sid) });
     if (previousSummaryContext.value.sessionDate) params.set('session_date', previousSummaryContext.value.sessionDate);
     if (previousSummaryContext.value.excludeId > 0) params.set('exclude_id', String(previousSummaryContext.value.excludeId));
-    // #6094: an earlier lesson on the same day counts as the previous one, as the save check allows.
-    const startTime = normalizeTime(form.StartTime) || String(form.StartTime || '').slice(0, 5);
-    if (/^\d{1,2}:\d{2}/.test(startTime)) params.set('start_time', startTime);
+    if (previousSummaryContext.value.startTime) params.set('start_time', previousSummaryContext.value.startTime);
     const res = await fetch(`/api/v1/learning-records/latest-approved-summary?${params.toString()}`, {
       headers: { Authorization: `Bearer ${token}` },
     });
@@ -3361,16 +3367,18 @@ const resolveStudentClassIdForCurrentForm = () => {
 };
 
 watch(
-  () => [showModal.value, isEditing.value, form.StudentID, form.Subject, form.TeacherID, form.SessionDate],
+  () => [showModal.value, isEditing.value, form.StudentID, form.Subject, form.TeacherID, form.SessionDate, form.StartTime],
   ([visible, editing]) => {
     if (!visible || editing) return;
     const studentClassId = resolveStudentClassIdForCurrentForm();
     if (studentClassId <= 0) return;
     const sessionDate = String(form.SessionDate || '').slice(0, 10);
+    const startTime = normalizeTime(form.StartTime) || String(form.StartTime || '').slice(0, 5);
     const current = previousSummaryContext.value;
     if (
       Number(current.studentClassId || 0) === studentClassId &&
       String(current.sessionDate || '') === sessionDate &&
+      String(current.startTime || '') === (/^\d{1,2}:\d{2}/.test(startTime) ? startTime : '') &&
       Number(current.excludeId || 0) === 0
     ) {
       return;
@@ -4096,6 +4104,7 @@ const _fillForm = (record) => {
     NextCheck: record.NextCheck || '',
     CheckResult: record.CheckResult || '',
     CheckOfRecordID: record.CheckOfRecordID || null,
+    CheckText: '',
     Status: record.Status,
     ReviewNote: record.ReviewNote || ''
   });
@@ -4139,6 +4148,7 @@ const _clearForm = () => {
     NextCheck: '',
     CheckResult: '',
     CheckOfRecordID: null,
+    CheckText: '',
     Status: 'pending',
     ReviewNote: ''
   });
@@ -4350,7 +4360,7 @@ const submitForm = async () => {
   // #6094: the result grades the check the card showed; the server checks that record. No card: leave any saved result as is.
   // Built apart from submissionSnapshot, which must stay equal to `form` for the unsaved-changes check below.
   const payload = { ...submissionSnapshot };
-  if (previousCheck.value?.next_check) Object.assign(payload, { check_of_record_id: previousCheck.value.id, check_text: previousCheck.value.next_check });
+  if (previousCheck.value?.next_check) Object.assign(payload, { check_of_record_id: previousCheck.value.id, check_text: form.CheckText || previousCheck.value.next_check });
   else delete payload.CheckResult;
   const submissionEpoch = contextEpoch.value;
   const submissionScope = { ..._draftKeyParams() };
