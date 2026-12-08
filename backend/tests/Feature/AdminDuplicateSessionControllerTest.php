@@ -142,6 +142,11 @@ class AdminDuplicateSessionControllerTest extends TestCase
             'keep_student_class_id' => $keepSc,
         ])->assertStatus(422)->assertJsonPath('message', '請聯絡系統管理員處理這組');
         $this->assertSame(0, DB::table('session_deduction_ledger')->where('event_type', 'reverse')->count());
+
+        // Counted for the review card, but Branch Health's 已發生重疊課程 keeps the attended-only meaning.
+        $quality = app(\App\Services\BusinessDigestService::class)->metrics($campus->id)['data_quality'];
+        $this->assertSame(1, $quality['cross_sc_duplicate']);
+        $this->assertSame(0, $quality['cross_sc_duplicate_attended']);
     }
 
     /** Codex P2: a group resolved between the key query and the detail query is neither counted nor listed. */

@@ -41,6 +41,9 @@ class BusinessDigestService
             'data_quality' => [
                 'attended_without_lr' => $this->attendedWithoutLr($campusId),
                 'cross_sc_duplicate' => $this->crossScDuplicate($campusId),
+                // Attended/completed lessons on 2+ contracts (the pre-657 meaning), for Branch Health's
+                // 已發生重疊課程; cross_sc_duplicate also counts cancelled rows that still carry usage.
+                'cross_sc_duplicate_attended' => $this->crossScDuplicateAttended($campusId),
                 'scheduled_cross_sc' => $this->scheduledCrossSc($campusId),
                 'orphan_stop_scheduled' => $this->orphanStopScheduled($campusId),
                 // Preserve the total for existing consumers, but distinguish
@@ -621,6 +624,14 @@ class BusinessDigestService
     private function crossScDuplicate(?int $campusId): int
     {
         return count($this->duplicateGroups($campusId));
+    }
+
+    private function crossScDuplicateAttended(?int $campusId): int
+    {
+        return count(array_filter($this->duplicateGroups($campusId), fn (array $g) => count(array_unique(array_map(
+            fn ($r) => (int) $r->StudentClassID,
+            array_filter($g['rows'], fn ($r) => in_array(strtolower((string) $r->session_status), ['attended', 'completed'], true))
+        ))) > 1));
     }
 
     /**

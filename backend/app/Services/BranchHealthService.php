@@ -114,13 +114,13 @@ class BranchHealthService
     {
         $quality = $metrics['data_quality'] ?? [];
         $critical = (int) ($quality['attended_without_lr'] ?? 0)
-            + (int) ($quality['cross_sc_duplicate'] ?? 0)
+            + (int) ($quality['cross_sc_duplicate_attended'] ?? $quality['cross_sc_duplicate'] ?? 0)
             + (int) ($quality['scheduled_cross_sc'] ?? 0)
             + (int) ($quality['orphan_stop_scheduled'] ?? 0);
         $watch = (int) ($quality['remaining_divergent_reviewable'] ?? 0);
         $signals = [
             $this->signal('attended_without_lr', '已上課但沒有學習紀錄', (int) ($quality['attended_without_lr'] ?? 0)),
-            $this->signal('cross_sc_duplicate', '已發生重疊課程', (int) ($quality['cross_sc_duplicate'] ?? 0)),
+            $this->signal('cross_sc_duplicate', '已發生重疊課程', (int) ($quality['cross_sc_duplicate_attended'] ?? $quality['cross_sc_duplicate'] ?? 0)),
             $this->signal('scheduled_cross_sc', '未來排課重疊', (int) ($quality['scheduled_cross_sc'] ?? 0)),
             $this->signal('orphan_stop_scheduled', '停用課程仍有未來堂', (int) ($quality['orphan_stop_scheduled'] ?? 0)),
             $this->signal('sessions_next_7d', '未來 7 天課堂', (int) ($metrics['coverage']['sessions_next_7d'] ?? 0)),
