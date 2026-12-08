@@ -449,6 +449,23 @@ class TuitionAlertMixedScenarioTest extends TestCase
         $this->assertSame(14000, $row['outstanding']);
     }
 
+    public function test_another_students_stale_member_bill_does_not_list_a_settled_package(): void
+    {
+        // #6001 review (Codex P1): only the owner's courses decide inclusion; a stale PackageID on another student's course does not.
+        $token = $this->makeDirectorToken('dir-6001b@test.com');
+        $owner = $this->makeStudent();
+        $pkg = $this->makeSharedCountPackage($owner->id);
+        $pkg->forceFill(['paid' => true])->save();
+        $this->makeCountModeClass($owner->id, ['SubjectID' => 1, 'PackageID' => $pkg->id, 'RemainingSessions' => 6, 'Paid' => 1]);
+        $other = $this->makeStudent();
+        $stale = $this->makeCountModeClass($other->id, ['SubjectID' => 2, 'PackageID' => $pkg->id, 'RemainingSessions' => 6, 'Paid' => 1]);
+        $this->makeBill($stale, 24000, 10000);
+
+        $rows = collect($this->getAlerts($token)->assertOk()->json());
+
+        $this->assertNull($rows->firstWhere('package_id', $pkg->id), 'another student\'s debt never lists the owner\'s settled package');
+    }
+
     public function test_a_monthly_course_marked_paid_still_shows_its_open_bill_without_a_due_date(): void
     {
         // #3873 item 2 (Founder Q2): Paid=1 + an open bill with no DueDate, settlement day passed: listed as owing.
