@@ -1001,10 +1001,15 @@ for (const width of [375, 1280]) {
     }
     await page.getByTestId('bill-documents-c42').click();
     const card = page.getByTestId('contract-card-42');
-    const reason = card.getByTestId('contract-package-close');
+    const reason = page.getByTestId('ledger-shared-package-close');
     const support = card.getByRole('button', { name: '回報給總部' });
+    await expect(reason).toHaveCount(1);
     await expect(reason).toHaveText('共用方案須整包核對，目前不能只結束其中一門課。');
+    await expect(page.getByTestId('contract-package-close')).toHaveCount(0);
+    const reasonId = await reason.getAttribute('id');
+    expect(reasonId).toBeTruthy();
     await expect(support).toBeVisible();
+    await expect(support).toHaveAttribute('aria-describedby', reasonId);
     await reason.scrollIntoViewIfNeeded();
     await expect(reason).toBeInViewport();
     const box = await reason.boundingBox();
@@ -1016,7 +1021,7 @@ for (const width of [375, 1280]) {
     await expect(reason).toBeVisible();
     await expect(support).toBeInViewport({ ratio: 1 });
     const shot = info.outputPath(`package-close-${width}.png`);
-    await reason.locator('..').screenshot({ path: shot }); await info.attach('package-close-explanation', { path: shot, contentType: 'image/png' });
+    await reason.screenshot({ path: shot }); await info.attach('package-close-explanation', { path: shot, contentType: 'image/png' });
     await support.click();
     await expect(report.getByLabel('相關資料')).toHaveValue(/app_page=course-mgmt&branch_id=1&student_id=99&course_id=42 共用方案編號 81$/);
     await expect(report.getByLabel('請告訴我們發生了什麼')).toHaveValue(/請總部一併核對/);
@@ -1028,8 +1033,9 @@ for (const width of [375, 1280]) {
     await expect(report).toBeHidden();
     for (const id of [43, 45]) {
       const member = page.getByTestId(`contract-card-${id}`);
-      await expect(member.getByTestId('contract-package-close')).toBeVisible();
-      await member.getByRole('button', { name: '回報給總部' }).click();
+      const memberSupport = member.getByRole('button', { name: '回報給總部' });
+      await expect(memberSupport).toHaveAttribute('aria-describedby', reasonId);
+      await memberSupport.click();
       const [url, ...context] = (await report.getByLabel('相關資料').inputValue()).split(' ');
       expect(Object.fromEntries(new URL(url).searchParams)).toEqual({
         app_page: 'course-mgmt', branch_id: '1', student_id: '99', course_id: String(id),
