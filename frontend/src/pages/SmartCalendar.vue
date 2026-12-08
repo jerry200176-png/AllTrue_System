@@ -490,6 +490,7 @@
       @history="showModal = false; historyOpen = true"
     />
     <SessionHistorySheet v-model:open="historyOpen" :session-id="historySessionId" />
+    <ConfirmDialogHost />
 
     <!-- #740 Modals：請假 -->
     <TrialHoldDialog
@@ -627,6 +628,9 @@ import { ymdInTaipei } from '@/lib/sessionDates.js';
 import { ref, shallowReactive, computed, onMounted, onUnmounted, onActivated, onDeactivated, watch, nextTick } from 'vue';
 import { isDirectorRole } from '../lib/roleCapabilities.js';
 import { ConfirmDialog } from '@/components/app-overlay';
+import ConfirmDialogHost from '../components/course-management/ConfirmDialogHost.vue';
+import { askConfirm } from '../composables/useConfirmDialog';
+import { useToast } from '../composables/useToast';
 import TrialHoldDialog from '../components/calendar/TrialHoldDialog.vue';
 import { cancelTrialHold, getTrialHolds } from '../api.js';
 import { holdBlockStyle, holdsInSlot, laneStyle } from '../lib/trialHolds.js';
@@ -828,6 +832,8 @@ const editingCourseId = ref(null);
 const editingActionDate = ref('');
 const editingException = ref(null); // When editing a rescheduled/extra schedule, holds the exception object
 const deletingException = ref(false);
+const exceptionDeleteError = ref('');
+const calendarToast = useToast();
 const conflictWarning = ref('');
 const courseEvalRecords = ref([]);
 const evalRecordsStatus = ref('idle');
@@ -2381,6 +2387,7 @@ const onCourseClick = (course, fullDateStr) => {
   editingCourseId.value = baseId;
   editingActionDate.value = fullDateStr || '';
   editingException.value = course.is_exception ? course : null;
+  exceptionDeleteError.value = '';
   const clickedSession = findSessionRowForCell(course, fullDateStr);
   historySessionId.value = clickedSession?.id ?? null;
   resetSessionRecovery();
@@ -2533,13 +2540,15 @@ const submitModal = async () => {
 const deleteException = async () => {
   const exc = editingException.value;
   if (!exc || deletingException.value) return;
+  exceptionDeleteError.value = '';
   const originalId = exc.original_id;
   if (!originalId || exc.class_session_id) {
-    alert('找不到這筆調課紀錄，請重新整理課表後再試。');
+    exceptionDeleteError.value = '找不到這筆調課紀錄，請重新整理課表後再試。';
     return;
   }
   const label = exc.subject ? `${exc.student_name} ${getSubjectLabel(exc.subject)}` : '';
-  if (!confirm(`確定刪除此調課/加課？${label}`)) return;
+  const accepted = await askConfirm({ title: '刪除這筆調課？', message: label, confirmLabel: '刪除調課', danger: true });
+  if (!accepted || !showModal.value || editingException.value !== exc || deletingException.value) return;
 
   let pairedId = exc.original_schedule_id;
   if (!pairedId && exc.student_course_id) {
@@ -2573,7 +2582,8 @@ const deleteException = async () => {
   }
 
   if (!destinationDeleted) {
-    alert(deleteError);
+    if (showModal.value && editingException.value === exc) exceptionDeleteError.value = deleteError;
+    else calendarToast.error(deleteError);
     return;
   }
   if (editingException.value === exc) {
@@ -2582,9 +2592,9 @@ const deleteException = async () => {
   }
   await loadCourses();
   if (deleteError || !pairedId) {
-    alert(`調課已刪除，原排課紀錄未能確認。${deleteError || '請核對原時段。'}`);
+    calendarToast.warning(`調課已刪除，原排課紀錄未能確認。${deleteError || '請核對原時段。'}`);
   } else {
-    alert('已刪除此調課');
+    calendarToast.success('已刪除此調課');
   }
 };
 
@@ -2678,6 +2688,7 @@ const sessionEditSession = computed(() => {
     editingExceptionIsExtra: editingExceptionIsExtra.value,
     canDeleteException: !!editingException.value?.original_id && !editingException.value.class_session_id,
     deletingException: deletingException.value,
+    exceptionDeleteError: exceptionDeleteError.value,
     evalRecords: courseEvalRecords.value,
     evalStatus: evalRecordsStatus.value,
     roomName,

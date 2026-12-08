@@ -149,20 +149,22 @@ for (const scenario of [
     });
     await card.click();
     const remove = page.getByRole('button', { name: '刪除此調課', exact: true });
-    const confirmation = page.waitForEvent('dialog');
-    const click = remove.click();
-    const confirm = await confirmation;
-    expect(confirm.type()).toBe('confirm');
-    const result = page.waitForEvent('dialog');
-    await confirm.accept();
-    const feedback = await result;
-    expect(feedback.type()).toBe('alert');
-    expect(feedback.message()).toBe(scenario.message);
-    await feedback.accept();
-    await click;
+    await remove.click();
+    const confirm = page.getByRole('alertdialog', { name: '刪除這筆調課？' });
+    if (scenario.staysOpen) {
+      await confirm.getByRole('button', { name: '取消', exact: true }).click();
+      expect(deletions).toEqual([]);
+      await remove.click();
+    }
+    await confirm.getByRole('button', { name: '刪除調課', exact: true }).click();
+    if (scenario.staysOpen) {
+      await expect(page.getByRole('alert').filter({ hasText: scenario.message })).toBeVisible();
+      await expect(remove).toBeEnabled();
+    } else {
+      await expect(page.locator('[data-slot="app-toast"]')).toContainText(scenario.message);
+      await expect(remove).toBeHidden();
+    }
     expect(deletions).toEqual(scenario.deletions);
-    if (scenario.staysOpen) await expect(remove).toBeEnabled();
-    else await expect(remove).toBeHidden();
   });
 }
 
