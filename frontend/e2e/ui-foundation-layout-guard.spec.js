@@ -912,23 +912,6 @@ const PAGES = [
     mock: page => installApiMocks(page, 'normal', 'attendance'),
   },
   {
-    key: 'attendance-missing-class',
-    url: '/pilot-mount.html?page=attendance&role=teacher',
-    names: ['歐陽美玲・數學'],
-    rows: [],
-    touch: ['[aria-labelledby="att-missing-heading"] button', '#att-teacher-quick-entry input', '#att-teacher-quick-entry select'],
-    mock: async page => {
-      await installApiMocks(page, 'normal', 'attendance');
-      await page.route('**/api/v1/student-classes?**', route => route.fulfill({ json: { data: [
-        { ID: 18, StudentID: 25, student_name: '歐陽美玲', subject_name: '數學' },
-      ] } }));
-    },
-    setup: async page => {
-      await page.getByRole('button', { name: '補建並點名', exact: true }).click();
-      await page.getByLabel(/課程/).fill('歐陽');
-    },
-  },
-  {
     key: 'calendar-toolbar',
     url: '/pilot-mount.html?page=calendar',
     names: ['測試老師'],

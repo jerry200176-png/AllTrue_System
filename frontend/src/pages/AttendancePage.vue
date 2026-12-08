@@ -418,12 +418,11 @@
         </ul>
       </section>
 
-      <section aria-labelledby="att-missing-heading" class="tw:mt-3 tw:min-w-0 tw:border-t tw:border-border tw:pt-3">
+      <section v-if="isTeacher" aria-labelledby="att-missing-heading" class="tw:mt-3 tw:min-w-0 tw:border-t tw:border-border tw:pt-3">
         <div class="tw:flex tw:min-w-0 tw:flex-col tw:gap-2 tw:md:flex-row tw:md:items-center tw:md:justify-between">
           <h3 id="att-missing-heading" class="tw:text-tpl-body tw:font-semibold">有課不在列表中？</h3>
           <div class="tw:flex tw:flex-wrap tw:gap-2">
             <Button
-              v-if="isTeacher"
               ref="quickAttendTrigger"
               type="button"
               :class="control.row"
@@ -436,7 +435,7 @@
           </div>
         </div>
 
-        <div v-if="isTeacher" v-show="quickAttendOpen" id="att-teacher-quick-entry" class="tw:mt-3 tw:w-full tw:max-w-xl tw:min-w-0">
+        <div v-show="quickAttendOpen" id="att-teacher-quick-entry" class="tw:mt-3 tw:w-full tw:max-w-xl tw:min-w-0">
           <fieldset :disabled="quickSubmitting" aria-label="補建堂次資料" class="tw:m-0 tw:grid tw:min-w-0 tw:grid-cols-2 tw:gap-3 tw:border-0 tw:p-0">
             <div class="tw:col-span-2 tw:grid tw:min-w-0 tw:gap-1">
               <template v-if="teacherCoursesLoading">
@@ -456,7 +455,7 @@
               </template>
               <div v-if="teacherCoursesError" class="tw:grid tw:justify-items-start tw:gap-1">
                 <p role="alert" class="tw:text-tpl-body tw:text-[var(--ds-danger-text)]">{{ teacherCoursesError }}</p>
-                <Button type="button" variant="outline" :class="control.row" @click="fetchTeacherCourses">重新載入課程</Button>
+                <Button id="att-quick-retry" type="button" variant="outline" :class="control.row" @click="retryTeacherCourses">重新載入課程</Button>
               </div>
             </div>
             <div class="tw:col-span-2 tw:grid tw:min-w-0 tw:gap-1">
@@ -481,7 +480,7 @@
             </div>
             <div class="tw:col-span-2 tw:grid tw:min-w-0 tw:gap-1">
               <Label for="att-quick-status" class="tw:text-tpl-body">點名狀態 <span class="att-required">*</span></Label>
-              <select id="att-quick-status" v-model="quickForm.status" class="tw:h-11 tw:w-full tw:min-w-0 tw:rounded-md tw:border tw:border-input tw:bg-background tw:px-3 tw:py-1! tw:text-tpl-body! tw:text-foreground tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50">
+              <select id="att-quick-status" v-model="quickForm.status" class="tw:h-11 tw:w-full tw:min-w-0 tw:rounded-md tw:border tw:border-input tw:bg-background tw:px-3 tw:py-1! tw:text-tpl-body! tw:text-foreground tw:disabled:opacity-50 tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50">
                 <option v-for="opt in allStatusOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
               </select>
             </div>
@@ -495,6 +494,14 @@
           </div>
         </div>
       </section>
+
+      <div v-else class="att-missing-cta">
+        <span class="material-symbols-outlined" aria-hidden="true">help</span>
+        <span>有課不在列表中？</span>
+        <div class="att-missing-cta-actions">
+          <button class="att-missing-link" type="button" :disabled="pendingReportWrites.has(reportWriteKey(null))" @click="openReportModalMissing">點此回報</button>
+        </div>
+      </div>
 
       <p v-if="pendingMarkMsg" role="status" class="att-msg" :class="pendingMarkMsgType">{{ pendingMarkMsg }}</p>
 
@@ -1838,6 +1845,15 @@ async function fetchTeacherCourses() {
   }
 }
 
+async function retryTeacherCourses(event) {
+  const restoreFocus = document.activeElement === event.currentTarget;
+  await fetchTeacherCourses();
+  await nextTick();
+  if (restoreFocus && quickAttendOpen.value && document.activeElement === document.body) {
+    document.getElementById(teacherCoursesError.value ? 'att-quick-retry' : 'att-quick-course')?.focus();
+  }
+}
+
 async function submitQuickAttend() {
   if (quickSubmitting.value) return;
   quickTimeError.value = '';
@@ -3119,6 +3135,13 @@ watch(() => props.branchId, () => {
   .att-checkin-card { padding: 16px; }
 }
 
+.att-missing-cta-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  flex-wrap: wrap;
+}
 .att-field-err {
   font-size: 12px;
   color: var(--ds-danger);
@@ -3131,9 +3154,44 @@ watch(() => props.branchId, () => {
 }
 @keyframes att-spin-anim { to { transform: rotate(360deg); } }
 
+@media (max-width: 768px) {
+  .att-missing-cta { flex-wrap: wrap; }
+  .att-missing-cta-actions { width: 100%; justify-content: flex-end; }
+}
+@media (max-width: 480px) {
+  .att-missing-cta-actions { flex-direction: column; align-items: stretch; }
+  .att-missing-cta-actions > button { width: 100%; justify-content: center; }
+}
 </style>
 
 <style>
+.att-missing-cta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  padding: 10px 14px;
+  border: 1px dashed var(--ds-hairline);
+  border-radius: 8px;
+  background: var(--ds-canvas-soft);
+  color: var(--ds-ink-mute);
+  font-size: var(--tpl-text-body);
+}
+.att-missing-cta .material-symbols-outlined { font-size: 18px; color: var(--ds-warning); }
+.att-missing-link {
+  margin-left: auto;
+  background: none;
+  border: 0;
+  color: var(--ds-primary-text);
+  font-size: var(--tpl-text-body);
+  font-weight: 600;
+  cursor: pointer;
+  padding: 6px 10px;
+  min-height: 44px;
+  text-decoration: underline;
+}
+.att-missing-link:hover { color: var(--ds-primary-text); }
+
 /* Toast */
 .sd-toast {
   position: fixed;

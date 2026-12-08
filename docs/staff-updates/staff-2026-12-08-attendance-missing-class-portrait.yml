@@ -3,7 +3,6 @@ updates:
     published_at: "2026-12-08"
     audiences:
       - teacher
-      - director
     importance: digest
     title: 手機直向補建堂次
     summary: 課程找不到時，可在出缺勤直接補建堂次或回報。

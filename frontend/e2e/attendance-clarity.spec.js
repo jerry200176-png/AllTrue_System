@@ -1899,8 +1899,11 @@ test.describe('Attendance clarity — real Director workflow', () => {
       const { violations } = await new AxeBuilder({ page }).include('#att-teacher-quick-entry').analyze();
       expect(violations).toEqual([]);
       await dateField.fill(initialDate);
-      await form.getByRole('button', { name: '重新載入課程' }).click();
+      const retry = form.getByRole('button', { name: '重新載入課程' });
+      await retry.focus();
+      await retry.press('Enter');
       const course = form.locator('#att-quick-course');
+      await expect(course).toBeFocused();
       const start = form.getByLabel(/開始時間/);
       const end = form.getByLabel(/結束時間/);
       for (const field of [course, dateField, start, end, form.getByLabel(/點名狀態/)]) {
@@ -1912,6 +1915,7 @@ test.describe('Attendance clarity — real Director workflow', () => {
         expect(size.height).toBeGreaterThanOrEqual(44);
       }
       expect((await start.boundingBox()).y).toBe((await end.boundingBox()).y);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
       await course.fill('歐陽');
       await form.getByText('歐陽美玲・數學', { exact: true }).click();
       await form.getByLabel(/開始時間/).fill('10:00');
