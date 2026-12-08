@@ -167,7 +167,7 @@ class InvoiceRecordPaymentProjectionTest extends TestCase
 
         // The payment is reversed (as PaymentReportController::void leaves it: net zero, unpaid, snapshot kept).
         Payment::create(['InvoiceID' => $invoice->id, 'Amount' => -4500, 'PaidAt' => now(), 'Method' => 'cash', 'Note' => 'reversal']);
-        $invoice->forceFill(['Status' => 'unpaid', 'PaidAmount' => 0])->save();
+        Invoice::whereKey($invoice->id)->update(['Status' => 'unpaid', 'PaidAmount' => 0]); // the in-memory model is stale after the request
         \Illuminate\Support\Facades\DB::table('ClassSession')->where('StudentClassID', $course->ID)->where('SessionDate', '2026-07-20')->update(['Status' => 'cancelled']); // a lesson that no longer bills
 
         $before = app(\App\Services\InvoiceAmountReconciliationService::class)->resolve($invoice->fresh());
@@ -192,7 +192,7 @@ class InvoiceRecordPaymentProjectionTest extends TestCase
         $invoice = Invoice::where('StudentClassID', $course->ID)->firstOrFail();
         $this->pay($invoice, 4500)->assertOk();
         Payment::create(['InvoiceID' => $invoice->id, 'Amount' => -4500, 'PaidAt' => now(), 'Method' => 'cash', 'Note' => 'reversal']);
-        $invoice->forceFill(['Status' => 'unpaid', 'PaidAmount' => 0])->save();
+        Invoice::whereKey($invoice->id)->update(['Status' => 'unpaid', 'PaidAmount' => 0]); // the in-memory model is stale after the request
         \Illuminate\Support\Facades\DB::table('ClassSession')->where('StudentClassID', $course->ID)->where('SessionDate', '2026-07-20')->update(['Status' => 'cancelled']); // a lesson that no longer bills
 
         $invoice->refresh();
@@ -207,7 +207,7 @@ class InvoiceRecordPaymentProjectionTest extends TestCase
 
         // A bill with money on it is not repriceable: its snapshot stays as it is.
         Payment::create(['InvoiceID' => $invoice->id, 'Amount' => 1000, 'PaidAt' => now(), 'Method' => 'cash', 'Note' => '']);
-        $invoice->forceFill(['Status' => 'partial', 'PaidAmount' => 1000])->save();
+        Invoice::whereKey($invoice->id)->update(['Status' => 'partial', 'PaidAmount' => 1000]);
         \Illuminate\Support\Facades\DB::table('ClassSession')->where('StudentClassID', $course->ID)->where('SessionDate', '2026-07-13')->update(['Status' => 'cancelled']); // a lesson that no longer bills
         $invoice->refresh();
         $projection = app(\App\Services\InvoiceAmountReconciliationService::class)->resolve($invoice);
