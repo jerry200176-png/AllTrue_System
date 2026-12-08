@@ -6871,10 +6871,13 @@ class StudentClassController extends Controller
     {
         $new = $this->futureScheduledSessionSlots($classId);
         // Conservative (#6093 review): only a one-to-one rebuild is retargeted. A rebuild that changes the lesson
-        // count, or a course with a substitute row (teacher availability is not re-checked here), keeps its anchors
+        // count, or a course with a substitute or other-teacher row (availability is not re-checked here), keeps its anchors
         // where they were, the pre-#3512 behaviour.
+        $courseTeacherId = (int) DB::table('StudentClass')->where('ID', $classId)->value('TeacherID');
+        // A legacy "ghost" substitute (#364/#108: another teacher, no original_schedule_id) counts as a substitute too.
         if (count($old) !== count($new) || Schedule::query()->where('student_course_id', $classId)
-            ->whereNotNull('original_schedule_id')->whereDate('schedule_date', '>=', Carbon::today()->toDateString())->exists()) {
+            ->whereDate('schedule_date', '>=', Carbon::today()->toDateString())
+            ->where(fn ($q) => $q->whereNotNull('original_schedule_id')->orWhere('teacher_id', '<>', $courseTeacherId))->exists()) {
             return;
         }
         $anchors = [];
