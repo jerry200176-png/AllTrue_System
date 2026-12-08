@@ -6598,6 +6598,7 @@ class StudentClassController extends Controller
             LearningRecord::where('StudentClassID', $classId)
                 ->whereNull('ClassSessionID')
                 ->get()->each->delete();
+            $oldAnchors = $this->futureScheduledSessionSlots($classId);
             ClassSession::where('StudentClassID', $classId)->delete();
 
             $createdSessions = 0;
@@ -6641,6 +6642,7 @@ class StudentClassController extends Controller
                 }
             }
 
+            $this->retargetScheduleAnchors($classId, $oldAnchors);
             if ($sessionCount > 0) {
                 SessionDeductionService::syncCounters($studentClass);
             }
@@ -6787,6 +6789,7 @@ class StudentClassController extends Controller
         LearningRecord::where('StudentClassID', (int) $studentClass->ID)
             ->whereNull('ClassSessionID')
             ->get()->each->delete();
+        $oldAnchors = $this->futureScheduledSessionSlots((int) $studentClass->ID);
         ClassSession::where('StudentClassID', (int) $studentClass->ID)->get()->each->delete();
 
         $createdSessions = 0;
@@ -6832,6 +6835,7 @@ class StudentClassController extends Controller
             }
         }
 
+        $this->retargetScheduleAnchors((int) $studentClass->ID, $oldAnchors);
         if ($sessionCount > 0) {
             SessionDeductionService::syncCounters($studentClass);
         }
@@ -6843,6 +6847,49 @@ class StudentClassController extends Controller
             'created_sessions' => $createdSessions,
             'created_pending_records' => $createdPendingRecords,
         ];
+    }
+
+    /** @return array<int, array{0:string,1:string,2:string}> [date, start, end] of the course's future 'scheduled' sessions, in order */
+    private function futureScheduledSessionSlots(int $classId): array
+    {
+        return ContractSessionSchedule::futureScheduledSessions($classId)
+            ->map(fn ($s) => [
+                (string) ContractSessionSchedule::normalizeDateString($s->SessionDate),
+                substr((string) $s->StartTime, 0, 5),
+                substr((string) $s->EndTime, 0, 5),
+            ])->all();
+    }
+
+    /**
+     * #3512: a rebuild deletes and recreates sessions, so the paired schedules anchors (read by
+     * ContractAmendmentService::futureSchedules) must follow, as ClassSessionContractReflowService does for a sync.
+     * Old and new future sessions pair by order; ids are read before any update so a row never moves twice.
+     *
+     * @param  array<int, array{0:string,1:string,2:string}>  $old
+     */
+    private function retargetScheduleAnchors(int $classId, array $old): void
+    {
+        $new = $this->futureScheduledSessionSlots($classId);
+        $anchors = [];
+        foreach ($old as $i => $o) {
+            if (!isset($new[$i])) {
+                break;
+            }
+            if ($o !== $new[$i]) {
+                $anchors[$i] = Schedule::query()->where('student_course_id', $classId)
+                    ->whereDate('schedule_date', $o[0])->where('start_time', $o[1])->pluck('id')->all();
+            }
+        }
+        foreach ($anchors as $i => $ids) {
+            if ($ids !== []) {
+                Schedule::query()->whereIn('id', $ids)->update([
+                    'schedule_date' => $new[$i][0],
+                    'start_time' => $new[$i][1],
+                    'end_time' => $new[$i][2],
+                    'day_of_week' => (int) Carbon::parse($new[$i][0])->dayOfWeekIso,
+                ]);
+            }
+        }
     }
 
     /** Any non-cancelled past session, taught status, sign-in or deducted LR. */
