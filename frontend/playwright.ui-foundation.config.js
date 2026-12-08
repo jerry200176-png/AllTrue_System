@@ -25,9 +25,9 @@ export default defineConfig({
     screenshot: 'only-on-failure',
   },
   webServer: {
-    command: productionBoundary
+    command: 'npm run sync-release-notes && ' + (productionBoundary
       ? 'npx vite build --config vite.ui-foundation.config.js --mode production --outDir /tmp/truefit-fixture-prod-boundary --emptyOutDir && npx vite preview --config vite.ui-foundation.config.js --host 127.0.0.1 --port 5178 --strictPort --outDir /tmp/truefit-fixture-prod-boundary'
-      : 'npx vite --config vite.ui-foundation.config.js',
+      : 'npx vite --config vite.ui-foundation.config.js'),
     url: `http://127.0.0.1:${productionBoundary ? 5178 : 5177}/pilot-mount.html`,
     reuseExistingServer: !process.env.CI,
     timeout: 120_000,
