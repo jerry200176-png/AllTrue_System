@@ -2,7 +2,7 @@
   <div v-if="show" class="modal-overlay" @click.self="!submitting && $emit('close')">
     <div class="modal course-modal batch-renew-modal" role="dialog" aria-labelledby="batch-renew-title">
       <h3 id="batch-renew-title" class="modal-title">月結續報</h3>
-      <p class="modal-desc">{{ studentName || '整間分校' }}：勾選要續的科目，一次建立新一期。</p>
+      <p class="modal-desc">{{ studentName || '列表上所有學生' }}：勾選要續的科目，一次建立新一期。</p>
 
       <div class="form-group">
         <label for="batch-renew-month">續報月份</label>
@@ -29,7 +29,7 @@
           <p v-for="(m, i) in row.messages" :key="i" :class="['batch-renew-row__msg', { 'batch-renew-row__msg--error': row.state === 'blocked' || row.state === 'error' }]">{{ m }}</p>
         </li>
       </ul>
-      <p v-if="!rows.length" class="hint">{{ studentName ? '這位學生' : '這個分校' }}沒有進行中的月結課程。</p>
+      <p v-if="!rows.length" class="hint">{{ studentName ? '這位學生' : '列表上的學生' }}沒有進行中的月結課程。</p>
       <p v-if="hiddenCovered" class="hint">另有 {{ hiddenCovered }} 科已續好，不用再續。</p>
       <p class="hint">金額為預排估算；實際收費依確認已上堂次計算。</p>
 

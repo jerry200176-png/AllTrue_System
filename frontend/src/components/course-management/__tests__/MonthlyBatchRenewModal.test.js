@@ -72,7 +72,7 @@ describe('MonthlyBatchRenewModal requests', () => {
     await new Promise((r) => setTimeout(r, 20));
     await flushPromises();
 
-    expect(w.text()).toContain('整間分校');
+    expect(w.text()).toContain('列表上所有學生');
     expect(w.text()).toContain('生0');
     expect(w.text()).not.toContain('Zed');
     expect(w.text()).toContain('另有 1 科已續好');

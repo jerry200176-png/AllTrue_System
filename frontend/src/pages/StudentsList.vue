@@ -9,7 +9,7 @@
         <Button type="button" variant="outline" :class="[control.page, phoneAction]" aria-label="匯入名單（學生）" @click="openImportDialog"><FileUp :size="22" aria-hidden="true" />匯入名單</Button>
         <Button type="button" variant="outline" :class="[control.page, phoneAction]" aria-label="下載範例（學生名單匯入）" @click="downloadImportTemplate"><Download :size="22" aria-hidden="true" />下載範例</Button>
         <Button type="button" variant="outline" :class="[control.page, phoneAction]" @click="openIdentityModal"><Merge :size="22" aria-hidden="true" />跨分校身份</Button>
-        <Button v-if="campusRenewCourses.length" type="button" variant="outline" :class="[control.page, phoneAction]" data-testid="campus-monthly-renew" @click="campusRenewOpen = true"><RefreshCw :size="22" aria-hidden="true" />整間月結續報</Button>
+        <Button v-if="campusRenewCourses.length" type="button" variant="outline" :class="[control.page, phoneAction]" data-testid="campus-monthly-renew" @click="campusRenewOpen = true"><RefreshCw :size="22" aria-hidden="true" />全部月結續報</Button>
         <input
           ref="importInput"
           class="tw:sr-only"
