@@ -420,6 +420,13 @@ class AlertController extends Controller
             }
 
             $remaining = max(0, (int) ($pkg->remaining_sessions ?? 0));
+            // #6001 review: the may-owe SQL only nominates a paid package; once the member ledgers are resolved, a package
+            // that owes nothing and has no other reason to be listed (unpaid, <= 2 lessons, pending report) is dropped.
+            // A member waiting for review (R8 待核對) keeps the row: its members have no single rows of their own.
+            if ((bool) $pkg->paid && $remaining > 2 && $pendingReportId === null && !($billedOwed > 0)
+                && collect($ledgerIds)->every(fn ($id) => ($courseStatuses[$id]['status'] ?? null) !== 'review_required')) {
+                return null;
+            }
 
             return [
                 'id'                 => $anchorId,

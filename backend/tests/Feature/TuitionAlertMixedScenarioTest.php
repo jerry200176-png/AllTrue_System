@@ -479,6 +479,19 @@ class TuitionAlertMixedScenarioTest extends TestCase
         $this->assertNull(collect($this->getAlerts($token)->assertOk()->json())->firstWhere('package_id', $pkg->id));
     }
 
+    public function test_a_member_bill_settled_by_payments_with_a_stale_status_does_not_list_a_paid_package(): void
+    {
+        // #6001 review (Codex P2): a stale unpaid/partial status nominates the package, the ledger says settled: not listed.
+        $token = $this->makeDirectorToken('dir-6001d@test.com');
+        $student = $this->makeStudent();
+        $pkg = $this->makeSharedCountPackage($student->id);
+        $pkg->forceFill(['paid' => true])->save();
+        $member = $this->makeCountModeClass($student->id, ['SubjectID' => 1, 'PackageID' => $pkg->id, 'RemainingSessions' => 6, 'Paid' => 1]);
+        $this->makeBill($member, 24000, 24000)->forceFill(['Status' => 'partial'])->save();
+
+        $this->assertNull(collect($this->getAlerts($token)->assertOk()->json())->firstWhere('package_id', $pkg->id));
+    }
+
     public function test_a_monthly_course_marked_paid_still_shows_its_open_bill_without_a_due_date(): void
     {
         // #3873 item 2 (Founder Q2): Paid=1 + an open bill with no DueDate, settlement day passed: listed as owing.
