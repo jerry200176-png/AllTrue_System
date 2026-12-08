@@ -937,7 +937,7 @@ onMounted(() => {
   color: var(--text);
   line-height: 1.35;
 }
-.dsr-manual-note { margin: 4px 0 0; font-size: 12px; color: var(--ds-ink-mute); }
+.dsr-manual-note { margin: 4px 0 0; font-size: var(--ds-font-size-sm); color: var(--ds-ink-mute); }
 .dsr-side-tech {
   font-size: 11px;
   color: var(--text-light);
