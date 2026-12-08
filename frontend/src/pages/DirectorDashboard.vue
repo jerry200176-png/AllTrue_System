@@ -78,7 +78,7 @@
           <!-- 今天要處理: existing task queue as a grouped list -->
           <BlurFade as="section" :delay="60" class="director-workbench-v2__primary tw:lg:col-start-2 tw:lg:row-start-1 tw:lg:row-span-2" aria-labelledby="director-focus-title">
             <h2 id="director-focus-title" class="tw:mb-3 tw:ml-1 tw:text-tpl-list tw:font-bold">今天要處理（{{ dashboardPrimaryTasks.length }}）</h2>
-            <div v-if="dashboardLoading" class="director-task-list" aria-live="polite" aria-label="正在載入今日待辦">
+            <div v-if="dashboardLoading" class="director-task-list" role="status" aria-live="polite" aria-label="正在載入今日待辦">
               <div v-for="n in 3" :key="n" class="director-task director-task--loading" aria-hidden="true">
                 <span class="director-skeleton__index"></span>
                 <span class="director-skeleton__body">

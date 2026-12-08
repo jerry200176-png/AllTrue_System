@@ -1,0 +1,1 @@
+- Director home: the 今日待辦 loading placeholder gets `role="status"`, so its `aria-label` is allowed (axe `aria-prohibited-attr`, seen as an intermittent failure of `ui-foundation-a11y-axe.spec.js` when the check runs while the list is still loading).
