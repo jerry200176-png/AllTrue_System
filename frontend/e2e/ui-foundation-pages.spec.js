@@ -67,6 +67,14 @@ test.describe('course dates on iPhone', () => {
       await page.route('**/*', (route) => new URL(route.request().url()).origin === origin
         ? route.fallback() : route.abort('blockedbyclient'));
       await installApiMocks(page, 'normal', 'course');
+      await page.route('**/api/v1/student-classes?**', (route) => route.fulfill({ json: {
+        data: [{
+          id: 801, student_id: 2000, student_name: '測試學生甲', subject: 'Math',
+          teacher_id: 3000, teacher_name: '測試老師', status: 'active', branch_id: 1,
+          first_class_date: '2026-08-05', class_type: 'one_on_one',
+        }],
+        total: 1, current_page: 1, last_page: 1,
+      } }));
       const dates = ['2026-08-05', '2026-08-12'];
       const sessions = dates.map((session_date, index) => ({
         id: 810 + index, student_class_id: 801, student_id: 2000, teacher_id: 3000,
@@ -79,7 +87,9 @@ test.describe('course dates on iPhone', () => {
       await page.goto('/pilot-mount.html?page=course&mode=normal');
       await expect(page.locator('html')).toHaveAttribute('data-pilot-ready', '1');
       await dismissOverlays(page);
-      const button = page.locator('[data-contract-id="801"]').getByRole('button', { name: /^查看上課日期：測試學生甲，數學/ });
+      const button = page.locator('[data-contract-id="801"]').getByRole('button', {
+        name: '查看上課日期：測試學生甲，數學，2026-08-05', exact: true,
+      });
       await expect(button).toBeVisible();
       await button.scrollIntoViewIfNeeded();
       const box = await button.boundingBox();
