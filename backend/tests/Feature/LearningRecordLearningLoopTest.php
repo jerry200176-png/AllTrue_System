@@ -111,6 +111,14 @@ class LearningRecordLearningLoopTest extends TestCase
             ->assertOk()->assertJsonPath('previous_check.id', (int) $own->id);
         $items = $this->withAuth($director)->getJson("/api/v1/students/{$student->id}/learning-timeline")->assertOk()->json('items');
         $this->assertSame((int) $own->id, collect($items)->firstWhere('id', $editing->id)['check_of_record_id']);
+
+        // The director re-grades against the substitute lesson: the regular teacher's timeline, which hides that
+        // lesson, must not show its copied check text either.
+        $this->withAuth($director)->putJson("/api/v1/learning-records/{$editing->id}", ['Progress' => 'p', 'CheckResult' => 'hinted', 'check_of_record_id' => $subbed->id, 'check_text' => '代課的驗收'])->assertOk();
+        $mine = collect($this->withAuth($teacherToken)->getJson("/api/v1/students/{$student->id}/learning-timeline")->assertOk()->json('items'));
+        $this->assertNull($mine->firstWhere('id', $subbed->id), 'the substitute lesson is outside the teacher\'s visible set');
+        $this->assertNull($mine->firstWhere('id', $editing->id)['check_of_record_id']);
+        $this->assertNull($mine->firstWhere('id', $editing->id)['checked_text']);
     }
 
     public function test_invalid_check_result_is_rejected(): void
