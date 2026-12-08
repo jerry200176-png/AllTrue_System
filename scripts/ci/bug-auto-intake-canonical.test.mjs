@@ -122,4 +122,29 @@ for (const [issues, opts, failedOp] of [[ [issue(1, 'CLOSED')], { writeError: tr
   r = run(issues, opts); assert.notEqual(r.status, 0); assert.equal(r.output, '');
   assert.equal(writes(r, failedOp).length, 1, 'failed mutation never produces acknowledgement pairs');
 }
+
+const ackStep = wf.slice(wf.indexOf('      - name: Triage and acknowledge (idempotent)'));
+const ackScript = ackStep.split('        run: |\n')[1].split('\n').map((line) => line.replace(/^          /, '')).join('\n');
+const ackPairs = [
+  { bug_id: 701, url: issue(801).url },
+  { bug_id: 702, url: issue(802).url },
+];
+const ackDir = mkdtempSync(join(tmpdir(), 'intake-ack-'));
+try {
+  // Model SSH forwarding its stdin by draining the stream before recording the command.
+  writeFileSync(join(ackDir, 'ssh'), '#!/bin/bash\ncat >/dev/null\nprintf "%s\\n" "${@: -1}"\n', { mode: 0o700 });
+  const ack = spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', ackScript], {
+    cwd: ackDir, encoding: 'utf8', timeout: 10000,
+    env: {
+      HOME: ackDir, PATH: `${ackDir}:${process.env.PATH}`, PI_SSH_USER: 'synthetic',
+      PI_SSH_HOST: '127.0.0.1', GITHUB_REPOSITORY: repo, PAIRS: JSON.stringify(ackPairs),
+    },
+  });
+  assert.equal(ack.status, 0, ack.stderr);
+  const argumentsByCall = ack.stdout.trim().split('\n').map((line) => line.split(' ').slice(-2));
+  assert.deepEqual(argumentsByCall, ackPairs.map(({ bug_id, url }) => [`--bug-id=${bug_id}`, `--issue-url=${url}`]),
+    'each report in the batch gets its own acknowledgement call');
+} finally {
+  rmSync(ackDir, { recursive: true, force: true });
+}
 console.log('bug-auto-intake canonical behavior: PASS');

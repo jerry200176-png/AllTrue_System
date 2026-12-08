@@ -298,7 +298,8 @@ jobs:
             id="$(jq -r '.bug_id' <<<"$row")"; url="$(jq -r '.url' <<<"$row")"
             [[ "$id" =~ ^[0-9]+$ ]] || exit 1
             [[ "$url" =~ ^https://github\.com/${GITHUB_REPOSITORY}/issues/[0-9]+$ ]] || exit 1
+            # Preserve the remaining report rows for read.
             ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=20 \
               -o StrictHostKeyChecking=yes -o UserKnownHostsFile=~/.ssh/known_hosts "${PI_SSH_USER}@${PI_SSH_HOST}" \
-              "cd /home/admin/backend && php artisan bugs:auto-intake --ack --bug-id=${id} --issue-url=${url}"
+              "cd /home/admin/backend && php artisan bugs:auto-intake --ack --bug-id=${id} --issue-url=${url}" </dev/null
           done < <(jq -c '.[]' <<<"$PAIRS")
