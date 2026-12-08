@@ -420,6 +420,9 @@
 
         <div class="tw:flex tw:flex-col tw:gap-1">
           <p class="tw:m-0 tw:text-tpl-caption tw:text-tpl-secondary tw:text-pretty">「已結案課程」包含已收與課已結束、尚未收款的結案課程；「收據紀錄」是一筆筆收款與更正紀錄，兩邊統計方式不同。</p>
+          <p v-if="settledRows.some(row => row.pending_reconciliation && row.closed_reason)" class="tw:m-0 tw:text-tpl-caption tw:text-tpl-secondary tw:text-pretty" role="note" aria-label="未收款核對指引">
+            結束課程後，原有未收款仍保留。請從同一列的「繳費明細」核對帳單與收款紀錄。
+          </p>
           <p class="tw:m-0 tw:text-tpl-caption tw:text-tpl-secondary tw:text-pretty" role="note" aria-label="帳務標籤說明">
             舊制無帳單：課程已標記繳費，但目前沒有有效帳單。例外待處理：至少一張有效帳單的淨收款超過帳單金額。
             請從同一列的「繳費明細」查看既有紀錄，再與帳務負責人核對；標籤本身不會自動處理款項。
