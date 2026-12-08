@@ -60,14 +60,18 @@ class DuplicateSessionGroups
         if ($keys->isEmpty()) {
             return [];
         }
-        $wanted = [];
+        // Fetch details by exact slot key only, never the rest of those students' history.
+        // ponytail: one row-value IN list (3 bindings per group); chunk it if a single scope ever nears ~20k groups.
+        $bindings = [];
         foreach ($keys as $k) {
-            $wanted[$k->student_id . '|' . $k->session_date . '|' . $k->hm] = true;
+            array_push($bindings, (int) $k->student_id, (string) $k->session_date, (string) $k->hm);
         }
 
         $rows = $this->eligibleRows($campusIds)
-            ->whereIn('sc.StudentID', $keys->pluck('student_id')->unique()->values()->all())
-            ->whereIn('cs.SessionDate', $keys->pluck('session_date')->unique()->values()->all())
+            ->whereRaw(
+                '(sc.StudentID, cs.SessionDate, SUBSTRING(cs.StartTime,1,5)) IN (' . implode(',', array_fill(0, $keys->count(), '(?,?,?)')) . ')',
+                $bindings
+            )
             ->leftJoin('User as u', 'u.ID', '=', 'sc.TeacherID')
             ->leftJoin('Subject as sub', 'sub.id', '=', 'sc.SubjectID')
             ->selectRaw('
@@ -82,9 +86,6 @@ class DuplicateSessionGroups
         $groups = [];
         foreach ($rows as $row) {
             $key = $row->StudentID . '|' . $row->SessionDate . '|' . $row->hm;
-            if (!isset($wanted[$key])) {
-                continue;
-            }
             $groups[$key]['student_name'] = (string) ($row->student_name ?? '');
             $groups[$key]['student_id'] = (int) $row->StudentID;
             $groups[$key]['date'] = (string) $row->SessionDate;
@@ -115,6 +116,28 @@ class DuplicateSessionGroups
         sort($counts);
 
         return $counts[0] === 0 && $counts[1] > 0;
+    }
+
+    /**
+     * Read-only on the review page (in-app 657): a ghost pair, or a group with no attended/completed
+     * lesson left to keep (every side cancelled but still carrying usage). The save path refuses both.
+     *
+     * @param  array<int, list<\stdClass>>  $rowsBySc  rows carrying SessionCount and session_status
+     */
+    public static function needsManualReview(array $rowsBySc): bool
+    {
+        if (self::isGhostPair($rowsBySc)) {
+            return true;
+        }
+        foreach ($rowsBySc as $rows) {
+            foreach ($rows as $row) {
+                if (in_array(strtolower((string) $row->session_status), ['attended', 'completed'], true)) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
     }
 
     /** @param list<int> $campusIds */

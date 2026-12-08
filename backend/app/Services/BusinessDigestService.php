@@ -593,8 +593,10 @@ class BusinessDigestService
     {
         $groups = $this->duplicateGroups($campusId);
         usort($groups, fn ($a, $b) => [$b['date'], $b['hm']] <=> [$a['date'], $a['hm']]);
+        // Per-student slot total before the payload cap, so a chip can say how many dates it hides.
+        $slotTotals = array_count_values(array_map(fn ($g) => $g['student_id'], $groups));
 
-        return array_map(function (array $g) {
+        return array_map(function (array $g) use ($slotTotals) {
             $scIds = array_map(fn ($r) => (int) $r->StudentClassID, $g['rows']);
 
             return [
@@ -611,6 +613,7 @@ class BusinessDigestService
                     count(array_unique($scIds))
                 ),
                 'next_step' => '到重疊課程審核確認保留哪一側',
+                'student_slot_total' => $slotTotals[$g['student_id']],
             ];
         }, array_slice($groups, 0, max(1, min(50, $limit))));
     }

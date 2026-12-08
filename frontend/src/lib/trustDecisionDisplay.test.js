@@ -78,6 +78,12 @@ assert.deepEqual(slotRows[0].details, ['2026/12/03 15:00 有 2 門課重疊', '2
 const manySlots = trustStudentRows({
   people: [1, 2, 3, 4, 5].map(d => ({ student_id: 1, student_name: '甲同學', why: `12/0${d} 15:00` })),
 });
-assert.deepEqual(manySlots[0].details, ['12/01 15:00', '12/02 15:00', '12/03 15:00', '另有更多']);
+assert.deepEqual(manySlots[0].details, ['12/01 15:00', '12/02 15:00', '12/03 15:00', '另 2 筆']);
+
+// The server caps the payload campus-wide; its per-student total still drives the remainder.
+const capped = trustStudentRows({
+  people: [{ student_id: 1, student_name: '甲同學', why: '12/01 15:00', student_slot_total: 25 }],
+});
+assert.deepEqual(capped[0].details, ['12/01 15:00', '另 24 筆']);
 
 console.log('trustDecisionDisplay.test.js: all assertions passed');

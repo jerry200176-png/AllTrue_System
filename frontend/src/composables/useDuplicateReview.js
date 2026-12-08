@@ -46,7 +46,9 @@ export function useDuplicateReview() {
   const groupsWithLocalDecisions = computed(() =>
     groups.value.map((g) => {
       const gk = groupKey(g);
-      const d = decisions[gk];
+      // In-app 657: a read-only (manual_review) group never carries a draft keeper, even one picked
+      // before a refresh turned it read-only.
+      const d = g.manual_review ? null : decisions[gk];
       return {
         ...g,
         _key: gk,

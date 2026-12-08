@@ -71,6 +71,7 @@ class AdminDuplicateSessionControllerTest extends TestCase
         $this->assertSame($review['total'], $card['people_total']);
         $this->assertSame($reviewStudents, collect($card['people'])->pluck('student_id')->sort()->values()->all());
         $this->assertSame('2026/06/10 17:00 有 2 門課重疊', $card['people'][0]['why']);
+        $this->assertSame(1, $card['people'][0]['student_slot_total']);
     }
 
     public function test_ghost_pair_is_listed_read_only_and_patch_changes_nothing(): void
@@ -118,6 +119,29 @@ class AdminDuplicateSessionControllerTest extends TestCase
         $this->assertSame(0, (int) DB::table('StudentClass')->where('ID', $monthlySc)->value('Stop'));
         $this->assertSame('attended', DB::table('ClassSession')->where('id', $monthlyCs)->value('Status'));
         $this->assertSame('attended', DB::table('ClassSession')->where('id', $prepaidCs)->value('Status'));
+    }
+
+    /** Every side cancelled but still carrying a deduction: counted and listed, but nothing to keep. */
+    public function test_group_without_an_attended_side_is_manual_review_and_patch_changes_nothing(): void
+    {
+        $campus = Campus::factory()->create();
+        $token = $this->directorToken($campus->id);
+        [$studentId, $keepSc, $dropSc, $keepCs, $dropCs] = $this->seedDuplicatePair(studentId: 91306, campusId: $campus->id);
+        foreach ([[$keepSc, $keepCs], [$dropSc, $dropCs]] as [$sc, $cs]) {
+            DB::table('session_deduction_ledger')->insert([
+                'student_class_id' => $sc, 'class_session_id' => $cs, 'event_type' => 'deduct',
+                'source' => 'attendance', 'note' => 'no-keeper test', 'created_at' => now(), 'updated_at' => now(),
+            ]);
+        }
+        DB::table('ClassSession')->whereIn('id', [$keepCs, $dropCs])->update(['Status' => 'cancelled']);
+        $groupId = rtrim(strtr(base64_encode($studentId . ':2026-06-10:17:00'), '+/', '-_'), '=');
+
+        $this->assertTrue($this->withToken($token)->getJson('/api/v1/admin/duplicate-sessions/p2-review')
+            ->assertOk()->json('data.groups.0.manual_review'));
+        $this->withToken($token)->patchJson("/api/v1/admin/duplicate-sessions/p2-review/{$groupId}", [
+            'keep_student_class_id' => $keepSc,
+        ])->assertStatus(422)->assertJsonPath('message', '請聯絡系統管理員處理這組');
+        $this->assertSame(0, DB::table('session_deduction_ledger')->where('event_type', 'reverse')->count());
     }
 
     /** Codex P2: a group resolved between the key query and the detail query is neither counted nor listed. */

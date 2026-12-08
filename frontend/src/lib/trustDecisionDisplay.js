@@ -62,8 +62,8 @@ export function filterGroupsByTrustFocus(groups, focus) {
 
 /**
  * One row per student with every distinct `why` the server sent (in-app 658: a duplicate chip
- * must say which date and time overlaps). Shows up to `maxLines`, then 「另有更多」: the server
- * caps the whole payload, so an exact remainder would undercount.
+ * must say which date and time overlaps). Shows up to `maxLines`, then 「另 N 筆」, counted from the
+ * server's per-student total (`student_slot_total`, taken before its payload cap) when present.
  */
 export function trustStudentRows(item, limit = 20, maxLines = 3) {
   const rows = new Map();
@@ -74,10 +74,9 @@ export function trustStudentRows(item, limit = 20, maxLines = 3) {
     const row = rows.get(person.student_id);
     if (why && !row.whys.includes(why)) row.whys.push(why);
   }
-  return [...rows.values()].map(({ person, whys }) => ({
-    person,
-    details: whys.length > maxLines
-      ? [...whys.slice(0, maxLines), '另有更多']
-      : whys,
-  }));
+  return [...rows.values()].map(({ person, whys }) => {
+    const shown = whys.slice(0, maxLines);
+    const hidden = Math.max(whys.length, Number(person.student_slot_total) || 0) - shown.length;
+    return { person, details: hidden > 0 ? [...shown, `另 ${hidden} 筆`] : shown };
+  });
 }

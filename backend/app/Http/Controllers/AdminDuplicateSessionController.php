@@ -13,7 +13,7 @@ use Illuminate\Support\Facades\Log;
 
 class AdminDuplicateSessionController extends Controller
 {
-    /** Ghost pairs are read-only on the review page (in-app 657); an operator resolves them. */
+    /** Read-only groups (in-app 657, DuplicateSessionGroups::needsManualReview); an operator resolves them. */
     private const MANUAL_REVIEW_MESSAGE = '請聯絡系統管理員處理這組';
 
     private function allowedCampusIds(Request $request): array
@@ -68,8 +68,8 @@ class AdminDuplicateSessionController extends Controller
     public function p2Review(Request $request)
     {
         // In-app 657: same group source as the director 課表正確度 card, so the card never counts a
-        // group this page hides. Ghost pairs (one side SessionCount=0) are listed read-only as
-        // manual_review: a 0-count side may be a real monthly contract, so only an operator resolves them.
+        // group this page hides. Ghost pairs (one side SessionCount=0; may be a real monthly contract)
+        // and groups with no lesson left to keep are listed read-only as manual_review.
         $groups = app(DuplicateSessionGroups::class)->groups($this->effectiveCampusIds($request));
         $p2Groups = [];
 
@@ -122,7 +122,7 @@ class AdminDuplicateSessionController extends Controller
                 'start_time' => $g['hm'],
                 'sides' => $sides,
                 'is_shared_package' => $isSharedMultiSubject,
-                'manual_review' => DuplicateSessionGroups::isGhostPair($bySc),
+                'manual_review' => DuplicateSessionGroups::needsManualReview($bySc),
                 'resolved_keeper_sc_id' => null,
             ];
         }
@@ -163,7 +163,7 @@ class AdminDuplicateSessionController extends Controller
             ->whereRaw('SUBSTRING(cs.StartTime,1,5) = ?', [$time])
             ->where(DuplicateSessionGroups::eligibility())
             ->when(!empty($campusIds), fn ($q) => $q->whereIn('s.CampusID', $campusIds))
-            ->select('cs.id', 'cs.StudentClassID', 'cs.Status', 'cs.Note', 'sc.SessionCount')
+            ->select('cs.id', 'cs.StudentClassID', 'cs.Status', 'cs.Status as session_status', 'cs.Note', 'sc.SessionCount')
             ->get();
 
         if ($rows->isEmpty()) {
@@ -173,7 +173,11 @@ class AdminDuplicateSessionController extends Controller
         foreach ($rows as $row) {
             $rowsBySc[(int) $row->StudentClassID][] = $row;
         }
-        if (DuplicateSessionGroups::isGhostPair($rowsBySc)) {
+        if (count($rowsBySc) < 2) {
+            // Already resolved elsewhere: one contract left, nothing to cancel.
+            return response()->json(['message' => '找不到對應的重複群組'], 404);
+        }
+        if (DuplicateSessionGroups::needsManualReview($rowsBySc)) {
             return response()->json(['message' => self::MANUAL_REVIEW_MESSAGE], 422);
         }
         if (!$rows->contains(fn ($row) => (int) $row->StudentClassID === $keepScId)) {
