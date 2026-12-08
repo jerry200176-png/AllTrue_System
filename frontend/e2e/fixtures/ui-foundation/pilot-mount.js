@@ -68,6 +68,7 @@ const pageModules = {
 };
 const loadPage = pageModules[page] || pageModules.inbox;
 const PageComponent = (await loadPage()).default;
+const CalendarToastStack = page === 'calendar' ? (await import('../../../src/components/app-overlay/ToastStack.vue')).default : null;
 const Ui = page === 'course-manager' && mode === 'confirm' ? await import('../../../src/components/ui/dialog/index.js') : null;
 const EditForm = page === 'course-manager' ? (await import('../../../src/components/CourseEditForm.vue')).default : null;
 
@@ -148,7 +149,7 @@ createApp({
       });
     }
     if (page === 'calendar') {
-      return () => h(PageComponent, { branchId: 1, userRole: role, userId: 9001 });
+      return () => [h(PageComponent, { branchId: 1, userRole: role, userId: 9001 }), h(CalendarToastStack)];
     }
     if (page === 'discrepancy') {
       return () => h(PageComponent, { branchId: 1 });
