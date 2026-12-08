@@ -482,6 +482,60 @@ const accountingRows = [
   { report_id: 701, payment_date: '2026-09-08', receipt_no: 'AT-260908-0001', student_name: '林宥辰', subject: '國中數學', cash_amount: 0, transfer_amount: 4200, total_amount: 4200, confirmed_by_name: 'E2E 主任' },
   { report_id: 702, payment_date: '2026-09-07', receipt_no: 'AT-260907-0002', student_name: '陳品妤', subject: '高中英文', cash_amount: 5600, transfer_amount: 0, total_amount: 5600, confirmed_by_name: 'E2E 主任', is_prepaid: true },
 ];
+
+for (const [width, height] of [[390, 844], [402, 874]]) {
+  test(`In-App654: ended balances show how to check the same course on a phone @${width}`, async ({ page }) => {
+    const student = { id: 9331, name: '合成結束課程學生' };
+    const ended = { student_class_id: 4331, student_name: student.name, subject: '數學', closed_reason: 'settled_pending', pending_reconciliation: true };
+    const paused = { ...ended, student_class_id: 4332, student_name: '合成停課學生', closed_reason: null };
+    let showEnded = false;
+    const writes = [];
+    page.on('request', request => {
+      if (new URL(request.url()).pathname.startsWith('/api/v1/') && !['GET', 'HEAD'].includes(request.method())) writes.push(request.method());
+    });
+    await page.setViewportSize({ width, height });
+    await page.addInitScript(() => {
+      document.addEventListener('DOMContentLoaded', () => {
+        document.documentElement.dataset.textSize = 'large';
+      }, { once: true });
+    });
+    await installMock(page);
+    await page.route('**/api/v1/accounting/settled-courses**', route => route.fulfill({
+      json: {
+        data: showEnded ? [ended, paused] : [paused],
+        summary: { course_count: showEnded ? 2 : 1, pending_reconciliation_count: showEnded ? 2 : 1 },
+      },
+    }));
+    await page.route('**/api/v1/accounting/ledger?**', route => route.fulfill({
+      json: { student, scope: { student_class_id: ended.student_class_id }, summary: {}, courses: [], invoices: [], receipts: [] },
+    }));
+    const list = page.getByTestId('tc-reminder-settled');
+    const guidance = page.getByRole('note', { name: '未收款核對指引' });
+    await page.goto('/tuition-collection-pilot-mount.html');
+    await list.click();
+    await expect(page.getByText(paused.student_name)).toBeVisible();
+    await expect(guidance).toHaveCount(0);
+
+    showEnded = true;
+    await page.reload();
+    await list.click();
+    await expect(page.locator('html')).toHaveAttribute('data-text-size', 'large');
+    await expect(guidance).toHaveCount(1);
+    await expect(guidance).toContainText('結束課程後，原有未收款仍保留');
+    await expect(guidance).toContainText('核對帳單與收款紀錄');
+    const bounds = await guidance.boundingBox();
+    expect(bounds.x).toBeGreaterThanOrEqual(0);
+    expect(bounds.x + bounds.width).toBeLessThanOrEqual(width);
+
+    const opened = page.waitForRequest('**/api/v1/accounting/ledger?**');
+    const row = page.getByRole('row').filter({ hasText: student.name });
+    await row.getByRole('button', { name: '繳費明細' }).click();
+    expect(new URL((await opened).url()).searchParams.get('student_class_id')).toBe(String(ended.student_class_id));
+    await expect(page.getByRole('dialog', { name: `${student.name}的帳務` })).toBeVisible();
+    expect(writes).toEqual([]);
+  });
+}
+
 const settledRows = [
   { student_class_id: 101, course_ref: '000101', student_name: '林宥辰', subject: '國中數學', schedule_mode: 'date', paid_amount: 4200, last_paid_at: '2026-09-08' },
   { student_class_id: 102, course_ref: '000102', student_name: '陳品妤', subject: '高中英文', schedule_mode: 'count', paid_amount: 5600, last_paid_at: '2026-09-07', pending_reconciliation: true },

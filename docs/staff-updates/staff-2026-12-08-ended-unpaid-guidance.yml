@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-08-ended-unpaid-guidance
+    published_at: "2026-12-08"
+    audiences:
+      - director
+    importance: digest
+    title: 已結束課程的未收款核對指引
+    summary: 帳務中心說明課程結束後的未收款，並引導從同一列的繳費明細核對。
+    items:
+      - category: improved
+        text: 可從繳費明細查看帳單與收款紀錄。
+    source_refs:
+      - "changelog:2026-12-08:ended-unpaid-guidance"
