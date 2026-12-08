@@ -3382,6 +3382,7 @@ watch(
     const studentClassId = resolveStudentClassIdForCurrentForm();
     if (studentClassId <= 0) {
       dropPreviousCheckCard();
+      resetPreviousSummaryState(); // a pending response is stale, and reselecting the course loads again
       return;
     }
     const sessionDate = String(form.SessionDate || '').slice(0, 10);
