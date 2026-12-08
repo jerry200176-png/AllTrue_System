@@ -1249,10 +1249,9 @@ class FinanceController extends Controller
             $this->excludeLockedInOtherCampuses($query, 'ClassSession.id', $ids);
         }
 
+        // Founder 2026-12-08 (in-app #633/#646): trial lessons are paid like regular lessons (rate by grade level).
+        // A trial hold is not a lesson; it is paid once it becomes a real trial lesson with attendance.
         $query->whereHas('studentClass', function ($q) use ($branchFiltered, $ids) {
-            $q->where(function ($w) {
-                $w->where('ClassType', '!=', 'trial')->orWhereNull('ClassType');
-            });
             if ($branchFiltered && !empty($ids)) {
                 $q->where(function ($loc) use ($ids) {
                     $loc->whereIn('teaching_campus_id', $ids)
@@ -1366,10 +1365,6 @@ class FinanceController extends Controller
         $rowOf = [];
 
         foreach ($rows as $row) {
-            if (($row->ClassType ?? null) === 'trial') {
-                continue;
-            }
-
             $effectiveTeacherId = $this->resolveParttimePayrollTeacherId((object) [
                 'StudentClassID' => (int) ($row->StudentClassID ?? 0),
                 'SessionDate' => $row->SessionDate,
@@ -1459,7 +1454,6 @@ class FinanceController extends Controller
             ->whereIn(DB::raw('LOWER(TRIM(cs.Status))'), ['scheduled', 'completed', 'attended'])
             ->whereBetween('cs.SessionDate', [$startDate, $endDate])
             ->where('cs.SessionDate', '<=', date('Y-m-d'))
-            ->where(fn ($q) => $q->where('sc.ClassType', '!=', 'trial')->orWhereNull('sc.ClassType'))
             ->whereNotExists(fn ($q) => $q->select(DB::raw(1))->from('StudentSingIn as si')
                 ->whereColumn('si.ClassSessionID', 'cs.id')->whereNull('si.VoidedAt'))
             ->select(['cs.id', 'cs.StudentClassID', 'cs.SessionDate', 'cs.StartTime', 'cs.EndTime', 'sc.TeacherID as ContractTeacherID',

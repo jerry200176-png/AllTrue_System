@@ -45,6 +45,40 @@ class ParttimePayrollTest extends TestCase
         $this->assertEquals(2, $teacher['high_hours']);
     }
 
+    // Founder 2026-12-08 (in-app #633): a trial lesson is paid like a regular lesson of the same grade.
+    public function test_trial_lesson_is_paid_like_a_regular_lesson(): void
+    {
+        $dir = $this->createDirector('dir-payroll-trial@test.com', [1]);
+        $tid = $this->createPartTimeTeacher(1, 'pt-trial@test.com', '兼職試聽');
+        $sc = $this->makeStudentClass($this->createStudent(1, '高中試聽生'), $tid, 10, 'trial');
+        $this->makeApprovedLR($sc, $tid, '2026-04-01', '16:00', '18:00');
+
+        $teacher = $this->withHeaders($this->authHeaders($dir['token']))
+            ->getJson('/api/v1/finance/parttime-payroll?month=2026-04&branch_id=1')
+            ->assertOk()->json('teachers.0');
+        $this->assertEquals(800, $teacher['total_salary']); // 400/h * 2h, same as the one-on-one golden case
+        $this->assertEquals(2, $teacher['total_hours']);
+    }
+
+    // #6084 review: the attendance page's own 「試聽有到」 status (`trial`) pays too, not only present/late.
+    public function test_trial_marked_with_trial_attendance_status_is_paid(): void
+    {
+        $dir = $this->createDirector('dir-payroll-trial2@test.com', [1]);
+        $tid = $this->createPartTimeTeacher(1, 'pt-trial2@test.com', '兼職試聽二');
+        $sc = $this->makeStudentClass($this->createStudent(1, '高中試聽生二'), $tid, 10, 'trial');
+        $session = ClassSession::create([
+            'StudentClassID' => $sc->ID, 'SessionDate' => '2026-04-02',
+            'StartTime' => '16:00:00', 'EndTime' => '18:00:00', 'Status' => 'trial', 'Note' => '',
+        ]);
+        $this->makeAttendanceForSession($sc, $tid, $session, '2026-04-02', '16:00', 'trial');
+
+        $teacher = $this->withHeaders($this->authHeaders($dir['token']))
+            ->getJson('/api/v1/finance/parttime-payroll?month=2026-04&branch_id=1')
+            ->assertOk()->json('teachers.0');
+        $this->assertEquals(800, $teacher['total_salary']);
+        $this->assertEquals(2, $teacher['total_hours']);
+    }
+
     // in-app #627: a one-off lesson pays its own scheduled length; a weekly lesson keeps the contract length.
     public function test_one_off_lesson_pays_its_own_length(): void
     {
