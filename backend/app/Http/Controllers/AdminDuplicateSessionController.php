@@ -116,7 +116,7 @@ class AdminDuplicateSessionController extends Controller
             $p2Groups[] = [
                 'id' => $this->encodeGroupId($g['student_id'], $g['date'], $g['hm']),
                 'student_id' => $g['student_id'],
-                'student_name' => (string) ($g['student_name'] ?? ''),
+                'student_name' => $g['student_name'],
                 'session_date' => $g['date'],
                 'start_time' => $g['hm'],
                 'sides' => $sides,
