@@ -6,6 +6,7 @@
  * context is lost, or the effect chunk fails. The effect starts on idle so typing and the 登入 button are never delayed.
  */
 import { defineAsyncComponent, defineComponent, onBeforeUnmount, onMounted, ref } from 'vue';
+import { markOptionalAssetFailure } from '../../lib/pageAssetRecovery';
 import AuroraBackground from './AuroraBackground.vue';
 import { fxAllowed } from './fx/fxGate';
 
@@ -27,7 +28,8 @@ const Silk = defineAsyncComponent({
   loader: async () => {
     try {
       return await props.loadSilk();
-    } catch {
+    } catch (error) {
+      markOptionalAssetFailure(error);
       active.value = false;
       return EmptyFallback;
     }

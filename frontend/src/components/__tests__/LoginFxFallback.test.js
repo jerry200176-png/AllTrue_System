@@ -8,6 +8,7 @@ vi.mock('../motion/fx/fxGate', () => ({
 
 import LoginFx from '../motion/LoginFx.vue';
 import { fxAllowed } from '../motion/fx/fxGate';
+import { installPageAssetRecovery } from '../../lib/pageAssetRecovery';
 
 async function flushPromises() {
   await nextTick();
@@ -33,9 +34,20 @@ describe('LoginFx (#5848 preload fallback)', () => {
     window.cancelIdleCallback = originalCancelIdle;
   });
 
-  it('silently falls back to AuroraBackground when the decorative Silk chunk fails to preload CSS', async () => {
+  it.each([
+    'Unable to preload CSS for /assets/SilkBackground-test.css',
+    'Importing a module script failed.',
+  ])('falls back without reloading after a decorative import failure (%s)', async (message) => {
     const errors = [];
-    const loadSilk = vi.fn(() => Promise.reject(new Error('Unable to preload CSS for /assets/SilkBackground-test.css')));
+    const browser = new EventTarget();
+    browser.sessionStorage = { getItem: vi.fn(), setItem: vi.fn() };
+    browser.location = { reload: vi.fn() };
+    installPageAssetRecovery(browser, 'test-build');
+    const loadSilk = vi.fn(async () => {
+      const error = new Error(message);
+      browser.dispatchEvent(Object.assign(new Event('vite:preloadError', { cancelable: true }), { payload: error }));
+      throw error;
+    });
 
     const wrapper = mount(LoginFx, {
       props: { loadSilk },
@@ -53,12 +65,18 @@ describe('LoginFx (#5848 preload fallback)', () => {
 
     expect(wrapper.find('[data-testid="aurora-base"]').exists()).toBe(true);
 
-    vi.advanceTimersByTime(300);
-    await flushPromises();
+    await vi.runAllTimersAsync();
 
     expect(loadSilk).toHaveBeenCalledTimes(1);
     expect(errors).toEqual([]);
     expect(wrapper.find('[data-testid="aurora-base"]').exists()).toBe(true);
+    expect(browser.location.reload).not.toHaveBeenCalled();
+    expect(browser.sessionStorage.setItem).not.toHaveBeenCalled();
+
+    const requiredError = new Error(message);
+    browser.dispatchEvent(Object.assign(new Event('vite:preloadError', { cancelable: true }), { payload: requiredError }));
+    await vi.runAllTimersAsync();
+    expect(browser.location.reload).toHaveBeenCalledTimes(1);
     wrapper.unmount();
   });
 

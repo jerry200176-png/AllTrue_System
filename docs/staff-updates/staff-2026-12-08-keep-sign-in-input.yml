@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-12-08-keep-sign-in-input
+    published_at: "2026-12-08"
+    audiences:
+      - director
+      - teacher
+    importance: digest
+    title: 登入背景載入失敗時保留輸入
+    summary: 登入時，即使背景特效載入失敗，也能接著輸入。
+    items:
+      - category: fixed
+        text: 畫面會顯示備用背景，並保留已輸入的內容。
+    source_refs:
+      - "changelog:2026-12-08:keep-sign-in-input"
