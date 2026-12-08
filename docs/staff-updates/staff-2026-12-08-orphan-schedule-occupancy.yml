@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-08-orphan-schedule-occupancy
+    published_at: "2026-12-08"
+    audiences:
+      - director
+    importance: digest
+    title: 刪除合約後可重新使用排課時段
+    summary: 已刪除合約留下的排課紀錄不再占用老師時段。
+    items:
+      - category: fixed
+        text: 調課或新增固定課時，系統會排除已刪除合約留下的舊排課紀錄。
+    source_refs:
+      - "changelog:2026-12-08:orphan-schedule-occupancy"
