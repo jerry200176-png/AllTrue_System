@@ -77,6 +77,9 @@ class LearningRecordStudentTimelineController extends Controller
                 'progress' => $r->Progress, 'content' => $r->Content, 'session_status' => $r->classSession?->Status,
                 'has_substantive_progress' => LearningRecordMutableOwnership::hasSubstantiveProgress($r),
                 'approval_status' => $r->Status, 'attendance' => $statusLabel($signIns[$r->ClassSessionID] ?? null),
+                // TrueFit V1 (#4970): staff-only learning loop; the profile pairs check_result with the previous record of course_id.
+                'course_id' => (int) $r->StudentClassID, 'stuck_points' => $r->StuckPoints, 'remedy' => $r->Remedy,
+                'next_check' => $r->NextCheck, 'check_result' => $r->CheckResult,
             ];
         }
 

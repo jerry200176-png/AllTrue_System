@@ -53,9 +53,22 @@ describe('learning record draft scope', () => {
     // The evaluation fields applied to the form are unchanged by the new field.
     const restored = { Comment: 'x' };
     applyDraftToForm(loadDraft(scope).draft, restored);
-    expect(Object.keys(restored).sort()).toEqual(['Comment', 'HomeworkStatus', 'NextHomework', 'NextWeekTestScope', 'Performance', 'Progress', 'QuizScore']);
+    expect(Object.keys(restored).sort()).toEqual(['CheckResult', 'Comment', 'HomeworkStatus', 'NextCheck', 'NextHomework', 'NextWeekTestScope', 'Performance', 'Progress', 'QuizScore', 'Remedy', 'StuckPoints']);
     // A draft written before this field existed has no ticks and still loads.
     localStorage.setItem('lr_draft_v1_7_branch_1_102', JSON.stringify({ _version: 1, _savedAt: Date.now(), Comment: '舊草稿' }));
     expect(loadDraft({ ...scope, classSessionId: 102 }).draft._planUnitIds).toBeUndefined();
+  });
+  it('keeps the learning-loop fields, and an old draft leaves them alone (TrueFit V1 #4970)', () => {
+    const scope = { teacherId: 7, branchId: 1, classSessionId: 104 };
+    expect(saveDraft({ ...scope, form: { CheckResult: 'not_yet' } }).saved).toBe(true);
+    const loop = { StuckPoints: '移項變號', Remedy: '天平圖', NextCheck: '移項三題', CheckResult: 'hinted' };
+    saveDraft({ ...scope, form: loop });
+    const restored = {};
+    applyDraftToForm(loadDraft(scope).draft, restored);
+    expect(restored).toMatchObject(loop);
+    localStorage.setItem('lr_draft_v1_7_branch_1_105', JSON.stringify({ _version: 1, _savedAt: Date.now(), Comment: '舊草稿' }));
+    const kept = { NextCheck: '伺服器內容' };
+    applyDraftToForm(loadDraft({ ...scope, classSessionId: 105 }).draft, kept);
+    expect(kept.NextCheck).toBe('伺服器內容');
   });
 });

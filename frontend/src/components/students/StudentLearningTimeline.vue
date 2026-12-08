@@ -24,13 +24,41 @@ const scores = computed(() => visible.value.filter(i => ['assessment', 'exam_sco
 const latest = computed(() => history.value.find(i => i.session_status !== 'cancelled' && i.has_substantive_progress === true));
 const STATUS = { approved: '已核准', pending: '待審', submitted: '已送出', reviewed: '已覆核', rejected: '已退回', changes_requested: '待修改' };
 const scoreText = i => i.is_absent ? '缺考' : i.score == null ? '未登記' : `${i.score}/${i.max_score}`;
+// TrueFit V1 (#4970): a record's check_result grades the NextCheck of the course's previous record (strictly earlier date,
+// same rule as the editor's lookup). The latest result per check text decides mastered vs not yet.
+const CHECK_LABEL = { independent: '獨立完成', hinted: '需要提示', not_yet: '還不會' };
+const plans = ref([]);
+const checks = computed(() => {
+  const byCourse = {};
+  for (const i of items.value) if (i.type === 'evaluation' && i.course_id) (byCourse[i.course_id] ||= []).push(i);
+  const out = [];
+  for (const list of Object.values(byCourse)) {
+    list.sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id);
+    list.forEach((r, n) => {
+      if (!CHECK_LABEL[r.check_result]) return;
+      const prev = list.slice(0, n).reverse().find(p => p.date < r.date);
+      const text = String(prev?.next_check || '').trim();
+      if (text) out.push({ id: r.id, course: r.course_id, subject: r.subject, date: r.date, result: r.check_result, text, remedy: String(prev.remedy || '').trim() });
+    });
+  }
+  return out.filter(c => !subject.value || c.subject === subject.value).sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id);
+});
+const latestChecks = computed(() => {
+  const seen = new Set();
+  return checks.value.filter(c => { const k = `${c.course}|${c.text}`; if (seen.has(k)) return false; seen.add(k); return true; });
+});
+const mastered = computed(() => latestChecks.value.filter(c => c.result === 'independent'));
+const notYet = computed(() => latestChecks.value.filter(c => c.result !== 'independent'));
+const remedies = computed(() => checks.value.filter(c => c.result === 'independent' && c.remedy));
+const taughtUnits = computed(() => plans.value.map(p => ({ id: p.id, title: p.title, units: (p.units || []).filter(u => u.completed_at).map(u => u.title) })).filter(p => p.units.length));
+const md = ymd => String(ymd || '').slice(5, 10).replace('-', '/');
 let seq = 0;
 let opener;
 function restoreFocus(event) { event.preventDefault(); if (opener?.isConnected) opener.focus(); }
 async function load() {
   const mine = ++seq, id = props.studentId;
   loading.value = true; error.value = ''; schoolError.value = false; schoolLoading.value = false;
-  items.value = []; nextExam.value = null; subject.value = ''; from.value = ''; until.value = ''; tab.value = 'overview';
+  items.value = []; plans.value = []; nextExam.value = null; subject.value = ''; from.value = ''; until.value = ''; tab.value = 'overview';
   try {
     const res = await authedFetch(`/api/v1/students/${id}/learning-timeline`, { headers: { Accept: 'application/json' } });
     if (!res.ok) throw new Error('refused');
@@ -40,6 +68,9 @@ async function load() {
     items.value = body.items;
     coverage.value = body.coverage || { limit_per_source: 300, capped_sources: [] };
     loading.value = false; schoolLoading.value = true;
+    // Plan units feed 已教過的單元 only; a failure leaves that list empty and never blocks the profile.
+    Promise.resolve().then(() => authedFetch(`/api/v1/students/${id}/learning-plans`, { headers: { Accept: 'application/json' } }))
+      .then(r => (r.ok ? r.json() : null)).then(b => { if (mine === seq && Array.isArray(b?.data)) plans.value = b.data; }).catch(() => {});
     // Only read secondary school dates after this student's primary permission succeeds.
     try {
       const school = await authedFetch(`/api/v1/students/${id}/exam-periods`, { headers: { Accept: 'application/json' } });
@@ -80,6 +111,18 @@ watch(() => [props.show, props.studentId], () => { if (props.show && props.stude
             <Card><CardHeader><CardTitle class="tw:text-tpl-list">最近上課進度</CardTitle></CardHeader><CardContent class="tw:space-y-2 tw:break-words">
               <template v-if="latest"><p>{{ latest.date }} · {{ latest.subject }}</p><p v-if="latest.progress" class="tw:whitespace-pre-wrap">{{ latest.progress }}</p><p v-if="latest.content" class="tw:whitespace-pre-wrap">{{ latest.content }}</p></template>
               <p v-else>尚無符合篩選的上課進度。</p>
+            </CardContent></Card>
+            <Card data-testid="mastery"><CardHeader><CardTitle class="tw:text-tpl-list">掌握狀況</CardTitle></CardHeader><CardContent class="tw:space-y-3 tw:break-words">
+              <section><h3 class="tw:font-semibold">已教過的單元</h3>
+                <p v-for="p in taughtUnits" :key="p.id">{{ p.title }}：{{ p.units.join('、') }}</p>
+                <p v-if="!taughtUnits.length" class="tw:text-muted-foreground">學習計畫還沒有勾選完成的單元。</p></section>
+              <section><h3 class="tw:font-semibold">已掌握</h3>
+                <ul v-if="mastered.length" class="tw:list-none tw:p-0 tw:space-y-1"><li v-for="c in mastered" :key="c.id">{{ md(c.date) }} · {{ c.text }}</li></ul>
+                <p v-else class="tw:text-muted-foreground">還沒有「獨立完成」的驗收。</p></section>
+              <section v-if="notYet.length"><h3 class="tw:font-semibold">還沒掌握</h3>
+                <ul class="tw:list-none tw:p-0 tw:space-y-1"><li v-for="c in notYet" :key="c.id">{{ md(c.date) }} · {{ c.text }}（{{ CHECK_LABEL[c.result] }}）</li></ul></section>
+              <section v-if="remedies.length"><h3 class="tw:font-semibold">有效的補強</h3>
+                <ul class="tw:list-none tw:p-0 tw:space-y-1"><li v-for="c in remedies" :key="c.id">{{ c.remedy }}（{{ c.text }}）</li></ul></section>
             </CardContent></Card>
             <Card><CardHeader><CardTitle class="tw:text-tpl-list">下一次校考</CardTitle></CardHeader><CardContent>
               <p v-if="schoolLoading" role="status">校考日期載入中…</p>

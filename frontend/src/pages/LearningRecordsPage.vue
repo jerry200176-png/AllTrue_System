@@ -1148,6 +1148,18 @@
           <!-- Section 2: 作業與進度 -->
           <div class="lr-form-section">
             <h4 class="lr-form-section-title">作業與進度</h4>
+            <div v-if="previousCheck?.next_check" class="lr-prev-summary lr-prev-check" data-testid="lr-prev-check">
+              <div id="lr-editor-prev-check" class="lr-prev-summary-head">
+                <span aria-hidden="true" class="material-symbols-outlined">fact_check</span>
+                <span>上次約定驗收：{{ previousCheck.next_check }}（{{ formatMonthDay(previousCheck.session_date) }}）</span>
+              </div>
+              <div class="lr-radio-group" data-group="check-result" role="radiogroup" aria-labelledby="lr-editor-prev-check">
+                <label v-for="opt in CHECK_RESULT_OPTIONS" :key="opt.value" class="lr-radio" :data-value="opt.value">
+                  <input v-model="form.CheckResult" type="radio" name="learning-check-result" :value="opt.value" :disabled="isReadOnly" @change="onCheckResultPicked(opt.value)">
+                  {{ opt.label }}
+                </label>
+              </div>
+            </div>
             <div class="lr-prev-summary" aria-live="polite">
               <div class="lr-prev-summary-head">
                 <span class="material-symbols-outlined">history</span>
@@ -1225,6 +1237,19 @@
               <div v-if="!isReadOnly" class="lr-phrase-row lr-phrase-row--hscroll">
                 <Button v-for="p in templatePhrases.Progress" :key="p" class="lr-phrase-btn tw:h-auto tw:whitespace-normal tw:text-[length:var(--tpl-text-caption)]" variant="outline" type="button" @click="insertPhrase('Progress', p)">{{ p }}</Button>
               </div>
+            </div>
+            <div class="form-group">
+              <label for="lr-editor-stuck">卡在哪裡</label>
+              <Textarea id="lr-editor-stuck" v-model="form.StuckPoints" :class="editorTextField" rows="2" :readonly="isReadOnly" maxlength="2000" placeholder="這堂卡住的觀念或題型..." />
+            </div>
+            <div class="form-group">
+              <label for="lr-editor-remedy">這次怎麼補強</label>
+              <Textarea id="lr-editor-remedy" v-model="form.Remedy" :class="editorTextField" rows="2" :readonly="isReadOnly" maxlength="2000" placeholder="用了什麼方法補強..." />
+            </div>
+            <div class="form-group">
+              <label for="lr-editor-next-check">下次要驗收什麼</label>
+              <Textarea id="lr-editor-next-check" v-model="form.NextCheck" :class="editorTextField" rows="2" :readonly="isReadOnly" maxlength="2000" placeholder="下一堂開頭要確認學生會的一件事..." />
+              <p v-if="!isReadOnly" class="lr-editor-hint">只給老師與主任看，家長看不到這三欄。</p>
             </div>
             <LessonPlanUnits ref="planUnitsRef" :class-session-id="form.ClassSessionID" :disabled="isReadOnly" :restore-ids="draftPlanUnitIds" @change="saveDraftThrottled" />
             <div class="form-group">
@@ -2617,6 +2642,10 @@ const form = reactive({
   NextWeekTestScope: '',
   Performance: 'good',
   Comment: '',
+  StuckPoints: '',
+  Remedy: '',
+  NextCheck: '',
+  CheckResult: '',
   Status: '',
   ReviewNote: ''
 });
@@ -2627,6 +2656,20 @@ const previousLessonSummary = ref(null);
 const previousSummaryLoading = ref(false);
 const previousSummaryError = ref('');
 const previousSummaryContext = ref({ studentClassId: 0, sessionDate: '', excludeId: 0 });
+// TrueFit V1 (#4970): the previous lesson's 下次要驗收什麼, graded here into CheckResult.
+const previousCheck = ref(null);
+const CHECK_RESULT_OPTIONS = [
+  { value: 'independent', label: '獨立完成' },
+  { value: 'hinted', label: '需要提示' },
+  { value: 'not_yet', label: '還不會' },
+];
+const formatMonthDay = (ymd) => String(ymd || '').slice(5, 10).replace('-', '/');
+// 還不會: carry the same check into this lesson unless the teacher already wrote a new one.
+const onCheckResultPicked = (value) => {
+  if (value === 'not_yet' && !String(form.NextCheck || '').trim() && previousCheck.value?.next_check) {
+    form.NextCheck = previousCheck.value.next_check;
+  }
+};
 const teacherCommentContent = ref('');
 const teacherCommentSaving = ref(false);
 const teacherCommentError = ref('');
@@ -2639,6 +2682,7 @@ const feedbackReplyError = ref('');
 const AUTHOR_SNAPSHOT_FIELDS = [
   ['Progress', '進度'], ['NextHomework', '作業'], ['NextWeekTestScope', '下週考試範圍'], ['QuizScore', '測驗成績'],
   ['HomeworkStatus', '作業完成度'], ['Performance', '課堂表現'], ['Comment', '備註'],
+  ['StuckPoints', '卡在哪裡'], ['Remedy', '補強方法'], ['NextCheck', '下次驗收'],
 ];
 const safeAttachmentHref = safeHttpHref;
 const showAuthorSnapshots = ref(false);
@@ -2980,6 +3024,7 @@ const homeworkStatusLabel = (status) => {
 
 const resetPreviousSummaryState = () => {
   previousLessonSummary.value = null;
+  previousCheck.value = null;
   previousSummaryError.value = '';
   previousSummaryLoading.value = false;
   previousSummaryContext.value = { studentClassId: 0, sessionDate: '', excludeId: 0 };
@@ -2989,6 +3034,7 @@ const loadLatestApprovedSummary = async ({ studentClassId = 0, sessionDate = '',
   const sid = Number(studentClassId || 0);
   if (sid <= 0) {
     previousLessonSummary.value = null;
+    previousCheck.value = null;
     previousSummaryError.value = '';
     previousSummaryLoading.value = false;
     return;
@@ -3014,9 +3060,11 @@ const loadLatestApprovedSummary = async ({ studentClassId = 0, sessionDate = '',
     const json = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(json?.message || '上一堂資料載入失敗');
     previousLessonSummary.value = json?.summary || null;
+    previousCheck.value = json?.previous_check || null;
   } catch (e) {
     console.error('[LR] load latest-approved-summary failed:', e);
     previousLessonSummary.value = null;
+    previousCheck.value = null;
     previousSummaryError.value = '上一堂資料暫時無法讀取，請稍後再試';
   } finally {
     previousSummaryLoading.value = false;
@@ -4024,6 +4072,10 @@ const _fillForm = (record) => {
     NextWeekTestScope: record.NextWeekTestScope || '',
     Performance: record.Performance || 'good',
     Comment: record.Comment || '',
+    StuckPoints: record.StuckPoints || '',
+    Remedy: record.Remedy || '',
+    NextCheck: record.NextCheck || '',
+    CheckResult: record.CheckResult || '',
     Status: record.Status,
     ReviewNote: record.ReviewNote || ''
   });
@@ -4062,6 +4114,10 @@ const _clearForm = () => {
     NextWeekTestScope: '',
     Performance: 'good',
     Comment: '',
+    StuckPoints: '',
+    Remedy: '',
+    NextCheck: '',
+    CheckResult: '',
     Status: 'pending',
     ReviewNote: ''
   });
@@ -5063,7 +5119,7 @@ watch(
 );
 
 watch(
-  () => [form.Progress, form.NextHomework, form.NextWeekTestScope, form.Comment, form.HomeworkStatus, form.QuizScore, form.Performance],
+  () => [form.Progress, form.NextHomework, form.NextWeekTestScope, form.Comment, form.HomeworkStatus, form.QuizScore, form.Performance, form.StuckPoints, form.Remedy, form.NextCheck, form.CheckResult],
   () => { saveDraftThrottled(); },
   { deep: false }
 );
@@ -7113,6 +7169,14 @@ textarea.lr-editor-entry {
   border: 1px solid var(--border);
   border-radius: 10px;
   background: var(--ds-canvas-soft);
+}
+
+.lr-prev-check {
+  border-color: var(--primary);
+}
+
+.lr-prev-check .lr-prev-summary-head {
+  font-size: var(--tpl-text-caption);
 }
 
 .lr-prev-summary-head {
