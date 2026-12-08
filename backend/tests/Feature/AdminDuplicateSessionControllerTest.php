@@ -34,6 +34,45 @@ class AdminDuplicateSessionControllerTest extends TestCase
         $this->assertNotEmpty($groups[0]['id']);
     }
 
+    /** In-app 657/658: the 課表正確度 card counts exactly the groups the review page lists. */
+    public function test_trust_card_duplicate_count_matches_p2_review_groups_including_ghost_pair(): void
+    {
+        $campus = Campus::factory()->create();
+        $otherCampus = Campus::factory()->create();
+        $token = $this->directorToken($campus->id);
+
+        [, $keepSc] = $this->seedDuplicatePair(studentId: 91201, campusId: $campus->id);
+        // Ghost pair: a 0-堂 shell contract beside a real one, same slot.
+        $teacherId = $this->ensureTeacher();
+        $subjectId = $this->ensureSubject();
+        $this->createSession($this->createCourse(91202, $campus->id, $teacherId, $subjectId, 8), 'attended');
+        $this->createSession($this->createCourse(91202, $campus->id, $teacherId, $subjectId, 0), 'attended');
+        $this->seedDuplicatePair(studentId: 91203, campusId: $otherCampus->id);
+        // Next-7-day coverage so the empty-week card does not replace the duplicate card.
+        DB::table('ClassSession')->insert([
+            'StudentClassID' => $keepSc, 'SessionDate' => now()->addDay()->toDateString(),
+            'StartTime' => '23:00:00', 'EndTime' => '23:50:00', 'Status' => 'scheduled', 'Note' => '',
+        ]);
+
+        $review = $this->withToken($token)
+            ->getJson('/api/v1/admin/duplicate-sessions/p2-review?campus_id=' . $campus->id)
+            ->assertOk()
+            ->json('data');
+        $this->assertSame(2, $review['total']);
+        $reviewStudents = collect($review['groups'])->pluck('student_id')->sort()->values()->all();
+        $this->assertSame([91201, 91202], $reviewStudents);
+
+        $card = collect($this->withToken($token)
+            ->getJson('/api/v1/director/operations-trust?branch_id=' . $campus->id)
+            ->assertOk()
+            ->json('data.decision_center.decisions'))->firstWhere('key', 'calendar_duplicate');
+        $this->assertNotNull($card);
+        $this->assertSame("偵測到 {$review['total']} 組跨約重複堂", $card['title']);
+        $this->assertSame($review['total'], $card['people_total']);
+        $this->assertSame($reviewStudents, collect($card['people'])->pluck('student_id')->sort()->values()->all());
+        $this->assertSame('2026/06/10 17:00 有 2 門課重疊', $card['people'][0]['why']);
+    }
+
     public function test_p2_review_labels_only_multi_subject_shared_package_pairs(): void
     {
         $campus = Campus::factory()->create();

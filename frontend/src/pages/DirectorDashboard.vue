@@ -189,9 +189,10 @@
                       {{ item.target === 'duplicate-review' ? '查看學生名單' : item.action_label }}
                     </summary>
                     <ul class="tw:m-0 tw:grid tw:max-w-xl tw:list-none tw:gap-1 tw:p-0">
-                      <li v-for="{ person, label } in students" :key="person.student_id" class="tw:min-w-0">
-                        <Button type="button" variant="outline" class="tw:h-auto tw:min-h-11 tw:w-full tw:justify-start tw:px-3 tw:py-2 tw:text-left tw:text-tpl-caption tw:whitespace-normal" @click="handleTrustDecision(item, person)">
-                          {{ label }}
+                      <li v-for="{ person, label, details } in students" :key="person.student_id" class="tw:min-w-0">
+                        <Button type="button" variant="outline" class="tw:h-auto tw:min-h-11 tw:w-full tw:flex-col tw:items-start tw:justify-start tw:gap-0.5 tw:px-3 tw:py-2 tw:text-left tw:text-tpl-caption tw:whitespace-normal" @click="handleTrustDecision(item, person)">
+                          <span class="tw:font-semibold">{{ label }}</span>
+                          <span v-for="line in details" :key="line" class="director-num tw:font-normal tw:text-tpl-secondary">{{ line }}</span>
                         </Button>
                       </li>
                     </ul>
@@ -403,6 +404,7 @@ import {
 import { isPendingWorkflowStatus, reconcileFocusedWorkflowList } from '../lib/exceptionWorkflowFocus.js';
 import {
   trustPeopleSlice as trustPeople,
+  trustStudentRows,
   trustDecisionTitle,
 } from '../lib/trustDecisionDisplay.js';
 import { parseInboxCount } from '../lib/actionInboxContract.js';
@@ -809,19 +811,16 @@ const trustDecisions = computed(() =>
   Array.isArray(decisionCenter.value.decisions) ? decisionCenter.value.decisions : []
 );
 const trustDecisionRows = computed(() => trustDecisions.value.map(item => {
-  const people = new Map();
-  if (item.has_drilldown && (item.target === 'course-mgmt' || item.target === 'duplicate-review')) {
-    for (const person of trustPeople(item, 20)) {
-      if (person?.student_id && person.student_name?.trim() && !people.has(person.student_id)) people.set(person.student_id, person);
-    }
-  }
-  const students = [...people.values()];
+  const rows = item.has_drilldown && (item.target === 'course-mgmt' || item.target === 'duplicate-review')
+    ? trustStudentRows(item, 20)
+    : [];
+  const students = rows.map(row => row.person);
   return {
     item,
-    students: students.map(person => {
+    students: rows.map(({ person, details }) => {
       const name = formatDirectorPersonName(person);
       const sharesName = students.some(other => other !== person && formatDirectorPersonName(other) === name);
-      return { person, label: sharesName ? `${name}（${formatCourseRef(person.student_class_id)}）` : name };
+      return { person, details, label: sharesName ? `${name}（${formatCourseRef(person.student_class_id)}）` : name };
     }),
   };
 }));

@@ -59,3 +59,24 @@ export function filterGroupsByTrustFocus(groups, focus) {
   if (!name && sid <= 0) return groups;
   return groups.filter((g) => sid > 0 ? Number(g.student_id) === sid : String(g.student_name || '').includes(name));
 }
+
+/**
+ * One row per student with every distinct `why` the server sent (in-app 658: a duplicate chip
+ * must say which date and time overlaps). Shows up to `maxLines`, then 「另 N 筆」.
+ */
+export function trustStudentRows(item, limit = 20, maxLines = 3) {
+  const rows = new Map();
+  for (const person of trustPeopleSlice(item, limit)) {
+    if (!person?.student_id || !String(person.student_name || '').trim()) continue;
+    if (!rows.has(person.student_id)) rows.set(person.student_id, { person, whys: [] });
+    const why = String(person.why || '').trim();
+    const row = rows.get(person.student_id);
+    if (why && !row.whys.includes(why)) row.whys.push(why);
+  }
+  return [...rows.values()].map(({ person, whys }) => ({
+    person,
+    details: whys.length > maxLines
+      ? [...whys.slice(0, maxLines), `另 ${whys.length - maxLines} 筆`]
+      : whys,
+  }));
+}

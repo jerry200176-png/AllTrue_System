@@ -247,6 +247,8 @@ class BusinessDigestService
             ->join('Student as s', 's.id', '=', 'sc.StudentID')
             ->where(fn ($w) => $w->where('sc.Stop', 0)->orWhereNull('sc.Stop'))
             ->where('sc.ScheduleMode', 'count')
+            // Same filter as strandedBase() so the chips never name a course the count skips.
+            ->whereRaw("LOWER(TRIM(COALESCE(sc.ClassType, ''))) <> ?", ['tutoring'])
             ->where('sc.RemainingSessions', '>', 0)
             ->whereNotExists(function ($e) {
                 $e->select(DB::raw(1))->from('ClassSession as cs')
@@ -579,71 +581,45 @@ class BusinessDigestService
 
     /**
      * Cross-contract duplicate session groups for drill-down (no phone / email).
+     * Same groups the 重疊課程審核 page lists (in-app 657); `why` names the slot (in-app 658).
      *
      * @return list<array<string,mixed>>
      */
     public function duplicatePeople(?int $campusId, int $limit = 20): array
     {
-        $campusFilter = ($campusId !== null && $campusId > 0)
-            ? ' AND s.CampusID = ' . (int) $campusId
-            : '';
+        $groups = $this->duplicateGroups($campusId);
+        usort($groups, fn ($a, $b) => [$b['date'], $b['hm']] <=> [$a['date'], $a['hm']]);
 
-        $rows = DB::select("
-            SELECT
-                s.id AS student_id,
-                s.name AS student_name,
-                cs.SessionDate AS session_date,
-                SUBSTRING(cs.StartTime,1,5) AS start_hm,
-                COUNT(*) AS slot_count,
-                COUNT(DISTINCT cs.StudentClassID) AS course_count,
-                MIN(sc.ID) AS student_class_id,
-                MAX(sc.RemainingSessions) AS remaining_sessions
-            FROM ClassSession cs
-            JOIN StudentClass sc ON sc.ID = cs.StudentClassID
-            JOIN Student s ON s.id = sc.StudentID
-            WHERE LOWER(cs.Status) IN ('attended','completed')
-            {$campusFilter}
-            GROUP BY s.id, s.name, cs.SessionDate, SUBSTRING(cs.StartTime,1,5)
-            HAVING COUNT(*) > 1 AND COUNT(DISTINCT cs.StudentClassID) > 1
-            ORDER BY cs.SessionDate DESC
-            LIMIT " . (int) max(1, min(50, $limit)) . '
-        ');
+        return array_map(function (array $g) {
+            $scIds = array_map(fn ($r) => (int) $r->StudentClassID, $g['rows']);
 
-        return collect($rows)->map(function ($r) {
             return [
-                'student_class_id' => (int) $r->student_class_id,
-                'student_id' => (int) $r->student_id,
-                'student_name' => (string) $r->student_name,
+                'student_class_id' => min($scIds),
+                'student_id' => $g['student_id'],
+                'student_name' => $g['student_name'],
                 'subject_id' => 0,
-                'remaining_sessions' => (int) ($r->remaining_sessions ?? 0),
+                'remaining_sessions' => (int) max(array_map(fn ($r) => (int) ($r->RemainingSessions ?? 0), $g['rows'])),
                 'approx_amount' => 0,
                 'why' => sprintf(
-                    '%s %s 有 %d 堂跨 %d 門課重疊',
-                    (string) $r->session_date,
-                    (string) $r->start_hm,
-                    (int) $r->slot_count,
-                    (int) $r->course_count
+                    '%s %s 有 %d 門課重疊',
+                    str_replace('-', '/', substr($g['date'], 0, 10)),
+                    $g['hm'],
+                    count(array_unique($scIds))
                 ),
                 'next_step' => '到重疊課程審核確認保留哪一側',
             ];
-        })->all();
+        }, array_slice($groups, 0, max(1, min(50, $limit))));
     }
 
     private function crossScDuplicate(?int $campusId): int
     {
-        $campusFilter = ($campusId !== null && $campusId > 0)
-            ? ' AND s.CampusID = ' . (int) $campusId
-            : '';
+        return count($this->duplicateGroups($campusId));
+    }
 
-        return (int) DB::table(DB::raw('(
-            SELECT 1 FROM ClassSession cs
-            JOIN StudentClass sc ON sc.ID = cs.StudentClassID
-            JOIN Student s ON s.id = sc.StudentID
-            WHERE LOWER(cs.Status) IN (\'attended\',\'completed\')
-            ' . $campusFilter . '
-            GROUP BY sc.StudentID, cs.SessionDate, SUBSTRING(cs.StartTime,1,5)
-            HAVING COUNT(*) > 1 AND COUNT(DISTINCT cs.StudentClassID) > 1
-        ) d'))->count();
+    /** @return list<array{student_id:int,student_name:string,date:string,hm:string,rows:list<\stdClass>}> */
+    private function duplicateGroups(?int $campusId): array
+    {
+        return app(DuplicateSessionGroups::class)->groups(($campusId !== null && $campusId > 0) ? [$campusId] : []);
     }
 
     /** Future/today scheduled rows on the same student+date+start across 2+ StudentClass. */
