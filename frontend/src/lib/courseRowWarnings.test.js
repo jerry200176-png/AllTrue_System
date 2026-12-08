@@ -49,4 +49,4 @@ assert.equal(renderUsageBalanceWarning({
     class_session_used_sessions: 2,
     ledger_used_sessions: 0,
   },
-}), '出席與扣堂紀錄還需核對。請開啟對帳明細，查看這門課的帳務紀錄。');
+}), '課堂與扣堂紀錄還需核對。請開啟對帳明細，查看這門課的帳務紀錄。');

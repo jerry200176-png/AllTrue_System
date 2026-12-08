@@ -47,7 +47,7 @@ describe('CourseManagement lens UX', () => {
       },
     };
     expect(usageBalanceWarningTitle(monthly)).not.toContain('原始記錄為剩');
-    expect(usageBalanceWarningTitle(monthly)).toContain('出席與扣堂紀錄還需核對');
+    expect(usageBalanceWarningTitle(monthly)).toContain('課堂與扣堂紀錄還需核對');
     expect(usageBalanceWarningTitle({ usage_balance_diagnostic: {
       ...monthly.usage_balance_diagnostic,
       cancelled_usage_artifacts: 1,
