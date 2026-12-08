@@ -58,6 +58,7 @@ test.describe('installed App bottom navigation', () => {
       const buttons = nav.getByRole('button');
       await expect(buttons).toHaveCount(5);
       await page.evaluate(async () => { await document.fonts.ready; });
+      await expect(nav).toHaveCSS('position', 'fixed');
       const bounds = await buttons.evaluateAll(elements => elements.map(element => {
         const { x, right, height } = element.getBoundingClientRect();
         return { x, right, height };
