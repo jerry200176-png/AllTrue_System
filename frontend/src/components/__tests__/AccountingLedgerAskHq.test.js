@@ -6,6 +6,44 @@ import AccountingLedgerModal from '../AccountingLedgerModal.vue';
 afterEach(() => vi.unstubAllGlobals());
 
 describe('學生帳務 · 要總部處理的項目', () => {
+  it('shows repeated package-close guidance once while each course retains its own referral', async () => {
+    localStorage.setItem('alltrue_session', JSON.stringify({ access_token: 't', user: { role: 'director' } }));
+    const shared = { subject: '合成數學', package_id: 81, start_date: '2026-11-01' };
+    const ledger = {
+      summary: {}, scope: { student_class_id: 91 }, student: { id: 55, name: '合成學生', campus_id: 1 },
+      courses: [{ ...shared, id: 91 }, { ...shared, id: 92 }, { ...shared, id: 93, package_id: 82 }],
+      invoices: [], receipts: [], anomalies: [],
+    };
+    const fetchMock = vi.fn(async () => ({ ok: true, status: 200, json: async () => ledger }));
+    vi.stubGlobal('fetch', fetchMock);
+    const wrapper = mount(AccountingLedgerModal, {
+      props: {
+        show: true, studentClassId: 91, branchId: 1, canReportPackageClose: true,
+        rowActions: { 93: { settleBlockedReason: '這個方案有另一項核對條件。' } },
+      },
+      global: { stubs: { Transition: false } },
+    });
+    try {
+      await flushPromises();
+      expect(wrapper.findAll('[data-testid="ledger-shared-package-close"]')).toHaveLength(1);
+      const notice = wrapper.get('[data-testid="ledger-shared-package-close"]');
+      expect(notice.text()).toContain('共用方案須整包核對');
+      const course = (id) => wrapper.get(`[data-testid="contract-card-${id}"]`);
+      for (const id of [91, 92]) {
+        expect(course(id).find('[data-testid="contract-package-close"]').exists()).toBe(false);
+        const packageLabels = course(id).findAll('[data-testid="contract-pill"], [data-testid="contract-shared-close-marker"]');
+        expect(packageLabels.filter((label) => label.text() === '共用方案')).toHaveLength(1);
+        expect(course(id).get('[data-testid="contract-toggle"]').attributes('aria-describedby')).toBe(notice.attributes('id'));
+        expect(course(id).get('[data-testid="contract-package-close-review"]').attributes('aria-describedby'))
+          .toBe(notice.attributes('id'));
+      }
+      expect(course(93).get('[data-testid="contract-package-close"]').text()).toBe('這個方案有另一項核對條件。');
+      await course(92).get('[data-testid="contract-package-close-review"]').trigger('click');
+      expect(wrapper.emitted('report-package-close')).toEqual([[{ branchId: 1, studentId: 55, courseId: 92, packageId: 81 }]]);
+      expect(fetchMock.mock.calls.every(([, opts]) => !opts?.method || opts.method === 'GET')).toBe(true);
+    } finally { wrapper.unmount(); }
+  });
+
   it('historical bills stay readable and cannot offer correction, withdrawal, overpay or zero-bill writes', async () => {
     localStorage.setItem('alltrue_session', JSON.stringify({ access_token: 't', user: { role: 'director' } }));
     const base = { historical_course_missing: true, student_class_id: 7, can_direct_void: true, can_exception_void: true, can_correct: true };
