@@ -187,18 +187,31 @@
         <span>審核：待主任核准／老師需修改／已核准／已退回</span>
       </div>
 
-      <!-- Selection toolbar: select-all + batch actions, only visible in selection mode.
-           Two deliberate rows (meta / actions) instead of a single flex-wrap row, so it
-           never breaks into an uneven 3-then-2 wrap on narrow viewports. -->
-      <div v-if="selectionMode" class="lr-batch-bar">
-        <div class="lr-batch-bar__meta">
-          <AtSelectAll :selection="selection" label="全選本頁" />
-        </div>
-        <div class="lr-batch-bar__actions">
-          <button type="button" class="primary xs" :disabled="batchOperating || selection.count === 0" @click="batchApproveSelected">批次核准</button>
-          <button type="button" class="ghost xs" :disabled="batchOperating || selection.count === 0" @click="openRequestChanges">批次需修改</button>
-        </div>
-      </div>
+      <SelectionBar
+        v-if="selectionMode"
+        label="評量批次操作"
+        class="tw:mt-3 tw:grid tw:grid-cols-1 tw:rounded-xl tw:border tw:border-border tw:md:flex"
+      >
+        <span class="tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-x-3">
+          <label class="tw:inline-flex tw:min-h-11 tw:cursor-pointer tw:items-center tw:gap-2 tw:text-tpl-caption tw:has-[:disabled]:cursor-not-allowed">
+            <Checkbox
+              :model-value="selectAllState"
+              :disabled="selection.empty"
+              class="tw:relative tw:size-5 tw:after:absolute tw:after:-inset-3 tw:after:content-['']"
+              aria-label="全選本頁"
+              @update:model-value="(value) => selection.toggleAll(value === true)"
+            />
+            全選本頁
+          </label>
+          <span class="tw:text-tpl-caption tw:font-normal tw:text-tpl-secondary tw:tabular-nums" role="status">
+            {{ selection.count ? `已選 ${selection.count} 筆` : '未選取' }}
+          </span>
+        </span>
+        <template #actions>
+          <Button type="button" :class="[control.row, 'tw:max-md:flex-1']" :disabled="batchOperating || selection.count === 0" @click="batchApproveSelected">批次核准</Button>
+          <Button type="button" variant="outline" :class="[control.row, 'tw:max-md:flex-1']" :disabled="batchOperating || selection.count === 0" @click="openRequestChanges">批次需修改</Button>
+        </template>
+      </SelectionBar>
     </div>
 
     <div v-if="isTeacher || isDirectorRole" class="lr-filters-bar" data-guide="learning-quick-filters">
@@ -781,7 +794,13 @@
                   <thead>
                     <tr>
                       <th v-if="selectionMode && isDirectorRole && (reviewTab === 'pending' || reviewTab === 'changes_requested')" style="width:36px">
-                        <AtSelectAll :selection="selection" label="全選本頁評量" hide-label :show-count="false" />
+                        <Checkbox
+                          :model-value="selectAllState"
+                          :disabled="selection.empty"
+                          class="tw:size-5"
+                          aria-label="全選本頁評量"
+                          @update:model-value="(value) => selection.toggleAll(value === true)"
+                        />
                       </th>
                       <th>日期</th>
                       <th>學生 / 班級</th>
@@ -1161,12 +1180,10 @@
                   <span>{{ previousLessonSummary.next_homework || '—' }}</span>
                 </div>
               </div>
-              <AtEmpty
-                v-else
-                icon="history_edu"
-                title="尚無上一堂評量資料"
-                description="這可能是該課程第一堂，或前一堂評量尚未經主任審核通過。"
-              />
+              <div v-else class="tw:space-y-1 tw:text-tpl-caption tw:text-tpl-secondary">
+                <p class="tw:font-semibold tw:text-foreground">尚無上一堂評量資料</p>
+                <p>這可能是該課程第一堂，或前一堂評量尚未經主任審核通過。</p>
+              </div>
             </div>
             <div class="form-group">
               <div id="lr-editor-homework" class="lr-editor-label">上次作業</div>
@@ -1615,16 +1632,14 @@ import LearningRecordExportModal from '../components/learning-records/LearningRe
 import LearningScheduleLesson from '../components/learning-records/LearningScheduleLesson.vue';
 import SearchableSelect from '../components/SearchableSelect.vue';
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Eye, RefreshCw, Search, Trash2, X } from 'lucide-vue-next';
-import { CollapsibleGroup, FilterChip, PageHeader, SectionCard, control, pageTabs } from '../components/ui/page';
+import { CollapsibleGroup, FilterChip, PageHeader, SectionCard, SelectionBar, control, pageTabs } from '../components/ui/page';
 import { Button } from '../components/ui/button';
+import { Checkbox } from '../components/ui/checkbox';
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../components/ui/dialog';
 import { Alert } from '../components/ui/alert';
 import { Input } from '../components/ui/input';
 import { Textarea } from '../components/ui/textarea';
 import { Tabs, TabsList, TabsTrigger } from '../components/ui/tabs';
-import AtEmpty from '../components/design-system/AtEmpty.vue';
-import AtButton from '../components/design-system/AtButton.vue';
-import AtSelectAll from '../components/design-system/AtSelectAll.vue';
 import AtDisclosureCard from '../components/design-system/AtDisclosureCard.vue';
 import ConfirmDialog from '../components/app-overlay/ConfirmDialog.vue';
 import FormDialog from '../components/app-overlay/FormDialog.vue';
@@ -2556,6 +2571,7 @@ const selection = useSelection(computed(() => filteredGroupedRecords.value.flatM
     && (reviewTab.value === 'pending' || reviewTab.value === 'changes_requested')
     && (r.Status === 'pending' || r.Status === 'changes_requested'),
 });
+const selectAllState = computed(() => selection.all ? true : selection.mixed ? 'indeterminate' : false);
 
 // While in selection mode, tapping the row/card toggles its checkbox instead of
 // opening the detail modal — matches the mode's own affordance (Gmail/Files pattern).
@@ -5530,49 +5546,6 @@ watch([reviewTab, resolvedDefaultWindowStart], ([rt, win], [prt, pwin]) => {
   flex-wrap: wrap;
   gap: 4px 14px;
   margin-top: 8px;
-}
-
-/* ── Batch Action Bar ── */
-.lr-batch-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 10px;
-  margin-top: 10px;
-  padding: 10px 12px;
-  background: var(--ds-primary-wash);
-  border: 1px solid var(--ds-hairline);
-  border-radius: 8px;
-}
-.lr-batch-bar__meta {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-.lr-batch-bar__actions {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-/* Below the point where 3 text buttons + meta row fit on one line, stack into two
-   deliberate rows (meta on top, actions as an evenly-spaced full-width row) instead
-   of letting flex-wrap break the buttons unevenly (3-then-2). */
-@media (max-width: 640px) {
-  .lr-batch-bar {
-    flex-direction: column;
-    align-items: stretch;
-  }
-  .lr-batch-bar__meta {
-    justify-content: space-between;
-  }
-  .lr-batch-bar__actions {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-  }
-  .lr-batch-bar__actions button {
-    width: 100%;
-  }
 }
 
 /* ── Template Phrases ── */

@@ -773,8 +773,29 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 402, height: 874 }
 
       const batchMode = page.getByRole('button', { name: '批次操作' });
       await batchMode.click();
-      await card.getByRole('checkbox', { name: /^選取/ }).check();
-      await page.getByRole('button', { name: '批次需修改' }).click();
+      const toolbar = page.getByRole('toolbar', { name: '評量批次操作' });
+      const selectAll = toolbar.getByRole('checkbox', { name: '全選本頁' });
+      const batchApprove = toolbar.getByRole('button', { name: '批次核准' });
+      const batchChanges = toolbar.getByRole('button', { name: '批次需修改' });
+      await expect(batchApprove).toBeDisabled();
+      await expect(batchChanges).toBeDisabled();
+      await selectAll.press('Space');
+      const cardCheckbox = card.getByRole('checkbox', { name: /^選取/ });
+      await expect(cardCheckbox).toBeChecked();
+      await expect(toolbar.getByRole('status')).toHaveText('已選 2 筆');
+      await selectAll.press('Space');
+      await expect(cardCheckbox).not.toBeChecked();
+      await expect(toolbar.getByRole('status')).toHaveText('未選取');
+      await cardCheckbox.check();
+      await expect(selectAll).toHaveAttribute('aria-checked', 'mixed');
+      await expect(toolbar.getByRole('status')).toHaveText('已選 1 筆');
+      for (const action of [batchApprove, batchChanges]) {
+        await expect(action).toBeEnabled();
+        const target = await action.boundingBox();
+        expect(target.width).toBeGreaterThanOrEqual(44);
+        expect(target.height).toBeGreaterThanOrEqual(44);
+      }
+      await batchChanges.click();
       const batch = page.getByRole('dialog', { name: '批次需修改' });
       await expect(batch).toHaveAccessibleDescription(/套用到選取的 1 筆評量/);
       await batch.getByRole('textbox', { name: '主任評語' }).fill('請補上課堂例子。');

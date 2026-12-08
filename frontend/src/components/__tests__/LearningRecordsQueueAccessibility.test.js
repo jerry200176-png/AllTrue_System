@@ -105,7 +105,15 @@ describe('LearningRecords review queue accessibility', () => {
       expect(openingTag).toContain('record.Subject || record.student_class_label || \'未分類\'');
     }
 
-    expect(source).toContain('<AtSelectAll :selection="selection" label="全選本頁評量" hide-label :show-count="false" />');
+    const selectAllCheckboxes = [...source.matchAll(/<Checkbox[^>]*:model-value="selectAllState"[\s\S]*?\/>/g)]
+      .map((match) => match[0]);
+    expect(selectAllCheckboxes).toHaveLength(2);
+    expect(selectAllCheckboxes[0]).toContain('aria-label="全選本頁"');
+    expect(selectAllCheckboxes[1]).toContain('aria-label="全選本頁評量"');
+    for (const openingTag of selectAllCheckboxes) {
+      expect(openingTag).toContain(':disabled="selection.empty"');
+      expect(openingTag).toContain('@update:model-value="(value) => selection.toggleAll(value === true)"');
+    }
   });
 
   it('distinguishes assessment completion from director review status on cards', () => {
