@@ -9,6 +9,7 @@
         <Button type="button" variant="outline" :class="[control.page, phoneAction]" aria-label="匯入名單（學生）" @click="openImportDialog"><FileUp :size="22" aria-hidden="true" />匯入名單</Button>
         <Button type="button" variant="outline" :class="[control.page, phoneAction]" aria-label="下載範例（學生名單匯入）" @click="downloadImportTemplate"><Download :size="22" aria-hidden="true" />下載範例</Button>
         <Button type="button" variant="outline" :class="[control.page, phoneAction]" @click="openIdentityModal"><Merge :size="22" aria-hidden="true" />跨分校身份</Button>
+        <Button v-if="campusRenewCourses.length" type="button" variant="outline" :class="[control.page, phoneAction]" data-testid="campus-monthly-renew" @click="campusRenewOpen = true"><RefreshCw :size="22" aria-hidden="true" />整間月結續報</Button>
         <input
           ref="importInput"
           class="tw:sr-only"
@@ -838,10 +839,10 @@
     />
 
     <MonthlyBatchRenewModal
-      :show="!!batchRenewStudent"
+      :show="!!batchRenewStudent || campusRenewOpen"
       :student-name="batchRenewStudent?.name || ''"
-      :courses="batchRenewStudent ? getRenewableMonthlyCourses(batchRenewStudent.id) : []"
-      @close="batchRenewStudent = null"
+      :courses="batchRenewStudent ? getRenewableMonthlyCourses(batchRenewStudent.id) : (campusRenewOpen ? campusRenewCourses : [])"
+      @close="batchRenewStudent = null; campusRenewOpen = false"
       @done="loadAllStudentCourses"
     />
 
@@ -1536,6 +1537,11 @@ const getRenewableMonthlyCourses = (id) => getActiveStudentCourses(id).filter((c
   && String(c?.status || '').toLowerCase() !== 'inactive'
 ));
 const openBatchRenew = (student) => { batchRenewStudent.value = student; };
+// in-app #462: every active monthly course of this campus in one renewal pass (same modal, same per-course endpoints).
+const campusRenewOpen = ref(false);
+const campusRenewCourses = computed(() => students.value.flatMap((s) => (
+  getRenewableMonthlyCourses(s.id).map((c) => ({ ...c, student_name: s.name }))
+)));
 const getHistoryStudentCourses = (id) => {
   // History is a detail disclosure inside an expanded student, so it must remain
   // available even when the top-level list is showing active courses only.

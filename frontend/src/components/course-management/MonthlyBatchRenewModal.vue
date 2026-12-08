@@ -2,7 +2,7 @@
   <div v-if="show" class="modal-overlay" @click.self="!submitting && $emit('close')">
     <div class="modal course-modal batch-renew-modal" role="dialog" aria-labelledby="batch-renew-title">
       <h3 id="batch-renew-title" class="modal-title">月結續報</h3>
-      <p class="modal-desc">{{ studentName }}：勾選要續的科目，一次建立新一期。</p>
+      <p class="modal-desc">{{ studentName || '整間分校' }}：勾選要續的科目，一次建立新一期。</p>
 
       <div class="form-group">
         <label for="batch-renew-month">續報月份</label>
@@ -10,9 +10,10 @@
       </div>
 
       <ul class="batch-renew-list">
-        <li v-for="row in rows" :key="row.course.id" :class="['batch-renew-row', `batch-renew-row--${row.state}`]">
+        <li v-for="row in visibleRows" :key="row.course.id" :class="['batch-renew-row', `batch-renew-row--${row.state}`]">
           <label class="batch-renew-row__main">
             <input v-model="row.selected" type="checkbox" :disabled="!selectable(row) || submitting || finished" />
+            <span v-if="row.course.student_name" class="batch-renew-row__student">{{ row.course.student_name }}</span>
             <span class="batch-renew-row__subject">{{ subjectOf(row.course) }}</span>
             <span class="batch-renew-row__teacher">{{ row.course.teacher_name }}</span>
           </label>
@@ -28,7 +29,8 @@
           <p v-for="(m, i) in row.messages" :key="i" :class="['batch-renew-row__msg', { 'batch-renew-row__msg--error': row.state === 'blocked' || row.state === 'error' }]">{{ m }}</p>
         </li>
       </ul>
-      <p v-if="!rows.length" class="hint">這位學生沒有進行中的月結課程。</p>
+      <p v-if="!rows.length" class="hint">{{ studentName ? '這位學生' : '這個分校' }}沒有進行中的月結課程。</p>
+      <p v-if="hiddenCovered" class="hint">另有 {{ hiddenCovered }} 科已續好，不用再續。</p>
       <p class="hint">金額為預排估算；實際收費依確認已上堂次計算。</p>
 
       <div class="actions">
@@ -70,6 +72,10 @@ const todayMinus = (days) => {
 const subjectOf = (c) => c.subject_name || getSubjectLabel(c.subject);
 const selectable = (row) => row.state === 'ready';
 const selectedRows = computed(() => rows.value.filter((r) => r.selected && selectable(r)));
+// Whole-campus mode (no studentName): list only what still needs a renewal; covered rows become one count.
+const visibleRows = computed(() => (props.studentName ? rows.value : rows.value.filter((r) => r.state !== 'covered')));
+const hiddenCovered = computed(() => rows.value.length - visibleRows.value.length);
+const PREVIEW_CONCURRENCY = 4;
 
 const JSON_HEADERS = { 'Content-Type': 'application/json', Accept: 'application/json' };
 
@@ -117,7 +123,11 @@ async function loadPreviews() {
     rows.value.forEach((r) => { if (r.state === 'loading') Object.assign(r, { state: 'error', messages: [e.message] }); });
     return;
   }
-  await Promise.all(rows.value.filter((r) => r.state === 'loading').map((r) => previewRow(r, token, id)));
+  // A whole campus can be a hundred rows: a few previews at a time, not all at once on the server.
+  const queue = rows.value.filter((r) => r.state === 'loading');
+  await Promise.all(Array.from({ length: PREVIEW_CONCURRENCY }, async () => {
+    while (queue.length && id === loadId) await previewRow(queue.shift(), token, id);
+  }));
 }
 
 async function submit() {
@@ -162,6 +172,7 @@ watch(() => props.show, (open) => {
 .batch-renew-row__main { display: flex; flex-direction: row; align-items: center; justify-content: flex-start; gap: 10px; font-weight: 600; cursor: pointer; margin: 0; }
 .batch-renew-row__main input { width: auto; flex: 0 0 auto; margin: 0; }
 .batch-renew-row__main span { white-space: nowrap; }
+.batch-renew-row__student { color: var(--ds-ink); }
 .batch-renew-row__teacher { color: var(--ds-ink-mute); font-weight: 400; }
 .batch-renew-row__detail { margin: 4px 0 0 26px; font-size: 14px; }
 .batch-renew-row__msg { margin: 4px 0 0 26px; font-size: 13px; color: var(--ds-warning-ink); }
