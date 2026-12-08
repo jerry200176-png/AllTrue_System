@@ -2541,11 +2541,21 @@ const deleteException = async () => {
   const label = exc.subject ? `${exc.student_name} ${getSubjectLabel(exc.subject)}` : '';
   if (!confirm(`確定刪除此調課/加課？${label}`)) return;
 
-  const pairedId = exc.original_schedule_id || exceptions.value.find(ex =>
-    ex.status === 'rescheduled' &&
-    String(ex.student_course_id) === String(exc.student_course_id) &&
-    String(ex.id) !== String(originalId)
-  )?.id;
+  let pairedId = exc.original_schedule_id;
+  if (!pairedId && exc.student_course_id) {
+    const stored = exceptions.value.find(row => String(row.id) === String(originalId));
+    const originalDate = stored?.original_schedule_date?.slice(0, 10);
+    const originalStart = stored?.original_start_time?.slice(0, 5);
+    if (originalDate && originalStart) {
+      const matches = exceptions.value.filter(row =>
+        row.status === 'rescheduled' &&
+        String(row.student_course_id) === String(exc.student_course_id) &&
+        row.schedule_date?.slice(0, 10) === originalDate &&
+        row.start_time?.slice(0, 5) === originalStart
+      );
+      if (matches.length === 1) pairedId = matches[0].id;
+    }
+  }
   const ids = new Set([originalId, pairedId].filter(Boolean).map(String));
   let destinationDeleted = false;
   let deleteError = '';
@@ -2571,7 +2581,11 @@ const deleteException = async () => {
     showModal.value = false;
   }
   await loadCourses();
-  alert(deleteError ? `調課已刪除，原排課紀錄未能確認。${deleteError}` : '已刪除此調課');
+  if (deleteError || !pairedId) {
+    alert(`調課已刪除，原排課紀錄未能確認。${deleteError || '請核對原時段。'}`);
+  } else {
+    alert('已刪除此調課');
+  }
 };
 
 // ===== Cancel makeup class (取消補課) =====
