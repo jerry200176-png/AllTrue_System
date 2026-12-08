@@ -153,16 +153,17 @@ class LearningRecordLearningLoopTest extends TestCase
         $res->assertJsonPath('summary.id', (int) $older->id);
     }
 
-    public function test_teacher_without_the_students_campus_reads_no_previous_check(): void
+    public function test_teacher_without_the_students_campus_reads_no_previous_check_but_keeps_the_summary(): void
     {
         [$campus, , , $student] = $this->setUpCourse();
         $otherCampus = (int) CampusFactory::new()->create()->id;
-        $moved = $this->staff('T', $otherCampus); // still the course teacher, but no longer at the student's campus
+        $moved = $this->staff('T', $otherCampus); // the course teacher on a partner teaching campus
         $course = $this->course($student, $moved['user'], $campus);
-        $this->record($course, $moved['user'], '2026-10-01', ['NextCheck' => '移項三題']);
+        $prior = $this->record($course, $moved['user'], '2026-10-01', ['NextCheck' => '移項三題']);
 
+        // The loop note stays inside the student's campus; the pre-#6094 上一堂摘要 still shows (gate note on #6094).
         $this->withAuth($moved['token'])->getJson("/api/v1/learning-records/latest-approved-summary?student_class_id={$course->ID}&session_date=2026-10-15")
-            ->assertOk()->assertJsonPath('previous_check', null)->assertJsonPath('summary', null);
+            ->assertOk()->assertJsonPath('previous_check', null)->assertJsonPath('summary.id', $prior->id);
     }
 
     public function test_teacher_without_the_students_campus_neither_lists_nor_writes_loop_notes(): void

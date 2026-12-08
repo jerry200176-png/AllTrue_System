@@ -692,7 +692,20 @@ class LearningRecordController extends Controller
             return $query;
         };
 
-        $query = $scoped()->where('Status', 'approved');
+        // The approved summary keeps its pre-#6094 scope (gate note): a teacher on a partner teaching campus still
+        // sees it. Only the learning-loop reads below use the stricter campus scope of courseRecordsVisibleTo().
+        $role = $request->attributes->get('auth_role');
+        $campusIds = $role === 'super_admin' ? [] : (array) $request->attributes->get('auth_campus_ids', []);
+        $query = LearningRecord::active()->where('StudentClassID', (int) $data['student_class_id'])->where('Status', 'approved');
+        if (!empty($data['exclude_id'])) {
+            $query->where('id', '!=', (int) $data['exclude_id']);
+        }
+        if ($role === 'teacher') {
+            $this->applyTeacherScopedLearningRecordConstraint($query, (int) $request->attributes->get('auth_teacher_id'));
+            $query->excludeCancelledClassSessionForTeacherList();
+        } elseif ($role !== 'super_admin' && !empty($campusIds)) {
+            $query->whereHas('studentClass.student', fn ($q) => $q->whereIn('CampusID', $campusIds));
+        }
         if (!empty($data['session_date'])) {
             $query->whereDate('SessionDate', '<=', $data['session_date']);
         }
