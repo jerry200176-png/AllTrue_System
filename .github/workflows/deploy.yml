@@ -1336,6 +1336,7 @@ jobs:
     permissions:
       actions: write # dispatch deploy.yml phase=release-train; no other write
       contents: read # compare tip vs window-serving train head_sha (supplemental kick)
+      deployments: read # corroborate stale approval status without changing it
     concurrency:
       group: alltrue-release-train-kick
       cancel-in-progress: false
@@ -1369,10 +1370,49 @@ jobs:
           # #3992: a train still waiting from before this window is stale; this window's train
           # cancels it once its newer tip is green, so it does not count.
           PENDING=0
+          # #6055: Actions can show a queued run while its approval deployment is waiting.
+          # Only the exact pre-approval job and deployment can identify this stale state.
+          stale_queued_approval() {
+            local id="$1" head="$2" job_id deployment_id tip approval_url
+            [[ "$id" =~ ^[1-9][0-9]*$ && "$head" =~ ^[0-9a-f]{40}$ ]] || return 1
+            job_id="$(gh api "/repos/${REPO}/actions/runs/${id}/jobs?per_page=100" --jq '
+              .jobs as $jobs
+              | ($jobs | map(select(.name == "Founder production approval (same run)"))) as $gate
+              | select(.total_count == ($jobs | length) and ($gate | length) == 1)
+              | select(all($jobs[]; .name == $gate[0].name or
+                  (.status == "completed" and (.conclusion == "success" or .conclusion == "skipped"))))
+              | $gate[0]
+              | select(.status == "queued" and has("conclusion") and .conclusion == null and has("runner_id") and .runner_id == null and .steps == [])
+              | .id')" || return 1
+            [[ "$job_id" =~ ^[1-9][0-9]*$ ]] || return 1
+            [[ "$(gh api "/repos/${REPO}/actions/runs/${id}/approvals" --jq 'type == "array" and length == 0')" == true ]] || return 1
+            [[ "$(gh api "/repos/${REPO}/actions/runs/${id}/pending_deployments" --jq 'type == "array" and length == 0')" == true ]] || return 1
+            deployment_id="$(gh api "/repos/${REPO}/deployments?environment=production-activation&sha=${head}&per_page=100" \
+              --jq "select(type == \"array\" and length == 1) | .[0] | select(.sha == \"${head}\" and .ref == \"main\" and .environment == \"production-activation\") | .id")" || return 1
+            [[ "$deployment_id" =~ ^[1-9][0-9]*$ ]] || return 1
+            [[ -n "${GITHUB_SERVER_URL:-}" ]] || return 1
+            approval_url="${GITHUB_SERVER_URL}/${REPO}/actions/runs/${id}/job/${job_id}"
+            [[ "$(gh api "/repos/${REPO}/deployments/${deployment_id}/statuses?per_page=1" \
+              --jq "type == \"array\" and length == 1 and .[0].state == \"waiting\" and .[0].creator.login == \"github-actions[bot]\" and .[0].log_url == \"${approval_url}\"")" == true ]] || return 1
+            tip="$(gh api "/repos/${REPO}/commits/main" --jq '.sha')" || return 1
+            [[ "$tip" =~ ^[0-9a-f]{40}$ ]] || return 1
+            [[ "$(gh api "/repos/${REPO}/compare/${head}...${tip}" --jq '.status')" == ahead ]]
+          }
           for q in "status=waiting" "event=workflow_dispatch&status=queued" "event=workflow_dispatch&status=in_progress" \
             "event=workflow_dispatch&status=requested" "event=workflow_dispatch&status=pending"; do
-            n="$(gh api "/repos/${REPO}/actions/workflows/deploy.yml/runs?${q}&per_page=100" \
-              --jq "[.workflow_runs[] | select(.id != ${RUN_ID} and ((.status == \"waiting\" and (.display_title != \"Release train\" or .created_at >= \"${SINCE}\")) or (.status != \"waiting\" and .display_title == \"Release train\")))] | length")"
+            runs="$(gh api "/repos/${REPO}/actions/workflows/deploy.yml/runs?${q}&per_page=100")"
+            n="$(jq "[.workflow_runs[] | select(.id != ${RUN_ID} and ((.status == \"waiting\" and (.display_title != \"Release train\" or .created_at >= \"${SINCE}\")) or (.status != \"waiting\" and .display_title == \"Release train\")))] | length" <<< "$runs")"
+            if [[ "$q" == "event=workflow_dispatch&status=queued" && "$n" -gt 0 ]]; then
+              while IFS=$'\t' read -r id head; do
+                if stale_queued_approval "$id" "$head"; then
+                  n=$((n - 1))
+                  echo "::notice::Release train: older queued run ${id} still awaits approval. The new train will use the existing approval gate."
+                fi
+              done < <(jq -r ".workflow_runs[] | select(.id != ${RUN_ID} and .status == \"queued\" and
+                .display_title == \"Release train\" and .head_branch == \"main\" and
+                ((try (.created_at | fromdateiso8601) catch null) // 1e20) < (\"${SINCE}\" | fromdateiso8601))
+                | [.id, .head_sha] | @tsv" <<< "$runs")
+            fi
             PENDING=$((PENDING + n))
           done
           if [[ "$PENDING" -ge 1 ]]; then
