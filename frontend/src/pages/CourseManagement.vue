@@ -318,7 +318,7 @@
                           v-if="c.usage_balance_status === 'review_required'"
                           type="button"
                           :class="[rowAction.dangerWrap, 'tag-usage-review tag-usage-review--action']"
-                          :title="`${usageBalanceWarningTitle(c)} 點擊查看對帳明細。`"
+                          :title="usageBalanceWarningTitle(c)"
                           aria-label="堂數待對帳"
                           @click.stop="openLedgerForCourse(c)"
                         >⚠ 堂數待對帳 <span class="tag-usage-review__action tw:ml-1 tw:underline tw:underline-offset-2">查看對帳明細</span></button>
@@ -608,7 +608,7 @@
                       v-if="hc.usage_balance_status === 'review_required'"
                       type="button"
                       :class="[rowAction.dangerWrap, 'tag-usage-review tag-usage-review--action']"
-                      :title="`${usageBalanceWarningTitle(hc)} 點擊查看對帳明細。`"
+                      :title="usageBalanceWarningTitle(hc)"
                       @click.stop="openLedgerForCourse(hc)"
                     >⚠ 堂數待對帳 <span class="tag-usage-review__action tw:ml-1 tw:underline tw:underline-offset-2">查看對帳明細</span></button>
                   </div>

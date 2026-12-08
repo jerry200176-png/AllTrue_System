@@ -29,7 +29,7 @@ export function usageBalanceWarningTitle(course) {
   if (Number(diagnostic.cancelled_usage_artifacts) > 0) {
     return '已取消課堂仍有扣堂或出席紀錄，請先查看對帳明細。';
   }
-  return `課堂狀態、已用堂數或扣堂紀錄不一致（課堂 ${diagnostic.class_session_used_sessions} 堂、扣堂 ${diagnostic.ledger_used_sessions} 堂），請先查看對帳明細。`;
+  return '課堂與扣堂紀錄還需核對。請開啟對帳明細，查看這門課的帳務紀錄。';
 }
 
 /**
