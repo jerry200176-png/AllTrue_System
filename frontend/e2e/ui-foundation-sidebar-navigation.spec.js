@@ -59,6 +59,27 @@ test.describe('installed App bottom navigation', () => {
       await expect(buttons).toHaveCount(5);
       await page.evaluate(async () => { await document.fonts.ready; });
       await expect(nav).toHaveCSS('position', 'fixed');
+      const header = page.locator('.main-topbar');
+      const headerIcons = header.locator('.topbar-icon-btn');
+      const music = header.getByRole('button', { name: '工作音樂', exact: true });
+      const account = header.locator('.account-menu-trigger');
+      await expect(headerIcons).toHaveCount(3);
+      await expect(headerIcons.locator('svg[aria-hidden="true"]')).toHaveCount(3);
+      await expect(music.locator('svg[aria-hidden="true"]')).toHaveCount(1);
+      await expect(account.locator('svg[aria-hidden="true"]')).toHaveCount(1);
+      const headerBounds = await header.locator('.topbar-icon-btn, .ambient-trigger, .account-menu-trigger')
+        .evaluateAll(elements => elements.map(button => {
+          const { left, right, height } = button.getBoundingClientRect();
+          const icon = button.querySelector('svg').getBoundingClientRect();
+          return { left, right, height, iconLeft: icon.left, iconRight: icon.right };
+        }));
+      for (const button of headerBounds) {
+        expect(button.left).toBeGreaterThanOrEqual(0);
+        expect(button.right).toBeLessThanOrEqual(width + 1);
+        expect(button.height).toBeGreaterThanOrEqual(44);
+        expect(button.iconLeft).toBeGreaterThanOrEqual(button.left);
+        expect(button.iconRight).toBeLessThanOrEqual(button.right);
+      }
       const bounds = await buttons.evaluateAll(elements => elements.map(element => {
         const { x, right, height } = element.getBoundingClientRect();
         return { x, right, height };
@@ -75,6 +96,77 @@ test.describe('installed App bottom navigation', () => {
       await page.keyboard.press('Escape');
       await expect(sheet).toBeHidden();
       await expect(more).toBeFocused();
+      await music.tap();
+      const player = page.getByRole('dialog', { name: '工作音樂', exact: true });
+      const play = player.getByRole('button', { name: '播放工作音樂' });
+      await expect(play.locator('svg[aria-hidden="true"]')).toHaveCount(1);
+      await expect(player.locator('.ambient-track-icon > svg')).toHaveCount(3);
+      expect(await play.evaluate(button => button.offsetHeight)).toBeGreaterThanOrEqual(44);
+      await page.setViewportSize({ width, height: 448 });
+      await expect(player).toBeInViewport({ ratio: 0.99 });
+      await expect(play).toBeInViewport({ ratio: 1 });
+      await expect(player.locator('.ambient-panel')).toHaveCSS('padding', '14px');
+      const playerBounds = await player.boundingBox();
+      const navBounds = await nav.boundingBox();
+      expect(playerBounds.y + playerBounds.height).toBeLessThanOrEqual(navBounds.y + 1);
+      const canTapCenter = button => button.evaluate(el => {
+        const { x, y, width, height } = el.getBoundingClientRect();
+        return el.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+      });
+      expect(await canTapCenter(play)).toBe(true);
+      const track = player.getByRole('button', { name: /^Paper Window/ });
+      await track.tap();
+      await expect(track).toHaveClass(/active/);
+      await expect(player).toBeVisible();
+      const volume = player.getByRole('slider', { name: '工作音樂音量' });
+      await volume.scrollIntoViewIfNeeded();
+      const previousVolume = await volume.inputValue();
+      await volume.press('ArrowRight');
+      await expect(volume).not.toHaveValue(previousVolume);
+      await expect(player).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(player).toBeHidden();
+      await expect(music).toBeFocused();
+      await account.tap();
+      const accountPanel = header.locator('.account-menu-panel');
+      await expect(accountPanel).toBeInViewport({ ratio: 0.99 });
+      const accountBounds = await accountPanel.boundingBox();
+      expect(accountBounds.y + accountBounds.height).toBeLessThanOrEqual(navBounds.y + 1);
+      expect(await accountPanel.locator('.account-menu-btn').evaluateAll(buttons =>
+        buttons.every(button => button.offsetHeight >= 44 && button.scrollWidth <= button.clientWidth + 1))).toBe(true);
+      const signOut = accountPanel.getByRole('button', { name: '登出系統' });
+      await signOut.scrollIntoViewIfNeeded();
+      expect(await canTapCenter(signOut)).toBe(true);
+      await account.tap();
+      await header.getByRole('button', { name: /^意見與建議/ }).tap();
+      await expect(page).toHaveURL(/app_page=bugs/);
+    });
+
+    test(`course search header leaves music controls tappable @${width}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await page.addInitScript(() => {
+        sessionStorage.setItem('alltrue_brand_intro_seen_token', 'e2e-foundation-token');
+        Object.defineProperty(navigator, 'standalone', { value: true });
+      });
+      await mockDirectorNavigation(page);
+      await page.goto('/pilot-mount.html?page=app&app_page=course-mgmt');
+      const courseHeader = page.locator('.course-workbench__header');
+      await expect(courseHeader).toBeVisible();
+
+      const music = page.getByRole('button', { name: '工作音樂', exact: true });
+      await music.tap();
+      const player = page.getByRole('dialog', { name: '工作音樂', exact: true });
+      const track = player.getByRole('button', { name: /^Paper Window/ });
+      await expect(track).toBeInViewport({ ratio: 1 });
+      const [headerBounds, trackBounds] = await Promise.all([courseHeader.boundingBox(), track.boundingBox()]);
+      const x = trackBounds.x + trackBounds.width / 2;
+      const y = trackBounds.y + trackBounds.height / 2;
+      expect(x).toBeGreaterThan(headerBounds.x);
+      expect(x).toBeLessThan(headerBounds.x + headerBounds.width);
+      expect(y).toBeGreaterThan(headerBounds.y);
+      expect(y).toBeLessThan(headerBounds.y + headerBounds.height);
+      await track.tap({ timeout: 3000 });
+      await expect(track).toHaveClass(/active/);
     });
   }
 });
