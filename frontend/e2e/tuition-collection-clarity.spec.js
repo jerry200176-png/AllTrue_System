@@ -491,7 +491,7 @@ for (const [width, height] of [[390, 844], [402, 874]]) {
     let showEnded = false;
     const writes = [];
     page.on('request', request => {
-      if (/\/api\/v1\/accounting\//.test(request.url()) && request.method() !== 'GET') writes.push(request.method());
+      if (new URL(request.url()).pathname.startsWith('/api/v1/') && !['GET', 'HEAD'].includes(request.method())) writes.push(request.method());
     });
     await page.setViewportSize({ width, height });
     await page.addInitScript(() => {
@@ -519,6 +519,7 @@ for (const [width, height] of [[390, 844], [402, 874]]) {
     showEnded = true;
     await page.reload();
     await list.click();
+    await expect(page.locator('html')).toHaveAttribute('data-text-size', 'large');
     await expect(guidance).toHaveCount(1);
     await expect(guidance).toContainText('結束課程後，原有未收款仍保留');
     await expect(guidance).toContainText('核對帳單與收款紀錄');
