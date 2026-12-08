@@ -109,6 +109,15 @@ test.describe('installed App bottom navigation', () => {
       const playerBounds = await player.boundingBox();
       const navBounds = await nav.boundingBox();
       expect(playerBounds.y + playerBounds.height).toBeLessThanOrEqual(navBounds.y + 1);
+      const canTapCenter = button => button.evaluate(el => {
+        const { x, y, width, height } = el.getBoundingClientRect();
+        return el.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+      });
+      expect(await canTapCenter(play)).toBe(true);
+      const track = player.getByRole('button', { name: /^Paper Window/ });
+      await track.tap();
+      await expect(track).toHaveClass(/active/);
+      await expect(player).toBeVisible();
       const volume = player.getByRole('slider', { name: '工作音樂音量' });
       await volume.scrollIntoViewIfNeeded();
       const previousVolume = await volume.inputValue();
@@ -127,10 +136,7 @@ test.describe('installed App bottom navigation', () => {
         buttons.every(button => button.offsetHeight >= 44 && button.scrollWidth <= button.clientWidth + 1))).toBe(true);
       const signOut = accountPanel.getByRole('button', { name: '登出系統' });
       await signOut.scrollIntoViewIfNeeded();
-      expect(await signOut.evaluate(button => {
-        const { x, y, width, height } = button.getBoundingClientRect();
-        return button.contains(document.elementFromPoint(x + width / 2, y + height / 2));
-      })).toBe(true);
+      expect(await canTapCenter(signOut)).toBe(true);
       await account.tap();
       await header.getByRole('button', { name: /^意見與建議/ }).tap();
       await expect(page).toHaveURL(/app_page=bugs/);

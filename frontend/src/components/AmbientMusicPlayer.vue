@@ -14,7 +14,7 @@
         </button>
       </PopoverTrigger>
       <PopoverPortal>
-        <PopoverContent align="end" :side-offset="8" :collision-padding="16">
+        <PopoverContent align="end" :side-offset="8" :collision-padding="16" class="tw:z-[var(--ds-z-overlay)]">
           <div class="ambient-panel">
             <div class="ambient-panel-head">
               <div>
