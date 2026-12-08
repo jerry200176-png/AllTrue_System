@@ -283,8 +283,8 @@ async function assertFeedbackChoices(page, viewport) {
     await expect(description).toHaveAttribute('placeholder', expected.placeholder);
   }
 
-  await dialog.getByRole('button', { name: '取消', exact: true }).click();
-  await expect(dialog).toBeHidden();
+  await discardFeedbackDraft(page, dialog);
+  await expect(launcher.locator('.fab')).toBeFocused();
   await assertSyntheticGuards(page);
   const runtimeViolations = await page.evaluate(() => window.__feedbackAcceptance.runtimeViolations);
   expect(runtimeViolations).toEqual([]);
@@ -306,3 +306,23 @@ test.describe('production acceptance — feedback launcher (#329)', () => {
     await assertFeedbackChoices(page, { width: 390, height: 844 });
   });
 });
+
+async function discardFeedbackDraft(page, dialog) {
+  // A non-default category makes the report a draft. The composer stays open
+  // until the reporter explicitly discards it.
+  const cancel = dialog.getByRole('button', { name: '取消', exact: true });
+  const discard = page.getByRole('alertdialog', { name: '放棄這筆回報草稿？' });
+  await cancel.click();
+  const keepEditing = discard.getByRole('button', { name: '繼續編輯', exact: true });
+  await expect(keepEditing).toBeFocused();
+  await keepEditing.click();
+  await expect(discard).toBeHidden();
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole('radio', { name: /^想要新功能/ })).toBeChecked();
+  await expect(cancel).toBeFocused();
+
+  await cancel.click();
+  await discard.getByRole('button', { name: '放棄草稿', exact: true }).click();
+  await expect(discard).toBeHidden();
+  await expect(dialog).toBeHidden();
+}
