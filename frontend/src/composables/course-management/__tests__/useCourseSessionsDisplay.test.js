@@ -229,6 +229,49 @@ describe('useCourseSessionsDisplay', () => {
     expect(display.getCompletedSessionCount(course)).toBe(5);
   });
 
+  it.each([0, 1])('counts %i materialized sessions separately from projected dates', (scheduledCount) => {
+    const course = { id: 9501, ScheduleMode: 'count', payment_type: 'session', sessions_purchased: 8 };
+    const materialized = createSessionViewModel({ id: 801, studentClassId: course.id, date: '2026-12-01', status: 'scheduled' });
+    const projected = Array.from({ length: 8 - scheduledCount }, (_, index) => createSessionViewModel({
+      kind: 'projected',
+      studentClassId: course.id,
+      date: `2026-12-${String(index + 2).padStart(2, '0')}`,
+    }));
+    const display = useCourseSessionsDisplay({
+      sessionsByCourse: ref({ [course.id]: [...(scheduledCount ? [materialized] : []), ...projected] }),
+      completedSessionDatesByCourse: ref({}),
+      fetchClassSessionsFn: vi.fn(),
+      supabase: { auth: { getSession: vi.fn() } },
+      branchId: ref(1),
+    });
+
+    expect(display.primarySessionUnits(course)).toHaveLength(8);
+    const planning = display.getSessionPlanningStatus(course);
+    expect(planning.code).toBe(scheduledCount ? 'course_partially_scheduled' : 'empty_schedule');
+    expect(planning.counts.courseScheduled).toBe(scheduledCount);
+    expect(planning.message).toContain('完成排課後才會計入已排堂數');
+    if (scheduledCount) expect(planning.message).toContain('已排 1／購買 8 堂，尚有 7 堂未安排');
+  });
+
+  it('keeps the shared package overuse warning when a member has only a projected date', () => {
+    const course = {
+      id: 9501, ScheduleMode: 'count', payment_type: 'session', package_id: 11,
+      package_total_sessions: 4, package_remaining_sessions: 0, package_used_sessions: 5,
+    };
+    const projected = createSessionViewModel({ kind: 'projected', studentClassId: course.id, date: '2026-12-02' });
+    const display = useCourseSessionsDisplay({
+      sessionsByCourse: ref({ [course.id]: [projected] }),
+      completedSessionDatesByCourse: ref({}),
+      fetchClassSessionsFn: vi.fn(),
+      supabase: { auth: { getSession: vi.fn() } },
+      branchId: ref(1),
+    });
+
+    expect(display.getSessionPlanningStatus(course)).toMatchObject({
+      code: 'package_overused', counts: { overBy: 1 },
+    });
+  });
+
   it('renders a scheduled row as gray 預排 after a count course reaches its cap', () => {
     const course = {
       id: 4201,

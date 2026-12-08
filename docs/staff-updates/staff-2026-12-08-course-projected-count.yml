@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-08-course-projected-count
+    published_at: "2026-12-08"
+    audiences:
+      - director
+    importance: digest
+    title: 預排日期與已排堂數分開顯示
+    summary: 單科堂數制課程有推算的預排日期時，會提示何時計入已排堂數。
+    items:
+      - category: improved
+        text: 單科堂數制的已排堂數只計入正式堂次。
+    source_refs:
+      - "changelog:2026-12-08:course-projected-count"
