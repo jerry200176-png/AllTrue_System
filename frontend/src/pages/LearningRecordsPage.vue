@@ -2676,13 +2676,13 @@ const onCheckResultPicked = (value) => {
     form.NextCheck = carriedNextCheck = previousCheck.value.next_check;
   }
 };
-// A check copied by 還不會 belongs to that lesson: another lesson drops it, unless the teacher has edited it since.
+// A check copied by 還不會 belongs to that lesson: another lesson drops the card at once, and the copy unless edited since.
 let carriedNextCheck = '';
-watch(() => [previousSummaryContext.value.studentClassId, previousSummaryContext.value.sessionDate], ([sid], [oldSid]) => {
-  if (!sid || !oldSid) return; // opening or closing the editor is not a lesson change
+const dropPreviousCheckCard = () => {
+  previousCheck.value = null;
   if (carriedNextCheck && form.NextCheck === carriedNextCheck) form.NextCheck = '';
   carriedNextCheck = '';
-});
+};
 const clearCheckResult = () => { form.CheckResult = ''; form.CheckOfRecordID = null; form.CheckText = ''; };
 // A restored draft or saved record whose result graded another check than the one now shown: clear it to grade again.
 // A result stays only while the card shows the same check (record and text) it graded; a saved record learns its text here.
@@ -3077,6 +3077,7 @@ const loadLatestApprovedSummary = async ({ studentClassId = 0, sessionDate = '',
   };
   previousSummaryLoading.value = true;
   previousSummaryError.value = '';
+  dropPreviousCheckCard(); // only a response for the current lesson can be graded or copied
 
   try {
     const token = await getToken();
@@ -3379,7 +3380,10 @@ watch(
   ([visible, editing]) => {
     if (!visible || editing) return;
     const studentClassId = resolveStudentClassIdForCurrentForm();
-    if (studentClassId <= 0) return;
+    if (studentClassId <= 0) {
+      dropPreviousCheckCard();
+      return;
+    }
     const sessionDate = String(form.SessionDate || '').slice(0, 10);
     const startTime = normalizeTime(form.StartTime) || String(form.StartTime || '').slice(0, 5);
     const current = previousSummaryContext.value;
