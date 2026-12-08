@@ -76,7 +76,8 @@ class CourseEditGuardSyncParityTest extends TestCase
             $this->makeSession($course, $date);
         }
 
-        $this->putSlot($token, $course, '13:00')->assertOk();
+        // 'monthly' keeps the course in date mode (payment_type 'session' would turn it into a count course with no end date).
+        $this->putSlot($token, $course, '13:00', 'monthly')->assertOk();
 
         $start = fn (string $d) => substr((string) ClassSession::where('StudentClassID', $course->ID)->whereDate('SessionDate', $d)->value('StartTime'), 0, 5);
         $this->assertSame('13:00', $start('2026-04-19'));
@@ -84,14 +85,14 @@ class CourseEditGuardSyncParityTest extends TestCase
         $this->assertSame('15:00', $start('2026-05-03'), 'row after EndDate is outside the guard window and must stay');
     }
 
-    private function putSlot(string $token, StudentClass $course, string $time)
+    private function putSlot(string $token, StudentClass $course, string $time, string $paymentType = 'session')
     {
         return $this->withHeaders(['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'])
             ->putJson("/api/v1/student-classes/{$course->ID}", [
                 'subject' => 'Math', 'class_type' => 'one_on_one', 'duration_hours' => 2,
                 'days_of_week' => [7], 'start_time' => $time,
                 'day_time_slots' => [['day' => 7, 'start_time' => $time, 'duration_minutes' => 120]],
-                'payment_type' => 'session',
+                'payment_type' => $paymentType,
             ]);
     }
 
