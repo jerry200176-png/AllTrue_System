@@ -159,6 +159,7 @@ class AlertController extends Controller
                       ->join('StudentClass as owe_sc', 'owe_sc.ID', '=', 'Invoice.StudentClassID')
                       ->whereColumn('owe_sc.PackageID', 'course_packages.id')
                       ->whereColumn('owe_sc.StudentID', 'course_packages.student_id') // only the owner's courses, as the row's money
+                      ->whereRaw("LOWER(TRIM(COALESCE(owe_sc.ClassType, ''))) <> ?", ['tutoring']) // tutoring is never a tuition reminder
                       ->whereRaw(Invoice::mayOweSql()));
                 if (!empty($pendingReportPkgIds)) {
                     $q->orWhereIn('id', $pendingReportPkgIds);

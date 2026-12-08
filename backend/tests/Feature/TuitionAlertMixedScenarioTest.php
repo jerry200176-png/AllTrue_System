@@ -466,6 +466,19 @@ class TuitionAlertMixedScenarioTest extends TestCase
         $this->assertNull($rows->firstWhere('package_id', $pkg->id), 'another student\'s debt never lists the owner\'s settled package');
     }
 
+    public function test_an_old_open_bill_on_a_tutoring_member_does_not_list_a_paid_package(): void
+    {
+        // #6001 review (Codex P2): tutoring is excluded from every tuition reminder, package members included.
+        $token = $this->makeDirectorToken('dir-6001c@test.com');
+        $student = $this->makeStudent();
+        $pkg = $this->makeSharedCountPackage($student->id);
+        $pkg->forceFill(['paid' => true])->save();
+        $tutoring = $this->makeCountModeClass($student->id, ['SubjectID' => 1, 'PackageID' => $pkg->id, 'RemainingSessions' => 6, 'Paid' => 1, 'ClassType' => 'tutoring']);
+        $this->makeBill($tutoring, 24000, 10000);
+
+        $this->assertNull(collect($this->getAlerts($token)->assertOk()->json())->firstWhere('package_id', $pkg->id));
+    }
+
     public function test_a_monthly_course_marked_paid_still_shows_its_open_bill_without_a_due_date(): void
     {
         // #3873 item 2 (Founder Q2): Paid=1 + an open bill with no DueDate, settlement day passed: listed as owing.
