@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-12-08-package-manual-occurrence-ab-draft
+    published_at: "2026-12-08"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 多科共用方案可逐堂手動排課
+    summary: 建立多科共用堂數的方案時，不固定每週的科目可直接在月曆選日期，或用 AB 交替鋪出草稿。
+    items:
+      - category: added
+        text: 未勾選固定每週排課的科目，可在開課月曆連點未來日期，或一鍵鋪出 AB 隔週草稿，送出前會檢查衝堂與共用堂數上限。
+    source_refs:
+      - "changelog:2026-12-08:package-manual-occurrence-ab-draft"
