@@ -34,10 +34,7 @@ describe('LoginFx (#5848 preload fallback)', () => {
     window.cancelIdleCallback = originalCancelIdle;
   });
 
-  it.each([
-    'Unable to preload CSS for /assets/SilkBackground-test.css',
-    'Importing a module script failed.',
-  ])('falls back without reloading after a decorative import failure (%s)', async (message) => {
+  async function verifyFallbackWithoutReload(message) {
     const errors = [];
     const browser = new EventTarget();
     browser.sessionStorage = { getItem: vi.fn(), setItem: vi.fn() };
@@ -78,6 +75,14 @@ describe('LoginFx (#5848 preload fallback)', () => {
     await vi.runAllTimersAsync();
     expect(browser.location.reload).toHaveBeenCalledTimes(1);
     wrapper.unmount();
+  }
+
+  it('silently falls back to AuroraBackground when the decorative Silk chunk fails to preload CSS', async () => {
+    await verifyFallbackWithoutReload('Unable to preload CSS for /assets/SilkBackground-test.css');
+  });
+
+  it('falls back without reloading when the decorative Silk module fails to import', async () => {
+    await verifyFallbackWithoutReload('Importing a module script failed.');
   });
 
   it('renders Silk when the async chunk resolves cleanly and cancels idle timer on unmount', async () => {
