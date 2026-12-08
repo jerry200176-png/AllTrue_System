@@ -270,6 +270,7 @@ class BugSafetyScreen
     public static function screenReport(?string $title, ?string $description, array $comments = []): array
     {
         $reasons = self::screen($title, $description)['reasons'];
+        $joined = '';
         foreach ($comments as $body) {
             $rawComment = (string) $body;
             if (!mb_check_encoding($rawComment, 'UTF-8')) {
@@ -277,6 +278,12 @@ class BugSafetyScreen
                 continue;
             }
             $reasons = array_merge($reasons, self::screen('', mb_substr($rawComment, 0, 5000), false)['reasons']);
+            $joined .= mb_substr($rawComment, 0, 5000);
+        }
+        // #4967: an ask split across several comments ("請把學費" + "改成 0") is screened as one text too.
+        // Joined with no separator, so a word cut at a comment boundary still matches; a false hit only holds for a person.
+        if (count($comments) > 1) {
+            $reasons = array_merge($reasons, self::screen('', mb_substr($joined, 0, 20000), false)['reasons']);
         }
         $reasons = array_values(array_intersect(self::CODES, $reasons));
 
