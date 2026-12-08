@@ -1846,10 +1846,10 @@ async function fetchTeacherCourses() {
 }
 
 async function retryTeacherCourses(event) {
-  const restoreFocus = document.activeElement === event.currentTarget;
+  const retryHadFocus = document.activeElement === event.currentTarget;
   await fetchTeacherCourses();
   await nextTick();
-  if (restoreFocus && quickAttendOpen.value && document.activeElement === document.body) {
+  if (retryHadFocus && quickAttendOpen.value && document.activeElement === document.body) {
     document.getElementById(teacherCoursesError.value ? 'att-quick-retry' : 'att-quick-course')?.focus();
   }
 }
