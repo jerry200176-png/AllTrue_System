@@ -220,6 +220,7 @@ final class PopOperationService
             && !$this->isExactContractChargeCorrection($entry)
             && !$this->isExactUnusedLessonsCloseout($entry)
             && !$this->isExactLessonReassign48562($entry)
+            && !$this->isExactPackageReassign2219($entry)
             && !$this->isReviewedFinancialCase($entry)
             && $approverId !== null && (string) $request->actor === 'user:' . $approverId) {
             throw new RuntimeException('POP approval requires separation of duties.');
@@ -637,6 +638,7 @@ final class PopOperationService
             Strategies\ForwardOverdeductReassignStrategy::class, Strategies\DuplicateAttendedCancelStrategy::class,
             Strategies\BackfilledPastLessonsRemovalStrategy::class,
             Strategies\ExactLessonContractReassignStrategy::class,
+            Strategies\ExactPackageReassign2219Strategy::class,
         ], true);
     }
 
@@ -1256,6 +1258,22 @@ final class PopOperationService
             return $roles;
         }
 
+        if ($this->isExactPackageReassign2219($entry)
+            && ($entry['founder_approval_required'] ?? false) === true
+            && ($entry['risk'] ?? null) === 'critical'
+            && ($entry['blast_radius'] ?? null) === 'exact_manifest_student2219_package_reassign_and_invoice'
+            // No production rollback adapter (not a native-recovery or co-commit strategy): undo is a new reviewed operation.
+            && ($entry['reversible'] ?? null) === false
+            && ($entry['snapshot_required'] ?? false) === true
+            && ($entry['transaction_required'] ?? false) === true
+            && ($entry['rollback_supported'] ?? null) === false
+            && ($entry['verification_required'] ?? false) === true
+            && ($entry['approval_required'] ?? false) === true
+            && ($entry['execution_authority'] ?? null) === 'pop-pi-local'
+            && $roles === ['super_admin']) {
+            return $roles;
+        }
+
         if ($this->isExactPackageLedgerNetRepair($entry)
             && ($entry['founder_approval_required'] ?? false) === true
             && ($entry['risk'] ?? null) === 'critical'
@@ -1622,6 +1640,15 @@ final class PopOperationService
         return ($entry['id'] ?? null) === 'lesson-reassign-48562-20261207'
             && ($entry['strategy_class'] ?? null) === \App\Operations\Strategies\ExactLessonContractReassignStrategy::class
             && ($entry['approval_policy'] ?? null) === 'founder-exact-lesson-reassign-48562'
+            && ($entry['parameter_keys'] ?? null) === ['decision_reference'];
+    }
+
+    /** Same single-super_admin Founder-exact shape (Founder 2026-12-07, campus 17 student 2219 package + reassign + combined invoice). */
+    private function isExactPackageReassign2219(array $entry): bool
+    {
+        return ($entry['id'] ?? null) === 'package-reassign-2219-20261207'
+            && ($entry['strategy_class'] ?? null) === \App\Operations\Strategies\ExactPackageReassign2219Strategy::class
+            && ($entry['approval_policy'] ?? null) === 'founder-exact-package-reassign-2219'
             && ($entry['parameter_keys'] ?? null) === ['decision_reference'];
     }
 

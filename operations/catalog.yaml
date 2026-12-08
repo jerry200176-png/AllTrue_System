@@ -1230,3 +1230,32 @@ operations:
     parameter_keys: [decision_reference]
     tags: [repair, session, contract, reassign]
     notes: Exact manifest of Founder decision 2026-12-07 (campus 9, student 44, subject 66, teacher 53). Moves attended ClassSession 48562 (2026-11-09 16:00-18:00) from paid one_on_three StudentClass 4804 to free tutoring StudentClass 4955 via ClassSessionContractReassigner (with StudentSingIn, LearningRecord, session_deduction_ledger, reassignment audit and Get1byID aligned to 4955.by1), removes legacy reschedule schedule pair 16255/16256 on 4804, restores 4804's scheduled slot on 2026-12-30 18:00-20:00, cancels surplus tail slot 50243 (2027-01-11) on 4955, aligns 4955 StartDate/EndDate to 2026-11-09..2027-01-04, and recomputes counters through SessionDeductionService. Money/billing tables are never written; both courses must have zero invoices/payment_reports. No production rollback adapter: execute snapshots the full before-state and created session id; undoing is a new Founder-reviewed operation (runbook). Pi-local POP only.
+
+  package-reassign-2219-20261207:
+    lifecycle: active
+    domain: billing-entitlement
+    business_owner: director-data
+    technical_owner: platform-data
+    owner: platform-ops
+    approver_roles: [super_admin]
+    approval_policy: founder-exact-package-reassign-2219
+    founder_approval_required: true
+    runbook: docs/incidents/RM-PACKAGE-REASSIGN-2219.md
+    alert_group: LINE:ops-data
+    escalation_policy: billing-entitlement-critical-escalation
+    capabilities: [repair, plan, dry_run, verify, snapshot, audit]
+    risk: critical
+    reversible: false
+    snapshot_required: true
+    transaction_required: true
+    rollback_supported: false
+    verification_required: true
+    approval_required: true
+    execution_authority: pop-pi-local
+    blast_radius: exact_manifest_student2219_package_reassign_and_invoice
+    estimated_duration: 5m
+    invariant_packs: [session-pack@1.0.0]
+    strategy_class: App\Operations\Strategies\ExactPackageReassign2219Strategy
+    parameter_keys: [decision_reference]
+    tags: [repair, session, package, invoice, reassign]
+    notes: Exact manifest of Founder decision 2026-12-07 (campus 17, student 2219). Cancels and waives mistaken standalone contracts 5319 and 5339 (including duplicate 2026-11-30 completed session 52818 and blank pending LearningRecord 28420) plus 3 stale past scheduled sessions (41726, 52256, 52264). Creates a new 16-session multi-subject package (one_on_two, NT$1,650/session, NT$26,400) with 7 future slots each for subject 65 (teacher 151, 2026-12-11..2027-01-22) and subject 66 (teacher 289, 2026-12-14..2027-01-25), reassigns over-used attended lessons 48480 (2026-11-28) and 48876 (2026-11-30) from package 170 (3328/3327) into the new package members via ClassSessionContractReassigner (syncing package_session_ledger to 2 used / 14 remaining), settles package 170 (16/16), and issues one combined unpaid NT$26,400 invoice via InvoiceIssuer. No production rollback adapter: execute snapshots all before-state and created IDs; undoing is a new Founder-reviewed operation (runbook). Pi-local POP only.
