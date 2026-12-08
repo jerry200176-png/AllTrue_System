@@ -12,7 +12,7 @@
       <div class="batch-renew-scroll" role="region" aria-label="續報課程" tabindex="0">
         <ul class="batch-renew-list">
           <li v-for="row in visibleRows" :key="row.course.id" :class="['batch-renew-row', `batch-renew-row--${row.state}`]">
-            <label class="batch-renew-row__main">
+            <label class="batch-renew-row__main tw:text-tpl-body">
               <input v-model="row.selected" type="checkbox" :disabled="!selectable(row) || submitting || finished" />
               <span class="batch-renew-row__course">
                 <span v-if="row.course.student_name" class="batch-renew-row__student">{{ row.course.student_name }}</span>
@@ -20,7 +20,7 @@
                 <span class="batch-renew-row__teacher">{{ row.course.teacher_name }}</span>
               </span>
             </label>
-            <div class="batch-renew-row__detail">
+            <div class="batch-renew-row__detail tw:text-tpl-caption">
               <template v-if="row.state === 'covered'">已續到 {{ row.course.end_date }}，不用再續</template>
               <template v-else-if="row.state === 'loading'">正在預覽…</template>
               <template v-else-if="row.state === 'done'">✅ 已建立 {{ row.start }} ～ {{ row.end }}</template>
@@ -29,7 +29,7 @@
                 <span v-if="row.amount != null"> · 預估 NT$ {{ row.amount.toLocaleString() }}</span>
               </template>
             </div>
-            <p v-for="(m, i) in row.messages" :key="i" :class="['batch-renew-row__msg', { 'batch-renew-row__msg--error': row.state === 'blocked' || row.state === 'error' }]">{{ m }}</p>
+            <p v-for="(m, i) in row.messages" :key="i" :class="['batch-renew-row__msg tw:text-tpl-caption', { 'batch-renew-row__msg--error': row.state === 'blocked' || row.state === 'error' }]">{{ m }}</p>
           </li>
         </ul>
         <p v-if="!rows.length" class="hint">{{ studentName ? '這位學生' : '這個分校' }}沒有進行中的月結課程。</p>
@@ -39,7 +39,7 @@
 
       <div class="actions">
         <Button type="button" variant="outline" :class="control.row" :disabled="submitting" @click="$emit('close')">{{ finished ? '關閉' : '取消' }}</Button>
-        <AtSubmitButton v-if="!finished" shape="rect" :class="control.row" :pending="submitting" :disabled="!selectedRows.length" pending-text="建立中…" @click="submit">
+        <AtSubmitButton v-if="!finished" shape="rect" :class="[control.row, 'tw:text-tpl-caption!']" :pending="submitting" :disabled="!selectedRows.length" pending-text="建立中…" @click="submit">
           續報 {{ selectedRows.length }} 科
         </AtSubmitButton>
       </div>
@@ -192,7 +192,6 @@ watch(() => props.show, (open) => {
   min-height: 44px;
   gap: 10px;
   margin: 0;
-  font-size: var(--tpl-text-body);
   font-weight: 600;
   cursor: pointer;
 }
@@ -201,9 +200,9 @@ watch(() => props.show, (open) => {
 .batch-renew-row__course > span { min-width: 0; }
 .batch-renew-row__student { flex-basis: 100%; color: var(--ds-ink); }
 .batch-renew-row__teacher { color: var(--ds-ink-mute); font-weight: 400; }
-.batch-renew-row__detail { margin: 4px 0 0 26px; font-size: var(--tpl-text-caption); overflow-wrap: anywhere; }
-.batch-renew-row__msg { margin: 4px 0 0 26px; font-size: var(--tpl-text-caption); color: var(--ds-warning-ink); overflow-wrap: anywhere; }
+.batch-renew-row__detail { margin: 4px 0 0 26px; overflow-wrap: anywhere; }
+.batch-renew-row__msg { margin: 4px 0 0 26px; color: var(--ds-warning-ink); overflow-wrap: anywhere; }
 .batch-renew-row__msg--error { color: var(--ds-danger); }
 .actions { display: flex; flex: 0 0 auto; flex-wrap: wrap; justify-content: flex-end; gap: 8px; padding-top: 8px; }
-.actions :deep(.at-submit) { min-height: 44px; font-size: var(--tpl-text-caption); }
+.actions :deep(.at-submit) { min-height: 44px; }
 </style>

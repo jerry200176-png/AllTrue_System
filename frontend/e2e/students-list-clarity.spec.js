@@ -46,6 +46,7 @@ for (const viewport of [{ width: 375, height: 800 }, { width: 390, height: 844 }
     await expect(courseCheckboxes.first()).toBeChecked();
     await expect(renew).toBeEnabled();
     await expect(page.locator('html')).toHaveAttribute('data-text-size', 'large');
+    await expect(courseList.getByText(courses[0].subject_name, { exact: true })).toHaveCSS('font-size', '19px');
     expect(await dialog.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
     expect(await courseList.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
     const bounds = await dialog.boundingBox();
@@ -55,6 +56,7 @@ for (const viewport of [{ width: 375, height: 800 }, { width: 390, height: 844 }
     expect(await courseList.evaluate(el => el.scrollHeight - el.clientHeight)).toBeGreaterThan(448);
     for (const button of [cancel, renew]) {
       expect(await button.evaluate(el => el.offsetHeight)).toBeGreaterThanOrEqual(44);
+      await expect(button).toHaveCSS('font-size', '17px');
       await expect(button).toBeInViewport({ ratio: 1 });
     }
     await cancel.click();
