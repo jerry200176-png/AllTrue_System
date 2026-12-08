@@ -121,6 +121,65 @@ class AdminDuplicateSessionControllerTest extends TestCase
         $this->assertSame('attended', DB::table('ClassSession')->where('id', $prepaidCs)->value('Status'));
     }
 
+    /**
+     * Independent review @435100d8: two saves read A and B live, one keeps A and the other keeps B.
+     * The save that reaches the transaction second re-derives the group under the lock and gets 409;
+     * the first decision's kept side (session, sign-in, deduction) is untouched.
+     */
+    public function test_concurrent_save_with_stale_view_is_rejected_and_keeps_the_first_decision(): void
+    {
+        $campus = Campus::factory()->create();
+        $token = $this->directorToken($campus->id);
+        [$studentId, $scA, $scB, $csA, $csB] = $this->seedDuplicatePair(studentId: 91307, campusId: $campus->id);
+        foreach ([[$scA, $csA], [$scB, $csB]] as [$sc, $cs]) {
+            DB::table('session_deduction_ledger')->insert([
+                'student_class_id' => $sc, 'class_session_id' => $cs, 'event_type' => 'deduct',
+                'source' => 'attendance', 'note' => 'race test', 'created_at' => now(), 'updated_at' => now(),
+            ]);
+            DB::table('StudentSingIn')->insert([
+                'StudentClassID' => $sc, 'ClassSessionID' => $cs, 'StudentID' => $studentId,
+                'TeacherID' => 1, 'Status' => 'present', 'SignInDT' => now(),
+            ]);
+        }
+        $groupId = rtrim(strtr(base64_encode($studentId . ':2026-06-10:17:00'), '+/', '-_'), '=');
+
+        // Interleave: the "keep B" save has already read A and B live (its pre-transaction read) when the
+        // "keep A" save runs to completion. Run the first save from inside that window.
+        $firstSave = null;
+        DB::listen(function ($query) use (&$firstSave, $groupId, $scA, $campus) {
+            $sql = strtolower($query->sql);
+            if ($firstSave !== null || !str_contains($sql, 'substring(cs.starttime') || str_contains($sql, 'for update')) {
+                return;
+            }
+            $firstSave = false;
+            $request = \Illuminate\Http\Request::create('/api/v1/admin/duplicate-sessions/p2-review/' . $groupId, 'PATCH', [
+                'keep_student_class_id' => $scA,
+            ]);
+            $request->attributes->set('auth_role', 'director');
+            $request->attributes->set('auth_campus_ids', [$campus->id]);
+            $firstSave = app(\App\Http\Controllers\AdminDuplicateSessionController::class)->patchP2Review($request, $groupId);
+        });
+
+        $this->withToken($token)->patchJson("/api/v1/admin/duplicate-sessions/p2-review/{$groupId}", [
+            'keep_student_class_id' => $scB,
+        ])->assertStatus(409)->assertJsonPath('message', '這組已經有人處理過了，請重新整理');
+
+        $this->assertSame(200, $firstSave->getStatusCode());
+        $this->assertSame('attended', DB::table('ClassSession')->where('id', $csA)->value('Status'));
+        $this->assertSame(1, DB::table('StudentSingIn')->where('ClassSessionID', $csA)->whereNull('VoidedAt')->count());
+        $this->assertSame(0, DB::table('session_deduction_ledger')
+            ->where('class_session_id', $csA)->where('event_type', 'reverse')->count());
+        // B was cancelled once by the first save only.
+        $this->assertSame('cancelled', DB::table('ClassSession')->where('id', $csB)->value('Status'));
+        $this->assertSame(1, DB::table('session_deduction_ledger')
+            ->where('class_session_id', $csB)->where('event_type', 'reverse')->count());
+
+        // A plain stale retry after the fact is refused too.
+        $this->withToken($token)->patchJson("/api/v1/admin/duplicate-sessions/p2-review/{$groupId}", [
+            'keep_student_class_id' => $scB,
+        ])->assertStatus(409);
+    }
+
     /** Every side cancelled but still carrying a deduction: counted and listed, but nothing to keep. */
     public function test_group_without_an_attended_side_is_manual_review_and_patch_changes_nothing(): void
     {

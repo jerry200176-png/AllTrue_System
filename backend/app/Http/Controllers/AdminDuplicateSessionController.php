@@ -16,6 +16,8 @@ class AdminDuplicateSessionController extends Controller
     /** Read-only groups (in-app 657, DuplicateSessionGroups::needsManualReview); an operator resolves them. */
     private const MANUAL_REVIEW_MESSAGE = '請聯絡系統管理員處理這組';
 
+    private const ALREADY_RESOLVED_MESSAGE = '這組已經有人處理過了，請重新整理';
+
     private function allowedCampusIds(Request $request): array
     {
         return $request->attributes->get('auth_role') === 'super_admin'
@@ -155,7 +157,7 @@ class AdminDuplicateSessionController extends Controller
         $keepScId = (int) $request->input('keep_student_class_id');
         $campusIds = $this->allowedCampusIds($request);
 
-        $rows = DB::table('ClassSession as cs')
+        $loadGroupRows = fn () => DB::table('ClassSession as cs')
             ->join('StudentClass as sc', 'sc.ID', '=', 'cs.StudentClassID')
             ->join('Student as s', 's.id', '=', 'sc.StudentID')
             ->where('sc.StudentID', $studentId)
@@ -164,7 +166,9 @@ class AdminDuplicateSessionController extends Controller
             ->where(DuplicateSessionGroups::eligibility())
             ->when(!empty($campusIds), fn ($q) => $q->whereIn('s.CampusID', $campusIds))
             ->select('cs.id', 'cs.StudentClassID', 'cs.Status', 'cs.Status as session_status', 'cs.Note', 'sc.SessionCount')
+            ->orderBy('cs.id')
             ->get();
+        $rows = $loadGroupRows();
 
         if ($rows->isEmpty()) {
             return response()->json(['message' => '找不到對應的重複群組'], 404);
@@ -175,7 +179,7 @@ class AdminDuplicateSessionController extends Controller
         }
         if (count($rowsBySc) < 2) {
             // Already resolved elsewhere: one contract left, nothing to cancel.
-            return response()->json(['message' => '找不到對應的重複群組'], 404);
+            return response()->json(['message' => self::ALREADY_RESOLVED_MESSAGE], 409);
         }
         if (DuplicateSessionGroups::needsManualReview($rowsBySc)) {
             return response()->json(['message' => self::MANUAL_REVIEW_MESSAGE], 422);
@@ -197,11 +201,17 @@ class AdminDuplicateSessionController extends Controller
         $voidedLearningRecordCount = 0;
         $voidedSignInCount = 0;
         $affectedStudentClassIds = [];
+        $conflict = false;
         $actorId = $request->attributes->get('auth_user')?->id;
         $reason = trim((string) $request->input('reason', '')) ?: '跨合約重複課程審核';
 
         DB::transaction(function () use (
-            $rows,
+            &$rows,
+            &$conflict,
+            $loadGroupRows,
+            $studentId,
+            $date,
+            $time,
             $keepScId,
             $actorId,
             $reason,
@@ -213,6 +223,29 @@ class AdminDuplicateSessionController extends Controller
             &$voidedSignInCount,
             &$affectedStudentClassIds
         ) {
+            // Two saves on one group must serialize: lock EVERY session in the slot (both sides, ascending id)
+            // before deciding, then re-derive the group from what is locked. The pre-transaction read above
+            // may be stale (a concurrent save keeping the other side), so nothing here trusts it.
+            DB::table('ClassSession')
+                ->whereIn('StudentClassID', DB::table('StudentClass')->where('StudentID', $studentId)->select('ID'))
+                ->where('SessionDate', $date)
+                ->whereRaw('SUBSTRING(StartTime,1,5) = ?', [$time])
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->pluck('id');
+            $rows = $loadGroupRows();
+            $lockedBySc = [];
+            foreach ($rows as $row) {
+                $lockedBySc[(int) $row->StudentClassID][] = $row;
+            }
+            $keeperLive = $rows->contains(fn ($row) => (int) $row->StudentClassID === $keepScId
+                && in_array(strtolower((string) $row->Status), ['attended', 'completed'], true));
+            if (count($lockedBySc) < 2 || !$keeperLive || DuplicateSessionGroups::needsManualReview($lockedBySc)) {
+                $conflict = true;
+
+                return; // nothing written
+            }
+
             foreach ($rows as $row) {
                 if ((int) $row->StudentClassID === $keepScId) {
                     $keptSessionIds[] = (int) $row->id;
@@ -277,6 +310,10 @@ class AdminDuplicateSessionController extends Controller
                 SessionDeductionService::recomputeCounters((int) $studentClassId);
             }
         });
+
+        if ($conflict) {
+            return response()->json(['message' => self::ALREADY_RESOLVED_MESSAGE], 409);
+        }
 
         $decision = [
             'student_id' => $studentId,
