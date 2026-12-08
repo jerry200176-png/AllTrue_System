@@ -7176,7 +7176,7 @@ textarea.lr-editor-entry {
 }
 
 .lr-prev-check .lr-prev-summary-head {
-  font-size: var(--tpl-text-caption);
+  font-size: var(--ds-font-size-sm);
 }
 
 .lr-prev-summary-head {
