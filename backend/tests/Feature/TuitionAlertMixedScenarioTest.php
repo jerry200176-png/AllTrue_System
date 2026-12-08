@@ -432,6 +432,82 @@ class TuitionAlertMixedScenarioTest extends TestCase
         $this->assertSame('partial', $row['payment_status']);
     }
 
+    public function test_a_package_marked_paid_still_shows_while_a_member_bill_owes(): void
+    {
+        // #6001 (Founder Q2): paid=1 with lessons left (> 2) cannot hide a member bill that still owes.
+        $token = $this->makeDirectorToken('dir-6001@test.com');
+        $student = $this->makeStudent();
+        $pkg = $this->makeSharedCountPackage($student->id);
+        $pkg->forceFill(['paid' => true])->save();
+        $this->makeCountModeClass($student->id, ['SubjectID' => 1, 'PackageID' => $pkg->id, 'RemainingSessions' => 6, 'Paid' => 1]);
+        $member = $this->makeCountModeClass($student->id, ['SubjectID' => 2, 'PackageID' => $pkg->id, 'RemainingSessions' => 6, 'Paid' => 1]);
+        $this->makeBill($member, 24000, 10000);
+
+        $row = collect($this->getAlerts($token)->assertOk()->json())->where('student_id', $student->id)->firstWhere('package_id', $pkg->id);
+
+        $this->assertNotNull($row, 'the package row is listed while a member bill owes');
+        $this->assertSame(14000, $row['outstanding']);
+    }
+
+    public function test_another_students_stale_member_bill_does_not_list_a_settled_package(): void
+    {
+        // #6001 review (Codex P1): only the owner's courses decide inclusion; a stale PackageID on another student's course does not.
+        $token = $this->makeDirectorToken('dir-6001b@test.com');
+        $owner = $this->makeStudent();
+        $pkg = $this->makeSharedCountPackage($owner->id);
+        $pkg->forceFill(['paid' => true])->save();
+        $this->makeCountModeClass($owner->id, ['SubjectID' => 1, 'PackageID' => $pkg->id, 'RemainingSessions' => 6, 'Paid' => 1]);
+        $other = $this->makeStudent();
+        $stale = $this->makeCountModeClass($other->id, ['SubjectID' => 2, 'PackageID' => $pkg->id, 'RemainingSessions' => 6, 'Paid' => 1]);
+        $this->makeBill($stale, 24000, 10000);
+
+        $rows = collect($this->getAlerts($token)->assertOk()->json());
+
+        $this->assertNull($rows->firstWhere('package_id', $pkg->id), 'another student\'s debt never lists the owner\'s settled package');
+    }
+
+    public function test_an_old_open_bill_on_a_tutoring_member_does_not_list_a_paid_package(): void
+    {
+        // #6001 review (Codex P2): tutoring is excluded from every tuition reminder, package members included.
+        $token = $this->makeDirectorToken('dir-6001c@test.com');
+        $student = $this->makeStudent();
+        $pkg = $this->makeSharedCountPackage($student->id);
+        $pkg->forceFill(['paid' => true])->save();
+        $tutoring = $this->makeCountModeClass($student->id, ['SubjectID' => 1, 'PackageID' => $pkg->id, 'RemainingSessions' => 6, 'Paid' => 1, 'ClassType' => 'tutoring']);
+        $this->makeBill($tutoring, 24000, 10000);
+
+        $this->assertNull(collect($this->getAlerts($token)->assertOk()->json())->firstWhere('package_id', $pkg->id));
+    }
+
+    public function test_a_member_bill_settled_by_payments_with_a_stale_status_does_not_list_a_paid_package(): void
+    {
+        // #6001 review (Codex P2): a stale unpaid/partial status nominates the package, the ledger says settled: not listed.
+        $token = $this->makeDirectorToken('dir-6001d@test.com');
+        $student = $this->makeStudent();
+        $pkg = $this->makeSharedCountPackage($student->id);
+        $pkg->forceFill(['paid' => true])->save();
+        $member = $this->makeCountModeClass($student->id, ['SubjectID' => 1, 'PackageID' => $pkg->id, 'RemainingSessions' => 6, 'Paid' => 1]);
+        $this->makeBill($member, 24000, 24000)->forceFill(['Status' => 'partial'])->save();
+
+        $this->assertNull(collect($this->getAlerts($token)->assertOk()->json())->firstWhere('package_id', $pkg->id));
+    }
+
+    public function test_a_monthly_course_marked_paid_still_shows_its_open_bill_without_a_due_date(): void
+    {
+        // #3873 item 2 (Founder Q2): Paid=1 + an open bill with no DueDate, settlement day passed: listed as owing.
+        Carbon::setTestNow(Carbon::parse('2026-05-20 09:00:00', 'Asia/Taipei'));
+        $token = $this->makeDirectorToken('dir-3873@test.com');
+        $student = $this->makeStudent();
+        $course = $this->makeCountModeClass($student->id, ['ScheduleMode' => 'date', 'settlement_day' => 10, 'Paid' => 1,
+            'StartDate' => '2026-04-01', 'SessionCount' => 0]);
+        $this->makeBill($course, 6000, 1000);
+
+        $row = collect($this->getAlerts($token)->assertOk()->json())->firstWhere('id', (int) $course->ID);
+
+        $this->assertNotNull($row, 'an open bill is not hidden by the paid flag');
+        $this->assertSame(5000, (int) $row['outstanding']);
+    }
+
     public function test_package_row_with_only_anchor_bill_is_unchanged(): void
     {
         $token = $this->makeDirectorToken('dir-4011b@test.com');
