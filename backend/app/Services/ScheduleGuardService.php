@@ -2527,7 +2527,9 @@ class ScheduleGuardService
     private function scheduleRowOccupiesQueriedTeacher(object $row, int $queriedTeacherId, ?object $courseMeta, int $effectiveTeacherId, bool $includeSubstitutedForRoom = false): bool
     {
         if ($courseMeta === null) {
-            return true;
+            // A standalone schedule can reserve a slot. A projection of a
+            // deleted course cannot, even if it survived contract deletion.
+            return (int) ($row->student_course_id ?? 0) <= 0;
         }
         $contractTeacherId = (int) ($courseMeta->TeacherID ?? 0);
         $type = strtolower(trim((string) ($row->type ?? '')));
