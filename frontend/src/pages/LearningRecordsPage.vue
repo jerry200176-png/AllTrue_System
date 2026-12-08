@@ -3022,7 +3022,10 @@ const homeworkStatusLabel = (status) => {
   return map[String(status || '').trim()] || '—';
 };
 
+// #6094: a newer load or a reset supersedes any in-flight summary request (its late answer is dropped).
+let previousSummaryRequest = 0;
 const resetPreviousSummaryState = () => {
+  previousSummaryRequest += 1;
   previousLessonSummary.value = null;
   previousCheck.value = null;
   previousSummaryError.value = '';
@@ -3031,6 +3034,8 @@ const resetPreviousSummaryState = () => {
 };
 
 const loadLatestApprovedSummary = async ({ studentClassId = 0, sessionDate = '', excludeId = 0 } = {}) => {
+  const requestId = ++previousSummaryRequest;
+  const isLatest = () => requestId === previousSummaryRequest;
   const sid = Number(studentClassId || 0);
   if (sid <= 0) {
     previousLessonSummary.value = null;
@@ -3058,16 +3063,18 @@ const loadLatestApprovedSummary = async ({ studentClassId = 0, sessionDate = '',
       headers: { Authorization: `Bearer ${token}` },
     });
     const json = await res.json().catch(() => ({}));
+    if (!isLatest()) return;
     if (!res.ok) throw new Error(json?.message || '上一堂資料載入失敗');
     previousLessonSummary.value = json?.summary || null;
     previousCheck.value = json?.previous_check || null;
   } catch (e) {
+    if (!isLatest()) return;
     console.error('[LR] load latest-approved-summary failed:', e);
     previousLessonSummary.value = null;
     previousCheck.value = null;
     previousSummaryError.value = '上一堂資料暫時無法讀取，請稍後再試';
   } finally {
-    previousSummaryLoading.value = false;
+    if (isLatest()) previousSummaryLoading.value = false;
   }
 };
 
@@ -4322,8 +4329,10 @@ const submitForm = async () => {
   const submissionSnapshot = JSON.parse(JSON.stringify(form));
   if (!submissionSnapshot.ClassSessionID) submissionSnapshot.ClassSessionID = 0;
   // #6094: the result grades the check the card showed; the server checks that record. No card: leave any saved result as is.
-  if (previousCheck.value?.next_check) submissionSnapshot.check_of_record_id = previousCheck.value.id;
-  else delete submissionSnapshot.CheckResult;
+  // Built apart from submissionSnapshot, which must stay equal to `form` for the unsaved-changes check below.
+  const payload = { ...submissionSnapshot };
+  if (previousCheck.value?.next_check) payload.check_of_record_id = previousCheck.value.id;
+  else delete payload.CheckResult;
   const submissionEpoch = contextEpoch.value;
   const submissionScope = { ..._draftKeyParams() };
   const ownerIsCurrent = () => String(props.userId) === String(submissionScope.teacherId)
@@ -4335,7 +4344,7 @@ const submitForm = async () => {
     const token = await getToken();
     if (!isCurrent()) return;
     if (!token) throw new Error('登入狀態無法確認');
-    const result = await saveLearningRecord({ fetchImpl: fetch, url, token, snapshot: submissionSnapshot });
+    const result = await saveLearningRecord({ fetchImpl: fetch, url, token, snapshot: payload });
     if (!isCurrent()) return;
     if (!result.ok) { submitError.value = result.message; return; }
     const savedRecord = result.record;

@@ -11,15 +11,21 @@ const record = {
 };
 const json = (body) => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
 const modal = () => new DOMWrapper(document.body).find('.lr-modal--learning-form');
-let wrapper, previousCheck;
+let wrapper, previousCheck, saved;
 
 beforeEach(() => {
   localStorage.clear();
+  saved = [];
   previousCheck = { id: 400, session_date: '2026-10-25', next_check: '移項三題' };
-  vi.stubGlobal('fetch', vi.fn(async (url) => {
+  vi.stubGlobal('fetch', vi.fn(async (url, init) => {
     const u = String(url);
     if (u.includes('/latest-approved-summary')) return json({ summary: null, previous_check: previousCheck });
     if (u.includes('/learning-records?')) return json({ data: [record], current_page: 1, last_page: 1, total: 1, status_counts: { approved: 1, pending: 0 } });
+    if (u.endsWith('/learning-records/501')) {
+      const sent = JSON.parse(init?.body || '{}');
+      saved.push(sent);
+      return json({ ...record, ...sent, StudentID: sent.StudentID, Status: 'pending' });
+    }
     return json({ data: [] });
   }));
 });
@@ -54,4 +60,13 @@ it('never overwrites a check the teacher already wrote, and hides the card witho
   previousCheck = { id: 400, session_date: '2026-10-25', next_check: '' };
   await openEditor();
   expect(modal().find('[data-testid="lr-prev-check"]').exists()).toBe(false);
+});
+
+it('sends the graded check id but still closes after a save with no later edits', async () => {
+  await openEditor();
+  await modal().get('[data-testid="lr-prev-check"] input[value="independent"]').setValue(true);
+  await modal().get('form').trigger('submit'); await flushPromises();
+  expect(saved).toHaveLength(1);
+  expect(saved[0]).toMatchObject({ CheckResult: 'independent', check_of_record_id: 400 });
+  expect(modal().exists()).toBe(false); // #6094: the payload's extra key must not look like an unsaved edit
 });
