@@ -1377,6 +1377,13 @@ class DeployActivationWorkflowContractTest(unittest.TestCase):
               if [[ "$FIXTURE" == 'api-failure' ]]; then return 72; fi
               printf '%s\\n' "$FIXTURE"
             }
+            sleeps=0
+            sleep() {
+              [[ "$*" == 30 ]] || return 73
+              sleeps=$((sleeps + 1))
+              if [[ -n "${FINAL_FIXTURE:-}" ]]; then FIXTURE="$FINAL_FIXTURE"; fi
+            }
+            trap 'echo "Evidence waits: $sleeps" >&2' EXIT
         ''')
         deploy_step = dict(name="Deploy", status="completed", conclusion="success")
         actual = dict(name="Deploy to Production", status="completed", conclusion="success", steps=[deploy_step])
@@ -1412,8 +1419,25 @@ class DeployActivationWorkflowContractTest(unittest.TestCase):
                         **env, "FIXTURE": json.dumps({"jobs": jobs, "total_count": total}),
                     }, capture_output=True, text=True, check=False)
                     self.assertEqual(expected is not None, result.returncode == 0, result.stderr)
+                    self.assertIn("Evidence waits: 0\n", result.stderr)
                     self.assertEqual(f"deployed={expected}\n" if expected is not None else "", output.read_text())
             valid_response = json.dumps({"jobs": [actual], "total_count": 1})
+            pending = dict(actual, steps=[dict(deploy_step, status="in_progress", conclusion=None)])
+            pending_response = json.dumps({"jobs": [pending], "total_count": 1})
+            no_deployment = dict(actual, steps=[dict(deploy_step, conclusion="skipped")])
+            for final_fixture, expected, waits in (
+                (valid_response, "true", 1),
+                (json.dumps({"jobs": [no_deployment], "total_count": 1}), "false", 1),
+                ("", None, 20),
+            ):
+                with self.subTest(expected=expected, waits=waits):
+                    output.write_text("")
+                    result = subprocess.run(["bash", "-c", stub + probe], env={
+                        **env, "FIXTURE": pending_response, "FINAL_FIXTURE": final_fixture,
+                    }, capture_output=True, text=True, check=False)
+                    self.assertEqual(expected is not None, result.returncode == 0, result.stderr)
+                    self.assertIn(f"Evidence waits: {waits}\n", result.stderr)
+                    self.assertEqual(f"deployed={expected}\n" if expected is not None else "", output.read_text())
             for extra, error in (
                 ({"FIXTURE": "api-failure"}, 72),
                 ({"WORKFLOW_PATH": ".github/workflows/other.yml"}, 1),
