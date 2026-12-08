@@ -9,6 +9,7 @@ import { test, expect } from '@playwright/test';
 import { isFontCdn } from './fixtures/fontCdn.js';
 import AxeBuilder from '@axe-core/playwright';
 import { dismissOverlays } from './fixtures/dismissOverlays.js';
+import { installCoursePlanningRead } from './fixtures/coursePlanningDetails.js';
 import { installApiMocks } from './fixtures/ui-foundation/apiMocks.js';
 import { installTeacherWorkbenchLayoutMock } from './fixtures/teacherWorkbenchLayout.js';
 import { installFeedbackReportDetailLayoutMock, installFeedbackReportListLayoutMock } from './fixtures/feedbackReportListLayout.js';
@@ -49,6 +50,82 @@ test.describe('course settings on iPhone', () => {
       const axe = await new AxeBuilder({ page }).include('.course-form-wrapper')
         .withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze();
       expect(axe.violations).toEqual([]);
+    });
+  }
+});
+
+test.describe('course dates on iPhone', () => {
+  test.use({ hasTouch: true, isMobile: true });
+  const managerEnabled = process.env.VITE_COURSE_MANAGER_V1 === 'true';
+
+  for (const [model, width, height] of [['iPhone 17', 402, 874], ['iPhone 17e', 390, 844]]) {
+    test(`opens the dates list ${managerEnabled ? 'in one tap' : 'through course details'} on ${model}`, async ({ page, baseURL }) => {
+      const origin = new URL(baseURL).origin;
+      await page.setViewportSize({ width, height });
+      await page.clock.setFixedTime(new Date('2026-08-01T12:00:00+08:00'));
+      await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
+      await page.route('**/*', (route) => new URL(route.request().url()).origin === origin
+        ? route.fallback() : route.abort('blockedbyclient'));
+      await installApiMocks(page, 'normal', 'course');
+      await page.route('**/api/v1/student-classes?**', (route) => route.fulfill({ json: {
+        data: [{
+          id: 801, student_id: 2000, student_name: '測試學生甲', subject: 'Math',
+          teacher_id: 3000, teacher_name: '測試老師', status: 'active', branch_id: 1,
+          first_class_date: '2026-08-05', class_type: 'one_on_one',
+        }],
+        total: 1, current_page: 1, last_page: 1,
+      } }));
+      const dates = ['2026-08-05', '2026-08-12'];
+      const sessions = dates.map((session_date, index) => ({
+        id: 810 + index, student_class_id: 801, student_id: 2000, teacher_id: 3000,
+        session_date, start_time: '17:00', end_time: '19:00', status: 'scheduled', branch_id: 1,
+      }));
+      await installCoursePlanningRead(page, origin, {
+        branchId: 1, courseId: 801, readWindow: async () => ({ materialized: sessions, projected: [] }),
+      });
+
+      await page.goto('/pilot-mount.html?page=course&mode=normal');
+      await expect(page.locator('html')).toHaveAttribute('data-pilot-ready', '1');
+      await dismissOverlays(page);
+      const row = page.locator('[data-contract-id="801"]');
+      const button = row.getByRole('button', {
+        name: '查看上課日期：測試學生甲，數學，2026-08-05', exact: true,
+      });
+      if (!managerEnabled) {
+        await expect(button).toHaveCount(0);
+        await row.getByRole('button', { name: '數學 的更多課程操作' }).tap();
+        await page.getByRole('menuitem', { name: '詳情', exact: true }).tap();
+        const sessionDates = page.locator('.dates-panel .dates-chip-grid .chip-date');
+        await expect(sessionDates).toHaveCount(2);
+        await expect(sessionDates.nth(0)).toContainText('08/05');
+        await expect(sessionDates.nth(1)).toContainText('08/12');
+        return;
+      }
+
+      await expect(button).toBeVisible();
+      await button.scrollIntoViewIfNeeded();
+      const box = await button.boundingBox();
+      expect(box.height).toBeGreaterThanOrEqual(44);
+      expect(box.x).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width).toBeLessThanOrEqual(width + 1);
+      await button.tap();
+
+      const drawer = page.getByRole('dialog').and(page.getByTestId('course-manager'));
+      await expect(drawer).toBeVisible();
+      await expect(drawer.getByRole('tab', { name: '堂次', exact: true })).toHaveAttribute('aria-selected', 'true');
+      const sessionDates = drawer.locator('.cmw__session-list .cmw__session-date');
+      await expect(sessionDates).toHaveCount(2);
+      await expect(sessionDates.nth(0)).toContainText('08/05');
+      await expect(sessionDates.nth(1)).toContainText('08/12');
+      await drawer.getByTestId('course-manager-close').tap();
+      await expect(drawer).toHaveCount(0);
+
+      await button.focus();
+      await button.press('Enter');
+      await expect(drawer.getByRole('tab', { name: '堂次', exact: true })).toHaveAttribute('aria-selected', 'true');
+      await page.keyboard.press('Escape');
+      await expect(drawer).toHaveCount(0);
+      await expect(button).toBeFocused();
     });
   }
 });
