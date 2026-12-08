@@ -18,18 +18,16 @@ export const duplicatesUsageReviewButton = (course, warning) => (
 );
 
 export function usageBalanceWarningTitle(course) {
-  const diagnostic = course?.usage_balance_diagnostic;
-  if (!diagnostic) return '課堂狀態與扣堂紀錄不一致，請先完成重複堂次／扣堂對帳。';
-  const storedRemaining = Number(diagnostic.stored_remaining_sessions);
-  const hasExpectedRemaining = diagnostic.expected_remaining_sessions !== null && diagnostic.expected_remaining_sessions !== undefined;
-  const expectedRemaining = hasExpectedRemaining ? Number(diagnostic.expected_remaining_sessions) : null;
+  const diagnostic = course?.usage_balance_diagnostic ?? {};
+  const storedRemaining = diagnostic.stored_remaining_sessions == null ? null : Number(diagnostic.stored_remaining_sessions);
+  const expectedRemaining = diagnostic.expected_remaining_sessions == null ? null : Number(diagnostic.expected_remaining_sessions);
   if (Number.isFinite(storedRemaining) && Number.isFinite(expectedRemaining) && storedRemaining !== expectedRemaining) {
-    return `課程原始記錄為剩 ${storedRemaining} 堂，目前畫面依出席與扣堂證據顯示剩 ${expectedRemaining} 堂；請先完成對帳，再作為收費依據。`;
+    return `課程原始記錄為剩 ${storedRemaining} 堂，目前依出席與扣堂紀錄顯示剩 ${expectedRemaining} 堂。`;
   }
   if (Number(diagnostic.cancelled_usage_artifacts) > 0) {
-    return '已取消課堂仍有扣堂或出席紀錄，請先查看對帳明細。';
+    return '已取消課堂仍有扣堂或出席紀錄。';
   }
-  return '課堂與扣堂紀錄還需核對。請開啟對帳明細，查看這門課的帳務紀錄。';
+  return '課堂與扣堂紀錄還需核對。';
 }
 
 /**

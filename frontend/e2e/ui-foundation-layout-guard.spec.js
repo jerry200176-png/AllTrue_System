@@ -55,7 +55,7 @@ const COURSE_MGMT = {
   names: COURSE_NAMES,
   allNames: true,
   rows: ['.course-workbench__intro, .course-header-card, .course-stats-disclosure__label, .student-group-card', '.contract-item'],
-  touch: ['.student-group-toggle', '.focus-btn', '.student-group-view-tab', '[data-testid="course-row-primary"]', '.course-row .action-menu-trigger', '.paused-notice__btn', '.tag-usage-review--action'],
+  touch: ['.student-group-toggle', '.focus-btn', '.student-group-view-tab', '[data-testid="course-row-primary"]', '.course-row .action-menu-trigger', '.paused-notice__btn', '[data-testid="course-usage-review"] button'],
   // Slice 3: the five facts of a course row sit in one line under the column header at desktop (same left edges, same top),
   // and on a phone no fact or action sticks out of its row.
   extra: {
@@ -79,13 +79,13 @@ const COURSE_MGMT = {
         };
       });
       const rgbOf = (el) => getComputedStyle(el).color.match(/\d+(\.\d+)?/g).map(Number);
-      const usageRed = [...document.querySelectorAll('.course-row .tag-usage-review--action')].filter(visible).map((b) => { const [r, g, bl] = rgbOf(b); return r > g + 80 && bl > g + 20; });
+      const usageRed = [...document.querySelectorAll('.course-row [data-testid="course-usage-review"]')].filter(visible).map((notice) => { const [r, g, bl] = rgbOf(notice); return r > g + 80 && bl > g + 20; });
       return { headLefts, rows, usageRed };
     },
     assert: (r, vp) => {
       expect(r.rows.length, 'course rows must be on screen').toBeGreaterThan(0);
       expect(r.usageRed.length, 'the fixture has a course with a usage review').toBeGreaterThan(0);
-      expect(r.usageRed.every(Boolean), 'the 堂數待對帳 button of a course row is red').toBe(true);
+      expect(r.usageRed.every(Boolean), 'the 堂數待對帳 notice of a course row is red').toBe(true);
       for (const row of r.rows) {
         expect(row.count, 'a row has five cells: subject, next, remaining, payment, actions').toBe(5);
         expect(row.overflow, 'a cell of a course row sticks out of its row').toBe(0);
@@ -121,7 +121,7 @@ const COURSE_MGMT_HELP_OPEN = {
 
 // 課程查找 slice 4 (issue 4989): the history cards. Five closed courses of one student, one per closed state, one with a usage review.
 // Checks that every card keeps its facts inside the card, that each closed state carries its tone (settled = success, owed = danger,
-// completed / package = neutral) and that only the 堂數待對帳 button is red.
+// completed / package = neutral) and that the 堂數待對帳 notice stays red.
 const HISTORY_CARD_CASES = [
   { id: 200, reason: 'completed', over: {} },
   { id: 201, reason: 'settled', over: { class_type: 'one_on_two', usage_balance_status: 'review_required' } },
@@ -135,7 +135,7 @@ const COURSE_MGMT_HISTORY = {
   names: ['林宥辰'],
   allNames: false,
   rows: ['.history-course-card'],
-  touch: ['.history-section__toggle', '.history-course-card .btn-toggle', '.history-course-card .action-menu-trigger', '.history-course-card .tag-usage-review--action'],
+  touch: ['.history-section__toggle', '.history-course-card .btn-toggle', '.history-course-card .action-menu-trigger', '.history-course-card [data-testid="course-usage-review"] button'],
   setup: async (page) => {
     await page.getByText('林宥辰', { exact: true }).first().waitFor({ state: 'attached' });
     for (const toggle of await page.locator('.history-section__toggle').all()) await toggle.click();
@@ -150,12 +150,12 @@ const COURSE_MGMT_HISTORY = {
       return [...document.querySelectorAll('.history-course-card')].filter(visible).map((card) => {
         const box = card.getBoundingClientRect();
         const inside = [...card.querySelectorAll('*')].filter(visible).filter((el) => { const r = el.getBoundingClientRect(); return r.right > box.right + 1 || r.left < box.left - 1; }).length;
-        const button = card.querySelector('.tag-usage-review--action');
+        const notice = card.querySelector('[data-testid="course-usage-review"]');
         return {
           id: Number(card.getAttribute('data-contract-id')), outside: inside, oldTags: card.querySelectorAll('.tag, .status-tag').length,
           facts: card.querySelectorAll('.history-course-card__details dt').length,
           badges: [...card.querySelectorAll('[data-slot="status-badge"]')].map((b) => ({ text: b.textContent.trim(), tone: b.getAttribute('data-tone'), red: isRed(rgb(b)), green: isGreen(rgb(b)) })),
-          button: button ? { red: isRed(rgb(button)), h: Math.round(button.getBoundingClientRect().height) } : null,
+          notice: notice ? { red: isRed(rgb(notice)), heights: [...notice.querySelectorAll('button')].map((button) => Math.round(button.getBoundingClientRect().height)) } : null,
         };
       });
     },
@@ -166,7 +166,7 @@ const COURSE_MGMT_HISTORY = {
         expect(c.outside, `a part of history card ${c.id} sticks out of the card`).toBe(0);
         expect(c.oldTags, `history card ${c.id} still uses the old .tag / .status-tag`).toBe(0);
         expect(c.facts, `history card ${c.id} shows 開課, 老師, 費用 and 堂數`).toBeGreaterThanOrEqual(4);
-        // red: a badge whose tone is danger (an owed 未收 course) and the 堂數待對帳 button; every other history badge is not red.
+        // An owed 未收 course uses the danger tone, and the 堂數待對帳 notice is checked separately.
         // Keyed on the tone, not on the badge's words, so rewording a label cannot flip a colour check.
         for (const b of c.badges) expect(b.red, `badge 「${b.text}」 (tone ${b.tone}) on history card ${c.id} is red exactly when its tone is danger`).toBe(b.tone === 'danger');
       }
@@ -179,9 +179,11 @@ const COURSE_MGMT_HISTORY = {
       expect(tone(204, '未繳')?.tone, 'ended with money owed (未繳) is danger, like 未繳 on an active row').toBe('danger');
       expect(tone(200, '已完課')?.tone, 'a completed course is neutral').toBe('neutral');
       expect(tone(200, '已完課')?.green, 'neutral is not green').toBe(false);
-      expect(byId[201].button?.red, 'the 堂數待對帳 button is red').toBe(true);
-      expect(byId[201].button?.h, 'the 堂數待對帳 button is at least 44px tall').toBeGreaterThanOrEqual(44);
-      expect(byId[200].button, 'only the course with a usage review has the button').toBeNull();
+      const notice = byId[201].notice;
+      expect(notice?.red, 'the 堂數待對帳 notice is red').toBe(true);
+      expect(notice.heights).toHaveLength(2);
+      for (const height of notice.heights) expect(height, 'each review action is at least 44px tall').toBeGreaterThanOrEqual(44);
+      expect(byId[200].notice, 'only the course with a usage review has the notice').toBeNull();
     },
   },
   mock: async (page) => {

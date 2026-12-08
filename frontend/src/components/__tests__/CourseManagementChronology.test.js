@@ -3,7 +3,11 @@ import { shallowMount, flushPromises } from '@vue/test-utils';
 import CourseManagement from '../../pages/CourseManagement.vue';
 import { ENDED_REVIEW_LABEL } from '../../lib/courseMoneyState.js';
 
-const fixture = vi.hoisted(() => ({ courses: [], total: 0, lastPage: 1 }));
+const fixture = vi.hoisted(() => ({ courses: [], total: 0, lastPage: 1, courseManager: false }));
+vi.mock('../../lib/perfFlags.js', async (importOriginal) => {
+  const { default: flags } = await importOriginal();
+  return { default: { ...flags, get COURSE_MANAGER_V1() { return fixture.courseManager; } } };
+});
 vi.mock('../../supabase', () => ({ supabase: { auth: { getSession: vi.fn(async () => ({ data: { session: { access_token: 'synthetic-chronology' } } })) } } }));
 vi.mock('../../lib/subjectsApi', () => ({ fetchSubjectOptions: vi.fn(async () => []) }));
 vi.mock('../../lib/authedFetch', () => ({
@@ -24,14 +28,18 @@ const contract = (id, date, reason = null, extra = {}) => ({
 const order = () => wrapper.findAll('.course-row, .history-course-card').map((row) => Number(row.text().match(/測試老師(\d+)/)?.[1]));
 async function open(courses, role = 'director') {
   fixture.courses = courses;
-  wrapper = shallowMount(CourseManagement, { props: { branchId: 15, userRole: role }, global: { stubs: { PageHeader: false, SectionCard: false, CollapsibleGroup: false, StatusBadge: false, CoursePaymentReviewNotice: false } } });
+  wrapper = shallowMount(CourseManagement, {
+    attachTo: document.body,
+    props: { branchId: 15, userRole: role },
+    global: { stubs: { PageHeader: false, SectionCard: false, CollapsibleGroup: false, StatusBadge: false, CoursePaymentReviewNotice: false, CourseUsageReviewNotice: false } },
+  });
   await flushPromises();
 }
 const expandHistory = async () => {
   for (const button of wrapper.findAll('.history-section__toggle')) await button.trigger('click');
 };
 beforeEach(() => {
-  fixture.total = 0; fixture.lastPage = 1;
+  fixture.total = 0; fixture.lastPage = 1; fixture.courseManager = false;
   vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200,
     json: async () => ({ data: [], current_page: 1, last_page: 1, total: 0, by_class: {} }), text: async () => '{}' })));
 });
@@ -99,10 +107,33 @@ describe('#527: real CourseManagement newest-first contracts', () => {
     }), contract(812, '2026-03-01', 'settled')]);
     const pending = wrapper.get('.course-row');
     expect(pending.text()).toContain('尚未完成繳費');
-    await pending.get('button[aria-label="堂數待對帳"]').trigger('click');
+    expect(pending.get('[data-testid="course-usage-review"]').text()).toContain('核對上課與取消紀錄');
+    await pending.get('[data-testid="course-usage-review-ledger"]').trigger('click');
     expect(wrapper.vm.$.setupState.ledgerOpen).toBe(true);
     expect(wrapper.vm.$.setupState.ledgerInitialAction).toBeNull();
     expect(wrapper.emitted('navigate')).toBeUndefined();
+  });
+
+  it('opens and focuses the same course’s lesson records with the course manager off', async () => {
+    await open([contract(89, '2026-09-01', null, { usage_balance_status: 'review_required' })]);
+    const entry = wrapper.get('[data-testid="course-usage-review-sessions"]');
+    await entry.trigger('click');
+    await flushPromises();
+    const heading = wrapper.get('#course-usage-session-heading-89');
+    expect(heading.text()).toContain('上課日期');
+    expect(document.activeElement).toBe(heading.element);
+    await entry.trigger('click');
+    expect(wrapper.find('#course-usage-session-heading-89').exists()).toBe(true);
+  });
+
+  it('opens the same course directly on the lessons tab with the course manager on', async () => {
+    fixture.courseManager = true;
+    await open([contract(89, '2026-09-01', null, { usage_balance_status: 'review_required' })]);
+    await wrapper.get('[data-testid="course-usage-review-sessions"]').trigger('click');
+    expect(wrapper.vm.$.setupState.courseManagerOpen).toBe(true);
+    expect(wrapper.vm.$.setupState.courseManagerCourse.id).toBe(89);
+    expect(wrapper.vm.$.setupState.courseManagerTab).toBe('sessions');
+    expect(wrapper.vm.$.setupState.ledgerOpen).toBe(false);
   });
 
   it('retains truthful pagination and the existing historical accounting action', async () => {
@@ -161,9 +192,12 @@ describe('#527: real CourseManagement newest-first contracts', () => {
     const review = wrapper.get('[data-contract-id="90"]');
     expect(review.text()).toContain(ENDED_REVIEW_LABEL);
     expect(review.text()).toContain('請核對這門課的帳單期間與收款紀錄');
-    const detail = review.get('button.tag-usage-review--action');
-    expect(detail.text()).toContain('堂數待對帳');
-    expect(detail.text()).toContain('查看對帳明細');
+    expect(review.get('[data-testid="course-usage-review"]').text()).toContain('堂數待對帳');
+    await review.get('[data-testid="course-usage-review-sessions"]').trigger('click');
+    await flushPromises();
+    expect(document.activeElement).toBe(review.get('#course-usage-session-heading-90').element);
+    const detail = review.get('[data-testid="course-usage-review-ledger"]');
+    expect(detail.text()).toBe('查看學生帳務');
     await detail.trigger('click');
     expect(wrapper.vm.$.setupState.ledgerOpen).toBe(true);
     expect(wrapper.vm.$.setupState.ledgerStudentClassId).toBe(90);

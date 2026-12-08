@@ -203,6 +203,14 @@ describe('CourseManager polish', () => {
     w.unmount()
   })
 
+  it('routes the usage review action from billing to the lesson list', async () => {
+    const w = mountCm({ tab: 'billing', course: { ...baseCourse(), usage_balance_status: 'review_required' } })
+    const review = w.findAll('button').find((button) => button.text() === '查看上課紀錄')
+    await review.trigger('click')
+    expect(w.emitted('action').at(-1)).toEqual([{ name: 'review-usage-sessions' }])
+    w.unmount()
+  })
+
   it('sessions tab opens on the list (第N堂 + status), calendar is opt-in', async () => {
     const w = mountCm({ tab: 'sessions' })
     expect(w.find('[data-testid="course-manager-session-list"]').exists()).toBe(true)
