@@ -59,6 +59,27 @@ test.describe('installed App bottom navigation', () => {
       await expect(buttons).toHaveCount(5);
       await page.evaluate(async () => { await document.fonts.ready; });
       await expect(nav).toHaveCSS('position', 'fixed');
+      const header = page.locator('.main-topbar');
+      const headerIcons = header.locator('.topbar-icon-btn');
+      const music = header.getByRole('button', { name: '工作音樂', exact: true });
+      const account = header.locator('.account-menu-trigger');
+      await expect(headerIcons).toHaveCount(3);
+      await expect(headerIcons.locator('svg[aria-hidden="true"]')).toHaveCount(3);
+      await expect(music.locator('svg[aria-hidden="true"]')).toHaveCount(1);
+      await expect(account.locator('svg[aria-hidden="true"]')).toHaveCount(1);
+      const headerBounds = await header.locator('.topbar-icon-btn, .ambient-trigger, .account-menu-trigger')
+        .evaluateAll(elements => elements.map(button => {
+          const { left, right, height } = button.getBoundingClientRect();
+          const icon = button.querySelector('svg').getBoundingClientRect();
+          return { left, right, height, iconLeft: icon.left, iconRight: icon.right };
+        }));
+      for (const button of headerBounds) {
+        expect(button.left).toBeGreaterThanOrEqual(0);
+        expect(button.right).toBeLessThanOrEqual(width + 1);
+        expect(button.height).toBeGreaterThanOrEqual(44);
+        expect(button.iconLeft).toBeGreaterThanOrEqual(button.left);
+        expect(button.iconRight).toBeLessThanOrEqual(button.right);
+      }
       const bounds = await buttons.evaluateAll(elements => elements.map(element => {
         const { x, right, height } = element.getBoundingClientRect();
         return { x, right, height };
@@ -75,6 +96,15 @@ test.describe('installed App bottom navigation', () => {
       await page.keyboard.press('Escape');
       await expect(sheet).toBeHidden();
       await expect(more).toBeFocused();
+      await music.tap();
+      const player = page.getByRole('dialog', { name: '工作音樂播放器' });
+      const play = player.getByRole('button', { name: '播放工作音樂' });
+      await expect(play.locator('svg[aria-hidden="true"]')).toHaveCount(1);
+      expect(await play.evaluate(button => button.offsetHeight)).toBeGreaterThanOrEqual(44);
+      await music.tap();
+      await expect(player).toBeHidden();
+      await header.getByRole('button', { name: /^意見與建議/ }).tap();
+      await expect(page).toHaveURL(/app_page=bugs/);
     });
   }
 });

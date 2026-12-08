@@ -376,7 +376,7 @@
           :aria-label="dashboardReturnContext.label"
           @click="returnToDashboard"
         >
-          <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
+          <ArrowLeft :size="20" class="tw:shrink-0" aria-hidden="true" />
           {{ dashboardReturnContext.label }}
         </button>
         <div class="main-topbar-spacer"></div>
@@ -392,7 +392,7 @@
             :aria-current="active === item.page ? 'page' : undefined"
             @click="setActivePage(item.page)"
           >
-            <span class="material-symbols-outlined" aria-hidden="true">{{ item.icon }}</span>
+            <component :is="topbarIcons[item.page]" :size="22" aria-hidden="true" />
             <span
               v-if="getItemBadgeCount(item) > 0"
               :class="['topbar-icon-badge', { 'topbar-icon-badge-urgent': isItemBadgeUrgent(item) }]"
@@ -420,7 +420,7 @@
               <div class="account-name">{{ userProfile?.username || session?.user?.name || 'User' }}</div>
               <div class="account-role">{{ roleLabel }}</div>
             </div>
-            <span class="material-symbols-outlined account-menu-chevron" aria-hidden="true">expand_more</span>
+            <ChevronDown :size="18" class="account-menu-chevron tw:shrink-0" aria-hidden="true" />
           </summary>
           <div class="account-menu-panel">
             <div class="account-menu-textsize" data-guide="app-text-size"><span>字級</span><TextSizeToggle /></div>
@@ -872,7 +872,7 @@
 
 <script setup>
 import { getActiveSpan, getRootSpan } from '@sentry/vue';
-import { CalendarDays, ClipboardCheck, ClipboardList, Grip, LayoutDashboard, MessagesSquare, Users } from 'lucide-vue-next';
+import { ArrowLeft, CalendarDays, ChevronDown, ClipboardCheck, ClipboardList, Grip, Inbox, LayoutDashboard, MessageSquareText, MessagesSquare, Users } from 'lucide-vue-next';
 import { computed, nextTick, ref, watch, onMounted, onBeforeUnmount } from 'vue';
 import { isDirectorRole } from './lib/roleCapabilities.js';
 import TextSizeToggle from './components/TextSizeToggle.vue';
@@ -1500,6 +1500,11 @@ const mobileTabIcons = {
   forum: MessagesSquare,
   groups: Users,
   space_dashboard: LayoutDashboard,
+};
+const topbarIcons = {
+  notifications: Inbox,
+  chat: MessagesSquare,
+  bugs: MessageSquareText,
 };
 const showMoreMenu = ref(false);
 const mobileMoreSearchQuery = ref('');
@@ -3946,10 +3951,6 @@ function formatBuildTime(rawIso) {
   cursor: pointer;
 }
 
-.topbar-icon-btn .material-symbols-outlined {
-  font-size: 22px;
-}
-
 .topbar-icon-btn:hover,
 .topbar-icon-btn.active {
   background: var(--ds-primary-wash);
@@ -4088,7 +4089,6 @@ function formatBuildTime(rawIso) {
 
 .account-menu-chevron {
   color: var(--ds-ink-mute);
-  font-size: 18px;
   transition: transform 0.2s ease;
 }
 

@@ -3,12 +3,13 @@
     <button
       type="button"
       class="ambient-trigger"
+      aria-label="工作音樂"
       :aria-expanded="panelOpen ? 'true' : 'false'"
       aria-controls="ambient-music-panel"
       title="工作音樂"
       @click="panelOpen = !panelOpen"
     >
-      <span class="material-symbols-outlined" aria-hidden="true">{{ isPlaying ? 'volume_up' : 'music_note' }}</span>
+      <component :is="isPlaying ? Volume2 : Music2" :size="19" aria-hidden="true" />
       <span class="ambient-trigger-label">工作音樂</span>
       <span v-if="isPlaying" class="ambient-live-dot" aria-hidden="true"></span>
     </button>
@@ -25,7 +26,7 @@
           :aria-label="isPlaying ? '暫停工作音樂' : '播放工作音樂'"
           @click="togglePlayback"
         >
-          <span class="material-symbols-outlined" aria-hidden="true">{{ isPlaying ? 'pause' : 'play_arrow' }}</span>
+          <component :is="isPlaying ? Pause : Play" :size="24" aria-hidden="true" />
         </button>
       </div>
 
@@ -80,6 +81,7 @@
 
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { Music2, Pause, Play, Volume2 } from 'lucide-vue-next';
 
 const STORAGE_KEY = 'alltrue_ambient_music_preferences';
 const DEFAULT_VOLUME = 0.25;
@@ -237,7 +239,7 @@ function onAudioError() {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  min-height: 42px;
+  min-height: 44px;
   padding: 7px 11px;
   border: 1px solid var(--border, var(--ds-canvas-soft));
   border-radius: 999px;
@@ -253,10 +255,6 @@ function onAudioError() {
 .ambient-player.open .ambient-trigger {
   border-color: rgba(14, 165, 233, 0.45);
   color: var(--ds-ink);
-}
-
-.ambient-trigger .material-symbols-outlined {
-  font-size: 19px;
 }
 
 .ambient-live-dot {
@@ -303,18 +301,14 @@ function onAudioError() {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 42px;
-  height: 42px;
+  width: 44px;
+  height: 44px;
   border: 0;
   border-radius: 14px;
   background: linear-gradient(135deg, var(--ds-ink-mute), var(--ds-success));
   color: var(--ds-canvas);
   cursor: pointer;
   box-shadow: 0 8px 18px rgba(14, 165, 233, 0.22);
-}
-
-.ambient-icon-btn .material-symbols-outlined {
-  font-size: 24px;
 }
 
 .ambient-tracks {
@@ -406,7 +400,7 @@ function onAudioError() {
 
 @media (max-width: 640px) {
   .ambient-trigger {
-    min-width: 42px;
+    min-width: 44px;
     padding: 7px 10px;
   }
 

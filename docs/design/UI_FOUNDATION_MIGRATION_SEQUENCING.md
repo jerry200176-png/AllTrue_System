@@ -23,7 +23,7 @@ Leaving `scripts/ui-legacy-pages.json` only means the page no longer imports `At
 |---|---|---|
 | Template foundation (shadcn-vue on `--ds-*`) | done, #4951 | |
 | Shared page parts (`components/ui/page`) | done, #5265 | add parts only on first need |
-| 全站介面（`App.vue`） | 載入較久時在頁首顯示提示，完成後收起。操作結果在手機導覽上方顯示，可直接關閉。已移除最後一個 `At*` 元件 | 依 PAGE_TEMPLATE §8 驗收全站導覽 |
+| 全站介面（`App.vue`） | 載入較久時在頁首顯示提示，完成後收起。操作結果在手機導覽上方顯示，可直接關閉。已移除最後一個 `At*` 元件。主畫面模式的頁首捷徑與底部導覽使用 Lucide 圖示，字型載入失敗時可繼續點按。 | 依 PAGE_TEMPLATE §8 驗收全站導覽 |
 | 今日工作台 (`DirectorDashboard.vue`) | 版型參考頁。「今天」與「完整營運」採共用分頁，支援手機大字級點按與鍵盤切換，首屏顯示今天的待辦。待辦列已顯示的未讀通知和待審評量數，在今日摘要省略重複顯示 | 正式發佈後用主任身分唯讀驗證 |
 | 課程查找 (`CourseManagement.vue`) | 主要版型已完成（#5295）。學生帳務會標出已併入同一期共用月結帳單的課程，並指向收款應使用的課程列。課程設定的分區標題、欄位與說明跟隨字級，手機控制至少 44px。 | 課程設定待正式版驗收。 |
 | 學生管理 (`StudentsList.vue`) | slices 1-10 merged: list, course cards, history section, student and course dialogs, renewal and promotion dialogs; slice 11 (cleanup: scoped CSS removed, last `At*` import removed, page left `ui-legacy-pages.json`) merged in #5831 | 整間分校及單一學生的月結續報在手機直向換行，取消及續報按鈕至少 44px；其他 child modals (`course-management/*`, `UniversalClassScheduler`) belong to 課程查找 and 帳務中心; next page: 帳務中心 |
