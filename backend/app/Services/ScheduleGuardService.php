@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\ClassSession;
 use App\Models\LearningRecord;
+use App\Models\SecurityAuditEvent;
 use App\Models\StudentClass;
 use App\Models\StudentSignIn;
 use App\Support\ClassTypeCapacity;
@@ -1224,6 +1225,7 @@ class ScheduleGuardService
             static fn ($r) => (int) ($r->student_course_id ?? 0),
             $filteredScheduledRows
         ));
+        $filteredScheduledRows = $this->withoutDeletedCourseSchedules($filteredScheduledRows, $recurringCourseMeta);
         $scheduleTeachers = $this->scheduleTeachers($filteredScheduledRows, $recurringCourseMeta, $teacherId);
         $filteredScheduledRows = array_values(array_filter(
             $filteredScheduledRows,
@@ -2295,6 +2297,7 @@ class ScheduleGuardService
         // 不可再計入老師佔用（否則代課挑選會出現假衝堂／假已滿）。
         $scheduledRows = app(StaleScheduleExceptionFilter::class)
             ->rejectStale($scheduledRows, $date, $lock);
+        $scheduledRows = $this->withoutDeletedCourseSchedules($scheduledRows, $courseMeta);
 
         $sessionTeachers = SubstituteScheduleService::teachersForOccurrences(array_map(fn ($row) => [
             'course_id' => (int) $row->StudentClassID, 'date' => $date,
@@ -2512,6 +2515,41 @@ class ScheduleGuardService
     }
 
     /**
+     * @param array<int, object> $rows
+     * @param array<int, object> $courseMeta
+     * @return array<int, object>
+     */
+    private function withoutDeletedCourseSchedules(array $rows, array $courseMeta): array
+    {
+        $refs = [];
+        foreach ($rows as $row) {
+            $courseId = (int) ($row->student_course_id ?? 0);
+            if ($courseId > 0 && !isset($courseMeta[$courseId]) && !isset($refs[$courseId])) {
+                $refs[$courseId] = SecurityAuditEvent::ref('student_class', $courseId);
+            }
+        }
+        if ($refs === []) {
+            return $rows;
+        }
+
+        // A missing course alone is ambiguous. Contract deletion writes the
+        // audit row in the same transaction, so require that evidence to free the slot.
+        $deletedRefs = DB::table('security_audit_events')
+            ->where('event_type', 'student_class.deleted')
+            ->where('outcome', 'success')
+            ->whereIn('subject_ref', array_values($refs))
+            ->pluck('subject_ref')
+            ->flip()
+            ->all();
+
+        return array_values(array_filter($rows, static function ($row) use ($refs, $deletedRefs): bool {
+            $ref = $refs[(int) ($row->student_course_id ?? 0)] ?? null;
+
+            return $ref === null || !isset($deletedRefs[$ref]);
+        }));
+    }
+
+    /**
      * H1 / #4245: a schedules row already filtered by teacher_id still occupies the queried
      * teacher only when occurrence provenance says so.
      *
@@ -2527,9 +2565,7 @@ class ScheduleGuardService
     private function scheduleRowOccupiesQueriedTeacher(object $row, int $queriedTeacherId, ?object $courseMeta, int $effectiveTeacherId, bool $includeSubstitutedForRoom = false): bool
     {
         if ($courseMeta === null) {
-            // A standalone schedule can reserve a slot. A projection of a
-            // deleted course cannot, even if it survived contract deletion.
-            return (int) ($row->student_course_id ?? 0) <= 0;
+            return true;
         }
         $contractTeacherId = (int) ($courseMeta->TeacherID ?? 0);
         $type = strtolower(trim((string) ($row->type ?? '')));
