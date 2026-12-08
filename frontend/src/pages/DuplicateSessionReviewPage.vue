@@ -140,6 +140,7 @@
                           :value="side.student_class_id"
                           :checked="g._localKeeper === side.student_class_id"
                           @change="setDecision(g, side.student_class_id)"
+                          :disabled="side.is_shell"
                           class="dsr-radio"
                         />
                         <span class="dsr-side-primary">{{ sidePrimary(g, side) }}</span>
@@ -151,6 +152,13 @@
                         title="此側掛有評量記錄"
                         aria-label="此側掛有評量記錄"
                       >📝</span>
+                      <AtBadge
+                        v-if="side.is_shell"
+                        tone="warning"
+                        label="空殼合約"
+                        title="這份合約沒有買堂數，只能取消這一側、保留另一份有買堂數的課程。"
+                        data-testid="dsr-shell-badge"
+                      />
                     </div>
                     <div v-if="sideTechId(side)" class="dsr-side-tech" aria-hidden="true">{{ sideTechId(side) }}</div>
                     <div class="dsr-side-body">
@@ -349,6 +357,7 @@
                     :value="side.student_class_id"
                     :checked="g._localKeeper === side.student_class_id"
                     @change="setDecision(g, side.student_class_id)"
+                    :disabled="side.is_shell"
                     class="dsr-radio"
                   />
                   <span class="dsr-side-primary">{{ sidePrimary(g, side) }}</span>
@@ -359,6 +368,13 @@
                   class="dsr-lr-badge"
                   title="此側掛有評量記錄"
                 >📝</span>
+                <AtBadge
+                  v-if="side.is_shell"
+                  tone="warning"
+                  label="空殼合約"
+                  title="這份合約沒有買堂數，只能取消這一側、保留另一份有買堂數的課程。"
+                  data-testid="dsr-shell-badge"
+                />
               </div>
               <div v-if="sideTechId(side)" class="dsr-side-tech" aria-hidden="true">{{ sideTechId(side) }}</div>
               <div class="dsr-mcard-side-body">

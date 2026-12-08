@@ -73,6 +73,88 @@ class AdminDuplicateSessionControllerTest extends TestCase
         $this->assertSame('2026/06/10 17:00 有 2 門課重疊', $card['people'][0]['why']);
     }
 
+    public function test_patch_ghost_pair_rejects_keeping_the_shell_side(): void
+    {
+        $campus = Campus::factory()->create();
+        $token = $this->directorToken($campus->id);
+        [$groupId, , $shellSc, $realCs, $shellCs] = $this->seedGhostPair(91301, $campus->id);
+
+        $page = $this->withToken($token)->getJson('/api/v1/admin/duplicate-sessions/p2-review')->assertOk()->json('data.groups.0');
+        $this->assertTrue($page['is_ghost_pair']);
+        $this->assertTrue(collect($page['sides'])->firstWhere('student_class_id', $shellSc)['is_shell']);
+
+        $this->withToken($token)->patchJson("/api/v1/admin/duplicate-sessions/p2-review/{$groupId}", [
+            'keep_student_class_id' => $shellSc,
+        ])->assertStatus(422);
+
+        $this->assertSame('attended', DB::table('ClassSession')->where('id', $realCs)->value('Status'));
+        $this->assertSame('attended', DB::table('ClassSession')->where('id', $shellCs)->value('Status'));
+        $this->assertSame(0, (int) DB::table('StudentClass')->where('ID', $shellSc)->value('Stop'));
+    }
+
+    public function test_patch_ghost_pair_rejects_when_only_the_shell_side_has_a_learning_record(): void
+    {
+        $campus = Campus::factory()->create();
+        $token = $this->directorToken($campus->id);
+        [$groupId, $realSc, $shellSc, , $shellCs] = $this->seedGhostPair(91302, $campus->id);
+        DB::table('LearningRecord')->insert([
+            'StudentClassID' => $shellSc, 'ClassSessionID' => $shellCs, 'TeacherID' => 1,
+            'Content' => '', 'Subject' => 'Test', 'SessionDate' => '2026-06-10',
+            'StartTime' => '17:00:00', 'EndTime' => '18:00:00', 'Status' => 'pending',
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+
+        $res = $this->withToken($token)->patchJson("/api/v1/admin/duplicate-sessions/p2-review/{$groupId}", [
+            'keep_student_class_id' => $realSc,
+        ])->assertStatus(422);
+        $this->assertStringContainsString('先把評量移到', (string) $res->json('message'));
+
+        $this->assertSame('attended', DB::table('ClassSession')->where('id', $shellCs)->value('Status'));
+        $this->assertSame(1, DB::table('LearningRecord')->where('ClassSessionID', $shellCs)->whereNull('VoidedAt')->count());
+    }
+
+    public function test_patch_ghost_pair_keeping_real_side_cancels_and_stops_the_shell_only(): void
+    {
+        $campus = Campus::factory()->create();
+        $token = $this->directorToken($campus->id);
+        [$groupId, $realSc, $shellSc, $realCs, $shellCs] = $this->seedGhostPair(91303, $campus->id);
+        foreach ([[$realSc, $realCs], [$shellSc, $shellCs]] as [$sc, $cs]) {
+            DB::table('session_deduction_ledger')->insert([
+                'student_class_id' => $sc, 'class_session_id' => $cs, 'event_type' => 'deduct',
+                'source' => 'attendance', 'note' => 'ghost-pair test', 'created_at' => now(), 'updated_at' => now(),
+            ]);
+        }
+
+        $this->withToken($token)->patchJson("/api/v1/admin/duplicate-sessions/p2-review/{$groupId}", [
+            'keep_student_class_id' => $realSc,
+        ])->assertOk()
+            ->assertJsonPath('data.cancelled_count', 1)
+            ->assertJsonPath('data.reversed_count', 1)
+            ->assertJsonPath('data.stopped_shell_student_class_id', $shellSc);
+
+        $this->assertSame('cancelled', DB::table('ClassSession')->where('id', $shellCs)->value('Status'));
+        $this->assertSame(1, (int) DB::table('StudentClass')->where('ID', $shellSc)->value('Stop'));
+        $this->assertSame('attended', DB::table('ClassSession')->where('id', $realCs)->value('Status'));
+        $this->assertSame(0, (int) DB::table('StudentClass')->where('ID', $realSc)->value('Stop'));
+        $this->assertSame(0, DB::table('session_deduction_ledger')
+            ->where('student_class_id', $realSc)->where('event_type', 'reverse')->count());
+        $this->assertSame(1, (int) DB::table('StudentClass')->where('ID', $realSc)->value('UsedSessions'));
+    }
+
+    /** @return array{string,int,int,int,int} [groupId, realSc, shellSc, realCs, shellCs] */
+    private function seedGhostPair(int $studentId, int $campusId): array
+    {
+        $teacherId = $this->ensureTeacher();
+        $subjectId = $this->ensureSubject();
+        $realSc = $this->createCourse($studentId, $campusId, $teacherId, $subjectId, 8);
+        $shellSc = $this->createCourse($studentId, $campusId, $teacherId, $subjectId, 0);
+        $realCs = $this->createSession($realSc, 'attended');
+        $shellCs = $this->createSession($shellSc, 'attended');
+        $groupId = rtrim(strtr(base64_encode($studentId . ':2026-06-10:17:00'), '+/', '-_'), '=');
+
+        return [$groupId, $realSc, $shellSc, $realCs, $shellCs];
+    }
+
     public function test_p2_review_labels_only_multi_subject_shared_package_pairs(): void
     {
         $campus = Campus::factory()->create();

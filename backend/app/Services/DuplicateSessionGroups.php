@@ -95,6 +95,36 @@ class DuplicateSessionGroups
         return array_values($groups);
     }
 
+    /**
+     * Ghost pair (#1130 p1): exactly two contracts, one a SessionCount=0 shell beside a real one.
+     * Returns the shell's StudentClass id, or null when the group is not a ghost pair.
+     *
+     * @param  array<int, list<\stdClass>>  $rowsBySc  StudentClassID => rows carrying SessionCount
+     */
+    public static function ghostShellId(array $rowsBySc): ?int
+    {
+        if (count($rowsBySc) !== 2) {
+            return null;
+        }
+        $counts = array_map(fn ($rows) => (int) $rows[0]->SessionCount, $rowsBySc);
+        $shell = array_search(0, $counts, true);
+        if ($shell === false || max($counts) <= 0) {
+            return null;
+        }
+
+        return (int) $shell;
+    }
+
+    /** A shell is stopped only when no other live session (beyond the ones being cancelled) remains on it. */
+    public static function shellHasOtherLiveSessions(int $studentClassId, array $cancelledSessionIds): bool
+    {
+        return DB::table('ClassSession')
+            ->where('StudentClassID', $studentClassId)
+            ->whereRaw("LOWER(Status) NOT IN ('cancelled','voided')")
+            ->whereNotIn('id', $cancelledSessionIds)
+            ->exists();
+    }
+
     /** @param list<int> $campusIds */
     private function eligibleRows(array $campusIds): \Illuminate\Database\Query\Builder
     {

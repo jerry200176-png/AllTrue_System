@@ -18,9 +18,13 @@ class BusinessDigestService
     /** @var array<string,list<int>> */
     private array $canonicallyExhaustedCourseIdsByCampus = [];
 
+    /** @var array<string,list<array{student_id:int,student_name:string,date:string,hm:string,rows:list<\stdClass>}>> */
+    private array $duplicateGroupsByCampus = [];
+
     /** @return array<string,mixed> */
     public function metrics(?int $campusId = null): array
     {
+        $this->duplicateGroupsByCampus = []; // fresh per call; reused by count + chips below
         $remainingDivergence = $this->remainingDivergence($campusId);
         $stranded = $this->strandedSummary($campusId);
         $retention = $this->retentionDecomposition($campusId);
@@ -616,10 +620,18 @@ class BusinessDigestService
         return count($this->duplicateGroups($campusId));
     }
 
-    /** @return list<array{student_id:int,student_name:string,date:string,hm:string,rows:list<\stdClass>}> */
+    /**
+     * Count and chips share one grouped query per service call (cached per campus like
+     * canonicallyExhaustedCourseIds).
+     *
+     * @return list<array{student_id:int,student_name:string,date:string,hm:string,rows:list<\stdClass>}>
+     */
     private function duplicateGroups(?int $campusId): array
     {
-        return app(DuplicateSessionGroups::class)->groups(($campusId !== null && $campusId > 0) ? [$campusId] : []);
+        $key = ($campusId !== null && $campusId > 0) ? (string) $campusId : 'all';
+
+        return $this->duplicateGroupsByCampus[$key]
+            ??= app(DuplicateSessionGroups::class)->groups($key === 'all' ? [] : [(int) $campusId]);
     }
 
     /** Future/today scheduled rows on the same student+date+start across 2+ StudentClass. */

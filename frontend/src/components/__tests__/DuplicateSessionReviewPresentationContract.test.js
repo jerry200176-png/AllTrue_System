@@ -36,4 +36,11 @@ describe('DuplicateSessionReviewPage presentation contract', () => {
     expect(page).toContain('可能是刻意安排');
     expect(page).toContain('v-for="g in filteredGroups"');
   });
+
+  it('marks the ghost-pair shell side and never lets the director keep it (in-app 657)', () => {
+    expect(page.match(/v-if="side\.is_shell"/g)).toHaveLength(2); // badge, desktop + mobile
+    expect(page).toContain('label="空殼合約"');
+    expect(page.match(/:disabled="side\.is_shell"/g)).toHaveLength(2); // both keeper radios
+    expect(page.match(/@change="setDecision\(g, side\.student_class_id\)"/g)).toHaveLength(2);
+  });
 });

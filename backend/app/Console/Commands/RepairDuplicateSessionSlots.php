@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use Illuminate\Console\Command;
+use App\Services\DuplicateSessionGroups;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -194,18 +195,13 @@ class RepairDuplicateSessionSlots extends Command
                 continue;
             }
 
-            $sides = [];
-            foreach ($bySc as $scId => $rows) {
-                $sides[] = ['sc_id' => $scId, 'session_count' => (int) $rows[0]->SessionCount, 'rows' => $rows];
-            }
-            [$a, $b] = $sides;
-            if ($a['session_count'] === 0 && $b['session_count'] > 0) {
-                [$ghost, $keep] = [$a, $b];
-            } elseif ($b['session_count'] === 0 && $a['session_count'] > 0) {
-                [$ghost, $keep] = [$b, $a];
-            } else {
+            $shellId = DuplicateSessionGroups::ghostShellId($bySc);
+            if ($shellId === null) {
                 continue; // not a ghost pair → P2 review scope
             }
+            $keepId = (int) array_key_first(array_diff_key($bySc, [$shellId => true]));
+            $ghost = ['sc_id' => $shellId, 'rows' => $bySc[$shellId]];
+            $keep = ['sc_id' => $keepId, 'rows' => $bySc[$keepId]];
 
             $ghostIds = array_map(fn ($r) => (int) $r->id, $ghost['rows']);
             $keepIds = array_map(fn ($r) => (int) $r->id, $keep['rows']);
@@ -231,13 +227,8 @@ class RepairDuplicateSessionSlots extends Command
         }
 
         foreach ($ghostCancels as $scId => $cancelledIds) {
-            $remaining = DB::table('ClassSession')
-                ->where('StudentClassID', $scId)
-                ->whereRaw("LOWER(Status) NOT IN ('cancelled','voided')")
-                ->whereNotIn('id', $cancelledIds)
-                ->count();
-            if ($remaining > 0) {
-                $this->warn(sprintf('SKIP Stop=1 for ghost SC%d — %d other non-cancelled session(s) remain', $scId, $remaining));
+            if (DuplicateSessionGroups::shellHasOtherLiveSessions($scId, $cancelledIds)) {
+                $this->warn(sprintf('SKIP Stop=1 for ghost SC%d — other non-cancelled session(s) remain', $scId));
                 continue;
             }
             $plan[] = [

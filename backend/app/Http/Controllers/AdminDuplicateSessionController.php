@@ -80,11 +80,13 @@ class AdminDuplicateSessionController extends Controller
                 array_map(fn ($r) => (int) $r->id, $g['rows'])
             );
 
+            $shellScId = DuplicateSessionGroups::ghostShellId($bySc);
             $sides = [];
             foreach ($bySc as $scId => $rows) {
                 $sessionIds = array_map(fn ($r) => (int) $r->id, $rows);
                 $sides[] = [
                     'student_class_id' => $scId,
+                    'is_shell' => $scId === $shellScId,
                     'teacher_name' => (string) ($rows[0]->teacher_name ?? ''),
                     'subject_name' => (string) ($rows[0]->subject_name ?? ''),
                     'session_count' => (int) $rows[0]->SessionCount,
@@ -119,6 +121,7 @@ class AdminDuplicateSessionController extends Controller
                 'start_time' => $g['hm'],
                 'sides' => $sides,
                 'is_shared_package' => $isSharedMultiSubject,
+                'is_ghost_pair' => $shellScId !== null,
                 'resolved_keeper_sc_id' => null,
             ];
         }
@@ -159,7 +162,7 @@ class AdminDuplicateSessionController extends Controller
             ->whereRaw('SUBSTRING(cs.StartTime,1,5) = ?', [$time])
             ->where(DuplicateSessionGroups::eligibility())
             ->when(!empty($campusIds), fn ($q) => $q->whereIn('s.CampusID', $campusIds))
-            ->select('cs.id', 'cs.StudentClassID', 'cs.Status', 'cs.Note')
+            ->select('cs.id', 'cs.StudentClassID', 'cs.Status', 'cs.Note', 'sc.SessionCount')
             ->get();
 
         if ($rows->isEmpty()) {
@@ -175,6 +178,24 @@ class AdminDuplicateSessionController extends Controller
             return response()->json(['message' => '保留側必須有仍有效的已上課堂次'], 422);
         }
 
+        // Ghost pair (in-app 657): same safeguards as the p1-ghost console repair.
+        $rowsBySc = [];
+        foreach ($rows as $row) {
+            $rowsBySc[(int) $row->StudentClassID][] = $row;
+        }
+        $shellScId = DuplicateSessionGroups::ghostShellId($rowsBySc);
+        if ($shellScId !== null) {
+            if ($keepScId === $shellScId) {
+                return response()->json(['message' => '這組有一側是空殼合約（沒有買堂數），請保留有買堂數的課程'], 422);
+            }
+            $shellSessionIds = array_map(fn ($r) => (int) $r->id, $rowsBySc[$shellScId]);
+            $keepSessionIds = array_map(fn ($r) => (int) $r->id, $rowsBySc[$keepScId]);
+            $liveLr = $this->liveLearningRecordSessionIds(array_merge($shellSessionIds, $keepSessionIds));
+            if (array_intersect($shellSessionIds, $liveLr) !== [] && array_intersect($keepSessionIds, $liveLr) === []) {
+                return response()->json(['message' => '評量記在空殼合約的那一堂，請先把評量移到要保留的課程，再處理這組重疊'], 422);
+            }
+        }
+
         $cancelledCount = 0;
         $alreadyCancelledCount = 0;
         $keptSessionIds = [];
@@ -182,6 +203,7 @@ class AdminDuplicateSessionController extends Controller
         $voidedLearningRecordCount = 0;
         $voidedSignInCount = 0;
         $affectedStudentClassIds = [];
+        $stoppedShellScId = null;
         $actorId = $request->attributes->get('auth_user')?->id;
         $reason = trim((string) $request->input('reason', '')) ?: '跨合約重複課程審核';
 
@@ -196,7 +218,9 @@ class AdminDuplicateSessionController extends Controller
             &$reversedCount,
             &$voidedLearningRecordCount,
             &$voidedSignInCount,
-            &$affectedStudentClassIds
+            &$affectedStudentClassIds,
+            $shellScId,
+            &$stoppedShellScId
         ) {
             foreach ($rows as $row) {
                 if ((int) $row->StudentClassID === $keepScId) {
@@ -261,6 +285,11 @@ class AdminDuplicateSessionController extends Controller
             foreach (array_keys($affectedStudentClassIds) as $studentClassId) {
                 SessionDeductionService::recomputeCounters((int) $studentClassId);
             }
+
+            if ($shellScId !== null && !DuplicateSessionGroups::shellHasOtherLiveSessions($shellScId, [])) {
+                DB::table('StudentClass')->where('ID', $shellScId)->update(['Stop' => 1]);
+                $stoppedShellScId = $shellScId;
+            }
         });
 
         $decision = [
@@ -301,6 +330,7 @@ class AdminDuplicateSessionController extends Controller
                 'reversed_count' => $reversedCount,
                 'voided_learning_record_count' => $voidedLearningRecordCount,
                 'voided_sign_in_count' => $voidedSignInCount,
+                'stopped_shell_student_class_id' => $stoppedShellScId,
             ],
         ]);
     }
