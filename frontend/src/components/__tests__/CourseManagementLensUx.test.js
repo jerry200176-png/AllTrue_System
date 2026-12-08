@@ -27,7 +27,7 @@ describe('CourseManagement lens UX', () => {
     const activeSection = source.slice(0, source.indexOf('v-else class="history-section'));
     expect(activeSection).toContain('@click.stop="openLedgerForCourse(c)"');
     expect(activeSection).toContain('tag-usage-review--action');
-    expect(activeSection).toContain('點擊查看對帳明細');
+    expect(activeSection).toContain('查看對帳明細');
   });
 
   it('uses the shared warning helper for active and history cards', () => {
@@ -47,7 +47,7 @@ describe('CourseManagement lens UX', () => {
       },
     };
     expect(usageBalanceWarningTitle(monthly)).not.toContain('原始記錄為剩');
-    expect(usageBalanceWarningTitle(monthly)).toContain('已用堂數或扣堂紀錄不一致');
+    expect(usageBalanceWarningTitle(monthly)).toContain('出席與扣堂紀錄還需核對');
     expect(usageBalanceWarningTitle({ usage_balance_diagnostic: {
       ...monthly.usage_balance_diagnostic,
       cancelled_usage_artifacts: 1,
