@@ -120,6 +120,8 @@ last_reviewed: 2026-10-15
 
 **以「待核對」結案、從沒開始的月結合約同樣不算欠款（in-app #599，Founder 2026-11-26 回覆「A」）**：月結（`ScheduleMode='date'`）、`closed_reason='settled_pending'` 且沒有有效帳單、沒有待確認或已確認的收款回報、堂次只有取消、也沒有其他上課紀錄的合約，不列入待收，也不列入「已結清 → 待核對」。原因：名單顯示合約金額為待收，但「登記收款」依該期可計費堂次算出 0 元而拒收，主任照名單登記必然被擋。只要有一張有效帳單、一筆收款回報或一堂非取消的堂次，就維持原規則。堂數制的結案合約不適用（登記收款仍可收），維持原規則。同一個判斷：`StudentClass::unstartedPauseIds`。已知落差：家長端課程卡與課程管理列表仍依 resolver 顯示未繳，未納入本規則（#5640）。
 
+**已結束的堂數制合約只收已上堂數（in-app #654／#6071，Founder 2026-12-09 回覆「我選推薦」）**：`Stop=1`、堂數制（`ScheduleMode` 不是 `date`）、非共用方案、沒有任何有效帳單、未標已繳的合約，應收＝`Charge × 已上堂數 ÷ SessionCount`（已上堂數＝`SessionDeductionService::batchObservedUsedSessions`，請假不算；不超過 `Charge`）。一堂都沒上＝解析結果 `free`，不列入未收、不出繳費單、家長端不顯示，不需要手動「改成不收」。規則只在 `BillingPayableResolver::courseStatus`，確認不收金額、繳費單、家長繳費紀錄都讀同一個結果。
+
 ## 回歸時請測
 
 - 堂數制：已繳但剩 1～2 堂（或 0 堂）仍應出現。

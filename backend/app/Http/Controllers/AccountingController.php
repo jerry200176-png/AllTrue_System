@@ -299,11 +299,10 @@ class AccountingController extends Controller
         if ($invoices->isEmpty()) {
             // in-app #635: an unbilled monthly contract owes what 待收 shows (the resolver's amount: held lessons once the
             // month is over), so the write-off records that figure and not the planned Charge.
-            if ((string) $course->ScheduleMode === 'date') {
-                $status ??= app(BillingPayableResolver::class)->courseStatusesByStudentClassIds([(int) $course->ID], [$course])[(int) $course->ID] ?? [];
-                if (($status['status'] ?? null) === 'unbilled') {
-                    return (int) $status['outstanding'];
-                }
+            // #6071: the same holds for an ended count contract (lessons taught; nothing taught = nothing to write off).
+            $status ??= app(BillingPayableResolver::class)->courseStatusesByStudentClassIds([(int) $course->ID], [$course])[(int) $course->ID] ?? [];
+            if (in_array($status['status'] ?? null, ['unbilled', 'free'], true)) {
+                return (int) $status['outstanding'];
             }
 
             return (int) ($course->Charge ?? 0);

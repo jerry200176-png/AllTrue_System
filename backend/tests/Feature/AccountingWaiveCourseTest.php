@@ -211,6 +211,32 @@ class AccountingWaiveCourseTest extends TestCase
             'enable' => 1, 'MDT' => now(), 'Notify_Token' => '']);
     }
 
+    /** Founder 2026-12-09 (in-app #654, #6071): an ended count contract owes the lessons taught; none taught = nothing owed. */
+    public function test_ended_count_contract_owes_only_the_lessons_taught(): void
+    {
+        $token = $this->createToken([1]);
+        $headers = ['Authorization' => "Bearer {$token}"];
+        $ended = ['Charge' => 14400, 'Rate' => 1800, 'Stop' => 1, 'closed_reason' => 'settled_pending'];
+        $none = $this->createStudentClass($this->createStudent()->id, $ended);
+        DB::table('ClassSession')->insert(['StudentClassID' => $none->ID, 'SessionDate' => '2026-04-08', 'StartTime' => '18:00',
+            'EndTime' => '19:00', 'Status' => 'leave']);
+        $two = $this->createStudentClass($this->createStudent()->id, $ended);
+        foreach (['2026-04-08', '2026-04-15'] as $date) {
+            DB::table('ClassSession')->insert(['StudentClassID' => $two->ID, 'SessionDate' => $date, 'StartTime' => '18:00',
+                'EndTime' => '19:00', 'Status' => 'attended']);
+        }
+
+        $verdicts = app(\App\Services\BillingPayableResolver::class)->courseStatusesByStudentClassIds([$none->ID, $two->ID]);
+        $this->assertSame(['free', 0], [$verdicts[$none->ID]['status'], $verdicts[$none->ID]['outstanding']]);
+        $this->assertSame(['unbilled', 3600], [$verdicts[$two->ID]['status'], $verdicts[$two->ID]['outstanding']]);
+
+        $listed = collect($this->getJson('/api/v1/accounting/settled-courses', $headers)->assertOk()->json('data'))->pluck('outstanding_amount', 'student_class_id');
+        $this->assertFalse($listed->has($none->ID));
+        $this->assertSame(3600, (int) $listed[$two->ID]);
+        $this->postJson("/api/v1/accounting/courses/{$two->ID}/waive", ['reason' => '不收了', 'expected_amount' => 3600], $headers)
+            ->assertOk()->assertJsonPath('outstanding_amount', 3600);
+    }
+
     private function createStudentClass(int $studentId, array $overrides = []): StudentClass
     {
         return StudentClass::create(array_merge([

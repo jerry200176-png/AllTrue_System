@@ -192,6 +192,11 @@ class BillingPayableResolver
         // #5061 (Sentry PHP-LARAVEL-3R/40): courseStatus() resolves each monthly bill from its period lessons; read them
         // once for the batch, as byStudentClassIds() does. Same rows, filtered in memory.
         $this->invoiceAmounts->preloadSessions($ids->filter(fn (int $id) => (string) ($courseMap[$id]->ScheduleMode ?? '') === 'date')->values()->all());
+        // Founder 2026-12-09 (in-app #654, #6071): an ended count contract with no bill owes the lessons taught, not the plan.
+        $endedCount = $ids->filter(fn (int $id) => isset($courseMap[$id]) && (int) $courseMap[$id]->Stop === 1
+            && (string) $courseMap[$id]->ScheduleMode !== 'date' && (int) $courseMap[$id]->PackageID <= 0
+            && (int) $courseMap[$id]->SessionCount > 0 && !$invoicesByClass->has($id))->values()->all();
+        $endedUsed = $endedCount === [] ? [] : SessionDeductionService::batchObservedUsedSessions($endedCount) + array_fill_keys($endedCount, 0);
         $out = [];
         try {
             foreach ($ids as $classId) {
@@ -204,6 +209,7 @@ class BillingPayableResolver
                     $monthlyByClass[$classId] ?? [],
                     $sharedBills->get($classId, collect()),
                     $packageMonthBills->get($classId, collect()),
+                    $endedUsed[$classId] ?? null,
                 );
             }
         } finally {
@@ -220,7 +226,7 @@ class BillingPayableResolver
     }
 
     /** @param Collection<int, Invoice> $invoices */
-    private function courseStatus(StudentClass $course, Collection $invoices, array $monthly, Collection $sharedBills, ?Collection $packageMonthBills = null): array
+    private function courseStatus(StudentClass $course, Collection $invoices, array $monthly, Collection $sharedBills, ?Collection $packageMonthBills = null, ?int $endedUsed = null): array
     {
         $result = fn (string $status, int $total, int $applied, int $overpaid, array $periods, string $source, ?int $invoiceId) => [
             'status' => $status, 'payable_total' => $total, 'applied' => $applied,
@@ -298,6 +304,13 @@ class BillingPayableResolver
             $legacyMonth = $isPackageMember ? null : collect($monthly['periods'] ?? [])->firstWhere('source', 'single_period_legacy');
             if ($legacyMonth) {
                 $charge = (int) $legacyMonth['charge'];
+            }
+            if ($endedUsed !== null && $charge > 0) {
+                // Share of the stored Charge (keeps its discounts), never above it. Nothing taught = nothing to collect.
+                $charge = min($charge, (int) round($charge * $endedUsed / (int) $course->getAttribute('SessionCount')));
+                if ($charge <= 0) {
+                    return $result('free', 0, 0, 0, [], 'none', null);
+                }
             }
             if ($charge <= 0) {
                 return $result('review_required', 0, 0, 0, [], 'none', null);
