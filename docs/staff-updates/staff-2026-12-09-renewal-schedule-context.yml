@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-09-renewal-schedule-context
+    published_at: "2026-12-09"
+    audiences:
+      - director
+    importance: digest
+    title: 續課時可核對原老師與上課時段
+    summary: 從帳務中心開啟續課，可在視窗內核對原課程的老師和上課時段。
+    items:
+      - category: added
+        text: 逐堂排課會顯示「逐堂安排」。
+    source_refs:
+      - "changelog:2026-12-09:renewal-schedule-context"
