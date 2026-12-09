@@ -63,7 +63,7 @@ describe('drawer opens on the step', () => {
     await flushPromises();
     expect(body('contract-reject-reason')).not.toBeNull();
     expect(body('contract-confirm-text')).toBeNull();
-    expect(fetchMock.mock.calls.filter(([u, o]) => o?.method === 'POST')).toHaveLength(0);
+    expect(fetchMock.mock.calls.filter(([, o]) => o?.method === 'POST')).toHaveLength(0);
     w.unmount();
   });
 
