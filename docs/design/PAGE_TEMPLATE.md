@@ -85,7 +85,13 @@ Shared parts live in `frontend/src/components/ui/page/` (`PageShell`, `PageHeade
 
 ## 8. Per-page checklist (implementer and reviewer both run it)
 
-- 驗收 iPhone 17（402 × 874 CSS px）與 iPhone 17e（390 × 844 CSS px）直向版面。常用操作、返回與關閉都應在直向可達，頁面不需左右捲動；從主畫面啟動時也須有站內返回操作。在 frontend 執行 `npm run test:iphone-portrait` 可重跑兩種手機尺寸的既有頁面版面檢查。
+- 驗收 iPhone 17（402 × 874 CSS px）與 iPhone 17e（390 × 844 CSS px）直向版面。常用操作、返回與關閉都應在直向可達，頁面不需左右捲動；從主畫面啟動時也須有站內返回操作。在 `frontend` 用 Playwright 一次驗收兩種尺寸的版面與主畫面附件流程，涵蓋主任和老師開啟附件後返回原回報。
+
+  ```bash
+  ALLTRUE_IPHONE_PORTRAIT=1 npm exec -- playwright test --config=playwright.ui-foundation.config.js \
+    ui-foundation-layout-guard.spec.js bug-reports-clarity.spec.js \
+    --grep '@iphone-17|installed App home-screen attachment flow'
+  ```
 
 Before building, write three answers in the PR body, one line each. A page that cannot answer one is redesigned first.
 
