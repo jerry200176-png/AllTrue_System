@@ -947,6 +947,7 @@
         :inert="courseEditSaving" :aria-busy="courseEditSaving"
         @interact-outside="(e) => e.preventDefault()"
         @escape-key-down="ignoreComposingEscape"
+        @close-auto-focus="(e) => { if (!showEditModal) returnFocusToCourseRow(e, editingCourseRaw); }"
       >
         <DialogHeader :class="sheetDialog.header">
           <DialogTitle class="tw:text-tpl-list tw:font-bold tw:text-balance">{{ editScheduleOnly ? '更改之後固定時段' : '編輯課程' }}</DialogTitle>
