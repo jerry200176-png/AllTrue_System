@@ -495,58 +495,6 @@ const pageGuideConfig = {
     },
   ],
 
-  'tuition-collect': [
-    {
-      target: '[data-guide="tuition-chips"]',
-      icon: 'filter_alt',
-      title: '先用上方標籤分類',
-      description: '「要處理」是現在要做的事，數字是筆數。「未繳」是到期還沒收到的錢；「待確認入帳」是家長回報已繳，等你核對；「要開帳單」是堂數快用完，該續課了。',
-      placement: 'bottom',
-    },
-    {
-      target: '[data-guide="tuition-chips"]',
-      icon: 'sort',
-      title: '剩餘堂數少的先處理',
-      description: '按「要開帳單」，堂數最少的會排最前面；也可以在「排序」選「剩餘堂數（少到多）」，提早寄繳費單。',
-      placement: 'bottom',
-    },
-    {
-      target: '[data-guide="tuition-rows"]',
-      icon: 'receipt_long',
-      title: '開帳單，再給家長繳費單',
-      description: '列右側出現「開帳單」或「繳費單」就先處理。開好後用列上「•••」的「傳繳費單」交給家長。',
-      placement: 'top',
-    },
-    {
-      target: '[data-guide="tuition-rows"]',
-      icon: 'payments',
-      title: '收到錢：登記收款',
-      description: '按「登記收款」，右邊會打開那一筆的登記表，填日期、方式、金額。連續要登記時按「儲存並看下一筆未繳」。你登記的和家長回報的都會先變「待確認入帳」，核對後按「確認入帳」才算收到。',
-      placement: 'top',
-    },
-    {
-      target: '[data-guide="tuition-rows"]',
-      icon: 'fact_check',
-      title: '標「需核對」的舊資料',
-      description: '舊資料標了已收，卻查不到收款。按列上的「核對」打開學生帳務：錢有收到就按「已收過，補登收款」；沒收到就按「其實沒收，改成未繳」。',
-      placement: 'top',
-    },
-    {
-      target: '[data-guide="tuition-tabs"]',
-      icon: 'receipt_long',
-      title: '收款紀錄：先看三個數字',
-      description: '「收款紀錄」分頁上方只有現金、匯款、合計。日期留在外面，學生、科目、收據狀態、付款方式收進「篩選」。要看作廢的收據，在「篩選」把收據狀態改成「已作廢紀錄」。已結清課程在帳單清單下方的「已結清課程」連結。',
-      placement: 'bottom',
-    },
-    {
-      target: '[data-guide="tuition-header"]',
-      icon: 'event_repeat',
-      title: '續課在課程管理',
-      description: '到「課程管理」→ 該課程「管理課程」→「續課」。續完回這裡看，出現「開帳單」就開。',
-      placement: 'bottom',
-    },
-  ],
-
   'schedule-discrepancy': [
     {
       target: '[data-testid="sdp-help"]',
