@@ -1089,7 +1089,8 @@ class AlertController extends Controller
             ? $this->monthlyBilling->summarizePeriod($sc, $billingPeriod)
             : [
                 // Same amount as the queue row and the Verdict (Founder Q3): the stored Charge.
-                'charge' => $this->countModeCharge($sc),
+                // #6071: an ended contract is asked for what the Verdict says it owes (lessons taught).
+                'charge' => (int) $sc->Stop === 1 && $settlement === 'unbilled' ? (int) $verdict['payable_total'] : $this->countModeCharge($sc),
                 'period_sessions' => null,
                 'period_start' => null,
                 'period_end' => null,

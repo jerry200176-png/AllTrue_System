@@ -2062,6 +2062,8 @@ class ParentPortalController extends Controller
             if (($billed['source'] ?? null) === 'invoice' && (int) ($billed['payable_total'] ?? 0) > 0 && !isset($sharedBillHeaders[(int) $course->ID])) {
                 $charge = (int) $billed['payable_total'];
                 $paid = (int) ($billed['applied'] ?? 0);
+            } elseif ((int) $course->Stop === 1 && in_array($billed['status'] ?? null, ['unbilled', 'free'], true)) {
+                $charge = (int) $billed['payable_total']; // #6071: an ended course asks for the lessons taught
             }
             $campusId = (int) ($studentCampusIds->get((int) $course->StudentID) ?? 0);
 
@@ -2076,7 +2078,7 @@ class ParentPortalController extends Controller
                 'status' => ($billed['status'] ?? null) === 'estimate' ? 'estimate'
                     : ContractMoneyState::parentRecordStatus(ContractMoneyState::isWaived($course), $paid, $charge),
             ];
-        })->values();
+        })->filter(fn (array $r) => $r['charge'] > 0)->values();
 
         return response()->json([
             'records' => $records,

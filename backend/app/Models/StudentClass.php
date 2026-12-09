@@ -483,7 +483,7 @@ class StudentClass extends Model
     /**
      * In-app #440 (Founder 2026-10-29, option A): a plain pause (Stop=1, no close reason) of a contract that never started is
      * not owed while paused and is listed again on resume. "Never started" = no payment (Paid flag, bill or payment report), no
-     * session other than a cancelled one (held, scheduled or on leave) and no observed taught lesson (legacy sign-ins, orphan assessments). In-app #599: a monthly (ScheduleMode=date) contract closed as
+     * session other than a cancelled or on-leave one (held or scheduled; in-app #654, Founder 2026-12-09: leave is not a lesson taught) and no observed taught lesson (legacy sign-ins, orphan assessments). In-app #599: a monthly (ScheduleMode=date) contract closed as
      * settled_pending that never started is treated the same. Every other closed contract and shared-package
      * members keep the F7 S3a rule (the package carries the obligation). One batch rule for every list that shows owed money.
      *
@@ -511,7 +511,7 @@ class StudentClass extends Model
         $started = array_merge(
             DB::table('Invoice')->whereIn('StudentClassID', $paused)->where(fn ($q) => $q->whereNull('Status')->orWhere('Status', '!=', 'void'))->pluck('StudentClassID')->all(),
             DB::table('payment_reports')->whereIn('StudentClassID', $paused)->whereIn('status', ['pending', 'confirmed'])->pluck('StudentClassID')->all(),
-            DB::table('ClassSession')->whereIn('StudentClassID', $paused)->whereRaw("LOWER(COALESCE(Status, '')) <> 'cancelled'")->pluck('StudentClassID')->all(),
+            DB::table('ClassSession')->whereIn('StudentClassID', $paused)->whereRaw("LOWER(COALESCE(Status, '')) NOT IN ('cancelled', 'leave')")->pluck('StudentClassID')->all(), // #6071: a lesson on leave was not taught
         );
         foreach ($started as $id) {
             unset($ids[(int) $id]);

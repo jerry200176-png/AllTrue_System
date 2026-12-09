@@ -56,6 +56,7 @@ class CrossCampusAuthorizationMatrixTest extends TestCase
             'Paid' => 0,
             'Stop' => 1,
             'closed_reason' => 'settled_pending',
+            'SessionCount' => 8, 'UsedSessions' => 8, // every lesson taught: the whole Charge is owed (#6071)
         ]);
         $uri = "/api/v1/accounting/courses/{$sc->ID}/waive";
         // No invoice yet, so the waivable amount the dialog confirms is the contract Charge.
