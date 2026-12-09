@@ -2516,6 +2516,10 @@ class ScheduleGuardService
         return $courseMeta;
     }
 
+    /** Nightly count (bugs:verify-reproductions): rows withoutDeletedCourseSchedules() has to hide. Standalone rows (null / 0) are not orphans. */
+    public const ORPHAN_SCHEDULE_ROWS_SQL = 'SELECT COUNT(*) AS c FROM schedules s WHERE s.student_course_id > 0
+        AND NOT EXISTS (SELECT 1 FROM StudentClass sc WHERE sc.ID = s.student_course_id)';
+
     /**
      * @param array<int, object> $rows
      * @param array<int, object> $courseMeta

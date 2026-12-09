@@ -5399,12 +5399,14 @@ class StudentClassController extends Controller
 
             // Delete associated class sessions first
             ClassSession::where('StudentClassID', $studentClass->ID)->delete();
+            // in-app #650/#651: leftover schedule rows kept the teacher's slot occupied after the delete.
+            DB::table('schedules')->where('student_course_id', $id)->delete();
 
             // Delete the student class
             $studentClass->delete();
 
             return response()->json(['message' => 'Course deleted successfully']);
-        });
+        }, DeadlockRetry::ATTEMPTS); // a concurrent single-schedule delete locks schedule then course; re-run instead of a 500
     }
 
     /**

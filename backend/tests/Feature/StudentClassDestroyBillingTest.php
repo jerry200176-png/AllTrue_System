@@ -99,8 +99,15 @@ class StudentClassDestroyBillingTest extends TestCase
 
         $this->deleteJson("/api/v1/student-classes/{$course->ID}", [], $this->auth())->assertOk();
 
-        // Legacy schedules can outlive the linked contract (in-app #651).
-        $this->assertDatabaseHas('schedules', ['id' => $projection, 'student_course_id' => $course->ID]);
+        // The delete takes its schedule rows with it (in-app #650/#651).
+        $this->assertDatabaseMissing('schedules', ['id' => $projection]);
+        // Rows left by deletes before that fix still must not occupy the slot.
+        DB::table('schedules')->insert($slot + [
+            'student_id' => $course->StudentID,
+            'student_course_id' => $course->ID,
+            'status' => 'scheduled',
+            'type' => 'normal',
+        ]);
         $this->assertSame([], $guard->validateScheduleOccurrence($slot));
         $this->assertSame([], DB::transaction(fn () => $guard->validateScheduleOccurrence($slot, lock: true)));
         $this->assertSame([], $guard->validateRecurringCourse($recurringSlot));
