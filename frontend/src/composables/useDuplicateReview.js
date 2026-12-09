@@ -126,6 +126,7 @@ export function useDuplicateReview() {
       const result = await patchP2ReviewGroup(g.id, {
         keep_student_class_id: d.keepScId,
         reason: d.reason || undefined,
+        session_ids: (g.sides || []).flatMap((side) => side.session_ids || []),
       });
       delete decisions[gk];
       // Mark as submitted to remove from pending list

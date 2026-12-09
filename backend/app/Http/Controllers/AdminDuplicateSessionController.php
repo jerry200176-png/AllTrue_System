@@ -146,6 +146,8 @@ class AdminDuplicateSessionController extends Controller
         $request->validate([
             'keep_student_class_id' => 'required|integer',
             'reason' => 'nullable|string|max:500',
+            'session_ids' => 'nullable|array',
+            'session_ids.*' => 'integer',
         ]);
 
         try {
@@ -155,6 +157,11 @@ class AdminDuplicateSessionController extends Controller
         }
 
         $keepScId = (int) $request->input('keep_student_class_id');
+        // Sessions the director saw on the page (in-app 657). Absent from older clients: then the
+        // reviewed set is this request's own first read.
+        $shownIds = $request->has('session_ids')
+            ? collect((array) $request->input('session_ids'))->map(fn ($id) => (int) $id)->unique()->sort()->values()->all()
+            : null;
         $campusIds = $this->allowedCampusIds($request);
 
         $loadGroupRows = fn () => DB::table('ClassSession as cs')
@@ -208,6 +215,7 @@ class AdminDuplicateSessionController extends Controller
         DB::transaction(function () use (
             &$rows,
             &$conflict,
+            $shownIds,
             $loadGroupRows,
             $keepScId,
             $actorId,
@@ -224,7 +232,11 @@ class AdminDuplicateSessionController extends Controller
             // ascending id order before deciding, then re-derive the group. The pre-transaction read may be stale
             // (a concurrent save keeping the other side), so nothing below trusts it. Primary-key locks only:
             // a range lock on course/date would also hold other lesson times (deadlock with attendance undo).
-            $reviewedIds = $rows->pluck('id')->map(fn ($id) => (int) $id)->sort()->values()->all();
+            $reviewedIds = $shownIds ?? $rows->pluck('id')->map(fn ($id) => (int) $id)->sort()->values()->all();
+            // Contracts first, then sessions: the same order as SessionEntitlementTransferService and
+            // SessionDeductionService, so a concurrent transfer cannot form a lock cycle with this save.
+            $scIds = $rows->pluck('StudentClassID')->map(fn ($id) => (int) $id)->unique()->sort()->values()->all();
+            DB::table('StudentClass')->whereIn('ID', $scIds)->orderBy('ID')->lockForUpdate()->pluck('ID');
             DB::table('ClassSession')->whereIn('id', $reviewedIds)->orderBy('id')->lockForUpdate()->pluck('id');
             $rows = $loadGroupRows();
             $currentIds = $rows->pluck('id')->map(fn ($id) => (int) $id)->sort()->values()->all();

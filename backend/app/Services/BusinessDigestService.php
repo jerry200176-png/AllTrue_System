@@ -40,10 +40,12 @@ class BusinessDigestService
             'retention' => $retention,
             'data_quality' => [
                 'attended_without_lr' => $this->attendedWithoutLr($campusId),
-                'cross_sc_duplicate' => $this->crossScDuplicate($campusId),
-                // Attended/completed lessons on 2+ contracts (the pre-657 meaning), for Branch Health's
-                // 已發生重疊課程; cross_sc_duplicate also counts cancelled rows that still carry usage.
-                'cross_sc_duplicate_attended' => $this->crossScDuplicateAttended($campusId),
+                // Attended/completed lessons on 2+ contracts: the long-standing meaning read by Branch Health
+                // (已發生重疊課程) and the nightly ops:business-digest series.
+                'cross_sc_duplicate' => $this->crossScDuplicateAttended($campusId),
+                // Every group the 重疊課程審核 page lists (in-app 657), incl. cancelled rows that still carry
+                // usage; the director card counts this so it always equals the page.
+                'cross_sc_duplicate_review_groups' => $this->crossScDuplicate($campusId),
                 'scheduled_cross_sc' => $this->scheduledCrossSc($campusId),
                 'orphan_stop_scheduled' => $this->orphanStopScheduled($campusId),
                 // Preserve the total for existing consumers, but distinguish
@@ -82,7 +84,7 @@ class BusinessDigestService
         $stranded = (int) ($m['revenue']['stranded_sessions'] ?? 0);
         $strandedAmt = (float) ($m['revenue']['stranded_amount'] ?? 0);
         $next7 = (int) ($m['coverage']['sessions_next_7d'] ?? 0);
-        $dup = (int) ($m['data_quality']['cross_sc_duplicate'] ?? 0);
+        $dup = (int) ($m['data_quality']['cross_sc_duplicate_review_groups'] ?? $m['data_quality']['cross_sc_duplicate'] ?? 0);
         $divergent = (int) ($m['data_quality']['remaining_divergent_reviewable']
             ?? $m['data_quality']['remaining_divergent']
             ?? 0);

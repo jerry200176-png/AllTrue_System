@@ -26,7 +26,9 @@ describe('DuplicateSessionReviewPage presentation contract', () => {
     expect(reviewStore).toContain('reason: d.reason || undefined,');
     expect(reviewApi).toContain("method: 'PATCH'");
     expect(reviewApi).toContain("/admin/duplicate-sessions/p2-review/${encodeURIComponent(groupId)}");
-    expect(reviewApi).toContain('body: JSON.stringify({ keep_student_class_id, reason })');
+    expect(reviewApi).toContain('body: JSON.stringify({ keep_student_class_id, reason, session_ids })');
+    // in-app 657: the save carries the sessions the director saw, compared under the server lock.
+    expect(reviewStore).toContain('session_ids: (g.sides || []).flatMap((side) => side.session_ids || []),');
   });
 
   it('labels shared-package groups (in-app #316) without hiding any row', () => {

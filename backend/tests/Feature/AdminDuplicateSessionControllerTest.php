@@ -214,6 +214,35 @@ class AdminDuplicateSessionControllerTest extends TestCase
         $this->assertSame(0, DB::table('session_deduction_ledger')->where('event_type', 'reverse')->count());
     }
 
+    /** The save is bound to the sessions the page showed: one that joined after GET is never touched. */
+    public function test_save_with_page_session_ids_is_rejected_after_a_lesson_joins_the_group(): void
+    {
+        $campus = Campus::factory()->create();
+        $token = $this->directorToken($campus->id);
+        [$studentId, $scA, , $csA, $csB] = $this->seedDuplicatePair(studentId: 91309, campusId: $campus->id);
+        $groupId = rtrim(strtr(base64_encode($studentId . ':2026-06-10:17:00'), '+/', '-_'), '=');
+
+        $shown = collect($this->withToken($token)->getJson('/api/v1/admin/duplicate-sessions/p2-review')
+            ->assertOk()->json('data.groups.0.sides'))->flatMap(fn ($side) => $side['session_ids'])->all();
+
+        $scC = $this->createCourse($studentId, $campus->id, $this->ensureTeacher(), $this->ensureSubject(), 6);
+        $csC = $this->createSession($scC, 'attended');
+        DB::table('session_deduction_ledger')->insert([
+            'student_class_id' => $scC, 'class_session_id' => $csC, 'event_type' => 'deduct',
+            'source' => 'attendance', 'note' => 'joined after GET', 'created_at' => now(), 'updated_at' => now(),
+        ]);
+
+        $this->withToken($token)->patchJson("/api/v1/admin/duplicate-sessions/p2-review/{$groupId}", [
+            'keep_student_class_id' => $scA,
+            'session_ids' => $shown,
+        ])->assertStatus(409);
+
+        $this->assertSame('attended', DB::table('ClassSession')->where('id', $csA)->value('Status'));
+        $this->assertSame('completed', DB::table('ClassSession')->where('id', $csB)->value('Status'));
+        $this->assertSame('attended', DB::table('ClassSession')->where('id', $csC)->value('Status'));
+        $this->assertSame(0, DB::table('session_deduction_ledger')->where('event_type', 'reverse')->count());
+    }
+
     /** Every side cancelled but still carrying a deduction: counted and listed, but nothing to keep. */
     public function test_group_without_an_attended_side_is_manual_review_and_patch_changes_nothing(): void
     {
@@ -238,8 +267,8 @@ class AdminDuplicateSessionControllerTest extends TestCase
 
         // Counted for the review card, but Branch Health's 已發生重疊課程 keeps the attended-only meaning.
         $quality = app(\App\Services\BusinessDigestService::class)->metrics($campus->id)['data_quality'];
-        $this->assertSame(1, $quality['cross_sc_duplicate']);
-        $this->assertSame(0, $quality['cross_sc_duplicate_attended']);
+        $this->assertSame(1, $quality['cross_sc_duplicate_review_groups']);
+        $this->assertSame(0, $quality['cross_sc_duplicate']);
     }
 
     /** Codex P2: a group resolved between the key query and the detail query is neither counted nor listed. */
