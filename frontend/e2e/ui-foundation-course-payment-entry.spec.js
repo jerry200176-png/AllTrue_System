@@ -159,6 +159,41 @@ test('617 paginates by student and keeps the student’s matching courses togeth
   expect(seen).toContainEqual([2, 'student']);
 });
 
+for (const [width, height] of [[390, 844], [402, 874]]) {
+  test(`course edit hands focus to billing correction in portrait @${width}`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    const { target, writes } = await installCourseLinkMocks(page);
+    Object.assign(target, { data_source: 'laravel', payment_status: 'unpaid', paid_amount: 0, has_valid_payment: false });
+    await page.route('**/api/v1/student-classes/7101/editability', (route) => route.fulfill({ json: {
+      reasons: [{ code: 'unpaid', message: '堂數需要透過帳務更正', next_step: 'billing_correction' }],
+      locked_fields: ['sessions_purchased'],
+    } }));
+    await page.goto('/app-pilot-mount.html?app_page=course-mgmt&branch_id=1');
+    const group = page.locator('.student-group-card').filter({ hasText: target.student_name });
+    const toggle = group.locator('.student-group-toggle');
+    if (await toggle.getAttribute('aria-expanded') === 'false') await toggle.click();
+    const trigger = group.locator('.action-menu-trigger');
+    await trigger.click();
+    await page.getByRole('menuitem', { name: '編輯', exact: true }).click();
+    await trigger.evaluate((element) => {
+      const focus = element.focus.bind(element);
+      element.focus = (...args) => {
+        element.setAttribute('data-focus-requested', 'true');
+        focus(...args);
+      };
+    });
+
+    const editor = page.getByTestId('course-edit-dialog');
+    await editor.getByRole('button', { name: '更正未付款堂數' }).click();
+    const correction = page.getByTestId('billing-correction-dialog');
+    await expect(correction).toBeVisible();
+    await expect(editor).toHaveCount(0);
+    await expect.poll(() => correction.evaluate((element) => element.contains(document.activeElement))).toBe(true);
+    await expect(trigger).not.toHaveAttribute('data-focus-requested', 'true');
+    expect(writes).toEqual([]);
+  });
+}
+
 for (const width of [375, 1280]) {
   test(`in-app577: different receipt amount needs acknowledgement and edits reset it @${width}`, async ({ page }, info) => {
     const writes = [], errors = [];
