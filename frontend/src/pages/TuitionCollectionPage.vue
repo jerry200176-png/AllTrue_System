@@ -153,14 +153,7 @@
                 <RefreshCw :class="['tw:size-4', { 'tw:animate-spin': accountingLoading }]" :stroke-width="2" aria-hidden="true" />
                 查詢
               </Button>
-              <Button variant="outline" :class="[control.row, 'tw:text-foreground tw:max-sm:flex-1']" :disabled="!accountingRows.length || accountingExporting" @click="exportAccountingCSV">
-                <Download class="tw:size-4" :stroke-width="2" aria-hidden="true" />
-                匯出 CSV
-              </Button>
-              <Button variant="outline" :class="[control.row, 'tc-btn--receipt tw:text-foreground tw:max-sm:flex-1']" :disabled="!accountingRows.length || accountingExporting" data-testid="acct-export-pdf" @click="exportAccountingPDF">
-                <FileText class="tw:size-4" :stroke-width="2" aria-hidden="true" />
-                匯出 PDF
-              </Button>
+              <ActionMenu v-if="accountingRows.length" :groups="EXPORT_GROUPS" label="匯出收據紀錄" trigger-text="匯出" trigger-class="tw:inline-flex tw:min-h-11 tw:items-center tw:rounded-md tw:border tw:border-border tw:bg-card tw:px-4 tw:font-medium tw:text-foreground" data-testid="acct-export" @select="(id) => { if (!accountingExporting) (id === 'pdf' ? exportAccountingPDF : exportAccountingCSV)(); }" />
             </div>
           </div>
 
@@ -815,7 +808,8 @@ import { slipAvailability } from '../lib/billingDocState.js';
 import { useSelection } from '../composables/useSelection';
 import { askConfirm } from '../composables/useConfirmDialog';
 import ConfirmDialogHost from '../components/course-management/ConfirmDialogHost.vue';
-import { ArrowLeft, CalendarCog, CalendarOff, CheckCircle2, CircleHelp, Crosshair, Download, FileText, Headset, Info, Landmark, Loader2, ReceiptText, RefreshCw, SlidersHorizontal, Undo2 } from '@lucide/vue';
+import ActionMenu from '../components/ActionMenu.vue';
+import { ArrowLeft, CalendarCog, CalendarOff, CheckCircle2, CircleHelp, Crosshair, Download, Headset, Info, Landmark, Loader2, ReceiptText, RefreshCw, SlidersHorizontal, Undo2 } from '@lucide/vue';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -852,6 +846,7 @@ const emit = defineEmits(['navigate', 'clear-initial-tab', 'clear-initial-contex
 const loading = ref(false);
 const error = ref('');
 
+const EXPORT_GROUPS = [{ id: 'export', label: '', items: [{ id: 'csv', label: 'CSV' }, { id: 'pdf', label: 'PDF' }] }];
 const ACCOUNTING_TABS = [
   // 月對帳表 (Founder 2026-11-17) goes first; 帳單與收款 stays the default until the e2e suites move with it.
   { key: 'roster', label: '月對帳表' },
