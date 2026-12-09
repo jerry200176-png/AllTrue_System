@@ -1226,8 +1226,15 @@ const displayContractCourses = computed(() => contractCourses.value
 // in-app #665: finished and fully paid contracts pile up over the years. They fold behind one line (open items first,
 // as Stripe / QuickBooks list Open before Paid); the contract the drawer was opened on is never folded.
 const showDoneContracts = ref(false);
-const isDoneContract = (c) => c.paid === true && c.legacy_paid_flag_only !== true && !(owedFor(c.id) > 0)
+const isDoneContract = (c) => c.paid === true && !payLineFor(c)?.legacyUnverified && !(owedFor(c.id) > 0)
   && !pendingReportFor(c.id) && !draftFor(c.id) && !isOpenedCourse(c) && autoConfirmId.value !== Number(c.id)
+  && !openCards.has(Number(c.id)) // a card opened by hand (maybe with an unsaved note) stays
+  // any warning the card would show keeps it in view
+  && (!c.record_block || c.record_block.code === 'course_already_paid') && !c.amount_pending_confirmation
+  && !(Array.isArray(c.lessons_outside_contract) && c.lessons_outside_contract.length)
+  // ponytail: a count contract folds only once the system closed it (stop); its end date alone does not prove the
+  // lessons are used up (R109). Upgrade: have the ledger send a `done` verdict per contract.
+  && (c.stop === true || c.schedule_mode === 'date')
   && /^\d{4}-\d{2}-\d{2}/.test(String(c.end_date || '')) && String(c.end_date).slice(0, 10) < todayStr();
 const doneContractCourses = computed(() => {
   const done = displayContractCourses.value.filter(isDoneContract);

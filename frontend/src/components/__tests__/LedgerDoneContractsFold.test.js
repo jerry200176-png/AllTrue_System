@@ -5,13 +5,15 @@ import AccountingLedgerModal from '../AccountingLedgerModal.vue';
 
 afterEach(() => { vi.unstubAllGlobals(); localStorage.clear(); document.body.innerHTML = ''; });
 
-const course = (id, over = {}) => ({ id, subject: `科目${id}`, schedule_mode: 'count', charge: 4400, paid: true, stop: false, package_id: null, start_date: '2026-01-01', end_date: '2026-02-01', ...over });
+const course = (id, over = {}) => ({ id, subject: `科目${id}`, schedule_mode: 'count', charge: 4400, paid: true, stop: true, package_id: null, start_date: '2026-01-01', end_date: '2026-02-01', ...over });
 const lines = () => document.body.querySelectorAll('[data-testid="contract-line"]').length;
 const toggle = () => document.body.querySelector('[data-testid="ledger-done-contracts-toggle"]');
 
 function mountLedger(courses, props = {}) {
   localStorage.setItem('alltrue_session', JSON.stringify({ access_token: 't', user: { role: 'director' } }));
-  const payload = { summary: {}, scope: { student_class_id: null }, anomalies: [], courses, receipts: [], invoices: [] };
+  // every paid course has its confirmed payment on record, except the flag-only one
+  const receipts = courses.filter((c) => c.paid && !c.flagOnly).map((c) => ({ report_id: 100 + c.id, student_class_id: c.id, status: 'confirmed', amount: 4400, payment_date: '2026-01-05' }));
+  const payload = { summary: {}, scope: { student_class_id: null }, anomalies: [], courses, receipts, invoices: [] };
   vi.stubGlobal('fetch', vi.fn(async (url) => (String(url).startsWith('/api/v1/accounting/ledger')
     ? { ok: true, status: 200, json: async () => payload } : { ok: true, status: 200, json: async () => ([]) })));
   return mount(AccountingLedgerModal, { attachTo: document.body, props: { show: true, studentId: 1, branchId: 1, studentWide: true, ...props }, global: { stubs: { Transition: false } } });
@@ -21,15 +23,17 @@ it('folds old paid contracts, keeps unpaid, flag-only and still-running ones, an
   const w = mountLedger([
     course(1), course(2), course(3),
     course(4, { paid: false }), // not paid
-    course(5, { legacy_paid_flag_only: true }), // paid mark only: needs review
+    course(5, { flagOnly: true }), // paid mark only, no payment on record: needs review
     course(6, { end_date: '2099-01-01' }), // still running
+    course(7, { stop: false }), // count contract the system has not closed: lessons may remain
+    course(8, { record_block: { code: 'month_partly_billed', message: 'x' } }), // the card shows a warning
   ]);
   await flushPromises();
-  expect(lines()).toBe(3);
+  expect(lines()).toBe(5);
   expect(toggle().textContent).toContain('已結清的舊合約（3）');
   toggle().click();
   await flushPromises();
-  expect(lines()).toBe(6);
+  expect(lines()).toBe(8);
   w.unmount();
 });
 
