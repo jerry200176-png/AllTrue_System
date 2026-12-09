@@ -47,14 +47,15 @@ async function installCalendarMocks(page, { mode = 'normal' } = {}) {
 
 test.describe('evaluation records in the calendar session sheet', () => {
   test.use({ isMobile: true, hasTouch: true });
-  const evaluationRecord = { id: 510, session_date: '2026-01-12', subject: '數學', teacher_name: '合成數學教師', status: 'approved' };
+  // Field names as the learning-record list really sends them (in-app #648).
+  const evaluationRecord = { id: 510, SessionDate: '2026-01-12', student_class_label: '數學', teacher_name: '合成數學教師', Status: 'approved', Progress: '合成進度' };
 
   for (const [width, height] of [[390, 844], [402, 874]]) {
     test(`distinguishes loading failure from empty records and retries in place @${width}`, async ({ page }) => {
       await page.setViewportSize({ width, height });
       await installCalendarMocks(page);
       let reads = 0;
-      await page.route(/\/api\/v1\/learning-records\?student_class_id=101&limit=100$/, (route) => {
+      await page.route(/\/api\/v1\/learning-records\?student_class_id=101&end_date=\d{4}-\d\d-\d\d&per_page=100$/, (route) => {
         reads++;
         if (reads === 1) return route.fulfill({ status: 503, json: { message: '合成評量服務暫時無法使用' } });
         return route.fulfill({
@@ -94,7 +95,7 @@ test.describe('evaluation records in the calendar session sheet', () => {
     await page.setViewportSize({ width: 402, height: 874 });
     await installCalendarMocks(page);
     let status = 401;
-    await page.route(/\/api\/v1\/learning-records\?student_class_id=101&limit=100$/, route => route.fulfill({
+    await page.route(/\/api\/v1\/learning-records\?student_class_id=101&end_date=\d{4}-\d\d-\d\d&per_page=100$/, route => route.fulfill({
       status,
       json: { message: '合成評量存取失敗' },
     }));
@@ -118,7 +119,7 @@ test.describe('evaluation records in the calendar session sheet', () => {
     await installCalendarMocks(page);
     const firstRequestStarted = Promise.withResolvers();
     const firstRequestMayFinish = Promise.withResolvers();
-    await page.route(/\/api\/v1\/learning-records\?student_class_id=(101|102)&limit=100$/, async (route) => {
+    await page.route(/\/api\/v1\/learning-records\?student_class_id=(101|102)&end_date=\d{4}-\d\d-\d\d&per_page=100$/, async (route) => {
       const courseId = new URL(route.request().url()).searchParams.get('student_class_id');
       if (courseId === '101') {
         firstRequestStarted.resolve();

@@ -1,0 +1,15 @@
+updates:
+  - id: staff-2026-12-09-calendar-eval-records-fields
+    published_at: "2026-12-09"
+    audiences:
+      - director
+      - teacher
+      - super_admin
+    importance: digest
+    title: 行事曆點開課程看得到評量紀錄
+    summary: 之前行事曆的單堂檢視一律顯示「尚無評量紀錄」，現在會列出這門課已上課的評量。
+    items:
+      - category: fixed
+        text: 評量資料本身沒有少，只是這個畫面沒顯示出來。
+    source_refs:
+      - "changelog:2026-12-09:calendar-eval-records-fields"
