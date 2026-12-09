@@ -102,6 +102,7 @@ function mergeList(list, started) {
 }
 /** Fetch the shown week. `keep` leaves the current list on screen (a reload after a write) instead of showing the skeleton. */
 async function load({ keep = false } = {}) {
+  if (!props.studentId) return; // the parent clears the id on close while this is still mounted: no /students/null request
   const my = ++loadSeq;
   const id = props.studentId;
   const start = weekStart.value;
@@ -121,6 +122,7 @@ async function load({ keep = false } = {}) {
 
 let planSeq = 0;
 async function loadPlans() {
+  if (!props.studentId) return; // the parent clears the id on close while this is still mounted: no /students/null request
   const my = ++planSeq;
   planError.value = false; plansLoading.value = true;
   try {

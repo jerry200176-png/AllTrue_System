@@ -165,14 +165,14 @@ jobs:
           # #3643/#3992: the land queue merges often, so a commit's main CI may still be running.
           # Wait (bounded, ~40 min) while a main CI run for $1 is unfinished; true once one is green.
           main_ci_green() {
-            local ok pending
+            local runs
             for _ in $(seq 1 40); do
-              ok="$(gh api "/repos/${REPO}/actions/workflows/ci.yml/runs?branch=main&head_sha=$1&status=completed&per_page=100" \
-                --jq '[.workflow_runs[] | select(.name == "CI — PHPUnit Tests" and .conclusion == "success" and (.event == "push" or .event == "workflow_dispatch"))] | length')"
-              [[ "$ok" -ge 1 ]] && return 0
-              pending="$(gh api "/repos/${REPO}/actions/workflows/ci.yml/runs?branch=main&head_sha=$1&per_page=100" \
-                --jq '[.workflow_runs[] | select(.status != "completed")] | length')"
-              [[ "$pending" -ge 1 ]] || return 1
+              # GitHub can omit the exact run when a status filter is combined with head_sha.
+              runs="$(gh api "/repos/${REPO}/actions/workflows/ci.yml/runs?branch=main&head_sha=$1&per_page=100")" || return 1
+              if jq -e 'any(.workflow_runs[]; .name == "CI — PHPUnit Tests" and .status == "completed" and .conclusion == "success" and (.event == "push" or .event == "workflow_dispatch"))' <<< "$runs" >/dev/null; then
+                return 0
+              fi
+              jq -e 'any(.workflow_runs[]; .status != "completed")' <<< "$runs" >/dev/null || return 1
               sleep 60
             done
             return 1
@@ -242,8 +242,8 @@ jobs:
               main_ci_green "$TIP" || stand_down "Superseded: CI finished for ${TARGET_SHA}; main head ${TIP} has no green CI, so a later run deploys."
               # If main was still TIP when its CI turned green, the run that CI started deploys TIP.
               sleep 30
-              GREEN_AT="$(gh api "/repos/${REPO}/actions/workflows/ci.yml/runs?branch=main&head_sha=${TIP}&status=success&per_page=100" \
-                --jq '[.workflow_runs[] | select(.name == "CI — PHPUnit Tests" and (.event == "push" or .event == "workflow_dispatch")) | .updated_at] | min')"
+              GREEN_AT="$(gh api "/repos/${REPO}/actions/workflows/ci.yml/runs?branch=main&head_sha=${TIP}&per_page=100" \
+                --jq '[.workflow_runs[] | select(.name == "CI — PHPUnit Tests" and .status == "completed" and .conclusion == "success" and (.event == "push" or .event == "workflow_dispatch")) | .updated_at] | min')"
               OWN="$(gh api "/repos/${REPO}/actions/workflows/deploy.yml/runs?event=workflow_run&head_sha=${TIP}&per_page=100" \
                 --jq "[.workflow_runs[] | select(.id != ${RUN_ID} and .created_at >= \"${GREEN_AT}\")] | length")"
               [[ "$OWN" -lt 1 ]] || stand_down "Superseded: the run started by ${TIP}'s own green CI deploys it."
@@ -258,13 +258,17 @@ jobs:
               exit 1
             fi
 
-            CI_RUNS="$(gh api "/repos/${REPO}/actions/workflows/ci.yml/runs?branch=main&head_sha=${TARGET_SHA}&status=completed&per_page=100")"
+            CI_RUNS="$(gh api "/repos/${REPO}/actions/workflows/ci.yml/runs?branch=main&head_sha=${TARGET_SHA}&per_page=100")"
             CI_OK="$(CI_RUNS="$CI_RUNS" python3 - <<'PY'
           import json
           import os
 
           runs = json.loads(os.environ["CI_RUNS"]).get("workflow_runs", [])
-          print(sum(1 for run in runs if run.get("name") == "CI — PHPUnit Tests" and run.get("event") in ("push", "workflow_dispatch") and run.get("conclusion") == "success"))
+          print(sum(
+              1 for run in runs
+              if run.get("name") == "CI — PHPUnit Tests" and run.get("status") == "completed"
+              and run.get("event") in ("push", "workflow_dispatch") and run.get("conclusion") == "success"
+          ))
           PY
           )"
             if [[ "$CI_OK" -lt 1 ]]; then
@@ -1533,13 +1537,17 @@ jobs:
           if [[ "$RELEASE_TRAIN" == "true" ]]; then
             IN_MAIN="$(gh api "/repos/${REPO}/compare/${TARGET_SHA}...${MAIN_SHA}" --jq '.status')"
           fi
-          CI_RUNS="$(gh api "/repos/${REPO}/actions/workflows/ci.yml/runs?branch=main&head_sha=${TARGET_SHA}&status=completed&per_page=100")"
+          CI_RUNS="$(gh api "/repos/${REPO}/actions/workflows/ci.yml/runs?branch=main&head_sha=${TARGET_SHA}&per_page=100")"
           CI_OK="$(CI_RUNS="$CI_RUNS" python3 - <<'PY'
           import json
           import os
 
           runs = json.loads(os.environ["CI_RUNS"]).get("workflow_runs", [])
-          print(any(run.get("name") == "CI — PHPUnit Tests" and run.get("event") in ("push", "workflow_dispatch") and run.get("conclusion") == "success" for run in runs))
+          print(any(
+              run.get("name") == "CI — PHPUnit Tests" and run.get("status") == "completed"
+              and run.get("event") in ("push", "workflow_dispatch") and run.get("conclusion") == "success"
+              for run in runs
+          ))
           PY
           )"
           POLICY_RESULT="$(PYTHONPATH=. WORKFLOW_REF="$WORKFLOW_REF" TARGET_SHA="$TARGET_SHA" MAIN_SHA="$MAIN_SHA" CI_OK="$CI_OK" IN_MAIN="$IN_MAIN" RELEASE_TRAIN="$RELEASE_TRAIN" python3 - <<'PY'
@@ -1814,13 +1822,17 @@ jobs:
             echo "::error::Production executor refused stale target ${TARGET_SHA}; current main is ${MAIN_SHA}."
             exit 1
           fi
-          CI_RUNS="$(gh api "/repos/${REPO}/actions/workflows/ci.yml/runs?branch=main&head_sha=${TARGET_SHA}&status=completed&per_page=100")"
+          CI_RUNS="$(gh api "/repos/${REPO}/actions/workflows/ci.yml/runs?branch=main&head_sha=${TARGET_SHA}&per_page=100")"
           CI_OK="$(CI_RUNS="$CI_RUNS" python3 - <<'PY'
           import json
           import os
 
           runs = json.loads(os.environ["CI_RUNS"]).get("workflow_runs", [])
-          print(any(run.get("name") == "CI — PHPUnit Tests" and run.get("event") in ("push", "workflow_dispatch") and run.get("conclusion") == "success" for run in runs))
+          print(any(
+              run.get("name") == "CI — PHPUnit Tests" and run.get("status") == "completed"
+              and run.get("event") in ("push", "workflow_dispatch") and run.get("conclusion") == "success"
+              for run in runs
+          ))
           PY
           )"
           [[ "$CI_OK" == "True" ]] || {
@@ -2289,13 +2301,17 @@ jobs:
             echo "::error::POP bootstrap refused stale target ${TARGET_SHA}; current main is ${MAIN_SHA}."
             exit 1
           }
-          CI_RUNS="$(gh api "/repos/${REPO}/actions/workflows/ci.yml/runs?branch=main&head_sha=${TARGET_SHA}&status=completed&per_page=100")"
+          CI_RUNS="$(gh api "/repos/${REPO}/actions/workflows/ci.yml/runs?branch=main&head_sha=${TARGET_SHA}&per_page=100")"
           CI_OK="$(CI_RUNS="$CI_RUNS" python3 - <<'PY'
           import json
           import os
 
           runs = json.loads(os.environ["CI_RUNS"]).get("workflow_runs", [])
-          print(any(run.get("name") == "CI — PHPUnit Tests" and run.get("event") in ("push", "workflow_dispatch") and run.get("conclusion") == "success" for run in runs))
+          print(any(
+              run.get("name") == "CI — PHPUnit Tests" and run.get("status") == "completed"
+              and run.get("event") in ("push", "workflow_dispatch") and run.get("conclusion") == "success"
+              for run in runs
+          ))
           PY
           )"
           [[ "$CI_OK" == "True" ]] || {

@@ -947,6 +947,7 @@
         :inert="courseEditSaving" :aria-busy="courseEditSaving"
         @interact-outside="(e) => e.preventDefault()"
         @escape-key-down="ignoreComposingEscape"
+        @close-auto-focus="returnFocusAfterCourseEdit"
       >
         <DialogHeader :class="sheetDialog.header">
           <DialogTitle class="tw:text-tpl-list tw:font-bold tw:text-balance">{{ editScheduleOnly ? '更改之後固定時段' : '編輯課程' }}</DialogTitle>
@@ -2407,6 +2408,7 @@ function handleSchedulerDuplicateCM(evt) {
 
 // Edit
 const showEditModal = ref(false);
+let editDialogHandedOff = false;
 const editScheduleOnly = ref(false);
 const isLaravelCourse = (c) => Boolean(c && (c.data_source === 'laravel' || c.branch_name != null || c.room_name != null || c.settlement_day != null));
 const canEditPaidFixedSchedule = (c) => isLaravelCourse(c) && isSessionMode(c) && !isManualOccurrenceCourse(c) && c.legacy_paid_flag_only !== true && c.payment_status === 'paid' && hasUniformFixedSlotDuration(c);
@@ -2525,6 +2527,7 @@ async function openEditabilityAction(action) {
   if (editFormSnapshot.value && JSON.stringify(editForm.value) !== editFormSnapshot.value) {
     if (!await askConfirm({ title: '捨棄尚未儲存的修改？', message: '前往帳務更正會捨棄你目前在編輯畫面改的內容。', confirmLabel: '捨棄並前往', danger: true })) return;
   }
+  editDialogHandedOff = true;
   showEditModal.value = false;
   if (action === 'billing_correction') {
     openBillingCorrectionModal(course);
@@ -3021,6 +3024,15 @@ function returnFocusToCourseRow(event, course) {
   event.preventDefault();
   trigger.focus();
 }
+
+function returnFocusAfterCourseEdit(event) {
+  if (editDialogHandedOff) {
+    event.preventDefault();
+  } else if (!showEditModal.value) {
+    returnFocusToCourseRow(event, editingCourseRaw.value);
+  }
+}
+
 // 編輯課程視窗: Esc and 取消 share this guard; unsaved edits ask first (same wording as leaveCourseManagerSettings).
 const { requestClose: requestCloseEditDialog } = useEditDialogCloseGuard({
   isOpen: () => showEditModal.value && !courseEditSaving.value,
@@ -5448,6 +5460,7 @@ const editCourse = (c, options = {}) => {
   void loadPartnerCampuses();
   const openModal = options.openModal !== false;
   showEditModal.value = openModal && !courseManagerOpen.value;
+  if (showEditModal.value) editDialogHandedOff = false;
   if (editingCourseFromLaravel.value) void loadCourseEditability(c.id);
   nextTick(() => {
     editScheduleBaseline.value = scheduleFingerprintForEdit(editForm.value);

@@ -1098,6 +1098,19 @@ class DeployActivationWorkflowContractTest(unittest.TestCase):
         self.assertIn('classify_event = "schedule" if os.environ.get("PHASE") == "release-train"', self.workflow)
         self.assertIn("target_in_main=os.environ.get(\"IN_MAIN\") in {\"ahead\", \"identical\"}", self.workflow)
 
+    def test_release_train_reads_successful_main_ci_from_the_exact_sha_listing(self):
+        out, log, _ = self._resolve("workflow_dispatch", "")
+        self.assertEqual(out.get("target_sha"), self.TIP)
+        self.assertEqual(out.get("release_train"), "true")
+        self.assertIn(f"ci.yml/runs?branch=main&head_sha={self.TIP}&per_page=100\n", log)
+
+    def test_exact_main_ci_checks_filter_completion_locally(self):
+        queries = re.findall(r'actions/workflows/ci\.yml/runs\?branch=main&head_sha=[^"\n]+', self.workflow)
+        self.assertTrue(queries)
+        for query in queries:
+            with self.subTest(query=query):
+                self.assertNotIn("status=", query)
+
     def _kick_job(self):
         start = self.workflow.index("  release-train-kick:\n")
         return self.workflow[start:self.workflow.index("  production-activation:\n")]
@@ -1224,8 +1237,9 @@ class DeployActivationWorkflowContractTest(unittest.TestCase):
         green = [{"name": "CI — PHPUnit Tests", "conclusion": "success", "event": "push", "status": "completed",
                   "updated_at": "2026-10-28T19:00:00Z"}] if tip_ci else []
         routes = [
-            [rf"ci\.yml/runs\?branch=main&head_sha={self.TIP}&status=", {"workflow_runs": green}],
-            [rf"ci\.yml/runs\?branch=main&head_sha={self.TIP}&per_page", {"workflow_runs": []}],
+            # The exact-SHA list returns the completed run even when a status query does not.
+            [rf"ci\.yml/runs\?branch=main&head_sha={self.TIP}&status=", {"workflow_runs": []}],
+            [rf"ci\.yml/runs\?branch=main&head_sha={self.TIP}&per_page", {"workflow_runs": green}],
             [r"deploy\.yml/runs\?status=waiting", {"workflow_runs": list(waiting)}],
             [rf"deploy\.yml/runs\?event=workflow_run&head_sha={self.TIP}", {"workflow_runs": list(own_runs)}],
             [rf"/compare/{self.OLD}\.\.\.{self.TIP}$", {"status": "ahead"}],
