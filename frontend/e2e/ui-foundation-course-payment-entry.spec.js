@@ -108,6 +108,13 @@ test('617 paginates by student and keeps the student’s matching courses togeth
     closed_reason: 'contract_amended', UsedSessions: 8, RemainingSessions: 0 };
   firstPage.push({ ...amended, id: 7001, subject: '國文', payment_status: 'paid', history_reason: 'contract_amended' });
   firstPage.push({ ...amended, id: 7002, subject: '自然' });
+  const revertPreviews = [];
+  await page.route('**/api/v1/student-classes/7001/contract-amendment/revert/preview', route => {
+    revertPreviews.push(route.request().method());
+    return route.fulfill({ json: { current_session_count: 8, restored_session_count: 10,
+      current_remaining_sessions: 0, restored_remaining_sessions: 2, restorable_sessions_count: 2,
+      restorable_schedules_count: 0, unscheduled_remaining_sessions: 0, financial_mutation: 'none' } });
+  });
   const seen = [];
   await page.route('**/api/v1/student-classes?**', route => {
     const params = new URL(route.request().url()).searchParams;
@@ -122,6 +129,18 @@ test('617 paginates by student and keeps the student’s matching courses togeth
   await expect(group.locator('[data-contract-id="7002"]')).toBeVisible();
   await group.getByRole('button', { name: /歷史課程 1 筆/ }).click();
   const historyCourse = group.locator('.history-course-card[data-contract-id="7001"]');
+  await historyCourse.getByRole('button', { name: /更多/ }).click();
+  await historyCourse.getByRole('menuitem', { name: '撤銷調整' }).click();
+  const revert = page.getByRole('dialog', { name: '撤銷調整' });
+  await expect(revert.getByRole('status')).toContainText('剩餘堂數 0 → 2');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+  const confirmRevert = revert.getByRole('button', { name: '確認撤銷調整' });
+  await expect(confirmRevert).toBeDisabled();
+  await revert.getByLabel('撤銷原因（必填）').fill('測試取消');
+  await expect(confirmRevert).toBeEnabled();
+  await revert.getByRole('button', { name: '取消', exact: true }).click();
+  await expect(revert).toBeHidden();
+  expect(revertPreviews).toEqual(['POST']);
   await historyCourse.getByRole('button', { name: /更多/ }).click();
   await historyCourse.getByRole('menuitem', { name: '恢復課程' }).click();
   const restore = page.getByRole('dialog', { name: '恢復課程？' });

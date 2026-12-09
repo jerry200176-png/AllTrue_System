@@ -40,7 +40,7 @@ final class StudentClassActivity
      * Why the course is history, or null when it belongs in the course list's active section.
      * A stopped course without a closure stays there as paused unless it is clearly finished.
      *
-     * @param array{status?: ?string, source?: ?string, outstanding?: ?int, overpaid?: ?int}|null $settlement
+     * @param array{status?: ?string, source?: ?string, outstanding?: ?int, overpaid?: ?int, payable_total?: ?int, current_invoice_id?: ?int}|null $settlement
      */
     public static function historyReason(
         StudentClass $course,
@@ -67,7 +67,10 @@ final class StudentClassActivity
                 && ($course->ScheduleMode ?? 'count') === 'count' && (int) ($course->PackageID ?? 0) <= 0
                 && $ownRemaining === 0 && !$hasAuthoritativeRemainingMinutes
                 && ($settlement['outstanding'] ?? null) === 0 && ($settlement['overpaid'] ?? null) === 0
-                && ($settlementStatus === 'free' || ($settlementStatus === 'paid' && ($settlement['source'] ?? null) === 'invoice'))
+                // An invoice can be paid in full at the original terms after the amendment changed Charge.
+                && ($settlementStatus === 'free' || ($settlementStatus === 'paid'
+                    && ($settlement['source'] ?? null) === 'invoice' && ($settlement['current_invoice_id'] ?? null) !== null
+                    && ($settlement['payable_total'] ?? null) === (int) ($course->Charge ?? 0)))
             ) {
                 return $reason;
             }

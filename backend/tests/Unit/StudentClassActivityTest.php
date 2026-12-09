@@ -48,8 +48,8 @@ class StudentClassActivityTest extends TestCase
 
     public function test_stopped_amendment_requires_confirmed_financial_and_usage_closure(): void
     {
-        $course = (new StudentClass())->forceFill(['Stop' => 1, 'closed_reason' => 'contract_amended', 'SessionDuration' => 60]);
-        $paid = ['status' => 'paid', 'source' => 'invoice', 'outstanding' => 0, 'overpaid' => 0];
+        $course = (new StudentClass())->forceFill(['Stop' => 1, 'closed_reason' => 'contract_amended', 'SessionDuration' => 60, 'Charge' => 3300]);
+        $paid = ['status' => 'paid', 'source' => 'invoice', 'outstanding' => 0, 'overpaid' => 0, 'payable_total' => 3300, 'current_invoice_id' => 7];
 
         $this->assertSame('contract_amended', StudentClassActivity::historyReason($course, 0, $paid, amendmentReviewClear: true));
         $this->assertFalse(StudentClassActivity::isActive($course, 'contract_amended'));
@@ -59,6 +59,8 @@ class StudentClassActivityTest extends TestCase
         foreach ([['source' => 'legacy_flag'], ['overpaid' => 500], ['outstanding' => 500], ['status' => 'review_required'], ['overpaid' => null]] as $pending) {
             $this->assertNull(StudentClassActivity::historyReason($course, 0, $pending + $paid, amendmentReviewClear: true));
         }
+        $this->assertNull(StudentClassActivity::historyReason($course, 0, ['payable_total' => 2900] + $paid, amendmentReviewClear: true));
+        $this->assertNull(StudentClassActivity::historyReason($course, 0, ['current_invoice_id' => null] + $paid, amendmentReviewClear: true));
         $this->assertNull(StudentClassActivity::historyReason($course, 0, null, amendmentReviewClear: true));
         $course->RemainingMinutes = 30;
         $this->assertNull(StudentClassActivity::historyReason($course, 0, $paid, amendmentReviewClear: true));
