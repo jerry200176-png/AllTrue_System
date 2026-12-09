@@ -153,7 +153,7 @@
                 <RefreshCw :class="['tw:size-4', { 'tw:animate-spin': accountingLoading }]" :stroke-width="2" aria-hidden="true" />
                 查詢
               </Button>
-              <ActionMenu v-if="accountingRows.length" :groups="EXPORT_GROUPS" label="匯出收據紀錄" trigger-text="匯出" trigger-class="tw:inline-flex tw:min-h-11 tw:items-center tw:rounded-md tw:border tw:border-border tw:bg-card tw:px-4 tw:font-medium tw:text-foreground" data-testid="acct-export" @select="(id) => (id === 'pdf' ? exportAccountingPDF() : exportAccountingCSV())" />
+              <ActionMenu v-if="accountingRows.length" :groups="EXPORT_GROUPS" label="匯出收據紀錄" trigger-text="匯出" trigger-class="tw:inline-flex tw:min-h-11 tw:items-center tw:rounded-md tw:border tw:border-border tw:bg-card tw:px-4 tw:font-medium tw:text-foreground" data-testid="acct-export" @select="(id) => { if (!accountingExporting) (id === 'pdf' ? exportAccountingPDF : exportAccountingCSV)(); }" />
             </div>
           </div>
 
