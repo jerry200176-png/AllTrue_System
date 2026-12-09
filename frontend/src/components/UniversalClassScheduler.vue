@@ -403,7 +403,6 @@
                 <select v-model="form.subject">
                   <option v-for="s in subjectOptions" :key="s.value" :value="s.value">{{ s.label }}</option>
                 </select>
-                <p v-if="!isManual" class="field-note">新增星期／新增時段時的預設科目；下方各時段可改為不同科目（會建立多筆學生課程）。</p>
               </div>
 
               <div v-if="scopeWarning" class="scope-warning-banner" style="grid-column: 1 / -1;">
@@ -474,10 +473,6 @@
                     <span>依實際上課時長換算</span>
                   </label>
                 </div>
-                <p class="hint-text">
-                  多數課程用「每次上課扣一堂」即可。只有當這門課每次上課的長度跟一堂的標準長度不同時，
-                  才需要改成依實際時長換算。
-                </p>
               </div>
 
               <template v-if="isActualDuration">
@@ -494,9 +489,6 @@
                 <div class="form-group">
                   <label>預計排課次數 *</label>
                   <input v-model.number="form.planned_occurrences" type="number" min="1" />
-                  <p class="hint-text">
-                    排幾次課與買了幾堂是兩件事。例如買 8 堂（標準 120 分）也可以只排 6 次 180 分鐘的課。
-                  </p>
                 </div>
               </template>
 
@@ -534,7 +526,6 @@
               <div class="form-group">
                 <label>開課日 *</label>
                 <input v-model="form.course_start_date" type="date" />
-                <p v-if="!isManual" class="field-note">若開課日為未來日，系統預排會從此日起算。若開課日已過，請在下方日曆點選各已上課日期；符合固定星期的開課日會自動加入「已上課」。</p>
                 <p v-if="pastCourseStartAutoAddHint && !isManual" class="field-note warning-text">{{ pastCourseStartAutoAddHint }}</p>
                 <p v-if="courseStartDateFarWarning" class="field-note warning-text">{{ courseStartDateFarWarning }}</p>
               </div>
@@ -547,7 +538,6 @@
               <div class="form-group">
                 <label>預設上課時長（小時） *</label>
                 <input v-model.number="form.duration_hours" type="number" min="0.5" step="0.5" inputmode="decimal" />
-                <p v-if="!isManual" class="field-note">新增星期時的預設時長，可在下方逐日調整。</p>
               </div>
             </div>
             <template v-if="!isManual">
@@ -561,7 +551,6 @@
                 <span>{{ day.label }}</span>
               </label>
             </div>
-            <p class="field-note">若上課日期不固定（例如寒暑假課表），可不勾選任何星期，改為直接在下方日曆逐一點選每次上課日期。</p>
             <TeacherAvailabilityPlanner
               :teacher-id="form.teacher_id"
               :teacher="selectedTeacher"
@@ -660,7 +649,6 @@
                 placeholder="可選填"
                 :maxlength="STUDENT_CLASS_MEMO_MAX_LENGTH"
               ></textarea>
-              <p class="hint-text">最多 {{ STUDENT_CLASS_MEMO_MAX_LENGTH }} 字。</p>
             </div>
           </article>
         </section>
@@ -671,9 +659,6 @@
             <div class="monthly-preview-card" :class="{ 'preview-empty': !isMonthlyRecurring }">
               <p class="monthly-preview-text">{{ monthlyPreviewText }}</p>
             </div>
-            <p class="hint-text">
-              月結制：選擇固定星期 + 結束日，系統自動預排所有課堂。有到就點名紀錄堂數，每月依實際出席堂數計費。
-            </p>
           </article>
         </section>
 
@@ -780,9 +765,6 @@
                 </span>
               </label>
 
-              <div class="coverage-note">
-                預覽僅供建課參考，實際額度以後端重新計算為準。
-              </div>
             </div>
 
               <div v-if="!isTutoring && previewPricePerSession > 0" class="fee-estimate">
@@ -803,7 +785,6 @@
                   每堂 NT$ {{ previewPricePerSession.toLocaleString() }} × {{ previewSessions }} 堂
                 </template>
               </div>
-              <div class="fee-estimate-note">預估金額，實際以建立後課程為準</div>
             </div>
 
             <div v-if="form.course_start_date" class="course-start-info">
@@ -818,12 +799,6 @@
               <span v-if="form.payment_type === 'monthly'" class="legend-chip excluded">排除不建立</span>
             </div>
 
-            <p v-if="form.payment_type === 'monthly'" class="hint-text">
-              日曆調整只影響建立時要產生哪些堂次；排除日期不會建立堂次，但不是正式請假紀錄。若需要請假紀錄，建立後再從課表操作請假。
-            </p>
-            <p v-else class="hint-text">
-              開課日前不會建立預排堂次。系統從開課日起，依固定上課星期自動補齊剩餘堂次。
-            </p>
 
             <div class="calendar-actions">
               <button class="ghost small" type="button" @click="clearConfirmedDates" :disabled="manualDates.length === 0 && excludedDates.length === 0">
@@ -2481,6 +2456,8 @@ async function submit() {
       alert('逐堂手動排課目前只支援獨立堂數課程。');
       return;
     }
+    const manualHours = Number(form.duration_hours);
+    if (!(manualHours >= 0.5 && manualHours <= 8)) { alert('上課時長請填 0.5 到 8 小時。'); return; }
     const manualTotal = Number(form.total_classes || 0);
     if (!Number.isInteger(manualTotal) || manualTotal < 1) {
       alert('請輸入至少 1 堂的購買堂數。');
@@ -3187,11 +3164,6 @@ async function submit() {
   line-height: 1.5;
   cursor: pointer;
 }
-.coverage-note {
-  margin-top: 6px;
-  font-size: 11px;
-  color: var(--ds-ink-mute);
-}
 
 .fee-estimate {
   margin: 4px 0 12px;
@@ -3236,11 +3208,6 @@ async function submit() {
   margin-top: 2px;
   font-size: 12px;
   color: var(--ds-ink);
-}
-.fee-estimate-note {
-  margin-top: 4px;
-  font-size: 11px;
-  color: var(--ds-ink-mute);
 }
 
 .legend-row {
