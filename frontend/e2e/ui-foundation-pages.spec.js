@@ -14,6 +14,27 @@ import { installApiMocks } from './fixtures/ui-foundation/apiMocks.js';
 import { installTeacherWorkbenchLayoutMock } from './fixtures/teacherWorkbenchLayout.js';
 import { installFeedbackReportDetailLayoutMock, installFeedbackReportListLayoutMock } from './fixtures/feedbackReportListLayout.js';
 
+test('a self-dismissing brand intro leaves the next action usable', async ({ page }) => {
+  test.setTimeout(10_000);
+  await page.setContent(`
+    <button type="button">展開課程</button>
+    <div class="brand-idle-layer" style="position:fixed;inset:0;pointer-events:none">開場動畫</div>
+  `);
+  const intro = page.locator('.brand-idle-layer');
+  await expect(intro).toBeVisible();
+  await page.evaluate(() => {
+    setTimeout(() => document.querySelector('.brand-idle-layer')?.remove(), 1000);
+    const action = document.querySelector('button');
+    action?.addEventListener('click', () => action.setAttribute('data-clicked', 'yes'));
+  });
+
+  await dismissOverlays(page);
+  await expect(intro).toHaveCount(0);
+  const action = page.getByRole('button', { name: '展開課程', exact: true });
+  await action.click();
+  await expect(action).toHaveAttribute('data-clicked', 'yes');
+});
+
 test.describe('billing correction on iPhone', () => {
   test.use({ isMobile: true, hasTouch: true });
 
