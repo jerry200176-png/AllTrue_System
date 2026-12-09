@@ -1,7 +1,7 @@
 <template>
   <div v-if="show" class="modal-overlay" @click.self="$emit('close')">
     <div class="modal course-modal manual-session-modal" role="dialog" aria-modal="true">
-      <h3 class="modal-title">{{ isMonthly ? '新增月結堂次' : '新增下一堂' }}</h3>
+      <h3 class="modal-title">{{ isMonthly ? '排課' : '新增下一堂' }}</h3>
       <p class="modal-desc">{{ isMonthly ? '補入區間內的單堂課；月結依實際上課計費，不會扣除購買堂數。' : '逐堂手動排課：每次只新增一堂，課程時長沿用課程設定。' }}</p>
 
       <section v-if="isMonthly" class="manual-session-history" aria-label="過去課堂處理">
