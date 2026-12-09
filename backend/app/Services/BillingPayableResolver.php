@@ -325,7 +325,8 @@ class BillingPayableResolver
             }
             if ($endedUsed !== null && $charge > 0) {
                 // Share of the stored Charge (keeps its discounts), never above it. Nothing taught = nothing to collect.
-                $charge = min($charge, (int) round($charge * $endedUsed / (int) $course->getAttribute('SessionCount')));
+                // The stored counter also counts: older contracts have lessons taught with no session rows left.
+                $charge = min($charge, (int) round($charge * max($endedUsed, (int) $course->getAttribute('UsedSessions')) / (int) $course->getAttribute('SessionCount')));
                 if ($charge <= 0) {
                     return $result('free', 0, 0, 0, [], 'none', null);
                 }
