@@ -50,6 +50,66 @@ it('shows an authoritative zero balance without changing the entered receipt', a
   expect(w.text()).toContain('NT$0');
   expect(w.find('input[type="number"]').element.value).toBe('8800');
 });
+
+it.each([0, 2250])('refreshes the rejected monthly quote to April and NT$ %i without changing the receipt (#666)', async (expected) => {
+  const refusal = { code: 'monthly_amount_stale', billing_period: '2026-04', expected_amount: expected,
+    message: expected === 0 ? '2026 年 4 月沒有應收款。請核對這筆付款的月份。' : '請核對本期費用。' };
+  global.fetch.mockResolvedValueOnce({ ok: false, status: 422, json: async () => refusal });
+  const w = mount(PaymentEntryModal, { props: { show: false, nextOffer: true, row: {
+    id: 901, student_name: 'Synthetic fixture', subject: 'Synthetic subject', charge: 4200,
+    payable_status: 'unbilled', billing_period: '2026-03', estimated_amount: 4200,
+  } } });
+  try {
+    await w.setProps({ show: true });
+    const amount = w.get('input[type="number"]');
+    const date = w.get('input[type="date"]');
+    const saveNext = w.get('[data-testid="pe-save-next"]');
+    await date.setValue('2026-04-04');
+    await amount.setValue('4200');
+    await w.get('form').trigger('submit');
+    await flushPromises();
+
+    await w.setProps({ row: { ...w.props('row'), subject: 'Refreshed same course' } });
+    expect(w.get('.pe-info').text()).toContain('2026-04');
+    expect(w.get('.pe-info').text()).toContain(expected.toLocaleString('zh-TW'));
+    expect(w.get('.pe-info').text()).not.toMatch(/2026-03|4,200/);
+    expect(amount.element.value).toBe('4200');
+    expect(w.emitted('conflict')).toEqual([[refusal]]);
+    expect(w.emitted('confirmed')).toBeUndefined();
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+    const body = JSON.parse(global.fetch.mock.calls[0][1].body);
+    expect(body).toMatchObject({ payment_date: '2026-04-04', amount: 4200 });
+    expect(body).not.toHaveProperty('invoice_id');
+
+    if (expected === 0) {
+      expect(w.get('button[type="submit"]').element.disabled).toBe(true);
+      expect(saveNext.element.disabled).toBe(true);
+      expect(w.find('[data-testid="pe-amount-ack"]').exists()).toBe(false);
+      await w.get('form').trigger('submit');
+      expect(global.fetch).toHaveBeenCalledTimes(1);
+      await date.setValue('2026-03-31');
+      expect(w.get('.pe-info').text()).toContain('2026-03');
+      expect(w.find('.pe-error').exists()).toBe(false);
+      expect(saveNext.element.disabled).toBe(false);
+      expect(amount.element.value).toBe('4200');
+    } else {
+      expect(saveNext.element.disabled).toBe(true);
+      await w.get('form').trigger('submit');
+      expect(global.fetch).toHaveBeenCalledTimes(1);
+      await amount.setValue('2250');
+      expect(w.get('[data-testid="pe-amount-mismatch"]').text()).toContain('應收期別從 2026-03 更新為 2026-04');
+      await saveNext.trigger('click');
+      expect(global.fetch).toHaveBeenCalledTimes(1);
+      await w.get('[data-testid="pe-amount-ack"]').setValue(true);
+      global.fetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ report_id: 902, status: 'pending' }) });
+      await saveNext.trigger('click');
+      await flushPromises();
+      expect(JSON.parse(global.fetch.mock.calls[1][1].body)).toEqual({ ...body, amount: 2250 });
+      expect(w.emitted('confirmed')).toEqual([[{ report_id: 902, status: 'pending', save_and_next: true }]]);
+    }
+  } finally { w.unmount(); }
+});
+
 // PR4217: real child + each navigation consumer.
 it.each(['accounting ledger', 'ledger inside collection'])('keeps mismatched pending-report guidance and the entered amount in the %s', async (owner) => {
   localStorage.setItem('alltrue_session', JSON.stringify({ access_token: 'synthetic-token', user: { role: 'director' } }));

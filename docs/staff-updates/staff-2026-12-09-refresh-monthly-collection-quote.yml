@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-09-refresh-monthly-collection-quote
+    published_at: "2026-12-09"
+    audiences:
+      - director
+    importance: digest
+    title: 收款登記會更新月結應收
+    summary: 月結應收變動時，登記表會顯示重新驗算的月份與金額。
+    items:
+      - category: fixed
+        text: 你已輸入的實收金額會保留，方便核對這筆付款。
+    source_refs:
+      - "changelog:2026-12-09:refresh-monthly-collection-quote"
