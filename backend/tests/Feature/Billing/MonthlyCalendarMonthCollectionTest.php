@@ -551,6 +551,28 @@ class MonthlyCalendarMonthCollectionTest extends TestCase
     }
 
     /** @return array{StudentClass, StudentClass, Invoice} */
+    /** in-app #666: an unpaid September bill that owes nothing (its lessons were cancelled) must not block collecting August. */
+    public function test_an_empty_later_bill_does_not_block_the_unbilled_earlier_month(): void
+    {
+        $sc = $this->course('2026-08-07', '2026-09-04', [
+            '2026-08-07' => 'attended', '2026-08-14' => 'attended', '2026-08-21' => 'attended', '2026-08-24' => 'attended',
+            '2026-08-28' => 'leave', '2026-09-04' => 'cancelled',
+        ], ['Charge' => 6600]);
+        $shell = Invoice::create(['StudentID' => $sc->StudentID, 'StudentClassID' => $sc->ID, 'IssueDate' => '2026-08-03', 'TotalAmount' => 6000,
+            'PaidAmount' => 0, 'Status' => 'unpaid', 'billing_period' => '2026-09']);
+        $shell->items()->create(['StudentClassID' => $sc->ID, 'Description' => 'x', 'Amount' => 6000, 'PeriodStart' => '2026-09-12', 'PeriodEnd' => '2026-10-10']);
+
+        $ledger = collect($this->api('getJson', "/api/v1/accounting/ledger?student_class_id={$sc->ID}")->assertOk()->json('courses'));
+        $this->assertSame(['billing_period' => '2026-08', 'amount' => 6600], $ledger->firstWhere('id', $sc->ID)['collection_period']);
+
+        // The form's month and amount are accepted: same answer as the ledger.
+        $this->confirm($this->record($sc, 6600)->assertOk()->json('report_id'));
+        $this->assertContains(['2026-08', 6600], $this->bills($sc));
+        // Nothing left to collect: a second payment is refused, never billed again.
+        $this->record($sc, 6600)->assertStatus(422);
+        $this->assertCount(2, $this->bills($sc));
+    }
+
     private function sharedCountBill(): array
     {
         $terms = ['ScheduleMode' => 'count', 'SessionCount' => 8, 'RemainingSessions' => 8, 'Charge' => 2000, 'Rate' => 250];

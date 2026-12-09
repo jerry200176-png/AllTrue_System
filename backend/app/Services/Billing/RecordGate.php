@@ -197,6 +197,7 @@ final class RecordGate
      * i.e. the resolver's collection order (monthly: oldest period first). Every non-void bill is a candidate and its
      * Payment-row projection decides whether it still owes, whatever its stored Status (#3875: stored paid can still
      * owe). None owes → the first not-stored-paid one, so the caller refuses it as covered; never another bill.
+     * Monthly exception (in-app #666): none owes and another month has lessons no bill covers → null.
      */
     public function pickOpenInvoice(int $studentClassId, ?StudentClass $sc, bool $lock = false): ?Invoice
     {
@@ -204,9 +205,17 @@ final class RecordGate
             ->where(fn ($q) => $q->whereNull('Status')->orWhereNotIn('Status', ['void', Invoice::STATUS_ESTIMATE]))->orderBy('id'); // an estimate bill is never collected against
         $live = app(BillingPayableResolver::class)->collectionOrder(($lock ? $query->lockForUpdate() : $query)->get(), $sc);
 
-        return $live->first(fn (Invoice $i) => !CollectionTarget::packagePaidHold((int) $i->StudentClassID, (string) $i->Status)
-                && (int) $this->invoiceProjection($i, $sc, $lock)['outstanding_amount'] > 0)
-            ?? $live->first(fn (Invoice $i) => (string) $i->Status !== 'paid');
+        $owing = $live->first(fn (Invoice $i) => !CollectionTarget::packagePaidHold((int) $i->StudentClassID, (string) $i->Status)
+                && (int) $this->invoiceProjection($i, $sc, $lock)['outstanding_amount'] > 0);
+        $shell = $owing ? null : $live->first(fn (Invoice $i) => (string) $i->Status !== 'paid');
+        // in-app #666: a bill that owes nothing must not stand in for another month no bill covers (the month the ledger
+        // lists): the payment would be priced by the empty bill's month and refused. No bill then, like the ledger.
+        if ($shell && $sc && (string) $sc->getAttribute('ScheduleMode') === 'date' && (int) ($sc->getAttribute('PackageID') ?? 0) === 0
+            && ($unbilled = $this->monthlyBilling->unbilledPeriodFor($sc)) !== null && $unbilled !== (string) $shell->billing_period) {
+            return null;
+        }
+
+        return $owing ?? $shell;
     }
 
     /** #4765: lessons already taught outside the contract dates are invisible to billing; never price such a month from the stored Charge. */
