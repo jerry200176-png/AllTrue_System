@@ -213,6 +213,8 @@ final class RecordGate
         // lists): the payment would be priced by the empty bill's month and refused. No bill then, like the ledger.
         // directorRecord then requires the exact amount of that month, so nothing above the quote is accepted.
         if ($newEntry && $shell && $sc && (string) $sc->getAttribute('ScheduleMode') === 'date' && (int) ($sc->getAttribute('PackageID') ?? 0) === 0
+            // empty = nothing paid on it either; a bill its payments cover keeps the already-paid refusal (R28)
+            && (int) $this->invoiceProjection($shell, $sc, $lock)['net_applied'] === 0
             && ($unbilled = $this->monthlyBilling->unbilledPeriodFor($sc)) !== null && $unbilled !== (string) $shell->billing_period) {
             return null;
         }
