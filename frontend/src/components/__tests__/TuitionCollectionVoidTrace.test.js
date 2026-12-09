@@ -89,7 +89,7 @@ describe('In-app350 existing void/history trace read path', () => {
     const write = vi.fn();
     vi.spyOn(window, 'open').mockReturnValue({ closed: false, close: vi.fn(), document: { open: vi.fn(), write, close: vi.fn() } });
     try {
-      await wrapper.find('.acct-filter-actions .tc-btn--receipt').trigger('click');
+      await wrapper.vm.exportAccountingPDF(); // the PDF item of the one 匯出 menu (#6124)
       await flushPromises();
       const request = fetchMock.mock.calls.find(([url]) => String(url).includes('/accounting/payments/export?'));
       const url = new URL(request[0], 'http://synthetic.local');
