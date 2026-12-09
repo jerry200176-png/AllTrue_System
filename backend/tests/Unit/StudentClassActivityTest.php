@@ -42,8 +42,26 @@ class StudentClassActivityTest extends TestCase
         $course = new StudentClass();
         $course->forceFill(array_merge(['Stop' => 0, 'ScheduleMode' => 'count', 'closed_reason' => null, 'PackageID' => null], $attrs));
 
-        $this->assertSame($reason, StudentClassActivity::historyReason($course, $ownRemaining, $settlement));
+        $this->assertSame($reason, StudentClassActivity::historyReason($course, $ownRemaining, ['status' => $settlement]));
         $this->assertSame($active, StudentClassActivity::isActive($course, $reason));
+    }
+
+    public function test_stopped_amendment_requires_confirmed_financial_and_usage_closure(): void
+    {
+        $course = (new StudentClass())->forceFill(['Stop' => 1, 'closed_reason' => 'contract_amended', 'SessionDuration' => 60]);
+        $paid = ['status' => 'paid', 'source' => 'invoice', 'outstanding' => 0, 'overpaid' => 0];
+
+        $this->assertSame('contract_amended', StudentClassActivity::historyReason($course, 0, $paid, amendmentReviewClear: true));
+        $this->assertFalse(StudentClassActivity::isActive($course, 'contract_amended'));
+
+        $this->assertNull(StudentClassActivity::historyReason($course, 0, $paid), 'usage or payment review was not cleared');
+        $this->assertNull(StudentClassActivity::historyReason($course, 1, $paid, amendmentReviewClear: true));
+        foreach ([['source' => 'legacy_flag'], ['overpaid' => 500], ['outstanding' => 500], ['status' => 'review_required'], ['overpaid' => null]] as $pending) {
+            $this->assertNull(StudentClassActivity::historyReason($course, 0, $pending + $paid, amendmentReviewClear: true));
+        }
+        $this->assertNull(StudentClassActivity::historyReason($course, 0, null, amendmentReviewClear: true));
+        $course->RemainingMinutes = 30;
+        $this->assertNull(StudentClassActivity::historyReason($course, 0, $paid, amendmentReviewClear: true));
     }
 
     public function test_self_heal_matches_purchased_minus_used(): void
@@ -59,7 +77,7 @@ class StudentClassActivityTest extends TestCase
         // Two 30-minute deductions on a 2×60 contract: 60 minutes left (a whole lesson) but the ledger is partial.
         $exact = (new StudentClass())->forceFill(['ScheduleMode' => 'count', 'SessionCount' => 2, 'SessionDuration' => 60, 'RemainingMinutes' => 60, 'Stop' => 0]);
         $this->assertNull(StudentClassActivity::selfHealedUsage($exact, 2, true), 'a partial ledger keeps minutes authoritative');
-        $this->assertNull(StudentClassActivity::historyReason($exact, 0, 'paid', true), 'one hour left is still 進行中');
-        $this->assertSame('completed', StudentClassActivity::historyReason($exact, 0, 'paid', false), 'without a partial ledger 60 minutes is a derived counter');
+        $this->assertNull(StudentClassActivity::historyReason($exact, 0, ['status' => 'paid'], true), 'one hour left is still 進行中');
+        $this->assertSame('completed', StudentClassActivity::historyReason($exact, 0, ['status' => 'paid']), 'without a partial ledger 60 minutes is a derived counter');
     }
 }

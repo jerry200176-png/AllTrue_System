@@ -177,9 +177,12 @@ test.describe('student lesson actions on iPhone', () => {
       const student = { id: 99, name: '合成堂次學生', status: 'active', enable: 1 };
       const current = { id: 501, student_id: 99, student_name: student.name, subject: 'Math', subject_name: '數學',
         class_type: 'one_on_one', schedule_mode: 'count', payment_type: 'session',
-        status: 'active', branch_id: 1, teacher_name: '合成老師', sessions_purchased: 8, remaining_sessions: 6 };
+        status: 'active', branch_id: 1, teacher_name: '合成老師', sessions_purchased: 8, remaining_sessions: 6,
+        history_reason: null, is_active_course: true };
       const history = { ...current, id: 502, status: 'inactive', history_reason: 'completed',
         closed_reason: 'completed', is_active_course: false, sessions_used: 8, remaining_sessions: 0 };
+      const pendingAmendment = { ...history, id: 503, subject: 'English', subject_name: '英文',
+        closed_reason: 'contract_amended', history_reason: null, payment_status: 'review_required' };
       const session = (id, courseId, date, start, end, status) => ({
         id, student_class_id: courseId, session_date: date, start_time: start, end_time: end, status, branch_id: 1,
       });
@@ -214,7 +217,8 @@ test.describe('student lesson actions on iPhone', () => {
         if (pathname === '/api/v1/students') return route.fulfill({ json: { data: [student], total: 1 } });
         if (pathname === '/api/v1/student-classes') {
           const courseId = searchParams.get('course_id');
-          const data = courseId ? [current, history].filter(course => course.id === Number(courseId)) : [current, history];
+          const courses = [current, history, pendingAmendment];
+          const data = courseId ? courses.filter(course => course.id === Number(courseId)) : courses;
           return route.fulfill({ json: { data, total: data.length } });
         }
         if (pathname === '/api/v1/class-sessions') {
@@ -234,6 +238,9 @@ test.describe('student lesson actions on iPhone', () => {
       await expect(page.locator('html')).toHaveAttribute('data-text-size', 'large');
       await dismissOverlays(page);
       await page.getByRole('button', { name: '展開課程：合成堂次學生', exact: true }).tap();
+      const workingCourses = page.getByRole('list', { name: '目前課程', exact: true });
+      await expect(workingCourses.locator('[data-course-id="503"]')).toBeVisible();
+      await expect(page.locator('[data-metric="active"] dd')).toHaveText('1');
       const source = historical ? page.locator('.student-course-dates--history') : page.locator('[data-course-id="501"]');
       if (historical) {
         await page.getByRole('button', { name: '歷史課程 1 筆', exact: true }).tap();

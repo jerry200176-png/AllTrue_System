@@ -39,18 +39,40 @@ final class StudentClassActivity
     /**
      * Why the course is history, or null when it belongs in the course list's active section.
      * A stopped course without a closure stays there as paused unless it is clearly finished.
+     *
+     * @param array{status?: ?string, source?: ?string, outstanding?: ?int, overpaid?: ?int}|null $settlement
      */
-    public static function historyReason(StudentClass $course, int $ownRemaining, ?string $settlement, bool $hasPartialLedger = false): ?string
-    {
+    public static function historyReason(
+        StudentClass $course,
+        int $ownRemaining,
+        ?array $settlement,
+        bool $hasPartialLedger = false,
+        bool $amendmentReviewClear = false,
+    ): ?string {
         $reason = (string) ($course->closed_reason ?? '');
         $running = empty($course->Stop);
+        $settlementStatus = $settlement['status'] ?? null;
         if (in_array($reason, self::HISTORY_CLOSURES, true)) {
             return $reason;
         }
+        $hasAuthoritativeRemainingMinutes = (int) ($course->RemainingMinutes ?? 0) > 0
+            && self::minutesAreAuthoritative($course, $hasPartialLedger);
         if ($reason !== '') {
-            // converted_trial / contract_amended / usage_settled: a running row with a closure is over;
-            // a stopped one keeps its existing place (pending amendments are worked from the list).
-            return $running ? $reason : null;
+            if ($running) {
+                return $reason;
+            }
+
+            // Keep stopped amendments accessible in the working list while a balance or review remains.
+            if ($reason === ContractAmendmentService::CLOSED_REASON && $amendmentReviewClear
+                && ($course->ScheduleMode ?? 'count') === 'count' && (int) ($course->PackageID ?? 0) <= 0
+                && $ownRemaining === 0 && !$hasAuthoritativeRemainingMinutes
+                && ($settlement['outstanding'] ?? null) === 0 && ($settlement['overpaid'] ?? null) === 0
+                && ($settlementStatus === 'free' || ($settlementStatus === 'paid' && ($settlement['source'] ?? null) === 'invoice'))
+            ) {
+                return $reason;
+            }
+
+            return null;
         }
         if (($course->ScheduleMode ?? 'count') !== 'count') {
             return $running ? null : 'completed';
@@ -59,10 +81,10 @@ final class StudentClassActivity
             return null; // FR-001: a package member draws on the shared pool.
         }
         // An authoritative minutes balance (#613 A1) is entitlement left even when it rounds to 0 lessons.
-        if ((int) ($course->RemainingMinutes ?? 0) > 0 && self::minutesAreAuthoritative($course, $hasPartialLedger)) {
+        if ($hasAuthoritativeRemainingMinutes) {
             return null;
         }
-        return in_array($settlement, self::SETTLED, true) && $ownRemaining <= 0 ? 'completed' : null;
+        return in_array($settlementStatus, self::SETTLED, true) && $ownRemaining <= 0 ? 'completed' : null;
     }
 
     /**
@@ -106,7 +128,7 @@ final class StudentClassActivity
             $partial = (bool) ($diagnostics[$id]['has_partial'] ?? false);
             $healed = self::selfHealedUsage($course, (int) ($diagnostics[$id]['observed_used'] ?? 0), $partial);
             $own = $healed['remaining'] ?? (int) ($course->RemainingSessions ?? 0);
-            $reason = self::historyReason($course, $own, $statuses[$id]['status'] ?? null, $partial);
+            $reason = self::historyReason($course, $own, $statuses[$id] ?? null, $partial);
             $pkg = $packages->get((int) ($course->PackageID ?? 0));
             $out[$id] = [
                 'history_reason' => $reason,
