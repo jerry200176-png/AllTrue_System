@@ -113,7 +113,7 @@
             <p v-for="[reason, noticeId] in sharedPackageCloseNotices" :id="noticeId" :key="noticeId" class="ledger-muted" data-testid="ledger-shared-package-close">{{ reason }}</p>
             <div class="ledger-contracts">
               <ContractCard
-                v-for="c in displayContractCourses"
+                v-for="c in shownContractCourses"
                 :key="c.id"
                 :course="c"
                 :focused="isOpenedCourse(c)"
@@ -147,6 +147,7 @@
                 @slip="openSlip"
               />
             </div>
+            <button v-if="doneContractCourses.length" class="ledger-more" type="button" :aria-expanded="showDoneContracts" data-testid="ledger-done-contracts-toggle" @click="showDoneContracts = !showDoneContracts">{{ showDoneContracts ? '收合已結清的舊合約' : `已結清的舊合約（${doneContractCourses.length}）` }}</button>
           </section>
 
           <section class="ledger-section">
@@ -1222,6 +1223,18 @@ const displayContractCourses = computed(() => contractCourses.value
     || contractOrderDate(b).localeCompare(contractOrderDate(a))
     || Number(b.id) - Number(a.id))
   .map(({ course }) => course));
+// in-app #665: finished and fully paid contracts pile up over the years. They fold behind one line (open items first,
+// as Stripe / QuickBooks list Open before Paid); the contract the drawer was opened on is never folded.
+const showDoneContracts = ref(false);
+const isDoneContract = (c) => c.paid === true && c.legacy_paid_flag_only !== true && !(owedFor(c.id) > 0)
+  && !pendingReportFor(c.id) && !draftFor(c.id) && !isOpenedCourse(c) && autoConfirmId.value !== Number(c.id)
+  && /^\d{4}-\d{2}-\d{2}/.test(String(c.end_date || '')) && String(c.end_date).slice(0, 10) < todayStr();
+const doneContractCourses = computed(() => {
+  const done = displayContractCourses.value.filter(isDoneContract);
+  return done.length >= 2 ? done : []; // one old card is not clutter
+});
+const shownContractCourses = computed(() => (showDoneContracts.value || !doneContractCourses.value.length
+  ? displayContractCourses.value : displayContractCourses.value.filter((c) => !doneContractCourses.value.includes(c))));
 const packageCloseNoticePrefix = useId();
 const sharedPackageCloseNotices = computed(() => {
   const counts = new Map();
@@ -1351,7 +1364,7 @@ onBeforeUnmount(() => clearTimeout(waitTimer));
 // F-2: 'confirm' (list row 確認入帳) asks the card's own confirm question straight away.
 const autoConfirmId = ref(null);
 const autoReject = ref(false); // 'reject' reuses the same lead-card lookup, then asks for the reason
-watch(() => props.show, () => { autoConfirmId.value = null; autoReject.value = false; });
+watch(() => props.show, () => { autoConfirmId.value = null; autoReject.value = false; showDoneContracts.value = false; });
 async function runInitialAction(draftsReady) {
   const action = pendingInitialAction;
   pendingInitialAction = null;
