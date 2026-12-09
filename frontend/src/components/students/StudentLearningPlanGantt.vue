@@ -88,6 +88,7 @@ const scrollAllToToday = async () => { await nextTick(); plans.value.forEach(scr
 
 let loadSeq = 0;
 async function load({ keepError = false } = {}) {
+  if (!props.studentId) return; // the parent clears the id on close while this is still mounted: no /students/null request
   const my = ++loadSeq;
   const id = props.studentId;
   today.value = ymdInTaipei();

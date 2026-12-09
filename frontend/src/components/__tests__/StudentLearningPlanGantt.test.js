@@ -48,6 +48,16 @@ beforeEach(() => {
 afterEach(() => { wrappers.splice(0).forEach((w) => w.unmount()); });
 
 describe('student learning plan Gantt (#4970 step 4b)', () => {
+  it('asks for nothing when the parent clears the student on close (in-app #665: no /students/null request)', async () => {
+    const w = mountGantt();
+    await flushPromises();
+    const before = calls.length;
+    await w.setProps({ studentId: null });
+    await flushPromises();
+    expect(calls.length).toBe(before);
+    expect(calls.some((c) => c.url.includes('null'))).toBe(false);
+  });
+
   it('empty state -> apply a template filtered by subject and grade -> chart appears', async () => {
     plans = [];
     const w = mountGantt(); await flushPromises();
