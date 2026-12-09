@@ -74,3 +74,12 @@ describe('tuition-collect has one guide (#6124 item 7)', () => {
     expect(appSource).not.toContain("startTour('tuition-collect'");
   });
 });
+
+describe('page tours', () => {
+  // 18 page tours had no way to open them, yet their text and tests kept being maintained (deleted 2026-12-10).
+  it('every page tour in pageGuideConfig is started somewhere in App.vue', async () => {
+    const { pageGuideKeys } = await import('../../lib/pageGuideConfig.js');
+    expect(pageGuideKeys.length).toBeGreaterThan(0);
+    for (const key of pageGuideKeys) expect(appSource, key).toContain(`startTour('${key}'`);
+  });
+});
