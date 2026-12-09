@@ -381,6 +381,9 @@ class AccountingWaiveCourseTest extends TestCase
     {
         $token = $this->createToken([1]);
         $course = $this->createStudentClass($this->createStudent()->id, ['Charge' => 8800, 'Stop' => 1, 'closed_reason' => 'settled_pending']);
+        for ($day = 1; $day <= 8; $day++) { // all 8 lessons taught: the whole Charge is owed (#6071)
+            DB::table('ClassSession')->insert(['StudentClassID' => $course->ID, 'SessionDate' => "2026-04-0{$day}", 'StartTime' => '18:00', 'EndTime' => '19:00', 'Status' => 'attended']);
+        }
         $h = ['Authorization' => "Bearer {$token}"];
 
         $this->getJson("/api/v1/accounting/settled-courses?course_id={$course->ID}", $h)

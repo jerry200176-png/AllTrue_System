@@ -124,6 +124,23 @@ class BillingPayableResolver
         return ['classes' => $classes, 'packages' => $paidPackages];
     }
 
+    /** #6071: a committed close (not a plain pause, not 確認不收) of a count contract that is not a package member. */
+    private static function endsOnLessonsTaught(StudentClass $course): bool
+    {
+        return (int) $course->Stop === 1 && !in_array(trim((string) $course->closed_reason), ['', 'waived'], true)
+            && (string) $course->ScheduleMode !== 'date' && (int) $course->PackageID <= 0 && (int) $course->SessionCount > 0;
+    }
+
+    /** #6071: the most a first bill may ask of such a contract (lessons taught); null when the rule does not apply. */
+    public function endedCountOwed(int $studentClassId): ?int
+    {
+        $course = StudentClass::query()->find($studentClassId);
+        $verdict = $course ? ($this->courseStatusesByStudentClassIds([$studentClassId], [$course])[$studentClassId] ?? []) : [];
+
+        return $course && self::endsOnLessonsTaught($course) && in_array($verdict['status'] ?? null, ['unbilled', 'free'], true)
+            ? (int) $verdict['outstanding'] : null;
+    }
+
     /**
      * F7 S1: course-level paid status over ALL non-void invoices (additive; byStudentClassIds is unchanged).
      *
@@ -193,9 +210,10 @@ class BillingPayableResolver
         // once for the batch, as byStudentClassIds() does. Same rows, filtered in memory.
         $this->invoiceAmounts->preloadSessions($ids->filter(fn (int $id) => (string) ($courseMap[$id]->ScheduleMode ?? '') === 'date')->values()->all());
         // Founder 2026-12-09 (in-app #654, #6071): an ended count contract with no bill owes the lessons taught, not the plan.
-        $endedCount = $ids->filter(fn (int $id) => isset($courseMap[$id]) && (int) $courseMap[$id]->Stop === 1
-            && (string) $courseMap[$id]->ScheduleMode !== 'date' && (int) $courseMap[$id]->PackageID <= 0
-            && (int) $courseMap[$id]->SessionCount > 0 && !$invoicesByClass->has($id))->values()->all();
+        $endedCount = $ids->filter(fn (int $id) => isset($courseMap[$id]) && self::endsOnLessonsTaught($courseMap[$id]) && !$invoicesByClass->has($id))->values()->all();
+        // A payment already reported keeps the contract price, so the report can still be confirmed (RFC reported/paid split).
+        $endedCount = $endedCount === [] ? [] : array_values(array_diff($endedCount, DB::table('payment_reports')
+            ->whereIn('StudentClassID', $endedCount)->whereIn('status', ['pending', 'confirmed'])->pluck('StudentClassID')->map(fn ($id) => (int) $id)->all()));
         $endedUsed = $endedCount === [] ? [] : SessionDeductionService::batchObservedUsedSessions($endedCount) + array_fill_keys($endedCount, 0);
         $out = [];
         try {
