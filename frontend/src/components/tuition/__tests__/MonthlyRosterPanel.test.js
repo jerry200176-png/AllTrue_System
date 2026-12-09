@@ -176,7 +176,7 @@ it('shows and exports billed balances by month separately from unbilled contract
     expect(wrapper.get('[data-slot="stat-strip"]').text()).toMatch(/本月帳單未收\s*NT\$0/);
     expect(wrapper.text()).toContain('其他月份帳單未收 NT$3,000・月份待核對的帳單未收 NT$500・未開單合約未繳 NT$1,000');
     const row = wrapper.get('[data-testid="roster-course-11"]');
-    expect(row.text()).toContain('未繳');
+    expect(row.text()).toContain('繳了一部分');
     expect(row.get('[data-testid="roster-record-11"]').text()).toBe('登記收款');
     await wrapper.get('[data-testid="roster-export"]').trigger('click');
     const [headers, firstRow] = blobs[0].split('\n');
