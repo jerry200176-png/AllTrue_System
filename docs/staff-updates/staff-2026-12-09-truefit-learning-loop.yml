@@ -1,0 +1,18 @@
+updates:
+  - id: staff-2026-12-09-truefit-learning-loop
+    published_at: "2026-12-09"
+    audiences:
+      - teacher
+      - director
+    importance: digest
+    title: 評量表接續上次驗收
+    summary: 學習評量表可記錄卡點、補強與下次驗收，學習檔案顯示掌握狀況。
+    items:
+      - category: added
+        text: 評量表新增「卡在哪裡」「這次怎麼補強」「下次要驗收什麼」三欄，家長看不到。
+      - category: added
+        text: 上一堂約定了驗收時，表單頂端可選獨立完成、需要提示或還不會；選還不會會帶入下次驗收。
+      - category: added
+        text: 學生學習檔案總覽新增掌握狀況：已教過的單元、已掌握、還沒掌握與有效的補強。
+    source_refs:
+      - "changelog:2026-12-09:truefit-learning-loop"

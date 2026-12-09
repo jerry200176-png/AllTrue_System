@@ -14,7 +14,9 @@ for (const role of ['director', 'teacher']) {
     await openLearningPilot(page, viewports[0], role);
     const queue = page.locator('.lr-review-tabs');
     await expect(queue.getByRole('tab', { selected: true })).toHaveCount(1);
-    const scan = new AxeBuilder({ page }).include('.lr-review-tabs').include('[data-guide="learning-header"]');
+    const modeLabel = role === 'teacher' ? '評量待辦與家長回覆' : '學習評量與家長留言';
+    const scan = new AxeBuilder({ page }).include('.lr-review-tabs').include('[data-guide="learning-header"]')
+      .include(`[role="tablist"][aria-label="${modeLabel}"]`);
     if (role === 'teacher') {
       const scheduleStatus = '[data-guide="learning-teacher-schedule"] [role="status"]';
       await expect(page.locator(scheduleStatus)).toHaveText('今日無排課');
@@ -75,9 +77,21 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 402, height: 874 }
     await expect(schedule.getByRole('heading', { name: '課表' })).toBeInViewport();
     await expect(schedule.getByRole('status')).toHaveText('今日無排課');
 
-    await page.getByRole('tab', { name: '家長回覆' }).click();
+    const modeTabs = page.getByRole('tablist', { name: '評量待辦與家長回覆' });
+    const assessmentsTab = modeTabs.getByRole('tab', { name: '評量待辦' });
+    const repliesTab = modeTabs.getByRole('tab', { name: '家長回覆' });
+    const modePanel = page.locator('#lr-mode-panel');
+    for (const tab of [assessmentsTab, repliesTab]) {
+      await expect(tab).toHaveAttribute('aria-controls', 'lr-mode-panel');
+      expect((await tab.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+    }
+    await repliesTab.click();
     await expect(header.getByRole('heading', { name: '家長回覆' })).toBeVisible();
     await expect(header.getByRole('button')).toHaveCount(0);
+    await expect(modePanel).toHaveAttribute('aria-labelledby', 'lr-mode-parent-messages');
+    await repliesTab.press('ArrowUp');
+    await expect(assessmentsTab).toBeFocused();
+    await expect(modePanel).toHaveAttribute('aria-labelledby', 'lr-mode-records');
   });
 
   test(`assessment drafts scroll and only clear the confirmed draft @${viewport.width}`, async ({ page }) => {
@@ -759,8 +773,29 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 402, height: 874 }
 
       const batchMode = page.getByRole('button', { name: '批次操作' });
       await batchMode.click();
-      await card.getByRole('checkbox', { name: /^選取/ }).check();
-      await page.getByRole('button', { name: '批次需修改' }).click();
+      const toolbar = page.getByRole('toolbar', { name: '評量批次操作' });
+      const selectAll = toolbar.getByRole('checkbox', { name: '全選本頁' });
+      const batchApprove = toolbar.getByRole('button', { name: '批次核准' });
+      const batchChanges = toolbar.getByRole('button', { name: '批次需修改' });
+      await expect(batchApprove).toBeDisabled();
+      await expect(batchChanges).toBeDisabled();
+      await selectAll.press('Space');
+      const cardCheckbox = card.getByRole('checkbox', { name: /^選取/ });
+      await expect(cardCheckbox).toBeChecked();
+      await expect(toolbar.getByRole('status')).toHaveText('已選 2 筆');
+      await selectAll.press('Space');
+      await expect(cardCheckbox).not.toBeChecked();
+      await expect(toolbar.getByRole('status')).toHaveText('未選取');
+      await cardCheckbox.check();
+      await expect(selectAll).toHaveAttribute('aria-checked', 'mixed');
+      await expect(toolbar.getByRole('status')).toHaveText('已選 1 筆');
+      for (const action of [batchApprove, batchChanges]) {
+        await expect(action).toBeEnabled();
+        const target = await action.boundingBox();
+        expect(target.width).toBeGreaterThanOrEqual(44);
+        expect(target.height).toBeGreaterThanOrEqual(44);
+      }
+      await batchChanges.click();
       const batch = page.getByRole('dialog', { name: '批次需修改' });
       await expect(batch).toHaveAccessibleDescription(/套用到選取的 1 筆評量/);
       await batch.getByRole('textbox', { name: '主任評語' }).fill('請補上課堂例子。');

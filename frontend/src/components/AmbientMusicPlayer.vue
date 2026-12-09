@@ -1,69 +1,74 @@
 <template>
   <div class="ambient-player" :class="{ open: panelOpen, playing: isPlaying }">
-    <button
-      type="button"
-      class="ambient-trigger"
-      :aria-expanded="panelOpen ? 'true' : 'false'"
-      aria-controls="ambient-music-panel"
-      title="工作音樂"
-      @click="panelOpen = !panelOpen"
-    >
-      <span class="material-symbols-outlined" aria-hidden="true">{{ isPlaying ? 'volume_up' : 'music_note' }}</span>
-      <span class="ambient-trigger-label">工作音樂</span>
-      <span v-if="isPlaying" class="ambient-live-dot" aria-hidden="true"></span>
-    </button>
-
-    <div v-if="panelOpen" id="ambient-music-panel" class="ambient-panel" role="dialog" aria-label="工作音樂播放器">
-      <div class="ambient-panel-head">
-        <div>
-          <div class="ambient-title">AllTrue 自製工作音</div>
-          <div class="ambient-subtitle">手動開啟，不會自動播放</div>
-        </div>
+    <PopoverRoot v-model:open="panelOpen">
+      <PopoverTrigger as-child>
         <button
           type="button"
-          class="ambient-icon-btn"
-          :aria-label="isPlaying ? '暫停工作音樂' : '播放工作音樂'"
-          @click="togglePlayback"
+          class="ambient-trigger"
+          aria-label="工作音樂"
+          title="工作音樂"
         >
-          <span class="material-symbols-outlined" aria-hidden="true">{{ isPlaying ? 'pause' : 'play_arrow' }}</span>
+          <component :is="isPlaying ? Volume2 : Music2" :size="19" aria-hidden="true" />
+          <span class="ambient-trigger-label">工作音樂</span>
+          <span v-if="isPlaying" class="ambient-live-dot" aria-hidden="true"></span>
         </button>
-      </div>
+      </PopoverTrigger>
+      <PopoverPortal>
+        <PopoverContent align="end" :side-offset="8" :collision-padding="16" class="tw:z-[var(--ds-z-overlay)]">
+          <div class="ambient-panel">
+            <div class="ambient-panel-head">
+              <div>
+                <div class="ambient-title">AllTrue 自製工作音</div>
+                <div class="ambient-subtitle">手動開啟，不會自動播放</div>
+              </div>
+              <button
+                type="button"
+                class="ambient-icon-btn"
+                :aria-label="isPlaying ? '暫停工作音樂' : '播放工作音樂'"
+                @click="togglePlayback"
+              >
+                <component :is="isPlaying ? Pause : Play" :size="24" aria-hidden="true" />
+              </button>
+            </div>
 
-      <div class="ambient-tracks" role="group" aria-label="選擇音樂">
-        <button
-          v-for="track in tracks"
-          :key="track.id"
-          type="button"
-          class="ambient-track"
-          :class="{ active: activeTrackId === track.id }"
-          @click="selectTrack(track.id)"
-        >
-          <span class="ambient-track-icon" aria-hidden="true">{{ track.icon }}</span>
-          <span>
-            <strong>{{ track.name }}</strong>
-            <small>{{ track.description }}</small>
-          </span>
-        </button>
-      </div>
+            <div class="ambient-tracks" role="group" aria-label="選擇音樂">
+              <button
+                v-for="track in tracks"
+                :key="track.id"
+                type="button"
+                class="ambient-track"
+                :class="{ active: activeTrackId === track.id }"
+                @click="selectTrack(track.id)"
+              >
+                <span class="ambient-track-icon" aria-hidden="true"><component :is="track.icon" :size="20" /></span>
+                <span>
+                  <strong>{{ track.name }}</strong>
+                  <small>{{ track.description }}</small>
+                </span>
+              </button>
+            </div>
 
-      <label class="ambient-volume">
-        <span>音量</span>
-        <input
-          v-model.number="volume"
-          type="range"
-          min="0"
-          max="0.6"
-          step="0.01"
-          aria-label="工作音樂音量"
-        />
-        <span class="ambient-volume-value">{{ Math.round(volume * 100) }}%</span>
-      </label>
+            <label class="ambient-volume">
+              <span>音量</span>
+              <input
+                v-model.number="volume"
+                type="range"
+                min="0"
+                max="0.6"
+                step="0.01"
+                aria-label="工作音樂音量"
+              />
+              <span class="ambient-volume-value">{{ Math.round(volume * 100) }}%</span>
+            </label>
 
-      <p class="ambient-license-note">
-        使用 AllTrue 自製音樂，預設不下載，按播放後才載入。
-      </p>
-      <p v-if="errorMessage" class="ambient-error" role="alert">{{ errorMessage }}</p>
-    </div>
+            <p class="ambient-license-note">
+              使用 AllTrue 自製音樂，預設不下載，按播放後才載入。
+            </p>
+            <p v-if="errorMessage" class="ambient-error" role="alert">{{ errorMessage }}</p>
+          </div>
+        </PopoverContent>
+      </PopoverPortal>
+    </PopoverRoot>
 
     <audio
       ref="audioRef"
@@ -80,6 +85,8 @@
 
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { CloudRain, FileText, GraduationCap, Music2, Pause, Play, Volume2 } from 'lucide-vue-next';
+import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui';
 
 const STORAGE_KEY = 'alltrue_ambient_music_preferences';
 const DEFAULT_VOLUME = 0.25;
@@ -88,21 +95,21 @@ const tracks = [
   {
     id: 'tutoring-loop',
     name: 'Tutoring Loop',
-    icon: 'school',
+    icon: GraduationCap,
     description: '補習班行政工作循環',
     src: '/audio/tutoring-loop.mp3',
   },
   {
     id: 'paper-window',
     name: 'Paper Window',
-    icon: 'description',
+    icon: FileText,
     description: '柔和紙張與窗邊氛圍',
     src: '/audio/paper-window.mp3',
   },
   {
     id: 'paperwork-rain',
     name: 'Paperwork Rain',
-    icon: 'rainy',
+    icon: CloudRain,
     description: '雨天文書背景音',
     src: '/audio/paperwork-rain.mp3',
   },
@@ -224,11 +231,6 @@ function onAudioError() {
 </script>
 
 <style scoped>
-.ambient-player {
-  position: relative;
-  z-index: 30;
-}
-
 .ambient-player audio {
   display: none;
 }
@@ -237,7 +239,7 @@ function onAudioError() {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  min-height: 42px;
+  min-height: 44px;
   padding: 7px 11px;
   border: 1px solid var(--border, var(--ds-canvas-soft));
   border-radius: 999px;
@@ -255,10 +257,6 @@ function onAudioError() {
   color: var(--ds-ink);
 }
 
-.ambient-trigger .material-symbols-outlined {
-  font-size: 19px;
-}
-
 .ambient-live-dot {
   width: 8px;
   height: 8px;
@@ -268,10 +266,9 @@ function onAudioError() {
 }
 
 .ambient-panel {
-  position: absolute;
-  top: calc(100% + 8px);
-  right: 0;
   width: min(320px, calc(100vw - 32px));
+  max-height: var(--reka-popover-content-available-height);
+  overflow-y: auto;
   padding: 14px;
   border: 1px solid rgba(148, 163, 184, 0.28);
   border-radius: 18px;
@@ -303,18 +300,14 @@ function onAudioError() {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 42px;
-  height: 42px;
+  width: 44px;
+  height: 44px;
   border: 0;
   border-radius: 14px;
   background: linear-gradient(135deg, var(--ds-ink-mute), var(--ds-success));
   color: var(--ds-canvas);
   cursor: pointer;
   box-shadow: 0 8px 18px rgba(14, 165, 233, 0.22);
-}
-
-.ambient-icon-btn .material-symbols-outlined {
-  font-size: 24px;
 }
 
 .ambient-tracks {
@@ -350,8 +343,6 @@ function onAudioError() {
   border-radius: 12px;
   background: var(--ds-canvas-soft);
   color: var(--ds-ink);
-  font-family: 'Material Symbols Outlined';
-  font-size: 20px;
 }
 
 .ambient-track strong,
@@ -406,7 +397,7 @@ function onAudioError() {
 
 @media (max-width: 640px) {
   .ambient-trigger {
-    min-width: 42px;
+    min-width: 44px;
     padding: 7px 10px;
   }
 
@@ -415,7 +406,7 @@ function onAudioError() {
   }
 
   .ambient-panel {
-    right: -68px;
+    max-height: max(0px, calc(var(--reka-popover-content-available-height) - 56px - env(safe-area-inset-bottom, 0px)));
   }
 }
 </style>

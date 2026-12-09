@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-09-course-dates-entry
+    published_at: "2026-12-09"
+    audiences:
+      - director
+    importance: digest
+    title: 快速查看課程上課日期
+    summary: 從課程查找就能直接開啟堂次列表。
+    items:
+      - category: improved
+        text: 在課程列的「下一堂」按「查看上課日期」即可。
+    source_refs:
+      - "changelog:2026-12-09:course-dates-entry"

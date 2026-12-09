@@ -9,6 +9,7 @@
         <Button type="button" variant="outline" :class="[control.page, phoneAction]" aria-label="匯入名單（學生）" @click="openImportDialog"><FileUp :size="22" aria-hidden="true" />匯入名單</Button>
         <Button type="button" variant="outline" :class="[control.page, phoneAction]" aria-label="下載範例（學生名單匯入）" @click="downloadImportTemplate"><Download :size="22" aria-hidden="true" />下載範例</Button>
         <Button type="button" variant="outline" :class="[control.page, phoneAction]" @click="openIdentityModal"><Merge :size="22" aria-hidden="true" />跨分校身份</Button>
+        <Button v-if="campusRenewCourses.length" type="button" variant="outline" :class="[control.page, phoneAction]" data-testid="campus-monthly-renew" @click="campusRenewOpen = true"><RefreshCw :size="22" aria-hidden="true" />整間月結續報</Button>
         <input
           ref="importInput"
           class="tw:sr-only"
@@ -838,10 +839,10 @@
     />
 
     <MonthlyBatchRenewModal
-      :show="!!batchRenewStudent"
+      :show="!!batchRenewStudent || campusRenewOpen"
       :student-name="batchRenewStudent?.name || ''"
-      :courses="batchRenewStudent ? getRenewableMonthlyCourses(batchRenewStudent.id) : []"
-      @close="batchRenewStudent = null"
+      :courses="batchRenewStudent ? getRenewableMonthlyCourses(batchRenewStudent.id) : (campusRenewOpen ? campusRenewCourses : [])"
+      @close="batchRenewStudent = null; campusRenewOpen = false"
       @done="loadAllStudentCourses"
     />
 
@@ -1529,13 +1530,21 @@ const isHistoricalCourse = (course) => isHistoryCourseByReason(course)
   && (!course?.closed_reason || ['settled_pending', 'waived'].includes(courseHistoryReason(course)));
 const getActiveStudentCourses = (id) => getStudentAllCourses(id).filter((c) => !isHistoryCourseByReason(c));
 /** Active, billable monthly courses: what the one-dialog 月結續報 offers. */
-const getRenewableMonthlyCourses = (id) => getActiveStudentCourses(id).filter((c) => (
-  isMonthlyPaymentType(c)
+const renewableMonthly = (courses) => courses.filter((c) => (
+  !isHistoryCourseByReason(c)
+  && isMonthlyPaymentType(c)
   && !isTutoringCourse(c)
   && !isTrialCourse(c)
   && String(c?.status || '').toLowerCase() !== 'inactive'
 ));
+const getRenewableMonthlyCourses = (id) => renewableMonthly(getStudentAllCourses(id));
 const openBatchRenew = (student) => { batchRenewStudent.value = student; };
+// in-app #462: every active monthly course of this campus in one renewal pass (same modal, same per-course endpoints).
+// Built from its own branch-scoped snapshot of the campus course load: not the (search/grade/status-filtered)
+// student list, and not studentCourses, which an expanded row refills with that student's other-campus courses.
+const campusRenewOpen = ref(false);
+const campusCourseMap = ref({});
+const campusRenewCourses = computed(() => Object.values(campusCourseMap.value).flatMap(renewableMonthly));
 const getHistoryStudentCourses = (id) => {
   // History is a detail disclosure inside an expanded student, so it must remain
   // available even when the top-level list is showing active courses only.
@@ -2262,6 +2271,7 @@ const loadStudentCourses = async (studentId) => {
 };
 
 const loadAllStudentCourses = async () => {
+  campusCourseMap.value = {};
   if (!props.branchId) {
     studentCourses.value = {};
     return;
@@ -2281,6 +2291,7 @@ const loadAllStudentCourses = async () => {
           map[sid].push({
             id: c.id,
             student_id: sid,
+            student_name: c.student_name ?? null,
             subject: c.subject,
             subject_name: c.subject_name ?? null,
             teacher_id: c.teacher_id,
@@ -2343,6 +2354,7 @@ const loadAllStudentCourses = async () => {
           });
         });
         studentCourses.value = map;
+        campusCourseMap.value = map;
         return;
       }
     }

@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-08-assessment-batch-controls
+    published_at: "2026-12-08"
+    audiences:
+      - director
+    importance: digest
+    title: 學習評量批次操作
+    summary: 手機直向的批次核准與批次需修改更容易點按。
+    items:
+      - category: improved
+        text: 在批次操作區可直接全選本頁並查看已選件數。
+    source_refs:
+      - "changelog:2026-12-08:assessment-batch-controls"

@@ -41,7 +41,7 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 402, height: 874 }
     const guidance = refund.getByTestId('refund-correction-guidance');
     await expect(guidance).toContainText('核對原收據');
     await expect(guidance).toHaveCSS('font-size', '15px');
-    await expect(refund.getByTestId('refund-submit')).toBeDisabled();
+    await expect(refund.getByRole('button', { name: '確認退費', exact: true })).toBeDisabled();
     expect(await refund.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
     await refund.getByRole('button', { name: '取消', exact: true }).click();
     await ledger.getByRole('button', { name: '關閉學生帳務', exact: true }).click();

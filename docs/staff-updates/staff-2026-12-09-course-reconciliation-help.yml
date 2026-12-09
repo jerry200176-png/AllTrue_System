@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-09-course-reconciliation-help
+    published_at: "2026-12-09"
+    audiences:
+      - director
+    importance: digest
+    title: 課程堂數對帳提示
+    summary: 「堂數待對帳」會說明要核對的紀錄。
+    items:
+      - category: improved
+        text: 在課程查找看到提醒時，可開啟對帳明細查看該課程的帳務紀錄。
+    source_refs:
+      - "changelog:2026-12-09:course-reconciliation-help"

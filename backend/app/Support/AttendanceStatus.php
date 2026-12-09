@@ -27,7 +27,8 @@ final class AttendanceStatus
         'leave'   => ['label' => '請假', 'attended' => false, 'deductible' => false, 'payable' => false, 'requires_log' => false, 'session_status' => 'leave'],
 
         // ── #765 新增 ────────────────────────────────────────────────
-        'trial'           => ['label' => '試聽有到', 'attended' => true,  'deductible' => false, 'payable' => false, 'requires_log' => true,  'session_status' => 'trial',           'is_trial' => true],
+        // Founder 2026-12-08 (in-app #633): an attended trial is paid like a lesson (not deducted).
+        'trial'           => ['label' => '試聽有到', 'attended' => true,  'deductible' => false, 'payable' => true , 'requires_log' => true,  'session_status' => 'trial',           'is_trial' => true],
         'trial_absent'    => ['label' => '試聽未到', 'attended' => false, 'deductible' => false, 'payable' => false, 'requires_log' => false, 'session_status' => 'trial_absent',    'is_trial' => true],
         'tutoring'        => ['label' => '輔導有到', 'attended' => true,  'deductible' => false, 'payable' => false, 'requires_log' => true,  'session_status' => 'tutoring_attend', 'is_tutoring' => true],
         'tutoring_absent' => ['label' => '輔導未到', 'attended' => false, 'deductible' => false, 'payable' => false, 'requires_log' => false, 'session_status' => 'tutoring_absent', 'is_tutoring' => true],

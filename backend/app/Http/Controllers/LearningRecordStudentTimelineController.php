@@ -51,6 +51,7 @@ class LearningRecordStudentTimelineController extends Controller
             $recordQuery->excludeCancelledClassSessionForTeacherList();
             $sessionIds = $this->lessonsTaughtBy($teacherId, $courseIds);
         }
+        $visibleRecords = clone $recordQuery; // #6094: a graded source must be one this reader may see too
         $evaluated = (clone $recordQuery)->whereNotNull('ClassSessionID')->pluck('ClassSessionID')->all(); // all of them, not just the capped page
         $records = $recordQuery->orderByDesc('SessionDate')->orderByDesc('id')->limit(self::PER_SOURCE_LIMIT + 1)->get();
         if ($records->count() > self::PER_SOURCE_LIMIT) $capped[] = 'evaluation';
@@ -67,8 +68,16 @@ class LearningRecordStudentTimelineController extends Controller
         $signIns = DB::table('StudentSingIn')->whereIn('id', $latestSignIns)->pluck('Status', 'ClassSessionID');
         $statusLabel = fn ($code) => $code === null ? null : AttendanceStatus::label((string) $code);
 
+        // #6094: a result counts only while the record it graded is visible here, live, not on a cancelled lesson, in the
+        // same course and earlier (the save rules, re-checked on read); otherwise its link and copied notes are withheld.
+        $sources = $visibleRecords->whereIn('id', $records->pluck('CheckOfRecordID')->filter()->unique()->values()->all())
+            ->excludeCancelledClassSessionForTeacherList()->get(['id', 'ClassSessionID', 'StudentClassID', 'SessionDate', 'StartTime'])->keyBy('id');
+        $when = fn ($rec) => substr((string) $rec->SessionDate, 0, 10) . ' ' . substr((string) $rec->StartTime, 0, 5);
+
         $items = [];
         foreach ($records as $r) {
+            $src = $r->CheckOfRecordID ? $sources->get((int) $r->CheckOfRecordID) : null;
+            $graded = $src && (int) $src->StudentClassID === (int) $r->StudentClassID && $when($src) < $when($r);
             $subjectId = $courseSubject[$r->StudentClassID] ?? null;
             $items[] = [
                 'type' => 'evaluation', 'id' => $r->id, 'date' => substr((string) $r->SessionDate, 0, 10),
@@ -77,6 +86,11 @@ class LearningRecordStudentTimelineController extends Controller
                 'progress' => $r->Progress, 'content' => $r->Content, 'session_status' => $r->classSession?->Status,
                 'has_substantive_progress' => LearningRecordMutableOwnership::hasSubstantiveProgress($r),
                 'approval_status' => $r->Status, 'attendance' => $statusLabel($signIns[$r->ClassSessionID] ?? null),
+                // TrueFit V1 (#4970): staff-only learning loop; checked_text / checked_remedy are what check_result graded.
+                'course_id' => (int) $r->StudentClassID, 'stuck_points' => $r->StuckPoints, 'remedy' => $r->Remedy,
+                'next_check' => $r->NextCheck, 'check_result' => $r->CheckResult, 'start_time' => $r->StartTime ? substr((string) $r->StartTime, 0, 5) : null,
+                'check_of_record_id' => $graded ? (int) $r->CheckOfRecordID : null,
+                'checked_text' => $graded ? $r->CheckedText : null, 'checked_remedy' => $graded ? $r->CheckedRemedy : null,
             ];
         }
 

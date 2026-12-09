@@ -1,3 +1,9 @@
+const optionalAssetFailures = new WeakSet();
+
+export function markOptionalAssetFailure(error) {
+  if (error instanceof Error) optionalAssetFailures.add(error);
+}
+
 // One automatic refresh per app build and tab, including across the refresh itself.
 export function installPageAssetRecovery(browser = window, buildUrl = import.meta.url) {
   const reloadKey = 'alltrue_page_asset_reload:' + buildUrl;
@@ -13,9 +19,13 @@ export function installPageAssetRecovery(browser = window, buildUrl = import.met
     browser.location.reload();
   }
 
-  // Vite must keep the import rejected so Vue can show the page's retry action.
-  // Cancelling this event instead makes the failed import resolve to undefined.
-  browser.addEventListener('vite:preloadError', reloadOnce);
+  browser.addEventListener('vite:preloadError', (event) => {
+    // Vite emits this before the import rejects. Let the caller handle optional assets first.
+    const error = event.payload;
+    setTimeout(() => {
+      if (!optionalAssetFailures.has(error)) reloadOnce();
+    }, 0);
+  });
   browser.addEventListener('error', (event) => {
     if (event.message?.includes('MIME type')) reloadOnce();
   }, true);

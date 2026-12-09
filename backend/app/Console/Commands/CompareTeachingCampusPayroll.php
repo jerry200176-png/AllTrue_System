@@ -51,7 +51,7 @@ class CompareTeachingCampusPayroll extends Command
             ->whereIn('si.Status', AttendanceStatus::payableCodes())
             ->where('cs.Status', '!=', 'cancelled')
             ->whereBetween('cs.SessionDate', [$startDate, $endDate])
-            ->where(fn ($q) => $q->where('sc.ClassType', '!=', 'trial')->orWhereNull('sc.ClassType'))
+            // Trial lessons are paid like regular lessons (Founder 2026-12-08), same as FinanceController::parttimeBaseQuery.
             ->select([
                 'cs.id as class_session_id',
                 'cs.StudentClassID as student_class_id',

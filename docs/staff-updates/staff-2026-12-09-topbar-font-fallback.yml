@@ -1,0 +1,16 @@
+updates:
+  - id: staff-2026-12-09-topbar-font-fallback
+    published_at: "2026-12-09"
+    audiences:
+      - director
+      - teacher
+    importance: digest
+    title: 手機頁首圖示
+    summary: 圖示字型載入失敗時，頁首入口仍可辨識與點按。
+    items:
+      - category: fixed
+        text: 手機上的意見與建議、工作音樂和帳號圖示會留在各自的按鈕內。
+      - category: fixed
+        text: 手機直向打開工作音樂或帳號選單時，可以在畫面內捲動查看。
+    source_refs:
+      - "changelog:2026-12-09:topbar-font-fallback"
