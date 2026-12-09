@@ -403,6 +403,7 @@
                 <select v-model="form.subject">
                   <option v-for="s in subjectOptions" :key="s.value" :value="s.value">{{ s.label }}</option>
                 </select>
+                <p v-if="!isManual" class="field-note">新增星期／新增時段時的預設科目；下方各時段可改為不同科目（會建立多筆學生課程）。</p>
               </div>
 
               <div v-if="scopeWarning" class="scope-warning-banner" style="grid-column: 1 / -1;">
@@ -2456,8 +2457,8 @@ async function submit() {
       alert('逐堂手動排課目前只支援獨立堂數課程。');
       return;
     }
-    const manualHours = Number(form.duration_hours);
-    if (!(manualHours >= 0.5 && manualHours <= 8)) { alert('上課時長請填 0.5 到 8 小時。'); return; }
+    const manualMinutes = durationHoursToMinutes(form.duration_hours); // the same value the payload sends
+    if (!(manualMinutes >= 30 && manualMinutes <= 480)) { alert('上課時長請填 0.5 到 8 小時。'); return; }
     const manualTotal = Number(form.total_classes || 0);
     if (!Number.isInteger(manualTotal) || manualTotal < 1) {
       alert('請輸入至少 1 堂的購買堂數。');
