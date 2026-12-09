@@ -2,6 +2,77 @@ import { test, expect } from '@playwright/test';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import AxeBuilder from '@axe-core/playwright';
+import { dismissOverlays } from './fixtures/dismissOverlays.js';
+
+test.describe('billing renewal on iPhone', () => {
+  test.use({ hasTouch: true, isMobile: true });
+
+  for (const [width, height, schedule] of [[390, 844, 'fixed'], [402, 874, 'fixed'], [390, 844, 'manual']]) {
+    test(`shows the existing teacher and ${schedule} lesson schedule @${width}`, async ({ page, baseURL }) => {
+      const director = { id: 9001, name: '合成主任', role: 'director', campuses: [1], must_change_password: false };
+      const student = { id: 99, name: '合成續課學生', status: 'active', enable: 1 };
+      const teacher = '測試固定課程教師姓名換行驗證';
+      const course = {
+        id: 42, student_id: student.id, student_name: student.name, subject: 'Math', subject_name: '數學',
+        class_type: 'one_on_one', schedule_mode: 'count', payment_type: 'session',
+        payment_status: 'renew_needed', payable_outstanding: 0, sessions_purchased: 8,
+        sessions_used: 7, remaining_sessions: 1, rate_per_30min: 1000, rate_unit: 'session',
+        status: 'active', branch_id: 1, teacher_id: 3000, teacher_name: teacher,
+        scheduling_policy: schedule === 'manual' ? 'manual_occurrence' : 'auto_recurrence',
+        day_time_slots: [{ day: 2, start_time: '16:15', duration_hours: 0.8, duration_minutes: 45 }, { day: 4, start_time: '18:00', duration_hours: 1 }],
+      };
+      const renewals = [];
+      await page.setViewportSize({ width, height });
+      await page.addInitScript((user) => {
+        localStorage.setItem('alltrue_session', JSON.stringify({ access_token: 'local-e2e-only', user }));
+        localStorage.setItem('alltrue_text_size', 'large');
+        localStorage.setItem('app_branch', '1');
+        Object.defineProperty(navigator, 'standalone', { value: true });
+      }, director);
+      await page.route('**/*', (route) => new URL(route.request().url()).origin === new URL(baseURL).origin
+        ? route.fallback() : route.abort('blockedbyclient'));
+      await page.route('**/api/v1/**', (route) => {
+        const request = route.request();
+        const { pathname } = new URL(request.url());
+        if (pathname === '/api/v1/me') return route.fulfill({ json: director });
+        if (pathname === '/api/v1/branches' || pathname === '/api/v1/campuses') {
+          return route.fulfill({ json: [{ id: 1, name: '合成分校', code: 'local' }] });
+        }
+        if (pathname.endsWith('/pin/status')) return route.fulfill({ json: { verified: true, pin_set: true } });
+        if (pathname === '/api/v1/alerts/tuition') return route.fulfill({ json: [course] });
+        if (pathname === '/api/v1/students') return route.fulfill({ json: { data: [student], total: 1 } });
+        if (pathname.endsWith('/active-courses')) return route.fulfill({ json: { courses: [course] } });
+        if (pathname === '/api/v1/student-classes') return route.fulfill({ json: { data: [course], total: 1 } });
+        if (request.method() !== 'GET' && pathname.endsWith('/purchase-batch')) renewals.push(pathname);
+        return route.fulfill({ json: { data: [], total: 0 } });
+      });
+
+      await page.goto('/app-pilot-mount.html?app_page=tuition-collect&branch_id=1');
+      await expect(page.locator('html')).toHaveAttribute('data-text-size', 'large');
+      await dismissOverlays(page);
+      await page.getByTestId('billing-guide-start').tap();
+      await page.getByRole('button', { name: '去續課', exact: true }).tap();
+      const renewal = page.getByRole('dialog', { name: '續課 — 數學', exact: true });
+      await expect(renewal).toBeVisible();
+      await expect(renewal.getByText('原課程老師', { exact: true })).toBeVisible();
+      await expect(renewal.getByText(teacher, { exact: true })).toBeVisible();
+      await expect(renewal.getByText('原課程上課時段', { exact: true })).toBeVisible();
+      if (schedule === 'manual') {
+        await expect(renewal.getByText('逐堂安排', { exact: true })).toBeVisible();
+        await expect(renewal).not.toContainText('16:15');
+      } else {
+        await expect(renewal).toContainText('週二 16:15~17:00');
+        await expect(renewal).toContainText('週四 18:00~19:00');
+      }
+      expect(await renewal.evaluate((dialog) => dialog.scrollWidth - dialog.clientWidth)).toBeLessThanOrEqual(1);
+      const cancel = renewal.getByRole('button', { name: '取消', exact: true });
+      expect((await cancel.boundingBox()).height).toBeGreaterThanOrEqual(44);
+      await cancel.tap();
+      await expect(renewal).toHaveCount(0);
+      expect(renewals).toEqual([]);
+    });
+  }
+});
 
 for (const viewport of [{ width: 390, height: 844 }, { width: 402, height: 874 }]) {
   test(`in-app #643 blocked partial refund points to the original receipt @${viewport.width}`, async ({ page }) => {

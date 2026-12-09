@@ -861,7 +861,7 @@
       <DialogContent aria-modal="true" :class="STUDENT_TOOL_DIALOG" :show-close-button="false">
         <header :class="STUDENT_TOOL_HEADER">
           <DialogTitle class="tw:text-tpl-list"><span id="sessions-modal-title">{{ isTutoringCourse(selectedCourse) ? '延續輔導課（不收費）' : RENEW_LESSONS_LABEL }} — {{ getStudentCourseSubjectDisplayLabel(selectedCourse) }}</span></DialogTitle>
-          <DialogDescription class="tw:sr-only">確認學生、剩餘堂數與新批次資料。</DialogDescription>
+          <DialogDescription class="tw:sr-only">確認學生、原課程安排、剩餘堂數與新批次資料。</DialogDescription>
         </header>
         <div :class="STUDENT_TOOL_BODY">
           <dl class="tw:m-0 tw:grid tw:grid-cols-2 tw:gap-3">
@@ -877,6 +877,14 @@
               <dd v-if="isLowRemaining(modalRemainingSessions(selectedCourse))" :class="[toneText.warning, 'tw:m-0 tw:mt-1 tw:text-tpl-caption']">
                 {{ isTutoringCourse(selectedCourse) ? '（即將用完，可建立下一期）' : '（即將用完，建議盡快續課）' }}
               </dd>
+            </div>
+            <div class="tw:min-w-0">
+              <dt :class="factRow.label">原課程老師</dt>
+              <dd :class="[factRow.value, 'tw:m-0 tw:wrap-anywhere']">{{ selectedCourse?.teacher_name || '待指派' }}</dd>
+            </div>
+            <div class="tw:min-w-0">
+              <dt :class="factRow.label">原課程上課時段</dt>
+              <dd :class="[factRow.value, 'tw:m-0 tw:wrap-anywhere tw:tabular-nums']">{{ renewalScheduleLabel }}</dd>
             </div>
           </dl>
           <p :class="[toneText.warning, 'tw:m-0 tw:text-tpl-caption']">
@@ -1496,7 +1504,7 @@ const scheduleDisplayLines = (course) => {
     .map((slot) => ({
       day: Number(slot?.day || 0),
       start: String(slot?.start_time || '').slice(0, 5),
-      dur: Number(slot?.duration_hours || 0) || globalDur,
+      dur: Number(slot?.duration_minutes) / 60 || Number(slot?.duration_hours || 0) || globalDur,
     }))
     .filter((slot) => slot.day >= 1 && slot.day <= 7 && slot.start)
     .sort((a, b) => a.day - b.day || a.start.localeCompare(b.start));
@@ -1514,10 +1522,16 @@ const scheduleDisplay = (course) => {
   if (lines.length > 0) {
     return lines.join('、');
   }
-  const daysText = (course?.days_of_week || []).map((d) => dayLabel(d)).join(' ');
+  const daysText = (course?.days_of_week || []).map((d) => dayLabel(d)).join(' ') || dayLabel(course?.day_of_week);
   const range = scheduleTimeRange(course);
   return `${daysText} ${range}`.trim();
 };
+
+const renewalScheduleLabel = computed(() => {
+  const course = selectedCourse.value;
+  if (course?.scheduling_policy === 'manual_occurrence') return '逐堂安排';
+  return hasCourseSchedule(course) ? scheduleDisplay(course) : '未排定固定時段';
+});
 
 const parseCourseNumber = (value) => {
   const n = Number(value);
@@ -2215,6 +2229,7 @@ const loadStudentCourses = async (studentId) => {
         sessions_used: c.sessions_used ?? c.UsedSessions ?? null,
         start_time: c.start_time,
         end_time: c.end_time,
+        scheduling_policy: c.scheduling_policy,
         days_of_week: c.days_of_week,
         day_time_slots: c.day_time_slots,
         day_of_week: c.day_of_week,
@@ -2316,6 +2331,7 @@ const loadAllStudentCourses = async () => {
             sessions_used: c.sessions_used ?? c.UsedSessions ?? null,
             start_time: c.start_time,
             end_time: c.end_time,
+            scheduling_policy: c.scheduling_policy,
             days_of_week: c.days_of_week,
             day_time_slots: c.day_time_slots,
             day_of_week: c.day_of_week,
