@@ -378,6 +378,15 @@ class VerifyBugReproductions extends Command
                             AND i.TotalAmount > sc.Charge AND " . Invoice::netPaidSql('i') . " = sc.Charge
                             AND NOT EXISTS (SELECT 1 FROM InvoiceItem it WHERE it.InvoiceID = i.id)",
             ],
+            [
+                // in-app #650/#651: a deleted course left its schedule rows, which kept the teacher's slot taken.
+                // The delete now removes them; this counts rows any other path still leaves behind. Observe-only.
+                'key' => 'schedule_row_without_course',
+                'label' => 'Schedule rows whose course no longer exists',
+                'issue' => '#6048', 'enforced' => false,
+                'sql' => 'SELECT COUNT(*) AS c FROM schedules s WHERE s.student_course_id IS NOT NULL
+                          AND NOT EXISTS (SELECT 1 FROM StudentClass sc WHERE sc.ID = s.student_course_id)',
+            ],
         ];
     }
 
