@@ -9,5 +9,7 @@ updates:
     items:
       - category: fixed
         text: 你已輸入的實收金額會保留，方便核對這筆付款。
+      - category: fixed
+        text: 繳費單會跟著帳務清單顯示尚未開單的月份與金額。
     source_refs:
       - "changelog:2026-12-09:refresh-monthly-collection-quote"
