@@ -74,7 +74,7 @@ describe('UniversalClassScheduler tutoring free contract (#325)', () => {
     vm.form.total_classes = 1;
     vm.form.paid_at = '2026-09-01';
     vm.form.price_per_session = 9999;
-    vm.form.day_time_slots = [{ day_of_week: 1, start_time: '16:00', duration_hours: 3, duration_minutes: 180 }]; // a hidden weekday slot
+    vm.form.day_time_slots = [{ day: 2, start_time: '16:00', duration_hours: 9 }];
     vm.form.duration_hours = 1;
     await vm.submit();
 
@@ -83,6 +83,25 @@ describe('UniversalClassScheduler tutoring free contract (#325)', () => {
     expect(payload).not.toHaveProperty('price_per_session');
     expect(payload).not.toHaveProperty('paid_at');
     expect(payload.duration_minutes).toBe(60); // #6126: manual uses the visible 上課時長
+    wrapper.unmount();
+  });
+
+  it.each([
+    ['', '上課時長至少為 0.5 小時'],
+    [9, '上課時長不可超過 8 小時'],
+  ])('validates visible manual duration %j before sending', async (hours, message) => {
+    const alert = vi.spyOn(window, 'alert').mockImplementation(() => {});
+    const wrapper = mountScheduler();
+    await flushPromises();
+    const vm = wrapper.vm;
+    vm.form.scheduling_policy = 'manual_occurrence';
+    vm.form.total_classes = 1;
+    vm.form.day_time_slots = [{ day: 2, start_time: '16:00', duration_hours: 3 }];
+    vm.form.duration_hours = hours;
+    await vm.submit();
+
+    expect(alert).toHaveBeenCalledWith(message);
+    expect(createUniversalClassSchedule).not.toHaveBeenCalled();
     wrapper.unmount();
   });
 
