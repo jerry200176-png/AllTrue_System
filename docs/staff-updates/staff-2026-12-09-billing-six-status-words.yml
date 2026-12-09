@@ -4,7 +4,7 @@ updates:
     audiences:
       - director
     importance: digest
-    title: 帳務狀態只剩 6 個詞
+    title: 帳務狀態用詞變少了
     summary: 狀態標籤統一成未繳、繳了一部分、待確認入帳、需核對、已收、不收了；金額與流程沒變。
     items:
       - category: improved
