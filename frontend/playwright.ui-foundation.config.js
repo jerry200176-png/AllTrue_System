@@ -37,7 +37,7 @@ export default defineConfig({
     {
       name: 'webkit-iphone-portrait',
       testMatch: /(?:attendance-clarity|bug-reports-clarity|learning-records-polish|tuition-collection-clarity|ui-foundation-role-matrix|ui-foundation-sidebar-navigation|ui-foundation-pages)\.spec\.js$/,
-      grep: /teacher quick attendance can recover|installed App home-screen attachment flow|parent portal: portrait navigation|installed App bottom navigation survives icon font failure|course settings on iPhone|course dates on iPhone|billing renewal on iPhone|student lesson actions on iPhone|assessment drafts scroll and only clear the confirmed draft/,
+      grep: /teacher quick attendance can recover|installed App home-screen attachment flow|parent portal: portrait navigation|installed App bottom navigation survives icon font failure|course settings on iPhone|course dates on iPhone|billing renewal on iPhone|student lesson actions on iPhone|billing correction on iPhone|assessment drafts scroll and only clear the confirmed draft/,
       use: { browserName: 'webkit', isMobile: true, hasTouch: true, deviceScaleFactor: 3 },
     },
   ],

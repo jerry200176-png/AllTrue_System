@@ -1,7 +1,7 @@
 <template>
   <div v-if="show" class="modal-overlay" @click.self="$emit('close')">
     <div class="modal course-modal" style="max-width: 440px;">
-      <h3 class="modal-title">{{ form.is_monthly ? '補登已上過的課' : '補課／補登（總堂數不變）' }}</h3>
+      <h3 ref="title" class="modal-title" tabindex="-1">{{ form.is_monthly ? '補登已上過的課' : '補課／補登（總堂數不變）' }}</h3>
       <p class="modal-desc">
         {{ form.student_name }} — {{ subjectLabel }}
       </p>
@@ -81,10 +81,13 @@
 </template>
 
 <script setup>
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 import { History } from 'lucide-vue-next';
 import { getSubjectLabel } from '../../lib/constants';
 import { askConfirm } from '../../composables/useConfirmDialog';
+
+const title = ref(null);
+defineExpose({ focusTitle: () => title.value?.focus() });
 
 const props = defineProps({
   show: Boolean,

@@ -1079,7 +1079,7 @@
         @interact-outside="(e) => e.preventDefault()"
         @escape-key-down="ignoreComposingEscape"
         @open-auto-focus="focusFirstDialogField"
-        @close-auto-focus="(e) => returnFocusToCourseRow(e, billingCorrectionCourse)"
+        @close-auto-focus="focusAfterBillingCorrection"
       >
         <DialogHeader :class="sheetDialog.header">
           <DialogTitle class="tw:text-tpl-list tw:font-bold tw:text-balance">更正未收款堂數</DialogTitle>
@@ -1213,6 +1213,7 @@
     />
 
     <QuickAddSessionModal
+      ref="quickAddSessionModal"
       :show="showQuickAddSessionModal"
       :form="quickAddSessionForm"
       :time-options="TIME_OPTIONS_30"
@@ -2748,6 +2749,7 @@ function chooseContractAdjustment(action) {
 async function submitBillingCorrection() {
   const course = billingCorrectionCourse.value;
   if (!course || billingCorrectionSubmitting.value) return;
+  const branchId = props.branchId;
   const count = Number(billingCorrectionForm.value.new_session_count || 0);
   const charge = Number(billingCorrectionForm.value.new_charge || 0);
   const reason = String(billingCorrectionForm.value.reason || '').trim();
@@ -2788,20 +2790,42 @@ async function submitBillingCorrection() {
       billingCorrectionPreview.value = body;
       return;
     }
+    const addedLessons = body?.student_class_id === Number(course.id)
+      && Number.isInteger(body.old_session_count) && body.new_session_count > body.old_session_count
+      && body.remaining_sessions > 0;
     showBillingCorrectionModal.value = false;
     billingCorrectionPreview.value = null;
-    await loadCourses();
+    const refreshed = await loadCourses(addedLessons ? pagination.value.page : 1).catch(() => null);
     toastRef.value?.show?.({
       title: '未收款堂數已更正',
       description: `已更新為 ${body?.new_session_count ?? count} 堂／$${Number(body?.new_charge ?? charge).toLocaleString()}，已上課紀錄維持不變。`,
       variant: 'success',
       durationMs: 5000,
     });
+    if (!addedLessons || !refreshed?.ok || !pageVisible || props.branchId !== branchId
+      || showBillingCorrectionModal.value || showQuickAddSessionModal.value
+      || courseListSource !== 'primary' || sessionDataLoadFailed.value) return;
+    const updatedCourse = courses.value.find(row => row.id === body.student_class_id);
+    const updatedCount = Number(updatedCourse?.sessions_purchased ?? updatedCourse?.SessionCount);
+    if (updatedCount !== body.new_session_count || !canQuickAddSession(updatedCourse)
+      || !['quick_add', 'arrange_makeup'].includes(planningStatusFor(updatedCourse)?.action)) return;
+    openQuickAddSessionModal(updatedCourse);
+    await nextTick();
+    quickAddSessionModal.value?.focusTitle();
   } catch (error) {
     billingCorrectionBlocked.value = buildBillingCorrectionBlockedState({ message: error?.message || '請稍後再試。' });
   } finally {
     billingCorrectionSubmitting.value = false;
   }
+}
+
+function focusAfterBillingCorrection(event) {
+  if (!showQuickAddSessionModal.value) {
+    returnFocusToCourseRow(event, billingCorrectionCourse.value);
+    return;
+  }
+  event.preventDefault();
+  requestAnimationFrame(() => quickAddSessionModal.value?.focusTitle());
 }
 
 const {
@@ -2825,6 +2849,7 @@ const purchaseForm = ref({
 });
 watch(purchaseForm, () => { purchaseError.value = ''; }, { deep: true });
 const showQuickAddSessionModal = ref(false);
+const quickAddSessionModal = ref(null);
 const quickAddSessionCourse = ref(null);
 const quickAddConflict = ref(null);
 const quickAddChecking = ref(false);

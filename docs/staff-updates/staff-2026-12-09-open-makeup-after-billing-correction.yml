@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-09-open-makeup-after-billing-correction
+    published_at: "2026-12-09"
+    audiences:
+      - director
+    importance: digest
+    title: 未收款課程加堂後可直接補排
+    summary: 更正未收款堂數成功後，尚未排滿的課程會直接開啟補排視窗。
+    items:
+      - category: fixed
+        text: 選好日期與時段後再確認送出，系統會沿用既有的衝堂檢查。
+    source_refs:
+      - "changelog:2026-12-09:open-makeup-after-billing-correction"

@@ -14,6 +14,111 @@ import { installApiMocks } from './fixtures/ui-foundation/apiMocks.js';
 import { installTeacherWorkbenchLayoutMock } from './fixtures/teacherWorkbenchLayout.js';
 import { installFeedbackReportDetailLayoutMock, installFeedbackReportListLayoutMock } from './fixtures/feedbackReportListLayout.js';
 
+test.describe('billing correction on iPhone', () => {
+  test.use({ isMobile: true, hasTouch: true });
+
+  for (const [width, height] of [[390, 844], [402, 874]]) {
+    test(`opens the existing scheduling form after adding unpaid lessons at ${width}px`, async ({ page, baseURL }) => {
+      const director = { id: 9001, name: '合成主任', role: 'director', campuses: [1], must_change_password: false };
+      const course = {
+        id: 610, student_id: 99, student_name: '合成補排學生', subject: 'math', subject_name: '數學',
+        teacher_id: 7, teacher_name: '合成老師', branch_id: 1, class_type: 'one_on_one', status: 'active',
+        payment_type: 'session', payment_status: 'unpaid', ScheduleMode: 'count', sessions_purchased: 1,
+        sessions_used: 1, remaining_sessions: 0, rate_per_30min: 500, start_time: '16:00',
+        days_of_week: [2], duration_hours: 1,
+      };
+      const corrections = [];
+      const unexpectedWrites = [];
+      const schedulingChecks = [];
+      let corrected = false;
+      await page.setViewportSize({ width, height });
+      await page.clock.setFixedTime(new Date('2026-12-09T03:00:00Z'));
+      await page.addInitScript(user => {
+        localStorage.setItem('alltrue_session', JSON.stringify({ access_token: 'local-e2e-only', user }));
+        localStorage.setItem('alltrue_text_size', 'large');
+        localStorage.setItem('app_branch', '1');
+        sessionStorage.setItem('alltrue_brand_intro_seen_token', 'local-e2e-only');
+      }, director);
+      await page.route('**/*', route => new URL(route.request().url()).origin === new URL(baseURL).origin
+        ? route.fallback() : route.abort('blockedbyclient'));
+      await page.route('**/api/v1/**', route => {
+        const req = route.request();
+        const { pathname } = new URL(req.url());
+        if (pathname === '/api/v1/student-classes/610/billing-correction' && req.method() === 'POST') {
+          const body = req.postDataJSON();
+          corrections.push(body);
+          const outcome = { student_class_id: 610, old_session_count: 1, new_session_count: 8, old_charge: 500, new_charge: 4000 };
+          if (body.preview) return route.fulfill({ json: { ...outcome, requires_confirmation: true, confirmation_token: 'a'.repeat(64), affected_scheduled_sessions: [] } });
+          corrected = true;
+          return route.fulfill({ json: { ...outcome, remaining_sessions: 7, payment_status: 'unpaid' } });
+        }
+        if (pathname === '/api/v1/student-classes/610/add-session/check' && req.method() === 'POST') {
+          schedulingChecks.push(req.postDataJSON());
+          return route.fulfill({ json: { conflict_type: 'teacher_busy', message: '合成時段衝堂' } });
+        }
+        if (pathname === '/api/v1/student-classes/session-dates' && req.method() === 'POST') {
+          return route.fulfill({ json: { 610: { materialized: [], projected: [] } } });
+        }
+        if (req.method() !== 'GET' && req.method() !== 'HEAD') {
+          unexpectedWrites.push(`${req.method()} ${pathname}`);
+          return route.abort('blockedbyclient');
+        }
+        if (pathname === '/api/v1/me') return route.fulfill({ json: director });
+        if (pathname === '/api/v1/branches' || pathname === '/api/v1/campuses') {
+          return route.fulfill({ json: [{ id: 1, name: '合成分校' }] });
+        }
+        if (pathname.endsWith('/pin/status')) return route.fulfill({ json: { verified: true, pin_set: true } });
+        if (pathname === '/api/v1/student-classes') {
+          return route.fulfill({ json: {
+            data: [corrected ? { ...course, sessions_purchased: 8, remaining_sessions: 7 } : course],
+            total: 1, current_page: 1, last_page: 1,
+          } });
+        }
+        if (pathname === '/api/v1/class-sessions') {
+          return route.fulfill({ json: { data: [{
+            id: 680, student_class_id: 610, session_date: '2026-12-01', start_time: '16:00',
+            end_time: '17:00', status: 'completed', branch_id: 1,
+          }] } });
+        }
+        return route.fulfill({ json: { data: [], total: 0 } });
+      });
+
+      await page.goto('/app-pilot-mount.html?app_page=course-mgmt&branch_id=1');
+      await dismissOverlays(page);
+      const rowMenu = page.locator('[data-contract-id="610"] .action-menu-trigger');
+      await rowMenu.tap();
+      await page.getByRole('menuitem', { name: '合約／堂次調整' }).tap();
+      await page.getByRole('button', { name: /未付款，更正堂數/ }).tap();
+
+      const correction = page.getByTestId('billing-correction-dialog');
+      const scheduling = page.getByRole('heading', { name: '補課／補登（總堂數不變）', exact: true });
+      await correction.getByLabel('更正後購買堂數').fill('8');
+      await correction.getByLabel('更正後總費用').fill('4000');
+      await correction.getByLabel('更正原因').fill('原始堂數需更正');
+      await correction.getByRole('button', { name: '預覽更正內容', exact: true }).tap();
+      await expect(correction.getByText('請確認本次更正', { exact: true })).toBeVisible();
+      await expect(scheduling).toHaveCount(0);
+      expect(schedulingChecks).toEqual([]);
+
+      await correction.getByRole('button', { name: '確認並取消超額預排', exact: true }).tap();
+      await expect(correction).toBeHidden();
+      await expect(scheduling).toBeVisible();
+      await expect(scheduling).toBeFocused();
+      const form = page.locator('.course-modal').filter({ has: scheduling });
+      await expect(form).toContainText('合成補排學生');
+      await expect(form).toContainText('合成時段衝堂');
+      await expect(form.getByRole('button', { name: '確認送出', exact: true })).toBeDisabled();
+      expect(await form.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+      expect(corrections).toEqual([
+        { new_session_count: 8, new_charge: 4000, reason: '原始堂數需更正', preview: true },
+        { new_session_count: 8, new_charge: 4000, reason: '原始堂數需更正', confirmation_token: 'a'.repeat(64) },
+      ]);
+      expect(schedulingChecks).toEqual([{ session_date: expect.any(String), start_time: '16:00' }]);
+      expect(unexpectedWrites).toEqual([]);
+    });
+  }
+});
+
 test.describe('student lesson actions on iPhone', () => {
   test.use({ isMobile: true, hasTouch: true });
 
