@@ -167,7 +167,7 @@
               </TableCell>
               <TableCell :class="[t.cell, pc, 'tw:pr-4 tw:pl-0 tw:md:pr-5', phoneButton(b) ? 'tw:max-md:col-span-2 tw:max-md:col-start-3 tw:max-md:row-start-2 tw:max-md:justify-self-end tw:max-md:pt-0 tw:max-md:pb-3' : 'tw:max-md:col-start-4 tw:max-md:row-span-2 tw:max-md:row-start-1 tw:max-md:self-center']">
                 <ChevronRight v-if="!phoneButton(b)" :class="['tw:ml-auto tw:size-5 tw:text-tpl-secondary', t.phoneOnly]" :stroke-width="2" aria-hidden="true" />
-                <!-- A row whose main action the quick view cannot do keeps its own button on a phone (and its ⋯ menu). -->
+                <!-- A row whose main action a row tap (the student ledger) does not start keeps its own button on a phone (and its ⋯ menu). -->
                 <span :class="['bl__actions tw:flex tw:items-center tw:justify-end tw:gap-1', phoneButton(b) ? '' : t.phoneHide, canRecordUnbilled(b) && 'tw:flex-wrap']" @click.stop>
                   <Button
                     v-if="canRecordUnbilled(b)"
@@ -271,11 +271,10 @@ function primaryOf(b) {
   if (b.src.schedule_mode === 'date') return { label: '開帳單', action: 'issue' };
   return slipOf(b).ok ? { label: '繳費單', action: 'slip' } : { label: '看帳務', action: 'open' };
 }
-// What the quick view (the row tap) can do for a bill: 確認入帳 and 登記收款 on a contract. Anything else (開帳單, 繳費單, 看帳務, 核對,
+// What the row tap (it opens the student ledger) covers for a bill: 確認入帳 and 登記收款 on a contract. Anything else (開帳單, 繳費單, 看帳務, 核對,
 // and 登記收款 on a package row) is only reachable from the row's own button, so on a phone that row keeps the button and the tap does the same.
 const phone = useMediaQuery('(max-width: 767px)');
-const quickCovers = (b) => { const p = primaryOf(b); return !p || p.action === 'confirm' || (p.action === 'record' && b.class_id != null); };
-const phoneButton = (b) => Boolean(primaryOf(b)) && !quickCovers(b);
+const phoneButton = (b) => Boolean(primaryOf(b)); // #6124: on a phone every row with a main action shows its button, and a tap does it
 function rowTap(b) {
   if (phone.value && phoneButton(b)) emit('action', b, primaryOf(b).action);
   else emit('quick', b);
