@@ -96,7 +96,7 @@
     "prepare": "husky"
   },
   "dependencies": {
-    "@lucide/vue": "1.78.0",
+    "@lucide/vue": "1.84.0",
     "@sentry/vue": "^10.78.0",
     "@vueuse/core": "15.1.0",
     "class-variance-authority": "0.7.1",
@@ -109,7 +109,7 @@
     "vue-sonner": "2.0.9"
   },
   "devDependencies": {
-    "@axe-core/playwright": "^4.14.0",
+    "@axe-core/playwright": "^4.14.1",
     "@playwright/test": "^1.65.1",
     "@tailwindcss/vite": "4.3.5",
     "@vitejs/plugin-vue": "^6.0.11",
@@ -117,7 +117,7 @@
     "@vue/test-utils": "^2.6.0",
     "culori": "^4.0.2",
     "eslint": "^9.39.5",
-    "eslint-plugin-vue": "^10.12.1",
+    "eslint-plugin-vue": "^10.13.0",
     "eslint-plugin-vuejs-accessibility": "^2.6.3",
     "fast-check": "4.11.0",
     "globals": "^15.15.0",
@@ -131,7 +131,7 @@
     "vue-eslint-parser": "^10.4.2"
   },
   "optionalDependencies": {
-    "@rollup/rollup-linux-arm64-gnu": "^4.68.8"
+    "@rollup/rollup-linux-arm64-gnu": "^4.69.1"
   },
   "overrides": {
     "js-beautify": {
