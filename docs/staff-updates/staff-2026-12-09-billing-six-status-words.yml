@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-09-billing-six-status-words
+    published_at: "2026-12-09"
+    audiences:
+      - director
+    importance: digest
+    title: 帳務狀態只剩 6 個詞
+    summary: 狀態標籤統一成未繳、繳了一部分、待確認入帳、需核對、已收、不收了；金額與流程沒變。
+    items:
+      - category: improved
+        text: 「已結束，未收」「暫停中，未收」現在都寫「未繳」；「月結待核對」「查無收款」等都寫「需核對」。
+    source_refs:
+      - "changelog:2026-12-09:billing-six-status-words"

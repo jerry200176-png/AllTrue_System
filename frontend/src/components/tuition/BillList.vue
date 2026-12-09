@@ -162,7 +162,7 @@
                 <template v-if="b.owed > 0">{{ money(b.owed) }}</template>
                 <template v-else-if="!(b.owed_later > 0 || b.review_amount > 0)">—</template>
                 <span v-if="b.owed_later > 0 && !(b.review_amount > 0)" :class="[t.sub, 'bl__review']" :data-testid="`bill-later-${b.key}`">之後還會到期 <span class="tw:whitespace-nowrap">{{ money(b.owed_later) }}</span></span>
-                <span v-if="b.review_amount > 0" :class="[t.sub, 'bl__review']" :data-testid="`bill-review-${b.key}`">需核對金額 <span class="tw:whitespace-nowrap">{{ money(b.review_amount) }}</span></span>
+                <span v-if="b.review_amount > 0" :class="[t.sub, 'bl__review']" :data-testid="`bill-review-${b.key}`">需核對 <span class="tw:whitespace-nowrap">{{ money(b.review_amount) }}</span></span>
                 <span v-if="dueText(b) !== '—'" :class="[t.sub, 'tw:lg:hidden bl__due tw:font-normal', b.overdue_days > 0 ? 'tw:text-[var(--ds-danger-text)]' : '']">{{ dueText(b) }}</span>
               </TableCell>
               <TableCell :class="[t.cell, pc, 'tw:pr-4 tw:pl-0 tw:md:pr-5', phoneButton(b) ? 'tw:max-md:col-span-2 tw:max-md:col-start-3 tw:max-md:row-start-2 tw:max-md:justify-self-end tw:max-md:pt-0 tw:max-md:pb-3' : 'tw:max-md:col-start-4 tw:max-md:row-span-2 tw:max-md:row-start-1 tw:max-md:self-center']">
