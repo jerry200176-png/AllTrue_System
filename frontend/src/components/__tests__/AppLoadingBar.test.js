@@ -79,17 +79,11 @@ describe('loadingBar', () => {
     expect(bar.exists()).toBe(true);
     expect(bar.attributes('aria-busy')).toBe('true');
     expect(bar.attributes('aria-label')).toBe('載入中');
-    vi.advanceTimersByTime(5000);
-    await nextTick();
     expect(bar.attributes('aria-valuenow')).toBeUndefined();
-    expect(parseFloat(bar.get('[data-slot="app-loading-indicator"]').element.style.width)).toBeLessThan(90);
+    expect(bar.text()).toBe('載入中');
 
     resolve();
     await tick();
-    expect(w.get('[data-slot="app-loading-indicator"]').element.style.width).toBe('100%');
-    expect(bar.attributes('aria-busy')).toBe('false');
-    vi.advanceTimersByTime(300);
-    await nextTick();
     expect(w.find('[role="progressbar"]').exists()).toBe(false);
     w.unmount();
   });
@@ -100,26 +94,6 @@ describe('loadingBar', () => {
     vi.advanceTimersByTime(SHOW_DELAY_MS + 1);
     await nextTick();
     expect(w.find('[role="progressbar"]').exists()).toBe(true);
-    w.unmount();
-  });
-
-  it('drops back and keeps creeping when new work starts while finishing (Codex P2)', async () => {
-    const w = mount(AppLoadingBar);
-    let resolve;
-    track(new Promise((r) => { resolve = r; }));
-    await nextTick();
-    vi.advanceTimersByTime(SHOW_DELAY_MS + 1);
-    await nextTick();
-    resolve();
-    await tick();
-    expect(w.get('[data-slot="app-loading-indicator"]').element.style.width).toBe('100%');
-    track(new Promise(() => {}));
-    await nextTick();
-    vi.advanceTimersByTime(5000);
-    await nextTick();
-    const bar = w.find('[role="progressbar"]');
-    expect(bar.exists()).toBe(true);
-    expect(parseFloat(bar.get('[data-slot="app-loading-indicator"]').element.style.width)).toBeLessThan(90);
     w.unmount();
   });
 });

@@ -197,12 +197,13 @@ test.describe('loading feedback inside the staff app', () => {
         await expect(loading).toBeVisible();
         await expect(loading).toHaveAttribute('aria-busy', 'true');
         await expect(loading).not.toHaveAttribute('aria-valuenow');
-        await expect(loading.locator('[data-slot="app-loading-indicator"]')).toHaveCSS('transition-duration', '0s');
-        expect(await loading.evaluate((bar) => {
-          const bounds = bar.getBoundingClientRect();
-          const styles = getComputedStyle(bar);
-          return bounds.left === 0 && bounds.width === document.documentElement.clientWidth
-            && bounds.height === 3 && styles.position === 'fixed' && styles.pointerEvents === 'none';
+        await expect(loading).toHaveText('載入中');
+        expect(await loading.evaluate((chip) => {
+          const bounds = chip.getBoundingClientRect();
+          const styles = getComputedStyle(chip);
+          // in-app #664: a centred chip people can see, clear of the top edge and never blocking taps.
+          return Math.abs(bounds.left + bounds.width / 2 - document.documentElement.clientWidth / 2) <= 1
+            && bounds.top >= 12 && bounds.height >= 24 && styles.position === 'fixed' && styles.pointerEvents === 'none';
         })).toBe(true);
         await page.screenshot({ path: info.outputPath(`app-loading-${width}.png`) });
         request.resolve();
