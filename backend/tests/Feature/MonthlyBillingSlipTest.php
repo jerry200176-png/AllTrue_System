@@ -9,12 +9,14 @@ use App\Models\Invoice;
 use App\Models\InvoiceItem;
 use App\Models\Student;
 use App\Models\StudentClass;
+use App\Models\StudentClassPricingAmendment;
 use App\Models\User;
 use App\Models\UserCampus;
 use Carbon\Carbon;
 use Eris\Generators;
 use Eris\TestTrait;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
 class MonthlyBillingSlipTest extends TestCase
@@ -540,6 +542,62 @@ class MonthlyBillingSlipTest extends TestCase
             $billing->forgetPreloadedSessions();
             $db->disableQueryLog();
             $db->flushQueryLog();
+        }
+    }
+
+    public function test_slip_batches_pricing_amendments_and_preserves_each_lines_unit_price(): void
+    {
+        $token = $this->createDirectorToken('director-slip-pricing@example.com');
+        [$student, $math] = $this->makeMonthlyCourse('付款單單價測試', '2026-11-01', '2026-11-30');
+        $math->forceFill(['ScheduleMode' => 'count', 'Rate' => 1100])->save();
+        $science = $math->replicate();
+        $science->forceFill(['Rate' => 800, 'rate_unit' => 'hour'])->save();
+
+        foreach ([
+            [$math, '2026-11-01', 1200, null],
+            [$math, '2026-11-08', 1600, '2026-11-09 09:00:00'],
+            [$science, '2026-11-15', 950, null],
+        ] as [$course, $from, $rate, $voidedAt]) {
+            StudentClassPricingAmendment::create([
+                'student_class_id' => $course->ID, 'effective_from' => $from, 'rate' => $rate,
+                'rate_unit' => $course->rate_unit, 'source_reference' => 'test', 'reason' => '單價回歸',
+                'voided_at' => $voidedAt,
+            ]);
+        }
+
+        $invoice = Invoice::create([
+            'StudentID' => $student->id, 'StudentClassID' => null, 'IssueDate' => '2026-11-01', 'DueDate' => '2026-11-30',
+            'TotalAmount' => 5000, 'PaidAmount' => 0, 'Status' => 'unpaid', 'billing_period' => '2026-11',
+        ]);
+        foreach ([
+            [$math, '2026-11-03', '2026-11-06'],
+            [$math, '2026-11-12', '2026-11-20'],
+            [$science, '2026-11-02', '2026-11-10'],
+            [$science, '2026-11-12', '2026-11-22'],
+            [null, '2026-11-01', '2026-11-30'],
+        ] as [$course, $from, $to]) {
+            InvoiceItem::create([
+                'InvoiceID' => $invoice->id, 'StudentClassID' => $course?->ID, 'Description' => '付款項目',
+                'Amount' => 1000, 'PeriodStart' => $from, 'PeriodEnd' => $to,
+            ]);
+        }
+
+        $connection = DB::connection();
+        $connection->flushQueryLog();
+        $connection->enableQueryLog();
+        try {
+            $this->withToken($token)->getJson("/api/v1/invoices/{$invoice->id}/slip-data")
+                ->assertOk()
+                ->assertJsonPath('total_amount', 5000)
+                ->assertJsonPath('items.*.unit_price', [1200, 1200, 800, null, null])
+                ->assertJsonPath('items.*.unit_price_unit', ['session', 'session', 'hour', 'hour', 'session']);
+
+            $amendmentQueries = array_filter($connection->getQueryLog(), static fn (array $query): bool =>
+                str_contains($query['query'], 'student_class_pricing_amendments'));
+            $this->assertCount(1, $amendmentQueries);
+        } finally {
+            $connection->disableQueryLog();
+            $connection->flushQueryLog();
         }
     }
 

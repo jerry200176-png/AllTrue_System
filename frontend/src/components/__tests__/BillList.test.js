@@ -191,13 +191,13 @@ describe('BillList', () => {
     w.unmount();
   });
 
-  it('shows warnings in warning tone and the 需核對金額 amount', () => {
+  it('shows warnings in warning tone and the 需核對 amount', () => {
     const w = mountList({ alertRows: [
       row({ id: 1, payment_status: 'pending_report', latest_payment_report_id: 9, newer_course_overlap: true }),
       row({ id: 4, payment_status: 'amount_review', amount_pending_confirmation: true, pending_confirmation_amount: 3400 }),
     ] });
     expect(w.get('[data-testid="bill-warn-c1"]').text()).toContain('這一期和下一期的日期疊在一起');
-    expect(w.get('[data-testid="bill-review-c4"]').text()).toBe('需核對金額 NT$ 3,400');
+    expect(w.get('[data-testid="bill-review-c4"]').text()).toBe('需核對 NT$ 3,400');
   });
 
   it('keeps sorting, defaulting 要開帳單 to fewest lessons first', async () => {
@@ -311,12 +311,12 @@ describe('BillList', () => {
     expect(w.get('[data-testid="bill-row-c30"] td.bl__num').text().startsWith('之後還會到期 NT$ 700')).toBe(true); // no lone 「—」 above the later amount
   });
 
-  it('a 需核對 row shows its amount once, as 需核對金額, not also as 之後還會到期 (D2)', () => {
+  it('a 需核對 row shows its amount once, as 需核對, not also as 之後還會到期 (D2)', () => {
     const w = mountList({ alertRows: [
       row({ id: 32, payment_status: 'amount_review', amount_pending_confirmation: true, pending_confirmation_amount: 800,
         open_periods: [{ outstanding: 800, due_date: '2026-12-01' }] }),
     ] });
-    expect(w.get('[data-testid="bill-review-c32"]').text()).toBe('需核對金額 NT$ 800');
+    expect(w.get('[data-testid="bill-review-c32"]').text()).toBe('需核對 NT$ 800');
     expect(w.find('[data-testid="bill-later-c32"]').exists()).toBe(false);
   });
 

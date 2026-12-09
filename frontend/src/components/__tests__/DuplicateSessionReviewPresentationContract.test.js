@@ -26,7 +26,9 @@ describe('DuplicateSessionReviewPage presentation contract', () => {
     expect(reviewStore).toContain('reason: d.reason || undefined,');
     expect(reviewApi).toContain("method: 'PATCH'");
     expect(reviewApi).toContain("/admin/duplicate-sessions/p2-review/${encodeURIComponent(groupId)}");
-    expect(reviewApi).toContain('body: JSON.stringify({ keep_student_class_id, reason })');
+    expect(reviewApi).toContain('body: JSON.stringify({ keep_student_class_id, reason, session_ids })');
+    // in-app 657: the save carries the sessions the director saw, compared under the server lock.
+    expect(reviewStore).toContain('session_ids: (g.sides || []).flatMap((side) => side.session_ids || []),');
   });
 
   it('labels shared-package groups (in-app #316) without hiding any row', () => {
@@ -35,5 +37,13 @@ describe('DuplicateSessionReviewPage presentation contract', () => {
     expect(page).toContain('label="多科共用"');
     expect(page).toContain('可能是刻意安排');
     expect(page).toContain('v-for="g in filteredGroups"');
+  });
+
+  it('lists ghost pairs read-only with a manual-review note and no keep choice (in-app 657)', () => {
+    expect(page.match(/v-if="g\.manual_review"/g)).toHaveLength(4); // badge + note, desktop + mobile
+    expect(page).toContain('label="需人工處理"');
+    expect(page).toContain('請聯絡系統管理員處理這組');
+    expect(page.match(/class="dsr-radio-label" v-if="!g\._submitted && !g\.manual_review"/g)).toHaveLength(2);
+    expect(page.match(/@change="setDecision\(g, side\.student_class_id\)"/g)).toHaveLength(2);
   });
 });

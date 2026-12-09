@@ -627,6 +627,7 @@
 import { ymdInTaipei } from '@/lib/sessionDates.js';
 import { ref, shallowReactive, computed, onMounted, onUnmounted, onActivated, onDeactivated, watch, nextTick } from 'vue';
 import { isDirectorRole } from '../lib/roleCapabilities.js';
+import { toCalendarEvalRecords } from '../lib/calendarEvalRecords.js';
 import { ConfirmDialog } from '@/components/app-overlay';
 import ConfirmDialogHost from '../components/course-management/ConfirmDialogHost.vue';
 import { askConfirm } from '../composables/useConfirmDialog';
@@ -2435,7 +2436,8 @@ const loadCourseEvalRecords = async (courseId) => {
   let status = 'error';
   try {
     const token = await getToken();
-    const resp = await trackedFetch(`/api/v1/learning-records?student_class_id=${courseId}&limit=100`, {
+    // The server cuts at today (end_date) and pages by per_page; `limit` was never read.
+    const resp = await trackedFetch(`/api/v1/learning-records?student_class_id=${courseId}&end_date=${ymdInTaipei()}&per_page=100`, {
       headers: token ? { Authorization: `Bearer ${token}` } : {}
     });
     if (resp.status === 401 || resp.status === 403) {
@@ -2444,8 +2446,7 @@ const loadCourseEvalRecords = async (courseId) => {
       const json = await resp.json();
       const rows = json?.data ?? json;
       if (!Array.isArray(rows)) throw new Error('Invalid course evaluation response');
-      const today = ymdInTaipei();
-      records = rows.filter(record => record.session_date && record.session_date <= today);
+      records = toCalendarEvalRecords(rows);
       status = 'ready';
     }
   } catch {

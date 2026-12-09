@@ -13,7 +13,7 @@ final class BillRowText
     private const OWING = ['unpaid', 'partial', 'pending_reconciliation', 'monthly_due_soon', 'renew_needed'];
     private const PAID = ['paid', 'renew_needed', 'monthly_due_soon', 'free'];
     private const LABELS = [
-        'partial' => '繳了一部分', 'pending_reconciliation' => '已結束，未收',
+        'partial' => '繳了一部分', 'pending_reconciliation' => '未繳',
         'renew_needed' => '續課待處理', 'monthly_due_soon' => '月結將到期',
     ];
 
@@ -111,7 +111,7 @@ final class BillRowText
         $s = $r['payment_status'] ?? '';
         return match (true) {
             $kind === 'confirm' => '待確認入帳',
-            $kind === 'review' => self::legacy($r) ? '查無收款' : '需核對',
+            $kind === 'review' => '需核對',
             $kind === 'waived' => '不收了',
             $kind === 'paid' => '已收',
             $kind === 'issue' => in_array($s, ['renew_needed', 'monthly_due_soon'], true) ? self::LABELS[$s] : '要開帳單',

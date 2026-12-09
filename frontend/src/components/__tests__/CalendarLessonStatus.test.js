@@ -31,6 +31,6 @@ describe('calendar lesson status (in-app #342)', () => {
     expect(modal).toContain("@click=\"$emit('all-lessons')\"");
     expect(calendar).toContain("emit('navigate', buildCourseMgmtOpsNav(c, { intent: 'lessons' }));");
     expect(courseMgmt).toContain("} else if (props.initialCourseIntent === 'lessons') {");
-    expect(courseMgmt).toContain("if (course) openCourseManager(course, 'sessions');");
+    expect(courseMgmt).toContain("if (course) openCourseManager(course, 'sessions', { sessionId });");
   });
 });

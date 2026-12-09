@@ -34,6 +34,275 @@ class AdminDuplicateSessionControllerTest extends TestCase
         $this->assertNotEmpty($groups[0]['id']);
     }
 
+    /** In-app 657/658: the 課表正確度 card counts exactly the groups the review page lists. */
+    public function test_trust_card_duplicate_count_matches_p2_review_groups_including_ghost_pair(): void
+    {
+        $campus = Campus::factory()->create();
+        $otherCampus = Campus::factory()->create();
+        $token = $this->directorToken($campus->id);
+
+        [, $keepSc] = $this->seedDuplicatePair(studentId: 91201, campusId: $campus->id);
+        // Ghost pair: a 0-堂 shell contract beside a real one, same slot.
+        $teacherId = $this->ensureTeacher();
+        $subjectId = $this->ensureSubject();
+        $this->createSession($this->createCourse(91202, $campus->id, $teacherId, $subjectId, 8), 'attended');
+        $this->createSession($this->createCourse(91202, $campus->id, $teacherId, $subjectId, 0), 'attended');
+        $this->seedDuplicatePair(studentId: 91203, campusId: $otherCampus->id);
+        // Next-7-day coverage so the empty-week card does not replace the duplicate card.
+        DB::table('ClassSession')->insert([
+            'StudentClassID' => $keepSc, 'SessionDate' => now()->addDay()->toDateString(),
+            'StartTime' => '23:00:00', 'EndTime' => '23:50:00', 'Status' => 'scheduled', 'Note' => '',
+        ]);
+
+        $review = $this->withToken($token)
+            ->getJson('/api/v1/admin/duplicate-sessions/p2-review?campus_id=' . $campus->id)
+            ->assertOk()
+            ->json('data');
+        $this->assertSame(2, $review['total']);
+        $reviewStudents = collect($review['groups'])->pluck('student_id')->sort()->values()->all();
+        $this->assertSame([91201, 91202], $reviewStudents);
+
+        $card = collect($this->withToken($token)
+            ->getJson('/api/v1/director/operations-trust?branch_id=' . $campus->id)
+            ->assertOk()
+            ->json('data.decision_center.decisions'))->firstWhere('key', 'calendar_duplicate');
+        $this->assertNotNull($card);
+        $this->assertSame("偵測到 {$review['total']} 組跨約重複堂", $card['title']);
+        $this->assertSame($review['total'], $card['people_total']);
+        $this->assertSame($reviewStudents, collect($card['people'])->pluck('student_id')->sort()->values()->all());
+        $this->assertSame('2026/06/10 17:00 有 2 門課重疊', $card['people'][0]['why']);
+        $this->assertSame(1, $card['people'][0]['student_slot_total']);
+    }
+
+    public function test_ghost_pair_is_listed_read_only_and_patch_changes_nothing(): void
+    {
+        $campus = Campus::factory()->create();
+        $token = $this->directorToken($campus->id);
+        [$groupId, $realSc, $shellSc, $realCs, $shellCs] = $this->seedGhostPair(91301, $campus->id);
+
+        $group = $this->withToken($token)->getJson('/api/v1/admin/duplicate-sessions/p2-review')
+            ->assertOk()->json('data.groups.0');
+        $this->assertTrue($group['manual_review']);
+
+        foreach ([$realSc, $shellSc] as $keep) {
+            $this->withToken($token)->patchJson("/api/v1/admin/duplicate-sessions/p2-review/{$groupId}", [
+                'keep_student_class_id' => $keep,
+            ])->assertStatus(422)->assertJsonPath('message', '請聯絡系統管理員處理這組');
+        }
+
+        $this->assertSame('attended', DB::table('ClassSession')->where('id', $realCs)->value('Status'));
+        $this->assertSame('attended', DB::table('ClassSession')->where('id', $shellCs)->value('Status'));
+        $this->assertSame(0, (int) DB::table('StudentClass')->where('ID', $shellSc)->value('Stop'));
+        $this->assertSame(0, (int) DB::table('StudentClass')->where('ID', $realSc)->value('Stop'));
+    }
+
+    /** Codex P1: a monthly contract (ScheduleMode=date, SessionCount=0) is never cancelled or stopped by review. */
+    public function test_monthly_plus_prepaid_overlap_is_manual_review_and_never_stopped(): void
+    {
+        $campus = Campus::factory()->create();
+        $token = $this->directorToken($campus->id);
+        $teacherId = $this->ensureTeacher();
+        $subjectId = $this->ensureSubject();
+        $prepaidSc = $this->createCourse(91304, $campus->id, $teacherId, $subjectId, 8);
+        $monthlySc = $this->createCourse(91304, $campus->id, $teacherId, $subjectId, 0);
+        DB::table('StudentClass')->where('ID', $monthlySc)->update(['ScheduleMode' => 'date']);
+        $prepaidCs = $this->createSession($prepaidSc, 'attended');
+        $monthlyCs = $this->createSession($monthlySc, 'attended');
+        $groupId = rtrim(strtr(base64_encode('91304:2026-06-10:17:00'), '+/', '-_'), '=');
+
+        $this->assertTrue($this->withToken($token)->getJson('/api/v1/admin/duplicate-sessions/p2-review')
+            ->assertOk()->json('data.groups.0.manual_review'));
+        $this->withToken($token)->patchJson("/api/v1/admin/duplicate-sessions/p2-review/{$groupId}", [
+            'keep_student_class_id' => $prepaidSc,
+        ])->assertStatus(422);
+
+        $this->assertSame(0, (int) DB::table('StudentClass')->where('ID', $monthlySc)->value('Stop'));
+        $this->assertSame('attended', DB::table('ClassSession')->where('id', $monthlyCs)->value('Status'));
+        $this->assertSame('attended', DB::table('ClassSession')->where('id', $prepaidCs)->value('Status'));
+    }
+
+    /**
+     * Independent review @435100d8: two saves read A and B live, one keeps A and the other keeps B.
+     * The save that reaches the transaction second re-derives the group under the lock and gets 409;
+     * the first decision's kept side (session, sign-in, deduction) is untouched.
+     */
+    public function test_concurrent_save_with_stale_view_is_rejected_and_keeps_the_first_decision(): void
+    {
+        $campus = Campus::factory()->create();
+        $token = $this->directorToken($campus->id);
+        [$studentId, $scA, $scB, $csA, $csB] = $this->seedDuplicatePair(studentId: 91307, campusId: $campus->id);
+        foreach ([[$scA, $csA], [$scB, $csB]] as [$sc, $cs]) {
+            DB::table('session_deduction_ledger')->insert([
+                'student_class_id' => $sc, 'class_session_id' => $cs, 'event_type' => 'deduct',
+                'source' => 'attendance', 'note' => 'race test', 'created_at' => now(), 'updated_at' => now(),
+            ]);
+            DB::table('StudentSingIn')->insert([
+                'StudentClassID' => $sc, 'ClassSessionID' => $cs, 'StudentID' => $studentId,
+                'TeacherID' => 1, 'Status' => 'present', 'SignInDT' => now(),
+            ]);
+        }
+        $groupId = rtrim(strtr(base64_encode($studentId . ':2026-06-10:17:00'), '+/', '-_'), '=');
+
+        // Interleave: the "keep B" save has already read A and B live (its pre-transaction read) when the
+        // "keep A" save runs to completion. Run the first save from inside that window.
+        $firstSave = null;
+        DB::listen(function ($query) use (&$firstSave, $groupId, $scA, $campus) {
+            $sql = strtolower($query->sql);
+            if ($firstSave !== null || !str_contains($sql, 'substring(cs.starttime') || str_contains($sql, 'for update')) {
+                return;
+            }
+            $firstSave = false;
+            $request = \Illuminate\Http\Request::create('/api/v1/admin/duplicate-sessions/p2-review/' . $groupId, 'PATCH', [
+                'keep_student_class_id' => $scA,
+            ]);
+            $request->attributes->set('auth_role', 'director');
+            $request->attributes->set('auth_campus_ids', [$campus->id]);
+            $firstSave = app(\App\Http\Controllers\AdminDuplicateSessionController::class)->patchP2Review($request, $groupId);
+        });
+
+        $this->withToken($token)->patchJson("/api/v1/admin/duplicate-sessions/p2-review/{$groupId}", [
+            'keep_student_class_id' => $scB,
+        ])->assertStatus(409)->assertJsonPath('message', '這組已經有人處理過了，請重新整理');
+
+        $this->assertSame(200, $firstSave->getStatusCode());
+        $this->assertSame('attended', DB::table('ClassSession')->where('id', $csA)->value('Status'));
+        $this->assertSame(1, DB::table('StudentSingIn')->where('ClassSessionID', $csA)->whereNull('VoidedAt')->count());
+        $this->assertSame(0, DB::table('session_deduction_ledger')
+            ->where('class_session_id', $csA)->where('event_type', 'reverse')->count());
+        // B was cancelled once by the first save only.
+        $this->assertSame('cancelled', DB::table('ClassSession')->where('id', $csB)->value('Status'));
+        $this->assertSame(1, DB::table('session_deduction_ledger')
+            ->where('class_session_id', $csB)->where('event_type', 'reverse')->count());
+
+        // A plain stale retry after the fact is refused too.
+        $this->withToken($token)->patchJson("/api/v1/admin/duplicate-sessions/p2-review/{$groupId}", [
+            'keep_student_class_id' => $scB,
+        ])->assertStatus(409);
+    }
+
+    /** A lesson that joins the group after the director's view is never cancelled on that stale view. */
+    public function test_save_is_rejected_when_group_membership_changes_before_the_lock(): void
+    {
+        $campus = Campus::factory()->create();
+        $token = $this->directorToken($campus->id);
+        [$studentId, $scA, $scB, $csA, $csB] = $this->seedDuplicatePair(studentId: 91308, campusId: $campus->id);
+        $scC = $this->createCourse($studentId, $campus->id, $this->ensureTeacher(), $this->ensureSubject(), 6);
+        $groupId = rtrim(strtr(base64_encode($studentId . ':2026-06-10:17:00'), '+/', '-_'), '=');
+
+        $csC = null;
+        DB::listen(function ($query) use (&$csC, $scC, $scA) {
+            if ($csC !== null || !str_contains(strtolower($query->sql), 'substring(cs.starttime')) {
+                return;
+            }
+            $csC = 0;
+            $csC = $this->createSession($scC, 'attended'); // joins the slot after the save's first read
+            DB::table('session_deduction_ledger')->insert([
+                'student_class_id' => $scC, 'class_session_id' => $csC, 'event_type' => 'deduct',
+                'source' => 'attendance', 'note' => 'late joiner', 'created_at' => now(), 'updated_at' => now(),
+            ]);
+        });
+
+        $this->withToken($token)->patchJson("/api/v1/admin/duplicate-sessions/p2-review/{$groupId}", [
+            'keep_student_class_id' => $scA,
+        ])->assertStatus(409)->assertJsonPath('message', '這組已經有人處理過了，請重新整理');
+
+        $this->assertGreaterThan(0, $csC);
+        foreach ([$csA, $csC] as $cs) {
+            $this->assertSame('attended', DB::table('ClassSession')->where('id', $cs)->value('Status'));
+        }
+        $this->assertSame('completed', DB::table('ClassSession')->where('id', $csB)->value('Status'));
+        $this->assertSame(0, DB::table('session_deduction_ledger')->where('event_type', 'reverse')->count());
+    }
+
+    /** The save is bound to the sessions the page showed: one that joined after GET is never touched. */
+    public function test_save_with_page_session_ids_is_rejected_after_a_lesson_joins_the_group(): void
+    {
+        $campus = Campus::factory()->create();
+        $token = $this->directorToken($campus->id);
+        [$studentId, $scA, , $csA, $csB] = $this->seedDuplicatePair(studentId: 91309, campusId: $campus->id);
+        $groupId = rtrim(strtr(base64_encode($studentId . ':2026-06-10:17:00'), '+/', '-_'), '=');
+
+        $shown = collect($this->withToken($token)->getJson('/api/v1/admin/duplicate-sessions/p2-review')
+            ->assertOk()->json('data.groups.0.sides'))->flatMap(fn ($side) => $side['session_ids'])->all();
+
+        $scC = $this->createCourse($studentId, $campus->id, $this->ensureTeacher(), $this->ensureSubject(), 6);
+        $csC = $this->createSession($scC, 'attended');
+        DB::table('session_deduction_ledger')->insert([
+            'student_class_id' => $scC, 'class_session_id' => $csC, 'event_type' => 'deduct',
+            'source' => 'attendance', 'note' => 'joined after GET', 'created_at' => now(), 'updated_at' => now(),
+        ]);
+
+        $this->withToken($token)->patchJson("/api/v1/admin/duplicate-sessions/p2-review/{$groupId}", [
+            'keep_student_class_id' => $scA,
+            'session_ids' => $shown,
+        ])->assertStatus(409);
+
+        $this->assertSame('attended', DB::table('ClassSession')->where('id', $csA)->value('Status'));
+        $this->assertSame('completed', DB::table('ClassSession')->where('id', $csB)->value('Status'));
+        $this->assertSame('attended', DB::table('ClassSession')->where('id', $csC)->value('Status'));
+        $this->assertSame(0, DB::table('session_deduction_ledger')->where('event_type', 'reverse')->count());
+    }
+
+    /** Every side cancelled but still carrying a deduction: counted and listed, but nothing to keep. */
+    public function test_group_without_an_attended_side_is_manual_review_and_patch_changes_nothing(): void
+    {
+        $campus = Campus::factory()->create();
+        $token = $this->directorToken($campus->id);
+        [$studentId, $keepSc, $dropSc, $keepCs, $dropCs] = $this->seedDuplicatePair(studentId: 91306, campusId: $campus->id);
+        foreach ([[$keepSc, $keepCs], [$dropSc, $dropCs]] as [$sc, $cs]) {
+            DB::table('session_deduction_ledger')->insert([
+                'student_class_id' => $sc, 'class_session_id' => $cs, 'event_type' => 'deduct',
+                'source' => 'attendance', 'note' => 'no-keeper test', 'created_at' => now(), 'updated_at' => now(),
+            ]);
+        }
+        DB::table('ClassSession')->whereIn('id', [$keepCs, $dropCs])->update(['Status' => 'cancelled']);
+        $groupId = rtrim(strtr(base64_encode($studentId . ':2026-06-10:17:00'), '+/', '-_'), '=');
+
+        $this->assertTrue($this->withToken($token)->getJson('/api/v1/admin/duplicate-sessions/p2-review')
+            ->assertOk()->json('data.groups.0.manual_review'));
+        $this->withToken($token)->patchJson("/api/v1/admin/duplicate-sessions/p2-review/{$groupId}", [
+            'keep_student_class_id' => $keepSc,
+        ])->assertStatus(422)->assertJsonPath('message', '請聯絡系統管理員處理這組');
+        $this->assertSame(0, DB::table('session_deduction_ledger')->where('event_type', 'reverse')->count());
+
+        // Counted for the review card, but Branch Health's 已發生重疊課程 keeps the attended-only meaning.
+        $quality = app(\App\Services\BusinessDigestService::class)->metrics($campus->id)['data_quality'];
+        $this->assertSame(1, $quality['cross_sc_duplicate_review_groups']);
+        $this->assertSame(0, $quality['cross_sc_duplicate']);
+    }
+
+    /** Codex P2: a group resolved between the key query and the detail query is neither counted nor listed. */
+    public function test_group_resolved_between_queries_is_dropped(): void
+    {
+        $campus = Campus::factory()->create();
+        [, , , , $dropCs] = $this->seedDuplicatePair(studentId: 91305, campusId: $campus->id);
+
+        $resolved = false;
+        DB::listen(function ($query) use (&$resolved, $dropCs) {
+            if (!$resolved && str_contains(strtolower($query->sql), 'having')) {
+                $resolved = true; // the key query has run; a concurrent review now cancels one side
+                DB::table('ClassSession')->where('id', $dropCs)->update(['Status' => 'cancelled']);
+            }
+        });
+
+        $this->assertSame([], app(\App\Services\DuplicateSessionGroups::class)->groups([$campus->id]));
+        $this->assertTrue($resolved);
+    }
+
+    /** @return array{string,int,int,int,int} [groupId, realSc, shellSc, realCs, shellCs] */
+    private function seedGhostPair(int $studentId, int $campusId): array
+    {
+        $teacherId = $this->ensureTeacher();
+        $subjectId = $this->ensureSubject();
+        $realSc = $this->createCourse($studentId, $campusId, $teacherId, $subjectId, 8);
+        $shellSc = $this->createCourse($studentId, $campusId, $teacherId, $subjectId, 0);
+        $realCs = $this->createSession($realSc, 'attended');
+        $shellCs = $this->createSession($shellSc, 'attended');
+        $groupId = rtrim(strtr(base64_encode($studentId . ':2026-06-10:17:00'), '+/', '-_'), '=');
+
+        return [$groupId, $realSc, $shellSc, $realCs, $shellCs];
+    }
+
     public function test_p2_review_labels_only_multi_subject_shared_package_pairs(): void
     {
         $campus = Campus::factory()->create();

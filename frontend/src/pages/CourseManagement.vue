@@ -212,7 +212,7 @@
               <StatusBadge v-if="groupHasPausedCourse(group)" tone="warning" class="student-group-paused-badge">含暫停課程</StatusBadge>
             </template>
             <template #meta>
-              <span class="tw:whitespace-nowrap">{{ activeCourses(group).length }} 筆進行中</span>
+              <span class="tw:whitespace-nowrap">{{ activeCourses(group).filter(isActiveCourse).length }} 筆進行中</span>
               <span v-if="historyCourses(group).length" class="student-group-history-count tw:whitespace-nowrap"><span aria-hidden="true">・</span>{{ historyCourses(group).length }} 筆歷史</span>
             </template>
             <template #actions>
@@ -657,6 +657,7 @@
                         <button class="action-dropdown-item" role="menuitem" @click="duplicateCourseForTeacher(hc); closeActionMenu()"><span class="material-symbols-outlined action-icon" aria-hidden="true">content_copy</span> {{ DUAL_TEACHER_COPY_LABEL }}</button>
                         <p class="action-section-label">狀態管理</p>
                         <button v-if="hc.status === 'inactive' && hc.closed_reason !== 'waived'" class="action-dropdown-item action-dropdown-resume" role="menuitem" @click="requestCoursePause(hc); closeActionMenu()"><span class="material-symbols-outlined action-icon" aria-hidden="true">play_circle</span> 恢復課程</button>
+                        <button v-if="effectiveClosedReason(hc) === 'contract_amended'" class="action-dropdown-item" role="menuitem" @click="runRowAction(hc, 'contract-revert'); closeActionMenu()"><span class="material-symbols-outlined action-icon" aria-hidden="true">undo</span> 撤銷調整</button>
                         <hr class="action-dropdown-divider" />
                         <p class="action-section-label action-section-label--danger">危險操作</p>
                         <button v-if="effectiveClosedReason(hc) !== 'waived'" class="action-dropdown-item action-dropdown-danger" role="menuitem" @click="confirmDeleteTarget = hc; closeActionMenu()"><span class="material-symbols-outlined action-icon" aria-hidden="true">delete</span> 刪除課程</button>
@@ -868,6 +869,8 @@
       v-if="courseManagerOpen && courseManagerCourse"
       v-show="!ledgerOpen"
       :course="courseManagerCourse" :tab="courseManagerTab" :focus-fallback="focusCourseListAfterDrawerClose"
+      :session-focus-id="courseManagerSessionFocusId"
+      :session-focus-loading="sessionFocusLoad !== null"
       :student-name="courseManagerCourse.student_name || ''"
       :subject-label="getSubjectLabel(courseManagerCourse.subject)"
       :class-type-label="classTypeLabel(courseManagerCourse.class_type)"
@@ -1077,7 +1080,7 @@
         @interact-outside="(e) => e.preventDefault()"
         @escape-key-down="ignoreComposingEscape"
         @open-auto-focus="focusFirstDialogField"
-        @close-auto-focus="(e) => returnFocusToCourseRow(e, billingCorrectionCourse)"
+        @close-auto-focus="focusAfterBillingCorrection"
       >
         <DialogHeader :class="sheetDialog.header">
           <DialogTitle class="tw:text-tpl-list tw:font-bold tw:text-balance">更正未收款堂數</DialogTitle>
@@ -1211,11 +1214,14 @@
     />
 
     <QuickAddSessionModal
+      ref="quickAddSessionModal"
       :show="showQuickAddSessionModal"
       :form="quickAddSessionForm"
       :time-options="TIME_OPTIONS_30"
       :conflict="quickAddConflict"
+      :billing-notice="quickAddBillingNotice"
       :checking="quickAddChecking"
+      @close-auto-focus="returnFocusAfterQuickAdd"
       @close="closeQuickAddSessionModal"
       @submit="submitQuickAddSession"
       @check="runQuickAddCheck"
@@ -1378,7 +1384,7 @@
 
     <!-- 預排日期／暫停中 chip question (shared Dialog; issue 4989 slice 7b). Esc and an outside click close it, like the old overlay. -->
     <Dialog :open="!!chipActionDialog" @update:open="(v) => { if (!v) closeChipActionDialog(); }">
-      <DialogContent :show-close-button="false" class="tw:sm:max-w-sm" data-testid="chip-action-dialog" @close-auto-focus="(e) => focusOpenLegacyForm(e, showQuickAddSessionModal)">
+      <DialogContent :show-close-button="false" class="tw:sm:max-w-sm" data-testid="chip-action-dialog" @close-auto-focus="focusQuickAddOnHandoff">
         <DialogHeader class="tw:text-left">
           <DialogTitle class="tw:text-tpl-list tw:font-bold tw:text-balance">{{ chipActionDialog?.title }}</DialogTitle>
           <DialogDescription class="tw:text-tpl-body tw:text-tpl-secondary tw:text-pretty">{{ chipActionDialog?.message }}</DialogDescription>
@@ -1429,7 +1435,7 @@
     <Dialog :open="!!pauseConfirmTarget" @update:open="(v) => { if (!v && !pauseConfirmSubmitting) pauseConfirmTarget = null; }">
       <DialogContent :show-close-button="false" class="tw:sm:max-w-sm" data-testid="pause-confirm-dialog" @escape-key-down="ignoreComposingEscape" @interact-outside="(e) => pauseConfirmSubmitting && e.preventDefault()" @open-auto-focus="(e) => { e.preventDefault(); pauseCancelBtn?.$el?.focus(); }">
         <DialogHeader class="tw:text-left">
-          <DialogTitle id="pause-confirm-title" class="tw:text-tpl-list tw:font-bold tw:text-balance">{{ pauseConfirmIsResume ? '恢復課程？' : '暫停課程？' }}</DialogTitle>
+          <DialogTitle class="tw:text-tpl-list tw:font-bold tw:text-balance">{{ pauseConfirmIsResume ? '恢復課程？' : '暫停課程？' }}</DialogTitle>
           <DialogDescription class="tw:sr-only">確認後會立即更新課程狀態</DialogDescription>
         </DialogHeader>
   <template v-if="pauseConfirmTarget">
@@ -1470,7 +1476,7 @@
             {{ confirmDeleteTarget.subject_name || confirmDeleteTarget.subject }}<template v-if="confirmDeleteTarget.student_name"> — {{ confirmDeleteTarget.student_name }}</template>
           </p>
           <p v-if="deleteCourseError" class="tw:m-0 tw:text-tpl-body tw:text-pretty" role="alert" data-testid="delete-course-refusal">{{ deleteCourseError.message }}</p>
-          <p v-if="deleteCourseError?.code === 'course_has_history'" class="tw:m-0 tw:text-tpl-body tw:text-tpl-secondary">結束課程會取消未來排課，已上課與收款紀錄仍保留；尚未收款的費用不會自動免除。還有沒收的錢，課程會留在「帳務中心」，狀態是「已結束，未收」；確定不收，在那一列的「•••」選「改成不收」。</p>
+          <p v-if="deleteCourseError?.code === 'course_has_history'" class="tw:m-0 tw:text-tpl-body tw:text-tpl-secondary">結束課程會取消未來排課，已上課與收款紀錄仍保留；尚未收款的費用不會自動免除。還有沒收的錢，課程會留在「帳務中心」，狀態是「未繳」；確定不收，在那一列的「•••」選「改成不收」。</p>
           <p v-else class="tw:m-0 tw:text-tpl-body tw:font-semibold tw:text-[var(--ds-danger-text)]">刪除後無法復原，所有堂次紀錄將一併移除，未繳帳單會一併作廢。</p>
         </template>
         <DialogFooter>
@@ -1573,7 +1579,7 @@ import RestoreCancelledSessionDialog from '../components/course-management/Resto
 import { isVisibleCancelledSession } from '../lib/sessionOccurrenceFilter.js';
 import { askConfirm } from '../composables/useConfirmDialog';
 import { ignoreComposingEscape, useEditDialogCloseGuard } from '../composables/course-management/useEditDialogCloseGuard';
-import { focusFirstDialogField, focusOpenLegacyForm } from '../composables/course-management/dialogFocus';
+import { focusFirstDialogField } from '../composables/course-management/dialogFocus';
 import LessonPickerSelect from '../components/course-management/LessonPickerSelect.vue';
 import CourseEditStatus from '../components/CourseEditStatus.vue';
 import CourseEditForm from '../components/CourseEditForm.vue';
@@ -1705,6 +1711,7 @@ const props = defineProps({
   initialCourseId: [String, Number],
   initialStudentName: { type: String, default: '' },
   initialCourseIntent: { type: String, default: '' },
+  initialSessionId: { type: Number, default: null },
 });
 const emit = defineEmits(['clear-initial-teacher', 'clear-initial-student', 'navigate']);
 
@@ -1770,6 +1777,7 @@ const pendingConvertTrialId = ref(0);
 const pendingManualSessionId = ref(0);
 // in-app #342: calendar 「看全部堂次」 opens this course's 排課與堂次 tab.
 const pendingLessonsCourseId = ref(0);
+const pendingLessonSessionId = ref(null);
 const courseNavigationError = ref('');
 const handoffNarrowedList = ref(false);
 const convertTrialStudentId = ref(null);
@@ -2744,6 +2752,7 @@ function chooseContractAdjustment(action) {
 async function submitBillingCorrection() {
   const course = billingCorrectionCourse.value;
   if (!course || billingCorrectionSubmitting.value) return;
+  const branchId = props.branchId;
   const count = Number(billingCorrectionForm.value.new_session_count || 0);
   const charge = Number(billingCorrectionForm.value.new_charge || 0);
   const reason = String(billingCorrectionForm.value.reason || '').trim();
@@ -2784,19 +2793,57 @@ async function submitBillingCorrection() {
       billingCorrectionPreview.value = body;
       return;
     }
+    const addedLessons = body?.student_class_id === Number(course.id)
+      && Number.isInteger(body.old_session_count) && body.new_session_count > body.old_session_count
+      && body.remaining_sessions > 0;
     showBillingCorrectionModal.value = false;
     billingCorrectionPreview.value = null;
-    await loadCourses();
-    toastRef.value?.show?.({
+    const refreshed = await loadCourses(addedLessons ? pagination.value.page : 1).catch(() => null);
+    const successNotice = {
       title: '未收款堂數已更正',
       description: `已更新為 ${body?.new_session_count ?? count} 堂／$${Number(body?.new_charge ?? charge).toLocaleString()}，已上課紀錄維持不變。`,
-      variant: 'success',
-      durationMs: 5000,
-    });
+    };
+    const canOfferScheduling = addedLessons && refreshed?.ok && pageVisible && props.branchId === branchId
+      && !showBillingCorrectionModal.value && !showQuickAddSessionModal.value
+      && courseListSource === 'primary' && !sessionDataLoadFailed.value;
+    const updatedCourse = canOfferScheduling ? courses.value.find(row => row.id === body.student_class_id) : null;
+    const updatedCount = Number(updatedCourse?.sessions_purchased ?? updatedCourse?.SessionCount);
+    if (!updatedCourse || updatedCount !== body.new_session_count || !canQuickAddSession(updatedCourse)
+      || !['quick_add', 'arrange_makeup'].includes(planningStatusFor(updatedCourse)?.action)) {
+      toastRef.value?.show?.({ ...successNotice, variant: 'success', durationMs: 5000 });
+      return;
+    }
+    openQuickAddSessionModal(updatedCourse);
+    quickAddBillingNotice.value = successNotice;
+    await nextTick();
+    quickAddSessionModal.value?.focusTitle();
   } catch (error) {
     billingCorrectionBlocked.value = buildBillingCorrectionBlockedState({ message: error?.message || '請稍後再試。' });
   } finally {
     billingCorrectionSubmitting.value = false;
+  }
+}
+
+function focusAfterBillingCorrection(event) {
+  if (!showQuickAddSessionModal.value) {
+    returnFocusToCourseRow(event, billingCorrectionCourse.value);
+    return;
+  }
+  focusQuickAddOnHandoff(event);
+}
+
+function focusQuickAddOnHandoff(event) {
+  if (!showQuickAddSessionModal.value) return;
+  event.preventDefault();
+  requestAnimationFrame(() => quickAddSessionModal.value?.focusTitle());
+}
+
+function returnFocusAfterQuickAdd(event) {
+  if (courseManagerOpen.value) {
+    event.preventDefault();
+    document.getElementById('cm-title')?.focus();
+  } else if (!showEditModal.value) {
+    returnFocusToCourseRow(event, quickAddSessionCourse.value);
   }
 }
 
@@ -2821,6 +2868,8 @@ const purchaseForm = ref({
 });
 watch(purchaseForm, () => { purchaseError.value = ''; }, { deep: true });
 const showQuickAddSessionModal = ref(false);
+const quickAddBillingNotice = ref(null);
+const quickAddSessionModal = ref(null);
 const quickAddSessionCourse = ref(null);
 const quickAddConflict = ref(null);
 const quickAddChecking = ref(false);
@@ -2878,6 +2927,8 @@ const courseManagerEnabled = perfFlags.COURSE_MANAGER_V1 === true;
 const courseManagerOpen = ref(false);
 const courseManagerCourse = ref(null);
 const courseManagerTab = ref('overview');
+const courseManagerSessionFocusId = ref(null);
+const sessionFocusLoad = ref(null);
 const {
   editTeachingCampusOptions,
   editRoomOptions,
@@ -2935,15 +2986,29 @@ async function openCourseManager(c, tab = 'overview', options = {}) {
   closeActionMenu();
   courseManagerCourse.value = c;
   courseManagerTab.value = tab;
+  courseManagerSessionFocusId.value = options.sessionId ?? null;
+  sessionFocusLoad.value = null;
   courseManagerOpen.value = true;
-  if (!expandedDates.value.has(c.id)) await toggleDatesAndMakeups(c);
-  if (tab === 'settings') editCourse(c, { ...options, openModal: false });
+  if (!expandedDates.value.has(c.id)) {
+    const pendingDates = toggleDatesAndMakeups(c);
+    if (courseManagerSessionFocusId.value && pendingDates) {
+      sessionFocusLoad.value = pendingDates;
+      await pendingDates;
+      if (sessionFocusLoad.value === pendingDates) sessionFocusLoad.value = null;
+    }
+  }
+  if (tab === 'settings') {
+    await nextTick();
+    editCourse(c, { ...options, openModal: false });
+  }
 }
 function closeCourseManager() {
   courseManagerOpen.value = false;
   editScheduleOnly.value = false;
   courseManagerCourse.value = null;
   courseManagerTab.value = 'overview';
+  courseManagerSessionFocusId.value = null;
+  sessionFocusLoad.value = null;
   showEditModal.value = false;
 }
 // The one 放棄未儲存的變更？ question every form dialog on this page asks (編輯課程, 更正未收款堂數, 轉成多科共用).
@@ -3534,6 +3599,7 @@ async function submitRenewMonthly(endDate) {
 
 function openQuickAddSessionModal(course, prefill = null) {
   quickAddSessionCourse.value = course;
+  quickAddBillingNotice.value = null;
   quickAddConflict.value = null;
   quickAddChecking.value = false;
   const prefillDate = prefill?.date ? String(prefill.date).slice(0, 10) : '';
@@ -3715,6 +3781,7 @@ function openConflictBlockerCourse(blocker) {
   const loaded = courses.value.find((c) => c.id === id);
   if (loaded) { openCourseManager(loaded, 'sessions'); return; }
   pendingLessonsCourseId.value = id;
+  pendingLessonSessionId.value = null;
   if (blocker.student_name) filters.value.name = String(blocker.student_name).slice(0, 40);
   loadCourses(1);
 }
@@ -4984,8 +5051,9 @@ const {
 
 function toggleDatesAndMakeups(c) {
   const wasExpanded = expandedDates.value.has(c.id);
-  toggleDates(c);
+  const pendingDates = toggleDates(c);
   if (!wasExpanded) fetchPendingMakeups(c).catch(() => {});
+  return pendingDates;
 }
 
 function formatMakeupDate(ms) {
@@ -6021,9 +6089,11 @@ watch(coursesLoading, (loading) => {
   const studentId = Number(convertTrialStudentId.value) || 0;
   const course = courses.value.find((c) => c.id === pendingLessonsCourseId.value
     && (!studentId || Number(c.student_id ?? c.StudentID) === studentId));
+  const sessionId = pendingLessonSessionId.value;
   pendingLessonsCourseId.value = 0;
+  pendingLessonSessionId.value = null;
   convertTrialStudentId.value = null;
-  if (course) openCourseManager(course, 'sessions');
+  if (course) openCourseManager(course, 'sessions', { sessionId });
   else courseNavigationError.value = '無法定位指定課程，請確認連結、分校權限或重新整理後再試。';
 });
 watch(coursesLoading, (loading) => {
@@ -6047,12 +6117,14 @@ watch(coursesLoading, (loading) => {
   if (trial) openPurchaseModal(trial);
 });
 watch(
-  () => [props.initialStudentId, props.initialCourseId, props.initialStudentName],
+  () => [props.initialStudentId, props.initialCourseId, props.initialStudentName, props.initialSessionId],
   () => {
     const name = String(props.initialStudentName || '').trim();
     const sid = props.initialStudentId;
     if (!name && (sid == null || sid === '')) return;
     applyExplicitNav({ name: name.slice(0, 40) });
+    pendingLessonsCourseId.value = 0;
+    pendingLessonSessionId.value = null;
     // in-app #374: Students sends trial 「轉為正式課程」 here. Consumed by the coursesLoading watcher
     // below, so it survives the mount-time reload (stale requests never set coursesLoading=false).
     if (props.initialCourseIntent === 'convert-trial') {
@@ -6063,6 +6135,7 @@ watch(
       closeCourseManager();
       courses.value = [];
       pendingLessonsCourseId.value = Number(props.initialCourseId) || 0;
+      pendingLessonSessionId.value = props.initialSessionId;
       convertTrialStudentId.value = sid ?? null;
     } else if (props.initialCourseIntent === 'manual-session') {
       pendingManualSessionId.value = Number(props.initialCourseId) || 0;

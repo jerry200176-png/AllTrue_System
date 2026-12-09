@@ -116,9 +116,11 @@ last_reviewed: 2026-10-15
 
 例外（F7 S3a）：`Stop=1` 的合約只要帳單解析結果（`BillingPayableResolver`）仍為未繳／部分繳／未開單且欠款 > 0，就以 `pending_reconciliation`（結案／待查帳）列入，不論 `closed_reason`（暫停中無 reason 者也算）；`waived`（確認不收）與已繳清者不列。進行中（`Stop=0`）合約的規則不變。
 
-**暫停中、還沒開始的合約不算欠款（in-app #440，Founder 2026-10-29 回覆「A」）**：F7 S3a 的例外再收窄一格——單純暫停（`Stop=1` 且沒有 `closed_reason`）、**從沒開始**的合約，暫停期間不列入欠款，恢復上課（`Stop=0`）後依一般規則再列入。「從沒開始」＝同時符合：`Paid` 不是 1；沒有任何未作廢帳單；沒有 `pending`／`confirmed` 繳費回報；沒有任何非 `cancelled` 的堂次（已上、已排、請假都算開始過）。已結案（下一段的月結 `settled_pending` 除外）、共用方案成員、已有帳單／回報／堂次的暫停，維持 F7 S3a 原規則。唯一判斷：`StudentClass::unstartedPauseIds()`（批次，一次三個查詢），`AlertController::tuition` 與 `AccountingController::settledCourses` 共用；不改任何資料，不需 migration。
+**暫停中、還沒開始的合約不算欠款（in-app #440，Founder 2026-10-29 回覆「A」）**：F7 S3a 的例外再收窄一格——單純暫停（`Stop=1` 且沒有 `closed_reason`）、**從沒開始**的合約，暫停期間不列入欠款，恢復上課（`Stop=0`）後依一般規則再列入。「從沒開始」＝同時符合：`Paid` 不是 1；沒有任何未作廢帳單；沒有 `pending`／`confirmed` 繳費回報；沒有任何 `cancelled`、`leave` 以外的堂次（已上、已排算開始過；請假不是上過課，in-app #654，Founder 2026-12-09）。已結案（下一段的月結 `settled_pending` 除外）、共用方案成員、已有帳單／回報／堂次的暫停，維持 F7 S3a 原規則。唯一判斷：`StudentClass::unstartedPauseIds()`（批次，一次三個查詢），`AlertController::tuition` 與 `AccountingController::settledCourses` 共用；不改任何資料，不需 migration。
 
 **以「待核對」結案、從沒開始的月結合約同樣不算欠款（in-app #599，Founder 2026-11-26 回覆「A」）**：月結（`ScheduleMode='date'`）、`closed_reason='settled_pending'` 且沒有有效帳單、沒有待確認或已確認的收款回報、堂次只有取消、也沒有其他上課紀錄的合約，不列入待收，也不列入「已結清 → 待核對」。原因：名單顯示合約金額為待收，但「登記收款」依該期可計費堂次算出 0 元而拒收，主任照名單登記必然被擋。只要有一張有效帳單、一筆收款回報或一堂非取消的堂次，就維持原規則。堂數制的結案合約不適用（登記收款仍可收），維持原規則。同一個判斷：`StudentClass::unstartedPauseIds`。已知落差：家長端課程卡與課程管理列表仍依 resolver 顯示未繳，未納入本規則（#5640）。
+
+**已結束的堂數制合約只收已上堂數（in-app #654／#6071，Founder 2026-12-09 回覆「我選推薦」）**：`Stop=1` 且已結案（有 `closed_reason`，不是 `waived`；單純暫停不適用，復課後仍收整份）、堂數制（`ScheduleMode` 不是 `date`）、非共用方案、沒有任何有效帳單、待確認／已確認的繳費回報金額沒有超過這個數字（超過就維持原金額，讓那筆回報能核對）、未標已繳的合約，應收＝`Charge × 已上堂數 ÷ SessionCount`（已上堂數＝`SessionDeductionService::batchObservedUsedSessions` 與 `UsedSessions` 欄位取大者，請假不算；不超過 `Charge`）。一堂都沒上＝解析結果 `free`，不列入未收、不出繳費單、家長端不顯示，不需要手動「改成不收」。規則只在 `BillingPayableResolver::courseStatus`，確認不收金額、繳費單、家長繳費紀錄都讀同一個結果；第一張帳單（`POST /invoices`）金額超過這個數字會被拒絕（`ended_course_taught_only`）。
 
 ## 回歸時請測
 

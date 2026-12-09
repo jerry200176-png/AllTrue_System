@@ -19,12 +19,3 @@ export function focusFirstDialogField(event, media = (q) => window.matchMedia(q)
   field.focus();
   try { const end = String(field.value ?? '').length; field.setSelectionRange(end, end); } catch { /* number and select fields have no caret */ }
 }
-
-/** After the chip question closes into the 補課／補登 form, focus goes into that form instead of back to the chip behind it. */
-export function focusOpenLegacyForm(event, formOpen) {
-  if (!formOpen) return;
-  event.preventDefault();
-  requestAnimationFrame(() => {
-    document.querySelector('.modal-overlay .modal input, .modal-overlay .modal select, .modal-overlay .modal textarea')?.focus();
-  });
-}

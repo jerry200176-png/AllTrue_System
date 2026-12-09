@@ -59,9 +59,9 @@ it('shows each student once with every course of the month, its lessons and what
   expect(math.findAll('li').map((l) => l.text())).toEqual(['11/3 已上', '11/24 還沒上']);
   expect(math.text()).toContain('未繳 NT$4,500');
   expect(math.text()).toContain('11/5 現金 NT$1,500');
-  expect(wrapper.find('[data-testid="roster-course-12"]').text()).toContain('待確認 1 筆');
+  expect(wrapper.find('[data-testid="roster-course-12"]').text()).toContain('待確認入帳 1 筆');
   expect(wrapper.find('[data-testid="roster-course-21"]').text()).toContain('本月預估 NT$6,000');
-  expect(wrapper.find('[data-testid="roster-course-21"]').text()).toContain('已收齊');
+  expect(wrapper.find('[data-testid="roster-course-21"]').text()).toContain('已收');
 });
 
 it('opens the student ledger on the course, straight at record or confirm', async () => {
@@ -176,7 +176,7 @@ it('shows and exports billed balances by month separately from unbilled contract
     expect(wrapper.get('[data-slot="stat-strip"]').text()).toMatch(/本月帳單未收\s*NT\$0/);
     expect(wrapper.text()).toContain('其他月份帳單未收 NT$3,000・月份待核對的帳單未收 NT$500・未開單合約未繳 NT$1,000');
     const row = wrapper.get('[data-testid="roster-course-11"]');
-    expect(row.text()).toContain('各期尚有未繳');
+    expect(row.text()).toContain('繳了一部分');
     expect(row.get('[data-testid="roster-record-11"]').text()).toBe('登記收款');
     await wrapper.get('[data-testid="roster-export"]').trigger('click');
     const [headers, firstRow] = blobs[0].split('\n');
@@ -198,7 +198,7 @@ it('a balance under review still says 要核對, and the phone line shows the pr
   wrapper = mountIt();
   await flushPromises();
   const row = wrapper.find('[data-testid="roster-course-31"]');
-  expect(row.text()).toContain('要核對（未繳 NT$3,000）');
+  expect(row.text()).toContain('需核對（未繳 NT$3,000）');
   expect(row.text()).toContain('11/3、11/24（還沒上）・已上 1 堂・單價 NT$800／小時'); // phone line keeps each date's state
 });
 
@@ -218,13 +218,13 @@ it('switching month clears the old rows and disables export until the new month 
   expect(wrapper.find('[data-testid="roster-student-1"]').exists()).toBe(true);
 });
 
-it('a paid mark with no bill says 已收（舊資料）, and the drawer can step to the next student on screen', async () => {
+it('a paid mark with no bill says 需核對, and the drawer can step to the next student on screen', async () => {
   const legacy = JSON.parse(JSON.stringify(roster));
   legacy.data[1].courses[0].money = { status: 'paid', outstanding: 0, current_period: null, month_total: null, month_invoiced: false, legacy_unverified: true };
   mockFetch.mockResolvedValue(res(legacy));
   wrapper = mountIt();
   await flushPromises();
-  expect(wrapper.find('[data-testid="roster-course-21"]').text()).toContain('已收（舊資料）');
+  expect(wrapper.find('[data-testid="roster-course-21"]').text()).toContain('需核對');
   expect(wrapper.vm.neighbor(1, 1)).toEqual({ student_id: 2, first_class_id: 21 });
   expect(wrapper.vm.neighbor(2, 1)).toBeNull();
   expect(wrapper.find('[data-testid="roster-name-1"]').attributes('data-student')).toBe('1');
@@ -236,15 +236,15 @@ it('a waived contract says 已確認不收 and offers no collection', async () =
   mockFetch.mockResolvedValue(res(waived));
   wrapper = mountIt();
   await flushPromises();
-  expect(wrapper.find('[data-testid="roster-course-21"]').text()).toContain('已確認不收');
+  expect(wrapper.find('[data-testid="roster-course-21"]').text()).toContain('不收了');
   expect(wrapper.find('[data-testid="roster-record-21"]').exists()).toBe(false);
 });
 
-it('a free course (tutoring, zero fee) says 不用收費, not 已收齊', async () => {
+it('a free course (tutoring, zero fee) says 不收了, not 已收齊', async () => {
   const free = JSON.parse(JSON.stringify(roster));
   free.data[1].courses[0].money = { status: 'free', outstanding: 0, current_period: null, month_total: null, month_invoiced: false };
   mockFetch.mockResolvedValue(res(free));
   wrapper = mountIt();
   await flushPromises();
-  expect(wrapper.find('[data-testid="roster-course-21"]').text()).toContain('不用收費');
+  expect(wrapper.find('[data-testid="roster-course-21"]').text()).toContain('不收了');
 });

@@ -97,6 +97,13 @@ describe('useDuplicateReview', () => {
     expect(store.decisions[gk]).toBeUndefined();
   });
 
+  it('manual_review 群組不保留先前選的保留側 (in-app 657)', () => {
+    const g = { id: 'group-m', student_name: '甲', session_date: '2026-06-10', start_time: '16:00', sides: [] };
+    store.setDecision(g, 1001);
+    store.groups.value = [{ ...g, manual_review: true }];
+    expect(store.groupsWithLocalDecisions.value[0]._localKeeper).toBeNull();
+  });
+
   it('groupsWithLocalDecisions 應合併後端 resolved 與本機決策', () => {
     store.groups.value = [
       {

@@ -69,7 +69,6 @@
       <SectionCard v-if="receiptSearchOpen && canDocs" aria-label="查帳單、收款與收據" data-testid="bill-receipt-search">
         <div class="tw:p-4 tw:md:p-5">
           <p class="tw:m-0 tw:text-tpl-body tw:font-semibold">查帳單、收款與收據</p>
-          <p class="tw:mt-1 tw:mb-0 tw:text-tpl-caption tw:text-tpl-secondary">輸入學生姓名，也能查已結清或暫停學生的舊收據，不會加入待收清單。</p>
           <p v-if="!receiptStudents.length" class="tw:mt-4 tw:mb-0 tw:text-tpl-body" role="status">{{ query.trim() ? '找不到符合的學生' : '請先輸入學生姓名' }}</p>
           <ul v-else class="tw:mt-3 tw:mb-0 tw:list-none tw:divide-y tw:p-0">
             <li v-for="st in receiptStudents" :key="st.id" class="tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-2 tw:py-3">
@@ -163,12 +162,12 @@
                 <template v-if="b.owed > 0">{{ money(b.owed) }}</template>
                 <template v-else-if="!(b.owed_later > 0 || b.review_amount > 0)">—</template>
                 <span v-if="b.owed_later > 0 && !(b.review_amount > 0)" :class="[t.sub, 'bl__review']" :data-testid="`bill-later-${b.key}`">之後還會到期 <span class="tw:whitespace-nowrap">{{ money(b.owed_later) }}</span></span>
-                <span v-if="b.review_amount > 0" :class="[t.sub, 'bl__review']" :data-testid="`bill-review-${b.key}`">需核對金額 <span class="tw:whitespace-nowrap">{{ money(b.review_amount) }}</span></span>
+                <span v-if="b.review_amount > 0" :class="[t.sub, 'bl__review']" :data-testid="`bill-review-${b.key}`">需核對 <span class="tw:whitespace-nowrap">{{ money(b.review_amount) }}</span></span>
                 <span v-if="dueText(b) !== '—'" :class="[t.sub, 'tw:lg:hidden bl__due tw:font-normal', b.overdue_days > 0 ? 'tw:text-[var(--ds-danger-text)]' : '']">{{ dueText(b) }}</span>
               </TableCell>
               <TableCell :class="[t.cell, pc, 'tw:pr-4 tw:pl-0 tw:md:pr-5', phoneButton(b) ? 'tw:max-md:col-span-2 tw:max-md:col-start-3 tw:max-md:row-start-2 tw:max-md:justify-self-end tw:max-md:pt-0 tw:max-md:pb-3' : 'tw:max-md:col-start-4 tw:max-md:row-span-2 tw:max-md:row-start-1 tw:max-md:self-center']">
                 <ChevronRight v-if="!phoneButton(b)" :class="['tw:ml-auto tw:size-5 tw:text-tpl-secondary', t.phoneOnly]" :stroke-width="2" aria-hidden="true" />
-                <!-- A row whose main action the quick view cannot do keeps its own button on a phone (and its ⋯ menu). -->
+                <!-- A row whose main action a row tap (the student ledger) does not start keeps its own button on a phone (and its ⋯ menu). -->
                 <span :class="['bl__actions tw:flex tw:items-center tw:justify-end tw:gap-1', phoneButton(b) ? '' : t.phoneHide, canRecordUnbilled(b) && 'tw:flex-wrap']" @click.stop>
                   <Button
                     v-if="canRecordUnbilled(b)"
@@ -272,11 +271,10 @@ function primaryOf(b) {
   if (b.src.schedule_mode === 'date') return { label: '開帳單', action: 'issue' };
   return slipOf(b).ok ? { label: '繳費單', action: 'slip' } : { label: '看帳務', action: 'open' };
 }
-// What the quick view (the row tap) can do for a bill: 確認入帳 and 登記收款 on a contract. Anything else (開帳單, 繳費單, 看帳務, 核對,
+// What the row tap (it opens the student ledger) covers for a bill: 確認入帳 and 登記收款 on a contract. Anything else (開帳單, 繳費單, 看帳務, 核對,
 // and 登記收款 on a package row) is only reachable from the row's own button, so on a phone that row keeps the button and the tap does the same.
 const phone = useMediaQuery('(max-width: 767px)');
-const quickCovers = (b) => { const p = primaryOf(b); return !p || p.action === 'confirm' || (p.action === 'record' && b.class_id != null); };
-const phoneButton = (b) => Boolean(primaryOf(b)) && !quickCovers(b);
+const phoneButton = (b) => Boolean(primaryOf(b)); // #6124: on a phone every row with a main action shows its button, and a tap does it
 function rowTap(b) {
   if (phone.value && phoneButton(b)) emit('action', b, primaryOf(b).action);
   else emit('quick', b);

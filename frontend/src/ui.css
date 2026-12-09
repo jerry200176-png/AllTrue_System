@@ -29,6 +29,7 @@
 @source "./components/course-management";
 @source "./pages/CourseManagement.vue";
 @source "./pages/StudentsList.vue";
+@source "./components/StudentCourseSessionRow.vue";
 @source "./pages/TeachersList.vue";
 @source "./pages/SmartCalendar.vue";
 @source "./pages/AttendancePage.vue";

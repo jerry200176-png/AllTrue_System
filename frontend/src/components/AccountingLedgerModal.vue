@@ -134,7 +134,8 @@
                 :rate-note="issuedBillRateNote(c, payload.invoices)"
                 :can-resolve-legacy="canManageInvoices()"
                 :has-confirmed-report="hasConfirmedReportFor(c.id)"
-                :auto-confirm="autoConfirmId === Number(c.id)"
+                :auto-confirm="autoConfirmId === Number(c.id) && !autoReject"
+                :auto-reject="autoConfirmId === Number(c.id) && autoReject"
                 :row-actions="actionsForCourse(c)"
                 :package-close-notice-id="sharedPackageCloseNotices.get(actionsForCourse(c)?.settleBlockedReason)"
                 @row-action="(kind) => onContractRowAction(c, kind)"
@@ -1349,12 +1350,14 @@ watch(sheetWaiting, (waiting) => {
 onBeforeUnmount(() => clearTimeout(waitTimer));
 // F-2: 'confirm' (list row 確認入帳) asks the card's own confirm question straight away.
 const autoConfirmId = ref(null);
-watch(() => props.show, () => { autoConfirmId.value = null; });
+const autoReject = ref(false); // 'reject' reuses the same lead-card lookup, then asks for the reason
+watch(() => props.show, () => { autoConfirmId.value = null; autoReject.value = false; });
 async function runInitialAction(draftsReady) {
   const action = pendingInitialAction;
   pendingInitialAction = null;
   const id = Number(props.studentClassId || 0);
-  if (action === 'confirm') {
+  if (action === 'confirm' || action === 'reject') {
+    autoReject.value = action === 'reject';
     // A shared package shows its one pending report on the lead card, which may not be the alert's anchor id.
     const course = contractCourses.value.find((c) => Number(c.id) === id);
     const leadId = course ? Number(packageLeadOf(course).id) : id;
