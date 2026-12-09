@@ -77,10 +77,9 @@ describe('tuition-collect has one guide (#6124 item 7)', () => {
 
 describe('page tours', () => {
   // 18 page tours had no way to open them, yet their text and tests kept being maintained (deleted 2026-12-10).
-  it('every page tour in pageGuideConfig is started somewhere in App.vue', () => {
-    const config = readFileSync(resolve(__dirname, '../../lib/pageGuideConfig.js'), 'utf8');
-    const keys = [...config.matchAll(/^ {2}'?([a-z-]+)'?: [[(]/gm)].map((m) => m[1]);
-    expect(keys).toEqual(['parent']);
-    for (const key of keys) expect(appSource).toContain(`startTour('${key}'`);
+  it('every page tour in pageGuideConfig is started somewhere in App.vue', async () => {
+    const { pageGuideKeys } = await import('../../lib/pageGuideConfig.js');
+    expect(pageGuideKeys.length).toBeGreaterThan(0);
+    for (const key of pageGuideKeys) expect(appSource, key).toContain(`startTour('${key}'`);
   });
 });

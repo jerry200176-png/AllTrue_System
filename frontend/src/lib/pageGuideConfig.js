@@ -25,6 +25,8 @@ const pageGuideConfig = {
   ],
 };
 
+export const pageGuideKeys = Object.keys(pageGuideConfig);
+
 export function resolvePageGuideSteps(pageKey, context = {}) {
   if (!pageKey) return [];
   const config = pageGuideConfig[pageKey];
