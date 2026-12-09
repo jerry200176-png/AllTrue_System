@@ -48,11 +48,11 @@ onBeforeUnmount(() => clearTimeout(showTimer));
   gap: 8px;
   padding: 8px 14px 8px 10px;
   border: 1px solid var(--ds-hairline);
-  border-radius: 999px;
+  border-radius: var(--ds-radius-pill);
   background: var(--ds-canvas);
   color: var(--ds-ink);
   font-size: var(--ds-font-size-sm);
-  box-shadow: 0 4px 16px rgb(0 0 0 / 0.12);
+  box-shadow: var(--ds-shadow-2);
   pointer-events: none;
 }
 .app-loading-indicator {
@@ -60,7 +60,7 @@ onBeforeUnmount(() => clearTimeout(showTimer));
   height: 18px;
   border: 3px solid var(--ds-primary-wash);
   border-top-color: var(--ds-primary);
-  border-radius: 50%;
+  border-radius: var(--ds-radius-pill);
   animation: app-loading-spin 0.7s linear infinite;
 }
 @keyframes app-loading-spin { to { transform: rotate(360deg); } }
