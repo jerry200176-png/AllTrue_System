@@ -1218,7 +1218,9 @@
       :form="quickAddSessionForm"
       :time-options="TIME_OPTIONS_30"
       :conflict="quickAddConflict"
+      :billing-notice="quickAddBillingNotice"
       :checking="quickAddChecking"
+      @close-auto-focus="returnFocusAfterQuickAdd"
       @close="closeQuickAddSessionModal"
       @submit="submitQuickAddSession"
       @check="runQuickAddCheck"
@@ -1381,7 +1383,7 @@
 
     <!-- 預排日期／暫停中 chip question (shared Dialog; issue 4989 slice 7b). Esc and an outside click close it, like the old overlay. -->
     <Dialog :open="!!chipActionDialog" @update:open="(v) => { if (!v) closeChipActionDialog(); }">
-      <DialogContent :show-close-button="false" class="tw:sm:max-w-sm" data-testid="chip-action-dialog" @close-auto-focus="(e) => focusOpenLegacyForm(e, showQuickAddSessionModal)">
+      <DialogContent :show-close-button="false" class="tw:sm:max-w-sm" data-testid="chip-action-dialog" @close-auto-focus="focusQuickAddOnHandoff">
         <DialogHeader class="tw:text-left">
           <DialogTitle class="tw:text-tpl-list tw:font-bold tw:text-balance">{{ chipActionDialog?.title }}</DialogTitle>
           <DialogDescription class="tw:text-tpl-body tw:text-tpl-secondary tw:text-pretty">{{ chipActionDialog?.message }}</DialogDescription>
@@ -1576,7 +1578,7 @@ import RestoreCancelledSessionDialog from '../components/course-management/Resto
 import { isVisibleCancelledSession } from '../lib/sessionOccurrenceFilter.js';
 import { askConfirm } from '../composables/useConfirmDialog';
 import { ignoreComposingEscape, useEditDialogCloseGuard } from '../composables/course-management/useEditDialogCloseGuard';
-import { focusFirstDialogField, focusOpenLegacyForm } from '../composables/course-management/dialogFocus';
+import { focusFirstDialogField } from '../composables/course-management/dialogFocus';
 import LessonPickerSelect from '../components/course-management/LessonPickerSelect.vue';
 import CourseEditStatus from '../components/CourseEditStatus.vue';
 import CourseEditForm from '../components/CourseEditForm.vue';
@@ -2796,20 +2798,22 @@ async function submitBillingCorrection() {
     showBillingCorrectionModal.value = false;
     billingCorrectionPreview.value = null;
     const refreshed = await loadCourses(addedLessons ? pagination.value.page : 1).catch(() => null);
-    toastRef.value?.show?.({
+    const successNotice = {
       title: '未收款堂數已更正',
       description: `已更新為 ${body?.new_session_count ?? count} 堂／$${Number(body?.new_charge ?? charge).toLocaleString()}，已上課紀錄維持不變。`,
-      variant: 'success',
-      durationMs: 5000,
-    });
-    if (!addedLessons || !refreshed?.ok || !pageVisible || props.branchId !== branchId
-      || showBillingCorrectionModal.value || showQuickAddSessionModal.value
-      || courseListSource !== 'primary' || sessionDataLoadFailed.value) return;
-    const updatedCourse = courses.value.find(row => row.id === body.student_class_id);
+    };
+    const canOfferScheduling = addedLessons && refreshed?.ok && pageVisible && props.branchId === branchId
+      && !showBillingCorrectionModal.value && !showQuickAddSessionModal.value
+      && courseListSource === 'primary' && !sessionDataLoadFailed.value;
+    const updatedCourse = canOfferScheduling ? courses.value.find(row => row.id === body.student_class_id) : null;
     const updatedCount = Number(updatedCourse?.sessions_purchased ?? updatedCourse?.SessionCount);
-    if (updatedCount !== body.new_session_count || !canQuickAddSession(updatedCourse)
-      || !['quick_add', 'arrange_makeup'].includes(planningStatusFor(updatedCourse)?.action)) return;
+    if (!updatedCourse || updatedCount !== body.new_session_count || !canQuickAddSession(updatedCourse)
+      || !['quick_add', 'arrange_makeup'].includes(planningStatusFor(updatedCourse)?.action)) {
+      toastRef.value?.show?.({ ...successNotice, variant: 'success', durationMs: 5000 });
+      return;
+    }
     openQuickAddSessionModal(updatedCourse);
+    quickAddBillingNotice.value = successNotice;
     await nextTick();
     quickAddSessionModal.value?.focusTitle();
   } catch (error) {
@@ -2824,8 +2828,22 @@ function focusAfterBillingCorrection(event) {
     returnFocusToCourseRow(event, billingCorrectionCourse.value);
     return;
   }
+  focusQuickAddOnHandoff(event);
+}
+
+function focusQuickAddOnHandoff(event) {
+  if (!showQuickAddSessionModal.value) return;
   event.preventDefault();
   requestAnimationFrame(() => quickAddSessionModal.value?.focusTitle());
+}
+
+function returnFocusAfterQuickAdd(event) {
+  if (courseManagerOpen.value) {
+    event.preventDefault();
+    document.getElementById('cm-title')?.focus();
+  } else if (!showEditModal.value) {
+    returnFocusToCourseRow(event, quickAddSessionCourse.value);
+  }
 }
 
 const {
@@ -2849,6 +2867,7 @@ const purchaseForm = ref({
 });
 watch(purchaseForm, () => { purchaseError.value = ''; }, { deep: true });
 const showQuickAddSessionModal = ref(false);
+const quickAddBillingNotice = ref(null);
 const quickAddSessionModal = ref(null);
 const quickAddSessionCourse = ref(null);
 const quickAddConflict = ref(null);
@@ -3579,6 +3598,7 @@ async function submitRenewMonthly(endDate) {
 
 function openQuickAddSessionModal(course, prefill = null) {
   quickAddSessionCourse.value = course;
+  quickAddBillingNotice.value = null;
   quickAddConflict.value = null;
   quickAddChecking.value = false;
   const prefillDate = prefill?.date ? String(prefill.date).slice(0, 10) : '';

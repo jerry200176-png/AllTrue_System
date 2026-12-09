@@ -125,11 +125,39 @@ test.describe('billing correction on iPhone', () => {
       await expect(correction).toBeHidden();
       await expect(scheduling).toBeVisible();
       await expect(scheduling).toBeFocused();
-      const form = page.locator('.course-modal').filter({ has: scheduling });
+      const form = page.getByRole('dialog', { name: '補課／補登（總堂數不變）' });
       await expect(form).toContainText('合成補排學生');
       await expect(form).toContainText('合成時段衝堂');
-      await expect(form.getByRole('button', { name: '確認送出', exact: true })).toBeDisabled();
+      await expect(form.getByRole('status')).toHaveText(/未收款堂數已更正.*已更新為 8 堂/);
+      await expect(page.getByText('未收款堂數已更正', { exact: true })).toHaveCount(1);
+      const submit = form.getByRole('button', { name: '確認送出', exact: true });
+      const cancel = form.getByRole('button', { name: '取消', exact: true });
+      await expect(submit).toBeDisabled();
+      for (const label of ['本堂日期', '開始時間', '時長（分鐘）', '備註（選填）']) {
+        const field = form.getByLabel(label, { exact: true });
+        await expect(field).toBeEditable();
+        expect((await field.boundingBox()).height).toBeGreaterThanOrEqual(44);
+      }
       expect(await form.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+
+      const shortHeight = height - 344;
+      await page.setViewportSize({ width, height: shortHeight });
+      await page.addStyleTag({ content: 'html { font-size: 125%; }' });
+      for (const action of [cancel, submit]) {
+        await expect(action).toBeInViewport({ ratio: 1 });
+        expect((await action.boundingBox()).height).toBeGreaterThanOrEqual(44);
+      }
+      await form.getByLabel('備註（選填）').fill('合成補課備註');
+      await expect(cancel).toBeInViewport({ ratio: 1 });
+      expect(await form.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+      const canTapCancel = await cancel.evaluate(button => {
+        const { left, top, width, height } = button.getBoundingClientRect();
+        return button.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+      });
+      expect(canTapCancel, 'the cancel button receives touches above any overlay').toBe(true);
+      await cancel.tap();
+      await expect(form).toBeHidden();
+      await expect(rowMenu).toBeFocused();
       expect(corrections).toEqual([
         { new_session_count: 8, new_charge: 4000, reason: '原始堂數需更正', preview: true },
         { new_session_count: 8, new_charge: 4000, reason: '原始堂數需更正', confirmation_token: 'a'.repeat(64) },

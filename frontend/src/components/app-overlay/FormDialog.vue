@@ -19,6 +19,7 @@ const props = defineProps({
   loading: { type: Boolean, default: false },
   dirty: { type: Boolean, default: false },
   submitDisabled: { type: Boolean, default: false }, // keeps 儲存 off until a required step (e.g. an impact confirmation) is done
+  focusTitleOnOpen: { type: Boolean, default: false },
 });
 defineOptions({ inheritAttrs: false }); // attrs (data hooks) land on the dialog panel, not on a fragment root
 const emit = defineEmits(['update:open', 'submit']);
@@ -54,9 +55,19 @@ function discard() {
   askDiscard.value = false;
   emit('update:open', false);
 }
-function focusFirstField(e) {
+function focusTitle() {
+  panelElement.value?.querySelector('[data-slot="dialog-title"]')?.focus();
+}
+defineExpose({ focusTitle });
+
+function focusOnOpen(e) {
   panelElement.value = e.target;
   measureLayout();
+  if (props.focusTitleOnOpen) {
+    e.preventDefault();
+    nextTick(focusTitle);
+    return;
+  }
   const el = panelElement.value?.querySelector?.('input:not([type=hidden]):not(:disabled), select:not(:disabled), textarea:not(:disabled)');
   if (el) {
     e.preventDefault();
@@ -76,11 +87,11 @@ function focusFirstField(e) {
       v-bind="$attrs"
       @escape-key-down="dirty && guard($event)"
       @interact-outside="dirty && guard($event)"
-      @open-auto-focus="focusFirstField"
+      @open-auto-focus="focusOnOpen"
     >
       <form class="tw:contents" @submit.prevent="!loading && !submitDisabled && emit('submit')">
         <DialogHeader class="tw:p-6 tw:pb-4">
-          <DialogTitle>{{ title }}</DialogTitle>
+          <DialogTitle :tabindex="focusTitleOnOpen ? -1 : undefined">{{ title }}</DialogTitle>
           <DialogDescription>{{ description }}</DialogDescription>
         </DialogHeader>
         <div :class="scrollWholeForm ? 'tw:overflow-visible' : 'tw:overflow-y-auto'" class="tw:px-6 tw:pb-4"><slot /></div>

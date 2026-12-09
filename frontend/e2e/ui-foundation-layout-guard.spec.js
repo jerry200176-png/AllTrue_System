@@ -2062,11 +2062,10 @@ test('layout guard: course-mgmt (edit dialog) focus trap, outside click, Esc and
   await expect(dialog).toHaveCount(0);
 });
 
-// 課程查找 slice 7a (Codex review): the 補課 form and the 轉課 form are legacy overlays. While one is open the editor steps aside
-// (it would otherwise sit above it and trap focus); when the form closes the editor is back with the same unsaved text.
+// While 補課 or 轉課 is open, the editor steps aside. It comes back with the same unsaved text.
 for (const child of [
-  { name: '補課 form', open: (dialog) => dialog.getByRole('button', { name: /補課 \/ 補登/ }).click(), title: '補課／補登（總堂數不變）', field: 'input[type="date"]', close: (page) => page.locator('.modal-overlay .actions').getByRole('button', { name: '取消', exact: true }).click() },
-  { name: '轉課 form', open: (dialog) => dialog.getByRole('button', { name: /轉課/ }).first().click(), title: '轉課（改科目／老師／時段）', field: '#ct-start', close: (page) => page.locator('.modal-overlay').getByRole('button', { name: '取消', exact: true }).click() },
+  { name: '補課 form', open: (dialog) => dialog.getByRole('button', { name: /補課 \/ 補登/ }).click(), locate: (page) => page.getByRole('dialog', { name: '補課／補登（總堂數不變）' }), field: 'input[type="date"]' },
+  { name: '轉課 form', open: (dialog) => dialog.getByRole('button', { name: /轉課/ }).first().click(), locate: (page) => page.locator('.modal-overlay').filter({ hasText: '轉課（改科目／老師／時段）' }), field: '#ct-start' },
 ]) {
   test(`layout guard: course-mgmt (edit dialog) ${child.name} opens on top and the editor comes back`, async ({ page }) => {
     await page.setViewportSize({ width: 375, height: 800 });
@@ -2083,7 +2082,7 @@ for (const child of [
     await expect(dialog).toBeVisible();
     await dialog.locator('textarea').first().fill('先寫一句備註');
     await child.open(dialog);
-    const overlay = page.locator('.modal-overlay').filter({ hasText: child.title });
+    const overlay = child.locate(page);
     await expect(overlay).toBeVisible();
     await expect(dialog).toHaveCount(0); // the editor stepped aside
     const field = overlay.locator(child.field).first();
@@ -2092,7 +2091,7 @@ for (const child of [
     await field.focus();
     await expect(field).toBeFocused();
     if (child.field === 'input[type="date"]') { await field.fill('2026-12-01'); await expect(field).toHaveValue('2026-12-01'); }
-    await child.close(page);
+    await overlay.getByRole('button', { name: '取消', exact: true }).click();
     await expect(overlay).toHaveCount(0);
     await expect(dialog).toBeVisible();
     await expect(dialog.locator('textarea').first()).toHaveValue('先寫一句備註');
@@ -2209,7 +2208,7 @@ test('layout guard: course-mgmt (package dialog) the 建立共用方案？ quest
   expect(courseDialogCalls.convert).toEqual([{ name: '歐陽子晴英數共用方案', additional_subject: { subject_name: expect.any(String), teacher_id: 2 } }]);
 });
 
-// 預排日期 chip question: Esc and an outside click close it, focus goes back to the chip; 補排此堂 closes it and the legacy 補課／補登 form is on top.
+// 預排日期 chip question: Esc and an outside click close it. 補排此堂 hands focus to 補課／補登.
 test('layout guard: course-mgmt (chip dialog) Esc, outside click, return focus and the 補排此堂 form on top', async ({ page }) => {
   const dialog = await openCourseDialog(page, COURSE_DIALOGS.chip);
   await tabStaysInside(page, COURSE_DIALOGS.chip.testid, 8);
@@ -2227,13 +2226,15 @@ test('layout guard: course-mgmt (chip dialog) Esc, outside click, return focus a
   await page.locator('.date-chip--projected').first().click();
   await dialog.getByRole('button', { name: '補排此堂' }).click();
   await expect(dialog).toHaveCount(0);
-  const overlay = page.locator('.modal-overlay').filter({ hasText: '補課／補登（總堂數不變）' });
-  await expect(overlay).toBeVisible();
-  const date = overlay.locator('input[type="date"]').first();
+  const form = page.getByRole('dialog', { name: '補課／補登（總堂數不變）' });
+  await expect(form).toBeVisible();
+  const date = form.getByLabel('本堂日期');
   expect(await topmost(date), 'the form field is the topmost element').toBe(true);
-  // no manual focus(): the chip dialog's close must not hand focus back to the chip behind the form
-  await expect(date).toBeFocused();
-  expect(await focusIn(overlay), 'focus is inside the 補課 form').toBe(true);
+  await expect(form.getByRole('heading')).toBeFocused();
+  await page.keyboard.press('Tab');
+  expect(await focusIn(form), 'focus stays inside the 補課 form').toBe(true);
+  await page.keyboard.press('Escape');
+  await expect(form).toBeHidden();
 });
 
 // Initial focus of the two form dialogs: desktop lands on the first field with the caret at the end; a touch device must not get the keyboard,
