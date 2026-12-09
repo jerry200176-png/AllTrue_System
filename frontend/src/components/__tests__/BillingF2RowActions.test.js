@@ -58,6 +58,15 @@ describe('drawer opens on the step', () => {
     w.unmount();
   });
 
+  it("initialAction='reject' asks for the reason (not the confirm question), and sends nothing by itself", async () => {
+    const { w, fetchMock } = mountLedger({ receipts: pending, props: { initialAction: 'reject' } });
+    await flushPromises();
+    expect(body('contract-reject-reason')).not.toBeNull();
+    expect(body('contract-confirm-text')).toBeNull();
+    expect(fetchMock.mock.calls.filter(([u, o]) => o?.method === 'POST')).toHaveLength(0);
+    w.unmount();
+  });
+
   it("initialAction='confirm' on a contract with no pending report just shows the ledger", async () => {
     const { w } = mountLedger({ props: { initialAction: 'confirm' } });
     await flushPromises();
