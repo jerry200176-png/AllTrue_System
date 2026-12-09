@@ -47,6 +47,8 @@ rebuild_laravel_caches() (
   # Laravel's route:cache clears its destination before compiling. Keep the live
   # file readable while the normal optimize command writes routes to a private sibling.
   local live_routes staging_dir staged_routes
+  # PHP expands $app, so Bash passes the program literally.
+  # shellcheck disable=SC2016
   live_routes=$(php -r '
     require "vendor/autoload.php";
     $app = require "bootstrap/app.php";
