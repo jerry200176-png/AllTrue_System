@@ -8,6 +8,7 @@ use App\Services\Billing\InvoiceAmountParityCensus;
 use App\Services\Billing\PackageMonthBillLineCensus;
 use App\Services\Billing\PaidFlagInvoiceMismatch;
 use App\Services\Scheduling\ScheduleTeacherParityCensus;
+use App\Services\ScheduleGuardService;
 use App\Support\AppClockSql;
 use App\Support\AttendanceStatus;
 use App\Support\ContractPeriod;
@@ -384,8 +385,7 @@ class VerifyBugReproductions extends Command
                 'key' => 'schedule_row_without_course',
                 'label' => 'Schedule rows whose course no longer exists',
                 'issue' => '#6048', 'enforced' => false,
-                'sql' => 'SELECT COUNT(*) AS c FROM schedules s WHERE s.student_course_id > 0
-                          AND NOT EXISTS (SELECT 1 FROM StudentClass sc WHERE sc.ID = s.student_course_id)',
+                'sql' => ScheduleGuardService::ORPHAN_SCHEDULE_ROWS_SQL,
             ],
         ];
     }
