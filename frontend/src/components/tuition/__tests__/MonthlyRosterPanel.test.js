@@ -59,7 +59,7 @@ it('shows each student once with every course of the month, its lessons and what
   expect(math.findAll('li').map((l) => l.text())).toEqual(['11/3 已上', '11/24 還沒上']);
   expect(math.text()).toContain('未繳 NT$4,500');
   expect(math.text()).toContain('11/5 現金 NT$1,500');
-  expect(wrapper.find('[data-testid="roster-course-12"]').text()).toContain('待確認 1 筆');
+  expect(wrapper.find('[data-testid="roster-course-12"]').text()).toContain('待確認入帳 1 筆');
   expect(wrapper.find('[data-testid="roster-course-21"]').text()).toContain('本月預估 NT$6,000');
   expect(wrapper.find('[data-testid="roster-course-21"]').text()).toContain('已收');
 });

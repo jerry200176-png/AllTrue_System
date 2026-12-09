@@ -147,12 +147,12 @@ const tuitionLabel = (c) => (c.tuition == null ? '—' : `${c.tuition_lessons} �
 const lessonLine = (c) => (c.lessons.length ? `${lessonDates(c)}・已上 ${c.held} 堂` : '沒有排課') + (c.tuition !== undefined ? `・學收 ${tuitionLabel(c)}` : '');
 function state(c) {
   if (c.money.status === 'waived') return { tone: 'neutral', label: '不收了' }; // ledger: isWaivedContract; the API sends outstanding 0
-  if (c.pending_reports) return { tone: 'warning', label: `待確認 ${c.pending_reports} 筆` };
+  if (c.pending_reports) return { tone: 'warning', label: `待確認入帳 ${c.pending_reports} 筆` };
   const hasBalance = c.money.outstanding > 0;
   const legacyBalance = hasBalance && !c.money.outstanding_by_scope;
   if (c.money.status === 'review_required') return { tone: 'warning', label: legacyBalance ? `需核對（未繳 ${money(c.money.outstanding)}）` : '需核對' };
-  if (hasBalance) return { tone: 'danger', label: legacyBalance ? `未繳 ${money(c.money.outstanding)}` : '未繳' };
-  if (c.money.legacy_unverified) return { tone: 'neutral', label: '已收' }; // only the old Paid mark, no bill or payment (Founder 2026-11-17)
+  if (hasBalance) return { tone: 'danger', label: legacyBalance ? `未繳 ${money(c.money.outstanding)}` : (c.money.status === 'partial' ? '繳了一部分' : '未繳') };
+  if (c.money.legacy_unverified) return { tone: 'warning', label: '需核對' }; // only the old Paid mark, no bill or payment (Founder 2026-11-17)
   if (c.money.status === 'free') return { tone: 'neutral', label: '不收了' }; // tutoring or a zero-fee course: nothing was collected (ledger: 不需繳費)
   if (c.money.status === 'paid') return { tone: 'success', label: '已收' };
   return { tone: 'neutral', label: '還沒有帳單' };
