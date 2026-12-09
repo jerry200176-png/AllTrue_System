@@ -5406,7 +5406,7 @@ class StudentClassController extends Controller
             $studentClass->delete();
 
             return response()->json(['message' => 'Course deleted successfully']);
-        });
+        }, DeadlockRetry::ATTEMPTS); // a concurrent single-schedule delete locks schedule then course; re-run instead of a 500
     }
 
     /**
