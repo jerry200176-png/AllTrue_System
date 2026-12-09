@@ -154,6 +154,7 @@ AllTrue 的視覺方向是 **淺色優先、專業可信、為「資料與金流
 - 硬寫新色票（已有 `--ds-*` token 就用 token）。
 - 頁面自創、無法對回本文件的視覺實驗（Brand/Auth refinement 須 Founder GO）。
 - 畫面顯示一個送出後會被後端拒絕的按鈕（見 §6.1）；或灰掉的按鈕沒有寫原因。
+- 用加說明文字來修「看不懂」（Founder 2026-12-09 減法）：改規則或拿掉步驟，讓問題不會出現。`smallprint` 計數（`text-tpl-caption`、`role="note"`）只能變少，見 `scripts/check-ui-ratchet.mjs`。
 
 ## 8. Token-level Rebrand 策略（為何能全站統一）
 

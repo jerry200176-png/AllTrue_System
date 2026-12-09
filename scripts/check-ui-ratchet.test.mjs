@@ -22,21 +22,23 @@ test('--vs-base fails closed on an unresolvable ref', () => {
 });
 
 test('overlay counts only go down', () => {
-  const src = '<div class="modal-backdrop"><Teleport to="body"/> if (window.confirm("x")) prompt("y") alert(1) window.alert(2) x.alert(3) function confirm() {}';
+  const src = '<p class="tw:text-tpl-caption" role="note">x</p><div class="modal-backdrop"><Teleport to="body"/> if (window.confirm("x")) prompt("y") alert(1) window.alert(2) x.alert(3) function confirm() {}';
   const counts = countOverlays({ 'src/pages/A.vue': src, 'src/components/ui/x.vue': src, 'src/components/__tests__/t.js': src, 'src/lib/l.js': src });
-  assert.deepEqual(counts, { modal: 1, confirm: 1, prompt: 1, alert: 2, teleport: 1 });
-  const limits = { modal: 1, confirm: 1, prompt: 1, alert: 2, teleport: 1 };
+  assert.deepEqual(counts, { modal: 1, confirm: 1, prompt: 1, alert: 2, teleport: 1, smallprint: 2 });
+  const limits = { modal: 1, confirm: 1, prompt: 1, alert: 2, teleport: 1, smallprint: 2 };
+  assert.equal(checkOverlayLimits({ counts: { ...counts, smallprint: 3 }, limits }).length, 1); // one more line of small print fails
   assert.deepEqual(checkOverlayLimits({ counts, limits }), []);
   assert.equal(checkOverlayLimits({ counts, limits: { ...limits, prompt: 0 } }).length, 1);
   assert.equal(checkOverlayLimits({ counts, limits, baseLimits: { ...limits, modal: 0 } }).length, 1);
   assert.deepEqual(checkOverlayLimits({ counts: { ...counts, modal: 0 }, limits: { ...limits, modal: 0 }, baseLimits: limits }), []);
 });
 test('overlay limits fail closed on missing or non-integer values', () => {
-  const counts = { modal: 0, confirm: 0, prompt: 0, alert: 0, teleport: 0 };
+  const counts = { modal: 0, confirm: 0, prompt: 0, alert: 0, teleport: 0, smallprint: 0 };
   const limits = { ...counts };
   const { modal, ...missing } = limits;
   assert.equal(checkOverlayLimits({ counts, limits: missing }).length, 1);
-  assert.equal(checkOverlayLimits({ counts, limits, baseLimits: missing }).length, 1);
+  assert.deepEqual(checkOverlayLimits({ counts, limits, baseLimits: missing }), []); // a key the base lacks is new
+  assert.equal(checkOverlayLimits({ counts, limits, baseLimits: { ...limits, modal: 1.5 } }).length, 1);
   assert.equal(checkOverlayLimits({ counts, limits: { ...limits, alert: 1.5 } }).length, 1);
   assert.equal(checkOverlayLimits({ counts, limits: { ...limits, alert: '0' } }).length, 1);
 });
