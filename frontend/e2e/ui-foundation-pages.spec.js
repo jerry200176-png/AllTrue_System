@@ -14,6 +14,118 @@ import { installApiMocks } from './fixtures/ui-foundation/apiMocks.js';
 import { installTeacherWorkbenchLayoutMock } from './fixtures/teacherWorkbenchLayout.js';
 import { installFeedbackReportDetailLayoutMock, installFeedbackReportListLayoutMock } from './fixtures/feedbackReportListLayout.js';
 
+test.describe('student lesson actions on iPhone', () => {
+  test.use({ isMobile: true, hasTouch: true });
+
+  for (const [width, height, historical] of [[390, 844, false], [402, 874, false], [390, 844, true], [402, 874, true]]) {
+    test(`identifies the ${historical ? 'historical cancelled' : 'second same-day'} lesson at ${width}px`, async ({ page, baseURL }) => {
+      const director = { id: 9001, name: '合成主任', role: 'director', campuses: [1], must_change_password: false };
+      const student = { id: 99, name: '合成堂次學生', status: 'active', enable: 1 };
+      const current = { id: 501, student_id: 99, student_name: student.name, subject: 'Math', subject_name: '數學',
+        class_type: 'one_on_one', schedule_mode: 'count', payment_type: 'session',
+        status: 'active', branch_id: 1, teacher_name: '合成老師', sessions_purchased: 8, remaining_sessions: 6 };
+      const history = { ...current, id: 502, status: 'inactive', history_reason: 'completed',
+        closed_reason: 'completed', is_active_course: false, sessions_used: 8, remaining_sessions: 0 };
+      const session = (id, courseId, date, start, end, status) => ({
+        id, student_class_id: courseId, session_date: date, start_time: start, end_time: end, status, branch_id: 1,
+      });
+      const sessions = [
+        session(701, 501, '2026-12-12', '15:00', '16:30', 'scheduled'),
+        session(702, 501, '2026-12-12', '18:00', '19:30', 'scheduled'),
+        session(703, 502, '2026-12-05', '15:00', '16:30', 'cancelled'),
+        session(704, 502, '2026-12-05', '18:00', '19:30', 'completed'),
+        session(705, 502, '2026-12-26', '15:00', '16:30', 'scheduled'),
+      ];
+      const writes = [];
+      await page.setViewportSize({ width, height });
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await page.clock.setFixedTime(new Date('2026-12-09T03:00:00Z'));
+      await page.addInitScript((user) => {
+        localStorage.setItem('alltrue_session', JSON.stringify({ access_token: 'local-e2e-only', user }));
+        localStorage.setItem('alltrue_text_size', 'large');
+        localStorage.setItem('app_branch', '1');
+        sessionStorage.setItem('alltrue_brand_intro_seen_token', 'local-e2e-only');
+        Object.defineProperty(navigator, 'standalone', { value: true });
+      }, director);
+      await page.route('**/*', route => new URL(route.request().url()).origin === new URL(baseURL).origin
+        ? route.fallback() : route.abort('blockedbyclient'));
+      await page.route('**/api/v1/**', route => {
+        const request = route.request();
+        const { pathname, searchParams } = new URL(request.url());
+        if (pathname === '/api/v1/me') return route.fulfill({ json: director });
+        if (pathname === '/api/v1/branches' || pathname === '/api/v1/campuses') {
+          return route.fulfill({ json: [{ id: 1, name: '合成分校', code: 'local' }] });
+        }
+        if (pathname.endsWith('/pin/status')) return route.fulfill({ json: { verified: true, pin_set: true } });
+        if (pathname === '/api/v1/students') return route.fulfill({ json: { data: [student], total: 1 } });
+        if (pathname === '/api/v1/student-classes') {
+          const courseId = searchParams.get('course_id');
+          const data = courseId ? [current, history].filter(course => course.id === Number(courseId)) : [current, history];
+          return route.fulfill({ json: { data, total: data.length } });
+        }
+        if (pathname === '/api/v1/class-sessions') {
+          const ids = (searchParams.get('student_class_ids') || searchParams.get('student_class_id') || '501,502').split(',');
+          const hideHistoryFuture = searchParams.get('exclude_history_future') === '1';
+          const data = sessions.filter(row => ids.includes(String(row.student_class_id))
+            && !(hideHistoryFuture && row.id === 705));
+          const byClass = ids.includes('501')
+            ? { 501: [{ date: '2026-12-13', start_time: '17:00', end_time: '18:30' }] }
+            : {};
+          return route.fulfill({ json: { data, total: data.length, projected: { by_class: byClass } } });
+        }
+        if (request.method() !== 'GET' && /\/class-sessions\/|\/student-classes\/\d+/.test(pathname)) writes.push(pathname);
+        return route.fulfill({ json: { data: [], total: 0 } });
+      });
+      await page.goto('/app-pilot-mount.html?app_page=students&branch_id=1');
+      await expect(page.locator('html')).toHaveAttribute('data-text-size', 'large');
+      await dismissOverlays(page);
+      await page.getByRole('button', { name: '展開課程：合成堂次學生', exact: true }).tap();
+      const source = historical ? page.locator('.student-course-dates--history') : page.locator('[data-course-id="501"]');
+      if (historical) {
+        await page.getByRole('button', { name: '歷史課程 1 筆', exact: true }).tap();
+        await expect(source.getByText('2026-12-26', { exact: false })).toHaveCount(0);
+      }
+      const action = source.getByRole('button', { name: historical
+        ? /堂次操作：2026-12-05.*15:00/ : /堂次操作：2026-12-12.*18:00/ });
+      await expect(action).toBeVisible();
+      if (!historical) {
+        const forecast = source.getByRole('listitem').filter({ hasText: '2026-12-13' });
+        await expect(forecast).toContainText('預排');
+        await expect(forecast.getByRole('button')).toHaveCount(0);
+      }
+      const bounds = await action.boundingBox();
+      expect(bounds.height).toBeGreaterThanOrEqual(44);
+      expect(bounds.x).toBeGreaterThanOrEqual(0);
+      expect(bounds.x + bounds.width).toBeLessThanOrEqual(width + 1);
+      const lookup = page.waitForRequest(request => new URL(request.url()).searchParams.get('course_id') === (historical ? '502' : '501'));
+      await action.tap();
+      expect(new URL((await lookup).url()).searchParams.get('student_id')).toBe('99');
+      const drawer = page.locator('[aria-labelledby="cm-title"]');
+      await expect(drawer.getByRole('tab', { name: '堂次' })).toHaveAttribute('aria-selected', 'true');
+      const list = drawer.getByTestId('course-manager-session-list');
+      const showAll = drawer.getByRole('button', { name: '查看全部堂次', exact: true });
+      if (historical) {
+        await expect(list).toHaveCount(0);
+        const cancelled = drawer.getByTestId('course-manager-cancelled-list');
+        await expect(cancelled).toContainText('15:00');
+        await expect(cancelled.getByRole('button', { name: '復原', exact: true })).toBeVisible();
+      } else {
+        await expect(list.getByTestId('lesson-reschedule')).toHaveCount(1);
+        await expect(list.getByTestId('lesson-reschedule')).toHaveAccessibleName(/18:00/);
+        await expect(list.getByTestId('lesson-substitute')).toHaveAccessibleName(/18:00/);
+        await expect(list).not.toContainText('15:00');
+      }
+      await showAll.tap();
+      await expect(showAll).toHaveCount(0);
+      await expect(list).toContainText('18:00');
+      if (historical) await expect(drawer.getByTestId('course-manager-cancelled-list')).toContainText('15:00');
+      else await expect(list).toContainText('15:00');
+      expect(await drawer.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+      expect(writes).toEqual([]);
+    });
+  }
+});
+
 test.describe('course settings on iPhone', () => {
   for (const [model, width, height] of [['iPhone 17', 402, 874], ['iPhone 17e', 390, 844]]) {
     test(`large labels and direct field editing on ${model}`, async ({ page }) => {
@@ -826,6 +938,7 @@ test.describe('UI foundation — real Vue page evidence', () => {
       await expect(workspace.getByText('先看需要處理的課程')).toBeVisible();
       await expect(workspace.getByRole('heading', { name: '目前課程工作區', exact: true })).toBeVisible();
       await expect(workspace.getByText('逐筆核對合約與上課日期', { exact: true })).toBeVisible();
+      await expect(workspace.getByRole('button', { name: /^堂次操作：/ })).toHaveCount(0);
       await expect.poll(() => sessionRequests.length).toBe(1);
       expect(new URL(sessionRequests[0].url()).searchParams.get('student_class_ids')).toBe('5001,5002,5003');
       await expect(workspace.getByTestId('course-overview-metric')).toHaveCount(3);

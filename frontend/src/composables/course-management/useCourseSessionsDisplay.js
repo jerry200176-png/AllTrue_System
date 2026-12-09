@@ -201,12 +201,14 @@ export function useCourseSessionsDisplay({
 
   const toggleDates = (c) => {
     const s = new Set(expandedDates.value);
+    let pending;
     if (s.has(c.id)) s.delete(c.id);
     else {
       s.add(c.id);
-      ensureCompletedSessionDatesLoaded(c).catch(() => {});
+      pending = ensureCompletedSessionDatesLoaded(c).catch(() => {});
     }
     expandedDates.value = s;
+    return pending;
   };
 
   const sessionRowKey = sessionViewModelKey;

@@ -374,10 +374,14 @@
                         <button type="button" :class="rowAction.secondary" @click.stop="retryLoadStudentCourseSessions(student.id)">重試</button>
                       </div>
                       <ol v-else-if="studentCourseSessionPreview(student.id, course).total > 0" class="student-course-dates__list tw:m-0 tw:mt-2.5 tw:grid tw:list-none tw:gap-1.5 tw:p-0">
-                        <li class="tw:flex tw:min-h-9 tw:items-center tw:justify-between tw:gap-2.5 tw:rounded-md tw:bg-muted tw:px-2.5 tw:py-1.5" v-for="session in studentCourseSessionPreview(student.id, course).visible" :key="studentCourseSessionRowKey(session, course)">
-                          <span class="student-course-dates__date tw:text-tpl-caption tw:text-foreground tw:tabular-nums">{{ formatStudentCourseSessionDate(session) }}</span>
-                          <span v-if="studentCourseSessionStatus(session)" class="student-course-dates__status tw:text-tpl-caption tw:whitespace-nowrap tw:text-tpl-secondary">{{ studentCourseSessionStatus(session) }}</span>
-                        </li>
+                        <StudentCourseSessionRow
+                          v-for="session in studentCourseSessionPreview(student.id, course).visible"
+                          :key="studentCourseSessionRowKey(session, course.id)"
+                          :session="session"
+                          :course-label="getStudentCourseSubjectDisplayLabel(course)"
+                          :can-open="canOpenCourseSessions"
+                          @open="openStudentCourseSession(course, $event)"
+                        />
                       </ol>
                       <div v-else :class="['student-course-dates__state', DATES_STATE, DATES_QUIET]">目前沒有可顯示的上課日期。</div>
                     </section>
@@ -557,10 +561,14 @@
                             <button type="button" :class="rowAction.secondary" @click.stop="retryLoadStudentCourseSessions(student.id)">重試</button>
                           </div>
                           <ol v-else-if="studentCourseSessionPreview(student.id, hc).total > 0" class="student-course-dates__list tw:m-0 tw:mt-2.5 tw:grid tw:list-none tw:gap-1.5 tw:p-0">
-                            <li class="tw:flex tw:min-h-9 tw:items-center tw:justify-between tw:gap-2.5 tw:rounded-md tw:bg-muted tw:px-2.5 tw:py-1.5" v-for="session in studentCourseSessionPreview(student.id, hc).visible" :key="studentCourseSessionRowKey(session, hc)">
-                              <span class="student-course-dates__date tw:text-tpl-caption tw:text-foreground tw:tabular-nums">{{ formatStudentCourseSessionDate(session) }}</span>
-                              <span v-if="studentCourseSessionStatus(session)" class="student-course-dates__status tw:text-tpl-caption tw:whitespace-nowrap tw:text-tpl-secondary">{{ studentCourseSessionStatus(session) }}</span>
-                            </li>
+                            <StudentCourseSessionRow
+                              v-for="session in studentCourseSessionPreview(student.id, hc).visible"
+                              :key="studentCourseSessionRowKey(session, hc.id)"
+                              :session="session"
+                              :course-label="getStudentCourseSubjectDisplayLabel(hc)"
+                              :can-open="canOpenCourseSessions"
+                              @open="openStudentCourseSession(hc, $event)"
+                            />
                           </ol>
                           <div v-else :class="['student-course-dates__state', DATES_STATE, DATES_QUIET]">目前沒有可顯示的上課日期。</div>
                         </section>
@@ -1103,11 +1111,10 @@ import { fetchClassSessions } from '../lib/classSessionsApi.js';
 import { studentUnfilledNav } from '../lib/learningUnfilledTarget.js';
 import {
   buildStudentCourseSessionPreview,
-  formatStudentCourseSessionDate,
   sessionDateKey,
-  studentCourseSessionRowKey as buildStudentCourseSessionRowKey,
-  studentCourseSessionStatusLabel,
+  studentCourseSessionRowKey,
 } from '../lib/studentCourseSessionDisplay.js';
+import StudentCourseSessionRow from '../components/StudentCourseSessionRow.vue';
 import { createUniversalClassSchedule } from '../lib/universalSchedulerApi';
 import { updatePackage } from '../lib/coursePackagesApi';
 import CourseEditForm from '../components/CourseEditForm.vue';
@@ -1165,6 +1172,7 @@ const props = defineProps({
   initialCourseId: [String, Number],
   initialStudentIntent: String,
   userRole: { type: String, default: '' },
+  canOpenCourseSessions: { type: Boolean, default: false },
 });
 const emit = defineEmits(['navigate', 'clear-initial-student']);
 
@@ -1183,6 +1191,10 @@ const goToCourseMgmtOps = (course, studentName = '') => {
     ...buildCourseMgmtOpsNav(course),
     studentName,
   });
+};
+const openStudentCourseSession = (course, sessionId) => {
+  if (!props.canOpenCourseSessions) return;
+  emit('navigate', { ...buildCourseMgmtOpsNav(course, { intent: 'lessons' }), sessionId });
 };
 
 // in-app #374: trial -> formal conversion lives only in Course Management's convert-trial modal.
@@ -1743,8 +1755,6 @@ const studentCourseSessionPreview = (studentId, course) => buildStudentCourseSes
   getStudentCourseSessions(course),
   isStudentCourseDatesExpanded(studentId, course),
 );
-const studentCourseSessionRowKey = (session, course) => buildStudentCourseSessionRowKey(session, course?.id);
-const studentCourseSessionStatus = (session) => studentCourseSessionStatusLabel(session);
 const studentCourseDateSummary = (course) => {
   const total = getStudentCourseSessions(course).length;
   return total > 0 ? `${total} 堂` : '尚無已載入堂次';
@@ -2171,6 +2181,7 @@ const loadStudentCourseSessions = async (studentId, courses = getStudentAllCours
       branchId: props.branchId,
       studentClassIds: ids,
       perPage: 2000,
+      excludeHistoryFuture: true,
     });
     const next = { ...studentCourseSessions.value };
     ids.forEach((id) => {

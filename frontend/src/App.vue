@@ -557,12 +557,12 @@
         @unread-change="onUnreadChange"
       />
       <KeepAlive><SmartCalendar v-if="!isPasswordChangeLocked && (!isDirector || directorBranchReady) && active === 'calendar'" :branch-id="currentBranch" :branch-name="currentBranchName" :user-role="role" :user-id="session.user.id" :initial-teacher-id="initialTeacherIdForNav" :initial-student-id="calendarInitialStudentId" :initial-course-id="calendarInitialCourseId" :initial-date="calendarInitialDate" :reset-week-token="calendarResetToken" :initial-intent="calendarInitialIntent" @clear-initial-teacher="initialTeacherIdForNav = null" @clear-initial-intent="calendarInitialIntent = ''" @clear-initial-context="clearCalendarNavigationContext" @navigate="onNavigateFromNotifications" /></KeepAlive>
-      <KeepAlive><StudentsList v-if="!isPasswordChangeLocked && directorBranchReady && active === 'students'" :branch-id="currentBranch" :initial-student-id="studentFocusIdForNav" :initial-course-id="studentFocusCourseIdForNav" :initial-student-intent="studentFocusIntentForNav" :user-role="role" @clear-initial-student="clearStudentNavigationContext" @navigate="onNavigateFromNotifications" /></KeepAlive>
+      <KeepAlive><StudentsList v-if="!isPasswordChangeLocked && directorBranchReady && active === 'students'" :branch-id="currentBranch" :initial-student-id="studentFocusIdForNav" :initial-course-id="studentFocusCourseIdForNav" :initial-student-intent="studentFocusIntentForNav" :user-role="role" :can-open-course-sessions="canOpenStudentCourseSessions" @clear-initial-student="clearStudentNavigationContext" @navigate="onNavigateFromNotifications" /></KeepAlive>
       <KeepAlive><TuitionCollectionPage v-if="!isPasswordChangeLocked && directorBranchReady && active === 'tuition-collect'" :branch-id="currentBranch" :initial-tab="tuitionInitialTab" :initial-student-id="tuitionInitialStudentId" :initial-course-id="tuitionInitialCourseId" @clear-initial-tab="tuitionInitialTab = ''" @clear-initial-context="clearTuitionNavigationContext" @navigate="onNavigateFromCourseManagement" @start-guide="guideTour.startTour('tuition-collect', { role })" /></KeepAlive>
       <ParttimePayrollPage v-if="!isPasswordChangeLocked && directorBranchReady && active === 'parttime-payroll' && !pinModalActive" :branch-id="currentBranch" :branch-name="currentBranchName" :user-role="role" />
       <TeacherEligibilityPage v-if="!isPasswordChangeLocked && directorBranchReady && active === 'teacher-eligibility' && !pinModalActive" :branch-id="currentBranch" :user-role="role" />
       <TeachersList v-if="!isPasswordChangeLocked && directorBranchReady && active === 'teachers' && !pinModalActive" :branch-id="currentBranch" @navigate-to-schedule="onNavigateToSchedule" />
-      <KeepAlive><CourseManagement v-if="!isPasswordChangeLocked && directorBranchReady && active === 'course-mgmt'" :branch-id="currentBranch" :user-role="role" :initial-teacher-id="initialTeacherIdForNav" :initial-student-id="courseMgmtFocusStudentId" :initial-course-id="courseMgmtFocusCourseId" :initial-student-name="courseMgmtFocusStudentName" :initial-course-intent="courseMgmtFocusIntent" @clear-initial-teacher="initialTeacherIdForNav = null" @clear-initial-student="clearCourseMgmtNavigationContext" @navigate="onNavigateFromCourseManagement" /></KeepAlive>
+      <KeepAlive><CourseManagement v-if="!isPasswordChangeLocked && directorBranchReady && active === 'course-mgmt'" :branch-id="currentBranch" :user-role="role" :initial-teacher-id="initialTeacherIdForNav" :initial-student-id="courseMgmtFocusStudentId" :initial-course-id="courseMgmtFocusCourseId" :initial-session-id="courseMgmtFocusSessionId" :initial-student-name="courseMgmtFocusStudentName" :initial-course-intent="courseMgmtFocusIntent" @clear-initial-teacher="initialTeacherIdForNav = null" @clear-initial-student="clearCourseMgmtNavigationContext" @navigate="onNavigateFromCourseManagement" /></KeepAlive>
       <AdmissionInquiriesPage v-if="!isPasswordChangeLocked && directorBranchReady && active === 'admission-inquiries'" :branch-id="currentBranch" :token="session?.access_token ?? ''" />
       <main v-if="!isPasswordChangeLocked && directorBranchReady && active === 'classroom'">
         <ClassroomManagement :branch-id="currentBranch" />
@@ -1534,6 +1534,7 @@ const tuitionInitialStudentId = ref(null);
 const tuitionInitialCourseId = ref(null);
 const courseMgmtFocusStudentId = ref(null);
 const courseMgmtFocusCourseId = ref(null);
+const courseMgmtFocusSessionId = ref(null);
 const courseMgmtFocusStudentName = ref('');
 const courseMgmtFocusIntent = ref('');
 const bindingMgmtFocusStudentName = ref('');
@@ -1765,6 +1766,7 @@ function authorizedNavigationPages() {
   [...toolbarItems.value, ...getTodoPages(role.value)].forEach((item) => pages.add(item.page));
   return pages;
 }
+const canOpenStudentCourseSessions = computed(() => authorizedNavigationPages().has('course-mgmt'));
 
 function syncAppPageUrl(page, { mode = 'replace', preserveInboxContext = false, preserveCourseContext = false } = {}) {
   if (typeof window === 'undefined' || !window.history || !page) return;
@@ -1944,6 +1946,7 @@ function onNavigateFromNotifications(payload = {}) {
   if (target === 'course-mgmt') {
     courseMgmtFocusStudentId.value = normalizeNavigationId(studentId);
     courseMgmtFocusCourseId.value = normalizeNavigationId(courseId);
+    courseMgmtFocusSessionId.value = intent === 'lessons' ? normalizeNavigationId(payload.sessionId) : null;
     courseMgmtFocusStudentName.value = typeof studentName === 'string' ? studentName.trim() : '';
     courseMgmtFocusIntent.value = typeof intent === 'string' ? intent : '';
     if (teacherId != null && teacherId !== '') {
@@ -2007,6 +2010,7 @@ function clearStudentNavigationContext() {
 function clearCourseMgmtNavigationContext() {
   courseMgmtFocusStudentId.value = null;
   courseMgmtFocusCourseId.value = null;
+  courseMgmtFocusSessionId.value = null;
   courseMgmtFocusStudentName.value = '';
   courseMgmtFocusIntent.value = '';
 }

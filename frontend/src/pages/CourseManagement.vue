@@ -868,6 +868,8 @@
       v-if="courseManagerOpen && courseManagerCourse"
       v-show="!ledgerOpen"
       :course="courseManagerCourse" :tab="courseManagerTab" :focus-fallback="focusCourseListAfterDrawerClose"
+      :session-focus-id="courseManagerSessionFocusId"
+      :session-focus-loading="sessionFocusLoad !== null"
       :student-name="courseManagerCourse.student_name || ''"
       :subject-label="getSubjectLabel(courseManagerCourse.subject)"
       :class-type-label="classTypeLabel(courseManagerCourse.class_type)"
@@ -1705,6 +1707,7 @@ const props = defineProps({
   initialCourseId: [String, Number],
   initialStudentName: { type: String, default: '' },
   initialCourseIntent: { type: String, default: '' },
+  initialSessionId: { type: Number, default: null },
 });
 const emit = defineEmits(['clear-initial-teacher', 'clear-initial-student', 'navigate']);
 
@@ -1770,6 +1773,7 @@ const pendingConvertTrialId = ref(0);
 const pendingManualSessionId = ref(0);
 // in-app #342: calendar 「看全部堂次」 opens this course's 排課與堂次 tab.
 const pendingLessonsCourseId = ref(0);
+const pendingLessonSessionId = ref(null);
 const courseNavigationError = ref('');
 const handoffNarrowedList = ref(false);
 const convertTrialStudentId = ref(null);
@@ -2878,6 +2882,8 @@ const courseManagerEnabled = perfFlags.COURSE_MANAGER_V1 === true;
 const courseManagerOpen = ref(false);
 const courseManagerCourse = ref(null);
 const courseManagerTab = ref('overview');
+const courseManagerSessionFocusId = ref(null);
+const sessionFocusLoad = ref(null);
 const {
   editTeachingCampusOptions,
   editRoomOptions,
@@ -2935,15 +2941,29 @@ async function openCourseManager(c, tab = 'overview', options = {}) {
   closeActionMenu();
   courseManagerCourse.value = c;
   courseManagerTab.value = tab;
+  courseManagerSessionFocusId.value = options.sessionId ?? null;
+  sessionFocusLoad.value = null;
   courseManagerOpen.value = true;
-  if (!expandedDates.value.has(c.id)) await toggleDatesAndMakeups(c);
-  if (tab === 'settings') editCourse(c, { ...options, openModal: false });
+  if (!expandedDates.value.has(c.id)) {
+    const pendingDates = toggleDatesAndMakeups(c);
+    if (courseManagerSessionFocusId.value && pendingDates) {
+      sessionFocusLoad.value = pendingDates;
+      await pendingDates;
+      if (sessionFocusLoad.value === pendingDates) sessionFocusLoad.value = null;
+    }
+  }
+  if (tab === 'settings') {
+    await nextTick();
+    editCourse(c, { ...options, openModal: false });
+  }
 }
 function closeCourseManager() {
   courseManagerOpen.value = false;
   editScheduleOnly.value = false;
   courseManagerCourse.value = null;
   courseManagerTab.value = 'overview';
+  courseManagerSessionFocusId.value = null;
+  sessionFocusLoad.value = null;
   showEditModal.value = false;
 }
 // The one 放棄未儲存的變更？ question every form dialog on this page asks (編輯課程, 更正未收款堂數, 轉成多科共用).
@@ -3715,6 +3735,7 @@ function openConflictBlockerCourse(blocker) {
   const loaded = courses.value.find((c) => c.id === id);
   if (loaded) { openCourseManager(loaded, 'sessions'); return; }
   pendingLessonsCourseId.value = id;
+  pendingLessonSessionId.value = null;
   if (blocker.student_name) filters.value.name = String(blocker.student_name).slice(0, 40);
   loadCourses(1);
 }
@@ -4984,8 +5005,9 @@ const {
 
 function toggleDatesAndMakeups(c) {
   const wasExpanded = expandedDates.value.has(c.id);
-  toggleDates(c);
+  const pendingDates = toggleDates(c);
   if (!wasExpanded) fetchPendingMakeups(c).catch(() => {});
+  return pendingDates;
 }
 
 function formatMakeupDate(ms) {
@@ -6021,9 +6043,11 @@ watch(coursesLoading, (loading) => {
   const studentId = Number(convertTrialStudentId.value) || 0;
   const course = courses.value.find((c) => c.id === pendingLessonsCourseId.value
     && (!studentId || Number(c.student_id ?? c.StudentID) === studentId));
+  const sessionId = pendingLessonSessionId.value;
   pendingLessonsCourseId.value = 0;
+  pendingLessonSessionId.value = null;
   convertTrialStudentId.value = null;
-  if (course) openCourseManager(course, 'sessions');
+  if (course) openCourseManager(course, 'sessions', { sessionId });
   else courseNavigationError.value = '無法定位指定課程，請確認連結、分校權限或重新整理後再試。';
 });
 watch(coursesLoading, (loading) => {
@@ -6047,12 +6071,14 @@ watch(coursesLoading, (loading) => {
   if (trial) openPurchaseModal(trial);
 });
 watch(
-  () => [props.initialStudentId, props.initialCourseId, props.initialStudentName],
+  () => [props.initialStudentId, props.initialCourseId, props.initialStudentName, props.initialSessionId],
   () => {
     const name = String(props.initialStudentName || '').trim();
     const sid = props.initialStudentId;
     if (!name && (sid == null || sid === '')) return;
     applyExplicitNav({ name: name.slice(0, 40) });
+    pendingLessonsCourseId.value = 0;
+    pendingLessonSessionId.value = null;
     // in-app #374: Students sends trial 「轉為正式課程」 here. Consumed by the coursesLoading watcher
     // below, so it survives the mount-time reload (stale requests never set coursesLoading=false).
     if (props.initialCourseIntent === 'convert-trial') {
@@ -6063,6 +6089,7 @@ watch(
       closeCourseManager();
       courses.value = [];
       pendingLessonsCourseId.value = Number(props.initialCourseId) || 0;
+      pendingLessonSessionId.value = props.initialSessionId;
       convertTrialStudentId.value = sid ?? null;
     } else if (props.initialCourseIntent === 'manual-session') {
       pendingManualSessionId.value = Number(props.initialCourseId) || 0;
