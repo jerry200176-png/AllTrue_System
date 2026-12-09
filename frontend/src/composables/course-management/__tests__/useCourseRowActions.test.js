@@ -65,10 +65,10 @@ describe('useCourseRowActions', () => {
     expect(useCourseRowActions(d).rowModel(course).primary.id).toBe('edit');
   });
 
-  it('月結 offers 補登已上過的課 and it opens the back-fill form (排課 only takes future lessons)', () => {
+  it('月結 offers 補登 and it opens the back-fill form (排課 only takes future lessons)', () => {
     const d = bag({ isSessionMode: () => false, isMonthlyMode: () => true, canQuickAddSession: () => false, openQuickAddSessionModal: vi.fn() });
     const { rowModel, runRowAction } = useCourseRowActions(d);
-    expect(rowModel(course).groups.flatMap((g) => g.items).find((i) => i.id === 'quick-add')).toEqual({ id: 'quick-add', label: '補登已上過的課' });
+    expect(rowModel(course).groups.flatMap((g) => g.items).find((i) => i.id === 'quick-add')).toEqual({ id: 'quick-add', label: '補登' });
     runRowAction(course, 'quick-add');
     expect(d.openQuickAddSessionModal).toHaveBeenCalledWith(course);
   });

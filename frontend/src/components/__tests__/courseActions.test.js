@@ -41,14 +41,14 @@ describe('courseActions — one primary, overflow grouped by intent', () => {
 
   it('scheduling items keep the legacy row/More split per course type', () => {
     const manual = courseActions(session, { ...base, isManualOccurrence: true });
-    expect(manual.groups[0].items.find((i) => i.id === 'manual-session').label).toBe('＋新增下一堂');
+    expect(manual.groups[0].items.find((i) => i.id === 'manual-session').label).toBe('排課');
     expect(ids(manual)).not.toContain('quick-add');
     const monthly = courseActions(session, { isMonthly: true });
     expect(monthly.groups[0].items.find((i) => i.id === 'manual-session').label).toBe('排課');
     expect(monthly.groups[0].items.some((i) => i.id === 'monthly-session')).toBe(false); // one entry for one window (#6126 item 4)
     // 排課 refuses a lesson that already ended; the taught-but-never-booked lesson has its own entry.
-    expect(monthly.groups[0].items.find((i) => i.id === 'quick-add')).toEqual({ id: 'quick-add', label: '補登已上過的課' });
-    expect(courseActions(session, { ...base, isMonthly: true }).groups.flatMap((g) => g.items).find((i) => i.id === 'quick-add').label).toBe('補登已上過的課');
+    expect(monthly.groups[0].items.find((i) => i.id === 'quick-add')).toEqual({ id: 'quick-add', label: '補登' });
+    expect(courseActions(session, { ...base, isMonthly: true }).groups.flatMap((g) => g.items).find((i) => i.id === 'quick-add').label).toBe('補登');
     expect(ids(courseActions({ ...session, status: 'inactive' }, { isMonthly: true }))).not.toContain('quick-add'); // paused or closed
     expect(ids(courseActions(session, {}))).not.toContain('manual-session');
   });
