@@ -43,6 +43,38 @@ write_deployment_manifest() {
     ${run_args[@]+"${run_args[@]}"}
 }
 
+rebuild_laravel_caches() (
+  # Laravel's route:cache clears its destination before compiling. Keep the live
+  # file readable while the normal optimize command writes routes to a private sibling.
+  local live_routes staging_dir staged_routes
+  live_routes=$(php -r '
+    require "vendor/autoload.php";
+    $app = require "bootstrap/app.php";
+    $app->bootstrapWith([Illuminate\Foundation\Bootstrap\LoadEnvironmentVariables::class]);
+    echo $app->getCachedRoutesPath();
+  ') || return 1
+  if [[ "$live_routes" != /* ]]; then
+    echo "::error::Laravel did not return an absolute route cache path" >&2
+    return 1
+  fi
+  staging_dir=$(mktemp -d -- "${live_routes%/*}/.routes.XXXXXXXX") || return 1
+  staged_routes="$staging_dir/routes.php"
+  trap 'rm -f -- "$staged_routes"; rmdir -- "$staging_dir"' EXIT
+
+  APP_ROUTES_CACHE="$staged_routes" php artisan optimize || return 1
+  if [[ ! -s "$staged_routes" ]] || ! php -l "$staged_routes"; then
+    echo "::error::Laravel did not generate a valid staged route cache" >&2
+    return 1
+  fi
+  if [[ -f "$live_routes" ]]; then
+    chgrp --reference="$live_routes" -- "$staged_routes" || return 1
+    chmod --reference="$live_routes" -- "$staged_routes" || return 1
+  else
+    chmod 644 -- "$staged_routes" || return 1
+  fi
+  mv -fT -- "$staged_routes" "$live_routes"
+)
+
 refresh_web_workers() {
   # CLI reset, then 16 web requests: only the web process refreshes the FPM workers' cached config.
   # Shared by the rollback and the flag hold (#4478). Returns 1 when a request fails.
@@ -92,7 +124,7 @@ rollback_deploy() {
     rollback_failed=1
   fi
 
-  if ! (cd /home/admin/backend && php artisan optimize); then
+  if ! (cd /home/admin/backend && rebuild_laravel_caches); then
     echo "⚠️ rollback optimize 失敗"
     rollback_failed=1
   fi
@@ -162,7 +194,7 @@ hold_feature_flags() {
   # does, so the cached config matches .env again. A failed rebuild is reported as an error.
   restore_feature_flags || echo "::error::Feature-flag .env restore failed; fix it by hand."
   [ "${FLAGS_RESTORED:-0}" -eq 1 ] || return 0
-  if (cd /home/admin/backend && rm -f bootstrap/cache/packages.php bootstrap/cache/services.php && php artisan optimize); then
+  if (cd /home/admin/backend && rm -f bootstrap/cache/packages.php bootstrap/cache/services.php && rebuild_laravel_caches); then
     echo "✅ config cache rebuilt from the restored .env"
     # Timestamp validation is off in production: without this the web workers keep the requested value.
     refresh_web_workers && echo "✅ web workers refreshed after the flag restore" \
@@ -427,10 +459,10 @@ fi
 echo "=== [5/7] 重建 Laravel 快取 + 重載 PHP-FPM ==="
 # ⛔ 禁止用 optimize:clear / config:clear（事故 B 教訓：清除會造成短暫 auth 錯亂）
 # ✅ 只清 composer package discovery 快取（--no-dev 後必須，否則找不到已移除的 dev 套件）
-# ✅ optimize 直接重建快取（config:cache + route:cache + event:cache），不留空窗期
+# ✅ 用暫存路由檔執行 optimize，成功後才替換正式路由快取（#6137）
 cd /home/admin/backend
 rm -f bootstrap/cache/packages.php bootstrap/cache/services.php
-if ! php artisan optimize; then
+if ! rebuild_laravel_caches; then
   abort_deploy "Laravel optimize 失敗"
 fi
 # Read-only probe using the same Laravel config that the web process
