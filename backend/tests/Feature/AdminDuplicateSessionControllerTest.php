@@ -180,6 +180,40 @@ class AdminDuplicateSessionControllerTest extends TestCase
         ])->assertStatus(409);
     }
 
+    /** A lesson that joins the group after the director's view is never cancelled on that stale view. */
+    public function test_save_is_rejected_when_group_membership_changes_before_the_lock(): void
+    {
+        $campus = Campus::factory()->create();
+        $token = $this->directorToken($campus->id);
+        [$studentId, $scA, $scB, $csA, $csB] = $this->seedDuplicatePair(studentId: 91308, campusId: $campus->id);
+        $scC = $this->createCourse($studentId, $campus->id, $this->ensureTeacher(), $this->ensureSubject(), 6);
+        $groupId = rtrim(strtr(base64_encode($studentId . ':2026-06-10:17:00'), '+/', '-_'), '=');
+
+        $csC = null;
+        DB::listen(function ($query) use (&$csC, $scC, $scA) {
+            if ($csC !== null || !str_contains(strtolower($query->sql), 'substring(cs.starttime')) {
+                return;
+            }
+            $csC = 0;
+            $csC = $this->createSession($scC, 'attended'); // joins the slot after the save's first read
+            DB::table('session_deduction_ledger')->insert([
+                'student_class_id' => $scC, 'class_session_id' => $csC, 'event_type' => 'deduct',
+                'source' => 'attendance', 'note' => 'late joiner', 'created_at' => now(), 'updated_at' => now(),
+            ]);
+        });
+
+        $this->withToken($token)->patchJson("/api/v1/admin/duplicate-sessions/p2-review/{$groupId}", [
+            'keep_student_class_id' => $scA,
+        ])->assertStatus(409)->assertJsonPath('message', '這組已經有人處理過了，請重新整理');
+
+        $this->assertGreaterThan(0, $csC);
+        foreach ([$csA, $csC] as $cs) {
+            $this->assertSame('attended', DB::table('ClassSession')->where('id', $cs)->value('Status'));
+        }
+        $this->assertSame('completed', DB::table('ClassSession')->where('id', $csB)->value('Status'));
+        $this->assertSame(0, DB::table('session_deduction_ledger')->where('event_type', 'reverse')->count());
+    }
+
     /** Every side cancelled but still carrying a deduction: counted and listed, but nothing to keep. */
     public function test_group_without_an_attended_side_is_manual_review_and_patch_changes_nothing(): void
     {

@@ -209,9 +209,6 @@ class AdminDuplicateSessionController extends Controller
             &$rows,
             &$conflict,
             $loadGroupRows,
-            $studentId,
-            $date,
-            $time,
             $keepScId,
             $actorId,
             $reason,
@@ -223,24 +220,24 @@ class AdminDuplicateSessionController extends Controller
             &$voidedSignInCount,
             &$affectedStudentClassIds
         ) {
-            // Two saves on one group must serialize: lock EVERY session in the slot (both sides, ascending id)
-            // before deciding, then re-derive the group from what is locked. The pre-transaction read above
-            // may be stale (a concurrent save keeping the other side), so nothing here trusts it.
-            DB::table('ClassSession')
-                ->whereIn('StudentClassID', DB::table('StudentClass')->where('StudentID', $studentId)->select('ID'))
-                ->where('SessionDate', $date)
-                ->whereRaw('SUBSTRING(StartTime,1,5) = ?', [$time])
-                ->orderBy('id')
-                ->lockForUpdate()
-                ->pluck('id');
+            // Two saves on one group must serialize: lock EVERY reviewed session (both sides) by primary key in
+            // ascending id order before deciding, then re-derive the group. The pre-transaction read may be stale
+            // (a concurrent save keeping the other side), so nothing below trusts it. Primary-key locks only:
+            // a range lock on course/date would also hold other lesson times (deadlock with attendance undo).
+            $reviewedIds = $rows->pluck('id')->map(fn ($id) => (int) $id)->sort()->values()->all();
+            DB::table('ClassSession')->whereIn('id', $reviewedIds)->orderBy('id')->lockForUpdate()->pluck('id');
             $rows = $loadGroupRows();
+            $currentIds = $rows->pluck('id')->map(fn ($id) => (int) $id)->sort()->values()->all();
             $lockedBySc = [];
             foreach ($rows as $row) {
                 $lockedBySc[(int) $row->StudentClassID][] = $row;
             }
             $keeperLive = $rows->contains(fn ($row) => (int) $row->StudentClassID === $keepScId
                 && in_array(strtolower((string) $row->Status), ['attended', 'completed'], true));
-            if (count($lockedBySc) < 2 || !$keeperLive || DuplicateSessionGroups::needsManualReview($lockedBySc)) {
+            // Membership must equal what the director reviewed: a lesson that joined or left the group since
+            // the read is never cancelled or kept on a stale view.
+            if ($currentIds !== $reviewedIds || count($lockedBySc) < 2 || !$keeperLive
+                || DuplicateSessionGroups::needsManualReview($lockedBySc)) {
                 $conflict = true;
 
                 return; // nothing written
