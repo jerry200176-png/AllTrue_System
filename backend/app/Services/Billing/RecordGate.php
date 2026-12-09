@@ -78,7 +78,7 @@ final class RecordGate
      */
     private function billRefusal(StudentClass $course, bool $lock, ?Collection $own = null): array
     {
-        $invoice = $this->pickOpenInvoice((int) $course->getKey(), $course, $lock);
+        $invoice = $this->pickOpenInvoice((int) $course->getKey(), $course, $lock, true); // the same pick as director-record
         if ($invoice) {
             return [$this->coveredRefusal($invoice, $course, $lock), $invoice];
         }
