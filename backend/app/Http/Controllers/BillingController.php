@@ -687,6 +687,10 @@ class BillingController extends Controller
             )
         );
 
+        if (!$wholeInvoiceTotal) {
+            $invoice->items->loadMissing('studentClass.pricingAmendments');
+        }
+
         $items = $invoice->items->map(function ($item) use ($invoice, $projection, $useReconciledItem, $alignItemAmount, $wholeInvoiceTotal) {
             $itemAmount = $alignItemAmount ? $projection['total_amount'] : (int) $item->Amount;
             $itemDescription = (string) $item->Description;
