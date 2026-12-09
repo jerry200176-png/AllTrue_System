@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-10-billing-one-guide
+    published_at: "2026-12-10"
+    audiences:
+      - director
+    importance: digest
+    title: 帳務中心只留登帳引導
+    summary: 頁首的「操作導覽」拿掉了，帶著做請按「開始登帳引導」。
+    items:
+      - category: improved
+        text: 帳務中心少一顆按鈕，引導只剩「登帳引導」一種。
+    source_refs:
+      - "changelog:2026-12-10:billing-one-guide"
