@@ -450,7 +450,9 @@ class PaymentReportController extends Controller
             }
 
             if (! $invoice) {
-                $invoice = $this->pickOpenInvoice((int) $report->StudentClassID, $sc);
+                // in-app #666: a report stamped with its month follows the new-entry rule; the month check below still refuses
+                // any other month, so a waiting report never moves. An unstamped report keeps the older rule.
+                $invoice = $this->recordGate->pickOpenInvoice((int) $report->StudentClassID, $sc, true, $report->billing_period !== null);
             }
             // #4597 Codex P1: a count package owes one obligation; a payment through another member pays its open bill.
             if (! $invoice && $sc && $this->isSharedPackageObligation($package, $sc)) {
@@ -743,7 +745,7 @@ class PaymentReportController extends Controller
 
             // 沒指定帳單：用名單上顯示的那張（月結＝最早未繳清的一期；Founder 2026-10-13，取代 FR-006 當月優先）
             if (! $invoice) {
-                $invoice = $this->recordGate->pickOpenInvoice((int) $sc->ID, $lockedCourse, true);
+                $invoice = $this->recordGate->pickOpenInvoice((int) $sc->ID, $lockedCourse, true, true);
             }
 
             if ($invoice && ($covered = $this->recordGate->coveredRefusal($invoice, $lockedCourse, true))) {

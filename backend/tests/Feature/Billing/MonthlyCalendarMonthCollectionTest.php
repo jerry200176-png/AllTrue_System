@@ -573,6 +573,21 @@ class MonthlyCalendarMonthCollectionTest extends TestCase
         $this->assertCount(2, $this->bills($sc));
     }
 
+    /** in-app #666 review: a waiting report with no month stamp stays on the old rule and is never posted to another month. */
+    public function test_an_unstamped_waiting_report_is_not_moved_to_the_unbilled_month(): void
+    {
+        $sc = $this->course('2026-08-07', '2026-09-04', ['2026-08-07' => 'attended', '2026-09-04' => 'cancelled'], ['Charge' => 6600]);
+        Invoice::create(['StudentID' => $sc->StudentID, 'StudentClassID' => $sc->ID, 'IssueDate' => '2026-08-03', 'TotalAmount' => 1650,
+            'PaidAmount' => 0, 'Status' => 'unpaid', 'billing_period' => '2026-09']);
+        $report = PaymentReport::create(['StudentID' => $sc->StudentID, 'StudentClassID' => $sc->ID, 'reported_by_name' => 'p', 'payment_method' => 'cash',
+            'reported_amount' => 1650, 'payment_date' => '2026-10-23', 'status' => 'pending',
+            'report_token_hash' => hash('sha256', 'unstamped-' . uniqid()), 'token_expires_at' => now()->addDay()]);
+
+        $this->api('putJson', "/api/v1/payment-reports/{$report->id}/confirm");
+        // Whatever the old rule answers, no August bill is opened for this report.
+        $this->assertSame(['2026-09'], array_column($this->bills($sc), 0));
+    }
+
     private function sharedCountBill(): array
     {
         $terms = ['ScheduleMode' => 'count', 'SessionCount' => 8, 'RemainingSessions' => 8, 'Charge' => 2000, 'Rate' => 250];

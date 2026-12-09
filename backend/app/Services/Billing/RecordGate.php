@@ -197,9 +197,10 @@ final class RecordGate
      * i.e. the resolver's collection order (monthly: oldest period first). Every non-void bill is a candidate and its
      * Payment-row projection decides whether it still owes, whatever its stored Status (#3875: stored paid can still
      * owe). None owes → the first not-stored-paid one, so the caller refuses it as covered; never another bill.
-     * Monthly exception (in-app #666): none owes and another month has lessons no bill covers → null.
+     * Monthly exception for a new director entry only ($newEntry, in-app #666): none owes and another month has lessons no
+     * bill covers → null. A report already waiting for confirmation keeps today's rule, so it never moves to another month.
      */
-    public function pickOpenInvoice(int $studentClassId, ?StudentClass $sc, bool $lock = false): ?Invoice
+    public function pickOpenInvoice(int $studentClassId, ?StudentClass $sc, bool $lock = false, bool $newEntry = false): ?Invoice
     {
         $query = Invoice::where('StudentClassID', $studentClassId)
             ->where(fn ($q) => $q->whereNull('Status')->orWhereNotIn('Status', ['void', Invoice::STATUS_ESTIMATE]))->orderBy('id'); // an estimate bill is never collected against
@@ -210,7 +211,8 @@ final class RecordGate
         $shell = $owing ? null : $live->first(fn (Invoice $i) => (string) $i->Status !== 'paid');
         // in-app #666: a bill that owes nothing must not stand in for another month no bill covers (the month the ledger
         // lists): the payment would be priced by the empty bill's month and refused. No bill then, like the ledger.
-        if ($shell && $sc && (string) $sc->getAttribute('ScheduleMode') === 'date' && (int) ($sc->getAttribute('PackageID') ?? 0) === 0
+        // directorRecord then requires the exact amount of that month, so nothing above the quote is accepted.
+        if ($newEntry && $shell && $sc && (string) $sc->getAttribute('ScheduleMode') === 'date' && (int) ($sc->getAttribute('PackageID') ?? 0) === 0
             && ($unbilled = $this->monthlyBilling->unbilledPeriodFor($sc)) !== null && $unbilled !== (string) $shell->billing_period) {
             return null;
         }
