@@ -25,7 +25,7 @@ test.describe('student lesson actions on iPhone', () => {
         class_type: 'one_on_one', schedule_mode: 'count', payment_type: 'session',
         status: 'active', branch_id: 1, teacher_name: '合成老師', sessions_purchased: 8, remaining_sessions: 6 };
       const history = { ...current, id: 502, status: 'inactive', history_reason: 'completed',
-        closed_reason: 'completed', is_active_course: false };
+        closed_reason: 'completed', is_active_course: false, sessions_used: 8, remaining_sessions: 0 };
       const session = (id, courseId, date, start, end, status) => ({
         id, student_class_id: courseId, session_date: date, start_time: start, end_time: end, status, branch_id: 1,
       });
@@ -34,6 +34,7 @@ test.describe('student lesson actions on iPhone', () => {
         session(702, 501, '2026-12-12', '18:00', '19:30', 'scheduled'),
         session(703, 502, '2026-12-05', '15:00', '16:30', 'cancelled'),
         session(704, 502, '2026-12-05', '18:00', '19:30', 'completed'),
+        session(705, 502, '2026-12-26', '15:00', '16:30', 'scheduled'),
       ];
       const writes = [];
       await page.setViewportSize({ width, height });
@@ -64,7 +65,9 @@ test.describe('student lesson actions on iPhone', () => {
         }
         if (pathname === '/api/v1/class-sessions') {
           const ids = (searchParams.get('student_class_ids') || searchParams.get('student_class_id') || '501,502').split(',');
-          const data = sessions.filter(row => ids.includes(String(row.student_class_id)));
+          const hideHistoryFuture = searchParams.get('exclude_history_future') === '1';
+          const data = sessions.filter(row => ids.includes(String(row.student_class_id))
+            && !(hideHistoryFuture && row.id === 705));
           const byClass = ids.includes('501')
             ? { 501: [{ date: '2026-12-13', start_time: '17:00', end_time: '18:30' }] }
             : {};
@@ -78,7 +81,10 @@ test.describe('student lesson actions on iPhone', () => {
       await dismissOverlays(page);
       await page.getByRole('button', { name: '展開課程：合成堂次學生', exact: true }).tap();
       const source = historical ? page.locator('.student-course-dates--history') : page.locator('[data-course-id="501"]');
-      if (historical) await page.getByRole('button', { name: '歷史課程 1 筆', exact: true }).tap();
+      if (historical) {
+        await page.getByRole('button', { name: '歷史課程 1 筆', exact: true }).tap();
+        await expect(source.getByText('2026-12-26', { exact: false })).toHaveCount(0);
+      }
       const action = source.getByRole('button', { name: historical
         ? /堂次操作：2026-12-05.*15:00/ : /堂次操作：2026-12-12.*18:00/ });
       await expect(action).toBeVisible();

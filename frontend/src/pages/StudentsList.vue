@@ -2181,6 +2181,7 @@ const loadStudentCourseSessions = async (studentId, courses = getStudentAllCours
       branchId: props.branchId,
       studentClassIds: ids,
       perPage: 2000,
+      excludeHistoryFuture: true,
     });
     const next = { ...studentCourseSessions.value };
     ids.forEach((id) => {

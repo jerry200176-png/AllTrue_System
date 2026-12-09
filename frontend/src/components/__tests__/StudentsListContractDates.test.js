@@ -14,6 +14,7 @@ describe('StudentsList contract date workflow', () => {
   it('loads all expanded-student contracts through one batched canonical read', () => {
     expect(source).toContain('fetchClassSessions({');
     expect(source).toContain('studentClassIds: ids');
+    expect(source).toContain('excludeHistoryFuture: true');
     expect(source).toContain('response?.byClass?.[String(id)]');
     expect(source).not.toContain('fetchClassSessions({\n      token,\n      branchId: props.branchId,\n      studentClassId:');
   });
