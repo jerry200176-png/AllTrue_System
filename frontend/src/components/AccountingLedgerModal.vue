@@ -1232,9 +1232,8 @@ const isDoneContract = (c) => c.paid === true && !payLineFor(c)?.legacyUnverifie
   // any warning the card would show keeps it in view
   && (!c.record_block || c.record_block.code === 'course_already_paid') && !c.amount_pending_confirmation
   && !(Array.isArray(c.lessons_outside_contract) && c.lessons_outside_contract.length)
-  // ponytail: a count contract folds only once the system closed it (stop); its end date alone does not prove the
-  // lessons are used up (R109). Upgrade: have the ledger send a `done` verdict per contract.
-  && (c.stop === true || c.schedule_mode === 'date')
+  // A count contract's end date alone does not prove its lessons are used up (R109): it must be closed or at 0 left.
+  && (c.stop === true || c.schedule_mode === 'date' || (c.remaining_sessions != null && Number(c.remaining_sessions) <= 0))
   && /^\d{4}-\d{2}-\d{2}/.test(String(c.end_date || '')) && String(c.end_date).slice(0, 10) < todayStr();
 const doneContractCourses = computed(() => {
   const done = displayContractCourses.value.filter(isDoneContract);

@@ -25,15 +25,16 @@ it('folds old paid contracts, keeps unpaid, flag-only and still-running ones, an
     course(4, { paid: false }), // not paid
     course(5, { flagOnly: true }), // paid mark only, no payment on record: needs review
     course(6, { end_date: '2099-01-01' }), // still running
-    course(7, { stop: false }), // count contract the system has not closed: lessons may remain
+    course(7, { stop: false, remaining_sessions: 2 }), // count contract with lessons left
+    course(9, { stop: false, remaining_sessions: 0 }), // used up, never closed: folds
     course(8, { record_block: { code: 'month_partly_billed', message: 'x' } }), // the card shows a warning
   ]);
   await flushPromises();
   expect(lines()).toBe(5);
-  expect(toggle().textContent).toContain('已結清的舊合約（3）');
+  expect(toggle().textContent).toContain('已結清的舊合約（4）');
   toggle().click();
   await flushPromises();
-  expect(lines()).toBe(8);
+  expect(lines()).toBe(9);
   w.unmount();
 });
 
