@@ -882,7 +882,7 @@
               <dt :class="factRow.label">原課程老師</dt>
               <dd :class="[factRow.value, 'tw:m-0 tw:wrap-anywhere']">{{ selectedCourse?.teacher_name || '待指派' }}</dd>
             </div>
-            <div class="tw:min-w-0">
+            <div class="tw:col-span-2 tw:min-w-0">
               <dt :class="factRow.label">原課程上課時段</dt>
               <dd :class="[factRow.value, 'tw:m-0 tw:wrap-anywhere tw:tabular-nums']">{{ renewalScheduleLabel }}</dd>
             </div>
@@ -1069,6 +1069,7 @@ import { supabase } from '../supabase';
 import { authedFetch, getAccessToken } from '../lib/authedFetch';
 import { humanizeApiErrorMessage } from '../lib/humanizeApiErrorMessage.js';
 import { slotSaveErrorMessage } from '../lib/scheduleDisplay.js';
+import { addMinutesToTime } from '../lib/learningRecordDate.js';
 import { isCourseSettled, isPaymentNoticeStatus } from '../lib/paymentStatus.js';
 import {
   closedReason as effectiveClosedReason, courseHistoryReason, courseProgress, isLowRemaining, isMonthlyPaymentType, isPackageMember, isSessionPaymentLow,
@@ -1498,21 +1499,21 @@ const scheduleTimeRange = (course) => {
 /** 有 day_time_slots 時每段一行（與課程管理「時段」一致） */
 const scheduleDisplayLines = (course) => {
   const slots = Array.isArray(course?.day_time_slots) ? course.day_time_slots : [];
-  const globalDur = Number(course?.duration_hours) || 2;
+  const globalMinutes = Math.round((Number(course?.duration_hours) || 2) * 60);
   if (!slots.length) return [];
   const normalized = slots
     .map((slot) => ({
       day: Number(slot?.day || 0),
       start: String(slot?.start_time || '').slice(0, 5),
-      dur: Number(slot?.duration_minutes) / 60 || Number(slot?.duration_hours || 0) || globalDur,
+      minutes: Number(slot?.duration_minutes) || Math.round(Number(slot?.duration_hours || 0) * 60) || globalMinutes,
     }))
     .filter((slot) => slot.day >= 1 && slot.day <= 7 && slot.start)
     .sort((a, b) => a.day - b.day || a.start.localeCompare(b.start));
   if (!normalized.length) return [];
-  const allSameDur = new Set(normalized.map((s) => s.dur)).size <= 1;
+  const allSameDur = new Set(normalized.map((slot) => slot.minutes)).size <= 1;
   return normalized.map((slot) => {
-    const end = computeEndTime(slot.start, slot.dur) || course?.end_time || '';
-    const durSuffix = !allSameDur ? ` ${slot.dur}h` : '';
+    const end = addMinutesToTime(slot.start, slot.minutes) || course?.end_time || '';
+    const durSuffix = allSameDur ? '' : ` ${slot.minutes} 分鐘`;
     return `${dayLabel(slot.day)} ${slot.start}~${end}${durSuffix}`;
   });
 };
@@ -1522,7 +1523,8 @@ const scheduleDisplay = (course) => {
   if (lines.length > 0) {
     return lines.join('、');
   }
-  const daysText = (course?.days_of_week || []).map((d) => dayLabel(d)).join(' ') || dayLabel(course?.day_of_week);
+  const legacyDay = course?.day_of_week ? dayLabel(course.day_of_week) : '';
+  const daysText = (course?.days_of_week || []).map((d) => dayLabel(d)).join(' ') || legacyDay;
   const range = scheduleTimeRange(course);
   return `${daysText} ${range}`.trim();
 };

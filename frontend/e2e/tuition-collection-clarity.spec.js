@@ -7,7 +7,7 @@ import { dismissOverlays } from './fixtures/dismissOverlays.js';
 test.describe('billing renewal on iPhone', () => {
   test.use({ hasTouch: true, isMobile: true });
 
-  for (const [width, height, schedule] of [[390, 844, 'fixed'], [402, 874, 'fixed'], [390, 844, 'manual']]) {
+  for (const [width, height, schedule] of [[390, 844, 'fixed'], [402, 874, 'fixed'], [390, 844, 'manual'], [402, 874, 'legacy']]) {
     test(`shows the existing teacher and ${schedule} lesson schedule @${width}`, async ({ page, baseURL }) => {
       const director = { id: 9001, name: '合成主任', role: 'director', campuses: [1], must_change_password: false };
       const student = { id: 99, name: '合成續課學生', status: 'active', enable: 1 };
@@ -19,7 +19,9 @@ test.describe('billing renewal on iPhone', () => {
         sessions_used: 7, remaining_sessions: 1, rate_per_30min: 1000, rate_unit: 'session',
         status: 'active', branch_id: 1, teacher_id: 3000, teacher_name: teacher,
         scheduling_policy: schedule === 'manual' ? 'manual_occurrence' : 'auto_recurrence',
-        day_time_slots: [{ day: 2, start_time: '16:15', duration_hours: 0.8, duration_minutes: 45 }, { day: 4, start_time: '18:00', duration_hours: 1 }],
+        ...(schedule === 'legacy'
+          ? { day_of_week: 3, start_time: '15:00', duration_hours: 1 }
+          : { day_time_slots: [{ day: 2, start_time: '16:15', duration_hours: 0.8, duration_minutes: 50 }, { day: 4, start_time: '18:00', duration_hours: 1 }] }),
       };
       const renewals = [];
       await page.setViewportSize({ width, height });
@@ -41,7 +43,10 @@ test.describe('billing renewal on iPhone', () => {
         if (pathname.endsWith('/pin/status')) return route.fulfill({ json: { verified: true, pin_set: true } });
         if (pathname === '/api/v1/alerts/tuition') return route.fulfill({ json: [course] });
         if (pathname === '/api/v1/students') return route.fulfill({ json: { data: [student], total: 1 } });
-        if (pathname.endsWith('/active-courses')) return route.fulfill({ json: { courses: [course] } });
+        if (pathname.endsWith('/active-courses')) return route.fulfill({ json: { courses: [{
+          id: course.id, subject_name: course.subject_name, teacher_id: course.teacher_id,
+          class_type: course.class_type, payment_type: course.payment_type, scheduling_policy: course.scheduling_policy,
+        }] } });
         if (pathname === '/api/v1/student-classes') return route.fulfill({ json: { data: [course], total: 1 } });
         if (request.method() !== 'GET' && pathname.endsWith('/purchase-batch')) renewals.push(pathname);
         return route.fulfill({ json: { data: [], total: 0 } });
@@ -55,17 +60,28 @@ test.describe('billing renewal on iPhone', () => {
       const renewal = page.getByRole('dialog', { name: '續課 — 數學', exact: true });
       await expect(renewal).toBeVisible();
       await expect(renewal.getByText('原課程老師', { exact: true })).toBeVisible();
-      await expect(renewal.getByText(teacher, { exact: true })).toBeVisible();
-      await expect(renewal.getByText('原課程上課時段', { exact: true })).toBeVisible();
+      const teacherValue = renewal.getByText(teacher, { exact: true });
+      const scheduleValue = renewal.getByText('原課程上課時段', { exact: true }).locator('..').locator('dd');
       if (schedule === 'manual') {
-        await expect(renewal.getByText('逐堂安排', { exact: true })).toBeVisible();
-        await expect(renewal).not.toContainText('16:15');
+        await expect(scheduleValue).toHaveText('逐堂安排');
+      } else if (schedule === 'legacy') {
+        await expect(scheduleValue).toHaveText('週三 15:00~16:00');
       } else {
-        await expect(renewal).toContainText('週二 16:15~17:00');
-        await expect(renewal).toContainText('週四 18:00~19:00');
+        await expect(scheduleValue).toContainText('週二 16:15~17:05 50 分鐘');
+        await expect(scheduleValue).toContainText('週四 18:00~19:00');
       }
       expect(await renewal.evaluate((dialog) => dialog.scrollWidth - dialog.clientWidth)).toBeLessThanOrEqual(1);
+      const dialogBounds = await renewal.boundingBox();
+      for (const control of [teacherValue, scheduleValue, renewal.getByLabel('新批次開始日期'), renewal.getByLabel('新批次單堂費用')]) {
+        await expect(control).toBeVisible();
+        const bounds = await control.boundingBox();
+        expect(bounds.x).toBeGreaterThanOrEqual(dialogBounds.x - 1);
+        expect(bounds.x + bounds.width).toBeLessThanOrEqual(dialogBounds.x + dialogBounds.width + 1);
+      }
+      const confirm = renewal.getByRole('button', { name: '確認續課', exact: true });
+      await expect(confirm).toBeEnabled();
       const cancel = renewal.getByRole('button', { name: '取消', exact: true });
+      expect((await confirm.boundingBox()).height).toBeGreaterThanOrEqual(44);
       expect((await cancel.boundingBox()).height).toBeGreaterThanOrEqual(44);
       await cancel.tap();
       await expect(renewal).toHaveCount(0);
