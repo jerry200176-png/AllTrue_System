@@ -403,7 +403,7 @@
                 <select v-model="form.subject">
                   <option v-for="s in subjectOptions" :key="s.value" :value="s.value">{{ s.label }}</option>
                 </select>
-                <p class="field-note">新增星期／新增時段時的預設科目；下方各時段可改為不同科目（會建立多筆學生課程）。</p>
+                <p v-if="!isManual" class="field-note">新增星期／新增時段時的預設科目；下方各時段可改為不同科目（會建立多筆學生課程）。</p>
               </div>
 
               <div v-if="scopeWarning" class="scope-warning-banner" style="grid-column: 1 / -1;">
@@ -534,8 +534,8 @@
               <div class="form-group">
                 <label>開課日 *</label>
                 <input v-model="form.course_start_date" type="date" />
-                <p class="field-note">若開課日為未來日，系統預排會從此日起算。若開課日已過，請在下方日曆點選各已上課日期；符合固定星期的開課日會自動加入「已上課」。</p>
-                <p v-if="pastCourseStartAutoAddHint" class="field-note warning-text">{{ pastCourseStartAutoAddHint }}</p>
+                <p v-if="!isManual" class="field-note">若開課日為未來日，系統預排會從此日起算。若開課日已過，請在下方日曆點選各已上課日期；符合固定星期的開課日會自動加入「已上課」。</p>
+                <p v-if="pastCourseStartAutoAddHint && !isManual" class="field-note warning-text">{{ pastCourseStartAutoAddHint }}</p>
                 <p v-if="courseStartDateFarWarning" class="field-note warning-text">{{ courseStartDateFarWarning }}</p>
               </div>
             </div>
@@ -1625,6 +1625,7 @@ const slotDurationByDay = computed(() => {
   return map;
 });
 const hasPerDayDuration = computed(() => {
+  if (isManual.value) return false; // manual is always priced per lesson
   const vals = (form.day_time_slots || []).map((s) => Number(s.duration_hours) || form.duration_hours);
   if (vals.length < 2) return false;
   return new Set(vals.map((v) => v.toFixed(1))).size > 1;
@@ -1903,7 +1904,7 @@ const durationCoverage = computed(() => {
 
 /** 超額時必須明確勾選確認才能送出（D5）。後端會再驗一次，前端只是提早講清楚。 */
 const needsOverageConfirmation = computed(() => Boolean(durationCoverage.value?.requiresOverageConfirmation));
-const overageBlocksSubmit = computed(() => needsOverageConfirmation.value && !form.overage_confirmed);
+const overageBlocksSubmit = computed(() => !isManual.value && needsOverageConfirmation.value && !form.overage_confirmed); // manual sends no plan
 
 /** 單次上課換算成「這門課的」幾堂，用來說明扣堂比例。 */
 const perOccurrenceLessonEquivalents = computed(() => {
@@ -2500,7 +2501,7 @@ async function submit() {
         days_of_week: [],
         day_time_slots: [],
         start_time: normalizeHalfHourTime(form.start_time || '16:00'),
-        duration_minutes: durationMinutes,
+        duration_minutes: durationHoursToMinutes(form.duration_hours), // the visible 上課時長, not a hidden weekday slot,
         rate_unit: 'session',
         ...(!isTutoring.value ? { price_per_session: Math.max(0, Number(form.price_per_session) || 0) } : {}),
         payment_type: 'session',
@@ -2516,6 +2517,7 @@ async function submit() {
       };
       const result = await createUniversalClassSchedule(payload);
       // in-app #382: the calendar has no course card, so it opens 新增下一堂 for this course itself.
+      useToast().success(`課程已建立（共 ${manualTotal} 堂）`);
       emit('success', { ...result, scheduling_policy: 'manual_occurrence' });
     } catch (err) {
       if (err?.isDuplicateCourse) {
