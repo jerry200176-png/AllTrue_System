@@ -298,7 +298,7 @@ for (const width of [375, 1280]) {
     const manager = page.getByTestId('course-manager');
     await expect(manager.getByRole('heading', { level: 2 })).toContainText(target.student_name);
     await manager.getByTestId('course-manager-schedule-cta').click();
-    const booking = page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: '新增月結堂次', exact: true }) });
+    const booking = page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: '排課', exact: true }) });
     await expect(booking).toBeVisible();
     await expect(booking.locator('input[type="date"]')).toHaveAttribute('min', '2026-11-18');
     await booking.locator('input[type="date"]').fill('2026-11-12');

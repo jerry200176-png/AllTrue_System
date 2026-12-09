@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-10-monthly-one-schedule-entry
+    published_at: "2026-12-10"
+    audiences:
+      - director
+    importance: digest
+    title: 月結課程排課只剩一個入口
+    summary: 「排月結」和「新增月結堂次」合成「排課」，功能不變。
+    items:
+      - category: improved
+        text: 月結課程要加一堂課，按「排課」就好。
+    source_refs:
+      - "changelog:2026-12-10:monthly-one-schedule-entry"
