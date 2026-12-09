@@ -13,7 +13,7 @@ async function attempt(code, amount, extra = {}) {
   global.fetch.mockResolvedValueOnce({ ok: false, status: 422, json: async () => ({ code, message: 'synthetic refusal', ...extra }) });
   const w = mount(PaymentEntryModal, { props: { show: false, row: {
     id: 901, student_name: 'Synthetic fixture', subject: 'Synthetic subject',
-    charge: 8000, payable_status: 'invoiced', payable_amount: 8000, payable_outstanding: 8000, payable_invoice_id: 902,
+    charge: 8000, payable_status: 'invoiced', payable_amount: 8000, payable_outstanding: 8000, payable_invoice_id: 902, billing_period: '2026-03',
   } } });
   await w.setProps({ show: true });
   await w.find('input[type="number"]').setValue(amount);
@@ -42,7 +42,9 @@ it('preserves an over-limit receipt and directs reconciliation rather than chang
   expect(w.text()).toContain('不要為了送出而改小實收金額');
   expect(w.text()).toContain('帳單金額有誤');
   expect(w.find('input[type="number"]').element.value).toBe('8800');
-  expect(JSON.parse(global.fetch.mock.calls[0][1].body)).toMatchObject({ amount: 8800, invoice_id: 902 });
+  const body = JSON.parse(global.fetch.mock.calls[0][1].body);
+  expect(body).toMatchObject({ amount: 8800, invoice_id: 902 });
+  expect(body).not.toHaveProperty('billing_period');
   expect(w.emitted('confirmed')).toBeUndefined();
 });
 it('shows an authoritative zero balance without changing the entered receipt', async () => {
@@ -51,8 +53,13 @@ it('shows an authoritative zero balance without changing the entered receipt', a
   expect(w.find('input[type="number"]').element.value).toBe('8800');
 });
 
-it.each([0, 2250])('refreshes the rejected monthly quote to April and NT$ %i without changing the receipt (#666)', async (expected) => {
-  const refusal = { code: 'monthly_amount_stale', billing_period: '2026-04', expected_amount: expected,
+it.each([
+  ['monthly_amount_stale', 0],
+  ['monthly_amount_stale', 2250],
+  ['monthly_period_changed', 4200],
+  ['monthly_period_changed', null],
+])('refreshes the rejected monthly quote (%s, expected %s) without changing the receipt (#666)', async (code, expected) => {
+  const refusal = { code, billing_period: '2026-04', ...(expected === null ? {} : { expected_amount: expected }),
     message: expected === 0 ? '2026 年 4 月沒有應收款。請核對這筆付款的月份。' : '請核對本期費用。' };
   global.fetch.mockResolvedValueOnce({ ok: false, status: 422, json: async () => refusal });
   const w = mount(PaymentEntryModal, { props: { show: false, nextOffer: true, row: {
@@ -71,17 +78,21 @@ it.each([0, 2250])('refreshes the rejected monthly quote to April and NT$ %i wit
 
     await w.setProps({ row: { ...w.props('row'), subject: 'Refreshed same course' } });
     expect(w.get('.pe-info').text()).toContain('2026-04');
-    expect(w.get('.pe-info').text()).toContain(expected.toLocaleString('zh-TW'));
-    expect(w.get('.pe-info').text()).not.toMatch(/2026-03|4,200/);
+    expect(w.get('.pe-info').text()).not.toContain('2026-03');
+    if (expected === null) {
+      expect(w.get('.pe-info').text()).not.toContain('送出時應收');
+    } else {
+      expect(w.get('.pe-info').text()).toContain(`NT$ ${expected.toLocaleString('zh-TW')}`);
+    }
     expect(amount.element.value).toBe('4200');
     expect(w.emitted('conflict')).toEqual([[refusal]]);
     expect(w.emitted('confirmed')).toBeUndefined();
     expect(global.fetch).toHaveBeenCalledTimes(1);
     const body = JSON.parse(global.fetch.mock.calls[0][1].body);
-    expect(body).toMatchObject({ payment_date: '2026-04-04', amount: 4200 });
+    expect(body).toMatchObject({ payment_date: '2026-04-04', amount: 4200, billing_period: '2026-03' });
     expect(body).not.toHaveProperty('invoice_id');
 
-    if (expected === 0) {
+    if (expected === 0 || expected === null) {
       expect(w.get('button[type="submit"]').element.disabled).toBe(true);
       expect(saveNext.element.disabled).toBe(true);
       expect(w.find('[data-testid="pe-amount-ack"]').exists()).toBe(false);
@@ -93,10 +104,12 @@ it.each([0, 2250])('refreshes the rejected monthly quote to April and NT$ %i wit
       expect(saveNext.element.disabled).toBe(false);
       expect(amount.element.value).toBe('4200');
     } else {
-      expect(saveNext.element.disabled).toBe(true);
-      await w.get('form').trigger('submit');
-      expect(global.fetch).toHaveBeenCalledTimes(1);
-      await amount.setValue('2250');
+      if (expected !== 4200) {
+        expect(saveNext.element.disabled).toBe(true);
+        await w.get('form').trigger('submit');
+        expect(global.fetch).toHaveBeenCalledTimes(1);
+        await amount.setValue(String(expected));
+      }
       expect(w.get('[data-testid="pe-amount-mismatch"]').text()).toContain('應收期別從 2026-03 更新為 2026-04');
       await saveNext.trigger('click');
       expect(global.fetch).toHaveBeenCalledTimes(1);
@@ -104,7 +117,7 @@ it.each([0, 2250])('refreshes the rejected monthly quote to April and NT$ %i wit
       global.fetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ report_id: 902, status: 'pending' }) });
       await saveNext.trigger('click');
       await flushPromises();
-      expect(JSON.parse(global.fetch.mock.calls[1][1].body)).toEqual({ ...body, amount: 2250 });
+      expect(JSON.parse(global.fetch.mock.calls[1][1].body)).toEqual({ ...body, amount: expected, billing_period: '2026-04' });
       expect(w.emitted('confirmed')).toEqual([[{ report_id: 902, status: 'pending', save_and_next: true }]]);
     }
   } finally { w.unmount(); }

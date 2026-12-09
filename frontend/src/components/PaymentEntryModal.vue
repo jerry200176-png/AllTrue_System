@@ -12,7 +12,7 @@
         <span class="pe-info-item"><strong>科目</strong>{{ row?.subject }}</span>
         <template v-if="monthlyQuote">
           <span class="pe-info-item"><strong>期別</strong>{{ monthlyQuote.period }}</span>
-          <span class="pe-info-item"><strong>送出時應收</strong>NT$ {{ monthlyQuote.amount.toLocaleString('zh-TW') }}</span>
+          <span v-if="monthlyQuote.amount !== null" class="pe-info-item"><strong>送出時應收</strong>NT$ {{ monthlyQuote.amount.toLocaleString('zh-TW') }}</span>
         </template>
         <template v-else>
           <span v-if="row?.billing_period" class="pe-info-item"><strong>期別</strong>{{ row.billing_period }}<small v-if="periodRange" class="pe-period-range">（{{ periodRange }}）</small></span>
@@ -145,6 +145,7 @@ const PlainShell = (p, { slots, emit }) => (p.open
 PlainShell.props = ['open', 'placement', 'title', 'panelClass'];
 PlainShell.emits = ['close'];
 const LEGACY_ZERO_FEE_HELP = '這門課費用是 0，無須繳費，不需要補登收款，也不需要改成未繳。若這門課其實要收費，請先到課程管理設定費用，再回來補登。';
+const BILLING_MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
 const periodRange = computed(() => (props.row?.billing_period_start && props.row?.billing_period_end ? `${props.row.billing_period_start.replaceAll("-", "/")}–${props.row.billing_period_end.replaceAll("-", "/")}` : ""));
 const legacyBackfill = computed(() => props.mode === 'legacy-backfill');
 const formTitle = computed(() => (legacyBackfill.value ? '補登收款' : '登記收款'));
@@ -181,6 +182,7 @@ const targetInvoiceId = computed(() => props.row?.payable_invoice_id ?? props.ro
 const saveDisabled = computed(() => {
   const quote = monthlyQuote.value;
   if (submitting.value || !quote) return submitting.value;
+  if (quote.amount === null) return true;
   return quote.amount === 0 ? !form.free_gift : Number(form.amount) !== quote.amount;
 });
 watch([() => props.show, () => props.row?.id, targetInvoiceId, () => props.mode, () => form.payment_date], () => {
@@ -317,6 +319,11 @@ async function submit(andNext = false) {
     if (invoiceId) { // the backfill pays the bill shown too (#4367), so the server cannot pick another
       body.invoice_id = invoiceId;
     }
+    const unbilledRecord = !invoiceId && !legacyBackfill.value && !form.free_gift && row.payable_status === 'unbilled';
+    const shownPeriod = monthlyQuote.value?.period ?? row.billing_period;
+    if (unbilledRecord && BILLING_MONTH.test(shownPeriod)) {
+      body.billing_period = shownPeriod;
+    }
     if (form.payment_method === 'transfer' && form.account_last5) {
       body.account_last5 = form.account_last5;
     }
@@ -328,12 +335,13 @@ async function submit(andNext = false) {
       ? await backfillLegacyPayment({ ...body, idempotency_key: idempotencyKey.value })
       : await recordPayment(body);
     if (!res.ok) {
-      if (res.code === 'monthly_amount_stale' && !legacyBackfill.value && !invoiceId && row.payable_status === 'unbilled') {
+      if (unbilledRecord && ['monthly_amount_stale', 'monthly_period_changed'].includes(res.code)) {
         // The rejection is a quote for this attempt, which may have used a different payment date.
-        if (props.show && props.row?.id === row.id && !targetInvoiceId.value && form.payment_date === body.payment_date) {
+        if (props.show && props.row?.id === row.id && !targetInvoiceId.value && !legacyBackfill.value && form.payment_date === body.payment_date) {
           const { billing_period: period, expected_amount: expected } = res.data ?? {};
-          if (/^\d{4}-(0[1-9]|1[0-2])$/.test(period) && Number.isInteger(expected) && expected >= 0) {
-            monthlyQuote.value = { period, amount: expected, previousPeriod: row.billing_period };
+          if (BILLING_MONTH.test(period)) {
+            const amount = Number.isInteger(expected) && expected >= 0 ? expected : null;
+            monthlyQuote.value = { period, amount, previousPeriod: body.billing_period };
             amountAcknowledged.value = false;
           }
           submitError.value = res.message || '登錄失敗';
