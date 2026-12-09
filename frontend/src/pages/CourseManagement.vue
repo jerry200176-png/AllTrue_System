@@ -212,7 +212,7 @@
               <StatusBadge v-if="groupHasPausedCourse(group)" tone="warning" class="student-group-paused-badge">含暫停課程</StatusBadge>
             </template>
             <template #meta>
-              <span class="tw:whitespace-nowrap">{{ activeCourses(group).length }} 筆進行中</span>
+              <span class="tw:whitespace-nowrap">{{ activeCourses(group).filter(isActiveCourse).length }} 筆進行中</span>
               <span v-if="historyCourses(group).length" class="student-group-history-count tw:whitespace-nowrap"><span aria-hidden="true">・</span>{{ historyCourses(group).length }} 筆歷史</span>
             </template>
             <template #actions>
@@ -657,6 +657,7 @@
                         <button class="action-dropdown-item" role="menuitem" @click="duplicateCourseForTeacher(hc); closeActionMenu()"><span class="material-symbols-outlined action-icon" aria-hidden="true">content_copy</span> {{ DUAL_TEACHER_COPY_LABEL }}</button>
                         <p class="action-section-label">狀態管理</p>
                         <button v-if="hc.status === 'inactive' && hc.closed_reason !== 'waived'" class="action-dropdown-item action-dropdown-resume" role="menuitem" @click="requestCoursePause(hc); closeActionMenu()"><span class="material-symbols-outlined action-icon" aria-hidden="true">play_circle</span> 恢復課程</button>
+                        <button v-if="effectiveClosedReason(hc) === 'contract_amended'" class="action-dropdown-item" role="menuitem" @click="runRowAction(hc, 'contract-revert'); closeActionMenu()"><span class="material-symbols-outlined action-icon" aria-hidden="true">undo</span> 撤銷調整</button>
                         <hr class="action-dropdown-divider" />
                         <p class="action-section-label action-section-label--danger">危險操作</p>
                         <button v-if="effectiveClosedReason(hc) !== 'waived'" class="action-dropdown-item action-dropdown-danger" role="menuitem" @click="confirmDeleteTarget = hc; closeActionMenu()"><span class="material-symbols-outlined action-icon" aria-hidden="true">delete</span> 刪除課程</button>
@@ -1434,7 +1435,7 @@
     <Dialog :open="!!pauseConfirmTarget" @update:open="(v) => { if (!v && !pauseConfirmSubmitting) pauseConfirmTarget = null; }">
       <DialogContent :show-close-button="false" class="tw:sm:max-w-sm" data-testid="pause-confirm-dialog" @escape-key-down="ignoreComposingEscape" @interact-outside="(e) => pauseConfirmSubmitting && e.preventDefault()" @open-auto-focus="(e) => { e.preventDefault(); pauseCancelBtn?.$el?.focus(); }">
         <DialogHeader class="tw:text-left">
-          <DialogTitle id="pause-confirm-title" class="tw:text-tpl-list tw:font-bold tw:text-balance">{{ pauseConfirmIsResume ? '恢復課程？' : '暫停課程？' }}</DialogTitle>
+          <DialogTitle class="tw:text-tpl-list tw:font-bold tw:text-balance">{{ pauseConfirmIsResume ? '恢復課程？' : '暫停課程？' }}</DialogTitle>
           <DialogDescription class="tw:sr-only">確認後會立即更新課程狀態</DialogDescription>
         </DialogHeader>
   <template v-if="pauseConfirmTarget">

@@ -260,7 +260,7 @@
                       <span class="tw:text-tpl-caption tw:text-tpl-secondary">快速定位合約，逐筆核對日期</span>
                     </div>
                     <StatStrip class="tw:mt-3 tw:rounded-none tw:border-x-0 tw:shadow-none" aria-label="課程摘要">
-                      <StatItem label="進行中" :value="getActiveStudentCourses(student.id).length" data-testid="course-overview-metric" data-metric="active" />
+                      <StatItem label="進行中" :value="getActiveStudentCourses(student.id).filter(isActiveCourse).length" data-testid="course-overview-metric" data-metric="active" />
                       <StatItem label="需要處理" :value="getStudentCourseAttentionCount(student.id)" :tone="getStudentCourseAttentionCount(student.id) > 0 ? 'warning' : 'neutral'" data-testid="course-overview-metric" data-metric="attention" />
                       <StatItem label="歷史" :value="getStudentHistoryCourseCount(student.id)" class="tw:max-lg:col-span-2" data-testid="course-overview-metric" data-metric="history" />
                     </StatStrip>
@@ -275,7 +275,7 @@
                         已使用超出方案 {{ poolOverusedSessions(pool) }} 堂。請核對點名與扣堂紀錄；確實超上請安排續約。
                       </p>
                     </section>
-                    <div class="student-course-picker tw:mt-3 tw:divide-y tw:divide-border tw:border-y tw:border-border" role="list" aria-label="進行中的課程">
+                    <div class="student-course-picker tw:mt-3 tw:divide-y tw:divide-border tw:border-y tw:border-border" role="list" aria-label="目前課程">
                       <div
                         v-for="course in getActiveStudentCourses(student.id)"
                         :key="`picker-${course.id}`"
@@ -1080,7 +1080,7 @@ import { slotSaveErrorMessage } from '../lib/scheduleDisplay.js';
 import { addMinutesToTime } from '../lib/learningRecordDate.js';
 import { isCourseSettled, isPaymentNoticeStatus } from '../lib/paymentStatus.js';
 import {
-  closedReason as effectiveClosedReason, courseHistoryReason, courseProgress, isLowRemaining, isMonthlyPaymentType, isPackageMember, isSessionPaymentLow,
+  closedReason as effectiveClosedReason, courseHistoryReason, courseProgress, isActiveCourse, isLowRemaining, isMonthlyPaymentType, isPackageMember, isSessionPaymentLow,
   modalRemainingSessions, ownRemainingSessions, poolTotalSessions, REPORT_STATUS_LABELS, ENDED_PENDING_LABEL, ENDED_REVIEW_LABEL, reviewReasonText, WAIVED_LABEL, coursePaymentBadge, coursePaymentStatusTone, shortPaymentLabel, closedPaymentState,
 } from '../lib/courseMoneyState.js';
 import { closeCourseNoRenew as runCloseCourseNoRenew } from '../lib/closeCourseNoRenew.js';

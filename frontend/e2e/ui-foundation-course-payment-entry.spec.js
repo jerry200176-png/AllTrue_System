@@ -101,9 +101,20 @@ for (const [width, height] of [[390, 844], [402, 874]]) {
 }
 
 test('617 paginates by student and keeps the student’s matching courses together', async ({ page }) => {
-  await installCourseLinkMocks(page);
+  const { writes } = await installCourseLinkMocks(page);
   const firstPage = Array.from({ length: 50 }, (_, i) => course(8000 + i, 9000 + i, `測試學生${i}`, 'unpaid'));
   firstPage.push({ ...firstPage[0], id: 7000, subject: '英文' });
+  const amended = { ...firstPage[0], status: 'inactive', is_active_course: false,
+    closed_reason: 'contract_amended', UsedSessions: 8, RemainingSessions: 0 };
+  firstPage.push({ ...amended, id: 7001, subject: '國文', payment_status: 'paid', history_reason: 'contract_amended' });
+  firstPage.push({ ...amended, id: 7002, subject: '自然' });
+  const revertPreviews = [];
+  await page.route('**/api/v1/student-classes/7001/contract-amendment/revert/preview', route => {
+    revertPreviews.push(route.request().method());
+    return route.fulfill({ json: { current_session_count: 8, restored_session_count: 10,
+      current_remaining_sessions: 0, restored_remaining_sessions: 2, restorable_sessions_count: 2,
+      restorable_schedules_count: 0, unscheduled_remaining_sessions: 0, financial_mutation: 'none' } });
+  });
   const seen = [];
   await page.route('**/api/v1/student-classes?**', route => {
     const params = new URL(route.request().url()).searchParams;
@@ -115,6 +126,30 @@ test('617 paginates by student and keeps the student’s matching courses togeth
   await page.goto('/app-pilot-mount.html?app_page=course-mgmt&branch_id=1');
   const group = page.locator('.student-group-card').filter({ has: page.getByText('測試學生0', { exact: true }) });
   await expect(group).toContainText('2 筆進行中');
+  await expect(group.locator('[data-contract-id="7002"]')).toBeVisible();
+  await group.getByRole('button', { name: /歷史課程 1 筆/ }).click();
+  const historyCourse = group.locator('.history-course-card[data-contract-id="7001"]');
+  await historyCourse.getByRole('button', { name: /更多/ }).click();
+  await historyCourse.getByRole('menuitem', { name: '撤銷調整' }).click();
+  const revert = page.getByRole('dialog', { name: '撤銷調整' });
+  await expect(revert.getByRole('status')).toContainText('剩餘堂數 0 → 2');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+  const confirmRevert = revert.getByRole('button', { name: '確認撤銷調整' });
+  await expect(confirmRevert).toBeDisabled();
+  await revert.getByLabel('撤銷原因（必填）').fill('測試取消');
+  await expect(confirmRevert).toBeEnabled();
+  await revert.getByRole('button', { name: '取消', exact: true }).click();
+  await expect(revert).toBeHidden();
+  expect(revertPreviews).toEqual(['POST']);
+  await historyCourse.getByRole('button', { name: /更多/ }).click();
+  await historyCourse.getByRole('menuitem', { name: '恢復課程' }).click();
+  const restore = page.getByRole('dialog', { name: '恢復課程？' });
+  await expect(restore).toBeVisible();
+  await expect(restore.getByRole('button', { name: '恢復課程', exact: true })).toBeEnabled();
+  await restore.getByRole('button', { name: '取消', exact: true }).click();
+  await expect(restore).toBeHidden();
+  await expect(historyCourse).toBeVisible();
+  expect(writes).toEqual([]);
   await expect(page.locator('.pagination-info')).toContainText('第 1–50 位學生，共 51 位學生');
   await page.getByRole('button', { name: /下一頁/ }).click();
   await expect(page.locator('.student-group-card')).toHaveCount(1);
@@ -480,6 +515,7 @@ function course(id, studentId, studentName, paymentStatus, legacyFlagOnly = fals
     paid_amount: paymentStatus === 'paid' && !legacyFlagOnly ? 4000 : 0, has_valid_payment: paymentStatus === 'paid' && !legacyFlagOnly,
     latest_payment_report_id: paymentStatus === 'pending_report' ? 7401 : null,
     days_of_week: [2], start_time: '17:00', end_time: '18:00', status: 'active', branch_id: 1,
+    history_reason: null, is_active_course: true,
   };
 }
 

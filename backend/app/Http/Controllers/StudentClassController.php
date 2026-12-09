@@ -627,15 +627,15 @@ class StudentClassController extends Controller
             // not undo that projection. Keep its ID/summary for explicit review,
             // never silently confirm/reject it from this read-only endpoint.
             $effectivePaid = $class->isEffectivelyPaid($pkg);
-            $resolved = $courseStatuses[(int) $class->ID]['status'] ?? 'review_required';
+            $courseSettlement = $courseStatuses[(int) $class->ID] ?? null;
+            $resolved = $courseSettlement['status'] ?? 'review_required';
             if (in_array($role, ['director', 'super_admin'], true)) {
                 // Read projection of the existing batch verdict, never Charge-Pay.
                 // Keep review/unbilled distinct so consumers cannot invent AR.
-                $verdict = $courseStatuses[(int) $class->ID] ?? [];
                 $class->setAttribute('billing_verdict', [
-                    'status' => $verdict['status'] ?? 'review_required',
-                    'source' => $verdict['source'] ?? null,
-                    'outstanding' => $verdict['outstanding'] ?? null,
+                    'status' => $resolved,
+                    'source' => $courseSettlement['source'] ?? null,
+                    'outstanding' => $courseSettlement['outstanding'] ?? null,
                     'ar_candidate' => isset($arCandidates[(int) $class->ID]),
                 ]);
             }
@@ -715,7 +715,11 @@ class StudentClassController extends Controller
             $class->setAttribute('status', empty($class->Stop) ? 'active' : 'inactive');
             $class->closed_reason = $class->closed_reason ?? null;
             // in-app #427: the one 進行中／歷史 verdict; 學生管理, 課程管理 and the duplicate prompt all read it.
-            $historyReason = StudentClassActivity::historyReason($class, (int) ($class->RemainingSessions ?? 0), $resolved, $hasPartialLedger);
+            $amendmentReviewClear = $class->getAttribute('usage_balance_status') === 'ok'
+                && $pendingReportId === null && !($resolved === 'free' && $invoicePaidAmount > 0);
+            $historyReason = StudentClassActivity::historyReason(
+                $class, (int) ($class->RemainingSessions ?? 0), $courseSettlement, $hasPartialLedger, $amendmentReviewClear,
+            );
             $class->setAttribute('history_reason', $historyReason);
             $class->setAttribute('is_active_course', StudentClassActivity::isActive($class, $historyReason));
             $class->trial_converted_to_id = $class->trial_converted_to_id
