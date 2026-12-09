@@ -175,7 +175,7 @@ const COURSE_MGMT_HISTORY = {
       expect(tone(202, '歷史')?.tone, 'a waived course is success').toBe('success');
       expect(tone(202, '方案')?.tone, 'the package badge is neutral').toBe('neutral');
       expect(tone(203, '已轉正式')?.tone, 'a converted trial is success').toBe('success');
-      expect(tone(204, '未收')?.tone, 'ended with money owed (未收) is danger, like 未繳 on an active row').toBe('danger');
+      expect(tone(204, '未繳')?.tone, 'ended with money owed (未繳) is danger, like 未繳 on an active row').toBe('danger');
       expect(tone(200, '已完課')?.tone, 'a completed course is neutral').toBe('neutral');
       expect(tone(200, '已完課')?.green, 'neutral is not green').toBe(false);
       expect(byId[201].button?.red, 'the 堂數待對帳 button is red').toBe(true);
