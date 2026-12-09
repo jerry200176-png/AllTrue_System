@@ -73,39 +73,19 @@ describe('帳單 rows open the clicked contract', () => {
     }
   });
 
-  it('確認入帳 on a row opens the quick view of that contract (not the student drawer)', async () => {
+  it('確認入帳 on a row and 退回 in its menu both open the student ledger on that contract (#6124: no quick view)', async () => {
     const w = await pageWith(PENDING, LEDGER);
+    const ledger = () => w.findComponent({ name: 'AccountingLedgerModal' });
     await w.get('[data-testid="bill-action-c12"]').trigger('click');
     await flushPromises();
-    expect(w.findComponent({ name: 'BillQuickView' }).props('open')).toBe(true);
-    expect(w.findComponent({ name: 'AccountingLedgerModal' }).props('show')).toBe(false);
-    expect(w.find('[data-testid="qv-report"]').exists()).toBe(true);
-    w.unmount();
-  });
-
-  it('退回 in the row menu opens the quick view reject flow, and a confirm reloads the list with a receipt toast', async () => {
-    const w = await pageWith(PENDING, LEDGER);
-    const menu = w.get('[data-testid="bill-row-c12"]').findComponent({ name: 'ActionMenu' });
-    menu.vm.$emit('select', 'reject');
+    expect(ledger().props('show')).toBe(true);
+    expect(ledger().props('studentClassId')).toBe(12);
+    ledger().vm.$emit('close');
     await flushPromises();
-    expect(w.findComponent({ name: 'BillQuickView' }).props('rejectWanted')).toBe(true);
-    expect(w.find('[data-testid="qv-reject-reason"]').exists()).toBe(true);
-    expect(w.findComponent({ name: 'AccountingLedgerModal' }).props('show')).toBe(false);
-    w.unmount();
-  });
-
-  it('after 確認入帳 the quick view closes, the list reloads and the toast offers the receipt', async () => {
-    const w = await pageWith(PENDING, LEDGER);
-    await w.get('[data-testid="bill-action-c12"]').trigger('click');
+    w.get('[data-testid="bill-row-c12"]').findComponent({ name: 'ActionMenu' }).vm.$emit('select', 'reject');
     await flushPromises();
-    const alertCalls = () => global.fetch.mock.calls.filter(([u]) => String(u).includes('/api/v1/alerts/tuition')).length;
-    const before = alertCalls();
-    w.findComponent({ name: 'BillQuickView' }).vm.$emit('done', { action: 'confirm', reportId: 90 });
-    await flushPromises();
-    expect(w.findComponent({ name: 'BillQuickView' }).props('open')).toBe(false);
-    expect(alertCalls()).toBe(before + 1);
-    const t = toastState.toasts.at(-1);
-    expect([t.title, t.action.label]).toEqual(['已確認入帳', '看收據']);
+    expect(ledger().props('show')).toBe(true);
+    expect(ledger().props('studentClassId')).toBe(12);
     w.unmount();
   });
 
@@ -130,10 +110,9 @@ describe('帳單 rows open the clicked contract', () => {
     w.unmount();
   });
 
-  it('核對 on a 需核對 row opens the student drawer on that contract, not the quick view', async () => {
+  it('核對 on a 需核對 row opens the student drawer on that contract', async () => {
     const w = await pageWith([row({ id: 13, subject: '自然', payment_status: 'amount_review', amount_pending_confirmation: true, pending_confirmation_amount: 500 })]);
     await w.get('[data-testid="bill-action-c13"]').trigger('click');
-    expect(w.findComponent({ name: 'BillQuickView' }).props('open')).toBe(false);
     expect(w.findComponent({ name: 'AccountingLedgerModal' }).props('studentClassId')).toBe(13);
     expect(w.findComponent({ name: 'AccountingLedgerModal' }).props('sheetEntry')).toBe(false);
     w.unmount();

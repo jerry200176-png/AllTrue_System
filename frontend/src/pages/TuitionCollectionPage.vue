@@ -67,7 +67,7 @@
         :reload="reloadForGuide"
         @close="billingGuideOpen = false"
         @ledger="openBillLedger"
-        @reject="(b) => openQuick(b, true)"
+        @reject="(b) => openBillLedger(b, null)"
         @renew="(b) => onBillAction(b, 'renew')"
         @settle="(b) => onLedgerRowAction({ kind: 'settle', courseId: b.class_id })"
         @waive="(b) => onLedgerRowAction({ kind: 'waive', courseId: b.class_id })"
@@ -615,17 +615,6 @@
       @report-package-close="openPackageCloseReport"
     />
 
-    <BillQuickView
-      :open="Boolean(quickBill)"
-      :bill="quickBill"
-      :branch-id="branchId"
-      :menu-groups="quickMenuGroups"
-      :reject-wanted="quickReject"
-      @close="closeQuick"
-      @menu="onQuickMenu"
-      @record="onQuickRecord"
-      @done="onQuickDone"
-    />
     <PaymentSlipModal :show="slipOpen" :student-class-id="slipClassId" :invoice-id="slipInvoiceId" :return-focus-to="pageEl" @close="slipOpen = false" />
     <RefundDialog v-if="refundCourseId" :open="Boolean(refundCourseId)" :course-id="refundCourseId" @close="refundCourseId = null" @done="onRefundDone" />
 
@@ -796,7 +785,6 @@ import ReceiptModal from '../components/ReceiptModal.vue';
 import AccountingLedgerModal from '../components/AccountingLedgerModal.vue';
 import BillList from '../components/tuition/BillList.vue';
 import MonthlyRosterPanel from '../components/tuition/MonthlyRosterPanel.vue';
-import BillQuickView from '../components/tuition/BillQuickView.vue';
 import BillingGuide from '../components/tuition/BillingGuide.vue';
 import { guideQueue } from '../lib/billingGuide.js';
 import { billMenuGroups, billRows } from '../lib/billRows.js';
@@ -1149,24 +1137,8 @@ async function reloadForGuide() { await loadAlerts({ quiet: true }); return !err
 watch(() => props.branchId, () => { billingGuideOpen.value = false; }); // another campus = another queue
 const guideBills = computed(() => billRows(rows.value));
 const guideTodoCount = computed(() => guideQueue(guideBills.value).length);
-// Billing v3 step 2: the quick view of THAT contract's bill (row click, 確認入帳 / 核對 primaries, row ⋯ 退回).
-const quickBill = ref(null);
-const quickReject = ref(false);
-const quickMenuGroups = computed(() => (quickBill.value
-  ? billMenuGroups(quickBill.value, { rowActions: ledgerRowActions.value, canDocs: canVoid.value })
-    .map((g) => ({ ...g, items: g.items.filter((i) => i.id !== 'reject') })) : []));
-function openQuick(b, reject = false) { quickReject.value = reject; quickBill.value = b; }
-function closeQuick() { quickBill.value = null; quickReject.value = false; }
-// A package row has no contract to read a ledger for: it keeps opening the student drawer.
-function onBillQuick(b) { if (b.class_id == null) openBillLedger(b, null); else openQuick(b); }
-function onQuickMenu(id) { const b = quickBill.value; closeQuick(); if (b) onBillMenu(b, id); }
-function onQuickRecord() { const b = quickBill.value; closeQuick(); if (b) openBillSheet(b); }
-function onQuickDone({ action, reportId }) {
-  closeQuick();
-  loadAlerts();
-  if (action === 'confirm') _toast.success('已確認入帳', { action: { label: '看收據', onClick: () => openReceiptByReport(reportId) } });
-  else showToast('已退回這筆回報');
-}
+// #6124: a row opens the student's full ledger; the old in-between quick view is gone.
+function onBillQuick(b) { openBillLedger(b, null); }
 // Billing v3 step 3: 登記收款 opens the right-side payment sheet for THAT row's contract. The owing rows in list order are
 // remembered when it opens, so 儲存並看下一筆未繳 follows the list as the director sees it (current filter and sort).
 let recordQueue = [];
@@ -1233,7 +1205,7 @@ function onRefundDone() {
 }
 function onBillMenu(b, id) {
   if (id === 'student') openBillLedger(b, null);
-  else if (id === 'reject') { if (b.class_id == null) openBillLedger(b, null); else openQuick(b, true); }
+  else if (id === 'reject') openBillLedger(b, null);
   else if (id === 'sessions') openSessionDetail(b.src);
   else if (id === 'report-bill') openBillReport(b);
   else if (id === 'slip') openBillSlip(b);
