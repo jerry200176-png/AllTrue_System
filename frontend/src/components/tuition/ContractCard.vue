@@ -29,7 +29,7 @@
       >回報給總部</AtButton>
     </div>
     <p v-for="w in (open ? [] : warnings)" :key="w.testid" class="contract__warn" :data-testid="w.testid">{{ w.text }}</p>
-    <p v-if="actionError" class="contract__error">{{ actionError }}</p>
+    <p v-if="actionError" class="contract__error" role="alert">{{ actionError }}</p>
     <!-- Dialog owner stays mounted while collapsed so the ••• items can open it. -->
     <LegacyPaidFlagActions v-show="open" v-if="legacyResolvable" ref="legacyRef" hide-buttons :course-id="Number(course.id)" :has-confirmed-report="hasConfirmedReport" :shared-package="Boolean(course.package_id) || course.in_package === true" @backfill="emit('legacy-backfill', course)" @resolved="emit('changed')" />
 

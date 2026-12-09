@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-12-09-billing-report-error-announcement
+    published_at: "2026-12-09"
+    audiences:
+      - director
+      - teacher
+    importance: digest
+    title: 螢幕閱讀器可提示收款錯誤
+    summary: 確認入帳或退回繳費回報失敗時，學生帳務會提示原因。
+    items:
+      - category: fixed
+        text: 使用螢幕閱讀器時，可以收到學生帳務的確認入帳和退回錯誤提示。
+    source_refs:
+      - "issue:#6124"
