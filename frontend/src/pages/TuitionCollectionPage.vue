@@ -62,7 +62,7 @@
         v-if="billingGuideOpen"
         :bills="guideBills"
         :branch-id="branchId"
-        :can-docs="canWaive"
+        :can-docs="canVoid"
         :row-actions="ledgerRowActions"
         :reload="reloadForGuide"
         @close="billingGuideOpen = false"
@@ -83,7 +83,7 @@
         :preset-filter="listFilter"
         :batch-modes="billBatchModes"
         :row-actions="ledgerRowActions"
-        :can-docs="canWaive"
+        :can-docs="canVoid"
         :export-disabled="csvExporting"
         @batch="onBillBatch"
         @export="exportBills"
@@ -619,7 +619,7 @@
       :next-offer="ledgerSheetEntry"
       @save-next="onSaveNext"
       :row-actions="ledgerRowActions"
-      :can-report-package-close="canWaive"
+      :can-report-package-close="canVoid"
       :branch-id="branchId"
       :can-step="ledgerNavStudentId != null"
       :student-wide="ledgerNavStudentId != null && (ledgerInitialAction !== 'documents' || ledgerStudentClassId == null)"
@@ -862,11 +862,11 @@ const error = ref('');
 
 const ACCOUNTING_TABS = [
   // 月對帳表 (Founder 2026-11-17) goes first; 帳單與收款 stays the default until the e2e suites move with it.
-  { key: 'roster', label: '月對帳表', icon: 'table_view' },
-  { key: 'students', label: '帳單與收款', icon: 'receipt' },
-  { key: 'monthly', label: '月結', icon: 'event_repeat' },
+  { key: 'roster', label: '月對帳表' },
+  { key: 'students', label: '帳單與收款' },
+  { key: 'monthly', label: '月結' },
   // In-app #439: pass-through fees have their own ledger, so they get their own tab, not a tuition list filter.
-  { key: 'fees', label: '代收代付', icon: 'menu_book', directorOnly: true },
+  { key: 'fees', label: '代收代付', directorOnly: true },
 ];
 const REMINDER_VIEWS = [
   { key: 'settled', label: '已結清課程' },
@@ -1166,7 +1166,7 @@ const guideTodoCount = computed(() => guideQueue(guideBills.value).length);
 const quickBill = ref(null);
 const quickReject = ref(false);
 const quickMenuGroups = computed(() => (quickBill.value
-  ? billMenuGroups(quickBill.value, { rowActions: ledgerRowActions.value, canDocs: canWaive.value })
+  ? billMenuGroups(quickBill.value, { rowActions: ledgerRowActions.value, canDocs: canVoid.value })
     .map((g) => ({ ...g, items: g.items.filter((i) => i.id !== 'reject') })) : []));
 function openQuick(b, reject = false) { quickReject.value = reject; quickBill.value = b; }
 function closeQuick() { quickBill.value = null; quickReject.value = false; }
@@ -1202,7 +1202,7 @@ function onSaveNext() {
 }
 function onBillAction(b, action) {
   if (action === 'renew') {
-    if (!canWaive.value) return;
+    if (!canVoid.value) return;
     const target = buildStudentsCommercialNav({ id: b.class_id, student_id: b.student_id }, { intent: 'purchase' });
     if (target.studentId && target.courseId) emit('navigate', target);
   } else if (action === 'confirm') onBillQuick(b);
@@ -1230,7 +1230,7 @@ async function issuePackageMonthBill(b) {
   }
 }
 function openBillSlip(b) {
-  if (!slipAvailability({ ...b.src, id: b.class_id }, canWaive.value).ok) return;
+  if (!slipAvailability({ ...b.src, id: b.class_id }, canVoid.value).ok) return;
   slipInvoiceId.value = b.src.payable_invoice_id ? Number(b.src.payable_invoice_id) : null;
   slipClassId.value = slipInvoiceId.value ? null : b.class_id;
   slipOpen.value = true;
@@ -1271,7 +1271,7 @@ function openPackageCloseReport(course) {
 }
 
 function openCourseReport({ branchId, studentId, courseId, packageId, description }) {
-  if (!canWaive.value) return;
+  if (!canVoid.value) return;
   const courseLink = buildCourseFocusUrl(window.location.href, { branchId, studentId, courseId });
   if (!courseLink) return;
   const id = Number(packageId);
@@ -1396,13 +1396,6 @@ function statusLabel(r) {
   if (legacyPaidOnly(r)) return LEGACY_FLAG_UNVERIFIED_LABEL;
   if (ps && STATUS_CONFIG[ps]) return STATUS_CONFIG[ps].label;
   return r.paid ? TUITION_STATUS_CONFIG.paid.label : TUITION_STATUS_CONFIG.unpaid.label;
-}
-
-function statusClass(r) {
-  const ps = r.payment_status;
-  if (legacyPaidOnly(r)) return 'st-pending';
-  if (ps && STATUS_CONFIG[ps]) return STATUS_CONFIG[ps].cls;
-  return r.paid ? 'st-paid' : 'st-unpaid';
 }
 
 function formatCurrency(v) {
@@ -1804,7 +1797,6 @@ function showToast(msg, type = 'success') {
 }
 
 // ═══ Waive (確認不收) Dialog — director only ═══
-const canWaive = computed(() => isDirectorRole(getAuthRole()));
 const waiveDialogOpen = ref(false);
 const waiveTarget = ref(null);
 const waiveReason = ref('');
@@ -1884,7 +1876,7 @@ const ledgerModal = ref(null);
 const ledgerRowActions = computed(() => Object.fromEntries(rows.value.filter((r) => r?.id != null).map((r) => {
   const paidGroup = ['paid', 'renew_needed', 'monthly_due_soon'].includes(r.payment_status);
   return [Number(r.id), {
-    waive: canWaive.value && r.payment_status === 'pending_reconciliation' && Boolean(r.closed_reason),
+    waive: canVoid.value && r.payment_status === 'pending_reconciliation' && Boolean(r.closed_reason),
     // Issue 5721: the waive endpoint's own refusal (server WaiveGate); shown as a disabled item with this reason.
     waiveBlock: r.waive_block || '',
     void: canVoid.value && paidGroup && hasVoidableReceipt(r),
