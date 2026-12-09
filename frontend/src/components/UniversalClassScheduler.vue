@@ -403,7 +403,7 @@
                 <select v-model="form.subject">
                   <option v-for="s in subjectOptions" :key="s.value" :value="s.value">{{ s.label }}</option>
                 </select>
-                <p class="field-note">新增星期／新增時段時的預設科目；下方各時段可改為不同科目（會建立多筆學生課程）。</p>
+                <p v-if="!isManual" class="field-note">新增星期／新增時段時的預設科目；下方各時段可改為不同科目（會建立多筆學生課程）。</p>
               </div>
 
               <div v-if="scopeWarning" class="scope-warning-banner" style="grid-column: 1 / -1;">
@@ -448,9 +448,9 @@
 
               <div class="form-group">
                 <label>排課方式 *</label>
-                <select v-model="form.scheduling_policy" :disabled="packageMode">
+                <select v-model="form.scheduling_policy">
                   <option value="auto_recurrence">自動固定排課</option>
-                  <option value="manual_occurrence" :disabled="packageMode">逐堂手動排課</option>
+                  <option value="manual_occurrence">逐堂手動排課</option>
                 </select>
                 <p v-if="form.scheduling_policy === 'manual_occurrence'" class="field-note">
                   建立課程時不預先產生堂次，之後每次只新增下一堂；v1 不支援共用方案。
@@ -534,22 +534,23 @@
               <div class="form-group">
                 <label>開課日 *</label>
                 <input v-model="form.course_start_date" type="date" />
-                <p class="field-note">若開課日為未來日，系統預排會從此日起算。若開課日已過，請在下方日曆點選各已上課日期；符合固定星期的開課日會自動加入「已上課」。</p>
-                <p v-if="pastCourseStartAutoAddHint" class="field-note warning-text">{{ pastCourseStartAutoAddHint }}</p>
+                <p v-if="!isManual" class="field-note">若開課日為未來日，系統預排會從此日起算。若開課日已過，請在下方日曆點選各已上課日期；符合固定星期的開課日會自動加入「已上課」。</p>
+                <p v-if="pastCourseStartAutoAddHint && !isManual" class="field-note warning-text">{{ pastCourseStartAutoAddHint }}</p>
                 <p v-if="courseStartDateFarWarning" class="field-note warning-text">{{ courseStartDateFarWarning }}</p>
               </div>
             </div>
           </article>
 
           <article class="scheduler-card">
-            <h4>固定上課星期</h4>
+            <h4>{{ isManual ? '上課時長' : '固定上課星期' }}</h4>
             <div class="scheduler-grid">
               <div class="form-group">
                 <label>預設上課時長（小時） *</label>
                 <input v-model.number="form.duration_hours" type="number" min="0.5" step="0.5" inputmode="decimal" />
-                <p class="field-note">新增星期時的預設時長，可在下方逐日調整。</p>
+                <p v-if="!isManual" class="field-note">新增星期時的預設時長，可在下方逐日調整。</p>
               </div>
             </div>
+            <template v-if="!isManual">
             <div class="weekday-row">
               <label
                 v-for="day in weekdayOptions"
@@ -647,6 +648,7 @@
                 </div>
               </template>
             </div>
+            </template>
           </article>
 
           <article class="scheduler-card">
@@ -675,7 +677,7 @@
           </article>
         </section>
 
-        <section class="panel-stack">
+        <section v-if="!isManual" class="panel-stack">
           <article class="scheduler-card calendar-card">
             <div class="calendar-header">
               <button class="ghost small" type="button" @click="shiftMonth(-1)">上個月</button>
@@ -896,6 +898,7 @@
 </template>
 
 <script setup>
+import { useToast } from '../composables/useToast';
 import { computed, onMounted, reactive, ref, watch } from 'vue';
 import AtNumberStepper from './design-system/AtNumberStepper.vue';
 import { createUniversalClassSchedule } from '../lib/universalSchedulerApi';
@@ -1622,6 +1625,7 @@ const slotDurationByDay = computed(() => {
   return map;
 });
 const hasPerDayDuration = computed(() => {
+  if (isManual.value) return false; // manual is always priced per lesson
   const vals = (form.day_time_slots || []).map((s) => Number(s.duration_hours) || form.duration_hours);
   if (vals.length < 2) return false;
   return new Set(vals.map((v) => v.toFixed(1))).size > 1;
@@ -1630,6 +1634,8 @@ const plannedCountLabel = computed(() => (
   form.payment_type === 'monthly' ? '本月預排堂數' : '購買總堂數'
 ));
 const isTutoring = computed(() => form.class_type === 'tutoring');
+// #6126: 逐堂手動排課 sends no weekdays, slots or plan, so those controls are not shown.
+const isManual = computed(() => form.scheduling_policy === 'manual_occurrence');
 /** 排課次數的說法。actual_duration 時「次數」與「購買堂數」是兩個不同的數字。 */
 const occurrenceCountLabel = computed(() => (
   isActualDuration.value ? '預計排課次數' : plannedCountLabel.value
@@ -1898,7 +1904,7 @@ const durationCoverage = computed(() => {
 
 /** 超額時必須明確勾選確認才能送出（D5）。後端會再驗一次，前端只是提早講清楚。 */
 const needsOverageConfirmation = computed(() => Boolean(durationCoverage.value?.requiresOverageConfirmation));
-const overageBlocksSubmit = computed(() => needsOverageConfirmation.value && !form.overage_confirmed);
+const overageBlocksSubmit = computed(() => !isManual.value && needsOverageConfirmation.value && !form.overage_confirmed); // manual sends no plan
 
 /** 單次上課換算成「這門課的」幾堂，用來說明扣堂比例。 */
 const perOccurrenceLessonEquivalents = computed(() => {
@@ -2495,7 +2501,7 @@ async function submit() {
         days_of_week: [],
         day_time_slots: [],
         start_time: normalizeHalfHourTime(form.start_time || '16:00'),
-        duration_minutes: durationMinutes,
+        duration_minutes: durationHoursToMinutes(form.duration_hours), // the visible 上課時長, not a hidden weekday slot,
         rate_unit: 'session',
         ...(!isTutoring.value ? { price_per_session: Math.max(0, Number(form.price_per_session) || 0) } : {}),
         payment_type: 'session',
@@ -2510,8 +2516,8 @@ async function submit() {
         mode: props.mode,
       };
       const result = await createUniversalClassSchedule(payload);
-      alert(`課程已建立（共 ${manualTotal} 堂），接著用「新增下一堂」逐堂排課。`);
       // in-app #382: the calendar has no course card, so it opens 新增下一堂 for this course itself.
+      useToast().success(`課程已建立（共 ${manualTotal} 堂）`);
       emit('success', { ...result, scheduling_policy: 'manual_occurrence' });
     } catch (err) {
       if (err?.isDuplicateCourse) {
@@ -2743,7 +2749,8 @@ async function submit() {
     if (result?.scope_warning) {
       msg += `\n\n⚠️ 學段提示：${result.scope_warning}`;
     }
-    alert(msg);
+    // #6126: a plain success is a toast; only a warning the director must read still stops the screen.
+    if (result?.dual_teacher_warning || result?.scope_warning) alert(msg); else useToast().success(msg);
     emit('success', result);
   } catch (err) {
     if (err?.isDuplicateCourse) {
