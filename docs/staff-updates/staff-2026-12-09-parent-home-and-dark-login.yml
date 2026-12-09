@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-12-09-parent-home-and-dark-login
+    published_at: "2026-12-09"
+    audiences:
+      - director
+      - teacher
+    importance: digest
+    title: 深色模式的登入欄位更清楚
+    summary: 深色模式下，登入和忘記密碼頁的輸入框及錯誤提示加強對比。
+    items:
+      - category: fixed
+        text: 家長端在帳務確認中會先收起尚未確認的帳單筆數，金額顯示省略尾端的零。
+    source_refs:
+      - "issue:#5037"

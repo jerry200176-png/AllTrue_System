@@ -363,6 +363,13 @@ onBeforeUnmount(() => {
 .login-error-hint { display: block; margin-top: 8px; }
 .login-error-hint a { color: #b71c1c; text-decoration: underline; font-weight: 600; }
 
+[data-theme="dark"] .login-error {
+  background: var(--ds-danger-wash);
+  border-color: var(--ds-danger-line);
+  color: var(--ds-danger-text);
+}
+[data-theme="dark"] .login-error-hint a { color: inherit; }
+
 .login-first-time {
   margin: 16px 24px 0;
   padding: 12px 16px;
@@ -489,6 +496,19 @@ onBeforeUnmount(() => {
   background: var(--ds-canvas);
   border-color: var(--ds-ink);
   box-shadow: 0 0 0 4px color-mix(in srgb, var(--ds-ink) 8%, transparent);
+}
+
+[data-theme="dark"] .login-form .form-group :is(input, select, textarea) {
+  background: var(--ds-canvas-soft);
+  border-color: var(--ds-ink-mute);
+}
+
+[data-theme="dark"] .login-form .form-group :is(input, select, textarea):focus {
+  border-color: var(--ds-primary);
+}
+
+[data-theme="dark"] .login-form .form-group :is(input, textarea)::placeholder {
+  color: var(--ds-ink-mute);
 }
 
 .login-form .form-group textarea {
