@@ -245,7 +245,7 @@
                 <td>{{ ev.teacher_name }}</td>
                 <td>
                   <span :class="['eval-status-tag', ev.status]">
-                    {{ ev.status === 'approved' ? '已審核' : ev.status === 'pending' ? '待審核' : ev.status }}
+                    {{ ev.status_label }}
                   </span>
                 </td>
               </tr>

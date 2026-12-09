@@ -48,7 +48,7 @@ async function installCalendarMocks(page, { mode = 'normal' } = {}) {
 test.describe('evaluation records in the calendar session sheet', () => {
   test.use({ isMobile: true, hasTouch: true });
   // Field names as the learning-record list really sends them (in-app #648).
-  const evaluationRecord = { id: 510, SessionDate: '2026-01-12', student_class_label: '數學', teacher_name: '合成數學教師', Status: 'approved' };
+  const evaluationRecord = { id: 510, SessionDate: '2026-01-12', student_class_label: '數學', teacher_name: '合成數學教師', Status: 'approved', Progress: '合成進度' };
 
   for (const [width, height] of [[390, 844], [402, 874]]) {
     test(`distinguishes loading failure from empty records and retries in place @${width}`, async ({ page }) => {
