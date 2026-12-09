@@ -211,9 +211,9 @@ class BillingPayableResolver
         $this->invoiceAmounts->preloadSessions($ids->filter(fn (int $id) => (string) ($courseMap[$id]->ScheduleMode ?? '') === 'date')->values()->all());
         // Founder 2026-12-09 (in-app #654, #6071): an ended count contract with no bill owes the lessons taught, not the plan.
         $endedCount = $ids->filter(fn (int $id) => isset($courseMap[$id]) && self::endsOnLessonsTaught($courseMap[$id]) && !$invoicesByClass->has($id))->values()->all();
-        // A payment already reported keeps the contract price, so the report can still be confirmed (RFC reported/paid split).
-        $endedCount = $endedCount === [] ? [] : array_values(array_diff($endedCount, DB::table('payment_reports')
-            ->whereIn('StudentClassID', $endedCount)->whereIn('status', ['pending', 'confirmed'])->pluck('StudentClassID')->map(fn ($id) => (int) $id)->all()));
+        // A reported payment above the lessons-taught amount keeps the contract price, so that report can still be confirmed.
+        $endedReported = $endedCount === [] ? [] : DB::table('payment_reports')->whereIn('StudentClassID', $endedCount)
+            ->whereIn('status', ['pending', 'confirmed'])->groupBy('StudentClassID')->selectRaw('StudentClassID, SUM(reported_amount) AS total')->pluck('total', 'StudentClassID')->all();
         $endedUsed = $endedCount === [] ? [] : SessionDeductionService::batchObservedUsedSessions($endedCount) + array_fill_keys($endedCount, 0);
         $out = [];
         try {
@@ -228,6 +228,7 @@ class BillingPayableResolver
                     $sharedBills->get($classId, collect()),
                     $packageMonthBills->get($classId, collect()),
                     $endedUsed[$classId] ?? null,
+                    (int) ($endedReported[$classId] ?? 0),
                 );
             }
         } finally {
@@ -244,7 +245,7 @@ class BillingPayableResolver
     }
 
     /** @param Collection<int, Invoice> $invoices */
-    private function courseStatus(StudentClass $course, Collection $invoices, array $monthly, Collection $sharedBills, ?Collection $packageMonthBills = null, ?int $endedUsed = null): array
+    private function courseStatus(StudentClass $course, Collection $invoices, array $monthly, Collection $sharedBills, ?Collection $packageMonthBills = null, ?int $endedUsed = null, int $endedReported = 0): array
     {
         $result = fn (string $status, int $total, int $applied, int $overpaid, array $periods, string $source, ?int $invoiceId) => [
             'status' => $status, 'payable_total' => $total, 'applied' => $applied,
@@ -326,9 +327,12 @@ class BillingPayableResolver
             if ($endedUsed !== null && $charge > 0) {
                 // Share of the stored Charge (keeps its discounts), never above it. Nothing taught = nothing to collect.
                 // The stored counter also counts: older contracts have lessons taught with no session rows left.
-                $charge = min($charge, (int) round($charge * max($endedUsed, (int) $course->getAttribute('UsedSessions')) / (int) $course->getAttribute('SessionCount')));
-                if ($charge <= 0) {
-                    return $result('free', 0, 0, 0, [], 'none', null);
+                $taught = min($charge, (int) round($charge * max($endedUsed, (int) $course->getAttribute('UsedSessions')) / (int) $course->getAttribute('SessionCount')));
+                if ($endedReported <= $taught) {
+                    $charge = $taught;
+                    if ($charge <= 0) {
+                        return $result('free', 0, 0, 0, [], 'none', null);
+                    }
                 }
             }
             if ($charge <= 0) {

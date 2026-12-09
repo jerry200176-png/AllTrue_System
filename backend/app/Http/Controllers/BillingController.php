@@ -148,13 +148,17 @@ class BillingController extends Controller
                         'code' => 'invoice_course_student_mismatch',
                     ], 422);
                 }
-                // #6071: an ended count contract with no bill is billed for its lessons taught at most.
-                $taughtOnly = count($courseIds) === 1 ? app(\App\Services\BillingPayableResolver::class)->endedCountOwed($courseIds[0]) : null;
-                if ($taughtOnly !== null && (int) $data['TotalAmount'] > $taughtOnly) {
-                    return response()->json([
-                        'message' => '這門課已結束，只收已上堂數：最多 NT$' . number_format($taughtOnly) . '。沒有建立任何帳單。',
-                        'code' => 'ended_course_taught_only', 'max_amount' => $taughtOnly,
-                    ], 422);
+                // #6071: an ended count contract with no bill is billed for its lessons taught at most (alone or on a shared bill).
+                foreach ($courseIds as $courseId) {
+                    $taughtOnly = app(\App\Services\BillingPayableResolver::class)->endedCountOwed($courseId);
+                    $asked = count($courseIds) === 1 ? (int) $data['TotalAmount']
+                        : (int) collect($data['Items'] ?? [])->where('StudentClassID', $courseId)->sum('Amount');
+                    if ($taughtOnly !== null && $asked > $taughtOnly) {
+                        return response()->json([
+                            'message' => '這門課已結束，只收已上堂數：最多 NT$' . number_format($taughtOnly) . '。沒有建立任何帳單。',
+                            'code' => 'ended_course_taught_only', 'max_amount' => $taughtOnly,
+                        ], 422);
+                    }
                 }
             }
             if (!empty($data['StudentClassID'])) {
