@@ -9,9 +9,9 @@ const source = readFileSync(resolve(__dirname, '../../pages/TuitionCollectionPag
 describe('tuition 確認不收 (waive) action', () => {
   it('is shown on the settled_pending row only for directors', () => {
     // F-5: the button moved to the drawer's contract card; the page still decides who sees it.
-    expect(source).toContain("waive: canWaive.value && r.payment_status === 'pending_reconciliation' && Boolean(r.closed_reason)");
+    expect(source).toContain("waive: canVoid.value && r.payment_status === 'pending_reconciliation' && Boolean(r.closed_reason)");
     expect(source).toContain("if (kind === 'waive') openWaiveDialog(row);");
-    expect(source).toContain('const canWaive = computed(() => isDirectorRole(getAuthRole()));');
+    expect(source).toContain('return isDirectorRole(role);'); // canVoid: the one director check
   });
 
   it('requires a reason and posts it to the waive endpoint, then refreshes', () => {

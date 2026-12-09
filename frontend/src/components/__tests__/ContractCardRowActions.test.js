@@ -57,7 +57,7 @@ describe('Shared package close explanation (#5494)', () => {
 
 describe('page wiring (F-5a1)', () => {
   it('derives the drawer actions from the old table rules and reuses the existing dialogs', () => {
-    expect(page).toContain("waive: canWaive.value && r.payment_status === 'pending_reconciliation' && Boolean(r.closed_reason)");
+    expect(page).toContain("waive: canVoid.value && r.payment_status === 'pending_reconciliation' && Boolean(r.closed_reason)");
     expect(page).toContain('void: canVoid.value && paidGroup && hasVoidableReceipt(r)');
     // Package vs standalone close eligibility is exercised with mounted page behavior in TuitionCollectionPackageClose.test.js.
     expect(page).toContain("if (kind === 'waive') openWaiveDialog(row);");
