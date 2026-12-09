@@ -200,9 +200,9 @@ export const TUITION_STATUS_CONFIG = {
   waived: { label: '不收了', cls: 'st-paid' },
   pending_report: { label: '待確認入帳', cls: 'st-pending' },
   // Tab/badge (in-app #395-#404): no money received yet. Rows say ended vs paused (ENDED_/PAUSED_PENDING_LABEL).
-  pending_reconciliation: { label: '已結束，未收', cls: 'st-pending' },
+  pending_reconciliation: { label: '未繳', cls: 'st-pending' },
   // Founder D2 (in-app #394): an open bill whose amount is still to be confirmed. Listed, never summed as owed.
-  amount_review: { label: '需核對金額', cls: 'st-pending' },
+  amount_review: { label: '需核對', cls: 'st-pending' },
   paid: { label: '已收', cls: 'st-paid' },
   // #4150: free-gift contract (BillingPayableResolver 'free'). Settled, nothing to collect. Same text as FREE_GIFT_LABEL.
   free: { label: '免費／贈送', cls: 'st-paid' },
@@ -215,7 +215,7 @@ export const isWaivedContract = (course) => course?.waived === true;
 
 // #4114 (Founder Q3): paid only by the legacy Paid / package flag, no Payment on record. Neutral: never green 已收, never 未繳.
 // UI/UX #4659 (Q6): the row label is a short status word; the full sentence goes behind a 「?」 / title.
-export const LEGACY_FLAG_UNVERIFIED_LABEL = '查無收款';
+export const LEGACY_FLAG_UNVERIFIED_LABEL = '需核對';
 export const LEGACY_FLAG_UNVERIFIED_HELP = '需核對（舊資料標已收，查無收款）';
 export const isLegacyPaidFlagOnly = (row) => row?.legacy_paid_flag_only === true;
 // Founder GO 2026-10-21: on the ledger card the director gets the next step, not a dead-end label.
@@ -230,8 +230,8 @@ export const canResolveLegacyPaidFlag = (course, {
 } = {}) => Boolean(legacyUnverified && canResolveLegacy && course?.paid === true
   && course.class_type !== 'tutoring' && !course.free_gift_settled && !waived
   && !pendingReport && !sharedFollower);
-export const ENDED_PENDING_LABEL = '已結束，未收';
-export const ENDED_REVIEW_LABEL = '已結束，待核對';
+export const ENDED_PENDING_LABEL = '未繳';
+export const ENDED_REVIEW_LABEL = '需核對';
 export const REVIEW_REASON_LABELS = {
   billing_period_invalid: '帳單沒有填所屬月份',
   shared_or_multi_line_bill: '帳單含多個項目或其他課程',
@@ -266,7 +266,7 @@ export const reviewReasonFixes = (codes) => (Array.isArray(codes) ? codes : [])
   .map((code) => ({ code, label: REVIEW_REASON_LABELS[code], ...REVIEW_REASON_FIX[code] }));
 export const reviewReasonsText = (codes) => (Array.isArray(codes) ? codes.map((code) => REVIEW_REASON_LABELS[code]).filter(Boolean).join('、') : '');
 export const reviewReasonText = (course) => reviewReasonsText(course?.monthly_payment?.review_reasons);
-export const PAUSED_PENDING_LABEL = '暫停中，未收';
+export const PAUSED_PENDING_LABEL = '未繳';
 export const INVOICE_STATUS_LABELS = { paid: '已收', unpaid: '未繳', partial: '繳了一部分', void: '已作廢', estimate: '預估' };
 // #3991 (Founder 2026-10-13): a NT$0 bill exists only when marked free/gift. Mirrors Invoice::ZERO_REASON_FREE_GIFT.
 export const ZERO_REASON_FREE_GIFT = 'free_gift';
@@ -277,8 +277,8 @@ export const REPORT_STATUS_LABELS = { pending: '待確認入帳', confirmed: '�
 // ── monthly period payment labels (folded from monthlyPaymentDisplay.js) ──
 // Review wording only for review cases; any other unmapped status stays neutral (in-app #395-#404).
 export const REVIEW_REQUIRED_LABEL = '月結帳單與上課堂數不符，請核對';
-export const REVIEW_REQUIRED_SHORT_LABEL = '月結待核對'; // chip text on the payment page; REVIEW_REQUIRED_LABEL goes in its title
-export const UNKNOWN_STATUS_LABEL = '狀態待確認';
+export const REVIEW_REQUIRED_SHORT_LABEL = '需核對'; // chip text on the payment page; REVIEW_REQUIRED_LABEL goes in its title
+export const UNKNOWN_STATUS_LABEL = '需核對';
 export const periodPaymentLabel = (status) => ({
   paid: '已收', unpaid: '未繳', partial: '繳了一部分', pending_report: REPORT_STATUS_LABELS.pending, estimate: '預估',
   // 'unknown' = sessions with no bill (MonthlyPeriodPaymentService), itself a review case.
@@ -311,7 +311,7 @@ const NEXT_ACTIONS = { unpaid: 'report_payment', partial: 'report_payment', pend
 /**
  * #4150: the one course payment badge. Returns { label, tone, nextAction }; pages map tone to their
  * own CSS class and nextAction to their own button text. Every server status passes through;
- * a status this does not know is neutral (狀態待確認), never 未繳.
+ * a status this does not know is neutral (需核對), never 未繳.
  * tone: anomaly | no_payment | settled | free | owing | review | neutral
  * nextAction: none | report_payment | view_report | billing
  * monthlyPeriod: show the dated monthly period label (課程查找) when the course has one.

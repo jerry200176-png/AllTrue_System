@@ -181,7 +181,7 @@
    },
    "expect": {
     "kind": "review",
-    "status": "查無收款",
+    "status": "需核對",
     "period": "剩 4 堂",
     "due": "—",
     "owed": 0,
@@ -296,7 +296,7 @@
    },
    "expect": {
     "kind": "owing",
-    "status": "已結束，未收",
+    "status": "未繳",
     "period": "剩 4 堂",
     "due": "11/5 到期",
     "owed": 1000,

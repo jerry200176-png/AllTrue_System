@@ -46,7 +46,7 @@ describe('In-App #353: existing course history stays distinct from current balan
   it.each([
     ['completed', '已完課', 'neutral'],
     ['settled', '已結算', 'success'],
-    ['settled_pending', '已結束，未收', 'danger'],
+    ['settled_pending', '未繳', 'danger'],
     ['waived', '不收了', 'success'],
   ])('labels an existing %s row without hiding its recorded balance or reconciliation task', async (closed_reason, label, tone) => {
     await withCourses([{ ...ordinary, closed_reason, history_reason: closed_reason }], async (wrapper) => {
@@ -77,7 +77,7 @@ describe('In-App #353: existing course history stays distinct from current balan
       wrapper.findComponent({ name: 'FilterChip' }).vm.$emit('click');
       await flushPromises();
       await wrapper.find('.sl-history-toggle').trigger('click');
-      const tag = wrapper.findAll('.sl-history-card span').find(s => s.text() === '已結束，待核對');
+      const tag = wrapper.findAll('.sl-history-card span').find(s => s.text() === '需核對');
       expect(tag?.attributes('title')).toBe('帳單期間超出合約日期');
       expect(tag?.attributes('data-tone')).toBe('warning');
     });

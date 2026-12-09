@@ -72,7 +72,7 @@ describe('billRows', () => {
     expect(b.warnings[1]).toBe('數學：依實際 8 堂計算（原始帳單 NT$ 9,000；實際計算 NT$ 8,800）');
   });
 
-  it('keeps the 需核對金額 amount on review rows and uses no retired wording', () => {
+  it('keeps the 需核對 amount on review rows and uses no retired wording', () => {
     const [b] = billRows([r({ payment_status: 'amount_review', amount_pending_confirmation: true, pending_confirmation_amount: 3400 })], T);
     expect(b.review_amount).toBe(3400);
     const all = billRows([r({ payment_status: 'pending_report', latest_payment_report_id: 5 })], T).map((x) => `${x.hint}${x.label}`).join();

@@ -1,5 +1,5 @@
 // Founder D2 (in-app #394): a stopped review_required contract with an open bill is findable as 金額待確認,
-// but never counted in 待處理 / 已結束，未收 or summed into the confirmed money totals.
+// but never counted in 待處理 / 未繳 or summed into the confirmed money totals.
 import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
 import TuitionCollectionPage from '../../pages/TuitionCollectionPage.vue';
@@ -56,11 +56,11 @@ describe('金額待確認 rows in the student list (Founder D2)', () => {
   it('marks the row 需核對 and keeps its amount out of the 未繳 total', async () => {
     const w = await mountPage();
     expect(badges(w, 2)).toEqual(['需核對']);
-    expect(badges(w, 1)).toEqual(['已結束，未收']);
+    expect(badges(w, 1)).toEqual(['未繳']);
     // the review amount is never part of 到今天未收
     expect(w.find('[data-testid="bill-sum-owed"]').text()).toContain('NT$ 8,800');
     expect(w.find('[data-testid="bill-filter-review"]').text()).toContain('1');
-    expect(w.find('[data-testid="bill-review-c2"]').text()).toBe('需核對金額 NT$ 3,400'); // D2: the amount stays on the row
+    expect(w.find('[data-testid="bill-review-c2"]').text()).toBe('需核對 NT$ 3,400'); // D2: the amount stays on the row
     w.unmount();
   });
 
@@ -70,7 +70,7 @@ describe('金額待確認 rows in the student list (Founder D2)', () => {
     expect(w.find('[data-testid="bill-action-c3"]').text()).toBe('確認入帳');
     expect(w.find('[data-testid="bill-sum-owed"]').text()).toContain('NT$ 8,800');
     expect(w.find('[data-testid="bill-sum-confirm"]').text()).toContain('1');
-    expect(w.find('[data-testid="bill-review-c3"]').text()).toBe('需核對金額 NT$ 4,400');
+    expect(w.find('[data-testid="bill-review-c3"]').text()).toBe('需核對 NT$ 4,400');
     w.unmount();
   });
 });
