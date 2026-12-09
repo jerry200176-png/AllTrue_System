@@ -448,9 +448,9 @@
 
               <div class="form-group">
                 <label>排課方式 *</label>
-                <select v-model="form.scheduling_policy" :disabled="packageMode">
+                <select v-model="form.scheduling_policy">
                   <option value="auto_recurrence">自動固定排課</option>
-                  <option value="manual_occurrence" :disabled="packageMode">逐堂手動排課</option>
+                  <option value="manual_occurrence">逐堂手動排課</option>
                 </select>
                 <p v-if="form.scheduling_policy === 'manual_occurrence'" class="field-note">
                   建立課程時不預先產生堂次，之後每次只新增下一堂；v1 不支援共用方案。
@@ -542,14 +542,15 @@
           </article>
 
           <article class="scheduler-card">
-            <h4>固定上課星期</h4>
+            <h4>{{ isManual ? '上課時長' : '固定上課星期' }}</h4>
             <div class="scheduler-grid">
               <div class="form-group">
                 <label>預設上課時長（小時） *</label>
                 <input v-model.number="form.duration_hours" type="number" min="0.5" step="0.5" inputmode="decimal" />
-                <p class="field-note">新增星期時的預設時長，可在下方逐日調整。</p>
+                <p v-if="!isManual" class="field-note">新增星期時的預設時長，可在下方逐日調整。</p>
               </div>
             </div>
+            <template v-if="!isManual">
             <div class="weekday-row">
               <label
                 v-for="day in weekdayOptions"
@@ -647,6 +648,7 @@
                 </div>
               </template>
             </div>
+            </template>
           </article>
 
           <article class="scheduler-card">
@@ -675,7 +677,7 @@
           </article>
         </section>
 
-        <section class="panel-stack">
+        <section v-if="!isManual" class="panel-stack">
           <article class="scheduler-card calendar-card">
             <div class="calendar-header">
               <button class="ghost small" type="button" @click="shiftMonth(-1)">上個月</button>
@@ -896,6 +898,7 @@
 </template>
 
 <script setup>
+import { useToast } from '../composables/useToast';
 import { computed, onMounted, reactive, ref, watch } from 'vue';
 import AtNumberStepper from './design-system/AtNumberStepper.vue';
 import { createUniversalClassSchedule } from '../lib/universalSchedulerApi';
@@ -1630,6 +1633,8 @@ const plannedCountLabel = computed(() => (
   form.payment_type === 'monthly' ? '本月預排堂數' : '購買總堂數'
 ));
 const isTutoring = computed(() => form.class_type === 'tutoring');
+// #6126: 逐堂手動排課 sends no weekdays, slots or plan, so those controls are not shown.
+const isManual = computed(() => form.scheduling_policy === 'manual_occurrence');
 /** 排課次數的說法。actual_duration 時「次數」與「購買堂數」是兩個不同的數字。 */
 const occurrenceCountLabel = computed(() => (
   isActualDuration.value ? '預計排課次數' : plannedCountLabel.value
@@ -2510,7 +2515,6 @@ async function submit() {
         mode: props.mode,
       };
       const result = await createUniversalClassSchedule(payload);
-      alert(`課程已建立（共 ${manualTotal} 堂），接著用「新增下一堂」逐堂排課。`);
       // in-app #382: the calendar has no course card, so it opens 新增下一堂 for this course itself.
       emit('success', { ...result, scheduling_policy: 'manual_occurrence' });
     } catch (err) {
@@ -2743,7 +2747,8 @@ async function submit() {
     if (result?.scope_warning) {
       msg += `\n\n⚠️ 學段提示：${result.scope_warning}`;
     }
-    alert(msg);
+    // #6126: a plain success is a toast; only a warning the director must read still stops the screen.
+    if (result?.dual_teacher_warning || result?.scope_warning) alert(msg); else useToast().success(msg);
     emit('success', result);
   } catch (err) {
     if (err?.isDuplicateCourse) {
