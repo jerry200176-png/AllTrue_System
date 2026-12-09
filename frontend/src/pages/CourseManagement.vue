@@ -3112,7 +3112,7 @@ function onCourseManagerAction({ name, payload } = {}) {
     // in-app #415: 結束課程 in the drawer closes in place (no jump to 學生管理).
     close: () => courseCloseFlow.closeFromDrawer(c), delete: () => { confirmDeleteTarget.value = c; },
     'monthly-correction': () => openMonthlyCorrection(c),
-    'manual-session': () => openManualSessionModal(c), 'monthly-session': () => openMonthlySessionModal(c),
+    'manual-session': () => openManualSessionModal(c),
     'quick-add': () => { if (canQuickAddSession(c) || isMonthlyMode(c)) openQuickAddSessionModal(c); },
     'retry-sessions': () => retryLoadCourseSessions(c),
     'cancel-makeup': () => { if (payload) cancelMakeupSchedule(payload, c); },
@@ -3809,10 +3809,6 @@ function closeManualSessionModal() {
     handoffNarrowedList.value = false;
     loadCourses(1);
   }
-}
-
-function openMonthlySessionModal(course) {
-  openManualSessionModal(course);
 }
 
 function backfillFromManualSession() {
@@ -6194,7 +6190,7 @@ const { rowModel: rowModelFor, runRowAction, moveLesson, pickLesson } = useCours
   requestDelete: (c) => { confirmDeleteTarget.value = c; },
   openCourseTransfer: (c) => openCourseTransfer(c), openSiblingTransfer, openSubjectCredit,
   openSessionEditFromAction, startSessionReschedule, startSubstitute, openSubstituteV2FromEdit,
-  editCourse, toggleDatesAndMakeups, requestCoursePause, closeCourseInPlace, openManualSessionModal, openMonthlySessionModal,
+  editCourse, toggleDatesAndMakeups, requestCoursePause, closeCourseInPlace, openManualSessionModal,
   openQuickAddSessionModal, duplicateCourseForTeacher, openCommercialPurchaseEntry, openContractAdjustmentModal,
   openContractRevertModal, openPackageConversionPreview, openPaymentSlip, openTuitionLedger,
 });

@@ -162,7 +162,6 @@ export default {
     };
     const primaryScheduleCta = () => {
       if (props.isManualOccurrence) return '＋新增下一堂';
-      if (props.isMonthlyMode) return '新增月結堂次';
       return '排課';
     };
     const billingType = () => (props.course.payment_type === 'session' ? '堂數制' : '月結');
