@@ -128,8 +128,11 @@ class AutonomousConvergenceTest(unittest.TestCase):
 
     def test_deploy_workflow_counts_only_main_ci_events_as_green_evidence(self):
         deploy = (WORKFLOW.parent / "deploy.yml").read_text(encoding="utf-8")
-        trusted = 'run.get("name") == "CI — PHPUnit Tests" and run.get("event") in ("push", "workflow_dispatch") and run.get("conclusion") == "success"'
-        self.assertEqual(deploy.count(trusted), 4)
+        trusted = (
+            'run.get("name") == "CI — PHPUnit Tests" and run.get("status") == "completed" '
+            'and run.get("event") in ("push", "workflow_dispatch") and run.get("conclusion") == "success"'
+        )
+        self.assertEqual(" ".join(deploy.split()).count(trusted), 4)
         self.assertNotIn('"CI — PHPUnit Tests" and run.get("conclusion")', deploy)
 
     def test_only_the_newest_trusted_main_ci_run_is_green_evidence(self):
