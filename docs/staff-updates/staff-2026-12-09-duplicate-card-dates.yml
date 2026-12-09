@@ -1,0 +1,16 @@
+updates:
+  - id: staff-2026-12-09-duplicate-card-dates
+    published_at: "2026-12-09"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 重複堂提醒與審核頁對得上了
+    summary: 課表正確度卡的重複堂數量和學生，現在和重疊課程審核頁列出的完全一樣。
+    items:
+      - category: fixed
+        text: 學生名單每個名字下方會顯示哪一天、幾點的課重疊，點名字就直接打開該學生的審核。
+      - category: fixed
+        text: 有一側合約沒有堂數的重疊，以前卡片有算、審核頁看不到；現在列在審核頁並標示需人工處理。
+    source_refs:
+      - "changelog:2026-12-09:657-duplicate-card"

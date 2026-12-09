@@ -114,6 +114,8 @@
                   data-testid="dsr-shared-package-badge"
                 />
               <span v-if="g.is_shared_package" class="sr-only">重疊的兩門課屬於同一個共用堂數套組、而且是不同科目，可能是刻意安排。</span>
+              <AtBadge v-if="g.manual_review" tone="warning" label="需人工處理" data-testid="dsr-manual-review-badge" />
+              <p v-if="g.manual_review" class="dsr-manual-note">請聯絡系統管理員處理這組</p>
               </td>
               <td>
                 <div class="dsr-date">{{ formatDate(g.session_date) }}</div>
@@ -133,7 +135,7 @@
                     ]"
                   >
                     <div class="dsr-side-head">
-                      <label class="dsr-radio-label" v-if="!g._submitted">
+                      <label class="dsr-radio-label" v-if="!g._submitted && !g.manual_review">
                         <input
                           type="radio"
                           :name="`keeper-${g._key}`"
@@ -320,6 +322,8 @@
                   data-testid="dsr-shared-package-badge"
                 />
               <span v-if="g.is_shared_package" class="sr-only">重疊的兩門課屬於同一個共用堂數套組、而且是不同科目，可能是刻意安排。</span>
+              <AtBadge v-if="g.manual_review" tone="warning" label="需人工處理" data-testid="dsr-manual-review-badge" />
+              <p v-if="g.manual_review" class="dsr-manual-note">請聯絡系統管理員處理這組</p>
             </div>
             <span :class="['dsr-status', `dsr-status-${groupStatus(g)}`]">
               {{ statusLabel(groupStatus(g)) }}
@@ -342,7 +346,7 @@
               ]"
             >
               <div class="dsr-mcard-side-head">
-                <label class="dsr-radio-label" v-if="!g._submitted">
+                <label class="dsr-radio-label" v-if="!g._submitted && !g.manual_review">
                   <input
                     type="radio"
                     :name="`m-keeper-${g._key}`"
@@ -933,6 +937,7 @@ onMounted(() => {
   color: var(--text);
   line-height: 1.35;
 }
+.dsr-manual-note { margin: 4px 0 0; font-size: var(--ds-font-size-sm); color: var(--ds-ink-mute); }
 .dsr-side-tech {
   font-size: 11px;
   color: var(--text-light);
