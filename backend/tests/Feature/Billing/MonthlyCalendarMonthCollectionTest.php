@@ -567,8 +567,11 @@ class MonthlyCalendarMonthCollectionTest extends TestCase
 
         // The quoted month travels with the request: another month is refused even at the same price, nothing is written.
         $this->api('postJson', '/api/v1/payment-reports/director-record', ['student_class_id' => $sc->ID, 'payment_date' => '2026-10-23',
-            'payment_method' => 'cash', 'amount' => 6600, 'billing_period' => '2026-09'])->assertStatus(422)->assertJsonPath('code', 'monthly_period_changed');
+            'payment_method' => 'cash', 'amount' => 6600, 'billing_period' => '2026-09'])->assertStatus(422)
+            ->assertJsonPath('code', 'monthly_period_changed')->assertJsonPath('billing_period', '2026-08')
+            ->assertJsonPath('expected_amount', 6600);
         $this->assertSame(0, PaymentReport::where('StudentClassID', $sc->ID)->count());
+        $this->assertSame([['2026-09', 6000]], $this->bills($sc));
         // The form's month and amount are accepted: same answer as the ledger.
         $this->confirm($this->record($sc, 6600)->assertOk()->json('report_id'));
         $this->assertContains(['2026-08', 6600], $this->bills($sc));
