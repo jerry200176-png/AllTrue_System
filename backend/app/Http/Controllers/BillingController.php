@@ -155,7 +155,7 @@ class BillingController extends Controller
                     // whatever part of the total the items of other courses do not explain.
                     $header = (int) ($data['StudentClassID'] ?? 0);
                     $itemsOf = fn (bool $mine) => (int) collect($data['Items'] ?? [])
-                        ->filter(fn ($item) => ((int) ($item['StudentClassID'] ?? $header) === $courseId) === $mine)->sum('Amount');
+                        ->filter(fn ($item) => (((int) ($item['StudentClassID'] ?? 0) ?: $header) === $courseId) === $mine)->sum('Amount');
                     $asked = count($courseIds) === 1 ? (int) $data['TotalAmount']
                         : ($courseId === $header ? max($itemsOf(true), (int) $data['TotalAmount'] - $itemsOf(false)) : $itemsOf(true));
                     if ($taughtOnly !== null && $asked > $taughtOnly) {
