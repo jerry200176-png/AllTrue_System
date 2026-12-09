@@ -184,10 +184,7 @@ for (const width of [375, 1280]) {
       return route.fulfill({ json: { report_id: 7, status: 'pending' } });
     });
     await page.goto('/tuition-collection-pilot-mount.html');
-    if (width < 768) {
-      await page.getByTestId('bill-row-c1').click();
-      await page.getByTestId('contract-record').first().click();
-    } else await page.getByTestId('bill-action-c1').click();
+    await page.getByTestId('bill-action-c1').click();
     const sheet = page.getByRole('dialog', { name: '登記收款', exact: true });
     const entered = sheet.locator('input[type="number"]');
     await entered.fill('2000');

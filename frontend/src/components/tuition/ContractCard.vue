@@ -189,6 +189,7 @@ const props = defineProps({
   hasConfirmedReport: { type: Boolean, default: false },
   // F-2: the list row's 確認入帳 opens the drawer with this card's confirm dialog already asking (once).
   autoConfirm: { type: Boolean, default: false },
+  autoReject: { type: Boolean, default: false }, // list 退回: ask for the reason straight away
   // F-5a1: { waive, void, settle } booleans the page derives from the same alert row and rules the old table used.
   rowActions: { type: Object, default: null },
   packageCloseNoticeId: { type: String, default: '' },
@@ -532,7 +533,7 @@ function onMenu(id) {
 }
 
 watch(() => props.course.id, load, { immediate: true });
-onMounted(() => { if (props.autoConfirm && props.pendingReport) openConfirm(); });
+onMounted(() => { if (props.pendingReport) { if (props.autoConfirm) openConfirm(); else if (props.autoReject) openReject(); } });
 </script>
 
 <style scoped>

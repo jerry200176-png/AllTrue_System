@@ -274,8 +274,7 @@ function primaryOf(b) {
 // What the row tap (it opens the student ledger) covers for a bill: 確認入帳 and 登記收款 on a contract. Anything else (開帳單, 繳費單, 看帳務, 核對,
 // and 登記收款 on a package row) is only reachable from the row's own button, so on a phone that row keeps the button and the tap does the same.
 const phone = useMediaQuery('(max-width: 767px)');
-const quickCovers = (b) => { const p = primaryOf(b); return !p || p.action === 'confirm' || (p.action === 'record' && b.class_id != null); };
-const phoneButton = (b) => Boolean(primaryOf(b)) && !quickCovers(b);
+const phoneButton = (b) => Boolean(primaryOf(b)); // #6124: on a phone every row with a main action shows its button, and a tap does it
 function rowTap(b) {
   if (phone.value && phoneButton(b)) emit('action', b, primaryOf(b).action);
   else emit('quick', b);

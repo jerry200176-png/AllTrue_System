@@ -67,7 +67,7 @@
         :reload="reloadForGuide"
         @close="billingGuideOpen = false"
         @ledger="openBillLedger"
-        @reject="(b) => openBillLedger(b, null)"
+        @reject="(b) => openBillLedger(b, 'reject')"
         @renew="(b) => onBillAction(b, 'renew')"
         @settle="(b) => onLedgerRowAction({ kind: 'settle', courseId: b.class_id })"
         @waive="(b) => onLedgerRowAction({ kind: 'waive', courseId: b.class_id })"
@@ -607,7 +607,7 @@
       :can-report-package-close="canVoid"
       :branch-id="branchId"
       :can-step="ledgerNavStudentId != null"
-      :student-wide="ledgerNavStudentId != null && (ledgerInitialAction !== 'documents' || ledgerStudentClassId == null)"
+      :student-wide="!ledgerScoped && ledgerNavStudentId != null && (ledgerInitialAction !== 'documents' || ledgerStudentClassId == null)"
       @close="ledgerOpen = false"
       @step="stepLedger"
       @changed="onLedgerChanged"
@@ -877,6 +877,7 @@ function stepLedger(dir) {
 // F-2: the row button opens the drawer on the contract the action is about, with that step already open.
 function openLedgerForStudent(r, action = null) {
   documentLookupOpener = null;
+  ledgerScoped.value = false;
   ledgerSheetEntry.value = false;
   ledgerNavStudentId.value = r.student_id;
   ledgerInitialAction.value = action?.kind || null;
@@ -1138,7 +1139,8 @@ watch(() => props.branchId, () => { billingGuideOpen.value = false; }); // anoth
 const guideBills = computed(() => billRows(rows.value));
 const guideTodoCount = computed(() => guideQueue(guideBills.value).length);
 // #6124: a row opens the student's full ledger; the old in-between quick view is gone.
-function onBillQuick(b) { openBillLedger(b, null); }
+const ledgerScoped = ref(false); // a row tap opens the ledger on THAT contract (highlighted, its own receipts)
+function onBillQuick(b) { openBillLedger(b, null); ledgerScoped.value = b.class_id != null; }
 // Billing v3 step 3: 登記收款 opens the right-side payment sheet for THAT row's contract. The owing rows in list order are
 // remembered when it opens, so 儲存並看下一筆未繳 follows the list as the director sees it (current filter and sort).
 let recordQueue = [];
@@ -1164,7 +1166,7 @@ function onBillAction(b, action) {
     if (!canVoid.value) return;
     const target = buildStudentsCommercialNav({ id: b.class_id, student_id: b.student_id }, { intent: 'purchase' });
     if (target.studentId && target.courseId) emit('navigate', target);
-  } else if (action === 'confirm') onBillQuick(b);
+  } else if (action === 'confirm') openBillLedger(b, 'confirm');
   else if (action === 'record' || action === 'record-unbilled') openBillSheet(b, action);
   else if (action === 'slip') openBillSlip(b);
   else if (action === 'package-month-bill') issuePackageMonthBill(b);
@@ -1205,7 +1207,7 @@ function onRefundDone() {
 }
 function onBillMenu(b, id) {
   if (id === 'student') openBillLedger(b, null);
-  else if (id === 'reject') openBillLedger(b, null);
+  else if (id === 'reject') openBillLedger(b, 'reject');
   else if (id === 'sessions') openSessionDetail(b.src);
   else if (id === 'report-bill') openBillReport(b);
   else if (id === 'slip') openBillSlip(b);
