@@ -1439,7 +1439,7 @@ const PAGES = [
     url: '/refund-dialog-pilot-mount.html',
     names: ['建議退'],
     rows: [],
-    touch: ['[data-testid="refund-dialog"] button:not([data-slot="dialog-close"])', '[data-testid="refund-dialog"] input', '[data-testid="refund-dialog"] select', '[data-testid="refund-dialog"] textarea'],
+    touch: ['[data-testid="refund-dialog"] button', '[data-testid="refund-dialog"] input', '[data-testid="refund-dialog"] select', '[data-testid="refund-dialog"] textarea'],
     mock: async (page) => {
       await page.route('**/api/v1/student-classes/9/refund/preview', (r) => json(r, { paid: 12345678, used_lessons: 13, rate: 1250, refundable: 9876543 }));
     },
@@ -1453,11 +1453,16 @@ const PAGES = [
         const box = dialog.getBoundingClientRect();
         const facts = ['refund-paid', 'refund-suggested'].map((id) => { const dd = document.querySelector(`[data-testid="${id}"] dd`); return { id, text: dd.textContent.trim(), oneLine: dd.getBoundingClientRect().height < parseFloat(getComputedStyle(dd).lineHeight) * 1.6, clipped: dd.scrollWidth > dd.clientWidth + 1 }; });
         const buttons = [...dialog.querySelectorAll('button')].map((b) => b.getBoundingClientRect());
+        const close = dialog.querySelector('[data-slot="dialog-close"]');
+        const closeBox = close.getBoundingClientRect();
+        const closeEdgesReachable = [closeBox.left + 3, closeBox.right - 3].every(x =>
+          [closeBox.top + 3, closeBox.bottom - 3].every(y => document.elementFromPoint(x, y) === close));
         const scroller = [...dialog.querySelectorAll('*')].find((el) => getComputedStyle(el).overflowY === 'auto');
         return {
           facts, inView: box.left >= 0 && box.right <= window.innerWidth && box.top >= 0 && box.bottom <= window.innerHeight + 1,
           bodyOverflowX: scroller ? scroller.scrollWidth - scroller.clientWidth : 0, dialogOverflowX: dialog.scrollWidth - dialog.clientWidth,
           footerOnScreen: buttons.every((r) => r.bottom <= window.innerHeight && r.top >= box.top),
+          closeEdgesReachable,
           focusInside: dialog.contains(document.activeElement),
           labelled: !!dialog.getAttribute('aria-labelledby') && !!dialog.getAttribute('aria-describedby'),
         };
@@ -1469,6 +1474,7 @@ const PAGES = [
         expect(r.bodyOverflowX, 'the dialog body does not scroll sideways').toBeLessThanOrEqual(1);
         expect(r.dialogOverflowX, 'the dialog does not scroll sideways').toBeLessThanOrEqual(1);
         expect(r.footerOnScreen, 'the buttons stay on screen').toBe(true);
+        expect(r.closeEdgesReachable, 'the expanded close target receives taps at its edges').toBe(true);
         expect(r.focusInside, 'focus is inside the dialog').toBe(true);
         expect(r.labelled, 'the dialog has a name and a description').toBe(true);
       },

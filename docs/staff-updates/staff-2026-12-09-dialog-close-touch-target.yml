@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-12-09-dialog-close-touch-target
+    published_at: "2026-12-09"
+    audiences:
+      - director
+      - teacher
+    importance: digest
+    title: 視窗關閉鍵更好按
+    summary: 手機上更容易點到共用視窗右上角的關閉按鈕。
+    items:
+      - category: fixed
+        text: 關閉按鈕的可點範圍加大，點到右上角圖示旁邊也能關閉視窗。
+    source_refs:
+      - "changelog:2026-12-09:dialog-close-touch-target"
