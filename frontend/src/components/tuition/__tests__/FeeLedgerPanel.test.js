@@ -33,7 +33,6 @@ const dlg = () => document.querySelector('[role="dialog"]');
 const dlgBtn = (t) => [...(dlg()?.querySelectorAll('button') || [])].find((b) => b.textContent.trim() === t);
 const field = async (el, v) => { el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); await flushPromises(); };
 const click = async (el) => { el.click(); await flushPromises(); };
-const submit = async () => { dlg().querySelector('form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); await flushPromises(); };
 const pickBoxes = () => [...dlg().querySelectorAll('[data-testid="fee-student-list"] [data-slot="checkbox"]')];
 const pickAll = () => dlg().querySelector('[data-testid="fee-pick-all"]');
 const posts = () => mockFetch.mock.calls.filter(([, init]) => init?.method === 'POST').map(([u, init]) => [u, JSON.parse(init.body)]);
