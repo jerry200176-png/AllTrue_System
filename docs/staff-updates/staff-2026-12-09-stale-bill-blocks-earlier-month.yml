@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-09-stale-bill-blocks-earlier-month
+    published_at: "2026-12-09"
+    audiences:
+      - director
+    importance: digest
+    title: 月結登記收款不再被空帳單擋住
+    summary: 畫面顯示哪個月、多少錢，登記收款就收那個月、那個金額。
+    items:
+      - category: fixed
+        text: 月結課程留有不欠錢的舊帳單時，其他月份的學費可以正常登記收款。
+    source_refs:
+      - "changelog:2026-12-09:stale-bill-blocks-earlier-month"
