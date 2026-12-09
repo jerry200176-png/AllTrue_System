@@ -152,7 +152,8 @@ class BillingController extends Controller
                 foreach ($courseIds as $courseId) {
                     $taughtOnly = app(\App\Services\BillingPayableResolver::class)->endedCountOwed($courseId);
                     $asked = count($courseIds) === 1 ? (int) $data['TotalAmount']
-                        : (int) collect($data['Items'] ?? [])->where('StudentClassID', $courseId)->sum('Amount');
+                        // An item with no course of its own belongs to the bill's header course (InvoiceIssuer::issue).
+                        : (int) collect($data['Items'] ?? [])->filter(fn ($item) => (int) ($item['StudentClassID'] ?? $data['StudentClassID'] ?? 0) === $courseId)->sum('Amount');
                     if ($taughtOnly !== null && $asked > $taughtOnly) {
                         return response()->json([
                             'message' => '這門課已結束，只收已上堂數：最多 NT$' . number_format($taughtOnly) . '。沒有建立任何帳單。',

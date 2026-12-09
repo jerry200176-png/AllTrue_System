@@ -233,6 +233,13 @@ class AccountingWaiveCourseTest extends TestCase
         $listed = collect($this->getJson('/api/v1/accounting/settled-courses', $headers)->assertOk()->json('data'))->pluck('outstanding_amount', 'student_class_id');
         $this->assertFalse($listed->has($none->ID));
         $this->assertSame(3600, (int) $listed[$two->ID]);
+        // The first bill cannot ask for more than the lessons taught, alone or as an untagged item beside another course.
+        $bill = ['StudentID' => $two->StudentID, 'StudentClassID' => $two->ID, 'IssueDate' => '2026-05-01', 'DueDate' => '2026-05-10', 'TotalAmount' => 14400];
+        $this->postJson('/api/v1/invoices', $bill, $headers)->assertStatus(422)->assertJsonPath('code', 'ended_course_taught_only')->assertJsonPath('max_amount', 3600);
+        $other = $this->createStudentClass($two->StudentID, ['Charge' => 1000]);
+        $this->postJson('/api/v1/invoices', $bill + ['Items' => [['Description' => '學費', 'Amount' => 14400], ['Description' => '另一門', 'Amount' => 0, 'StudentClassID' => $other->ID]]], $headers)
+            ->assertStatus(422)->assertJsonPath('code', 'ended_course_taught_only');
+        $this->assertSame(0, DB::table('Invoice')->where('StudentID', $two->StudentID)->count());
         $this->postJson("/api/v1/accounting/courses/{$two->ID}/waive", ['reason' => '不收了', 'expected_amount' => 3600], $headers)
             ->assertOk()->assertJsonPath('outstanding_amount', 3600);
     }
