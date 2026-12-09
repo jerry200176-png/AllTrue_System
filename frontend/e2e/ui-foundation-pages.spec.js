@@ -150,7 +150,12 @@ test.describe('billing correction on iPhone', () => {
       await form.getByLabel('備註（選填）').fill('合成補課備註');
       await expect(cancel).toBeInViewport({ ratio: 1 });
       expect(await form.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
-      await cancel.tap({ timeout: 1_000 });
+      const canTapCancel = await cancel.evaluate(button => {
+        const { left, top, width, height } = button.getBoundingClientRect();
+        return button.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+      });
+      expect(canTapCancel, 'the cancel button receives touches above any overlay').toBe(true);
+      await cancel.tap();
       await expect(form).toBeHidden();
       await expect(rowMenu).toBeFocused();
       expect(corrections).toEqual([
