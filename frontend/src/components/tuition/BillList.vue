@@ -69,7 +69,6 @@
       <SectionCard v-if="receiptSearchOpen && canDocs" aria-label="查帳單、收款與收據" data-testid="bill-receipt-search">
         <div class="tw:p-4 tw:md:p-5">
           <p class="tw:m-0 tw:text-tpl-body tw:font-semibold">查帳單、收款與收據</p>
-          <p class="tw:mt-1 tw:mb-0 tw:text-tpl-caption tw:text-tpl-secondary">輸入學生姓名，也能查已結清或暫停學生的舊收據，不會加入待收清單。</p>
           <p v-if="!receiptStudents.length" class="tw:mt-4 tw:mb-0 tw:text-tpl-body" role="status">{{ query.trim() ? '找不到符合的學生' : '請先輸入學生姓名' }}</p>
           <ul v-else class="tw:mt-3 tw:mb-0 tw:list-none tw:divide-y tw:p-0">
             <li v-for="st in receiptStudents" :key="st.id" class="tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-2 tw:py-3">

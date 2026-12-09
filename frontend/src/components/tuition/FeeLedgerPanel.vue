@@ -135,7 +135,6 @@ defineExpose({ reload: load, loading });
         <AtButton variant="primary" shape="rect" icon="add" @click="open('charge')">新增代收款</AtButton>
         <AtButton variant="secondary" shape="rect" icon="local_shipping" @click="open('payout')">記一筆代付</AtButton>
       </div>
-      <p class="flp__hint">書籍費、教材費、雜費是幫別人代收的錢，不是學費：不會出現在學費帳單、學收和營收裡。</p>
 
       <AtInlineAlert v-if="error" tone="danger" title="載入失敗">
         {{ error }}

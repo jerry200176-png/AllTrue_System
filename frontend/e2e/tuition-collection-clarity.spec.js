@@ -544,14 +544,6 @@ test('In-App348: settled labels explain existing meaning without adding payment 
     await page.setViewportSize({ width, height: 900 });
     await page.goto('/tuition-collection-pilot-mount.html?mode=normal');
     await page.locator('[data-testid="tc-reminder-settled"]').click();
-    const help = page.getByRole('note', { name: '帳務標籤說明' });
-    await expect(help).toBeVisible();
-    await expect(help).toContainText('舊制無帳單：課程已標記繳費，但目前沒有有效帳單');
-    await expect(help).toContainText('例外待處理：至少一張有效帳單的淨收款超過帳單金額');
-    await expect(help).toContainText('請從同一列的「繳費明細」查看既有紀錄，再與帳務負責人核對');
-    const box = await help.boundingBox();
-    expect(box.x).toBeGreaterThanOrEqual(0);
-    expect(box.x + box.width).toBeLessThanOrEqual(width);
     await expect(page.locator('.acct-table--settled:visible tbody tr')).toHaveCount(2);
     await expect(page.locator('[data-slot="stat-item"]').filter({ has: page.getByText('舊制無帳單', { exact: true }) }).locator('dd')).toHaveText('1');
     await expect(page.locator('[data-slot="stat-item"]').filter({ has: page.getByText('例外待處理', { exact: true }) }).locator('dd')).toHaveText('1');

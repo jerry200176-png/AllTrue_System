@@ -53,7 +53,6 @@ it('shows the month summary, charges and payouts kept apart from tuition', async
   await flushPromises();
   expect(mockFetch.mock.calls[0][0]).toMatch(/^\/api\/v1\/fee-ledger\?campus_id=5&month=\d{4}-\d{2}$/);
   const t = wrapper.text();
-  expect(t).toContain('不是學費');
   expect(t).toContain('NT$ -250');
   expect(t).toContain('代收款（2）');
   expect(t).toContain('已收（2026-10-28 現金）');
