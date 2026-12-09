@@ -151,9 +151,13 @@ class BillingController extends Controller
                 // #6071: an ended count contract with no bill is billed for its lessons taught at most (alone or on a shared bill).
                 foreach ($courseIds as $courseId) {
                     $taughtOnly = app(\App\Services\BillingPayableResolver::class)->endedCountOwed($courseId);
+                    // An item with no course of its own belongs to the bill's header course (InvoiceIssuer::issue), and so does
+                    // whatever part of the total the items of other courses do not explain.
+                    $header = (int) ($data['StudentClassID'] ?? 0);
+                    $itemsOf = fn (bool $mine) => (int) collect($data['Items'] ?? [])
+                        ->filter(fn ($item) => ((int) ($item['StudentClassID'] ?? $header) === $courseId) === $mine)->sum('Amount');
                     $asked = count($courseIds) === 1 ? (int) $data['TotalAmount']
-                        // An item with no course of its own belongs to the bill's header course (InvoiceIssuer::issue).
-                        : (int) collect($data['Items'] ?? [])->filter(fn ($item) => (int) ($item['StudentClassID'] ?? $data['StudentClassID'] ?? 0) === $courseId)->sum('Amount');
+                        : ($courseId === $header ? max($itemsOf(true), (int) $data['TotalAmount'] - $itemsOf(false)) : $itemsOf(true));
                     if ($taughtOnly !== null && $asked > $taughtOnly) {
                         return response()->json([
                             'message' => '這門課已結束，只收已上堂數：最多 NT$' . number_format($taughtOnly) . '。沒有建立任何帳單。',
