@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-09-course-edit-return-focus
+    published_at: "2026-12-09"
+    audiences:
+      - director
+    importance: digest
+    title: 關閉課程編輯後回到原本的按鈕
+    summary: 在課程查找關閉編輯後，可以從原課程繼續操作。
+    items:
+      - category: fixed
+        text: 使用鍵盤操作時，焦點會回到原課程的「更多操作」。
+    source_refs:
+      - "changelog:2026-12-09:course-edit-return-focus"
