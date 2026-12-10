@@ -44,3 +44,12 @@ export const applyReceiptMove = (reportId, body) =>
 export const backfillLegacyPayment = (body) => send('payment-reports/director-record', 'POST', { ...body, legacy_flag_backfill: true }, '補登收款失敗');
 export const clearLegacyPaidFlag = (studentClassId, reason) =>
   send('payment-reports/legacy-flag-clear', 'POST', { student_class_id: id(studentClassId), reason }, '改成未繳失敗');
+
+/** A UUID v4 request key: the server returns the first result when the same key is sent again. */
+export function newKey() {
+  if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
+  const b = globalThis.crypto.getRandomValues(new Uint8Array(16));
+  b[6] = (b[6] & 0x0f) | 0x40; b[8] = (b[8] & 0x3f) | 0x80;
+  const h = [...b].map((x) => x.toString(16).padStart(2, '0')).join('');
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}

@@ -1461,12 +1461,15 @@ async function onEntryRecorded(result) {
   const offer = entryMode.value === 'record' && result?.status === 'pending' && reportId > 0 && canManageInvoices();
   const scope = drawerScope();
   await onPanelChanged();
-  // 儲存並看下一筆未繳: the report stays pending (D9, confirm later from the list); hand over to the next row.
+  // 儲存並看下一筆未繳: hand over to the next row.
   if (result?.save_and_next && sheetOnly.value && scope === drawerScope()) { emit('save-next'); return; }
   // The director may have stepped to another student while the ledger reloaded: offer only for a drawer that still shows this report.
   const stillHere = scope === drawerScope()
     && (payload.value?.receipts || []).some((r) => Number(r.report_id) === reportId && r.status === 'pending');
   if (offer && stillHere) justRecorded.value = { reportId, busy: false, error: '' };
+  // #6124 item 2: the director's record came back posted; show its receipt, only on the ledger that holds that report.
+  else if (!sheetOnly.value && entryMode.value === 'record' && result?.status === 'confirmed' && scope === drawerScope()
+    && (payload.value?.receipts || []).some((r) => Number(r.report_id) === reportId)) openReceipt(reportId);
   else if (sheetOnly.value && scope === drawerScope()) emit('close'); // sheet flow: no confirm offer (same conditions as the ledger prompt), nothing left to show
 }
 function dismissRecorded() {

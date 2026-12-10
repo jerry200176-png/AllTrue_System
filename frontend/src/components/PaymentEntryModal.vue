@@ -93,7 +93,7 @@
           <span class="material-symbols-outlined" aria-hidden="true">info</span>
           <span v-if="legacyBackfill" data-testid="pe-legacy-hint">送出即入帳，不需要再確認：會建立已確認的收款紀錄（沒有帳單時一併開帳單）。收齊時維持已收；少於帳單未收額時，剩下的會列為未繳。</span>
           <span v-else-if="form.free_gift">送出後直接留下一張 NT$ 0「{{ FREE_GIFT_LABEL }}」帳單，不是收款，不需要確認入帳。</span>
-          <span v-else>送出後是「{{ TUITION_STATUS_CONFIG.pending_report.label }}」，按「確認入帳」才算已收。</span>
+          <span v-else>送出就算已收。</span>
         </div>
 
         <div class="pe-field">
@@ -123,8 +123,8 @@ import { ref, reactive, watch, computed, h } from 'vue';
 import AtDialog from './design-system/AtDialog.vue';
 import BillCorrectionDialog from './BillCorrectionDialog.vue';
 import { Button } from '@/components/ui/button';
-import { backfillLegacyPayment, recordPayment } from '../lib/paymentActions.js';
-import { FREE_GIFT_LABEL, REPORT_STATUS_LABELS, TUITION_STATUS_CONFIG } from '../lib/courseMoneyState.js';
+import { backfillLegacyPayment, newKey, recordPayment } from '../lib/paymentActions.js';
+import { FREE_GIFT_LABEL, REPORT_STATUS_LABELS } from '../lib/courseMoneyState.js';
 
 const props = defineProps({
   show: { type: Boolean, default: false },
@@ -151,13 +151,6 @@ const legacyBackfill = computed(() => props.mode === 'legacy-backfill');
 const formTitle = computed(() => (legacyBackfill.value ? '補登收款' : '登記收款'));
 // One key per opened form, kept across failed submits: a retry after a lost response replays instead of paying twice.
 const idempotencyKey = ref('');
-function newKey() {
-  if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
-  const b = globalThis.crypto.getRandomValues(new Uint8Array(16));
-  b[6] = (b[6] & 0x0f) | 0x40; b[8] = (b[8] & 0x3f) | 0x80;
-  const h = [...b].map((x) => x.toString(16).padStart(2, '0')).join('');
-  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
-}
 
 const emit = defineEmits(['close', 'confirmed', 'pending', 'conflict']);
 
@@ -259,7 +252,7 @@ watch(() => props.show, (val) => {
     form.free_gift = false;
     submitError.value = '';
     correctableInvoiceId.value = null;
-    idempotencyKey.value = legacyBackfill.value ? newKey() : '';
+    idempotencyKey.value = newKey(); // one key per opened form: a resend of the same press cannot record twice
   }
 });
 
@@ -331,9 +324,10 @@ async function submit(andNext = false) {
       body.note = form.note.trim();
     }
 
+    // #6124 item 2 (Founder 2026-12-09): the director's own record is posted by the server in the same request.
     const res = legacyBackfill.value
       ? await backfillLegacyPayment({ ...body, idempotency_key: idempotencyKey.value })
-      : await recordPayment(body);
+      : await recordPayment(form.free_gift ? body : { ...body, post: true, idempotency_key: idempotencyKey.value });
     if (!res.ok) {
       if (unbilledRecord && ['monthly_amount_stale', 'monthly_period_changed'].includes(res.code)) {
         // The rejection is a quote for this attempt, which may have used a different payment date.

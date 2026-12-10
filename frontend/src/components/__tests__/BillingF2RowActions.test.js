@@ -1,5 +1,6 @@
 // Billing UX F-2 (Founder 2026-10-30, F2 = A): one main button per list row, the drawer opens on that step, and after
-// 登記 the director may press 現在確認入帳. Register and confirm stay two buttons and two requests; nothing merges them.
+// 登記 the director may press 現在確認入帳. Since #6124 item 2 the server posts the director's own record in the same
+// request, so that prompt is for a record that came back still pending (the form stub here hands one over).
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
 import AccountingLedgerModal from '../AccountingLedgerModal.vue';
@@ -110,6 +111,21 @@ describe('現在確認入帳 after 登記', () => {
     w.unmount();
   });
 
+  it('#6124 item 2: a record the server posted opens its receipt with no prompt, only on the ledger that holds it', async () => {
+    const posted = [{ ...recorded[0], status: 'confirmed' }];
+    const { w, fetchMock } = mountLedger({ receipts: posted, props: { initialAction: 'record' } });
+    await flushPromises();
+    w.findComponent(EntryStub).vm.$emit('confirmed', { report_id: 99, status: 'confirmed' }); // not on this ledger
+    await flushPromises();
+    expect(w.find('[data-testid="receipt-stub"]').exists()).toBe(false);
+    w.findComponent(EntryStub).vm.$emit('confirmed', { report_id: 8, status: 'confirmed' });
+    await flushPromises();
+    expect(body('ledger-recorded-text')).toBeNull();
+    expect(confirmCalls(fetchMock)).toHaveLength(0);
+    expect(w.get('[data-testid="receipt-stub"]').text()).toBe('8');
+    w.unmount();
+  });
+
   it('稍後再確認 closes without any confirm request', async () => {
     const { w, fetchMock } = mountLedger({ receipts: recorded });
     await flushPromises();
@@ -182,117 +198,35 @@ describe('現在確認入帳 after 登記', () => {
   });
 });
 
-describe('現在確認入帳 in the allocation result', () => {
-  it('reports a confirmation through the callback even after the component is unmounted', async () => {
-    const onConfirmed = vi.fn();
-    let release;
-    const f = vi.fn(async (url) => (String(url).includes('director-record-batch')
-      ? { ok: true, status: 200, json: async () => ({ results: [{ student_class_id: 2, http_status: 200, report_id: 55 }] }) }
-      : new Promise((r) => { release = () => r({ ok: true, status: 200, json: async () => ({}) }); })));
-    vi.stubGlobal('fetch', f);
-    localStorage.setItem('alltrue_session', JSON.stringify({ access_token: 't', user: { role: 'director' } }));
-    const w = mount(PaymentAllocation, { props: { onConfirmed, studentName: '王小明', contracts: [{ id: 2, subject: '數學', start_date: '2026-09-01', end_date: '2026-12-31', owed: 8000, invoice_id: 11 }] } });
-    await w.get('[data-testid="alloc-submit"]').trigger('submit');
-    await flushPromises();
-    await w.get('[data-testid="alloc-confirm-2"]').trigger('click');
-    w.unmount(); // the drawer closed or stepped to another student mid-request
-    release();
-    await flushPromises();
-    expect(onConfirmed).toHaveBeenCalledTimes(1);
-  });
-
+describe('#6124 item 2: the allocation form posts in its one request', () => {
   const respond = (b, status = 200) => ({ ok: status < 400, status, json: async () => b });
-  it('confirms one contract with its own request after the batch reported it', async () => {
-    const f = vi.fn(async (url) => (String(url).includes('director-record-batch')
-      ? respond({ results: [{ student_class_id: 2, http_status: 200, report_id: 55 }] })
-      : respond({})));
+  const contracts = [{ id: 2, subject: '數學', start_date: '2026-09-01', end_date: '2026-12-31', owed: 8000, invoice_id: 11 }];
+  const submit = async (result) => {
+    const onConfirmed = vi.fn();
+    const f = vi.fn(async () => respond({ results: [result] }));
     vi.stubGlobal('fetch', f);
     localStorage.setItem('alltrue_session', JSON.stringify({ access_token: 't', user: { role: 'director' } }));
-    const w = mount(PaymentAllocation, { props: { studentName: '王小明', contracts: [{ id: 2, subject: '數學', start_date: '2026-09-01', end_date: '2026-12-31', owed: 8000, invoice_id: 11 }] } });
+    const w = mount(PaymentAllocation, { props: { onConfirmed, studentName: '王小明', contracts } });
     await w.get('[data-testid="alloc-submit"]').trigger('submit');
     await flushPromises();
-    expect(f.mock.calls.some(([u]) => String(u).includes('/confirm'))).toBe(false);
-    let release;
-    f.mockImplementationOnce(() => new Promise((r) => { release = () => r(respond({})); }));
-    await w.get('[data-testid="alloc-confirm-2"]').trigger('click');
-    expect(w.get('[data-testid="alloc-done"]').attributes('disabled')).toBeDefined(); // no 完成 while confirming
-    expect(w.get('[data-testid="alloc-back"]').attributes('disabled')).toBeDefined(); // nor the back link
-    release();
-    await flushPromises();
-    expect(w.get('[data-testid="alloc-done"]').attributes('disabled')).toBeUndefined();
-    expect(f.mock.calls.filter(([u]) => String(u).includes('/payment-reports/55/confirm'))).toHaveLength(1);
-    expect(w.get('[data-testid="alloc-result-2"]').text()).toContain('已確認入帳');
-    expect(w.find('[data-testid="alloc-confirm-2"]').exists()).toBe(false);
-    await w.get('[data-testid="alloc-back"]').trigger('click');
-    expect(w.emitted('close')[0]).toEqual([true]); // the ledger behind it reloads
-    w.unmount();
-  });
-});
-
-describe('現在確認入帳 inside the side sheet (#4659 step 3)', () => {
-  const sheetProps = { initialAction: 'record', sheetEntry: true };
-  const saved = async (w, receipts) => {
-    await flushPromises();
-    expect(w.findComponent(EntryStub).exists()).toBe(true);
-    receipts.push({ report_id: 8, student_class_id: 11, status: 'pending', amount: 4400, payment_date: '2026-10-02' });
-    w.findComponent(EntryStub).vm.$emit('confirmed', { report_id: 8, status: 'pending' });
-    await flushPromises();
+    return { w, f, onConfirmed };
   };
 
-  it('save keeps the sheet on 已登記…待確認入帳; 現在確認入帳 uses the same confirm request, then the sheet closes and the list refreshes', async () => {
-    const receipts = [];
-    const { w, fetchMock } = mountLedger({ receipts, props: sheetProps });
-    await saved(w, receipts);
-    expect(w.emitted('close')).toBeUndefined();
-    expect(body('ledger-recorded-text').textContent).toContain('已登記 NT$ 4,400，待確認入帳');
-    expect(body('ledger-recorded-later').textContent).toContain('稍後');
-    expect(document.body.querySelector('.at-dialog__panel--sheet')).not.toBeNull();
-    expect(confirmCalls(fetchMock)).toHaveLength(0);
-    body('ledger-recorded-confirm').click();
-    await flushPromises();
-    const calls = confirmCalls(fetchMock);
-    expect(calls).toHaveLength(1);
-    expect(calls[0][0]).toContain('/payment-reports/8/confirm');
-    expect(w.emitted('close')).toHaveLength(1);
-    expect(w.emitted('changed').length).toBeGreaterThan(0);
+  it('sends post and a request key, shows 已收, and sends no 確認入帳 of its own', async () => {
+    const { w, f, onConfirmed } = await submit({ student_class_id: 2, http_status: 200, report_id: 55, status: 'confirmed' });
+    expect(f).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(f.mock.calls[0][1].body)).toMatchObject({ post: true, idempotency_key: expect.stringMatching(/^[0-9a-f-]{36}$/) });
+    expect(w.get('[data-testid="alloc-result-2"]').text()).toBe('數學 已收 NT$ 8,000');
+    expect(w.find('[data-testid="alloc-confirm-2"]').exists()).toBe(false);
+    expect(onConfirmed).toHaveBeenCalledTimes(1); // the ledger behind it reloads
     w.unmount();
   });
 
-  it('confirm closes the sheet even when the drawer moved on, and does not wait for a ledger reload', async () => {
-    const receipts = [];
-    const { w, fetchMock } = mountLedger({ receipts, props: sheetProps });
-    await saved(w, receipts);
-    const loads = () => fetchMock.mock.calls.filter(([u]) => String(u).startsWith('/api/v1/accounting/ledger')).length;
-    const before = loads();
-    body('ledger-recorded-confirm').click();
-    await flushPromises();
-    expect(w.emitted('close')).toHaveLength(1);
-    expect(loads()).toBe(before);
-    w.unmount();
-  });
-
-  it('稍後 closes the sheet without any confirm request', async () => {
-    const receipts = [];
-    const { w, fetchMock } = mountLedger({ receipts, props: sheetProps });
-    await saved(w, receipts);
-    body('ledger-recorded-later').click();
-    await flushPromises();
-    expect(confirmCalls(fetchMock)).toHaveLength(0);
-    expect(w.emitted('close')).toHaveLength(1);
-    w.unmount();
-  });
-
-  it('補登收款 has no prompt: the sheet just closes after save', async () => {
-    const receipts = [];
-    const { w } = mountLedger({ receipts, props: sheetProps });
-    await flushPromises();
-    // the sheet is open on the record form; switch it to back-fill mode as the ledger would for a legacy row
-    w.vm.$.setupState.openEntry(course(11), 'legacy-backfill');
-    await flushPromises();
-    w.findComponent(EntryStub).vm.$emit('confirmed', { report_id: 9, status: 'confirmed' });
-    await flushPromises();
-    expect(body('ledger-recorded-text')).toBeNull();
-    expect(w.emitted('close')).toHaveLength(1);
+  it('never says 已收 for a record the server did not post', async () => {
+    const { w, onConfirmed } = await submit({ student_class_id: 2, http_status: 200, report_id: 55, status: 'pending' });
+    expect(w.get('[data-testid="alloc-result-2"]').text()).toContain('還沒入帳');
+    expect(w.get('[data-testid="alloc-verdict"]').text()).not.toContain('已收');
+    expect(onConfirmed).not.toHaveBeenCalled();
     w.unmount();
   });
 });

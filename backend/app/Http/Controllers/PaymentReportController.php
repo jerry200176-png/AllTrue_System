@@ -637,8 +637,14 @@ class PaymentReportController extends Controller
             'idempotency_key'   => 'required_with:replaces_invoice_id|uuid',
             // in-app #666: the month the form quoted (monthly). When sent, another month is refused, even at the same price.
             'billing_period'    => 'nullable|date_format:Y-m',
+            // #6124 item 2: the director's own record posts in this request (record + 確認入帳, one transaction).
+            'post'              => 'sometimes|boolean',
         ]);
         $freeGift = (bool) ($data['free_gift'] ?? false);
+        $post = (bool) ($data['post'] ?? false);
+        if ($post) {
+            $request->validate(['idempotency_key' => 'required|uuid']);
+        }
 
         $sc = StudentClass::with('student')->findOrFail($data['student_class_id']);
         if (!$sc->student) {
@@ -701,8 +707,23 @@ class PaymentReportController extends Controller
             return $this->recordFreeGiftBill((int) $data['student_class_id'], $data, $userId);
         }
 
-        return DB::transaction(function () use ($data, $sc, $userId) {
+        // The scope 確認入帳 locks, read before the transaction and taken first, in its order (course ids ascending).
+        $postLocks = $post ? $this->paymentCourseLockIds((int) $sc->getKey(), (int) $sc->getAttribute('StudentID')) : null;
+        $postHash = $post ? hash('sha256', 'director-post|' . $sc->getKey() . '|' . $data['idempotency_key']) : null;
+
+        return DB::transaction(function () use ($request, $data, $sc, $userId, $postLocks, $postHash) {
             $invoice = null;
+            if ($postLocks !== null) {
+                StudentClass::query()->whereIn('ID', $postLocks)->orderBy('ID')->lockForUpdate()->get(['ID']);
+                // A resend of the same key (the first answer was lost) gets the first result; nothing is recorded twice.
+                $replay = PaymentReport::query()->where('StudentClassID', $sc->getKey())->where('report_token_hash', $postHash)->first();
+                if ($replay) {
+                    return $replay->status === 'confirmed' && (int) $replay->reported_amount === (int) $data['amount']
+                        ? response()->json(['message' => '這筆收款已經入帳', 'report_id' => $replay->id, 'payment_id' => $replay->payment_id,
+                            'invoice_id' => $replay->InvoiceID, 'status' => $replay->status, 'replayed' => true])
+                        : response()->json(['message' => '這筆收款剛才已經送出過，和現在填的不同或已被更正。請重新載入後核對。沒有再登記任何款項。', 'code' => 'post_key_reused'], 409);
+                }
+            }
             $lockedCourse = StudentClass::query()->whereKey($sc->getKey())->lockForUpdate()->first();
             if (!$lockedCourse) {
                 return response()->json(['message' => '找不到此課程'], 404); // deleted concurrently
@@ -813,7 +834,15 @@ class PaymentReportController extends Controller
             }
 
             // #4574: keep the month checked above (monthly, no bill yet) so confirm can refuse if it moves.
-            $report = $this->createPendingReport($lockedCourse, $data, $invoice?->id, null, $invoice ? null : ($billingPeriod ?? null));
+            $report = $this->createPendingReport($lockedCourse, $data, $invoice?->id, $postHash, $invoice ? null : ($billingPeriod ?? null));
+            if ($postLocks !== null) {
+                $confirmed = $this->confirmReport($request, $report->id, false, $postLocks);
+                if (!$confirmed instanceof JsonResponse || $confirmed->getStatusCode() !== 200) {
+                    throw new HttpResponseException($confirmed); // roll the pending report back with the refusal: nothing is recorded
+                }
+
+                return response()->json(['status' => 'confirmed'] + $confirmed->getData(true));
+            }
 
             Log::info('PaymentReport director-record pending', [
                 'report_id'  => $report->id,
@@ -1292,7 +1321,10 @@ class PaymentReportController extends Controller
             'entries.*.amount'           => 'required|integer|min:0|max:999999',
             'entries.*.account_last5'    => 'nullable|string|max:5|regex:/^[0-9]*$/',
             'entries.*.invoice_id'       => 'nullable|integer',
+            'post'            => 'sometimes|boolean', // #6124 item 2: each entry posts in its own transaction
+            'idempotency_key' => 'required_if:post,true|uuid',
         ]);
+        $post = (bool) ($data['post'] ?? false);
 
         $results = [];
         $accepted = 0;
@@ -1312,6 +1344,9 @@ class PaymentReportController extends Controller
             if (!empty($data['note'])) {
                 $payload['note'] = $data['note'];
             }
+            if ($post) {
+                $payload += ['post' => true, 'idempotency_key' => $data['idempotency_key']]; // the per-course hash keeps entries apart
+            }
 
             $inner = Request::create('/api/v1/payment-reports/director-record', 'POST', $payload);
             $inner->headers->set('Accept', 'application/json');
@@ -1319,7 +1354,11 @@ class PaymentReportController extends Controller
                 $inner->attributes->set($key, $request->attributes->get($key));
             }
 
-            $resp = $this->directorRecord($inner);
+            try {
+                $resp = $this->directorRecord($inner);
+            } catch (HttpResponseException $e) {
+                $resp = $e->getResponse(); // a posting that was refused and rolled back: this entry recorded nothing
+            }
             $body = json_decode($resp->getContent(), true) ?: [];
             $http = $resp->getStatusCode();
             if ($http < 300) {
@@ -1330,13 +1369,14 @@ class PaymentReportController extends Controller
                 'student_class_id' => (int) $entry['student_class_id'],
                 'http_status' => $http,
                 'report_id' => $body['report_id'] ?? null,
+                'status' => $body['status'] ?? null,
                 'message' => $body['message'] ?? null,
                 'code' => $body['code'] ?? null,
             ];
         }
 
         return response()->json([
-            'message' => "已送出 {$accepted} / " . count($data['entries']) . ' 筆，待確認入帳',
+            'message' => ($post ? '已收' : '已送出') . " {$accepted} / " . count($data['entries']) . ' 筆' . ($post ? '' : '，待確認入帳'),
             'accepted' => $accepted,
             'results' => $results,
         ], $accepted === count($data['entries']) ? 200 : 207);

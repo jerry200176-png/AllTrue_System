@@ -539,6 +539,76 @@ class PaymentReportApiTest extends TestCase
         $this->assertSame(2, PaymentReport::where('status', 'pending')->count());
     }
 
+    /** #6124 item 2: with post, the director's record is recorded and posted in one request. */
+    public function test_director_record_post_records_and_confirms_in_one_request_and_replays_by_key(): void
+    {
+        $token = $this->createDirectorToken([1]);
+        $sc = $this->createCountModeClass($this->createStudent(1)->id, ['Charge' => 3000, 'Paid' => 0]);
+        $headers = ['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'];
+        $payload = ['student_class_id' => $sc->ID, 'payment_date' => '2026-04-28', 'payment_method' => 'cash', 'amount' => 3000,
+            'post' => true, 'idempotency_key' => '6f1d0c0e-3b0a-4c58-9a59-0f6b6c1e2a01'];
+
+        $first = $this->withHeaders($headers)->postJson('/api/v1/payment-reports/director-record', $payload)
+            ->assertOk()->assertJsonPath('status', 'confirmed');
+        $this->assertSame(1, Payment::query()->count());
+        $this->assertSame(0, PaymentReport::where('status', 'pending')->count());
+        $this->assertNotNull($first->json('payment_id'));
+
+        // The answer was lost and the form sends the same key again: the first result, no second payment.
+        $this->withHeaders($headers)->postJson('/api/v1/payment-reports/director-record', $payload)
+            ->assertOk()->assertJsonPath('replayed', true)->assertJsonPath('report_id', $first->json('report_id'))->assertJsonPath('status', 'confirmed');
+        $this->withHeaders($headers)->postJson('/api/v1/payment-reports/director-record', ['amount' => 2000] + $payload)
+            ->assertStatus(409)->assertJsonPath('code', 'post_key_reused');
+        $this->assertSame(1, Payment::query()->count());
+        $this->assertSame(1, PaymentReport::query()->count());
+
+        // post without a key is refused before anything is written.
+        $other = $this->createCountModeClass($this->createStudent(1)->id, ['Charge' => 3000, 'Paid' => 0]);
+        $this->withHeaders($headers)->postJson('/api/v1/payment-reports/director-record',
+            ['student_class_id' => $other->ID, 'idempotency_key' => null] + $payload)->assertStatus(422);
+        $this->assertSame(1, PaymentReport::query()->count());
+    }
+
+    public function test_director_record_post_refused_by_confirm_leaves_no_pending_report(): void
+    {
+        $token = $this->createDirectorToken([1]);
+        $sc = $this->createCountModeClass($this->createStudent(1)->id, ['Charge' => 3000, 'Paid' => 0]);
+        // Make 確認入帳 refuse a report that director-record accepted (a fractional amount is a confirm-only refusal).
+        PaymentReport::created(fn (PaymentReport $r) => DB::table('payment_reports')->where('id', $r->id)->update(['reported_amount' => 2999.5]));
+        try {
+            $res = $this->withHeaders(['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'])
+                ->postJson('/api/v1/payment-reports/director-record', ['student_class_id' => $sc->ID, 'payment_date' => '2026-04-28',
+                    'payment_method' => 'cash', 'amount' => 3000, 'post' => true, 'idempotency_key' => '6f1d0c0e-3b0a-4c58-9a59-0f6b6c1e2a02']);
+        } finally {
+            PaymentReport::getEventDispatcher()->forget('eloquent.created: ' . PaymentReport::class);
+        }
+        $res->assertStatus(422)->assertJsonPath('code', 'fractional_amount');
+        $this->assertSame(0, PaymentReport::query()->count()); // rolled back with the refusal: nothing was recorded
+        $this->assertSame(0, Payment::query()->count());
+    }
+
+    public function test_director_record_batch_post_confirms_each_entry_and_keeps_a_refused_one_out(): void
+    {
+        $token = $this->createDirectorToken([1]);
+        $student = $this->createStudent(1);
+        $a = $this->createCountModeClass($student->id, ['SubjectID' => 1, 'Charge' => 1000, 'Paid' => 0]);
+        $b = $this->createCountModeClass($student->id, ['SubjectID' => 2, 'Charge' => 2000, 'Paid' => 0]);
+        $body = ['payment_date' => '2026-04-28', 'payment_method' => 'cash', 'post' => true, 'idempotency_key' => '6f1d0c0e-3b0a-4c58-9a59-0f6b6c1e2a03',
+            'entries' => [['student_class_id' => $a->ID, 'amount' => 1000], ['student_class_id' => $b->ID, 'amount' => 9000]]];
+        $headers = ['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'];
+
+        $this->withHeaders($headers)->postJson('/api/v1/payment-reports/director-record-batch', $body)
+            ->assertStatus(207)->assertJsonPath('accepted', 1)
+            ->assertJsonPath('results.0.status', 'confirmed')->assertJsonPath('results.1.http_status', 422);
+        $this->assertSame(1, Payment::query()->count());
+        $this->assertSame(0, PaymentReport::where('status', 'pending')->count());
+
+        // The same press sent again: the posted contract replays, no second payment.
+        $this->withHeaders($headers)->postJson('/api/v1/payment-reports/director-record-batch', $body)
+            ->assertStatus(207)->assertJsonPath('results.0.status', 'confirmed');
+        $this->assertSame(1, Payment::query()->count());
+    }
+
     public function test_director_record_batch_partial_failure_returns_207(): void
     {
         $token = $this->createDirectorToken([1]);
