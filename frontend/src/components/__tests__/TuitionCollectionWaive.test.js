@@ -14,11 +14,8 @@ describe('tuition 確認不收 (waive) action', () => {
     expect(source).toContain('return isDirectorRole(role);'); // canVoid: the one director check
   });
 
-  it('requires a reason and posts it to the waive endpoint, then refreshes', () => {
-    expect(source).toContain(':disabled="waiveReason.trim().length < 2 || waiveLoading || waivableAmount === null"');
-    expect(source).toContain('/api/v1/accounting/courses/${waiveTarget.value.id}/waive');
-    expect(source).toContain('JSON.stringify({ reason, expected_amount: waivableAmount.value })');
-    expect(source).toContain('waivable_amount');
+  it('opens the shared dialog and refreshes after a waive (the dialog itself: WaiveCourseDialog.test.js)', () => {
+    expect(source).toContain('<WaiveCourseDialog :course="waiveTarget" @close="waiveTarget = null" @waived="onWaived" />');
     expect(source).not.toContain('waiveTarget.payable_outstanding');
     expect(source).toMatch(/已改成「\$\{WAIVED_LABEL\}」[\s\S]{0,120}loadAlerts\(\), loadSettledCourses\(\)/);
   });
