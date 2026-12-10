@@ -81,7 +81,11 @@ class FillSchoolExamPeriodsFromReferenceTest extends TestCase
             ->expectsOutputToContain('filled=7 term=115-1 dry_run=1')->assertSuccessful();
         $this->assertSame($before, [$this->slots($a), $this->slots($b)]);
 
-        $this->artisan('exam-periods:fill-reference')->expectsOutputToContain("$a:5")->expectsOutputToContain("$b:2")->assertSuccessful();
+        // One printed line can satisfy only one expectsOutputToContain, so read the output directly.
+        $this->assertSame(0, \Illuminate\Support\Facades\Artisan::call('exam-periods:fill-reference'));
+        $out = \Illuminate\Support\Facades\Artisan::output();
+        $this->assertStringContainsString("$a:5", $out);
+        $this->assertStringContainsString("$b:2", $out);
         $this->assertEqualsCanonicalizing(array_merge($before[0], [
             '甲測試國中|115-1|3|all|2027-01-18',
             '臺北市乙測試國中|115-1|1|all|2026-10-13',

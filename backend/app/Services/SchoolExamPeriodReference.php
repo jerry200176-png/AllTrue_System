@@ -42,8 +42,8 @@ class SchoolExamPeriodReference
         $rows = [];
         foreach ($files as $file) {
             foreach (file($file, FILE_IGNORE_NEW_LINES) ?: [] as $line) {
-                if (!str_starts_with($line, '[')) {
-                    continue; // the comment, `export default [` and `];`
+                if (str_starts_with($line, '//') || $line === 'export default [' || $line === '];' || $line === '') {
+                    continue;
                 }
                 $row = json_decode(rtrim($line, ','), true);
                 if (!is_array($row) || count($row) !== 7 || !in_array($row[4], [1, 2, 3], true)
