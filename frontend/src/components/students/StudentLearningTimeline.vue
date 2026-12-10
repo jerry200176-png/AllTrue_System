@@ -47,6 +47,19 @@ const mastered = computed(() => latestChecks.value.filter(c => c.result === 'ind
 const notYet = computed(() => latestChecks.value.filter(c => c.result !== 'independent'));
 const remedies = computed(() => checks.value.filter(c => c.result === 'independent' && c.remedy));
 const taughtUnits = computed(() => plans.value.map(p => ({ id: p.id, title: p.title, units: (p.units || []).filter(u => u.completed_at).map(u => u.title) })).filter(p => p.units.length));
+// #6165 段考倒數: units of the student's current plans that belong to the next school exam and are not ticked yet.
+// A unit with no exam of its own belongs to the one before it, the same rule LearningPlanScheduler dates them by.
+const beforeExam = computed(() => {
+  const seq = nextExam.value?.seq;
+  if (!seq) return [];
+  return plans.value.filter(p => p.status !== 'archived').map(p => {
+    let cur = null;
+    const units = [...(p.units || [])].sort((x, y) => x.sort_order - y.sort_order)
+      .filter(u => { cur = u.exam_sequence ?? cur; return cur === seq && !u.completed_at; }).map(u => u.title);
+    return { id: p.id, title: p.title, units };
+  }).filter(p => p.units.length);
+});
+const daysToExam = computed(() => (nextExam.value ? Math.round((Date.parse(nextExam.value.start_date) - Date.parse(ymdInTaipei(new Date()))) / 86400000) : null));
 const md = ymd => String(ymd || '').slice(5, 10).replace('-', '/');
 let seq = 0;
 let opener;
@@ -137,7 +150,9 @@ watch(() => [props.show, props.studentId], () => { if (props.show && props.stude
             <Card><CardHeader><CardTitle class="tw:text-tpl-list">下一次校考</CardTitle></CardHeader><CardContent>
               <p v-if="schoolLoading" role="status">校考日期載入中…</p>
               <p v-else-if="schoolError" role="status">校考日期暫時無法載入；上課與成績紀錄仍可查閱。</p>
-              <template v-else-if="nextExam"><p>{{ nextExam.label }}</p><p>{{ nextExam.start_date }} 至 {{ nextExam.end_date }}</p></template>
+              <template v-else-if="nextExam"><p>{{ nextExam.label }}<template v-if="daysToExam > 0">・還有 {{ daysToExam }} 天</template></p><p>{{ nextExam.start_date }} 至 {{ nextExam.end_date }}</p>
+                <section v-if="beforeExam.length" data-testid="before-exam"><h3 class="tw:font-semibold">考前還沒教完</h3>
+                  <p v-for="p in beforeExam" :key="p.id">{{ p.title }}：{{ p.units.join('、') }}</p></section></template>
               <p v-else>目前沒有符合學校、年級與本學期的後續校考日期。</p>
             </CardContent></Card>
           </TabsContent>
