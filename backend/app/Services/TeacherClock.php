@@ -6,8 +6,10 @@ use App\Models\TeacherSignIn;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Log;
 
+// ponytail: same rule as SwipeRfidController::handleTeacherSwipe, copied so the card readers stay untouched (Founder 2026-12-10); unify when the RFID path is next changed.
+
 /**
- * 老師上下班打卡的唯一規則（刷卡機與手機網頁共用，不要在別處再抄一份）。
+ * 手機打卡的規則（與刷卡機 handleTeacherSwipe 同一套，刷卡機那份原封不動）。
  * 同日還開著的紀錄在他校 → 自動簽退（跨校）再開新的；60 秒內重複 → 忽略；有開著的 → 簽退；否則簽到。
  */
 class TeacherClock
