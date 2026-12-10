@@ -99,6 +99,14 @@ describe('BillList', () => {
     expect([...w.emitted('batch')[0][1]].sort()).toEqual([2, 21]);
   });
 
+  it('in-app #622: 全選 ticks issued bills only; a no-bill contract (full price) is ticked by hand', async () => {
+    const unbilled = row({ id: 21, student_id: 7, student_name: '學生庚', payable_status: 'unbilled', payable_outstanding: null, charge: 4400, can_record_unbilled_count: true });
+    const w = mountList({ alertRows: [ROWS[1], ROWS[5], unbilled], batchModes: { 2: 'report', 6: 'report', 21: 'report' }, canDocs: true, presetFilter: { key: 'all' } });
+    await w.get('[data-testid="bill-select-all"]').trigger('click');
+    await w.get('[data-testid="bill-batch"]').trigger('click');
+    expect([...w.emitted('batch')[0][1]].sort()).toEqual([2, 6]);
+  });
+
   it('emits the clicked row, so the page opens that contract and not the first owing one', async () => {
     const w = mountList({ alertRows: [row({ id: 10 }), row({ id: 11, subject: '英文' })] });
     await w.get('[data-testid="bill-action-c11"]').trigger('click');
