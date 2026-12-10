@@ -49,7 +49,7 @@
         <input v-model="form.note" maxlength="500" data-testid="alloc-note" />
       </label>
 
-      <p class="alloc__hint">送出後是「待確認入帳」，按「確認入帳」才算已收。</p>
+      <p class="alloc__hint">送出就算已收。</p>
       <p v-if="submitError" class="alloc__err" role="alert" data-testid="alloc-submit-error">{{ submitError }}</p>
 
       <footer class="alloc__foot">
@@ -182,6 +182,9 @@ async function send(entries) {
     const kept = results.value.filter((r) => r.ok && !next.some((n) => n.id === r.id));
     results.value = [...kept, ...next];
     view.value = 'result';
+    // #6124 item 2: the director's record posts in the same press, one existing 確認入帳 request per contract; a refused
+    // one stays 待確認入帳 on its row with the reason and the 現在確認入帳 button.
+    for (const r of results.value) if (r.ok && r.report_id && !r.confirmed) await confirmNow(r);
     return true;
   } catch {
     submitError.value = '連線失敗，請稍後再試';
@@ -201,7 +204,7 @@ function retryFailed() {
   return send(buildEntries(ids));
 }
 
-// F-2: 確認入帳 stays a separate explicit step per contract (its own request), offered right where 登記 reported.
+// One 確認入帳 request per contract: sent by send() after a record, and by the row's button when that was refused.
 async function confirmNow(r) {
   r.confirming = true;
   r.confirm_error = '';
@@ -217,7 +220,7 @@ async function confirmNow(r) {
 const accepted = computed(() => results.value.filter((r) => r.ok).length);
 const failed = computed(() => results.value.filter((r) => !r.ok));
 const verdict = computed(() => {
-  if (!failed.value.length) return `已登記 ${accepted.value} 份合約，待確認入帳。`;
+  if (!failed.value.length) return results.value.every((r) => r.confirmed) ? `已收 ${accepted.value} 份合約。` : `已登記 ${accepted.value} 份合約，還有待確認入帳的。`;
   if (!accepted.value) return '都沒有登記成功，沒有任何金額被記下。';
   return `只有部分登記成功：${accepted.value} 份已登記、${failed.value.length} 份沒有登記。`;
 });

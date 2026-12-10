@@ -324,15 +324,27 @@ function advance(how) {
 async function onRecorded(result) {
   entryOpen.value = false;
   const id = Number(result?.report_id) || null;
-  const posted = id && result?.status === 'confirmed';
-  if (posted) { snapshot.value = bill.value; frozen.value = true; } // keep the bill being paid on screen through the reread, as confirmNow does
   recordedId.value = id;
   // 免費／贈送 needs no confirmation and has no report: repeat what the server said.
-  notice.value = posted ? '' : id ? '已登記，還沒確認入帳。確認入帳後才算已收。' : (result?.message || '已登記。');
-  if (id && !posted && result?.confirm_error) actionError.value = result.confirm_error;
+  if (!id) { notice.value = result?.message || '已登記。'; await refresh(); return; }
+  // Busy and frozen through the reread and the receipt, as confirmNow: 處理下一筆 stays off, so this bill's receipt cannot land on the next one.
+  busy.value = true; actionError.value = ''; notice.value = '';
+  snapshot.value = bill.value;
+  frozen.value = true;
   await refresh();
-  if (!posted) return;
-  paidInvoiceId.value = result.invoice_id ?? (ledger.value?.receipts || []).find((x) => Number(x.report_id) === id)?.invoice_id ?? null;
+  // The reread ledger decides (a 確認入帳 whose answer was lost still shows confirmed there), as in confirmNow.
+  const mine = (ledger.value?.receipts || []).find((x) => Number(x.report_id) === id);
+  const posted = result?.status === 'confirmed' || mine?.status === 'confirmed';
+  busy.value = false;
+  if (!posted) {
+    frozen.value = false;
+    if (live.value) snapshot.value = live.value;
+    notice.value = '已登記，還沒確認入帳。確認入帳後才算已收。';
+    actionError.value = result?.confirm_error || '';
+    await loadSlip();
+    return;
+  }
+  paidInvoiceId.value = result?.invoice_id ?? mine?.invoice_id ?? null;
   confirmedId.value = id;
   await openReceipt(id);
 }

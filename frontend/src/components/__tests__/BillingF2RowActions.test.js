@@ -170,6 +170,16 @@ describe('現在確認入帳 after 登記', () => {
     w.unmount();
   });
 
+  it('#6124 item 2: a refused posting shows its reason before 儲存並看下一筆未繳 moves on', async () => {
+    const { w } = mountLedger({ receipts: recorded });
+    await flushPromises();
+    w.findComponent(EntryStub).vm.$emit('confirmed', { report_id: 8, status: 'pending', confirm_error: '這張帳單已收齊', save_and_next: true });
+    await flushPromises();
+    expect(body('ledger-recorded-error').textContent).toContain('這張帳單已收齊');
+    expect(w.emitted('save-next')).toBeUndefined();
+    w.unmount();
+  });
+
   it('offers nothing when the response is already confirmed (補登) or has no report', async () => {
     const { w } = mountLedger({ receipts: recorded });
     await flushPromises();
@@ -194,8 +204,7 @@ describe('現在確認入帳 in the allocation result', () => {
     localStorage.setItem('alltrue_session', JSON.stringify({ access_token: 't', user: { role: 'director' } }));
     const w = mount(PaymentAllocation, { props: { onConfirmed, studentName: '王小明', contracts: [{ id: 2, subject: '數學', start_date: '2026-09-01', end_date: '2026-12-31', owed: 8000, invoice_id: 11 }] } });
     await w.get('[data-testid="alloc-submit"]').trigger('submit');
-    await flushPromises();
-    await w.get('[data-testid="alloc-confirm-2"]').trigger('click');
+    await flushPromises(); // #6124 item 2: the form's own 確認入帳 is now in flight
     w.unmount(); // the drawer closed or stepped to another student mid-request
     release();
     await flushPromises();
@@ -203,7 +212,7 @@ describe('現在確認入帳 in the allocation result', () => {
   });
 
   const respond = (b, status = 200) => ({ ok: status < 400, status, json: async () => b });
-  it('confirms one contract with its own request after the batch reported it', async () => {
+  it('#6124 item 2: posts each recorded contract in the same press, with no button left to press', async () => {
     const f = vi.fn(async (url) => (String(url).includes('director-record-batch')
       ? respond({ results: [{ student_class_id: 2, http_status: 200, report_id: 55 }] })
       : respond({})));
@@ -212,7 +221,25 @@ describe('現在確認入帳 in the allocation result', () => {
     const w = mount(PaymentAllocation, { props: { studentName: '王小明', contracts: [{ id: 2, subject: '數學', start_date: '2026-09-01', end_date: '2026-12-31', owed: 8000, invoice_id: 11 }] } });
     await w.get('[data-testid="alloc-submit"]').trigger('submit');
     await flushPromises();
-    expect(f.mock.calls.some(([u]) => String(u).includes('/confirm'))).toBe(false);
+    expect(f.mock.calls.filter(([u]) => String(u).includes('/payment-reports/55/confirm'))).toHaveLength(1);
+    expect(w.get('[data-testid="alloc-result-2"]').text()).toContain('已確認入帳');
+    expect(w.get('[data-testid="alloc-verdict"]').text()).toBe('已收 1 份合約。');
+    expect(w.find('[data-testid="alloc-confirm-2"]').exists()).toBe(false);
+    w.unmount();
+  });
+
+  it('a refused posting stays on its row with the reason; the button sends its own request', async () => {
+    let refuse = true;
+    const f = vi.fn(async (url) => (String(url).includes('director-record-batch')
+      ? respond({ results: [{ student_class_id: 2, http_status: 200, report_id: 55 }] })
+      : refuse ? respond({ message: '這張帳單已收齊' }, 422) : respond({})));
+    vi.stubGlobal('fetch', f);
+    localStorage.setItem('alltrue_session', JSON.stringify({ access_token: 't', user: { role: 'director' } }));
+    const w = mount(PaymentAllocation, { props: { studentName: '王小明', contracts: [{ id: 2, subject: '數學', start_date: '2026-09-01', end_date: '2026-12-31', owed: 8000, invoice_id: 11 }] } });
+    await w.get('[data-testid="alloc-submit"]').trigger('submit');
+    await flushPromises();
+    expect(w.get('[data-testid="alloc-result-2"]').text()).toContain('這張帳單已收齊');
+    refuse = false;
     let release;
     f.mockImplementationOnce(() => new Promise((r) => { release = () => r(respond({})); }));
     await w.get('[data-testid="alloc-confirm-2"]').trigger('click');
@@ -221,7 +248,7 @@ describe('現在確認入帳 in the allocation result', () => {
     release();
     await flushPromises();
     expect(w.get('[data-testid="alloc-done"]').attributes('disabled')).toBeUndefined();
-    expect(f.mock.calls.filter(([u]) => String(u).includes('/payment-reports/55/confirm'))).toHaveLength(1);
+    expect(f.mock.calls.filter(([u]) => String(u).includes('/payment-reports/55/confirm'))).toHaveLength(2); // the refused one, then the button's
     expect(w.get('[data-testid="alloc-result-2"]').text()).toContain('已確認入帳');
     expect(w.find('[data-testid="alloc-confirm-2"]').exists()).toBe(false);
     await w.get('[data-testid="alloc-back"]').trigger('click');

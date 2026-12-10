@@ -159,6 +159,19 @@ describe('BillingGuide', () => {
     expect(w.get('[data-testid="bg-remaining"]').text()).toContain('未繳 NT$ 3,000');
   });
 
+  it('#6124 item 2: a 確認入帳 whose answer was lost is read from the ledger, so the same money is not offered for 登記 again', async () => {
+    const w = await mountGuide([row()]);
+    await w.setProps({ reload: reloadTo(w, [row({ payment_status: 'partial', paid_amount: 3000, payable_outstanding: 3000, has_confirmed_receipt: true, receipt_report_id: 55 })]) });
+    await w.get('[data-testid="bg-record"]').trigger('click');
+    ledger.receipts = [{ report_id: 55, student_class_id: 7, status: 'confirmed', invoice_id: 9, amount: 3000, payment_date: '2026-11-18', payment_method: 'cash' }];
+    ledger.invoices = [invoice({ status: 'partial', calculated_applied_amount: 3000, outstanding_amount: 3000 })];
+    w.getComponent(EntryStub).vm.$emit('confirmed', { report_id: 55, status: 'pending', confirm_error: '連線失敗' });
+    await flushPromises();
+    expect(w.find('[data-testid="bg-notice"]').exists()).toBe(false);
+    expect(w.find('[data-testid="bg-record"]').exists()).toBe(false);
+    expect(w.get('[data-testid="bg-step"]').text()).toContain('本次實收 NT$ 3,000');
+  });
+
   it('a posting the server refused: 登記 → 現在確認入帳 → the receipt of that payment; a part payment shows this payment and what is still 未繳', async () => {
     const w = await mountGuide([row()]);
     const pending = [row({ payment_status: 'pending_report', latest_payment_report_id: 55 })];

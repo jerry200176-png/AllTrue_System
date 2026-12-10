@@ -1458,18 +1458,20 @@ const justRecordedAmount = computed(() => {
 const drawerScope = () => `${props.show}|${props.studentClassId}|${props.studentId}`;
 async function onEntryRecorded(result) {
   const reportId = Number(result?.report_id);
-  const offer = entryMode.value === 'record' && result?.status === 'pending' && reportId > 0 && canManageInvoices();
+  const record = entryMode.value === 'record' && reportId > 0;
   const scope = drawerScope();
   await onPanelChanged();
-  // 儲存並看下一筆未繳: hand over to the next row (a refused posting stays pending and is confirmed later from the list).
-  if (result?.save_and_next && sheetOnly.value && scope === drawerScope()) { emit('save-next'); return; }
-  // The director may have stepped to another student while the ledger reloaded: offer only for a drawer that still shows this report.
-  const stillHere = scope === drawerScope()
-    && (payload.value?.receipts || []).some((r) => Number(r.report_id) === reportId && r.status === 'pending');
-  // #6124 item 2: the form already posted the record; this prompt is only for a posting the server refused.
-  if (offer && stillHere) justRecorded.value = { reportId, busy: false, error: result?.confirm_error || '' };
-  else if (!sheetOnly.value && entryMode.value === 'record' && result?.status === 'confirmed' && reportId > 0 && scope === drawerScope()) openReceipt(reportId);
-  else if (sheetOnly.value && scope === drawerScope()) emit('close'); // sheet flow: no confirm offer (same conditions as the ledger prompt), nothing left to show
+  // The director may have stepped to another student while the ledger reloaded: act only for a drawer that still shows this report.
+  const here = scope === drawerScope();
+  // #6124 item 2: the form already sent 確認入帳. Posted when the form says so, or when the reread ledger does (an answer that was lost).
+  const state = (payload.value?.receipts || []).find((r) => Number(r.report_id) === reportId)?.status;
+  const posted = result?.status === 'confirmed' || state === 'confirmed';
+  const refused = record && here && !posted && state === 'pending' && canManageInvoices();
+  // A refused posting is shown with its reason before anything moves on, 儲存並看下一筆未繳 included.
+  if (refused && (result?.confirm_error || !result?.save_and_next)) { justRecorded.value = { reportId, busy: false, error: result?.confirm_error || '' }; return; }
+  if (result?.save_and_next && sheetOnly.value && here) { emit('save-next'); return; }
+  if (!sheetOnly.value && record && here && posted) openReceipt(reportId);
+  else if (sheetOnly.value && here) emit('close'); // sheet flow: no confirm offer (same conditions as the ledger prompt), nothing left to show
 }
 function dismissRecorded() {
   if (justRecorded.value?.busy) return; // a confirm is in flight

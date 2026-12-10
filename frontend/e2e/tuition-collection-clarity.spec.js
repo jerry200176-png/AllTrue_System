@@ -664,6 +664,8 @@ for (const [width, scenario] of [[390, 'opens the exact form'], [1440, 'opens th
       recorded.push(route.request().postDataJSON().student_class_id);
       return route.fulfill({ json: { status: 'pending', report_id: 56 } });
     });
+    // #6124 item 2: the form posts its own record with the existing 確認入帳 request.
+    if (saveNext) await page.route('**/api/v1/payment-reports/56/confirm', (route) => route.fulfill({ json: { message: '已確認入帳', report_id: 56, payment_id: 9 } }));
     await page.route('**/api/v1/accounting/ledger?**', (route) => {
       const selected = Number(new URL(route.request().url()).searchParams.get('student_class_id'));
       opened.push(selected);
@@ -720,7 +722,7 @@ for (const [width, scenario] of [[390, 'opens the exact form'], [1440, 'opens th
       await expect(page.getByTestId('ledger-sheet-loading')).toHaveCount(0);
       expect(recorded).toEqual([42]);
       expect(opened).not.toContain(52);
-      expect(writes).toEqual(['POST']);
+      expect(writes).toEqual(['POST', 'PUT']); // 登記, then the form's own 確認入帳
       return;
     }
     expect(opened).toEqual([42]);
