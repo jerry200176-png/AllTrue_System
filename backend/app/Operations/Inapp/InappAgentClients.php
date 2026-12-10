@@ -10,7 +10,7 @@ use Illuminate\Support\Str;
 
 /**
  * ADR-POP-015 §3 requester credential: a super-admin-issued `pop_inapp_agent` ApiClient that may only draft and
- * dry-run the operations InappStandingPolicy governs, on an explicit campus list. Only the key's sha256 is stored.
+ * dry-run the operations InappStandingPolicy governs (plus HUMAN_APPROVED_OPERATIONS), on an explicit campus list. Only the key's sha256 is stored.
  */
 final class InappAgentClients
 {
@@ -18,6 +18,8 @@ final class InappAgentClients
     public const SCOPES = ['pop:draft', 'pop:dry-run'];
     /** Distinct from `pop_machine_` (control plane) and `sk_live_` (attendance devices). */
     public const KEY_PREFIX = 'alltrue_pop_inapp_';
+    /** #6159: also drafted and dry-run by this client, but never policy-approved (InappRequesterGuard stays policy-only). */
+    public const HUMAN_APPROVED_OPERATIONS = [\App\Operations\Strategies\InappReportDeclineLoggedStrategy::OPERATION];
 
     /** POP request actor recorded by PopMachineAuth for this client. */
     public static function actor(int $clientId): string
@@ -84,7 +86,7 @@ final class InappAgentClients
         return $user instanceof User && $user->type === 'S' && !in_array($user->status, ['inactive', 'suspended'], true) ? $user : null;
     }
 
-    /** Machine route limit: draft a governed in-app operation, or dry-run this client's own in-app request. */
+    /** Machine route limit: draft a governed or human-approved in-app operation, or dry-run this client's own in-app request. */
     public static function routeAllows(ApiClient $client, Request $request): bool
     {
         $operation = $request->route('operationId');
@@ -95,7 +97,7 @@ final class InappAgentClients
             $operation = (string) $row->operation_id;
         }
 
-        return isset(InappStandingPolicy::OPERATIONS[$operation]);
+        return isset(InappStandingPolicy::OPERATIONS[$operation]) || in_array($operation, self::HUMAN_APPROVED_OPERATIONS, true);
     }
 
     /**
