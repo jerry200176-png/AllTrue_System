@@ -41,7 +41,7 @@
               <div class="tw:min-w-0 tw:flex-1 tw:basis-64">
                 <p class="tw:m-0 tw:flex tw:flex-wrap tw:items-center tw:gap-x-3 tw:gap-y-1 tw:font-semibold">
                   <span class="tw:min-w-0 tw:break-words">{{ round.title }}</span>
-                  <StatusBadge :tone="round.status === 'published' ? 'success' : 'neutral'">{{ statusLabel(round.status) }}</StatusBadge>
+                  <StatusBadge :tone="displayStatus(round) === 'published' ? 'success' : 'neutral'">{{ statusLabel(displayStatus(round)) }}</StatusBadge>
                 </p>
                 <p class="tw:m-0 tw:mt-1 tw:text-tpl-caption tw:text-tpl-secondary">
                   <span :class="dataTable.fact">考試 {{ round.exam_date || '未定' }}</span>
@@ -53,7 +53,7 @@
                 <button v-if="isDirector && round.status === 'draft'" type="button" :class="rowAction.secondary" @click="publishRound(round)">發布</button>
                 <button v-if="isDirector && round.status === 'published'" type="button" :class="rowAction.secondary" @click="askCloseRound(round)">關閉</button>
                 <button v-if="round.status !== 'void'" type="button" :class="[rowAction.primary, 'tw:max-md:flex-1']" @click="openRound(round)">
-                  {{ examRoundActionLabel(round, isDirector) }}
+                  {{ examRoundActionLabel(round, isDirector, todayInTaipei) }}
                 </button>
                 <button v-if="isDirector && round.status === 'void'" type="button" :class="rowAction.primary" @click="restoreRound(round)">復原</button>
                 <ActionMenu
@@ -328,6 +328,7 @@
 <script setup>
 import { trackedFetch as fetch } from '../lib/loadingBar';
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
+import { useIntervalFn } from '@vueuse/core';
 import { ClipboardList, Plus, RefreshCw, UserX } from 'lucide-vue-next';
 import { Alert } from '../components/ui/alert';
 import { Button } from '../components/ui/button';
@@ -346,7 +347,8 @@ import CurriculumTemplatesPanel from '../components/CurriculumTemplatesPanel.vue
 import { supabase } from '../supabase';
 import ExamScoreCell from '../components/exams/ExamScoreCell.vue';
 import { describeScore, examErrorMessage, historyActionLabel, loadScoreHistory, saveScores } from '../lib/examScoresApi';
-import { canEditExamRound, examRoundActionLabel, filterExamStudents } from '../lib/examScoreStudentFilter';
+import { canEditExamRound, examRoundActionLabel, examRoundDisplayStatus, filterExamStudents } from '../lib/examScoreStudentFilter';
+import { ymdInTaipei } from '../lib/sessionDates';
 
 const props = defineProps({
   branchId: { type: [Number, String], required: true },
@@ -355,7 +357,9 @@ const props = defineProps({
 });
 
 const isDirector = computed(() => ['director', 'super_admin', 'admin'].includes(String(props.userRole || '')));
-const canEditScores = computed(() => canEditExamRound(selected.value, isDirector.value));
+const todayInTaipei = ref(ymdInTaipei());
+useIntervalFn(() => { todayInTaipei.value = ymdInTaipei(); }, 1_000);
+const canEditScores = computed(() => canEditExamRound(selected.value, isDirector.value, todayInTaipei.value));
 
 const tab = ref('rounds');
 const loading = ref(false);
@@ -460,8 +464,12 @@ async function api(path, options = {}) {
   return body;
 }
 
+function displayStatus(round) {
+  return examRoundDisplayStatus(round, todayInTaipei.value);
+}
+
 function statusLabel(status) {
-  return ({ draft: '草稿', published: '開放中', closed: '已關閉', void: '已刪除' }[status] || status);
+  return ({ draft: '草稿', published: '開放中', expired: '已截止', closed: '已關閉', void: '已刪除' }[status] || status);
 }
 
 async function loadRounds() {

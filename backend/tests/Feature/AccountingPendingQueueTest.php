@@ -321,6 +321,8 @@ class AccountingPendingQueueTest extends TestCase
         $course = collect($this->getJson("/api/v1/accounting/ledger?student_class_id={$settled->ID}", $this->headers)
             ->assertOk()->json('courses'))->firstWhere('id', (int) $settled->ID);
         $this->assertFalse($course['amount_pending_confirmation']);
+        // in-app #665: the panel folds used-up old contracts by this number.
+        $this->assertSame((float) $settled->fresh()->RemainingSessions, (float) $course['remaining_sessions']);
     }
 
     public function test_tuition_slip_still_works_for_a_confirmed_unpaid_stopped_contract(): void

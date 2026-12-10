@@ -1,0 +1,16 @@
+updates:
+  - id: staff-2026-12-08-trial-lessons-parttime-pay
+    published_at: "2026-12-08"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 試聽課算進兼職老師薪資
+    summary: 兼職老師上的試聽課，有點名到班就照一般上課的時薪計算。
+    items:
+      - category: improved
+        text: 時薪跟同年級的一般課一樣。試聽暫留本身不算，轉成正式試聽、上完課點名後才算，不會重複。
+      - category: improved
+        text: 已經鎖帳的月份不會變；還沒鎖帳的月份會把試聽課加進去，鎖帳前請再看一次。
+    source_refs:
+      - "changelog:2026-12-08:trial-lessons-parttime-pay"

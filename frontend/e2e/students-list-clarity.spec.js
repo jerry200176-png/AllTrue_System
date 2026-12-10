@@ -3,6 +3,69 @@ import { test, expect } from '@playwright/test';
 import { isFontCdn } from './fixtures/fontCdn.js';
 import AxeBuilder from '@axe-core/playwright';
 
+for (const viewport of [{ width: 375, height: 800 }, { width: 390, height: 844 }, { width: 402, height: 874 }]) {
+  test(`campus monthly renewal fits long course labels in portrait @${viewport.width}`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.clock.setFixedTime(new Date('2026-12-02T04:00:00Z'));
+    await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
+    const course = {
+      id: 7001, student_id: 2001, student_name: '測試學生歐陽以安',
+      subject_name: '國中數學加強與考前總複習', teacher_name: '測試老師歐陽子謙',
+      end_date: '2026-11-30', payment_type: 'monthly', status: 'active', class_type: 'group',
+      is_active_course: true,
+    };
+    const courses = Array.from({ length: 20 }, (_, index) => ({
+      ...course,
+      id: course.id + index,
+      subject_name: index === 0 ? 'AdvancedMathematicsComprehensiveExamPreparation' : course.subject_name,
+    }));
+    const previews = [];
+    const writes = [];
+    await page.route('**/api/v1/**', async (route) => {
+      const request = route.request();
+      const path = new URL(request.url()).pathname;
+      if (request.method() === 'POST' && /^\/api\/v1\/student-classes\/\d+\/renewal-preview$/.test(path)) {
+        previews.push(request.postDataJSON());
+        return route.fulfill({ json: { proposed_course: { start_date: '2026-12-01' } } });
+      }
+      if (request.method() !== 'GET') {
+        writes.push(path);
+        return route.abort();
+      }
+      return route.fulfill({ json: { data: path === '/api/v1/student-classes' ? courses : [], last_page: 1 } });
+    });
+    await page.goto('/pilot-mount.html?page=students');
+    await page.getByRole('button', { name: '整間月結續報' }).click();
+    const dialog = page.getByRole('dialog', { name: '月結續報' });
+    const courseList = dialog.getByRole('region', { name: '續報課程' });
+    const courseCheckboxes = courseList.getByRole('checkbox');
+    const cancel = dialog.getByRole('button', { name: '取消', exact: true });
+    const renew = dialog.getByRole('button', { name: '續報 20 科', exact: true });
+    await expect(courseCheckboxes).toHaveCount(20);
+    await expect(courseCheckboxes.first()).toBeChecked();
+    await expect(renew).toBeEnabled();
+    await expect(page.locator('html')).toHaveAttribute('data-text-size', 'large');
+    await expect(courseList.getByText(courses[0].subject_name, { exact: true })).toHaveCSS('font-size', '19px');
+    expect(await dialog.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    expect(await courseList.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    const bounds = await dialog.boundingBox();
+    expect(bounds.x).toBeGreaterThanOrEqual(0);
+    expect(bounds.x + bounds.width).toBeLessThanOrEqual(viewport.width);
+    await page.setViewportSize({ width: viewport.width, height: 448 });
+    expect(await courseList.evaluate(el => el.scrollHeight - el.clientHeight)).toBeGreaterThan(448);
+    for (const button of [cancel, renew]) {
+      expect(await button.evaluate(el => el.offsetHeight)).toBeGreaterThanOrEqual(44);
+      await expect(button).toHaveCSS('font-size', '17px');
+      await expect(button).toBeInViewport({ ratio: 1 });
+    }
+    await cancel.click();
+    await expect(dialog).toHaveCount(0);
+    expect(previews).toEqual(Array.from({ length: 20 }, () => ({ mode: 'renew_monthly', end_date: '2026-12-31' })));
+    expect(writes).toEqual([]);
+  });
+}
+
 // #544 / #4989 slice 3: exercise recovery and retained rows, not only an empty-page scan.
 for (const width of [375, 1536]) for (const [size, pixels, theme] of [
   ['standard', 17, 'light'], ['medium', 18, 'light'], ['large', 19, 'light'], ['standard', 17, 'dark'],

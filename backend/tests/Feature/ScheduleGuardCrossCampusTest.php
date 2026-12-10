@@ -238,6 +238,30 @@ class ScheduleGuardCrossCampusTest extends TestCase
         $this->assertSame([], $guard->validateRecurringCourse($payload(7, '12:00')));
     }
 
+    /** #5588 B3 (Founder 2026-12-08, option 1): a count course with no live lesson in 30 days frees its other-campus weekly slot. */
+    public function test_an_idle_count_course_frees_its_weekly_slot_at_other_campuses_after_30_days(): void
+    {
+        $teacher = $this->teacher();
+        $idle = $this->course($teacher, 2, '甲', 'one_on_one', ['week' => 7, 'time' => '10:00', 'StartDate' => Carbon::today()->subDays(90)->toDateString()]);
+        $mine = $this->course($teacher, 1, '乙');
+        $guard = app(ScheduleGuardService::class);
+        $payload = [
+            'teacher_id' => $teacher, 'class_type' => 'one_on_one', 'branch_id' => 1,
+            'slots' => [['day_of_week' => 7, 'start_time' => '11:00', 'end_time' => '13:00']],
+            'exclude_student_class_id' => (int) $mine->ID, 'exclude_student_id' => (int) $mine->StudentID,
+            'start_date' => Carbon::today()->toDateString(),
+        ];
+        $lesson = fn (int $daysAgo, string $status) => ClassSession::create(['StudentClassID' => $idle->ID,
+            'SessionDate' => Carbon::today()->subDays($daysAgo)->toDateString(), 'StartTime' => '10:00:00', 'EndTime' => '12:00:00', 'Status' => $status]);
+
+        $lesson(45, 'attended');
+        $lesson(10, 'cancelled'); // not a live lesson
+        $this->assertSame([], $guard->validateRecurringCourse($payload), 'idle for 30+ days: slot released');
+
+        $lesson(12, 'attended');
+        $this->assertSame(['cross_campus'], array_column($guard->validateRecurringCourse($payload), 'type'), 'a lesson in the last 30 days: slot held');
+    }
+
     /** TD-100: a one-off clash before a weekly course starts is named first; a date-mode course shows its end date. */
     public function test_same_campus_capacity_message_names_an_early_clash_and_the_course_end_date(): void
     {
@@ -417,7 +441,7 @@ class ScheduleGuardCrossCampusTest extends TestCase
         ])->id;
         $id = DB::table('StudentClass')->insertGetId($extra + [
             'StudentID' => $studentId, 'TeacherID' => $teacher, 'ClassType' => $type,
-            'GradeID' => 1, 'SubjectID' => 1, 'by1' => 1, 'Period' => 4, 'StartDate' => Carbon::today()->subMonth()->toDateString(),
+            'GradeID' => 1, 'SubjectID' => 1, 'by1' => 1, 'Period' => 4, 'StartDate' => Carbon::today()->subWeeks(2)->toDateString(), // recent: holds its slot with no lessons yet (#5588 B3)
             'TotalHours' => 16, 'SessionCount' => 8, 'SessionDuration' => 120, 'RemainingSessions' => 8,
             'UsedSessions' => 0, 'Charge' => 500, 'Pay' => 0, 'Paid' => 0, 'Rate' => 500, 'Stop' => 0,
             'MDate' => now(), 'ScheduleMode' => 'count',

@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-12-09-inapp-batch-acknowledgement
+    published_at: "2026-12-09"
+    audiences:
+      - director
+      - teacher
+    importance: digest
+    title: 意見與建議收件回覆
+    summary: 多筆回報同批收到時，系統會逐筆處理收件回覆。
+    items:
+      - category: fixed
+        text: 修正同一批的後續回報延到下一次排程才收到確認的問題。
+    source_refs:
+      - "changelog:2026-12-09:inapp-batch-acknowledgement"

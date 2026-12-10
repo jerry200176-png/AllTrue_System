@@ -39,6 +39,8 @@ export default {
     paymentLabel: { type: String, default: '' },
     overviewNeeds: { type: Array, default: () => [] },
     sessionUnits: { type: Array, default: () => [] },
+    sessionFocusId: { type: Number, default: null },
+    sessionFocusLoading: { type: Boolean, default: false },
     cancelledUnits: { type: Array, default: () => [] },
     canRestoreCancelled: { type: Function, default: () => false },
     pendingMakeups: { type: Array, default: () => [] },
@@ -121,6 +123,18 @@ export default {
       nextTick(() => document.getElementById(`cm-tab-${ids[i]}`)?.focus());
     };
     const sessionsView = ref('list');
+    const showAllLessons = ref(false);
+    const focusedSessionId = computed(() => showAllLessons.value || sessionsView.value !== 'list'
+      ? null : props.sessionFocusId);
+    watch(() => props.sessionFocusId, () => { showAllLessons.value = false; });
+    watch(sessionsView, (view) => {
+      if (view === 'calendar') showAllLessons.value = true;
+    });
+    function clearSessionFocus() {
+      if (!props.showCancelled && visibleCancelledUnits.value.length) emit('toggle-cancelled');
+      showAllLessons.value = true;
+      nextTick(() => panelRef.value?.querySelector('[data-testid="course-manager-view-list"]')?.focus());
+    }
     const dangerOpen = ref(false);
     const selectedPeriod = ref('');
     const monthlySummary = computed(() => props.course?.monthly_payment);
@@ -146,11 +160,6 @@ export default {
       if (typeof evt === 'string') emit('action', { name: evt });
       else emit('action', evt && typeof evt === 'object' ? evt : { name: evt });
     };
-    const primaryScheduleCta = () => {
-      if (props.isManualOccurrence) return '＋新增下一堂';
-      if (props.isMonthlyMode) return '新增月結堂次';
-      return '排課';
-    };
     const billingType = () => (props.course.payment_type === 'session' ? '堂數制' : '月結');
     const statusTone = computed(() => {
       if (props.course?.usage_balance_status === 'review_required') return 'warn';
@@ -160,9 +169,15 @@ export default {
       return 'ok';
     });
     const listUnits = computed(() => {
-      const units = [...(props.sessionUnits || [])];
+      const rows = props.sessionUnits || [];
+      const units = focusedSessionId.value
+        ? rows.filter((unit) => !unit.isProjected && Number(unit.id) === focusedSessionId.value)
+        : [...rows];
       return units.sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
     });
+    const visibleCancelledUnits = computed(() => focusedSessionId.value
+      ? props.cancelledUnits.filter((unit) => Number(unit.id) === focusedSessionId.value)
+      : (props.showCancelled ? props.cancelledUnits : []));
     // Built once per course sessions; list rows were each rescanning sessionUnits (O(n^2)).
     const sessionNumberMap = computed(() => (props.getSessionNumberMap ? props.getSessionNumberMap(props.course) : null));
     function sessionNo(u) {
@@ -191,8 +206,9 @@ export default {
     const badgeCls = { ok: 'tw:bg-[var(--ds-success-wash)] tw:text-foreground', warn: 'tw:bg-[var(--ds-warning-wash)] tw:text-foreground', neutral: 'tw:bg-secondary tw:text-tpl-secondary' };
     return {
       courseLink, copyLinkFailed, copyLinkSucceeded, copyLinkBusy, copyCourseLink,
-      cls, badgeCls, cat, CalendarClock, Wallet, Repeat, Hash, panelRef, titleRef, onKeydown, onTabKey, tabs: TABS, activeTab, act, primaryScheduleCta, billingType, statusTone,
-      sessionsView, dangerOpen, listUnits, sessionNo, onSelectDay, onMoveSession, monthlySummary, gapMonths, selectedPeriod, effectivePaymentLabel, periodPaymentLabel,
+      cls, badgeCls, cat, CalendarClock, Wallet, Repeat, Hash, panelRef, titleRef, onKeydown, onTabKey, tabs: TABS, activeTab, act, billingType, statusTone,
+      sessionsView, focusedSessionId, clearSessionFocus, visibleCancelledUnits,
+      dangerOpen, listUnits, sessionNo, onSelectDay, onMoveSession, monthlySummary, gapMonths, selectedPeriod, effectivePaymentLabel, periodPaymentLabel,
     };
   },
 };
@@ -347,7 +363,7 @@ export default {
                 :class="cls.primary"
                 data-testid="course-manager-schedule-cta"
                 @click="act('manual-session')"
-              >{{ primaryScheduleCta() }}</Button>
+              >排課</Button>
               <Button
                 v-if="isSessionMode && canQuickAdd"
                 variant="secondary"
@@ -356,7 +372,8 @@ export default {
                 @click="act('quick-add')"
               >補課／補登</Button>
               <Button variant="secondary" :class="cls.second" @click="$emit('toggle-notes')">{{ showSessionNotes ? '備註 ▲' : '備註 ▼' }}</Button>
-              <Button v-if="cancelledUnits.length" variant="secondary" :class="cls.second" @click="$emit('toggle-cancelled')">{{ showCancelled ? '已調走／取消 ▲' : `含 ${cancelledUnits.length} 堂已調走／取消 ▼` }}</Button>
+              <Button v-if="focusedSessionId" variant="secondary" :class="cls.second" @click="clearSessionFocus">查看全部堂次</Button>
+              <Button v-else-if="cancelledUnits.length" variant="secondary" :class="cls.second" @click="$emit('toggle-cancelled')">{{ showCancelled ? '已調走／取消 ▲' : `含 ${cancelledUnits.length} 堂已調走／取消 ▼` }}</Button>
             </div>
             <div class="tw:grid tw:grid-cols-2 tw:gap-1 tw:rounded-2xl tw:bg-secondary tw:p-1" role="group" aria-label="堂次檢視">
               <button type="button" class="tw:h-14 tw:rounded-xl tw:border-0 tw:px-5 tw:text-[length:var(--tpl-text-body)] tw:font-semibold" :class="sessionsView === 'calendar' ? 'tw:bg-card tw:shadow-sm' : 'tw:bg-transparent tw:text-tpl-secondary'" data-testid="course-manager-view-calendar" @click="sessionsView = 'calendar'">月曆</button>
@@ -408,10 +425,13 @@ export default {
                 </span>
               </div>
             </div>
-            <p v-else class="cmw__hint">還沒有堂次，請先排課。</p>
+            <p v-else-if="focusedSessionId && !visibleCancelledUnits.length && !sessionLoadFailed" class="cmw__hint" role="status">
+              {{ sessionFocusLoading ? '堂次載入中…' : '目前找不到指定堂次，可查看全部堂次。' }}
+            </p>
+            <p v-else-if="!focusedSessionId" class="cmw__hint">還沒有堂次，請先排課。</p>
           </template>
-          <div v-if="showCancelled && cancelledUnits.length" class="cmw__session-list--cancelled" :class="cls.group" data-testid="course-manager-cancelled-list">
-            <div v-for="u in cancelledUnits" :key="'cx-'+sessionRowKey(u)" class="cmw__session-row is-cancelled">
+          <div v-if="visibleCancelledUnits.length" class="cmw__session-list--cancelled" :class="cls.group" data-testid="course-manager-cancelled-list">
+            <div v-for="u in visibleCancelledUnits" :key="'cx-'+sessionRowKey(u)" class="cmw__session-row is-cancelled">
               <span class="cmw__session-date tw:flex-1 tw:font-semibold">{{ formatSessionChipDate(u) }}</span>
               <span class="cmw__session-state tw:text-tpl-secondary">已取消</span>
               <Button v-if="canRestoreCancelled(u)" variant="secondary" :class="cls.second" data-testid="drawer-restore-cancelled" @click="$emit('restore-cancelled', u)">復原</Button>

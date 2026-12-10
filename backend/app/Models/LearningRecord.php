@@ -36,6 +36,13 @@ use Illuminate\Database\Eloquent\Model;
  * @property string|null $NextWeekTestScope
  * @property string|null $Performance
  * @property string|null $Comment
+ * @property string|null $StuckPoints
+ * @property string|null $Remedy
+ * @property string|null $NextCheck
+ * @property string|null $CheckResult
+ * @property int|null $CheckOfRecordID
+ * @property string|null $CheckedText
+ * @property string|null $CheckedRemedy
  * @property \Carbon\CarbonInterface|null $VoidedAt
  * @property int|null $VoidedByUserID
  * @property string|null $VoidReason
@@ -67,6 +74,7 @@ class LearningRecord extends Model
         'SessionDate', 'StartTime', 'EndTime',
         'HomeworkStatus', 'QuizScore', 'Progress', 'NextHomework', 'NextWeekTestScope',
         'Performance', 'Comment',
+        'StuckPoints', 'Remedy', 'NextCheck', 'CheckResult', 'CheckOfRecordID', 'CheckedText', 'CheckedRemedy',
         'VoidedAt', 'VoidedByUserID', 'VoidReason',
     ];
 
@@ -74,6 +82,24 @@ class LearningRecord extends Model
     public const BODY_FIELDS = [
         'Content', 'Progress', 'NextHomework', 'NextWeekTestScope', 'QuizScore', 'HomeworkStatus', 'Performance', 'Comment', 'AttachmentUrl',
     ];
+
+    /**
+     * TrueFit V1 learning loop (#4970). Teacher-internal (hidden from parents). Kept out of BODY_FIELDS;
+     * LearningRecordMutableOwnership still counts them as teacher-written content.
+     * CheckResult grades the NextCheck of the record named by CheckOfRecordID (a reference, so not a loop field).
+     */
+    public const LOOP_FIELDS = ['StuckPoints', 'Remedy', 'NextCheck', 'CheckResult'];
+
+    public const CHECK_RESULTS = ['independent', 'hinted', 'not_yet'];
+
+    /** Server-set evidence of what a CheckResult graded (#6094): a reference plus copies, not teacher-written text. */
+    public const CHECK_LINK_FIELDS = ['CheckOfRecordID', 'CheckedText', 'CheckedRemedy'];
+
+    /**
+     * #6094: copies of another lesson's check and remedy. Never serialized by default (lists, save responses): only
+     * the profile timeline and the previous-check read return them, each after checking that lesson's visibility.
+     */
+    protected $hidden = ['CheckedText', 'CheckedRemedy'];
 
     protected $casts = [
         'SessionDeducted'        => 'boolean',
@@ -242,7 +268,7 @@ class LearningRecord extends Model
         // TD-074: changing a teacher-written body keeps the previous version. new_teacher_id=0 rows are history only:
         // never authorship evidence, never the 「原內容已保存」 note (both read new_teacher_id > 0).
         static::updating(function (self $record): void {
-            if (!$record->isDirty(self::BODY_FIELDS)) {
+            if (!$record->isDirty([...self::BODY_FIELDS, ...self::LOOP_FIELDS, ...self::CHECK_LINK_FIELDS])) {
                 return;
             }
             $before = (new self())->setRawAttributes($record->getRawOriginal(), true);
@@ -254,7 +280,7 @@ class LearningRecord extends Model
                 'author_teacher_id' => (int) $before->TeacherID ?: null,
                 'new_teacher_id' => 0,
                 'status_at_snapshot' => (string) $before->Status,
-                'payload' => $before->toArray(),
+                'payload' => $before->makeVisible(self::CHECK_LINK_FIELDS)->toArray(),
                 'created_by' => (int) (request()->attributes->get('auth_user')->id ?? 0) ?: null,
                 'reason' => 'edited',
             ]);
@@ -272,7 +298,7 @@ class LearningRecord extends Model
                 'author_teacher_id' => (int) $record->TeacherID ?: null,
                 'new_teacher_id' => 0, // no successor: the record is deleted
                 'status_at_snapshot' => (string) $record->Status,
-                'payload' => $record->toArray() + ['teacher_comment' => $comment?->toArray()],
+                'payload' => (clone $record)->makeVisible(self::CHECK_LINK_FIELDS)->toArray() + ['teacher_comment' => $comment?->toArray()],
                 'created_by' => (int) (request()->attributes->get('auth_user')->id ?? 0) ?: null,
                 'reason' => 'deleted',
             ]);

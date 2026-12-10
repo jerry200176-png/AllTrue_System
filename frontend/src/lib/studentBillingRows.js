@@ -36,6 +36,9 @@ export function owedItems(r) {
   if (Array.isArray(r.open_periods) && r.open_periods.length) {
     return r.open_periods.map((p) => ({ amount: Number(p.outstanding || 0), due_date: p.due_date || null }));
   }
+  // #4011: a shared package row owes the sum of its member bills; payable_outstanding is only the bill 登記收款 collects.
+  // Only a count-mode package whose money comes from bills; an unbilled / monthly package's outstanding is an estimate.
+  if (r.package_id != null && r.schedule_mode === 'count' && r.payable_status !== 'unbilled' && r.outstanding != null) return [{ amount: Number(r.outstanding), due_date: r.due_date || null }];
   return [{ amount: Number(r.payable_outstanding ?? 0), due_date: r.due_date || null }];
 }
 
@@ -171,7 +174,7 @@ export const STUDENT_FILTERS = {
   all: { label: '全部', test: () => true },
   owing: { label: '有未繳', test: (r) => r.owed_now > 0 },
   confirm: { label: '待確認入帳', test: (r) => r.waiting_confirm > 0 },
-  pending_review: { label: '需核對金額', test: (r) => r.pending_review_count > 0 },
+  pending_review: { label: '需核對', test: (r) => r.pending_review_count > 0 },
   renew: { label: '需續課', test: (r) => r.renewing > 0 },
   clear: { label: '沒有未繳', test: (r) => r.owed_now === 0 && r.owed_later === 0 && r.waiting_confirm === 0 && !r.unbilled && !r.pending_review_count },
 };

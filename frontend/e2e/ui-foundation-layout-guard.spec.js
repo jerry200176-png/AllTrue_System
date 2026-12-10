@@ -44,6 +44,7 @@ const NAMES = ['林宥辰', '陳品妤', '王子謙', '張育豪', '李欣怡', 
 const BINDING_HEALTH_NAMES = [...NAMES.slice(0, 11), '歐陽子安'];
 const SUBJECTS = ['國中數學', '高中英文', '國小自然', '高二物理（先修班）', '國中理化與生物綜合複習衝刺班', '一對一作文'];
 
+const FEE_LEDGER_NAMES = ['歐陽子安', '林宥辰', '范姜宜蓁', '陳品妤'];
 const COURSE_NAMES = ['林宥辰', '歐陽子晴', '范姜宜蓁', '司馬文傑', '陳品妤', '曾翊'];
 const COURSE_MGMT = {
   // 課程查找, slices 1-4 (issue 4989): header, toolbar, 課程分布 strip, the student group cards and the course rows inside them.
@@ -175,7 +176,7 @@ const COURSE_MGMT_HISTORY = {
       expect(tone(202, '歷史')?.tone, 'a waived course is success').toBe('success');
       expect(tone(202, '方案')?.tone, 'the package badge is neutral').toBe('neutral');
       expect(tone(203, '已轉正式')?.tone, 'a converted trial is success').toBe('success');
-      expect(tone(204, '未收')?.tone, 'ended with money owed (未收) is danger, like 未繳 on an active row').toBe('danger');
+      expect(tone(204, '未繳')?.tone, 'ended with money owed (未繳) is danger, like 未繳 on an active row').toBe('danger');
       expect(tone(200, '已完課')?.tone, 'a completed course is neutral').toBe('neutral');
       expect(tone(200, '已完課')?.green, 'neutral is not green').toBe(false);
       expect(byId[201].button?.red, 'the 堂數待對帳 button is red').toBe(true);
@@ -1072,8 +1073,18 @@ const PAGES = [
     },
     setup: async (page) => {
       await page.getByRole('button', { name: '列印課表' }).click();
-      await expect(page.getByRole('dialog', { name: '列印課表' })).toBeVisible();
+      const dialog = page.getByRole('dialog', { name: '列印課表' });
+      await expect(dialog).toBeVisible();
       await waitForDialogMotion(page);
+      await dialog.getByLabel('範圍').selectOption('month');
+      await expect(dialog.getByRole('heading', { name: '月總覽' })).toBeVisible();
+      const preview = dialog.getByRole('region', { name: '課表預覽' });
+      await preview.focus();
+      await expect(preview).toBeFocused();
+      if (await preview.evaluate(el => el.scrollWidth > el.clientWidth)) {
+        await preview.press('ArrowRight');
+        await expect.poll(() => preview.evaluate(el => el.scrollLeft)).toBeGreaterThan(0);
+      }
     },
     extra: {
       run: () => {
@@ -1423,6 +1434,100 @@ const PAGES = [
       },
     },
   },
+  {
+    // 帳務中心 sub-panel: 退費 dialog (FormDialog). Money figures stay on one line, every control is 44px, the footer stays on screen.
+    key: 'tuition-refund-dialog',
+    url: '/refund-dialog-pilot-mount.html',
+    names: ['建議退'],
+    rows: [],
+    touch: ['[data-testid="refund-dialog"] button:not([data-slot="dialog-close"])', '[data-testid="refund-dialog"] input', '[data-testid="refund-dialog"] select', '[data-testid="refund-dialog"] textarea'],
+    mock: async (page) => {
+      await page.route('**/api/v1/student-classes/9/refund/preview', (r) => json(r, { paid: 12345678, used_lessons: 13, rate: 1250, refundable: 9876543 }));
+    },
+    setup: async (page) => {
+      await expect(page.getByTestId('refund-amount')).toBeVisible();
+      await page.waitForTimeout(400); // open animation
+    },
+    extra: {
+      run: () => {
+        const dialog = document.querySelector('[data-testid="refund-dialog"]');
+        const box = dialog.getBoundingClientRect();
+        const facts = ['refund-paid', 'refund-suggested'].map((id) => { const dd = document.querySelector(`[data-testid="${id}"] dd`); return { id, text: dd.textContent.trim(), oneLine: dd.getBoundingClientRect().height < parseFloat(getComputedStyle(dd).lineHeight) * 1.6, clipped: dd.scrollWidth > dd.clientWidth + 1 }; });
+        const buttons = [...dialog.querySelectorAll('button')].map((b) => b.getBoundingClientRect());
+        const scroller = [...dialog.querySelectorAll('*')].find((el) => getComputedStyle(el).overflowY === 'auto');
+        return {
+          facts, inView: box.left >= 0 && box.right <= window.innerWidth && box.top >= 0 && box.bottom <= window.innerHeight + 1,
+          bodyOverflowX: scroller ? scroller.scrollWidth - scroller.clientWidth : 0, dialogOverflowX: dialog.scrollWidth - dialog.clientWidth,
+          footerOnScreen: buttons.every((r) => r.bottom <= window.innerHeight && r.top >= box.top),
+          focusInside: dialog.contains(document.activeElement),
+          labelled: !!dialog.getAttribute('aria-labelledby') && !!dialog.getAttribute('aria-describedby'),
+        };
+      },
+      assert: (r) => {
+        expect(r.facts.map((f) => f.text), 'money figures come straight from the preview').toEqual(['NT$12,345,678', 'NT$9,876,543']);
+        for (const f of r.facts) { expect(f.oneLine, `${f.id} wraps`).toBe(true); expect(f.clipped, `${f.id} is clipped`).toBe(false); }
+        expect(r.inView, 'the dialog sits inside the viewport').toBe(true);
+        expect(r.bodyOverflowX, 'the dialog body does not scroll sideways').toBeLessThanOrEqual(1);
+        expect(r.dialogOverflowX, 'the dialog does not scroll sideways').toBeLessThanOrEqual(1);
+        expect(r.footerOnScreen, 'the buttons stay on screen').toBe(true);
+        expect(r.focusInside, 'focus is inside the dialog').toBe(true);
+        expect(r.labelled, 'the dialog has a name and a description').toBe(true);
+      },
+    },
+  },
+  ...[false, true].map((withDialog) => ({
+    // 帳務中心 sub-panel: 代收代付. Names stay on one line, money columns never wrap, rows and dialog controls are 44px, the dialog fits the screen.
+    key: withDialog ? 'tuition-fee-ledger-dialog' : 'tuition-fee-ledger',
+    url: '/pilot-mount.html?page=tuition',
+    names: withDialog ? ['歐陽子安'] : FEE_LEDGER_NAMES,
+    allNames: !withDialog,
+    rows: withDialog ? [] : ['[data-testid="fee-charges"] tbody tr td:first-child'],
+    touch: withDialog
+      ? ['[data-testid="fee-dialog"] button:not([data-slot="dialog-close"]):not([data-slot="checkbox"])', '[data-testid="fee-dialog"] input:not([type="hidden"])', '[data-testid="fee-dialog"] select', '[data-testid="fee-dialog"] label:has([data-slot="checkbox"])']
+      : ['[data-testid="fee-ledger"] tbody button', '[data-testid="fee-add-charge"]', '[data-testid="fee-add-payout"]', 'label:has([data-testid="fee-unpaid-only"])'],
+    mock: async (page) => {
+      await PAGES.find((p) => p.key === 'tuition-monthly-summary').mock(page);
+      const charge = (id, name, status) => ({ id, student_name: name, category: 'books', category_label: '書籍費', title: '國中數學第三冊講義與習作', amount: 1234567, charged_on: '2026-11-03', status, ...(status === 'paid' ? { paid_on: '2026-11-04', paid_method: 'transfer' } : {}) });
+      await page.route('**/api/v1/fee-ledger**', (r) => json(r, {
+        charges: [charge(1, FEE_LEDGER_NAMES[0], 'unpaid'), charge(2, FEE_LEDGER_NAMES[1], 'paid'), charge(3, FEE_LEDGER_NAMES[2], 'voided'), charge(4, FEE_LEDGER_NAMES[3], 'unpaid')],
+        payouts: [{ id: 5, category_label: '書籍費', title: '書商十一月書款（含運費）', amount: 9876543, paid_on: '2026-11-05', status: 'active' }],
+        summary: { rows: [{ category: 'books', label: '書籍費', charged: 4938268, collected: 1234567, outstanding: 3703701, paid_out: 9876543, balance: -8641976 }], total: { charged: 4938268, collected: 1234567, outstanding: 3703701, paid_out: 9876543, balance: -8641976 } },
+        categories: { books: '書籍費', materials: '教材費', sundry: '雜費', other: '其他' },
+        methods: { cash: '現金', transfer: '匯款' },
+      }));
+    },
+    setup: async (page) => {
+      await page.getByRole('tab', { name: '代收代付', exact: true }).click();
+      await expect(page.getByTestId('fee-charges')).toBeVisible();
+      if (withDialog) {
+        await page.getByTestId('fee-add-charge').click();
+        await expect(page.getByTestId('fee-dialog')).toBeVisible();
+        await waitForDialogMotion(page);
+      }
+    },
+    extra: withDialog ? {
+      run: () => {
+        const dialog = document.querySelector('[data-testid="fee-dialog"]');
+        const box = dialog.getBoundingClientRect();
+        const scroller = [...dialog.querySelectorAll('*')].find((el) => getComputedStyle(el).overflowY === 'auto');
+        const buttons = [...dialog.querySelectorAll('[data-slot="dialog-footer"] button')].map((b) => b.getBoundingClientRect());
+        return { inView: box.left >= 0 && box.right <= window.innerWidth && box.top >= 0 && box.bottom <= window.innerHeight + 1, bodyOverflowX: scroller ? scroller.scrollWidth - scroller.clientWidth : 0, dialogOverflowX: dialog.scrollWidth - dialog.clientWidth, footerOnScreen: buttons.every((r) => r.bottom <= window.innerHeight), focusInside: dialog.contains(document.activeElement) };
+      },
+      assert: (r) => {
+        expect(r.inView, 'the dialog sits inside the viewport').toBe(true);
+        expect(r.bodyOverflowX, 'the dialog body does not scroll sideways').toBeLessThanOrEqual(1);
+        expect(r.dialogOverflowX, 'the dialog does not scroll sideways').toBeLessThanOrEqual(1);
+        expect(r.footerOnScreen, 'the buttons stay on screen').toBe(true);
+        expect(r.focusInside, 'focus is inside the dialog').toBe(true);
+      },
+    } : {
+      run: () => [...document.querySelectorAll('[data-testid="fee-ledger"] td')].filter((td) => /NT\$/.test(td.textContent) && td.getBoundingClientRect().width > 0).map((td) => ({ text: td.textContent.trim(), oneLine: td.getBoundingClientRect().height < parseFloat(getComputedStyle(td).lineHeight) * 1.9 || td.scrollWidth <= td.clientWidth + 1, clipped: td.scrollWidth > td.clientWidth + 1 })),
+      assert: (cells) => {
+        expect(cells.length, 'money cells are on screen').toBeGreaterThan(0);
+        for (const c of cells) expect(c.clipped, `${c.text} is clipped`).toBe(false);
+      },
+    },
+  })),
   COURSE_MGMT,
   COURSE_MGMT_HELP_OPEN,
   COURSE_MGMT_HISTORY,
@@ -2011,11 +2116,10 @@ test('layout guard: course-mgmt (edit dialog) focus trap, outside click, Esc and
   await expect(dialog).toHaveCount(0);
 });
 
-// 課程查找 slice 7a (Codex review): the 補課 form and the 轉課 form are legacy overlays. While one is open the editor steps aside
-// (it would otherwise sit above it and trap focus); when the form closes the editor is back with the same unsaved text.
+// While 補課 or 轉課 is open, the editor steps aside. It comes back with the same unsaved text.
 for (const child of [
-  { name: '補課 form', open: (dialog) => dialog.getByRole('button', { name: /補課 \/ 補登/ }).click(), title: '補課／補登（總堂數不變）', field: 'input[type="date"]', close: (page) => page.locator('.modal-overlay .actions').getByRole('button', { name: '取消', exact: true }).click() },
-  { name: '轉課 form', open: (dialog) => dialog.getByRole('button', { name: /轉課/ }).first().click(), title: '轉課（改科目／老師／時段）', field: '#ct-start', close: (page) => page.locator('.modal-overlay').getByRole('button', { name: '取消', exact: true }).click() },
+  { name: '補課 form', open: (dialog) => dialog.getByRole('button', { name: /補課 \/ 補登/ }).click(), locate: (page) => page.getByRole('dialog', { name: '補課／補登（總堂數不變）' }), field: 'input[type="date"]' },
+  { name: '轉課 form', open: (dialog) => dialog.getByRole('button', { name: /轉課/ }).first().click(), locate: (page) => page.locator('.modal-overlay').filter({ hasText: '轉課（改科目／老師／時段）' }), field: '#ct-start' },
 ]) {
   test(`layout guard: course-mgmt (edit dialog) ${child.name} opens on top and the editor comes back`, async ({ page }) => {
     await page.setViewportSize({ width: 375, height: 800 });
@@ -2032,7 +2136,7 @@ for (const child of [
     await expect(dialog).toBeVisible();
     await dialog.locator('textarea').first().fill('先寫一句備註');
     await child.open(dialog);
-    const overlay = page.locator('.modal-overlay').filter({ hasText: child.title });
+    const overlay = child.locate(page);
     await expect(overlay).toBeVisible();
     await expect(dialog).toHaveCount(0); // the editor stepped aside
     const field = overlay.locator(child.field).first();
@@ -2041,7 +2145,7 @@ for (const child of [
     await field.focus();
     await expect(field).toBeFocused();
     if (child.field === 'input[type="date"]') { await field.fill('2026-12-01'); await expect(field).toHaveValue('2026-12-01'); }
-    await child.close(page);
+    await overlay.getByRole('button', { name: '取消', exact: true }).click();
     await expect(overlay).toHaveCount(0);
     await expect(dialog).toBeVisible();
     await expect(dialog.locator('textarea').first()).toHaveValue('先寫一句備註');
@@ -2158,7 +2262,7 @@ test('layout guard: course-mgmt (package dialog) the 建立共用方案？ quest
   expect(courseDialogCalls.convert).toEqual([{ name: '歐陽子晴英數共用方案', additional_subject: { subject_name: expect.any(String), teacher_id: 2 } }]);
 });
 
-// 預排日期 chip question: Esc and an outside click close it, focus goes back to the chip; 補排此堂 closes it and the legacy 補課／補登 form is on top.
+// 預排日期 chip question: Esc and an outside click close it. 補排此堂 hands focus to 補課／補登.
 test('layout guard: course-mgmt (chip dialog) Esc, outside click, return focus and the 補排此堂 form on top', async ({ page }) => {
   const dialog = await openCourseDialog(page, COURSE_DIALOGS.chip);
   await tabStaysInside(page, COURSE_DIALOGS.chip.testid, 8);
@@ -2176,13 +2280,15 @@ test('layout guard: course-mgmt (chip dialog) Esc, outside click, return focus a
   await page.locator('.date-chip--projected').first().click();
   await dialog.getByRole('button', { name: '補排此堂' }).click();
   await expect(dialog).toHaveCount(0);
-  const overlay = page.locator('.modal-overlay').filter({ hasText: '補課／補登（總堂數不變）' });
-  await expect(overlay).toBeVisible();
-  const date = overlay.locator('input[type="date"]').first();
+  const form = page.getByRole('dialog', { name: '補課／補登（總堂數不變）' });
+  await expect(form).toBeVisible();
+  const date = form.getByLabel('本堂日期');
   expect(await topmost(date), 'the form field is the topmost element').toBe(true);
-  // no manual focus(): the chip dialog's close must not hand focus back to the chip behind the form
-  await expect(date).toBeFocused();
-  expect(await focusIn(overlay), 'focus is inside the 補課 form').toBe(true);
+  await expect(form.getByRole('heading')).toBeFocused();
+  await page.keyboard.press('Tab');
+  expect(await focusIn(form), 'focus stays inside the 補課 form').toBe(true);
+  await page.keyboard.press('Escape');
+  await expect(form).toBeHidden();
 });
 
 // Initial focus of the two form dialogs: desktop lands on the first field with the caret at the end; a touch device must not get the keyboard,

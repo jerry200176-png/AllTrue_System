@@ -761,6 +761,19 @@
 
 ## Open
 
+### TD-105 — 共用對話框右上角關閉鈕觸控區不足 44px（P3）
+
+| 欄位 | 內容 |
+|---|---|
+| 狀態 | Open |
+| 優先級 | P3 |
+| 發現日期 | 2026-12-09 |
+| 發現來源 | 退費視窗版面守門（`feat/ui-tpl-refund-dialog`） |
+| 影響模組 | `frontend/src/components/ui/dialog/DialogContent.vue`（`data-slot="dialog-close"`） |
+| 描述 | 共用關閉鈕實測約 16×19px，低於 PAGE_TEMPLATE 的 44px 觸控下限；底部「取消」已提供 44px 的關閉方式，所以本次只在退費守門排除這顆 X。 |
+| 建議做法 | 加大按鈕本身並平移位置讓圖示不動，同時處理 `data-[state=open]:bg-accent` 會變成大色塊的問題；全站對話框一次調整並更新視覺基準。 |
+| 清償成本估計 | 小至中（影響所有對話框截圖基準） |
+
 ### TD-086 — NotificationSyncService 每次同步重寫全部通知列（P1，收件匣 ~11s 主因）
 
 | 欄位 | 內容 |

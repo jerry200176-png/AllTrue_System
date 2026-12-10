@@ -211,6 +211,39 @@ class AccountingWaiveCourseTest extends TestCase
             'enable' => 1, 'MDT' => now(), 'Notify_Token' => '']);
     }
 
+    /** Founder 2026-12-09 (in-app #654, #6071): an ended count contract owes the lessons taught; none taught = nothing owed. */
+    public function test_ended_count_contract_owes_only_the_lessons_taught(): void
+    {
+        $token = $this->createToken([1]);
+        $headers = ['Authorization' => "Bearer {$token}"];
+        $ended = ['Charge' => 14400, 'Rate' => 1800, 'Stop' => 1, 'closed_reason' => 'settled_pending'];
+        $none = $this->createStudentClass($this->createStudent()->id, $ended);
+        DB::table('ClassSession')->insert(['StudentClassID' => $none->ID, 'SessionDate' => '2026-04-08', 'StartTime' => '18:00',
+            'EndTime' => '19:00', 'Status' => 'leave']);
+        $two = $this->createStudentClass($this->createStudent()->id, $ended);
+        foreach (['2026-04-08', '2026-04-15'] as $date) {
+            DB::table('ClassSession')->insert(['StudentClassID' => $two->ID, 'SessionDate' => $date, 'StartTime' => '18:00',
+                'EndTime' => '19:00', 'Status' => 'attended']);
+        }
+
+        $verdicts = app(\App\Services\BillingPayableResolver::class)->courseStatusesByStudentClassIds([$none->ID, $two->ID]);
+        $this->assertSame(['free', 0], [$verdicts[$none->ID]['status'], $verdicts[$none->ID]['outstanding']]);
+        $this->assertSame(['unbilled', 3600], [$verdicts[$two->ID]['status'], $verdicts[$two->ID]['outstanding']]);
+
+        $listed = collect($this->getJson('/api/v1/accounting/settled-courses', $headers)->assertOk()->json('data'))->pluck('outstanding_amount', 'student_class_id');
+        $this->assertFalse($listed->has($none->ID));
+        $this->assertSame(3600, (int) $listed[$two->ID]);
+        // The first bill cannot ask for more than the lessons taught, alone or as an untagged item beside another course.
+        $bill = ['StudentID' => $two->StudentID, 'StudentClassID' => $two->ID, 'IssueDate' => '2026-05-01', 'DueDate' => '2026-05-10', 'TotalAmount' => 14400];
+        $this->postJson('/api/v1/invoices', $bill, $headers)->assertStatus(422)->assertJsonPath('code', 'ended_course_taught_only')->assertJsonPath('max_amount', 3600);
+        $other = $this->createStudentClass($two->StudentID, ['Charge' => 1000]);
+        $this->postJson('/api/v1/invoices', $bill + ['Items' => [['Description' => '學費', 'Amount' => 14400], ['Description' => '另一門', 'Amount' => 0, 'StudentClassID' => $other->ID]]], $headers)
+            ->assertStatus(422)->assertJsonPath('code', 'ended_course_taught_only');
+        $this->assertSame(0, DB::table('Invoice')->where('StudentID', $two->StudentID)->count());
+        $this->postJson("/api/v1/accounting/courses/{$two->ID}/waive", ['reason' => '不收了', 'expected_amount' => 3600], $headers)
+            ->assertOk()->assertJsonPath('outstanding_amount', 3600);
+    }
+
     private function createStudentClass(int $studentId, array $overrides = []): StudentClass
     {
         return StudentClass::create(array_merge([
@@ -355,6 +388,9 @@ class AccountingWaiveCourseTest extends TestCase
     {
         $token = $this->createToken([1]);
         $course = $this->createStudentClass($this->createStudent()->id, ['Charge' => 8800, 'Stop' => 1, 'closed_reason' => 'settled_pending']);
+        for ($day = 1; $day <= 8; $day++) { // all 8 lessons taught: the whole Charge is owed (#6071)
+            DB::table('ClassSession')->insert(['StudentClassID' => $course->ID, 'SessionDate' => "2026-04-0{$day}", 'StartTime' => '18:00', 'EndTime' => '19:00', 'Status' => 'attended']);
+        }
         $h = ['Authorization' => "Bearer {$token}"];
 
         $this->getJson("/api/v1/accounting/settled-courses?course_id={$course->ID}", $h)

@@ -11,17 +11,15 @@ import { DUAL_TEACHER_COPY_LABEL, RENEW_LESSONS_LABEL } from './courseIntent.js'
 export function courseActions(course, caps = {}) {
   const paused = String(course?.status || '').toLowerCase() === 'inactive';
   const canResume = paused && course?.closed_reason !== 'waived';
-  // 排課 (openManualSessionModal) is the row's former first-class button; 補課／補登 / 新增月結堂次 the More item.
+  // 排課 (openManualSessionModal) is the row's former first-class button; 補課／補登 the More item. 月結 has one entry, 排課 (#6126 item 4).
   const schedule = (caps.isManualOccurrence || caps.isSession || caps.isMonthly)
-    ? { id: 'manual-session', label: caps.isManualOccurrence ? '＋新增下一堂' : caps.isMonthly ? '排月結' : '排課' }
+    ? { id: 'manual-session', label: '排課' }
     : null;
-  const extra = caps.isManualOccurrence ? null
-    : caps.isMonthly ? { id: 'monthly-session', label: '新增月結堂次' }
-      : caps.isSession
-        ? { id: 'quick-add', label: '補課／補登', ...(caps.canQuickAdd ? {} : { disabled: true, reason: caps.quickAddReason || '' }) }
-        : null;
-  // 月結: 新增月結堂次 only takes a lesson that has not ended, so a lesson that was taught but never booked needs its own entry (not on a paused or closed course).
-  const backfill = caps.isMonthly && !caps.isManualOccurrence && !paused ? { id: 'quick-add', label: '補登已上過的課' } : null;
+  const extra = !caps.isManualOccurrence && !caps.isMonthly && caps.isSession
+    ? { id: 'quick-add', label: '補課／補登', ...(caps.canQuickAdd ? {} : { disabled: true, reason: caps.quickAddReason || '' }) }
+    : null;
+  // 月結: 排課 only takes a lesson that has not ended, so a lesson that was taught but never booked needs its own entry (not on a paused or closed course).
+  const backfill = caps.isMonthly && !caps.isManualOccurrence && !paused ? { id: 'quick-add', label: '補登' } : null;
   const purchase = { id: 'purchase', label: caps.purchaseLabel || RENEW_LESSONS_LABEL };
 
   const fallback = { id: caps.fallback === 'manage' ? 'manage' : 'edit', label: caps.fallback === 'manage' ? '管理課程' : '編輯' };

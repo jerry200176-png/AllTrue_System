@@ -20,6 +20,7 @@
 @source "./components/ui";
 @source "./components/BugReportAttachment.vue";
 @source "./components/BugReportLauncher.vue";
+@source "./components/AmbientMusicPlayer.vue";
 @source "./components/HubTabBar.vue";
 @source "./components/app-overlay";
 @source "./components/parent";
@@ -28,6 +29,7 @@
 @source "./components/course-management";
 @source "./pages/CourseManagement.vue";
 @source "./pages/StudentsList.vue";
+@source "./components/StudentCourseSessionRow.vue";
 @source "./pages/TeachersList.vue";
 @source "./pages/SmartCalendar.vue";
 @source "./pages/AttendancePage.vue";
@@ -61,6 +63,7 @@
 @source "./components/tuition/BillList.vue";
 @source "./components/tuition/BillingGuide.vue";
 @source "./components/tuition/ContractCard.vue";
+@source "./components/tuition/FeeLedgerPanel.vue";
 @source "./components/tuition/MonthlyRosterPanel.vue";
 @source "./components/tuition/RefundDialog.vue";
 @source "./pages/TeacherEligibilityPage.vue";

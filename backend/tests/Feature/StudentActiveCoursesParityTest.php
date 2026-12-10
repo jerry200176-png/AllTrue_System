@@ -5,6 +5,8 @@ namespace Tests\Feature;
 use App\Models\AuthToken;
 use App\Models\Campus;
 use App\Models\ClassSession;
+use App\Models\Invoice;
+use App\Models\Payment;
 use App\Models\Room;
 use App\Models\Student;
 use App\Models\StudentClass;
@@ -42,6 +44,25 @@ class StudentActiveCoursesParityTest extends TestCase
         // Stopped (paused) course: not 進行中, but stays in the list's active section.
         $stopped = $this->course($student, ['Stop' => 1, 'Charge' => 8000]);
 
+        $amended = ['Stop' => 1, 'closed_reason' => 'contract_amended', 'SessionCount' => 1,
+            'UsedSessions' => 1, 'RemainingSessions' => 0];
+        $finishedAmendment = $this->course($student, $amended);
+        $unbilledAmendment = $this->course($student, $amended + ['Charge' => 8000]);
+        $legacyPaidAmendment = $this->course($student, $amended + ['Charge' => 8000, 'Paid' => 1]);
+        $paidAmendment = $this->course($student, $amended + ['Charge' => 8000, 'Paid' => 1]);
+        $overpaidAmendment = $this->course($student, $amended + ['Charge' => 8000, 'Paid' => 1]);
+        foreach ([$finishedAmendment, $unbilledAmendment, $legacyPaidAmendment, $paidAmendment, $overpaidAmendment] as $course) {
+            $this->attended($course);
+        }
+        foreach ([[$paidAmendment, 8000], [$overpaidAmendment, 8500]] as [$course, $paidAmount]) {
+            $invoice = Invoice::create([
+                'StudentID' => $student->id, 'StudentClassID' => $course->ID,
+                'IssueDate' => now()->toDateString(), 'DueDate' => now()->toDateString(),
+                'TotalAmount' => 8000, 'PaidAmount' => $paidAmount, 'Status' => 'paid',
+            ]);
+            Payment::create(['InvoiceID' => $invoice->id, 'Amount' => $paidAmount, 'PaidAt' => now(), 'Method' => 'cash']);
+        }
+
         // Course held in another campus's room: the expanded student view and the create guard see it, so the prompt does too.
         $otherRoom = Room::create(['name' => '他校教室', 'campus_id' => $other->id, 'capacity' => 4, 'is_active' => true]);
         $otherCampus = $this->course($student, ['room_id' => $otherRoom->id, 'Charge' => 8000]);
@@ -60,6 +81,8 @@ class StudentActiveCoursesParityTest extends TestCase
             ->getJson("/api/v1/student-classes?student_id={$student->id}&per_page=200")->assertOk()->json('data'))
             ->keyBy(fn ($row) => (int) ($row['ID'] ?? $row['id']));
         $this->assertSame(7, (int) $list[$open->ID]['remaining_sessions']);
+        $this->assertSame('invoice', $list[$paidAmendment->ID]['billing_verdict']['source']);
+        $this->assertSame('invoice', $list[$overpaidAmendment->ID]['billing_verdict']['source']);
         $expected = [
             $open->ID => [true, null],
             $otherCampus->ID => [true, null],
@@ -67,6 +90,11 @@ class StudentActiveCoursesParityTest extends TestCase
             $converted->ID => [false, 'converted_trial'],
             $settledPending->ID => [false, 'settled_pending'],
             $stopped->ID => [false, null],
+            $finishedAmendment->ID => [false, 'contract_amended'],
+            $unbilledAmendment->ID => [false, null],
+            $legacyPaidAmendment->ID => [false, null],
+            $paidAmendment->ID => [false, 'contract_amended'],
+            $overpaidAmendment->ID => [false, null],
         ];
         foreach ($expected as $id => [$active, $reason]) {
             $this->assertSame($active, $list[$id]['is_active_course'], "is_active_course of {$id}");

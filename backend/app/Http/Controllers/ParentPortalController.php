@@ -734,6 +734,7 @@ class ParentPortalController extends Controller
                 : collect();
 
             $records = $recordsRaw->map(function ($rec) use ($classes, $sessionNumbers, $feedbacks, $repliesByFeedback, $replyAuthorNames, $recordTeacherNames, $studentCampusMap) {
+                    $rec->makeHidden([...LearningRecord::LOOP_FIELDS, ...LearningRecord::CHECK_LINK_FIELDS]); // TrueFit V1: teacher-internal, never shown to parents
                     $rec->teacher_name = $rec->TeacherID ? ($recordTeacherNames[$rec->TeacherID] ?? null) : null;
                     $sc = $classes->firstWhere('ID', $rec->StudentClassID);
                     $campus = $sc ? $studentCampusMap->get((int) $sc->StudentID, []) : [];
@@ -2061,6 +2062,8 @@ class ParentPortalController extends Controller
             if (($billed['source'] ?? null) === 'invoice' && (int) ($billed['payable_total'] ?? 0) > 0 && !isset($sharedBillHeaders[(int) $course->ID])) {
                 $charge = (int) $billed['payable_total'];
                 $paid = (int) ($billed['applied'] ?? 0);
+            } elseif ((int) $course->Stop === 1 && in_array($billed['status'] ?? null, ['unbilled', 'free'], true)) {
+                $charge = (int) $billed['payable_total']; // #6071: an ended course asks for the lessons taught
             }
             $campusId = (int) ($studentCampusIds->get((int) $course->StudentID) ?? 0);
 
@@ -2075,7 +2078,7 @@ class ParentPortalController extends Controller
                 'status' => ($billed['status'] ?? null) === 'estimate' ? 'estimate'
                     : ContractMoneyState::parentRecordStatus(ContractMoneyState::isWaived($course), $paid, $charge),
             ];
-        })->values();
+        })->filter(fn (array $r) => $r['charge'] > 0)->values();
 
         return response()->json([
             'records' => $records,

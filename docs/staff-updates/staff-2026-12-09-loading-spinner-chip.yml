@@ -1,0 +1,15 @@
+updates:
+  - id: staff-2026-12-09-loading-spinner-chip
+    published_at: "2026-12-09"
+    audiences:
+      - director
+      - teacher
+      - super_admin
+    importance: digest
+    title: 載入提示改成轉圈
+    summary: 載入較久時，上方中間會出現轉圈，比原本的橘色細線清楚。
+    items:
+      - category: improved
+        text: 載入完成轉圈就消失，不會擋住按鈕。
+    source_refs:
+      - "changelog:2026-12-09:loading-spinner-chip"

@@ -627,15 +627,15 @@ class StudentClassController extends Controller
             // not undo that projection. Keep its ID/summary for explicit review,
             // never silently confirm/reject it from this read-only endpoint.
             $effectivePaid = $class->isEffectivelyPaid($pkg);
-            $resolved = $courseStatuses[(int) $class->ID]['status'] ?? 'review_required';
+            $courseSettlement = $courseStatuses[(int) $class->ID] ?? null;
+            $resolved = $courseSettlement['status'] ?? 'review_required';
             if (in_array($role, ['director', 'super_admin'], true)) {
                 // Read projection of the existing batch verdict, never Charge-Pay.
                 // Keep review/unbilled distinct so consumers cannot invent AR.
-                $verdict = $courseStatuses[(int) $class->ID] ?? [];
                 $class->setAttribute('billing_verdict', [
-                    'status' => $verdict['status'] ?? 'review_required',
-                    'source' => $verdict['source'] ?? null,
-                    'outstanding' => $verdict['outstanding'] ?? null,
+                    'status' => $resolved,
+                    'source' => $courseSettlement['source'] ?? null,
+                    'outstanding' => $courseSettlement['outstanding'] ?? null,
                     'ar_candidate' => isset($arCandidates[(int) $class->ID]),
                 ]);
             }
@@ -715,7 +715,11 @@ class StudentClassController extends Controller
             $class->setAttribute('status', empty($class->Stop) ? 'active' : 'inactive');
             $class->closed_reason = $class->closed_reason ?? null;
             // in-app #427: the one 進行中／歷史 verdict; 學生管理, 課程管理 and the duplicate prompt all read it.
-            $historyReason = StudentClassActivity::historyReason($class, (int) ($class->RemainingSessions ?? 0), $resolved, $hasPartialLedger);
+            $amendmentReviewClear = $class->getAttribute('usage_balance_status') === 'ok'
+                && $pendingReportId === null && !($resolved === 'free' && $invoicePaidAmount > 0);
+            $historyReason = StudentClassActivity::historyReason(
+                $class, (int) ($class->RemainingSessions ?? 0), $courseSettlement, $hasPartialLedger, $amendmentReviewClear,
+            );
             $class->setAttribute('history_reason', $historyReason);
             $class->setAttribute('is_active_course', StudentClassActivity::isActive($class, $historyReason));
             $class->trial_converted_to_id = $class->trial_converted_to_id
@@ -5399,12 +5403,14 @@ class StudentClassController extends Controller
 
             // Delete associated class sessions first
             ClassSession::where('StudentClassID', $studentClass->ID)->delete();
+            // in-app #650/#651: leftover schedule rows kept the teacher's slot occupied after the delete.
+            DB::table('schedules')->where('student_course_id', $id)->delete();
 
             // Delete the student class
             $studentClass->delete();
 
             return response()->json(['message' => 'Course deleted successfully']);
-        });
+        }, DeadlockRetry::ATTEMPTS); // a concurrent single-schedule delete locks schedule then course; re-run instead of a 500
     }
 
     /**
@@ -6598,6 +6604,7 @@ class StudentClassController extends Controller
             LearningRecord::where('StudentClassID', $classId)
                 ->whereNull('ClassSessionID')
                 ->get()->each->delete();
+            $oldAnchors = $this->futureScheduledSessionSlots($classId);
             ClassSession::where('StudentClassID', $classId)->delete();
 
             $createdSessions = 0;
@@ -6641,6 +6648,7 @@ class StudentClassController extends Controller
                 }
             }
 
+            $this->retargetScheduleAnchors($classId, $oldAnchors);
             if ($sessionCount > 0) {
                 SessionDeductionService::syncCounters($studentClass);
             }
@@ -6787,6 +6795,7 @@ class StudentClassController extends Controller
         LearningRecord::where('StudentClassID', (int) $studentClass->ID)
             ->whereNull('ClassSessionID')
             ->get()->each->delete();
+        $oldAnchors = $this->futureScheduledSessionSlots((int) $studentClass->ID);
         ClassSession::where('StudentClassID', (int) $studentClass->ID)->get()->each->delete();
 
         $createdSessions = 0;
@@ -6832,6 +6841,7 @@ class StudentClassController extends Controller
             }
         }
 
+        $this->retargetScheduleAnchors((int) $studentClass->ID, $oldAnchors);
         if ($sessionCount > 0) {
             SessionDeductionService::syncCounters($studentClass);
         }
@@ -6843,6 +6853,56 @@ class StudentClassController extends Controller
             'created_sessions' => $createdSessions,
             'created_pending_records' => $createdPendingRecords,
         ];
+    }
+
+    /** @return array<int, array{0:string,1:string,2:string}> [date, start, end] of the course's future 'scheduled' sessions, in order */
+    private function futureScheduledSessionSlots(int $classId): array
+    {
+        return ContractSessionSchedule::futureScheduledSessions($classId)
+            ->map(fn ($s) => [
+                (string) ContractSessionSchedule::normalizeDateString($s->SessionDate),
+                substr((string) $s->StartTime, 0, 5),
+                substr((string) $s->EndTime, 0, 5),
+            ])->all();
+    }
+
+    /**
+     * #3512: a rebuild deletes and recreates sessions, so the paired schedules anchors (read by
+     * ContractAmendmentService::futureSchedules) must follow, as ClassSessionContractReflowService does for a sync.
+     * Old and new future sessions pair by order; ids are read before any update so a row never moves twice.
+     *
+     * @param  array<int, array{0:string,1:string,2:string}>  $old
+     */
+    private function retargetScheduleAnchors(int $classId, array $old): void
+    {
+        $new = $this->futureScheduledSessionSlots($classId);
+        // Conservative (#6093 review): only a one-to-one rebuild is retargeted. A rebuild that changes the lesson
+        // count, or a course with a substitute or other-teacher row (availability is not re-checked here), keeps its anchors
+        // where they were, the pre-#3512 behaviour.
+        $courseTeacherId = (int) DB::table('StudentClass')->where('ID', $classId)->value('TeacherID');
+        // A legacy "ghost" substitute (#364/#108: another teacher, no original_schedule_id) counts as a substitute too.
+        if (count($old) !== count($new) || Schedule::query()->where('student_course_id', $classId)
+            ->whereDate('schedule_date', '>=', Carbon::today()->toDateString())
+            ->where(fn ($q) => $q->whereNotNull('original_schedule_id')->orWhere('teacher_id', '<>', $courseTeacherId))->exists()) {
+            return;
+        }
+        $anchors = [];
+        foreach ($old as $i => $o) {
+            if ($o !== $new[$i]) {
+                $anchors[$i] = Schedule::query()->where('student_course_id', $classId)
+                    ->whereDate('schedule_date', $o[0])->where('start_time', $o[1])->pluck('id')->all();
+            }
+        }
+        foreach ($anchors as $i => $ids) {
+            if ($ids !== []) {
+                Schedule::query()->whereIn('id', $ids)->update([
+                    'schedule_date' => $new[$i][0],
+                    'start_time' => $new[$i][1],
+                    'end_time' => $new[$i][2],
+                    'day_of_week' => (int) Carbon::parse($new[$i][0])->dayOfWeekIso,
+                ]);
+            }
+        }
     }
 
     /** Any non-cancelled past session, taught status, sign-in or deducted LR. */

@@ -1,0 +1,15 @@
+updates:
+  - id: staff-2026-12-09-exam-default-subjects-split
+    published_at: "2026-12-09"
+    audiences:
+      - director
+      - teacher
+      - super_admin
+    importance: digest
+    title: 段考預設科目細分
+    summary: 新建段考預設把社會分成地理、歷史、公民，自然分成物理、化學、理化、生物、地科。
+    items:
+      - category: improved
+        text: 已建立的段考不變，用不到的科目可在「編輯」移除。
+    source_refs:
+      - "changelog:2026-12-09:exam-default-subjects-split"

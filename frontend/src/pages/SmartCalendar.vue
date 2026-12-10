@@ -490,6 +490,7 @@
       @history="showModal = false; historyOpen = true"
     />
     <SessionHistorySheet v-model:open="historyOpen" :session-id="historySessionId" />
+    <ConfirmDialogHost />
 
     <!-- #740 Modals：請假 -->
     <TrialHoldDialog
@@ -626,7 +627,11 @@
 import { ymdInTaipei } from '@/lib/sessionDates.js';
 import { ref, shallowReactive, computed, onMounted, onUnmounted, onActivated, onDeactivated, watch, nextTick } from 'vue';
 import { isDirectorRole } from '../lib/roleCapabilities.js';
+import { toCalendarEvalRecords } from '../lib/calendarEvalRecords.js';
 import { ConfirmDialog } from '@/components/app-overlay';
+import ConfirmDialogHost from '../components/course-management/ConfirmDialogHost.vue';
+import { askConfirm } from '../composables/useConfirmDialog';
+import { useToast } from '../composables/useToast';
 import TrialHoldDialog from '../components/calendar/TrialHoldDialog.vue';
 import { cancelTrialHold, getTrialHolds } from '../api.js';
 import { holdBlockStyle, holdsInSlot, laneStyle } from '../lib/trialHolds.js';
@@ -827,6 +832,9 @@ const editingCourseId = ref(null);
 /** 點擊的那一堂的實際日期（僅編輯單堂時有值），用於限定只能做請假/調課/加課 */
 const editingActionDate = ref('');
 const editingException = ref(null); // When editing a rescheduled/extra schedule, holds the exception object
+const deletingException = ref(false);
+const exceptionDeleteError = ref('');
+const calendarToast = useToast();
 const conflictWarning = ref('');
 const courseEvalRecords = ref([]);
 const evalRecordsStatus = ref('idle');
@@ -2263,7 +2271,7 @@ const currentSessionChargeDisplay = computed(() => {
 });
 
 // in-app #382: a manual course starts with no lesson, so the calendar can't show it; schedule the first one there.
-const TEACHER_MANUAL_HANDOFF_MESSAGE = '手動排課的第一堂需由主任在「課程查找」按「新增下一堂」排入，排好後就會出現在行事曆。';
+const TEACHER_MANUAL_HANDOFF_MESSAGE = '手動排課的第一堂需由主任在「課程查找」按「排課」排入，排好後就會出現在行事曆。';
 const openManualSessionInCourseMgmt = (studentId, courseId) => emit('navigate', buildManualSessionNav(studentId, courseId));
 // in-app #342: the calendar shows a week; the contract's full lesson list lives in course management (排課與堂次).
 function openAllLessonsInCourseMgmt() {
@@ -2380,6 +2388,7 @@ const onCourseClick = (course, fullDateStr) => {
   editingCourseId.value = baseId;
   editingActionDate.value = fullDateStr || '';
   editingException.value = course.is_exception ? course : null;
+  exceptionDeleteError.value = '';
   const clickedSession = findSessionRowForCell(course, fullDateStr);
   historySessionId.value = clickedSession?.id ?? null;
   resetSessionRecovery();
@@ -2427,7 +2436,8 @@ const loadCourseEvalRecords = async (courseId) => {
   let status = 'error';
   try {
     const token = await getToken();
-    const resp = await trackedFetch(`/api/v1/learning-records?student_class_id=${courseId}&limit=100`, {
+    // The server cuts at today (end_date) and pages by per_page; `limit` was never read.
+    const resp = await trackedFetch(`/api/v1/learning-records?student_class_id=${courseId}&end_date=${ymdInTaipei()}&per_page=100`, {
       headers: token ? { Authorization: `Bearer ${token}` } : {}
     });
     if (resp.status === 401 || resp.status === 403) {
@@ -2436,8 +2446,7 @@ const loadCourseEvalRecords = async (courseId) => {
       const json = await resp.json();
       const rows = json?.data ?? json;
       if (!Array.isArray(rows)) throw new Error('Invalid course evaluation response');
-      const today = ymdInTaipei();
-      records = rows.filter(record => record.session_date && record.session_date <= today);
+      records = toCalendarEvalRecords(rows);
       status = 'ready';
     }
   } catch {
@@ -2531,33 +2540,63 @@ const submitModal = async () => {
 
 const deleteException = async () => {
   const exc = editingException.value;
-  if (!exc) return;
-  const label = exc.subject ? `${exc.student_name} ${getSubjectLabel(exc.subject)}` : '';
-  if (!confirm(`確定刪除此調課/加課？${label}`)) return;
-
+  if (!exc || deletingException.value) return;
+  exceptionDeleteError.value = '';
   const originalId = exc.original_id;
-  if (originalId) {
-    await supabase.from('schedules').delete().eq('id', originalId);
+  if (!originalId || exc.class_session_id) {
+    exceptionDeleteError.value = '找不到這筆調課紀錄，請重新整理課表後再試。';
+    return;
   }
-  const origSchedId = exc.original_schedule_id;
-  if (origSchedId) {
-    await supabase.from('schedules').delete().eq('id', origSchedId);
-  } else {
-    const paired = exceptions.value.find(ex =>
-      ex.status === 'rescheduled' &&
-      String(ex.student_course_id) === String(exc.student_course_id) &&
-      ex.id !== originalId &&
-      (!origSchedId || ex.id !== origSchedId)
-    );
-    if (paired) {
-      await supabase.from('schedules').delete().eq('id', paired.id);
+  const label = exc.subject ? `${exc.student_name} ${getSubjectLabel(exc.subject)}` : '';
+  const accepted = await askConfirm({ title: '刪除這筆調課？', message: label, confirmLabel: '刪除調課', danger: true });
+  if (!accepted || !showModal.value || editingException.value !== exc || deletingException.value) return;
+
+  let pairedId = exc.original_schedule_id;
+  if (!pairedId && exc.student_course_id) {
+    const stored = exceptions.value.find(row => String(row.id) === String(originalId));
+    const originalDate = stored?.original_schedule_date?.slice(0, 10);
+    const originalStart = stored?.original_start_time?.slice(0, 5);
+    if (originalDate && originalStart) {
+      const matches = exceptions.value.filter(row =>
+        row.status === 'rescheduled' &&
+        String(row.student_course_id) === String(exc.student_course_id) &&
+        row.schedule_date?.slice(0, 10) === originalDate &&
+        row.start_time?.slice(0, 5) === originalStart
+      );
+      if (matches.length === 1) pairedId = matches[0].id;
     }
   }
+  const ids = new Set([originalId, pairedId].filter(Boolean).map(String));
+  let destinationDeleted = false;
+  let deleteError = '';
+  deletingException.value = true;
+  try {
+    for (const id of ids) {
+      const { error } = await supabase.from('schedules').delete().eq('id', id);
+      if (error) throw new Error(error.message || '刪除失敗，請稍後再試。');
+      destinationDeleted = true;
+    }
+  } catch (error) {
+    deleteError = error?.message || '無法確認刪除結果，請重新整理課表後再試。';
+  } finally {
+    deletingException.value = false;
+  }
 
-  editingException.value = null;
-  showModal.value = false;
+  if (!destinationDeleted) {
+    if (showModal.value && editingException.value === exc) exceptionDeleteError.value = deleteError;
+    else calendarToast.error(deleteError);
+    return;
+  }
+  if (editingException.value === exc) {
+    editingException.value = null;
+    showModal.value = false;
+  }
   await loadCourses();
-  alert('已刪除此調課');
+  if (deleteError || !pairedId) {
+    calendarToast.warning(`調課已刪除，原排課紀錄未能確認。${deleteError || '請核對原時段。'}`);
+  } else {
+    calendarToast.success('已刪除此調課');
+  }
 };
 
 // ===== Cancel makeup class (取消補課) =====
@@ -2648,6 +2687,9 @@ const sessionEditSession = computed(() => {
     moveContract: moveContract.value,
     editingException: !!editingException.value,
     editingExceptionIsExtra: editingExceptionIsExtra.value,
+    canDeleteException: !!editingException.value?.original_id && !editingException.value.class_session_id,
+    deletingException: deletingException.value,
+    exceptionDeleteError: exceptionDeleteError.value,
     evalRecords: courseEvalRecords.value,
     evalStatus: evalRecordsStatus.value,
     roomName,

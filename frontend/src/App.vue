@@ -376,7 +376,7 @@
           :aria-label="dashboardReturnContext.label"
           @click="returnToDashboard"
         >
-          <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
+          <ArrowLeft :size="20" class="tw:shrink-0" aria-hidden="true" />
           {{ dashboardReturnContext.label }}
         </button>
         <div class="main-topbar-spacer"></div>
@@ -392,7 +392,7 @@
             :aria-current="active === item.page ? 'page' : undefined"
             @click="setActivePage(item.page)"
           >
-            <span class="material-symbols-outlined" aria-hidden="true">{{ item.icon }}</span>
+            <component :is="topbarIcons[item.page]" :size="22" aria-hidden="true" />
             <span
               v-if="getItemBadgeCount(item) > 0"
               :class="['topbar-icon-badge', { 'topbar-icon-badge-urgent': isItemBadgeUrgent(item) }]"
@@ -420,7 +420,7 @@
               <div class="account-name">{{ userProfile?.username || session?.user?.name || 'User' }}</div>
               <div class="account-role">{{ roleLabel }}</div>
             </div>
-            <span class="material-symbols-outlined account-menu-chevron" aria-hidden="true">expand_more</span>
+            <ChevronDown :size="18" class="account-menu-chevron tw:shrink-0" aria-hidden="true" />
           </summary>
           <div class="account-menu-panel">
             <div class="account-menu-textsize" data-guide="app-text-size"><span>字級</span><TextSizeToggle /></div>
@@ -557,12 +557,12 @@
         @unread-change="onUnreadChange"
       />
       <KeepAlive><SmartCalendar v-if="!isPasswordChangeLocked && (!isDirector || directorBranchReady) && active === 'calendar'" :branch-id="currentBranch" :branch-name="currentBranchName" :user-role="role" :user-id="session.user.id" :initial-teacher-id="initialTeacherIdForNav" :initial-student-id="calendarInitialStudentId" :initial-course-id="calendarInitialCourseId" :initial-date="calendarInitialDate" :reset-week-token="calendarResetToken" :initial-intent="calendarInitialIntent" @clear-initial-teacher="initialTeacherIdForNav = null" @clear-initial-intent="calendarInitialIntent = ''" @clear-initial-context="clearCalendarNavigationContext" @navigate="onNavigateFromNotifications" /></KeepAlive>
-      <KeepAlive><StudentsList v-if="!isPasswordChangeLocked && directorBranchReady && active === 'students'" :branch-id="currentBranch" :initial-student-id="studentFocusIdForNav" :initial-course-id="studentFocusCourseIdForNav" :initial-student-intent="studentFocusIntentForNav" :user-role="role" @clear-initial-student="clearStudentNavigationContext" @navigate="onNavigateFromNotifications" /></KeepAlive>
-      <KeepAlive><TuitionCollectionPage v-if="!isPasswordChangeLocked && directorBranchReady && active === 'tuition-collect'" :branch-id="currentBranch" :initial-tab="tuitionInitialTab" :initial-student-id="tuitionInitialStudentId" :initial-course-id="tuitionInitialCourseId" @clear-initial-tab="tuitionInitialTab = ''" @clear-initial-context="clearTuitionNavigationContext" @navigate="onNavigateFromCourseManagement" @start-guide="guideTour.startTour('tuition-collect', { role })" /></KeepAlive>
+      <KeepAlive><StudentsList v-if="!isPasswordChangeLocked && directorBranchReady && active === 'students'" :branch-id="currentBranch" :initial-student-id="studentFocusIdForNav" :initial-course-id="studentFocusCourseIdForNav" :initial-student-intent="studentFocusIntentForNav" :user-role="role" :can-open-course-sessions="canOpenStudentCourseSessions" @clear-initial-student="clearStudentNavigationContext" @navigate="onNavigateFromNotifications" /></KeepAlive>
+      <KeepAlive><TuitionCollectionPage v-if="!isPasswordChangeLocked && directorBranchReady && active === 'tuition-collect'" :branch-id="currentBranch" :initial-tab="tuitionInitialTab" :initial-student-id="tuitionInitialStudentId" :initial-course-id="tuitionInitialCourseId" @clear-initial-tab="tuitionInitialTab = ''" @clear-initial-context="clearTuitionNavigationContext" @navigate="onNavigateFromCourseManagement" /></KeepAlive>
       <ParttimePayrollPage v-if="!isPasswordChangeLocked && directorBranchReady && active === 'parttime-payroll' && !pinModalActive" :branch-id="currentBranch" :branch-name="currentBranchName" :user-role="role" />
       <TeacherEligibilityPage v-if="!isPasswordChangeLocked && directorBranchReady && active === 'teacher-eligibility' && !pinModalActive" :branch-id="currentBranch" :user-role="role" />
       <TeachersList v-if="!isPasswordChangeLocked && directorBranchReady && active === 'teachers' && !pinModalActive" :branch-id="currentBranch" @navigate-to-schedule="onNavigateToSchedule" />
-      <KeepAlive><CourseManagement v-if="!isPasswordChangeLocked && directorBranchReady && active === 'course-mgmt'" :branch-id="currentBranch" :user-role="role" :initial-teacher-id="initialTeacherIdForNav" :initial-student-id="courseMgmtFocusStudentId" :initial-course-id="courseMgmtFocusCourseId" :initial-student-name="courseMgmtFocusStudentName" :initial-course-intent="courseMgmtFocusIntent" @clear-initial-teacher="initialTeacherIdForNav = null" @clear-initial-student="clearCourseMgmtNavigationContext" @navigate="onNavigateFromCourseManagement" /></KeepAlive>
+      <KeepAlive><CourseManagement v-if="!isPasswordChangeLocked && directorBranchReady && active === 'course-mgmt'" :branch-id="currentBranch" :user-role="role" :initial-teacher-id="initialTeacherIdForNav" :initial-student-id="courseMgmtFocusStudentId" :initial-course-id="courseMgmtFocusCourseId" :initial-session-id="courseMgmtFocusSessionId" :initial-student-name="courseMgmtFocusStudentName" :initial-course-intent="courseMgmtFocusIntent" @clear-initial-teacher="initialTeacherIdForNav = null" @clear-initial-student="clearCourseMgmtNavigationContext" @navigate="onNavigateFromCourseManagement" /></KeepAlive>
       <AdmissionInquiriesPage v-if="!isPasswordChangeLocked && directorBranchReady && active === 'admission-inquiries'" :branch-id="currentBranch" :token="session?.access_token ?? ''" />
       <main v-if="!isPasswordChangeLocked && directorBranchReady && active === 'classroom'">
         <ClassroomManagement :branch-id="currentBranch" />
@@ -872,7 +872,7 @@
 
 <script setup>
 import { getActiveSpan, getRootSpan } from '@sentry/vue';
-import { CalendarDays, ClipboardCheck, ClipboardList, Grip, LayoutDashboard, MessagesSquare, Users } from 'lucide-vue-next';
+import { ArrowLeft, CalendarDays, ChevronDown, ClipboardCheck, ClipboardList, Grip, Inbox, LayoutDashboard, MessageSquareText, MessagesSquare, Users } from 'lucide-vue-next';
 import { computed, nextTick, ref, watch, onMounted, onBeforeUnmount } from 'vue';
 import { isDirectorRole } from './lib/roleCapabilities.js';
 import TextSizeToggle from './components/TextSizeToggle.vue';
@@ -906,9 +906,9 @@ import directorMissionSceneUrl from './assets/onboarding/director-daily-control-
 
 // Pages — lazy-loaded per route for code splitting (reduces initial bundle size)
 import Login from './pages/Login.vue';
-import ParentPortal from './pages/ParentPortal.vue';
 
 const asyncPage = (loader) => defineAsyncPage(trackLoader(loader));
+const ParentPortal = asyncPage(() => import('./pages/ParentPortal.vue'));
 const AdmissionInquiriesPage = asyncPage(() => import('./pages/AdmissionInquiriesPage.vue'));
 const TrueFitApp = asyncPage(() => import('./pages/TrueFitApp.vue'));
 const StudentsList          = asyncPage(() => import('./pages/StudentsList.vue'));
@@ -960,7 +960,8 @@ import { playTeacherUiSfx } from './lib/teacherUiSfx';
 import { recordTeacherVisitToday } from './lib/teacherLoginStreak';
 import { clearAllDraftsByTeacher } from './lib/learningRecordDrafts';
 import { clearUiBreadcrumbs } from './lib/recentApiFailures';
-import { latestReleaseVersionForRole, isReleaseTokenSeen, addSeenReleaseToken } from './lib/releaseNotes';
+import { isReleaseTokenSeen, addSeenReleaseToken } from './lib/staffReleasePolicy';
+import { latestStaffReleaseVersions } from './lib/staffReleaseTokens.generated';
 import {
   shouldShowPinModal,
   shouldBlurLock,
@@ -1500,6 +1501,11 @@ const mobileTabIcons = {
   groups: Users,
   space_dashboard: LayoutDashboard,
 };
+const topbarIcons = {
+  notifications: Inbox,
+  chat: MessagesSquare,
+  bugs: MessageSquareText,
+};
 const showMoreMenu = ref(false);
 const mobileMoreSearchQuery = ref('');
 const mobileMoreSearchInput = ref(null);
@@ -1528,6 +1534,7 @@ const tuitionInitialStudentId = ref(null);
 const tuitionInitialCourseId = ref(null);
 const courseMgmtFocusStudentId = ref(null);
 const courseMgmtFocusCourseId = ref(null);
+const courseMgmtFocusSessionId = ref(null);
 const courseMgmtFocusStudentName = ref('');
 const courseMgmtFocusIntent = ref('');
 const bindingMgmtFocusStudentName = ref('');
@@ -1759,6 +1766,7 @@ function authorizedNavigationPages() {
   [...toolbarItems.value, ...getTodoPages(role.value)].forEach((item) => pages.add(item.page));
   return pages;
 }
+const canOpenStudentCourseSessions = computed(() => authorizedNavigationPages().has('course-mgmt'));
 
 function syncAppPageUrl(page, { mode = 'replace', preserveInboxContext = false, preserveCourseContext = false } = {}) {
   if (typeof window === 'undefined' || !window.history || !page) return;
@@ -1938,6 +1946,7 @@ function onNavigateFromNotifications(payload = {}) {
   if (target === 'course-mgmt') {
     courseMgmtFocusStudentId.value = normalizeNavigationId(studentId);
     courseMgmtFocusCourseId.value = normalizeNavigationId(courseId);
+    courseMgmtFocusSessionId.value = intent === 'lessons' ? normalizeNavigationId(payload.sessionId) : null;
     courseMgmtFocusStudentName.value = typeof studentName === 'string' ? studentName.trim() : '';
     courseMgmtFocusIntent.value = typeof intent === 'string' ? intent : '';
     if (teacherId != null && teacherId !== '') {
@@ -2001,6 +2010,7 @@ function clearStudentNavigationContext() {
 function clearCourseMgmtNavigationContext() {
   courseMgmtFocusStudentId.value = null;
   courseMgmtFocusCourseId.value = null;
+  courseMgmtFocusSessionId.value = null;
   courseMgmtFocusStudentName.value = '';
   courseMgmtFocusIntent.value = '';
 }
@@ -2998,7 +3008,7 @@ watch([session, role, isPasswordChangeLocked], () => {
     releaseNudgeOpen.value = false;
     return;
   }
-  const latestVersion = latestReleaseVersionForRole(role.value);
+  const latestVersion = latestStaffReleaseVersions[role.value] || '';
   releaseNudgeVersion.value = latestVersion;
   if (!latestVersion) {
     releaseNudgeOpen.value = false;
@@ -3945,10 +3955,6 @@ function formatBuildTime(rawIso) {
   cursor: pointer;
 }
 
-.topbar-icon-btn .material-symbols-outlined {
-  font-size: 22px;
-}
-
 .topbar-icon-btn:hover,
 .topbar-icon-btn.active {
   background: var(--ds-primary-wash);
@@ -4087,7 +4093,6 @@ function formatBuildTime(rawIso) {
 
 .account-menu-chevron {
   color: var(--ds-ink-mute);
-  font-size: 18px;
   transition: transform 0.2s ease;
 }
 
@@ -4918,6 +4923,19 @@ function formatBuildTime(rawIso) {
 
   .account-menu-trigger {
     padding: 5px 8px 5px 5px;
+  }
+
+  .account-menu-panel {
+    max-width: calc(100vw - 20px);
+    /* Leave space for a two-row header and the fixed mobile navigation. */
+    max-height: max(44px, min(70dvh, calc(100dvh - 128px - 56px - env(safe-area-inset-bottom, 0px))));
+    overflow-y: auto;
+  }
+
+  .account-menu-btn,
+  .account-menu-tools .theme-btn,
+  .account-menu-shortcuts summary {
+    min-height: 44px;
   }
 
   .account-name {

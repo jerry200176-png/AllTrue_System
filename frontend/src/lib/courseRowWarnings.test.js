@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { courseRowWarningItems, courseRowWarningSummary } from './courseRowWarnings.js';
+import { courseRowWarningItems, courseRowWarningSummary, usageBalanceWarningTitle as renderUsageBalanceWarning } from './courseRowWarnings.js';
 
 const usageBalanceWarningTitle = () => '堂數對帳提示';
 
@@ -40,3 +40,13 @@ assert.equal(multiSummary[0].label, '⚠ 3 個提醒');
 assert.match(multiSummary[0].title, /另一門課仍在同時段/);
 assert.match(multiSummary[0].title, /補課例外/);
 assert.match(multiSummary[0].title, /堂數對帳提示/);
+
+// A ledger count of zero does not describe the remaining entitlement.
+assert.equal(renderUsageBalanceWarning({
+  usage_balance_diagnostic: {
+    stored_remaining_sessions: 0,
+    expected_remaining_sessions: null,
+    class_session_used_sessions: 2,
+    ledger_used_sessions: 0,
+  },
+}), '課堂與扣堂紀錄還需核對。請開啟對帳明細，查看這門課的帳務紀錄。');

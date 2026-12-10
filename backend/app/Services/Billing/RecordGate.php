@@ -78,7 +78,7 @@ final class RecordGate
      */
     private function billRefusal(StudentClass $course, bool $lock, ?Collection $own = null): array
     {
-        $invoice = $this->pickOpenInvoice((int) $course->getKey(), $course, $lock);
+        $invoice = $this->pickOpenInvoice((int) $course->getKey(), $course, $lock, true); // the same pick as director-record
         if ($invoice) {
             return [$this->coveredRefusal($invoice, $course, $lock), $invoice];
         }
@@ -197,16 +197,29 @@ final class RecordGate
      * i.e. the resolver's collection order (monthly: oldest period first). Every non-void bill is a candidate and its
      * Payment-row projection decides whether it still owes, whatever its stored Status (#3875: stored paid can still
      * owe). None owes → the first not-stored-paid one, so the caller refuses it as covered; never another bill.
+     * Monthly exception for a new director entry only ($newEntry, in-app #666): none owes and another month has lessons no
+     * bill covers → null. A report already waiting for confirmation keeps today's rule, so it never moves to another month.
      */
-    public function pickOpenInvoice(int $studentClassId, ?StudentClass $sc, bool $lock = false): ?Invoice
+    public function pickOpenInvoice(int $studentClassId, ?StudentClass $sc, bool $lock = false, bool $newEntry = false): ?Invoice
     {
         $query = Invoice::where('StudentClassID', $studentClassId)
             ->where(fn ($q) => $q->whereNull('Status')->orWhereNotIn('Status', ['void', Invoice::STATUS_ESTIMATE]))->orderBy('id'); // an estimate bill is never collected against
         $live = app(BillingPayableResolver::class)->collectionOrder(($lock ? $query->lockForUpdate() : $query)->get(), $sc);
 
-        return $live->first(fn (Invoice $i) => !CollectionTarget::packagePaidHold((int) $i->StudentClassID, (string) $i->Status)
-                && (int) $this->invoiceProjection($i, $sc, $lock)['outstanding_amount'] > 0)
-            ?? $live->first(fn (Invoice $i) => (string) $i->Status !== 'paid');
+        $owing = $live->first(fn (Invoice $i) => !CollectionTarget::packagePaidHold((int) $i->StudentClassID, (string) $i->Status)
+                && (int) $this->invoiceProjection($i, $sc, $lock)['outstanding_amount'] > 0);
+        $shell = $owing ? null : $live->first(fn (Invoice $i) => (string) $i->Status !== 'paid');
+        // in-app #666: a bill that owes nothing must not stand in for another month no bill covers (the month the ledger
+        // lists): the payment would be priced by the empty bill's month and refused. No bill then, like the ledger.
+        // directorRecord then requires the exact amount of that month, so nothing above the quote is accepted.
+        if ($newEntry && $shell && $sc && (string) $sc->getAttribute('ScheduleMode') === 'date' && (int) ($sc->getAttribute('PackageID') ?? 0) === 0
+            // empty = nothing paid on it either; a bill its payments cover keeps the already-paid refusal (R28)
+            && (int) $this->invoiceProjection($shell, $sc, $lock)['net_applied'] === 0
+            && ($unbilled = $this->monthlyBilling->unbilledPeriodFor($sc)) !== null && $unbilled !== (string) $shell->billing_period) {
+            return null;
+        }
+
+        return $owing ?? $shell;
     }
 
     /** #4765: lessons already taught outside the contract dates are invisible to billing; never price such a month from the stored Charge. */

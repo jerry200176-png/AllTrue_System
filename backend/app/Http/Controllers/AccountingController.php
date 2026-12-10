@@ -299,11 +299,10 @@ class AccountingController extends Controller
         if ($invoices->isEmpty()) {
             // in-app #635: an unbilled monthly contract owes what 待收 shows (the resolver's amount: held lessons once the
             // month is over), so the write-off records that figure and not the planned Charge.
-            if ((string) $course->ScheduleMode === 'date') {
-                $status ??= app(BillingPayableResolver::class)->courseStatusesByStudentClassIds([(int) $course->ID], [$course])[(int) $course->ID] ?? [];
-                if (($status['status'] ?? null) === 'unbilled') {
-                    return (int) $status['outstanding'];
-                }
+            // #6071: the same holds for an ended count contract (lessons taught; nothing taught = nothing to write off).
+            $status ??= app(BillingPayableResolver::class)->courseStatusesByStudentClassIds([(int) $course->ID], [$course])[(int) $course->ID] ?? [];
+            if (in_array($status['status'] ?? null, ['unbilled', 'free'], true)) {
+                return (int) $status['outstanding'];
             }
 
             return (int) ($course->Charge ?? 0);
@@ -881,6 +880,8 @@ class AccountingController extends Controller
                 'course_ref' => $this->courseRef((int) $class->ID),
                 'subject' => $class->displaySubjectName($subjectNames),
                 'schedule_mode' => (string) ($class->ScheduleMode ?? ''),
+                // in-app #665: lets the panel fold a used-up, paid old contract; display only.
+                'remaining_sessions' => $class->RemainingSessions !== null ? (float) $class->RemainingSessions : null,
                 'charge' => (int) ($class->Charge ?? 0),
                 // #4115 (Founder Q2 = A): display-only, compared with an issued bill; never rewrites a bill.
                 'current_contract_charge' => $class->currentContractCharge(),

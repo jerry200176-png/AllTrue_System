@@ -23,6 +23,19 @@ describe('billRows', () => {
     expect(b).toMatchObject({ kind: 'owing', owed: 500, owed_later: 500, overdue_days: 4, period: '剩 4 堂' });
   });
 
+  it('shows a shared package row owing the sum of its member bills, not only the bill it collects (#4011)', () => {
+    const [b] = billRows([r({ package_id: 9, payment_status: 'partial', payable_outstanding: 6000, outstanding: 12000, paid_amount: 24000 })], T);
+    expect(b).toMatchObject({ kind: 'owing', owed: 12000, payable: 36000 });
+  });
+
+  it('keeps an unbilled package estimate out of what is owed (#4011 review)', () => {
+    const out = billRows([
+      r({ id: null, package_id: 7, schedule_mode: 'date', payable_status: 'unbilled', payable_outstanding: null, outstanding: 9000 }),
+      r({ id: 2, package_id: 8, schedule_mode: 'count', payable_status: 'unbilled', payable_outstanding: null, outstanding: 12000 }),
+    ], T);
+    expect(out.map((b) => [b.kind, b.owed])).toEqual([['issue', 0], ['issue', 0]]);
+  });
+
   it('treats a partial payment as owing', () => {
     const [b] = billRows([r({ payment_status: 'partial', payable_outstanding: 300, paid_amount: 700 })], T);
     expect(b).toMatchObject({ kind: 'owing', owed: 300, label: '繳了一部分', hint: 'NT$ 700'.replace('NT$ ', '已收 NT$ ') });
@@ -59,7 +72,7 @@ describe('billRows', () => {
     expect(b.warnings[1]).toBe('數學：依實際 8 堂計算（原始帳單 NT$ 9,000；實際計算 NT$ 8,800）');
   });
 
-  it('keeps the 需核對金額 amount on review rows and uses no retired wording', () => {
+  it('keeps the 需核對 amount on review rows and uses no retired wording', () => {
     const [b] = billRows([r({ payment_status: 'amount_review', amount_pending_confirmation: true, pending_confirmation_amount: 3400 })], T);
     expect(b.review_amount).toBe(3400);
     const all = billRows([r({ payment_status: 'pending_report', latest_payment_report_id: 5 })], T).map((x) => `${x.hint}${x.label}`).join();

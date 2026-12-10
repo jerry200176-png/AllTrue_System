@@ -1,0 +1,17 @@
+updates:
+  - id: staff-2026-12-09-fee-ledger-phone-layout
+    published_at: "2026-12-09"
+    audiences:
+      - director
+    importance: digest
+    title: 代收代付手機版更好讀
+    summary: 代收代付三張表在手機上一筆一筆往下排，視窗按鈕改成動作名稱。
+    items:
+      - category: improved
+        text: 手機直向可看完整的對帳、代收款與代付，不再被截掉。
+      - category: improved
+        text: 視窗按鈕改成「建立代收款」「登記收款」「作廢」。
+      - category: improved
+        text: 儲存失敗的訊息會留在視窗裡，方便直接重試。
+    source_refs:
+      - "changelog:2026-12-09:ui-tpl-fee-ledger"

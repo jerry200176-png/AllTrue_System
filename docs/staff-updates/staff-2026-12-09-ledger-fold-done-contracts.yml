@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-09-ledger-fold-done-contracts
+    published_at: "2026-12-09"
+    audiences:
+      - director
+    importance: digest
+    title: 學生帳務不再被舊合約塞滿
+    summary: 已結束且收齊的舊合約收成一行，點一下才展開；還要處理的照常顯示。
+    items:
+      - category: improved
+        text: 學生帳務裡，已結清的舊合約收成一行，要看再展開。
+    source_refs:
+      - "changelog:2026-12-09:ledger-fold-done-contracts"

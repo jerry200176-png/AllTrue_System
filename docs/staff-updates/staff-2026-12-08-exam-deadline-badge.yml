@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-12-08-exam-deadline-badge
+    published_at: "2026-12-08"
+    audiences:
+      - director
+      - teacher
+    importance: digest
+    title: 段考清單會顯示已截止
+    summary: 段考過了登分截止日，清單會顯示「已截止」。
+    items:
+      - category: fixed
+        text: 台灣時間截止當天可登分，隔天起老師可查看已登成績。
+    source_refs:
+      - "changelog:2026-12-08:exam-deadline-badge"

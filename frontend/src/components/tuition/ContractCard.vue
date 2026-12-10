@@ -3,26 +3,27 @@
     <!-- Step 5: one line when collapsed (科目・期間 | 剩幾堂 | 狀態 | 主按鈕 | ••• | ▸); the opened contract starts expanded. -->
     <div class="contract__line" data-testid="contract-line">
       <h5>
-        <button type="button" class="contract__toggle" :aria-expanded="open" :aria-controls="open ? bodyId : undefined" data-testid="contract-toggle" @click="open = !open">
+        <button type="button" class="contract__toggle" :aria-expanded="open" :aria-controls="open ? bodyId : undefined" :aria-describedby="packageCloseNoticeId || undefined" data-testid="contract-toggle" @click="open = !open">
           <span aria-hidden="true">{{ open ? '▾' : '▸' }}</span>{{ title }}
         </button>
       </h5>
       <span v-if="!open && !isMonthly && state === 'ready'" class="contract__leftline" data-testid="contract-left-line">剩 {{ upcomingCount }} 堂</span>
+      <StatusBadge v-if="packageCloseNoticeId && pill?.text !== '共用方案'" class="tw:whitespace-normal" data-testid="contract-shared-close-marker">共用方案</StatusBadge>
       <StatusBadge v-if="pill" :tone="pill.tone" :class="pill.tone === 'success' && QUIET" data-testid="contract-pill">{{ pill.text }}</StatusBadge>
       <AtButton v-if="primary === 'confirm'" size="sm" shape="rect" :disabled="busy" data-testid="contract-confirm" @click="openConfirm">確認入帳</AtButton>
       <AtButton v-else-if="primary === 'record'" variant="secondary" size="sm" shape="rect" data-testid="contract-record" @click="$emit('record', course)">登記這筆</AtButton>
       <AtButton v-else-if="primary === 'issue'" variant="secondary" size="sm" shape="rect" data-testid="contract-issue" @click="emit('issue', billDraft)">開帳單 {{ money(billDraft.amount) }}</AtButton>
       <ActionMenu v-if="menuGroups.length" :groups="menuGroups" :label="`${course.subject || '課程'} 的更多操作`" trigger-class="contract__more" @select="onMenu" />
     </div>
-    <div v-if="rowActions?.settleBlockedReason" class="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
-      <p :id="`contract-package-close-${course.id}`" class="contract__warn" data-testid="contract-package-close">{{ rowActions.settleBlockedReason }}</p>
+    <div v-if="rowActions?.settleBlockedReason && (!packageCloseNoticeId || rowActions.packageCloseReview)" class="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
+      <p v-if="!packageCloseNoticeId" :id="`contract-package-close-${course.id}`" class="contract__warn" data-testid="contract-package-close">{{ rowActions.settleBlockedReason }}</p>
       <AtButton
         v-if="rowActions.packageCloseReview"
         type="button"
         variant="secondary"
         size="sm"
         shape="rect"
-        :aria-describedby="`contract-package-close-${course.id}`"
+        :aria-describedby="packageCloseNoticeId || `contract-package-close-${course.id}`"
         data-testid="contract-package-close-review"
         @click="emit('row-action', 'packageCloseReview')"
       >回報給總部</AtButton>
@@ -188,8 +189,10 @@ const props = defineProps({
   hasConfirmedReport: { type: Boolean, default: false },
   // F-2: the list row's 確認入帳 opens the drawer with this card's confirm dialog already asking (once).
   autoConfirm: { type: Boolean, default: false },
+  autoReject: { type: Boolean, default: false }, // list 退回: ask for the reason straight away
   // F-5a1: { waive, void, settle } booleans the page derives from the same alert row and rules the old table used.
   rowActions: { type: Object, default: null },
+  packageCloseNoticeId: { type: String, default: '' },
   // Remembered by the drawer so a reload keeps the card open.
   expanded: { type: Boolean, default: false },
 });
@@ -530,7 +533,7 @@ function onMenu(id) {
 }
 
 watch(() => props.course.id, load, { immediate: true });
-onMounted(() => { if (props.autoConfirm && props.pendingReport) openConfirm(); });
+onMounted(() => { if (props.pendingReport) { if (props.autoConfirm) openConfirm(); else if (props.autoReject) openReject(); } });
 </script>
 
 <style scoped>

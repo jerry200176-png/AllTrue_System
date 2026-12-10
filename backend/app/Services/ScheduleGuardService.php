@@ -942,6 +942,8 @@ class ScheduleGuardService
                 fn ($q) => $q->whereIn(DB::raw(StudentClass::teachingCampusSql()), \App\Support\TeachingCampus::sameSiteIds($branchId)))
             // In-app #373: used-up count courses no longer hold a weekly seat (F8 single rule).
             ->tap(fn ($q) => StudentClass::applyHoldsTemplateSeat($q, 'sc'))
+            // #5588 B3 (Founder 2026-12-08, option 1): an idle count course frees its weekly slot at other campuses.
+            ->when($otherCampuses, fn ($q) => StudentClass::applyNotIdleCountSeat($q, 'sc'))
             ->select([
                 'sc.ID',
                 'sc.StudentID',
@@ -2513,6 +2515,10 @@ class ScheduleGuardService
 
         return $courseMeta;
     }
+
+    /** Nightly count (bugs:verify-reproductions): rows withoutDeletedCourseSchedules() has to hide. Standalone rows (null / 0) are not orphans. */
+    public const ORPHAN_SCHEDULE_ROWS_SQL = 'SELECT COUNT(*) AS c FROM schedules s WHERE s.student_course_id > 0
+        AND NOT EXISTS (SELECT 1 FROM StudentClass sc WHERE sc.ID = s.student_course_id)';
 
     /**
      * @param array<int, object> $rows
