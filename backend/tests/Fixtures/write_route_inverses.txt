@@ -27,6 +27,7 @@ DELETE api/v1/students/{student}
 DELETE api/v1/students/{student}/bind-card
 DELETE api/v1/students/{student}/guardians/{studentGuardian}
 DELETE api/v1/students/{student}/line-bindings/{binding}
+DELETE api/v1/students/{student}/line-pairing-codes/{code} => POST api/v1/students/{student}/line-pairing-codes
 DELETE api/v1/study-tasks/{task}
 DELETE api/v1/subjects/{id}
 DELETE api/v1/teacher_branches
@@ -287,6 +288,7 @@ POST api/v1/students/import
 POST api/v1/students/{student}/bind-card
 POST api/v1/students/{student}/guardians
 POST api/v1/students/{student}/learning-plans
+POST api/v1/students/{student}/line-pairing-codes => DELETE api/v1/students/{student}/line-pairing-codes/{code}
 POST api/v1/students/{student}/study-tasks
 POST api/v1/students/{student}/study-tasks/copy-week
 POST api/v1/study-tasks/{task}/apply-to-students

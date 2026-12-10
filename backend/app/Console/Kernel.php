@@ -77,6 +77,8 @@ class Kernel extends ConsoleKernel
         // ADR-004 Phase 1-3: nightly orphan binding cleanup — remove bindings for
         // deleted/disabled students, report students with >3 LINE user bindings.
         $this->scheduleObservedCommand($schedule, 'bindings-cleanup-orphans');
+        // #6165: blank 段考 dates of the current term filled from the reference table (insert-only, campus by campus).
+        $this->scheduleObservedCommand($schedule, 'exam-periods-fill-reference');
         $this->scheduleObservedCommand($schedule, 'grade-promotion-scheduled-preview');
         $this->scheduleObservedCommand($schedule, 'bugs-reporter-timeout')
             ->environments(['production'])

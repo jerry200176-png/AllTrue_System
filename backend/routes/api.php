@@ -479,6 +479,9 @@ Route::prefix('v1')->group(function () {
         Route::delete('students/{student}/bind-card', [StudentController::class, 'unbindCard'])->whereNumber('student');
         Route::get('students/{student}/line-bindings', [StudentController::class, 'lineBindings'])->whereNumber('student');
         Route::delete('students/{student}/line-bindings/{binding}', [StudentController::class, 'removeLineBinding'])->whereNumber('student');
+        Route::get('students/{student}/line-pairing-codes', [StudentController::class, 'linePairingCodes'])->whereNumber('student');
+        Route::post('students/{student}/line-pairing-codes', [StudentController::class, 'issueLinePairingCode'])->whereNumber('student');
+        Route::delete('students/{student}/line-pairing-codes/{code}', [StudentController::class, 'revokeLinePairingCode'])->whereNumber(['student', 'code']);
         Route::get('students/{student}/guardians', [StudentGuardianController::class, 'index'])->whereNumber('student');
         Route::post('students/{student}/guardians', [StudentGuardianController::class, 'store'])->whereNumber('student');
         Route::put('students/{student}/guardians/{studentGuardian}', [StudentGuardianController::class, 'update'])->whereNumber('student')->whereNumber('studentGuardian');
@@ -848,6 +851,8 @@ Route::prefix('v1')->group(function () {
         Route::post('class-sessions/{id}/substitute', [ClassSessionController::class, 'substitute'])->middleware('role:director');
         // PRD 9c058f19 — 代課流程 UX 優化
         Route::post('class-sessions/{id}/substitute/undo', [SubstituteController::class, 'undo'])->middleware('role:director');
+        // #5061: one request for many teachers; registered before the per-teacher route.
+        Route::get('teachers/availability', [SubstituteController::class, 'availabilityBatch']);
         Route::get('teachers/{id}/availability', [SubstituteController::class, 'availability']);
         Route::post('teacher-leaves/preview', [TeacherLeaveController::class, 'preview'])->middleware('role:director');
         Route::post('teacher-leaves/batch-substitute', [TeacherLeaveController::class, 'batchSubstitute'])->middleware('role:director');

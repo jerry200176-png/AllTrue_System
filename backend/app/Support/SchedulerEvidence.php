@@ -66,6 +66,7 @@ final class SchedulerEvidence
         'ops-business-digest' => ['command' => 'ops:business-digest', 'time' => '04:10'],
         'teaching-campus-audit' => ['command' => 'teaching-campus:audit --json --fail-on-findings', 'time' => '04:20'],
         'bindings-cleanup-orphans' => ['command' => 'bindings:cleanup-orphans', 'time' => '04:30'],
+        'exam-periods-fill-reference' => ['command' => 'exam-periods:fill-reference', 'time' => '04:40'],
         'grade-promotion-scheduled-preview' => [
             'command' => 'grade-promotion:scheduled-preview',
             'time' => '08:00',
@@ -544,6 +545,7 @@ final class SchedulerEvidence
             'learning-records-void-stale-leave' => '/total voided:\s*(\d+)/',
             'bugs-reporter-timeout' => '/^done acted=(\d+) skipped=\d+\r?$/m',
             'monthly-estimate-finalize' => '/^finalized=(\d+) voided=\d+ skipped=\d+/m',
+            'exam-periods-fill-reference' => '/^filled=(\d+) term=/m',
         ];
         if (isset($countPatterns[$job]) && preg_match($countPatterns[$job], $output, $matches)) {
             return ['affected_rows' => (int) $matches[1]];

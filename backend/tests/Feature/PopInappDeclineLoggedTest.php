@@ -1,0 +1,210 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\{BugReport, BugReportComment, BugReportEvidence, BugReportStatusLog, Campus, User};
+use App\Operations\Inapp\{InappAgentClients, InappReportReplyGuard, InappRequesterGuard, InappStandingPolicy};
+use App\Operations\{PopOperationCatalog, PopOperationService};
+use App\Services\BugReportService;
+use Carbon\Carbon;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\{DB, File, Http};
+use RuntimeException;
+use Tests\TestCase;
+
+/** #6159: a logged report whose issue was closed as not planned gets one reply and leaves "已記錄，還沒做"; human approval only. */
+class PopInappDeclineLoggedTest extends TestCase
+{
+    use RefreshDatabase;
+    private const OP = 'inapp-report-decline-logged';
+    private string $dir;
+    private string $deployed;
+    private PopOperationService $service;
+    private InappStandingPolicy $policy;
+    private string $actor;
+    private string $key;
+    private int $campus;
+    private int $admin;
+    private int $reporter;
+    private BugReport $bug;
+    private string $url;
+    private array $remoteIssue;
+    private bool $githubDown = false;
+
+    protected function setUp(): void
+    {
+        parent::setUp(); Carbon::setTestNow('2026-12-10 10:00:00');
+        $this->dir = sys_get_temp_dir().'/pop-decline-'.bin2hex(random_bytes(6));
+        File::copyDirectory(dirname(base_path()).'/operations', $this->dir);
+        $this->deployed = str_repeat('d', 40);
+        file_put_contents($this->dir.'/deployment.json', json_encode(['backend_sha' => $this->deployed]));
+        $catalog = new PopOperationCatalog($this->dir.'/catalog.yaml');
+        $this->app->instance(PopOperationCatalog::class, $catalog);
+        $this->service = new PopOperationService($catalog, null, $this->dir.'/deployment.json');
+        $this->policy = new InappStandingPolicy($catalog);
+        config(['pop_inapp.standing_policy_enabled' => true, 'pop_inapp.daily_cap' => 20]);
+        $this->campus = (int) Campus::factory()->create()->id;
+        $admin = User::create(['LoginName' => 'decline-admin', 'Name' => 'Synthetic support', 'PSW' => 'test-only', 'type' => 'S', 'phone' => '0900000010']);
+        $this->admin = (int) $admin->id;
+        $this->reporter = (int) User::create(['LoginName' => 'decline-reporter', 'Name' => 'Synthetic reporter', 'PSW' => 'test-only', 'type' => 'T', 'phone' => '0900000011'])->id;
+        $issued = InappAgentClients::issue($admin, 'synthetic-decline', [$this->campus]);
+        $this->actor = InappAgentClients::actor((int) $issued['record']['id']); $this->key = $issued['key'];
+        $repo = (string) config('pop_inapp.github_repo');
+        $this->url = 'https://github.com/'.$repo.'/issues/500';
+        $this->bug = BugReport::create(['CampusID' => $this->campus, 'reporter_user_id' => $this->reporter,
+            'title' => 'synthetic suggestion', 'description' => 'synthetic idea', 'status' => 'triaged', 'severity' => 'low']);
+        self::assertSame('closed', BugReportService::closeAsLogged((int) $this->bug->id, $this->admin, 'suggestion', $this->url,
+            InappReportReplyGuard::loggedReceipt($this->url))['action']);
+        $this->remoteIssue = ['number' => 500, 'repository_url' => 'https://api.github.com/repos/'.$repo, 'state' => 'closed', 'state_reason' => 'not_planned'];
+        Http::fake(function ($request) use ($repo) {
+            if (!$this->githubDown && $request->url() === 'https://api.github.com/repos/'.$repo.'/issues/500') return Http::response($this->remoteIssue);
+            return Http::response('', 599);
+        });
+    }
+
+    protected function tearDown(): void { Carbon::setTestNow(); File::deleteDirectory($this->dir); parent::tearDown(); }
+
+    public function test_human_approved_decline_replies_once_and_leaves_the_logged_list_while_staying_closed(): void
+    {
+        $bugId = (int) $this->bug->id;
+        self::assertContains($bugId, BugReportService::loggedNotDoneIds());
+        $params = $this->params(); $id = $this->draft($params);
+        self::assertSame([], $this->dryPlan($id)['errors']);
+        $this->approve($id);
+        $run = $this->service->runApprovedLocally($id);
+        self::assertSame(['succeeded', 'verify'], [$run['status'], $run['phase']]);
+
+        self::assertSame('closed', $this->bug->fresh()->status);
+        $close = BugReportService::loggedCloseDisposition($bugId);
+        self::assertSame(['not_planned', $this->url], [$close['kind'], $close['github_issue_url']]);
+        self::assertNotContains($bugId, BugReportService::loggedNotDoneIds());
+        self::assertFalse(BugReportService::getDetail($bugId)['product_loop']['logged_not_done']);
+        $log = BugReportStatusLog::where('bug_report_id', $bugId)->orderByDesc('id')->first();
+        self::assertSame(['closed', 'closed', $this->admin], [$log->from_status, $log->to_status, (int) $log->changed_by]);
+        $reply = BugReportComment::where('bug_report_id', $bugId)->where('body', $params['public_reply'])->sole();
+        self::assertSame([$this->admin, false], [(int) $reply->author_user_id, (bool) $reply->is_internal_note]);
+        // A reporter reply still reopens it.
+        self::assertTrue(BugReportService::reopenIfClosedByTimeout($bugId, $this->reporter)['ok']);
+        self::assertSame('triaged', $this->bug->fresh()->status);
+    }
+
+    public function test_replay_posts_nothing_more(): void
+    {
+        $params = $this->params(); $id = $this->draft($params); $this->approve($id);
+        self::assertSame('succeeded', $this->service->runApprovedLocally($id)['status']);
+        $comments = BugReportComment::where('bug_report_id', $this->bug->id)->count();
+        $logs = BugReportStatusLog::where('bug_report_id', $this->bug->id)->count();
+        self::assertSame('skipped', $this->service->runApprovedLocally($id)['status']);
+        $again = $this->draft($this->params(['request_id' => 'decline-two']), 'decline-two');
+        self::assertSame(['not_logged_close'], $this->dryPlan($again)['errors']);
+        self::assertSame(['ok' => true, 'action' => 'already_declined'],
+            BugReportService::declineLogged((int) $this->bug->id, $this->admin, $this->url, $params['public_reply']));
+        self::assertSame([$comments, $logs], [BugReportComment::where('bug_report_id', $this->bug->id)->count(),
+            BugReportStatusLog::where('bug_report_id', $this->bug->id)->count()]);
+    }
+
+    public function test_the_standing_policy_never_approves_it_and_an_unapproved_request_never_runs(): void
+    {
+        $id = $this->draft($this->params());
+        $request = DB::table('pop_operation_requests')->where('id', $id)->first();
+        self::assertSame(['policy_inactive_or_operation_not_governed'], $this->policy->evaluate($request));
+        self::assertFalse(app(InappRequesterGuard::class)->allows($request));
+        self::assertSame([], $this->policy->approvePending($this->service)['approved']);
+        try { $this->service->recordPolicyDecision($id, $this->policy, []); $this->fail('A policy approval must be refused.'); }
+        catch (RuntimeException) {}
+        try { $this->service->approve($id, 'inapp-human-review', 'user:'.$this->admin, 'super_admin', $this->deployed, $this->admin); $this->fail('Needs a founder-go reference.'); }
+        catch (RuntimeException) {}
+        self::assertSame(0, DB::table('pop_approval_events')->where('operation_id', $id)->count());
+        self::assertSame('idle', $this->service->runApprovedLocally()['status']);
+        self::assertSame('skipped', $this->service->runApprovedLocally($id)['status']);
+        self::assertSame(1, BugReportComment::where('bug_report_id', $this->bug->id)->count());
+        self::assertContains((int) $this->bug->id, BugReportService::loggedNotDoneIds());
+    }
+
+    public static function refusals(): array
+    {
+        return [['request_id', 'request_id_invalid'], ['missing', 'report_missing'], ['campus', 'report_outside_campus'],
+            ['open', 'status_not_closed'], ['not_logged', 'not_logged_close'], ['issue', 'issue_mismatch'], ['shipped', 'not_pending'],
+            ['completed', 'issue_not_closed_not_planned'], ['issue_open', 'issue_not_closed_not_planned'],
+            ['github_down', 'issue_not_closed_not_planned'], ['phone', 'public_reply_invalid'], ['too_long', 'public_reply_invalid'],
+            ['no_link', 'public_reply_invalid']];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('refusals')]
+    public function test_each_precondition_is_refused_with_its_own_code(string $case, string $error): void
+    {
+        $params = $this->params();
+        if ($case === 'request_id') $params['request_id'] = 'Not Valid';
+        if ($case === 'missing') $params['bug_id'] = (int) $this->bug->id + 1000;
+        if ($case === 'campus') $this->bug->forceFill(['CampusID' => Campus::factory()->create()->id])->save();
+        if ($case === 'open') DB::table('bug_reports')->where('id', $this->bug->id)->update(['status' => 'triaged']); // $this->bug is stale (still triaged), so save() would write nothing
+        if ($case === 'not_logged') BugReportStatusLog::create(['bug_report_id' => $this->bug->id, 'changed_by' => $this->admin,
+            'from_status' => 'closed', 'to_status' => 'closed', 'note' => 'closed_by_timeout', 'created_at' => now()]);
+        if ($case === 'issue') {
+            $other = str_replace('/500', '/501', $this->url);
+            $params = $this->params(['github_issue_url' => $other, 'public_reply' => '這個建議決定先不做，謝謝你。紀錄：'.$other]);
+        }
+        if ($case === 'shipped') BugReportEvidence::create(['bug_report_id' => $this->bug->id,
+            'evidence_type' => BugReportEvidence::TYPE_RESOLUTION_PRODUCTION_VERIFICATION, 'production_revision' => $this->deployed,
+            'deploy_run_id' => '42', 'verified_by' => $this->admin, 'verified_at' => now(), 'created_at' => now(),
+            'source_ref' => 'logged_ship:'.BugReportStatusLog::where('bug_report_id', $this->bug->id)->max('id').':'.$this->deployed]);
+        if ($case === 'completed') $this->remoteIssue['state_reason'] = 'completed';
+        if ($case === 'issue_open') $this->remoteIssue = array_replace($this->remoteIssue, ['state' => 'open', 'state_reason' => null]);
+        if ($case === 'github_down') $this->githubDown = true;
+        if ($case === 'phone') $params['public_reply'] .= ' 0912345678';
+        if ($case === 'too_long') $params['public_reply'] .= str_repeat('好', 600);
+        if ($case === 'no_link') $params['public_reply'] = '這個建議決定先不做，謝謝你。';
+        $comments = BugReportComment::where('bug_report_id', $this->bug->id)->count();
+        $id = $this->draft($params);
+        self::assertSame([$error], $this->dryPlan($id)['errors']);
+        self::assertSame('failed', DB::table('pop_operation_requests')->where('id', $id)->value('status'));
+        self::assertSame($comments, BugReportComment::where('bug_report_id', $this->bug->id)->count());
+    }
+
+    public function test_a_change_after_approval_stops_execution(): void
+    {
+        $id = $this->draft($this->params()); $this->approve($id);
+        $this->remoteIssue = array_replace($this->remoteIssue, ['state' => 'open', 'state_reason' => 'reopened']);
+        self::assertNotSame('succeeded', $this->service->runApprovedLocally($id)['status']);
+        self::assertSame(1, BugReportComment::where('bug_report_id', $this->bug->id)->count());
+        self::assertContains((int) $this->bug->id, BugReportService::loggedNotDoneIds());
+    }
+
+    public function test_http_agent_key_drafts_and_dry_runs_in_its_campus_but_cannot_approve(): void
+    {
+        $path = '/api/v1/pop/machine/operations/'.self::OP.'/draft';
+        $draft = $this->withHeader('X-POP-MACHINE-KEY', $this->key)->postJson($path,
+            ['idempotency_key' => 'http-decline', 'parameters' => $this->params()])->assertCreated()->json('data');
+        $this->withHeader('X-POP-MACHINE-KEY', $this->key)->postJson('/api/v1/pop/machine/operations/requests/'.$draft['id'].'/dry-run')
+            ->assertOk()->assertJsonPath('data.result', 'succeeded');
+        $this->withHeader('X-POP-MACHINE-KEY', $this->key)->postJson($path,
+            ['idempotency_key' => 'http-decline-foreign', 'parameters' => $this->params(['campus_id' => (int) Campus::factory()->create()->id])])->assertForbidden();
+        $this->withHeader('X-POP-MACHINE-KEY', $this->key)->postJson('/api/v1/pop/operations/requests/'.$draft['id'].'/approvals',
+            ['approval_reference' => 'founder-go-6154', 'commit_sha' => $this->deployed])->assertUnauthorized();
+        self::assertSame(0, DB::table('pop_approval_events')->count());
+        self::assertSame(1, BugReportComment::where('bug_report_id', $this->bug->id)->count());
+    }
+
+    private function params(array $extra = []): array
+    {
+        return array_replace(['bug_id' => (int) $this->bug->id, 'campus_id' => $this->campus, 'github_issue_url' => $this->url,
+            'public_reply' => '謝謝你的建議。我們評估後決定先不做這項調整；之後若有變化會在這裡告訴你，想補充可以直接回覆。紀錄：'.$this->url,
+            'request_id' => 'decline-one'], $extra);
+    }
+
+    private function draft(array $params, string $key = 'decline-once'): string
+    {
+        $r = $this->service->createDraft(self::OP, $params, $key, $this->actor, 'pop_machine', [$this->campus]);
+        $id = (string) $r['id']; $this->service->runDryRun($id, $this->actor, null, 'pop_machine', [$this->campus]); return $id;
+    }
+
+    private function approve(string $id): void
+    {
+        $this->service->approve($id, 'founder-go-6154', 'user:'.$this->admin, 'super_admin', $this->deployed, $this->admin);
+    }
+
+    private function dryPlan(string $id): array
+    {
+        return json_decode(DB::table('pop_execution_records')->where('operation_id', $id)->where('phase', 'dry-run')->value('payload'), true)['plan'];
+    }
+}

@@ -1,6 +1,6 @@
 # AllTrue Production Operations Catalog
 # Authority: ADR-POP-005 | Phase 2: approved catalog operations execute via Pi-local POP
-version: 21
+version: 22
 
 operations:
   reviewed-legacy-reversal-restatement:
@@ -651,6 +651,29 @@ operations:
     parameter_keys: [campus_id, decision_reference, expected_digest]
     tags: [repair, session, scheduling, td076]
     notes: R-2. Dry-run first (expected_digest empty) returns an ids-only digest-pinned manifest; execute needs that exact digest. Taught past occurrences whose evidence teachers disagree are quarantined, never pinned. Inverse removes exactly the created pins. Pi-local POP only.
+
+  inapp-report-decline-logged:
+    lifecycle: active
+    domain: support
+    business_owner: director-support
+    technical_owner: platform-support
+    approver_roles: [super_admin]
+    approval_policy: founder-explicit-inapp-decline-logged
+    founder_approval_required: true
+    runbook: docs/pop/adr/ADR-POP-015-standing-policy-inapp-lifecycle.md
+    alert_group: LINE:ops-support
+    escalation_policy: support-escalation
+    capabilities: [plan, dry_run, verify, audit]
+    risk: medium
+    reversible: false
+    transaction_required: true
+    verification_required: true
+    approval_required: true
+    execution_authority: pop-pi-local
+    blast_radius: one_logged_closed_report_recorded_as_not_planned_with_one_public_reply
+    strategy_class: App\Operations\Strategies\InappReportDeclineLoggedStrategy
+    parameter_keys: [bug_id, campus_id, github_issue_url, public_reply, request_id]
+    notes: GitHub #6159. A report closed as logged (suggestion/ux_friction, still listed as logged-not-done) whose own issue is closed as not planned on GitHub gets one public reply and a new close record with kind not_planned for the same issue; status stays closed and a reporter reply still reopens it. Declining is a product decision, so no standing policy approves it; each request needs a super_admin approval with a founder-go reference. Pi-local POP only.
 
   inapp-report-followup-comment:
     lifecycle: active

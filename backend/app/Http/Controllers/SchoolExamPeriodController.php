@@ -26,25 +26,7 @@ class SchoolExamPeriodController extends Controller
         if (!$this->campusAllowed($request, $campusId)) {
             return $this->forbidden();
         }
-        $groups = [];
-        $rows = Student::query()->where('CampusID', $campusId)->where('enable', 1)
-            ->whereNotNull('SchoolName')->where('SchoolName', '!=', '')
-            ->selectRaw('SchoolName as n, COUNT(*) as c')->groupBy('SchoolName')->toBase()->get();
-        foreach ($rows as $row) {
-            $raw = trim((string) $row->n);
-            $key = $this->grouper->key($raw);
-            if ($key === '') {
-                continue;
-            }
-            $g = $groups[$key] ?? ['key' => $key, 'school_name' => $this->grouper->display($raw), 'student_count' => 0, 'variants' => []];
-            $g['student_count'] += (int) $row->c;
-            $g['variants'][] = $raw;
-            $groups[$key] = $g;
-        }
-        $data = array_values($groups);
-        usort($data, fn ($a, $b) => $b['student_count'] <=> $a['student_count']);
-
-        return response()->json(['data' => $data]);
+        return response()->json(['data' => $this->grouper->campusGroups($campusId)]);
     }
 
     public function index(Request $request): JsonResponse

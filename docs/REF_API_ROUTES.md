@@ -871,6 +871,9 @@
 | GET | `api/v1/students/{student}/learning-timeline` | `LearningRecordStudentTimelineController@show` | role+campus |
 | GET | `api/v1/students/{student}/line-bindings` | `StudentController@lineBindings` | role+campus |
 | DELETE | `api/v1/students/{student}/line-bindings/{binding}` | `StudentController@removeLineBinding` | role+campus |
+| GET | `api/v1/students/{student}/line-pairing-codes` | `StudentController@linePairingCodes` | role+campus |
+| POST | `api/v1/students/{student}/line-pairing-codes` | `StudentController@issueLinePairingCode` | role+campus |
+| DELETE | `api/v1/students/{student}/line-pairing-codes/{code}` | `StudentController@revokeLinePairingCode` | role+campus |
 | GET | `api/v1/students/{student}/study-classmates` | `StudentStudyTaskBulkController@classmates` | role+campus |
 | GET | `api/v1/students/{student}/study-tasks` | `StudentStudyTaskController@index` | role+campus |
 | POST | `api/v1/students/{student}/study-tasks` | `StudentStudyTaskController@store` | role+campus |
@@ -962,6 +965,7 @@
 | Method | URI | Action | Auth |
 |--------|-----|--------|------|
 | GET | `api/v1/teachers` | `Closure` | role+campus |
+| GET | `api/v1/teachers/availability` | `SubstituteController@availabilityBatch` | role+campus |
 | GET | `api/v1/teachers/{id}/availability` | `SubstituteController@availability` | role+campus |
 
 ## /api/v1/teaching-logs

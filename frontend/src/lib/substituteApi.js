@@ -65,6 +65,13 @@ export function fetchTeacherAvailability(teacherId, date, {
   return call('GET', `/api/v1/teachers/${encodeURIComponent(teacherId)}/availability?${qs}`, undefined, { withTrace: true });
 }
 
+/** #5061: busy slots for many teachers in one request (server caps 30 ids; ids outside the caller's campuses are dropped). */
+export function fetchTeachersAvailability(teacherIds, date) {
+  const qs = new URLSearchParams({ date: String(date || '') });
+  for (const id of teacherIds || []) qs.append('teacher_ids[]', String(id));
+  return call('GET', `/api/v1/teachers/availability?${qs}`);
+}
+
 export function undoSubstitute(classSessionId) {
   return call('POST', `/api/v1/class-sessions/${encodeURIComponent(classSessionId)}/substitute/undo`);
 }
