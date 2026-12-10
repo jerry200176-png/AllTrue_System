@@ -66,6 +66,7 @@
 @source "./components/tuition/FeeLedgerPanel.vue";
 @source "./components/tuition/MonthlyRosterPanel.vue";
 @source "./components/tuition/RefundDialog.vue";
+@source "./components/tuition/WaiveCourseDialog.vue";
 @source "./pages/TeacherEligibilityPage.vue";
 @source "./pages/SubjectUnitsTimelinePage.vue";
 @source "./pages/ParttimePayrollPage.vue";
