@@ -137,7 +137,7 @@ class PopInappDeclineLoggedTest extends TestCase
         if ($case === 'request_id') $params['request_id'] = 'Not Valid';
         if ($case === 'missing') $params['bug_id'] = (int) $this->bug->id + 1000;
         if ($case === 'campus') $this->bug->forceFill(['CampusID' => Campus::factory()->create()->id])->save();
-        if ($case === 'open') $this->bug->forceFill(['status' => 'triaged'])->save();
+        if ($case === 'open') DB::table('bug_reports')->where('id', $this->bug->id)->update(['status' => 'triaged']); // $this->bug is stale (still triaged), so save() would write nothing
         if ($case === 'not_logged') BugReportStatusLog::create(['bug_report_id' => $this->bug->id, 'changed_by' => $this->admin,
             'from_status' => 'closed', 'to_status' => 'closed', 'note' => 'closed_by_timeout', 'created_at' => now()]);
         if ($case === 'issue') {
