@@ -3381,6 +3381,8 @@ watch(
   () => [showModal.value, isEditing.value, form.StudentID, form.Subject, form.TeacherID, form.SessionDate, form.StartTime],
   ([visible, editing]) => {
     if (!visible || editing) return;
+    // The teacher schedule already loads the summary for the bound class in openFromSchedule.
+    if (isTeacher.value && _openedFromScheduleSession.value) return;
     const studentClassId = resolveStudentClassIdForCurrentForm();
     if (studentClassId <= 0) {
       dropPreviousCheckCard();
