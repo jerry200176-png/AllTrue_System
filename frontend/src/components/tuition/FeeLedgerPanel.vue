@@ -46,10 +46,11 @@ const ledger = ref(emptyLedger());
 let loadSeq = 0; // only the newest request may write; a slow reply for an old campus/filter is dropped
 let loadedCampus = null;
 
-async function api(path, body) {
+async function api(path, body, requestUuid) {
   const token = await getAccessToken();
   if (!token) throw new Error('請重新登入');
   const init = body ? { method: 'POST', headers: { Accept: 'application/json', 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : { headers: { Accept: 'application/json' } };
+  if (requestUuid) init.headers['Idempotency-Key'] = requestUuid;
   const res = await authedFetch(`/api/v1/${path}`, init, token);
   const json = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(json?.message || `操作失敗（${res.status}）`);
@@ -75,7 +76,6 @@ async function load() {
   }
 }
 
-// One dialog at a time: { kind: 'charge' | 'payout' | 'pay' | 'void-charge' | 'void-payout', row? }
 const dialog = ref(null);
 const form = ref({});
 const saving = ref(false);
@@ -95,7 +95,7 @@ function open(kind, row = null) {
   form.value = { category: 'books', title: '', amount: null, date, method: 'cash', reason: '' };
   if (kind === 'charge') { picked.value = []; studentQuery.value = ''; }
   saveError.value = '';
-  dialog.value = { kind, row };
+  dialog.value = { kind, row, campusId: campusId.value, requestUuid: null };
 }
 
 const MAX_PICK = 200; // the API takes at most 200 students per request
@@ -122,7 +122,7 @@ function toggleOne(id, on) {
 const canSave = computed(() => {
   const f = form.value;
   const k = dialog.value?.kind;
-  if (!k) return false;
+  if (!k || dialog.value.campusId !== campusId.value) return false;
   if (k === 'charge') return picked.value.length > 0 && picked.value.length <= MAX_PICK && f.title.trim() && Number(f.amount) > 0;
   if (k === 'payout') return f.title.trim() && Number(f.amount) > 0 && f.date;
   if (k === 'pay') return Boolean(f.date && f.method);
@@ -130,16 +130,19 @@ const canSave = computed(() => {
 });
 
 async function save() {
-  const { kind, row } = dialog.value;
+  if (saving.value || !canSave.value) return;
+  const current = dialog.value;
+  const { kind, row } = current;
   const f = form.value;
   saving.value = true;
   saveError.value = '';
   try {
+    if (kind === 'charge' || kind === 'payout') current.requestUuid ??= globalThis.crypto.randomUUID();
     if (kind === 'charge') {
-      const out = await api('fee-charges', { campus_id: campusId.value, student_ids: picked.value, category: f.category, title: f.title, amount: Number(f.amount), charged_on: f.date });
+      const out = await api('fee-charges', { campus_id: current.campusId, student_ids: picked.value, category: f.category, title: f.title, amount: Number(f.amount), charged_on: f.date }, current.requestUuid);
       toast.success(`已建立 ${out.charges.length} 筆代收款`);
     } else if (kind === 'payout') {
-      await api('fee-payouts', { campus_id: campusId.value, category: f.category, title: f.title, amount: Number(f.amount), paid_on: f.date });
+      await api('fee-payouts', { campus_id: current.campusId, category: f.category, title: f.title, amount: Number(f.amount), paid_on: f.date }, current.requestUuid);
       toast.success('已記下這筆代付');
     } else if (kind === 'pay') {
       await api(`fee-charges/${row.id}/pay`, { paid_on: f.date, method: f.method });

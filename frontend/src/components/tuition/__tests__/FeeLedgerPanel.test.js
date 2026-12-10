@@ -90,6 +90,38 @@ it('charges the searched students in one request, with tri-state select-all', as
   expect(toast.success).toHaveBeenCalledWith('已建立 2 筆代收款');
 });
 
+it('keeps the creation key after a lost response and replaces it for a new draft', async () => {
+  const keys = [];
+  mockFetch.mockImplementation(async (url, init) => {
+    if (init?.method !== 'POST') return res(ledger);
+    keys.push(init.headers['Idempotency-Key']);
+    if (keys.length === 1) throw new TypeError('connection lost');
+    return res({ payout: { id: 3 } }, true, 201);
+  });
+  wrapper = mountIt();
+  await flushPromises();
+
+  const fillPayout = async () => {
+    await click(btn('記一筆代付'));
+    await field(dlg().querySelector('#fee-title'), '書商');
+    await field(dlg().querySelector('#fee-amount'), '350');
+  };
+  await fillPayout();
+  await click(dlgBtn('記下代付'));
+  expect(dlg().querySelector('[data-testid="fee-save-error"]').textContent).toContain('connection lost');
+
+  await click(dlgBtn('記下代付'));
+  expect(keys).toHaveLength(2);
+  expect(keys[0]).toMatch(/^[0-9a-f-]{36}$/);
+  expect(keys[1]).toBe(keys[0]);
+
+  await fillPayout();
+  await click(dlgBtn('記下代付'));
+  expect(keys).toHaveLength(3);
+  expect(keys[2]).toMatch(/^[0-9a-f-]{36}$/);
+  expect(keys[2]).not.toBe(keys[0]);
+});
+
 it('records a payment and keeps the server refusal inside the dialog when it fails', async () => {
   wrapper = mountIt();
   await flushPromises();
