@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
 import data from './schoolExamReferenceData.generated.js';
 import { buildReferenceIndex, CITIES, normalizeSchool, referenceFor } from './schoolExamReference.js';
 
@@ -100,4 +101,26 @@ test('two schools of one city under one name are told apart in the option label'
   assert.equal(both.sure, false);
   assert.deepEqual(both.slots[3].map((o) => o.label), ['大同高中 高三', '私立大同高中 高三']);
   assert.equal(referenceFor(index, ['中正國中'], 115, 1, '新北市').slots[3][0].label, '國中');
+});
+
+// #6165: the nightly server fill reads names with a PHP copy of this matcher and the same rows; both suites run these.
+const shared = (path) => new URL(`../../../backend/${path}`, import.meta.url);
+const cases = JSON.parse(readFileSync(shared('tests/Fixtures/school_exam_reference_cases.json'), 'utf8'));
+
+test('shared fixture: names, whole-school dates and matches read the same as the server fill', () => {
+  for (const c of cases.normalize) assert.deepEqual(normalizeSchool(c.input), { city: c.city, name: c.name }, c.input);
+  const index = buildReferenceIndex(cases.sample);
+  for (const c of cases.match) assert.equal(referenceFor(index, c.names, 115, 1, c.city).sure, c.sure, c.names.join('/'));
+  for (const { row, whole } of cases.whole) {
+    const one = referenceFor(buildReferenceIndex({ year: 115, semester: 1, rows: [row] }), row[1], 115, 1);
+    assert.equal(one.slots[row[4]][0].whole, whole, row.join(' '));
+  }
+});
+
+test('the server copy of the reference rows is this table, row for row', () => {
+  const dir = shared('resources/data/school_exam_reference/');
+  assert.deepEqual(JSON.parse(readFileSync(new URL('term.json', dir), 'utf8')), { year: data.year, semester: data.semester });
+  const rows = readdirSync(dir).filter((f) => /^rows-\d+\.generated\.js$/.test(f)).sort()
+    .flatMap((f) => readFileSync(new URL(f, dir), 'utf8').split('\n').filter((l) => l.startsWith('[')).map((l) => JSON.parse(l.replace(/,$/, ''))));
+  assert.deepEqual(rows, data.rows);
 });
