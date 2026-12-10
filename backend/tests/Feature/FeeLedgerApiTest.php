@@ -11,6 +11,7 @@ use App\Models\UserCampus;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Tests\TestCase;
 
 /** In-app #439: pass-through fees (代收) and payouts (代付) live in their own ledger, campus-scoped, never tuition. */
@@ -71,6 +72,55 @@ class FeeLedgerApiTest extends TestCase
         $this->assertSame('2026-10-28', $row->paid_on->toDateString(), 'voiding keeps when it was paid');
         $this->getJson("/api/v1/fee-ledger?campus_id={$this->campus}&month=2026-10", $this->headers)
             ->assertJsonPath('summary.total.charged', 0);
+    }
+
+    public function test_retrying_a_class_charge_returns_the_same_records_and_does_not_double_the_total(): void
+    {
+        $ids = [$this->student($this->campus), $this->student($this->campus)];
+        $body = ['campus_id' => $this->campus, 'student_ids' => $ids, 'category' => 'books', 'title' => '數學講義', 'amount' => 350];
+        $headers = $this->headers + ['Idempotency-Key' => (string) Str::uuid()];
+        $original = $this->postJson('/api/v1/fee-charges', $body, $headers)->assertCreated()->json('charges');
+        $retry = $this->postJson('/api/v1/fee-charges', array_replace($body, ['student_ids' => array_reverse($ids)]), $headers)
+            ->assertCreated()->json('charges');
+
+        $this->assertSame($original, $retry);
+        $this->assertDatabaseCount('fee_charges', 2);
+        $this->getJson("/api/v1/fee-ledger?campus_id={$this->campus}&month=2026-10", $this->headers)
+            ->assertOk()->assertJsonPath('summary.total.charged', 700);
+
+        $this->postJson('/api/v1/fee-charges', array_replace($body, ['amount' => 351]), $headers)
+            ->assertConflict()->assertJsonPath('code', 'fee_ledger_request_conflict');
+        $this->assertDatabaseCount('fee_charges', 2);
+
+        $this->postJson('/api/v1/fee-charges', $body, $this->headers + ['Idempotency-Key' => (string) Str::uuid()])->assertCreated();
+        $this->assertDatabaseCount('fee_charges', 4);
+    }
+
+    public function test_payout_retries_respect_campus_access_and_return_the_same_record(): void
+    {
+        $body = ['campus_id' => $this->campus, 'category' => 'books', 'title' => '書商', 'amount' => 600, 'paid_on' => '2026-10-27'];
+        $key = ['Idempotency-Key' => (string) Str::uuid()];
+        $original = $this->postJson('/api/v1/fee-payouts', $body, $this->headers + $key)->assertCreated()->json('payout');
+        $otherCampus = (int) Campus::factory()->create()->id;
+        $this->postJson('/api/v1/fee-payouts', $body, $this->director($otherCampus) + $key)->assertForbidden();
+        $this->assertSame($original, $this->postJson('/api/v1/fee-payouts', $body, $this->headers + $key)->assertCreated()->json('payout'));
+        $this->getJson("/api/v1/fee-ledger?campus_id={$this->campus}&month=2026-10", $this->headers)
+            ->assertOk()->assertJsonPath('summary.total.paid_out', 600);
+        $this->assertDatabaseCount('fee_payouts', 1);
+    }
+
+    public function test_a_rejected_charge_does_not_consume_its_request_key(): void
+    {
+        $otherCampus = (int) Campus::factory()->create()->id;
+        $body = ['campus_id' => $this->campus, 'student_ids' => [$this->student($otherCampus)], 'category' => 'books', 'title' => '講義', 'amount' => 350];
+        $headers = $this->headers + ['Idempotency-Key' => (string) Str::uuid()];
+        $this->postJson('/api/v1/fee-charges', $body, $headers)->assertUnprocessable();
+        $this->assertDatabaseCount('fee_charges', 0);
+        $this->assertDatabaseCount('fee_ledger_requests', 0);
+
+        $body['student_ids'] = [$this->student($this->campus)];
+        $this->postJson('/api/v1/fee-charges', $body, $headers)->assertCreated();
+        $this->assertDatabaseCount('fee_charges', 1);
     }
 
     public function test_another_campus_is_refused_everywhere(): void

@@ -1,0 +1,15 @@
+updates:
+  - id: staff-2026-12-10-fee-ledger-retry
+    published_at: "2026-12-10"
+    audiences:
+      - director
+    importance: digest
+    title: 代收代付可以重送原表單
+    summary: 若送出時斷線，再送出同一份表單就能取回原本的登帳結果。
+    items:
+      - category: fixed
+        text: 建立代收款或代付時若遇到斷線，保留同一份表單再送出，可確認原本的登帳結果。
+      - category: improved
+        text: 如果確實要再登記一筆相同費用，請開啟新表單。
+    source_refs:
+      - "changelog:2026-12-10:fee-ledger-retry"
