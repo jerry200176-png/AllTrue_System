@@ -1,5 +1,5 @@
 {
- "_comment": "Shared by frontend/src/lib/schoolExamReference.test.js and backend/tests/Unit/SchoolExamPeriodReferenceTest.php (#6165): the JS panel and the PHP nightly fill must read school names the same way. match: `sure` is the panel's answer (JS referenceFor), `school` the nightly fill's (PHP schoolRows); they differ on purpose where noted.",
+ "_comment": "Shared by frontend/src/lib/schoolExamReference.test.js and backend/tests/Unit/SchoolExamPeriodReferenceTest.php (#6165): the JS panel and the PHP nightly fill must read school names the same way. match: `city` is the director's chosen city for the panel and the campus's usual city for the nightly fill; `sure` is the panel's answer (JS referenceFor), `school` the fill's (PHP fillRows). They agree except where `why` says.",
  "normalize": [
   {"input": "臺北市立大安國民中學", "city": "臺北市", "name": "大安國中"},
   {"input": "台北市大安國中", "city": "臺北市", "name": "大安國中"},
@@ -21,13 +21,14 @@
  ],
  "match": [
   {"names": ["臺北市立測試高級中學"], "city": "", "sure": true, "school": "臺北市|測試高中"},
-  {"names": ["測試高中"], "city": "", "sure": false, "school": "臺北市|測試高中", "why": "the nightly fill accepts a name found once in the table"},
+  {"names": ["測試高中"], "city": "", "sure": false, "school": null},
+  {"names": ["測試高中"], "city": "桃園市", "sure": false, "school": null},
   {"names": ["中正國中"], "city": "", "sure": false, "school": null},
   {"names": ["中正國中"], "city": "屏東縣", "sure": true, "school": "屏東縣|中正國中（屏東）"},
   {"names": ["臺北市立中正國民中學"], "city": "屏東縣", "sure": true, "school": "臺北市|中正國中（臺北）"},
   {"names": ["光華國中（新竹）"], "city": "", "sure": false, "school": null},
   {"names": ["光華國中"], "city": "新竹縣", "sure": true, "school": "新竹縣|光華國中"},
-  {"names": ["臺北市立建國高級中學", "建國中學", "建中"], "city": "", "sure": false, "school": "臺北市|建國中學", "why": "the nightly fill accepts a name found once in the table"},
+  {"names": ["臺北市立建國高級中學", "建國中學", "建中"], "city": "", "sure": false, "school": null},
   {"names": ["臺北市立建國高級中學", "台北市建國中學"], "city": "", "sure": true, "school": "臺北市|建國中學"},
   {"names": ["臺北市立中正國民中學", "中正國中"], "city": "屏東縣", "sure": true, "school": "屏東縣|中正國中（屏東）"},
   {"names": ["臺中市私立葳格高級中學附設小學"], "city": "", "sure": false, "school": null},

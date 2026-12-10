@@ -24,7 +24,7 @@ class SchoolExamPeriodReferenceTest extends TestCase
         }
         $ref = new SchoolExamPeriodReference(115, 1, $cases['sample']['rows']);
         foreach ($cases['match'] as $c) {
-            $rows = $ref->schoolRows($c['names'], $c['city']);
+            $rows = $ref->fillRows($c['names'], $c['city']);
             $this->assertSame($c['school'], $rows ? $rows[0][0] . '|' . $rows[0][1] : null, implode('/', $c['names']));
         }
     }
@@ -33,7 +33,7 @@ class SchoolExamPeriodReferenceTest extends TestCase
     {
         $ref = SchoolExamPeriodReference::load(__DIR__ . '/../../resources/data/school_exam_reference');
         $this->assertSame([115, 1], [$ref->year, $ref->semester]);
-        $this->assertNotSame([], $ref->schoolRows(['臺北市立大安國民中學']));
+        $this->assertNotSame([], $ref->fillRows(['臺北市立大安國民中學'], ''));
     }
 
     public function test_a_malformed_row_stops_the_load(): void

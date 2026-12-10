@@ -26,6 +26,9 @@ class FillSchoolExamPeriodsFromReferenceTest extends TestCase
         ['桃園市', '丙測試國中', '國中', '期末', 3, '2027-01-12', '2027-01-13'],
         ['臺北市', '丁測試國中', '國中', '期末', 3, '2027-01-21', '2027-01-22'],
         ['新北市', '丁測試國中', '國中', '期末', 3, '2027-01-07', '2027-01-08'],
+        ['臺北市', '戊測試國中', '國中', '期末', 3, '2027-01-18', '2027-01-19'],
+        ['臺北市', '己測試國中', '國中', '期末', 3, '2027-01-19', '2027-01-20'],
+        ['新北市', '庚測試國中', '國中', '期末', 3, '2027-01-11', '2027-01-12'],
     ];
 
     protected function setUp(): void
@@ -53,39 +56,50 @@ class FillSchoolExamPeriodsFromReferenceTest extends TestCase
             ->map(fn ($p) => "{$p->school_name}|{$p->academic_year}-{$p->semester}|{$p->seq}|{$p->grade_key}|{$p->start_date->toDateString()}")->all();
     }
 
-    public function test_fills_only_blank_whole_school_single_date_slots_of_one_matched_school(): void
+    public function test_fills_only_blank_whole_school_single_date_slots_in_the_typed_or_usual_city(): void
     {
         $a = (int) CampusFactory::new()->create()->id;
         $b = (int) CampusFactory::new()->create()->id;
-        $this->student($a, '甲測試國中');       // name found once in the table
+        // 甲, 戊, 己 (臺北) and 庚 (新北) are found once in the table: 3 of 4 make 臺北 campus A's usual city.
+        $this->student($a, '甲測試國中');
+        $this->student($a, '戊測試國中');
+        $this->student($a, '己測試國中');
+        $this->student($a, '庚測試國中');       // the only 庚 is in 新北, not the usual city: left alone
         $this->student($a, '臺北市乙測試國中'); // typed city
         $this->student($a, '丙測試國中');       // 新北 or 桃園, neither the campus's city: left alone
-        $this->student($a, '丁測試國中');       // 臺北 or 新北: the campus's usual city (臺北) decides
+        $this->student($a, '丁測試國中');       // 臺北 or 新北: the usual city decides
         $this->saved($a, '甲測試國民中學', 1);  // saved under another spelling
         $this->saved($a, '臺北市乙測試國中', 3, ['grade_ids' => [9], 'grade_key' => '9']); // grade-scoped still blocks
         $this->saved($a, '甲測試國中', 3, ['semester' => 2]); // another term does not block
+        // Campus B has fewer than 3 schools found once in the table: no usual city, only the typed-city school is filled.
         $this->student($b, '甲測試國中');
+        $this->student($b, '臺北市乙測試國中');
         $kept = $this->saved($b, '甲測試國中', 3);
         $before = [$this->slots($a), $this->slots($b)];
 
         $this->artisan('exam-periods:fill-reference', ['--dry-run' => true])
-            ->expectsOutputToContain('filled=4 term=115-1 dry_run=1')->assertSuccessful();
+            ->expectsOutputToContain('filled=7 term=115-1 dry_run=1')->assertSuccessful();
         $this->assertSame($before, [$this->slots($a), $this->slots($b)]);
 
-        $this->artisan('exam-periods:fill-reference')->expectsOutputToContain("$a:3")->expectsOutputToContain("$b:1")->assertSuccessful();
+        $this->artisan('exam-periods:fill-reference')->expectsOutputToContain("$a:5")->expectsOutputToContain("$b:2")->assertSuccessful();
         $this->assertEqualsCanonicalizing(array_merge($before[0], [
             '甲測試國中|115-1|3|all|2027-01-18',
             '臺北市乙測試國中|115-1|1|all|2026-10-13',
             '丁測試國中|115-1|3|all|2027-01-21',
+            '戊測試國中|115-1|3|all|2027-01-18',
+            '己測試國中|115-1|3|all|2027-01-19',
         ]), $this->slots($a));
-        $this->assertEqualsCanonicalizing(array_merge($before[1], ['甲測試國中|115-1|1|all|2026-10-08']), $this->slots($b));
+        $this->assertEqualsCanonicalizing(array_merge($before[1], [
+            '臺北市乙測試國中|115-1|1|all|2026-10-13',
+            '臺北市乙測試國中|115-1|3|all|2027-01-19',
+        ]), $this->slots($b));
         $row = SchoolExamPeriod::query()->where('campus_id', $a)->where('school_name', '丁測試國中')->sole();
         $this->assertSame(['期末考', null, null, '2027-01-22'], [$row->label, $row->grade_ids, $row->created_by, $row->end_date->toDateString()]);
         $this->assertSame('2027-01-05', $kept->fresh()->start_date->toDateString());
 
         $this->artisan('exam-periods:fill-reference')->expectsOutputToContain('filled=0')->assertSuccessful();
-        $this->assertCount(6, $this->slots($a));
-        $this->assertCount(2, $this->slots($b));
+        $this->assertCount(8, $this->slots($a));
+        $this->assertCount(3, $this->slots($b));
     }
 
     public function test_nothing_is_filled_when_the_table_is_not_for_the_current_term(): void

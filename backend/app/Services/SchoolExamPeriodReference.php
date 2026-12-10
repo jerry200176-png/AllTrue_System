@@ -98,33 +98,48 @@ class SchoolExamPeriodReference
     }
 
     /**
-     * Rows of the one reference school a campus school stands for, or [] when it is not exactly one. $names is the
-     * listed name, then the spellings students typed (as the panel passes them). A typed city decides; without one a
-     * name found once in the whole table is enough; otherwise $fallbackCity (the campus's usual city) decides.
-     * Stricter than the panel's `sure` on purpose: two different typed cities match nothing.
+     * Rows the nightly fill may use for one campus school, or [] (#6165). $names is the listed name, then the spellings
+     * students typed (as the panel passes them). The reference school must be in the city typed in the name or, when
+     * nobody typed one, in $usualCity (the campus's usual city). A same-named school elsewhere is never used. Stricter
+     * than the panel's `sure` where it differs: two different typed cities match nothing.
      *
      * @param list<string> $names
      * @return list<array>
      */
-    public function schoolRows(array $names, string $fallbackCity = ''): array
+    public function fillRows(array $names, string $usualCity): array
     {
-        $wants = array_values(array_filter(array_map([self::class, 'normalizeSchool'], $names), fn ($w) => $w['name'] !== ''));
+        $wants = self::wants($names);
         // The listed official name carries a city nobody typed (see referenceFor()): only typed spellings may say it.
-        $typed = array_unique(array_filter(array_column(count($wants) > 1 ? array_slice($wants, 1) : $wants, 'city')));
-        if (count($typed) > 1) {
-            return [];
-        }
+        $typed = array_values(array_unique(array_filter(array_column(count($wants) > 1 ? array_slice($wants, 1) : $wants, 'city'))));
+        $city = count($typed) > 1 ? '' : (string) ($typed[0] ?? $usualCity);
+
+        return $city === '' ? [] : $this->schoolRows($names, $city);
+    }
+
+    /**
+     * Rows of the one reference school these names point at ($city, when given, narrows it first), or [] when it is
+     * not exactly one. Without a city this only tells the campus's usual city; it never decides a fill by itself.
+     *
+     * @param list<string> $names
+     * @return list<array>
+     */
+    public function schoolRows(array $names, string $city = ''): array
+    {
         $hits = [];
-        foreach (array_unique(array_column($wants, 'name')) as $name) {
+        foreach (array_unique(array_column(self::wants($names), 'name')) as $name) {
             array_push($hits, ...($this->byName[$name] ?? []));
         }
-        $city = $typed ? (string) array_values($typed)[0] : (self::schoolCount($hits) === 1 ? '' : $fallbackCity);
         if ($city !== '') {
             // A two-character city ("新竹") written without 市 or 縣 covers both, as inCity() does.
             $hits = array_values(array_filter($hits, fn ($r) => $r[0] === $city || (mb_strlen($city) === 2 && str_starts_with($r[0], $city))));
         }
 
         return self::schoolCount($hits) === 1 ? $hits : [];
+    }
+
+    private static function wants(array $names): array
+    {
+        return array_values(array_filter(array_map([self::class, 'normalizeSchool'], $names), fn ($w) => $w['name'] !== ''));
     }
 
     private static function schoolCount(array $rows): int
