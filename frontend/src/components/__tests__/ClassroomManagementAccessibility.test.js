@@ -5,7 +5,6 @@ import axe from 'axe-core';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import ClassroomManagement from '../../pages/ClassroomManagement.vue';
-import { resolvePageGuideSteps } from '../../lib/pageGuideConfig';
 
 // #4989: 教室管理 on components/ui + app-overlay, mounted with fetch and the session mocked.
 vi.mock('../../supabase', () => ({
@@ -71,15 +70,6 @@ describe('ClassroomManagement on the template', () => {
     // The page never had a main landmark; it must not add a second one inside a shell that may own it.
     expect(w.element.tagName).toBe('DIV');
     expect(w.findAll('main, [role="main"]')).toHaveLength(0);
-  });
-
-  it('every page-guide step of 教室管理 finds exactly one element', async () => {
-    const w = await mountPage();
-    const targets = resolvePageGuideSteps('classroom').map((step) => step.target);
-    expect(targets).toEqual(['[data-guide="classroom-header"]', '[data-guide="classroom-table"]']);
-    for (const target of targets) expect(w.findAll(target)).toHaveLength(1);
-    expect(w.find('[data-guide="classroom-header"] h2').exists()).toBe(true);
-    expect(w.find('[data-guide="classroom-table"] table').exists()).toBe(true);
   });
 
   it('keeps table semantics, the phone list, the status labels and the named row actions', async () => {

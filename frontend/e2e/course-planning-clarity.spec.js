@@ -105,7 +105,7 @@ test('blocked backfill opens the cancelled lesson recovery dialog on a phone', a
   await manager.getByRole('tab', { name: '堂次', exact: true }).click();
   await manager.getByTestId('course-manager-schedule-cta').click();
   await page.getByTestId('manual-session-backfill').click();
-  const modal = page.getByRole('dialog', { name: '補登已上過的課' });
+  const modal = page.getByRole('dialog', { name: '補登' });
   await expect(modal.getByRole('button', { name: '確認送出' })).toBeDisabled();
   await expect(modal.getByText('這堂課已取消，可復原。')).toBeVisible();
   await expect(modal.getByText('查看本課程堂次')).toHaveCount(0);
@@ -299,7 +299,7 @@ test('monthly backfill shows the assessment result on a phone', async ({ page, c
   await manager.getByRole('tab', { name: '堂次', exact: true }).click();
   await manager.getByTestId('course-manager-schedule-cta').click();
   await page.getByTestId('manual-session-backfill').click();
-  const modal = page.getByRole('dialog', { name: '補登已上過的課' });
+  const modal = page.getByRole('dialog', { name: '補登' });
   const billingHelp = modal.locator('details');
   await expect(billingHelp.locator('summary')).toHaveText('補登會計入月結');
   await expect(billingHelp.locator('p')).not.toBeVisible();

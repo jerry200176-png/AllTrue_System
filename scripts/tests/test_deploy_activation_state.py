@@ -104,6 +104,60 @@ from scripts.governance.autonomy_gate import (  # noqa: E402
 )
 
 
+class LaravelRouteCacheTest(unittest.TestCase):
+    def test_publish_replaces_live_routes_only_after_successful_validation(self):
+        script = REMOTE_DEPLOY.read_text(encoding="utf-8")
+        helper = script.split("rebuild_laravel_caches() (", 1)[1].split("\n)\n", 1)[0]
+        harness = textwrap.dedent(r"""
+            set -u
+            php() {
+              if [[ "$1" == -r ]]; then
+                printf '%s' "$LIVE_ROUTES"
+              elif [[ "$1" == -l ]]; then
+                [[ "$2" == *.php && $(cat -- "$2") == next ]]
+              else
+                [[ "$*" == 'artisan optimize' ]] || return 2
+                [[ "$APP_ROUTES_CACHE" != "$LIVE_ROUTES" ]] || return 2
+                if [[ "$HAD_CACHE" == yes ]]; then
+                  [[ $(cat -- "$LIVE_ROUTES") == current ]] || return 2
+                fi
+                case "$OUTCOME" in
+                  missing) return 0 ;;
+                  malformed) printf 'invalid' > "$APP_ROUTES_CACHE" ;;
+                  failed) printf 'next' > "$APP_ROUTES_CACHE"; return 1 ;;
+                  valid|publish_failed) printf 'next' > "$APP_ROUTES_CACHE" ;;
+                  *) return 2 ;;
+                esac
+              fi
+            }
+            mv() {
+              [[ "$OUTCOME" != publish_failed ]] || return 1
+              command mv "$@"
+            }
+        """)
+        for outcome, had_cache, published in (
+            ("valid", True, True), ("valid", False, True),
+            ("failed", True, False), ("missing", True, False), ("malformed", True, False),
+            ("publish_failed", True, False),
+        ):
+            with self.subTest(outcome=outcome, had_cache=had_cache), tempfile.TemporaryDirectory() as tmp:
+                live = Path(tmp) / "custom routes.php"
+                if had_cache:
+                    live.write_text("current")
+                    live.chmod(0o640)
+                result = subprocess.run(
+                    ["bash", "-c", harness + "rebuild_laravel_caches() (" + helper
+                     + "\n)\nrebuild_laravel_caches\n"],
+                    env={"PATH": os.environ["PATH"], "LIVE_ROUTES": str(live), "OUTCOME": outcome,
+                         "HAD_CACHE": "yes" if had_cache else "no"},
+                    text=True, capture_output=True, timeout=10,
+                )
+                self.assertEqual(int(not published), result.returncode, result.stdout + result.stderr)
+                self.assertEqual("next" if published else "current", live.read_text())
+                self.assertEqual(0o640 if had_cache else 0o644, live.stat().st_mode & 0o777)
+                self.assertEqual([live], list(Path(tmp).iterdir()))
+
+
 class DeployActivationPolicyTest(unittest.TestCase):
     @staticmethod
     def _landed_effect(number, commit_sha, paths, patch, risk=1, tier=1):
@@ -1817,6 +1871,7 @@ class DeployActivationWorkflowContractTest(unittest.TestCase):
             PREV_COMMIT=old; FRONTEND_CHANGED=0; PDV=/tmp/pdv
             ADMISSIONS_FLAG_CHANGED=0; CALENDAR_FLAG_CHANGED=0; MANAGER_FLAG_CHANGED=0
             cd() { :; }; git() { :; }; composer() { :; }; write_deployment_manifest() { :; }; php() { :; }
+            rebuild_laravel_caches() { :; }
             grep() { if [ "$1" = '^DEPLOY_SECRET=' ]; then echo s; else command grep "$@"; fi; }
             curl() { printf '{"status":"ok","opcache_cleared":true}'; }
             python3() { if [ "$2" = /tmp/pdv ]; then return 0; fi; command python3 "$@"; }
@@ -2011,7 +2066,7 @@ class DeployActivationWorkflowContractTest(unittest.TestCase):
             set -u
             PREV_COMMIT=old; TARGET_SHA=new; FRONTEND_CHANGED=0; PDV=/tmp/pdv; MIG_HARD=hard; MIGRATION_RAN=0
             cd() { :; }; git() { echo GIT_CALLED; return "$GIT_EXIT"; }; composer() { return "$COMPOSER_EXIT"; }
-            write_deployment_manifest() { :; }; php() { :; }
+            write_deployment_manifest() { :; }; php() { :; }; rebuild_laravel_caches() { :; }
             grep() { if [ "$1" = '^DEPLOY_SECRET=' ]; then echo s; else command grep "$@"; fi; }
             curl() { printf '{"status":"ok","opcache_cleared":true}'; }
             python3() { if [ "$2" = /tmp/pdv ]; then return 0; fi; command python3 "$@"; }
@@ -2087,27 +2142,28 @@ class DeployActivationWorkflowContractTest(unittest.TestCase):
             self.assertEqual(label.startswith("on"), "POP in-app standing policy flag restored during rollback" in result.stdout, label)
 
     def test_migration_hold_rebuilds_the_config_cache_after_the_flag_restore(self):
-        php = 'php() { echo "PHP $*"; return "$PHP_EXIT"; }\n'
+        caches = 'rebuild_laravel_caches() { echo REBUILD_LARAVEL_CACHES; return "$PHP_EXIT"; }\n'
         hold = "MIGRATION_RAN=1\nabort_deploy x\n"
-        result, lines = self._run_flag_restore(hold, extra=php + "PHP_EXIT=0\n")
+        result, lines = self._run_flag_restore(hold, extra=caches + "PHP_EXIT=0\n")
         self.assertEqual(13, result.returncode, result.stdout + result.stderr)
         self.assertEqual(self.RESTORED_LINES, lines)
         out = result.stdout
-        self.assertLess(out.index("✅ POP in-app standing policy flag restored during rollback"), out.index("PHP artisan optimize"))
-        self.assertLess(out.index("PHP artisan optimize"), out.index("✅ config cache rebuilt from the restored .env"))
+        self.assertLess(out.index("✅ POP in-app standing policy flag restored during rollback"), out.index("REBUILD_LARAVEL_CACHES"))
+        self.assertLess(out.index("REBUILD_LARAVEL_CACHES"), out.index("✅ config cache rebuilt from the restored .env"))
         self.assertNotIn("GIT_CALLED", out)  # still no code rollback on the hold
-        # The same command family the deploy uses for the cache, and no other artisan command on this path.
+        # The hold uses the same cache rebuild as deploy, with worker refresh gated on success.
         hold_fn = REMOTE_DEPLOY.read_text(encoding="utf-8").split("hold_feature_flags() {", 1)[1].split("\n}\n", 1)[0]
-        self.assertEqual(["optimize"], re.findall(r"php artisan ([a-z:-]+)", hold_fn))
-        failed, _ = self._run_flag_restore(hold, extra=php + "PHP_EXIT=1\n")
+        self.assertEqual(1, hold_fn.count("rebuild_laravel_caches"))
+        self.assertNotIn("php artisan", hold_fn)
+        failed, _ = self._run_flag_restore(hold, extra=caches + "PHP_EXIT=1\n")
         self.assertEqual(13, failed.returncode)
         self.assertIn("::error::Config cache rebuild after the flag restore failed", failed.stdout)
         self.assertNotIn("✅ config cache rebuilt", failed.stdout)
         # Nothing restored (no flag requested): the hold leaves the cache alone, as before.
         idle = {k: "0" for k in self.FLAG_STATE if k.endswith("_CHANGED")}
-        untouched, lines = self._run_flag_restore(hold, extra=php + "PHP_EXIT=0\n", state=idle)
+        untouched, lines = self._run_flag_restore(hold, extra=caches + "PHP_EXIT=0\n", state=idle)
         self.assertEqual(13, untouched.returncode)
-        self.assertNotIn("PHP artisan", untouched.stdout)
+        self.assertNotIn("REBUILD_LARAVEL_CACHES", untouched.stdout)
         self.assertEqual([x for x in self.APPLIED_ENV.splitlines() if x], lines)
 
     def test_flag_hold_refreshes_web_workers_and_the_verification_hold_uses_it(self):
@@ -2143,7 +2199,7 @@ class DeployActivationWorkflowContractTest(unittest.TestCase):
     def test_pop_standing_policy_effective_config_is_read_back_before_fpm_refresh(self):
         script = REMOTE_DEPLOY.read_text(encoding="utf-8")
         start = script.index('if [ "$STANDING_POLICY_FLAG_MODE" = "on" ] || [ "$STANDING_POLICY_FLAG_MODE" = "off" ]; then')
-        self.assertLess(script.index("if ! php artisan optimize; then"), start)
+        self.assertLess(script.index("if ! rebuild_laravel_caches; then"), start)
         self.assertLess(start, script.index("for attempt in $(seq 1 16); do"))
         block = script[start:].split("\nfi\n", 1)[0] + "\nfi\n"
         harness = ('php() { echo "$*" >> "$TRACE"; printf "noise\\n%s" "$EFFECTIVE"; }\n'
@@ -2173,7 +2229,8 @@ class DeployActivationWorkflowContractTest(unittest.TestCase):
                         self.workflow.index('cd /home/admin/backend && composer install'))
         self.assertIn('if ! (cd /home/admin/frontend && npm install', self.workflow)
         self.assertIn('if ! write_deployment_manifest "$TARGET_SHA"', self.workflow)
-        self.assertIn('if ! php artisan optimize; then', self.workflow)
+        self.assertIn('if ! rebuild_laravel_caches; then', self.workflow)
+        self.assertIn('if ! (cd /home/admin/backend && rebuild_laravel_caches); then', self.workflow)
         self.assertIn('if ! rm -f /home/admin/frontend/.env.production.local; then', self.workflow)
         self.assertIn('if ! OPCACHE_RESPONSE=$(curl -skf -X POST', self.workflow)
         # A failed web refresh must name its HTTP status (curl writes 000 when it cannot connect).
@@ -2210,6 +2267,7 @@ class DeployActivationWorkflowContractTest(unittest.TestCase):
                 cd() { builtin cd "$SANDBOX"; }
                 git() { echo git >> "$TRACE"; return "$GIT_EXIT"; }
                 composer() { echo composer >> "$TRACE"; return "$COMPOSER_EXIT"; }
+                rebuild_laravel_caches() { echo cache >> "$TRACE"; }
                 php() { echo php >> "$TRACE"; return 0; }
                 write_deployment_manifest() { echo manifest >> "$TRACE"; return 0; }
                 grep() { if [ "$1" = '^DEPLOY_SECRET=' ]; then echo DEPLOY_SECRET=isolated; else command grep "$@"; fi; }
@@ -2241,7 +2299,7 @@ class DeployActivationWorkflowContractTest(unittest.TestCase):
         result, calls = self._execute_isolated_rollback()
         self.assertEqual(0, result.returncode, result.stderr)
         # optimize, then the FPM refresh (CLI opcache:reset + 16 web-process requests), then health.
-        self.assertEqual(["git", "composer", "manifest", "php", "php"] + ["curl"] * 17, calls)
+        self.assertEqual(["git", "composer", "manifest", "cache", "php"] + ["curl"] * 17, calls)
         self.assertIn("Rollback 成功", result.stdout)
 
     def test_expression_bearing_run_scripts_stay_under_the_github_limit(self):
@@ -3738,7 +3796,7 @@ class PostDeployVerifyRollbackTest(unittest.TestCase):
             PREV_COMMIT=old; FRONTEND_CHANGED=0; MIGRATION_RAN=0; PDV=/tmp/pdv
             ADMISSIONS_FLAG_CHANGED=0; CALENDAR_FLAG_CHANGED=0; MANAGER_FLAG_CHANGED=0; STANDING_POLICY_FLAG_CHANGED=0
             cd() { :; }; git() { :; }; composer() { :; }; write_deployment_manifest() { :; }
-            php() { :; }
+            php() { :; }; rebuild_laravel_caches() { :; }
             grep() { if [ "$1" = '^DEPLOY_SECRET=' ]; then echo s; else command grep "$@"; fi; }
             curl() { printf '{"status":"ok","opcache_cleared":true}'; }
             python3() { if [ "$2" = /tmp/pdv ]; then echo "reverify $*"; return "$VERIFY_RC"; fi; command python3 "$@"; }

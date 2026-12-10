@@ -2,12 +2,11 @@
   <div ref="pageEl" :class="['tc-page', pageShell]">
     <PageHeader title="帳務中心" :context="`處理未繳、${REPORT_STATUS_LABELS.pending}與確認入帳。`" data-guide="tuition-header">
       <template #actions>
-        <Button variant="outline" :class="[control.page, 'tw:max-md:flex-1']" :disabled="loading" @click="startGuide"><CircleHelp class="tw:size-4" :stroke-width="2" aria-hidden="true" />操作導覽</Button>
         <Button variant="outline" size="icon" :class="control.pageIcon" aria-label="重新整理" :aria-busy="activeTabLoading ? 'true' : undefined" :disabled="activeTabLoading" @click="refreshActiveTab()"><RefreshCw :class="['tw:size-5', { 'tw:animate-spin': activeTabLoading }]" :stroke-width="2" aria-hidden="true" /></Button>
       </template>
     </PageHeader>
 
-    <div :class="pageTabs.list" role="tablist" aria-label="帳務中心分頁" data-guide="tuition-tabs">
+    <div :class="pageTabs.list" role="tablist" aria-label="帳務中心分頁">
       <button
         v-for="tab in visibleAccountingTabs"
         :key="tab.key"
@@ -797,7 +796,7 @@ import { useSelection } from '../composables/useSelection';
 import { askConfirm } from '../composables/useConfirmDialog';
 import ConfirmDialogHost from '../components/course-management/ConfirmDialogHost.vue';
 import ActionMenu from '../components/ActionMenu.vue';
-import { ArrowLeft, CalendarCog, CalendarOff, CheckCircle2, CircleHelp, Crosshair, Download, Headset, Info, Landmark, Loader2, ReceiptText, RefreshCw, SlidersHorizontal, Undo2 } from '@lucide/vue';
+import { ArrowLeft, CalendarCog, CalendarOff, CheckCircle2, Crosshair, Download, Headset, Info, Landmark, Loader2, ReceiptText, RefreshCw, SlidersHorizontal, Undo2 } from '@lucide/vue';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -829,7 +828,7 @@ const props = defineProps({
   initialCourseId: { type: [Number, String], default: null },
 });
 
-const emit = defineEmits(['navigate', 'clear-initial-tab', 'clear-initial-context', 'start-guide']);
+const emit = defineEmits(['navigate', 'clear-initial-tab', 'clear-initial-context']);
 
 const loading = ref(false);
 const error = ref('');
@@ -1382,14 +1381,6 @@ function defaultAccountingFilters() {
 function openReceiptByReport(reportId) {
   receiptReportId.value = Number(reportId);
   receiptOpen.value = true;
-}
-
-// The guide's steps point at the student list; other tabs don't render it, and the tour drops absent targets (Codex P2 on #4889).
-// The button is disabled while the list loads, since the list hides its targets until then.
-async function startGuide() {
-  activeAccountingTab.value = 'students';
-  await nextTick();
-  emit('start-guide');
 }
 
 const roster = ref(null);

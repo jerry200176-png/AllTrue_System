@@ -12,8 +12,8 @@
 | **應收** | 這張帳單要收多少 | `InvoiceAmountReconciliationService::resolve()` 的 `total_amount`。注意：`Invoice.TotalAmount` 是**存下來的原始金額**（留底用），兩個不一定相同——還沒收款的單月月結帳單，應收會照實際上課堂數重算，存的數字不會跟著改 | 不能直接改數字。開錯：作廢帳單再開；用「更正帳單」（`BillCorrection`，後端已有、預設關，分校清單 `billing.bill_correction_campus_ids`）：作廢舊帳單、開新帳單、已收的錢用 `transfer_out`／`transfer_in` 整筆轉過去，留 `invoice_corrections` 與稽核 |
 | **已收** | 這張帳單實際收到多少＝收款紀錄加總，扣掉撤銷與退費 | `Payment` 的列（`Invoice::netPaidSql()`） | 主任：登記收款、撤銷收款。每一筆都留著，不刪 |
 | **未繳** | 應收 − 已收，最小是 0 | 一張帳單：上面兩個相減。一份合約：`ContractMoneyVerdict`（`BillingPayableResolver` 的 `outstanding`） | 不能改；它是算出來的 |
-| **預估** | 月結這個月**還沒定案**前的金額＝已上堂數 × 當日單價 | `MonthlyBillingService::summarizePeriod()` | 不能改；改上課紀錄或單價它就跟著變 |
-| **餘額** | 先收的錢還沒抵掉的部分，留到下個月抵 | 還沒有。第 3 步（月底定案）新增一張只增不改的餘額帳 | — |
+| **預估** | 月結續報開的下個月帳單（`Invoice.Status = 'estimate'`，2026-12-06 起）：月底前只給家長看，不算待繳、不能收錢；月底自動依實際上課結算成正式繳費單（到期＝開單＋7 天） | `MonthlyEstimateFinalizer`；金額 `InvoiceAmountReconciliationService::resolve()` | 不能改；月底前顯示開單時的金額，結算轉正式時才依實際上課重算 |
+| **餘額** | 多收的錢還沒抵掉的部分，留到下個月抵（預估不能先收，2026-12-06） | 還沒有。第 3 步（月底定案）新增一張只增不改的餘額帳 | — |
 | **繳費狀態** | 這份合約現在是未繳、繳了一部分、待確認入帳、已收、免費、不收了、還是需核對 | `ContractMoneyVerdict::forCourse()` | 不能直接改；改上面的數字它就跟著變 |
 
 ## 四條規則
