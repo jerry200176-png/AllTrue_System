@@ -5,7 +5,7 @@ updates:
       - director
     importance: digest
     title: 需核對每列只留一行原因
-    summary: 帳務中心的需核對列不再印長段說明，只列原因；要做什麼看該列的按鈕。
+    summary: 帳務中心的需核對列不再每個原因印一段說明，改成一行原因加一句下一步。
     items:
       - category: improved
         text: 需核對的原因縮成一行，清單比較好讀。

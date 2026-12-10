@@ -1,5 +1,5 @@
 import { ymdInTaipei } from './sessionDates.js';
-import { isLegacyPaidFlagOnly, LEGACY_FLAG_UNVERIFIED_HELP, LEGACY_FLAG_UNVERIFIED_LABEL, REPORT_STATUS_LABELS, reviewReasonsText, TUITION_STATUS_CONFIG, WAIVED_LABEL } from './courseMoneyState.js';
+import { isLegacyPaidFlagOnly, LEGACY_FLAG_UNVERIFIED_HELP, LEGACY_FLAG_UNVERIFIED_LABEL, REPORT_STATUS_LABELS, reviewReasonFixes, TUITION_STATUS_CONFIG, WAIVED_LABEL } from './courseMoneyState.js';
 import { formatCoursePeriod, isDueLater, isPendingConfirmation, owedItems, pendingReviewAmount, splitOwed } from './studentBillingRows.js';
 import { formatNewerCourseOverlapWarning } from './studentClassDisplay.js';
 import { slipAvailability } from './billingDocState.js';
@@ -52,9 +52,11 @@ function warningsOf(r) {
   const overlap = formatNewerCourseOverlapWarning(r);
   if (overlap.show) out.push(`${who}${overlap.primary}`);
   if (r.invoice_amount_discrepancy) out.push(`${who}依實際 ${r.invoice_period_sessions} 堂計算（原始帳單 ${money(r.invoice_stored_amount)}；實際計算 ${money(r.invoice_computed_amount)}）`);
-  // #6124 item 5: one line of reasons; what to do is the row's buttons and the course's own review notice.
-  const why = reviewReasonsText(r.review_reasons);
-  if (why) out.push(`${who}需核對：${why}`);
+  // #6124 item 5: the reasons in one line and one next step (this list has no 回報給總部 button, so the step only HQ
+  // can do comes first), not a paragraph per reason.
+  const fixes = reviewReasonFixes(r.review_reasons);
+  const step = (fixes.find((f) => f.hq) || fixes[0])?.text;
+  if (fixes.length) out.push(`${who}需核對：${fixes.map((f) => f.label).join('、')}。${step ? `怎麼處理：${step}` : ''}`);
   return out;
 }
 
