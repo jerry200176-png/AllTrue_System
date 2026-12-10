@@ -305,7 +305,6 @@ test.describe('production acceptance — school directory (#296)', () => {
             role: ROLE,
             campuses: CAMPUS_IDS,
             must_change_password: false,
-            engagement: null,
           }),
         });
         return;

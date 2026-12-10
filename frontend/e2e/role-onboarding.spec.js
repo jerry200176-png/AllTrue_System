@@ -19,7 +19,7 @@ for (const role of ['director', 'teacher']) {
       await page.route('**/api/**', (route) => {
         const path = new URL(route.request().url()).pathname;
         let data = { data: [] };
-        if (path === '/api/v1/me') data = { id: 9001, name: '教學測試', role, campuses: [1], engagement: { rank_key: 'private_second', rank_label: '二等兵', xp_total: 12, role_track: role === 'teacher' ? 'teacher' : 'staff' } };
+        if (path === '/api/v1/me') data = { id: 9001, name: '教學測試', role, campuses: [1] };
         if (path.includes('/class-sessions')) data = { api_kind: 'projection', completeness: 'full', data: [], by_class: {} };
         if (path.includes('/branches')) data = { data: [{ id: 1, name: '測試分校' }] };
         return route.fulfill({ json: data });
@@ -28,9 +28,6 @@ for (const role of ['director', 'teacher']) {
       await page.locator('.account-menu > summary').click();
       await page.getByText('重新觀看新手教學', { exact: true }).click();
       await expect(page.locator('.onboarding-launch-scene')).toBeVisible();
-      await page.locator('.onboarding-launch-rank .ers-rank-trigger').click();
-      await expect(page.locator('.rank-modal-card')).toBeVisible();
-      await page.locator('.rank-modal-close').click();
       await page.screenshot({ path: testInfo.outputPath('launch.png'), animations: 'disabled' });
       await page.getByRole('button', { name: '開始導覽', exact: true }).click();
       const steps = getRoleOnboardingSteps(role);
@@ -51,7 +48,6 @@ for (const role of ['director', 'teacher']) {
       await expect(page.locator('.onboarding-complete-card')).toBeVisible();
       const state = await page.evaluate((role) => JSON.parse(localStorage.getItem(`alltrue_role_onboarding:${role}:9001`)), role);
       expect(state).toMatchObject({ status: 'completed', version: ROLE_ONBOARDING_VERSION });
-      await expect(page.locator('.onboarding-complete-rank')).toContainText('XP 12');
       await page.screenshot({ path: testInfo.outputPath('completion.png'), animations: 'disabled' });
       await page.getByRole('button', { name: '開始工作', exact: true }).click();
       await expect(page.locator('.onboarding-complete-card')).toHaveCount(0);

@@ -21,9 +21,6 @@
             </div>
           </div>
           <div class="tw:flex tw:max-w-full tw:min-w-0 tw:flex-wrap tw:items-center tw:gap-2">
-            <span v-if="engagementVisible && initialEngagement" class="dash-engagement-chip" data-guide="director-engagement-rank">
-              <EngagementRankStrip :engagement="initialEngagement" :reduced-motion="engagementReducedMotion" />
-            </span>
             <TextSizeToggle />
             <Button
               class="director-workbench-v2__refresh tw:size-11"
@@ -381,7 +378,6 @@ import { owedCard, renewalCount, oldestEvaluationAge, plainTaskTitle, sevenDayEv
 import TextSizeToggle from '../components/TextSizeToggle.vue';
 import RecentSubstitutesCard from '../components/substitute/RecentSubstitutesCard.vue';
 import TeacherAssessmentFillRateCard from '../components/TeacherAssessmentFillRateCard.vue';
-import EngagementRankStrip from '../components/EngagementRankStrip.vue';
 import OperationsQuickStart from '../components/OperationsQuickStart.vue';
 import PaymentSlipModal from '../components/PaymentSlipModal.vue';
 import { recentSubstitutes as fetchRecentSubstitutes } from '../lib/substituteApi.js';
@@ -412,22 +408,15 @@ import { formatDirectorPersonName } from '../lib/studentClassDisplay.js';
 import { formatCourseRef } from '../lib/studentBillingRows.js';
 import { buildDirectorDashboardTasks, isLiveScheduleRow } from '../lib/directorDashboardTasks.js';
 import { runDashboardLoaders } from '../lib/dashboardLoadPlan.js';
-import { isUserEngagementRankDisplayEnabled } from '../lib/userEngagementDisplay';
 import { trackedFetch } from '../lib/loadingBar';
 
 const props = defineProps({
   branchId: [String, Number],
   unreadFeedbackCount: { type: Number, default: 0 },
-  initialEngagement: { type: Object, default: null },
   focusWorkflowId: { type: [Number, String], default: null },
   focusSection: { type: String, default: null },
 });
 const emit = defineEmits(['navigate']);
-const engagementVisible = computed(() => isUserEngagementRankDisplayEnabled());
-const engagementReducedMotion = computed(() => (
-  typeof window !== 'undefined'
-  && window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches
-));
 const workflowFocusError = ref('');
 
 const todaySchedules = ref([]);
@@ -1934,14 +1923,6 @@ onBeforeUnmount(() => {
   font-size: 14px;
   font-weight: 500;
   max-width: 42rem;
-}
-.dash-engagement-chip {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px 10px;
-  border-radius: var(--ds-radius-pill);
-  border: 1px solid var(--ds-hairline);
-  background: var(--ds-canvas);
 }
 .dash-date-panel {
   display: grid;

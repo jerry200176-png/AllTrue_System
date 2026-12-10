@@ -35,16 +35,12 @@ describe('role onboarding spotlight anchors', () => {
     expect(pageSource('TeacherHomePage.vue')).toContain('data-guide="teacher-home-today"');
   });
 
-  it('renders mission objectives, explicit completion copy, and the existing rank strip', () => {
+  it('renders mission objectives, explicit completion copy', () => {
     expect(appSource).toContain('onboardingPromptMission.eyebrow');
     expect(appSource).toContain('guide-tour-objective');
     expect(appSource).toContain('guide-tour-completion-prompt');
     expect(appSource).toContain('currentStep.value.completionPrompt');
     expect(appSource).toContain('我完成了，下一步');
-    expect(appSource).toContain('<EngagementRankStrip');
-    expect(appSource).toContain('onboardingPromptMission.rankNote');
-    expect(pageSource('DirectorDashboard.vue')).toContain('<EngagementRankStrip');
-    expect(pageSource('TeacherHomePage.vue')).toContain('<EngagementRankStrip');
   });
 
   it('unifies onboarding entry in account menu and eliminates duplicate authenticated guide FAB', () => {
