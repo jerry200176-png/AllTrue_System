@@ -1311,6 +1311,51 @@ class BugReportService
         return self::parseMarkerPayload($note, self::DISPOSITION_MARKER) ?? [];
     }
 
+    /**
+     * #6159: a logged report the product decided not to build. Appends a closed→closed log that keeps the logged marker
+     * (a reporter reply still reopens it) with kind not_planned for the same issue, then posts the public reply. Not through
+     * changeStatus(), which refuses closed→closed. Idempotent: an already declined close for this issue posts nothing.
+     *
+     * @return array{ok: bool, action?: string, comment_id?: int, code?: string, message?: string}
+     */
+    public static function declineLogged(int $bugId, int $actorId, string $issueUrl, string $publicReply): array
+    {
+        if (trim($publicReply) === '') {
+            return ['ok' => false, 'code' => 'public_reply_required', 'message' => 'public reply is required'];
+        }
+
+        return DB::transaction(function () use ($bugId, $actorId, $issueUrl, $publicReply) {
+            $bug = BugReport::query()->where('id', $bugId)->lockForUpdate()->first();
+            $logged = $bug?->getAttribute('status') === 'closed' ? self::loggedCloseDisposition($bugId) : null;
+            if (!$bug || $logged === null || ($logged['github_issue_url'] ?? null) !== $issueUrl) {
+                return ['ok' => false, 'code' => 'not_logged', 'message' => 'report is not closed as logged for this issue'];
+            }
+            if (($logged['kind'] ?? null) === 'not_planned') {
+                return ['ok' => true, 'action' => 'already_declined'];
+            }
+            if (!in_array($bugId, self::loggedNotDoneIds([$bugId]), true)) {
+                return ['ok' => false, 'code' => 'not_pending', 'message' => 'report is already shipped or decided'];
+            }
+            $disposition = self::normalizeDispositionOptions(['disposition' => 'not_planned', 'github_issue_url' => $issueUrl]);
+            if (!$disposition['ok']) {
+                return $disposition;
+            }
+            BugReportStatusLog::create([
+                'bug_report_id' => $bugId,
+                'changed_by' => $actorId,
+                'from_status' => 'closed',
+                'to_status' => 'closed',
+                'note' => self::DISPOSITION_MARKER . json_encode($disposition['payload'], JSON_UNESCAPED_UNICODE)
+                    . "\n" . self::CLOSED_AS_LOGGED_NOTE . "\n決定不做",
+                'created_at' => Carbon::now(),
+            ]);
+            $comment = self::addComment($bugId, $actorId, $publicReply);
+            $bug->touch(); // list unread state follows updated_at, as for the ship notice
+
+            return ['ok' => true, 'action' => 'declined', 'comment_id' => (int) $comment->id];
+        });
+    }
+
     /** Evidence source_ref prefix tying a ship notice to the latest close log of the report. */
     private static function loggedShipRefPrefix(int $bugId): string
     {

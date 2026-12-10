@@ -617,7 +617,7 @@ final class PopOperationService
         return $this->atomicFinancialRepair($strategy) || $this->dbOnlyExactRepair($strategy)
             || ($request !== null && $this->isNativePastScheduledRecovery($request))
             || in_array(is_object($strategy) ? get_class($strategy) : $strategy, [\App\Operations\Strategies\CourseContractChainRebalanceStrategy::class,
-                \App\Operations\Strategies\InappReportFollowupCommentStrategy::class], true); // self-filed support needs its origin receipt atomically
+                \App\Operations\Strategies\InappReportFollowupCommentStrategy::class, Strategies\InappReportDeclineLoggedStrategy::class], true); // a support reply commits with its receipt
     }
 
     /**
@@ -1311,6 +1311,20 @@ final class PopOperationService
             && ($entry['snapshot_required'] ?? false) === true
             && ($entry['transaction_required'] ?? false) === true
             && ($entry['rollback_supported'] ?? false) === true
+            && ($entry['verification_required'] ?? false) === true
+            && ($entry['approval_required'] ?? false) === true
+            && ($entry['execution_authority'] ?? null) === 'pop-pi-local'
+            && $roles === ['super_admin']) {
+            return $roles;
+        }
+
+        // #6159: declining a logged report is a product decision; one super_admin approval with a founder-go reference, never a policy.
+        if (($entry['id'] ?? null) === Strategies\InappReportDeclineLoggedStrategy::OPERATION
+            && ($entry['strategy_class'] ?? null) === Strategies\InappReportDeclineLoggedStrategy::class
+            && $policy === 'founder-explicit-inapp-decline-logged'
+            && ($entry['founder_approval_required'] ?? false) === true
+            && ($entry['reversible'] ?? null) === false
+            && ($entry['transaction_required'] ?? false) === true
             && ($entry['verification_required'] ?? false) === true
             && ($entry['approval_required'] ?? false) === true
             && ($entry['execution_authority'] ?? null) === 'pop-pi-local'

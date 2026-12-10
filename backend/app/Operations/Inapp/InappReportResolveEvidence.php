@@ -110,6 +110,16 @@ class InappReportResolveEvidence
         return false;
     }
 
+    /** #6159: true only when this repository's issue (not a pull request) is closed as not planned, the public record of a decline. */
+    public function issueClosedNotPlanned(int $issueNumber): bool
+    {
+        $issue = $this->github("issues/{$issueNumber}");
+
+        return is_array($issue) && !isset($issue['pull_request']) && (int) ($issue['number'] ?? 0) === $issueNumber
+            && str_ends_with((string) ($issue['repository_url'] ?? ''), '/repos/' . config('pop_inapp.github_repo'))
+            && ($issue['state'] ?? null) === 'closed' && ($issue['state_reason'] ?? null) === 'not_planned';
+    }
+
     public function healthOk(): bool
     {
         $url = (string) (config('pop_inapp.health_url') ?: rtrim((string) config('app.url'), '/') . '/api/v1/health');
