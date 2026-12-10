@@ -1,0 +1,60 @@
+{
+ "_comment": "Shared by frontend/src/lib/schoolExamReference.test.js and backend/tests/Unit/SchoolExamPeriodReferenceTest.php (#6165): the JS panel and the PHP nightly fill must read school names the same way. match: `city` is the director's chosen city for the panel and the campus's usual city for the nightly fill; `sure` is the panel's answer (JS referenceFor), `school` the fill's (PHP fillRows). They agree except where `why` says.",
+ "normalize": [
+  {"input": "臺北市立大安國民中學", "city": "臺北市", "name": "大安國中"},
+  {"input": "台北市大安國中", "city": "臺北市", "name": "大安國中"},
+  {"input": " 中正國中（臺北） ", "city": "臺北", "name": "中正國中"},
+  {"input": "南榮國中（代用）", "city": "", "name": "南榮國中"},
+  {"input": "康橋國中（小）", "city": "", "name": "康橋國中"},
+  {"input": "臺中市私立葳格高級中學附設小學（北屯校區）", "city": "臺中市", "name": "葳格高中附設小學（北屯校區）"},
+  {"input": "中正國中（臺北市）", "city": "臺北市", "name": "中正國中"},
+  {"input": "臺北市私立再興中學", "city": "臺北市", "name": "再興中學"},
+  {"input": "國立師大附中", "city": "", "name": "師大附中"},
+  {"input": "新竹縣立某某國民小學", "city": "新竹縣", "name": "某某國小"},
+  {"input": "", "city": "", "name": ""},
+  {"input": "臺北市立建國高級中學", "city": "臺北市", "name": "建國高中"},
+  {"input": "私立大同高中", "city": "", "name": "大同高中"},
+  {"input": "新竹市立光華國民中學", "city": "新竹市", "name": "光華國中"},
+  {"input": "光華國中（新竹）", "city": "新竹", "name": "光華國中"},
+  {"input": "大安　國中", "city": "", "name": "大安國中"},
+  {"input": "某某高級中等學校", "city": "", "name": "某某高中"}
+ ],
+ "match": [
+  {"names": ["臺北市立測試高級中學"], "city": "", "sure": true, "school": "臺北市|測試高中"},
+  {"names": ["測試高中"], "city": "", "sure": false, "school": null},
+  {"names": ["測試高中"], "city": "桃園市", "sure": false, "school": null},
+  {"names": ["中正國中"], "city": "", "sure": false, "school": null},
+  {"names": ["中正國中"], "city": "屏東縣", "sure": true, "school": "屏東縣|中正國中（屏東）"},
+  {"names": ["臺北市立中正國民中學"], "city": "屏東縣", "sure": true, "school": "臺北市|中正國中（臺北）"},
+  {"names": ["光華國中（新竹）"], "city": "", "sure": false, "school": null},
+  {"names": ["光華國中"], "city": "新竹縣", "sure": true, "school": "新竹縣|光華國中"},
+  {"names": ["臺北市立建國高級中學", "建國中學", "建中"], "city": "", "sure": false, "school": null},
+  {"names": ["臺北市立建國高級中學", "台北市建國中學"], "city": "", "sure": true, "school": "臺北市|建國中學"},
+  {"names": ["臺北市立中正國民中學", "中正國中"], "city": "屏東縣", "sure": true, "school": "屏東縣|中正國中（屏東）"},
+  {"names": ["臺中市私立葳格高級中學附設小學"], "city": "", "sure": false, "school": null},
+  {"names": ["臺中市私立葳格高級中學附設小學（西屯校區）"], "city": "", "sure": true, "school": "臺中市|臺中市私立葳格高級中學附設小學（西屯校區）"},
+  {"names": ["沒有這間國中"], "city": "臺北市", "sure": false, "school": null},
+  {"names": ["中正國中", "臺北市中正國中", "屏東縣中正國中"], "city": "", "sure": true, "school": null, "why": "two typed cities: the panel takes the first, the nightly fill takes none"}
+ ],
+ "whole": [
+  {"row": ["臺北市", "中正國中（臺北）", "國中", "第一次期中", 1, "2026-10-08", "2026-10-09"], "whole": true},
+  {"row": ["臺北市", "測試高中", "高一二", "第一次期中", 1, "2026-10-13", "2026-10-14"], "whole": false},
+  {"row": ["臺中市", "臺中市私立葳格高級中學附設小學（西屯校區）", "全校", "期末", 3, "2027-01-14", "2027-01-15"], "whole": true},
+  {"row": ["臺北市", "測試高中", "高一二", "期末（英文）", 3, "2027-01-18", "2027-01-19"], "whole": false},
+  {"row": ["臺北市", "某某國民小學", "一~六年級", "期末", 3, "2027-01-18", "2027-01-19"], "whole": true},
+  {"row": ["臺北市", "某某國中", "一~六年級", "期末", 3, "2027-01-18", "2027-01-19"], "whole": false},
+  {"row": ["臺北市", "某某國中", "國中", "期末（英文）", 3, "2027-01-18", "2027-01-19"], "whole": false}
+ ],
+ "sample": {"year": 115, "semester": 1, "rows": [
+  ["臺北市", "測試高中", "高一二", "第一次期中", 1, "2026-10-13", "2026-10-14"],
+  ["臺北市", "測試高中", "高三", "期末", 3, "2026-12-30", "2026-12-31"],
+  ["臺北市", "測試高中", "高一二", "期末（英文）", 3, "2027-01-18", "2027-01-19"],
+  ["臺北市", "中正國中（臺北）", "國中", "第一次期中", 1, "2026-10-08", "2026-10-09"],
+  ["屏東縣", "中正國中（屏東）", "國中", "第一次期中", 1, "2026-10-15", "2026-10-16"],
+  ["新竹市", "光華國中（新竹）", "國中", "期末", 3, "2027-01-18", "2027-01-19"],
+  ["新竹縣", "光華國中", "國中", "期末", 3, "2027-01-14", "2027-01-15"],
+  ["臺北市", "建國中學", "高一二", "期末", 3, "2027-01-18", "2027-01-20"],
+  ["臺中市", "臺中市私立葳格高級中學附設小學（北屯校區）", "全校", "期末", 3, "2027-01-12", "2027-01-13"],
+  ["臺中市", "臺中市私立葳格高級中學附設小學（西屯校區）", "全校", "期末", 3, "2027-01-14", "2027-01-15"]
+ ]}
+}
