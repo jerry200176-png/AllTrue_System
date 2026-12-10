@@ -686,6 +686,7 @@
                   <span :class="dataTable.sub">{{ lineBindingDisplay(b).date }}</span>
                 </li>
               </ul>
+              <button v-if="canIssuePairingCode" type="button" :class="rowAction.secondary" data-testid="line-pairing-open" @click="pairingStudent = students.find((s) => s.id === editingStudentId)">產生綁定 QR</button>
               <button type="button" :class="rowAction.secondary" @click="goToBindingManagement(students.find((s) => s.id === editingStudentId))">前往家長 LINE 綁定</button>
             </section>
 
@@ -1066,11 +1067,13 @@
   </div>
   <div v-if="toastVisible && studentsPageActive" class="toast-notification tw:fixed tw:bottom-24 tw:left-1/2 tw:z-[var(--ds-z-toast)] tw:max-w-[calc(100vw-2rem)] tw:-translate-x-1/2 tw:rounded-full tw:bg-foreground tw:px-6 tw:py-2.5 tw:text-center tw:text-tpl-caption tw:text-background tw:shadow-tpl-card tw:md:bottom-8" role="status">{{ toastMsg }}</div>
   <ConfirmDialogHost />
+  <LinePairingDialog :student="pairingStudent" @close="pairingStudent = null; fetchLineBindings(editingStudentId)" />
 </template>
 
 <script setup>
 import { ymdInTaipei } from '@/lib/sessionDates.js';
 import ConfirmDialogHost from '../components/course-management/ConfirmDialogHost.vue';
+import LinePairingDialog from '../components/LinePairingDialog.vue';
 import { askConfirm } from '../composables/useConfirmDialog';
 import { ref, onMounted, onActivated, onDeactivated, watch, computed, nextTick } from 'vue';
 import { supabase } from '../supabase';
@@ -1282,6 +1285,8 @@ const studentForm = ref({ name: '', grade: 'J1', phone: '', school: '', parent_n
 
 // LINE bindings (in edit modal)
 const lineBindings = ref([]);
+const canIssuePairingCode = ref(false);
+const pairingStudent = ref(null);
 const lineBindingsLoading = ref(false);
 const multiGuardianEnabled = ref(false);
 /** Edit + multi-guardian: guardians are SSOT — hide duplicate parent_name/phone editors. */
@@ -2511,6 +2516,7 @@ const fetchLineBindings = async (studentId) => {
   if (!studentId) return;
   lineBindingsLoading.value = true;
   lineBindings.value = [];
+  canIssuePairingCode.value = false;
   try {
     const sess = JSON.parse(localStorage.getItem('alltrue_session') || '{}');
     const token = sess?.access_token;
@@ -2521,6 +2527,7 @@ const fetchLineBindings = async (studentId) => {
     if (res.ok) {
       const json = await res.json();
       lineBindings.value = json.bindings || [];
+      canIssuePairingCode.value = json.can_issue_pairing_code === true; // key present only where the campus flag is on
     }
   } catch (_) {}
   lineBindingsLoading.value = false;
