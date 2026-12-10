@@ -550,7 +550,6 @@ class MonthlyCalendarMonthCollectionTest extends TestCase
         $this->assertSame(['2026-10', '2026-10'], [$link['billing_period'], $form['billing_period']]);
     }
 
-    /** @return array{StudentClass, StudentClass, Invoice} */
     /** in-app #666: an unpaid September bill that owes nothing (its lessons were cancelled) must not block collecting August. */
     public function test_an_empty_later_bill_does_not_block_the_unbilled_earlier_month(): void
     {
@@ -564,17 +563,43 @@ class MonthlyCalendarMonthCollectionTest extends TestCase
 
         $ledger = collect($this->api('getJson', "/api/v1/accounting/ledger?student_class_id={$sc->ID}")->assertOk()->json('courses'));
         $this->assertSame(['billing_period' => '2026-08', 'amount' => 6600], $ledger->firstWhere('id', $sc->ID)['collection_period']);
+        $slip = $this->api('getJson', "/api/v1/alerts/tuition-slip/{$sc->ID}")->assertOk();
+        $slip->assertJsonPath('billing_period', '2026-08')->assertJsonPath('estimated_amount', 6600)
+            ->assertJsonPath('period_sessions', 4)->assertJsonPath('payable_invoice_id', null);
+        $this->assertNotEmpty($slip->json('sessions'));
 
         // The quoted month travels with the request: another month is refused even at the same price, nothing is written.
         $this->api('postJson', '/api/v1/payment-reports/director-record', ['student_class_id' => $sc->ID, 'payment_date' => '2026-10-23',
-            'payment_method' => 'cash', 'amount' => 6600, 'billing_period' => '2026-09'])->assertStatus(422)->assertJsonPath('code', 'monthly_period_changed');
+            'payment_method' => 'cash', 'amount' => 6600, 'billing_period' => '2026-09'])->assertStatus(422)
+            ->assertJsonPath('code', 'monthly_period_changed')->assertJsonPath('billing_period', '2026-08')
+            ->assertJsonPath('expected_amount', 6600);
         $this->assertSame(0, PaymentReport::where('StudentClassID', $sc->ID)->count());
+        $this->assertSame([['2026-09', 6000]], $this->bills($sc));
         // The form's month and amount are accepted: same answer as the ledger.
         $this->confirm($this->record($sc, 6600)->assertOk()->json('report_id'));
         $this->assertContains(['2026-08', 6600], $this->bills($sc));
         // Nothing left to collect: a second payment is refused, never billed again.
         $this->record($sc, 6600)->assertStatus(422);
         $this->assertCount(2, $this->bills($sc));
+    }
+
+    public function test_the_slip_keeps_a_fallback_bill_with_an_applied_payment(): void
+    {
+        $course = $this->course('2026-08-07', '2026-09-04', ['2026-08-07' => 'attended', '2026-09-04' => 'cancelled'], ['Charge' => 6600]);
+        $bill = Invoice::create([
+            'StudentID' => $course->StudentID,
+            'StudentClassID' => $course->ID,
+            'IssueDate' => '2026-09-01',
+            'TotalAmount' => 1650,
+            'PaidAmount' => 0,
+            'Status' => 'unpaid',
+            'billing_period' => '2026-09',
+        ]);
+        $bill->payments()->create(['Amount' => 1650, 'PaidAt' => '2026-09-04', 'Method' => 'cash']);
+
+        $this->assertSame('2026-08', app(MonthlyBillingService::class)->unbilledPeriodFor($course));
+        $this->api('getJson', "/api/v1/alerts/tuition-slip/{$course->ID}")->assertOk()
+            ->assertJsonPath('billing_period', '2026-09');
     }
 
     /** in-app #666 review: a waiting report with no month stamp stays on the old rule and is never posted to another month. */
@@ -592,6 +617,7 @@ class MonthlyCalendarMonthCollectionTest extends TestCase
         $this->assertSame(['2026-09'], array_column($this->bills($sc), 0));
     }
 
+    /** @return array{StudentClass, StudentClass, Invoice} */
     private function sharedCountBill(): array
     {
         $terms = ['ScheduleMode' => 'count', 'SessionCount' => 8, 'RemainingSessions' => 8, 'Charge' => 2000, 'Rate' => 250];

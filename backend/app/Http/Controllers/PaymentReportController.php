@@ -764,17 +764,22 @@ class PaymentReportController extends Controller
                 $billingPeriod = $invoice && preg_match('/^\d{4}-\d{2}$/', (string) $invoice->billing_period)
                     ? (string) $invoice->billing_period
                     : $this->monthlyBilling->collectionPeriodFor($lockedCourse, $data['payment_date']);
-                if (!empty($data['billing_period']) && $data['billing_period'] !== $billingPeriod) {
-                    return response()->json(['message' => sprintf('畫面上是 %s，現在要先收 %s（出席或帳單有變動）。沒有登記任何款項，請重新載入後再登記。',
-                        Carbon::createFromFormat('!Y-m', $data['billing_period'])->format('Y 年 n 月'), Carbon::createFromFormat('!Y-m', $billingPeriod)->format('Y 年 n 月')),
-                        'code' => 'monthly_period_changed', 'billing_period' => $billingPeriod], 422);
-                }
                 $billing = $this->monthlyBilling->summarizePeriod($sc, $billingPeriod);
                 // Paid so far = Payment rows, never the stored PaidAmount (#3864 hotfix P1-b). A non-repriceable bill
                 // (paid/partial/has payments) keeps its fixed total: owe its projected outstanding (#3888 review).
                 $projection = $invoice ? $this->invoiceProjection($invoice, $lockedCourse) : null;
                 $expectedAmount = $projection && !$projection['repriceable'] ? (int) $projection['outstanding_amount']
                     : max(0, (int) $billing['charge'] - (int) ($projection['net_applied'] ?? 0));
+                if (!empty($data['billing_period']) && $data['billing_period'] !== $billingPeriod) {
+                    return response()->json([
+                        'message' => sprintf('畫面上是 %s，現在要先收 %s（出席或帳單有變動）。沒有登記任何款項，請核對期別和應收金額後再登記。',
+                            Carbon::createFromFormat('!Y-m', $data['billing_period'])->format('Y 年 n 月'),
+                            Carbon::createFromFormat('!Y-m', $billingPeriod)->format('Y 年 n 月')),
+                        'code' => 'monthly_period_changed',
+                        'billing_period' => $billingPeriod,
+                        'expected_amount' => $expectedAmount,
+                    ], 422);
+                }
                 if ((int) $data['amount'] !== $expectedAmount) {
                     $month = Carbon::createFromFormat('!Y-m', $billingPeriod)->format('Y 年 n 月');
                     return response()->json([
