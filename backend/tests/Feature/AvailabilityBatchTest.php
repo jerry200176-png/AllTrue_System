@@ -52,9 +52,10 @@ class AvailabilityBatchTest extends TestCase
             $this->assertSame($single, $entry);
             $this->assertNotEmpty($entry['busy_slots']);
         }
-        Log::shouldHaveReceived('info')->once()->with('substitute.availability_batch_decision', Mockery::on(
+        // Other info lines may be logged in the same request; exactly one is the batch decision.
+        Log::shouldHaveReceived('info')->with('substitute.availability_batch_decision', Mockery::on(
             fn (array $context): bool => $context['dropped_teacher_ids'] === [$other->id, 999999] && count($context['decisions']) === 2
-        ));
+        ))->once();
     }
 
     public function test_batch_rejects_bad_or_oversized_teacher_ids(): void
