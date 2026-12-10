@@ -1,33 +1,47 @@
 <template>
-  <div class="legacy" data-testid="legacy-flag-actions">
-    <p v-if="hasConfirmedReport" class="legacy__text" data-testid="legacy-flag-help">{{ LEGACY_CONFIRMED_REPORT_HELP }}</p>
+  <div class="tw:grid tw:gap-2" data-testid="legacy-flag-actions">
+    <p v-if="hasConfirmedReport" class="tw:m-0 tw:text-tpl-body tw:font-semibold tw:text-pretty tw:text-[var(--ds-warning-text)]" data-testid="legacy-flag-help">{{ LEGACY_CONFIRMED_REPORT_HELP }}</p>
     <template v-else>
-      <p class="legacy__text" data-testid="legacy-flag-help">{{ LEGACY_FLAG_ACTION_HELP }}</p>
-      <div v-if="!hideButtons" class="legacy__buttons">
-        <AtButton size="sm" shape="rect" :disabled="busy" data-testid="legacy-backfill-open" @click="openBackfill">已收過，補登收款</AtButton>
-        <AtButton variant="secondary" size="sm" shape="rect" :disabled="busy" data-testid="legacy-clear-open" @click="openClear">其實沒收，改成未繳</AtButton>
+      <p class="tw:m-0 tw:text-tpl-body tw:font-semibold tw:text-pretty tw:text-[var(--ds-warning-text)]" data-testid="legacy-flag-help">{{ LEGACY_FLAG_ACTION_HELP }}</p>
+      <div v-if="!hideButtons" class="tw:flex tw:flex-wrap tw:gap-2">
+        <Button :class="control.row" :disabled="busy" data-testid="legacy-backfill-open" @click="openBackfill">已收過，補登收款</Button>
+        <Button variant="outline" :class="control.row" :disabled="busy" data-testid="legacy-clear-open" @click="openClear">其實沒收，改成未繳</Button>
       </div>
     </template>
 
-    <AtDialog :open="clearOpen && !hasConfirmedReport" title="改成未繳" size="sm" :title-id="`legacy-clear-title-${courseId}`" @close="clearOpen = false">
-      <p v-if="sharedPackage" class="legacy__note" data-testid="legacy-shared-note">{{ LEGACY_SHARED_PACKAGE_NOTE }}</p>
-      <p class="legacy__note">只把舊的「已收」標記拿掉，這門課會變成未繳：有帳單就依帳單未收額、沒有帳單就依合約金額列入收款。不會動任何帳單或收款紀錄。</p>
-      <label class="legacy__label" :for="`legacy-reason-${courseId}`">原因 <span aria-hidden="true">*</span></label>
-      <AtTextarea :id="`legacy-reason-${courseId}`" v-model="reason" :rows="2" data-testid="legacy-clear-reason" />
-      <p v-if="error" class="legacy__error" role="alert" data-testid="legacy-error">{{ error }}</p>
-      <template #actions>
-        <AtButton variant="secondary" size="sm" shape="rect" @click="clearOpen = false">取消</AtButton>
-        <AtButton size="sm" shape="rect" :disabled="busy" data-testid="legacy-clear-submit" @click="submitClear">改成未繳</AtButton>
-      </template>
-    </AtDialog>
+    <FormDialog
+      :open="clearOpen && !hasConfirmedReport"
+      title="改成未繳"
+      description="只把舊的「已收」標記拿掉，這門課會變成未繳：有帳單就依帳單未收額、沒有帳單就依合約金額列入收款。不會動任何帳單或收款紀錄。"
+      submit-label="改成未繳"
+      size="sm"
+      submit-testid="legacy-clear-submit"
+      :loading="busy"
+      :dirty="!!reason.trim()"
+      data-testid="legacy-clear-dialog"
+      @update:open="(isOpen) => { if (!isOpen) clearOpen = false; }"
+      @submit="submitClear"
+    >
+      <div class="tw:flex tw:flex-col tw:gap-4">
+        <p v-if="sharedPackage" class="tw:m-0 tw:text-tpl-body tw:text-pretty" data-testid="legacy-shared-note">{{ LEGACY_SHARED_PACKAGE_NOTE }}</p>
+        <div class="tw:flex tw:flex-col tw:gap-2">
+          <Label :for="`legacy-reason-${courseId}`">原因 <span aria-hidden="true">*</span></Label>
+          <Textarea :id="`legacy-reason-${courseId}`" v-model="reason" :rows="2" :disabled="busy" data-testid="legacy-clear-reason" />
+        </div>
+        <Alert v-if="error" tone="danger" data-testid="legacy-error">{{ error }}</Alert>
+      </div>
+    </FormDialog>
   </div>
 </template>
 
 <script setup>
 import { ref, watch } from 'vue';
-import AtButton from '../design-system/AtButton.vue';
-import AtDialog from '../design-system/AtDialog.vue';
-import AtTextarea from '../design-system/AtTextarea.vue';
+import { FormDialog } from '@/components/app-overlay';
+import { Alert } from '@/components/ui/alert';
+import { Button } from '@/components/ui/button';
+import { Label } from '@/components/ui/label';
+import { Textarea } from '@/components/ui/textarea';
+import { control } from '@/components/ui/page';
 import { clearLegacyPaidFlag } from '../../lib/paymentActions.js';
 import { LEGACY_FLAG_ACTION_HELP, LEGACY_CONFIRMED_REPORT_HELP, LEGACY_SHARED_PACKAGE_NOTE } from '../../lib/courseMoneyState.js';
 
@@ -75,12 +89,3 @@ async function submitClear() {
 }
 defineExpose({ openBackfill, openClear });
 </script>
-
-<style scoped>
-.legacy{display:grid;gap:6px}
-.legacy__text{margin:0;font-size:var(--ds-font-size-base);font-weight:600;color:var(--ds-warning-text)}
-.legacy__buttons{display:flex;flex-wrap:wrap;gap:6px 8px}
-.legacy__label{display:block;margin-bottom:6px;font-size:var(--ds-font-size-base);font-weight:700}
-.legacy__note{margin:0 0 6px;font-size:var(--ds-font-size-base);line-height:1.6}
-.legacy__error{margin:6px 0 0;font-size:var(--ds-font-size-md);color:var(--ds-danger)}
-</style>

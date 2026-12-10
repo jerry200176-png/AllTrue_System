@@ -20,6 +20,7 @@ const props = defineProps({
   dirty: { type: Boolean, default: false },
   submitDisabled: { type: Boolean, default: false }, // keeps 儲存 off until a required step (e.g. an impact confirmation) is done
   focusTitleOnOpen: { type: Boolean, default: false },
+  submitTestid: { type: String, default: undefined }, // keeps an existing test hook on the submit button when a page migrates
 });
 defineOptions({ inheritAttrs: false }); // attrs (data hooks) land on the dialog panel, not on a fragment root
 const emit = defineEmits(['update:open', 'submit']);
@@ -97,7 +98,7 @@ function focusOnOpen(e) {
         <div :class="scrollWholeForm ? 'tw:overflow-visible' : 'tw:overflow-y-auto'" class="tw:px-6 tw:pb-4"><slot /></div>
         <DialogFooter :class="scrollWholeForm ? 'tw:static' : 'tw:sticky tw:bottom-0'" class="tw:border-t tw:bg-background tw:p-4 tw:sm:px-6">
           <Button type="button" variant="outline" class="tw:min-h-11" :disabled="loading" @click="requestClose">{{ cancelLabel }}</Button>
-          <Button type="submit" class="tw:min-h-11" :disabled="loading || submitDisabled" :aria-busy="loading || undefined">{{ loading ? `${submitLabel}中…` : submitLabel }}</Button>
+          <Button type="submit" class="tw:min-h-11" :data-testid="submitTestid" :disabled="loading || submitDisabled" :aria-busy="loading || undefined">{{ loading ? `${submitLabel}中…` : submitLabel }}</Button>
         </DialogFooter>
       </form>
     </DialogContent>

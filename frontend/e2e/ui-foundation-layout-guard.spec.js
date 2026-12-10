@@ -1475,6 +1475,50 @@ const PAGES = [
       },
     },
   },
+  {
+    // 帳務中心 sub-panel: 改成未繳 dialog (FormDialog) opened from the 需核對 card's two actions. Every control is 44px, the footer stays on screen.
+    key: 'tuition-legacy-flag-dialog',
+    url: '/legacy-flag-pilot-mount.html',
+    names: ['改成未繳'],
+    rows: [],
+    touch: ['[data-testid="legacy-backfill-open"]', '[data-testid="legacy-clear-dialog"] button:not([data-slot="dialog-close"])', '[data-testid="legacy-clear-dialog"] textarea'],
+    mock: async (page) => {
+      await page.route('**/api/v1/payment-reports/legacy-flag-clear', (r) => r.fulfill({ status: 422, contentType: 'application/json', body: JSON.stringify({ message: '這門課已有收款紀錄，不是只有舊標記；請重新整理後在學生帳務核對。沒有變更任何資料。', code: 'legacy_flag_has_payment' }) }));
+    },
+    setup: async (page) => {
+      await page.getByTestId('legacy-clear-open').click();
+      await expect(page.getByTestId('legacy-clear-reason')).toBeVisible();
+      await page.getByTestId('legacy-clear-reason').fill('家長說這門課還沒繳，舊標記是系統搬資料時帶過來的');
+      await page.getByTestId('legacy-clear-submit').click(); // the mocked refusal shows inside the dialog
+      await expect(page.getByTestId('legacy-error')).toBeVisible();
+      await page.waitForTimeout(400); // open animation
+    },
+    extra: {
+      run: () => {
+        const dialog = document.querySelector('[data-testid="legacy-clear-dialog"]');
+        const box = dialog.getBoundingClientRect();
+        const buttons = [...dialog.querySelectorAll('button')].map((b) => b.getBoundingClientRect());
+        const scroller = [...dialog.querySelectorAll('*')].find((el) => getComputedStyle(el).overflowY === 'auto');
+        return {
+          inView: box.left >= 0 && box.right <= window.innerWidth && box.top >= 0 && box.bottom <= window.innerHeight + 1,
+          bodyOverflowX: scroller ? scroller.scrollWidth - scroller.clientWidth : 0, dialogOverflowX: dialog.scrollWidth - dialog.clientWidth,
+          footerOnScreen: buttons.every((r) => r.bottom <= window.innerHeight && r.top >= box.top),
+          sharedNote: !!dialog.querySelector('[data-testid="legacy-shared-note"]'),
+          errorShown: !!dialog.querySelector('[data-testid="legacy-error"]'),
+          labelled: !!dialog.getAttribute('aria-labelledby') && !!dialog.getAttribute('aria-describedby'),
+        };
+      },
+      assert: (r) => {
+        expect(r.inView, 'the dialog sits inside the viewport').toBe(true);
+        expect(r.bodyOverflowX, 'the dialog body does not scroll sideways').toBeLessThanOrEqual(1);
+        expect(r.dialogOverflowX, 'the dialog does not scroll sideways').toBeLessThanOrEqual(1);
+        expect(r.footerOnScreen, 'the buttons stay on screen').toBe(true);
+        expect(r.sharedNote, 'a shared package says every member is cleared').toBe(true);
+        expect(r.errorShown, 'the failure sentence stays inside the dialog').toBe(true);
+        expect(r.labelled, 'the dialog has a name and a description').toBe(true);
+      },
+    },
+  },
   ...[false, true].map((withDialog) => ({
     // 帳務中心 sub-panel: 代收代付. Names stay on one line, money columns never wrap, rows and dialog controls are 44px, the dialog fits the screen.
     key: withDialog ? 'tuition-fee-ledger-dialog' : 'tuition-fee-ledger',
