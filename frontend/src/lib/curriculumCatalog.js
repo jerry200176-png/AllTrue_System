@@ -33,10 +33,20 @@ const ROWS = [
   ["English", "J2", 1, "翰林", [["", ["Unit 1 How Was the Weather in Australia?", "Unit 2 You Can Learn About Game Design After You Join the Club", "Unit 3 Mom Was Doing the Dishes at Half past Twelve", "Unit 4 What Do You Want to Be in the Future?", "Unit 5 How Do We Go to the Hotel?", "Unit 6 I'll Take Two Pairs of Gloves"]]]],
   ["English", "J2", 2, "康軒", [["", ["Lesson 1 The Coat Is Lighter Than the Jacket", "Lesson 2 He's the Best Singer in the World", "Lesson 3 Our Food Smells Good", "Lesson 4 Let's Set Up Camp Quickly", "Lesson 5 I Felt the Floor Shaking", "Lesson 6 If We Don't Act Now, There Will Be More Plastic in the Ocean"]]]],
   ["English", "J2", 2, "翰林", [["", ["Unit 1 The Steak Looks Yummy", "Unit 2 Red Fire Ants Are the Most Dangerous Ants", "Unit 3 The Animals Work Hard", "Unit 4 I Can Hear the Wind Blow", "Unit 5 All of the Food Stands Look Great", "Unit 6 You Can Throw a Ball, Can't You?"]]]],
+  // Chinese (國文), 康軒 and 翰林 grades 7-8 as listed (read 2026-12-10) in public 115-year school curriculum plans
+  // (彰化縣課程計畫平台, 42 junior-high schools, 7th-9th grade 國語文 PDFs). A title is shipped only if >=3 schools give the
+  // same title in the same lesson position and all 10 lessons of the term agree.
+  // Numbered main lessons only: 自學/語文天地/閱讀樂園 and exam rows left out; "第N課" is added for a uniform list (康軒 numbers 一、二、).
+  // Not included: 南一 (titles cut short in the plans), 康軒 8-9 and 翰林 8下-9 (incomplete), 社會 and 自然 (not attempted; the app has no 自然 key, only 理化).
+  ["Chinese", "J1", 1, "康軒", [["", ["第1課 夏夜", "第2課 生之歌選", "第3課 吃冰的滋味", "第4課 差不多先生傳", "第5課 論語選", "第6課 那默默的一群", "第7課 兒時記趣", "第8課 紙船印象", "第9課 下雨天，真好", "第10課 鬧元宵"]]]],
+  ["Chinese", "J1", 1, "翰林", [["", ["第1課 夏夜", "第2課 無心的錯誤", "第3課 母親的教誨", "第4課 論語選", "第5課 背影", "第6課 心囚", "第7課 兒時記趣", "第8課 朋友相交", "第9課 音樂家與職籃巨星", "第10課 玫瑰淚"]]]],
+  ["Chinese", "J1", 2, "康軒", [["", ["第1課 傘", "第2課 近體詩選", "第3課 四種讀書的方法", "第4課 背影", "第5課 聲音鐘", "第6課 今夜看螢去", "第7課 記承天夜遊", "第8課 音樂家與職籃巨星", "第9課 謝天", "第10課 另一個春天"]]]],
+  ["Chinese", "J1", 2, "翰林", [["", ["第1課 聲音鐘", "第2課 孩子的鐘塔", "第3課 紙船印象", "第4課 小詩選", "第5課 近體詩選", "第6課 石虎是我們的龍貓", "第7課 五柳先生傳", "第8課 摩登土產鳳梨酥", "第9課 謝天", "第10課 貓的天堂"]]]],
+  ["Chinese", "J2", 1, "翰林", [["", ["第1課 運動家的風度", "第2課 木蘭詩", "第3課 管好舌頭", "第4課 我所知道的康橋", "第5課 陋室銘", "第6課 森林最優美的一天", "第7課 飛魚", "第8課 空城計", "第9課 汨羅江神", "第10課 科幻極短篇選"]]]],
 ];
 
 const GRADE_NAMES = { J1: '七年級', J2: '八年級', J3: '九年級' };
-const SUBJECT_NAMES = { Math: '數學', English: '英文' };
+const SUBJECT_NAMES = { Math: '數學', English: '英文', Chinese: '國文' };
 
 export const CURRICULUM_CATALOG = ROWS.map(([subject, grade, semester, publisher, chapters]) => ({
   key: `${subject}-${grade}-${semester}-${publisher}`,
