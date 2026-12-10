@@ -719,6 +719,7 @@ class PaymentReportController extends Controller
                 $replay = PaymentReport::query()->where('StudentClassID', $sc->getKey())->where('report_token_hash', $postHash)->first();
                 if ($replay) {
                     return $replay->status === 'confirmed' && (int) $replay->reported_amount === (int) $data['amount']
+                        && $replay->payment_method === $data['payment_method'] && $replay->payment_date?->toDateString() === Carbon::parse($data['payment_date'])->toDateString()
                         ? response()->json(['message' => '這筆收款已經入帳', 'report_id' => $replay->id, 'payment_id' => $replay->payment_id,
                             'invoice_id' => $replay->InvoiceID, 'status' => $replay->status, 'replayed' => true])
                         : response()->json(['message' => '這筆收款剛才已經送出過，和現在填的不同或已被更正。請重新載入後核對。沒有再登記任何款項。', 'code' => 'post_key_reused'], 409);

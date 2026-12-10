@@ -506,7 +506,7 @@
         <DialogHeader>
           <DialogTitle class="tw:text-tpl-list tw:font-bold">送出前確認</DialogTitle>
           <DialogDescription class="tw:text-tpl-caption tw:text-tpl-secondary">
-            {{ batchPreviewMode === 'confirm' ? '確認後算「已收」。' : '請先核對本批次資料；送出後先列為待確認入帳，不會直接算已收。' }}
+            {{ batchPreviewMode === 'confirm' ? '確認後算「已收」。' : '請先核對本批次資料；送出就算已收。' }}
           </DialogDescription>
         </DialogHeader>
 
@@ -1239,6 +1239,7 @@ function openCourseReport({ branchId, studentId, courseId, packageId, descriptio
   window.dispatchEvent(new CustomEvent('alltrue-open-bug-report', { detail: { relatedReference, description } }));
 }
 
+let batchRecordKey = '';
 async function submitBatchReport() {
   const workflowStep = 'report';
   if (!batchPreviewOpen.value) return;
@@ -1265,6 +1266,10 @@ async function submitBatchReport() {
         payment_date: batchForm.value.payment_date,
         payment_method: batchForm.value.payment_method,
         note: batchForm.value.note || undefined,
+        // #6124 item 2: the server records and posts each row. The key lives until an answer arrives, so pressing
+        // again after a lost answer returns the first result instead of recording twice.
+        post: true,
+        idempotency_key: (batchRecordKey ||= paymentActions.newKey()),
         entries: rows.map((r) => ({
           student_class_id: Number(r.payable_class_id) || r.id, // #4011: the course the shown bill belongs to
           amount: Number(r.payable_outstanding ?? r.payable_amount ?? 0),
@@ -1276,11 +1281,12 @@ async function submitBatchReport() {
     }, token);
     responseStatus = resp.status;
     const json = await resp.json().catch(() => ({}));
+    batchRecordKey = ''; // the server answered: the next press is a new record
     if (!resp.ok && resp.status !== 207) {
       throw new Error(humanizeApiErrorMessage(json.message || `送出失敗（${resp.status}）`));
     }
     const partial = resp.status === 207 ? summarizeBatchResults(json, rows, (r) => Number(r.payable_class_id) || r.id, batchRowLabel) : null;
-    showToast(partial?.text ? `${json.message}\n${partial.text}` : (json.message || `已送出，狀態改為「${REPORT_STATUS_LABELS.pending}」`), partial?.text ? 'warning' : 'success');
+    showToast(partial?.text ? `${json.message}\n${partial.text}` : (json.message || '已收'), partial?.text ? 'warning' : 'success');
     batchPreviewOpen.value = false;
     // Keep the entries that did not go through selected so the director can see and retry them.
     if (partial?.failedRowIds.length) selectedIds.value = partial.failedRowIds; else clearSelection();

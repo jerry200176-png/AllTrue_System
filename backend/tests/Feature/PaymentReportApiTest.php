@@ -17,6 +17,7 @@ use App\Services\PaymentReportTokenService;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Tests\TestCase;
 
 class PaymentReportApiTest extends TestCase
@@ -546,7 +547,7 @@ class PaymentReportApiTest extends TestCase
         $sc = $this->createCountModeClass($this->createStudent(1)->id, ['Charge' => 3000, 'Paid' => 0]);
         $headers = ['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'];
         $payload = ['student_class_id' => $sc->ID, 'payment_date' => '2026-04-28', 'payment_method' => 'cash', 'amount' => 3000,
-            'post' => true, 'idempotency_key' => '6f1d0c0e-3b0a-4c58-9a59-0f6b6c1e2a01'];
+            'post' => true, 'idempotency_key' => (string) Str::uuid()];
 
         $first = $this->withHeaders($headers)->postJson('/api/v1/payment-reports/director-record', $payload)
             ->assertOk()->assertJsonPath('status', 'confirmed');
@@ -578,11 +579,16 @@ class PaymentReportApiTest extends TestCase
         try {
             $res = $this->withHeaders(['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'])
                 ->postJson('/api/v1/payment-reports/director-record', ['student_class_id' => $sc->ID, 'payment_date' => '2026-04-28',
-                    'payment_method' => 'cash', 'amount' => 3000, 'post' => true, 'idempotency_key' => '6f1d0c0e-3b0a-4c58-9a59-0f6b6c1e2a02']);
+                    'payment_method' => 'cash', 'amount' => 3000, 'post' => true, 'idempotency_key' => (string) Str::uuid()]);
+            // The batch catches the same rolled-back refusal per entry instead of failing the whole request.
+            $batch = $this->withHeaders(['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'])
+                ->postJson('/api/v1/payment-reports/director-record-batch', ['payment_date' => '2026-04-28', 'payment_method' => 'cash', 'post' => true,
+                    'idempotency_key' => (string) Str::uuid(), 'entries' => [['student_class_id' => $sc->ID, 'amount' => 3000]]]);
         } finally {
             PaymentReport::getEventDispatcher()->forget('eloquent.created: ' . PaymentReport::class);
         }
         $res->assertStatus(422)->assertJsonPath('code', 'fractional_amount');
+        $batch->assertStatus(207)->assertJsonPath('accepted', 0)->assertJsonPath('results.0.http_status', 422)->assertJsonPath('results.0.code', 'fractional_amount');
         $this->assertSame(0, PaymentReport::query()->count()); // rolled back with the refusal: nothing was recorded
         $this->assertSame(0, Payment::query()->count());
     }
@@ -593,7 +599,7 @@ class PaymentReportApiTest extends TestCase
         $student = $this->createStudent(1);
         $a = $this->createCountModeClass($student->id, ['SubjectID' => 1, 'Charge' => 1000, 'Paid' => 0]);
         $b = $this->createCountModeClass($student->id, ['SubjectID' => 2, 'Charge' => 2000, 'Paid' => 0]);
-        $body = ['payment_date' => '2026-04-28', 'payment_method' => 'cash', 'post' => true, 'idempotency_key' => '6f1d0c0e-3b0a-4c58-9a59-0f6b6c1e2a03',
+        $body = ['payment_date' => '2026-04-28', 'payment_method' => 'cash', 'post' => true, 'idempotency_key' => (string) Str::uuid(),
             'entries' => [['student_class_id' => $a->ID, 'amount' => 1000], ['student_class_id' => $b->ID, 'amount' => 9000]]];
         $headers = ['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'];
 
