@@ -52,8 +52,11 @@ function warningsOf(r) {
   const overlap = formatNewerCourseOverlapWarning(r);
   if (overlap.show) out.push(`${who}${overlap.primary}`);
   if (r.invoice_amount_discrepancy) out.push(`${who}依實際 ${r.invoice_period_sessions} 堂計算（原始帳單 ${money(r.invoice_stored_amount)}；實際計算 ${money(r.invoice_computed_amount)}）`);
-  // 帳務中心重整 第 1 步: a 需核對 row says why and what to do, where the director is (the same texts as 已結清課程).
-  for (const fix of reviewReasonFixes(r.review_reasons)) out.push(`${who}需核對：${fix.label}。怎麼處理：${fix.text}`);
+  // #6124 item 5: the reasons in one line and one next step (this list has no 回報給總部 button, so the step only HQ
+  // can do comes first), not a paragraph per reason.
+  const fixes = reviewReasonFixes(r.review_reasons);
+  const step = (fixes.find((f) => f.hq) || fixes[0])?.text;
+  if (fixes.length) out.push(`${who}需核對：${fixes.map((f) => f.label).join('、')}。${step ? `怎麼處理：${step}` : ''}`);
   return out;
 }
 

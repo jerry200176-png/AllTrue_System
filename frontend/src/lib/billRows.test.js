@@ -103,12 +103,18 @@ describe('billRows 已收 regressions (#4114)', () => {
     expect(kinds([r({ id: 281, payment_status: 'paid', payable_status: 'paid', payable_outstanding: 0 }), r({ id: 282, payment_status: 'unpaid', due_date: '2026-10-01' })])).toEqual({ c281: 'paid', c282: 'owing' });
   });
 
-  it('a 需核對 row says why and what to do', () => {
+  it('a 需核對 row says why in one line with one next step', () => {
     const [b] = billRows([r({ payment_status: 'amount_review', amount_pending_confirmation: true, pending_confirmation_amount: 4400, payable_outstanding: 4400,
       review_reasons: ['contract_not_covered_to_end', 'not_a_known_code'] })], T);
     expect(b.kind).toBe('review');
     expect(b.warnings).toHaveLength(1); // an unknown code adds nothing
     expect(b.warnings[0]).toMatch(/^數學：需核對：合約後段沒有帳單涵蓋。怎麼處理：/);
+    // Several reasons: still one line, and the step is the one only HQ can do.
+    const [m] = billRows([r({ payment_status: 'amount_review', amount_pending_confirmation: true, pending_confirmation_amount: 4400, payable_outstanding: 4400,
+      review_reasons: ['shared_or_multi_line_bill', 'unbilled_month', 'amount_discrepancy'] })], T);
+    expect(m.warnings).toHaveLength(1);
+    expect(m.warnings[0]).toMatch(/^數學：需核對：帳單含多個項目或其他課程、有上課月份還沒開帳單、帳單金額和堂數算出的金額不同。怎麼處理：這個月有上課卻沒有帳單。/);
+    expect(m.warnings[0].match(/怎麼處理/g)).toHaveLength(1);
     // No reasons from the server: nothing is invented.
     expect(billRows([r({ payment_status: 'amount_review', amount_pending_confirmation: true })], T)[0].warnings).toEqual([]);
   });
