@@ -646,7 +646,7 @@ import { SUBJECTS, getSubjectLabel as getSubjectText } from '../lib/constants';
 import { fetchSubjectOptions } from '../lib/subjectsApi';
 import { dedupeCalendarRowsByStudentSlot, mergeWeekCalendarOccurrences } from '../lib/calendarOccurrenceMerge';
 import { hasLeaveExceptionForCourseDate } from '../lib/calendarExceptionMerge.js';
-import { hasCrossCampusBusySlot, normalizeCrossCampusBusySlots } from '../lib/crossCampusBusySlots.js';
+import { hasCrossCampusBusySlot, loadCrossCampusBusyByTeacher } from '../lib/crossCampusBusySlots.js';
 import { resolveTeacherAliasIds, courseBelongsToTeacherAlias } from '../lib/teacherAliasMatch';
 import { buildAttendanceNav, buildCourseMgmtOpsNav, buildManualSessionNav, buildStudentsCommercialNav } from '../lib/authoritativeMutationRoutes.js';
 import { lessonStatusBadge, LESSON_STATUS_LEGEND } from '../lib/lessonStatusBadge.js';
@@ -679,6 +679,7 @@ import CalendarExtraLessonModal from '../components/calendar/modals/CalendarExtr
 import CalendarPrintDialog from '../components/calendar/CalendarPrintDialog.vue';
 import {
   fetchTeacherAvailability,
+  fetchTeachersAvailability,
   previewTeacherLeaves,
   batchSubstitute as batchSubstituteApi,
 } from '../lib/substituteApi.js';
@@ -1886,18 +1887,10 @@ async function loadCrossCampusBusySlots() {
     .filter((id) => id > 0);
   if (teacherIds.length === 0) return;
 
-  const entries = await Promise.all(teacherIds.map(async (teacherId) => {
-    try {
-      const response = await fetchTeacherAvailability(teacherId, date);
-      return [String(teacherId), normalizeCrossCampusBusySlots(response?.busy_slots, props.branchId)];
-    } catch {
-      // Availability is advisory; a failed request must not alter the
-      // existing calendar or booking behavior.
-      return [String(teacherId), []];
-    }
-  }));
+  // #5061: one batch request for every column instead of one per teacher.
+  const byTeacher = await loadCrossCampusBusyByTeacher(teacherIds, date, props.branchId, fetchTeachersAvailability);
   if (requestId !== crossCampusAvailabilityRequest) return;
-  crossCampusBusyByTeacher.value = Object.fromEntries(entries);
+  crossCampusBusyByTeacher.value = byTeacher;
 }
 
 function isCrossCampusBusyAt(teacherId, hour) {

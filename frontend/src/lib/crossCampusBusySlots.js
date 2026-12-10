@@ -44,3 +44,27 @@ export function hasCrossCampusBusySlot(slots, hour) {
   return (Array.isArray(slots) ? slots : []).some((slot) => slot.start < end && slot.end > start);
 }
 
+
+/** Server cap on one batch availability request (SubstituteController::AVAILABILITY_BATCH_MAX). */
+export const AVAILABILITY_BATCH_MAX = 30;
+
+/**
+ * #5061: the day view's cross-campus hints for every teacher column with one batch request (per 30 ids) instead of
+ * one request per teacher. Advisory like before: a teacher the server drops, or a failed request, gets no hint.
+ */
+export async function loadCrossCampusBusyByTeacher(teacherIds, date, currentCampusId, fetchBatch) {
+  const ids = (teacherIds || []).map(Number).filter((id) => id > 0);
+  const byTeacher = Object.fromEntries(ids.map((id) => [String(id), []]));
+  for (let i = 0; i < ids.length; i += AVAILABILITY_BATCH_MAX) {
+    try {
+      const response = await fetchBatch(ids.slice(i, i + AVAILABILITY_BATCH_MAX), date);
+      for (const entry of Array.isArray(response?.teachers) ? response.teachers : []) {
+        const key = String(entry?.teacher_id);
+        if (key in byTeacher) byTeacher[key] = normalizeCrossCampusBusySlots(entry?.busy_slots, currentCampusId);
+      }
+    } catch {
+      // Availability is advisory; a failed request must not alter the existing calendar or booking behavior.
+    }
+  }
+  return byTeacher;
+}
