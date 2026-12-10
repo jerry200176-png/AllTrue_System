@@ -1,0 +1,15 @@
+updates:
+  - id: staff-2026-12-05-dialog-reduced-motion
+    published_at: "2026-12-05"
+    audiences:
+      - director
+      - teacher
+      - super_admin
+    importance: digest
+    title: 對話框遵循手機的減少動態效果
+    summary: 開啟系統的減少動態效果後，站內對話框會直接顯示與關閉。
+    items:
+      - category: improved
+        text: 手機直向的按鈕與欄位顯示時維持完整大小。
+    source_refs:
+      - "changelog:2026-12-05:dialog-reduced-motion"

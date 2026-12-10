@@ -1,0 +1,17 @@
+updates:
+  - id: staff-2026-12-04-evaluation-review-one-outcome
+    published_at: "2026-12-04"
+    audiences:
+      - director
+      - teacher
+      - super_admin
+    importance: digest
+    title: 審核評量只剩「核准／需修改」
+    summary: 拿掉和「需修改」重複的「退回」；按需修改時寫的說明就是主任評語，只要寫一次。
+    items:
+      - category: improved
+        text: 審核評量拿掉「退回」，要老師改就按「需修改」，老師會在待辦看到。
+      - category: improved
+        text: 按「需修改」時寫的說明會直接存成主任評語，不用寫兩次；老師會看到「新主任評語」。
+    source_refs:
+      - "changelog:2026-12-04:evaluation-review-one-outcome"

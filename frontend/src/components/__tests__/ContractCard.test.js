@@ -757,7 +757,7 @@ describe('AccountingLedgerModal drawer (spec B-PR6)', () => {
 describe('AccountingLedgerModal allocation step (PRD D18/D19)', () => {
   it('lists every open contract oldest invoice first, records through one batch and reloads the ledger', async () => {
     const { default: AccountingLedgerModal } = await import('../AccountingLedgerModal.vue');
-    authedFetch.mockResolvedValue(respond({ results: [{ student_class_id: 3, http_status: 201 }, { student_class_id: 2, http_status: 201 }] }));
+    authedFetch.mockResolvedValue(respond({ results: [{ student_class_id: 3, http_status: 201, status: 'confirmed' }, { student_class_id: 2, http_status: 201, status: 'confirmed' }] }));
     localStorage.setItem('alltrue_session', JSON.stringify({ access_token: 't', user: { role: 'director' } }));
     let ledgerLoads = 0;
     vi.stubGlobal('fetch', vi.fn(async (url) => {

@@ -64,4 +64,44 @@ class ExtendSessionsEndedUnmarkedLessonsTest extends TestCase
         $live = ClassSession::where('StudentClassID', $course->ID)->where('Status', '!=', 'cancelled')->count();
         $this->assertSame(2, $live);
     }
+
+    /** In-app #619 (#5803): a raise filled the empty past weekly slots of a course with history as completed lessons. */
+    public function test_a_raise_never_fills_an_ended_slot_on_a_course_that_has_lessons(): void
+    {
+        $course = $this->course('2026-09-02', ['2026-09-02', '2026-09-10']); // the 09-09 lesson was moved to Thursday
+
+        app(ContractSessionSchedule::class)->extendSessionsIfNeeded($course, 4);
+
+        $added = ClassSession::where('StudentClassID', $course->ID)->orderBy('SessionDate')->get()
+            ->reject(fn ($r) => in_array(substr((string) $r->SessionDate, 0, 10), ['2026-09-02', '2026-09-10'], true))->values();
+        $this->assertSame(['2026-11-11', '2026-11-18'], $added->map(fn ($r) => substr((string) $r->SessionDate, 0, 10))->all());
+        $this->assertSame(['scheduled', 'scheduled'], $added->pluck('Status')->all());
+    }
+
+    /** #5821 review: the contract dates straddle today, so the lessons the skipped past gaps would have held go on the tail. */
+    public function test_a_raise_whose_contract_dates_straddle_today_still_plans_every_bought_lesson(): void
+    {
+        $course = $this->course('2026-09-02', ['2026-09-02', '2026-09-10']);
+
+        app(ContractSessionSchedule::class)->extendSessionsIfNeeded($course, 12);
+
+        $rows = ClassSession::where('StudentClassID', $course->ID)->orderBy('SessionDate')->get();
+        $this->assertCount(12, $rows);
+        $this->assertSame(0, $rows->where('Status', 'completed')->count());
+        $this->assertSame(10, $rows->filter(fn ($r) => substr((string) $r->SessionDate, 0, 10) > '2026-11-08')->count());
+        $this->assertSame(12, $rows->map(fn ($r) => substr((string) $r->SessionDate, 0, 10))->unique()->count());
+    }
+
+    /** #5821 review: raised after today's lesson time is over, the bought lesson lands on next week, not nowhere. */
+    public function test_a_raise_after_todays_slot_ended_plans_the_lesson_next_week(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-11-11 21:30:00', 'Asia/Taipei'));
+        $course = $this->course('2026-09-02', ['2026-09-02', '2026-09-10']);
+
+        app(ContractSessionSchedule::class)->extendSessionsIfNeeded($course, 3);
+
+        $dates = ClassSession::where('StudentClassID', $course->ID)->orderBy('SessionDate')->get()
+            ->map(fn ($r) => substr((string) $r->SessionDate, 0, 10))->all();
+        $this->assertSame(['2026-09-02', '2026-09-10', '2026-11-18'], $dates);
+    }
 }

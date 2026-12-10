@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { flushPromises, shallowMount } from '@vue/test-utils';
+import { flushPromises, mount } from '@vue/test-utils';
 
 const { getSession } = vi.hoisted(() => ({ getSession: vi.fn() }));
 vi.mock('../../supabase', () => ({ supabase: { auth: { getSession } } }));
@@ -22,7 +22,7 @@ describe('teacher director-grant management hint', () => {
   afterEach(() => { vi.restoreAllMocks(); delete globalThis.fetch; });
 
   it('disables the four restricted actions and explains why while leaving other teachers usable', async () => {
-    const wrapper = shallowMount(TeachersList, { props: { branchId: 1 }, global: { stubs: { AtFilterBar: false, AtDialog: false, AtButton: false, teleport: true } } });
+    const wrapper = mount(TeachersList, { props: { branchId: 1 } });
     await flushPromises();
     const card = (name) => wrapper.findAll('.teacher-profile-card').find((item) => item.text().includes(name));
     const protectedCard = card('主任老師');

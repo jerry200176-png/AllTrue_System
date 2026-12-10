@@ -1957,8 +1957,10 @@ class TuitionAlertsApiTest extends TestCase
             'remaining_sessions' => 1, 'used_sessions' => 7, 'rate' => 1000, 'rate_unit' => 'session', 'class_type' => 'one_on_one',
             'paid' => false, 'stop' => false, 'enabled' => true]);
         $anchor = $this->createCountModeClass($student->id, ['RemainingSessions' => 1, 'SessionCount' => 8, 'PackageID' => $pkg->id]);
-        Invoice::create(['StudentID' => $student->id, 'StudentClassID' => $anchor->ID, 'IssueDate' => '2026-04-01',
+        $bill = Invoice::create(['StudentID' => $student->id, 'StudentClassID' => $anchor->ID, 'IssueDate' => '2026-04-01',
             'TotalAmount' => 8000, 'PaidAmount' => 8000, 'Status' => 'paid']);
+        // #4011: the package row now follows its bills' ledger, so the paid bill carries its receipt (no legacy flag either way).
+        Payment::create(['InvoiceID' => $bill->id, 'Amount' => 8000, 'PaidAt' => '2026-04-02', 'Method' => 'cash']);
 
         $row = collect($this->withHeaders(['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'])
             ->getJson('/api/v1/alerts/tuition?branch_id=1')->assertOk()->json())->firstWhere('package_id', $pkg->id);

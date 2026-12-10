@@ -1,11 +1,14 @@
-const [{ createApp, h }, styles, module, launcherModule] = await Promise.all([
+const [{ createApp, h }, styles, module, launcherModule, { initTextSize }] = await Promise.all([
   import('vue'),
   import('../../../src/styles.css'),
   import('../../../src/pages/BugReportsPage.vue'),
   import('../../../src/components/BugReportLauncher.vue'),
+  import('../../../src/composables/useTextSize.js'),
 ]);
 
+await import('../../../src/ui.css');
 void styles;
+initTextSize();
 const PageComponent = module.default;
 const BugReportLauncher = launcherModule.default;
 const mode = new URLSearchParams(window.location.search).get('mode') || 'normal';

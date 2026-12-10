@@ -9,7 +9,399 @@ import { test, expect } from '@playwright/test';
 import { isFontCdn } from './fixtures/fontCdn.js';
 import AxeBuilder from '@axe-core/playwright';
 import { dismissOverlays } from './fixtures/dismissOverlays.js';
+import { installCoursePlanningRead } from './fixtures/coursePlanningDetails.js';
 import { installApiMocks } from './fixtures/ui-foundation/apiMocks.js';
+import { installTeacherWorkbenchLayoutMock } from './fixtures/teacherWorkbenchLayout.js';
+import { installFeedbackReportDetailLayoutMock, installFeedbackReportListLayoutMock } from './fixtures/feedbackReportListLayout.js';
+
+test('a self-dismissing brand intro leaves the next action usable', async ({ page }) => {
+  test.setTimeout(10_000);
+  await page.setContent(`
+    <button type="button">展開課程</button>
+    <div class="brand-idle-layer" style="position:fixed;inset:0;pointer-events:none">開場動畫</div>
+  `);
+  const intro = page.locator('.brand-idle-layer');
+  await expect(intro).toBeVisible();
+  await page.evaluate(() => {
+    setTimeout(() => document.querySelector('.brand-idle-layer')?.remove(), 1000);
+    const action = document.querySelector('button');
+    action?.addEventListener('click', () => action.setAttribute('data-clicked', 'yes'));
+  });
+
+  await dismissOverlays(page);
+  await expect(intro).toHaveCount(0);
+  const action = page.getByRole('button', { name: '展開課程', exact: true });
+  await action.click();
+  await expect(action).toHaveAttribute('data-clicked', 'yes');
+});
+
+test.describe('billing correction on iPhone', () => {
+  test.use({ isMobile: true, hasTouch: true });
+
+  for (const [width, height] of [[390, 844], [402, 874]]) {
+    test(`opens the existing scheduling form after adding unpaid lessons at ${width}px`, async ({ page, baseURL }) => {
+      const director = { id: 9001, name: '合成主任', role: 'director', campuses: [1], must_change_password: false };
+      const course = {
+        id: 610, student_id: 99, student_name: '合成補排學生', subject: 'math', subject_name: '數學',
+        teacher_id: 7, teacher_name: '合成老師', branch_id: 1, class_type: 'one_on_one', status: 'active',
+        payment_type: 'session', payment_status: 'unpaid', ScheduleMode: 'count', sessions_purchased: 1,
+        sessions_used: 1, remaining_sessions: 0, rate_per_30min: 500, start_time: '16:00',
+        days_of_week: [2], duration_hours: 1,
+      };
+      const corrections = [];
+      const unexpectedWrites = [];
+      const schedulingChecks = [];
+      let corrected = false;
+      await page.setViewportSize({ width, height });
+      await page.clock.setFixedTime(new Date('2026-12-09T03:00:00Z'));
+      await page.addInitScript(user => {
+        localStorage.setItem('alltrue_session', JSON.stringify({ access_token: 'local-e2e-only', user }));
+        localStorage.setItem('alltrue_text_size', 'large');
+        localStorage.setItem('app_branch', '1');
+        sessionStorage.setItem('alltrue_brand_intro_seen_token', 'local-e2e-only');
+      }, director);
+      await page.route('**/*', route => new URL(route.request().url()).origin === new URL(baseURL).origin
+        ? route.fallback() : route.abort('blockedbyclient'));
+      await page.route('**/api/v1/**', route => {
+        const req = route.request();
+        const { pathname } = new URL(req.url());
+        if (pathname === '/api/v1/student-classes/610/billing-correction' && req.method() === 'POST') {
+          const body = req.postDataJSON();
+          corrections.push(body);
+          const outcome = { student_class_id: 610, old_session_count: 1, new_session_count: 8, old_charge: 500, new_charge: 4000 };
+          if (body.preview) return route.fulfill({ json: { ...outcome, requires_confirmation: true, confirmation_token: 'a'.repeat(64), affected_scheduled_sessions: [] } });
+          corrected = true;
+          return route.fulfill({ json: { ...outcome, remaining_sessions: 7, payment_status: 'unpaid' } });
+        }
+        if (pathname === '/api/v1/student-classes/610/add-session/check' && req.method() === 'POST') {
+          schedulingChecks.push(req.postDataJSON());
+          return route.fulfill({ json: { conflict_type: 'teacher_busy', message: '合成時段衝堂' } });
+        }
+        if (pathname === '/api/v1/student-classes/session-dates' && req.method() === 'POST') {
+          return route.fulfill({ json: { 610: { materialized: [], projected: [] } } });
+        }
+        if (req.method() !== 'GET' && req.method() !== 'HEAD') {
+          unexpectedWrites.push(`${req.method()} ${pathname}`);
+          return route.abort('blockedbyclient');
+        }
+        if (pathname === '/api/v1/me') return route.fulfill({ json: director });
+        if (pathname === '/api/v1/branches' || pathname === '/api/v1/campuses') {
+          return route.fulfill({ json: [{ id: 1, name: '合成分校' }] });
+        }
+        if (pathname.endsWith('/pin/status')) return route.fulfill({ json: { verified: true, pin_set: true } });
+        if (pathname === '/api/v1/student-classes') {
+          return route.fulfill({ json: {
+            data: [corrected ? { ...course, sessions_purchased: 8, remaining_sessions: 7 } : course],
+            total: 1, current_page: 1, last_page: 1,
+          } });
+        }
+        if (pathname === '/api/v1/class-sessions') {
+          return route.fulfill({ json: { data: [{
+            id: 680, student_class_id: 610, session_date: '2026-12-01', start_time: '16:00',
+            end_time: '17:00', status: 'completed', branch_id: 1,
+          }] } });
+        }
+        return route.fulfill({ json: { data: [], total: 0 } });
+      });
+
+      await page.goto('/app-pilot-mount.html?app_page=course-mgmt&branch_id=1');
+      await dismissOverlays(page);
+      const rowMenu = page.locator('[data-contract-id="610"] .action-menu-trigger');
+      await rowMenu.tap();
+      await page.getByRole('menuitem', { name: '合約／堂次調整' }).tap();
+      await page.getByRole('button', { name: /未付款，更正堂數/ }).tap();
+
+      const correction = page.getByTestId('billing-correction-dialog');
+      const scheduling = page.getByRole('heading', { name: '補課／補登（總堂數不變）', exact: true });
+      await correction.getByLabel('更正後購買堂數').fill('8');
+      await correction.getByLabel('更正後總費用').fill('4000');
+      await correction.getByLabel('更正原因').fill('原始堂數需更正');
+      await correction.getByRole('button', { name: '預覽更正內容', exact: true }).tap();
+      await expect(correction.getByText('請確認本次更正', { exact: true })).toBeVisible();
+      await expect(scheduling).toHaveCount(0);
+      expect(schedulingChecks).toEqual([]);
+
+      await correction.getByRole('button', { name: '確認並取消超額預排', exact: true }).tap();
+      await expect(correction).toBeHidden();
+      await expect(scheduling).toBeVisible();
+      await expect(scheduling).toBeFocused();
+      const form = page.getByRole('dialog', { name: '補課／補登（總堂數不變）' });
+      await expect(form).toContainText('合成補排學生');
+      await expect(form).toContainText('合成時段衝堂');
+      await expect(form.getByRole('status')).toHaveText(/未收款堂數已更正.*已更新為 8 堂/);
+      await expect(page.getByText('未收款堂數已更正', { exact: true })).toHaveCount(1);
+      const submit = form.getByRole('button', { name: '確認送出', exact: true });
+      const cancel = form.getByRole('button', { name: '取消', exact: true });
+      await expect(submit).toBeDisabled();
+      for (const label of ['本堂日期', '開始時間', '時長（分鐘）', '備註（選填）']) {
+        const field = form.getByLabel(label, { exact: true });
+        await expect(field).toBeEditable();
+        expect((await field.boundingBox()).height).toBeGreaterThanOrEqual(44);
+      }
+      expect(await form.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+
+      const shortHeight = height - 344;
+      await page.setViewportSize({ width, height: shortHeight });
+      await page.addStyleTag({ content: 'html { font-size: 125%; }' });
+      for (const action of [cancel, submit]) {
+        await expect(action).toBeInViewport({ ratio: 1 });
+        expect((await action.boundingBox()).height).toBeGreaterThanOrEqual(44);
+      }
+      await form.getByLabel('備註（選填）').fill('合成補課備註');
+      await expect(cancel).toBeInViewport({ ratio: 1 });
+      expect(await form.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+      const canTapCancel = await cancel.evaluate(button => {
+        const { left, top, width, height } = button.getBoundingClientRect();
+        return button.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+      });
+      expect(canTapCancel, 'the cancel button receives touches above any overlay').toBe(true);
+      await cancel.tap();
+      await expect(form).toBeHidden();
+      await expect(rowMenu).toBeFocused();
+      expect(corrections).toEqual([
+        { new_session_count: 8, new_charge: 4000, reason: '原始堂數需更正', preview: true },
+        { new_session_count: 8, new_charge: 4000, reason: '原始堂數需更正', confirmation_token: 'a'.repeat(64) },
+      ]);
+      expect(schedulingChecks).toEqual([{ session_date: expect.any(String), start_time: '16:00' }]);
+      expect(unexpectedWrites).toEqual([]);
+    });
+  }
+});
+
+test.describe('student lesson actions on iPhone', () => {
+  test.use({ isMobile: true, hasTouch: true });
+
+  for (const [width, height, historical] of [[390, 844, false], [402, 874, false], [390, 844, true], [402, 874, true]]) {
+    test(`identifies the ${historical ? 'historical cancelled' : 'second same-day'} lesson at ${width}px`, async ({ page, baseURL }) => {
+      const director = { id: 9001, name: '合成主任', role: 'director', campuses: [1], must_change_password: false };
+      const student = { id: 99, name: '合成堂次學生', status: 'active', enable: 1 };
+      const current = { id: 501, student_id: 99, student_name: student.name, subject: 'Math', subject_name: '數學',
+        class_type: 'one_on_one', schedule_mode: 'count', payment_type: 'session',
+        status: 'active', branch_id: 1, teacher_name: '合成老師', sessions_purchased: 8, remaining_sessions: 6,
+        history_reason: null, is_active_course: true };
+      const history = { ...current, id: 502, status: 'inactive', history_reason: 'completed',
+        closed_reason: 'completed', is_active_course: false, sessions_used: 8, remaining_sessions: 0 };
+      const pendingAmendment = { ...history, id: 503, subject: 'English', subject_name: '英文',
+        closed_reason: 'contract_amended', history_reason: null, payment_status: 'review_required' };
+      const session = (id, courseId, date, start, end, status) => ({
+        id, student_class_id: courseId, session_date: date, start_time: start, end_time: end, status, branch_id: 1,
+      });
+      const sessions = [
+        session(701, 501, '2026-12-12', '15:00', '16:30', 'scheduled'),
+        session(702, 501, '2026-12-12', '18:00', '19:30', 'scheduled'),
+        session(703, 502, '2026-12-05', '15:00', '16:30', 'cancelled'),
+        session(704, 502, '2026-12-05', '18:00', '19:30', 'completed'),
+        session(705, 502, '2026-12-26', '15:00', '16:30', 'scheduled'),
+      ];
+      const writes = [];
+      await page.setViewportSize({ width, height });
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await page.clock.setFixedTime(new Date('2026-12-09T03:00:00Z'));
+      await page.addInitScript((user) => {
+        localStorage.setItem('alltrue_session', JSON.stringify({ access_token: 'local-e2e-only', user }));
+        localStorage.setItem('alltrue_text_size', 'large');
+        localStorage.setItem('app_branch', '1');
+        sessionStorage.setItem('alltrue_brand_intro_seen_token', 'local-e2e-only');
+        Object.defineProperty(navigator, 'standalone', { value: true });
+      }, director);
+      await page.route('**/*', route => new URL(route.request().url()).origin === new URL(baseURL).origin
+        ? route.fallback() : route.abort('blockedbyclient'));
+      await page.route('**/api/v1/**', route => {
+        const request = route.request();
+        const { pathname, searchParams } = new URL(request.url());
+        if (pathname === '/api/v1/me') return route.fulfill({ json: director });
+        if (pathname === '/api/v1/branches' || pathname === '/api/v1/campuses') {
+          return route.fulfill({ json: [{ id: 1, name: '合成分校', code: 'local' }] });
+        }
+        if (pathname.endsWith('/pin/status')) return route.fulfill({ json: { verified: true, pin_set: true } });
+        if (pathname === '/api/v1/students') return route.fulfill({ json: { data: [student], total: 1 } });
+        if (pathname === '/api/v1/student-classes') {
+          const courseId = searchParams.get('course_id');
+          const courses = [current, history, pendingAmendment];
+          const data = courseId ? courses.filter(course => course.id === Number(courseId)) : courses;
+          return route.fulfill({ json: { data, total: data.length } });
+        }
+        if (pathname === '/api/v1/class-sessions') {
+          const ids = (searchParams.get('student_class_ids') || searchParams.get('student_class_id') || '501,502').split(',');
+          const hideHistoryFuture = searchParams.get('exclude_history_future') === '1';
+          const data = sessions.filter(row => ids.includes(String(row.student_class_id))
+            && !(hideHistoryFuture && row.id === 705));
+          const byClass = ids.includes('501')
+            ? { 501: [{ date: '2026-12-13', start_time: '17:00', end_time: '18:30' }] }
+            : {};
+          return route.fulfill({ json: { data, total: data.length, projected: { by_class: byClass } } });
+        }
+        if (request.method() !== 'GET' && /\/class-sessions\/|\/student-classes\/\d+/.test(pathname)) writes.push(pathname);
+        return route.fulfill({ json: { data: [], total: 0 } });
+      });
+      await page.goto('/app-pilot-mount.html?app_page=students&branch_id=1');
+      await expect(page.locator('html')).toHaveAttribute('data-text-size', 'large');
+      await dismissOverlays(page);
+      await page.getByRole('button', { name: '展開課程：合成堂次學生', exact: true }).tap();
+      const workingCourses = page.getByRole('list', { name: '目前課程', exact: true });
+      await expect(workingCourses.locator('[data-course-id="503"]')).toBeVisible();
+      await expect(page.locator('[data-metric="active"] dd')).toHaveText('1');
+      const source = historical ? page.locator('.student-course-dates--history') : page.locator('[data-course-id="501"]');
+      if (historical) {
+        await page.getByRole('button', { name: '歷史課程 1 筆', exact: true }).tap();
+        await expect(source.getByText('2026-12-26', { exact: false })).toHaveCount(0);
+      }
+      const action = source.getByRole('button', { name: historical
+        ? /堂次操作：2026-12-05.*15:00/ : /堂次操作：2026-12-12.*18:00/ });
+      await expect(action).toBeVisible();
+      if (!historical) {
+        const forecast = source.getByRole('listitem').filter({ hasText: '2026-12-13' });
+        await expect(forecast).toContainText('預排');
+        await expect(forecast.getByRole('button')).toHaveCount(0);
+      }
+      const bounds = await action.boundingBox();
+      expect(bounds.height).toBeGreaterThanOrEqual(44);
+      expect(bounds.x).toBeGreaterThanOrEqual(0);
+      expect(bounds.x + bounds.width).toBeLessThanOrEqual(width + 1);
+      const lookup = page.waitForRequest(request => new URL(request.url()).searchParams.get('course_id') === (historical ? '502' : '501'));
+      await action.tap();
+      expect(new URL((await lookup).url()).searchParams.get('student_id')).toBe('99');
+      const drawer = page.locator('[aria-labelledby="cm-title"]');
+      await expect(drawer.getByRole('tab', { name: '堂次' })).toHaveAttribute('aria-selected', 'true');
+      const list = drawer.getByTestId('course-manager-session-list');
+      const showAll = drawer.getByRole('button', { name: '查看全部堂次', exact: true });
+      if (historical) {
+        await expect(list).toHaveCount(0);
+        const cancelled = drawer.getByTestId('course-manager-cancelled-list');
+        await expect(cancelled).toContainText('15:00');
+        await expect(cancelled.getByRole('button', { name: '復原', exact: true })).toBeVisible();
+      } else {
+        await expect(list.getByTestId('lesson-reschedule')).toHaveCount(1);
+        await expect(list.getByTestId('lesson-reschedule')).toHaveAccessibleName(/18:00/);
+        await expect(list.getByTestId('lesson-substitute')).toHaveAccessibleName(/18:00/);
+        await expect(list).not.toContainText('15:00');
+      }
+      await showAll.tap();
+      await expect(showAll).toHaveCount(0);
+      await expect(list).toContainText('18:00');
+      if (historical) await expect(drawer.getByTestId('course-manager-cancelled-list')).toContainText('15:00');
+      else await expect(list).toContainText('15:00');
+      expect(await drawer.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+      expect(writes).toEqual([]);
+    });
+  }
+});
+
+test.describe('course settings on iPhone', () => {
+  for (const [model, width, height] of [['iPhone 17', 402, 874], ['iPhone 17e', 390, 844]]) {
+    test(`large labels and direct field editing on ${model}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
+      await page.route('**/api/v1/**', (route) => route.fulfill({ json: { data: [] } }));
+      await page.goto('/pilot-mount.html?page=course-manager&tab=settings');
+      const form = page.getByTestId('course-manager-settings').locator('.course-form-wrapper');
+
+      await expect(form.getByRole('heading', { name: '基本資料' })).toHaveCSS('font-size', '24px');
+      await expect(form.getByRole('combobox', { name: '科目' })).toHaveCSS('font-size', '19px');
+      await expect(form.getByRole('combobox', { name: '老師' }).locator('option:checked')).toHaveText('測試老師');
+      await expect(form.getByLabel('繳費日期（選填）')).toHaveCSS('font-size', '19px');
+      await expect(form.getByText(/每一列是一個固定時段/)).toHaveCSS('font-size', '17px');
+      for (const control of await form.locator('input, select, textarea').all()) {
+        if (!await control.isVisible()) continue;
+        const box = await control.boundingBox();
+        expect(box.height).toBeGreaterThanOrEqual(44);
+        expect(box.x).toBeGreaterThanOrEqual(0);
+        expect(box.x + box.width).toBeLessThanOrEqual(width + 1);
+      }
+
+      const rate = form.getByRole('spinbutton', { name: '單堂費用（元）' });
+      await form.locator('label').filter({ hasText: '單堂費用（元）' }).click();
+      await expect(rate).toBeFocused();
+      await expect(rate).toHaveValue('1500');
+      await expect(form.getByRole('spinbutton', { name: '購買堂數' })).toHaveValue('8');
+      const memo = form.getByRole('textbox', { name: '備註' });
+      await form.locator('label').filter({ hasText: /^備註$/ }).click();
+      await expect(memo).toBeFocused();
+      await memo.fill('教室已核對');
+      await expect(memo).toHaveValue('教室已核對');
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
+      const axe = await new AxeBuilder({ page }).include('.course-form-wrapper')
+        .withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze();
+      expect(axe.violations).toEqual([]);
+    });
+  }
+});
+
+test.describe('course dates on iPhone', () => {
+  test.use({ hasTouch: true, isMobile: true });
+  const managerEnabled = process.env.VITE_COURSE_MANAGER_V1 === 'true';
+
+  for (const [model, width, height] of [['iPhone 17', 402, 874], ['iPhone 17e', 390, 844]]) {
+    test(`opens the dates list ${managerEnabled ? 'in one tap' : 'through course details'} on ${model}`, async ({ page, baseURL }) => {
+      const origin = new URL(baseURL).origin;
+      await page.setViewportSize({ width, height });
+      await page.clock.setFixedTime(new Date('2026-08-01T12:00:00+08:00'));
+      await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
+      await page.route('**/*', (route) => new URL(route.request().url()).origin === origin
+        ? route.fallback() : route.abort('blockedbyclient'));
+      await installApiMocks(page, 'normal', 'course');
+      await page.route('**/api/v1/student-classes?**', (route) => route.fulfill({ json: {
+        data: [{
+          id: 801, student_id: 2000, student_name: '測試學生甲', subject: 'Math',
+          teacher_id: 3000, teacher_name: '測試老師', status: 'active', branch_id: 1,
+          first_class_date: '2026-08-05', class_type: 'one_on_one',
+        }],
+        total: 1, current_page: 1, last_page: 1,
+      } }));
+      const dates = ['2026-08-05', '2026-08-12'];
+      const sessions = dates.map((session_date, index) => ({
+        id: 810 + index, student_class_id: 801, student_id: 2000, teacher_id: 3000,
+        session_date, start_time: '17:00', end_time: '19:00', status: 'scheduled', branch_id: 1,
+      }));
+      await installCoursePlanningRead(page, origin, {
+        branchId: 1, courseId: 801, readWindow: async () => ({ materialized: sessions, projected: [] }),
+      });
+
+      await page.goto('/pilot-mount.html?page=course&mode=normal');
+      await expect(page.locator('html')).toHaveAttribute('data-pilot-ready', '1');
+      await dismissOverlays(page);
+      const row = page.locator('[data-contract-id="801"]');
+      const button = row.getByRole('button', {
+        name: '查看上課日期：測試學生甲，數學，2026-08-05', exact: true,
+      });
+      if (!managerEnabled) {
+        await expect(button).toHaveCount(0);
+        await row.getByRole('button', { name: '數學 的更多課程操作' }).tap();
+        await page.getByRole('menuitem', { name: '詳情', exact: true }).tap();
+        const sessionDates = page.locator('.dates-panel .dates-chip-grid .chip-date');
+        await expect(sessionDates).toHaveCount(2);
+        await expect(sessionDates.nth(0)).toContainText('08/05');
+        await expect(sessionDates.nth(1)).toContainText('08/12');
+        return;
+      }
+
+      await expect(button).toBeVisible();
+      await button.scrollIntoViewIfNeeded();
+      const box = await button.boundingBox();
+      expect(box.height).toBeGreaterThanOrEqual(44);
+      expect(box.x).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width).toBeLessThanOrEqual(width + 1);
+      await button.tap();
+
+      const drawer = page.getByRole('dialog').and(page.getByTestId('course-manager'));
+      await expect(drawer).toBeVisible();
+      await expect(drawer.getByRole('tab', { name: '堂次', exact: true })).toHaveAttribute('aria-selected', 'true');
+      const sessionDates = drawer.locator('.cmw__session-list .cmw__session-date');
+      await expect(sessionDates).toHaveCount(2);
+      await expect(sessionDates.nth(0)).toContainText('08/05');
+      await expect(sessionDates.nth(1)).toContainText('08/12');
+      await drawer.getByTestId('course-manager-close').tap();
+      await expect(drawer).toHaveCount(0);
+
+      await button.focus();
+      await button.press('Enter');
+      await expect(drawer.getByRole('tab', { name: '堂次', exact: true })).toHaveAttribute('aria-selected', 'true');
+      await page.keyboard.press('Escape');
+      await expect(drawer).toHaveCount(0);
+      await expect(button).toBeFocused();
+    });
+  }
+});
 
 // #561/#562: exercise the actual paid-course entry and PUT, with synthetic records only.
 for (const width of [375, 1280]) {
@@ -129,8 +521,10 @@ for (const width of [375, 1280]) {
     expect(course.payment_status).toBe('paid');
     expect(course.Charge).toBe(12000);
     if (managerEnabled) {
-      await page.keyboard.press('Escape');
-      await page.getByTestId('course-manager-open').click();
+      // #4916: back to the window's overview, then 設定 again: the full editor (with fees) returns, not schedule-only.
+      // The earlier 409 toast (fixed, bottom) can cover the button; it times out on its own.
+      await expect(page.locator('.twu-stack').getByText('合成衝堂：老師於此時段已有課程，請選其他時間。', { exact: true })).toHaveCount(0, { timeout: 15_000 });
+      await page.getByTestId('course-manager-settings-back').click();
       await page.getByRole('tab', { name: '設定', exact: true }).click();
       await expect(page.getByTestId('course-schedule-only')).toHaveCount(0);
       await expect(page.locator('.course-form-wrapper')).toContainText('費用與繳費');
@@ -705,6 +1099,7 @@ test.describe('UI foundation — real Vue page evidence', () => {
       await expect(workspace.getByText('先看需要處理的課程')).toBeVisible();
       await expect(workspace.getByRole('heading', { name: '目前課程工作區', exact: true })).toBeVisible();
       await expect(workspace.getByText('逐筆核對合約與上課日期', { exact: true })).toBeVisible();
+      await expect(workspace.getByRole('button', { name: /^堂次操作：/ })).toHaveCount(0);
       await expect.poll(() => sessionRequests.length).toBe(1);
       expect(new URL(sessionRequests[0].url()).searchParams.get('student_class_ids')).toBe('5001,5002,5003');
       await expect(workspace.getByTestId('course-overview-metric')).toHaveCount(3);
@@ -714,17 +1109,20 @@ test.describe('UI foundation — real Vue page evidence', () => {
       const math = workspace.locator('[data-testid="course-picker-item"][data-course-id="5001"]');
       await expect(english.locator('button')).toHaveAttribute('aria-pressed', 'true');
       await expect(math.locator('button')).toHaveAttribute('aria-pressed', 'false');
-      await expect(workspace.locator('article.student-course-card[data-course-id="5002"]')).toBeVisible();
-      await expect(workspace.locator('article.student-course-card[data-course-id="5001"]')).toContainText('7 堂');
-      await expect(workspace.locator('article.student-course-card[data-course-id="5001"]').getByRole('button', { name: '再顯示 4 堂' })).toBeVisible();
-      await expect(workspace.locator('article.student-course-card[data-course-id="5002"]')).toContainText('4 堂');
-      await expect(workspace.locator('article.student-course-card[data-course-id="5002"]').getByRole('button', { name: '再顯示 1 堂' })).toBeVisible();
+      // in-app 621 / 628: only the picked course is shown in the workspace.
+      const card = (id) => workspace.locator(`article.student-course-card[data-course-id="${id}"]`);
+      await expect(card(5002)).toBeVisible();
+      await expect(card(5001)).toHaveCount(0);
+      await expect(card(5002)).toContainText('4 堂');
+      await expect(card(5002).getByRole('button', { name: '再顯示 1 堂' })).toBeVisible();
+      await expect(card(5002).locator('.student-course-card__next-step')).toContainText('先處理課程續報');
+      await expect(card(5002).locator('button.student-course-card__primary')).toHaveText(/續課/);
+      await math.locator('button').click();
+      await expect(card(5002)).toHaveCount(0);
+      await expect(card(5001)).toContainText('7 堂');
+      await expect(card(5001).getByRole('button', { name: '再顯示 4 堂' })).toBeVisible();
       await workspace.getByRole('button', { name: '全部展開上課日期' }).click();
-      await expect(workspace.locator('article.student-course-card[data-course-id="5001"]').getByRole('button', { name: '收合日期' })).toBeVisible();
-      await expect(workspace.locator('article.student-course-card[data-course-id="5002"]').getByRole('button', { name: '收合日期' })).toBeVisible();
-      await expect(workspace.locator('article.student-course-card[data-course-id="5002"] .student-course-card__next-step')).toContainText('先處理課程續報');
-      await expect(workspace.locator('article.student-course-card[data-course-id="5002"] button.student-course-card__primary')).toHaveText(/續課/);
-      await expect(workspace.locator('article.student-course-card[data-course-id="5002"] button.student-course-card__primary')).toBeVisible();
+      await expect(card(5001).getByRole('button', { name: '收合日期' })).toBeVisible();
 
       const historyToggle = page.locator('tr.course-detail-row').first().getByRole('button', { name: '歷史課程 1 筆' });
       await expect(historyToggle).toHaveAttribute('aria-expanded', 'false');
@@ -841,8 +1239,9 @@ test.describe('UI foundation — real Vue page evidence', () => {
       return targetPage;
     };
 
+    // One picked active course + one history course (in-app 621 / 628: the workspace shows only the picked course).
     const failedPage = await openStudentWorkspace(page, 'error');
-    await expect(failedPage.locator('.student-course-dates__state--error')).toHaveCount(3);
+    await expect(failedPage.locator('.student-course-dates__state--error')).toHaveCount(2);
     // The error line must really be the danger colour: two text-colour classes on one element do not merge, the later CSS rule wins.
     expect(await failedPage.locator('.student-course-dates__state--error').first().evaluate((el) => {
       const probe = document.createElement('span');
@@ -852,17 +1251,18 @@ test.describe('UI foundation — real Vue page evidence', () => {
       probe.remove();
       return same;
     })).toBe(true);
-    await expect(failedPage.getByText('上課日期暫時無法載入。')).toHaveCount(3);
+    await expect(failedPage.getByText('上課日期暫時無法載入。')).toHaveCount(2);
     await expect(failedPage.getByText('目前沒有可顯示的上課日期。')).toHaveCount(0);
 
     const emptyPage = await context.newPage();
     const emptyResultPage = await openStudentWorkspace(emptyPage, 'sessions-empty');
     await expect(emptyResultPage.locator('.student-course-dates__state--error')).toHaveCount(0);
-    await expect(emptyResultPage.getByText('目前沒有可顯示的上課日期。')).toHaveCount(3);
+    await expect(emptyResultPage.getByText('目前沒有可顯示的上課日期。')).toHaveCount(2);
   });
 
   for (const vp of [
     { name: '390', width: 390, height: 844 },
+    { name: '402', width: 402, height: 874 },
     { name: '412', width: 412, height: 915 },
     { name: '768', width: 768, height: 1024 },
     { name: '1280', width: 1280, height: 900 },
@@ -887,10 +1287,15 @@ test.describe('UI foundation — real Vue page evidence', () => {
       expect(layout.scrollWidth).toBeLessThanOrEqual(layout.clientWidth);
       expect(layout.hiddenLegacyWorkbench).toBe(false);
       expect(layout.primaryDecisionCount).toBeLessThanOrEqual(7);
-      await expect(page.getByRole('tab', { name: '今天', exact: true })).toHaveAttribute('aria-selected', 'true');
-      await expect(page.getByRole('tab', { name: '今天', exact: true })).toHaveAttribute('aria-controls', 'director-workbench-panel-focus');
-      await expect(page.locator('#director-workbench-panel-focus')).toHaveAttribute('role', 'tabpanel');
-      await expect(page.locator('#director-workbench-panel-focus')).toHaveAttribute('aria-labelledby', 'director-workbench-tab-focus');
+      const todayView = page.getByRole('tab', { name: '今天', exact: true });
+      const todayPanel = page.getByRole('tabpanel', { name: '今天', exact: true });
+      await expect(todayView).toHaveAttribute('aria-selected', 'true');
+      await expect(todayPanel).toBeVisible();
+      await expect(todayPanel).toHaveAttribute('tabindex', '0');
+      await expect(todayView).toHaveAttribute('aria-controls', /.+/);
+      expect(await todayView.getAttribute('aria-controls')).toBe(await todayPanel.getAttribute('id'));
+      expect(await todayPanel.getAttribute('aria-labelledby')).toBe(await todayView.getAttribute('id'));
+      await expect(page.locator('.director-workbench-v2__full')).toBeHidden();
       if (layout.primaryCtaCount > 0) {
         await expect(page.locator('.director-task__action').first()).toBeVisible();
         if (vp.width <= 768) {
@@ -903,14 +1308,30 @@ test.describe('UI foundation — real Vue page evidence', () => {
       await page.locator('.director-workbench-v2').screenshot({ path: path.join(outDir, `vue-director-v2-focus-${vp.name}.png`) });
 
       const fullView = page.getByRole('tab', { name: '完整營運', exact: true });
-      await fullView.click();
-      await expect(page.locator('.director-workbench-v2__full')).toBeVisible();
-      await expect(fullView).toHaveAttribute('aria-controls', 'director-workbench-panel-full');
-      await expect(page.locator('#director-workbench-panel-full')).toHaveAttribute('role', 'tabpanel');
-      await expect(page.locator('#director-workbench-panel-full')).toHaveAttribute('aria-labelledby', 'director-workbench-tab-full');
+      if (vp.width === 402) {
+        await todayView.focus();
+        await todayView.press('ArrowRight');
+        await expect(fullView).toBeFocused();
+      } else {
+        await fullView.click();
+      }
+      await expect(fullView).toHaveAttribute('aria-selected', 'true');
+      await expect(page.locator('.director-workbench-v2__focus')).toBeHidden();
+      const fullPanel = page.getByRole('tabpanel', { name: '完整營運', exact: true });
+      await expect(fullPanel).toBeVisible();
+      await expect(fullPanel).toHaveAttribute('tabindex', '0');
+      await expect(fullView).toHaveAttribute('aria-controls', /.+/);
+      expect(await fullView.getAttribute('aria-controls')).toBe(await fullPanel.getAttribute('id'));
+      expect(await fullPanel.getAttribute('aria-labelledby')).toBe(await fullView.getAttribute('id'));
       await expect.poll(() => secondaryRequests.length).toBeGreaterThan(0);
       await expect(page.getByText('近期紀錄與分析', { exact: true })).toBeVisible();
       await page.locator('.director-workbench-v2').screenshot({ path: path.join(outDir, `vue-director-v2-full-${vp.name}.png`) });
+      if (vp.width === 402) {
+        await fullView.press('Home');
+        await expect(todayView).toBeFocused();
+        await expect(todayView).toHaveAttribute('aria-selected', 'true');
+        await expect(page.locator('.director-workbench-v2__full')).toBeHidden();
+      }
     });
   }
 
@@ -967,11 +1388,11 @@ test.describe('UI foundation — real Vue page evidence', () => {
   test('manual booking keeps the latest date after a stale 422 response', async ({ page }) => {
     await openPilot(page, { pageName: 'course', mode: 'booking-race', viewport: { width: 1440, height: 900 } });
 
-    // 課程查找 C-PR2: the row is one primary + ⋯, so 新增下一堂 now lives in the ⋯ menu.
+    // 課程查找 C-PR2: the row is one primary + ⋯, so 排課 now lives in the ⋯ menu.
     const moreMenu = page.locator('.am__trigger').first();
     await expect(moreMenu).toBeVisible({ timeout: 10_000 });
     await moreMenu.click();
-    await page.getByRole('menuitem', { name: '＋新增下一堂' }).click();
+    await page.getByRole('menuitem', { name: '排課' }).click();
 
     const dateInput = page.locator('.manual-session-modal input[type="date"]');
     await expect(dateInput).toBeVisible();
@@ -1037,6 +1458,7 @@ test.describe('UI foundation — real Vue page evidence', () => {
   ]) {
     for (const mode of ['normal', 'empty', 'loading', 'error', 'long']) {
       test(`calendar view ${mode} @${vp.name}`, async ({ page }) => {
+        await page.clock.setFixedTime(new Date('2026-09-15T10:00:00+08:00'));
         const mocks = await openPilot(page, { pageName: 'calendar', mode, viewport: vp });
 
         if (mode === 'loading') {
@@ -1063,8 +1485,211 @@ test.describe('UI foundation — real Vue page evidence', () => {
           fs.mkdirSync(outDir, { recursive: true });
           await page.locator('.smart-cal-top').screenshot({ path: path.join(outDir, `vue-calendar-${mode}-${vp.name}.png`) });
         }
+        if (mode === 'normal' && ['390', '1280'].includes(vp.name)) {
+          await page.waitForLoadState('networkidle');
+          const header = page.locator('[data-guide="calendar-header"] [data-slot="page-header"]');
+          await expect(header).toHaveScreenshot(`calendar-header-${vp.name}.png`, { maxDiffPixelRatio: 0.001 });
+          const dates = page.getByRole('group', { name: '選擇課表日期' });
+          const today = dates.locator('[aria-current="date"]');
+          await expect(today).toHaveAttribute('aria-pressed', 'true');
+          // The strip is also saved as evidence, so an intended look change can refresh the baseline from the CI artifact.
+          await dates.screenshot({ path: path.join(outDir, `calendar-days-strip-${vp.name}.png`) });
+          await expect(dates).toHaveScreenshot(`calendar-days-${vp.name}.png`, { maxDiffPixelRatio: 0.001 });
+          const nextDay = dates.getByRole('button', { name: /9\/16/ });
+          await nextDay.focus();
+          await nextDay.press('Enter');
+          await expect(nextDay).toHaveAttribute('aria-pressed', 'true');
+          await expect(today).toHaveAttribute('aria-pressed', 'false');
+          await today.click();
+          const schedule = header.getByRole('tab', { name: '課表', exact: true });
+          const teachers = header.getByRole('tab', { name: '老師清單' });
+          await schedule.focus();
+          await schedule.press('ArrowRight');
+          const teacherPanel = page.getByRole('tabpanel', { name: '老師清單' });
+          await expect(teacherPanel).toBeVisible();
+          await expect(teachers).toHaveAttribute('aria-controls', await teacherPanel.getAttribute('id'));
+          await teachers.press('Home');
+          const schedulePanel = page.getByRole('tabpanel', { name: '課表', exact: true });
+          await expect(schedulePanel).toBeVisible();
+          await expect(schedule).toHaveAttribute('aria-controls', await schedulePanel.getAttribute('id'));
+        }
       });
     }
+  }
+
+  for (const width of [375, 1280]) {
+    test(`populated calendar grid names and contrast in day and week views @${width}`, async ({ page }) => {
+      await page.clock.setFixedTime(new Date('2026-09-14T10:00:00+08:00'));
+      await openPilot(page, { pageName: 'calendar', mode: 'normal', viewport: { width, height: 800 } });
+      for (const view of ['日檢視', '週檢視']) {
+        await page.getByRole('button', { name: view }).click();
+        const card = page.locator('.course-block').first();
+        await expect(card).toHaveAccessibleName(/2026-09-14 10:00.*測試學生甲.*一對一/);
+        const grid = view === '日檢視' ? '.teacher-grid' : '.week-overview-grid';
+        const report = await new AxeBuilder({ page }).include(grid)
+          .withRules(['color-contrast', 'label-content-name-mismatch']).analyze();
+        expect(report.violations).toEqual([]);
+      }
+    });
+  }
+
+  for (const width of [375, 800, 1280]) {
+    test(`calendar grid headers scale and align with the time axis @${width}`, async ({ page }) => {
+      await page.clock.setFixedTime(new Date('2026-09-14T10:00:00+08:00'));
+      await openPilot(page, { pageName: 'calendar', mode: 'normal', viewport: { width, height: 800 } });
+      for (const [view, grid, header, label] of [
+        ['日檢視', '.teacher-grid', '.teacher-col-header', '.teacher-col-name'],
+        ['週檢視', '.week-overview-grid', '.day-col-header', '.day-col-date'],
+      ]) {
+        await page.getByRole('button', { name: view }).click();
+        const column = page.locator(grid).locator(header).first();
+        await expect(column).toBeVisible();
+        let previousSize = 0;
+        for (const size of ['standard', 'medium', 'large']) {
+          await page.evaluate(size => { document.documentElement.dataset.textSize = size; }, size);
+          const metrics = await column.evaluate((el, { grid, label }) => {
+            const rect = el.getBoundingClientRect();
+            const time = el.closest(grid).querySelector('.col-header-blank').getBoundingClientRect();
+            return { aligned: Math.abs(rect.bottom - time.bottom) <= 1,
+              font: parseFloat(getComputedStyle(el.querySelector(label)).fontSize),
+              overflow: document.documentElement.scrollWidth > innerWidth };
+          }, { grid, label });
+          expect(metrics.aligned, `${view} ${width}px ${size}`).toBe(true);
+          expect(metrics.overflow).toBe(false);
+          expect(metrics.font).toBeGreaterThan(previousSize);
+          previousSize = metrics.font;
+        }
+        if (view === '週檢視') {
+          await expect(column).toHaveAttribute('aria-current', 'date');
+          await expect(column.locator('.day-col-badge')).toHaveText('1 堂');
+          // The full app sidebar can leave a 760px calendar in a 1280px viewport.
+          if (width === 1280) {
+            await page.locator('.week-overview-grid-wrapper').evaluate(el => { el.style.maxWidth = '760px'; });
+          }
+          const overlap = await column.evaluate(el => {
+            const a = el.querySelector('.day-col-name').getBoundingClientRect();
+            const b = el.querySelector('.day-col-badge').getBoundingClientRect();
+            return Math.min(a.right, b.right) > Math.max(a.left, b.left) &&
+              Math.min(a.bottom, b.bottom) > Math.max(a.top, b.top);
+          });
+          expect(overlap).toBe(false);
+        }
+      }
+    });
+  }
+
+  for (const width of [375, 390, 1280]) {
+    test(`director calendar course opens a readable lesson sheet @${width}`, async ({ page }) => {
+      await page.clock.setFixedTime(new Date('2026-09-14T10:00:00+08:00'));
+      await openPilot(page, { pageName: 'calendar', mode: 'normal', viewport: { width, height: 800 } });
+      const card = page.locator('.course-block').first();
+      await card.press('Enter');
+      const sheet = page.getByRole('dialog', { name: '單堂檢視', exact: true });
+      await expect(sheet).toContainText('2026-09-14');
+      await expect(sheet.getByRole('button', { name: /調課/ })).toBeVisible();
+      await expect(sheet.getByRole('button', { name: /出缺勤/ })).toBeVisible();
+      await expect(sheet.getByLabel('科目', { exact: true })).toBeDisabled();
+      await expect(sheet.getByLabel('結算日', { exact: true })).toBeDisabled();
+      await page.evaluate(() => { document.documentElement.dataset.textSize = 'large'; });
+      const actions = await sheet.locator('.schedule-actions-btns button').evaluateAll(buttons => buttons.map(b => {
+        const box = b.getBoundingClientRect();
+        return { text: b.textContent.trim(), width: box.width, height: box.height, overflow: b.scrollWidth > b.clientWidth + 1 };
+      }));
+      for (const action of actions) {
+        expect(action.width, action.text).toBeGreaterThanOrEqual(115);
+        expect(action.height, action.text).toBeGreaterThanOrEqual(44);
+        expect(action.overflow, action.text).toBe(false);
+      }
+      const report = await new AxeBuilder({ page }).include('.session-edit-modal').analyze();
+      expect(report.violations.map(v => ({ rule: v.id, nodes: v.nodes.map(n => n.target) }))).toEqual([]);
+      if (width !== 375) {
+        await page.waitForLoadState('networkidle');
+        const snapshot = `calendar-lesson-sheet-${width}`;
+        if (process.env.UI_FOUNDATION_SHOT_DIR) {
+          fs.mkdirSync(outDir, { recursive: true });
+          await sheet.screenshot({ path: path.join(outDir, `${snapshot}-actual.png`), animations: 'disabled' });
+        }
+        // Chromium can shift the disabled native subject select's glyphs by one pixel.
+        await expect(sheet).toHaveScreenshot(`${snapshot}.png`, {
+          animations: 'disabled', maxDiffPixels: 250,
+        });
+      }
+      for (const name of ['調課', '請假']) {
+        const action = sheet.getByRole('button', { name: new RegExp(name) });
+        await action.press('Enter');
+        const followup = page.getByRole('dialog', { name: new RegExp(name) });
+        await expect(sheet).toHaveCount(0);
+        await expect(followup.getByRole('heading')).toBeFocused();
+        await page.keyboard.press('Enter');
+        await expect(sheet).toHaveCount(0);
+        await expect(followup).toBeVisible();
+        if (name === '調課') {
+          await followup.getByRole('button', { name: /取消|關閉/ }).first().click();
+          await card.press('Enter');
+        }
+      }
+    });
+  }
+
+  for (const width of [375, 390, 1280]) {
+    test(`calendar teacher list shows the complete course and toggles with the keyboard @${width}`, async ({ page }) => {
+      await page.clock.setFixedTime(new Date('2026-09-15T10:00:00+08:00'));
+      await openPilot(page, { pageName: 'calendar', mode: 'long', viewport: { width, height: 800 } });
+      await page.getByRole('tab', { name: '老師清單' }).click();
+      const toggle = page.getByRole('button', { name: /測試老師.*堂/ });
+      const table = page.getByRole('table', { name: '測試老師的課程' });
+      await expect(table.getByRole('columnheader')).toHaveCount(5);
+      const row = table.locator('tbody tr').first();
+      await expect(row.getByRole('cell')).toHaveCount(5);
+      await expect(row).toContainText('測試學生超長姓名驗證行事曆卡片折行');
+      await expect(row).toContainText('10:00 ~ 12:00');
+      const fits = await row.evaluate(el => [...el.cells].every(cell => {
+        const box = cell.getBoundingClientRect();
+        return box.left >= 0 && box.right <= window.innerWidth + 1 && cell.scrollWidth <= cell.clientWidth + 1;
+      }));
+      expect(fits).toBe(true);
+      if (width !== 375) {
+        await page.waitForLoadState('networkidle');
+        await expect(page.locator('.teacher-card').first()).toHaveScreenshot(`calendar-course-list-${width}.png`, { maxDiffPixelRatio: 0.001 });
+      }
+      await toggle.focus();
+      await toggle.press('Enter');
+      await expect(table).toHaveCount(0);
+      await toggle.press('Space');
+      await expect(table).toBeVisible();
+    });
+  }
+
+  for (const width of [390, 1280]) {
+    test(`calendar toolbar date navigation and filters @${width}`, async ({ page }) => {
+      await page.clock.setFixedTime(new Date('2026-09-15T10:00:00+08:00'));
+      await openPilot(page, { pageName: 'calendar', mode: 'normal', viewport: { width, height: 900 } });
+      const toolbar = page.locator('[data-guide="calendar-toolbar"]');
+      const date = toolbar.getByLabel('選擇日期');
+      await toolbar.getByRole('button', { name: '後一天' }).click();
+      await expect(date).toHaveValue('2026-09-16');
+      await toolbar.getByRole('button', { name: '前一天' }).click();
+      await date.fill('2026-10-05');
+      await expect(page.getByRole('banner')).toContainText('2026/10/5');
+      await toolbar.getByRole('button', { name: '回到今天的課表' }).click();
+      await expect(date).toHaveValue('2026-09-15');
+      await toolbar.getByRole('button', { name: '週檢視' }).click();
+      await expect(toolbar.getByRole('button', { name: '週檢視' })).toHaveAttribute('aria-pressed', 'true');
+      await expect(toolbar.getByRole('button', { name: '下一週' })).toBeVisible();
+      await toolbar.getByRole('button', { name: '日檢視' }).click();
+      await toolbar.locator('summary').click();
+      const teacher = toolbar.getByRole('searchbox', { name: '搜尋老師' });
+      await teacher.fill('查無此人');
+      await expect(page.getByText('目前無老師資料', { exact: false })).toBeVisible();
+      await teacher.fill('');
+      await expect(page.getByText('測試老師', { exact: true }).first()).toBeVisible();
+      await expect(toolbar.getByRole('combobox', { name: '依教室篩選' })).toBeVisible();
+      await expect(toolbar.getByRole('button', { name: '快速排課' })).toBeVisible();
+      await page.waitForLoadState('networkidle');
+      await page.evaluate(() => document.fonts.ready);
+      // Chromium can shift native select text by a subpixel after scrolling the toolbar into view.
+      await expect(toolbar).toHaveScreenshot(`calendar-toolbar-${width}.png`, { maxDiffPixelRatio: 0.002 });
+    });
   }
 
   for (const vp of [
@@ -1126,7 +1751,7 @@ test.describe('UI foundation — real Vue page evidence', () => {
       await expect(ctas.first()).toBeVisible();
       fs.mkdirSync(outDir, { recursive: true });
       await page.locator('.director-workbench-v2').screenshot({ path: path.join(outDir, `vue-director-v2-urgent-focus-${vp.name}.png`) });
-      const riskDisclosure = page.locator('#director-workbench-panel-focus .director-risk-disclosure');
+      const riskDisclosure = page.locator('.director-workbench-v2__focus .director-risk-disclosure');
       const riskSummary = riskDisclosure.locator('summary');
       await expect(riskSummary).toContainText('查看為什麼這些工作排在前面');
       if (vp.width === 390) {
@@ -1145,7 +1770,7 @@ test.describe('UI foundation — real Vue page evidence', () => {
       const leaveTask = page.getByRole('button', { name: /家長請假/ });
       await leaveTask.click();
       await expect(page.getByText('家長請假', { exact: true })).toBeVisible();
-      await expect(page.locator('#director-workbench-panel-full .director-risk-disclosure')).toHaveCount(0);
+      await expect(page.locator('.director-workbench-v2__full .director-risk-disclosure')).toHaveCount(0);
       await expect(page.getByRole('button', { name: '尋找補課時段', exact: true })).toBeVisible();
       await page.locator('.director-workbench-v2').screenshot({ path: path.join(outDir, `vue-director-v2-urgent-${vp.name}.png`) });
     });
@@ -1236,13 +1861,21 @@ test.describe('UI foundation — real Vue page evidence', () => {
   test('teacher list tabs keep status workspace and RFID readable', async ({ page }) => {
     await openPilot(page, { pageName: 'teachers', mode: 'normal', viewport: { width: 390, height: 844 } });
 
-    const active = page.locator('#teachers-tab-active');
-    const pending = page.locator('#teachers-tab-pending');
-    const suspended = page.locator('#teachers-tab-suspended');
+    const active = page.getByRole('tab', { name: '正式老師', exact: true });
+    const pending = page.getByRole('tab', { name: /^待審核/ });
+    const suspended = page.getByRole('tab', { name: /^停用/ });
+    const activePanel = page.locator('[data-teacher-panel="active"]');
+    const pendingPanel = page.locator('[data-teacher-panel="pending"]');
+    const suspendedPanel = page.locator('[data-teacher-panel="suspended"]');
 
-    await expect(active).toHaveAttribute('aria-controls', 'teachers-panel-active');
-    await expect(page.locator('#teachers-panel-active')).toBeVisible();
-    await expect(page.locator('#teachers-panel-active')).toContainText('測試老師甲');
+    for (const [trigger, panel] of [[active, activePanel], [pending, pendingPanel], [suspended, suspendedPanel]]) {
+      await expect(trigger).toHaveAttribute('aria-controls', /.+/);
+      await expect(panel).toHaveAttribute('id', await trigger.getAttribute('aria-controls'));
+      await expect(panel).toHaveAttribute('aria-labelledby', await trigger.getAttribute('id'));
+      await expect(panel).toHaveAttribute('tabindex', '0');
+    }
+    await expect(activePanel).toBeVisible();
+    await expect(activePanel).toContainText('測試老師甲');
     await expect(page.locator('.status-tag.active')).toContainText('在職');
     await expect(page.locator('.rfid-tag').first()).toHaveText('TEACHER-A-001');
     const hasHorizontalOverflow = await page.evaluate(
@@ -1250,40 +1883,96 @@ test.describe('UI foundation — real Vue page evidence', () => {
     );
     expect(hasHorizontalOverflow).toBe(false);
 
-    await pending.click();
-    await expect(page.locator('#teachers-panel-pending')).toBeVisible();
-    await expect(page.locator('#teachers-panel-pending')).toContainText('測試老師乙');
-    await expect(page.locator('#teachers-panel-active')).toHaveCount(0);
+    await active.focus();
+    await page.keyboard.press('ArrowDown');
+    await expect(pending).toBeFocused();
+    await expect(pending).toHaveAttribute('aria-selected', 'true');
+    await expect(pendingPanel).toBeVisible();
+    await expect(pendingPanel).toContainText('測試老師乙');
+    await expect(activePanel).toBeHidden();
+    await expect(activePanel.locator('.teacher-profile-card')).toHaveCount(0);
     await expect(page.locator('.status-tag.pending')).toContainText('待審核');
 
-    await suspended.click();
-    await expect(page.locator('#teachers-panel-suspended')).toBeVisible();
-    await expect(page.locator('#teachers-panel-suspended')).toContainText('測試老師丙');
-    await expect(page.locator('#teachers-panel-pending')).toHaveCount(0);
+    await page.keyboard.press('End');
+    await expect(suspended).toBeFocused();
+    await expect(suspendedPanel).toBeVisible();
+    await expect(suspendedPanel).toContainText('測試老師丙');
+    await expect(pendingPanel).toBeHidden();
+    await expect(pendingPanel.locator('.teacher-profile-card')).toHaveCount(0);
     await expect(page.locator('.status-tag.suspended')).toContainText('停用');
+
+    await page.keyboard.press('ArrowRight');
+    await expect(active).toBeFocused();
+    await expect(activePanel).toBeVisible();
+  });
+
+  for (const width of [390, 1280]) {
+    test(`attendance workspace header and daily summaries @${width}`, async ({ page }) => {
+      await page.clock.setFixedTime(new Date('2026-09-14T10:00:00+08:00'));
+      await openPilot(page, { pageName: 'attendance', mode: 'normal', viewport: { width, height: 800 } });
+      const header = page.getByRole('main').locator('[data-guide="attendance-header"]');
+      await expect(header.getByRole('heading', { name: '出缺勤管理' })).toBeVisible();
+      const student = page.getByRole('tabpanel', { name: '學生點名' });
+      await student.locator('.att-secondary-summary > summary').first().click();
+      const stats = student.locator('[data-slot="stat-strip"]');
+      await expect(stats.locator('dt')).toHaveText(['已點名', '到班', '遲到', '缺席／請假']);
+      await page.waitForLoadState('networkidle');
+      await expect(header).toHaveScreenshot(`attendance-header-${width}.png`, { maxDiffPixelRatio: 0.001 });
+      await expect(stats).toHaveScreenshot(`attendance-stats-${width}.png`, { maxDiffPixelRatio: 0.001 });
+      const studentA11y = await new AxeBuilder({ page }).include('[data-guide="attendance-header"]').include('[data-slot="stat-strip"]').analyze();
+      expect(studentA11y.violations).toEqual([]);
+      await header.getByRole('tab', { name: '學生點名' }).press('End');
+      const staff = page.getByRole('tabpanel', { name: '老師打卡' });
+      await expect(staff).toBeVisible();
+      await page.waitForLoadState('networkidle');
+      await expect(header.getByRole('button', { name: '重新整理' })).toHaveCount(0);
+      await staff.locator('.att-secondary-summary > summary').first().click();
+      const accessibility = await new AxeBuilder({ page }).include('[data-guide="attendance-header"]').include('[data-slot="stat-strip"]').analyze();
+      expect(accessibility.violations).toEqual([]);
+      await header.getByRole('tab', { name: '老師打卡' }).press('Home');
+      await expect(student).toBeVisible();
+    });
+  }
+
+  test('teacher attendance opens the student workspace directly', async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 800 });
+    const teacherReads = [];
+    page.on('request', r => { if (new URL(r.url()).pathname.includes('/teacher-attendance')) teacherReads.push(r.url()); });
+    await installApiMocks(page, 'normal', 'attendance');
+    await page.goto('/pilot-mount.html?page=attendance&role=teacher');
+    await expect(page.getByRole('region', { name: '學生點名', exact: true })).toBeVisible();
+    await expect(page.getByRole('tab', { name: '老師打卡' })).toHaveCount(0);
+    await page.getByRole('button', { name: '重新整理', exact: true }).first().click();
+    await page.waitForLoadState('networkidle');
+    expect(teacherReads).toEqual([]);
   });
 
   test('director attendance keeps the action queue ahead of secondary context', async ({ page }) => {
     await openPilot(page, { pageName: 'attendance', mode: 'empty', viewport: { width: 1440, height: 900 } });
 
-    const studentTab = page.locator('#attendance-tab-student');
-    const teacherTab = page.locator('#attendance-tab-teacher');
+    const studentTab = page.getByRole('tab', { name: '學生點名' });
+    const teacherTab = page.getByRole('tab', { name: '老師打卡' });
+    const studentPanel = page.getByRole('tabpanel', { name: '學生點名' });
     await expect(studentTab).toHaveAttribute('aria-selected', 'true');
-    await expect(studentTab).toHaveAttribute('aria-controls', 'attendance-student-panel');
-    await expect(page.locator('#attendance-student-panel')).toHaveAttribute('aria-labelledby', 'attendance-tab-student');
-    await expect(page.locator('#attendance-student-panel')).toHaveAttribute('tabindex', '0');
+    await expect(studentTab).toHaveAttribute('aria-controls', await studentPanel.getAttribute('id'));
+    await expect(studentPanel).toHaveAttribute('aria-labelledby', await studentTab.getAttribute('id'));
+    await expect(studentPanel).toHaveAttribute('tabindex', '0');
     await expect(page.getByText('今日待點名堂次', { exact: true })).toBeVisible();
-    await expect(page.locator('#attendance-student-panel > .att-secondary-summary')).not.toHaveAttribute('open', '');
+    await expect(studentPanel.locator(':scope > .att-secondary-summary')).not.toHaveAttribute('open', '');
 
-    await teacherTab.click();
+    await studentTab.focus();
+    await studentTab.press('ArrowRight');
+    await expect(teacherTab).toBeFocused();
+    const teacherPanel = page.getByRole('tabpanel', { name: '老師打卡' });
     await expect(teacherTab).toHaveAttribute('aria-selected', 'true');
-    await expect(teacherTab).toHaveAttribute('aria-controls', 'attendance-teacher-panel');
-    await expect(page.locator('#attendance-teacher-panel')).toHaveAttribute('aria-labelledby', 'attendance-tab-teacher');
-    await expect(page.locator('#attendance-teacher-panel')).toHaveAttribute('tabindex', '0');
-    await expect(page.getByRole('heading', { name: '先處理課表異常', exact: true })).toBeVisible();
-    await expect(page.getByText('課表異常待處理', { exact: true })).toBeVisible();
-    await expect(page.locator('#attendance-teacher-panel > .att-secondary-summary')).toHaveCount(3);
-    await expect(page.locator('#attendance-teacher-panel > .att-secondary-summary').first()).not.toHaveAttribute('open', '');
+    await expect(teacherTab).toHaveAttribute('aria-controls', await teacherPanel.getAttribute('id'));
+    await expect(teacherPanel).toHaveAttribute('aria-labelledby', await teacherTab.getAttribute('id'));
+    await expect(teacherPanel).toHaveAttribute('tabindex', '0');
+    const anomalies = teacherPanel.getByRole('region', { name: '課表異常待處理' });
+    await expect(anomalies).toBeVisible();
+    await expect(anomalies.getByRole('heading', { name: /^課表異常待處理/ })).toBeVisible();
+    await expect(teacherPanel.locator(':scope > .att-secondary-summary')).toHaveCount(3);
+    await expect(teacherPanel.locator(':scope > .att-secondary-summary').first()).not.toHaveAttribute('open', '');
   });
 
   test('dual-capability staff keeps one identity while switching scoped work context', async ({ page }) => {
@@ -1372,9 +2061,11 @@ test('course page: 新增課程 opens the shared create-course form @create-cour
 // Visual regression (#4952). Tagged @visual: skipped by playwright.ui-foundation.config.js,
 // run only by playwright.visual.config.js inside the pinned Playwright Docker image (npm run test:visual).
 test.describe('Visual regression @visual', () => {
+  const directorHome = ['director-home', 'director', 'dashboard'];
+  const teacherHome = ['teacher-home', 'teacher', 'normal'];
   const pages = [
-    ['director-home', 'director', 'dashboard'],
-    ['teacher-home', 'teacher', 'normal'],
+    directorHome,
+    teacherHome,
     ['calendar', 'calendar', 'normal'],
     ['attendance', 'attendance', 'normal'],
     ['learning-records', 'learning', 'normal'],
@@ -1383,12 +2074,22 @@ test.describe('Visual regression @visual', () => {
     ['billing-center', 'tuition', 'normal'],
     ['login', 'login', 'normal'],
   ];
-  for (const vp of [{ name: '1280', width: 1280, height: 900 }, { name: '375', width: 375, height: 812 }]) {
-    for (const [name, pageName, mode] of pages) {
+  for (const vp of [
+    { name: '1280', width: 1280, height: 900, scenarios: pages },
+    { name: '375', width: 375, height: 812, scenarios: pages },
+    { name: '390', width: 390, height: 844, scenarios: [directorHome, teacherHome] },
+  ]) {
+    for (const [name, pageName, mode] of vp.scenarios) {
       test(`${name} @${vp.name}`, async ({ page }) => {
         await page.clock.setFixedTime(new Date('2026-09-15T10:00:00+08:00'));
-        await openPilot(page, { pageName, mode, viewport: vp });
+        const teacherWorkbench = name === 'teacher-home';
+        await openPilot(page, { pageName, mode, viewport: vp,
+          configure: teacherWorkbench ? installTeacherWorkbenchLayoutMock : null });
         await dismissOverlays(page);
+        if (teacherWorkbench) {
+          await expect(page.locator('[data-guide="teacher-next-action"]').getByRole('button')).toBeVisible();
+          await expect(page.locator('[data-guide="teacher-home-clockin"]')).toContainText('08:40');
+        }
         await page.waitForLoadState('networkidle');
         await expect(page).toHaveScreenshot(`${name}-${vp.name}.png`, {
           fullPage: true,
@@ -1397,6 +2098,45 @@ test.describe('Visual regression @visual', () => {
       });
     }
   }
+  for (const vp of [{ width: 1280, height: 900 }, { width: 390, height: 844 }]) {
+    for (const { mode, heading } of [
+      { mode: 'normal', heading: '我的意見與建議' },
+      { mode: 'admin', heading: '意見與建議（處理中心）' },
+    ]) {
+      test(`feedback report list ${mode} @${vp.width}`, async ({ page }) => {
+        await page.setViewportSize(vp);
+        await page.clock.setFixedTime(new Date('2026-12-05T10:00:00+08:00'));
+        await installFeedbackReportListLayoutMock(page);
+        await page.goto(`/bug-reports-pilot-mount.html?mode=${mode}`);
+        await expect(page.getByRole('heading', { name: heading, exact: true })).toBeVisible();
+        await expect(page.locator('.bug-item')).toHaveCount(2);
+        await expect(page).toHaveScreenshot(`feedback-report-list-${mode}-${vp.width}.png`, { fullPage: true });
+      });
+      test(`feedback report detail ${mode} @${vp.width}`, async ({ page }) => {
+        await page.setViewportSize(vp);
+        await page.clock.setFixedTime(new Date('2026-12-05T10:00:00+08:00'));
+        await installFeedbackReportDetailLayoutMock(page);
+        await page.goto(`/bug-reports-pilot-mount.html?mode=${mode}`);
+        await page.getByRole('button', { name: /附件內容顯示不全/ }).click();
+        const detail = page.locator('.detail-card');
+        await expect(detail.getByRole('heading', { name: '附件內容顯示不全', exact: true })).toBeVisible();
+        await expect(detail.getByRole('textbox', { name: '留言內容' })).toBeVisible();
+        await expect(page).toHaveScreenshot(`feedback-report-detail-${mode}-${vp.width}.png`, { fullPage: true });
+      });
+    }
+    test(`feedback report verification @${vp.width}`, async ({ page }) => {
+      await page.setViewportSize(vp);
+      await page.clock.setFixedTime(new Date('2026-12-05T10:00:00+08:00'));
+      await page.addInitScript(() => localStorage.setItem('alltrue_session', JSON.stringify({ user: { id: 42 } })));
+      await installFeedbackReportDetailLayoutMock(page, { status: 'resolved', reporter_user_id: 42 });
+      await page.goto('/bug-reports-pilot-mount.html?mode=normal');
+      await page.getByRole('button', { name: /附件內容顯示不全/ }).click();
+      const prompt = page.getByRole('alert').filter({ hasText: '請確認問題是否已修好' });
+      await expect(prompt.getByRole('button', { name: '確認已修好', exact: true })).toBeVisible();
+      await expect(prompt).toHaveScreenshot(`feedback-report-verification-${vp.width}.png`);
+    });
+  }
+
   // #4918: 課程管理 drawer (overview, 月曆, 帳務) from fixture props, no API.
   for (const vp of [{ name: '1280', width: 1280, height: 900 }, { name: '375', width: 375, height: 812 }]) {
     for (const [name, tab, view] of [['course-manager-overview', 'overview'], ['course-manager-month', 'sessions', 'calendar'], ['course-manager-list', 'sessions', 'list'], ['course-manager-settings', 'settings'], ['course-manager-billing', 'billing']]) {
@@ -1473,7 +2213,7 @@ test.describe('Visual regression @visual', () => {
       await page.route('**/api/v1/**', (route) => route.fulfill({ contentType: 'application/json', body: JSON.stringify(new URL(route.request().url()).pathname === '/api/v1/subjects' ? data : { data: [] }) }));
       await page.goto('/pilot-mount.html?page=subject-settings');
       await expect(page.locator('html')).toHaveAttribute('data-pilot-ready', '1', { timeout: 15_000 });
-      await expect(page.locator(vp.width <= 600 ? '.subject-mobile-card' : '.subject-table tbody tr')).toHaveCount(3);
+      await expect(page.locator(vp.width < 768 ? '.subject-mobile-card' : '.subject-table tbody tr')).toHaveCount(3);
       await page.mouse.move(0, 0);
       await page.waitForLoadState('networkidle');
       await expect(page).toHaveScreenshot(`subject-settings-${vp.name}.png`, { fullPage: true });
@@ -1544,7 +2284,7 @@ test.describe('Visual regression @visual', () => {
       await page.route('**/api/v1/**', (route) => route.fulfill({ contentType: 'application/json', body: JSON.stringify(new URL(route.request().url()).pathname === '/api/v1/rooms' ? data : { data: [] }) }));
       await page.goto('/pilot-mount.html?page=classroom');
       await expect(page.locator('html')).toHaveAttribute('data-pilot-ready', '1', { timeout: 15_000 });
-      await expect(page.locator(vp.width <= 720 ? '.room-mobile-card' : '.room-table tbody tr')).toHaveCount(3);
+      await expect(page.locator(vp.width < 768 ? '.room-mobile-card' : '.room-table tbody tr')).toHaveCount(3);
       await page.mouse.move(0, 0);
       await page.waitForLoadState('networkidle');
       await expect(page).toHaveScreenshot(`classroom-${vp.name}.png`, { fullPage: true });
@@ -1797,6 +2537,46 @@ for (const scenario of [
   });
 }
 
+test.describe('installed App main landmarks', () => {
+  test.use({ isMobile: true, hasTouch: true });
+
+  for (const viewport of [{ width: 390, height: 844 }, { width: 402, height: 874 }]) {
+    for (const role of ['director', 'teacher']) {
+      test(`attendance and exam grades each expose one main for ${role} @${viewport.width}`, async ({ page }) => {
+        await page.setViewportSize(viewport);
+        await page.addInitScript(() => {
+          localStorage.setItem('alltrue_text_size', 'large');
+          sessionStorage.setItem('alltrue_brand_intro_seen_token', 'e2e-foundation-token');
+          Object.defineProperty(navigator, 'standalone', { value: true });
+        });
+        await page.route('**/api/v1/**', route => {
+          const { pathname } = new URL(route.request().url());
+          if (pathname === '/api/v1/me') {
+            return route.fulfill({ json: { id: 9001, role, name: '測試人員', campuses: [1], must_change_password: false } });
+          }
+          if (pathname.endsWith('/branches') || pathname.endsWith('/campuses')) {
+            return route.fulfill({ json: [{ id: 1, name: '測試分校', code: 'test' }] });
+          }
+          if (pathname === '/api/v1/me/pin/status') return route.fulfill({ json: { verified: true, pin_set: true } });
+          return route.fulfill({ json: { data: [], unread_count: 0 } });
+        });
+        for (const [appPage, title] of [['attendance', '出缺勤管理'], ['exam-grades', '段考成績']]) {
+          await page.goto(`/app-pilot-mount.html?app_page=${appPage}&role=${role}&branch_id=1`);
+          const main = page.getByRole('main');
+          await expect(main).toHaveCount(1);
+          await expect(main.getByRole('heading', { name: title, exact: true })).toBeVisible();
+          const header = main.locator('[data-slot="page-header"]');
+          const bounds = await header.evaluate((element) => element.getBoundingClientRect().toJSON());
+          expect(bounds.left, `${appPage} left page gutter`).toBe(16);
+          expect(viewport.width - bounds.right, `${appPage} right page gutter`).toBe(16);
+          expect(await main.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
+          expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+        }
+      });
+    }
+  }
+});
+
 // #5190: exercise the real shell, whose clipped overflow is invisible to document-width checks.
 for (const width of [390, 412]) {
   for (const appPage of ['director', 'schedule-discrepancy']) {
@@ -1997,7 +2777,7 @@ for (const vp of [{ width: 390, height: 844, titleLines: 2 }, { width: 1280, hei
 
 // #4989 科目管理 inside the REAL app shell (mocked API): 16px phone gutter, title lines, 44px+ controls, th token size,
 // and both overlays (form dialog, delete confirm) inside the viewport, on top, and clear of the phone bottom nav.
-for (const vp of [{ width: 375, height: 812 }, { width: 390, height: 844 }, { width: 1280, height: 900 }]) {
+for (const vp of [{ width: 375, height: 812 }, { width: 390, height: 844 }, { width: 402, height: 874 }, { width: 1280, height: 900 }]) {
   test(`subject settings in the app shell @${vp.width}`, async ({ page }) => {
     await page.setViewportSize({ width: vp.width, height: vp.height });
     const subjects = [{ id: 1, name: '測試共用科目', campus_id: null }, { id: 2, name: '測試分校科目', campus_id: 1 }];
@@ -2012,15 +2792,16 @@ for (const vp of [{ width: 375, height: 812 }, { width: 390, height: 844 }, { wi
     });
     await page.goto('/pilot-mount.html?page=app&app_page=subject-settings');
     await expect(page.locator('html')).toHaveAttribute('data-pilot-ready', '1');
-    const root = page.getByTestId('subject-settings-page');
+    const main = page.getByRole('main');
+    await expect(main).toHaveCount(1);
+    const root = main.getByTestId('subject-settings-page');
     await expect(root).toBeVisible();
     // The welcome overlay covers the page for a moment; a click retried under it would scroll the shell sideways.
     await expect(page.getByText('歡迎回來')).toBeHidden();
-    const phone = vp.width <= 600;
+    const phone = vp.width < 768;
     const rows = root.locator(phone ? '.subject-mobile-card' : '.subject-table tbody tr');
     await expect(rows).toHaveCount(2);
 
-    // The page never had a main landmark; the migration adds none (the shell decides that).
     await expect(root.locator('main, [role="main"]')).toHaveCount(0);
     const m = await page.evaluate(() => {
       const root = document.querySelector('[data-testid="subject-settings-page"]');
@@ -2040,8 +2821,8 @@ for (const vp of [{ width: 375, height: 812 }, { width: 390, height: 844 }, { wi
     expect([m.h1s, m.h2s]).toEqual([0, 1]);
     expect(m.sw[0]).toBeLessThanOrEqual(m.sw[1]);
     if (phone) {
-      // Phone gutter: shell 10px + page 6px = 16px, in the scroll container's own coordinates (#5189).
-      const gutter = await rows.first().evaluate((el) => {
+      // The card starts at the 16px gutter; its rows start inside the card border.
+      const gutter = await root.locator('[data-slot="section-card"]').evaluate((el) => {
         const main = document.querySelector('.main-content');
         return Math.round(el.getBoundingClientRect().left - main.getBoundingClientRect().left + main.scrollLeft);
       });
@@ -2096,7 +2877,7 @@ for (const vp of [{ width: 375, height: 812 }, { width: 390, height: 844 }, { wi
 
 // #4989 教室管理 inside the REAL app shell (mocked API): 16px phone gutter, title lines, 44px+ controls, th token size,
 // both guide anchors, and both overlays (form dialog, delete confirm) inside the viewport, on top, and clear of the phone bottom nav.
-for (const vp of [{ width: 375, height: 812 }, { width: 390, height: 844 }, { width: 1280, height: 900 }]) {
+for (const vp of [{ width: 375, height: 812 }, { width: 390, height: 844 }, { width: 402, height: 874 }, { width: 1280, height: 900 }]) {
   test(`classroom management in the app shell @${vp.width}`, async ({ page }) => {
     await page.setViewportSize({ width: vp.width, height: vp.height });
     const rooms = [{ id: 1, name: '測試教室甲', capacity: 12, memo: '靠窗', is_active: true }, { id: 2, name: '測試教室乙', capacity: 24, memo: '', is_active: false }];
@@ -2115,18 +2896,22 @@ for (const vp of [{ width: 375, height: 812 }, { width: 390, height: 844 }, { wi
     });
     await page.goto('/pilot-mount.html?page=app&app_page=classroom');
     await expect(page.locator('html')).toHaveAttribute('data-pilot-ready', '1');
-    const root = page.getByTestId('classroom-page');
+    const main = page.getByRole('main');
+    await expect(main).toHaveCount(1);
+    const root = main.getByTestId('classroom-page');
     await expect(root).toBeVisible();
     // The welcome overlay covers the page for a moment; a click retried under it would scroll the shell sideways.
     await expect(page.getByText('歡迎回來')).toBeHidden();
-    const phone = vp.width <= 720;
+    const phone = vp.width < 768;
     const rows = root.locator(phone ? '.room-mobile-card' : '.room-table tbody tr');
     await expect(rows).toHaveCount(2);
 
-    // The page never had a main landmark; the migration adds none (the shell decides that).
     await expect(root.locator('main, [role="main"]')).toHaveCount(0);
     await expect(root.locator('[data-guide="classroom-header"]')).toBeVisible();
-    await expect(root.locator('[data-guide="classroom-table"]')).toHaveCount(1);
+    const guideList = root.locator('[data-guide="classroom-table"]');
+    await expect(guideList).toHaveCount(1);
+    await expect(guideList).toBeVisible();
+    await expect(guideList.locator(phone ? '.room-mobile-list' : '.room-table')).toBeVisible();
     const m = await page.evaluate(() => {
       const root = document.querySelector('[data-testid="classroom-page"]');
       const h2 = root.querySelector('h2');
@@ -2145,8 +2930,8 @@ for (const vp of [{ width: 375, height: 812 }, { width: 390, height: 844 }, { wi
     expect([m.h1s, m.h2s]).toEqual([0, 1]);
     expect(m.sw[0]).toBeLessThanOrEqual(m.sw[1]);
     if (phone) {
-      // Phone gutter: shell 10px + page 6px = 16px, in the scroll container's own coordinates (#5189).
-      const gutter = await rows.first().evaluate((el) => {
+      // The card starts at the 16px gutter; its rows start inside the card border.
+      const gutter = await root.locator('[data-slot="section-card"]').evaluate((el) => {
         const main = document.querySelector('.main-content');
         return Math.round(el.getBoundingClientRect().left - main.getBoundingClientRect().left + main.scrollLeft);
       });
@@ -2155,7 +2940,7 @@ for (const vp of [{ width: 375, height: 812 }, { width: 390, height: 844 }, { wi
       expect(m.thSize).toBeGreaterThanOrEqual(15);
       expect(m.thTransform).toBe('none');
       // The table fits its card: no sideways scroll inside it at 1280.
-      const fit = await root.locator('[data-guide="classroom-table"]').evaluate((el) => [el.scrollWidth, el.clientWidth]);
+      const fit = await guideList.locator('[data-slot="table-container"]').evaluate((el) => [el.scrollWidth, el.clientWidth]);
       expect(fit[0]).toBeLessThanOrEqual(fit[1]);
     }
     fs.mkdirSync(outDir, { recursive: true });
@@ -2209,13 +2994,14 @@ for (const vp of [{ width: 375, height: 812 }, { width: 390, height: 844 }, { wi
     await expect(confirm).toBeHidden();
     expect(writes).toEqual([]);
     // Opening and closing the overlays leaves the shell where it was.
-    expect(await page.evaluate(() => document.querySelector('.main-content').scrollLeft)).toBe(0);
+    const content = page.locator('.main-content').filter({ has: root });
+    expect(await content.evaluate((element) => element.scrollLeft)).toBe(0);
   });
 }
 
 // #4989 衝突審查 inside the REAL app shell (mocked API, fake data): 16px phone gutter, title lines, 44px+ controls,
 // th token size, the confirm inside the viewport, on top, and clear of the phone bottom nav, and a refusal reason shown in view.
-for (const vp of [{ width: 375, height: 812 }, { width: 390, height: 844 }, { width: 1280, height: 900 }]) {
+for (const vp of [{ width: 375, height: 812 }, { width: 390, height: 844 }, { width: 402, height: 874 }, { width: 1280, height: 900 }]) {
   test(`binding conflict review in the app shell @${vp.width}`, async ({ page }) => {
     await page.setViewportSize({ width: vp.width, height: vp.height });
     const side = (id, masked) => ({ id, campus_id: 1, campus_name: '內湖分校', line_user_id_masked: masked, bound_at: '2026-10-01T12:00:00+08:00' });
@@ -2250,10 +3036,10 @@ for (const vp of [{ width: 375, height: 812 }, { width: 390, height: 844 }, { wi
     // A director reads only the own campus, and the filter is locked on it.
     expect(reads.length).toBeGreaterThanOrEqual(1);
     expect([...new Set(reads)]).toEqual(['?campus_id=1']);
-    await expect(root.getByLabel('分校')).toBeDisabled();
+    await expect(root.getByRole('combobox', { name: '分校', exact: true })).toBeDisabled();
 
-    // The page never had a main landmark; the migration adds none (the shell decides that).
-    await expect(root.locator('main, [role="main"]')).toHaveCount(0);
+    await expect(page.getByRole('main')).toHaveCount(1);
+    await expect(page.getByRole('main').getByTestId('binding-conflicts-page')).toBeVisible();
     const m = await page.evaluate(() => {
       const root = document.querySelector('[data-testid="binding-conflicts-page"]');
       const h2 = root.querySelector('h2');
@@ -2308,7 +3094,10 @@ for (const vp of [{ width: 375, height: 812 }, { width: 390, height: 844 }, { wi
       }
     };
     // The shell's floating feedback button can sit over the last card; the page leaves room to scroll the row clear of it.
-    const remove = rows.nth(1).getByRole('button', { name: '解除此綁定：測試學生乙 U4444444…dddd', exact: true });
+    const accountLabel = '解除此綁定：測試學生乙 U4444444…dddd';
+    const remove = rows.nth(1).getByRole('button', {
+      name: phone ? `${accountLabel}，內湖分校` : accountLabel, exact: true,
+    });
     await remove.evaluate((el) => el.scrollIntoView({ block: 'center' }));
     await remove.click();
     const confirm = page.getByRole('alertdialog', { name: '解除此綁定', exact: true });
@@ -2339,7 +3128,7 @@ for (const vp of [{ width: 375, height: 812 }, { width: 390, height: 844 }, { wi
 
 // #4989 綁定健康度 inside the REAL app shell (mocked API, fake data): 16px phone gutter, one title line, 44px+ controls,
 // no sideways scroll, the director's own campus only, and nothing but reads.
-for (const vp of [{ width: 375, height: 812 }, { width: 390, height: 844 }, { width: 1280, height: 900 }]) {
+for (const vp of [{ width: 375, height: 812 }, { width: 390, height: 844 }, { width: 402, height: 874 }, { width: 1280, height: 900 }]) {
   test(`binding health in the app shell @${vp.width}`, async ({ page }) => {
     await page.setViewportSize({ width: vp.width, height: vp.height });
     const metrics = {
@@ -2383,8 +3172,8 @@ for (const vp of [{ width: 375, height: 812 }, { width: 390, height: 844 }, { wi
     expect(reads.length).toBeGreaterThanOrEqual(1);
     expect([...new Set(reads)]).toEqual(['?campus_id=1']);
 
-    // The page never had a main landmark; the migration adds none (the shell decides that).
-    await expect(root.locator('main, [role="main"]')).toHaveCount(0);
+    await expect(page.getByRole('main')).toHaveCount(1);
+    await expect(page.getByRole('main').getByTestId('binding-health-page')).toBeVisible();
     const m = await page.evaluate(() => {
       const root = document.querySelector('[data-testid="binding-health-page"]');
       const h2 = root.querySelector('h2');

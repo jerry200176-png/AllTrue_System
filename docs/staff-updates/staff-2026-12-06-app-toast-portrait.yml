@@ -1,0 +1,15 @@
+updates:
+  - id: staff-2026-12-06-app-toast-portrait
+    published_at: "2026-12-06"
+    audiences:
+      - director
+      - teacher
+      - super_admin
+    importance: digest
+    title: 手機操作通知留在導覽列上方
+    summary: 切換分校及操作通知會跟隨字級，長訊息可換行，底部導覽列仍可使用。
+    items:
+      - category: improved
+        text: 通知的關閉、復原與相關操作有較大的可點範圍。
+    source_refs:
+      - "changelog:2026-12-06:app-toast-portrait"

@@ -23,6 +23,19 @@ describe('billRows', () => {
     expect(b).toMatchObject({ kind: 'owing', owed: 500, owed_later: 500, overdue_days: 4, period: '剩 4 堂' });
   });
 
+  it('shows a shared package row owing the sum of its member bills, not only the bill it collects (#4011)', () => {
+    const [b] = billRows([r({ package_id: 9, payment_status: 'partial', payable_outstanding: 6000, outstanding: 12000, paid_amount: 24000 })], T);
+    expect(b).toMatchObject({ kind: 'owing', owed: 12000, payable: 36000 });
+  });
+
+  it('keeps an unbilled package estimate out of what is owed (#4011 review)', () => {
+    const out = billRows([
+      r({ id: null, package_id: 7, schedule_mode: 'date', payable_status: 'unbilled', payable_outstanding: null, outstanding: 9000 }),
+      r({ id: 2, package_id: 8, schedule_mode: 'count', payable_status: 'unbilled', payable_outstanding: null, outstanding: 12000 }),
+    ], T);
+    expect(out.map((b) => [b.kind, b.owed])).toEqual([['issue', 0], ['issue', 0]]);
+  });
+
   it('treats a partial payment as owing', () => {
     const [b] = billRows([r({ payment_status: 'partial', payable_outstanding: 300, paid_amount: 700 })], T);
     expect(b).toMatchObject({ kind: 'owing', owed: 300, label: '繳了一部分', hint: 'NT$ 700'.replace('NT$ ', '已收 NT$ ') });
@@ -59,7 +72,7 @@ describe('billRows', () => {
     expect(b.warnings[1]).toBe('數學：依實際 8 堂計算（原始帳單 NT$ 9,000；實際計算 NT$ 8,800）');
   });
 
-  it('keeps the 需核對金額 amount on review rows and uses no retired wording', () => {
+  it('keeps the 需核對 amount on review rows and uses no retired wording', () => {
     const [b] = billRows([r({ payment_status: 'amount_review', amount_pending_confirmation: true, pending_confirmation_amount: 3400 })], T);
     expect(b.review_amount).toBe(3400);
     const all = billRows([r({ payment_status: 'pending_report', latest_payment_report_id: 5 })], T).map((x) => `${x.hint}${x.label}`).join();
@@ -90,14 +103,29 @@ describe('billRows 已收 regressions (#4114)', () => {
     expect(kinds([r({ id: 281, payment_status: 'paid', payable_status: 'paid', payable_outstanding: 0 }), r({ id: 282, payment_status: 'unpaid', due_date: '2026-10-01' })])).toEqual({ c281: 'paid', c282: 'owing' });
   });
 
-  it('a 需核對 row says why and what to do', () => {
+  it('a 需核對 row says why in one line with one next step', () => {
     const [b] = billRows([r({ payment_status: 'amount_review', amount_pending_confirmation: true, pending_confirmation_amount: 4400, payable_outstanding: 4400,
       review_reasons: ['contract_not_covered_to_end', 'not_a_known_code'] })], T);
     expect(b.kind).toBe('review');
     expect(b.warnings).toHaveLength(1); // an unknown code adds nothing
     expect(b.warnings[0]).toMatch(/^數學：需核對：合約後段沒有帳單涵蓋。怎麼處理：/);
+    // Several reasons: still one line, and the step is the one only HQ can do.
+    const [m] = billRows([r({ payment_status: 'amount_review', amount_pending_confirmation: true, pending_confirmation_amount: 4400, payable_outstanding: 4400,
+      review_reasons: ['shared_or_multi_line_bill', 'unbilled_month', 'amount_discrepancy'] })], T);
+    expect(m.warnings).toHaveLength(1);
+    expect(m.warnings[0]).toMatch(/^數學：需核對：帳單含多個項目或其他課程、有上課月份還沒開帳單、帳單金額和堂數算出的金額不同。怎麼處理：這個月有上課卻沒有帳單。/);
+    expect(m.warnings[0].match(/怎麼處理/g)).toHaveLength(1);
     // No reasons from the server: nothing is invented.
     expect(billRows([r({ payment_status: 'amount_review', amount_pending_confirmation: true })], T)[0].warnings).toEqual([]);
+  });
+});
+
+describe('finished package month with no bill (#5866)', () => {
+  it('is its own 要開帳單 row per month, saying what will be billed', () => {
+    const month = (ym) => r({ id: null, package_id: 7, package_month_period: ym, schedule_mode: 'date', payable_status: 'unbilled', payable_outstanding: null, monthly_sessions: 3, estimated_amount: 4950 });
+    const out = billRows([month('2026-10'), month('2026-09')], T);
+    expect(out.map((b) => [b.key, b.kind, b.owed])).toEqual([['p7-2026-10', 'issue', 0], ['p7-2026-09', 'issue', 0]]);
+    expect(out[0].hint).toBe('3 堂，應收 NT$ 4,950');
   });
 });
 

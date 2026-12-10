@@ -67,13 +67,7 @@ class ClassSessionIndexProjectionService
                     });
                 });
             if (!empty($campusIds)) {
-                $candidateQuery->where(function ($q) use ($campusIds) {
-                    $q->whereHas('room', fn ($room) => $room->whereIn('campus_id', $campusIds))
-                        ->orWhere(function ($noRoom) use ($campusIds) {
-                            $noRoom->whereNull('room_id')
-                                ->whereHas('student', fn ($student) => $student->whereIn('CampusID', $campusIds));
-                        });
-                });
+                $candidateQuery->whereIn(\Illuminate\Support\Facades\DB::raw(StudentClass::listCampusSubquery()), $campusIds);
             }
             $classIds = array_values(array_unique(array_merge(
                 $classIds,
@@ -174,6 +168,15 @@ class ClassSessionIndexProjectionService
                     $scheduledByClass[$classId] ?? [],
                     $existingSet
                 );
+                // #5069: match /student-classes/session-dates — a cancelled ClassSession consumes
+                // its date so a cancelled cross-date destination cannot resurface as a projected chip.
+                $cancelledDates = $cancelledByClass[(int) $classId] ?? [];
+                if ($cancelledDates !== []) {
+                    $effectiveDates = array_values(array_filter(
+                        $effectiveDates,
+                        fn (string $date): bool => !isset($cancelledDates[$date])
+                    ));
+                }
             } elseif (
                 $includeTeacherCandidates
                 && (string) ($class->ScheduleMode ?? 'count') === 'count'

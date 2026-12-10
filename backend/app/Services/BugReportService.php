@@ -881,16 +881,53 @@ class BugReportService
         return (int) $q->count();
     }
 
+    /**
+     * Founder 2026-12-04: a suggestion that was only written down (closed as logged, nothing shipped for that close) is
+     * "已記錄，還沒做", not finished. Ids of such reports; not_planned and duplicate closes are decisions, not a to-do.
+     * ponytail: reads every latest close log (hundreds of rows); move to a stored flag if reports reach tens of thousands.
+     *
+     * @param  array<int, int>|null  $onlyIds
+     * @return array<int, int>
+     */
+    public static function loggedNotDoneIds(?array $onlyIds = null): array
+    {
+        $latest = DB::table('bug_report_status_logs')->where('to_status', 'closed')
+            ->when($onlyIds !== null, fn ($q) => $q->whereIn('bug_report_id', $onlyIds))
+            ->groupBy('bug_report_id')->selectRaw('MAX(id) as id')->pluck('id');
+        $logged = DB::table('bug_report_status_logs as l')->join('bug_reports as b', 'b.id', '=', 'l.bug_report_id')
+            ->whereIn('l.id', $latest)->where('b.status', 'closed')
+            ->where('l.note', 'like', '%' . self::CLOSED_AS_LOGGED_NOTE . '%')
+            ->where('l.note', 'not like', '%"kind":"not_planned"%')->where('l.note', 'not like', '%"kind":"duplicate"%')
+            ->pluck('l.id', 'l.bug_report_id');
+        foreach (DB::table('bug_report_evidence')->whereIn('bug_report_id', $logged->keys())
+            ->where('source_ref', 'like', 'logged_ship:%')->get(['bug_report_id', 'source_ref']) as $e) {
+            if (isset($logged[$e->bug_report_id]) && str_starts_with((string) $e->source_ref, 'logged_ship:' . $logged[$e->bug_report_id] . ':')) {
+                unset($logged[$e->bug_report_id]); // shipped for this close: done
+            }
+        }
+
+        return array_map('intval', $logged->keys()->all());
+    }
+
     private static function applyFilters($query, array $filters): void
     {
         if (!empty($filters['status'])) {
-            $statuses = explode(',', $filters['status']);
-            $valid = ['new', 'triaged', 'in_progress', 'resolved', 'closed'];
-            $statuses = array_intersect($statuses, $valid);
-            if (count($statuses) === 1) {
-                $query->where('status', $statuses[0]);
-            } elseif (count($statuses) > 1) {
-                $query->whereIn('status', $statuses);
+            // `logged` = written down, not built; `closed` no longer includes those.
+            $statuses = array_intersect(explode(',', $filters['status']), ['new', 'triaged', 'in_progress', 'resolved', 'closed', 'logged']);
+            $plain = array_values(array_diff($statuses, ['closed', 'logged']));
+            if (count($statuses) > 0 && count($plain) === count($statuses)) {
+                $query->whereIn('status', $plain);
+            } elseif (count($statuses) > 0) {
+                $logged = self::loggedNotDoneIds();
+                $query->where(function ($q) use ($statuses, $plain, $logged) {
+                    $q->whereIn('status', $plain);
+                    if (in_array('closed', $statuses, true)) {
+                        $q->orWhere(fn ($c) => $c->where('status', 'closed')->whereNotIn('id', $logged));
+                    }
+                    if (in_array('logged', $statuses, true)) {
+                        $q->orWhereIn('id', $logged);
+                    }
+                });
             }
         }
         if (!empty($filters['severity'])) {
@@ -986,7 +1023,9 @@ class BugReportService
     private static function formatPaginated($rows): array
     {
         $payload = $rows->toArray();
+        $logged = array_flip(self::loggedNotDoneIds(array_column($payload['data'], 'id')));
         $payload['data'] = collect($payload['data'])->map(fn ($r) => [
+            'logged_not_done' => isset($logged[(int) $r['id']]),
             'id' => $r['id'],
             'campus_id' => $r['CampusID'],
             'reporter_user_id' => $r['reporter_user_id'],
@@ -1013,7 +1052,7 @@ class BugReportService
      *
      * @return list<array{bug_id:int,resolved_at:string,retest_requested_at:string,days_resolved:int}>
      */
-    public static function listEligibleForReporterTimeout(int $days = 7, ?Carbon $now = null): array
+    public static function listEligibleForReporterTimeout(int $days = 7, ?Carbon $now = null, bool $ownResolveReply = false): array
     {
         $days = max(self::REPORTER_TIMEOUT_MIN_DAYS, $days);
         $now = $now ?: Carbon::now();
@@ -1043,10 +1082,17 @@ class BugReportService
                 // Exclusion: production-unverified resolve (legacy / pre-enforcement)
                 continue;
             }
+            // #5498 (Founder GO 2026-12-05, individually reviewed applies only): on a self-filed report the account that
+            // resolved it is the reporter's, so the reply posted with that resolve carries the reporter's id and has no
+            // origin receipt (written before #5515). A comment within 2 seconds of a resolve logged by the same account
+            // is that resolve's own reply, not the reporter answering it; anything later still blocks.
+            $ownReply = static fn (BugReportComment $comment): bool => $ownResolveReply
+                && (int) $resolveLog->changed_by === $rawReporterId && (int) $comment->author_user_id === $rawReporterId
+                && abs($comment->created_at->getTimestamp() - $resolvedAt->getTimestamp()) <= 2;
             $reporterComments = BugReportComment::query()->where('bug_report_id', $bugId)
                 ->where('author_user_id', $rawReporterId)->where('created_at', '>=', $resolvedAt)->get();
             $support = InappSupportCommentOrigin::ids($bug, $reporterComments);
-            if ($reporterComments->contains(fn (BugReportComment $comment) => !isset($support[$comment->id]))) {
+            if ($reporterComments->contains(fn (BugReportComment $comment) => !isset($support[$comment->id]) && !$ownReply($comment))) {
                 continue;
             }
 
@@ -1060,7 +1106,7 @@ class BugReportService
                 ->orderByDesc('id')
                 ->get();
             $support = InappSupportCommentOrigin::ids($bug, $public);
-            $retestRequest = $public->first(fn (BugReportComment $comment) => ((int) $comment->author_user_id !== $rawReporterId || isset($support[$comment->id]))
+            $retestRequest = $public->first(fn (BugReportComment $comment) => ((int) $comment->author_user_id !== $rawReporterId || isset($support[$comment->id]) || $ownReply($comment))
                     && preg_match(self::RETEST_REQUEST_PATTERN, (string) $comment->getAttribute('body')) === 1);
             if (!$retestRequest || $retestRequest->created_at->gt($cutoff)) {
                 continue;
@@ -1381,9 +1427,10 @@ class BugReportService
     private static function legacyResolvedRow(int $bugId, int $reporterId, Carbon $now): ?array
     {
         $log = BugReportStatusLog::query()->where('bug_report_id', $bugId)->where('to_status', 'resolved')->orderByDesc('id')->first();
-        $resolvedAt = Carbon::make($log?->created_at);
+        // A report set to resolved before status logs existed has no log (in-app 127): its last update is when it was resolved.
+        $resolvedAt = Carbon::make($log->created_at ?? BugReport::query()->whereKey($bugId)->value('updated_at'));
         if ($resolvedAt === null || $resolvedAt->gt($now->copy()->subDays(self::LEGACY_CLOSE_MIN_DAYS))
-            || str_contains((string) $log->note, self::RESOLUTION_EVIDENCE_MARKER)
+            || str_contains((string) $log?->note, self::RESOLUTION_EVIDENCE_MARKER)
             || self::hasValidAppendOnlyResolutionEvidence($bugId, $resolvedAt)) {
             return null;
         }
@@ -1443,7 +1490,8 @@ class BugReportService
         int $bugId,
         int $actorUserId,
         bool $dryRun = false,
-        int $days = 7
+        int $days = 7,
+        bool $ownResolveReply = false
     ): array {
         $bug = BugReport::query()->where('id', $bugId)->first();
         if (!$bug) {
@@ -1466,7 +1514,7 @@ class BugReportService
         }
 
         $eligibleIds = array_column(
-            $awaiting ? self::listEligibleForAwaitingReporterTimeout() : self::listEligibleForReporterTimeout($days),
+            $awaiting ? self::listEligibleForAwaitingReporterTimeout() : self::listEligibleForReporterTimeout($days, null, $ownResolveReply),
             'bug_id'
         );
         if (!in_array($bugId, $eligibleIds, true)) {
@@ -1505,10 +1553,10 @@ class BugReportService
         } else {
             $note = 'closed_by_timeout — Evidence Contract ' . $days . '-day reporter-verify timeout; no reporter reply';
             // Same lock + recheck as above: reply and status commit together, a duplicate or racing run is a no-op.
-            $result = DB::transaction(function () use ($bugId, $actorUserId, $note, $days) {
+            $result = DB::transaction(function () use ($bugId, $actorUserId, $note, $days, $ownResolveReply) {
                 $locked = BugReport::query()->where('id', $bugId)->lockForUpdate()->first();
                 $stillEligible = $locked && $locked->status === 'resolved'
-                    && in_array($bugId, array_column(self::listEligibleForReporterTimeout($days), 'bug_id'), true);
+                    && in_array($bugId, array_column(self::listEligibleForReporterTimeout($days, null, $ownResolveReply), 'bug_id'), true);
                 if (!$stillEligible) {
                     return ['ok' => false, 'code' => 'not_eligible', 'message' => 'No longer eligible'];
                 }
@@ -1802,6 +1850,7 @@ class BugReportService
             'shipped' => $loggedShipped
                 || ($status === 'resolved' && is_string($productionRevision) && $productionRevision !== ''),
             'closed' => $status === 'closed',
+            'logged_not_done' => in_array((int) $bug->getKey(), self::loggedNotDoneIds([(int) $bug->getKey()]), true),
             'evidence_count' => count($evidenceRows),
         ];
     }

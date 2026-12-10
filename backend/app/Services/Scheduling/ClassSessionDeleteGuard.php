@@ -80,14 +80,14 @@ final class ClassSessionDeleteGuard
      * @param  bool  $lock  Server-owned current read for transactional financial eligibility; normal callers stay read-only.
      * @return array<int, true> class_session_id => true
      */
-    public static function referencedSessionIds(array $sessionIds, bool $lock = false): array
+    public static function referencedSessionIds(array $sessionIds, bool $lock = false, array $exceptTables = []): array
     {
         if ($lock && DB::transactionLevel() < 1) {
             throw new \LogicException('Current reference checks require a transaction.');
         }
         $ids = array_values(array_unique(array_filter(array_map('intval', $sessionIds), fn (int $id) => $id > 0)));
         $out = [];
-        foreach (self::REFERENCES as $table => $columns) {
+        foreach (array_diff_key(self::REFERENCES, array_flip($exceptTables)) as $table => $columns) {
             foreach ($columns as $column) {
                 if ($ids === [] || !Schema::hasColumn($table, $column)) {
                     continue;
@@ -108,7 +108,7 @@ final class ClassSessionDeleteGuard
      * Lessons whose course has a dated `schedules` row on that day: a substitute (ClassSessionController::substitute writes
      * the substitute and the original teacher's rows by course and date, not by lesson id), a move or a make-up.
      *
-     * @param  iterable<\App\Models\ClassSession>  $sessions
+     * @param  iterable<object>  $sessions  ClassSession models or rows (id, StudentClassID, SessionDate)
      * @param  bool  $lock  Current read plus gap locks; the caller must hold its course mutex in the same transaction.
      * @return array<int, true> class_session_id => true
      */
@@ -168,5 +168,58 @@ final class ClassSessionDeleteGuard
     {
         return ContractSessionSchedule::hasImmutableSessionHistory($studentClassId)
             || self::protectedSessionIds($studentClassId) !== [];
+    }
+
+    /**
+     * #5803 second run. Candidates (`$ids`, rows of `$sessions`) whose course and day hold a standing booking (a dated `schedules` row with `deduction`, not moved on again: a make-up,
+     * a move target, a substitute) and no other lesson to carry it (not a candidate, not a non-billable status: cancelled, leave, leave_adjusted, excused): the candidate may be it.
+     * A leave or move-origin row (`deduction` 0) or a booking moved on again says the slot was vacated, which is what the raise refilled:
+     * all 40 rows the first run (2026-12-02) held for a dated row were such slots, 38 of them released by this rule.
+     *
+     * @return array<int, true> class_session_id => true
+     */
+    public static function unbackedBookingSessionIds(\Illuminate\Support\Collection $sessions, array $ids): array
+    {
+        $day = fn (object $r, string $course, string $date): string => (int) $r->{$course} . '|' . substr((string) $r->{$date}, 0, 10);
+        $courses = $sessions->pluck('StudentClassID')->unique()->values()->all();
+        $booked = DB::table('schedules')->whereIn('student_course_id', $courses)->whereNotNull('schedule_date')->where('deduction', '>', 0)
+            ->get(['id', 'student_course_id', 'schedule_date']);
+        $movedOn = array_flip(DB::table('schedules')->whereIn('original_schedule_id', $booked->pluck('id')->all())->pluck('original_schedule_id')->all());
+        $standing = array_flip($booked->reject(fn ($r) => isset($movedOn[$r->id]))->map(fn ($r) => $day($r, 'student_course_id', 'schedule_date'))->all());
+        $carried = array_flip(DB::table('ClassSession')->whereIn('StudentClassID', $courses)->whereNotIn('id', $ids)->whereNotIn('Status', \App\Services\CourseLeaveCascadeService::NON_BILLABLE_STATUSES)
+            ->get(['StudentClassID', 'SessionDate'])->map(fn ($r) => $day($r, 'StudentClassID', 'SessionDate'))->all());
+
+        return array_fill_keys($sessions->filter(fn ($s) => isset($standing[$k = $day($s, 'StudentClassID', 'SessionDate')]) && !isset($carried[$k]))
+            ->pluck('id')->map(fn ($id) => (int) $id)->all(), true);
+    }
+
+    /**
+     * Read (and optionally lock in ID order) one legacy cross-date reschedule pair in `schedules` plus child-chain check.
+     *
+     * @return array{anchor: ?object, dest: ?object, has_extra_children: bool}
+     */
+    public static function reschedulePair(int $anchorId, int $destId, bool $lock = false): array
+    {
+        if ($lock && DB::transactionLevel() < 1) {
+            throw new \LogicException('Locked reschedule-pair reads require a transaction.');
+        }
+        $ids = [$anchorId, $destId];
+        sort($ids);
+        $rows = DB::table('schedules')->whereIn('id', $ids)->orderBy('id')
+            ->when($lock, fn ($q) => $q->lockForUpdate())->get()->keyBy('id');
+        $hasExtra = DB::table('schedules')->whereIn('original_schedule_id', $ids)->whereNotIn('id', $ids)->exists();
+
+        return ['anchor' => $rows->get($anchorId), 'dest' => $rows->get($destId), 'has_extra_children' => $hasExtra];
+    }
+
+    /** Delete one legacy cross-date reschedule pair (child destination first, then parent anchor) on one course. */
+    public static function deleteReschedulePair(int $courseId, int $anchorId, int $destId): bool
+    {
+        $destDel = DB::table('schedules')->where('id', $destId)->where('student_course_id', $courseId)
+            ->where('original_schedule_id', $anchorId)->delete();
+        $anchorDel = DB::table('schedules')->where('id', $anchorId)->where('student_course_id', $courseId)
+            ->whereNull('original_schedule_id')->delete();
+
+        return $destDel === 1 && $anchorDel === 1;
     }
 }

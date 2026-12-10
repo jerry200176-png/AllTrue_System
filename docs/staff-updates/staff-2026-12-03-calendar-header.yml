@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-12-03-calendar-header
+    published_at: "2026-12-03"
+    audiences:
+      - director
+      - teacher
+    importance: digest
+    title: 課表頁首更新
+    summary: 在課表標題下方查看目前檢視、日期範圍與堂數。
+    items:
+      - category: improved
+        text: 主任在手機上可從標題下方列印課表，或切換到老師清單。
+    source_refs:
+      - "changelog:2026-12-03:calendar-header"

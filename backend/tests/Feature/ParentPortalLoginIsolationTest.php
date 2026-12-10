@@ -234,6 +234,24 @@ class ParentPortalLoginIsolationTest extends TestCase
         $this->assertNotContains($hiddenInvoice->id, $invoiceIds, 'Hidden/settled course invoices must not appear in parent receivables.');
     }
 
+    /** #5939: a used-up course that still owes keeps its open bill on the parent's 繳費 tab. */
+    public function test_dashboard_invoices_include_a_used_up_course_that_still_owes(): void
+    {
+        $student = $this->createStudent(1, '吳艾潼', '0912555000');
+        $usedUp = $this->createStudentClass($student->id, ['RemainingSessions' => 0, 'UsedSessions' => 8, 'Paid' => 0, 'Stop' => 0]);
+        $this->createAttendedSessions($usedUp, 8); // lessons left are counted from taken lessons, not the stored column
+        $bill = Invoice::create([
+            'StudentID' => $student->id, 'StudentClassID' => $usedUp->ID, 'IssueDate' => '2026-04-01', 'DueDate' => '2026-04-15',
+            'TotalAmount' => 8800, 'PaidAmount' => 0, 'Status' => 'unpaid', 'Note' => '', 'billing_period' => '2026-04',
+        ]);
+
+        $res = $this->getJson('/api/v1/parent/dashboard', ['Authorization' => 'Bearer ' . $this->parentLogin('吳艾潼', '0912555000')])->assertOk();
+
+        $this->assertNotContains($usedUp->ID, collect($res->json('classes'))->pluck('id')->all(), 'the course really is outside the course list');
+        $this->assertContains($usedUp->ID, collect($res->json('payment_alerts'))->pluck('class_id')->all());
+        $this->assertContains($bill->id, collect($res->json('invoices'))->pluck('id')->all());
+    }
+
     public function test_dashboard_invoices_exclude_voided_invoices(): void
     {
         $student = $this->createStudent(1, '吳艾潼', '0912555000');
@@ -662,6 +680,24 @@ class ParentPortalLoginIsolationTest extends TestCase
         $attendance = collect($res->json('attendance_history'));
         $this->assertTrue($attendance->isNotEmpty(), 'expected the sign-in row');
         $this->assertSame('課程老師甲', $attendance->first()['teacher_name'] ?? null);
+    }
+
+    /** Founder 2026-12-06: a monthly renewal's estimate bill reaches the parent as 預估, and asks for no payment. */
+    public function test_estimate_bill_is_shown_but_is_not_a_payment_alert(): void
+    {
+        $student = $this->createStudent(1, '預估家長學生', '0912777000');
+        $course = $this->createStudentClass($student->id, ['ScheduleMode' => 'date', 'SessionCount' => 0, 'RemainingSessions' => 0, 'settlement_day' => 15,
+            'monthly_sessions' => 4, 'StartDate' => '2026-12-01', 'EndDate' => '2026-12-31', 'Charge' => 6600, 'Rate' => 1650, 'Paid' => 0, 'Stop' => 0]);
+        $bill = Invoice::create([
+            'StudentID' => $student->id, 'StudentClassID' => $course->ID, 'IssueDate' => '2026-12-01', 'DueDate' => null,
+            'TotalAmount' => 6600, 'PaidAmount' => 0, 'Status' => 'estimate', 'Note' => '', 'billing_period' => '2026-12',
+        ]);
+
+        $res = $this->getJson('/api/v1/parent/dashboard', ['Authorization' => 'Bearer ' . $this->parentLogin('預估家長學生', '0912777000')])->assertOk();
+
+        $this->assertNotContains($course->ID, collect($res->json('payment_alerts'))->pluck('class_id')->all());
+        $this->assertSame('estimate', collect($res->json('invoices'))->firstWhere('id', $bill->id)['Status']);
+        $this->assertSame('estimate', collect($res->json('classes'))->firstWhere('id', $course->ID)['payment_status']);
     }
 
     private function createStudent(int $campusId, string $name, ?string $phone = null): Student

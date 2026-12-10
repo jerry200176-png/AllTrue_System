@@ -49,7 +49,7 @@ describe('PaymentAllocation', () => {
 
   it('sends one director-record-batch with only the contracts that have an amount, oldest invoices attached', async () => {
     authedFetch.mockResolvedValueOnce(respond({ results: [
-      { student_class_id: 2, http_status: 201 }, { student_class_id: 3, http_status: 201 },
+      { student_class_id: 2, http_status: 201, status: 'confirmed' }, { student_class_id: 3, http_status: 201, status: 'confirmed' },
     ] }));
     const w = mountIt();
     await amount(w, 3).setValue('2000');
@@ -67,7 +67,7 @@ describe('PaymentAllocation', () => {
       { student_class_id: 2, amount: 8000, invoice_id: 11, account_last5: '12345' },
       { student_class_id: 3, amount: 2000, invoice_id: 12, account_last5: '12345' },
     ]);
-    expect(w.find('[data-testid="alloc-verdict"]').text()).toBe('已登記 2 份合約，待確認入帳。');
+    expect(w.find('[data-testid="alloc-verdict"]').text()).toBe('已收 2 份合約。');
     await w.find('[data-testid="alloc-done"]').trigger('click');
     expect(w.emitted('done')).toHaveLength(1);
   });
@@ -75,22 +75,22 @@ describe('PaymentAllocation', () => {
   it('shows per-contract results for a partial batch and retries only the failed rows', async () => {
     authedFetch
       .mockResolvedValueOnce(respond({ results: [
-        { student_class_id: 2, http_status: 201 },
+        { student_class_id: 2, http_status: 201, status: 'confirmed' },
         { student_class_id: 3, http_status: 422, code: 'amount_exceeds_outstanding', message: '金額超過此課程未繳餘額 NT$1800，請重新核對後再登記。' },
       ] }, 207))
-      .mockResolvedValueOnce(respond({ results: [{ student_class_id: 3, http_status: 201 }] }));
+      .mockResolvedValueOnce(respond({ results: [{ student_class_id: 3, http_status: 201, status: 'confirmed' }] }));
     const w = mountIt();
     await amount(w, 3).setValue('2000');
     await w.find('form').trigger('submit');
     await flushPromises();
-    expect(w.find('[data-testid="alloc-verdict"]').text()).toContain('只有部分登記成功');
-    expect(w.find('[data-testid="alloc-result-2"]').text()).toBe('數學 已登記 NT$ 8,000');
+    expect(w.find('[data-testid="alloc-verdict"]').text()).toContain('只有部分成功');
+    expect(w.find('[data-testid="alloc-result-2"]').text()).toBe('數學 已收 NT$ 8,000');
     expect(w.find('[data-testid="alloc-result-3"]').text()).toContain('英文 沒有登記：');
     await w.find('[data-testid="alloc-retry"]').trigger('click');
     await flushPromises();
     const retry = JSON.parse(authedFetch.mock.calls[1][1].body);
     expect(retry.entries.map((e) => e.student_class_id)).toEqual([3]);
-    expect(w.find('[data-testid="alloc-verdict"]').text()).toBe('已登記 2 份合約，待確認入帳。');
+    expect(w.find('[data-testid="alloc-verdict"]').text()).toBe('已收 2 份合約。');
   });
 
   it('never claims success when nothing was recorded, and keeps the form on a request error', async () => {

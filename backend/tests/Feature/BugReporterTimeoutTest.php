@@ -328,6 +328,20 @@ class BugReporterTimeoutTest extends TestCase
         Carbon::setTestNow();
     }
 
+    public function test_legacy_batch_lists_an_old_resolve_that_has_no_status_log(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-12-07 12:00:00'));
+        [$admin, $reporter] = $this->seedUsers();
+        $bug = BugReport::create(['CampusID' => 1, 'reporter_user_id' => $reporter->id, 'title' => 'T', 'description' => 'D', 'severity' => 'low', 'status' => 'resolved']);
+        BugReport::query()->whereKey($bug->id)->update(['updated_at' => Carbon::parse('2026-05-24 08:52:00')]);
+        $fresh = BugReport::create(['CampusID' => 1, 'reporter_user_id' => $reporter->id, 'title' => 'T', 'description' => 'D', 'severity' => 'low', 'status' => 'resolved']);
+
+        $this->assertSame([$bug->id], array_column(BugReportService::listLegacyResolvedWithoutEvidence(), 'bug_id'));
+        $this->artisan('bugs:close-stale-resolved', ['--legacy' => true, '--actor' => $admin->id, '--reviewed-ids' => (string) $bug->id])->assertSuccessful();
+        $this->assertSame('closed', $bug->fresh()->status);
+        $this->assertSame('resolved', $fresh->fresh()->status);
+    }
+
     public function test_legacy_batch_closes_only_reviewed_old_resolves_without_evidence_and_a_reply_reopens(): void
     {
         Carbon::setTestNow(Carbon::parse('2026-10-31 12:00:00'));
@@ -574,6 +588,16 @@ class BugReporterTimeoutTest extends TestCase
         $this->assertSame('closed', $bug->fresh()->status);
         $this->assertSame(1, BugReportComment::where('bug_report_id', $bug->id)->where('body', '已收進產品清單')->count());
         $log = BugReportStatusLog::where('bug_report_id', $bug->id)->where('to_status', 'closed')->first();
+        // Founder 2026-12-04: written down is not done. It lists under `logged`, not under `closed`; a not_planned close is a decision.
+        $this->assertSame([$bug->id], BugReportService::loggedNotDoneIds());
+        $list = fn (string $status) => $this->withHeaders(['Authorization' => 'Bearer ' . $this->tokenFor($admin), 'Accept' => 'application/json'])
+            ->getJson("/api/v1/bugs?status={$status}")->assertOk()->json('data');
+        $this->assertSame([true], array_column($list('logged'), 'logged_not_done'));
+        $this->assertSame([], $list('closed'));
+        $log->update(['note' => str_replace('"kind":"suggestion"', '"kind":"not_planned"', (string) $log->note)]);
+        $this->assertSame([], BugReportService::loggedNotDoneIds());
+        $this->assertCount(1, $list('closed'));
+        $log->refresh()->update(['note' => str_replace('"kind":"not_planned"', '"kind":"suggestion"', (string) $log->note)]);
         $this->assertStringContainsString(BugReportService::DISPOSITION_MARKER, (string) $log->note);
         $this->assertStringContainsString(BugReportService::CLOSED_AS_LOGGED_NOTE, (string) $log->note);
 
@@ -751,6 +775,32 @@ class BugReporterTimeoutTest extends TestCase
         $token = bin2hex(random_bytes(16));
         AuthToken::create(['user_id' => $user->id, 'token' => $token, 'expires_at' => now()->addDay()]);
         return $token;
+    }
+
+    /** #5498 (Founder GO 2026-12-05): a reviewed manual apply closes a self-filed report whose only reporter-id comment is its own resolve reply. */
+    public function test_5498_reviewed_manual_apply_closes_a_self_filed_resolve_and_auto_stays_strict(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-07-18 12:00:00'));
+        [$admin, $reporter] = $this->seedUsers();
+        $resolvedAt = Carbon::parse('2026-07-01 12:00:00');
+        $self = $this->makeResolvedBug($admin->id, $admin->id, $resolvedAt, true);
+        $replied = $this->makeResolvedBug($admin->id, $admin->id, $resolvedAt, true);
+        $this->comment($replied, $admin->id, $resolvedAt->copy()->addSeconds(3), false, '還是不行');
+        $other = $this->makeResolvedBug($admin->id, $reporter->id, $resolvedAt, true); // resolved by someone else, then the reporter replies at once
+        $this->comment($other, $reporter->id, $resolvedAt->copy()->addSecond(), false, '還是不行');
+
+        $this->assertNotContains($self->id, array_column(BugReportService::listEligibleForReporterTimeout(14), 'bug_id'));
+        $ids = array_column(BugReportService::listEligibleForReporterTimeout(14, null, true), 'bug_id');
+        $this->assertContains($self->id, $ids);
+        $this->assertNotContains($replied->id, $ids);
+        $this->assertNotContains($other->id, $ids);
+
+        $this->artisan('bugs:close-stale-resolved', ['--auto' => true, '--actor' => $admin->id])->assertSuccessful();
+        $this->assertSame('resolved', $self->fresh()->status);
+        $this->artisan('bugs:close-stale-resolved', ['--days' => 14, '--actor' => $admin->id, '--reviewed-ids' => (string) $self->id])->assertSuccessful();
+        $this->assertSame('closed', $self->fresh()->status);
+        $this->assertSame('resolved', $replied->fresh()->status);
+        Carbon::setTestNow();
     }
 
     private function comment(BugReport $bug, int $authorId, Carbon $at, bool $internal = false, string $body = '訊息'): void

@@ -1,0 +1,15 @@
+updates:
+  - id: staff-2026-12-06-feedback-parent-campus-portrait
+    published_at: "2026-12-06"
+    audiences:
+      - super_admin
+    importance: digest
+    title: 家長回饋隨分校更新
+    summary: 切換分校後，回饋清單和未讀數會對應所選分校。
+    items:
+      - category: fixed
+        text: 上一間分校的回饋會立刻清除，標記已讀只適用目前顯示的回饋。
+      - category: improved
+        text: 載入失敗時可在原處重試，保留分校、回饋類型與頁碼。
+    source_refs:
+      - "changelog:2026-12-06:feedback-parent-campus-portrait"

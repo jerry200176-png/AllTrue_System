@@ -32,6 +32,7 @@ class BillExportController extends Controller
             'rows' => 'required|array|min:1',
             'rows.*.id' => 'nullable|integer',
             'rows.*.package_id' => 'nullable|integer',
+            'rows.*.package_month_period' => ['nullable', 'regex:/^\d{4}-\d{2}$/'], // #5866: a package can list several unbilled months
         ]);
 
         $sub = Request::create('/', 'GET', ['branch_id' => $data['branch_id']]);
@@ -42,14 +43,14 @@ class BillExportController extends Controller
         }
         $source = collect($res->getData(true));
         $byId = $source->filter(fn ($r) => $r['id'] !== null)->keyBy(fn ($r) => (int) $r['id']);
-        $byPkg = $source->filter(fn ($r) => ($r['package_id'] ?? null) !== null)->keyBy(fn ($r) => (int) $r['package_id']);
+        $byPkg = $source->filter(fn ($r) => ($r['package_id'] ?? null) !== null)->keyBy(fn ($r) => (int) $r['package_id'] . '|' . ($r['package_month_period'] ?? ''));
 
         $today = now('Asia/Taipei')->toDateString();
         $out = [];
         $selected = [];
         $summaries = [];
         foreach ($data['rows'] as $want) {
-            $src = isset($want['id']) ? $byId->get((int) $want['id']) : $byPkg->get((int) ($want['package_id'] ?? 0));
+            $src = isset($want['id']) ? $byId->get((int) $want['id']) : $byPkg->get((int) ($want['package_id'] ?? 0) . '|' . ($want['package_month_period'] ?? ''));
             if (!$src) {
                 continue; // gone since the list loaded
             }

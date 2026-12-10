@@ -3,6 +3,69 @@ import { test, expect } from '@playwright/test';
 import { isFontCdn } from './fixtures/fontCdn.js';
 import AxeBuilder from '@axe-core/playwright';
 
+for (const viewport of [{ width: 375, height: 800 }, { width: 390, height: 844 }, { width: 402, height: 874 }]) {
+  test(`campus monthly renewal fits long course labels in portrait @${viewport.width}`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.clock.setFixedTime(new Date('2026-12-02T04:00:00Z'));
+    await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
+    const course = {
+      id: 7001, student_id: 2001, student_name: '測試學生歐陽以安',
+      subject_name: '國中數學加強與考前總複習', teacher_name: '測試老師歐陽子謙',
+      end_date: '2026-11-30', payment_type: 'monthly', status: 'active', class_type: 'group',
+      is_active_course: true,
+    };
+    const courses = Array.from({ length: 20 }, (_, index) => ({
+      ...course,
+      id: course.id + index,
+      subject_name: index === 0 ? 'AdvancedMathematicsComprehensiveExamPreparation' : course.subject_name,
+    }));
+    const previews = [];
+    const writes = [];
+    await page.route('**/api/v1/**', async (route) => {
+      const request = route.request();
+      const path = new URL(request.url()).pathname;
+      if (request.method() === 'POST' && /^\/api\/v1\/student-classes\/\d+\/renewal-preview$/.test(path)) {
+        previews.push(request.postDataJSON());
+        return route.fulfill({ json: { proposed_course: { start_date: '2026-12-01' } } });
+      }
+      if (request.method() !== 'GET') {
+        writes.push(path);
+        return route.abort();
+      }
+      return route.fulfill({ json: { data: path === '/api/v1/student-classes' ? courses : [], last_page: 1 } });
+    });
+    await page.goto('/pilot-mount.html?page=students');
+    await page.getByRole('button', { name: '整間月結續報' }).click();
+    const dialog = page.getByRole('dialog', { name: '月結續報' });
+    const courseList = dialog.getByRole('region', { name: '續報課程' });
+    const courseCheckboxes = courseList.getByRole('checkbox');
+    const cancel = dialog.getByRole('button', { name: '取消', exact: true });
+    const renew = dialog.getByRole('button', { name: '續報 20 科', exact: true });
+    await expect(courseCheckboxes).toHaveCount(20);
+    await expect(courseCheckboxes.first()).toBeChecked();
+    await expect(renew).toBeEnabled();
+    await expect(page.locator('html')).toHaveAttribute('data-text-size', 'large');
+    await expect(courseList.getByText(courses[0].subject_name, { exact: true })).toHaveCSS('font-size', '19px');
+    expect(await dialog.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    expect(await courseList.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    const bounds = await dialog.boundingBox();
+    expect(bounds.x).toBeGreaterThanOrEqual(0);
+    expect(bounds.x + bounds.width).toBeLessThanOrEqual(viewport.width);
+    await page.setViewportSize({ width: viewport.width, height: 448 });
+    expect(await courseList.evaluate(el => el.scrollHeight - el.clientHeight)).toBeGreaterThan(448);
+    for (const button of [cancel, renew]) {
+      expect(await button.evaluate(el => el.offsetHeight)).toBeGreaterThanOrEqual(44);
+      await expect(button).toHaveCSS('font-size', '17px');
+      await expect(button).toBeInViewport({ ratio: 1 });
+    }
+    await cancel.click();
+    await expect(dialog).toHaveCount(0);
+    expect(previews).toEqual(Array.from({ length: 20 }, () => ({ mode: 'renew_monthly', end_date: '2026-12-31' })));
+    expect(writes).toEqual([]);
+  });
+}
+
 // #544 / #4989 slice 3: exercise recovery and retained rows, not only an empty-page scan.
 for (const width of [375, 1536]) for (const [size, pixels, theme] of [
   ['standard', 17, 'light'], ['medium', 18, 'light'], ['large', 19, 'light'], ['standard', 17, 'dark'],
@@ -106,8 +169,10 @@ test.describe('one existing entry for renewal (#429)', () => {
         const writes = [];
         const errors = [];
         const course = {
+          agreed_renewal_price: width === 1440 ? 1000 : null,
           id: 9101, student_id: 2000, subject: 'Math', subject_name: '數學',
           class_type: classType, payment_type: 'session', payment_status: 'paid',
+          rate_per_30min: classType === 'tutoring' ? 0 : 1000, rate_unit: 'session',
           sessions_purchased: 8, sessions_used: 7, remaining_sessions: 1,
           status: 'active', stop: 0, branch_id: 1, teacher_id: 3000,
           teacher_name: '合成測試老師', days_of_week: [1], start_time: '14:00', end_time: '16:00',
@@ -120,6 +185,10 @@ test.describe('one existing entry for renewal (#429)', () => {
           if (!url.pathname.startsWith('/api/')) return route.continue();
           if (request.method() === 'POST' && url.pathname.endsWith('/session-dates')) {
             return route.fulfill({ json: { data: [] } }); // Existing read-only batch query.
+          }
+          if (request.method() === 'POST' && url.pathname === '/api/v1/student-classes/9101/purchase-batch') {
+            writes.push(request.postDataJSON());
+            return route.fulfill({ status: 201, json: { new_course: { id: 9102, created_sessions: 8 } } });
           }
           if (request.method() !== 'GET') {
             writes.push({ method: request.method(), path: url.pathname });
@@ -152,11 +221,22 @@ test.describe('one existing entry for renewal (#429)', () => {
         await expect(renewal).toBeVisible();
         await expect(page.getByRole('dialog')).toHaveCount(1);
         await expect(renewal).toContainText(classType === 'tutoring' ? '費用 0 元' : '新的未繳課程批次');
-        await expect(renewal.getByRole('button', {
+        const submit = renewal.getByRole('button', {
           name: classType === 'tutoring' ? '確認建立下一期輔導課' : '確認續課', exact: true,
-        })).toBeVisible();
+        });
+        await expect(submit).toBeVisible();
+        const price = renewal.getByRole('spinbutton', { name: '新批次單堂費用', exact: true });
+        if (classType === 'one_on_one') {
+          await expect(price).toHaveValue(width === 1440 ? '1000' : '1200');
+          if (width === 1440) await price.fill('1500');
+          await submit.click();
+          await expect(renewal).toHaveCount(0);
+          expect(writes).toEqual([expect.objectContaining({ sessions: 8, price_per_session: width === 1440 ? 1500 : 1200 })]);
+        } else {
+          await expect(price).toHaveCount(0);
+          expect(writes).toEqual([]);
+        }
         expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
-        expect(writes).toEqual([]);
         expect(errors).toEqual([]);
         await page.screenshot({ path: testInfo.outputPath(`renewal-${classType}-${width}.png`), fullPage: true, animations: 'disabled' });
       });
@@ -222,6 +302,40 @@ test.describe('529 course deletion result feedback', () => {
     await expect(card.getByRole('button', { name: '刪除', exact: true })).toBeVisible();
     return { card, state };
   }
+
+  for (const viewport of [{ width: 1536, height: 739 }, { width: 375, height: 667 }]) {
+    test(`615 course editor keeps save visible while scrolling at ${viewport.width}`, async ({ page }, info) => {
+      await page.setViewportSize(viewport);
+      const { card } = await openCourse(page, info);
+      const edit = card.getByRole('button', { name: /編輯課程|補齊課程資料/ });
+      await expect(edit).toHaveCount(1);
+      await edit.click();
+      const panel = page.getByRole('dialog', { name: '編輯課程' });
+      const body = panel.getByTestId('course-edit-body');
+      const save = panel.getByRole('button', { name: '儲存', exact: true });
+      await expect(save).toBeInViewport({ ratio: 1 });
+      await body.evaluate(el => { el.scrollTop = el.scrollHeight; });
+      expect(await body.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+      const bounds = await body.boundingBox();
+      const button = await save.boundingBox();
+      expect(bounds.y + bounds.height).toBeLessThanOrEqual(button.y + 1);
+      await expect(save).toBeInViewport({ ratio: 1 });
+    });
+  }
+
+  test('615 course editor keeps a dirty student form until discard is confirmed', async ({ page }, info) => {
+    const { card } = await openCourse(page, info);
+    await card.getByRole('button', { name: /編輯課程|補齊課程資料/ }).click();
+    const panel = page.getByRole('dialog', { name: '編輯課程' });
+    await panel.locator('textarea').first().fill('尚未儲存的備註');
+    await expect(panel.getByText(/修改尚未儲存/)).toBeVisible();
+    page.once('dialog', prompt => prompt.dismiss());
+    await page.keyboard.press('Escape');
+    await expect(panel.locator('textarea').first()).toHaveValue('尚未儲存的備註');
+    page.once('dialog', prompt => prompt.accept());
+    await panel.getByRole('button', { name: '取消' }).click();
+    await expect(panel).toHaveCount(0);
+  });
 
   async function confirmDelete(page, card, accept = true) {
     page.once('dialog', dialog => accept ? dialog.accept() : dialog.dismiss());
@@ -373,7 +487,7 @@ test.describe('In-App #367 shared-pool ownership', () => {
       }
       await page.locator('[data-testid="student-name-cell"]').click();
       const cards = page.locator('.student-course-card');
-      await expect(cards).toHaveCount(2);
+      await expect(cards).toHaveCount(1); // in-app 621 / 628: only the picked course is shown
       await expect(page.locator('[data-testid="student-subject-chip"] strong')).toHaveText(['共用方案', '共用方案']);
       const pool = page.locator('.student-package-summary');
       await expect(pool).toHaveCount(1);

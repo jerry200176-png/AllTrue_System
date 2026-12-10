@@ -205,6 +205,7 @@ final class PopOperationService
             && !$this->isExactUnbilledBacklogCatchup($entry)
             && !$this->isExactBillingPeriodRekey($entry)
             && !$this->isExactSharedPoolTrim($entry)
+            && !$this->isExactBackfilledPastLessonsRemoval($entry)
             && !$this->isExactForwardExtraCancel($entry)
             && !$this->isExactDuplicateHistoryPinRepair($entry)
             && !$this->isExactTaughtLessonSignInRepair($entry)
@@ -218,6 +219,8 @@ final class PopOperationService
             && !$this->isExactPackageLedgerNetRepair($entry)
             && !$this->isExactContractChargeCorrection($entry)
             && !$this->isExactUnusedLessonsCloseout($entry)
+            && !$this->isExactLessonReassign48562($entry)
+            && !$this->isExactPackageReassign2219($entry)
             && !$this->isReviewedFinancialCase($entry)
             && $approverId !== null && (string) $request->actor === 'user:' . $approverId) {
             throw new RuntimeException('POP approval requires separation of duties.');
@@ -633,6 +636,9 @@ final class PopOperationService
             Strategies\SharedPoolTrimStrategy::class, Strategies\DuplicateHistoryPinRepairStrategy::class,
             Strategies\TaughtLessonSignInRepairStrategy::class, Strategies\ForwardExtraCancelStrategy::class,
             Strategies\ForwardOverdeductReassignStrategy::class, Strategies\DuplicateAttendedCancelStrategy::class,
+            Strategies\BackfilledPastLessonsRemovalStrategy::class,
+            Strategies\ExactLessonContractReassignStrategy::class,
+            Strategies\ExactPackageReassign2219Strategy::class,
         ], true);
     }
 
@@ -1053,6 +1059,22 @@ final class PopOperationService
             return $roles;
         }
 
+        if ($this->isExactBackfilledPastLessonsRemoval($entry)
+            && ($entry['founder_approval_required'] ?? false) === true
+            && ($entry['risk'] ?? null) === 'critical'
+            && ($entry['blast_radius'] ?? null) === 'systemwide_untouched_backfilled_past_lessons_deleted_open_course_counters_recomputed'
+            // No production rollback adapter (nativeSnapshotRecovery() does not cover it): undo is a new reviewed operation.
+            && ($entry['reversible'] ?? null) === false
+            && ($entry['snapshot_required'] ?? false) === true
+            && ($entry['transaction_required'] ?? false) === true
+            && ($entry['rollback_supported'] ?? null) === false
+            && ($entry['verification_required'] ?? false) === true
+            && ($entry['approval_required'] ?? false) === true
+            && ($entry['execution_authority'] ?? null) === 'pop-pi-local'
+            && $roles === ['super_admin']) {
+            return $roles;
+        }
+
         if ($this->isExactForwardExtraCancel($entry)
             && ($entry['founder_approval_required'] ?? false) === true
             && ($entry['risk'] ?? null) === 'critical'
@@ -1208,6 +1230,38 @@ final class PopOperationService
             && ($entry['founder_approval_required'] ?? false) === true
             && ($entry['risk'] ?? null) === 'critical'
             && ($entry['blast_radius'] ?? null) === 'exact_manifest_one_course_lessons_count_charge_invoice'
+            // No production rollback adapter (not a native-recovery or co-commit strategy): undo is a new reviewed operation.
+            && ($entry['reversible'] ?? null) === false
+            && ($entry['snapshot_required'] ?? false) === true
+            && ($entry['transaction_required'] ?? false) === true
+            && ($entry['rollback_supported'] ?? null) === false
+            && ($entry['verification_required'] ?? false) === true
+            && ($entry['approval_required'] ?? false) === true
+            && ($entry['execution_authority'] ?? null) === 'pop-pi-local'
+            && $roles === ['super_admin']) {
+            return $roles;
+        }
+
+        if ($this->isExactLessonReassign48562($entry)
+            && ($entry['founder_approval_required'] ?? false) === true
+            && ($entry['risk'] ?? null) === 'critical'
+            && ($entry['blast_radius'] ?? null) === 'exact_manifest_two_courses_lesson_reassign_schedule_align'
+            // No production rollback adapter (not a native-recovery or co-commit strategy): undo is a new reviewed operation.
+            && ($entry['reversible'] ?? null) === false
+            && ($entry['snapshot_required'] ?? false) === true
+            && ($entry['transaction_required'] ?? false) === true
+            && ($entry['rollback_supported'] ?? null) === false
+            && ($entry['verification_required'] ?? false) === true
+            && ($entry['approval_required'] ?? false) === true
+            && ($entry['execution_authority'] ?? null) === 'pop-pi-local'
+            && $roles === ['super_admin']) {
+            return $roles;
+        }
+
+        if ($this->isExactPackageReassign2219($entry)
+            && ($entry['founder_approval_required'] ?? false) === true
+            && ($entry['risk'] ?? null) === 'critical'
+            && ($entry['blast_radius'] ?? null) === 'exact_manifest_student2219_package_reassign_and_invoice'
             // No production rollback adapter (not a native-recovery or co-commit strategy): undo is a new reviewed operation.
             && ($entry['reversible'] ?? null) === false
             && ($entry['snapshot_required'] ?? false) === true
@@ -1430,6 +1484,15 @@ final class PopOperationService
             && ($entry['approval_policy'] ?? null) === 'founder-exact-muzha-chen-billing-catchup';
     }
 
+    /** #5803: expected_digest pins each run to its dry-run (Td076 pattern); system-wide, no campus parameter. */
+    private function isExactBackfilledPastLessonsRemoval(array $entry): bool
+    {
+        return ($entry['id'] ?? null) === 'backfilled-past-lessons-removal-5803'
+            && ($entry['strategy_class'] ?? null) === \App\Operations\Strategies\BackfilledPastLessonsRemovalStrategy::class
+            && ($entry['approval_policy'] ?? null) === 'founder-exact-backfilled-past-lessons-removal'
+            && ($entry['parameter_keys'] ?? null) === ['decision_reference', 'expected_digest'];
+    }
+
     /** #4734: campus_ids + expected_digest pin each run to its dry-run (Td076 pattern). */
     private function isExactSharedPoolTrim(array $entry): bool
     {
@@ -1568,6 +1631,24 @@ final class PopOperationService
         return ($entry['id'] ?? null) === 'unused-lessons-contract-closeout-5617'
             && ($entry['strategy_class'] ?? null) === \App\Operations\Strategies\UnusedLessonsContractCloseoutStrategy::class
             && ($entry['approval_policy'] ?? null) === 'founder-exact-unused-lessons-closeout'
+            && ($entry['parameter_keys'] ?? null) === ['decision_reference'];
+    }
+
+    /** Same single-super_admin Founder-exact shape (Founder 2026-12-07, lesson 48562 reassigned from 4804 to 4955). */
+    private function isExactLessonReassign48562(array $entry): bool
+    {
+        return ($entry['id'] ?? null) === 'lesson-reassign-48562-20261207'
+            && ($entry['strategy_class'] ?? null) === \App\Operations\Strategies\ExactLessonContractReassignStrategy::class
+            && ($entry['approval_policy'] ?? null) === 'founder-exact-lesson-reassign-48562'
+            && ($entry['parameter_keys'] ?? null) === ['decision_reference'];
+    }
+
+    /** Same single-super_admin Founder-exact shape (Founder 2026-12-07, campus 17 student 2219 package + reassign + combined invoice). */
+    private function isExactPackageReassign2219(array $entry): bool
+    {
+        return ($entry['id'] ?? null) === 'package-reassign-2219-20261207'
+            && ($entry['strategy_class'] ?? null) === \App\Operations\Strategies\ExactPackageReassign2219Strategy::class
+            && ($entry['approval_policy'] ?? null) === 'founder-exact-package-reassign-2219'
             && ($entry['parameter_keys'] ?? null) === ['decision_reference'];
     }
 

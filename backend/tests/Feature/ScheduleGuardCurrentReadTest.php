@@ -101,7 +101,7 @@ class ScheduleGuardCurrentReadTest extends TestCase
         foreach ([$targetTeacher, $targetTeacher + 1] as $teacher) DB::table('UserCampus')->insert(['UserID' => $teacher, 'CampusID' => $campus->id]);
         $date = '2026-12-29';
         $sharedReads = []; DB::listen(function ($e) use (&$sharedReads) {
-            if (str_starts_with($e->sql, 'select') && str_contains($e->sql, 'lock in share mode')) $sharedReads[] = $e;
+            if (str_starts_with($e->sql, 'select') && str_ends_with($e->sql, 'lock in share mode')) $sharedReads[] = $e;
         });
         foreach (['class_session', 'schedule', 'reactivated', 'makeup_substitute', 'new_makeup_graph', 'returned_teacher', 'room_capacity'] as $kind) {
             config(['feature_flags.values.FEATURE_SCHEDULE_OCCURRENCE_V2' => in_array($kind, ['makeup_substitute', 'new_makeup_graph', 'returned_teacher'], true)]);
@@ -163,7 +163,7 @@ class ScheduleGuardCurrentReadTest extends TestCase
             $this->assertSame([], $guard->validateScheduleOccurrence($payload), $kind . ': prove snapshot remains stale');
             $sharedReads = []; $conflicts = $guard->validateScheduleOccurrence($payload, true);
             if ($kind === 'makeup_substitute') {
-                $this->assertCount(4, $sharedReads);
+                $this->assertCount(5, $sharedReads);
                 foreach ($sharedReads as $e) $this->assertStringContainsString('Using index', $reader->select('EXPLAIN '.$e->sql, $e->bindings)[0]->Extra);
             }
             $this->assertSame($roomId ? 'room_capacity' : 'teacher_capacity', $conflicts[0]['type'] ?? null, $kind . ': current read sees conflict');

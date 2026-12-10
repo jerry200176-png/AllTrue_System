@@ -8,13 +8,18 @@ localStorage.setItem('alltrue_session', JSON.stringify({
 }));
 localStorage.setItem('app_branch', '1');
 
-const [{ createApp, h }, styles, { default: SubjectUnitsPage }] = await Promise.all([
+const { initTextSize } = await import('../../../src/composables/useTextSize.js');
+initTextSize();
+
+const [{ createApp, h }, styles, uiStyles, { default: SubjectUnitsPage }] = await Promise.all([
   import('vue'),
   import('../../../src/styles.css'),
+  import('../../../src/ui.css'),
   import('../../../src/pages/SubjectUnitsTimelinePage.vue'),
 ]);
 
 void styles;
+void uiStyles;
 
 createApp({
   name: 'SubjectUnitsPilotMount',

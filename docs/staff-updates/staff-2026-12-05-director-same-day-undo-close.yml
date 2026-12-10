@@ -1,0 +1,16 @@
+updates:
+  - id: staff-2026-12-05-director-same-day-undo-close
+    published_at: "2026-12-05"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 按錯結束課程當天可恢復
+    summary: 按下結束課程的本人，當天可以自己按「恢復課程」，取消的堂次會接回來。
+    items:
+      - category: added
+        text: 按錯結束課程時，當天由按的那個人直接按「恢復課程」就能復原，會留紀錄。
+      - category: improved
+        text: 隔天之後或別人結束的課程，仍請用「回報問題」通知系統管理員恢復。
+    source_refs:
+      - "changelog:2026-12-05:director-same-day-undo-close"

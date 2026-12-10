@@ -1,31 +1,34 @@
 <template>
-  <div>
+  <Tabs v-model="viewMode" class="tw:block">
     <div v-if="calendarLoadError && !calendarLoading" class="calendar-state-error" role="alert">
       <span class="material-symbols-outlined" aria-hidden="true">error</span>
       <span>{{ calendarLoadError }}</span>
-      <button type="button" class="calendar-retry-btn" @click="reloadCalendarData">重試</button>
+      <Button type="button" variant="outline" class="calendar-retry-btn tw:ml-auto" :class="control.row" @click="reloadCalendarData">重試</Button>
     </div>
     <!-- Top Bar -->
     <div class="smart-cal-top" data-guide="calendar-header">
-      <AtPageHeader
-        :title="isTeacher ? '我的課表' : '班級行事曆 / 課表'"
-        description="排課與調課"
-        icon="calendar_month"
-      >
-        <template #meta>
+      <PageHeader :title="isTeacher ? '我的課表' : '班級行事曆 / 課表'">
+        <template #context>
+          <span>排課與調課</span> ·
           <span aria-live="polite">{{ currentCalendarViewLabel }} · {{ headerRangeLabel }} · {{ headerCourseCount }} 堂</span>
         </template>
         <template #actions>
-          <AtButton v-if="!isTeacher" shape="rect" variant="secondary" icon="print" @click="showCalendarPrint = true">列印課表</AtButton>
-          <AtTabs
-            v-model="viewMode"
-            class="view-tabs"
-            variant="segmented"
-            label="課表檢視方式"
-            :tabs="viewTabs"
-          />
+          <Button v-if="!isTeacher" type="button" variant="outline" :class="control.page" @click="showCalendarPrint = true">
+            <Printer aria-hidden="true" />
+            列印課表
+          </Button>
+          <TabsList aria-label="課表檢視方式" class="tw:h-auto">
+            <TabsTrigger
+              v-for="tab in viewTabs"
+              :key="tab.value"
+              :value="tab.value"
+              class="tw:min-h-11 tw:px-3 tw:text-tpl-body"
+            >
+              {{ tab.label }}
+            </TabsTrigger>
+          </TabsList>
         </template>
-      </AtPageHeader>
+      </PageHeader>
       <details v-if="!isTeacher" class="calendar-process-disclosure">
         <summary>
           <span class="material-symbols-outlined" aria-hidden="true">route</span>
@@ -51,28 +54,27 @@
       </p>
       <div v-if="viewMode === 'week'" class="smart-cal-toolbar" data-guide="calendar-toolbar">
         <div class="toolbar-row toolbar-row-primary">
-          <div class="toolbar-group">
-            <div class="month-nav" role="group" aria-label="日期導覽">
-              <button type="button" class="icon-btn" @click="stepDate(-1)" :title="isWeekOverview ? '上一週' : '前一天'" :aria-label="isWeekOverview ? '上一週' : '前一天'">‹</button>
-              <button type="button" class="filter-input" @click="focusCalendarToday" aria-label="回到今天的課表">今天</button>
-              <button type="button" class="icon-btn" @click="stepDate(1)" :title="isWeekOverview ? '下一週' : '後一天'" :aria-label="isWeekOverview ? '下一週' : '後一天'">›</button>
-              <input
-                id="calendar-jump-date"
-                v-model="jumpToDate"
-                type="date"
-                class="filter-input jump-date-input"
-                aria-label="選擇日期"
-                @change="jumpToDateWeek()"
-              />
-            </div>
+          <div class="tw:flex tw:flex-wrap tw:items-center tw:gap-1.5" role="group" aria-label="日期導覽">
+            <Button type="button" variant="outline" :class="control.pageIcon" @click="stepDate(-1)" :aria-label="isWeekOverview ? '上一週' : '前一天'" :title="isWeekOverview ? '上一週' : '前一天'">
+              <ChevronLeft aria-hidden="true" />
+            </Button>
+            <Button type="button" variant="outline" :class="control.row" @click="focusCalendarToday" aria-label="回到今天的課表">今天</Button>
+            <Button type="button" variant="outline" :class="control.pageIcon" @click="stepDate(1)" :aria-label="isWeekOverview ? '下一週' : '後一天'" :title="isWeekOverview ? '下一週' : '後一天'">
+              <ChevronRight aria-hidden="true" />
+            </Button>
+            <input
+              id="calendar-jump-date"
+              v-model="jumpToDate"
+              type="date"
+              class="jump-date-input tw:h-11 tw:max-w-full tw:min-w-0 tw:rounded-md tw:border tw:border-input tw:bg-background tw:px-2 tw:text-tpl-caption tw:text-foreground"
+              aria-label="選擇日期"
+              @change="jumpToDateWeek()"
+            />
           </div>
-          <div v-if="!isTeacher" class="toolbar-group">
-            <div class="view-sub-toggle" role="group" aria-label="日／週檢視">
-              <button type="button" :aria-pressed="!isWeekOverview" :class="{ active: !isWeekOverview }" @click="isWeekOverview = false">日檢視</button>
-              <button type="button" :aria-pressed="isWeekOverview" :class="{ active: isWeekOverview }" @click="isWeekOverview = true">週檢視</button>
-            </div>
+          <div v-if="!isTeacher" class="tw:flex tw:gap-1" role="group" aria-label="日／週檢視">
+            <Button type="button" :aria-pressed="!isWeekOverview" :variant="!isWeekOverview ? 'default' : 'outline'" :class="control.row" @click="isWeekOverview = false">日檢視</Button>
+            <Button type="button" :aria-pressed="isWeekOverview" :variant="isWeekOverview ? 'default' : 'outline'" :class="control.row" @click="isWeekOverview = true">週檢視</Button>
           </div>
-          <div class="toolbar-fill"></div>
         </div>
         <details v-if="!isTeacher" class="calendar-secondary-controls-disclosure">
           <summary class="calendar-secondary-controls-summary">
@@ -101,19 +103,20 @@
             <div class="toolbar-secondary-line toolbar-secondary-line--filters">
               <div class="toolbar-secondary-mid">
                 <div class="toolbar-filters">
-                  <select v-model="roomFilter" class="filter-select toolbar-room-select" title="依教室篩選老師欄" aria-label="依教室篩選">
+                  <select v-model="roomFilter" class="toolbar-room-select tw:h-11 tw:max-w-full tw:rounded-md tw:border tw:border-input tw:bg-background tw:px-3 tw:text-tpl-caption tw:text-foreground" title="依教室篩選老師欄" aria-label="依教室篩選">
                     <option value="">全部教室</option>
                     <option v-for="r in allRoomOptions" :key="r" :value="r">教室 {{ r }}</option>
                   </select>
-                  <input v-model="teacherSearch" type="search" class="filter-input toolbar-search-input" placeholder="搜尋老師…" aria-label="搜尋老師" autocomplete="off" />
-                  <input v-model="studentSearch" type="search" class="filter-input toolbar-search-input" placeholder="搜尋學生…" aria-label="搜尋學生" autocomplete="off" />
-                  <button
+                  <Input v-model="teacherSearch" type="search" class="tw:h-11 tw:basis-36 tw:grow tw:text-tpl-caption" placeholder="搜尋老師…" aria-label="搜尋老師" autocomplete="off" />
+                  <Input v-model="studentSearch" type="search" class="tw:h-11 tw:basis-36 tw:grow tw:text-tpl-caption" placeholder="搜尋學生…" aria-label="搜尋學生" autocomplete="off" />
+                  <Button
                     v-if="featureSubstituteV2 && !isTeacher"
                     type="button"
-                    class="filter-input toolbar-teacher-leave-btn"
+                    variant="outline"
+                    :class="control.row"
                     title="老師請假一次處理當日多堂代課"
                     @click="openTeacherLeaveBatch"
-                  ><span class="material-symbols-outlined btn-icon">event_busy</span>老師請假</button>
+                  >老師請假</Button>
                   <label
                     v-if="!isWeekOverview && !isTeacher"
                     class="filter-toggle toolbar-hide-empty-toggle"
@@ -133,9 +136,9 @@
                 />
               </div>
               <div class="toolbar-secondary-actions">
-                <button type="button" class="btn-secondary btn-icon-text toolbar-action-btn" @click="showRoomManager = !showRoomManager" title="管理教室"><span class="material-symbols-outlined btn-icon">meeting_room</span><span class="btn-text">教室</span></button>
-                <button type="button" class="btn-primary btn-icon-text toolbar-action-btn" data-guide="calendar-quick-add" @click="openQuickAdd"><span class="material-symbols-outlined btn-icon">add_circle</span><span class="btn-text">快速排課</span></button>
-                <button v-if="canHoldTrials" type="button" class="btn-secondary btn-icon-text toolbar-action-btn" data-testid="calendar-trial-hold" @click="openHoldDialog({ hold_date: ymdOfDow(selectedDow) })"><span class="material-symbols-outlined btn-icon">bookmark_add</span><span class="btn-text">試聽暫留</span></button>
+                <Button type="button" variant="outline" :class="control.row" @click="showRoomManager = !showRoomManager" title="管理教室">教室</Button>
+                <Button type="button" :class="control.row" data-guide="calendar-quick-add" @click="openQuickAdd">快速排課</Button>
+                <Button v-if="canHoldTrials" type="button" variant="outline" :class="control.row" data-testid="calendar-trial-hold" @click="openHoldDialog({ hold_date: ymdOfDow(selectedDow) })">試聽暫留</Button>
               </div>
             </div>
           </div>
@@ -174,9 +177,14 @@
     </div>
 
     <!-- ===== VIEW: Teacher Grid (main view) ===== -->
-    <div v-if="viewMode === 'week'" id="calendar-panel-week" class="week-view" role="tabpanel" aria-labelledby="calendar-tab-week" tabindex="0">
+    <TabsContent value="week" class="week-view">
       <!-- 載入中以 overlay 骨架呈現，不推動版面（避免 layout shift） -->
-      <div v-if="calendarLoading" class="calendar-loading-overlay"><AtSkeleton :rows="8" height="28px" /></div>
+      <div v-if="calendarLoading" class="calendar-loading-overlay" role="status" aria-live="polite" aria-busy="true">
+        <span class="tw:sr-only">載入課表中</span>
+        <div class="calendar-loading-rows tw:grid tw:gap-2" aria-hidden="true">
+          <Skeleton v-for="row in 8" :key="row" class="tw:h-7 tw:last:w-3/4 tw:motion-reduce:animate-none" />
+        </div>
+      </div>
 
       <!-- ── Day View (default) ── -->
       <template v-if="!isWeekOverview">
@@ -185,9 +193,9 @@
         <div ref="dayGridScrollEl" class="teacher-grid-wrapper" data-guide="calendar-grid">
           <div v-if="!calendarLoading && visibleTeachers.length === 0" class="teacher-empty">
             <template v-if="hideEmptyTeacherColumns && !isWeekOverview">
-              <div style="font-weight:600;margin-bottom:6px;">今日無已排課老師</div>
-              <div style="color:var(--ds-ink-mute);font-size:13px;margin-bottom:10px;">可關閉「只看有課老師」以顯示全部老師欄並快速排課。</div>
-              <button type="button" class="btn-secondary" @click="hideEmptyTeacherColumns = false">顯示全部老師</button>
+              <strong class="tw:text-tpl-body tw:text-foreground">今日無已排課老師</strong>
+              <p class="tw:my-2 tw:text-tpl-caption tw:text-tpl-secondary">可關閉「只看有課老師」以顯示全部老師欄並快速排課。</p>
+              <Button type="button" variant="outline" :class="control.row" @click="hideEmptyTeacherColumns = false">顯示全部老師</Button>
             </template>
             <template v-else>
               目前無老師資料，請先在「學生管理」中建立課程並指派老師。
@@ -204,6 +212,9 @@
                 :name="teacher.username"
                 :room="teacher.roomLabel"
                 :color="getTeacherColor(teacher.id)"
+                :text-color="getTeacherOnColor(teacher.id)"
+                :editable="isDirectorRole(props.userRole)"
+                @pick="saveTeacherColor(teacher.alias_ids?.length ? teacher.alias_ids : [teacher.id], $event)"
                 :compact="isTeacherGridCompact"
               />
               <div v-for="h in hours" :key="h" class="slot"
@@ -226,29 +237,35 @@
                   :style="{ background: getSlotOccupancy(teacher.id, selectedDow, h).color }"
                   :title="getSlotOccupancy(teacher.id, selectedDow, h).tooltip"
                 >{{ getSlotOccupancy(teacher.id, selectedDow, h).label }}</span>
-                <div
+                <CalendarCoursePreview
                   v-for="(course, cIdx) in getCoursesForTeacherAt(teacher.id, h)"
                   :key="course.id"
-                  :class="['course-block', { 'course-block--focused': focusedCalendarCourseId === Number(course.id), 'course-block--split': getCoursesForTeacherAt(teacher.id, h).length > 1 }]"
-                  :style="getTeacherCourseBlockStyle(course, teacher.id, h, cIdx)"
-                  :draggable="!isTeacher"
-                  role="button"
-                  tabindex="0"
-                  :aria-label="getCourseAriaLabel(course, selectedDateStr)"
-                  @click.stop="onCourseClick(course, selectedDateStr)"
-                  @keydown.enter.stop="onCourseClick(course, selectedDateStr)"
-                  @keydown.space.stop.prevent="onCourseClick(course, selectedDateStr)"
-                  @contextmenu.prevent="!isTeacher && onCourseRightClick(course, selectedDateStr, $event)"
-                  @dragstart.stop="!isTeacher && onCourseDragStart(course, selectedDateStr, $event)"
-                  @dragend="draggingCourse = null; dragOverSlot = null"
+                  :course="course"
+                  :date="selectedDateStr"
+                  :preview-disabled="coursePreviewsBlocked"
                 >
-                  <!-- #740 Step 5：課程卡內容剝離為 presentational 元件（日檢視） -->
-                  <CourseBlockContent
-                    :course="course"
-                    :badges="{ rollCall: rollCallBadge(course, selectedDateStr), evalMissing: evalBadge(course, selectedDateStr), teacherTag: null }"
-                    :layout="{ compact: isTeacherGridCompact, splitSlot: getCoursesForTeacherAt(teacher.id, h).length > 1, splitCount: getCoursesForTeacherAt(teacher.id, h).length, firstBadge: (cIdx === 0 && getSlotOccupancy(teacher.id, selectedDow, h).count > 0) ? (isTeacherGridCompact ? 'compact' : 'full') : null }"
-                  />
-                </div>
+                  <div
+                    :class="['course-block', { 'course-block--focused': focusedCalendarCourseId === Number(course.id), 'course-block--split': getCoursesForTeacherAt(teacher.id, h).length > 1 }]"
+                    :style="getTeacherCourseBlockStyle(course, teacher.id, h, cIdx)"
+                    :draggable="!isTeacher"
+                    role="button"
+                    tabindex="0"
+                    :aria-label="getCourseAriaLabel(course, selectedDateStr, isTeacherGridCompact || getCoursesForTeacherAt(teacher.id, h).length > 1)"
+                    @click.stop="onCourseClick(course, selectedDateStr)"
+                    @keydown.enter.stop.prevent="onCourseClick(course, selectedDateStr)"
+                    @keydown.space.stop.prevent="onCourseClick(course, selectedDateStr)"
+                    @contextmenu.prevent="!isTeacher && onCourseRightClick(course, selectedDateStr, $event)"
+                    @dragstart.stop="!isTeacher && onCourseDragStart(course, selectedDateStr, $event)"
+                    @dragend="draggingCourse = null; dragOverSlot = null"
+                  >
+                    <!-- #740 Step 5：課程卡內容剝離為 presentational 元件（日檢視） -->
+                    <CourseBlockContent
+                      :course="course"
+                      :badges="{ rollCall: rollCallBadge(course, selectedDateStr), evalMissing: evalBadge(course, selectedDateStr), teacherTag: null }"
+                      :layout="{ compact: isTeacherGridCompact, splitSlot: getCoursesForTeacherAt(teacher.id, h).length > 1, splitCount: getCoursesForTeacherAt(teacher.id, h).length, firstBadge: (cIdx === 0 && getSlotOccupancy(teacher.id, selectedDow, h).count > 0) ? (isTeacherGridCompact ? 'compact' : 'full') : null }"
+                    />
+                  </div>
+                </CalendarCoursePreview>
                 <button
                   v-for="(hold, hIdx) in holdsForTeacherAt(teacher.id, h)"
                   :key="'hold-' + hold.id"
@@ -269,9 +286,9 @@
         <div class="week-overview-grid-wrapper" data-guide="calendar-grid">
           <div v-if="!calendarLoading && (visibleTeachers.length === 0 || (isTeacher && filteredCourses.length === 0))" class="teacher-empty week-overview-empty">
             <template v-if="isTeacher">
-              <div style="font-weight: 600; font-size: 15px; margin-bottom: 6px; color: var(--text-color, var(--ds-ink));">本週尚無排課紀錄</div>
-              <div style="color: var(--text-light, var(--ds-ink-mute)); font-size: 13px; margin-bottom: 12px;">若有授課安排需求，請聯繫分校行政或主任。</div>
-              <button type="button" class="btn-secondary" @click="focusCalendarToday">回到今天</button>
+              <strong class="tw:text-tpl-body tw:text-foreground">本週尚無排課紀錄</strong>
+              <p class="tw:my-2 tw:text-tpl-caption tw:text-tpl-secondary">若有授課安排需求，請聯繫分校行政或主任。</p>
+              <Button type="button" variant="outline" :class="control.row" @click="focusCalendarToday">回到今天</Button>
             </template>
             <template v-else>
               目前無符合條件的老師。請調整「教室」或「搜尋老師／學生」關鍵字。
@@ -288,13 +305,13 @@
               <div v-for="h in hours" :key="h" class="time-label">{{ String(h).padStart(2, '0') }}:00</div>
             </div>
             <div v-for="(dayName, idx) in dayNames" :key="idx" class="day-col" :class="{ 'day-col-is-today': isDateToday(idx + 1) }">
-              <div class="day-col-header" :class="{ 'day-col-today': isDateToday(idx + 1), 'day-col-selected': selectedDayIdx === idx }">
+              <div class="day-col-header" :aria-current="isDateToday(idx + 1) ? 'date' : undefined" :class="{ 'day-col-today': isDateToday(idx + 1), 'day-col-selected': selectedDayIdx === idx }">
                 <span class="day-col-name">{{ dayName }}</span>
                 <span class="day-col-date" :class="{ 'day-col-date--today': isDateToday(idx + 1) }">
                   {{ getDisplayDateString(idx + 1) }}
                   <span v-if="isDateToday(idx + 1)" class="day-col-today-pill">今天</span>
                 </span>
-                <span v-if="getWeekTeacherDayCount(idx + 1) > 0" class="day-col-badge">{{ getWeekTeacherDayCount(idx + 1) }}</span>
+                <span v-if="getWeekTeacherDayCount(idx + 1) > 0" class="day-col-badge">{{ getWeekTeacherDayCount(idx + 1) }} 堂</span>
               </div>
               <div v-for="h in hours" :key="h" class="slot"
                 :class="{
@@ -306,29 +323,35 @@
                 @dragleave="dragOverSlot = null"
                 @drop.prevent="!isTeacher && onSlotDrop(idx + 1, h, getDisplayDateFull(idx + 1), weekViewTeacherIds.length === 1 ? weekViewTeacherIds[0] : '')"
               >
-                <div
+                <CalendarCoursePreview
                   v-for="(course, cIdx) in getCoursesForWeekCell(idx + 1, h)"
                   :key="course.id"
-                  :class="['course-block', { 'course-block--focused': focusedCalendarCourseId === Number(course.id), 'course-block--split': getCoursesForWeekCell(idx + 1, h).length > 1 }]"
-                  :style="getWeekCourseBlockStyle(course, idx + 1, h, cIdx)"
-                  :draggable="!isTeacher"
-                  role="button"
-                  tabindex="0"
-                  :aria-label="getCourseAriaLabel(course, getDisplayDateFull(idx + 1))"
-                  @click.stop="onCourseClick(course, getDisplayDateFull(idx + 1))"
-                  @keydown.enter.stop="onCourseClick(course, getDisplayDateFull(idx + 1))"
-                  @keydown.space.stop.prevent="onCourseClick(course, getDisplayDateFull(idx + 1))"
-                  @contextmenu.prevent="!isTeacher && onCourseRightClick(course, getDisplayDateFull(idx + 1), $event)"
-                  @dragstart.stop="!isTeacher && onCourseDragStart(course, getDisplayDateFull(idx + 1), $event)"
-                  @dragend="draggingCourse = null; dragOverSlot = null"
+                  :course="course"
+                  :date="getDisplayDateFull(idx + 1)"
+                  :preview-disabled="coursePreviewsBlocked"
                 >
-                  <!-- #740 Step 5：課程卡內容剝離為 presentational 元件（週檢視，含老師標籤） -->
-                  <CourseBlockContent
-                    :course="course"
-                    :badges="{ rollCall: rollCallBadge(course, getDisplayDateFull(idx + 1)), evalMissing: evalBadge(course, getDisplayDateFull(idx + 1)), teacherTag: !isTeacher && weekViewTeacherIds.length !== 1 ? { name: course.teacher_name, color: getTeacherColor(course.teacher_id) } : null }"
-                    :layout="{ compact: false, splitSlot: getCoursesForWeekCell(idx + 1, h).length > 1, splitCount: getCoursesForWeekCell(idx + 1, h).length, firstBadge: null }"
-                  />
-                </div>
+                  <div
+                    :class="['course-block', { 'course-block--focused': focusedCalendarCourseId === Number(course.id), 'course-block--split': getCoursesForWeekCell(idx + 1, h).length > 1 }]"
+                    :style="getWeekCourseBlockStyle(course, idx + 1, h, cIdx)"
+                    :draggable="!isTeacher"
+                    role="button"
+                    tabindex="0"
+                    :aria-label="getCourseAriaLabel(course, getDisplayDateFull(idx + 1), getCoursesForWeekCell(idx + 1, h).length > 1, !isTeacher && weekViewTeacherIds.length !== 1)"
+                    @click.stop="onCourseClick(course, getDisplayDateFull(idx + 1))"
+                    @keydown.enter.stop.prevent="onCourseClick(course, getDisplayDateFull(idx + 1))"
+                    @keydown.space.stop.prevent="onCourseClick(course, getDisplayDateFull(idx + 1))"
+                    @contextmenu.prevent="!isTeacher && onCourseRightClick(course, getDisplayDateFull(idx + 1), $event)"
+                    @dragstart.stop="!isTeacher && onCourseDragStart(course, getDisplayDateFull(idx + 1), $event)"
+                    @dragend="draggingCourse = null; dragOverSlot = null"
+                  >
+                    <!-- #740 Step 5：課程卡內容剝離為 presentational 元件（週檢視，含老師標籤） -->
+                    <CourseBlockContent
+                      :course="course"
+                      :badges="{ rollCall: rollCallBadge(course, getDisplayDateFull(idx + 1)), evalMissing: evalBadge(course, getDisplayDateFull(idx + 1)), teacherTag: !isTeacher && weekViewTeacherIds.length !== 1 ? { name: course.teacher_name, color: getTeacherColor(course.teacher_id), textColor: getTeacherOnColor(course.teacher_id) } : null }"
+                      :layout="{ compact: false, splitSlot: getCoursesForWeekCell(idx + 1, h).length > 1, splitCount: getCoursesForWeekCell(idx + 1, h).length, firstBadge: null }"
+                    />
+                  </div>
+                </CalendarCoursePreview>
                 <button
                   v-for="(hold, hIdx) in holdsForWeekCell(idx + 1, h)"
                   :key="'hold-' + hold.id"
@@ -344,64 +367,61 @@
           </div>
         </div>
       </template>
-    </div>
+    </TabsContent>
 
     <!-- ===== VIEW: Teacher List (director only) ===== -->
-    <div v-if="viewMode === 'teacher' && !isTeacher" id="calendar-panel-teacher" class="teacher-view" role="tabpanel" aria-labelledby="calendar-tab-teacher" tabindex="0">
+    <TabsContent v-if="!isTeacher" value="teacher" class="teacher-view">
       <div v-if="teacherGroups.length === 0" class="teacher-empty">
         目前無排課資料，請先在「學生管理」中建立課程。
       </div>
-      <div v-for="group in teacherGroups" :key="group.teacher_id" class="teacher-card">
-        <button
-          :id="`teacher-toggle-${group.teacher_id}`"
-          type="button"
-          class="teacher-card-header"
-          :aria-expanded="group.open"
-          :aria-controls="`teacher-courses-${group.teacher_id}`"
-          @click="group.open = !group.open"
-        >
-          <div class="teacher-info">
-            <div class="teacher-avatar" :style="{ background: getTeacherColor(group.teacher_id) }">
-              {{ group.teacher_name.charAt(0) }}
-            </div>
-            <div class="teacher-meta">
-              <h3>{{ group.teacher_name }}</h3>
-              <span class="teacher-count">{{ group.courses.length }} 堂</span>
-            </div>
-          </div>
-          <span class="expand-arrow" aria-hidden="true">{{ group.open ? '▼' : '▶' }}</span>
-        </button>
-        <div v-if="group.open" :id="`teacher-courses-${group.teacher_id}`" class="teacher-courses" role="region" :aria-labelledby="`teacher-toggle-${group.teacher_id}`">
-          <table class="teacher-table">
-            <thead>
+      <SectionCard v-for="group in teacherGroups" :key="group.teacher_id" class="teacher-card tw:mb-4">
+        <h3 class="tw:m-0">
+          <Button
+            :id="`teacher-toggle-${group.teacher_id}`"
+            type="button"
+            variant="ghost"
+            class="teacher-card-header tw:h-auto tw:min-h-14 tw:w-full tw:justify-start tw:rounded-none tw:px-4 tw:py-3 tw:text-left"
+            :aria-expanded="group.open"
+            :aria-controls="`teacher-courses-${group.teacher_id}`"
+            @click="group.open = !group.open"
+          >
+            <ChevronRight aria-hidden="true" :class="{ 'tw:rotate-90': group.open }" />
+            <span aria-hidden="true" class="tw:size-3 tw:shrink-0 tw:rounded-full" :style="{ backgroundColor: getTeacherColor(group.teacher_id) }"></span>
+            <span class="teacher-name tw:min-w-0 tw:whitespace-normal tw:break-words tw:text-tpl-list tw:font-bold">{{ group.teacher_name }}</span>
+            <span class="tw:ml-auto tw:text-tpl-caption tw:text-tpl-secondary">{{ group.courses.length }} 堂</span>
+          </Button>
+        </h3>
+        <div v-if="group.open" :id="`teacher-courses-${group.teacher_id}`" class="teacher-courses tw:border-t tw:border-border" role="region" :aria-labelledby="`teacher-toggle-${group.teacher_id}`">
+          <table :class="[dataTable.table, dataTable.stackTable, 'tw:w-full tw:border-collapse']" :aria-label="`${group.teacher_name}的課程`">
+            <thead :class="dataTable.stackHead">
               <tr>
-                <th>時段</th>
-                <th>學生</th>
-                <th>科目</th>
-                <th>類型</th>
-                <th>時間</th>
+                <th v-for="label in ['學生', '科目', '類型', '星期', '上課時間']" :key="label" scope="col" :class="dataTable.head">{{ label }}</th>
               </tr>
             </thead>
-            <tbody>
-              <tr v-for="c in group.courses" :key="c.id">
-                <td><strong>{{ dayLabel(c.day_of_week) }}</strong></td>
-                <td>{{ c.student_name }}</td>
-                <td>
-                  <div class="course-text">
-                    <span class="subject-tag">{{ getSubjectLabel(c.subject) }}</span>
-                    <span v-if="getWeekLabel(c.weeks)" class="week-tag">{{ getWeekLabel(c.weeks) }}</span>
-                  </div>
+            <tbody :class="dataTable.stackBody">
+              <tr v-for="c in group.courses" :key="c.id" :class="dataTable.stackRow">
+                <td :class="[dataTable.name, dataTable.stackCell, 'tw:max-lg:whitespace-normal tw:break-words']">
+                  <span :class="dataTable.stackLabel">學生</span>{{ c.student_name }}
                 </td>
-                <td>
-                  <span class="status-tag" :class="c.class_type">{{ classTypeLabel(c.class_type) }}</span>
+                <td :class="[dataTable.cell, dataTable.stackCell]">
+                  <span :class="dataTable.stackLabel">科目</span>{{ getSubjectLabel(c.subject) }}
+                  <span v-if="getWeekLabel(c.weeks)" :class="dataTable.sub">{{ getWeekLabel(c.weeks) }}</span>
                 </td>
-                <td>{{ c.start_time }} ~ {{ c.end_time }}</td>
+                <td :class="[dataTable.cell, dataTable.stackCell]">
+                  <span :class="dataTable.stackLabel">類型</span>{{ classTypeLabel(c.class_type) }}
+                </td>
+                <td :class="[dataTable.cell, dataTable.stackCell]">
+                  <span :class="dataTable.stackLabel">星期</span>{{ dayLabel(c.day_of_week) }}
+                </td>
+                <td :class="[dataTable.cell, dataTable.stackCell, dataTable.stackWide, 'tw:tabular-nums']">
+                  <span :class="dataTable.stackLabel">上課時間</span>{{ c.start_time }} ~ {{ c.end_time }}
+                </td>
               </tr>
             </tbody>
           </table>
         </div>
-      </div>
-    </div>
+      </SectionCard>
+    </TabsContent>
 
     <!-- ===== Quick Add / Edit Modal ===== -->
     <UniversalClassScheduler
@@ -409,6 +429,8 @@
       title="快速排課（統一排課介面）"
       submit-label="建立課程"
       :branch-id="props.branchId"
+      :branch-name="props.branchName || currentBranchName"
+      :partner-campuses="partnerCampuses"
       :students="schedulerStudents"
       :teachers="schedulerTeachers"
       :rooms="schedulerRooms"
@@ -447,6 +469,7 @@
       :session="sessionEditSession"
       :options="sessionEditOptions"
       @close="showModal = false"
+      @close-auto-focus="focusLessonFollowup"
       @leave="openLeaveModal"
       @reschedule="openRescheduleModal"
       @substitute="openSubstituteModal"
@@ -463,9 +486,11 @@
       @goto-attendance="goToAttendanceFromSession"
       @all-lessons="openAllLessonsInCourseMgmt"
       @goto-learning="goToLearningFromSession"
+      @retry-evaluations="loadCourseEvalRecords(editingCourseId)"
       @history="showModal = false; historyOpen = true"
     />
     <SessionHistorySheet v-model:open="historyOpen" :session-id="historySessionId" />
+    <ConfirmDialogHost />
 
     <!-- #740 Modals：請假 -->
     <TrialHoldDialog
@@ -489,6 +514,7 @@
       @confirm="confirmCancelHold"
     />
     <CalendarLeaveModal
+      data-calendar-lesson-followup
       :show="showLeaveModal"
       :form="leaveForm"
       :student-name="leaveDisplay.studentName"
@@ -504,6 +530,7 @@
 
     <!-- ===== PRD 9c058f19：代課 V2 Modal + Toast + 批次請假 ===== -->
     <SubstituteTeacherPickerModal
+      data-calendar-lesson-followup
       v-if="featureSubstituteV2"
       ref="substituteV2PickerRef"
       v-model="showSubstituteV2Modal"
@@ -526,6 +553,7 @@
 
     <!-- #740 Modals：舊版代課（feature flag 關閉時） -->
     <CalendarSubstituteLegacyModal
+      data-calendar-lesson-followup
       :show="showSubstituteModal"
       :form="substituteForm"
       :student-name="substituteDisplay.studentName"
@@ -556,6 +584,7 @@
 
     <!-- #740 Modals：調課 -->
     <CalendarRescheduleModal
+      data-calendar-lesson-followup
       :show="showRescheduleModal"
       :form="rescheduleForm"
       :student-name="rescheduleDisplay.studentName"
@@ -591,21 +620,27 @@
       :initial-date="selectedDateStr"
       @close="showCalendarPrint = false"
     />
-  </div>
+  </Tabs>
 </template>
 
 <script setup>
 import { ymdInTaipei } from '@/lib/sessionDates.js';
-import { ref, computed, onMounted, onUnmounted, onActivated, onDeactivated, watch, nextTick } from 'vue';
+import { ref, shallowReactive, computed, onMounted, onUnmounted, onActivated, onDeactivated, watch, nextTick } from 'vue';
 import { isDirectorRole } from '../lib/roleCapabilities.js';
+import { toCalendarEvalRecords } from '../lib/calendarEvalRecords.js';
 import { ConfirmDialog } from '@/components/app-overlay';
+import ConfirmDialogHost from '../components/course-management/ConfirmDialogHost.vue';
+import { askConfirm } from '../composables/useConfirmDialog';
+import { useToast } from '../composables/useToast';
 import TrialHoldDialog from '../components/calendar/TrialHoldDialog.vue';
 import { cancelTrialHold, getTrialHolds } from '../api.js';
 import { holdBlockStyle, holdsInSlot, laneStyle } from '../lib/trialHolds.js';
-import AtButton from '../components/design-system/AtButton.vue';
-import AtSkeleton from '../components/design-system/AtSkeleton.vue';
-import AtPageHeader from '../components/design-system/AtPageHeader.vue';
-import AtTabs from '../components/design-system/AtTabs.vue';
+import { ChevronLeft, ChevronRight, Printer } from 'lucide-vue-next';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { PageHeader, SectionCard, control, dataTable } from '@/components/ui/page';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Skeleton } from '@/components/ui/skeleton';
 import { supabase } from '../supabase';
 import { SUBJECTS, getSubjectLabel as getSubjectText } from '../lib/constants';
 import { fetchSubjectOptions } from '../lib/subjectsApi';
@@ -634,6 +669,7 @@ import TeacherColumnHeader from '../components/calendar/TeacherColumnHeader.vue'
 import DayTabsBar from '../components/calendar/DayTabsBar.vue';
 import WeekTeacherChips from '../components/calendar/WeekTeacherChips.vue';
 import CourseBlockContent from '../components/calendar/CourseBlockContent.vue';
+import CalendarCoursePreview from '../components/calendar/CalendarCoursePreview.vue';
 import CalendarSessionEditModal from '../components/calendar/modals/CalendarSessionEditModal.vue';
 import SessionHistorySheet from '../components/calendar/SessionHistorySheet.vue';
 import CalendarLeaveModal from '../components/calendar/modals/CalendarLeaveModal.vue';
@@ -662,6 +698,7 @@ import {
 // #740 Step 2：純格式化工具
 import {
   classTypeLabel,
+  courseCardTypeLabel,
   dayLabel,
   dayOfWeekFromDate,
   getWeekLabel,
@@ -671,13 +708,14 @@ import {
 } from '../lib/calendarFormat.js';
 import { resolveCalendarDropAction } from '../lib/calendarDropRouting.js';
 // #740 Step 3：教師配色（有狀態 memo）
-import { getTeacherColor } from '../lib/teacherColor.js';
+import { getTeacherCardColors, getTeacherColor, getTeacherOnColor, setTeacherColorChoices } from '../lib/teacherColor.js';
 import { calendarViewLabel, formatCalendarRange, dayViewScrollTop } from '../lib/calendarViewDisplay.js';
 import { useCalendarDataLoad } from '../composables/calendar/useCalendarDataLoad.js';
 import { useCalendarLeaveExtra } from '../composables/calendar/useCalendarLeaveExtra.js';
 import { useCalendarSubstitute } from '../composables/calendar/useCalendarSubstitute.js';
 import { useCalendarReschedule } from '../composables/calendar/useCalendarReschedule.js';
 import { useSessionRecovery } from '../composables/useSessionRecovery.js';
+import { usePartnerCampuses } from '../composables/usePartnerCampuses';
 import { courseIdOf, resolveCalendarFocusCourse } from '../lib/workflowNavigationContext.js';
 import { trackedFetch } from '../lib/loadingBar';
 
@@ -696,9 +734,13 @@ const props = defineProps({
 const emit = defineEmits(['clear-initial-teacher', 'clear-initial-intent', 'clear-initial-context', 'navigate']);
 
 const isTeacher = computed(() => props.userRole === 'teacher');
+const { partnerCampuses, currentBranchName, loadPartnerCampuses } = usePartnerCampuses(
+  () => props.branchId,
+  { enabled: () => isDirectorRole(props.userRole) },
+);
 const viewTabs = computed(() => [
-  { value: 'week', label: '課表', id: 'calendar-tab-week', controls: 'calendar-panel-week' },
-  ...(isTeacher.value ? [] : [{ value: 'teacher', label: '老師清單', id: 'calendar-tab-teacher', controls: 'calendar-panel-teacher' }]),
+  { value: 'week', label: '課表' },
+  ...(isTeacher.value ? [] : [{ value: 'teacher', label: '老師清單' }]),
 ]);
 const currentTeacherId = computed(() => {
   const raw = props.userId;
@@ -718,6 +760,21 @@ const getToken = async () => {
   const { data: { session } } = await supabase.auth.getSession();
   return session?.access_token || null;
 };
+
+// Founder 2026-12-04: teacher colours a director picked. A failed load or save keeps what is on screen.
+const teacherColorRequest = async (path = '', init = {}) => {
+  try {
+    const res = await trackedFetch(`/api/v1/calendar/teacher-colors${path}`, {
+      ...init, headers: { Authorization: `Bearer ${await getToken()}`, Accept: 'application/json', 'Content-Type': 'application/json' },
+    });
+    if (res.ok) setTeacherColorChoices((await res.json()).colors);
+  } catch { /* keep the colours on screen */ }
+};
+// One person can have several accounts merged into one column: the choice is saved for each of them.
+const saveTeacherColor = async (teacherIds, color) => {
+  for (const id of teacherIds) await teacherColorRequest(`/${id}`, { method: 'PUT', body: JSON.stringify({ color }) });
+};
+onMounted(() => teacherColorRequest());
 
 // 檢視月份（可切換到其他月）
 const now = new Date();
@@ -776,9 +833,13 @@ const editingCourseId = ref(null);
 /** 點擊的那一堂的實際日期（僅編輯單堂時有值），用於限定只能做請假/調課/加課 */
 const editingActionDate = ref('');
 const editingException = ref(null); // When editing a rescheduled/extra schedule, holds the exception object
+const deletingException = ref(false);
+const exceptionDeleteError = ref('');
+const calendarToast = useToast();
 const conflictWarning = ref('');
 const courseEvalRecords = ref([]);
-const evalRecordsLoading = ref(false);
+const evalRecordsStatus = ref('idle');
+let latestEvalRecordsRequest = 0;
 
 // Drag-to-reschedule state
 const draggingCourse = ref(null); // { course, originalDate }
@@ -892,6 +953,8 @@ function clearTeacherSelection() {
 
 // Room management
 const roomList = ref([]);
+// #5855: the pickers also offer the rooms of the same site (named with their campus); the room editor keeps roomList.
+const pickerRoomList = ref([]);
 const showRoomManager = ref(false);
 const roomForm = ref({ name: '', capacity: 1 });
 const editingRoomId = ref(null);
@@ -918,7 +981,7 @@ const schedulerTeachers = computed(() => buildCreateTeacherOptions(teachers.valu
 const createTeacherSeedOptions = () => ({ loaded: teachersLoaded.value });
 const schedulerInitialTeacherId = computed(() => resolveCreateTeacherId(modalForm.value.teacher_id, schedulerTeachers.value, createTeacherSeedOptions()));
 const schedulerRooms = computed(() => (
-  (roomList.value || []).map((r) => ({
+  (pickerRoomList.value.length ? pickerRoomList.value : roomList.value || []).map((r) => ({
     id: Number(r?.id ?? 0),
     name: r?.name || `#${r?.id ?? ''}`,
   })).filter((r) => Number.isFinite(r.id) && r.id > 0)
@@ -1110,6 +1173,12 @@ const {
   getSubjectLabel,
 });
 
+const coursePreviewsBlocked = computed(() =>
+  showModal.value || showLeaveModal.value || showExtraModal.value || showRescheduleModal.value
+  || showSubstituteModal.value || showSubstituteV2Modal.value || showTeacherLeaveBatchModal.value
+  || historyOpen.value || Boolean(draggingCourse.value) || contextMenu.value.show,
+);
+
 async function submitReschedule() {
   const workflowStep = 'reschedule';
   if (!calendarWorkflowStarts.has(workflowStep)) startCalendarWorkflow(workflowStep);
@@ -1174,13 +1243,17 @@ const isDateToday = (dayOfWeek) => {
   return full === formatLocalDate(new Date());
 };
 
-const getCourseAriaLabel = (course, dateStr) => {
+const getCourseAriaLabel = (course, dateStr, compact, showTeacher = false) => {
   if (!course) return '課程';
   const name = course.student_name || '學生';
   const sub = getSubjectLabel(course.subject) || course.subject || '課程';
   const time = course.start_time ? `${course.start_time}` : '';
   const date = dateStr ? `${dateStr} ` : '';
-  return `${date}${time} ${name} ${sub}，點擊查看詳細資訊`;
+  const visibleLabels = [
+    showTeacher && course.teacher_name, name, sub, courseCardTypeLabel(course.class_type, compact),
+    rollCallBadge(course, dateStr)?.label, evalBadge(course, dateStr)?.label,
+  ].filter(Boolean);
+  return `${date}${time} ${visibleLabels.join(' ')}，點擊查看詳細資訊`;
 };
 
 const visibleWeekRangeLabel = computed(() => (
@@ -1411,7 +1484,7 @@ const getCourseBlockStyle = (course, dayOfWeek, hour, idx) => {
   if (total <= 1) {
     // Single course: full width
     return {
-      background: getTeacherColor(course.teacher_id),
+      ...getTeacherCardColors(course.teacher_id),
       height: getBlockHeight(course) + 'px',
       left: '2px',
       right: '2px'
@@ -1423,7 +1496,7 @@ const getCourseBlockStyle = (course, dayOfWeek, hour, idx) => {
   const leftPercent = idx * widthPercent;
 
   return {
-    background: getTeacherColor(course.teacher_id),
+    ...getTeacherCardColors(course.teacher_id),
     height: getBlockHeight(course) + 'px',
     left: `calc(${leftPercent}% + ${gap}px)`,
     width: `calc(${widthPercent}% - ${gap * 2}px)`,
@@ -1508,7 +1581,7 @@ const getTeacherCourseBlockStyle = (course, teacherId, hour, idx) => {
   const gap = 2;
   if (total <= 1) {
     return {
-      background: getTeacherColor(course.teacher_id),
+      ...getTeacherCardColors(course.teacher_id),
       height: getBlockHeight(course) + 'px',
       left: '2px',
       right: '2px'
@@ -1516,7 +1589,7 @@ const getTeacherCourseBlockStyle = (course, teacherId, hour, idx) => {
   }
   const widthPercent = 100 / total;
   return {
-    background: getTeacherColor(course.teacher_id),
+    ...getTeacherCardColors(course.teacher_id),
     height: getBlockHeight(course) + 'px',
     left: `calc(${idx * widthPercent}% + ${gap}px)`,
     width: `calc(${widthPercent}% - ${gap * 2}px)`,
@@ -1628,7 +1701,7 @@ const getWeekCourseBlockStyle = (course, dow, hour, idx) => {
   const gap = 2;
   if (total <= 1) {
     return {
-      background: getTeacherColor(course.teacher_id),
+      ...getTeacherCardColors(course.teacher_id),
       height: getBlockHeight(course) + 'px',
       left: '2px',
       right: '2px'
@@ -1636,7 +1709,7 @@ const getWeekCourseBlockStyle = (course, dow, hour, idx) => {
   }
   const widthPercent = 100 / total;
   return {
-    background: getTeacherColor(course.teacher_id),
+    ...getTeacherCardColors(course.teacher_id),
     height: getBlockHeight(course) + 'px',
     left: `calc(${idx * widthPercent}% + ${gap}px)`,
     width: `calc(${widthPercent}% - ${gap * 2}px)`,
@@ -1647,8 +1720,13 @@ const getWeekCourseBlockStyle = (course, dow, hour, idx) => {
 // Combine active profiles with any teachers currently assigned to courses
 const filterTeacherOptions = computed(() => {
   const map = new Map();
-  // Add active teachers first
-  teachers.value.forEach(t => map.set(t.id, t.username));
+  // Add active teachers first. in-app #624: a deactivated (離職) teacher keeps a column only while they
+  // still hold a course or a (substitute) lesson in the loaded week, so those lessons stay handleable.
+  // A 試聽暫留 counts too: the hold button lives in the teacher's column, so without it the hold could not be cancelled.
+  const busyIds = new Set([...courses.value, ...filteredCourses.value, ...trialHolds.value].map(c => Number(c.teacher_id || 0)));
+  teachers.value
+    .filter(t => isAssignableTeacher(t) || busyIds.has(Number(t.id)))
+    .forEach(t => map.set(t.id, t.username));
   // Add any teachers found in courses
   courses.value.forEach(c => {
     if (c.teacher_id && c.teacher_name && c.teacher_name !== '未指派' && !map.has(c.teacher_id)) {
@@ -1931,7 +2009,9 @@ const teacherGroups = computed(() => {
   filteredCourses.value.forEach(c => {
     const tid = c.teacher_id || 'unassigned';
     const tname = c.teacher_name || '未指派';
-    if (!map[tid]) map[tid] = { teacher_id: tid, teacher_name: tname, courses: [], open: true };
+    if (!map[tid]) {
+      map[tid] = shallowReactive({ teacher_id: tid, teacher_name: tname, courses: [], open: true });
+    }
     map[tid].courses.push(c);
   });
   // Sort courses within each group by day then time
@@ -1956,6 +2036,17 @@ const loadRooms = async () => {
     if (res.ok) {
       const json = await res.json();
       roomList.value = Array.isArray(json) ? json : (json?.data || []);
+    }
+    // #5874: never keep the previous campus's shared rooms; until (or unless) the new list arrives the picker uses roomList.
+    pickerRoomList.value = [];
+    if (props.branchId) {
+      const shared = await trackedFetch(`${baseUrl}/v1/rooms?${roomParams}&shared=1`, {
+        headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' }
+      });
+      if (shared.ok) {
+        const json = await shared.json();
+        pickerRoomList.value = Array.isArray(json) ? json : [];
+      }
     }
   } catch (e) {
     // Keep UI usable even if room options fail to load.
@@ -2173,7 +2264,7 @@ const currentSessionChargeDisplay = computed(() => {
 });
 
 // in-app #382: a manual course starts with no lesson, so the calendar can't show it; schedule the first one there.
-const TEACHER_MANUAL_HANDOFF_MESSAGE = '手動排課的第一堂需由主任在「課程查找」按「新增下一堂」排入，排好後就會出現在行事曆。';
+const TEACHER_MANUAL_HANDOFF_MESSAGE = '手動排課的第一堂需由主任在「課程查找」按「排課」排入，排好後就會出現在行事曆。';
 const openManualSessionInCourseMgmt = (studentId, courseId) => emit('navigate', buildManualSessionNav(studentId, courseId));
 // in-app #342: the calendar shows a week; the contract's full lesson list lives in course management (排課與堂次).
 function openAllLessonsInCourseMgmt() {
@@ -2290,6 +2381,7 @@ const onCourseClick = (course, fullDateStr) => {
   editingCourseId.value = baseId;
   editingActionDate.value = fullDateStr || '';
   editingException.value = course.is_exception ? course : null;
+  exceptionDeleteError.value = '';
   const clickedSession = findSessionRowForCell(course, fullDateStr);
   historySessionId.value = clickedSession?.id ?? null;
   resetSessionRecovery();
@@ -2326,26 +2418,36 @@ const onCourseClick = (course, fullDateStr) => {
   syncRatePer2hFromModel();
   showModal.value = true;
   void loadSessionRecovery(clickedSession?.id);
-  // Load evaluation records for this course
-  loadCourseEvalRecords(baseId);
+  void loadCourseEvalRecords(baseId);
 };
 
 const loadCourseEvalRecords = async (courseId) => {
+  const request = ++latestEvalRecordsRequest;
   courseEvalRecords.value = [];
-  evalRecordsLoading.value = true;
+  evalRecordsStatus.value = 'loading';
+  let records = [];
+  let status = 'error';
   try {
     const token = await getToken();
-    const resp = await trackedFetch(`/api/v1/learning-records?student_class_id=${courseId}&limit=100`, {
+    // The server cuts at today (end_date) and pages by per_page; `limit` was never read.
+    const resp = await trackedFetch(`/api/v1/learning-records?student_class_id=${courseId}&end_date=${ymdInTaipei()}&per_page=100`, {
       headers: token ? { Authorization: `Bearer ${token}` } : {}
     });
-    const json = await resp.json();
-    const items = (json.data || json || []).filter(r => r.session_date && r.session_date <= ymdInTaipei());
-    courseEvalRecords.value = items;
-  } catch (e) {
-    courseEvalRecords.value = [];
-  } finally {
-    evalRecordsLoading.value = false;
+    if (resp.status === 401 || resp.status === 403) {
+      status = 'unavailable';
+    } else if (resp.ok) {
+      const json = await resp.json();
+      const rows = json?.data ?? json;
+      if (!Array.isArray(rows)) throw new Error('Invalid course evaluation response');
+      records = toCalendarEvalRecords(rows);
+      status = 'ready';
+    }
+  } catch {
+    // A network or parse failure keeps the retryable error state.
   }
+  if (request !== latestEvalRecordsRequest) return;
+  courseEvalRecords.value = records;
+  evalRecordsStatus.value = status;
 };
 
 const submitModal = async () => {
@@ -2431,33 +2533,63 @@ const submitModal = async () => {
 
 const deleteException = async () => {
   const exc = editingException.value;
-  if (!exc) return;
-  const label = exc.subject ? `${exc.student_name} ${getSubjectLabel(exc.subject)}` : '';
-  if (!confirm(`確定刪除此調課/加課？${label}`)) return;
-
+  if (!exc || deletingException.value) return;
+  exceptionDeleteError.value = '';
   const originalId = exc.original_id;
-  if (originalId) {
-    await supabase.from('schedules').delete().eq('id', originalId);
+  if (!originalId || exc.class_session_id) {
+    exceptionDeleteError.value = '找不到這筆調課紀錄，請重新整理課表後再試。';
+    return;
   }
-  const origSchedId = exc.original_schedule_id;
-  if (origSchedId) {
-    await supabase.from('schedules').delete().eq('id', origSchedId);
-  } else {
-    const paired = exceptions.value.find(ex =>
-      ex.status === 'rescheduled' &&
-      String(ex.student_course_id) === String(exc.student_course_id) &&
-      ex.id !== originalId &&
-      (!origSchedId || ex.id !== origSchedId)
-    );
-    if (paired) {
-      await supabase.from('schedules').delete().eq('id', paired.id);
+  const label = exc.subject ? `${exc.student_name} ${getSubjectLabel(exc.subject)}` : '';
+  const accepted = await askConfirm({ title: '刪除這筆調課？', message: label, confirmLabel: '刪除調課', danger: true });
+  if (!accepted || !showModal.value || editingException.value !== exc || deletingException.value) return;
+
+  let pairedId = exc.original_schedule_id;
+  if (!pairedId && exc.student_course_id) {
+    const stored = exceptions.value.find(row => String(row.id) === String(originalId));
+    const originalDate = stored?.original_schedule_date?.slice(0, 10);
+    const originalStart = stored?.original_start_time?.slice(0, 5);
+    if (originalDate && originalStart) {
+      const matches = exceptions.value.filter(row =>
+        row.status === 'rescheduled' &&
+        String(row.student_course_id) === String(exc.student_course_id) &&
+        row.schedule_date?.slice(0, 10) === originalDate &&
+        row.start_time?.slice(0, 5) === originalStart
+      );
+      if (matches.length === 1) pairedId = matches[0].id;
     }
   }
+  const ids = new Set([originalId, pairedId].filter(Boolean).map(String));
+  let destinationDeleted = false;
+  let deleteError = '';
+  deletingException.value = true;
+  try {
+    for (const id of ids) {
+      const { error } = await supabase.from('schedules').delete().eq('id', id);
+      if (error) throw new Error(error.message || '刪除失敗，請稍後再試。');
+      destinationDeleted = true;
+    }
+  } catch (error) {
+    deleteError = error?.message || '無法確認刪除結果，請重新整理課表後再試。';
+  } finally {
+    deletingException.value = false;
+  }
 
-  editingException.value = null;
-  showModal.value = false;
+  if (!destinationDeleted) {
+    if (showModal.value && editingException.value === exc) exceptionDeleteError.value = deleteError;
+    else calendarToast.error(deleteError);
+    return;
+  }
+  if (editingException.value === exc) {
+    editingException.value = null;
+    showModal.value = false;
+  }
   await loadCourses();
-  alert('已刪除此調課');
+  if (deleteError || !pairedId) {
+    calendarToast.warning(`調課已刪除，原排課紀錄未能確認。${deleteError || '請核對原時段。'}`);
+  } else {
+    calendarToast.success('已刪除此調課');
+  }
 };
 
 // ===== Cancel makeup class (取消補課) =====
@@ -2532,6 +2664,8 @@ const sessionEditSession = computed(() => {
 
   return {
     actionDate: editingActionDate.value,
+    studentName: c?.student_name || '',
+    subjectLabel: getSubjectLabel(modalForm.value.subject),
     dayName: dayNames[(modalForm.value.day_of_week || 1) - 1] || '',
     endTime: computedMainEndTime.value,
     chargeDisplay: currentSessionChargeDisplay.value,
@@ -2546,8 +2680,11 @@ const sessionEditSession = computed(() => {
     moveContract: moveContract.value,
     editingException: !!editingException.value,
     editingExceptionIsExtra: editingExceptionIsExtra.value,
+    canDeleteException: !!editingException.value?.original_id && !editingException.value.class_session_id,
+    deletingException: deletingException.value,
+    exceptionDeleteError: exceptionDeleteError.value,
     evalRecords: courseEvalRecords.value,
-    evalLoading: evalRecordsLoading.value,
+    evalStatus: evalRecordsStatus.value,
     roomName,
     branchName,
     rollCallStatus: currentRollCall.value,
@@ -2761,7 +2898,7 @@ const getStudentName = (sid) => {
 
 const reloadCalendarData = () => reloadCalendarDataCore(loadRooms, loadSubjects);
 
-watch(() => props.branchId, () => { reloadCalendarData(); });
+watch(() => props.branchId, () => { reloadCalendarData(); void loadPartnerCampuses(); });
 
 watch(
   [displayYear, displayMonth, displayWeek, weekOffset],
@@ -2855,6 +2992,15 @@ watch(isTeacher, (val) => {
     isWeekOverview.value = true;
   }
 });
+// A legacy follow-up dialog has no Reka trigger. Hand focus to its title when the sheet finishes closing.
+function focusLessonFollowup(event) {
+  const title = document.querySelector('[data-calendar-lesson-followup] h3, [data-calendar-lesson-followup] [data-slot="dialog-title"]');
+  if (!title) return;
+  event.preventDefault();
+  title.tabIndex = -1;
+  title.style.outline = 'none'; // a heading is not a control; the focus move is for screen readers
+  title.focus({ preventScroll: true });
+}
 const onDocClick = (e) => {
   if (e.button === 0) contextMenu.value.show = false;
 };
@@ -2876,6 +3022,7 @@ function removeContextMenuListeners() {
 }
 onMounted(() => {
   reloadCalendarData();
+  void loadPartnerCampuses();
   // 僅在左鍵點擊時關閉右鍵選單，避免右鍵觸發的後續事件誤關選單
   addContextMenuListeners();
 });
@@ -2884,7 +3031,7 @@ onMounted(() => {
 let calendarActivatedOnce = false;
 onActivated(() => {
   addContextMenuListeners();
-  if (calendarActivatedOnce) { void loadCourses({ quiet: true }); void loadCalendarStudents(); }
+  if (calendarActivatedOnce) { void loadCourses({ quiet: true }); void loadCalendarStudents(); void loadPartnerCampuses(); }
   calendarActivatedOnce = true;
 });
 onDeactivated(() => {
@@ -2905,16 +3052,12 @@ onUnmounted(removeContextMenuListeners);
   background: color-mix(in srgb, var(--ds-canvas) 85%, transparent);
   pointer-events: none;
 }
-.calendar-loading-bar {
-  text-align: center;
-  padding: 8px 16px;
-  background: var(--ds-primary-wash, var(--ds-primary-wash));
-  color: var(--ds-primary-text);
-  font-size: 0.85rem;
-  font-weight: 500;
-  border-radius: 8px;
-  margin-bottom: 8px;
-  animation: pulse 1.5s ease-in-out infinite;
+.calendar-loading-rows {
+  animation: calendar-loading-reveal 0s 300ms backwards;
+}
+@keyframes calendar-loading-reveal {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 .calendar-state-error {
   display: flex;
@@ -2928,18 +3071,6 @@ onUnmounted(removeContextMenuListeners);
   color: var(--ds-danger, var(--ds-ink));
   font-size: 13px;
 }
-.calendar-retry-btn {
-  margin-left: auto;
-  min-height: 32px;
-  padding: 5px 10px;
-  border: 1px solid currentColor;
-  border-radius: var(--ds-radius-sm);
-  background: transparent;
-  color: inherit;
-  font-weight: 700;
-  cursor: pointer;
-}
-@keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.6} }
 .smart-cal-top,
 .week-view,
 .teacher-view {
@@ -3125,6 +3256,7 @@ onUnmounted(removeContextMenuListeners);
 .calendar-secondary-controls-disclosure[open] .calendar-secondary-controls-summary__icon {
   transform: rotate(180deg);
 }
+.smart-cal-toolbar .jump-date-input { width: auto; }
 .toolbar-row-primary {
   display: flex;
   flex-wrap: wrap;
@@ -3183,16 +3315,6 @@ onUnmounted(removeContextMenuListeners);
   flex-shrink: 0;
   justify-self: end;
 }
-.toolbar-action-btn.btn-primary {
-  padding: 8px 14px;
-  border-radius: 9px;
-  font-size: 13px;
-}
-.toolbar-action-btn.btn-secondary {
-  padding: 8px 12px;
-  border-radius: 9px;
-  font-size: 13px;
-}
 /* var(--ds-warning) Step 4c：.week-teacher-chip* 已隨 markup 搬移至 components/calendar/WeekTeacherChips.vue */
 /* var(--ds-warning) Step 5：.cb-teacher-tag 已搬移至 components/calendar/CourseBlockContent.vue */
 .week-overview-body {
@@ -3226,24 +3348,6 @@ onUnmounted(removeContextMenuListeners);
 }
 .week-overview-empty {
   padding: 28px 20px !important;
-}
-.toolbar-group {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-.toolbar-label {
-  font-size: 14px;
-  font-weight: 600;
-  line-height: 1.4;
-  color: var(--text-light, var(--ds-ink-mute));
-  min-width: 2.2em;
-  text-align: right;
-}
-.month-nav {
-  display: flex;
-  align-items: center;
-  gap: 6px;
 }
 .icon-btn {
   width: 34px;
@@ -3287,7 +3391,6 @@ onUnmounted(removeContextMenuListeners);
   color: var(--text-color);
   cursor: pointer;
 }
-.toolbar-fill { flex: 1; min-width: 12px; }
 .week-stat {
   font-size: 14px;
   line-height: 1.4;
@@ -3307,27 +3410,6 @@ onUnmounted(removeContextMenuListeners);
   font-variation-settings: 'FILL' 1, 'wght' 500, 'GRAD' 0, 'opsz' 20;
 }
 .btn-icon-text .btn-text { font-weight: 600; }
-.toolbar-teacher-leave-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  background: var(--ds-primary-wash, var(--ds-warning-wash));
-  border: 1px solid color-mix(in srgb, var(--ds-primary-deep, var(--ds-primary)) 30%, var(--ds-canvas));
-  color: var(--ds-primary-text);
-  cursor: pointer;
-}
-.toolbar-teacher-leave-btn:hover {
-  background: color-mix(in srgb, var(--ds-primary-wash, var(--ds-warning-wash)) 70%, var(--ds-canvas));
-}
-.teacher-filter .filter-select {
-  padding: 8px 12px;
-  border: 1px solid var(--border-color, var(--ds-canvas-soft));
-  border-radius: 8px;
-  font-size: 14px;
-  line-height: 1.4;
-  background: var(--ds-canvas);
-  min-width: 120px;
-}
 .btn-primary {
   padding: 10px 20px;
   border: none;
@@ -3364,9 +3446,9 @@ onUnmounted(removeContextMenuListeners);
   display: grid;
   min-width: 0;
 }
-.teacher-grid.teacher-grid-compact .col-header-blank {
-  height: 56px;
-}
+.teacher-grid { --teacher-header-height: 64px; }
+.teacher-grid-compact { --teacher-header-height: 56px; }
+.teacher-grid .col-header-blank { height: var(--teacher-header-height); }
 /* var(--ds-warning) Step 4a：teacher-col-header/-avatar/-name/-room 的 compact 變體已移至 TeacherColumnHeader.vue（改 prop 驅動） */
 .teacher-grid.teacher-grid-compact .course-block {
   padding: 4px 3px;
@@ -3471,6 +3553,7 @@ onUnmounted(removeContextMenuListeners);
 }
 .trial-hold-block:focus-visible { outline: 2px solid var(--ds-primary); outline-offset: 1px; }
 .course-block {
+  container: course-card / size;
   position: absolute;
   left: 3px;
   right: 3px;
@@ -3483,7 +3566,7 @@ onUnmounted(removeContextMenuListeners);
   cursor: pointer;
   overflow: hidden;
   z-index: 2;
-  box-shadow: 0 1px 4px rgba(0,0,0,0.15);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
   transition: transform 0.12s, box-shadow 0.12s;
   display: flex;
   flex-direction: column;
@@ -3522,12 +3605,12 @@ onUnmounted(removeContextMenuListeners);
   border-radius: 4px;
   pointer-events: none;
 }
-.rc-done  { background: rgba(34,197,94,.85); color: var(--ds-canvas); }
-.rc-missed { background: rgba(245,158,11,.9); color: var(--ds-canvas); }
-.rc-leave { background: rgba(148,163,184,.75); color: var(--ds-canvas); }
-.rc-cancelled { background: rgba(100,116,139,.6); color: var(--ds-canvas); font-size: 8px; }
+.rc-done  { background: var(--ds-success-wash); color: var(--ds-success-text); }
+.rc-missed { background: var(--ds-warning-wash); color: var(--ds-warning-text); }
+.rc-leave { background: var(--ds-surface-2); color: var(--ds-ink); }
+.rc-cancelled { background: var(--ds-surface-2); color: var(--ds-ink); font-size: 8px; }
 .rc-upcoming { background: var(--ds-canvas); color: var(--ds-ink-mute); box-shadow: inset 0 0 0 1px var(--ds-ink-mute); }
-.rc-eval-missing { background: rgba(239,68,68,.85); color: var(--ds-canvas); }
+.rc-eval-missing { background: var(--ds-danger-wash); color: var(--ds-danger-text); }
 .rc-tag-second { top: auto; bottom: 2px; }
 .rc-legend {
   display: inline-flex;
@@ -3548,41 +3631,6 @@ onUnmounted(removeContextMenuListeners);
   min-width: 0;
   width: 100%;
 }
-.toolbar-filters .toolbar-room-select,
-.toolbar-filters .filter-select.toolbar-room-select {
-  padding: 8px 10px;
-  border: 1px solid var(--border-color, var(--ds-canvas-soft));
-  border-radius: 8px;
-  font-size: 14px;
-  line-height: 1.4;
-  background: var(--ds-canvas);
-  color: var(--text-color);
-  flex: 0 1 148px;
-  min-width: 88px;
-  max-width: 100%;
-  height: 38px;
-  cursor: pointer;
-}
-.toolbar-filters .filter-input.toolbar-search-input {
-  flex: 1 1 96px;
-  min-width: 0;
-  max-width: 100%;
-  height: 38px;
-}
-.filter-input {
-  padding: 8px 12px;
-  border: 1px solid var(--border-color, var(--ds-canvas-soft));
-  border-radius: 8px;
-  font-size: 14px;
-  line-height: 1.4;
-  background: var(--ds-canvas);
-  min-width: 120px;
-  outline: none;
-  transition: border-color 0.2s;
-}
-.filter-input:focus { border-color: var(--primary, var(--ds-ink-mute)); }
-.filter-input::placeholder { color: var(--text-light, var(--ds-ink-mute)); }
-
 /* PRD-G (2026-04-18 晚)：只看有課老師 toggle 排版修正。
    舊版 overflow-wrap:anywhere + flex-shrink:0 會讓 min-content=1 字元寬，
    造成中文字元於寬螢幕也被逐字折行變成直書（「只 顯 示 今 日 有 課 老 師」），整體很醜。
@@ -3641,104 +3689,6 @@ onUnmounted(removeContextMenuListeners);
   border: 1px dashed var(--border-color, var(--ds-canvas-soft));
   border-radius: 14px;
 }
-.teacher-card {
-  margin-bottom: 16px;
-  background: var(--ds-canvas);
-  border: 1px solid var(--border-color, var(--ds-canvas-soft));
-  border-radius: 14px;
-  box-shadow: 0 1px 3px rgba(0,0,0,0.06);
-  overflow: hidden;
-}
-.teacher-card-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  width: 100%;
-  padding: 16px 20px;
-  border: 0;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-  transition: background 0.15s;
-}
-.teacher-card-header:hover { background: var(--bg-muted, var(--ds-canvas-soft)); }
-.teacher-card-header:focus-visible { outline: 3px solid var(--ds-info-wash); outline-offset: -3px; }
-.teacher-info { display: flex; align-items: center; gap: 14px; }
-.teacher-avatar {
-  width: 44px;
-  height: 44px;
-  border-radius: 12px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--ds-canvas);
-  font-weight: 700;
-  font-size: 18px;
-  flex-shrink: 0;
-}
-.teacher-meta h3 {
-  font-size: 16px;
-  font-weight: 700;
-  line-height: 1.3;
-  margin: 0 0 4px 0;
-  color: var(--text-color);
-}
-.teacher-count {
-  font-size: 13px;
-  line-height: 1.4;
-  color: var(--text-light, var(--ds-ink-mute));
-}
-.expand-arrow { color: var(--text-light, var(--ds-ink-mute)); font-size: 12px; line-height: 1; }
-.teacher-courses {
-  margin: 0;
-  padding: 16px 20px 20px;
-  border-top: 1px solid var(--border-color, var(--ds-canvas-soft));
-}
-.teacher-table {
-  width: 100%;
-  font-size: 14px;
-  line-height: 1.45;
-  border-collapse: collapse;
-}
-.teacher-table th {
-  text-align: left;
-  padding: 10px 14px;
-  font-weight: 600;
-  font-size: 12px;
-  line-height: 1.4;
-  color: var(--text-light, var(--ds-ink-mute));
-  letter-spacing: 0.03em;
-  border-bottom: 1px solid var(--border-color, var(--ds-canvas-soft));
-  vertical-align: middle;
-}
-.teacher-table td {
-  padding: 12px 14px;
-  line-height: 1.45;
-  vertical-align: middle;
-  border-bottom: 1px solid var(--border-color, var(--ds-canvas-soft));
-}
-.teacher-table tr:last-child td { border-bottom: none; }
-.status-tag.one_on_one { background: var(--ds-warning-wash); color: var(--ds-danger); padding: 2px 8px; border-radius: 6px; font-size: 12px; }
-.status-tag.one_on_two { background: var(--ds-warning-wash); color: var(--ds-warning); padding: 2px 8px; border-radius: 6px; font-size: 12px; }
-.status-tag.one_on_three { background: var(--ds-danger-wash); color: var(--ds-danger); padding: 2px 8px; border-radius: 6px; font-size: 12px; }
-.status-tag.tutoring { background: var(--ds-success-wash); color: var(--ds-success); padding: 2px 8px; border-radius: 6px; font-size: 12px; }
-.status-tag.trial { background: var(--ds-canvas-soft); color: var(--ds-ink-mute); padding: 2px 8px; border-radius: 6px; font-size: 12px; }
-
-/* var(--ds-warning) Modals：session-info / schedule-actions / eval-summary / conflict / cal-day-chip
-   已搬移至 components/calendar/modals/*.vue */
-.course-text { display: inline-flex; align-items: center; gap: 6px; }
-.subject-tag { font-weight: 600; }
-.week-tag {
-  font-size: 10px;
-  background: var(--bg-muted, var(--ds-canvas-soft));
-  color: var(--text-light, var(--ds-ink-mute));
-  padding: 2px 6px;
-  border-radius: 4px;
-  white-space: nowrap;
-}
-
 /* Drag-to-reschedule */
 .slot.drag-over {
   background: var(--ds-canvas-soft) !important;
@@ -3788,17 +3738,13 @@ onUnmounted(removeContextMenuListeners);
 @media (max-width: 900px) {
   .week-overview-grid { min-width: 540px; }
   .day-col { min-width: 66px; }
-  .day-col-header { height: 52px; padding: 4px; }
-  .week-overview-grid .col-header-blank { height: 52px; }
   .day-col-name { font-size: 12px; }
   .day-col-date { font-size: 10px; }
   .day-col-badge { min-width: 14px; height: 14px; font-size: 8px; top: 3px; right: 3px; }
   /* 平板下固定欄寬避免壓縮，讓 wrapper 水平捲動 */
   .teacher-grid { min-width: max-content; }
-  .col-header-blank { height: 56px; }
+  .teacher-grid { --teacher-header-height: 56px; }
   .course-block { font-size: 10px; padding: 4px 4px; border-radius: 6px; }
-  .teacher-courses { overflow-x: auto; -webkit-overflow-scrolling: touch; }
-  .teacher-table { min-width: 500px; }
   .time-col { min-width: 40px; width: 40px; }
   .time-label { font-size: 10px; padding: 4px 2px 0 0; }
 }
@@ -3834,12 +3780,11 @@ onUnmounted(removeContextMenuListeners);
     gap: 10px;
   }
   .smart-cal-header-actions { justify-content: space-between; }
-  .view-tabs :deep(.at-tab) { padding: 0 12px; font-size: 12px; }
   .teacher-col { min-width: 80px; }
   .week-view { overflow-x: auto; }
   .teacher-grid-wrapper { overflow-x: auto; }
   .teacher-grid { min-width: max-content; }
-  .col-header-blank { height: 56px; }
+  .teacher-grid { --teacher-header-height: 56px; }
   .time-col { min-width: 40px; width: 40px; }
   .time-label { font-size: 10px; padding: 4px 2px 0 0; }
   .course-block {
@@ -3847,7 +3792,6 @@ onUnmounted(removeContextMenuListeners);
     padding: 3px 4px;
     border-radius: 6px;
   }
-  .teacher-card { padding: 12px; }
 }
 
 /* ── Phone ── */
@@ -3862,52 +3806,19 @@ onUnmounted(removeContextMenuListeners);
   .smart-cal-context { font-size: 12px; }
   .smart-cal-header-actions { gap: 8px; }
   .calendar-today-btn { min-height: 40px; }
-  .view-tabs { justify-content: center; flex: 1; }
-  .view-tabs :deep(.at-tab) { padding: 0 10px; font-size: 11px; min-height: 36px; }
   .toolbar-filters {
     width: 100%;
-  }
-  .filter-select, .filter-input {
-    flex: 1;
-    min-width: 0;
-    font-size: 13px;
   }
   .teacher-col { min-width: 0; }
   .time-col { min-width: 36px; width: 36px; }
   .time-label { font-size: 9px; padding: 2px 1px 0 0; }
-  .col-header-blank { height: 48px; }
+  .teacher-grid { --teacher-header-height: 52px; }
   .course-block { font-size: 9px; padding: 2px 3px; border-radius: 4px; min-height: 44px; }
-  .teacher-card { padding: 10px; }
-  .teacher-card h3 { font-size: 14px; }
 }
 
 @media (max-width: 480px) {
   .smart-cal-title { font-size: 1.1rem; }
   .slot { min-height: 40px; }
-}
-
-/* ----- Day/Week Sub-Toggle ----- */
-.view-sub-toggle {
-  display: inline-flex;
-  border: 1px solid var(--border-color, var(--ds-canvas-soft));
-  border-radius: 8px;
-  overflow: hidden;
-  background: var(--bg-muted, var(--ds-canvas-soft));
-}
-.view-sub-toggle button {
-  padding: 6px 14px;
-  border: none;
-  background: transparent;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text-light, var(--ds-ink-mute));
-  cursor: pointer;
-  transition: background 0.2s, color 0.2s;
-}
-.view-sub-toggle button:hover { background: var(--ds-canvas-soft); }
-.view-sub-toggle button.active {
-  background: var(--primary, var(--ds-ink-mute));
-  color: var(--ds-canvas);
 }
 
 .btn-secondary {
@@ -3998,6 +3909,7 @@ onUnmounted(removeContextMenuListeners);
 
 /* ----- Week Overview Grid ----- */
 .week-overview-grid-wrapper {
+  container: calendar-week / inline-size;
   max-height: min(76vh, 820px);
   overflow: auto;
   -webkit-overflow-scrolling: touch;
@@ -4045,12 +3957,15 @@ onUnmounted(removeContextMenuListeners);
   font-weight: 600;
 }
 .day-col-name {
-  font-size: 13px;
+  line-height: 1.15;
+  font-size: var(--tpl-text-body);
   font-weight: 700;
   color: var(--text-color, var(--ds-ink));
 }
 .day-col-date {
-  font-size: 11px;
+  line-height: 1.15;
+  white-space: nowrap;
+  font-size: var(--tpl-text-caption);
   color: var(--text-light, var(--ds-ink-mute));
   display: flex;
   align-items: center;
@@ -4062,26 +3977,21 @@ onUnmounted(removeContextMenuListeners);
   font-weight: 700;
   padding: 1px 5px;
   border-radius: 999px;
-  background: var(--ds-primary);
-  color: var(--ds-canvas);
+  background: var(--ds-primary-soft);
+  color: var(--ds-on-brand);
   line-height: 1.2;
 }
 .day-col-badge {
   position: absolute;
-  top: 4px;
-  right: 6px;
-  min-width: 18px;
-  height: 18px;
-  border-radius: 9px;
-  background: var(--primary, var(--ds-ink-mute));
-  color: var(--ds-canvas);
-  font-size: 10px;
+  top: 3px;
+  right: 4px;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--ds-surface-2);
+  color: var(--ds-ink);
+  font-size: calc(var(--tpl-text-caption) - 2px);
+  line-height: 1.15;
   font-weight: 700;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0 4px;
-  line-height: 1;
 }
 
 /* ----- Room Full Slot Indicator ----- */
@@ -4115,7 +4025,7 @@ onUnmounted(removeContextMenuListeners);
   line-height: 1;
   padding: 1px 3px;
   border-radius: 4px;
-  color: var(--ds-canvas);
+  color: #000;
   border: 1.5px solid rgba(255, 255, 255, 0.9);
   min-width: 18px;
   text-align: center;
@@ -4194,20 +4104,14 @@ onUnmounted(removeContextMenuListeners);
 @media (max-width: 768px) {
   .week-overview-grid { min-width: 460px; }
   .day-col { min-width: 56px; }
-  .day-col-header { height: 48px; padding: 3px; }
-  .week-overview-grid .col-header-blank { height: 48px; }
-  .day-col-name { font-size: 12px; font-weight: 700; }
-  .day-col-date { font-size: 10px; }
-  .view-sub-toggle button { padding: 5px 10px; font-size: 12px; }
 }
 @media (max-width: 640px) {
   .course-block { min-height: 44px; }
 }
-/* in-app #600: on a phone the lesson count sat on top of the weekday name and the 今天 pill wrapped over the date.
-   The count gets its own row; today is already marked by the column colour. */
-@media (max-width: 768px) {
-  .day-col-header { height: 60px; gap: 1px; }
-  .week-overview-grid .col-header-blank { height: 60px; }
+/* Keep a separate count row whenever the calendar is narrow, including beside the desktop sidebar. */
+@container calendar-week (max-width: 1024px) {
+  .day-col-header { height: 72px; gap: 2px; padding: 3px; }
+  .week-overview-grid .col-header-blank { height: 72px; }
   .day-col-badge { position: static; }
   .day-col-today-pill { display: none; }
 }

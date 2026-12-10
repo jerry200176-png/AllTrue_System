@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-06-feedback-admin-tabs-portrait
+    published_at: "2026-12-06"
+    audiences:
+      - super_admin
+    importance: digest
+    title: 處理中心分頁更容易辨認
+    summary: 底線標示目前分頁，兩個入口在手機直向仍可同列點選。
+    items:
+      - category: improved
+        text: 可用鍵盤方向鍵移動，再按 Enter 或空白鍵切換分頁。
+    source_refs:
+      - "changelog:2026-12-06:feedback-admin-tabs-portrait"

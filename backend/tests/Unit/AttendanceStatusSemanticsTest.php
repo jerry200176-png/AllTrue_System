@@ -34,7 +34,7 @@ class AttendanceStatusSemanticsTest extends TestCase
             'absent'  => ['absent',  false, false, false],
             'leave'   => ['leave',   false, false, false],
             // #765 新增（依 issue 表）
-            'trial'           => ['trial',           false, false, true],
+            'trial'           => ['trial',           false, true,  true],  // Founder 2026-12-08: paid, not deducted
             'trial_absent'    => ['trial_absent',    false, false, false],
             'tutoring'        => ['tutoring',        false, false, true],
             'tutoring_absent' => ['tutoring_absent', false, false, false],
@@ -56,19 +56,19 @@ class AttendanceStatusSemanticsTest extends TestCase
         }
     }
 
-    /** @test 計薪 session 集合：含 attended/late/completed/duty；不含 trial/tutoring_attend/suspended */
+    /** @test 計薪 session 集合：含 attended/late/completed/duty/trial；不含 tutoring_attend/suspended */
     public function payable_session_statuses_set(): void
     {
         $set = AttendanceStatus::payableSessionStatuses();
-        foreach (['attended', 'late', 'completed', 'duty'] as $s) {
+        foreach (['attended', 'late', 'completed', 'duty', 'trial'] as $s) {
             $this->assertContains($s, $set, "$s 應計薪");
         }
-        foreach (['trial', 'tutoring_attend', 'tutoring_absent', 'suspended', 'absent', 'leave'] as $s) {
+        foreach (['tutoring_attend', 'tutoring_absent', 'suspended', 'absent', 'leave'] as $s) {
             $this->assertNotContains($s, $set, "$s 不應計薪");
         }
     }
 
-    /** @test session 狀態映射：makeup→attended（扣+薪）、duty→duty（薪不扣）、trial→trial（皆否） */
+    /** @test session 狀態映射：makeup→attended（扣+薪）、duty→duty（薪不扣）、trial→trial（薪不扣） */
     public function session_status_mapping(): void
     {
         $this->assertSame('attended', AttendanceEffectsService::sessionStatusFromAttendanceStatus('makeup'));

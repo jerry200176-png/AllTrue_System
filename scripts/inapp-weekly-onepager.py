@@ -57,7 +57,21 @@ def parse_snapshot(snapshot):
     if not isinstance(age, dict):
         raise SystemExit("snapshot has no open_by_age")
     out["open_by_age"] = {k: int_list(age.get(k), k) for k in ("lt7", "d7_30", "gt30")}
+    # #6154: [in-app id, linked issue number or 0]; absent in snapshots older than this field.
+    pairs = weekly.get("logged_not_done", [])
+    if not isinstance(pairs, list) or any(
+            not isinstance(p, list) or len(p) != 2 or any(type(x) is not int or x < 0 for x in p) or p[0] == 0 for p in pairs):
+        raise SystemExit("snapshot field logged_not_done must be a list of [id, issue] integer pairs")
+    out["logged_not_done"] = sorted(map(tuple, pairs))
     return out
+
+
+def logged_stale(pairs, issues):
+    """Logged reports whose linked issue is no longer open: shipped without telling the reporter, or decided
+    against without saying so. Either way the reporter still reads 已記錄，還沒做 (#6154). The issue number comes
+    from production, so the state lookup needs no author filter."""
+    is_open = {i["number"]: str(i.get("state", "OPEN")).upper() == "OPEN" for i in issues}
+    return [bug for bug, issue in pairs if issue and is_open.get(issue) is False]
 
 
 def trusted_issues(issues, owner):
@@ -143,6 +157,7 @@ def render(snapshot, issues, now, owner, cap=None):
     top = counts.most_common(3)
     age = data["open_by_age"]
     open_total = sum(len(v) for v in age.values())
+    stale = logged_stale(data["logged_not_done"], issues)
     lines = [
         f"本週重點（自動產生，只列編號，不含人名；編號對應 in-app 回報 ID）。",
         "",
@@ -156,6 +171,7 @@ def render(snapshot, issues, now, owner, cap=None):
         f"- 超過處理時限、還沒人接手：{len(data['sla_overdue'])} 筆（{fmt(data['sla_overdue'])}）",
         "- 本週最常出現的三類問題：" + ("；".join(f"{FAMILY_ZH.get(k, k)} {n} 筆" for k, n in top) if top else "無"),
         f"- 之前修過、又被回報的（重開）：{len(data['reopened'])} 筆（{fmt(data['reopened'])}）",
+        f"- 已記錄、還沒做：{len(data['logged_not_done'])} 筆；其中 issue 已關、回報者還沒收到結果：{len(stale)} 筆（{fmt(stale)}）",
         "",
         *render_family_table(family_table(issues, now, owner)),
         *([f"注意：issue 清單已達上限 {cap} 筆（truncated at {cap}），上表的過去月份可能不完整。"] if cap and len(issues) >= cap else []),

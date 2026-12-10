@@ -84,6 +84,22 @@
           </select>
         </div>
 
+        <div v-if="teachingCampusOptions.length > 1" class="form-group span-full">
+          <label for="cef-teaching-campus">上課分校</label>
+          <select
+            id="cef-teaching-campus"
+            v-model="form.teaching_campus_id"
+            aria-label="上課分校"
+            data-testid="teaching-campus-select"
+            :disabled="teachingCampusLoading"
+          >
+            <option v-for="opt in teachingCampusOptions" :key="String(opt.id)" :value="opt.id">{{ opt.name }}</option>
+          </select>
+          <span class="field-hint field-hint--info">
+            {{ teachingCampusLoading ? '載入合作分校老師與教室中…' : '學費與帳單仍留在原報名分校；排課、老師、教室、刷卡與兼職薪資會依上課分校計算。' }}
+          </span>
+        </div>
+
         <div class="form-group span-full">
           <label>教室</label>
           <select v-model="form.room_id" aria-label="教室">
@@ -106,22 +122,28 @@
               type="button"
               class="rate-unit-btn"
               :class="{ active: effectiveRateUnit === 'session' }"
+              :aria-pressed="effectiveRateUnit === 'session'"
               @click="form.rate_unit = 'session'"
               :disabled="hasPerDayDuration"
-            >按堂計費</button>
+            >
+              <Check v-if="effectiveRateUnit === 'session'" class="rate-unit-check" aria-hidden="true" />按堂計費
+            </button>
             <button
               type="button"
               class="rate-unit-btn"
               :class="{ active: effectiveRateUnit === 'hour' }"
+              :aria-pressed="effectiveRateUnit === 'hour'"
               @click="form.rate_unit = 'hour'"
-            >按時計費</button>
+            >
+              <Check v-if="effectiveRateUnit === 'hour'" class="rate-unit-check" aria-hidden="true" />按時計費
+            </button>
           </div>
           <span v-if="hasPerDayDuration" class="rate-unit-hint">不同時段時長不一，自動切換為按時計費</span>
         </div>
 
         <div class="form-group">
-          <label>{{ form.class_type === 'tutoring' ? '課務與核薪參考單價（元）' : effectiveRateUnit === 'hour' ? '每小時費用（元）' : '單堂費用（元）' }}</label>
-          <input v-model.number="form.rate_per_30min" type="number" min="0" step="1" placeholder="1500" />
+          <label :for="`${fieldId}-rate`">{{ form.class_type === 'tutoring' ? '課務與核薪參考單價（元）' : effectiveRateUnit === 'hour' ? '每小時費用（元）' : '單堂費用（元）' }}</label>
+          <input :id="`${fieldId}-rate`" v-model.number="form.rate_per_30min" type="number" min="0" step="1" placeholder="1500" />
         </div>
 
         <div class="form-group">
@@ -155,8 +177,9 @@
         </div>
 
         <div v-if="form.payment_type === 'session'" class="form-group">
-          <label>購買堂數</label>
+          <label :for="`${fieldId}-sessions`">購買堂數</label>
           <input
+            :id="`${fieldId}-sessions`"
             v-model.number="form.sessions_purchased"
             type="number"
             min="0"
@@ -164,7 +187,7 @@
             :disabled="!!packageInfo || lockedFields.has('sessions_purchased')"
           />
           <span v-if="packageInfo" class="field-hint field-hint--info">此為共用方案堂數，請用課程列的「續課／設定總堂數」調整（會同步方案所有科目）</span>
-          <span v-else-if="lockedFields.has('sessions_purchased')" class="field-hint field-hint--warning">已有扣堂紀錄，更正堂數請用「合約／堂次調整」；要加之後的課請用「續課」。</span>
+          <span v-else-if="lockedFields.has('sessions_purchased')" class="field-hint field-hint--warning">已有扣堂紀錄，更正或加堂請用「合約／堂次調整」裡的「更正未付款堂數」（還沒收款、還沒開帳單）；已開帳單後要加課請用「續課」。</span>
         </div>
 
         <template v-if="form.payment_type === 'monthly'">
@@ -310,7 +333,8 @@
               :teacher-id="form.teacher_id"
               :teacher="selectedTeacher"
               :student-id="form.student_id"
-              :branch-id="branchId"
+              :branch-id="effectiveBranchId"
+              :teaching-campus-id="form.teaching_campus_id || null"
               :class-type="form.class_type"
               :payment-type="form.payment_type"
               :start-date="form.first_class_date"
@@ -329,8 +353,9 @@
         </div>
 
         <div v-if="!scheduleOnly" class="form-group span-full">
-          <label>備註</label>
+          <label :for="`${fieldId}-memo`">備註</label>
           <textarea
+            :id="`${fieldId}-memo`"
             v-model="form.memo"
             rows="2"
             placeholder="課程或地點補充"
@@ -345,18 +370,20 @@
 
 <script setup>
 import { ymdInTaipei } from '@/lib/sessionDates.js';
-import { computed, nextTick, reactive, ref, watch } from 'vue';
+import { computed, nextTick, reactive, ref, useId, watch } from 'vue';
 import { checkTeacherScope, STUDENT_CLASS_MEMO_MAX_LENGTH } from '../lib/constants';
 import { fetchTeacherAvailability } from '../lib/substituteApi.js';
 import TeacherAvailabilityPlanner from './TeacherAvailabilityPlanner.vue';
 import CoursePaymentDateField from './CoursePaymentDateField.vue';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
+import { Check } from '@lucide/vue';
 import { rowAction } from '@/components/ui/page';
 import { monthlyScheduleEstimate } from '../lib/monthlyScheduleEstimate.js';
 import { TRIAL_TARGET_CLASS_TYPE_OPTIONS } from '../lib/trialTarget.js';
 import { trackedFetch } from '../lib/loadingBar';
 
+const fieldId = useId();
 const props = defineProps({
   modelValue: { type: Object, required: true },
   branchId: { type: [Number, String], default: 0 },
@@ -376,6 +403,8 @@ const props = defineProps({
   paymentStateUnavailable: { type: Boolean, default: false },
   // Schedule conflicts from the last failed save (`conflicts` of the 409); each shows under the row it is about.
   slotConflicts: { type: Array, default: () => [] },
+  teachingCampusOptions: { type: Array, default: () => [] },
+  teachingCampusLoading: { type: Boolean, default: false },
 });
 
 const emit = defineEmits(['update:modelValue', 'open-billing']);
@@ -400,6 +429,7 @@ const defaultForm = {
   end_time: '18:00',
   first_class_date: '',
   end_date: '',
+  teaching_campus_id: null,
   room_id: null,
   memo: '',
   remaining_sessions: 0,
@@ -410,6 +440,7 @@ const defaultForm = {
 };
 
 const form = reactive({ ...defaultForm, ...(props.modelValue || {}) });
+const effectiveBranchId = computed(() => form.teaching_campus_id || props.branchId);
 // 剩餘堂數 −/+ : one tap, step 1, never below 0 (same as the old AtNumberStepper).
 const bumpRemaining = (d) => { form.remaining_sessions = Math.max(0, (Number(form.remaining_sessions) || 0) + d); };
 const monthlyOverride = ref(false);
@@ -725,9 +756,14 @@ function computeEndTime(startRaw, durHours) {
   gap: 18px;
 }
 
+.edit-context-title,
+.package-info-pool,
+.package-info-warning {
+  font-size: var(--tpl-text-caption);
+}
+
 .edit-context-title {
   margin: 0;
-  font-size: 13px;
   color: var(--ds-ink-mute);
   line-height: 1.4;
 }
@@ -740,21 +776,19 @@ function computeEndTime(startRaw, durHours) {
   background: var(--ds-success-wash);
   border: 1px solid var(--ds-success);
   border-radius: 8px;
-  font-size: 13px;
-  color: var(--ds-success);
+  font-size: var(--tpl-text-caption);
+  color: var(--ds-success-text);
 }
 .package-info-icon { font-size: 18px; }
 .package-info-pool {
   display: block;
-  font-size: 12px;
-  color: var(--ds-success);
+  color: var(--ds-success-text);
   margin-top: 2px;
 }
 .package-info-warning {
   display: block;
   margin-top: 4px;
-  color: var(--ds-warning);
-  font-size: 12px;
+  color: var(--ds-warning-text);
   line-height: 1.45;
 }
 
@@ -767,7 +801,7 @@ function computeEndTime(startRaw, durHours) {
 
 .form-section-title {
   margin: 0 0 14px 0;
-  font-size: 14px;
+  font-size: var(--tpl-text-unit);
   font-weight: 600;
   color: var(--ds-ink);
   padding-bottom: 8px;
@@ -776,8 +810,26 @@ function computeEndTime(startRaw, durHours) {
 
 .form-section-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 14px 16px;
+}
+
+.form-section-grid > .form-group {
+  min-width: 0;
+}
+
+.form-section-grid > .form-group > label {
+  font-size: var(--tpl-text-body);
+  overflow-wrap: anywhere;
+}
+
+.form-group > :is(select, input, textarea),
+.teacher-effective-date > input {
+  min-width: 0;
+  max-width: 100%;
+  min-height: 44px;
+  /* This token stays above the app's 16px phone input-zoom floor. */
+  font-size: var(--tpl-text-body) !important;
 }
 
 .rate-unit-toggle {
@@ -789,19 +841,32 @@ function computeEndTime(startRaw, durHours) {
   width: fit-content;
 }
 .rate-unit-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 44px;
   padding: 5px 14px;
-  font-size: 0.85rem;
+  font-size: var(--tpl-text-caption);
   border: none;
   background: var(--ds-canvas);
   cursor: pointer;
   color: var(--ds-ink);
-  transition: background 0.15s, color 0.15s;
+  transition: background 0.1s, color 0.1s, transform 0.1s;
   &:first-child { border-right: 1px solid var(--border-main, var(--ds-canvas-soft)); }
-  &.active { background: var(--ds-ink); color: var(--ds-canvas); }
+  &:hover:not(.active):not(:disabled) { background: var(--ds-canvas-soft); }
+  &:active:not(:disabled) { transform: scale(0.97); background: var(--ds-canvas-soft); }
+  &.active { background: var(--ds-ink); color: var(--ds-canvas); font-weight: 600; }
+  &:focus-visible { outline: 2px solid var(--ds-primary); outline-offset: -2px; }
   &:disabled { opacity: 0.5; cursor: default; }
 }
+.rate-unit-check { width: 1em; height: 1em; }
+@media (prefers-reduced-motion: reduce) {
+  .rate-unit-btn, .monthly-plan-action { transition: background 0.1s, color 0.1s; }
+  .rate-unit-btn:active:not(:disabled), .monthly-plan-action:active { transform: none; }
+}
 .rate-unit-hint {
-  font-size: 0.75rem;
+  font-size: var(--tpl-text-caption);
   color: var(--ds-ink-mute);
   margin-top: 2px;
   display: block;
@@ -812,7 +877,7 @@ function computeEndTime(startRaw, durHours) {
 }
 
 .required-star {
-  color: var(--ds-danger);
+  color: var(--ds-danger-text);
   font-weight: 700;
 }
 
@@ -822,8 +887,8 @@ function computeEndTime(startRaw, durHours) {
 }
 .field-error {
   display: block;
-  font-size: 12px;
-  color: var(--ds-danger);
+  font-size: var(--tpl-text-caption);
+  color: var(--ds-danger-text);
   margin-top: 4px;
 }
 
@@ -833,8 +898,8 @@ function computeEndTime(startRaw, durHours) {
 }
 .field-warning {
   display: block;
-  font-size: 12px;
-  color: var(--ds-warning);
+  font-size: var(--tpl-text-caption);
+  color: var(--ds-warning-text);
   margin-top: 4px;
 }
 
@@ -845,7 +910,7 @@ function computeEndTime(startRaw, durHours) {
 .slot-help-text {
   margin: 0;
   color: var(--ds-ink-mute);
-  font-size: 12px;
+  font-size: var(--tpl-text-caption);
   line-height: 1.5;
 }
 
@@ -863,9 +928,9 @@ function computeEndTime(startRaw, durHours) {
   font-weight: 600;
 }
 
-.field-hint { font-size: 12px; margin-top: 4px; line-height: 1.4; }
-.field-hint--success { color: var(--ds-success); }
-.field-hint--warning { color: var(--ds-warning); }
+.field-hint { font-size: var(--tpl-text-caption); margin-top: 4px; line-height: 1.4; }
+.field-hint--success { color: var(--ds-success-text); }
+.field-hint--warning { color: var(--ds-warning-text); }
 .field-hint--info { color: var(--ds-ink-mute); font-style: italic; }
 .monthly-plan-count { display: block; font-variant-numeric: tabular-nums; }
 .monthly-plan-action {
@@ -877,12 +942,16 @@ function computeEndTime(startRaw, durHours) {
   padding: 5px 10px;
   font: inherit;
   cursor: pointer;
+  min-height: 44px;
+  transition: background 0.1s, transform 0.1s;
 }
+.monthly-plan-action:hover { background: var(--ds-canvas-soft); }
+.monthly-plan-action:active { transform: scale(0.97); background: var(--ds-canvas-soft); }
 .monthly-plan-action:focus-visible { outline: 2px solid var(--ds-primary); outline-offset: 2px; }
 
 @media (max-width: 720px) {
   .form-section-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -891,8 +960,8 @@ function computeEndTime(startRaw, durHours) {
   border: 1px solid var(--ds-warning);
   border-radius: 8px;
   padding: 10px 14px;
-  font-size: 13px;
-  color: var(--ds-warning);
+  font-size: var(--tpl-text-caption);
+  color: var(--ds-warning-text);
   line-height: 1.5;
 }
 
@@ -903,7 +972,7 @@ function computeEndTime(startRaw, durHours) {
   border-radius: 8px;
   background: var(--ds-warning-wash);
   color: var(--ds-ink);
-  font-size: 13px;
+  font-size: var(--tpl-text-caption);
   line-height: 1.5;
 }
 .editability-banner p { margin: 4px 0 0; }
@@ -916,18 +985,18 @@ function computeEndTime(startRaw, durHours) {
   gap: 4px;
 }
 .teacher-schedule-meta {
-  font-size: 11px;
+  font-size: var(--tpl-text-caption);
   color: var(--text-light, var(--ds-ink-mute));
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 .teacher-schedule-empty { font-style: italic; }
 .teacher-busy-chip {
   display: inline-block;
-  font-size: 11px;
+  font-size: var(--tpl-text-caption);
   padding: 2px 7px;
   border-radius: 999px;
   background: var(--ds-warning-wash);
-  color: var(--ds-warning);
-  white-space: nowrap;
+  color: var(--ds-warning-text);
+  overflow-wrap: anywhere;
 }
 </style>

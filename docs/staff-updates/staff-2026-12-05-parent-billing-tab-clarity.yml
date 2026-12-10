@@ -1,0 +1,16 @@
+updates:
+  - id: staff-2026-12-05-parent-billing-tab-clarity
+    published_at: "2026-12-05"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 家長繳費頁寫清楚金額
+    summary: 家長端繳費頁先顯示還要繳多少，每張帳單寫出科目、已繳和還要繳的金額。
+    items:
+      - category: improved
+        text: 家長打開繳費頁，第一眼就看到目前還要繳多少，和首頁顯示的金額一樣。
+      - category: improved
+        text: 每張帳單都寫出是哪一科、帳單多少、已經繳了多少、還要繳多少。
+    source_refs:
+      - "changelog:2026-12-05:parent-billing-tab-clarity"

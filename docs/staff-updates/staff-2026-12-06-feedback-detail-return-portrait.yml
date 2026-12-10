@@ -1,0 +1,15 @@
+updates:
+  - id: staff-2026-12-06-feedback-detail-return-portrait
+    published_at: "2026-12-06"
+    audiences:
+      - director
+      - teacher
+      - super_admin
+    importance: digest
+    title: 關閉詳情後回到原回報
+    summary: 手機直向可閱讀會換行的回報標題，關閉詳情後會回到清單中的原回報。
+    items:
+      - category: improved
+        text: 快速切換時，詳情會顯示最後選取的回報。
+    source_refs:
+      - "changelog:2026-12-06:feedback-detail-return-portrait"

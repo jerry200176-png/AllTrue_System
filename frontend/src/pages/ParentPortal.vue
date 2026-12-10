@@ -1,152 +1,129 @@
 <template>
   <div class="pp" data-guide="parent-portal-root">
-    <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200&display=swap" rel="stylesheet" />
-
     <!-- LIFF auto-login loading -->
-    <div class="pp-card pp-loading-card enterprise-loading" v-if="liffLoading" role="status" aria-live="polite">
-      <div class="pp-spinner"></div>
-      <p class="pp-loading-text">正在透過 LINE 驗證身分…</p>
-    </div>
+    <Card v-if="liffLoading" class="tw:mx-auto tw:mt-10 tw:py-10 tw:shadow-none" role="status" aria-live="polite">
+      <CardContent class="tw:flex tw:flex-col tw:items-center tw:gap-3 tw:px-5 tw:text-center">
+        <Loader2 class="tw:size-8 tw:animate-spin tw:text-[var(--ds-success)] tw:motion-reduce:animate-none" aria-hidden="true" />
+        <p class="tw:m-0 tw:text-tpl-body tw:font-medium tw:text-tpl-secondary">正在透過 LINE 驗證身分…</p>
+      </CardContent>
+    </Card>
 
     <!-- Login -->
-    <div class="pp-card pp-login-card" v-else-if="!token" data-guide="parent-login-card">
-      <div class="pp-login-header">
-        <div class="pp-login-icon">
-          <span class="material-symbols-outlined">family_restroom</span>
-        </div>
-        <h2>家長 / 學生入口</h2>
-        <p class="pp-hint pp-hint-bind" v-if="autoLineNotBound">
-          此 LINE 帳號尚未綁定學生。請用下方「學生姓名 + 手機號碼」登入；或在本官方帳號輸入「綁定 學生姓名 手機號碼」完成綁定後，再從選單開啟。
-        </p>
-        <p class="pp-hint" v-else-if="autoLineMode">已嘗試透過 LINE 自動登入；若未進入，請用下方學生資料登入。</p>
-        <p class="pp-hint" v-else>請輸入學生資料以查看學習狀況</p>
-        <ul v-if="!autoLineMode || autoLineNotBound" class="pp-login-benefits" aria-label="登入後可使用">
-          <li><strong>逐堂留言給老師</strong>：在「學習評量」展開任一堂課，於底部填寫（老師與主任同步可看）</li>
-          <li>課表、出缺勤、繳費提醒集中在一處，不必再逐則訊息翻找</li>
-        </ul>
-      </div>
-      <div class="pp-login-form">
-        <div class="pp-field">
-          <label for="parent-login-name">
-            <span class="material-symbols-outlined pp-field-icon">person</span>
-            學生姓名
-          </label>
-          <input id="parent-login-name" v-model="loginForm.Name" type="text" placeholder="請輸入學生姓名" />
-        </div>
-        <div class="pp-field">
-          <label for="parent-login-phone">
-            <span class="material-symbols-outlined pp-field-icon">phone</span>
-            聯絡手機號碼
-          </label>
-          <input id="parent-login-phone" v-model="loginForm.Phone" type="tel" placeholder="請輸入手機號碼" />
-        </div>
-      </div>
-      <div class="pp-login-actions">
-        <button type="button" class="pp-btn pp-btn-primary" @click="login" :disabled="loginLoading">
-          <template v-if="loginLoading">
-            <div class="pp-spinner-inline"></div>
-            登入中…
-          </template>
-          <template v-else>
-            <span class="material-symbols-outlined">login</span>
-            登入
-          </template>
-        </button>
-        <button type="button" class="pp-btn pp-btn-line" @click="loginWithLine" v-if="liffAvailable">
-          <span style="font-weight:700;">LINE 登入</span>
-        </button>
-      </div>
-      <p class="pp-error" v-if="loginError" role="alert">{{ loginError }}</p>
-    </div>
+    <ParentLoginCard
+      v-else-if="!token"
+      v-model:name="loginForm.Name"
+      v-model:phone="loginForm.Phone"
+      :auto-line-not-bound="autoLineNotBound"
+      :auto-line-mode="autoLineMode"
+      :liff-available="liffAvailable"
+      :login-loading="loginLoading"
+      :login-error="loginError"
+      @login="login"
+      @login-line="loginWithLine"
+    />
 
     <!-- Skeleton loader while dashboard is loading (token exists but no data yet) -->
     <template v-if="token && !dashboard && !dashboardError && !liffLoading">
-      <div class="pp-card pp-skeleton-card">
-        <div class="pp-skel-row pp-skel-row--avatar">
-          <div class="pp-skel pp-skel--circle"></div>
-          <div style="flex:1; display:flex; flex-direction:column; gap:8px;">
-            <div class="pp-skel" style="height: 18px; width: 55%;"></div>
-            <div class="pp-skel" style="height: 12px; width: 80%;"></div>
-          </div>
-        </div>
-        <div class="pp-skel" style="height: 90px; border-radius: 10px; margin-top: 14px;"></div>
-      </div>
-      <div class="pp-card pp-skeleton-card">
-        <div class="pp-skel" style="height: 16px; width: 30%;"></div>
-        <div class="pp-skel" style="height: 60px; border-radius: 8px; margin-top: 10px;"></div>
-        <div class="pp-skel" style="height: 60px; border-radius: 8px; margin-top: 10px;"></div>
-      </div>
-      <div class="pp-card pp-skeleton-card">
-        <div class="pp-skel" style="height: 16px; width: 25%;"></div>
-        <div class="pp-skel" style="height: 44px; border-radius: 8px; margin-top: 10px;"></div>
-        <div class="pp-skel" style="height: 44px; border-radius: 8px; margin-top: 8px;"></div>
-        <div class="pp-skel" style="height: 44px; border-radius: 8px; margin-top: 8px;"></div>
+      <div class="tw:flex tw:flex-col tw:gap-4" aria-busy="true" aria-label="載入家長資料中">
+        <Card class="pp-skeleton-card tw:gap-3 tw:py-5 tw:shadow-none">
+          <CardContent class="tw:flex tw:flex-col tw:gap-3 tw:px-5">
+            <Skeleton class="tw:h-7 tw:w-1/2 tw:rounded-lg" />
+            <Skeleton class="tw:h-4 tw:w-2/3 tw:rounded-md" />
+          </CardContent>
+        </Card>
+        <Card class="pp-skeleton-card tw:gap-3 tw:py-5 tw:shadow-none">
+          <CardContent class="tw:flex tw:flex-col tw:gap-3 tw:px-5">
+            <Skeleton class="tw:h-4 tw:w-1/4 tw:rounded-md" />
+            <Skeleton class="tw:h-8 tw:w-3/4 tw:rounded-lg" />
+            <Skeleton class="tw:h-12 tw:w-full tw:rounded-full" />
+          </CardContent>
+        </Card>
+        <Card class="pp-skeleton-card tw:gap-3 tw:py-5 tw:shadow-none">
+          <CardContent class="tw:flex tw:flex-col tw:gap-3 tw:px-5">
+            <Skeleton class="tw:h-4 tw:w-1/3 tw:rounded-md" />
+            <Skeleton class="tw:h-10 tw:w-1/2 tw:rounded-lg" />
+            <Skeleton class="tw:h-12 tw:w-full tw:rounded-full" />
+          </CardContent>
+        </Card>
       </div>
     </template>
 
-    <div v-if="token && dashboardError && !dashboard" class="pp-card pp-dashboard-error" role="alert">
-      <strong>目前無法載入家長資料</strong>
-      <p>{{ dashboardError }}</p>
-      <button type="button" class="pp-btn pp-btn-primary" @click="retryDashboard">重新載入</button>
-    </div>
+    <Alert v-if="token && dashboardError && !dashboard" tone="danger" title="目前無法載入家長資料">
+      <p class="tw:m-0 tw:mb-3 tw:text-tpl-caption">{{ dashboardError }}</p>
+      <Button type="button" class="tw:min-h-11 tw:rounded-full tw:px-5 tw:shadow-none" @click="retryDashboard">重新載入</Button>
+    </Alert>
 
     <!-- ═══ Dashboard (logged in) ═══ -->
     <template v-if="token && dashboard">
 
-      <!-- Shell header: who, where, settings (#4986 step 1) -->
-      <div class="pp-card pp-profile-card" data-guide="parent-student-card">
-        <div class="pp-profile-top">
-          <div class="pp-profile-info">
-            <h2 class="pp-student-name">{{ dashboard.student?.name || '學生' }}</h2>
-            <div class="pp-meta-row">
-              <span v-if="dashboard.student?.grade" class="pp-tag pp-tag-grade">{{ dashboard.student.grade }}</span>
-              <span v-if="dashboard.student?.campus_name" class="pp-tag pp-tag-campus">{{ dashboard.student.campus_name }}</span>
+      <!-- Shell header: who, where, settings (#4986) -->
+      <Card class="tw:mb-4 tw:gap-0 tw:py-4 tw:shadow-none" data-guide="parent-student-card">
+        <CardContent class="tw:flex tw:flex-col tw:gap-3 tw:px-5">
+          <div class="tw:flex tw:items-center tw:justify-between tw:gap-3">
+            <div class="tw:min-w-0 tw:flex-1">
+              <h2 class="tw:m-0 tw:truncate tw:text-tpl-page tw:font-bold tw:tracking-tight tw:text-foreground">{{ dashboard.student?.name || '學生' }}</h2>
+              <p v-if="dashboard.student?.grade || dashboard.student?.campus_name" class="tw:m-0 tw:mt-0.5 tw:text-tpl-caption tw:text-tpl-secondary">
+                {{ [dashboard.student?.grade, dashboard.student?.campus_name].filter(Boolean).join('・') }}
+              </p>
             </div>
-          </div>
-          <button type="button" class="pp-btn-logout" :class="{ active: activeTab === 'settings' }" data-guide="parent-settings-button" aria-label="設定" :aria-pressed="activeTab === 'settings'" @click="activeTab = activeTab === 'settings' ? 'home' : 'settings'">
-            <span class="material-symbols-outlined" aria-hidden="true">settings</span>
-          </button>
-        </div>
-        <!-- Student Switcher (multi-child) -->
-        <div class="pp-student-switcher" v-if="students && students.length > 1" role="group" aria-labelledby="parent-student-switcher-label">
-          <div id="parent-student-switcher-label" class="pp-switcher-label">
-            <span class="material-symbols-outlined" style="font-size:16px;">people</span>
-            切換學生
-          </div>
-          <div class="pp-switcher-chips">
-            <button v-for="s in students" :key="s.id"
+            <button
               type="button"
-              class="pp-chip"
-              :class="{ active: s.id === dashboard.student?.id }"
-              :aria-pressed="s.id === dashboard.student?.id"
-              :disabled="switchingStudent"
-              @click="switchStudent(s.id)">
-              {{ s.name }}
+              class="pp-btn-logout tw:inline-flex tw:size-11 tw:shrink-0 tw:cursor-pointer tw:items-center tw:justify-center tw:rounded-full tw:border-0 tw:transition-colors"
+              :class="activeTab === 'settings' ? 'active tw:bg-primary tw:text-primary-foreground' : 'tw:bg-secondary tw:text-foreground tw:hover:bg-muted'"
+              data-guide="parent-settings-button"
+              aria-label="設定"
+              :aria-pressed="activeTab === 'settings'"
+              @click="activeTab = activeTab === 'settings' ? 'home' : 'settings'"
+            >
+              <Settings class="tw:size-5" aria-hidden="true" />
             </button>
           </div>
-          <p class="pp-error" v-if="switchError" role="alert" style="margin-top:6px;">{{ switchError }}</p>
-        </div>
-        <div class="pp-campus-switcher" v-if="(dashboard.enrollments || []).length > 1" role="group" aria-labelledby="parent-campus-switcher-label">
-          <label id="parent-campus-switcher-label" class="pp-switcher-label" for="parent-campus-scope">
-            <span class="material-symbols-outlined" style="font-size:16px;">account_balance</span>
-            分校範圍
-          </label>
-          <select id="parent-campus-scope" class="pp-campus-select" v-model="campusScope" :disabled="switchingCampus" @change="switchCampusScope">
-            <option value="all">全部分校</option>
-            <option v-for="enrollment in dashboard.enrollments" :key="enrollment.student_id" :value="String(enrollment.campus_id)">
-              {{ enrollment.campus_name || `分校 ${enrollment.campus_id}` }}
-            </option>
-          </select>
-          <p class="pp-switcher-hint">課表與總覽可跨校查看；請假、回饋與帳單仍依指定分校處理。</p>
-          <p v-if="dashboard.cross_campus_access === 'readonly'" class="pp-switcher-hint">目前為唯讀試點，請假與回饋操作暫未開放。</p>
-        </div>
-      </div>
 
-      <div v-if="dashboardError" class="pp-card pp-dashboard-error" role="alert">
-        <strong>目前無法載入家長資料</strong>
-        <p>{{ dashboardError }}</p>
-        <button type="button" class="pp-btn pp-btn-primary" @click="retryDashboard">重新載入</button>
-      </div>
+          <!-- Student Switcher (multi-child) -->
+          <div v-if="students && students.length > 1" class="tw:border-t tw:border-border tw:pt-3" role="group" aria-labelledby="parent-student-switcher-label">
+            <p id="parent-student-switcher-label" class="tw:m-0 tw:mb-2 tw:text-tpl-caption tw:text-tpl-secondary">切換學生</p>
+            <div class="tw:flex tw:flex-wrap tw:gap-2">
+              <button
+                v-for="s in students"
+                :key="s.id"
+                type="button"
+                class="pp-chip tw:inline-flex tw:min-h-11 tw:cursor-pointer tw:items-center tw:rounded-full tw:border-0 tw:px-4 tw:text-tpl-caption tw:font-semibold tw:transition-colors tw:disabled:opacity-60"
+                :class="s.id === dashboard.student?.id ? 'active tw:bg-primary tw:text-primary-foreground' : 'tw:bg-secondary tw:text-foreground tw:hover:bg-muted'"
+                :aria-pressed="s.id === dashboard.student?.id"
+                :disabled="switchingStudent"
+                @click="switchStudent(s.id)"
+              >
+                {{ s.name }}
+              </button>
+            </div>
+            <p v-if="switchError" class="tw:m-0 tw:mt-2 tw:text-tpl-caption tw:text-[var(--ds-danger-text)]" role="alert">{{ switchError }}</p>
+          </div>
+
+          <!-- Cross-campus scope selector -->
+          <div v-if="(dashboard.enrollments || []).length > 1" class="tw:border-t tw:border-border tw:pt-3" role="group" aria-labelledby="parent-campus-switcher-label">
+            <label id="parent-campus-switcher-label" class="tw:mb-1.5 tw:block tw:text-tpl-caption tw:text-tpl-secondary" for="parent-campus-scope">分校範圍</label>
+            <select
+              id="parent-campus-scope"
+              v-model="campusScope"
+              class="pp-campus-select tw:min-h-11 tw:w-full tw:rounded-xl tw:border tw:border-border tw:bg-card tw:px-3 tw:text-tpl-body tw:text-foreground"
+              :disabled="switchingCampus"
+              @change="switchCampusScope"
+            >
+              <option value="all">全部分校</option>
+              <option v-for="enrollment in dashboard.enrollments" :key="enrollment.student_id" :value="String(enrollment.campus_id)">
+                {{ enrollment.campus_name || `分校 ${enrollment.campus_id}` }}
+              </option>
+            </select>
+            <p class="tw:m-0 tw:mt-1.5 tw:text-tpl-caption tw:text-tpl-secondary">課表與總覽可跨校查看；請假、回饋與帳單仍依指定分校處理。</p>
+            <p v-if="dashboard.cross_campus_access === 'readonly'" class="tw:m-0 tw:mt-1 tw:text-tpl-caption tw:text-tpl-secondary">目前為唯讀試點，請假與回饋操作暫未開放。</p>
+          </div>
+        </CardContent>
+      </Card>
+
+      <Alert v-if="dashboardError" tone="danger" title="目前無法載入家長資料" class="tw:mb-4">
+        <p class="tw:m-0 tw:mb-3 tw:text-tpl-caption">{{ dashboardError }}</p>
+        <Button type="button" class="tw:min-h-11 tw:rounded-full tw:px-5 tw:shadow-none" @click="retryDashboard">重新載入</Button>
+      </Alert>
 
       <!-- ═══ Tab: 首頁（3 張卡） ═══ -->
       <div v-if="activeTab === 'home'" id="parent-panel-home" class="pp-tab-panel" role="tabpanel" aria-labelledby="parent-tab-home">
@@ -155,684 +132,129 @@
 
       <!-- ═══ Tab: 學習（預設首頁） ═══ -->
       <template v-if="activeTab === 'learning'">
-        <div id="parent-panel-learning" class="pp-tab-panel" role="tabpanel" aria-labelledby="parent-tab-learning">
+        <div id="parent-panel-learning" class="tw:flex tw:flex-col tw:gap-4" role="tabpanel" aria-labelledby="parent-tab-learning">
 
-        <!-- Announcements -->
-        <div class="pp-card" v-if="(dashboard.announcements || []).length > 0">
-          <div class="pp-section-header">
-            <span class="material-symbols-outlined pp-section-icon" style="color:var(--ds-warning);">campaign</span>
-            <h3>公告</h3>
-          </div>
-          <div v-for="ann in dashboard.announcements" :key="ann.id" class="pp-announcement">
-            <div class="pp-ann-title">{{ ann.Title || ann.title || '公告' }}</div>
-            <div class="pp-ann-body" v-if="ann.Content || ann.content">{{ ann.Content || ann.content }}</div>
-            <div class="pp-ann-date">{{ ann.campus_name || '全校公告' }} · {{ ann.created_at ? ann.created_at.substring(0, 10) : '' }}</div>
-          </div>
-        </div>
+        <ParentLearningExtras section="top" :announcements="dashboard.announcements || []" />
 
         <!-- 這週的讀書任務（唯讀，#5269）：換孩子會換 token，元件跟著重載 -->
-        <ParentStudyWeek :key="token" :token="token" class="tw:mb-3" />
-        <ParentExamResults :key="`exam-${token}`" :token="token" class="tw:mb-3" />
+        <ParentStudyWeek :key="token" :token="token" />
+        <ParentExamResults :key="`exam-${token}`" :token="token" />
 
-        <!-- Learning Records — Report Card Style (paginated) -->
-        <div class="pp-card" data-guide="parent-learning-card">
-        <div class="pp-section-header">
-          <span class="material-symbols-outlined pp-section-icon" style="color:var(--ds-ink-mute);">assignment</span>
-          <h3>學習評量</h3>
-          <span v-if="lrTotal > 0" class="pp-section-count">共 {{ lrTotal }} 筆</span>
-        </div>
-        <div v-if="allLearningRecords.length" class="pp-lr-engage-strip">
-          <p class="pp-lr-engage-copy">
-            <span class="material-symbols-outlined pp-lr-engage-ic" aria-hidden="true">forum</span>
-            <span>點開任一堂課後，在<strong>「給老師的回饋」</strong>留言即可與老師互動（主任同步可見）。不會填？可先點下方捷徑。</span>
-          </p>
-          <button type="button" class="pp-lr-engage-jump" @click="jumpToFirstFeedbackSlot">
-            <span class="material-symbols-outlined" style="font-size:18px;">edit_note</span>
-            {{ lrRecordsMissingFeedbackCount > 0 ? `前往留言（尚有 ${lrRecordsMissingFeedbackCount} 堂未留）` : '前往補充／更新留言' }}
-          </button>
-        </div>
-        <div v-if="allLearningRecords.length && learningRecordsBySubject.length > 1" class="pp-lr-filter-row">
-          <button
-            type="button"
-            class="pp-lr-chip"
-            :class="{ active: !lrSubjectFilter }"
-            @click="lrSubjectFilter = ''"
-          >全部</button>
-          <button
-            v-for="[subj] in learningRecordsBySubject"
-            :key="'chip-' + subj"
-            type="button"
-            class="pp-lr-chip"
-            :class="{ active: lrSubjectFilter === subj }"
-            @click="lrSubjectFilter = subj"
-          >{{ subj }}</button>
-        </div>
-        <template v-if="allLearningRecords.length">
-          <template v-for="[lrSubject, lrGroup] in visibleLearningRecordGroups" :key="'grp-' + lrSubject">
-            <section class="pp-lr-subject-block">
-            <h4 class="pp-lr-subject-heading">{{ lrSubject }}</h4>
-            <div v-for="record in lrGroup" :key="record.id ?? record.ID"
-                 class="pp-report" @click="toggleRecord(record.id ?? record.ID)">
-            <!-- Report Header -->
-            <div class="pp-report-head">
-              <div class="pp-report-head-left">
-                <div class="pp-report-subject">
-                  {{ record.Subject || '課程' }}
-                  <span v-if="record.session_number" class="pp-session-num">第{{ record.session_number }}堂</span>
-                  <span v-if="!record.parent_feedback" class="pp-fb-badge pp-fb-badge--open">可留言</span>
-                  <span v-else class="pp-fb-badge pp-fb-badge--done">已回饋</span>
-                </div>
-                <div class="pp-report-meta">
-                  <span class="material-symbols-outlined" style="font-size:14px;">calendar_today</span>
-                  {{ record.SessionDate }}
-                  <template v-if="record.StartTime">
-                    <span class="material-symbols-outlined" style="font-size:14px;margin-left:6px;">schedule</span>
-                    {{ record.StartTime?.substring(0,5) }}–{{ record.EndTime?.substring(0,5) }}
-                  </template>
-                  <span v-if="record.campus_name" class="pp-campus-label">{{ record.campus_name }}</span>
-                </div>
-              </div>
-              <div class="pp-report-score-ring" v-if="record.QuizScore != null && record.QuizScore !== ''">
-                <span class="pp-report-score-val">{{ record.QuizScore }}</span>
-                <span class="pp-report-score-unit">分</span>
-              </div>
-              <button
-                type="button"
-                class="pp-expand-icon"
-                :class="{ expanded: expandedRecords.has(record.id ?? record.ID) }"
-                :aria-expanded="expandedRecords.has(record.id ?? record.ID) ? 'true' : 'false'"
-                :aria-label="expandedRecords.has(record.id ?? record.ID) ? '收合學習評量' : '展開學習評量'"
-                @click.stop="toggleRecord(record.id ?? record.ID)"
-              >
-                <span class="material-symbols-outlined" aria-hidden="true">expand_more</span>
-              </button>
-            </div>
+        <!-- Learning Records — Apple Card -->
+        <ParentLearningRecordsCard
+          :all-learning-records="allLearningRecords"
+          :learning-records-by-subject="learningRecordsBySubject"
+          :visible-learning-record-groups="visibleLearningRecordGroups"
+          :lr-total="lrTotal"
+          :lr-has-more="lrHasMore"
+          :lr-loading="lrLoading"
+          :lr-error="lrError"
+          v-model:lr-subject-filter="lrSubjectFilter"
+          :lr-records-missing-feedback-count="lrRecordsMissingFeedbackCount"
+          :expanded-records="expandedRecords"
+          :cross-campus-actions-enabled="crossCampusActionsEnabled"
+          :parent-feedback-starters="parentFeedbackStarters"
+          :feedback-length="feedbackLength"
+          :can-submit-feedback="canSubmitFeedback"
+          :format-feedback-time="formatFeedbackTime"
+          @jump-feedback="jumpToFirstFeedbackSlot"
+          @toggle-record="toggleRecord"
+          @feedback-box-open="onFeedbackBoxOpen"
+          @append-starter="appendFeedbackStarter"
+          @prepare-draft="prepareFeedbackDraft"
+          @submit-feedback="submitFeedback"
+          @load-thread="loadFeedbackThread"
+          @submit-reply="submitParentReply"
+          @load-more="loadMoreRecords"
+          @goto-schedule="gotoParentTarget('schedule', 'learning_empty')"
+        />
 
-            <!-- Quick Indicators -->
-            <div class="pp-report-indicators">
-              <div class="pp-indicator" v-if="record.Performance">
-                <span class="material-symbols-outlined pp-indicator-icon" :style="{ color: perfColor(record.Performance) }">{{ perfIcon(record.Performance) }}</span>
-                <span class="pp-indicator-text">{{ perfLabel(record.Performance) }}</span>
-              </div>
-              <div class="pp-indicator" v-if="record.HomeworkStatus">
-                <span class="material-symbols-outlined pp-indicator-icon" :style="{ color: hwColor(record.HomeworkStatus) }">{{ hwIcon(record.HomeworkStatus) }}</span>
-                <span class="pp-indicator-text">作業{{ hwLabel(record.HomeworkStatus) }}</span>
-              </div>
-              <div class="pp-indicator" v-if="record.teacher_name">
-                <span class="material-symbols-outlined pp-indicator-icon" style="color:var(--ds-ink-mute);">person</span>
-                <span class="pp-indicator-text">{{ record.teacher_name }}</span>
-              </div>
-              <button v-if="crossCampusActionsEnabled" type="button" class="pp-fb-quick" @click.stop="openFeedbackForRecord(record)">
-                <span class="material-symbols-outlined" style="font-size:16px;">chat</span>
-                {{ record.parent_feedback ? '更新給老師的留言' : '留言給老師' }}
-              </button>
-            </div>
-
-            <!-- Expanded Detail -->
-            <div class="pp-report-body" v-if="expandedRecords.has(record.id ?? record.ID)">
-              <div class="pp-report-field" v-if="record.Progress || record.Content">
-                <div class="pp-report-field-label">
-                  <span class="material-symbols-outlined">trending_up</span>
-                  授課進度
-                </div>
-                <div class="pp-report-field-value">{{ record.Progress || record.Content }}</div>
-              </div>
-              <div class="pp-report-field" v-if="record.NextHomework">
-                <div class="pp-report-field-label">
-                  <span class="material-symbols-outlined">edit_note</span>
-                  本次作業
-                </div>
-                <div class="pp-report-field-value">{{ record.NextHomework }}</div>
-              </div>
-              <div class="pp-report-field" v-if="record.NextWeekTestScope">
-                <div class="pp-report-field-label">
-                  <span class="material-symbols-outlined">quiz</span>
-                  下次週考範圍
-                </div>
-                <div class="pp-report-field-value">{{ record.NextWeekTestScope }}</div>
-              </div>
-              <div class="pp-report-field" v-if="record.Comment">
-                <div class="pp-report-field-label">
-                  <span class="material-symbols-outlined">chat</span>
-                  學習建議與家長溝通
-                </div>
-                <div class="pp-report-field-value pp-report-comment">{{ record.Comment }}</div>
-              </div>
-              <div class="pp-feedback-box" :id="'pp-fb-' + (record.id ?? record.ID)" @click.stop="onFeedbackBoxOpen(record)">
-                <div class="pp-feedback-title">
-                  <span class="material-symbols-outlined">rate_review</span>
-                  給老師的回饋
-                  <span v-if="record.parent_feedback?.has_unread_reply" class="pp-feedback-newdot">老師回覆了</span>
-                </div>
-                <p class="pp-feedback-hint">
-                  {{ record.parent_feedback ? '已送出給老師與主任查看。' : '有想補充給老師的嗎？可留下問題、觀察或鼓勵。' }}
-                </p>
-                <div class="pp-feedback-quick" role="group" aria-label="快速帶入開頭">
-                  <button
-                    v-for="(line, idx) in parentFeedbackStarters"
-                    :key="'pfs-' + idx"
-                    type="button"
-                    class="pp-feedback-chip"
-                    @click.stop="appendFeedbackStarter(record, line)"
-                  >{{ line }}</button>
-                </div>
-                <textarea
-                  :id="'pp-fb-ta-' + (record.id ?? record.ID)"
-                  v-model="record._feedbackDraft"
-                  class="pp-feedback-textarea"
-                  :disabled="!crossCampusActionsEnabled"
-                  maxlength="500"
-                  aria-label="給老師的回饋"
-                  :placeholder="record.parent_feedback?.content || '例如：孩子回家說這個單元還不太熟，想請老師下次協助加強。'"
-                  @focus="prepareFeedbackDraft(record)"
-                ></textarea>
-                <div class="pp-feedback-actions">
-                  <span :class="['pp-feedback-count', { warn: feedbackLength(record) >= 480 }]">{{ feedbackLength(record) }}/500</span>
-                  <button type="button" class="pp-btn pp-btn-primary pp-feedback-submit" :disabled="record._feedbackSaving || !canSubmitFeedback(record)" @click="submitFeedback(record)">
-                    {{ record._feedbackSaving ? '送出中...' : (record.parent_feedback ? '更新回饋' : '送出回饋') }}
-                  </button>
-                </div>
-                <p v-if="record._feedbackError" class="pp-error pp-feedback-error">{{ record._feedbackError }}</p>
-                <p v-if="record.parent_feedback?.updated_at" class="pp-feedback-time">上次更新：{{ formatFeedbackTime(record.parent_feedback.updated_at) }}</p>
-
-                <!-- 雙向對話串：老師/主任回覆 + 家長追問 -->
-                <div v-if="record.parent_feedback?.replies?.length" class="pp-feedback-thread">
-                  <div class="pp-feedback-thread-title">
-                    <span class="material-symbols-outlined">forum</span>
-                    對話紀錄
-                  </div>
-                  <div
-                    v-for="rep in record.parent_feedback.replies"
-                    :key="'pfr-' + rep.id"
-                    :class="['pp-feedback-reply', rep.author_role === 'parent' ? 'is-parent' : 'is-staff']"
-                  >
-                    <div class="pp-feedback-reply-who">
-                      {{ rep.author_role === 'parent' ? '我（家長）' : (rep.author_name || (rep.author_role === 'director' ? '主任' : '老師')) }}
-                      <span class="pp-feedback-reply-time">{{ formatFeedbackTime(rep.created_at) }}</span>
-                    </div>
-                    <div class="pp-feedback-reply-body">{{ rep.content }}</div>
-                  </div>
-                </div>
-                <p v-if="record._threadError" class="pp-error pp-feedback-error" role="alert">
-                  {{ record._threadError }}
-                  <button type="button" class="pp-btn-small" @click.stop="loadFeedbackThread(record)">重試載入對話</button>
-                </p>
-                <div v-if="record.parent_feedback" class="pp-feedback-followup">
-                  <textarea
-                    v-model="record._replyDraft"
-                    class="pp-feedback-textarea"
-                    maxlength="500"
-                    aria-label="回覆老師"
-                    placeholder="想再回覆老師嗎？例如：謝謝老師，孩子這週有按進度複習。"
-                    @click.stop
-                  ></textarea>
-                  <div class="pp-feedback-actions">
-                    <span :class="['pp-feedback-count', { warn: (record._replyDraft || '').length >= 480 }]">{{ (record._replyDraft || '').length }}/500</span>
-                    <button type="button" class="pp-btn pp-btn-primary pp-feedback-submit" :disabled="!crossCampusActionsEnabled || record._replySaving || !(record._replyDraft || '').trim()" @click.stop="submitParentReply(record)">
-                      {{ record._replySaving ? '送出中...' : '回覆老師' }}
-                    </button>
-                  </div>
-                  <p v-if="record._replyError" class="pp-error pp-feedback-error">{{ record._replyError }}</p>
-                  <p v-if="record._replyRefreshError" class="pp-error pp-feedback-error" role="alert">
-                    {{ record._replyRefreshError }}
-                    <button type="button" class="pp-btn-small" @click.stop="loadFeedbackThread(record)">重試載入對話</button>
-                  </p>
-                </div>
-              </div>
-            </div>
-            </div>
-            </section>
-          </template>
-        </template>
-        <button v-if="lrHasMore" type="button" class="pp-btn-more" @click="loadMoreRecords" :disabled="lrLoading">
-          <template v-if="lrLoading">
-            <div class="pp-spinner-inline"></div>
-            載入中…
-          </template>
-          <template v-else>
-            <span class="material-symbols-outlined">expand_more</span>
-            載入更多（已顯示 {{ allLearningRecords.length }} / {{ lrTotal }} 筆）
-          </template>
-        </button>
-        <p v-if="lrError" class="pp-error pp-load-more-error" role="alert">
-          {{ lrError }}
-          <button type="button" class="pp-btn-small" @click="loadMoreRecords">重試載入</button>
-        </p>
-        <div class="pp-empty enterprise-empty pp-learning-empty" v-if="!lrError && !allLearningRecords.length" role="status" data-guide="parent-learning-empty">
-          <span class="material-symbols-outlined">description</span>
-          <p class="pp-empty-title">目前沒有已核准的學習評量</p>
-          <p class="pp-empty-hint">老師完成複核後，這裡會顯示每堂課的進度、作業與建議。</p>
-          <button type="button" class="pp-btn pp-btn-ghost pp-btn-small" @click="gotoParentTarget('schedule', 'learning_empty')">查看課表</button>
-        </div>
-      </div>
-
-        <!-- Attendance Timeline (FR-B-003) -->
-        <section class="pp-card" id="pp-attendance-section" aria-labelledby="parent-attendance-title">
-          <div class="pp-section-header">
-            <span class="material-symbols-outlined pp-section-icon" style="color:var(--ds-success);" aria-hidden="true">fact_check</span>
-            <h3 id="parent-attendance-title">出缺勤紀錄</h3>
-          </div>
-          <template v-if="(dashboard.attendance_history || []).length">
-            <div class="pp-timeline">
-              <div v-for="a in dashboard.attendance_history.slice(0, showAllAttendance ? undefined : 10)"
-                   :key="a.id"
-                   class="pp-timeline-item"
-                   :class="attendanceRowClass(a.Status)">
-                <div class="pp-timeline-dot" :class="attendanceDotClass(a.Status)">
-                  <span class="material-symbols-outlined" aria-hidden="true">{{ attendanceIcon(a.Status) }}</span>
-                </div>
-                <div class="pp-timeline-content">
-                  <div class="pp-timeline-head">
-                    <span class="pp-timeline-date">{{ a.date || (a.SignInDT ? a.SignInDT.substring(0, 10) : '') }}</span>
-                    <span :class="['pp-timeline-status', attendanceStatusClass(a.Status)]">{{ lessonStatusLabel(a.Status) }}</span>
-                  </div>
-                  <div class="pp-timeline-sub" v-if="a.time || a.subject || a.teacher_name">
-                    <span v-if="a.time"><span class="material-symbols-outlined pp-mini-icon" aria-hidden="true">schedule</span>{{ a.time }}</span>
-                    <span v-if="a.subject"><span class="material-symbols-outlined pp-mini-icon" aria-hidden="true">menu_book</span>{{ a.subject }}</span>
-                    <span v-if="a.teacher_name"><span class="material-symbols-outlined pp-mini-icon" aria-hidden="true">person</span>{{ a.teacher_name }}</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-            <button v-if="dashboard.attendance_history.length > 10 && !showAllAttendance" type="button"
-                    class="pp-btn-more" @click="showAllAttendance = true">
-              <span class="material-symbols-outlined">expand_more</span>
-              顯示更多（共 {{ dashboard.attendance_history.length }} 筆）
-            </button>
-          </template>
-          <div class="pp-empty enterprise-empty" v-else role="status">
-            <span class="material-symbols-outlined">event_busy</span>
-            <p>目前無出缺勤記錄</p>
-            <p class="pp-empty-hint">老師完成點名後將自動顯示於此</p>
-          </div>
-        </section>
-
-        <!-- 家長建議回饋卡片（Brand + Mobile-first） — 與「逐堂給老師留言」分區，避免誤以為只能填這一張 -->
-        <div class="pp-card pp-voice-card">
-          <p class="pp-voice-scope-hint">
-            <span class="material-symbols-outlined pp-voice-scope-ic" aria-hidden="true">info</span>
-            此區是給<strong>校方／行政</strong>的意見箱。若要回應<strong>某位老師、某一堂課</strong>，請在上方該堂評量的「給老師的回饋」留言。
-          </p>
-          <div class="pp-voice-brand">
-            <span class="material-symbols-outlined pp-voice-logo">school</span>
-            <div>
-              <div class="pp-voice-brand-name">台北全真一對一補習班</div>
-              <div class="pp-voice-brand-sub">自主研發管理系統 · 您的意見讓我們更好</div>
-            </div>
-          </div>
-
-          <!-- 成功提示 -->
-          <div v-if="fbSuccess" class="pp-voice-success">
-            <span class="material-symbols-outlined">check_circle</span>
-            感謝您的寶貴建議！全真團隊將認真參考。
-          </div>
-
-          <template v-else>
-            <!-- 分類 Chips（手機優先，大觸控目標） -->
-            <div class="pp-voice-label">選擇類型</div>
-            <div class="pp-voice-chips">
-              <button v-for="c in fbCategories" :key="c.key"
-                type="button"
-                :class="['pp-voice-chip', { active: fbCategory === c.key }]"
-                :disabled="!crossCampusActionsEnabled"
-                @click="fbCategory = c.key">
-                {{ c.label }}
-              </button>
-            </div>
-
-            <!-- 星評（選填） -->
-            <div class="pp-voice-label">滿意度 <span class="pp-voice-optional">（選填）</span></div>
-            <div class="pp-voice-stars">
-              <button v-for="n in 5" :key="n" type="button"
-                class="pp-star-btn"
-                :aria-label="`${n} 顆星`"
-                :aria-pressed="fbRating === n ? 'true' : 'false'"
-                :disabled="!crossCampusActionsEnabled"
-                @click="fbRating = fbRating === n ? 0 : n">
-                <span class="material-symbols-outlined"
-                  :style="{ color: n <= fbRating ? 'var(--ds-warning)' : 'var(--ds-canvas-soft)', fontSize: '32px' }">
-                  {{ n <= fbRating ? 'star' : 'star_border' }}
-                </span>
-              </button>
-            </div>
-
-            <!-- 文字輸入 -->
-            <div class="pp-voice-label">您的建議 <span class="pp-voice-required">（最少 10 字）</span></div>
-            <textarea
-              v-model="fbContent"
-              class="pp-voice-textarea"
-              maxlength="500"
-              rows="4"
-              placeholder="例如：孩子對這學期的數學進步很多，希望繼續加強英文…"
-              aria-label="建議內容"
-              :disabled="!crossCampusActionsEnabled"
-            ></textarea>
-            <div class="pp-voice-count" :class="{ warn: fbContent.length >= 480 }">
-              {{ fbContent.length }} / 500
-            </div>
-
-            <p v-if="fbError" class="pp-error" role="alert">{{ fbError }}</p>
-
-            <button
-              type="button"
-              class="pp-voice-submit"
-              :disabled="!fbCanSubmit || !crossCampusActionsEnabled"
-              @click="submitFeedbackForm">
-              <span class="material-symbols-outlined">send</span>
-              {{ fbSubmitting ? '送出中…' : '送出建議' }}
-            </button>
-            <p v-if="!crossCampusActionsEnabled" class="pp-hint pp-readonly-hint" role="status">
-              目前為跨分校唯讀狀態，意見送出功能暫未開放。
-            </p>
-          </template>
-        </div>
+        <ParentLearningExtras
+          section="bottom"
+          :attendance-history="dashboard.attendance_history || []"
+          :show-all-attendance="showAllAttendance"
+          :cross-campus-actions-enabled="crossCampusActionsEnabled"
+          :fb-categories="fbCategories"
+          v-model:fb-category="fbCategory"
+          v-model:fb-rating="fbRating"
+          v-model:fb-content="fbContent"
+          :fb-submitting="fbSubmitting"
+          :fb-success="fbSuccess"
+          :fb-error="fbError"
+          :fb-can-submit="fbCanSubmit"
+          @show-all-attendance="showAllAttendance = true"
+          @submit-voice="submitFeedbackForm"
+        />
 
         </div>
       </template>
       <!-- ／學習 Tab -->
 
       <!-- ═══ Tab: 課表 ═══ -->
-      <template v-if="activeTab === 'schedule'">
-        <div id="parent-panel-schedule" class="pp-tab-panel" role="tabpanel" aria-labelledby="parent-tab-schedule">
-
-        <!-- Remaining Sessions by Subject -->
-        <div class="pp-card" v-if="dashboard.remaining_by_subject && Object.keys(dashboard.remaining_by_subject).length">
-          <div class="pp-section-header">
-            <span class="material-symbols-outlined pp-section-icon" style="color:var(--ds-ink-mute);">layers</span>
-            <h3>剩餘堂數</h3>
-          </div>
-          <div class="pp-subject-breakdown">
-            <div v-for="(count, subject) in dashboard.remaining_by_subject" :key="subject"
-                 class="pp-subject-pill" :style="{ borderColor: remainingPillColor(count) }">
-              <span class="pp-pill-subject">{{ String(subject).replace('（共用）', '（多科）') }}</span>
-              <span class="pp-pill-count" :style="{ color: remainingPillColor(count) }">{{ count }}堂</span>
-            </div>
-          </div>
-        </div>
-
-        <!-- Upcoming Sessions -->
-        <div class="pp-card" v-if="(dashboard.upcoming_sessions || []).length > 0">
-          <div class="pp-section-header">
-            <span class="material-symbols-outlined pp-section-icon" style="color:var(--ds-ink-mute);">calendar_today</span>
-            <h3>近期課程</h3>
-          </div>
-          <div class="pp-session-list">
-            <div v-for="s in dashboard.upcoming_sessions" :key="s.id" class="pp-session-item">
-              <div class="pp-session-date-col">
-                <div class="pp-session-day">{{ formatDay(s.SessionDate) }}</div>
-                <div class="pp-session-weekday">{{ formatWeekday(s.SessionDate) }}</div>
-              </div>
-                <div class="pp-session-info">
-                  <div class="pp-session-subject">{{ s.Subject || '課程' }}</div>
-                  <div class="pp-session-time">{{ formatHM(s.StartTime) }}~{{ formatHM(s.EndTime) }}</div>
-                  <div v-if="s.campus_name" class="pp-campus-label">{{ s.campus_name }}</div>
-              </div>
-              <div class="pp-session-action">
-                <span :class="['pp-status-dot', s.Status]"></span>
-                <span class="pp-status-text">{{ statusLabel(s.Status) }}</span>
-                <small v-if="s.LeaveWorkflowStatus === 'rejected'" class="pp-leave-rejected">上次請假已退回{{ s.LeaveWorkflowReason ? `：${s.LeaveWorkflowReason}` : '' }}</small>
-                <button
-                  v-if="canRequestLeave(s)"
-                  type="button"
-                  class="pp-link-btn"
-                  :class="{ 'pp-link-btn--late': isLateLeave(s) }"
-                  @click="openLeaveBox(s)"
-                >{{ isLateLeave(s) ? '臨時請假' : '請假' }}</button>
-                <small
-                  v-else-if="isSessionStartedOrPast(s) && ['scheduled', 'rescheduled'].includes(String(s?.Status || '').toLowerCase())"
-                  class="pp-leave-contact-notice"
-                >已超過開課時間，請聯絡分校</small>
-              </div>
-              <div v-if="leaveSessionId === s.id" class="pp-leave-box">
-                <div v-if="isLateLeave(s)" class="pp-late-leave-banner">
-                  <span class="material-symbols-outlined pp-late-icon" aria-hidden="true">warning</span>
-                  <div>
-                    <strong>臨時請假提醒</strong>
-                    <p>已超過一般請假期限（開課前 24 小時），補課／扣堂處理需由分校主任確認。</p>
-                  </div>
-                </div>
-                <label>{{ isLateLeave(s) ? '臨時請假原因' : '請假原因（選填）' }}</label>
-                <textarea v-model="leaveReason" rows="2" maxlength="500" :placeholder="isLateLeave(s) ? '請說明請假原因，供主任審核' : '例如：身體不適、學校活動、臨時有事'"></textarea>
-                <div class="pp-leave-actions">
-                  <button class="pp-btn pp-btn-primary pp-btn-small" type="button" :disabled="leaveSubmitting" @click="submitLeaveRequest(s)">
-                    {{ leaveSubmitting ? '送出中…' : (isLateLeave(s) ? '送出臨時請假' : '送出請假') }}
-                  </button>
-                  <button class="pp-btn pp-btn-ghost pp-btn-small" type="button" :disabled="leaveSubmitting" @click="closeLeaveBox">取消</button>
-                </div>
-                <p v-if="leaveError" class="pp-error pp-leave-msg">{{ leaveError }}</p>
-              </div>
-            </div>
-          </div>
-          <p v-if="leaveSuccess" class="pp-success-msg">{{ leaveSuccess }}</p>
-        </div>
-        <div class="pp-empty enterprise-empty" v-if="!(dashboard.upcoming_sessions || []).length">
-          <span class="material-symbols-outlined">event_available</span>
-          <p>近期無安排課程</p>
-        </div>
-
-        <!-- Courses & Remaining Sessions -->
-        <!-- PRD-H (2026-04-18)：月結制改顯示「本月已上 X 堂 / 預定 Y 堂」＋「月繳 $Z 預估」，
-             堂數制仍維持已用/購買/剩餘；付款狀態 badge 兩種模式共用。 -->
-        <div class="pp-card" v-if="(dashboard.classes || []).length > 0" data-guide="parent-classes-card">
-          <div class="pp-section-header">
-            <span class="material-symbols-outlined pp-section-icon" style="color:var(--ds-success);">menu_book</span>
-            <h3>進行中的課程</h3>
-          </div>
-          <div class="pp-course-grid">
-            <div v-for="c in dashboard.classes" :key="c.id" class="pp-course-card" :class="courseCardClass(c)">
-              <div class="pp-course-top">
-                <span class="pp-course-subject">{{ c.subject || '課程' }}</span>
-                <span v-if="c.campus_name" class="pp-campus-label">{{ c.campus_name }}</span>
-                <span v-if="isMonthlyCourse(c)" class="pp-badge pp-badge-info">{{ courseTypeLabel('monthly') }}</span>
-                <span v-if="c.is_package" class="pp-badge pp-badge-info-soft">{{ courseTypeLabel('package') }}</span>
-                <span v-if="c.is_tutoring || c.payment_status === 'free'" class="pp-badge pp-badge-info-soft">{{ c.payment_status_label || '免費（不適用）' }}</span>
-                <span v-else-if="c.payment_status === 'waived'" class="pp-badge pp-badge-info-soft">{{ c.payment_status_label || '已確認不收' }}</span>
-                <span v-else-if="c.paid" class="pp-badge pp-badge-success">{{ c.payment_status_label || '已繳費' }}</span>
-                <span v-else-if="['partial', 'review_required'].includes(c.payment_status)" class="pp-badge pp-badge-warning">{{ c.payment_status_label }}</span>
-                <span v-else class="pp-badge pp-badge-warning">未繳費</span>
-                <span v-if="c.is_stopped" class="pp-badge pp-badge-neutral">{{ c.lifecycle_status_label || '課程已結束' }}</span>
-              </div>
-              <!-- 堂數制 -->
-              <template v-if="!isMonthlyCourse(c)">
-                <div class="pp-course-progress">
-                  <div class="pp-progress-bar">
-                    <div class="pp-progress-fill" :style="{ width: progressPercent(c) + '%', background: progressColor(c) }"></div>
-                  </div>
-                  <div class="pp-progress-labels">
-                    <span>{{ c.is_package ? '方案已上' : '已上' }} {{ c.used_sessions ?? 0 }}</span>
-                    <span>{{ c.is_package ? '方案共' : '購買' }} {{ c.sessions_purchased ?? 0 }}</span>
-                  </div>
-                </div>
-                <div class="pp-course-remaining" :style="{ color: remainingColor(c) }">
-                  <span class="pp-remaining-number">{{ c.remaining_sessions ?? 0 }}</span>
-                  <span class="pp-remaining-label">堂剩餘</span>
-                </div>
-                <p v-if="c.is_package" class="pp-package-hint">
-                  與其他科目合併計算（共 {{ c.package_total_sessions ?? 0 }} 堂），剩餘堂數一起使用。
-                </p>
-                <!-- in-app #418：這門課自己的上課日期，不必切到「學習」分頁對科目數 -->
-                <details v-if="lessonViews[c.id]?.total" class="pp-lesson-dates">
-                  <summary>{{ lessonViews[c.id].summary }}</summary>
-                  <p class="pp-lesson-hint">依點名與上課紀錄，與「已上」同一來源</p>
-                  <ol class="pp-lesson-list">
-                    <li v-for="row in lessonViews[c.id].rows" :key="row.key">
-                      <span class="pp-lesson-no">第 {{ row.number }} 堂</span>
-                      <span>{{ row.dateLabel }}</span>
-                      <span v-if="row.time" class="pp-lesson-time">{{ row.time }}</span>
-                      <span v-if="row.note" class="pp-lesson-note">{{ row.note }}</span>
-                    </li>
-                  </ol>
-                  <p v-if="lessonViews[c.id].overPurchasedNote" class="pp-lesson-note">{{ lessonViews[c.id].overPurchasedNote }}</p>
-                  <div class="pp-lesson-actions">
-                    <button v-if="lessonViews[c.id].hiddenCount > 0" type="button" class="pp-btn-more" @click="expandLessons(c.id)">
-                      顯示全部（共 {{ lessonViews[c.id].total }} 筆）
-                    </button>
-                    <button type="button" class="pp-link-btn" @click="openAttendanceTimeline">完整出缺勤紀錄</button>
-                  </div>
-                </details>
-              </template>
-              <!-- 月結制 -->
-              <template v-else>
-                <div class="pp-course-progress" v-if="(c.monthly_target || 0) > 0">
-                  <div class="pp-progress-bar">
-                    <div class="pp-progress-fill" :style="{ width: monthlyProgressPercent(c) + '%', background: 'var(--ds-ink-mute)' }"></div>
-                  </div>
-                  <div class="pp-progress-labels">
-                    <span>{{ courseMonthLabel(c) }}已上 {{ c.attended_this_month ?? 0 }}</span>
-                    <span>預定 {{ c.monthly_target }} 堂/月</span>
-                  </div>
-                </div>
-                <div class="pp-monthly-stats">
-                  <div class="pp-monthly-attended">
-                    <span class="pp-remaining-number" style="color:var(--ds-ink-mute);">{{ c.attended_this_month ?? 0 }}</span>
-                    <span class="pp-remaining-label">{{ courseMonthLabel(c) }}已上</span>
-                  </div>
-                  <div v-if="(c.monthly_fee_estimate || 0) > 0" class="pp-monthly-fee">
-                    <span class="pp-monthly-fee-amount">${{ formatMoney(c.monthly_fee_estimate) }}</span>
-                    <span class="pp-monthly-fee-label">月費預估</span>
-                  </div>
-                </div>
-              </template>
-            </div>
-          </div>
-        </div>
-
-        </div>
-      </template>
+      <ParentScheduleTab
+        v-if="activeTab === 'schedule'"
+        :remaining-by-subject="dashboard.remaining_by_subject || {}"
+        :upcoming-sessions="dashboard.upcoming_sessions || []"
+        :classes="dashboard.classes || []"
+        :lesson-views="lessonViews"
+        :current-month-label="dashboard.current_month_label || '本月'"
+        :can-request-leave="canRequestLeave"
+        :leave-session-id="leaveSessionId"
+        v-model:leave-reason="leaveReason"
+        :leave-submitting="leaveSubmitting"
+        :leave-error="leaveError"
+        :leave-success="leaveSuccess"
+        @open-leave="openLeaveBox"
+        @close-leave="closeLeaveBox"
+        @submit-leave="submitLeaveRequest"
+        @expand-lessons="expandLessons"
+        @open-attendance="openAttendanceTimeline"
+      />
       <!-- ／課表 Tab -->
 
       <!-- ═══ Tab: 帳務 ═══ -->
-      <template v-if="activeTab === 'billing'">
-        <div id="parent-panel-billing" class="pp-tab-panel" role="tabpanel" aria-labelledby="parent-tab-billing">
-
-        <!-- Payment Alerts (soft info style, not alarming orange) -->
-        <div class="pp-card pp-info-card" v-if="(dashboard.payment_alerts || []).length > 0">
-          <div class="pp-section-header">
-            <span class="material-symbols-outlined pp-section-icon" style="color:var(--ds-ink-mute);">info</span>
-            <h3>繳費提醒</h3>
-          </div>
-          <div v-for="alert in dashboard.payment_alerts" :key="alert.class_id" class="pp-alert-item">
-            <span class="pp-subject-chip">{{ alert.subject || '課程' }}</span>
-            <div class="pp-alert-badges">
-              <span v-if="alert.remaining_sessions <= 0" class="pp-badge pp-badge-neutral">{{ outOfLessonsLabel() }}</span>
-              <span v-else class="pp-badge pp-badge-info-soft">剩餘 {{ alert.remaining_sessions }} 堂</span>
-              <span v-if="!alert.paid" class="pp-badge pp-badge-info-warn">待繳費</span>
-            </div>
-          </div>
-          <p class="pp-info-hint">如需繳費，請聯絡補習班。</p>
-        </div>
-        <div class="pp-empty enterprise-empty" v-if="!(dashboard.payment_alerts || []).length">
-          <span class="material-symbols-outlined" style="color:var(--ds-success);">check_circle</span>
-          <p>目前無待繳費項目</p>
-        </div>
-
-        <!-- Invoices -->
-        <div class="pp-card" v-if="(dashboard.invoices || []).length > 0">
-          <div class="pp-section-header">
-            <span class="material-symbols-outlined pp-section-icon" style="color:var(--ds-danger);">receipt_long</span>
-            <h3>帳單紀錄</h3>
-          </div>
-          <div v-for="inv in dashboard.invoices" :key="inv.id" class="pp-invoice-item">
-            <div class="pp-invoice-main">
-              <div class="pp-invoice-date">{{ inv.IssueDate || inv.issue_date || '' }}</div>
-              <div class="pp-invoice-amount">${{ inv.TotalAmount || inv.total_amount || 0 }}</div>
-            </div>
-            <div class="pp-invoice-badges">
-              <span v-if="inv.campus_name" class="pp-campus-label">{{ inv.campus_name }}</span>
-              <span :class="['pp-badge', inv.Status === 'paid' || inv.status === 'paid' ? 'pp-badge-success' : 'pp-badge-warning']">
-                {{ moneyStatusLabel(inv.Status === 'paid' || inv.status === 'paid' ? 'paid' : 'unpaid') }}
-              </span>
-              <span v-if="inv.reconciled_at" class="pp-badge pp-badge-reconciled" title="已確認">
-                <span class="material-symbols-outlined" style="font-size:14px;vertical-align:middle">verified</span>
-                已確認
-              </span>
-            </div>
-          </div>
-        </div>
-
-        </div>
-      </template>
+      <ParentBillingTab
+        v-if="activeTab === 'billing'"
+        :payment-alerts="dashboard.payment_alerts || []"
+        :invoices="dashboard.invoices || []"
+        :courses="dashboard.classes || []"
+        :due="parentHome.due"
+      />
       <!-- ／帳務 Tab -->
 
-      <!-- ═══ Settings (⚙): old cards move to step 5 ═══ -->
-      <div v-if="activeTab === 'settings'" id="parent-panel-settings" class="pp-tab-panel" role="region" aria-label="設定">
-        <Card class="pp-display-settings">
-          <CardHeader>
-            <CardTitle>顯示設定</CardTitle>
-            <CardDescription>選擇適合您的字級，這台裝置會記住您的選擇。</CardDescription>
-          </CardHeader>
-          <CardContent><TextSizeToggle /></CardContent>
-        </Card>
-        <!-- LINE Binding Info -->
-        <div class="pp-card">
-          <div class="pp-section-header">
-            <span class="material-symbols-outlined pp-section-icon" style="color:var(--ds-success);">link</span>
-            <h3>LINE 綁定</h3>
-          </div>
-          <div v-if="lineLinked" class="pp-line-bound">
-            <span class="material-symbols-outlined" style="color:var(--ds-success);">verified</span>
-            <span>已綁定 LINE，可直接從 LINE 官方帳號進入查看</span>
-          </div>
-          <div v-else class="pp-line-unbound">
-            <p>尚未綁定 LINE。請加入補習班 LINE 官方帳號，並輸入：</p>
-            <code class="pp-bind-code">綁定 {{ dashboard.student?.name || '學生姓名' }} 手機號碼</code>
-            <p class="pp-hint">綁定後即可透過 LINE 查看剩餘堂數與學習評量。</p>
-          </div>
-        </div>
-
-        <!-- Notification preferences (TD-063 / issue 1051) -->
-        <div class="pp-card">
-          <div class="pp-section-header">
-            <span class="material-symbols-outlined pp-section-icon" style="color:var(--ds-ink-mute);">notifications</span>
-            <h3>通知設定</h3>
-          </div>
-          <p v-if="notificationPrefsError" class="pp-error">{{ notificationPrefsError }}</p>
-          <div v-else-if="notificationPrefsLoading" class="pp-hint">載入通知設定…</div>
-          <label v-else class="pp-notif-toggle">
-            <input
-              type="checkbox"
-              :checked="learningFeedbackPush"
-              :disabled="notificationPrefsSaving || !lineLinked"
-              @change="onLearningFeedbackPushToggle"
-            />
-            <span class="pp-notif-toggle__text">
-              <strong>學習回饋通知</strong>
-              <small v-if="lineLinked">老師回覆您的留言時，透過 LINE 提醒您</small>
-              <small v-else>綁定 LINE 後才可開啟推播通知</small>
-            </span>
-          </label>
-          <ParentTelegramBind v-if="dashboard?.student?.telegram_bind_available" :token="token" />
-        </div>
-
-        <div v-if="parentReleaseNotes.length" class="pp-card" data-guide="parent-updates">
-          <h3>與您有關的更新</h3>
-          <div v-for="note in parentReleaseNotes" :key="note.id">
-            <strong>{{ note.title }}</strong>
-            <p class="pp-hint">{{ note.summary }}</p>
-          </div>
-        </div>
-        <div class="pp-card">
-          <button type="button" class="pp-btn pp-btn-ghost" style="width:100%;min-height:44px;" @click="logout">登出</button>
-        </div>
-      </div>
+      <!-- ═══ Settings (⚙) ═══ -->
+      <ParentSettingsTab
+        v-if="activeTab === 'settings'"
+        :student-name="dashboard.student?.name || ''"
+        :line-linked="lineLinked"
+        :notification-prefs-loading="notificationPrefsLoading"
+        :notification-prefs-saving="notificationPrefsSaving"
+        :notification-prefs-error="notificationPrefsError"
+        :learning-feedback-push="learningFeedbackPush"
+        :telegram-bind-available="Boolean(dashboard?.student?.telegram_bind_available)"
+        :token="token"
+        :parent-release-notes="parentReleaseNotes"
+        @toggle-feedback-push="onLearningFeedbackPushToggle"
+        @logout="logout"
+      />
 
       <!-- ═══ Bottom tab bar ═══ -->
       <SlidingIndicator class="pp-tab-bar" role="tablist" aria-label="家長入口分頁" :active="activeTab">
         <button id="parent-tab-home" type="button" role="tab" aria-controls="parent-panel-home" :aria-selected="activeTab === 'home'" :tabindex="activeTab === 'home' ? 0 : -1" :class="['pp-tab', { active: activeTab === 'home' }]" @click="activeTab = 'home'" @keydown="onParentTabKeydown($event, 'home')">
-          <span class="material-symbols-outlined" aria-hidden="true">home</span>
+          <Home class="tw:size-5" aria-hidden="true" />
           首頁
         </button>
         <button id="parent-tab-schedule" type="button" role="tab" aria-controls="parent-panel-schedule" :aria-selected="activeTab === 'schedule'" :tabindex="activeTab === 'schedule' ? 0 : -1" :class="['pp-tab', { active: activeTab === 'schedule' }]" @click="activeTab = 'schedule'" @keydown="onParentTabKeydown($event, 'schedule')">
-          <span class="material-symbols-outlined" aria-hidden="true">calendar_today</span>
+          <CalendarDays class="tw:size-5" aria-hidden="true" />
           課表
         </button>
         <button id="parent-tab-learning" type="button" role="tab" aria-controls="parent-panel-learning" :aria-selected="activeTab === 'learning'" :tabindex="activeTab === 'learning' ? 0 : -1" :class="['pp-tab', { active: activeTab === 'learning' }]" @click="activeTab = 'learning'" @keydown="onParentTabKeydown($event, 'learning')">
-          <span class="material-symbols-outlined" aria-hidden="true">assignment</span>
+          <BookOpen class="tw:size-5" aria-hidden="true" />
           學習
           <span v-if="lrRecordsMissingFeedbackCount > 0" class="pp-tab-badge pp-tab-badge--soft" :title="`有 ${lrRecordsMissingFeedbackCount} 堂尚未留言`">{{ lrRecordsMissingFeedbackCount > 9 ? '9+' : lrRecordsMissingFeedbackCount }}</span>
         </button>
         <button id="parent-tab-billing" type="button" role="tab" aria-controls="parent-panel-billing" :aria-selected="activeTab === 'billing'" :tabindex="activeTab === 'billing' ? 0 : -1" :class="['pp-tab', { active: activeTab === 'billing' }]" @click="activeTab = 'billing'" @keydown="onParentTabKeydown($event, 'billing')">
-          <span class="material-symbols-outlined" aria-hidden="true">receipt_long</span>
+          <ReceiptText class="tw:size-5" aria-hidden="true" />
           繳費
           <span v-if="billingBadgeCount > 0" class="pp-tab-badge">{{ billingBadgeCount }}</span>
         </button>
@@ -843,20 +265,27 @@
 </template>
 
 <script setup>
-import ParentTelegramBind from '../components/ParentTelegramBind.vue';
+import { BookOpen, CalendarDays, Home, Loader2, ReceiptText, Settings } from 'lucide-vue-next';
 import { onMounted, ref, computed, reactive, nextTick, watch } from 'vue';
 import { getParentDashboard, parentLogin, parentLoginLine, parentSwitchStudent, upsertParentLearningRecordFeedback, parentReplyLearningRecordFeedback, getParentLearningRecordFeedback, submitParentFeedback, parentRequestLeave, getParentNotificationPreferences, setParentNotificationPreferences } from '../api';
 import { trackParentPortalEvent } from '../lib/adoptionTelemetry';
-import { notesForRole } from '../lib/releaseNotes';
+import { listActiveParentUpdates } from '../lib/parentReleaseNotes';
 import ParentHome from '../components/parent/ParentHome.vue';
+import ParentScheduleTab from '../components/parent/ParentScheduleTab.vue';
+import ParentBillingTab from '../components/parent/ParentBillingTab.vue';
+import ParentLearningRecordsCard from '../components/parent/ParentLearningRecordsCard.vue';
+import ParentLearningExtras from '../components/parent/ParentLearningExtras.vue';
+import ParentLoginCard from '../components/parent/ParentLoginCard.vue';
+import ParentSettingsTab from '../components/parent/ParentSettingsTab.vue';
 import ParentStudyWeek from '../components/parent/ParentStudyWeek.vue';
 import ParentExamResults from '../components/parent/ParentExamResults.vue';
-import TextSizeToggle from '../components/TextSizeToggle.vue';
-import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '@/components/ui/card';
+import { Alert } from '@/components/ui/alert';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent } from '@/components/ui/card';
+import { Skeleton } from '@/components/ui/skeleton';
 import { SlidingIndicator } from '../components/motion';
 import { pickNextLesson, pickAmountDue, pickLatestFeedback } from '../lib/parentHome';
-import { lessonStatusLabel, courseTypeLabel, moneyStatusLabel, outOfLessonsLabel } from '../lib/parentLabels';
-import { isMonthlyPaymentType, remainingTone } from '../lib/courseMoneyState';
+import { lessonStatusLabel } from '../lib/parentLabels';
 import { isSessionStartedOrPast, isLateLeave, canRequestParentLeave } from '../lib/parentLeavePolicy';
 import { courseLessonView } from '../lib/parentCourseLessons';
 
@@ -940,7 +369,7 @@ async function openAttendanceTimeline() {
   document.getElementById('pp-attendance-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 const activeTab = ref('home');
-const parentReleaseNotes = computed(() => notesForRole('parent'));
+const parentReleaseNotes = computed(() => listActiveParentUpdates());
 const parentTabKeys = ['home', 'schedule', 'learning', 'billing'];
 const leaveSessionId = ref(null);
 const leaveReason = ref('');
@@ -1304,98 +733,10 @@ const toggleRecord = (id) => {
   else expandedRecords.add(id);
 };
 
-const formatDay = (dateStr) => {
-  if (!dateStr) return '';
-  const d = dateStr.split('-');
-  return d.length >= 3 ? `${parseInt(d[1])}/${parseInt(d[2])}` : dateStr;
-};
-
-const formatWeekday = (dateStr) => {
-  if (!dateStr) return '';
-  try {
-    const d = new Date(dateStr);
-    return ['日', '一', '二', '三', '四', '五', '六'][d.getDay()];
-  } catch { return ''; }
-};
-
 const formatDateTime = (dt) => {
   if (!dt) return '';
   return dt.length > 16 ? dt.substring(0, 16).replace('T', ' ') : dt;
 };
-
-const formatHM = (t) => (t || '').substring(0, 5);
-
-const progressPercent = (c) => {
-  const total = c.sessions_purchased || 1;
-  const used = c.used_sessions || 0;
-  return Math.min(100, Math.round((used / total) * 100));
-};
-
-const isMonthlyCourse = isMonthlyPaymentType;
-
-const monthlyProgressPercent = (c) => {
-  const target = c?.monthly_target || 0;
-  const attended = c?.attended_this_month || 0;
-  if (target <= 0) return 0;
-  return Math.min(100, Math.round((attended / target) * 100));
-};
-
-const courseMonthLabel = (c) => c?.display_month_label || dashboard.value?.current_month_label || '本月';
-
-const formatMoney = (v) => {
-  const n = Number(v || 0);
-  if (!Number.isFinite(n)) return '0';
-  return n.toLocaleString('en-US');
-};
-
-const REMAINING_TONE_COLORS = { empty: '#c62828', low: '#e65100', watch: '#f57c00', ok: '#2e7d32' };
-const progressColor = (c) => {
-  const tone = remainingTone(c.remaining_sessions);
-  return tone === 'watch' ? '#f9a825' : REMAINING_TONE_COLORS[tone];
-};
-
-const remainingColor = (c) => REMAINING_TONE_COLORS[remainingTone(c.remaining_sessions)];
-
-// Performance helpers for learning record report card
-const perfColor = (v) => ({ good: 'var(--ds-success)', average: 'var(--ds-warning)', bad: 'var(--ds-danger)' }[v] || 'var(--ds-ink-mute)');
-const perfIcon = (v) => ({ good: 'sentiment_satisfied', average: 'sentiment_neutral', bad: 'sentiment_dissatisfied' }[v] || 'help');
-const perfLabel = (v) => ({ good: '表現優良', average: '表現普通', bad: '需加強' }[v] || v || '—');
-
-// Homework status helpers
-const hwColor = (v) => ({ completed: 'var(--ds-success)', partial: 'var(--ds-warning)', incomplete: 'var(--ds-warning)', missing: 'var(--ds-danger)' }[v] || 'var(--ds-ink-mute)');
-const hwIcon = (v) => ({ completed: 'task_alt', partial: 'pending', incomplete: 'warning', missing: 'cancel' }[v] || 'help');
-const hwLabel = (v) => ({ completed: '已完成', partial: '部分完成', incomplete: '未完成', missing: '未繳交' }[v] || v || '—');
-
-const courseCardClass = (c) => {
-  if (c.is_tutoring || c.payment_status === 'free') return '';
-  if (c.payment_status === 'waived') return '';
-  if (c.is_stopped) return c.paid ? 'settled' : 'stopped';
-  if (isMonthlyCourse(c)) {
-    if (!c.paid) return 'warning';
-    return '';
-  }
-  const tone = remainingTone(c.remaining_sessions);
-  if (tone === 'empty') return 'danger';
-  if (tone === 'low') return 'warning';
-  return '';
-};
-
-// Ring progress for total remaining sessions
-const ringColor = computed(() => {
-  const r = dashboard.value?.remaining_sessions_total ?? 0;
-  if (r <= 0) return '#c62828';
-  if (r <= 4) return '#e65100';
-  if (r <= 8) return '#f9a825';
-  return '#2e7d32';
-});
-
-const ringDash = computed(() => {
-  const total = dashboard.value?.classes?.reduce((s, c) => s + (c.sessions_purchased || 0), 0) || 1;
-  const remaining = dashboard.value?.remaining_sessions_total ?? 0;
-  const pct = Math.min(1, remaining / Math.max(total, 1));
-  const circumference = 2 * Math.PI * 34;
-  return `${pct * circumference} ${circumference}`;
-});
 
 // ── LIFF deep-link tab parameter ─────────────────────────────────────
 // Reads ?tab= from URL to support Flex Message LIFF endpoint deep-links:
@@ -1604,30 +945,6 @@ const loginWithLine = async () => {
   }
 };
 
-const attendanceStatusClass = (status) => {
-  const s = String(status || '').toLowerCase();
-  if (s === 'present') return 'present';
-  if (s === 'late') return 'late';
-  if (s === 'absent') return 'absent';
-  if (s === 'leave' || s === 'excused') return 'leave';
-  return 'other';
-};
-
-const attendanceDotClass = (status) => attendanceStatusClass(status);
-const attendanceRowClass = (status) => attendanceStatusClass(status);
-
-const attendanceIcon = (status) => {
-  const s = attendanceStatusClass(status);
-  return ({
-    present: 'check',
-    late: 'schedule',
-    absent: 'close',
-    leave: 'event_busy',
-  })[s] || 'help';
-};
-
-const remainingPillColor = (count) => REMAINING_TONE_COLORS[remainingTone(count)];
-
 const switchError = ref('');
 
 const switchStudent = async (studentId) => {
@@ -1769,397 +1086,32 @@ onMounted(async () => {
 </script>
 
 <style scoped>
-/* ═══ Base ═══ */
 .pp {
   max-width: 520px;
   margin: 0 auto;
-  padding: 12px 12px 88px;
-  font-family: 'Inter', 'Noto Sans TC', -apple-system, sans-serif;
+  padding: 12px 12px 96px;
+  font-family: -apple-system, "SF Pro Text", "PingFang TC", "Noto Sans TC", sans-serif;
   color: var(--ds-ink);
   min-height: 100vh;
   min-height: 100dvh;
   background: var(--ds-canvas-soft);
 }
-
-.pp-card {
-  background: var(--ds-canvas);
-  border-radius: 12px;
-  padding: 16px 18px;
-  margin-bottom: 12px;
-  box-shadow: 0 1px 4px rgba(0,0,0,0.06), 0 0 1px rgba(0,0,0,0.08);
-}
-
-.pp-display-settings { margin-bottom: var(--ds-space-3); }
-
-.pp-hint { color: var(--ds-ink-mute); font-size: 0.85em; margin: 4px 0 0; }
-.pp-hint-bind {
-  color: var(--ds-ink);
-  background: var(--ds-canvas-soft);
-  border-radius: 10px;
-  padding: 10px 12px;
-  line-height: 1.6;
-  text-align: left;
-}
-.pp-error { color: var(--ds-danger); font-size: 0.875em; margin: 12px 0 0; padding: 10px 14px; background: var(--ds-danger-wash); border-radius: 8px; line-height: 1.5; word-break: break-word; }
-
-/* ═══ Loading ═══ */
-.pp-loading-card { text-align: center; padding: 40px 20px; }
-.pp-spinner {
-  width: 36px; height: 36px; margin: 0 auto 12px;
-  border: 3px solid var(--ds-canvas-soft); border-top-color: var(--ds-success);
-  border-radius: 50%; animation: pp-spin 0.8s linear infinite;
-}
-@keyframes pp-spin { to { transform: rotate(360deg); } }
-.pp-loading-text { color: var(--ds-success); font-weight: 600; font-size: 0.95em; }
-
-/* ═══ Login ═══ */
-.pp-login-card { padding: 24px 20px; }
-.pp-login-header { text-align: center; margin-bottom: 20px; }
-.pp-login-icon { margin-bottom: 8px; }
-.pp-login-icon .material-symbols-outlined { font-size: 40px; color: var(--ds-primary-text); }
-.pp-login-header h2 { margin: 0; font-size: 1.3em; color: var(--ds-ink); }
-.pp-login-form { display: flex; flex-direction: column; gap: 14px; }
-.pp-field label {
-  display: flex; align-items: center; gap: 4px;
-  font-weight: 600; font-size: 0.88em; margin-bottom: 5px; color: var(--ds-ink);
-}
-.pp-field-icon { font-size: 18px; color: var(--ds-ink-mute); }
-.pp-field input {
-  width: 100%; padding: 10px 12px; border: 1.5px solid var(--ds-canvas-soft);
-  border-radius: 8px; box-sizing: border-box; font-size: 16px;
-  transition: border-color 0.2s;
-}
-.pp-field input:focus { border-color: var(--primary, var(--ds-primary)); outline: none; }
-.pp-login-actions { display: flex; gap: 8px; margin-top: 18px; }
-
-/* ═══ Buttons ═══ */
-.pp-btn {
-  display: inline-flex; align-items: center; gap: 6px;
-  padding: 10px 20px; border: none; border-radius: 8px;
-  font-size: 0.95em; font-weight: 600; cursor: pointer;
-  min-height: 44px; transition: opacity 0.2s;
-  -webkit-tap-highlight-color: transparent;
-}
-.pp-btn:active { opacity: 0.8; }
-.pp-btn-primary { background: var(--primary, var(--ds-primary)); color: var(--ds-canvas); flex: 1; justify-content: center; }
-.pp-btn-primary:disabled { opacity: 0.7; cursor: not-allowed; }
-.pp-btn-primary .material-symbols-outlined { font-size: 20px; }
-.pp-btn-line { background: var(--ds-success); color: var(--ds-canvas); flex: 1; justify-content: center; }
-.pp-btn-small {
-  padding: 4px 12px; font-size: 0.8em; font-weight: 600;
-  background: var(--ds-canvas-soft); color: var(--ds-ink-mute); border: none; border-radius: 6px;
-  cursor: pointer; min-height: 32px;
-}
-.pp-btn-ghost { background: var(--ds-canvas-soft); color: var(--ds-ink-mute); }
-.pp-link-btn {
-  border: none; background: var(--ds-warning-wash); color: var(--ds-primary-text);
-  border-radius: 999px; padding: 4px 9px; font-size: 0.78em;
-  font-weight: 700; cursor: pointer;
-}
 .pp-btn-logout {
-  background: none; border: 1px solid var(--ds-canvas-soft); border-radius: 8px;
-  min-width: 44px; min-height: 44px; padding: 6px; cursor: pointer; color: var(--ds-ink-mute);
-  display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+  min-width: 44px; min-height: 44px;
 }
-.pp-btn-logout:hover, .pp-btn-logout.active { background: var(--ds-canvas); }
-.pp-profile-info { flex: 1; min-width: 0; }
 .pp-btn-logout:focus-visible,
 .pp-chip:focus-visible,
 .pp-campus-select:focus-visible {
   outline: 3px solid var(--ds-focus-ring);
   outline-offset: 2px;
-  border-color: var(--ds-primary);
 }
-.pp-btn-more {
-  display: flex; align-items: center; justify-content: center; gap: 4px;
-  width: 100%; padding: 8px; margin-top: 8px;
-  background: var(--ds-canvas); border: 1px solid var(--ds-canvas-soft); border-radius: 8px;
-  font-size: 0.85em; color: var(--ds-ink-mute); cursor: pointer; min-height: 44px;
-}
-.pp-btn-more:focus-visible {
-  outline: 3px solid var(--ds-focus-ring);
-  outline-offset: 2px;
-  border-color: var(--ds-primary);
-}
-
-/* ═══ Profile Card ═══ */
-.pp-profile-card { padding: 18px; }
-.pp-profile-top { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
-.pp-avatar {
-  width: 48px; height: 48px; border-radius: 50%;
-  background: linear-gradient(135deg, var(--ds-primary), var(--ds-danger));
-  color: var(--ds-canvas); font-size: 22px; font-weight: 700;
-  display: flex; align-items: center; justify-content: center;
-  flex-shrink: 0;
-}
-.pp-profile-info { flex: 1; min-width: 0; }
-.pp-student-name { margin: 0; font-size: 1.2em; color: var(--ds-ink); overflow-wrap: anywhere; }
-.pp-meta-row { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
-.pp-tag {
-  display: inline-block; padding: 2px 8px; border-radius: 4px;
-  font-size: 0.75em; font-weight: 600;
-}
-.pp-tag-grade { background: var(--ds-canvas-soft); color: var(--ds-ink-mute); }
-.pp-tag-school { background: var(--ds-canvas-soft); color: var(--ds-ink-mute); }
-.pp-tag-campus { background: var(--ds-success-wash); color: var(--ds-success); }
-
-.pp-student-switcher { padding: 10px 0 4px; border-top: 1px solid var(--ds-canvas-soft); margin-top: 4px; }
-.pp-switcher-label { display: flex; align-items: center; gap: 4px; font-size: 0.82em; color: var(--ds-ink-mute); margin-bottom: 8px; }
-.pp-switcher-chips { display: flex; gap: 8px; flex-wrap: wrap; }
-.pp-campus-switcher { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--ds-border); }
-.pp-campus-select { width: 100%; min-height: 44px; border: 1px solid var(--ds-hairline-input); border-radius: 8px; background: var(--ds-canvas); color: var(--ds-ink); padding: 0 10px; font-size: 1rem; }
-.pp-switcher-hint { margin: 6px 0 0; font-size: 0.78em; color: var(--ds-ink-mute); }
-.pp-campus-label { display: inline-flex; align-items: center; margin-left: 6px; padding: 2px 7px; border-radius: 999px; background: var(--ds-success-wash); color: var(--ds-success); font-size: 0.75em; white-space: nowrap; }
-.pp-chip {
-  min-height: 44px; max-width: 100%; padding: 8px 14px; border-radius: 20px; border: 1.5px solid var(--ds-canvas-soft);
-  background: var(--ds-canvas); font-size: 0.88em; line-height: 1.25; overflow-wrap: anywhere;
-  text-align: left; cursor: pointer; transition: all 0.2s; color: var(--ds-ink); font-weight: 500;
-}
-.pp-chip:hover:not(.active):not(:disabled) { border-color: var(--ds-primary); color: var(--ds-primary-text); background: var(--ds-warning-wash); }
-.pp-chip.active { background: var(--ds-primary); color: var(--ds-canvas); border-color: var(--ds-primary); cursor: default; }
-.pp-chip:disabled { opacity: 0.6; cursor: wait; }
-
-.pp-sessions-summary { display: flex; align-items: center; gap: 16px; padding: 12px 0 4px; }
-.pp-ring-container { position: relative; width: 80px; height: 80px; flex-shrink: 0; }
-.pp-ring { width: 100%; height: 100%; }
-.pp-ring-value {
-  position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
-  text-align: center;
-}
-.pp-ring-number { font-size: 22px; font-weight: 800; display: block; line-height: 1; }
-.pp-ring-label { font-size: 11px; color: var(--ds-ink-mute); }
-.pp-sessions-detail { flex: 1; }
-.pp-sessions-title { font-weight: 700; font-size: 1em; }
-.pp-sessions-sub { font-size: 0.82em; color: var(--ds-ink-mute); }
-.pp-line-status { display: flex; align-items: center; gap: 4px; margin-top: 4px; font-size: 0.82em; color: var(--ds-success); }
-
-/* ═══ Subject Breakdown Pills ═══ */
-.pp-subject-breakdown {
-  display: flex; flex-wrap: wrap; gap: 8px;
-  margin-top: 12px; padding-top: 12px;
-  border-top: 1px solid var(--ds-canvas-soft);
-}
-.pp-subject-pill {
-  display: flex; align-items: center; gap: 6px;
-  background: var(--ds-canvas); border: 1.5px solid var(--ds-canvas-soft);
-  border-radius: 20px; padding: 5px 14px;
-  font-size: 0.85em;
-}
-.pp-pill-subject { color: var(--ds-ink); font-weight: 600; }
-.pp-pill-count { font-weight: 800; }
-
-/* ═══ Section Header ═══ */
-.pp-section-header { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
-.pp-section-icon { font-size: 22px; }
-.pp-section-header h3 { margin: 0; font-size: 1.05em; color: var(--ds-ink); }
-
-/* ═══ Alert Card ═══ */
-
-/* ═══ Progress Hub (PRD enterprise v2) ═══ */
-.pp-hub-card { padding: 14px 14px 12px; }
-.pp-hub-header {
-  display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  margin-bottom: 10px;
-}
-.pp-hub-title {
-  display: inline-flex; align-items: center; gap: 6px;
-  min-width: 0; margin: 0;
-  font-size: 14px; font-weight: 800; color: var(--ds-ink);
-}
-.pp-hub-week { font-size: 12px; color: var(--ds-ink-mute); font-weight: 600; }
-.pp-hub-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-}
-.pp-hub-grid--home .pp-hub-cell--span-2 {
-  grid-column: 1 / -1;
-}
-.pp-hub-cell {
-  position: relative;
-  display: flex; flex-direction: column; align-items: flex-start; gap: 6px;
-  min-height: 112px; padding: 12px 12px 14px;
-  background: var(--ds-canvas);
-  border: 1px solid rgba(148, 163, 184, 0.28);
-  border-radius: 14px;
-  cursor: pointer;
-  text-align: left;
-  transition: border-color 0.15s ease, transform 0.15s ease, background 0.15s ease;
-}
-.pp-hub-cell:hover {
-  border-color: rgba(15, 23, 42, 0.32);
-  transform: translateY(-1px);
-  background: var(--ds-canvas-soft);
-}
-.pp-hub-cell:focus-visible {
-  z-index: 1;
-  outline: 3px solid var(--ds-focus-ring);
-  outline-offset: 2px;
-  border-color: var(--ds-primary);
-}
-.pp-hub-cell-label {
-  font-size: 11px; font-weight: 800; color: var(--ds-ink-mute);
-  text-transform: uppercase; letter-spacing: 0.06em;
-}
-.pp-hub-cell-val {
-  display: inline-flex; align-items: baseline; gap: 4px;
-  font-size: 14px; color: var(--ds-ink);
-}
-.pp-hub-cell-val strong {
-  font-size: 24px; font-weight: 800; color: var(--ds-ink);
-  font-variant-numeric: tabular-nums;
-}
-.pp-hub-cell-val--small strong { font-size: 16px; }
-.pp-hub-cell-val--small { display: flex; flex-direction: column; gap: 2px; }
-.pp-hub-cell-val--small small { font-size: 12px; color: var(--ds-ink); }
-.pp-hub-cell-sub { color: var(--ds-ink-mute) !important; }
-.pp-hub-cell-cta {
-  margin-top: auto;
-  font-size: 12px; font-weight: 700; color: var(--ds-ink-mute);
-}
-.pp-hub-cell--accent { border-color: rgba(245, 158, 11, 0.55); background: var(--ds-warning-wash); }
-.pp-hub-cell--accent:hover { background: var(--ds-warning-wash); }
-.pp-hub-cell--warn { border-color: rgba(220, 38, 38, 0.45); background: var(--ds-danger-wash); }
-.pp-hub-cell--warn:hover { background: var(--ds-danger-wash); }
-.pp-hub-cell--warn .pp-hub-cell-cta { color: var(--ds-danger); }
-.pp-hub-cell--ok { border-color: rgba(34, 197, 94, 0.4); background: var(--ds-success-wash); }
-.pp-hub-cell--ok .pp-hub-cell-cta { color: var(--ds-success); }
-
-.pp-home-v1 { padding: 16px 14px 14px; }
-.pp-home-v1__header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
-.pp-home-v1__header h2 { margin: 0; font-size: 17px; color: var(--ds-ink); }
-.pp-home-v1__header p { margin: 4px 0 0; color: var(--ds-ink-mute); font-size: 12px; line-height: 1.5; }
-.pp-home-v1__badge { flex: 0 0 auto; border-radius: 999px; padding: 4px 8px; background: var(--ds-primary-wash); color: var(--ds-primary-text); font-size: 11px; font-weight: 800; }
-.pp-home-v1__grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-.pp-home-v1__item { min-width: 0; padding: 11px; border: 1px solid var(--ds-border); border-radius: 10px; background: var(--ds-canvas-soft); }
-.pp-home-v1__item--wide { grid-column: 1 / -1; }
-.pp-home-v1__label { display: block; margin-bottom: 5px; color: var(--ds-ink-mute); font-size: 12px; font-weight: 800; }
-.pp-home-v1__item strong { display: block; color: var(--ds-ink); font-size: 13px; line-height: 1.45; }
-.pp-home-v1__item p { margin: 0; color: var(--ds-ink); font-size: 13px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
-.pp-home-v1__item strong + p { margin-top: 4px; }
-.pp-home-v1__next-list { margin: 0; padding-left: 18px; color: var(--ds-ink); font-size: 13px; line-height: 1.7; }
-.pp-dashboard-error { border: 1px solid var(--ds-danger); background: var(--ds-danger-wash); }
-.pp-dashboard-error strong { color: var(--ds-danger); }
-.pp-dashboard-error p { margin: 6px 0 10px; color: var(--ds-ink); line-height: 1.5; }
-.pp-readonly-hint { margin-top: 8px; }
-.pp-load-more-error { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
-.pp-parent-update {
-  margin-top: 10px;
-  margin-bottom: 8px;
-  padding: 0;
-  overflow: hidden;
-  border-radius: 14px;
-}
-.pp-parent-update__btn {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  width: 100%;
-  padding: 12px 14px;
-  border: none;
-  background: var(--ds-canvas-soft);
-  text-align: left;
-  cursor: pointer;
-  font: inherit;
-  color: inherit;
-  -webkit-tap-highlight-color: transparent;
-}
-.pp-parent-update__btn:active { background: var(--ds-canvas-soft); }
-.pp-parent-update__icon {
-  font-size: 24px;
-  color: var(--ds-ink-mute);
-  flex-shrink: 0;
-  margin-top: 2px;
-}
-.pp-parent-update__main {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.pp-parent-update__k {
-  font-size: 11px;
-  font-weight: 800;
-  color: var(--ds-ink-mute);
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-}
-.pp-parent-update__meta {
-  font-size: 11px;
-  font-weight: 700;
-  color: var(--ds-ink-mute);
-}
-.pp-parent-update__t {
-  font-size: 14px;
-  color: var(--ds-ink);
-  line-height: 1.45;
-  font-weight: 600;
-}
-.pp-parent-update__chev {
-  font-size: 22px;
-  color: var(--ds-ink-mute);
-  flex-shrink: 0;
-  align-self: center;
-}
-.pp-parent-update__more {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 2px;
-  width: 100%;
-  padding: 10px 14px 12px;
-  border: none;
-  border-top: 1px solid rgba(148, 163, 184, 0.22);
-  background: var(--ds-canvas);
-  text-align: left;
-  cursor: pointer;
-  font: inherit;
-  color: var(--ds-ink);
-  -webkit-tap-highlight-color: transparent;
-}
-.pp-parent-update__more:active { background: var(--ds-canvas); }
-.pp-parent-update__more-label {
-  font-size: 10px;
-  font-weight: 800;
-  color: var(--ds-ink-mute);
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-}
-.pp-parent-update__more-t {
-  font-size: 13px;
-  line-height: 1.4;
-  color: var(--ds-ink);
-}
-.pp-release-detail {
-  margin-top: 8px;
-  margin-bottom: 8px;
-  padding: 12px 14px;
-  border: 1px solid rgba(148, 163, 184, 0.25);
-  background: var(--ds-canvas);
-}
-.pp-release-detail-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-.pp-release-detail-summary { margin: 8px 0 0; color: var(--ds-ink); font-size: 13px; line-height: 1.5; }
-.pp-release-detail-body { margin: 8px 0 0; color: var(--ds-ink-soft, var(--ds-ink)); font-size: 13px; line-height: 1.5; }
-.pp-empty--inline { padding: 10px 0 0; min-height: 0; }
-
-@media (max-width: 480px) {
-  .pp-hub-grid--home { grid-template-columns: 1fr; }
-  .pp-hub-grid--home .pp-hub-cell--span-2 { grid-column: auto; }
-  .pp-home-v1__grid { grid-template-columns: 1fr; }
-  .pp-home-v1__item--wide { grid-column: auto; }
-}
-
-/* ═══ Tab Bar ═══ */
 .pp-tab-bar {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: var(--ds-z-sticky, 10);
   display: flex; max-width: 520px; margin: 0 auto;
-  background: var(--ds-canvas); border-top: 1px solid var(--ds-canvas-soft);
+  background: var(--tpl-glass-bg, var(--ds-canvas));
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border-top: 1px solid var(--tpl-line, var(--ds-border));
   padding-bottom: env(safe-area-inset-bottom);
 }
 .pp-tab {
@@ -2173,13 +1125,12 @@ onMounted(async () => {
   outline: 3px solid var(--ds-focus-ring);
   outline-offset: -3px;
 }
-.pp-tab .material-symbols-outlined { font-size: 20px; }
 .pp-tab.active { color: var(--ds-ink); font-weight: 700; }
-.pp-tab:not(.active):hover { background: var(--ds-canvas-soft); color: var(--ds-ink-mute); }
+.pp-tab:not(.active):hover { background: var(--ds-canvas-soft); color: var(--ds-ink); }
 .pp-tab-badge {
   position: absolute; top: 6px; right: calc(50% - 18px);
-  background: var(--ds-danger); color: var(--ds-canvas); border-radius: 10px;
-  font-size: 0.7em; padding: 1px 5px; font-weight: 700; min-width: 16px;
+  background: var(--ds-danger); color: var(--ds-canvas); border-radius: var(--ds-radius-pill);
+  font-size: var(--ds-font-size-2xs); padding: 1px 5px; font-weight: 700; min-width: 16px;
   text-align: center;
 }
 .pp-tab-badge--soft {
@@ -2187,787 +1138,8 @@ onMounted(async () => {
   color: var(--ds-canvas);
   font-weight: 800;
 }
-
-.pp-login-benefits {
-  margin: 12px 0 0;
-  padding: 0 0 0 1.1em;
-  font-size: 0.82em;
-  color: var(--ds-ink-mute);
-  line-height: 1.55;
-}
-.pp-login-benefits li { margin: 6px 0; }
-
-.pp-hub-feedback-cta {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  min-height: 56px;
-  margin-top: 12px;
-  padding: 12px 14px;
-  border-radius: 12px;
-  border: 1px solid var(--ds-canvas-soft);
-  background: linear-gradient(135deg, var(--ds-canvas-soft) 0%, var(--ds-canvas-soft) 100%);
-  cursor: pointer;
-  text-align: left;
-  font: inherit;
-  color: var(--ds-ink);
-  transition: box-shadow 0.15s, border-color 0.15s;
-  -webkit-tap-highlight-color: transparent;
-}
-.pp-hub-feedback-cta:active {
-  box-shadow: inset 0 1px 4px rgba(49, 27, 146, 0.08);
-}
-.pp-hub-feedback-cta:focus-visible {
-  outline: 3px solid var(--ds-focus-ring);
-  outline-offset: 2px;
-  border-color: var(--ds-primary);
-}
-.pp-hub-feedback-cta__icon {
-  font-size: 28px;
-  color: var(--ds-ink-mute);
-  flex-shrink: 0;
-}
-.pp-hub-feedback-cta__main {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.pp-hub-feedback-cta__title {
-  font-weight: 800;
-  font-size: 0.95em;
-}
-.pp-hub-feedback-cta__sub {
-  font-size: 0.78em;
-  color: var(--ds-ink-mute);
-  opacity: 0.92;
-  line-height: 1.35;
-}
-.pp-hub-feedback-cta__chev {
-  font-size: 22px;
-  color: var(--ds-ink-mute);
-  flex-shrink: 0;
-}
-
-/* ═══ Parent attention summary ═══ */
-.pp-attention-card { padding: 16px 14px 12px; }
-.pp-attention-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 10px;
-}
-.pp-attention-title { display: flex; align-items: center; gap: 7px; }
-.pp-attention-title .material-symbols-outlined { color: var(--ds-primary-text); font-size: 21px; }
-.pp-attention-title h3 { margin: 0; font-size: 16px; color: var(--ds-ink); }
-.pp-attention-subtitle { margin: 4px 0 0; font-size: 12px; color: var(--ds-ink-mute); }
-.pp-attention-count {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 24px;
-  height: 24px;
-  padding: 0 7px;
-  border-radius: 999px;
-  background: var(--ds-primary-wash);
-  color: var(--ds-primary-text);
-  font-size: 12px;
-  font-weight: 800;
-  font-variant-numeric: tabular-nums;
-}
-.pp-attention-list { display: flex; flex-direction: column; gap: 7px; }
-.pp-attention-item {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  min-height: 52px;
-  padding: 12px 9px;
-  border: 1px solid var(--ds-hairline);
-  border-radius: 10px;
-  background: var(--ds-canvas);
-  color: var(--ds-ink);
-  text-align: left;
-  cursor: pointer;
-  font: inherit;
-  transition: border-color 0.15s ease, background 0.15s ease, transform 0.15s ease;
-  -webkit-tap-highlight-color: transparent;
-}
-.pp-attention-item:hover { border-color: var(--ds-primary); background: var(--ds-canvas-soft); transform: translateY(-1px); }
-.pp-attention-item:focus-visible {
-  outline: 3px solid var(--ds-focus-ring);
-  outline-offset: 2px;
-  border-color: var(--ds-primary);
-}
-.pp-attention-item__icon { flex-shrink: 0; font-size: 22px; color: var(--ds-ink-mute); }
-.pp-attention-item--warning .pp-attention-item__icon { color: var(--ds-warning); }
-.pp-attention-item--success .pp-attention-item__icon { color: var(--ds-success); }
-.pp-attention-item--info .pp-attention-item__icon,
-.pp-attention-item--today .pp-attention-item__icon { color: var(--ds-primary-text); }
-.pp-attention-item__main { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 2px; }
-.pp-attention-item__main strong { font-size: 13px; font-weight: 800; }
-.pp-attention-item__main small { color: var(--ds-ink-mute); font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }
-.pp-attention-item__action { flex-shrink: 0; color: var(--ds-primary-text); font-size: 11px; font-weight: 800; }
-.pp-attention-item__chevron { flex-shrink: 0; color: var(--ds-ink-mute); font-size: 19px; }
-.pp-attention-empty {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 44px;
-  padding: 10px 2px 2px;
-  color: var(--ds-ink-mute);
-  font-size: 13px;
-  overflow-wrap: anywhere;
-}
-.pp-attention-empty .material-symbols-outlined { color: var(--ds-success); font-size: 20px; }
-
-.pp-lr-engage-strip {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  margin: 0 0 14px;
-  padding: 12px 14px;
-  border-radius: 12px;
-  background: var(--ds-canvas-soft);
-  border: 1px solid var(--ds-canvas-soft);
-}
-.pp-lr-engage-copy {
-  margin: 0;
-  display: flex;
-  gap: 8px;
-  align-items: flex-start;
-  font-size: 0.82em;
-  color: var(--ds-ink);
-  line-height: 1.5;
-}
-.pp-lr-engage-ic {
-  font-size: 20px;
-  color: var(--ds-ink-mute);
-  flex-shrink: 0;
-  margin-top: 1px;
-}
-.pp-lr-engage-jump {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  width: 100%;
-  min-height: 46px;
-  padding: 10px 14px;
-  border-radius: 10px;
-  border: none;
-  background: var(--ds-ink-mute);
-  color: var(--ds-canvas);
-  font-weight: 700;
-  font-size: 0.88em;
-  cursor: pointer;
-  -webkit-tap-highlight-color: transparent;
-}
-.pp-lr-engage-jump:active {
-  filter: brightness(0.95);
-}
-
-.pp-fb-badge {
-  font-size: 0.68em;
-  font-weight: 700;
-  padding: 2px 8px;
-  border-radius: 999px;
-  white-space: nowrap;
-}
-.pp-fb-badge--open {
-  background: var(--ds-warning-wash);
-  color: var(--ds-primary-text);
-  border: 1px solid var(--ds-warning);
-}
-.pp-fb-badge--done {
-  background: var(--ds-success-wash);
-  color: var(--ds-success);
-  border: 1px solid var(--ds-success);
-}
-
-.pp-fb-quick {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  margin-left: auto;
-  padding: 6px 12px;
-  border-radius: 999px;
-  border: 1px solid var(--ds-canvas-soft);
-  background: var(--ds-canvas);
-  color: var(--ds-ink-mute);
-  font-size: 0.8em;
-  font-weight: 700;
-  cursor: pointer;
-  flex-shrink: 0;
-  -webkit-tap-highlight-color: transparent;
-}
-.pp-fb-quick:active {
-  background: var(--ds-canvas-soft);
-}
-
-.pp-feedback-quick {
-  display: flex;
-  flex-wrap: nowrap;
-  gap: 8px;
-  overflow-x: auto;
-  -webkit-overflow-scrolling: touch;
-  margin: 8px 0 6px;
-  padding-bottom: 4px;
-}
-.pp-feedback-chip {
-  flex-shrink: 0;
-  max-width: 220px;
-  padding: 8px 12px;
-  border-radius: 999px;
-  border: 1px dashed var(--ds-ink-mute);
-  background: var(--ds-canvas);
-  color: var(--ds-ink-mute);
-  font-size: 0.78em;
-  line-height: 1.25;
-  cursor: pointer;
-  text-align: left;
-  -webkit-tap-highlight-color: transparent;
-}
-.pp-feedback-chip:active {
-  background: var(--ds-canvas-soft);
-}
-
-.pp-voice-scope-hint {
-  display: flex;
-  gap: 8px;
-  align-items: flex-start;
-  margin: 0 0 14px;
-  padding: 10px 12px;
-  border-radius: 10px;
-  background: rgba(255, 255, 255, 0.65);
-  border: 1px solid var(--ds-ink-mute);
-  font-size: 0.8em;
-  color: var(--ds-ink);
-  line-height: 1.45;
-}
-.pp-voice-scope-ic {
-  font-size: 18px;
-  color: var(--ds-ink-mute);
-  flex-shrink: 0;
-  margin-top: 1px;
-}
-
-/* ═══ Info Card (帳務：非警報色，柔和藍) ═══ */
-.pp-info-card { border-left: 4px solid var(--ds-ink-mute); }
-.pp-info-hint { font-size: 0.82em; color: var(--ds-ink-mute); margin: 10px 0 0; }
-
-.pp-alert-card { border-left: 4px solid var(--ds-warning); }
-.pp-alert-item {
-  display: flex; align-items: center; justify-content: space-between;
-  padding: 8px 0; border-bottom: 1px solid var(--ds-canvas-soft); flex-wrap: wrap; gap: 6px;
-}
-.pp-alert-item:last-child { border-bottom: none; }
-.pp-subject-chip {
-  background: var(--ds-canvas-soft); color: var(--ds-ink-mute); padding: 3px 10px;
-  border-radius: 6px; font-size: 0.85em; font-weight: 600;
-}
-.pp-alert-badges { display: flex; gap: 4px; flex-wrap: wrap; }
-
-/* ═══ Badges ═══ */
-.pp-badge {
-  display: inline-block; padding: 2px 10px; border-radius: 10px;
-  font-size: 0.78em; font-weight: 600; white-space: nowrap;
-}
-.pp-badge-success { background: var(--ds-success-wash); color: var(--ds-success); }
-.pp-badge-warning { background: var(--ds-warning-wash); color: var(--ds-primary-text); }
-.pp-badge-danger { background: var(--ds-danger-wash); color: var(--ds-danger); }
-.pp-badge-info { background: var(--ds-canvas-soft); color: var(--ds-ink-mute); }
-.pp-badge-neutral { background: var(--ds-canvas-soft); color: var(--ds-ink-mute); }
-.pp-badge-info-soft { background: var(--ds-canvas-soft); color: var(--ds-ink-mute); }
-.pp-badge-info-warn { background: var(--ds-primary-wash); color: var(--ds-warning); }
-
-/* ═══ 家長建議回饋卡片（Voice Card）═══ */
-.pp-voice-card {
-  background: linear-gradient(135deg, var(--ds-canvas-soft) 0%, var(--ds-canvas-soft) 100%);
-  border: 1px solid var(--ds-canvas-soft);
-}
-.pp-voice-brand {
-  display: flex; align-items: center; gap: 12px;
-  margin-bottom: 16px;
-  padding-bottom: 14px;
-  border-bottom: 1px solid var(--ds-canvas-soft);
-}
-.pp-voice-logo { font-size: 28px; color: var(--ds-ink-mute); flex-shrink: 0; }
-.pp-voice-brand-name { font-size: 0.95em; font-weight: 700; color: var(--ds-ink-mute); line-height: 1.3; }
-.pp-voice-brand-sub { font-size: 0.75em; color: var(--ds-ink-mute); margin-top: 2px; }
-
-.pp-voice-label { font-size: 0.82em; font-weight: 600; color: var(--ds-ink); margin: 12px 0 6px; }
-.pp-voice-optional { font-weight: 400; color: var(--ds-ink-mute); }
-.pp-voice-required { font-weight: 400; color: var(--ds-danger); }
-
-.pp-voice-chips { display: flex; flex-wrap: wrap; gap: 8px; }
-.pp-voice-chip {
-  padding: 9px 16px; border-radius: 20px; border: 1.5px solid var(--ds-ink-mute);
-  background: var(--ds-canvas); color: var(--ds-ink-mute); font-size: 0.88em; cursor: pointer;
-  transition: all .15s; min-height: 40px;
-}
-.pp-voice-chip.active {
-  background: var(--ds-ink-mute); color: var(--ds-canvas); border-color: var(--ds-ink-mute); font-weight: 600;
-}
-.pp-voice-chip:disabled,
-.pp-star-btn:disabled,
-.pp-voice-textarea:disabled {
-  opacity: 0.55;
-  cursor: not-allowed;
-}
-.pp-voice-chip:not(.active):active { background: var(--ds-canvas-soft); }
-
-.pp-voice-stars { display: flex; gap: 4px; align-items: center; padding: 4px 0; }
-.pp-star-btn {
-  background: none; border: none; cursor: pointer; padding: 4px;
-  min-width: 44px; min-height: 44px; display: flex; align-items: center; justify-content: center;
-}
-.pp-star-btn:focus-visible,
-.pp-expand-icon:focus-visible {
-  outline: 2px solid var(--ds-primary);
-  outline-offset: 2px;
-}
-
-.pp-voice-textarea {
-  width: 100%; border: 1.5px solid var(--ds-ink-mute); border-radius: 10px;
-  padding: 12px; font-size: 0.92em; line-height: 1.6; resize: vertical;
-  background: var(--ds-canvas); outline: none; box-sizing: border-box; font-family: inherit;
-  transition: border-color .2s;
-}
-.pp-voice-textarea:focus { border-color: var(--ds-ink-mute); }
-.pp-voice-count { text-align: right; font-size: 0.75em; color: var(--ds-ink-mute); margin-top: 4px; }
-.pp-voice-count.warn { color: var(--ds-danger); }
-
-.pp-voice-submit {
-  margin-top: 14px; width: 100%; padding: 14px;
-  background: var(--ds-ink-mute); color: var(--ds-canvas); border: none; border-radius: 12px;
-  font-size: 1em; font-weight: 700; cursor: pointer;
-  display: flex; align-items: center; justify-content: center; gap: 8px;
-  transition: background .2s; min-height: 50px;
-}
-.pp-voice-submit:disabled { background: var(--ds-ink-mute); cursor: not-allowed; }
-.pp-voice-submit:not(:disabled):active { background: var(--ds-ink); }
-.pp-voice-submit .material-symbols-outlined { font-size: 20px; }
-
-.pp-voice-success {
-  display: flex; align-items: center; gap: 10px;
-  background: var(--ds-success-wash); color: var(--ds-success); border-radius: 10px;
-  padding: 14px 16px; font-weight: 600; font-size: 0.95em;
-}
-.pp-voice-success .material-symbols-outlined { font-size: 24px; flex-shrink: 0; }
-
-/* ═══ Upcoming Sessions ═══ */
-.pp-session-list { display: flex; flex-direction: column; gap: 0; }
-.pp-session-item {
-  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
-  padding: 10px 0; border-bottom: 1px solid var(--ds-canvas-soft);
-}
-.pp-session-item:last-child { border-bottom: none; }
-.pp-session-date-col { text-align: center; min-width: 44px; }
-.pp-session-day { font-size: 1em; font-weight: 700; color: var(--ds-ink); }
-.pp-session-weekday { font-size: 0.75em; color: var(--ds-ink-mute); }
-.pp-session-info { flex: 1; min-width: 0; }
-.pp-session-subject { font-weight: 600; font-size: 0.92em; }
-.pp-session-time { font-size: 0.82em; color: var(--ds-ink-mute); }
-.pp-session-action { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
-.pp-status-dot {
-  width: 8px; height: 8px; border-radius: 50%;
-  background: var(--ds-ink-mute); flex-shrink: 0;
-}
-.pp-status-dot.scheduled { background: var(--ds-ink-mute); }
-.pp-status-dot.rescheduled { background: var(--ds-warning); }
-.pp-status-dot.leave_requested { background: var(--ds-ink-mute); }
-.pp-status-text { font-size: 0.78em; color: var(--ds-ink-mute); }
-.pp-leave-rejected { flex-basis: 100%; color: var(--ds-danger); font-size: 0.72em; }
-.pp-link-btn--late {
-  background: var(--ds-warning-wash);
-  color: var(--ds-warning);
-  border: 1px solid var(--ds-warning);
-}
-.pp-leave-contact-notice {
-  font-size: 0.75em;
-  color: var(--ds-ink-mute);
-  font-weight: 600;
-  padding: 2px 6px;
-  line-height: 1.3;
-}
-.pp-late-leave-banner {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  background: var(--ds-warning-wash);
-  border: 1px solid var(--ds-warning);
-  border-radius: 8px;
-  padding: 8px 10px;
-  margin-bottom: 8px;
-  color: var(--ds-warning);
-  font-size: 0.82em;
-  line-height: 1.4;
-}
-.pp-late-leave-banner strong {
-  display: block;
-  font-weight: 700;
-  margin-bottom: 2px;
-}
-.pp-late-leave-banner p {
-  margin: 0;
-  color: var(--ds-warning);
-}
-.pp-late-icon {
-  font-size: 18px;
-  color: var(--ds-warning);
-  flex-shrink: 0;
-}
-.pp-leave-box {
-  flex: 1 0 100%;
-  margin-left: 56px;
-  padding: 10px 12px;
-  border-radius: 10px;
-  background: var(--ds-warning-wash);
-  border: 1px solid var(--ds-warning-wash);
-}
-.pp-leave-box label { display: block; font-size: 0.8em; font-weight: 700; color: var(--ds-danger); margin-bottom: 6px; }
-.pp-leave-box textarea {
-  width: 100%; box-sizing: border-box; border: 1px solid var(--ds-warning);
-  border-radius: 8px; padding: 8px 10px; font-size: 0.9em; resize: vertical;
-}
-.pp-leave-actions { display: flex; gap: 8px; margin-top: 8px; }
-.pp-leave-msg { margin-top: 6px; }
-.pp-success-msg {
-  margin: 10px 0 0; padding: 9px 10px; border-radius: 8px;
-  background: var(--ds-success-wash); color: var(--ds-success); font-size: 0.86em; font-weight: 600;
-}
-
-/* ═══ Course Cards ═══ */
-.pp-course-grid { display: flex; flex-direction: column; gap: 10px; }
-.pp-course-card {
-  background: var(--ds-canvas); border-radius: 10px; padding: 14px;
-  border: 1px solid var(--ds-canvas-soft); transition: border-color 0.2s;
-}
-.pp-course-card.warning { border-color: var(--ds-warning); }
-.pp-course-card.danger { border-color: var(--ds-danger); }
-.pp-course-card.stopped { opacity: 0.6; }
-.pp-course-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
-.pp-course-subject { font-weight: 700; font-size: 0.95em; }
-.pp-course-progress { margin-bottom: 8px; }
-.pp-progress-bar {
-  height: 6px; background: var(--ds-canvas-soft); border-radius: 3px; overflow: hidden;
-}
-.pp-progress-fill { height: 100%; border-radius: 3px; transition: width 0.4s ease; }
-.pp-progress-labels { display: flex; justify-content: space-between; font-size: 0.75em; color: var(--ds-ink-mute); margin-top: 4px; }
-.pp-course-remaining { text-align: right; }
-.pp-remaining-number { font-size: 1.6em; font-weight: 800; }
-.pp-remaining-label { font-size: 0.78em; color: var(--ds-ink-mute); margin-left: 2px; }
-.pp-package-hint { font-size: 0.76em; line-height: 1.5; color: var(--ds-ink-mute); margin: 8px 0 0; }
-.pp-lesson-dates { margin-top: 8px; font-size: var(--ds-font-size-sm); color: var(--ds-ink-mute); }
-.pp-lesson-dates summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; color: var(--ds-ink); }
-.pp-lesson-list { list-style: none; margin: 4px 0 0; padding: 0; font-variant-numeric: tabular-nums; }
-.pp-lesson-list li { display: flex; flex-wrap: wrap; gap: 8px; padding: 4px 0; border-top: 1px solid var(--ds-canvas-soft); }
-.pp-lesson-no { min-width: 4.5em; color: var(--ds-ink); }
-.pp-lesson-note { color: var(--ds-warning); }
-.pp-lesson-hint { margin: 0 0 4px; }
-.pp-lesson-actions { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-top: 4px; }
-
-/* PRD-H：月結課程「本月已上 + 月費預估」區塊 */
-.pp-monthly-stats {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-end;
-  gap: 12px;
-  margin-top: 6px;
-}
-.pp-monthly-attended { text-align: left; display: flex; align-items: baseline; gap: 4px; }
-.pp-monthly-fee { text-align: right; display: flex; flex-direction: column; align-items: flex-end; }
-.pp-monthly-fee-amount { font-size: 1.15em; font-weight: 700; color: var(--ds-ink); }
-.pp-monthly-fee-label { font-size: 0.72em; color: var(--ds-ink-mute); margin-top: 2px; }
-
-/* ═══ Learning Records ═══ */
-.pp-record-card {
-  background: var(--ds-canvas); border-radius: 10px; padding: 12px 14px;
-  margin-bottom: 8px; cursor: pointer; border: 1px solid var(--ds-canvas-soft);
-  transition: background 0.15s;
-}
-.pp-record-card:active { background: var(--ds-canvas-soft); }
-.pp-record-header { display: flex; align-items: center; gap: 8px; }
-.pp-record-main { flex: 1; min-width: 0; }
-.pp-record-date { font-size: 0.82em; color: var(--ds-ink-mute); display: block; }
-.pp-record-subject { font-weight: 600; font-size: 0.95em; }
-.pp-record-score { text-align: center; flex-shrink: 0; }
-.pp-score-value { font-size: 1.4em; font-weight: 800; color: var(--ds-ink-mute); }
-.pp-score-label { font-size: 0.7em; color: var(--ds-ink-mute); }
-.pp-expand-icon {
-  color: var(--ds-hairline); transition: transform 0.2s; font-size: 20px;
-  border: 0; background: transparent; padding: 4px; cursor: pointer;
-  display: inline-flex; align-items: center; justify-content: center;
-}
-.pp-expand-icon.expanded { transform: rotate(180deg); }
-.pp-record-detail {
-  margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--ds-canvas-soft);
-  display: flex; flex-direction: column; gap: 8px;
-}
-.pp-detail-row { display: flex; align-items: flex-start; gap: 6px; font-size: 0.88em; }
-.pp-detail-icon { font-size: 16px; color: var(--ds-ink-mute); flex-shrink: 0; margin-top: 1px; }
-.pp-detail-label { font-weight: 600; color: var(--ds-ink-mute); white-space: nowrap; margin-right: 4px; }
-.pp-feedback-box {
-  margin-top: 12px;
-  padding: 12px;
-  border: 1px solid var(--ds-canvas-soft);
-  border-radius: 12px;
-  background: rgba(92,107,192,.06);
-  scroll-margin-top: 72px;
-}
-.pp-feedback-title { display: flex; align-items: center; gap: 6px; font-weight: 700; color: var(--ds-ink-mute); }
-.pp-feedback-hint, .pp-feedback-time { margin: 6px 0; font-size: .86em; color: var(--ds-ink-mute); }
-.pp-feedback-textarea { width: 100%; min-height: 96px; resize: vertical; border: 1px solid var(--ds-canvas-soft); border-radius: 10px; padding: 10px; font: inherit; box-sizing: border-box; }
-.pp-feedback-actions { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-top: 8px; }
-.pp-feedback-count { font-size: .8em; color: var(--ds-ink-mute); }
-.pp-feedback-count.warn { color: var(--ds-primary-text); }
-.pp-feedback-newdot { margin-left: 8px; padding: 1px 8px; border-radius: 999px; background: var(--ds-danger); color: var(--ds-canvas); font-size: .72em; font-weight: 700; }
-.pp-feedback-thread { margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--ds-canvas-soft); display: flex; flex-direction: column; gap: 8px; }
-.pp-feedback-thread-title { display: flex; align-items: center; gap: 6px; font-size: .84em; font-weight: 700; color: var(--ds-ink-mute); }
-.pp-feedback-reply { padding: 8px 10px; border-radius: 10px; font-size: .9em; max-width: 92%; }
-.pp-feedback-reply.is-staff { background: var(--ds-canvas); border: 1px solid var(--ds-canvas-soft); align-self: flex-start; }
-.pp-feedback-reply.is-parent { background: var(--ds-canvas-soft); align-self: flex-end; }
-.pp-feedback-reply-who { font-size: .8em; font-weight: 700; color: var(--ds-ink-mute); display: flex; gap: 8px; align-items: baseline; }
-.pp-feedback-reply-time { font-weight: 400; color: var(--ds-ink-mute); font-size: .92em; }
-.pp-feedback-reply-body { margin-top: 3px; color: var(--ds-ink); white-space: pre-wrap; word-break: break-word; }
-.pp-feedback-followup { margin-top: 10px; }
-.pp-feedback-submit { min-height: 44px; }
-.pp-feedback-error { margin-top: 6px; }
-
-/* ═══ Report Card (Learning Records) ═══ */
-.pp-lr-filter-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin: 0 0 14px;
-  padding: 0 4px;
-}
-.pp-lr-chip {
-  border: 1px solid var(--ds-canvas-soft);
-  background: var(--ds-canvas);
-  color: var(--ds-ink);
-  font-size: 13px;
-  font-weight: 600;
-  padding: 8px 14px;
-  border-radius: 999px;
-  cursor: pointer;
-  -webkit-tap-highlight-color: transparent;
-}
-.pp-lr-chip.active {
-  background: var(--ds-ink-mute);
-  border-color: var(--ds-ink-mute);
-  color: var(--ds-canvas);
-}
-.pp-lr-subject-block {
-  margin-bottom: 8px;
-}
-.pp-lr-subject-heading {
-  margin: 16px 0 8px;
-  font-size: 15px;
-  font-weight: 700;
-  color: var(--ds-ink);
-  padding-bottom: 6px;
-  border-bottom: 1px solid var(--ds-canvas-soft);
-}
-.pp-lr-subject-block:first-of-type .pp-lr-subject-heading {
-  margin-top: 0;
-}
-.pp-report {
-  background: var(--ds-canvas); border-radius: 10px; padding: 14px;
-  margin-bottom: 10px; cursor: pointer; border: 1px solid var(--ds-canvas-soft);
-  transition: background 0.15s, box-shadow 0.2s;
-}
-.pp-report:active { background: var(--ds-canvas-soft); }
-.pp-report-head {
-  display: flex; align-items: center; gap: 10px;
-}
-.pp-report-head-left { flex: 1; min-width: 0; }
-.pp-report-subject {
-  font-weight: 700; font-size: 1em; color: var(--ds-ink);
-  margin-bottom: 2px;
-  display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
-}
-.pp-session-num {
-  font-size: 0.75em; font-weight: 600; color: var(--ds-ink-mute);
-  background: var(--ds-canvas-soft); padding: 1px 7px; border-radius: 8px;
-  white-space: nowrap;
-}
-.pp-report-meta {
-  display: flex; align-items: center; gap: 4px; flex-wrap: wrap;
-  font-size: 0.8em; color: var(--ds-ink-mute);
-}
-.pp-report-score-ring {
-  width: 48px; height: 48px; flex-shrink: 0;
-  background: linear-gradient(135deg, var(--ds-canvas-soft), var(--ds-canvas-soft));
-  border-radius: 50%; display: flex; flex-direction: column;
-  align-items: center; justify-content: center;
-}
-.pp-report-score-val { font-size: 1.1em; font-weight: 800; color: var(--ds-ink-mute); line-height: 1; }
-.pp-report-score-unit { font-size: 0.6em; color: var(--ds-ink-mute); }
-.pp-report-indicators {
-  display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
-  margin-top: 10px; padding-top: 8px;
-  border-top: 1px dashed var(--ds-canvas-soft);
-}
-.pp-indicator {
-  display: flex; align-items: center; gap: 4px;
-  background: var(--ds-canvas); border: 1px solid var(--ds-canvas-soft); border-radius: 6px;
-  padding: 4px 10px; font-size: 0.82em;
-}
-.pp-indicator-icon { font-size: 16px; }
-.pp-indicator-text { color: var(--ds-ink-mute); font-weight: 500; }
-.pp-report-body {
-  margin-top: 12px; padding-top: 12px;
-  border-top: 1px solid var(--ds-canvas-soft);
-  display: flex; flex-direction: column; gap: 12px;
-}
-.pp-report-field {
-  background: var(--ds-canvas); border-radius: 8px; padding: 10px 12px;
-  border: 1px solid var(--ds-canvas-soft);
-}
-.pp-report-field-label {
-  display: flex; align-items: center; gap: 6px;
-  font-size: 0.8em; font-weight: 700; color: var(--ds-ink-mute);
-  margin-bottom: 6px; text-transform: uppercase; letter-spacing: 0.3px;
-}
-.pp-report-field-label .material-symbols-outlined { font-size: 16px; }
-.pp-report-field-value {
-  font-size: 0.92em; color: var(--ds-ink); line-height: 1.6;
-  white-space: pre-line;
-}
-.pp-report-comment {
-  background: var(--ds-warning-wash); padding: 10px 12px; border-radius: 6px;
-  border-left: 3px solid var(--ds-warning); font-style: italic;
-}
-
-/* ═══ Attendance Timeline ═══ */
-.pp-timeline { position: relative; padding-left: 28px; }
-.pp-timeline::before {
-  content: ''; position: absolute; left: 11px; top: 8px; bottom: 8px;
-  width: 2px; background: var(--ds-canvas-soft);
-}
-.pp-timeline-item { display: flex; align-items: flex-start; gap: 10px; padding: 10px 0; position: relative; min-height: 44px; }
-.pp-timeline-item.absent { background: linear-gradient(90deg, rgba(229,57,53,0.06) 0%, transparent 50%); border-radius: 6px; padding-left: 4px; margin-left: -4px; }
-.pp-timeline-dot {
-  position: absolute; left: -28px; top: 10px;
-  width: 22px; height: 22px; border-radius: 50%;
-  display: flex; align-items: center; justify-content: center;
-  z-index: 1; background: var(--ds-ink-mute);
-}
-.pp-timeline-dot .material-symbols-outlined { font-size: 14px; color: var(--ds-canvas); }
-.pp-timeline-dot.present { background: var(--ds-success); }
-.pp-timeline-dot.late { background: var(--ds-warning); }
-.pp-timeline-dot.absent { background: var(--ds-danger); }
-.pp-timeline-dot.leave { background: var(--ds-ink-mute); }
-.pp-timeline-content { display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.pp-timeline-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-width: 0; }
-.pp-timeline-date { font-size: 0.88em; color: var(--ds-ink); font-weight: 600; }
-.pp-timeline-status { font-size: 0.82em; font-weight: 700; padding: 2px 8px; border-radius: 999px; }
-.pp-timeline-status.present { color: var(--ds-success); background: var(--ds-success-wash); }
-.pp-timeline-status.late { color: var(--ds-primary-text); background: var(--ds-warning-wash); }
-.pp-timeline-status.absent { color: var(--ds-danger); background: var(--ds-danger-wash); }
-.pp-timeline-status.leave { color: var(--ds-ink-mute); background: var(--ds-canvas-soft); }
-.pp-timeline-sub { display: flex; flex-wrap: wrap; gap: 10px; font-size: 0.8em; color: var(--ds-ink-mute); min-width: 0; }
-.pp-timeline-sub span { display: inline-flex; align-items: center; gap: 3px; min-width: 0; overflow-wrap: anywhere; }
-.pp-mini-icon { font-size: 13px !important; vertical-align: middle; }
-.pp-empty-hint { font-size: 0.78em !important; color: var(--ds-ink-mute); margin-top: 4px; }
-
-/* ═══ Skeleton Loader ═══ */
-.pp-skeleton-card { padding: 18px; }
-.pp-skel {
-  background: linear-gradient(90deg, var(--ds-canvas-soft) 0%, var(--ds-canvas-soft) 50%, var(--ds-canvas-soft) 100%);
-  background-size: 200% 100%;
-  animation: pp-skel-shimmer 1.4s ease-in-out infinite;
-  border-radius: 4px;
-}
-.pp-skel--circle { width: 48px; height: 48px; border-radius: 50%; }
-.pp-skel-row { display: flex; align-items: center; gap: 12px; }
-@keyframes pp-skel-shimmer {
-  0% { background-position: 200% 0; }
-  100% { background-position: -200% 0; }
-}
-
-/* ═══ Fade In Animation on dashboard render ═══ */
-.pp-profile-card, .pp-alert-card { animation: pp-card-fade-in 0.25s ease-out; }
-@keyframes pp-card-fade-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
-
-/* ═══ Announcements ═══ */
-.pp-announcement {
-  padding: 10px 0; border-bottom: 1px solid var(--ds-canvas-soft);
-}
-.pp-announcement:last-child { border-bottom: none; }
-.pp-ann-title { font-weight: 700; font-size: 0.95em; color: var(--ds-ink); }
-.pp-ann-body { font-size: 0.88em; color: var(--ds-ink-mute); margin-top: 4px; white-space: pre-line; }
-.pp-ann-date { font-size: 0.78em; color: var(--ds-ink-mute); margin-top: 4px; }
-
-/* ═══ Invoices ═══ */
-.pp-invoice-item {
-  display: flex; align-items: center; justify-content: space-between;
-  padding: 8px 0; border-bottom: 1px solid var(--ds-canvas-soft);
-}
-.pp-invoice-item:last-child { border-bottom: none; }
-.pp-invoice-date { font-size: 0.85em; color: var(--ds-ink-mute); }
-.pp-invoice-amount { font-weight: 700; font-size: 1.05em; }
-.pp-invoice-badges { display: flex; gap: 4px; align-items: center; flex-wrap: wrap; }
-.pp-badge-reconciled {
-  background: var(--ds-success-wash); color: var(--ds-success);
-  display: inline-flex; align-items: center; gap: 2px;
-}
-
-/* ═══ LINE Binding ═══ */
-.pp-line-bound {
-  display: flex; align-items: center; gap: 8px;
-  padding: 10px 14px; background: var(--ds-success-wash); border-radius: 8px;
-  font-size: 0.9em; color: var(--ds-success);
-}
-.pp-line-unbound { font-size: 0.9em; }
-.pp-bind-code {
-  display: block; background: var(--ds-canvas-soft); padding: 10px 14px; border-radius: 8px;
-  margin: 8px 0; font-family: monospace; font-size: 0.92em; color: var(--ds-ink);
-  border: 1px solid var(--ds-canvas-soft);
-}
-.pp-notif-toggle {
-  display: flex; align-items: flex-start; gap: 12px; cursor: pointer; margin-top: 4px;
-}
-.pp-notif-toggle input { margin-top: 4px; width: 18px; height: 18px; flex-shrink: 0; }
-.pp-notif-toggle__text { display: flex; flex-direction: column; gap: 4px; }
-.pp-notif-toggle__text small { color: var(--ds-ink-mute); font-size: 12px; line-height: 1.4; }
-
-/* ═══ Empty State ═══ */
-.pp-empty {
-  text-align: center; padding: 20px; color: var(--ds-ink-mute);
-}
-.pp-empty .material-symbols-outlined { font-size: 36px; margin-bottom: 4px; }
-.pp-empty p { margin: 0; font-size: 0.88em; }
-.pp-learning-empty { display: flex; flex-direction: column; align-items: center; gap: 4px; }
-.pp-learning-empty .pp-empty-title { font-weight: 700; color: var(--ds-ink); }
-.pp-learning-empty .pp-btn { margin-top: 8px; }
-
-.pp-section-count {
-  margin-left: auto; font-size: 0.78em; color: var(--ds-ink-mute); font-weight: 500;
-}
-.pp-spinner-inline {
-  width: 16px; height: 16px; border: 2px solid var(--ds-canvas-soft);
-  border-top-color: var(--ds-ink-mute); border-radius: 50%;
-  animation: pp-spin 0.8s linear infinite; flex-shrink: 0;
-}
-.pp-btn-more:disabled { opacity: 0.7; cursor: default; }
-
-/* ═══ Responsive ═══ */
-@media (max-width: 640px) {
-  .pp { padding: 8px 8px 88px; }
-  .pp-card { padding: 14px; border-radius: 10px; }
-  .pp-login-card { padding: 20px 16px; }
-  .pp-sessions-summary { flex-direction: column; text-align: center; gap: 8px; }
-}
-
-@media (min-width: 521px) {
-  .pp { padding: 20px 20px 88px; }
-  .pp-card { padding: 20px 24px; }
-  .pp-course-grid { display: grid; grid-template-columns: repeat(2, 1fr); }
+@media (min-width: 768px) {
+  .pp { max-width: 560px; padding: 20px 16px 96px; }
+  .pp-tab-bar { max-width: 560px; }
 }
 </style>

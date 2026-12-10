@@ -54,6 +54,7 @@ use Illuminate\Support\Facades\DB;
  * @property string|null $PackageName
  * @property int|null $LearnTimeID
  * @property int|null $room_id
+ * @property int|null $teaching_campus_id #5776: NULL = taught at the student's campus; never in $fillable (validated writers only)
  * @property int|null $settlement_day
  * @property int|null $monthly_sessions
  * @property string $MDate
@@ -128,6 +129,11 @@ class StudentClass extends Model
     protected static function booted(): void
     {
         static::saving(function (StudentClass $course): void {
+            if ($course->exists && $course->agreed_renewal_price !== null
+                && ($course->isDirty(['Rate', 'rate_unit']) || $course->PackageID
+                    || $course->ScheduleMode === 'date' || in_array($course->ClassType, ['trial', 'tutoring'], true))) {
+                $course->agreed_renewal_price = null;
+            }
             if ($course->exists && $course->isDirty('pricing_snapshot') && !$course->allowPricingSnapshotInitialization) {
                 throw new \LogicException('pricing_snapshot is immutable');
             }
@@ -320,6 +326,35 @@ class StudentClass extends Model
         return $this->hasMany(PaymentReport::class, 'StudentClassID', 'ID');
     }
 
+    /**
+     * #5776: the campus this course is taught at: its teaching_campus_id, else the student's (billing) campus.
+     * Billing, invoices, revenue and the parent portal stay on the student's campus; do not use this for them.
+     */
+    public function teachingCampusId(): int
+    {
+        $own = (int) ($this->getAttribute('teaching_campus_id') ?? 0);
+
+        return $own > 0 ? $own : (int) (DB::table('Student')->where('id', (int) $this->getAttribute('StudentID'))->value('CampusID') ?? 0);
+    }
+
+    /** #5855: TeachingCampus::listCampusSql() as a scalar subquery for queries on this table without joins. */
+    public static function listCampusSubquery(): string
+    {
+        return '(SELECT ' . \App\Support\TeachingCampus::listCampusSql('lc_room.campus_id', 'lc_student.CampusID')
+            . ' FROM Student lc_student LEFT JOIN rooms lc_room ON lc_room.id = StudentClass.room_id'
+            . ' WHERE lc_student.id = StudentClass.StudentID)';
+    }
+
+    /** #5776: the same rule in SQL for queries joining StudentClass ($course) and Student ($student). */
+    public static function teachingCampusSql(string $course = 'sc', string $student = 'st'): string
+    {
+        if (!preg_match('/^\w+$/', $course) || !preg_match('/^\w+$/', $student)) {
+            throw new \InvalidArgumentException('teachingCampusSql takes table aliases only');
+        }
+
+        return "COALESCE({$course}.teaching_campus_id, {$student}.CampusID)";
+    }
+
     /** @return \Illuminate\Database\Eloquent\Relations\BelongsTo<Room, $this> */
     public function room()
     {
@@ -448,7 +483,7 @@ class StudentClass extends Model
     /**
      * In-app #440 (Founder 2026-10-29, option A): a plain pause (Stop=1, no close reason) of a contract that never started is
      * not owed while paused and is listed again on resume. "Never started" = no payment (Paid flag, bill or payment report), no
-     * session other than a cancelled one (held, scheduled or on leave) and no observed taught lesson (legacy sign-ins, orphan assessments). In-app #599: a monthly (ScheduleMode=date) contract closed as
+     * session other than a cancelled or on-leave one (held or scheduled; in-app #654, Founder 2026-12-09: leave is not a lesson taught) and no observed taught lesson (legacy sign-ins, orphan assessments). In-app #599: a monthly (ScheduleMode=date) contract closed as
      * settled_pending that never started is treated the same. Every other closed contract and shared-package
      * members keep the F7 S3a rule (the package carries the obligation). One batch rule for every list that shows owed money.
      *
@@ -476,7 +511,7 @@ class StudentClass extends Model
         $started = array_merge(
             DB::table('Invoice')->whereIn('StudentClassID', $paused)->where(fn ($q) => $q->whereNull('Status')->orWhere('Status', '!=', 'void'))->pluck('StudentClassID')->all(),
             DB::table('payment_reports')->whereIn('StudentClassID', $paused)->whereIn('status', ['pending', 'confirmed'])->pluck('StudentClassID')->all(),
-            DB::table('ClassSession')->whereIn('StudentClassID', $paused)->whereRaw("LOWER(COALESCE(Status, '')) <> 'cancelled'")->pluck('StudentClassID')->all(),
+            DB::table('ClassSession')->whereIn('StudentClassID', $paused)->whereRaw("LOWER(COALESCE(Status, '')) NOT IN ('cancelled', 'leave')")->pluck('StudentClassID')->all(), // #6071: a lesson on leave was not taught
         );
         foreach ($started as $id) {
             unset($ids[(int) $id]);
@@ -534,6 +569,30 @@ class StudentClass extends Model
                 ->orWhere("$alias.ScheduleMode", '!=', 'count')
                 ->orWhereNull("$alias.RemainingSessions")
                 ->orWhere("$alias.RemainingSessions", '>', 0);
+        });
+    }
+
+    /** Days without a live lesson after which a count course stops holding its weekly slot at other campuses. */
+    public const IDLE_SEAT_RELEASE_DAYS = 30;
+
+    /**
+     * #5588 B3 (Founder 2026-12-08, option 1): a count course with lessons left but no live lesson in the last
+     * IDLE_SEAT_RELEASE_DAYS days (and started before then) no longer blocks its teacher's weekly slot at another
+     * campus; booking the student again schedules lessons, which hold the slot again. Same-campus seats are unchanged.
+     */
+    public static function applyNotIdleCountSeat($query, string $alias)
+    {
+        $cutoff = \Carbon\Carbon::today()->subDays(self::IDLE_SEAT_RELEASE_DAYS)->toDateString();
+
+        return $query->where(function ($q) use ($alias, $cutoff) {
+            $q->whereNull("$alias.ScheduleMode")
+                ->orWhere("$alias.ScheduleMode", '!=', 'count')
+                ->orWhereNull("$alias.StartDate")
+                ->orWhere("$alias.StartDate", '>=', $cutoff)
+                ->orWhereExists(fn ($live) => $live->select(DB::raw(1))->from('ClassSession as idle_cs')
+                    ->whereColumn('idle_cs.StudentClassID', "$alias.ID")
+                    ->where('idle_cs.SessionDate', '>=', $cutoff)
+                    ->whereNotIn('idle_cs.Status', \App\Support\SessionStatus::futureReservationExclusionStatuses()));
         });
     }
 

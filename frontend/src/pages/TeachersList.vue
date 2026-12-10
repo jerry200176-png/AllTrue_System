@@ -1,49 +1,58 @@
 <template>
-  <div class="teachers-page at-page">
-    <AtPageHeader
+  <main class="teachers-page at-page tw:min-w-0 tw:px-[calc(var(--ds-space-4)-10px)] tw:md:px-0">
+    <PageHeader
       title="老師管理"
-      description="管理老師資料、分校配置與登入帳號操作。"
-      icon="badge"
+      class="tw:mb-4"
       data-guide="teachers-header"
     >
-      <template #meta>
-        <span>共 {{ teachersLoaded ? teachers.length : '—' }} 位</span>
-        <span>目前列表 {{ teachersLoaded ? filteredTeachers.length : '—' }} 位</span>
+      <template #context>
+        管理老師資料、分校配置與登入帳號。
+        <span class="tw:block tw:tabular-nums">共 {{ teachersLoaded ? teachers.length : '—' }} 位 · 目前列表 {{ teachersLoaded ? filteredTeachers.length : '—' }} 位</span>
       </template>
       <template #actions>
-        <AtButton variant="ghost" shape="rect" icon="upload_file" @click="openBulkModal">批次新增老師</AtButton>
-        <AtButton variant="primary" shape="rect" icon="add" @click="showAddModal = true">新增老師</AtButton>
+        <div class="tw:grid tw:w-full tw:grid-cols-2 tw:gap-2 tw:md:w-auto">
+          <Button type="button" variant="outline" :class="control.page" class="tw:h-auto tw:min-h-12 tw:min-w-0 tw:px-2 tw:whitespace-normal" @click="openBulkModal">批次新增老師</Button>
+          <Button id="teacher-create-action" type="button" :class="control.page" class="tw:h-auto tw:min-h-12 tw:min-w-0 tw:px-2 tw:whitespace-normal" @click="openTeacherCreate">新增老師</Button>
+        </div>
       </template>
-    </AtPageHeader>
+    </PageHeader>
 
-  <div class="card teachers-card">
-    <AtTabs
-      v-model="tab"
-      class="teachers-view-tabs"
-      label="老師狀態"
-      id-prefix="teachers"
-      :tabs="[{ value: 'active', label: '正式老師' }, { value: 'pending', label: '待審核' }, { value: 'suspended', label: '停用' }]"
+  <Tabs v-model="tab" :unmount-on-hide="true" class="card teachers-card tw:min-w-0 tw:gap-0">
+    <TabsList
+      loop
+      aria-label="老師狀態"
+      class="tw:mb-3 tw:grid tw:h-auto tw:w-full tw:grid-cols-3 tw:items-stretch tw:gap-1 tw:rounded-none tw:border-b tw:border-border tw:bg-transparent tw:p-0 tw:sm:flex tw:sm:justify-start"
+      @keydown.up.prevent="moveTeacherStatus($event, -1)"
+      @keydown.down.prevent="moveTeacherStatus($event, 1)"
     >
-      <template #tab="{ tab: t }">
-        {{ t.label }}
-        <span v-if="t.value === 'pending' && pendingCount > 0" class="badge badge--pending">{{ pendingCount }}</span>
-        <span v-if="t.value === 'suspended' && suspendedCount > 0" class="badge badge--suspended">{{ suspendedCount }}</span>
-      </template>
-    </AtTabs>
+      <TabsTrigger
+        v-for="status in teacherStatusTabs"
+        :key="status.value"
+        :value="status.value"
+        :data-teacher-status="status.value"
+        :class="pageTabs.tab(tab === status.value)"
+        class="tw:h-auto tw:min-h-12 tw:min-w-0 tw:flex-wrap tw:rounded-none tw:px-1 tw:text-center tw:whitespace-normal tw:[overflow-wrap:anywhere] tw:sm:flex-none tw:sm:px-4 tw:data-[state=active]:bg-transparent tw:data-[state=active]:shadow-none"
+        @click="tab = status.value"
+      >
+        {{ status.label }}
+        <span v-if="status.value === 'pending' && pendingCount > 0" class="badge badge--pending">{{ pendingCount }}</span>
+        <span v-if="status.value === 'suspended' && suspendedCount > 0" class="badge badge--suspended">{{ suspendedCount }}</span>
+      </TabsTrigger>
+    </TabsList>
 
-    <AtFilterBar label="老師篩選" data-guide="teachers-filters">
-      <div class="filter-item filter-item-search">
+    <div role="group" aria-label="老師篩選" data-guide="teachers-filters" class="tw:mb-3 tw:grid tw:min-w-0 tw:gap-3 tw:sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+      <div class="tw:grid tw:min-w-0 tw:gap-1 tw:text-tpl-caption tw:font-semibold">
         <label for="teachers-search">搜尋（姓名／電話）</label>
-        <input id="teachers-search" v-model="searchQ" placeholder="輸入姓名或電話..." @input="debouncedLoad" />
+        <input id="teachers-search" v-model="searchQ" type="search" :class="directoryField" @input="debouncedLoad" />
       </div>
-      <div class="filter-item">
+      <div class="tw:grid tw:min-w-0 tw:gap-1 tw:text-tpl-caption tw:font-semibold">
         <label for="teachers-subject-filter">科目</label>
-        <select id="teachers-subject-filter" v-model="filterSubjectId" aria-label="依科目篩選">
+        <select id="teachers-subject-filter" v-model="filterSubjectId" :class="directoryField" aria-label="依科目篩選">
           <option value="">全部</option>
           <option v-for="s in subjects" :key="s.id" :value="s.id">{{ s.name }}</option>
         </select>
       </div>
-    </AtFilterBar>
+    </div>
 
     <details class="teachers-insights-disclosure">
       <summary>
@@ -53,37 +62,42 @@
         <span class="material-symbols-outlined" aria-hidden="true">expand_more</span>
       </summary>
       <div class="teachers-insights-disclosure__body">
-        <div v-if="teachers.length > 0" class="teacher-chips-row" role="group" aria-label="快速篩選老師（可多選）">
-          <span class="teacher-chips-label">老師</span>
-          <div class="teacher-chips-scroll">
-            <button
+        <div v-if="teachers.length > 0" class="tw:min-w-0 tw:rounded-xl tw:border tw:border-border tw:bg-background tw:p-3" role="group" aria-label="快速篩選老師（可多選）">
+          <div class="tw:mb-2 tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-2">
+            <span class="tw:text-tpl-caption tw:font-semibold">老師</span>
+            <Button v-if="selectedTeacherIds.length > 0" type="button" variant="ghost" :class="teacherCardAction" @click="selectedTeacherIds = []">全清除</Button>
+          </div>
+          <div class="tw:flex tw:max-h-48 tw:min-w-0 tw:flex-wrap tw:items-start tw:gap-2 tw:overflow-y-auto tw:p-1">
+            <Button
               v-for="t in chipTeacherOptions"
               :key="t.id"
               type="button"
+              :variant="selectedTeacherIdSet.has(String(t.id)) ? 'default' : 'outline'"
               :aria-pressed="selectedTeacherIdSet.has(String(t.id))"
-              :class="['teacher-chip', { active: selectedTeacherIdSet.has(String(t.id)) }]"
-              :style="selectedTeacherIdSet.has(String(t.id)) ? { background: teacherAvatarColor(t.id), borderColor: teacherAvatarColor(t.id), color: 'var(--ds-on-primary)' } : {}"
+              :class="teacherCardAction"
               @click="toggleTeacherChip(t.id)"
-            >{{ t.name }}</button>
+            >{{ t.name }}</Button>
           </div>
-          <button v-if="selectedTeacherIds.length > 0" type="button" class="teacher-chip-clear" @click="selectedTeacherIds = []">全清除</button>
         </div>
 
-        <div class="teacher-summary" aria-label="老師狀態摘要">
-          <AtMetric label="正式老師" :value="activeTeachersCount" accent="var(--ds-success)" />
-          <AtMetric label="待審核" :value="pendingCount" accent="var(--ds-primary)" />
-          <AtMetric label="停用" :value="suspendedCount" accent="var(--ds-ink-mute)" />
-        </div>
+        <StatStrip aria-label="老師狀態摘要" class="tw:md:grid-cols-3">
+          <StatItem label="正式老師" :value="activeTeachersCount" tone="success" />
+          <StatItem label="待審核" :value="pendingCount" tone="warning" />
+          <StatItem label="停用" :value="suspendedCount" class="tw:max-md:col-span-2" />
+        </StatStrip>
       </div>
     </details>
 
-    <section
-      :id="`teachers-panel-${tab}`"
-      role="tabpanel"
-      :aria-labelledby="`teachers-tab-${tab}`"
-      tabindex="0"
+    <TabsContent
+      v-for="status in teacherStatusTabs"
+      :key="status.value"
+      :value="status.value"
+      :data-teacher-panel="status.value"
+      class="tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50"
     >
-      <AtSkeleton v-if="shouldShowInitialListSkeleton(loading, teachers) && !teachersLoaded" rows="4" aria-label="老師資料載入中" />
+      <div v-if="initialTeachersLoading" role="status" aria-live="polite" aria-busy="true" aria-label="老師資料載入中" class="tw:grid tw:gap-2 tw:py-2">
+        <Skeleton v-for="row in 4" :key="row" aria-hidden="true" class="tw:h-4 tw:motion-reduce:animate-none" :class="[row === 4 ? 'tw:w-[70%]' : 'tw:w-full', { 'tw:invisible': !revealTeachersSkeleton }]" />
+      </div>
       <div v-else-if="!teachers.length && teachersLoadError" class="empty-state teachers-list-state teachers-list-state--error" role="alert">
         <strong>老師清單暫時無法載入</strong>
         <span>{{ teachersLoadError }}</span>
@@ -197,9 +211,9 @@
                 <span v-if="teacher.rfid" class="rfid-tag">{{ teacher.rfid }}</span>
                 <span v-else class="no-support">—</span>
               </template>
-              <button type="button" class="small ghost tpc-rfid-btn" :disabled="managementBlocked(teacher)" :aria-describedby="managementBlocked(teacher) ? `teacher-management-${teacher.id}` : undefined" @click="editTeacher(teacher)">
+              <Button type="button" variant="outline" :class="teacherCardAction" class="tw:self-start" :disabled="managementBlocked(teacher)" :aria-describedby="managementBlocked(teacher) ? `teacher-management-${teacher.id}` : undefined" @click="editTeacher(teacher, $event)">
                 {{ teacherHasAnyRfid(teacher) ? '重新綁定' : '綁定' }}
-              </button>
+              </Button>
             </div>
           </div>
           <div class="tpc-row">
@@ -210,338 +224,420 @@
 
         <footer class="tpc-actions">
           <span v-if="managementBlocked(teacher)" :id="`teacher-management-${teacher.id}`" class="tpc-management-note">此帳號具主任權限，請由超級管理員處理</span>
-          <button type="button" class="small" :disabled="managementBlocked(teacher)" :aria-describedby="managementBlocked(teacher) ? `teacher-management-${teacher.id}` : undefined" @click="editTeacher(teacher)">編輯</button>
-          <button type="button" class="small warning" :disabled="managementBlocked(teacher)" :aria-describedby="managementBlocked(teacher) ? `teacher-management-${teacher.id}` : undefined" @click="resetTeacherPassword(teacher)">重設密碼</button>
-          <button v-if="teacher.status === 'pending'" type="button" class="small primary" @click="approveTeacher(teacher)">核准</button>
+          <Button type="button" variant="outline" :class="teacherCardAction" :disabled="managementBlocked(teacher)" :aria-describedby="managementBlocked(teacher) ? `teacher-management-${teacher.id}` : undefined" @click="editTeacher(teacher, $event)">編輯</Button>
+          <Button type="button" variant="outline" :class="teacherCardAction" :disabled="managementBlocked(teacher)" :aria-describedby="managementBlocked(teacher) ? `teacher-management-${teacher.id}` : undefined" @click="resetTeacherPassword(teacher)">重設密碼</Button>
+          <Button v-if="teacher.status === 'pending'" type="button" :class="teacherCardAction" :disabled="!teacherRosterReady || approvableCampusIds(teacher).some(cid => isCampusLinkPending(teacher.id, cid))" @click="approveTeacher(teacher)">核准</Button>
           <template v-for="cid in approvableCampusIds(teacher)" :key="'link-' + teacher.id + '-' + cid">
-            <button v-if="teacher.status !== 'pending'" type="button" class="small primary tpc-link-approve" @click="decideCampusLink(teacher, cid, 'approve')">核准加入{{ shortBranchName(cid) }}</button>
-            <button type="button" class="small ghost tpc-link-reject" @click="decideCampusLink(teacher, cid, 'reject')">拒絕加入{{ shortBranchName(cid) }}</button>
+            <Button v-if="teacher.status !== 'pending'" type="button" class="tpc-link-approve" :class="teacherCardAction" :disabled="campusLinkUnavailable(teacher.id, cid)" @click="decideCampusLink(teacher, cid, 'approve', $event)">核准加入{{ shortBranchName(cid) }}</Button>
+            <Button type="button" variant="outline" class="tpc-link-reject" :class="teacherCardAction" :disabled="campusLinkUnavailable(teacher.id, cid)" @click="decideCampusLink(teacher, cid, 'reject', $event)">拒絕加入{{ shortBranchName(cid) }}</Button>
           </template>
-          <button type="button" class="small ghost" @click="navigateToSchedule(teacher.id, 'course-mgmt')">課程</button>
-          <button type="button" class="small ghost" @click="navigateToSchedule(teacher.id, 'calendar')">日曆</button>
-          <button type="button" class="small danger" :disabled="managementBlocked(teacher)" :aria-describedby="managementBlocked(teacher) ? `teacher-management-${teacher.id}` : undefined" @click="deleteTeacher(teacher)">刪除</button>
+          <Button type="button" variant="ghost" :class="teacherCardAction" @click="navigateToSchedule(teacher.id, 'course-mgmt')">課程</Button>
+          <Button type="button" variant="ghost" :class="teacherCardAction" @click="navigateToSchedule(teacher.id, 'calendar')">日曆</Button>
+          <Button
+            type="button"
+            variant="outline"
+            :class="teacherCardAction"
+            class="tw:border-destructive/30 tw:text-[var(--ds-danger-text)] tw:hover:text-[var(--ds-danger-text)]"
+            :disabled="managementBlocked(teacher)"
+            :aria-describedby="managementBlocked(teacher) ? `teacher-management-${teacher.id}` : undefined"
+            @click="deleteTeacher(teacher)"
+          >刪除</Button>
         </footer>
       </article>
       </div>
       </template>
-    </section>
+    </TabsContent>
+  </Tabs>
 
 
-    <!-- Modal -->
-    <div v-if="showModal || showAddModal" class="modal-overlay">
-      <div
-        class="modal"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="teacher-modal-title"
+    <Dialog :open="showModal || showAddModal" @update:open="open => { if (!open && !formSaving) closeModal(); }">
+      <DialogContent
+        :show-close-button="false"
+        class="teacher-editor tw:max-h-[calc(100dvh-2rem)] tw:grid-rows-[auto_minmax(0,1fr)_auto] tw:gap-0 tw:overflow-hidden tw:p-0"
+        @interact-outside.prevent
+        @close-auto-focus="restoreTeacherFormTrigger"
       >
-        <h3 id="teacher-modal-title">{{ isEditing ? '編輯老師' : '新增老師' }}</h3>
-        
-        <div class="form-group">
-          <label>登入帳號</label>
-          <input v-model="form.account" type="text" :placeholder="isEditing ? '請輸入登入帳號' : '例如：teacher001'" />
-        </div>
-
-        <div v-if="!isEditing" class="form-group">
-          <label>密碼</label>
-          <input v-model="form.password" type="text" placeholder="至少 8 個字元" />
-        </div>
-
-        <div class="form-group">
-          <label>姓名</label>
-          <input v-model="form.username" />
-        </div>
-
-        <div class="form-group">
-          <label>電話</label>
-          <input v-model="form.phone" type="text" placeholder="選填" />
-        </div>
-        <div class="form-group">
-          <label>Line ID</label>
-          <input v-model="form.line_id" type="text" placeholder="選填" />
-        </div>
-        <div class="form-group">
-          <label>主分校 (Home Branch)</label>
-          <select v-model="form.branch_id">
-             <option v-for="b in formBranchOptions" :key="b.id" :value="b.id">{{ b.name }}</option>
-          </select>
-        </div>
-        
-        <div class="form-group">
-           <label>跨校支援 (Multi-Branch Access)</label>
-           <p class="hint">可勾選「除主分校以外」的其他分校，主分校不需重複勾選。</p>
-           <div class="branch-chip-group">
-             <label
-               v-for="b in formBranchOptions"
-               :key="'multi-'+b.id"
-               :class="['branch-chip', { selected: form.multi_branches.includes(b.id), disabled: form.branch_id === b.id }]"
-             >
-               <input type="checkbox" :value="b.id" v-model="form.multi_branches" class="chip-checkbox" :disabled="form.branch_id === b.id" />
-               <span class="chip-check">{{ form.multi_branches.includes(b.id) ? '✓' : (form.branch_id === b.id ? '主' : '') }}</span>
-               {{ b.name.split('(')[0].trim() }}{{ form.branch_id === b.id ? '（主分校）' : '' }}
-             </label>
-           </div>
-        </div>
-
-        <div class="form-group">
-          <label>RFID 卡片（依分校）</label>
-          <p class="hint">老師所屬的每一間分校可分別綁定不同卡片：請到該分校刷卡後，點該列的「讀取暫存」。</p>
-          <div v-for="bid in formTeacherCampusIds" :key="'form-rfid-' + bid" class="rfid-branch-block">
-            <div class="rfid-branch-title">{{ getBranchName(bid).split('(')[0].trim() }}</div>
-            <div class="rfid-bind-row">
-              <input
-                v-model="form.rfid_by_branch[String(bid)]"
-                readonly
-                placeholder="刷卡後點「讀取暫存」"
-              />
-              <button type="button" class="small" @click="bindRfidFromTempForCampus(bid)">
-                {{ form.rfid_by_branch[String(bid)] ? '重新讀取' : '讀取暫存' }}
-              </button>
-              <!-- in-app #381: clear the card for this campus; saving the form releases it (backend writes NULL). -->
-              <button
-                v-if="form.rfid_by_branch[String(bid)]"
-                type="button"
-                class="small ghost"
-                @click="form.rfid_by_branch = { ...form.rfid_by_branch, [String(bid)]: '' }"
-              >解除綁定</button>
+        <DialogHeader class="tw:px-5 tw:pt-4 tw:pb-3">
+          <DialogTitle class="tw:text-tpl-unit">{{ isEditing ? '編輯老師' : '新增老師' }}</DialogTitle>
+          <DialogDescription class="tw:text-tpl-caption">設定登入資料、可授課科目與分校。</DialogDescription>
+        </DialogHeader>
+        <form id="teacher-editor-form" class="tw:min-h-0 tw:min-w-0 tw:overflow-y-auto tw:px-5 tw:pb-4" @submit.prevent="submitForm">
+          <fieldset :disabled="formSaving" class="tw:m-0 tw:min-w-0 tw:border-0 tw:p-0">
+            <div class="form-group">
+              <label class="tw:text-tpl-caption" for="teacher-editor-account">登入帳號</label>
+              <input class="tw:text-tpl-body" id="teacher-editor-account" v-model="form.account" type="text" :placeholder="isEditing ? '請輸入登入帳號' : '例如：teacher001'" />
             </div>
-          </div>
-          <p v-if="formTeacherCampusIds.length === 0" class="hint">請先選擇主分校（必要時加選跨校支援）。</p>
-        </div>
 
-        <div class="form-group">
-          <label>可授課科目</label>
-          <div class="branch-chip-group">
-            <label
-              v-for="s in subjects"
-              :key="'subj-'+s.id"
-              :class="['branch-chip', { selected: form.subject_ids.includes(s.id) }]"
-            >
-              <input type="checkbox" :value="s.id" v-model="form.subject_ids" class="chip-checkbox" />
-              <span class="chip-check">{{ form.subject_ids.includes(s.id) ? '✓' : '' }}</span>
-              {{ s.name }}
-            </label>
-          </div>
-          <p v-if="subjects.length === 0" class="hint">目前沒有可選科目，請先確認科目資料已建立。</p>
-        </div>
+            <div v-if="!isEditing" class="form-group">
+              <label class="tw:text-tpl-caption" for="teacher-editor-password">密碼</label>
+              <input class="tw:text-tpl-body" id="teacher-editor-password" v-model="form.password" type="text" placeholder="至少 8 個字元" />
+            </div>
 
-        <div v-if="selectedSubjectsForForm.length > 0" class="form-group">
-          <label>授課學段（依科目勾選國小／國中／高中）</label>
-          <p class="hint">與「帳號設定」內邏輯相同；影響排課／入班時的學段檢核（<code>teacher_subject_levels</code>）。</p>
-          <div class="scope-table-wrap">
-            <table class="scope-table">
+            <div class="form-group">
+              <label class="tw:text-tpl-caption" for="teacher-editor-name">姓名</label>
+              <input class="tw:text-tpl-body" id="teacher-editor-name" v-model="form.username" />
+            </div>
+
+            <div class="form-group">
+              <label class="tw:text-tpl-caption" for="teacher-editor-phone">電話</label>
+              <input class="tw:text-tpl-body" id="teacher-editor-phone" v-model="form.phone" type="text" placeholder="選填" />
+            </div>
+            <div class="form-group">
+              <label class="tw:text-tpl-caption" for="teacher-editor-line">Line ID</label>
+              <input class="tw:text-tpl-body" id="teacher-editor-line" v-model="form.line_id" type="text" placeholder="選填" />
+            </div>
+            <div class="form-group">
+              <label class="tw:text-tpl-caption" for="teacher-editor-campus">主分校</label>
+              <select class="tw:text-tpl-body" id="teacher-editor-campus" v-model="form.branch_id">
+                 <option v-for="b in formBranchOptions" :key="b.id" :value="b.id">{{ b.name }}</option>
+              </select>
+            </div>
+
+            <div class="form-group">
+               <label class="tw:text-tpl-caption">跨校支援 (Multi-Branch Access)</label>
+               <p class="hint tw:text-tpl-caption">可勾選「除主分校以外」的其他分校，主分校不需重複勾選。</p>
+               <div class="branch-chip-group">
+                 <label
+                   v-for="b in formBranchOptions"
+                   :key="'multi-'+b.id"
+                   :class="['branch-chip', { selected: form.multi_branches.includes(b.id), disabled: form.branch_id === b.id }]"
+                 >
+                   <input type="checkbox" :value="b.id" v-model="form.multi_branches" class="tw:sr-only" :disabled="form.branch_id === b.id" />
+                   <span class="chip-check" aria-hidden="true">{{ form.multi_branches.includes(b.id) ? '✓' : (form.branch_id === b.id ? '主' : '') }}</span>
+                   {{ b.name.split('(')[0].trim() }}{{ form.branch_id === b.id ? '（主分校）' : '' }}
+                 </label>
+               </div>
+            </div>
+
+            <div class="form-group">
+              <label class="tw:text-tpl-caption">RFID 卡片（依分校）</label>
+              <p class="hint tw:text-tpl-caption">老師所屬的每一間分校可分別綁定不同卡片：請到該分校刷卡後，點該列的「讀取暫存」。</p>
+              <div v-for="bid in formTeacherCampusIds" :key="'form-rfid-' + bid" class="rfid-branch-block">
+                <div class="rfid-branch-title">{{ getBranchName(bid).split('(')[0].trim() }}</div>
+                <div class="rfid-bind-row">
+                  <input
+                    class="tw:text-tpl-body"
+                    v-model="form.rfid_by_branch[String(bid)]"
+                    :aria-label="`${getBranchName(bid).split('(')[0].trim()} RFID 卡片`"
+                    readonly
+                    placeholder="刷卡後點「讀取暫存」"
+                  />
+                  <button type="button" class="small" @click="bindRfidFromTempForCampus(bid)">
+                    {{ form.rfid_by_branch[String(bid)] ? '重新讀取' : '讀取暫存' }}
+                  </button>
+                  <!-- in-app #381: clear the card for this campus; saving the form releases it (backend writes NULL). -->
+                  <button
+                    v-if="form.rfid_by_branch[String(bid)]"
+                    type="button"
+                    class="small ghost"
+                    @click="unbindRfidForCampus(bid)"
+                  >解除綁定</button>
+                </div>
+              </div>
+              <p v-if="formTeacherCampusIds.length === 0" class="hint tw:text-tpl-caption">請先選擇主分校（必要時加選跨校支援）。</p>
+            </div>
+
+            <div class="form-group">
+              <label class="tw:text-tpl-caption">可授課科目</label>
+              <div class="branch-chip-group">
+                <label
+                  v-for="s in subjects"
+                  :key="'subj-'+s.id"
+                  :class="['branch-chip', { selected: form.subject_ids.includes(s.id) }]"
+                >
+                  <input type="checkbox" :value="s.id" v-model="form.subject_ids" class="tw:sr-only" @change="formSubjectSelectionChanged = true" />
+                  <span class="chip-check" aria-hidden="true">{{ form.subject_ids.includes(s.id) ? '✓' : '' }}</span>
+                  {{ s.name }}
+                </label>
+              </div>
+              <p v-if="subjects.length === 0" class="hint tw:text-tpl-caption">目前沒有可選科目，請先確認科目資料已建立。</p>
+            </div>
+
+            <div v-if="selectedSubjectsForForm.length > 0" class="form-group">
+              <label class="tw:text-tpl-caption">授課學段（依科目勾選國小／國中／高中）</label>
+              <p class="hint tw:text-tpl-caption">與「帳號設定」內邏輯相同；影響排課／入班時的學段檢核（<code>teacher_subject_levels</code>）。</p>
+              <div class="scope-table-wrap">
+                <table class="scope-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">科目</th>
+                      <th v-for="lv in LEVEL_OPTIONS" :key="'hdr-' + lv.value" scope="col">{{ lv.label }}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr v-for="subject in selectedSubjectsForForm" :key="'scope-' + subject.id">
+                      <th scope="row">{{ subject.name }}</th>
+                      <td v-for="lv in LEVEL_OPTIONS" :key="'scope-' + subject.id + '-' + lv.value">
+                      <label class="teacher-scope-choice">
+                        <input
+                          type="checkbox"
+                          :aria-label="`${subject.name} ${lv.label}`"
+                          :checked="hasScope(subject.id, lv.value)"
+                          @change="toggleScope(subject.id, lv.value)"
+                        />
+                      </label>
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="form-group">
+              <label class="tw:text-tpl-caption" for="teacher-editor-employment">聘用類型</label>
+              <select class="tw:text-tpl-body" id="teacher-editor-employment" v-model="form.employment_type">
+                <option value="full_time">正職</option>
+                <option value="part_time">兼職</option>
+              </select>
+            </div>
+
+            <div class="form-group">
+              <label class="tw:text-tpl-caption" for="teacher-editor-status">狀態</label>
+              <select class="tw:text-tpl-body" id="teacher-editor-status" v-model="form.status">
+                  <option value="active">在職</option>
+                  <option value="pending">待審核</option>
+                  <option value="suspended">停用</option>
+              </select>
+            </div>
+
+          </fieldset>
+        </form>
+        <DialogFooter class="tw:flex-row tw:flex-wrap tw:justify-end tw:gap-2 tw:border-t tw:border-border tw:p-4">
+          <Alert v-if="formError" tone="danger" class="tw:min-w-0 tw:text-tpl-caption tw:[overflow-wrap:anywhere]">{{ formError }}</Alert>
+          <Button type="button" variant="outline" :class="control.row" :disabled="formSaving" @click="closeModal">取消</Button>
+          <Button type="submit" form="teacher-editor-form" :class="control.row" :disabled="formSaving" :aria-busy="formSaving">{{ formSaving ? '儲存中…' : '儲存' }}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+
+    <Dialog :open="showBulkModal" @update:open="open => { if (!open && !bulkSubmitting) closeBulkModal(); }">
+      <DialogContent
+        :show-close-button="false"
+        class="teacher-editor tw:max-h-[calc(100dvh-2rem)] tw:grid-rows-[auto_minmax(0,1fr)_auto] tw:gap-0 tw:overflow-hidden tw:p-0 tw:sm:max-w-[calc(100%-2rem)] tw:lg:max-w-[920px]"
+        @interact-outside.prevent
+        @close-auto-focus="restoreTeacherFormTrigger"
+      >
+        <DialogHeader class="tw:px-5 tw:pt-4 tw:pb-3">
+          <DialogTitle class="tw:text-tpl-unit">批次新增老師</DialogTitle>
+          <DialogDescription class="tw:text-tpl-caption">貼上資料或 CSV。帳號和姓名必填，主分校可在下方設定。</DialogDescription>
+        </DialogHeader>
+        <div class="tw:min-h-0 tw:min-w-0 tw:space-y-3 tw:overflow-y-auto tw:px-5 tw:pb-4">
+          <fieldset :disabled="bulkSubmitting" class="tw:m-0 tw:min-w-0 tw:border-0 tw:p-0">
+            <div class="bulk-row">
+              <div class="form-group">
+                <label for="teacher-bulk-campus">預設主分校</label>
+                <select id="teacher-bulk-campus" v-model="bulkDefaultBranchId">
+                  <option v-for="b in formBranchOptions" :key="'bulk-default-'+b.id" :value="b.id">{{ b.name }}</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label for="teacher-bulk-status">預設狀態</label>
+                <select id="teacher-bulk-status" v-model="bulkDefaultStatus">
+                  <option value="active">在職</option>
+                  <option value="pending">待審核</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="form-group">
+              <label for="teacher-bulk-input">批次資料</label>
+              <textarea
+                id="teacher-bulk-input"
+                v-model="bulkInputText"
+                rows="10"
+                class="tw:text-tpl-body"
+                aria-describedby="teacher-bulk-hint"
+                placeholder="帳號,姓名,電話,主分校,可授科目,兼職分校,LINE,狀態&#10;teacher001,王老師,0912345678,大安,數學|英文,板橋,line001,在職"
+              />
+              <div id="teacher-bulk-hint" class="hint">可填帳號、姓名、電話、主分校、可授科目、兼職分校、LINE 和狀態。科目可填名稱或編號，兼職分校可用｜、逗號或分號分隔。</div>
+            </div>
+          </fieldset>
+
+          <div v-if="bulkParseSummary.rowCount > 0" class="bulk-preview">
+            <div class="bulk-preview-title">預覽 {{ bulkParseSummary.rowCount }} 筆</div>
+            <ul role="list" aria-label="批次新增預覽" class="tw:m-0 tw:list-none tw:space-y-2 tw:p-0 tw:md:hidden">
+              <li v-for="item in bulkParseSummary.previewRows" :key="item.row" :class="bulkCard">
+                <p class="tw:font-semibold">第 {{ item.row }} 筆 · {{ item.name || '—' }}</p>
+                <dl :class="bulkFacts">
+                  <dt>帳號</dt><dd>{{ item.account || '—' }}</dd>
+                  <dt>主分校</dt><dd>{{ getBranchName(item.branch_id) }}</dd>
+                  <dt>科目</dt><dd>{{ item.subject_ids.length > 0 ? item.subject_ids.join(',') : '—' }}</dd>
+                </dl>
+              </li>
+            </ul>
+            <table class="teacher-table compact tw:hidden tw:md:table">
               <thead>
                 <tr>
+                  <th>#</th>
+                  <th>帳號</th>
+                  <th>姓名</th>
+                  <th>主分校</th>
                   <th>科目</th>
-                  <th v-for="lv in LEVEL_OPTIONS" :key="'hdr-' + lv.value">{{ lv.label }}</th>
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="subject in selectedSubjectsForForm" :key="'scope-' + subject.id">
-                  <td>{{ subject.name }}</td>
-                  <td v-for="lv in LEVEL_OPTIONS" :key="'scope-' + subject.id + '-' + lv.value">
-                    <input
-                      type="checkbox"
-                      :checked="hasScope(subject.id, lv.value)"
-                      @change="toggleScope(subject.id, lv.value)"
-                    />
-                  </td>
+                <tr v-for="item in bulkParseSummary.previewRows" :key="'bulk-preview-'+item.row">
+                  <td>{{ item.row }}</td>
+                  <td>{{ item.account || '—' }}</td>
+                  <td>{{ item.name || '—' }}</td>
+                  <td>{{ getBranchName(item.branch_id) }}</td>
+                  <td>{{ item.subject_ids.length > 0 ? item.subject_ids.join(',') : '—' }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <Alert v-if="bulkParseSummary.errors.length > 0" tone="warning" class="tw:[overflow-wrap:anywhere]">
+            <div v-for="(msg, idx) in bulkParseSummary.errors.slice(0, 5)" :key="'bulk-parse-err-'+idx">{{ msg }}</div>
+          </Alert>
+
+          <Alert v-if="bulkError" tone="danger" class="tw:[overflow-wrap:anywhere]">{{ bulkError }}</Alert>
+
+          <div v-if="bulkResult" class="bulk-result">
+            <div class="bulk-result-header">
+              <strong>結果：{{ bulkResult.summary?.created || 0 }} 成功 / {{ bulkResult.summary?.failed || 0 }} 失敗</strong>
+              <div class="bulk-result-actions">
+                <Button type="button" variant="outline" :class="control.row" @click="copyBulkCredentials" :disabled="!bulkResult.created?.length">複製帳密</Button>
+                <Button type="button" variant="outline" :class="control.row" @click="downloadBulkCredentialsCsv" :disabled="!bulkResult.created?.length">下載 CSV</Button>
+                <Button type="button" variant="ghost" :class="control.row" @click="refillBulkWithFailedRows" :disabled="!bulkResult.failed?.length">僅保留失敗筆</Button>
+              </div>
+            </div>
+
+            <p v-if="bulkResult.created?.length" class="tw:my-2 tw:text-tpl-caption tw:text-tpl-secondary">請立即下載或複製初始密碼。</p>
+            <ul v-if="bulkResult.created?.length" role="list" aria-label="成功建立的老師" class="tw:my-2 tw:list-none tw:space-y-2 tw:p-0 tw:md:hidden">
+              <li v-for="item in bulkResult.created" :key="item.row" :class="bulkCard">
+                <p class="tw:font-semibold">第 {{ item.row }} 筆 · {{ item.name || '—' }}</p>
+                <dl :class="bulkFacts">
+                  <dt>帳號</dt><dd>{{ item.account }}</dd>
+                  <dt>初始密碼</dt><dd class="mono">{{ item.initial_password }}</dd>
+                  <dt>主分校</dt><dd>{{ getBranchName(item.branch_id) }}</dd>
+                </dl>
+              </li>
+            </ul>
+            <table v-if="bulkResult.created?.length" class="teacher-table compact tw:hidden tw:md:table">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>帳號</th>
+                  <th>姓名</th>
+                  <th>初始密碼</th>
+                  <th>主分校</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="item in bulkResult.created" :key="'bulk-created-'+item.row">
+                  <td>{{ item.row }}</td>
+                  <td>{{ item.account }}</td>
+                  <td>{{ item.name || '—' }}</td>
+                  <td class="mono">{{ item.initial_password }}</td>
+                  <td>{{ getBranchName(item.branch_id) }}</td>
+                </tr>
+              </tbody>
+            </table>
+
+            <ul v-if="bulkResult.failed?.length" role="list" aria-label="建立失敗的老師" class="tw:my-2 tw:list-none tw:space-y-2 tw:p-0 tw:md:hidden">
+              <li v-for="item in bulkResult.failed" :key="item.row" :class="bulkCard">
+                <p class="tw:font-semibold">第 {{ item.row }} 筆 · {{ item.account || '—' }}</p>
+                <p>{{ item.error || '建立失敗' }}</p>
+              </li>
+            </ul>
+            <table v-if="bulkResult.failed?.length" class="teacher-table compact tw:hidden tw:md:table">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>帳號</th>
+                  <th>錯誤</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="item in bulkResult.failed" :key="'bulk-failed-'+item.row">
+                  <td>{{ item.row }}</td>
+                  <td>{{ item.account || '—' }}</td>
+                  <td>{{ item.error || '建立失敗' }}</td>
                 </tr>
               </tbody>
             </table>
           </div>
         </div>
+        <DialogFooter class="tw:flex-row tw:flex-wrap tw:justify-end tw:gap-2 tw:border-t tw:border-border tw:p-4">
+          <Button type="button" variant="outline" :class="control.row" :disabled="bulkSubmitting" @click="closeBulkModal">關閉</Button>
+          <Button type="button" :class="control.row" :disabled="bulkSubmitting" :aria-busy="bulkSubmitting" @click="submitBulkTeachers">
+            {{ bulkSubmitting ? '送出中…' : '送出批次建立' }}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
 
-        <div class="form-group">
-          <label>聘用類型</label>
-          <select v-model="form.employment_type">
-            <option value="full_time">正職</option>
-            <option value="part_time">兼職</option>
-          </select>
-        </div>
-
-        <div class="form-group">
-          <label>狀態</label>
-          <select v-model="form.status">
-              <option value="active">在職</option>
-              <option value="pending">待審核</option>
-              <option value="suspended">停用</option>
-          </select>
-        </div>
-
-        <div v-if="formError" class="form-error">{{ formError }}</div>
-
-        <div class="actions">
-          <button type="button" @click="closeModal">取消</button>
-          <button type="button" class="primary" @click="submitForm">儲存</button>
-        </div>
-      </div>
-    </div>
-
-    <div v-if="showBulkModal" class="modal-overlay">
-      <div
-        class="modal modal-wide"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="teachers-bulk-modal-title"
+    <AlertDialog :open="Boolean(linkDecision)" @update:open="open => { if (!open) closeLinkDecision(); }">
+      <AlertDialogContent
+        class="tw:max-h-[calc(100dvh-2rem)] tw:auto-rows-max tw:overflow-y-auto"
+        @close-auto-focus="event => restoreTeacherFormTrigger(event, `[data-teacher-status='${tab}']`)"
       >
-        <h3 id="teachers-bulk-modal-title">批次新增老師</h3>
-        <p class="hint">貼上資料或 CSV（建議欄位：帳號、姓名、電話、主分校、可授科目、兼職分校、LINE、狀態）。未填主分校時，會用下方預設主分校。</p>
-
-        <div class="bulk-row">
-          <div class="form-group">
-            <label>預設主分校</label>
-            <select v-model="bulkDefaultBranchId">
-              <option v-for="b in formBranchOptions" :key="'bulk-default-'+b.id" :value="b.id">{{ b.name }}</option>
-            </select>
-          </div>
-          <div class="form-group">
-            <label>預設狀態</label>
-            <select v-model="bulkDefaultStatus">
-              <option value="active">在職</option>
-              <option value="pending">待審核</option>
-            </select>
-          </div>
-        </div>
-
-        <div class="form-group">
-          <label>批次資料</label>
-          <textarea
-            v-model="bulkInputText"
-            rows="10"
-            placeholder="帳號,姓名,電話,主分校,可授科目,兼職分校,LINE,狀態&#10;teacher001,王老師,0912345678,大安,數學|英文,板橋,line001,在職"
-          />
-          <div class="hint">可授科目可填科目名稱（國文／英文／數學…）或編號；兼職分校可用｜、逗號或分號分隔。</div>
-        </div>
-
-        <div v-if="bulkParseSummary.rowCount > 0" class="bulk-preview">
-          <div class="bulk-preview-title">預覽：{{ bulkParseSummary.rowCount }} 筆</div>
-          <table class="teacher-table compact">
-            <thead>
-              <tr>
-                <th>#</th>
-                <th>帳號</th>
-                <th>姓名</th>
-                <th>主分校</th>
-                <th>科目</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="item in bulkParseSummary.previewRows" :key="'bulk-preview-'+item.row">
-                <td>{{ item.row }}</td>
-                <td>{{ item.account || '—' }}</td>
-                <td>{{ item.name || '—' }}</td>
-                <td>{{ getBranchName(item.branch_id) }}</td>
-                <td>{{ item.subject_ids.length > 0 ? item.subject_ids.join(',') : '—' }}</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-
-        <div v-if="bulkParseSummary.errors.length > 0" class="form-error">
-          <div v-for="(msg, idx) in bulkParseSummary.errors.slice(0, 5)" :key="'bulk-parse-err-'+idx">{{ msg }}</div>
-        </div>
-
-        <div v-if="bulkError" class="form-error">{{ bulkError }}</div>
-
-        <div v-if="bulkResult" class="bulk-result">
-          <div class="bulk-result-header">
-            <strong>結果：{{ bulkResult.summary?.created || 0 }} 成功 / {{ bulkResult.summary?.failed || 0 }} 失敗</strong>
-            <div class="bulk-result-actions">
-              <button type="button" class="small" @click="copyBulkCredentials" :disabled="!bulkResult.created?.length">複製帳密</button>
-              <button type="button" class="small" @click="downloadBulkCredentialsCsv" :disabled="!bulkResult.created?.length">下載 CSV</button>
-              <button type="button" class="small ghost" @click="refillBulkWithFailedRows" :disabled="!bulkResult.failed?.length">僅保留失敗筆</button>
-            </div>
-          </div>
-
-          <table v-if="bulkResult.created?.length" class="teacher-table compact">
-            <thead>
-              <tr>
-                <th>#</th>
-                <th>帳號</th>
-                <th>姓名</th>
-                <th>初始密碼</th>
-                <th>主分校</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="item in bulkResult.created" :key="'bulk-created-'+item.row">
-                <td>{{ item.row }}</td>
-                <td>{{ item.account }}</td>
-                <td>{{ item.name || '—' }}</td>
-                <td class="mono">{{ item.initial_password }}</td>
-                <td>{{ getBranchName(item.branch_id) }}</td>
-              </tr>
-            </tbody>
-          </table>
-
-          <table v-if="bulkResult.failed?.length" class="teacher-table compact">
-            <thead>
-              <tr>
-                <th>#</th>
-                <th>帳號</th>
-                <th>錯誤</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="item in bulkResult.failed" :key="'bulk-failed-'+item.row">
-                <td>{{ item.row }}</td>
-                <td>{{ item.account || '—' }}</td>
-                <td>{{ item.error || '建立失敗' }}</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-
-        <div class="actions">
-          <button type="button" @click="closeBulkModal">關閉</button>
-          <button type="button" class="primary" @click="submitBulkTeachers" :disabled="bulkSubmitting">
-            {{ bulkSubmitting ? '送出中...' : '送出批次建立' }}
-          </button>
-        </div>
-      </div>
-    </div>
-
-    <AtDialog
-      :open="Boolean(linkDecision)"
-      :title="linkDecision?.action === 'approve' ? '核准加入分校' : '拒絕加入分校'"
-      title-id="teacher-link-dialog-title"
-      size="sm"
-      :close-on-backdrop="!linkDecisionSaving"
-      @close="closeLinkDecision"
-    >
-      <p>{{ linkDecisionText }}</p>
-      <div v-if="linkDecisionError" class="form-error" role="alert">{{ linkDecisionError }}</div>
-      <template #actions>
-        <AtButton shape="rect" variant="ghost" :disabled="linkDecisionSaving" @click="closeLinkDecision">取消</AtButton>
-        <AtButton shape="rect" class="teacher-link-confirm" :variant="linkDecision?.action === 'approve' ? 'primary' : 'danger'" :loading="linkDecisionSaving" @click="submitLinkDecision">
-          {{ linkDecision?.action === 'approve' ? '核准' : '拒絕' }}
-        </AtButton>
-      </template>
-    </AtDialog>
-  </div>
-  </div>
+        <AlertDialogHeader>
+          <AlertDialogTitle class="tw:text-tpl-unit">{{ linkDecision?.action === 'approve' ? '核准加入分校' : '拒絕加入分校' }}</AlertDialogTitle>
+          <AlertDialogDescription class="tw:text-tpl-body tw:[overflow-wrap:anywhere]">{{ linkDecisionText }}</AlertDialogDescription>
+        </AlertDialogHeader>
+        <Alert v-if="linkDecisionError" tone="danger" class="tw:[overflow-wrap:anywhere]">{{ linkDecisionError }}</Alert>
+        <AlertDialogFooter>
+          <AlertDialogCancel :class="control.row" :disabled="linkDecisionSaving">取消</AlertDialogCancel>
+          <Button
+            type="button"
+            :variant="linkDecision?.action === 'approve' ? 'default' : 'destructive'"
+            :class="control.row"
+            :disabled="linkDecisionSaving"
+            :aria-busy="linkDecisionSaving || undefined"
+            data-testid="teacher-campus-confirm"
+            @click="submitLinkDecision"
+          >{{ linkDecision?.action === 'approve' ? '核准' : '拒絕' }}</Button>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  </main>
 </template>
+
+<script>
+import { shallowReactive, shallowRef } from 'vue';
+
+// A decision can finish after the directory is unmounted and opened again.
+const pendingCampusLinks = shallowReactive(new Set());
+const campusLinkResults = shallowRef([]);
+
+const campusLinkKey = (teacherId, campusId) => `${teacherId}:${campusId}`;
+const isCampusLinkPending = (teacherId, campusId) => pendingCampusLinks.has(campusLinkKey(teacherId, campusId));
+</script>
 
 <script setup>
 import { trackedFetch as fetch } from '../lib/loadingBar';
 import { ymdInTaipei } from '@/lib/sessionDates.js';
-import { ref, onMounted, computed, watch } from 'vue';
+import { ref, onMounted, onBeforeUnmount, computed, watch } from 'vue';
 import { supabase } from '../supabase';
 import { branches as BRANCHES, getBranchName as _getBranchName } from '../lib/useBranches';
 import RocRankBadge from '../components/RocRankBadge.vue';
-import AtButton from '../components/design-system/AtButton.vue';
-import AtDialog from '../components/design-system/AtDialog.vue';
-import AtFilterBar from '../components/design-system/AtFilterBar.vue';
-import AtMetric from '../components/design-system/AtMetric.vue';
-import AtPageHeader from '../components/design-system/AtPageHeader.vue';
-import AtSkeleton from '../components/design-system/AtSkeleton.vue';
-import AtTabs from '../components/design-system/AtTabs.vue';
+import { Alert } from '../components/ui/alert';
+import {
+  AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
+  AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from '../components/ui/alert-dialog';
+import { Button } from '../components/ui/button';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../components/ui/dialog';
+import { PageHeader, StatItem, StatStrip, control, pageTabs } from '../components/ui/page';
+import { Skeleton } from '../components/ui/skeleton';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '../components/ui/tabs';
 import { isCurrentListRequest, shouldShowInitialListSkeleton } from '../lib/listRefreshState.js';
 import { useToast } from '../composables/useToast';
+import { useDelayedLoading } from '../composables/useDelayedLoading';
 
 const API_BASE = (import.meta.env.VITE_API_BASE || '/api') + '/v1';
 const toast = useToast();
+const directoryField = 'tw:block tw:min-h-11 tw:min-w-0 tw:w-full tw:rounded-md tw:border tw:border-input tw:bg-background tw:px-2.5 tw:text-tpl-body tw:font-normal tw:text-foreground tw:focus-visible:border-ring tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50';
+const teacherCardAction = `${control.row} tw:h-auto tw:min-h-11 tw:min-w-11 tw:max-w-full tw:whitespace-normal tw:py-2 tw:[overflow-wrap:anywhere]`;
+const bulkCard = 'tw:rounded-md tw:border tw:border-border tw:bg-background tw:p-3 tw:text-tpl-body tw:[overflow-wrap:anywhere]';
+const bulkFacts = 'tw:mt-1 tw:grid tw:grid-cols-[auto_minmax(0,1fr)] tw:gap-x-2 tw:gap-y-1 tw:text-tpl-caption';
+const teacherStatusTabs = [
+  { value: 'active', label: '正式老師' },
+  { value: 'pending', label: '待審核' },
+  { value: 'suspended', label: '停用' },
+];
 
 const props = defineProps({ branchId: [String, Number] });
 const emit = defineEmits(['navigate-to-schedule']);
@@ -553,10 +649,23 @@ const allBranchOptions = ref([]);
 const loading = ref(false);
 const teachersLoaded = ref(false);
 const teachersLoadError = ref('');
+const confirmedTeacherCampus = ref(null);
+const teacherRosterReady = computed(() => teachersLoaded.value && !loading.value && !teachersLoadError.value
+  && confirmedTeacherCampus.value === props.branchId);
+const initialTeachersLoading = computed(() => shouldShowInitialListSkeleton(loading.value, teachers.value) && !teachersLoaded.value);
+const revealTeachersSkeleton = useDelayedLoading(initialTeachersLoading, { minVisible: 0 });
 const showAddModal = ref(false);
+const formSaving = ref(false);
+const formSubjectSelectionChanged = ref(false);
+const teacherFormTrigger = ref(null);
 const showBulkModal = ref(false);
 const editingId = ref(null);
 const tab = ref('active');
+function moveTeacherStatus(event, offset) {
+  const index = teacherStatusTabs.findIndex(status => status.value === tab.value);
+  const next = teacherStatusTabs[(index + offset + teacherStatusTabs.length) % teacherStatusTabs.length];
+  event.currentTarget.querySelector(`[data-teacher-status='${next.value}']`)?.focus();
+}
 const searchQ = ref('');
 const filterSubjectId = ref('');
 const selectedTeacherIds = ref([]);
@@ -649,6 +758,7 @@ function hasScope(subjectId, level) {
 }
 
 function toggleScope(subjectId, level) {
+  formSubjectSelectionChanged.value = true;
   const next = [...(form.value.subject_level_scopes || [])];
   const idx = next.findIndex(
     (s) => Number(s.subject_id) === Number(subjectId) && s.level === level
@@ -1105,12 +1215,13 @@ function debouncedLoad() {
 
 const loadTeachers = async () => {
   const requestId = ++loadRequestId;
+  const branch = props.branchId;
   loading.value = true;
   teachersLoadError.value = '';
   try {
     const params = new URLSearchParams();
     params.set('per_page', 'all');
-    if (props.branchId != null) params.set('branch_id', String(props.branchId));
+    if (branch != null) params.set('branch_id', String(branch));
     if (searchQ.value.trim()) params.set('q', searchQ.value.trim());
     const headers = await getAuthHeaders();
     const res = await fetch(`${API_BASE}/teachers?${params}`, { headers });
@@ -1122,8 +1233,9 @@ const loadTeachers = async () => {
       }
       return;
     }
-    if (!isCurrentListRequest(requestId, loadRequestId)) return;
+    if (!isCurrentListRequest(requestId, loadRequestId) || branch !== props.branchId) return;
     teachers.value = list;
+    confirmedTeacherCampus.value = branch;
     teachersLoaded.value = true;
     loadRanks(list.map((t) => t.id).filter((id) => id != null));
   } catch (err) {
@@ -1229,8 +1341,21 @@ async function loadAllBranchOptions() {
 
 const managementBlocked = (teacher) => teacher?.profile_management_blocked_by_director_grant === true;
 
-const editTeacher = (teacher) => {
+function openTeacherCreate(event) {
+  teacherFormTrigger.value = event.currentTarget;
+  form.value.branch_id = resolveDefaultFormBranchId();
+  showAddModal.value = true;
+}
+
+function restoreTeacherFormTrigger(event, fallbackSelector = '#teacher-create-action') {
+  event.preventDefault();
+  const trigger = teacherFormTrigger.value;
+  (trigger?.isConnected && !trigger.disabled ? trigger : document.querySelector(fallbackSelector))?.focus();
+}
+
+const editTeacher = (teacher, event) => {
   if (managementBlocked(teacher)) return;
+  teacherFormTrigger.value = event?.currentTarget || document.activeElement;
   editingId.value = teacher.id;
   const mainId = teacher.branch_id != null ? Number(teacher.branch_id) : null;
   const branchIds = teacher.branch_ids || [];
@@ -1252,7 +1377,7 @@ const editTeacher = (teacher) => {
     line_id: teacher.line_id || '',
     branch_id: teacher.branch_id,
     multi_branches: multiOnly,
-    subject_ids: (teacher.subject_ids || []).map(Number).filter((id) => subjects.value.some((s) => Number(s.id) === id)),
+    subject_ids: (teacher.subject_ids || []).map(Number).filter((id) => Number.isInteger(id) && id > 0),
     subject_level_scopes: Array.isArray(teacher.subject_level_scopes)
       ? teacher.subject_level_scopes
         .map((s) => ({ subject_id: Number(s.subject_id), level: String(s.level) }))
@@ -1265,34 +1390,51 @@ const editTeacher = (teacher) => {
 };
 
 const approveTeacher = async (teacher) => {
+  const campusIds = approvableCampusIds(teacher);
+  const keys = campusIds.map(campusId => campusLinkKey(teacher.id, campusId));
+  if (!teacherRosterReady.value || keys.some(key => pendingCampusLinks.has(key))) return;
   if (!confirm('確認核准此老師？核准後將成為正式老師，可進行排課。')) return;
+  const viewingCampus = props.branchId;
+  const stillViewingCampus = () => linkReviewMounted && props.branchId === viewingCampus;
+  const resolvedLinks = [];
+  let approved = false;
+  keys.forEach(key => pendingCampusLinks.add(key));
   try {
     const headers = await getAuthHeaders();
+    if (!stillViewingCampus() || !teacherRosterReady.value) return;
     // #4433：先核准加入你分校的申請（管理權只來自已核准的分校），再把帳號改為在職。
     const steps = [
-      ...approvableCampusIds(teacher).map((cid) => [`profiles/${teacher.id}/campus-links/${cid}/approve`, { method: 'POST', headers }]),
-      [`profiles/${teacher.id}`, { method: 'PUT', headers, body: JSON.stringify({ status: 'active' }) }],
+      ...campusIds.map(campusId => ({ campusId, path: `profiles/${teacher.id}/campus-links/${campusId}/approve`, init: { method: 'POST', headers } })),
+      { path: `profiles/${teacher.id}`, init: { method: 'PUT', headers, body: JSON.stringify({ status: 'active' }) } },
     ];
-    for (const [path, init] of steps) {
+    for (const { campusId, path, init } of steps) {
       const res = await fetch(`${API_BASE}/${path}`, init);
       if (!res.ok) {
         const j = await res.json().catch(() => ({}));
-        alert('核准失敗：' + (j?.message || res.statusText));
+        if (stillViewingCampus()) alert('核准失敗：' + (j?.message || res.statusText));
         return;
       }
+      if (campusId != null) resolvedLinks.push({ teacherId: Number(teacher.id), campusId, action: 'approve' });
     }
-    tab.value = 'active';
-    await loadTeachers();
-    window.dispatchEvent(new CustomEvent('alltrue-refresh-badges'));
-  } catch (e) {
-    alert('核准失敗，請稍後再試');
+    approved = true;
+    if (stillViewingCampus()) tab.value = 'active';
+  } catch {
+    if (stillViewingCampus()) alert('核准失敗，請稍後再試');
+  } finally {
+    const previousListRequest = loadRequestId;
+    if (resolvedLinks.length) campusLinkResults.value = resolvedLinks;
+    if (approved && stillViewingCampus() && previousListRequest === loadRequestId) void loadTeachers();
+    if (approved || resolvedLinks.length) window.dispatchEvent(new CustomEvent('alltrue-refresh-badges'));
+    keys.forEach(key => pendingCampusLinks.delete(key));
   }
 };
 
 // #4433：只決定這一個分校的加入申請；老師的帳號狀態與其他分校不變。
-const linkDecision = ref(null); // { teacher, campusId, action: 'approve' | 'reject' }
+const linkDecision = ref(null);
 const linkDecisionSaving = ref(false);
 const linkDecisionError = ref('');
+let linkReviewMounted = true;
+onBeforeUnmount(() => { linkReviewMounted = false; });
 const linkDecisionText = computed(() => {
   const d = linkDecision.value;
   if (!d) return '';
@@ -1303,36 +1445,68 @@ const linkDecisionText = computed(() => {
     : `拒絕「${name}」加入${campus}？只會移除這個分校的申請，其他分校不受影響。`;
 });
 
-function decideCampusLink(teacher, campusId, action) {
+function decideCampusLink(teacher, campusId, action, event) {
+  if (campusLinkUnavailable(teacher.id, campusId)) return;
+  teacherFormTrigger.value = event.currentTarget;
   linkDecisionError.value = '';
-  linkDecision.value = { teacher, campusId, action };
+  linkDecision.value = { teacher, campusId, action, viewingCampus: props.branchId };
 }
 
 function closeLinkDecision() {
   if (!linkDecisionSaving.value) linkDecision.value = null;
 }
 
+function campusLinkUnavailable(teacherId, campusId) {
+  return !teacherRosterReady.value || linkDecisionSaving.value || isCampusLinkPending(teacherId, campusId);
+}
+
+watch(campusLinkResults, (results) => {
+  const showsResolvedLink = teachers.value.some(teacher => {
+    const pending = [...(teacher.pending_branch_ids || []).map(Number), ...approvableCampusIds(teacher)];
+    return results.some(result => result.teacherId === Number(teacher.id) && pending.includes(result.campusId));
+  });
+  if (!showsResolvedLink && !loading.value) return;
+  teachers.value = teachers.value.map(teacher => {
+    const decided = results.filter(result => result.teacherId === Number(teacher.id));
+    if (!decided.length) return teacher;
+    const remaining = ids => (ids || []).filter(id => !decided.some(result => result.campusId === Number(id)));
+    return {
+      ...teacher,
+      pending_branch_ids: remaining(teacher.pending_branch_ids),
+      approvable_branch_ids: remaining(teacher.approvable_branch_ids),
+      branch_ids: teacher.branch_ids?.filter(id => !decided.some(result => result.action === 'reject' && result.campusId === Number(id))),
+    };
+  });
+  void loadTeachers();
+}, { flush: 'sync' });
+
 async function submitLinkDecision() {
   const d = linkDecision.value;
-  if (!d || linkDecisionSaving.value) return;
+  if (!d || d.viewingCampus !== props.branchId || campusLinkUnavailable(d.teacher.id, d.campusId)) return;
+  const key = campusLinkKey(d.teacher.id, d.campusId);
+  const sameCampus = () => linkReviewMounted && d.viewingCampus === props.branchId;
+  const stillOpen = () => sameCampus() && linkDecision.value === d;
   const verb = d.action === 'approve' ? '核准' : '拒絕';
+  pendingCampusLinks.add(key);
   linkDecisionSaving.value = true;
   linkDecisionError.value = '';
   try {
     const headers = await getAuthHeaders();
+    if (!stillOpen() || !teacherRosterReady.value) return;
     const res = await fetch(`${API_BASE}/profiles/${d.teacher.id}/campus-links/${d.campusId}/${d.action}`, { method: 'POST', headers });
     const j = await res.json().catch(() => ({}));
     if (!res.ok) {
-      linkDecisionError.value = `${verb}失敗：${j?.message || res.statusText}`;
+      if (stillOpen()) linkDecisionError.value = `${verb}失敗：${j?.message || res.statusText}`;
       return;
     }
-    linkDecision.value = null;
-    toast.success(j?.message || `已${verb}`);
-    await loadTeachers();
+    if (stillOpen()) linkDecision.value = null;
+    if (sameCampus()) toast.success(j?.message || `已${verb}`);
+    campusLinkResults.value = [{ teacherId: Number(d.teacher.id), campusId: d.campusId, action: d.action }];
     window.dispatchEvent(new CustomEvent('alltrue-refresh-badges'));
   } catch {
-    linkDecisionError.value = `${verb}失敗，請稍後再試`;
+    if (stillOpen()) linkDecisionError.value = `${verb}失敗，請稍後再試`;
   } finally {
+    pendingCampusLinks.delete(key);
     linkDecisionSaving.value = false;
   }
 }
@@ -1420,7 +1594,8 @@ async function deleteTeacher(teacher) {
   }
 }
 
-function openBulkModal() {
+function openBulkModal(event) {
+  teacherFormTrigger.value = event.currentTarget;
   showBulkModal.value = true;
   bulkError.value = '';
   bulkResult.value = null;
@@ -1438,11 +1613,13 @@ function closeBulkModal() {
 }
 
 function buildBulkCredentialText(createdRows = []) {
+  // Account and name are user inputs. Keep formula-like values literal in spreadsheets.
+  const spreadsheetText = (value) => String(value ?? '').replace(/^(?=[\t\r\n]|\s*[=+\-@＝＋－＠])/u, "'");
   const lines = ['帳號,姓名,初始密碼,主分校編號'];
   createdRows.forEach((row) => {
     lines.push([
-      row.account || '',
-      row.name || '',
+      spreadsheetText(row.account),
+      spreadsheetText(row.name),
       row.initial_password || '',
       row.branch_id ?? '',
     ].map((v) => `"${String(v).replaceAll('"', '""')}"`).join(','));
@@ -1499,13 +1676,15 @@ function refillBulkWithFailedRows() {
   if (!failedRows.length) return;
 
   const failedSet = new Set(failedRows);
-  const rows = (bulkLastSubmittedRows.value || []).filter((item) => failedSet.has(Number(item.row)));
+  // The API numbers submitted items from 1. Preview row numbers include CSV headers.
+  const rows = (bulkLastSubmittedRows.value || []).filter((_, index) => failedSet.has(index + 1));
   bulkInputText.value = rowsToBulkInput(rows);
   bulkResult.value = null;
   bulkError.value = '';
 }
 
 async function submitBulkTeachers() {
+  if (bulkSubmitting.value) return;
   bulkError.value = '';
   const parsed = bulkParseSummary.value;
   if (!parsed.rows.length) {
@@ -1518,11 +1697,13 @@ async function submitBulkTeachers() {
     if (!shouldContinue) return;
   }
 
-  const headers = await getAuthHeaders();
+  const defaultBranchId = bulkDefaultBranchId.value || null;
+  const defaultStatus = bulkDefaultStatus.value;
   bulkSubmitting.value = true;
   try {
+    const headers = await getAuthHeaders();
     const payload = {
-      default_branch_id: bulkDefaultBranchId.value || null,
+      default_branch_id: defaultBranchId,
       teachers: parsed.rows.map((row) => ({
         name: row.name,
         account: row.account,
@@ -1531,7 +1712,7 @@ async function submitBulkTeachers() {
         multi_branches: row.multi_branches,
         line_id: row.line_id,
         subject_ids: row.subject_ids,
-        status: row.status || bulkDefaultStatus.value,
+        status: row.status || defaultStatus,
       })),
     };
 
@@ -1572,7 +1753,6 @@ async function submitBulkTeachers() {
 
     if ((bulkResult.value.created?.length || 0) > 0) {
       await loadTeachers();
-      alert('批次建立完成。請立即下載或複製初始密碼。');
     }
   } catch (error) {
     bulkError.value = error?.message || '批次建立失敗，請稍後再試。';
@@ -1585,6 +1765,7 @@ const closeModal = () => {
   showAddModal.value = false;
   editingId.value = null;
   formError.value = '';
+  formSubjectSelectionChanged.value = false;
   const branchId = resolveDefaultFormBranchId();
   form.value = {
     username: '', account: '', password: 'teacher123', phone: '', line_id: '',
@@ -1592,38 +1773,55 @@ const closeModal = () => {
   };
 };
 
+const pendingRfidReads = new Map();
+
+function unbindRfidForCampus(campusId) {
+  pendingRfidReads.delete(campusId);
+  form.value.rfid_by_branch = { ...form.value.rfid_by_branch, [String(campusId)]: '' };
+}
+
 const bindRfidFromTempForCampus = async (campusId) => {
   const cid = Number(campusId);
-  if (!Number.isFinite(cid) || cid <= 0) {
+  if (!formTeacherCampusIds.value.includes(cid)) {
     formError.value = '分校無效';
     return;
   }
+  const targetForm = form.value;
+  const viewingCampus = props.branchId;
+  const request = Symbol();
+  pendingRfidReads.set(cid, request);
+  const isCurrent = () => form.value === targetForm && props.branchId === viewingCampus
+    && formTeacherCampusIds.value.includes(cid) && pendingRfidReads.get(cid) === request;
   try {
     const headers = await getAuthHeaders();
+    if (!isCurrent()) return;
     const res = await fetch(`${API_BASE}/temp-rfid?campus_id=${cid}`, { headers });
     const json = await res.json().catch(() => ({}));
+    if (!isCurrent()) return;
     if (!res.ok) {
       formError.value = `取得暫存 RFID 失敗（HTTP ${res.status}）${json?.message ? '：' + json.message : ''}`;
       return;
     }
     if (json?.data?.rfid) {
-      const next = { ...form.value.rfid_by_branch, [String(cid)]: json.data.rfid };
-      form.value.rfid_by_branch = next;
+      targetForm.rfid_by_branch = { ...targetForm.rfid_by_branch, [String(cid)]: json.data.rfid };
       formError.value = '';
     } else {
       formError.value = '暫無刷卡資料，請先於該分校刷卡後 5 分鐘內點擊讀取';
     }
   } catch (e) {
-    formError.value = '取得暫存 RFID 失敗';
+    if (isCurrent()) formError.value = '取得暫存 RFID 失敗';
+  } finally {
+    if (pendingRfidReads.get(cid) === request) pendingRfidReads.delete(cid);
   }
 };
 
 const submitForm = async () => {
+  if (formSaving.value) return;
   formError.value = '';
   if (!form.value.username) { formError.value = '請輸入姓名'; return; }
-  const headers = await getAuthHeaders();
-
+  formSaving.value = true;
   try {
+    const headers = await getAuthHeaders();
     const subjectIds = (form.value.subject_ids || []).map(Number).filter((sid) => Number.isFinite(sid));
     if (isEditing.value) {
       if (!form.value.account) { formError.value = '請輸入登入帳號'; return; }
@@ -1643,9 +1841,12 @@ const submitForm = async () => {
         phone: form.value.phone || null,
         line_id: form.value.line_id || null,
         rfid_by_branch: rfidByBranch,
-        subject_ids: subjectIds,
-        subject_level_scopes: normalizedSubjectLevelScopesForSubmit(),
       };
+      // Both fields replace stored assignments, so include them only after an explicit selection change.
+      if (formSubjectSelectionChanged.value) {
+        body.subject_ids = subjectIds;
+        body.subject_level_scopes = normalizedSubjectLevelScopesForSubmit();
+      }
       const res = await fetch(`${API_BASE}/profiles/${editingId.value}`, {
         method: 'PUT',
         headers,
@@ -1691,17 +1892,29 @@ const submitForm = async () => {
     await loadTeachers();
   } catch (err) {
     formError.value = err?.message || '儲存失敗，請稍後再試';
+  } finally {
+    formSaving.value = false;
   }
 };
 
 watch(() => props.branchId, () => {
+  teachers.value = [];
+  teachersLoaded.value = false;
+  confirmedTeacherCampus.value = null;
+  teacherRanks.value = {};
+  rankRequestId += 1;
+  selectedTeacherIds.value = [];
+  if (linkDecision.value) {
+    teacherFormTrigger.value = null;
+    linkDecision.value = null;
+  }
   const fallbackBranch = resolveDefaultFormBranchId();
-  if (!isEditing.value) {
+  if (!showAddModal.value && !isEditing.value) {
     form.value.branch_id = fallbackBranch;
   }
-  bulkDefaultBranchId.value = fallbackBranch;
+  if (!showBulkModal.value) bulkDefaultBranchId.value = fallbackBranch;
   loadTeachers();
-});
+}, { flush: 'sync' });
 onMounted(() => {
   loadAllBranchOptions();
   loadTeachers();
@@ -1739,92 +1952,9 @@ watch(showBulkModal, (opened) => {
 }
 
 
-.teacher-summary {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--ds-space-3);
-  margin-bottom: var(--ds-space-4);
-}
-
-.teacher-chips-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 14px;
-  padding: 8px 12px;
-  border: 1px solid var(--ds-hairline);
-  border-radius: 12px;
-  background: var(--ds-canvas-soft);
-  min-height: 40px;
-}
-.teacher-chips-label {
-  flex-shrink: 0;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--ds-ink-mute);
-}
-.teacher-chips-scroll {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  align-items: center;
-  min-width: 0;
-  max-height: 5.5rem;
-  overflow-y: auto;
-  padding: 2px 0;
-}
-.teacher-chip {
-  padding: 5px 12px;
-  border: 1px solid var(--ds-hairline);
-  border-radius: 999px;
-  font-size: 13px;
-  font-weight: 600;
-  line-height: 1.3;
-  color: var(--ds-ink);
-  background: var(--ds-canvas);
-  cursor: pointer;
-  transition: background 0.15s, border-color 0.15s, color 0.15s;
-}
-.teacher-chip:hover {
-  background: var(--ds-canvas-soft);
-  border-color: var(--ds-hairline);
-}
-.teacher-chip.active {
-  color: var(--ds-canvas);
-}
-.teacher-chip-clear {
-  flex-shrink: 0;
-  padding: 4px 10px;
-  border: 1px dashed var(--ds-hairline);
-  border-radius: 999px;
-  font-size: 12px;
-  color: var(--ds-ink-mute);
-  background: transparent;
-  cursor: pointer;
-  transition: color 0.15s, border-color 0.15s;
-}
-.teacher-chip-clear:hover {
-  color: var(--ds-danger);
-  border-color: var(--ds-danger);
-}
-
-.filter-item {
-  min-width: 150px;
-}
-
-.filter-item-search {
-  min-width: 260px;
-  flex: 1;
-}
-
-.filter-item-view {
-  min-width: auto;
-}
-
-
 .teacher-card-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
   gap: 16px;
   align-items: stretch;
 }
@@ -1846,7 +1976,7 @@ watch(showBulkModal, (opened) => {
 
 .tpc-head {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 12px;
   padding: 16px 16px 12px;
   border-bottom: 1px solid var(--ds-canvas-soft);
@@ -1873,20 +2003,19 @@ watch(showBulkModal, (opened) => {
 
 .tpc-name {
   margin: 0;
-  font-size: 17px;
+  font-size: var(--tpl-text-list);
   font-weight: 700;
   color: var(--ds-ink);
   line-height: 1.25;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   min-width: 0;
 }
 .tpc-name-text {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 .tpc-rank {
   display: inline-flex;
@@ -1900,13 +2029,11 @@ watch(showBulkModal, (opened) => {
   color: var(--ds-ink-mute);
 }
 
-.tpc-account {
+.tpc-account.mono {
   margin: 4px 0 0;
-  font-size: 12px;
+  font-size: var(--tpl-text-caption);
   color: var(--ds-ink-mute);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .tpc-status.status-tag {
@@ -1925,7 +2052,7 @@ watch(showBulkModal, (opened) => {
 .tpc-row {
   display: flex;
   gap: 10px;
-  font-size: 13px;
+  font-size: var(--tpl-text-body);
   line-height: 1.45;
 }
 
@@ -1934,10 +2061,10 @@ watch(showBulkModal, (opened) => {
 }
 
 .tpc-label {
-  flex: 0 0 52px;
+  flex: 0 0 4.3em;
   color: var(--ds-ink-mute);
   font-weight: 600;
-  font-size: 11px;
+  font-size: var(--tpl-text-caption);
   text-transform: uppercase;
   letter-spacing: 0.04em;
   padding-top: 2px;
@@ -1945,7 +2072,8 @@ watch(showBulkModal, (opened) => {
 
 .tpc-value {
   color: var(--ds-ink-mute);
-  word-break: break-all;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .tpc-tags {
@@ -1965,12 +2093,8 @@ watch(showBulkModal, (opened) => {
   gap: 6px;
 }
 
-.tpc-rfid-btn {
-  align-self: flex-start;
-}
-
-.tpc-temp-pw {
-  font-size: 12px;
+.tpc-temp-pw.mono {
+  font-size: var(--tpl-text-caption);
   color: var(--ds-ink-mute);
 }
 
@@ -1988,9 +2112,10 @@ watch(showBulkModal, (opened) => {
   display: inline-block;
   padding: 2px 8px;
   border-radius: 6px;
-  font-size: 12px;
+  font-size: var(--tpl-text-caption);
   font-weight: 600;
-  white-space: nowrap;
+  max-width: 100%;
+  overflow-wrap: anywhere;
   line-height: 1.6;
 }
 
@@ -2027,37 +2152,35 @@ watch(showBulkModal, (opened) => {
   text-align: left;
 }
 
+.teacher-editor .scope-table {
+  table-layout: fixed;
+  overflow-wrap: anywhere;
+}
+.teacher-editor .scope-table th,
+.teacher-editor .scope-table td { padding: 4px; }
+.teacher-editor .scope-table tr > :first-child { width: 40%; }
+.teacher-editor .teacher-scope-choice {
+  display: grid;
+  place-items: center;
+  min-height: 44px;
+  margin: 0;
+}
+.teacher-editor .teacher-scope-choice input { width: auto; }
+
 .tpc-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 8px;
   padding: 12px 16px 16px;
   border-top: 1px solid var(--ds-canvas-soft);
-  background: rgba(248, 250, 252, 0.85);
+  background: var(--ds-canvas-soft);
 }
 
-.tpc-actions .small {
-  min-height: 30px;
-  border-radius: 8px;
-  font-size: 12px;
-  font-weight: 600;
-}
-.tpc-rfid-btn:disabled,
-.tpc-actions .small:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
 .tpc-management-note {
   flex-basis: 100%;
   color: var(--ds-ink-secondary);
   font-size: var(--ds-font-size-sm);
   line-height: 1.4;
-}
-.teachers-card :deep(.at-filter-bar) {
-  margin-bottom: var(--ds-space-3);
-}
-.teachers-card :deep(.filter-item-search) {
-  min-width: min(260px, 100%);
 }
 .teachers-insights-disclosure {
   margin: 0 0 var(--ds-space-3);
@@ -2069,12 +2192,12 @@ watch(showBulkModal, (opened) => {
   display: grid;
   grid-template-columns: auto auto minmax(0, 1fr) auto;
   align-items: center;
-  gap: 8px;
-  min-height: 44px;
-  padding: 0 13px;
+  gap: 4px 8px;
+  min-height: 48px;
+  padding: 8px 13px;
   color: var(--ds-ink-secondary);
-  font-size: 12px;
-  font-weight: 800;
+  font-size: var(--tpl-text-caption);
+  font-weight: 700;
   cursor: pointer;
   list-style: none;
 }
@@ -2084,10 +2207,17 @@ watch(showBulkModal, (opened) => {
 .teachers-insights-disclosure[open] summary > .material-symbols-outlined:last-child { transform: rotate(180deg); }
 .teachers-insights-disclosure summary:focus-visible { outline: 3px solid var(--ds-info-wash); outline-offset: 2px; border-radius: 5px; }
 .teachers-insights-disclosure__title { color: var(--ds-ink); }
-.teachers-insights-disclosure__hint { overflow: hidden; color: var(--ds-ink-mute); font-size: 11px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.teachers-insights-disclosure__hint { color: var(--ds-ink-mute); font-weight: 500; }
 .teachers-insights-disclosure__body { display: grid; gap: 12px; padding: 0 13px 13px; }
-.teachers-insights-disclosure .teacher-chips-row { margin: 0; }
-.teachers-insights-disclosure .teacher-summary { margin: 0; }
+
+@media (max-width: 639px) {
+  .teachers-insights-disclosure summary { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .teachers-insights-disclosure__hint { grid-column: 2; }
+  .teachers-insights-disclosure summary > .material-symbols-outlined:last-child {
+    grid-column: 3;
+    grid-row: 1 / span 2;
+  }
+}
 
 .bulk-result-actions {
   display: flex;
@@ -2116,22 +2246,10 @@ watch(showBulkModal, (opened) => {
     border-radius: 4px;
     font-size: 0.8em;
 }
-.status-tag.active { background: var(--ds-success-wash); color: var(--ds-success); }
-.status-tag.pending { background: var(--ds-warning-wash); color: var(--ds-warning); }
-.status-tag.suspended { background: var(--ds-danger-wash); color: var(--ds-danger); }
+.status-tag.active { background: var(--ds-success-wash); color: var(--ds-success-text); }
+.status-tag.pending { background: var(--ds-warning-wash); color: var(--ds-warning-text); }
+.status-tag.suspended { background: var(--ds-danger-wash); color: var(--ds-danger-text); }
 .status-tag.tpc-parttime { background: var(--ds-canvas-soft); color: var(--ds-ink-mute); margin-left: 4px; }
-
-button.small.warning {
-  background: var(--ds-warning-wash);
-  border: 1px solid var(--ds-hairline);
-  color: var(--ds-warning);
-}
-
-button.small.danger {
-  background: var(--ds-danger-wash);
-  border: 1px solid var(--ds-hairline);
-  color: var(--ds-danger);
-}
 
 .badge {
     display: inline-flex;
@@ -2157,32 +2275,18 @@ button.small.danger {
     color: var(--ds-danger);
 }
 
-/* Modal styles reused */
-.modal-overlay {
-  position: fixed;
-  top: 0; left: 0; right: 0; bottom: 0;
-  background: rgba(0,0,0,0.5);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 100;
-}
-.modal {
-  background: var(--ds-canvas);
-  padding: 24px;
-  border-radius: 8px;
-  width: 450px;
-  max-height: 90vh;
-  overflow-y: auto;
-}
-.modal-wide {
-  width: min(920px, 94vw);
-}
 .form-group { margin-bottom: 16px; }
 .form-group label { display: block; margin-bottom: 4px; font-weight: bold; }
 .form-group input, .form-group select { width: 100%; padding: 8px; border: 1px solid var(--ds-hairline); border-radius: 4px; }
 .form-group textarea { width: 100%; padding: 8px; border: 1px solid var(--ds-hairline); border-radius: 4px; resize: vertical; font-family: monospace; }
 .checkbox-group { display: flex; flex-wrap: wrap; gap: 8px; }
+.teacher-editor .form-group input:not([type='checkbox']),
+.teacher-editor .form-group select { min-height: 44px; }
+.teacher-editor .branch-chip { display: flex; min-height: 44px; }
+.teacher-editor .branch-chip:focus-within { outline: 2px solid var(--ds-focus-ring); outline-offset: 2px; }
+.teacher-editor .rfid-bind-row { flex-wrap: wrap; }
+.teacher-editor .rfid-bind-row input { flex-basis: 100%; }
+.teacher-editor .rfid-bind-row button { min-height: 44px; }
 
 .branch-chip-group {
   display: flex;
@@ -2268,7 +2372,7 @@ button.small.danger {
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  font-size: 12px;
+  font-size: var(--tpl-text-caption);
 }
 .rfid-branch-mini {
   color: var(--ds-ink-mute);
@@ -2281,26 +2385,13 @@ button.small.danger {
   color: var(--ds-ink-secondary);
   font-variant-numeric: tabular-nums;
   font-weight: 600;
-}
-
-.chip-checkbox {
-  display: none;
+  overflow-wrap: anywhere;
 }
 
 .chip-check {
   font-size: 12px;
   width: 14px;
   color: var(--ds-primary-text);
-}
-.actions { display: flex; justify-content: flex-end; gap: 8px; }
-
-.form-error {
-  background: var(--ds-danger-wash);
-  color: var(--ds-danger);
-  padding: 8px 12px;
-  border-radius: 6px;
-  font-size: 13px;
-  margin-bottom: 12px;
 }
 
 .branch-tag {
@@ -2309,10 +2400,11 @@ button.small.danger {
   color: var(--ds-ink-mute);
   padding: 3px 9px;
   border-radius: 12px;
-  font-size: 12px;
+  font-size: var(--tpl-text-caption);
   font-weight: 600;
   margin: 2px 4px 2px 0;
-  white-space: nowrap;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 .no-support {
@@ -2387,13 +2479,14 @@ button.small.danger {
 }
 
 .bulk-preview-title {
-  font-size: 13px;
+  font-size: var(--tpl-text-caption);
   color: var(--ds-ink-mute);
   margin-bottom: 8px;
 }
 
 .bulk-result-header {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
   gap: 10px;
@@ -2403,7 +2496,8 @@ button.small.danger {
 .teacher-table.compact th,
 .teacher-table.compact td {
   padding: 8px;
-  font-size: 12px;
+  font-size: var(--tpl-text-caption);
+  overflow-wrap: anywhere;
 }
 
 .mono {
@@ -2413,10 +2507,6 @@ button.small.danger {
 }
 
 @media (max-width: 960px) {
-  .teacher-summary {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
   .action-group {
     min-width: 220px;
   }

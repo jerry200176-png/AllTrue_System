@@ -1,0 +1,18 @@
+updates:
+  - id: staff-2026-12-04-attendance-marked-status
+    published_at: "2026-12-04"
+    audiences:
+      - director
+      - teacher
+    importance: digest
+    title: 手機可閱讀已標記堂次的完整備註
+    summary: 在出缺勤頁的「今日已標記狀態堂次」，每堂課會列出學生、狀態、時間、科目與老師。
+    items:
+      - category: improved
+        text: 較長的科目和備註會自動換行，可直向閱讀，也會跟著系統內的字級設定放大。
+      - category: improved
+        text: 手機待點名清單可點學生姓名或科目來勾選，再點一次即可取消勾選。
+      - category: improved
+        text: 待點名堂次旁可查看課表出入回報的處理狀態。切換分校後，可從新分校的堂次開啟回報。
+    source_refs:
+      - "changelog:2026-12-04:attendance-marked-status"

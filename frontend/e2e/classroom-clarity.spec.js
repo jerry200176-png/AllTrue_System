@@ -15,6 +15,7 @@ const outDir = process.env.CLASSROOM_SHOT_DIR
   || path.resolve(__dirname, '../../docs/design/evidence/classroom-clarity');
 const viewports = [
   { name: '390', width: 390, height: 844 },
+  { name: '402', width: 402, height: 874 },
   { name: '412', width: 412, height: 915 },
   { name: '768', width: 768, height: 1024 },
   { name: '1280', width: 1280, height: 800 },
@@ -57,7 +58,7 @@ test.describe('Classroom clarity browser verification', () => {
       await page.goto('/pilot-mount.html?page=classroom&mode=normal');
       await expect(page.getByRole('heading', { name: '教室管理' })).toBeVisible();
       await expect(page.getByRole('button', { name: '新增教室' }).first()).toBeVisible();
-      if (viewport.width <= 720) {
+      if (viewport.width < 768) {
         await expect(page.locator('.room-mobile-list')).toBeVisible();
         await expect(page.locator('.room-mobile-card')).toHaveCount(2);
         await expect(page.locator('.room-table-wrap')).toBeHidden();

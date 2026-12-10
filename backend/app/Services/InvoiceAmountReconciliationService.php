@@ -20,10 +20,16 @@ class InvoiceAmountReconciliationService
     {
     }
 
+    public static function isCalendarBillingMonth(?string $period): bool
+    {
+        return $period !== null && preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $period) === 1;
+    }
+
     /** Batch the session lookups for a many-invoice response; always pair with forgetPreloadedSessions(). */
-    public function preloadSessions(array $courseIds): void
+    public function preloadSessions(array $courseIds): MonthlyBillingService
     {
         $this->monthlyBilling->preloadSessions($courseIds);
+        return $this->monthlyBilling;
     }
 
     public function forgetPreloadedSessions(): void
@@ -47,7 +53,8 @@ class InvoiceAmountReconciliationService
      *   voided_amount:int,
      *   applied_amount:int,
      *   overpaid_amount:int,
-     *   outstanding_amount:int
+     *   outstanding_amount:int,
+     *   is_estimate:bool
      * }
      */
     public function resolve(Invoice $invoice, ?StudentClass $course = null): array
@@ -81,8 +88,11 @@ class InvoiceAmountReconciliationService
         $periodSessions = null;
         $periodStart = null;
         $periodEnd = null;
-        $billingPeriod = $invoice->getAttribute('billing_period')
-            ?: substr((string) ($invoice->getAttribute('IssueDate') ?? ''), 0, 7);
+        $billingPeriod = (string) ($invoice->getAttribute('billing_period')
+            ?: substr((string) ($invoice->getAttribute('IssueDate') ?? ''), 0, 7));
+        // An invalid legacy month must keep the invoice total. Carbon would
+        // otherwise roll it into a different month and price unrelated lessons.
+        $hasBillingMonth = self::isCalendarBillingMonth($billingPeriod);
         $items = $course && (string) $course->ScheduleMode === 'date'
             ? ($invoice->relationLoaded('items') ? $invoice->getRelationValue('items') : $invoice->items()->get())
             : collect();
@@ -104,14 +114,27 @@ class InvoiceAmountReconciliationService
                 && $spanEnd <= substr((string) $course->EndDate, 0, 10)
                 && substr($spanStart, 0, 7) !== substr($spanEnd, 0, 7);
         }
+        // A cycle that only starts a few days before its billing month (a renewal dated the day after the last lesson),
+        // runs to the end of that month or of the contract, and has no lesson in those days is that month's bill: priced
+        // from held lessons like any other one, paid or not (a lesson held after a payment is flagged, as on every month
+        // bill). Only a bill of one line; a split or multi-course bill keeps its agreed total.
+        if ($hasCrossMonthServiceRange && $hasBillingMonth && $items->count() === 1) {
+            [$spanStart, $spanEnd] = $this->monthlyBilling->serviceRangeForCourse($invoice, (int) $course->getKey());
+            $monthStart = $billingPeriod . '-01';
+            $monthEnd = date('Y-m-t', strtotime($monthStart));
+            $startsDaysEarly = $spanStart !== null && $spanEnd !== null && $spanStart < $monthStart
+                && $spanStart >= date('Y-m-d', strtotime($monthStart . ' -7 days'))
+                && $spanEnd <= $monthEnd && $spanEnd >= min($monthEnd, substr((string) $course->EndDate, 0, 10));
+            $hasCrossMonthServiceRange = !$startsDaysEarly || $this->monthlyBilling->hasLessonBefore($course, $spanStart, $monthStart);
+        }
 
         if (
             $course
             && !$hasCrossMonthServiceRange
             && (string) ($course->ScheduleMode ?? 'count') === 'date'
-            && preg_match('/^\d{4}-\d{2}$/', (string) $billingPeriod)
+            && $hasBillingMonth
         ) {
-            $billing = $this->monthlyBilling->summarizePeriod($course, (string) $billingPeriod);
+            $billing = $this->monthlyBilling->summarizePeriod($course, $billingPeriod);
             $computedTotalAmount = (int) $billing['charge'];
             $periodSessions = (int) $billing['period_sessions'];
             $periodStart = $billing['period_start'];
@@ -133,7 +156,12 @@ class InvoiceAmountReconciliationService
             }
         }
 
+        // Founder 2026-12-06: an estimate keeps its issued amount for display; it is neither a discrepancy to review nor money owed.
+        $isEstimate = (string) ($invoice->getAttribute('Status') ?? '') === Invoice::STATUS_ESTIMATE;
+        $amountDiscrepancy = $amountDiscrepancy && !$isEstimate;
+
         return [
+            'is_estimate' => $isEstimate,
             'total_amount' => $totalAmount,
             'stored_total_amount' => $storedTotalAmount,
             'computed_total_amount' => $computedTotalAmount,
@@ -143,15 +171,13 @@ class InvoiceAmountReconciliationService
             'period_sessions' => $periodSessions,
             'period_start' => $periodStart,
             'period_end' => $periodEnd,
-            'billing_period' => preg_match('/^\d{4}-\d{2}$/', (string) $billingPeriod)
-                ? (string) $billingPeriod
-                : null,
+            'billing_period' => $hasBillingMonth ? $billingPeriod : null,
             'net_applied' => $netApplied,
             'voided_amount' => $voidedTotal,
             // Capped at the total; the excess is overpaid. Void-status handling stays with the caller.
             'applied_amount' => min($totalAmount, $netApplied),
             'overpaid_amount' => max(0, $netApplied - $totalAmount),
-            'outstanding_amount' => max(0, $totalAmount - $netApplied),
+            'outstanding_amount' => $isEstimate ? 0 : max(0, $totalAmount - $netApplied),
         ];
     }
 }

@@ -63,10 +63,12 @@ const pageModules = {
   'branch-health': () => import('../../../src/pages/BranchHealthBoard.vue'),
   'binding-conflicts': () => import('../../../src/pages/BindingConflictReviewPage.vue'),
   'binding-health': () => import('../../../src/pages/BindingHealthDashboard.vue'),
+  announcements: () => import('../../../src/pages/AnnouncementsPage.vue'),
   'exam-grades': () => import('../../../src/pages/ExamGradesPage.vue'),
 };
 const loadPage = pageModules[page] || pageModules.inbox;
 const PageComponent = (await loadPage()).default;
+const CalendarToastStack = page === 'calendar' ? (await import('../../../src/components/app-overlay/ToastStack.vue')).default : null;
 const Ui = page === 'course-manager' && mode === 'confirm' ? await import('../../../src/components/ui/dialog/index.js') : null;
 const EditForm = page === 'course-manager' ? (await import('../../../src/components/CourseEditForm.vue')).default : null;
 
@@ -99,7 +101,7 @@ createApp({
         formatSessionChipDate: (u) => `${u.date.slice(5).replace('-', '/')}（${'日一二三四五六'[new Date(`${u.date}T12:00:00`).getDay()]}）19:00`,
         getSessionStateClass: () => '', getSessionStateLabel: label, getSessionNumber: () => null, sessionRowKey: (u) => `${u.date}-${u.id}`,
         isUserNote: () => false, formatMakeupDate: () => '', purchaseLabel: '續課', onClose: () => {},
-      }, { settings: () => h(EditForm, { modelValue: { class_type: 'one_on_one', subject: 'Math', teacher_id: 3000, rate_per_30min: 1500, rate_unit: 'session', sessions_purchased: 8, remaining_sessions: 5, payment_type: 'session' }, subjects: [{ value: 'Math', label: '數學' }], teachers: [{ id: 3000, name: '測試老師' }], showRemaining: true }) });
+      }, { settings: () => h(EditForm, { modelValue: { class_type: 'one_on_one', subject: 'Math', teacher_id: 3000, rate_per_30min: 1500, rate_unit: 'session', sessions_purchased: 8, remaining_sessions: 5, payment_type: 'session' }, subjects: [{ value: 'Math', label: '數學' }], teachers: [{ id: 3000, username: '測試老師' }], showRemaining: true }) });
       if (mode !== 'confirm') return drawer;
       // A confirm (ui Dialog) opened over the open drawer: it must stack above it (in-app #518 review).
       return () => [drawer(), h(Ui.Dialog, { open: true }, () => h(Ui.DialogContent, { showCloseButton: false }, () => [
@@ -124,7 +126,19 @@ createApp({
       return () => h(PageComponent, { branchId: 1 });
     }
     if (page === 'learning') {
-      return () => h(PageComponent, { branchId: 1, userRole: role, userId: 9001 });
+      const branchId = ref(1);
+      const targetUnfilled = mode === 'student-scope'
+        ? { studentClassIds: [201], label: '測試學生的完整姓名與多個課程識別名稱' }
+        : undefined;
+      const learning = () => h(PageComponent, { branchId: branchId.value, userRole: role, userId: 9001, targetUnfilled });
+      if (mode === 'switch-branch') {
+        return () => [
+          h('button', { onClick: () => { branchId.value = 1; } }, '切換至分校一'),
+          h('button', { onClick: () => { branchId.value = 2; } }, '切換至分校二'),
+          learning(),
+        ];
+      }
+      return learning;
     }
     if (page === 'course') {
       return () => h(PageComponent, {
@@ -135,13 +149,13 @@ createApp({
       });
     }
     if (page === 'calendar') {
-      return () => h(PageComponent, { branchId: 1, userRole: role, userId: 9001 });
+      return () => [h(PageComponent, { branchId: 1, userRole: role, userId: 9001 }), h(CalendarToastStack)];
     }
     if (page === 'discrepancy') {
       return () => h(PageComponent, { branchId: 1 });
     }
     if (page === 'teacher') {
-      return () => h(PageComponent, {
+      return () => h('main', [h(PageComponent, {
         branchId: 1,
         userId: 9001,
         userRole: 'teacher',
@@ -150,7 +164,12 @@ createApp({
         onNavigate: (payload) => {
           window.__pilotLastNavigation = payload;
         },
-      });
+      })]);
+    }
+    if (page === 'teachers' && mode === 'switch-branch') {
+      const branchId = ref(1);
+      window.__setTeacherDirectoryBranch = (id) => { branchId.value = id; };
+      return () => h(PageComponent, { branchId: branchId.value });
     }
     if (page === 'exam-grades') {
       return () => h(PageComponent, { branchId: 1, userRole: role });
@@ -159,14 +178,19 @@ createApp({
       return () => h(PageComponent, { branchId: 1 });
     }
     if (page === 'attendance') {
-      return () => h(PageComponent, {
-        branchId: 1,
-        userId: 9001,
-        userRole: role,
-      });
+      const branchId = ref(1);
+      const attendance = () => h(PageComponent, { branchId: branchId.value, userId: 9001, userRole: role });
+      if (mode === 'switch-branch') {
+        return () => [
+          h('button', { onClick: () => { branchId.value = 1; } }, '切換至分校一'),
+          h('button', { onClick: () => { branchId.value = 2; } }, '切換至分校二'),
+          attendance(),
+        ];
+      }
+      return attendance;
     }
     if (page === 'classroom') {
-      return () => h(PageComponent, { branchId: 1 });
+      return () => h('main', [h(PageComponent, { branchId: 1 })]);
     }
     if (page === 'parent') {
       return () => h(PageComponent, { standalone: true });
@@ -184,7 +208,7 @@ createApp({
       return () => h(PageComponent, { branchId, token: 'e2e-foundation-token', standalone: mode === 'public', enabled: true });
     }
     if (page === 'subject-settings') {
-      return () => h(PageComponent, { branchId: 1, userRole: role });
+      return () => h('main', [h(PageComponent, { branchId: 1, userRole: role })]);
     }
     if (page === 'branch-management') {
       return () => h(PageComponent, { branchId: 1, token: 'e2e-foundation-token', standalone: mode === 'public', enabled: true });
@@ -192,11 +216,17 @@ createApp({
     if (page === 'branch-health') {
       return () => h(PageComponent, { token: 'e2e-branch-health-token' });
     }
+    if (page === 'line-integration') {
+      return () => h('main', [h(PageComponent, { branchId: 1 })]);
+    }
     if (page === 'binding-conflicts') {
-      return () => h(PageComponent, { branchId: 1, userRole: role });
+      return () => h('main', [h(PageComponent, { branchId: 1, userRole: role })]);
     }
     if (page === 'binding-health') {
-      return () => h(PageComponent, { branchId: 1, userRole: role });
+      return () => h('main', [h(PageComponent, { branchId: 1, userRole: role })]);
+    }
+    if (page === 'announcements') {
+      return () => h('main', [h(PageComponent, { userRole: role })]);
     }
     if (page === 'release-notes') {
       return () => h(PageComponent, { userRole: role });

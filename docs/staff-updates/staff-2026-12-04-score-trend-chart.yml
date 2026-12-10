@@ -1,0 +1,15 @@
+updates:
+  - id: staff-2026-12-04-score-trend-chart
+    published_at: "2026-12-04"
+    audiences:
+      - director
+      - teacher
+      - super_admin
+    importance: digest
+    title: 學生成績多了趨勢圖
+    summary: 學生「學習檔案」的成績分頁上方多一張趨勢圖，一眼看出每科進步或退步。
+    items:
+      - category: added
+        text: 學生「學習檔案」的成績分頁多一張趨勢圖，每科一條線，並顯示和上一次相比進步或退步幾分。
+    source_refs:
+      - "changelog:2026-12-04:score-trend-chart"

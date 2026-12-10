@@ -5,8 +5,10 @@ namespace App\Console\Commands;
 use App\Models\Invoice;
 use App\Models\StudentClass;
 use App\Services\Billing\InvoiceAmountParityCensus;
+use App\Services\Billing\PackageMonthBillLineCensus;
 use App\Services\Billing\PaidFlagInvoiceMismatch;
 use App\Services\Scheduling\ScheduleTeacherParityCensus;
+use App\Services\ScheduleGuardService;
 use App\Support\AppClockSql;
 use App\Support\AttendanceStatus;
 use App\Support\ContractPeriod;
@@ -320,6 +322,71 @@ class VerifyBugReproductions extends Command
                               OR EXISTS (SELECT 1 FROM InvoiceItem ii JOIN Invoice i ON i.id = ii.InvoiceID WHERE {$liveBill} AND {$ownLine}
                                 AND DATE(ii.PeriodStart) <= LAST_DAY(cs.SessionDate) AND DATE(ii.PeriodEnd) >= DATE_FORMAT(cs.SessionDate, '%Y-%m-01')))",
             ],
+            [
+                // in-app #619 (#5803): a raise of a package total or lesson count filled the empty past weekly slots of a course
+                // that already had lessons as `completed` lessons nobody took (a payable status; they also make the course look
+                // full). #5821 stops new ones; this counts the rows still there and unmarked. A course created with a past start
+                // date back-fills on purpose (#4757): there no lesson row is older than the batch. Observe-only.
+                'key' => 'backfilled_past_lesson_unmarked',
+                'label' => 'Completed lessons the system back-filled into the past of a course that already had lessons, still unmarked',
+                'issue' => '#5803', 'enforced' => false,
+                'sql' => "SELECT COUNT(*) AS c FROM ClassSession cs
+                          WHERE cs.Status = 'completed' AND cs.Note = '系統補建堂次（增加已購堂數）'
+                            AND cs.updated_at = cs.created_at AND DATE(cs.created_at) > DATE(cs.SessionDate)
+                            AND EXISTS (SELECT 1 FROM ClassSession o WHERE o.StudentClassID = cs.StudentClassID AND o.id <> cs.id
+                                        AND o.created_at < DATE_SUB(cs.created_at, INTERVAL 60 SECOND))",
+            ],
+            [
+                // in-app #635 (#5866): the monthly_lessons_without_bill shape for a member of an unpaid monthly package. Its Charge is 0, so closing it
+                // writes `settled`, no bill exists and 待收 never lists it. Observe-only until the collection rule is decided.
+                'key' => 'monthly_package_lessons_without_bill',
+                'label' => 'Monthly package members: finished months with a taught lesson and no live bill (not listed for collection)',
+                'issue' => '#5866', 'enforced' => false,
+                'sql' => "SELECT COUNT(*) AS c FROM (
+                            SELECT cs.StudentClassID, DATE_FORMAT(cs.SessionDate, '%Y-%m') AS ym
+                            FROM ClassSession cs JOIN StudentClass sc ON sc.ID = cs.StudentClassID
+                            JOIN course_packages cp ON cp.id = sc.PackageID
+                            WHERE sc.ScheduleMode = 'date' AND COALESCE(cp.paid, 0) = 0
+                              AND LOWER(TRIM(COALESCE(sc.ClassType, ''))) <> 'tutoring'
+                              AND COALESCE(sc.Rate, 0) > 0 AND COALESCE(sc.Paid, 0) = 0
+                              AND COALESCE(sc.closed_reason, '') NOT IN ('waived', 'refunded')
+                              AND LOWER(COALESCE(cs.Status, '')) IN ('attended', 'completed', 'late')
+                              AND cs.SessionDate >= '2026-08-01'
+                              AND cs.SessionDate < DATE_FORMAT(CAST(:app_today AS DATE), '%Y-%m-01')
+                              AND NOT EXISTS (SELECT 1 FROM Invoice i WHERE (i.StudentClassID = cs.StudentClassID
+                                  OR EXISTS (SELECT 1 FROM InvoiceItem ii WHERE ii.InvoiceID = i.id AND ii.StudentClassID = cs.StudentClassID))
+                                AND (i.Status IS NULL OR i.Status NOT IN ('void', 'cancelled'))
+                                AND i.billing_period = DATE_FORMAT(cs.SessionDate, '%Y-%m'))
+                            GROUP BY cs.StudentClassID, DATE_FORMAT(cs.SessionDate, '%Y-%m')) t",
+            ],
+            [
+                'key' => 'package_month_bill_line_vs_held_lessons',
+                'label' => 'Issued monthly package bill lines whose amounts differ from current held lessons',
+                'issue' => '#5875',
+                'enforced' => false,
+                'census' => PackageMonthBillLineCensus::class,
+            ],
+            [
+                // #5930 (course 5197): the first bill of a count course is issued at the contract Charge of that moment. When the
+                // fee is then lowered to what was received, the bill keeps the old total and the course shows a balance nobody owes;
+                // a campus that could not correct the bill closed the course instead. Observe-only: staff fix each with 更正帳單.
+                'key' => 'count_bill_above_charge_paid_in_full',
+                'label' => 'Count courses whose live header-only bill is above the contract fee while the fee itself is fully received',
+                'issue' => '#5930', 'enforced' => false,
+                'sql' => "SELECT COUNT(*) AS c FROM Invoice i JOIN StudentClass sc ON sc.ID = i.StudentClassID
+                          WHERE COALESCE(sc.ScheduleMode, 'count') <> 'date' AND COALESCE(sc.PackageID, 0) = 0
+                            AND COALESCE(i.Status, '') <> 'void' AND COALESCE(sc.Charge, 0) > 0
+                            AND i.TotalAmount > sc.Charge AND " . Invoice::netPaidSql('i') . " = sc.Charge
+                            AND NOT EXISTS (SELECT 1 FROM InvoiceItem it WHERE it.InvoiceID = i.id)",
+            ],
+            [
+                // in-app #650/#651: a deleted course left its schedule rows, which kept the teacher's slot taken.
+                // The delete now removes them; this counts rows any other path still leaves behind. Observe-only.
+                'key' => 'schedule_row_without_course',
+                'label' => 'Schedule rows whose course no longer exists',
+                'issue' => '#6048', 'enforced' => false,
+                'sql' => ScheduleGuardService::ORPHAN_SCHEDULE_ROWS_SQL,
+            ],
         ];
     }
 
@@ -376,7 +443,11 @@ class VerifyBugReproductions extends Command
                     // A census cut short by a bound, or with a bill it could not evaluate, proves nothing about those bills.
                     : ($count > 0 ? 'OPEN' : (($detail['truncated'] ?? false) || ($detail['unevaluated'] ?? 0) > 0 || ($detail['census_error'] ?? 0) > 0 ? 'INCOMPLETE' : 'OPEN-CLEARED')),
                 'label' => $cond['label'],
-            ] + ($detail === null ? [] : ['unevaluated' => $detail['unevaluated'], 'census_error' => $detail['census_error'], 'detail' => $detail]);
+            ] + ($detail === null ? [] : [
+                'unevaluated' => $detail['unevaluated'],
+                'census_error' => $detail['census_error'],
+                'detail' => $detail,
+            ]) + (($detail['truncated'] ?? false) ? ['truncated' => true] : []);
         }
 
         if ($this->option('json')) {

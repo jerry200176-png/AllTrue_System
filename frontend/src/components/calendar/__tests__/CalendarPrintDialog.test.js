@@ -151,6 +151,25 @@ describe('CalendarPrintDialog acceptance contract', () => {
     wrapper.unmount();
   });
 
+  it('closes on Escape through the shared dialog and returns focus to the opener', async () => {
+    const opener = document.createElement('button');
+    document.body.appendChild(opener);
+    opener.focus();
+    const wrapper = mount(CalendarPrintDialog, { attachTo: document.body, props: { open: false, branchId: 11, initialDate: '2026-09-15' } });
+    await wrapper.setProps({ open: true });
+    await flushPromises();
+    const dialog = document.body.querySelector('[role="dialog"][data-calendar-print-dialog]');
+    expect(dialog?.getAttribute('aria-labelledby')).toBe('calendar-print-title');
+    expect(document.body.querySelectorAll('#calendar-print-title')).toHaveLength(1);
+    dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await flushPromises();
+    expect(wrapper.emitted('close')).toBeTruthy();
+    await wrapper.setProps({ open: false });
+    await flushPromises();
+    expect(document.activeElement).toBe(opener);
+    wrapper.unmount();
+  });
+
   it('fallback timer removes print mode when afterprint is not emitted', async () => {
     vi.useFakeTimers();
     const wrapper = mount(CalendarPrintDialog, { attachTo: document.body, props: { open: false, branchId: 11, initialDate: '2026-09-15' } });

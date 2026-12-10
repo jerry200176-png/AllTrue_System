@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Support\AppClockSql;
 use App\Support\AttendanceStatus;
 use Illuminate\Support\Facades\DB;
 
@@ -17,9 +18,13 @@ class BusinessDigestService
     /** @var array<string,list<int>> */
     private array $canonicallyExhaustedCourseIdsByCampus = [];
 
+    /** @var array<string,list<array{student_id:int,student_name:string,date:string,hm:string,rows:list<\stdClass>}>> */
+    private array $duplicateGroupsByCampus = [];
+
     /** @return array<string,mixed> */
     public function metrics(?int $campusId = null): array
     {
+        $this->duplicateGroupsByCampus = []; // fresh per call; reused by count + chips below
         $remainingDivergence = $this->remainingDivergence($campusId);
         $stranded = $this->strandedSummary($campusId);
         $retention = $this->retentionDecomposition($campusId);
@@ -35,7 +40,12 @@ class BusinessDigestService
             'retention' => $retention,
             'data_quality' => [
                 'attended_without_lr' => $this->attendedWithoutLr($campusId),
-                'cross_sc_duplicate' => $this->crossScDuplicate($campusId),
+                // Attended/completed lessons on 2+ contracts: the long-standing meaning read by Branch Health
+                // (已發生重疊課程) and the nightly ops:business-digest series.
+                'cross_sc_duplicate' => $this->crossScDuplicateAttended($campusId),
+                // Every group the 重疊課程審核 page lists (in-app 657), incl. cancelled rows that still carry
+                // usage; the director card counts this so it always equals the page.
+                'cross_sc_duplicate_review_groups' => $this->crossScDuplicate($campusId),
                 'scheduled_cross_sc' => $this->scheduledCrossSc($campusId),
                 'orphan_stop_scheduled' => $this->orphanStopScheduled($campusId),
                 // Preserve the total for existing consumers, but distinguish
@@ -74,7 +84,7 @@ class BusinessDigestService
         $stranded = (int) ($m['revenue']['stranded_sessions'] ?? 0);
         $strandedAmt = (float) ($m['revenue']['stranded_amount'] ?? 0);
         $next7 = (int) ($m['coverage']['sessions_next_7d'] ?? 0);
-        $dup = (int) ($m['data_quality']['cross_sc_duplicate'] ?? 0);
+        $dup = (int) ($m['data_quality']['cross_sc_duplicate_review_groups'] ?? $m['data_quality']['cross_sc_duplicate'] ?? 0);
         $divergent = (int) ($m['data_quality']['remaining_divergent_reviewable']
             ?? $m['data_quality']['remaining_divergent']
             ?? 0);
@@ -129,7 +139,7 @@ class BusinessDigestService
                 'risk_kind' => 'data_quality',
                 'title' => "偵測到 {$dup} 組跨約重複堂",
                 'why' => '同學生同時段可能兩張卡，點名/評量會亂。',
-                'next_step' => '打開「重疊課程審核」逐組確認要保留哪一側。',
+                'next_step' => '打開「重疊課程審核」逐組確認要保留哪一側；標「需人工處理」的組請聯絡系統管理員。',
                 'action_label' => '去審核重疊課',
                 'target' => 'duplicate-review',
                 'owner' => 'director',
@@ -137,7 +147,7 @@ class BusinessDigestService
                 'has_drilldown' => true,
                 'detail' => null,
                 'people' => $people,
-                'people_total' => count($people),
+                'people_total' => $dup, // full group count (the page lists all), not the capped preview
             ];
         }
 
@@ -246,11 +256,13 @@ class BusinessDigestService
             ->join('Student as s', 's.id', '=', 'sc.StudentID')
             ->where(fn ($w) => $w->where('sc.Stop', 0)->orWhereNull('sc.Stop'))
             ->where('sc.ScheduleMode', 'count')
+            // Same filter as strandedBase() so the chips never name a course the count skips.
+            ->whereRaw("LOWER(TRIM(COALESCE(sc.ClassType, ''))) <> ?", ['tutoring'])
             ->where('sc.RemainingSessions', '>', 0)
             ->whereNotExists(function ($e) {
                 $e->select(DB::raw(1))->from('ClassSession as cs')
                     ->whereColumn('cs.StudentClassID', 'sc.ID')
-                    ->whereRaw('cs.SessionDate >= CURDATE()')
+                    ->whereRaw(...AppClockSql::bind('cs.SessionDate >= :app_today'))
                     ->whereRaw("LOWER(cs.Status) NOT IN ('cancelled','voided')");
             })
             ->orderByDesc('sc.RemainingSessions')
@@ -305,7 +317,7 @@ class BusinessDigestService
                 $e->select(DB::raw(1))->from('StudentClass as sc2')
                     ->join('ClassSession as cs', 'cs.StudentClassID', '=', 'sc2.ID')
                     ->whereColumn('sc2.StudentID', 's.id')
-                    ->whereRaw('cs.SessionDate BETWEEN CURDATE() AND DATE_ADD(CURDATE(), INTERVAL 14 DAY)')
+                    ->whereRaw(...AppClockSql::bind('cs.SessionDate BETWEEN :app_today AND DATE_ADD(:app_today, INTERVAL 14 DAY)'))
                     ->whereRaw("LOWER(cs.Status) NOT IN ('cancelled','voided')");
             })
             ->orderByDesc('sc.RemainingSessions')
@@ -380,7 +392,7 @@ class BusinessDigestService
             ->whereNotExists(function ($e) {
                 $e->select(DB::raw(1))->from('ClassSession as cs')
                     ->whereColumn('cs.StudentClassID', 'sc.ID')
-                    ->whereRaw('cs.SessionDate >= CURDATE()')
+                    ->whereRaw(...AppClockSql::bind('cs.SessionDate >= :app_today'))
                     ->whereRaw("LOWER(cs.Status) NOT IN ('cancelled','voided')");
             });
         $exhaustedCourseIds = $this->canonicallyExhaustedCourseIds($campusId);
@@ -419,7 +431,7 @@ class BusinessDigestService
             ->whereNotExists(function ($e) {
                 $e->select(DB::raw(1))->from('ClassSession as cs')
                     ->whereColumn('cs.StudentClassID', 'sc.ID')
-                    ->whereRaw('cs.SessionDate >= CURDATE()')
+                    ->whereRaw(...AppClockSql::bind('cs.SessionDate >= :app_today'))
                     ->whereRaw("LOWER(cs.Status) NOT IN ('cancelled','voided')");
             });
         if ($campusId !== null && $campusId > 0) {
@@ -484,7 +496,7 @@ class BusinessDigestService
                 $e->select(DB::raw(1))->from('StudentClass as sc2')
                     ->join('ClassSession as cs', 'cs.StudentClassID', '=', 'sc2.ID')
                     ->whereColumn('sc2.StudentID', 's.id')
-                    ->whereRaw('cs.SessionDate BETWEEN CURDATE() AND DATE_ADD(CURDATE(), INTERVAL 14 DAY)')
+                    ->whereRaw(...AppClockSql::bind('cs.SessionDate BETWEEN :app_today AND DATE_ADD(:app_today, INTERVAL 14 DAY)'))
                     ->whereRaw("LOWER(cs.Status) NOT IN ('cancelled','voided')");
             });
         if ($campusId !== null && $campusId > 0) {
@@ -516,7 +528,7 @@ class BusinessDigestService
         $q = DB::table('ClassSession as cs')
             ->join('StudentClass as sc', 'sc.ID', '=', 'cs.StudentClassID')
             ->whereIn(DB::raw('LOWER(cs.Status)'), AttendanceStatus::requiresLogSessionStatuses())
-            ->whereRaw("CONCAT(cs.SessionDate, ' ', COALESCE(cs.StartTime, '00:00:00')) <= NOW()")
+            ->whereRaw(...AppClockSql::bind("CONCAT(cs.SessionDate, ' ', COALESCE(cs.StartTime, '00:00:00')) <= :app_now"))
             ->whereNotExists(function ($e) {
                 $e->select(DB::raw(1))->from('LearningRecord as lr')
                     ->whereColumn('lr.ClassSessionID', 'cs.id')->whereNull('lr.VoidedAt');
@@ -578,71 +590,64 @@ class BusinessDigestService
 
     /**
      * Cross-contract duplicate session groups for drill-down (no phone / email).
+     * Same groups the 重疊課程審核 page lists (in-app 657); `why` names the slot (in-app 658).
      *
      * @return list<array<string,mixed>>
      */
     public function duplicatePeople(?int $campusId, int $limit = 20): array
     {
-        $campusFilter = ($campusId !== null && $campusId > 0)
-            ? ' AND s.CampusID = ' . (int) $campusId
-            : '';
+        $groups = $this->duplicateGroups($campusId);
+        usort($groups, fn ($a, $b) => [$b['date'], $b['hm']] <=> [$a['date'], $a['hm']]);
+        // Per-student slot total before the payload cap, so a chip can say how many dates it hides.
+        $slotTotals = array_count_values(array_map(fn ($g) => $g['student_id'], $groups));
 
-        $rows = DB::select("
-            SELECT
-                s.id AS student_id,
-                s.name AS student_name,
-                cs.SessionDate AS session_date,
-                SUBSTRING(cs.StartTime,1,5) AS start_hm,
-                COUNT(*) AS slot_count,
-                COUNT(DISTINCT cs.StudentClassID) AS course_count,
-                MIN(sc.ID) AS student_class_id,
-                MAX(sc.RemainingSessions) AS remaining_sessions
-            FROM ClassSession cs
-            JOIN StudentClass sc ON sc.ID = cs.StudentClassID
-            JOIN Student s ON s.id = sc.StudentID
-            WHERE LOWER(cs.Status) IN ('attended','completed')
-            {$campusFilter}
-            GROUP BY s.id, s.name, cs.SessionDate, SUBSTRING(cs.StartTime,1,5)
-            HAVING COUNT(*) > 1 AND COUNT(DISTINCT cs.StudentClassID) > 1
-            ORDER BY cs.SessionDate DESC
-            LIMIT " . (int) max(1, min(50, $limit)) . '
-        ');
+        return array_map(function (array $g) use ($slotTotals) {
+            $scIds = array_map(fn ($r) => (int) $r->StudentClassID, $g['rows']);
 
-        return collect($rows)->map(function ($r) {
             return [
-                'student_class_id' => (int) $r->student_class_id,
-                'student_id' => (int) $r->student_id,
-                'student_name' => (string) $r->student_name,
+                'student_class_id' => min($scIds),
+                'student_id' => $g['student_id'],
+                'student_name' => $g['student_name'],
                 'subject_id' => 0,
-                'remaining_sessions' => (int) ($r->remaining_sessions ?? 0),
+                'remaining_sessions' => (int) max(array_map(fn ($r) => (int) ($r->RemainingSessions ?? 0), $g['rows'])),
                 'approx_amount' => 0,
                 'why' => sprintf(
-                    '%s %s 有 %d 堂跨 %d 門課重疊',
-                    (string) $r->session_date,
-                    (string) $r->start_hm,
-                    (int) $r->slot_count,
-                    (int) $r->course_count
+                    '%s %s 有 %d 門課重疊',
+                    str_replace('-', '/', substr($g['date'], 0, 10)),
+                    $g['hm'],
+                    count(array_unique($scIds))
                 ),
                 'next_step' => '到重疊課程審核確認保留哪一側',
+                'student_slot_total' => $slotTotals[$g['student_id']],
             ];
-        })->all();
+        }, array_slice($groups, 0, max(1, min(50, $limit))));
     }
 
     private function crossScDuplicate(?int $campusId): int
     {
-        $campusFilter = ($campusId !== null && $campusId > 0)
-            ? ' AND s.CampusID = ' . (int) $campusId
-            : '';
+        return count($this->duplicateGroups($campusId));
+    }
 
-        return (int) DB::table(DB::raw('(
-            SELECT 1 FROM ClassSession cs
-            JOIN StudentClass sc ON sc.ID = cs.StudentClassID
-            JOIN Student s ON s.id = sc.StudentID
-            WHERE LOWER(cs.Status) IN (\'attended\',\'completed\')
-            ' . $campusFilter . '
-            GROUP BY sc.StudentID, cs.SessionDate, SUBSTRING(cs.StartTime,1,5)
-            HAVING COUNT(*) > 1 AND COUNT(DISTINCT cs.StudentClassID) > 1
-        ) d'))->count();
+    private function crossScDuplicateAttended(?int $campusId): int
+    {
+        return count(array_filter($this->duplicateGroups($campusId), fn (array $g) => count(array_unique(array_map(
+            fn ($r) => (int) $r->StudentClassID,
+            array_filter($g['rows'], fn ($r) => in_array(strtolower((string) $r->session_status), ['attended', 'completed'], true))
+        ))) > 1));
+    }
+
+    /**
+     * Count and chips share one grouped query per service call (cached per campus like
+     * canonicallyExhaustedCourseIds).
+     *
+     * @return list<array{student_id:int,student_name:string,date:string,hm:string,rows:list<\stdClass>}>
+     */
+    private function duplicateGroups(?int $campusId): array
+    {
+        $key = ($campusId !== null && $campusId > 0) ? (string) $campusId : 'all';
+
+        return $this->duplicateGroupsByCampus[$key]
+            ??= app(DuplicateSessionGroups::class)->groups($key === 'all' ? [] : [(int) $campusId]);
     }
 
     /** Future/today scheduled rows on the same student+date+start across 2+ StudentClass. */
@@ -652,16 +657,18 @@ class BusinessDigestService
             ? ' AND s.CampusID = ' . (int) $campusId
             : '';
 
-        return (int) DB::table(DB::raw('(
+        [$sql, $bindings] = AppClockSql::bind('(
             SELECT 1 FROM ClassSession cs
             JOIN StudentClass sc ON sc.ID = cs.StudentClassID
             JOIN Student s ON s.id = sc.StudentID
             WHERE LOWER(cs.Status) = \'scheduled\'
-              AND cs.SessionDate >= CURDATE()
+              AND cs.SessionDate >= :app_today
             ' . $campusFilter . '
             GROUP BY sc.StudentID, cs.SessionDate, SUBSTRING(cs.StartTime,1,5)
             HAVING COUNT(DISTINCT cs.StudentClassID) > 1
-        ) d'))->count();
+        ) d');
+
+        return (int) DB::query()->fromRaw($sql, $bindings)->count();
     }
 
     /** Stop=1 courses that still have today/future scheduled sessions (TD-016 orphans). */
@@ -712,7 +719,7 @@ class BusinessDigestService
     private function sessionsNext7d(?int $campusId): int
     {
         $q = DB::table('ClassSession as cs')
-            ->whereRaw('cs.SessionDate BETWEEN CURDATE() AND DATE_ADD(CURDATE(), INTERVAL 7 DAY)')
+            ->whereRaw(...AppClockSql::bind('cs.SessionDate BETWEEN :app_today AND DATE_ADD(:app_today, INTERVAL 7 DAY)'))
             ->whereRaw("LOWER(cs.Status) NOT IN ('cancelled','voided')");
         if ($campusId !== null && $campusId > 0) {
             $q->join('StudentClass as sc', 'sc.ID', '=', 'cs.StudentClassID')

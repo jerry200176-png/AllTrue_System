@@ -8,7 +8,6 @@
 
     <div v-if="!bill" class="tw:grid tw:gap-3 tw:p-5" data-testid="bg-finished">
       <p class="tw:m-0 tw:text-tpl-list tw:font-bold">都看過了，沒有下一筆。</p>
-      <p class="tw:m-0 tw:text-tpl-secondary">沒有登記收款的帳單仍然是「未繳」，會留在帳單清單。</p>
     </div>
 
     <div v-else class="tw:grid tw:gap-4 tw:p-5">
@@ -80,7 +79,6 @@
 
         <template v-else-if="bill.kind === 'confirm'">
           <p class="tw:m-0 tw:font-bold">{{ report ? `這筆 ${money(report.amount)} 收到了嗎？` : '這筆有回報等確認入帳。' }}</p>
-          <p class="tw:m-0 tw:text-tpl-secondary">確認入帳後才算「已收」，才有收據。</p>
           <div class="tw:flex tw:flex-wrap tw:gap-2">
             <Button class="tw:min-h-11" :disabled="busy || !report" data-testid="bg-confirm" @click="confirmNow">{{ recordedId ? '現在確認入帳' : '收到了，確認入帳' }}</Button>
             <Button variant="outline" class="tw:min-h-11" :disabled="busy" data-testid="bg-reject" @click="$emit('reject', bill)">沒收到，退回</Button>
@@ -89,8 +87,7 @@
 
         <template v-else-if="bill.kind === 'owing'">
           <p class="tw:m-0 tw:font-bold">家長繳了嗎？</p>
-          <p class="tw:m-0 tw:text-tpl-secondary">還沒繳就不用做任何事，這筆維持「未繳」。</p>
-          <Button class="tw:min-h-11 tw:justify-self-start" data-testid="bg-record" @click="entryOpen = true">繳了，登記收款</Button>
+          <Button class="tw:min-h-11 tw:justify-self-start" data-testid="bg-record" :disabled="busy" @click="entryOpen = true">繳了，登記收款</Button>
         </template>
 
         <template v-else-if="renewal">
@@ -233,7 +230,8 @@ const facts = computed(() => {
     receivable: Number(i.total_amount), received: Number(i.calculated_applied_amount), outstanding: Number(i.outstanding_amount) };
 });
 const renewal = computed(() => Boolean(bill.value) && isPaidCountRenewal(bill.value));
-const entryRow = computed(() => (bill.value ? { ...bill.value.src, id: bill.value.class_id } : null));
+// #4011: a package row may owe on a member's bill; 登記收款 collects on the course that bill belongs to.
+const entryRow = computed(() => (bill.value ? { ...bill.value.src, id: Number(bill.value.src?.payable_class_id) || bill.value.class_id } : null));
 const stageLabel = computed(() => (confirmedId.value ? '已確認入帳' : gone.value ? '不在要處理' : bill.value.label));
 
 const cell = (label, value, fallback = NO_DATA) => ({ label, value: value ?? fallback, missing: value == null });
@@ -325,9 +323,23 @@ function advance(how) {
 // ── 登記 (existing form) → 現在確認入帳 → 收據 ──
 async function onRecorded(result) {
   entryOpen.value = false;
-  recordedId.value = Number(result?.report_id) || null;
+  const id = Number(result?.report_id) || null;
+  recordedId.value = id;
+  if (id && result?.status === 'confirmed') {
+    // #6124 item 2: the server posted the record. Busy and frozen through the reread and the receipt, as confirmNow:
+    // 登記 and 處理下一筆 stay off, so this bill's receipt cannot land on the next one.
+    busy.value = true; actionError.value = ''; notice.value = '';
+    snapshot.value = bill.value;
+    frozen.value = true;
+    await refresh();
+    busy.value = false;
+    paidInvoiceId.value = result.invoice_id ?? null;
+    confirmedId.value = id;
+    await openReceipt(id);
+    return;
+  }
   // 免費／贈送 needs no confirmation and has no report: repeat what the server said.
-  notice.value = recordedId.value ? '已登記，還沒確認入帳。確認入帳後才算已收。' : (result?.message || '已登記。');
+  notice.value = id ? '已登記，還沒確認入帳。確認入帳後才算已收。' : (result?.message || '已登記。');
   await refresh();
 }
 async function onConflict(data) {

@@ -27,6 +27,18 @@ assert.equal(
 );
 
 assert.equal(
+  resolveLearningRecordsDefaultWindowStart({
+    days: 90,
+    isTeacher: true,
+    teacherFilterTab: 'all',
+    teacherPriorityFilter: 'overdue',
+    now: '2026-12-04T12:00:00+08:00',
+  }),
+  '',
+  'teacher overdue priority must preserve older unfinished evaluations'
+);
+
+assert.equal(
   shouldApplyLearningRecordsDefaultWindow({
     days: 90,
     isTeacher: true,

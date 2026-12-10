@@ -28,6 +28,8 @@ class AccountingLedgerPayloadSnapshotTest extends TestCase
         UserCampus::create(['UserID' => $user->id, 'CampusID' => 1, 'Admin' => 1, 'Approved' => 1]);
         AuthToken::create(['user_id' => $user->id, 'token' => 'snap-token', 'expires_at' => now()->addDay()]);
         $this->seedStudent();
+        // The fixture predates 更正帳單 on every campus (#5930); its `can_correct` key is covered by BillCorrectionTest.
+        config(['billing.bill_correction_campus_ids' => []]);
 
         $payload = null;
         $this->assertQueryCountAtMost(26, function () use (&$payload) {

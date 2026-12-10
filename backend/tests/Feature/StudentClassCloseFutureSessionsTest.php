@@ -164,6 +164,7 @@ class StudentClassCloseFutureSessionsTest extends TestCase
                 'Charge' => 8800,
                 'Stop' => 1,
                 'closed_reason' => 'settled_pending',
+                'SessionCount' => 8, 'UsedSessions' => 8, // every lesson taught: the whole Charge is owed (#6071)
             ]);
 
             $settled = $this->getJson('/api/v1/accounting/settled-courses?branch_id=1', [

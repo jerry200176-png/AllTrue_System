@@ -2,6 +2,8 @@
 
 namespace App\Services;
 
+use App\Models\Schedule;
+use App\Models\StudentClass;
 use Carbon\Carbon;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
@@ -16,6 +18,53 @@ use Illuminate\Support\Facades\DB;
 class SubstituteScheduleService
 {
     private const FLAG_KEY = 'FEATURE_SCHEDULE_OCCURRENCE_V2';
+
+    /** Rows belong to one teacher. A newer booking can reclaim a previously released occurrence. */
+    public static function freedOccurrences(iterable $rows, ?string $date = null): array
+    {
+        $latest = [];
+        foreach ($rows as $row) {
+            if (!$row->student_course_id || $row->status === Schedule::STATUS_SUPERSEDED) {
+                continue;
+            }
+            $key = self::occurrenceKey((int) $row->student_course_id, $date ?? (string) $row->schedule_date, (string) $row->start_time);
+            if (!isset($latest[$key]) || $row->id > $latest[$key]->id) {
+                $latest[$key] = $row;
+            }
+        }
+        $statuses = array_map(fn ($row) => $row->status, $latest);
+        return array_filter($statuses, fn ($status) => in_array($status, ['leave', 'rescheduled'], true));
+    }
+
+    /** A linked row for a lesson on leave cannot reserve the original slot for its substitute. */
+    public static function excludeLeaveAnchors(Builder $rows, bool $lock = false): void
+    {
+        $rows->whereNotExists(fn ($q) => $q->selectRaw('1')->from('schedules as leave_anchor')
+            ->whereColumn('leave_anchor.id', 'schedules.original_schedule_id')
+            ->whereColumn('leave_anchor.student_course_id', 'schedules.student_course_id')
+            ->whereColumn('leave_anchor.schedule_date', 'schedules.schedule_date')
+            ->whereRaw('LEFT(leave_anchor.start_time, 5) = LEFT(schedules.start_time, 5)')
+            ->where('leave_anchor.status', 'leave')->when($lock, fn ($q) => $q->sharedLock()));
+    }
+
+    /** @return \Illuminate\Support\Collection<int, mixed> */
+    public static function scheduledTeacherIdsSince(int $courseId, string $sinceYmd): \Illuminate\Support\Collection
+    {
+        return DB::table('schedules')->where('student_course_id', $courseId)
+            ->where('status', 'scheduled')->where('schedule_date', '>=', $sinceYmd)->distinct()->pluck('teacher_id');
+    }
+
+    /** @return array<string, list<object>> */
+    public static function upcomingScheduledRowsByDate(int $courseId, Carbon $now): array
+    {
+        $today = $now->toDateString();
+
+        return DB::table('schedules')->where('student_course_id', $courseId)->where('status', 'scheduled')
+            ->where(fn ($q) => $q->where('schedule_date', '>', $today)
+                ->orWhere(fn ($q) => $q->where('schedule_date', $today)->where('start_time', '>=', $now->toTimeString())))
+            ->get(['student_course_id', 'schedule_date', 'start_time', 'end_time', 'teacher_id'])
+            ->groupBy('schedule_date')->map(fn ($g) => $g->values()->all())->all();
+    }
 
     public static function resolveSubstituteUserId(int $studentClassId, $sessionDate, ?string $startTime = null): ?int
     {
@@ -466,18 +515,27 @@ class SubstituteScheduleService
         if ($lock && (!$branchId || $branchId <= 0)) {
             throw new \InvalidArgumentException('Current makeup occupancy requires a campus');
         }
-        // A rollout at another campus does not add a makeup lookup to this campus's legacy guard.
-        if ($branchId && !\App\Helpers\FeatureFlag::enabled(RescheduleSessionService::OCCURRENCE_V2_FLAG, $branchId)) {
+        // The assignment rollout follows the course owner. A partner can host its lesson
+        // even when the hosting campus has not enabled the rollout for its own students.
+        $localRollout = $branchId && \App\Helpers\FeatureFlag::enabled(RescheduleSessionService::OCCURRENCE_V2_FLAG, $branchId);
+        if (!$lock && $branchId && !$localRollout
+            && !StudentClass::where('teaching_campus_id', $branchId)->exists()) {
             return [];
         }
-        // Each discovery read is CURRENT and covering: hold ownership/index keys,
-        // not unrelated clustered payload rows. Same PDO includes caller writes.
         $lrIds = [];
         if ($lock) {
-            $students = DB::table(DB::raw('Student FORCE INDEX (idx_student_campus_name)'))
-                ->where('CampusID', $branchId)->sharedLock()->pluck('id');
-            $courses = DB::table(DB::raw('StudentClass FORCE INDEX (idx_sc_student_id)'))
-                ->whereIn('StudentID', $students)->sharedLock()->pluck('ID');
+            $courses = DB::table(DB::raw('StudentClass FORCE INDEX (sc_teaching_campus_teacher_idx)'))
+                ->where('teaching_campus_id', $branchId)->sharedLock()->pluck('ID');
+            if ($localRollout) {
+                $students = DB::table(DB::raw('Student FORCE INDEX (idx_student_campus_name)'))
+                    ->where('CampusID', $branchId)->sharedLock()->pluck('id');
+                $homeCourses = DB::table(DB::raw('StudentClass FORCE INDEX (idx_sc_student_id)'))
+                    ->whereIn('StudentID', $students)->sharedLock()->pluck('ID');
+                $courses = $courses->merge($homeCourses)->unique();
+            }
+            if ($courses->isEmpty()) {
+                return [];
+            }
             $sessions = DB::table(DB::raw('ClassSession FORCE INDEX (cs_scid_sessiondate_idx)'))
                 ->whereIn('StudentClassID', $courses)->where('SessionDate', $ymd)->sharedLock()->pluck('id');
             $lrIds = DB::table(DB::raw('LearningRecord FORCE INDEX (idx_lr_class_session_teacher)'))
@@ -489,7 +547,7 @@ class SubstituteScheduleService
                 ->join(DB::raw('StudentClass as sc FORCE INDEX (PRIMARY)'), 'sc.ID', '=', 'current_cs.StudentClassID')
                 ->join(DB::raw('Student as st FORCE INDEX (PRIMARY)'), 'st.id', '=', 'sc.StudentID')
                 ->join(DB::raw('schedules as m FORCE INDEX (idx_sched_course_date_time_status)'), 'm.student_course_id', '=', 'sc.ID')
-                ->where('st.CampusID', $branchId)->where('current_cs.SessionDate', $ymd)
+                ->where('current_cs.SessionDate', $ymd)
                 ->where('current_lr.TeacherID', $teacherId)->whereNull('current_lr.VoidedAt')
                 ->where('m.schedule_date', $ymd)->distinct()
             : DB::table('schedules as m')
@@ -512,9 +570,9 @@ class SubstituteScheduleService
             $q->whereRaw('COALESCE(m.student_id, sc.StudentID) <> ?', [$excludeStudentId]);
         }
         if ($branchId) {
-            $q->where('m.branch_id', $branchId);
+            $q->whereRaw(StudentClass::teachingCampusSql().' = ?', [$branchId]);
         }
-        $rows = $q->when($lock, fn ($q) => $q->lockForUpdate())->get([$lock ? DB::raw('STRAIGHT_JOIN m.id') : 'm.id', 'm.schedule_date', 'm.start_time', 'm.end_time', 'm.branch_id', 'm.student_course_id', 'sc.TeacherID as contract_teacher_id',
+        $rows = $q->when($lock, fn ($q) => $q->lockForUpdate())->get([$lock ? DB::raw('STRAIGHT_JOIN m.id') : 'm.id', 'm.schedule_date', 'm.start_time', 'm.end_time', DB::raw('COALESCE(sc.teaching_campus_id, m.branch_id) as branch_id'), 'm.student_course_id', 'sc.room_id', 'sc.TeacherID as contract_teacher_id',
             DB::raw('COALESCE(m.student_id, sc.StudentID) as student_id'), DB::raw("COALESCE(sc.ClassType, 'one_on_one') as class_type")]);
 
         // A surviving LearningRecord assigns an instructor, but only a live occurrence reserves their time.

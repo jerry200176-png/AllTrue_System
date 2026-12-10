@@ -1,6 +1,6 @@
 // Founder 2026-10-15 Q8=A (in-app #399, #4014): adding lessons to an existing course goes
 // through 續課 (the existing renewal/purchase entry), so the 合約／堂次調整 dialog points directors there.
-// Founder 2026-11-03 (in-app #466): its unpaid correction may also raise an unbilled contract, but only to lessons already taught.
+// Founder 2026-12-06 (replaces 2026-11-03 #466): its unpaid correction may raise an unbilled contract, future lessons included.
 import { describe, it, expect } from 'vitest';
 import { mount } from '@vue/test-utils';
 import { readFileSync } from 'node:fs';
@@ -37,6 +37,6 @@ describe('add lessons via 續課 (#4014)', () => {
 
   it('locked lesson-count copy names 續課 for adding lessons', () => {
     expect(editabilityReasonSummary({ message: '已有扣堂紀錄。', next_step: 'billing_correction' })).toContain('續課');
-    expect(read('../../CourseEditForm.vue')).toMatch(/已有扣堂紀錄[^<]*要加之後的課請用「續課」/);
+    expect(read('../../CourseEditForm.vue')).toMatch(/已有扣堂紀錄[^<]*更正未付款堂數[^<]*已開帳單後要加課請用「續課」/);
   });
 });

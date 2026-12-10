@@ -57,7 +57,7 @@ describe('Shared package close explanation (#5494)', () => {
 
 describe('page wiring (F-5a1)', () => {
   it('derives the drawer actions from the old table rules and reuses the existing dialogs', () => {
-    expect(page).toContain("waive: canWaive.value && r.payment_status === 'pending_reconciliation' && Boolean(r.closed_reason)");
+    expect(page).toContain("waive: canVoid.value && r.payment_status === 'pending_reconciliation' && Boolean(r.closed_reason)");
     expect(page).toContain('void: canVoid.value && paidGroup && hasVoidableReceipt(r)');
     // Package vs standalone close eligibility is exercised with mounted page behavior in TuitionCollectionPackageClose.test.js.
     expect(page).toContain("if (kind === 'waive') openWaiveDialog(row);");
@@ -65,7 +65,7 @@ describe('page wiring (F-5a1)', () => {
     expect(page).toContain("else if (kind === 'settle') openSettleDialog(row);");
     expect(page).toContain('@row-action="onLedgerRowAction"');
     // keyboard: into the dialog on open, back to the drawer on close
-    expect(page).toContain("document.querySelector('.tc-overlay textarea, .tc-overlay .tc-btn--primary')?.focus()");
+    expect(page).toContain(`document.querySelector('[data-testid="tc-void-dialog"] textarea, [data-testid="tc-waive-dialog"] textarea, [data-testid="tc-settle-confirm"]')?.focus()`);
     expect(page).toContain('ledgerModal.value?.focus()');
   });
 });

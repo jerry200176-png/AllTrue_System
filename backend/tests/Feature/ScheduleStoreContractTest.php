@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\AuthToken;
+use App\Http\Controllers\ScheduleController;
 use App\Models\Schedule;
 use App\Models\Student;
 use App\Models\StudentClass;
@@ -39,6 +40,64 @@ class ScheduleStoreContractTest extends TestCase
             'branch_id' => 1,
             'schedule_date' => '2026-04-15',
         ])->assertCreated();
+    }
+
+    public function test_billing_director_can_manage_a_course_schedule_at_its_teaching_campus(): void
+    {
+        $token = $this->createDirectorToken([11], 'billing-schedule@example.test');
+        $teacher = $this->createTeacher(13, 'partner-owner@example.test');
+        $sub = $this->createTeacher(13, 'partner-sub@example.test');
+        $student = $this->createStudent(11, '跨校');
+        $course = $this->createCourse($student, $teacher);
+        $course->forceFill(['teaching_campus_id' => 13])->save();
+        $date = now()->addWeek();
+        $payload = ['student_id' => $student->id, 'teacher_id' => $teacher, 'subject' => 'Math',
+            'day_of_week' => $date->dayOfWeekIso, 'start_time' => '14:00', 'end_time' => '16:00', 'duration_hours' => 2,
+            'class_type' => 'one_on_one', 'status' => 'scheduled', 'type' => 'normal', 'deduction' => 0,
+            'branch_id' => 11, 'schedule_date' => $date->toDateString(), 'student_course_id' => $course->ID];
+        $this->withHeaders(['Authorization' => "Bearer {$token}", 'Accept' => 'application/json']);
+        $row = $this->postJson('/api/v1/schedules', $payload)->assertCreated()->json();
+        $this->assertSame(11, (int) $row['branch_id']);
+        $id = $row['id'];
+        $this->putJson("/api/v1/schedules/{$id}", ['teacher_id' => $sub])->assertOk();
+        $this->assertDatabaseHas('schedules', ['id' => $id, 'branch_id' => 11, 'teacher_id' => $sub]);
+        $teachingDirToken = $this->createDirectorToken([13], 'teaching-schedule@example.test');
+        $teachingRows = $this->withHeaders(['Authorization' => "Bearer {$teachingDirToken}", 'Accept' => 'application/json'])
+            ->getJson('/api/v1/schedules?branch_id=13')
+            ->assertOk()->json('data');
+        $this->assertContains($id, array_column($teachingRows, 'id'));
+        $billingCourseRows = $this->withHeaders(['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'])
+            ->getJson("/api/v1/schedules?student_course_id={$course->ID}&status=scheduled")
+            ->assertOk()->json('data');
+        $this->assertContains($id, array_column($billingCourseRows, 'id'));
+        $billingCalendarRows = $this->withHeaders(['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'])
+            ->getJson('/api/v1/schedules?branch_id=11')
+            ->assertOk()->json('data');
+        $this->assertNotContains($id, array_column($billingCalendarRows, 'id'));
+        $unrelatedDirToken = $this->createDirectorToken([12], 'unrelated-schedule@example.test');
+        $unrelatedRows = $this->withHeaders(['Authorization' => "Bearer {$unrelatedDirToken}", 'Accept' => 'application/json'])
+            ->getJson("/api/v1/schedules?student_course_id={$course->ID}")
+            ->assertOk()->json('data');
+        $this->assertSame([], $unrelatedRows);
+        $this->withHeaders(['Authorization' => "Bearer {$token}", 'Accept' => 'application/json']);
+        ScheduleController::$beforeStudentLockForTests = fn () => Schedule::whereKey($id)->update(['start_time' => '14:30']);
+        try {
+            $this->putJson("/api/v1/schedules/{$id}", ['teacher_id' => $teacher])->assertConflict()
+                ->assertJsonPath('code', 'schedule_row_changed');
+        } finally {
+            ScheduleController::$beforeStudentLockForTests = null;
+        }
+        $this->assertDatabaseHas('schedules', ['id' => $id, 'teacher_id' => $sub]);
+        ScheduleController::$beforeStudentLockForTests = fn () => $course->forceFill(['teaching_campus_id' => null])->save();
+        try {
+            $this->putJson("/api/v1/schedules/{$id}", ['start_time' => '15:00'])->assertConflict()
+                ->assertJsonPath('code', 'schedule_course_changed');
+        } finally {
+            ScheduleController::$beforeStudentLockForTests = null;
+        }
+        $this->assertSame('14:30', substr((string) Schedule::findOrFail($id)->start_time, 0, 5));
+        $this->deleteJson("/api/v1/schedules/{$id}")->assertOk();
+        $this->assertDatabaseMissing('schedules', ['id' => $id]);
     }
 
     public function test_post_schedules_with_array_body_unwraps_and_succeeds(): void
@@ -180,6 +239,36 @@ class ScheduleStoreContractTest extends TestCase
             ->whereRaw('SUBSTRING(start_time, 1, 5) = ?', ['14:00'])
             ->count());
         $this->assertSame($keptAnchor->id, (int) $destination->fresh()->original_schedule_id);
+    }
+
+    public function test_undo_leave_legacy_marker_ignores_cancelled_same_day_session(): void
+    {
+        $token = $this->createDirectorToken([11], 'undo-leave-legacy@example.test');
+        $teacher = $this->createTeacher(11, 'undo-leave-teacher@example.test');
+        $student = $this->createStudent(11, '歷史取消');
+        $course = $this->createCourse($student, $teacher);
+        $date = now()->addWeek()->toDateString();
+
+        \App\Models\ClassSession::create([
+            'StudentClassID' => $course->ID, 'SessionDate' => $date,
+            'StartTime' => '10:00:00', 'EndTime' => '12:00:00', 'Status' => 'cancelled',
+        ]);
+        $leaveSession = \App\Models\ClassSession::create([
+            'StudentClassID' => $course->ID, 'SessionDate' => $date,
+            'StartTime' => '14:00:00', 'EndTime' => '16:00:00', 'Status' => 'leave',
+        ]);
+        // Legacy leave marker with stale start_time -> sessionIdAt() returns null, must ignore cancelled history row.
+        $marker = Schedule::create([
+            'student_id' => $student->id, 'teacher_id' => $teacher, 'subject' => 'Math',
+            'day_of_week' => now()->addWeek()->dayOfWeekIso, 'start_time' => '09:00', 'end_time' => '11:00',
+            'duration_hours' => 2, 'class_type' => 'one_on_one', 'status' => 'leave', 'type' => 'normal',
+            'deduction' => 0, 'branch_id' => 11, 'schedule_date' => $date, 'student_course_id' => $course->ID,
+        ]);
+
+        $this->withHeaders(['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'])
+            ->postJson("/api/v1/schedules/{$marker->id}/undo-leave")
+            ->assertOk();
+        $this->assertSame('scheduled', strtolower((string) $leaveSession->fresh()->Status));
     }
 
     private function createDirectorToken(array $campusIds, string $loginName): string

@@ -54,8 +54,9 @@ describe('director pending-evaluation trend completeness (#5002)', () => {
     } } });
     await flushPromises();
     const card = wrapper.get('[data-testid="kpi-evals"]');
-    // Preserve the total and navigation even when the sample cannot support a trend.
-    expect(card.get('.director-num').text()).toBe(`${total ?? loaded}份`);
+    const evaluationTask = wrapper.findAll('.director-task').find((row) => row.text().includes('評量要審'));
+    expect(evaluationTask?.get('.director-task__count').text()).toBe(String(total ?? loaded));
+    expect(card.find('.director-num').exists()).toBe(false);
     const trend = card.find('svg[role="img"][aria-label="近 7 天上課日的待審評量數"]');
     expect(trend.exists()).toBe(visible);
     await card.get('button').trigger('click');

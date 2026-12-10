@@ -43,6 +43,20 @@ class Invoice extends Model
     public const ZERO_REASON_FULL_DISCOUNT_LABEL = '全額折扣';
 
     /**
+     * Founder 2026-12-06: a monthly renewal's bill is an 預估 until the month is held. An estimate is shown, never owed:
+     * it is outside every unpaid/partial set, takes no payment, and billing:finalize-monthly-estimates turns it into a
+     * normal unpaid bill (priced from held lessons, due 7 days later) once its month has ended.
+     */
+    public const STATUS_ESTIMATE = 'estimate';
+
+    public const ESTIMATE_REFUSAL = '這是預估學費帳單，月底依實際上課結算後才會開正式繳費單，目前不能收款。沒有登記任何款項。';
+
+    public function isEstimate(): bool
+    {
+        return (string) $this->getAttribute('Status') === self::STATUS_ESTIMATE;
+    }
+
+    /**
      * #3991 / #4657: label of the course's live NT$0 bill marked 免費／贈送 or 全額折扣, else null. A corrected charge
      * on such a bill would leave Status=paid with a positive total that can be neither paid nor voided, so a charge or
      * billing correction must refuse until it is voided.
@@ -156,6 +170,24 @@ class Invoice extends Model
                 ->whereIn('Student.CampusID', $campusIds));
     }
 
+    /**
+     * #5866: live monthly package month bills (PackageMonthBill) that carry a member on a line, outside its own header.
+     * The JSON source is checked by the caller (PackageMonthBill::isOf) so the query stays portable.
+     */
+    public static function packageMonthLineBills(array $courseIds): Builder
+    {
+        return DB::table('InvoiceItem as line')
+            ->join('Invoice', 'Invoice.id', '=', 'line.InvoiceID')
+            ->join('StudentClass as course', 'course.ID', '=', 'line.StudentClassID')
+            ->whereIn('course.ID', $courseIds)
+            ->whereColumn('Invoice.StudentID', 'course.StudentID')
+            ->whereColumn('Invoice.StudentClassID', '!=', 'course.ID')
+            ->where(fn ($q) => $q->whereNull('Invoice.Status')->orWhere('Invoice.Status', '!=', 'void'))
+            ->where('course.ScheduleMode', 'date')->where('course.PackageID', '>', 0)
+            ->whereNotNull('Invoice.billing_snapshot')
+            ->where('Invoice.TotalAmount', '>', 0);
+    }
+
     /** #4005: priced evidence beyond the course's own columns: a live priced amendment, or a positive live bill (line) naming the course ($openOnly: still owing). */
     public static function courseHasBillEvidence(StudentClass $course, bool $openOnly = false): bool
     {
@@ -235,7 +267,7 @@ class Invoice extends Model
      */
     public static function mayOweSql(string $invoice = 'Invoice'): string
     {
-        return "($invoice.Status IS NULL OR $invoice.Status NOT IN ('paid', 'void')"
+        return "($invoice.Status IS NULL OR $invoice.Status NOT IN ('paid', 'void', 'estimate')"
             . " OR ($invoice.Status = 'paid' AND $invoice.TotalAmount > " . self::netPaidSql($invoice)
             . " AND NOT EXISTS (SELECT 1 FROM StudentClass PS JOIN course_packages CP ON CP.id = PS.PackageID"
             . " WHERE PS.ID = $invoice.StudentClassID AND CP.paid = 1)))";

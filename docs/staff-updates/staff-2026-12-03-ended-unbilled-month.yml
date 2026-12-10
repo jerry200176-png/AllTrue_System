@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-03-ended-unbilled-month
+    published_at: "2026-12-03"
+    audiences:
+      - director
+    importance: digest
+    title: 月結待收金額照實際上課堂數
+    summary: 上個月的月結若還沒收款，待收清單的金額會和「登記收款」要收的金額一致。
+    items:
+      - category: fixed
+        text: 已結束的月結合約若有請假，待收清單改顯示實際上課堂數的金額，照這個金額登記收款不會再被擋下。
+    source_refs:
+      - "changelog:2026-12-03:ended-unbilled-month-held-lessons"

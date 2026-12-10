@@ -20,7 +20,28 @@ async function withPage(assertions, fixtureRows = rows) {
   vi.stubGlobal('fetch', fetchMock);
   const wrapper = shallowMount(TuitionCollectionPage, {
     props: { branchId: 1, initialTab: 'receipts' },
-    global: { renderStubDefaultSlot: true },
+    global: {
+      renderStubDefaultSlot: true,
+      stubs: {
+        Alert: false,
+        Button: false,
+        Checkbox: false,
+        Primitive: false,
+        SectionCard: false,
+        SelectionBar: false,
+        Skeleton: false,
+        StatItem: false,
+        StatStrip: false,
+        StatusBadge: false,
+        Table: false,
+        TableBody: false,
+        TableCaption: false,
+        TableCell: false,
+        TableHead: false,
+        TableHeader: false,
+        TableRow: false,
+      },
+    },
   });
   try {
     await flushPromises();
@@ -68,7 +89,7 @@ describe('In-app350 existing void/history trace read path', () => {
     const write = vi.fn();
     vi.spyOn(window, 'open').mockReturnValue({ closed: false, close: vi.fn(), document: { open: vi.fn(), write, close: vi.fn() } });
     try {
-      await wrapper.find('.acct-filter-actions .tc-btn--receipt').trigger('click');
+      await wrapper.vm.exportAccountingPDF(); // the PDF item of the one 匯出 menu (#6124)
       await flushPromises();
       const request = fetchMock.mock.calls.find(([url]) => String(url).includes('/accounting/payments/export?'));
       const url = new URL(request[0], 'http://synthetic.local');
@@ -76,12 +97,12 @@ describe('In-app350 existing void/history trace read path', () => {
       expect(url.searchParams.get('branch_id')).toBe('1');
       expect(write.mock.calls.at(-1)[0]).toContain('已作廢 / 歷史課程');
       expect(wrapper.find('[data-testid="acct-count-line"]').text()).toContain('已確認 1 筆收款');
-      expect(wrapper.find('.tc-card--outstanding .tc-card-num').text()).toBe('NT$ 800');
+      expect(wrapper.find('[data-testid="acct-grand-total"] dd').text()).toBe('NT$ 800');
     } finally { window.open.mockRestore(); }
   }));
   it('does not describe an empty void query as missing collected payments', () => withPage(async (wrapper) => {
     await queryStatus(wrapper, 'voided');
-    expect(wrapper.findComponent({ name: 'AtEmpty' }).props('title')).toBe('此區間尚無符合狀態的收據紀錄');
+    expect(wrapper.find('[data-testid="acct-payments-empty"]').text()).toContain('此區間尚無符合狀態的收據紀錄');
   }, []));
   it('keeps CSV void records explicitly marked and outside payment totals', () => {
     const csv = buildAccountingCsvRows([rows[1]])[0];

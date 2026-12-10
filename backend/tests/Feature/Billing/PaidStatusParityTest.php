@@ -501,7 +501,8 @@ class PaidStatusParityTest extends TestCase
             'SessionCount' => $isDate ? 0 : ($fx['session_count'] ?? 10),
             'SessionDuration' => 120,
             'RemainingSessions' => $isDate ? 0 : 2,
-            'UsedSessions' => 0,
+            // #6071: a closed count contract owes its lessons taught, so the closed fixtures are fully taught (whole Charge owed).
+            'UsedSessions' => isset($fx['closed_reason']) && !$isDate ? ($fx['session_count'] ?? 10) : 0,
             'ClassType' => $fx['class_type'] ?? 'one_on_one',
             'settlement_day' => $isDate ? 15 : null,
             'monthly_sessions' => null,

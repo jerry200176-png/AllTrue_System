@@ -129,6 +129,7 @@ jobs:
               "reopened" => $logIds(["in_progress", "triaged"], ["resolved", "closed"]),
               "sla_overdue" => $slaOverdue,
               "open_by_age" => $openByAge,
+              "logged_not_done" => array_map(fn ($id) => [(int) $id, (int) (preg_match("~/issues/([0-9]+)~", (string) (\App\Services\BugReportService::loggedCloseDisposition((int) $id)["github_issue_url"] ?? ""), $m) ? $m[1] : 0)], \App\Services\BugReportService::loggedNotDoneIds()),
           ];
           echo json_encode([
               "schema_version" => "bug-sla-weekly-v1",

@@ -241,6 +241,17 @@ describe('contract invoice shortcut', () => {
     } finally { w.unmount(); }
   });
 
+  it('opens the receipt at once when the linked bill has exactly one (in-app #618)', async () => {
+    const { wrapper: w, fetchMock } = await open({ payload: withContract([{ ...invoice(501, [payment(71, 801)]), student_class_id: 42 }]), action: null, realContracts: true });
+    try {
+      (await openContractMenu(w)).click();
+      await flushPromises();
+      expect(w.get('[data-testid="ledger-invoice-toggle-501"]').attributes('aria-expanded')).toBe('true');
+      expect(w.get('[data-testid="lookup-receipt"]').text()).toContain('801');
+      expect(fetchMock.mock.calls.every(([, options]) => !options?.method || options.method === 'GET')).toBe(true);
+    } finally { w.unmount(); }
+  });
+
   it.each([
     ['director', [], 'no bill'],
     ['director', [invoice(501, []), invoice(502, [])], 'more than one bill'],

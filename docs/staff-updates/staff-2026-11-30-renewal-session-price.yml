@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-11-30-renewal-session-price
+    published_at: "2026-11-30"
+    audiences:
+      - director
+    importance: digest
+    title: 續課時可確認新批次的單堂費用
+    summary: 按堂續課時，舊基本價會預填 1200 元，已生效的約定單價會沿用。
+    items:
+      - category: fixed
+        text: 請在學生管理或課程管理的續課表單確認單價。若本期另有約定，可在送出前修改。
+    source_refs:
+      - "changelog:2026-11-30:renewal-session-price"

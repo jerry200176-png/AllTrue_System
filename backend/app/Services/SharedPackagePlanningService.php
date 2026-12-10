@@ -42,6 +42,60 @@ class SharedPackagePlanningService
     }
 
     /**
+     * Founder 2026-12-03 (replaces choice A of 2026-11-01): a shared count pool that has used everything it bought takes
+     * no new lesson until it is renewed. Null when this lesson may be checked in: the pool has lessons left, the lesson was
+     * debited before (a correction of an existing record), or its group slot already carries the debit.
+     */
+    public function usedUpRefusal(int $packageId, ?int $classSessionId, ?string $movingToHm = null): ?string
+    {
+        // Package row first, then its ledger: the order every ledger writer locks in (PackageDeductionService::lockPackage).
+        $package = $packageId > 0 ? CoursePackage::query()->whereKey($packageId)->lockForUpdate()->first() : null;
+        if ($package === null || $package->billing_mode !== CoursePackage::BILLING_MODE_SESSION || !$this->isSharedPackage($package)) {
+            return null;
+        }
+        $consumed = -(int) DB::table('package_session_ledger')->where('package_id', $packageId)->sharedLock()->sum('delta');
+        if ($consumed < max(0, (int) ($package->total_sessions ?? 0))
+            || ($classSessionId && PackageDeductionService::isKnownLesson($packageId, $classSessionId, $movingToHm))) {
+            return null;
+        }
+
+        return '共用方案的堂數已經用完，請先續課，再點名這一堂。';
+    }
+
+    /**
+     * The same rule for any course (Founder 2026-12-04): a member of a shared plan follows usedUpRefusal(); a single
+     * lesson-count contract that has used every lesson it bought takes no new lesson either. The stored counter is
+     * recounted from the records before a refusal, and a lesson already counted (a correction) passes.
+     */
+    public function lessonRefusal(StudentClass $course, ?int $classSessionId, ?string $movingToHm = null): ?string
+    {
+        $packageId = (int) $course->getAttribute('PackageID');
+        if ($packageId > 0) {
+            return $this->usedUpRefusal($packageId, $classSessionId, $movingToHm);
+        }
+        if ((string) ($course->getAttribute('ScheduleMode') ?? 'count') !== 'count' || (int) $course->getAttribute('SessionCount') <= 0) {
+            return null;
+        }
+        if ((int) StudentClass::query()->whereKey($course->getKey())->lockForUpdate()->value('RemainingSessions') > 0) {
+            return null;
+        }
+        SessionDeductionService::recomputeCounters((int) $course->getKey());
+        // Minutes are the balance: a contract with part-length lessons can show 0 lessons left and still hold paid minutes.
+        // The recount reads this transaction's snapshot, so a balance it lifts is confirmed against the ledger as it is now.
+        $now = DB::table('StudentClass')->where('ID', $course->getKey())->first(['RemainingMinutes', 'PurchasedMinutes', 'SessionCount']);
+        $hasBalance = (int) $now->RemainingMinutes > 0
+            && SessionDeductionService::currentUsedMinutes((int) $course->getKey(), intdiv((int) $now->PurchasedMinutes, max(1, (int) $now->SessionCount))) < (int) $now->PurchasedMinutes;
+        if ($hasBalance || ($classSessionId && (
+            ClassSession::query()->whereKey($classSessionId)->whereIn('Status', ['attended', 'late', 'completed'])->exists()
+            || DB::table('session_deduction_ledger')->where('student_class_id', $course->getKey())->where('class_session_id', $classSessionId)->exists()
+        ))) {
+            return null;
+        }
+
+        return '這門課的堂數已經用完，請先續課，再點名這一堂。';
+    }
+
+    /**
      * A shared count pool's planned lessons past what it has left (#4734), counted as summarizeMany() counts them
      * (active members, today on, scheduled/rescheduled/leave_requested, a group slot once). A slot that cannot go
      * keeps its place first: today's, not `scheduled`, a contract exception, any row pointing at it
@@ -75,6 +129,17 @@ class SharedPackagePlanningService
         $out['blocked'] = max(0, $fixed->count() - $out['remaining']);
 
         return $out;
+    }
+
+    /** Would one more planned lesson at this slot go past what the plan has left? Joining a group slot already planned adds nothing. */
+    public function overPlanIfAdded(CoursePackage $package, string $date, string $startTime): bool
+    {
+        $joins = in_array((string) ($package->class_type ?? ''), self::GROUP_CLASS_TYPES, true)
+            && ClassSession::whereIn('StudentClassID', StudentClass::where('PackageID', $package->getKey())->where(static fn ($q) => $q->where('Stop', 0)->orWhereNull('Stop'))->pluck('ID'))
+                ->whereDate('SessionDate', $date)->where('StartTime', 'like', substr($startTime, 0, 5) . '%')
+                ->whereIn('Status', ['scheduled', 'rescheduled', 'leave_requested'])->exists();
+
+        return !$joins && $this->summarize($package, 1)['overage_sessions'] > 0;
     }
 
     public function summarize(CoursePackage $package, int $additionalPlanned = 0): array
@@ -167,7 +232,7 @@ class SharedPackagePlanningService
                 'overage_sessions' => $overage,
                 'renewal_warning' => $overage > 0,
                 'renewal_message' => $overage > 0
-                    ? "未來預排 {$projected} 堂，超過目前剩餘 {$remaining} 堂 {$overage} 堂；仍可排課，請安排續課。"
+                    ? "未來預排 {$projected} 堂，超過目前剩餘 {$remaining} 堂 {$overage} 堂；請先續課再排課。"
                     : null,
             ];
         }

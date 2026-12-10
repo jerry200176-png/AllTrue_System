@@ -116,17 +116,17 @@ describe('what a tap on a row does (same handlers as the old buttons)', () => {
     expect(w.emitted('quick')).toBeUndefined();
     // the button and its ⋯ menu stay visible on those rows; a covered row shows a chevron instead
     const shown = (key) => !w.get(`[data-testid="bill-row-${key}"] .bl__actions`).classes().includes('tw:max-md:hidden');
-    expect([shown('c3'), shown('c4'), shown('p7'), shown('c1'), shown('c2')]).toEqual([true, true, true, false, false]);
+    expect([shown('c3'), shown('c4'), shown('p7'), shown('c1'), shown('c2')]).toEqual([true, true, true, true, true]);
     w.unmount();
   });
 
-  it('a phone tap opens the quick view where it can 登記收款 or 確認入帳', async () => {
+  it('a phone tap on a 登記收款 or 確認入帳 row does that action too (#6124)', async () => {
     setPhone(true);
     const w = mountAll();
     await tap(w, 'c1');
     await tap(w, 'c2');
-    expect(w.emitted('quick').map(([b]) => b.key)).toEqual(['c1', 'c2']);
-    expect(w.emitted('action')).toBeUndefined();
+    expect(w.emitted('action').map(([b]) => b.key)).toEqual(['c1', 'c2']);
+    expect(w.emitted('quick')).toBeUndefined();
     w.unmount();
   });
 

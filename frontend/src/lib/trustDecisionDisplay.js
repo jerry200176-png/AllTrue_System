@@ -18,6 +18,8 @@ export function trustDecisionTitle(item) {
   const summary = trustPeopleSummary(item);
   const people = trustPeopleSlice(item);
   if (!summary || !people.length) return item?.title || '';
+  const studentIds = new Set(trustPeopleSlice(item, 20).map(person => Number(person?.student_id)).filter(Boolean));
+  if (studentIds.size > 1) return item?.title || '';
   const uniqueNames = summary.split('、').filter(Boolean);
   if (uniqueNames.length !== 1) return item?.title || '';
   const name = uniqueNames[0];
@@ -25,6 +27,9 @@ export function trustDecisionTitle(item) {
   if (title.includes(name)) return title;
   if (item?.key === 'calendar_duplicate') {
     const n = Number(item?.people_total || people.length) || people.length;
+    // The preview is capped; only name the student when all n groups are theirs.
+    const own = Number(people[0]?.student_slot_total);
+    if (own && own !== n) return item?.title || '';
     return `${name}：${n} 組跨約重複堂`;
   }
   if (item?.key === 'dormant_hold') return `${name}：已付休眠要聯繫`;
@@ -55,9 +60,26 @@ export function filterGroupsByTrustFocus(groups, focus) {
   const name = String(focus.studentName || '').trim();
   const sid = Number(focus.studentId) || 0;
   if (!name && sid <= 0) return groups;
-  return groups.filter((g) => {
-    if (sid > 0 && Number(g.student_id) === sid) return true;
-    if (name && String(g.student_name || '').includes(name)) return true;
-    return false;
+  return groups.filter((g) => sid > 0 ? Number(g.student_id) === sid : String(g.student_name || '').includes(name));
+}
+
+/**
+ * One row per student with every distinct `why` the server sent (in-app 658: a duplicate chip
+ * must say which date and time overlaps). Shows up to `maxLines`, then 「另 N 筆」, counted from the
+ * server's per-student total (`student_slot_total`, taken before its payload cap) when present.
+ */
+export function trustStudentRows(item, limit = 20, maxLines = 3) {
+  const rows = new Map();
+  for (const person of trustPeopleSlice(item, limit)) {
+    if (!person?.student_id || !String(person.student_name || '').trim()) continue;
+    if (!rows.has(person.student_id)) rows.set(person.student_id, { person, whys: [] });
+    const why = String(person.why || '').trim();
+    const row = rows.get(person.student_id);
+    if (why && !row.whys.includes(why)) row.whys.push(why);
+  }
+  return [...rows.values()].map(({ person, whys }) => {
+    const shown = whys.slice(0, maxLines);
+    const hidden = Math.max(whys.length, Number(person.student_slot_total) || 0) - shown.length;
+    return { person, details: hidden > 0 ? [...shown, `另 ${hidden} 筆`] : shown };
   });
 }

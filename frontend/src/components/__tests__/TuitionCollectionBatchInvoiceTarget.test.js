@@ -55,7 +55,7 @@ async function captureBatch({ row: r }) {
   });
   const wrapper = mount(TuitionCollectionPage, {
     props: { branchId: 1, initialTab: 'unpaid' },
-    global: { stubs: { MonthlyBillingReview: true, MonthlyDraftsPanel: true, PaymentSlipModal: true, ReceiptModal: true, AccountingLedgerModal: true, teleport: true } },
+    global: { stubs: { MonthlyBillingReview: true, MonthlyDraftsPanel: true, PaymentSlipModal: true, ReceiptModal: true, AccountingLedgerModal: true, DialogPortal: { template: '<div><slot /></div>' }, teleport: true } },
   });
   await flushPromises();
   // F-5: the batch starts from the student list; the 回報 fields live in the 送出前確認 dialog.
@@ -73,8 +73,9 @@ beforeAll(() => {
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(new Date(`${TODAY}T10:00:00+08:00`));
   localStorage.setItem('alltrue_session', JSON.stringify({ access_token: 'test-token' }));
+  vi.spyOn(globalThis.crypto, 'randomUUID').mockReturnValue('00000000-0000-4000-8000-000000003875'); // a fixed request key keeps the fixture stable
 });
-afterAll(() => vi.useRealTimers());
+afterAll(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
 describe('collection request fixture shared with the backend (#3875)', () => {
   it('captures what the real modal and page send for each synthetic queue row', async () => {

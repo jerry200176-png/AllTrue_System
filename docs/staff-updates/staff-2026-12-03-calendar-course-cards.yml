@@ -1,0 +1,18 @@
+updates:
+  - id: staff-2026-12-03-calendar-course-cards
+    published_at: "2026-12-03"
+    audiences:
+      - director
+      - teacher
+    importance: digest
+    title: 課表卡片文字更清楚
+    summary: 日檢視與週檢視會依老師的固定底色，自動選用深色或淺色文字。
+    items:
+      - category: improved
+        text: 顯示空間足夠時，課程卡會依系統字級放大學生姓名、科目與班型。
+      - category: improved
+        text: 讀屏器聚焦課程時會讀出卡片上的班型、老師與點名或評量標記。
+      - category: improved
+        text: 老師姓名、教室和週檢視的星期與日期也跟隨字級設定，放大後仍與時間欄對齊。
+    source_refs:
+      - "changelog:2026-12-03:calendar-course-cards"

@@ -131,8 +131,9 @@ class SubstituteController extends Controller
     }
 
     /**
-     * The ids (in request order) the single availability route would serve: super_admin, or an operator with no campus
-     * list, sees any teacher; otherwise the teacher must be bound to one of the operator's managed campuses.
+     * The ids (in request order) the single availability route would serve: with ?teaching_campus_id (#5776) only
+     * teachers bound to that verified partner campus; otherwise super_admin sees any teacher and everyone else only
+     * teachers bound to one of their managed campuses (no campus list = none).
      *
      * @param  list<int>  $teacherIds
      * @return list<int>
@@ -143,8 +144,17 @@ class SubstituteController extends Controller
         $managedCampusIds = $role === 'super_admin'
             ? []
             : array_map('intval', $request->attributes->get('auth_campus_ids', []));
-        if (empty($managedCampusIds)) {
+        // 授權：對象老師必須綁定任一 operator 管理分校；或透過已驗證的合作上課分校查詢（#5776）
+        if ($request->filled('teaching_campus_id')) {
+            $partnerCampusId = \App\Support\TeachingCampus::pickerCampus($request);
+            if ($partnerCampusId === null) {
+                return [];
+            }
+            $managedCampusIds = [$partnerCampusId];
+        } elseif ($role === 'super_admin') {
             return $teacherIds;
+        } elseif (empty($managedCampusIds)) {
+            return [];
         }
         $bound = UserCampus::whereIn('UserID', $teacherIds)
             ->whereIn('CampusID', $managedCampusIds)
@@ -185,6 +195,8 @@ class SubstituteController extends Controller
                 'start_time'         => $s['start_time'],
                 'end_time'           => $s['end_time'],
                 'campus_id'          => (int) $s['campus_id'],
+                // Campuses that are not "another campus" to this slot's (perfflags.clash_exempt_campus_pairs); ids only.
+                'same_site_campus_ids' => \App\Support\TeachingCampus::sameSiteIds((int) $s['campus_id']),
                 'class_type'         => (string) ($s['class_type']),
                 'remaining_capacity' => (int) ($s['remaining_capacity']),
                 'one_on_three'       => (bool) $s['one_on_three'],

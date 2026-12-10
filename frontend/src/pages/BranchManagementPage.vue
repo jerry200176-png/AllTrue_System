@@ -50,6 +50,69 @@
       </table>
     </div>
 
+    <!-- #5776: 合作授課分校（超管全域設定） -->
+    <section v-if="!loading && !error" class="partner-card" aria-labelledby="partner-campuses-heading" data-testid="campus-partners-section">
+      <div class="partner-card__header">
+        <div>
+          <h2 id="partner-campuses-heading" class="partner-card__title">合作授課分校</h2>
+          <p class="partner-card__desc">配對後的兩間分校可跨校安排上課與續課；學費與帳單仍留在原報名分校，排課、刷卡與兼職薪資會依實際上課分校計算。</p>
+        </div>
+        <AtButton
+          shape="rect"
+          variant="primary"
+          size="sm"
+          :loading="partnersSaving"
+          :disabled="partnersLoading || !partnersLoaded || !partnersDirty"
+          data-testid="save-campus-partners"
+          @click="savePartners"
+        >
+          {{ partnersSaving ? '儲存中…' : '儲存合作分校' }}
+        </AtButton>
+      </div>
+
+      <div v-if="partnersLoading" class="partner-card__status" role="status">載入合作分校設定中…</div>
+      <div v-else-if="!partnersLoaded" class="partner-card__retry">
+        <div v-if="partnerError" class="form-error partner-card__alert" role="alert">{{ partnerError }}</div>
+        <AtButton type="button" shape="rect" size="sm" variant="secondary" data-testid="retry-campus-partners" @click="loadPartners">
+          重新載入合作分校
+        </AtButton>
+      </div>
+      <div v-else>
+        <div v-if="partnerError" class="form-error partner-card__alert" role="alert">{{ partnerError }}</div>
+        <div v-if="partnerSuccess" class="partner-card__success" role="status">{{ partnerSuccess }}</div>
+        <div v-if="partnerAffectedCourses > 0" class="partner-card__warning" role="status">
+          注意：目前有 {{ partnerAffectedCourses }} 門既有課程的上課分校不在配對名單內。原有資料不會被改寫，但續課或更換老師／教室前需重新確認。
+        </div>
+
+        <ul v-if="partnerPairs.length > 0" class="partner-list">
+          <li v-for="pair in partnerPairs" :key="`${pair[0]}-${pair[1]}`" class="partner-list__item" data-testid="campus-partner-row">
+            <span class="partner-list__label">
+              <strong>{{ campusNameById(pair[0]) }}</strong>
+              <span class="partner-list__arrow" aria-hidden="true">與</span>
+              <strong>{{ campusNameById(pair[1]) }}</strong>
+            </span>
+            <AtButton shape="rect" size="sm" variant="ghost" @click="removePartnerPair(pair)">移除</AtButton>
+          </li>
+        </ul>
+        <p v-else class="partner-card__empty">目前沒有設定合作授課分校。</p>
+
+        <div class="partner-adder">
+          <select v-model.number="newPairA" aria-label="合作分校 A" class="form-input partner-adder__select" data-testid="partner-select-a">
+            <option :value="0">選擇分校 A</option>
+            <option v-for="c in campuses" :key="c.id" :value="c.id">{{ c.name }}</option>
+          </select>
+          <span class="partner-list__arrow" aria-hidden="true">與</span>
+          <select v-model.number="newPairB" aria-label="合作分校 B" class="form-input partner-adder__select" data-testid="partner-select-b">
+            <option :value="0">選擇分校 B</option>
+            <option v-for="c in campuses" :key="c.id" :value="c.id">{{ c.name }}</option>
+          </select>
+          <AtButton type="button" shape="rect" size="sm" variant="secondary" data-testid="add-campus-partner" @click="addPartnerPair">
+            新增配對
+          </AtButton>
+        </div>
+      </div>
+    </section>
+
     <!-- Add / Edit Modal -->
     <div v-if="showModal" class="modal-backdrop" @click.self="closeModal" @keydown.esc="closeModal">
       <div ref="modalCard" class="modal" role="dialog" aria-modal="true" aria-labelledby="branch-editor-dialog-title" tabindex="-1">
@@ -160,16 +223,31 @@
 
 <script setup>
 import { trackedFetch as fetch } from '../lib/loadingBar';
+import { notifyCampusPartnersUpdated } from '../composables/usePartnerCampuses';
 import AtButton from '../components/design-system/AtButton.vue';
 import AtPageHeader from '../components/design-system/AtPageHeader.vue';
 import AtIconButton from '../components/design-system/AtIconButton.vue';
-import { ref, nextTick, onMounted } from 'vue';
+import { ref, computed, nextTick, onMounted } from 'vue';
 
 const props = defineProps({ token: String });
 
 const campuses = ref([]);
 const loading  = ref(false);
 const error    = ref('');
+
+const partnerPairs = ref([]);
+const savedPartnerSnapshot = ref('[]');
+const partnersLoaded = ref(false);
+const partnersLoading = ref(false);
+const partnersSaving = ref(false);
+const partnerError = ref('');
+const partnerSuccess = ref('');
+const partnerAffectedCourses = ref(0);
+const newPairA = ref(0);
+const newPairB = ref(0);
+
+const partnersDirty = computed(() => JSON.stringify(partnerPairs.value) !== savedPartnerSnapshot.value);
+const campusNameById = (id) => campuses.value.find((c) => Number(c.id) === Number(id))?.name || `分校 #${id}`;
 
 const showModal  = ref(false);
 const editTarget = ref(null);
@@ -198,6 +276,78 @@ const api = (path, opts = {}) => fetch(`/api/v1${path}`, {
   body: opts.body ? JSON.stringify(opts.body) : undefined,
 });
 
+const loadPartners = async () => {
+  partnersLoading.value = true;
+  partnersLoaded.value = false;
+  partnerError.value = '';
+  try {
+    const res = await api('/system/settings/campus-partners');
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(body?.message || '合作分校設定暫時無法載入');
+    const pairs = Array.isArray(body?.pairs) ? body.pairs.map((p) => [Number(p[0]), Number(p[1])]) : [];
+    partnerPairs.value = pairs;
+    savedPartnerSnapshot.value = JSON.stringify(pairs);
+    partnersLoaded.value = true;
+  } catch (e) {
+    partnerError.value = e?.message || '合作分校設定暫時無法載入';
+  } finally {
+    partnersLoading.value = false;
+  }
+};
+
+const addPartnerPair = () => {
+  if (!partnersLoaded.value) return;
+  partnerError.value = '';
+  partnerSuccess.value = '';
+  const a = Number(newPairA.value || 0);
+  const b = Number(newPairB.value || 0);
+  if (!a || !b) { partnerError.value = '請先選擇兩個要配對的分校。'; return; }
+  if (a === b) { partnerError.value = '同一間分校不能與自己配對。'; return; }
+  const pair = a < b ? [a, b] : [b, a];
+  if (partnerPairs.value.some((p) => p[0] === pair[0] && p[1] === pair[1])) {
+    partnerError.value = '這組合作分校已經在名單中。';
+    return;
+  }
+  partnerPairs.value = [...partnerPairs.value, pair].sort((x, y) => x[0] - y[0] || x[1] - y[1]);
+  newPairA.value = 0;
+  newPairB.value = 0;
+};
+
+const removePartnerPair = (pair) => {
+  if (!partnersLoaded.value) return;
+  partnerError.value = '';
+  partnerSuccess.value = '';
+  partnerPairs.value = partnerPairs.value.filter((p) => !(p[0] === pair[0] && p[1] === pair[1]));
+};
+
+const savePartners = async () => {
+  if (!partnersLoaded.value) return;
+  partnersSaving.value = true;
+  partnerError.value = '';
+  partnerSuccess.value = '';
+  try {
+    const res = await api('/system/settings/campus-partners', {
+      method: 'PUT',
+      body: { pairs: partnerPairs.value },
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      partnerError.value = body?.message || '儲存合作分校失敗，請稍後再試。';
+      return;
+    }
+    const pairs = Array.isArray(body?.pairs) ? body.pairs.map((p) => [Number(p[0]), Number(p[1])]) : partnerPairs.value;
+    partnerPairs.value = pairs;
+    savedPartnerSnapshot.value = JSON.stringify(pairs);
+    partnerAffectedCourses.value = Number(body?.affected_courses || 0);
+    partnerSuccess.value = body?.message || '已更新合作分校';
+    notifyCampusPartnersUpdated();
+  } catch {
+    partnerError.value = '網路錯誤，請重試';
+  } finally {
+    partnersSaving.value = false;
+  }
+};
+
 const load = async () => {
   loading.value = true;
   error.value   = '';
@@ -206,6 +356,7 @@ const load = async () => {
     const body = await res.json().catch(() => []);
     if (!res.ok) throw new Error(body?.message || '分校資料暫時無法載入');
     campuses.value = Array.isArray(body) ? body : [];
+    await loadPartners();
   } catch (e) {
     campuses.value = [];
     error.value = e?.message || '分校資料暫時無法載入';
@@ -545,7 +696,100 @@ onMounted(load);
 }
 .branch-mgmt .modal__footer .at-btn { min-width: 104px; }
 
+.partner-card {
+  margin-top: 24px;
+  padding: 20px;
+  border: 1px solid var(--ds-hairline);
+  border-radius: var(--ds-radius-lg);
+  background: var(--ds-canvas);
+}
+.partner-card__header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+.partner-card__title {
+  margin: 0 0 4px;
+  font-size: var(--ds-font-size-lg);
+  font-weight: 700;
+  color: var(--ds-ink);
+}
+.partner-card__desc {
+  margin: 0;
+  font-size: var(--ds-font-size-md);
+  color: var(--ds-ink-mute);
+  line-height: 1.5;
+}
+.partner-card__status,
+.partner-card__empty {
+  margin: 0 0 12px;
+  font-size: var(--ds-font-size-md);
+  color: var(--ds-ink-mute);
+}
+.partner-card__alert { margin-bottom: 12px; }
+.partner-card__success {
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border-radius: var(--ds-radius-lg);
+  background: var(--ds-success-wash);
+  color: var(--ds-success-text);
+  font-size: var(--ds-font-size-md);
+  font-weight: 600;
+}
+.partner-card__warning {
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border-radius: var(--ds-radius-lg);
+  background: var(--ds-warning-wash);
+  color: var(--ds-warning-text);
+  font-size: var(--ds-font-size-md);
+}
+.partner-list {
+  list-style: none;
+  margin: 0 0 14px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.partner-list__item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border: 1px solid var(--ds-hairline);
+  border-radius: var(--ds-radius-lg);
+}
+.partner-list__label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--ds-font-size-base);
+  color: var(--ds-ink);
+}
+.partner-list__arrow {
+  color: var(--ds-ink-mute);
+  font-weight: 600;
+}
+.partner-adder {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.partner-adder__select {
+  min-width: 170px;
+  flex: 1 1 170px;
+}
+
 @media (max-width: 720px) {
+  .partner-card__header { flex-direction: column; }
+  .partner-card__header .at-btn { width: 100%; }
+  .partner-adder { flex-direction: column; align-items: stretch; }
+  .partner-adder .at-btn { width: 100%; }
   .branch-mgmt { padding: 16px; }
   .branch-mgmt__error { align-items: stretch; flex-direction: column; }
   .branch-mgmt__error .at-btn { width: 100%; }

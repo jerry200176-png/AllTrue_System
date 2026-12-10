@@ -110,6 +110,8 @@ export function slipPlainText(doc) {
 export function paymentSlipView(raw) {
   // Per slip, not per page load: a tab left open overnight must not print yesterday.
   const generatedOn = new Date().toLocaleDateString('zh-TW');
+  const wholeInvoiceTotal = raw.whole_invoice_total === true;
+  const attendanceTitle = '出席與排課紀錄';
   if (raw.invoice_id) {
     const items = (raw.items || []).map(i => ({
       description: i.description || '—',
@@ -119,12 +121,13 @@ export function paymentSlipView(raw) {
       unit_price: unitPriceLabel(i.unit_price, i.unit_price_unit),
       amount: formatAmount(i.amount),
     }));
+    const showBillingMonth = wholeInvoiceTotal && raw.billing_period && items.every(item => item.period === '—');
     return {
       tone: 'invoice',
       student_name: raw.student_name,
       campus_name: raw.campus_name,
       title: '繳費通知單',
-      amount_label: raw.status === 'partial' ? '尚欠金額' : '應繳金額',
+      amount_label: raw.status === 'partial' ? '尚欠金額' : (wholeInvoiceTotal ? '整張帳單應繳' : '應繳金額'),
       amount: raw.remaining,
       sub_amounts: raw.status === 'partial'
         ? `應繳總額 ${formatAmount(raw.total_amount)}・已繳 ${formatAmount(raw.paid_amount)}`
@@ -134,13 +137,15 @@ export function paymentSlipView(raw) {
       meta: [
         { label: '學生', value: raw.student_name || '—' },
         ...(items.length === 1 && items[0].period !== '—' ? [{ label: '服務期間', value: items[0].period }] : []),
+        ...(showBillingMonth ? [{ label: '帳單期別', value: raw.billing_period.replace('-', '/') }] : []),
         { label: '開立日期', value: formatDate(raw.issue_date) },
       ],
       items,
       pass_through: passThroughView(raw),
       note: raw.note,
       // Invoice payloads carry no schedule mode; count-mode ones list the whole course.
-      session_title: '上課日期',
+      session_title: wholeInvoiceTotal ? attendanceTitle : '上課日期',
+      session_count_unit: wholeInvoiceTotal ? '筆' : '堂',
       sessions: raw.sessions || [],
       footer_note: SLIP_FOOTER,
       generated_on: generatedOn,
@@ -153,9 +158,12 @@ export function paymentSlipView(raw) {
   const owedNow = hasCanonicalPayable && raw.payable_outstanding != null ? raw.payable_outstanding : null;
   const partlyPaid = owedNow != null && owedNow < raw.payable_amount;
   const displayedAmount = hasCanonicalPayable ? (owedNow ?? raw.payable_amount) : (raw.estimated_amount ?? 0);
+  const servicePeriod = raw.billing_period_start && raw.billing_period_end
+    ? `${formatDate(raw.billing_period_start)} – ${formatDate(raw.billing_period_end)}`
+    : '—';
   const items = [{
     description: `${raw.subject}（${modeLabel}${hasCanonicalPayable ? '' : '・估算'}）`,
-    period: raw.schedule_mode === 'date' && raw.period_sessions != null
+    period: wholeInvoiceTotal ? servicePeriod : raw.schedule_mode === 'date' && raw.period_sessions != null
       ? (raw.period_sessions === 0 && raw.sessions?.length
           ? `本期預計 ${raw.sessions.length} 堂`
           : `本期 ${raw.period_sessions} 堂`)
@@ -170,7 +178,7 @@ export function paymentSlipView(raw) {
     student_name: raw.student_name,
     campus_name: raw.campus_name,
     title: '繳費通知',
-    amount_label: partlyPaid ? '尚欠金額' : (hasCanonicalPayable ? '應繳費用' : '預估金額（尚無帳單）'),
+    amount_label: partlyPaid ? '尚欠金額' : (wholeInvoiceTotal ? '整張帳單應繳' : (hasCanonicalPayable ? '應繳費用' : '預估金額（尚無帳單）')),
     amount: displayedAmount,
     sub_amounts: partlyPaid ? `帳單總額 ${formatAmount(raw.payable_amount)}・已繳 ${formatAmount(raw.payable_amount - owedNow)}` : null,
     ref_label: raw.subject,
@@ -189,9 +197,9 @@ export function paymentSlipView(raw) {
     pass_through: passThroughView(raw),
     note: raw.note,
     // Count-mode payloads list the whole course, not one billing period.
-    session_title: raw.schedule_mode === 'date' ? '本期上課日期' : '課程明細',
+    session_title: wholeInvoiceTotal ? attendanceTitle : (raw.schedule_mode === 'date' ? '本期上課日期' : '課程明細'),
     // Course history also contains leave records that do not consume lessons.
-    session_count_unit: raw.schedule_mode === 'date' ? '堂' : '筆',
+    session_count_unit: raw.schedule_mode === 'date' && !wholeInvoiceTotal ? '堂' : '筆',
     planning_notice: paymentSlipPlanningNotice(raw),
     sessions: raw.sessions || [],
     footer_note: SLIP_FOOTER,

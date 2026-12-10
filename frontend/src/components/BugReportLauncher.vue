@@ -4,6 +4,7 @@
     <button
       type="button"
       class="fab"
+      ref="fabButton"
       :class="{ dragging: fabDragging }"
       :style="fabStyle"
       @pointerdown="onFabPointerDown"
@@ -18,151 +19,181 @@
     </button>
 
     <!-- Submit dialog -->
-    <AtDialog
-      :open="showForm"
-      title="意見與建議"
-      size="md"
-      panel-class="bug-report-dialog"
-      :close-on-backdrop="!submitting && !isDirty"
-      close-label="關閉回報視窗"
-      @close="requestCloseForm"
-    >
-      <div class="bug-report-form" @paste="onPaste">
-        <template v-if="!submitSuccess">
-        <div v-if="openOnPage.length" class="open-on-page" role="note">
-          <p>你在這頁還有 {{ openOnPage.length }} 筆回報處理中，同一件事可以直接補充：</p>
-          <ul>
-            <li v-for="r in openOnPage" :key="r.id">
-              <button type="button" class="open-on-page-link" @click="openExistingReport(r.id)">{{ r.title || `回報 #${r.id}` }} → 補充到這筆</button>
-            </li>
-          </ul>
-        </div>
+    <Dialog :open="showForm" @update:open="(open) => !open && requestCloseForm()">
+      <DialogContent
+        class="bug-report-dialog tw:max-h-[90dvh] tw:grid-rows-[auto_minmax(0,1fr)_auto] tw:gap-0 tw:overflow-hidden tw:p-0 tw:sm:max-w-xl"
+        :show-close-button="false"
+        :aria-describedby="undefined"
+        @interact-outside="onDialogInteractOutside"
+        @open-auto-focus="focusComposer"
+        @close-auto-focus="restoreComposerTrigger"
+      >
+        <DialogHeader class="tw:flex-row tw:items-center tw:justify-between tw:gap-3 tw:border-b tw:px-4 tw:py-3 tw:text-start tw:sm:px-6">
+          <DialogTitle class="tw:text-tpl-unit">意見與建議</DialogTitle>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            class="tw:size-11 tw:shrink-0"
+            aria-label="關閉回報視窗"
+            :disabled="submitting"
+            @click="requestCloseForm()"
+          >
+            <X aria-hidden="true" />
+          </Button>
+        </DialogHeader>
+        <div class="bug-report-form" @paste="onPaste">
+          <template v-if="!submitSuccess">
+            <div v-if="openOnPage.length" class="open-on-page" role="note">
+              <p>你在這頁還有 {{ openOnPage.length }} 筆回報處理中，同一件事可以直接補充：</p>
+              <ul>
+                <li v-for="r in openOnPage" :key="r.id">
+                  <button type="button" class="open-on-page-link" @click="openExistingReport(r.id)">{{ r.title || `回報 #${r.id}` }} → 補充到這筆</button>
+                </li>
+              </ul>
+            </div>
 
-        <label for="bug-report-title">一句話說明 <span class="optional">（選填，自動帶入頁面）</span></label>
-        <input id="bug-report-title" v-model="title" class="form-input" placeholder="簡述你想告訴我們的事（留空則自動填入）" maxlength="200" />
+            <label for="bug-report-title">一句話說明 <span class="optional">（選填，自動帶入頁面）</span></label>
+            <input id="bug-report-title" v-model="title" class="form-input" placeholder="簡述你想告訴我們的事" maxlength="200" />
 
-        <fieldset class="feedback-type">
-          <legend>想告訴我們什麼？</legend>
-          <div class="feedback-type-options">
-            <label
-              v-for="option in feedbackTypeOptions"
-              :key="option.value"
-              class="feedback-type-option"
-              :class="{ selected: feedbackType === option.value }"
+            <fieldset class="feedback-type">
+              <legend>想告訴我們什麼？</legend>
+              <div class="feedback-type-options">
+                <label
+                  v-for="option in feedbackTypeOptions"
+                  :key="option.value"
+                  class="feedback-type-option"
+                  :class="{ selected: feedbackType === option.value }"
+                >
+                  <input v-model="feedbackType" type="radio" name="feedback-type" :value="option.value" />
+                  <span>
+                    <strong>{{ option.label }}</strong>
+                    <small>{{ option.description }}</small>
+                  </span>
+                </label>
+              </div>
+            </fieldset>
+
+            <label for="bug-report-description">請告訴我們發生了什麼 <span class="required">*</span></label>
+            <textarea id="bug-report-description" v-model="description" class="form-textarea" :placeholder="descriptionPlaceholder" rows="4" maxlength="5000" aria-required="true" aria-describedby="bug-report-description-hint"></textarea>
+            <p id="bug-report-description-hint" class="description-hint">不用判斷是不是問題，照你看到的情況寫就可以。若只在特定資料出現，再補充時間或資料編號；請勿填寫密碼。</p>
+
+            <div class="triage-context" aria-label="協助定位問題的補充資訊">
+              <label for="bug-occurrence-at">發生時間 <span class="optional">（選填）</span></label>
+              <input id="bug-occurrence-at" v-model="occurrenceAt" class="form-input" type="datetime-local" />
+
+              <label for="bug-related-reference">相關資料 <span class="optional">（選填）</span></label>
+              <input
+                id="bug-related-reference"
+                v-model="relatedReference"
+                class="form-input"
+                maxlength="300"
+                autocomplete="off"
+                placeholder="例如：學生／課程／課堂／發票編號"
+              />
+            </div>
+
+            <label for="bug-file-input">截圖（選填，最多 {{ maxFiles }} 張，每張 ≤5MB）</label>
+            <input
+              ref="fileInputRef"
+              type="file"
+              id="bug-file-input"
+              class="file-input sr-only"
+              accept="image/jpeg,image/png,image/gif,image/webp"
+              multiple
+              @change="onFilesPicked"
+            />
+            <div
+              class="attachment-dropzone"
+              :class="{ 'is-dragging': attachmentDragging }"
+              role="button"
+              tabindex="0"
+              aria-label="新增截圖"
+              aria-controls="bug-file-input"
+              @click="openFilePicker"
+              @keydown.enter.prevent="openFilePicker"
+              @keydown.space.prevent="openFilePicker"
+              @dragenter.prevent="onDragEnter"
+              @dragover.prevent="onDragOver"
+              @dragleave.prevent="onDragLeave"
+              @drop.prevent="onDrop"
             >
-              <input v-model="feedbackType" type="radio" name="feedback-type" :value="option.value" />
-              <span>
-                <strong>{{ option.label }}</strong>
-                <small>{{ option.description }}</small>
-              </span>
-            </label>
-          </div>
-        </fieldset>
+              <span class="material-symbols-outlined" aria-hidden="true">upload_file</span>
+              <span><strong>{{ attachmentDragging ? '放開即可加入圖片' : '拖曳圖片到這裡' }}</strong></span>
+              <span class="dropzone-or">或</span>
+              <span class="dropzone-link">點此選取圖片</span>
+              <small>也可以在這個視窗直接貼上截圖（Ctrl/Cmd + V）</small>
+            </div>
+            <div v-if="attachmentError" class="attachment-error" role="alert">{{ attachmentError }}</div>
+            <div v-if="attachmentFiles.length" class="attachment-previews">
+              <div v-for="(entry, i) in attachmentFiles" :key="entry.id" class="att-row">
+                <img v-if="entry.previewUrl" :src="entry.previewUrl" :alt="entry.file.name || '已加入的圖片'" class="att-preview" />
+                <span class="att-name">{{ entry.file.name }}</span>
+                <button type="button" class="att-remove" :aria-label="`移除 ${entry.file.name || '圖片'}`" @click="removeAttachment(i)">移除</button>
+              </div>
+            </div>
+            <div class="attachment-count" aria-live="polite">已加入 {{ attachmentFiles.length }} / {{ maxFiles }} 張</div>
 
-        <label for="bug-report-description">請告訴我們發生了什麼 <span class="required">*</span></label>
-        <textarea id="bug-report-description" v-model="description" class="form-textarea" :placeholder="descriptionPlaceholder" rows="4" maxlength="5000" aria-required="true"></textarea>
-        <p class="description-hint">不用判斷是不是問題，照你看到的情況寫就可以。若只在特定資料出現，再補充時間或資料編號；請勿填寫密碼。</p>
+            <label for="bug-report-severity">影響程度</label>
+            <select id="bug-report-severity" v-model="severity" class="form-select">
+              <option value="low">不影響工作</option>
+              <option value="medium">有些不方便</option>
+              <option value="high">影響目前工作</option>
+              <option value="critical">目前無法繼續</option>
+            </select>
 
-        <div class="triage-context" aria-label="協助定位問題的補充資訊">
-          <label for="bug-occurrence-at">發生時間 <span class="optional">（選填）</span></label>
-          <input id="bug-occurrence-at" v-model="occurrenceAt" class="form-input" type="datetime-local" />
+            <div class="context-info">
+              <span class="material-symbols-outlined">info</span>
+              將自動附帶當前頁面：<strong>{{ currentPageKey || '未知' }}</strong>
+            </div>
+          </template>
 
-          <label for="bug-related-reference">相關資料 <span class="optional">（選填）</span></label>
-          <input
-            id="bug-related-reference"
-            v-model="relatedReference"
-            class="form-input"
-            maxlength="300"
-            autocomplete="off"
-            placeholder="例如：學生／課程／課堂／發票編號"
-          />
-        </div>
-
-        <label for="bug-file-input">截圖（選填，最多 {{ maxFiles }} 張，每張 ≤5MB）</label>
-        <input
-          ref="fileInputRef"
-          type="file"
-          id="bug-file-input"
-          class="file-input sr-only"
-          accept="image/jpeg,image/png,image/gif,image/webp"
-          multiple
-          @change="onFilesPicked"
-        />
-        <div
-          class="attachment-dropzone"
-          :class="{ 'is-dragging': attachmentDragging }"
-          role="button"
-          tabindex="0"
-          aria-label="新增截圖"
-          aria-controls="bug-file-input"
-          @click="openFilePicker"
-          @keydown.enter.prevent="openFilePicker"
-          @keydown.space.prevent="openFilePicker"
-          @dragenter.prevent="onDragEnter"
-          @dragover.prevent="onDragOver"
-          @dragleave.prevent="onDragLeave"
-          @drop.prevent="onDrop"
-        >
-          <span class="material-symbols-outlined" aria-hidden="true">upload_file</span>
-          <span><strong>{{ attachmentDragging ? '放開即可加入圖片' : '拖曳圖片到這裡' }}</strong></span>
-          <span class="dropzone-or">或</span>
-          <span class="dropzone-link">點此選取圖片</span>
-          <small>也可以在這個視窗直接貼上截圖（Ctrl/Cmd + V）</small>
-        </div>
-        <div v-if="attachmentError" class="attachment-error" role="alert">{{ attachmentError }}</div>
-        <div v-if="attachmentFiles.length" class="attachment-previews">
-          <div v-for="(entry, i) in attachmentFiles" :key="entry.id" class="att-row">
-            <img v-if="entry.previewUrl" :src="entry.previewUrl" :alt="entry.file.name || '已加入的圖片'" class="att-preview" />
-            <span class="att-name">{{ entry.file.name }}</span>
-            <button type="button" class="att-remove" :aria-label="`移除 ${entry.file.name || '圖片'}`" @click="removeAttachment(i)">移除</button>
+          <div v-if="submitSuccess" class="success-msg" role="status" aria-live="polite">
+            <div class="submission-success">
+              <span class="material-symbols-outlined" aria-hidden="true">check_circle</span>
+              <strong>已提交<span v-if="submittedBugId">（編號 #{{ submittedBugId }}）</span></strong>
+              <p class="success-description">你可以到「意見與建議」查看處理進度與後續回覆。</p>
+              <button ref="trackReportButton" type="button" class="btn-submit success-track-button" @click="openSubmittedReport">
+                查看回報進度
+              </button>
+            </div>
           </div>
         </div>
-        <div class="attachment-count" aria-live="polite">已加入 {{ attachmentFiles.length }} / {{ maxFiles }} 張</div>
-
-        <label for="bug-report-severity">影響程度</label>
-        <select id="bug-report-severity" v-model="severity" class="form-select">
-          <option value="low">不影響工作</option>
-          <option value="medium">有些不方便</option>
-          <option value="high">影響目前工作</option>
-          <option value="critical">目前無法繼續</option>
-        </select>
-
-        <div class="context-info">
-          <span class="material-symbols-outlined">info</span>
-          將自動附帶當前頁面：<strong>{{ currentPageKey || '未知' }}</strong>
-        </div>
-        </template>
-
-        <div v-if="submitSuccess" class="success-msg" role="status" aria-live="polite">
-          <div class="submission-success">
-            <span class="material-symbols-outlined" aria-hidden="true">check_circle</span>
-            <strong>已提交<span v-if="submittedBugId">（編號 #{{ submittedBugId }}）</span></strong>
-            <p class="success-description">你可以到「意見與建議」查看處理進度與後續回覆。</p>
-            <button type="button" class="btn-submit success-track-button" @click="openSubmittedReport">
-              查看回報進度
-            </button>
+        <DialogFooter class="tw:min-w-0 tw:flex-col tw:border-t tw:bg-background tw:px-4 tw:py-3 tw:sm:flex-col tw:sm:px-6">
+          <p v-if="submitError" class="error-msg" role="alert">{{ submitError }}</p>
+          <div class="tw:flex tw:flex-wrap tw:justify-end tw:gap-2">
+            <template v-if="submitSuccess">
+              <button type="button" class="btn-cancel" @click="closeForm">關閉</button>
+            </template>
+            <template v-else>
+              <button type="button" class="btn-cancel" :disabled="submitting" @click="requestCloseForm()">取消</button>
+              <button type="button" class="btn-submit" :disabled="!canSubmit || submitting" :aria-busy="submitting || undefined" @click="doSubmit">
+                {{ submitting ? '提交中…' : '送出意見' }}
+              </button>
+            </template>
           </div>
-        </div>
-        <div v-if="submitError" class="error-msg" role="alert">{{ submitError }}</div>
-      </div>
-      <template #actions>
-        <template v-if="submitSuccess">
-          <button type="button" class="btn-cancel" @click="closeForm">關閉</button>
-        </template>
-        <template v-else>
-          <button type="button" class="btn-cancel" :disabled="submitting" @click="requestCloseForm">取消</button>
-          <button type="button" class="btn-submit" :disabled="!canSubmit || submitting" @click="doSubmit">
-            {{ submitting ? '提交中…' : '送出意見' }}
-          </button>
-        </template>
-      </template>
-    </AtDialog>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+    <ConfirmDialog
+      v-model:open="confirmDiscard"
+      title="放棄這筆回報草稿？"
+      description="離開後，剛才填寫的內容和加入的圖片都不會保留。"
+      cancel-label="繼續編輯"
+      confirm-label="放棄草稿"
+      destructive
+      @confirm="finishClosingForm(pendingReportId)"
+      @close-auto-focus="restoreDraftTrigger"
+    />
   </div>
 </template>
 
 <script setup>
-import { ref, computed, onMounted, onBeforeUnmount } from 'vue';
-import AtDialog from './design-system/AtDialog.vue';
+import { ref, computed, nextTick, onMounted, onBeforeUnmount } from 'vue';
+import { X } from '@lucide/vue';
+import ConfirmDialog from '@/components/app-overlay/ConfirmDialog.vue';
+import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { submitBugReport, fetchOpenReportsOnPage } from '../lib/bugReportsApi';
 import {
   extractImageFiles,
@@ -180,6 +211,12 @@ const props = defineProps({
 });
 
 const showForm = ref(false);
+const fabButton = ref(null);
+const trackReportButton = ref(null);
+const confirmDiscard = ref(false);
+let pendingReportId = null;
+let composerTrigger = null;
+let draftTrigger = null;
 const title = ref('');
 const description = ref('');
 const occurrenceAt = ref('');
@@ -242,18 +279,47 @@ const effectiveBranchId = computed(() => {
 const canSubmit = computed(() => Boolean(description.value.trim() && effectiveBranchId.value));
 
 const isDirty = computed(() => Boolean(
-  title.value.trim() || description.value.trim() || occurrenceAt.value || relatedReference.value.trim() || attachmentFiles.value.length > 0
+  title.value.trim() || description.value.trim() || occurrenceAt.value || relatedReference.value.trim()
+  || attachmentFiles.value.length > 0 || feedbackType.value !== 'bug' || severity.value !== 'medium'
 ));
 
-function requestCloseForm() {
+function requestCloseForm(reportId = null) {
   if (submitting.value) return;
   if (!submitSuccess.value && isDirty.value) {
-    if (typeof window !== 'undefined' && typeof window.confirm === 'function') {
-      const ok = window.confirm('尚未送出的回報內容將會遺失，確定要關閉嗎？');
-      if (!ok) return;
-    }
+    pendingReportId = reportId;
+    draftTrigger = document.activeElement;
+    confirmDiscard.value = true;
+    return;
   }
+  finishClosingForm(reportId);
+}
+
+function finishClosingForm(reportId) {
   closeForm();
+  if (reportId != null) emit('open-bugs', reportId);
+}
+
+function onDialogInteractOutside(event) {
+  if (submitting.value || isDirty.value || confirmDiscard.value) event.preventDefault();
+}
+
+function focusComposer(event) {
+  event.preventDefault();
+  event.target.focus({ preventScroll: true });
+}
+
+function restoreComposerTrigger(event) {
+  event.preventDefault();
+  const target = composerTrigger?.isConnected ? composerTrigger : fabButton.value;
+  composerTrigger = null;
+  target?.focus({ preventScroll: true });
+}
+
+function restoreDraftTrigger(event) {
+  event.preventDefault();
+  const target = draftTrigger;
+  draftTrigger = null;
+  if (showForm.value && target?.isConnected) target.focus({ preventScroll: true });
 }
 
 const FAB_SIZE = 52;
@@ -379,7 +445,7 @@ function onFabClick(e) {
     e.stopPropagation();
     return;
   }
-  openForm();
+  openForm(e.currentTarget);
 }
 
 function onFilesPicked(e) {
@@ -398,7 +464,8 @@ function removeAttachment(index) {
   }
 }
 
-function openForm() {
+function openForm(trigger = document.activeElement) {
+  if (!showForm.value) composerTrigger = trigger === document.body ? fabButton.value : trigger;
   showForm.value = true;
   submitError.value = '';
   submitSuccess.value = false;
@@ -425,8 +492,7 @@ async function loadOpenOnPage() {
 }
 
 function openExistingReport(bugId) {
-  requestCloseForm();
-  if (!showForm.value) emit('open-bugs', bugId);
+  requestCloseForm(bugId);
 }
 
 function openFilePicker() {
@@ -468,7 +534,11 @@ function clearAttachments() {
 
 function closeForm() {
   showForm.value = false;
+  confirmDiscard.value = false;
+  pendingReportId = null;
   clearAttachments();
+  attachmentDragDepth = 0;
+  attachmentDragging.value = false;
   title.value = '';
   description.value = '';
   occurrenceAt.value = '';
@@ -609,6 +679,7 @@ async function doSubmit() {
     feedbackType.value = 'bug';
     clearAttachments();
     window.dispatchEvent(new CustomEvent('alltrue-refresh-badges'));
+    nextTick(() => trackReportButton.value?.focus({ preventScroll: true }));
   } catch (e) {
     submitError.value = '提交失敗：' + (e.message || '請稍後再試');
   } finally {
@@ -632,14 +703,25 @@ async function doSubmit() {
 .fab.dragging { cursor: grabbing; transform: none; transition: none; }
 .fab .material-symbols-outlined { font-size: 26px; }
 
-.bug-report-form { min-width: 0; }
+.bug-report-form {
+  min-width: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 12px 16px 16px;
+  font-size: var(--tpl-text-body);
+  line-height: 1.5;
+}
 
-label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 4px; margin-top: 12px; }
+label {
+  display: block; margin-bottom: 4px; margin-top: 12px;
+  font-size: var(--tpl-text-body); font-weight: 600;
+}
 .required { color: var(--danger); }
-.optional { color: var(--ds-ink-mute); font-size: 12px; font-weight: normal; }
+.optional { color: var(--ds-ink-mute); font-size: var(--tpl-text-caption); font-weight: normal; }
 .form-input, .form-select, .form-textarea {
-  width: 100%; padding: 8px 12px; border: 1px solid var(--border);
-  border-radius: 8px; font-size: 14px; font-family: inherit;
+  box-sizing: border-box; min-width: 0; width: 100%; min-height: 44px;
+  padding: 8px 12px; border: 1px solid var(--border);
+  border-radius: 8px; font: inherit;
 }
 .form-textarea { resize: vertical; }
 .open-on-page {
@@ -647,28 +729,30 @@ label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 4px; m
   padding: 8px 12px;
   border: 1px solid var(--border);
   border-radius: 8px;
-  font-size: 13px;
+  font-size: var(--tpl-text-caption);
 }
 .open-on-page p { margin: 0 0 4px; }
 .open-on-page ul { margin: 0; padding-left: 18px; }
 .open-on-page-link {
-  padding: 2px 0;
+  min-height: 44px;
+  padding: 4px 0;
   border: 0;
   background: none;
   color: var(--ds-primary-text, inherit);
   font: inherit;
   text-align: left;
+  overflow-wrap: anywhere;
   text-decoration: underline;
   cursor: pointer;
 }
 .feedback-type {
+  min-width: 0;
   margin: 16px 0 0;
   padding: 0;
   border: 0;
 }
 .feedback-type legend {
   padding: 0;
-  font-size: 13px;
   font-weight: 600;
 }
 .feedback-type-options {
@@ -706,15 +790,14 @@ label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 4px; m
   display: grid;
   gap: 3px;
 }
-.feedback-type-option strong { font-size: 13px; }
 .feedback-type-option small {
   color: var(--ds-ink-mute);
-  font-size: 11px;
+  font-size: var(--tpl-text-caption);
   font-weight: 400;
   line-height: 1.4;
 }
 .description-hint {
-  margin: 5px 0 0; color: var(--ds-ink-mute); font-size: 12px; line-height: 1.5;
+  margin: 5px 0 0; color: var(--ds-ink-mute); font-size: var(--tpl-text-caption);
 }
 .triage-context {
   margin-top: 12px; padding: 2px 12px 10px; border: 1px solid var(--border);
@@ -730,7 +813,7 @@ label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 4px; m
   display: grid; justify-items: center; gap: 4px; padding: 16px 12px; margin-top: 6px;
   border: 1px dashed var(--ds-primary); border-radius: 8px;
   background: var(--ds-canvas-soft); color: var(--ds-ink-mute);
-  font-size: 13px; cursor: pointer; text-align: center;
+  cursor: pointer; text-align: center;
 }
 .attachment-dropzone:hover,
 .attachment-dropzone:focus-visible,
@@ -740,13 +823,13 @@ label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 4px; m
 .attachment-dropzone .material-symbols-outlined { font-size: 24px; color: var(--ds-primary-text); }
 .dropzone-link { color: var(--ds-primary-text); font-weight: 600; }
 .dropzone-or { color: var(--ds-ink-mute); }
-.attachment-dropzone small { color: var(--ds-ink-mute); font-size: 12px; }
-.attachment-error { margin-top: 6px; color: var(--danger); font-size: 13px; }
+.attachment-dropzone small { color: var(--ds-ink-mute); font-size: var(--tpl-text-caption); }
+.attachment-error { margin-top: 6px; color: var(--danger); overflow-wrap: anywhere; }
 .attachment-count {
-  margin-top: 6px; color: var(--ds-ink-mute); font-size: 12px;
+  margin-top: 6px; color: var(--ds-ink-mute); font-size: var(--tpl-text-caption);
   text-align: right; font-variant-numeric: tabular-nums;
 }
-.attachment-previews { margin-top: 6px; font-size: 13px; }
+.attachment-previews { margin-top: 6px; font-size: var(--tpl-text-caption); }
 .att-row {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
   padding: 4px 0; border-bottom: 1px solid var(--border);
@@ -755,32 +838,41 @@ label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 4px; m
   width: 36px; height: 36px; object-fit: cover; flex-shrink: 0;
   border-radius: 6px; border: 1px solid var(--border);
 }
-.att-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-light); }
+.att-name { min-width: 0; overflow-wrap: anywhere; color: var(--text-light); }
 .att-remove {
-  flex-shrink: 0; padding: 2px 8px; font-size: 12px; border: 1px solid var(--border);
+  flex-shrink: 0; min-width: 44px; min-height: 44px; padding: 4px 12px;
+  font-size: var(--tpl-text-caption); border: 1px solid var(--border);
   border-radius: 6px; background: var(--card-bg); cursor: pointer;
 }
 
 .context-info {
   display: flex; align-items: center; gap: 6px; margin-top: 14px;
   padding: 8px 12px; background: var(--ds-canvas-soft); border-radius: 8px;
-  font-size: 13px; color: var(--text-light);
+  font-size: var(--tpl-text-caption); color: var(--text-light);
 }
 .context-info .material-symbols-outlined { font-size: 18px; }
+.context-info strong { min-width: 0; overflow-wrap: anywhere; }
 
+.btn-cancel, .btn-submit {
+  min-height: 44px;
+  padding: 8px 16px;
+  border-radius: 8px;
+  font-size: var(--tpl-text-body);
+  cursor: pointer;
+}
 .btn-cancel {
-  padding: 8px 20px; border: 1px solid var(--border); border-radius: 8px;
-  background: var(--card-bg); font-size: 14px; cursor: pointer;
+  border: 1px solid var(--border);
+  background: var(--card-bg);
 }
 .btn-submit {
-  padding: 8px 20px; border: none; border-radius: 8px;
-  background: var(--primary); color: var(--ds-canvas); font-size: 14px; cursor: pointer;
+  border: none;
+  background: var(--ui-primary); color: var(--ui-primary-foreground);
 }
-.btn-submit:disabled { opacity: 0.4; cursor: not-allowed; }
+.btn-cancel:disabled, .btn-submit:disabled { opacity: 0.4; cursor: not-allowed; }
 
 .success-msg {
   margin-top: 12px;
-  color: var(--success); font-size: 14px; font-weight: 600;
+  color: var(--success); font-weight: 600;
 }
 .submission-success {
   display: flex; flex-direction: column; align-items: flex-start; gap: 8px;
@@ -788,13 +880,27 @@ label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 4px; m
   border-radius: 10px; background: var(--ds-success-wash, var(--card-bg));
 }
 .submission-success .material-symbols-outlined { font-size: 20px; }
-.success-description { margin: 0; color: var(--text-light); font-size: 13px; line-height: 1.5; }
+.success-description { margin: 0; color: var(--text-light); }
 .success-track-button { margin-top: 2px; }
-.error-msg { margin-top: 12px; color: var(--danger); font-size: 13px; }
+.error-msg {
+  max-height: 20dvh; overflow-y: auto; overflow-wrap: anywhere;
+  color: var(--danger); font-size: var(--tpl-text-caption);
+}
+
+@media (min-width: 640px) {
+  .bug-report-form { padding-inline: 24px; }
+}
 
 @media (max-width: 768px) {
   .fab { width: 48px; height: 48px; }
   .feedback-type-options { grid-template-columns: 1fr; }
   .feedback-type-option { min-height: 0; }
+}
+
+@media (max-width: 640px) {
+  .form-input, .form-select, .form-textarea {
+    /* Preserve the global iOS zoom floor while honoring the selected font size. */
+    font-size: max(16px, var(--tpl-text-body)) !important;
+  }
 }
 </style>

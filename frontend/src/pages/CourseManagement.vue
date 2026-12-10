@@ -58,7 +58,7 @@
       <div class="course-filter-primary">
         <div class="filter-field">
           <label class="tw:text-tpl-caption" for="course-filter-student">搜尋學生</label>
-          <input class="tw:rounded-2xl tw:text-tpl-body" id="course-filter-student" v-model="filters.name" type="search" autocomplete="off" placeholder="學生姓名或課程編號…" @input="debouncedLoad" />
+          <input class="tw:rounded-2xl tw:text-tpl-body" id="course-filter-student" v-model="filters.name" type="search" autocomplete="off" placeholder="學生姓名或課程編號…" @input="onStudentSearch" />
         </div>
         <div class="filter-field">
           <label class="tw:text-tpl-caption" for="course-filter-status">課程狀態</label>
@@ -212,7 +212,7 @@
               <StatusBadge v-if="groupHasPausedCourse(group)" tone="warning" class="student-group-paused-badge">含暫停課程</StatusBadge>
             </template>
             <template #meta>
-              <span class="tw:whitespace-nowrap">{{ activeCourses(group).length }} 筆進行中</span>
+              <span class="tw:whitespace-nowrap">{{ activeCourses(group).filter(isActiveCourse).length }} 筆進行中</span>
               <span v-if="historyCourses(group).length" class="student-group-history-count tw:whitespace-nowrap"><span aria-hidden="true">・</span>{{ historyCourses(group).length }} 筆歷史</span>
             </template>
             <template #actions>
@@ -303,21 +303,23 @@
                   <div :class="['course-row', courseRowClass(c), contractGrid.row]" :data-contract-id="c.id">
                     <div :class="['td-subject', contractGrid.subject]" data-col="subject">
                       <span class="contract-field-label tw:sr-only">科目・老師</span>
-                      <div v-if="isClosedReason(effectiveClosedReason(c))" class="settled-course-callout tw:mb-2 tw:flex tw:flex-wrap tw:items-baseline tw:gap-x-2 tw:gap-y-0.5 tw:rounded-2xl tw:bg-[var(--ds-success-wash)] tw:px-3 tw:py-2 tw:text-tpl-caption tw:text-[var(--ds-success-text)]" role="status">
+                      <CoursePaymentReviewNotice v-if="isClosedReason(effectiveClosedReason(c)) && closedPaymentState(c) === 'review'" :course="c" @review="openClosedCoursePaymentReview" />
+                      <div v-else-if="isClosedReason(effectiveClosedReason(c))" class="settled-course-callout tw:mb-2 tw:flex tw:flex-wrap tw:items-baseline tw:gap-x-2 tw:gap-y-0.5 tw:rounded-2xl tw:bg-[var(--ds-success-wash)] tw:px-3 tw:py-2 tw:text-tpl-caption tw:text-[var(--ds-success-text)]" role="status">
                         <span class="settled-course-callout__icon" aria-hidden="true">✅</span>
                         <span class="settled-course-callout__main tw:font-semibold">{{ effectiveClosedReason(c) === 'contract_amended' ? '合約已提前結束' : '已結案' }}</span>
-                        <span class="settled-course-callout__sub tw:min-w-0 tw:text-pretty">{{ effectiveClosedReason(c) === 'converted_trial' ? '已轉正式，試聽紀錄保留' : (closedPaymentState(c) === 'unknown' ? PAYMENT_STATUS_LOADING_LABEL : closedPaymentState(c) === 'pending' ? `尚未完成繳費，請到帳務中心「${TUITION_STATUS_CONFIG.pending_reconciliation.label}」確認` : closedPaymentState(c) === 'review' ? (reviewReasonText(c) ? `需核對：${reviewReasonText(c)}` : '帳單月份或金額需核對，請到帳務中心確認') : (effectiveClosedReason(c) === 'waived' ? `欠款：${WAIVED_LABEL}` : effectiveClosedReason(c) === 'settled' ? '手動結案，無需續報' : (effectiveClosedReason(c) === 'contract_amended' ? '堂數已調整結束' : '堂數已用完'))) }}</span>
+                        <span class="settled-course-callout__sub tw:min-w-0 tw:text-pretty">{{ effectiveClosedReason(c) === 'converted_trial' ? '已轉正式，試聽紀錄保留' : (closedPaymentState(c) === 'unknown' ? PAYMENT_STATUS_LOADING_LABEL : closedPaymentState(c) === 'pending' ? '尚未完成繳費' : (effectiveClosedReason(c) === 'waived' ? `欠款：${WAIVED_LABEL}` : effectiveClosedReason(c) === 'settled' ? '手動結案，無需續報' : (effectiveClosedReason(c) === 'contract_amended' ? '堂數已調整結束' : '堂數已用完'))) }}</span>
+                        <button v-if="canWaiveClosed(c)" :class="rowAction.secondary" type="button" :data-testid="`course-waive-${c.id}`" @click.stop="openWaive(c, group)">改成「{{ WAIVED_LABEL }}」</button>
                       </div>
                       <div class="subject-line tw:flex tw:flex-wrap tw:items-center tw:gap-x-2 tw:gap-y-1.5">
                         <span :class="['subject-name', factRow.value, 'tw:text-tpl-body', { 'tw:text-tpl-secondary': c.status === 'inactive' }]">{{ getSubjectLabel(c.subject) }}</span><span class="subject-teacher tw:text-tpl-body tw:font-normal tw:whitespace-nowrap tw:text-tpl-secondary">{{ c.teacher_name || '待指派' }}</span>
                         <StatusBadge v-if="classificationUnknown(c)" tone="warning" :title="UNKNOWN_CLASSIFICATION_HINT">分類資料不足</StatusBadge>
                         <StatusBadge v-if="isPackageMember(c)" tone="neutral" :title="c.PackageName || '多科方案'">方案</StatusBadge>
-                        <StatusBadge v-else-if="isClosedReason(effectiveClosedReason(c))" tone="success">{{ effectiveClosedReason(c) === 'waived' ? WAIVED_LABEL : closedPaymentState(c) === 'unknown' ? PAYMENT_STATUS_LOADING_LABEL : closedPaymentState(c) === 'pending' ? ENDED_PENDING_LABEL : closedPaymentState(c) === 'review' ? ENDED_REVIEW_LABEL : '已結案' }}</StatusBadge>
+                        <StatusBadge v-else-if="isClosedReason(effectiveClosedReason(c)) && closedPaymentState(c) !== 'review'" tone="success">{{ effectiveClosedReason(c) === 'waived' ? WAIVED_LABEL : closedPaymentState(c) === 'unknown' ? PAYMENT_STATUS_LOADING_LABEL : closedPaymentState(c) === 'pending' ? ENDED_PENDING_LABEL : '已結案' }}</StatusBadge>
                         <button
                           v-if="c.usage_balance_status === 'review_required'"
                           type="button"
                           :class="[rowAction.dangerWrap, 'tag-usage-review tag-usage-review--action']"
-                          :title="`${usageBalanceWarningTitle(c)} 點擊查看對帳明細。`"
+                          :title="usageBalanceWarningTitle(c)"
                           aria-label="堂數待對帳"
                           @click.stop="openLedgerForCourse(c)"
                         >⚠ 堂數待對帳 <span class="tag-usage-review__action tw:ml-1 tw:underline tw:underline-offset-2">查看對帳明細</span></button>
@@ -358,6 +360,14 @@
                           <span v-if="upcomingSessionPreview(c, { todayYmd, limit: 1 }).total === 0" class="tw:text-tpl-secondary">{{ formatDayTimeSlotLines(c).length ? '暫無下一堂' : '未排定' }}</span>
                         </template>
                       </div>
+                      <button
+                        v-if="courseManagerEnabled"
+                        type="button"
+                        :class="[rowAction.secondaryWrap, 'tw:mt-2']"
+                        :aria-label="`查看上課日期：${[c.student_name, getSubjectLabel(c.subject), contractStartDate(c)].filter(Boolean).join('，')}`"
+                        aria-haspopup="dialog"
+                        @click.stop="openCourseManager(c, 'sessions')"
+                      >查看上課日期</button>
                     </div>
                     <div data-col="remaining" :class="['cell-remaining', contractGrid.fact, { 'low': isSessionMode(c) && isLowRemaining(Number(displayRemainingSessions(c) ?? 0)) }]">
                       <span class="contract-field-label tw:mb-1 tw:block tw:text-tpl-caption tw:font-medium tw:text-tpl-secondary tw:lg:sr-only">堂數</span>
@@ -598,18 +608,20 @@
                     <StatusBadge v-if="effectiveClosedReason(hc) === 'converted_trial'" tone="success">已轉正式</StatusBadge>
                     <StatusBadge v-else-if="effectiveClosedReason(hc) === 'waived'" tone="success">歷史 · {{ WAIVED_LABEL }}</StatusBadge>
                     <StatusBadge v-else-if="closedPaymentState(hc) === 'pending'" tone="danger">{{ ENDED_PENDING_LABEL }}</StatusBadge>
-                    <StatusBadge v-else-if="closedPaymentState(hc) === 'review'" tone="warning" :title="reviewReasonText(hc) || undefined">{{ ENDED_REVIEW_LABEL }}</StatusBadge>
                     <StatusBadge v-else-if="closedPaymentState(hc) === 'unknown'" tone="neutral">{{ PAYMENT_STATUS_LOADING_LABEL }}</StatusBadge>
-                    <StatusBadge v-else-if="closedPaymentState(hc) === 'settled' || effectiveClosedReason(hc) === 'settled' || effectiveClosedReason(hc) === 'contract_amended'" tone="success">已結算</StatusBadge>
-                    <StatusBadge v-else tone="neutral">已完課</StatusBadge>
+                    <template v-else-if="closedPaymentState(hc) !== 'review'">
+                      <StatusBadge v-if="closedPaymentState(hc) === 'settled' || effectiveClosedReason(hc) === 'settled' || effectiveClosedReason(hc) === 'contract_amended'" tone="success">已結算</StatusBadge>
+                      <StatusBadge v-else tone="neutral">已完課</StatusBadge>
+                    </template>
                     <button
                       v-if="hc.usage_balance_status === 'review_required'"
                       type="button"
                       :class="[rowAction.dangerWrap, 'tag-usage-review tag-usage-review--action']"
-                      :title="`${usageBalanceWarningTitle(hc)} 點擊查看對帳明細。`"
+                      :title="usageBalanceWarningTitle(hc)"
                       @click.stop="openLedgerForCourse(hc)"
                     >⚠ 堂數待對帳 <span class="tag-usage-review__action tw:ml-1 tw:underline tw:underline-offset-2">查看對帳明細</span></button>
                   </div>
+                  <CoursePaymentReviewNotice v-if="closedPaymentState(hc) === 'review'" :course="hc" @review="openClosedCoursePaymentReview" />
                   <dl :class="['history-course-card__details', HISTORY_FACT_GRID]">
                     <div><dt :class="factRow.label">開課</dt><dd :class="[factRow.value, 'tw:m-0 tw:tabular-nums']">{{ contractStartDate(hc) || '未填' }}</dd></div>
                     <div><dt :class="factRow.label">老師</dt><dd :class="[factRow.value, 'tw:m-0']">{{ hc.teacher_name || '—' }}</dd></div>
@@ -646,6 +658,8 @@
                         <button class="action-dropdown-item" role="menuitem" @click="duplicateCourseForTeacher(hc); closeActionMenu()"><span class="material-symbols-outlined action-icon" aria-hidden="true">content_copy</span> {{ DUAL_TEACHER_COPY_LABEL }}</button>
                         <p class="action-section-label">狀態管理</p>
                         <button v-if="hc.status === 'inactive' && hc.closed_reason !== 'waived'" class="action-dropdown-item action-dropdown-resume" role="menuitem" @click="requestCoursePause(hc); closeActionMenu()"><span class="material-symbols-outlined action-icon" aria-hidden="true">play_circle</span> 恢復課程</button>
+                        <button v-if="canWaiveClosed(hc)" class="action-dropdown-item" role="menuitem" :data-testid="`course-waive-${hc.id}`" @click="openWaive(hc, group); closeActionMenu()"><span class="material-symbols-outlined action-icon" aria-hidden="true">money_off</span> 改成「{{ WAIVED_LABEL }}」</button>
+                        <button v-if="effectiveClosedReason(hc) === 'contract_amended'" class="action-dropdown-item" role="menuitem" @click="runRowAction(hc, 'contract-revert'); closeActionMenu()"><span class="material-symbols-outlined action-icon" aria-hidden="true">undo</span> 撤銷調整</button>
                         <hr class="action-dropdown-divider" />
                         <p class="action-section-label action-section-label--danger">危險操作</p>
                         <button v-if="effectiveClosedReason(hc) !== 'waived'" class="action-dropdown-item action-dropdown-danger" role="menuitem" @click="confirmDeleteTarget = hc; closeActionMenu()"><span class="material-symbols-outlined action-icon" aria-hidden="true">delete</span> 刪除課程</button>
@@ -728,9 +742,11 @@
                 <tr v-for="row in (studentBillingState[group.key]?.rows || [])" :key="row.course.id"             :class="['tw:hover:bg-muted/60', dataTable.stackRow]">
                   <td :class="[dataTable.cell, dataTable.stackCell, 'tw:min-w-[8em] tw:pl-5']">
                     <span class="tw:block tw:font-semibold">{{ getSubjectLabel(row.course.subject) }}</span>
-                    <span v-if="currentInvoiceForBillingRow(row)" data-testid="billing-amount" :class="dataTable.amount">應繳 ${{ formatMoney(currentInvoiceForBillingRow(row).total_amount ?? 0) }}</span>
+                    <span v-if="row.sharedMonthlyBill" data-testid="billing-amount" :class="dataTable.amountEstimate">{{ row.sharedMonthlyBill.isEstimate ? '已併入共用預估學費' : '已併入共用帳單' }}</span>
+                    <span v-else-if="isEstimateBillingRow(row)" data-testid="billing-amount" :class="dataTable.amountEstimate">預估學費<template v-if="currentInvoiceForBillingRow(row)"> ${{ formatMoney(currentInvoiceForBillingRow(row).total_amount ?? 0) }}</template></span>
+                    <span v-else-if="currentInvoiceForBillingRow(row)" data-testid="billing-amount" :class="dataTable.amount">應繳 ${{ formatMoney(currentInvoiceForBillingRow(row).total_amount ?? 0) }}</span>
                     <span v-else data-testid="billing-amount" :class="dataTable.amountPending">應繳：待開單</span>
-                    <span v-if="!currentInvoiceForBillingRow(row) && (row.course.Charge ?? row.course.charge) != null" data-testid="billing-amount" :class="dataTable.amountEstimate">估算 ${{ formatMoney(row.course.Charge ?? row.course.charge) }}</span>
+                    <span v-if="!row.sharedMonthlyBill && !currentInvoiceForBillingRow(row) && (row.course.Charge ?? row.course.charge) != null" data-testid="billing-amount" :class="dataTable.amountEstimate">估算 ${{ formatMoney(row.course.Charge ?? row.course.charge) }}</span>
                   </td>
                   <td :class="[dataTable.cell, dataTable.stackCell, dataTable.stackWide]" data-testid="billing-contract-period">
                     <span :class="dataTable.stackLabel">合約／期間</span>
@@ -738,7 +754,10 @@
                     <div data-testid="billing-contract-period-range" :class="[dataTable.sub, 'tw:tabular-nums']"><template v-for="(part, pi) in billingPeriodParts(row.course)" :key="pi"><template v-if="pi"> ~ </template><span :class="dataTable.fact">{{ part }}</span></template></div>
                   </td>
                   <td :class="[dataTable.cell, dataTable.stackCell, dataTable.stackBeside]">
+                    <StatusBadge v-if="isEstimateBillingRow(row)" tone="neutral">預估學費</StatusBadge>
+                    <StatusBadge v-else-if="row.sharedMonthlyBill" tone="neutral">依共用帳單</StatusBadge>
                     <StatusBadge
+                      v-else
                       :tone="paymentStatusTone(row.course)"
                       :class="['payment-status-badge', { 'payment-status-badge--short': paymentStatusChipText(row.course) !== paymentStatusButtonLabel(row.course) }, 'tw:max-w-full tw:cursor-default', paymentStatusChipText(row.course).length <= PAYMENT_CHIP_NOWRAP_MAX ? 'tw:whitespace-nowrap' : 'tw:whitespace-normal tw:text-left']"
                       role="status"
@@ -763,7 +782,7 @@
                   <td :class="[dataTable.cell, dataTable.stackCell, dataTable.stackWide, 'tw:pr-5']">
                     <div class="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
                       <button
-                        v-if="isPaymentNoticeAvailable(row.course) && !billingPackageLead(row, group)"
+                        v-if="showsBillingRowPaymentNotice(row, group)"
                         :class="[rowAction.secondary, 'btn-payment-slip', 'tw:max-lg:hidden']"
                         data-testid="billing-payment-slip-action"
                         type="button"
@@ -771,8 +790,10 @@
                         @click="openPaymentSlip(row.course)"
                       >繳費單</button>
                       <button :class="[rowAction.secondary, 'btn-invoices', 'tw:max-lg:hidden']" type="button" title="在這裡打開學生帳務" @click="openTuitionLedger(row.course)">在這裡看帳務</button>
-                      <span v-if="billingPackageLead(row, group)" :class="[dataTable.sub, 'tw:max-w-[22rem] tw:max-lg:order-last tw:max-lg:max-w-none tw:max-lg:basis-full']" data-testid="billing-package-follower">共用方案是一筆款項，請在「{{ getSubjectLabel(billingPackageLead(row, group).subject) }}」那列處理繳費單與繳費回報</span>
-                      <button v-else-if="showsBillingRowNextAction(row.course)" :class="[rowAction.primary, 'tw:max-lg:hidden']" type="button" @click="onPaymentNextAction(row.course)">{{ paymentNextActionLabel(row.course) }}</button>
+                      <span v-if="billingLeadCourse(row, group)" :class="[dataTable.sub, 'tw:max-w-[22rem] tw:max-lg:order-last tw:max-lg:max-w-none tw:max-lg:basis-full']" data-testid="billing-package-follower">
+                        <template v-if="!row.sharedMonthlyBill">共用方案是一筆款項，</template>請在「{{ getSubjectLabel(billingLeadCourse(row, group).subject) }}」那列<template v-if="row.sharedMonthlyBill?.isEstimate">的帳務查看預估學費</template><template v-else>處理繳費單與繳費回報</template>
+                      </span>
+                      <button v-else-if="billingPrimaryIsNext(row, group)" :class="[rowAction.primary, 'tw:max-lg:hidden']" type="button" @click="onPaymentNextAction(row.course)">{{ paymentNextActionLabel(row.course) }}</button>
                       <!-- Under 1024px (PAGE_TEMPLATE §5 rule 9): one primary action, the rest in the 更多 menu. Same breakpoint as the stacked row (CSS only). -->
                       <button
                         v-if="billingPrimaryIsNext(row, group)"
@@ -814,7 +835,7 @@
         </div>
       </SectionCard>
       <div v-if="pagination.lastPage > 1" class="pagination-bar tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-x-4 tw:gap-y-2 tw:px-1 tw:pt-4 tw:text-tpl-caption tw:text-tpl-secondary">
-        <span class="pagination-info tw:tabular-nums tw:text-pretty">第 {{ (pagination.page - 1) * pagination.perPage + 1 }}–{{ Math.min(pagination.page * pagination.perPage, pagination.total) }} 筆，共 {{ pagination.total }} 筆</span>
+        <span class="pagination-info tw:tabular-nums tw:text-pretty">第 {{ (pagination.page - 1) * pagination.perPage + 1 }}–{{ Math.min(pagination.page * pagination.perPage, pagination.total) }} {{ pagination.byStudent ? '位學生' : '筆課程' }}，共 {{ pagination.total }} {{ pagination.byStudent ? '位學生' : '筆課程' }}</span>
         <div class="pagination-controls tw:flex tw:items-center tw:gap-2">
           <button :class="[rowAction.secondary, 'pagination-btn tw:disabled:cursor-default tw:disabled:opacity-40']" :disabled="pagination.page <= 1" @click="goToPage(pagination.page - 1)">‹ 上一頁</button>
           <span class="pagination-current tw:min-w-14 tw:text-center tw:font-semibold tw:tabular-nums tw:whitespace-nowrap tw:text-foreground">{{ pagination.page }} / {{ pagination.lastPage }}</span>
@@ -822,7 +843,7 @@
         </div>
       </div>
       <div v-else-if="pagination.total > 0" class="pagination-bar tw:px-1 tw:pt-4 tw:text-tpl-caption tw:text-tpl-secondary">
-        <span class="pagination-info tw:tabular-nums">共 {{ pagination.total }} 筆課程</span>
+        <span class="pagination-info tw:tabular-nums">共 {{ pagination.total }} {{ pagination.byStudent ? '位學生' : '筆課程' }}</span>
       </div>
     </div>
 
@@ -831,6 +852,8 @@
       :title="schedulerMode === 'create' ? '新增排課（統一排課介面）' : '新增課程（統一排課介面）'"
       :submit-label="schedulerMode === 'create' ? '建立課程並寫入堂次' : '建立課程'"
       :branch-id="props.branchId"
+      :branch-name="currentBranchName"
+      :partner-campuses="partnerCampuses"
       :students="schedulerStudents"
       :teachers="schedulerTeachers"
       :rooms="rooms"
@@ -844,8 +867,12 @@
     />
 
     <CourseManager
+      :inert="courseEditSaving" :aria-busy="courseEditSaving"
       v-if="courseManagerOpen && courseManagerCourse"
+      v-show="!ledgerOpen"
       :course="courseManagerCourse" :tab="courseManagerTab" :focus-fallback="focusCourseListAfterDrawerClose"
+      :session-focus-id="courseManagerSessionFocusId"
+      :session-focus-loading="sessionFocusLoad !== null"
       :student-name="courseManagerCourse.student_name || ''"
       :subject-label="getSubjectLabel(courseManagerCourse.subject)"
       :class-type-label="classTypeLabel(courseManagerCourse.class_type)"
@@ -875,7 +902,7 @@
       :format-session-chip-date="formatSessionChipDate" :get-session-state-class="getSessionStateClass"
       :get-session-state-label="getSessionStateLabel" :get-session-number="getSessionNumber" :get-session-number-map="getSessionNumberMap"
       :session-row-key="sessionRowKey" :is-user-note="isUserNote" :format-makeup-date="formatMakeupDate"
-      @close="closeCourseManager" @update:tab="onCourseManagerTab" @action="onCourseManagerAction"
+      @close="requestCloseCourseManager" @update:tab="onCourseManagerTab" @action="onCourseManagerAction"
       @open-session="onCourseManagerOpenSession" @move-lesson="onCourseManagerMoveLesson" @restore-cancelled="openRestoreCancelled"
       :can-restore-cancelled="canRestoreCancelled"
       @create-day="(payload) => openCourseSessionCalendarCreate(courseManagerCourse, payload)"
@@ -892,11 +919,12 @@
             <button v-if="canOpenEditabilityAction(reason.next_step)" type="button" class="ghost small editability-action-row__button" @click="openEditabilityAction(reason.next_step)">{{ editabilityActionLabel(reason.next_step) }} <span aria-hidden="true">→</span></button>
           </div>
         </section>
-        <CourseEditForm ref="editFormRef" v-model="editForm" :branch-id="props.branchId" :teachers="editTeacherOptions" :rooms="rooms" :subjects="subjectOptions" :day-options="DAY_OPTIONS" :time-options="TIME_OPTIONS_30" :settlement-day-options="settlementDayOptions" :show-remaining="true" :schedule-only="editScheduleOnly" :package-info="editPackageInfo" :context-title="editContextTitle" :editability="editability" :payment-state-unavailable="editabilityLoading || !!editabilityError" :slot-conflicts="editSaveError?.conflicts || []" @open-billing="openEditabilityAction('void_payment')" />
+        <CourseEditForm ref="editFormRef" v-model="editForm" :branch-id="props.branchId" :teachers="editTeacherOptions" :rooms="editRoomOptions" :teaching-campus-options="editTeachingCampusOptions" :teaching-campus-loading="partnerEditLoading" :subjects="subjectOptions" :day-options="DAY_OPTIONS" :time-options="TIME_OPTIONS_30" :settlement-day-options="settlementDayOptions" :show-remaining="true" :schedule-only="editScheduleOnly" :package-info="editPackageInfo" :context-title="editContextTitle" :editability="editability" :payment-state-unavailable="editabilityLoading || !!editabilityError" :slot-conflicts="editSaveError?.conflicts || []" @open-billing="openEditabilityAction('void_payment')" />
+        <CourseEditStatus :course="editingCourseRaw" :dirty="editFormDirty" />
         <div class="cm-settings-footer">
           <div class="cm-settings-footer__primary form-actions">
             <button type="button" class="ghost" data-testid="course-manager-settings-back" @click="leaveCourseManagerSettings">返回總覽</button>
-            <button type="button" class="primary" :disabled="editFormRef?.hasErrors || editabilityLoading" @click="submitEdit">儲存課程設定</button>
+            <button type="button" class="primary" :disabled="courseEditSaving || partnerEditLoading || editFormRef?.hasErrors || editabilityLoading" @click="submitEdit">{{ courseEditSaving ? '儲存中…' : '儲存課程設定' }}</button>
           </div>
           <p v-if="editFormRef?.hasErrors" class="form-hint" role="status">請先修正表單標示的必填欄位，再儲存課程設定。</p>
           <details class="cm-settings-more">
@@ -918,8 +946,10 @@
         :show-close-button="false"
         :class="cn(sheetDialog.content, 'tw:sm:max-w-2xl')"
         data-testid="course-edit-dialog"
+        :inert="courseEditSaving" :aria-busy="courseEditSaving"
         @interact-outside="(e) => e.preventDefault()"
         @escape-key-down="ignoreComposingEscape"
+        @close-auto-focus="returnFocusAfterCourseEdit"
       >
         <DialogHeader :class="sheetDialog.header">
           <DialogTitle class="tw:text-tpl-list tw:font-bold tw:text-balance">{{ editScheduleOnly ? '更改之後固定時段' : '編輯課程' }}</DialogTitle>
@@ -963,7 +993,9 @@
               v-model="editForm"
               :branch-id="props.branchId"
               :teachers="editTeacherOptions"
-              :rooms="rooms"
+              :rooms="editRoomOptions"
+              :teaching-campus-options="editTeachingCampusOptions"
+              :teaching-campus-loading="partnerEditLoading"
               :subjects="subjectOptions"
               :day-options="DAY_OPTIONS"
               :time-options="TIME_OPTIONS_30"
@@ -987,9 +1019,10 @@
         </div>
         <div :class="sheetDialog.footer">
           <p v-if="editFormRef?.hasErrors" class="tw:mb-2 tw:text-tpl-caption tw:text-tpl-secondary" role="status">請先修正表單標示的必填欄位，再儲存課程設定。</p>
+          <CourseEditStatus :course="editingCourseRaw" :dirty="editFormDirty" />
           <DialogFooter class="tw:max-sm:flex-row">
             <Button type="button" variant="secondary" :class="cn(control.page, 'tw:max-sm:flex-1')" @click="requestCloseEditDialog">取消</Button>
-            <Button type="button" :class="cn(control.page, 'tw:max-sm:flex-1')" :disabled="editFormRef?.hasErrors || editabilityLoading" @click="submitEdit">儲存</Button>
+            <Button type="button" :class="cn(control.page, 'tw:max-sm:flex-1')" :disabled="courseEditSaving || partnerEditLoading || editFormRef?.hasErrors || editabilityLoading" @click="submitEdit">{{ courseEditSaving ? '儲存中…' : '儲存' }}</Button>
           </DialogFooter>
         </div>
       </DialogContent>
@@ -1050,7 +1083,7 @@
         @interact-outside="(e) => e.preventDefault()"
         @escape-key-down="ignoreComposingEscape"
         @open-auto-focus="focusFirstDialogField"
-        @close-auto-focus="(e) => returnFocusToCourseRow(e, billingCorrectionCourse)"
+        @close-auto-focus="focusAfterBillingCorrection"
       >
         <DialogHeader :class="sheetDialog.header">
           <DialogTitle class="tw:text-tpl-list tw:font-bold tw:text-balance">更正未收款堂數</DialogTitle>
@@ -1116,6 +1149,7 @@
       :placement="purchaseAsSheet ? 'right' : 'center'"
       :form="purchaseForm"
       :submitting="purchaseSubmitting"
+      :error-message="purchaseError"
       :is-package-mode="isPackageMember(purchaseCourse)"
       :is-trial-mode="purchaseCourse?.class_type === 'trial'"
       :current-total="getPackageTotalSessions(purchaseCourse)"
@@ -1183,11 +1217,14 @@
     />
 
     <QuickAddSessionModal
+      ref="quickAddSessionModal"
       :show="showQuickAddSessionModal"
       :form="quickAddSessionForm"
       :time-options="TIME_OPTIONS_30"
       :conflict="quickAddConflict"
+      :billing-notice="quickAddBillingNotice"
       :checking="quickAddChecking"
+      @close-auto-focus="returnFocusAfterQuickAdd"
       @close="closeQuickAddSessionModal"
       @submit="submitQuickAddSession"
       @check="runQuickAddCheck"
@@ -1350,7 +1387,7 @@
 
     <!-- 預排日期／暫停中 chip question (shared Dialog; issue 4989 slice 7b). Esc and an outside click close it, like the old overlay. -->
     <Dialog :open="!!chipActionDialog" @update:open="(v) => { if (!v) closeChipActionDialog(); }">
-      <DialogContent :show-close-button="false" class="tw:sm:max-w-sm" data-testid="chip-action-dialog" @close-auto-focus="(e) => focusOpenLegacyForm(e, showQuickAddSessionModal)">
+      <DialogContent :show-close-button="false" class="tw:sm:max-w-sm" data-testid="chip-action-dialog" @close-auto-focus="focusQuickAddOnHandoff">
         <DialogHeader class="tw:text-left">
           <DialogTitle class="tw:text-tpl-list tw:font-bold tw:text-balance">{{ chipActionDialog?.title }}</DialogTitle>
           <DialogDescription class="tw:text-tpl-body tw:text-tpl-secondary tw:text-pretty">{{ chipActionDialog?.message }}</DialogDescription>
@@ -1392,16 +1429,17 @@
       :initial-action="ledgerInitialAction"
       :sheet-entry="ledgerSheetEntry"
       :branch-id="props.branchId"
-      @close="ledgerOpen = false"
+      @close="closeCourseLedger"
       @changed="reloadCoursesQuietly"
     />
 
+    <WaiveCourseDialog :course="waiveTarget" @close="waiveTarget = null" @waived="onCourseWaived" />
     <RestoreCancelledSessionDialog :unit="restoreCancelledUnit" @close="restoreCancelledUnit = null" @restored="onCancelledRestored" />
 
     <Dialog :open="!!pauseConfirmTarget" @update:open="(v) => { if (!v && !pauseConfirmSubmitting) pauseConfirmTarget = null; }">
       <DialogContent :show-close-button="false" class="tw:sm:max-w-sm" data-testid="pause-confirm-dialog" @escape-key-down="ignoreComposingEscape" @interact-outside="(e) => pauseConfirmSubmitting && e.preventDefault()" @open-auto-focus="(e) => { e.preventDefault(); pauseCancelBtn?.$el?.focus(); }">
         <DialogHeader class="tw:text-left">
-          <DialogTitle id="pause-confirm-title" class="tw:text-tpl-list tw:font-bold tw:text-balance">{{ pauseConfirmIsResume ? '恢復課程？' : '暫停課程？' }}</DialogTitle>
+          <DialogTitle class="tw:text-tpl-list tw:font-bold tw:text-balance">{{ pauseConfirmIsResume ? '恢復課程？' : '暫停課程？' }}</DialogTitle>
           <DialogDescription class="tw:sr-only">確認後會立即更新課程狀態</DialogDescription>
         </DialogHeader>
   <template v-if="pauseConfirmTarget">
@@ -1442,7 +1480,7 @@
             {{ confirmDeleteTarget.subject_name || confirmDeleteTarget.subject }}<template v-if="confirmDeleteTarget.student_name"> — {{ confirmDeleteTarget.student_name }}</template>
           </p>
           <p v-if="deleteCourseError" class="tw:m-0 tw:text-tpl-body tw:text-pretty" role="alert" data-testid="delete-course-refusal">{{ deleteCourseError.message }}</p>
-          <p v-if="deleteCourseError?.code === 'course_has_history'" class="tw:m-0 tw:text-tpl-body tw:text-tpl-secondary">結束課程會取消未來排課，已上課與收款紀錄仍保留；尚未收款的費用不會自動免除。還有沒收的錢，課程會留在「帳務中心」，狀態是「已結束，未收」；確定不收，在那一列的「•••」選「改成不收」。</p>
+          <p v-if="deleteCourseError?.code === 'course_has_history'" class="tw:m-0 tw:text-tpl-body tw:text-tpl-secondary">結束課程會取消未來排課，已上課與收款紀錄仍保留；沒收的錢不會自動免除。</p>
           <p v-else class="tw:m-0 tw:text-tpl-body tw:font-semibold tw:text-[var(--ds-danger-text)]">刪除後無法復原，所有堂次紀錄將一併移除，未繳帳單會一併作廢。</p>
         </template>
         <DialogFooter>
@@ -1507,7 +1545,7 @@ import { SUBJECTS, getSubjectLabel as getSubjectText } from '../lib/constants';
 import { fetchSubjectOptions } from '../lib/subjectsApi';
 import { fetchClassSessions, normalizeClassSessionsPayload, sessionViewModelPatchFromApi } from '../lib/classSessionsApi';
 import { getPerSessionFee, getCourseTotalFee, getRateUnitDisplayLabel } from '../lib/coursePricing';
-import { courseUnitPrice } from '../lib/coursePricing';
+import { courseUnitPrice, courseSaveResultTitle, billBehindFeeToast, renewalSessionPrice } from '../lib/coursePricing';
 import {
   estimateMonthlyRenewalCharge,
 } from '../lib/coursePricing';
@@ -1521,7 +1559,8 @@ import {
 } from '../lib/studentClassDisplay.js';
 import { createUniversalClassSchedule } from '../lib/universalSchedulerApi';
 import { convertSingleCourseToPackage, previewSingleCoursePackageConversion, updatePackage } from '../lib/coursePackagesApi';
-import { buildEditTeacherOptions, isAssignableTeacher, shouldClearTeacherSelection } from '../lib/courseTeacherOptions';
+import { isAssignableTeacher, shouldClearTeacherSelection } from '../lib/courseTeacherOptions';
+import { usePartnerCampuses, useTeachingCampusEditPickers } from '../composables/usePartnerCampuses';
 import { computePackageNextTotal, packageMemberSessionSummary } from '../lib/packageSessions';
 import {
   editabilityActionDescription,
@@ -1544,8 +1583,9 @@ import RestoreCancelledSessionDialog from '../components/course-management/Resto
 import { isVisibleCancelledSession } from '../lib/sessionOccurrenceFilter.js';
 import { askConfirm } from '../composables/useConfirmDialog';
 import { ignoreComposingEscape, useEditDialogCloseGuard } from '../composables/course-management/useEditDialogCloseGuard';
-import { focusFirstDialogField, focusOpenLegacyForm } from '../composables/course-management/dialogFocus';
+import { focusFirstDialogField } from '../composables/course-management/dialogFocus';
 import LessonPickerSelect from '../components/course-management/LessonPickerSelect.vue';
+import CourseEditStatus from '../components/CourseEditStatus.vue';
 import CourseEditForm from '../components/CourseEditForm.vue';
 import { Alert } from '@/components/ui/alert';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -1558,8 +1598,8 @@ import MonthlyCorrectionPreviewModal from '../components/course-management/Month
 import { useMonthlyCorrectionPreview } from '../composables/course-management/useMonthlyCorrectionPreview.js';
 import { loadNextMonthlyContract } from '../lib/nextMonthlyContract.js';
 import {
-  REPORT_STATUS_LABELS, closedReason as effectiveClosedReason, classificationUnknown, isClosedReason, courseHistoryReason, isActiveCourse, isCourseManagementHistory, isLowRemaining, isMonthlyPaymentType, isPackageMember, TUITION_STATUS_CONFIG, ENDED_PENDING_LABEL, ENDED_REVIEW_LABEL, reviewReasonText, WAIVED_LABEL, coursePaymentBadge, coursePaymentStatusTone, shortPaymentLabel, isLegacyPaidFlagOnly, LEGACY_FLAG_ACTION_HELP,
-  ownRemainingSessions, poolTotalSessions, poolUsedSessions, closedPaymentState, PAYMENT_STATUS_LOADING_LABEL, sharedPackageBillingLead,
+  REPORT_STATUS_LABELS, closedReason as effectiveClosedReason, classificationUnknown, isClosedReason, courseHistoryReason, isActiveCourse, isCourseManagementHistory, isLowRemaining, isMonthlyPaymentType, isPackageMember, TUITION_STATUS_CONFIG, ENDED_PENDING_LABEL, WAIVED_LABEL, coursePaymentBadge, coursePaymentStatusTone, shortPaymentLabel, isLegacyPaidFlagOnly, LEGACY_FLAG_ACTION_HELP,
+  ownRemainingSessions, poolTotalSessions, poolUsedSessions, closedPaymentState, PAYMENT_STATUS_LOADING_LABEL, sharedMonthlyBillForRow, sharedPackageBillingLead,
 } from '../lib/courseMoneyState.js';
 import { nextManualSessionDate } from '../lib/manualSessionDate.js';
 import {
@@ -1574,6 +1614,7 @@ import SiblingTransferModal from '../components/course-management/SiblingTransfe
 import SubjectCreditTransferModal from '../components/course-management/SubjectCreditTransferModal.vue';
 import { transferPrefillFromBlockedEdit } from '../lib/courseTransferPrefill.js';
 import CourseSaveErrorAlert from '../components/course-management/CourseSaveErrorAlert.vue';
+import CoursePaymentReviewNotice from '../components/course-management/CoursePaymentReviewNotice.vue';
 import ContractAdjustmentChoiceModal from '../components/course-management/ContractAdjustmentChoiceModal.vue';
 import { RENEW_LESSONS_LABEL } from '../lib/courseIntent.js';
 import { DUAL_TEACHER_COPY_DRAWER_LABEL, DUAL_TEACHER_COPY_LABEL, dualTeacherCopyNotice } from '../lib/courseIntent.js';
@@ -1597,6 +1638,7 @@ import SessionEditModal from '../components/course-management/SessionEditModal.v
 import SubstituteTeacherPickerModal from '../components/substitute/SubstituteTeacherPickerModal.vue';
 import PaymentSlipModal from '../components/PaymentSlipModal.vue';
 import AccountingLedgerModal from '../components/AccountingLedgerModal.vue';
+import WaiveCourseDialog from '../components/tuition/WaiveCourseDialog.vue';
 import ToastWithUndo from '../components/substitute/ToastWithUndo.vue';
 import {
   buildStudentsCommercialNav,
@@ -1674,6 +1716,7 @@ const props = defineProps({
   initialCourseId: [String, Number],
   initialStudentName: { type: String, default: '' },
   initialCourseIntent: { type: String, default: '' },
+  initialSessionId: { type: Number, default: null },
 });
 const emit = defineEmits(['clear-initial-teacher', 'clear-initial-student', 'navigate']);
 
@@ -1681,6 +1724,7 @@ const emit = defineEmits(['clear-initial-teacher', 'clear-initial-student', 'nav
 // a report and voiding all happen inside it.
 const openTuitionLedger = (course) => openLedgerForCourse(course);
 const goToTuitionBilling = openTuitionLedger;
+const openClosedCoursePaymentReview = () => emit('navigate', { target: 'tuition-collect', intent: 'settled' });
 // In-app #398: 「登記收款」 opens the entry form for that course, with the ledger behind it.
 // In-app #490: a director sees 補登收款 on a legacy-paid row and the ledger opens straight into the back-fill form.
 const isDirectorLegacyRow = (course) => isLegacyPaidFlagOnly(course) && isDirectorRole(props.userRole);
@@ -1738,6 +1782,7 @@ const pendingConvertTrialId = ref(0);
 const pendingManualSessionId = ref(0);
 // in-app #342: calendar 「看全部堂次」 opens this course's 排課與堂次 tab.
 const pendingLessonsCourseId = ref(0);
+const pendingLessonSessionId = ref(null);
 const courseNavigationError = ref('');
 const handoffNarrowedList = ref(false);
 const convertTrialStudentId = ref(null);
@@ -1767,6 +1812,7 @@ const schedulerTeachers = computed(() => (
   })).filter((t) => Number.isFinite(t.id) && t.id > 0)
 ));
 const filters = ref({ name: '', class_type: '', teacher_name: '', teacher_id: '', course_status: '' });
+const trustStudentId = ref(0);
 const pagination = ref({ page: 1, lastPage: 1, total: 0, perPage: 50 });
 const creationSuccessBanner = ref(null);
 let creationBannerTimer = null;
@@ -1837,6 +1883,7 @@ watch(focusedStudentKey, syncScrollLock);
 function applyExplicitNav(patch) {
   filters.value = { name: '', class_type: '', teacher_name: '', teacher_id: '', course_status: '', ...patch };
   focusedStudentKey.value = null;
+  trustStudentId.value = 0;
 }
 const visibleGroups = computed(() =>
   focusedStudentKey.value
@@ -2302,7 +2349,7 @@ async function onEnrollmentConflictDecision(decision) {
         ? '已建立下一期續報'
         : '已建立獨立課程';
     alert(`${label}（${created} 堂）`);
-    // in-app #382: a forced manual course also starts with no lesson — open 新增下一堂 for it.
+    // in-app #382: a forced manual course also starts with no lesson — open 排課 for it.
     if (payload.scheduling_policy === 'manual_occurrence' && result?.student_class_id) {
       pendingManualSessionId.value = Number(result.student_class_id);
       convertTrialStudentId.value = result.student_id ?? payload.student_id ?? null;
@@ -2338,7 +2385,7 @@ function interceptGoToPurchaseCM(conflict) {
 
 async function handleUniversalBackfillSuccess(result) {
   showBackfillModal.value = false;
-  // in-app #382: a manual course starts with no lesson — open 新增下一堂 for it right away.
+  // in-app #382: a manual course starts with no lesson — open 排課 for it right away.
   if (result?.scheduling_policy === 'manual_occurrence' && result.student_class_id) {
     pendingManualSessionId.value = Number(result.student_class_id);
     convertTrialStudentId.value = result.student_id ?? null;
@@ -2365,6 +2412,7 @@ function handleSchedulerDuplicateCM(evt) {
 
 // Edit
 const showEditModal = ref(false);
+let editDialogHandedOff = false;
 const editScheduleOnly = ref(false);
 const isLaravelCourse = (c) => Boolean(c && (c.data_source === 'laravel' || c.branch_name != null || c.room_name != null || c.settlement_day != null));
 const canEditPaidFixedSchedule = (c) => isLaravelCourse(c) && isSessionMode(c) && !isManualOccurrenceCourse(c) && c.legacy_paid_flag_only !== true && c.payment_status === 'paid' && hasUniformFixedSlotDuration(c);
@@ -2374,6 +2422,7 @@ const editingCourseRaw = ref(null);
 const editFormRef = ref(null);
 const editForm = ref({});
 const editFormSnapshot = ref('');
+const editFormDirty = computed(() => Boolean(editFormSnapshot.value && JSON.stringify(editForm.value) !== editFormSnapshot.value));
 const editSaveError = ref(null);
 const showCourseTransfer = ref(false);
 const courseTransferPrefill = ref(null);
@@ -2440,7 +2489,7 @@ const editContextTitle = computed(() => {
   const studentName = c.student_name || '';
   return studentName ? `正在編輯：${subjectLabel} ／ ${studentName}` : `正在編輯：${subjectLabel}`;
 });
-const editTeacherOptions = computed(() => buildEditTeacherOptions(teachers.value, editingCourseRaw.value));
+const { partnerCampuses, currentBranchName, loadPartnerCampuses } = usePartnerCampuses(() => props.branchId);
 const editabilityAffectedFields = computed(() => (
   (editability.value?.locked_fields || []).map(editabilityFieldLabel).filter(Boolean)
 ));
@@ -2482,6 +2531,7 @@ async function openEditabilityAction(action) {
   if (editFormSnapshot.value && JSON.stringify(editForm.value) !== editFormSnapshot.value) {
     if (!await askConfirm({ title: '捨棄尚未儲存的修改？', message: '前往帳務更正會捨棄你目前在編輯畫面改的內容。', confirmLabel: '捨棄並前往', danger: true })) return;
   }
+  editDialogHandedOff = true;
   showEditModal.value = false;
   if (action === 'billing_correction') {
     openBillingCorrectionModal(course);
@@ -2584,6 +2634,7 @@ const settlementDayOptions = Array.from({ length: 31 }, (_, i) => i + 1);
 const showPurchaseModal = ref(false);
 const purchaseCourse = ref(null);
 const purchaseSubmitting = ref(false);
+const purchaseError = ref('');
 const purchaseAsSheet = ref(false); // true only for the row 續課 entry; trial/package-set keep the centered modal
 const showRenewMonthlyModal = ref(false);
 const renewMonthlyCourse = ref(null);
@@ -2708,6 +2759,7 @@ function chooseContractAdjustment(action) {
 async function submitBillingCorrection() {
   const course = billingCorrectionCourse.value;
   if (!course || billingCorrectionSubmitting.value) return;
+  const branchId = props.branchId;
   const count = Number(billingCorrectionForm.value.new_session_count || 0);
   const charge = Number(billingCorrectionForm.value.new_charge || 0);
   const reason = String(billingCorrectionForm.value.reason || '').trim();
@@ -2748,19 +2800,57 @@ async function submitBillingCorrection() {
       billingCorrectionPreview.value = body;
       return;
     }
+    const addedLessons = body?.student_class_id === Number(course.id)
+      && Number.isInteger(body.old_session_count) && body.new_session_count > body.old_session_count
+      && body.remaining_sessions > 0;
     showBillingCorrectionModal.value = false;
     billingCorrectionPreview.value = null;
-    await loadCourses();
-    toastRef.value?.show?.({
+    const refreshed = await loadCourses(addedLessons ? pagination.value.page : 1).catch(() => null);
+    const successNotice = {
       title: '未收款堂數已更正',
       description: `已更新為 ${body?.new_session_count ?? count} 堂／$${Number(body?.new_charge ?? charge).toLocaleString()}，已上課紀錄維持不變。`,
-      variant: 'success',
-      durationMs: 5000,
-    });
+    };
+    const canOfferScheduling = addedLessons && refreshed?.ok && pageVisible && props.branchId === branchId
+      && !showBillingCorrectionModal.value && !showQuickAddSessionModal.value
+      && courseListSource === 'primary' && !sessionDataLoadFailed.value;
+    const updatedCourse = canOfferScheduling ? courses.value.find(row => row.id === body.student_class_id) : null;
+    const updatedCount = Number(updatedCourse?.sessions_purchased ?? updatedCourse?.SessionCount);
+    if (!updatedCourse || updatedCount !== body.new_session_count || !canQuickAddSession(updatedCourse)
+      || !['quick_add', 'arrange_makeup'].includes(planningStatusFor(updatedCourse)?.action)) {
+      toastRef.value?.show?.({ ...successNotice, variant: 'success', durationMs: 5000 });
+      return;
+    }
+    openQuickAddSessionModal(updatedCourse);
+    quickAddBillingNotice.value = successNotice;
+    await nextTick();
+    quickAddSessionModal.value?.focusTitle();
   } catch (error) {
     billingCorrectionBlocked.value = buildBillingCorrectionBlockedState({ message: error?.message || '請稍後再試。' });
   } finally {
     billingCorrectionSubmitting.value = false;
+  }
+}
+
+function focusAfterBillingCorrection(event) {
+  if (!showQuickAddSessionModal.value) {
+    returnFocusToCourseRow(event, billingCorrectionCourse.value);
+    return;
+  }
+  focusQuickAddOnHandoff(event);
+}
+
+function focusQuickAddOnHandoff(event) {
+  if (!showQuickAddSessionModal.value) return;
+  event.preventDefault();
+  requestAnimationFrame(() => quickAddSessionModal.value?.focusTitle());
+}
+
+function returnFocusAfterQuickAdd(event) {
+  if (courseManagerOpen.value) {
+    event.preventDefault();
+    document.getElementById('cm-title')?.focus();
+  } else if (!showEditModal.value) {
+    returnFocusToCourseRow(event, quickAddSessionCourse.value);
   }
 }
 
@@ -2783,7 +2873,10 @@ const purchaseForm = ref({
   student_name: '',
   subject: 'Math',
 });
+watch(purchaseForm, () => { purchaseError.value = ''; }, { deep: true });
 const showQuickAddSessionModal = ref(false);
+const quickAddBillingNotice = ref(null);
+const quickAddSessionModal = ref(null);
 const quickAddSessionCourse = ref(null);
 const quickAddConflict = ref(null);
 const quickAddChecking = ref(false);
@@ -2841,6 +2934,24 @@ const courseManagerEnabled = perfFlags.COURSE_MANAGER_V1 === true;
 const courseManagerOpen = ref(false);
 const courseManagerCourse = ref(null);
 const courseManagerTab = ref('overview');
+const courseManagerSessionFocusId = ref(null);
+const sessionFocusLoad = ref(null);
+const {
+  editTeachingCampusOptions,
+  editRoomOptions,
+  editTeacherOptions,
+  partnerEditLoading,
+} = useTeachingCampusEditPickers({
+  getBranchId: () => props.branchId,
+  form: editForm,
+  isOpen: () => showEditModal.value || courseManagerOpen.value,
+  editingId,
+  editingCourseRaw,
+  partnerCampuses,
+  currentBranchName,
+  baseTeachers: teachers,
+  baseRooms: rooms,
+});
 function courseManagerStatusLabel(c) {
   if (!c) return '';
   if (c.status === 'inactive' && !effectiveClosedReason(c)) return '暫停';
@@ -2882,15 +2993,29 @@ async function openCourseManager(c, tab = 'overview', options = {}) {
   closeActionMenu();
   courseManagerCourse.value = c;
   courseManagerTab.value = tab;
+  courseManagerSessionFocusId.value = options.sessionId ?? null;
+  sessionFocusLoad.value = null;
   courseManagerOpen.value = true;
-  if (!expandedDates.value.has(c.id)) await toggleDatesAndMakeups(c);
-  if (tab === 'settings') editCourse(c, { ...options, openModal: false });
+  if (!expandedDates.value.has(c.id)) {
+    const pendingDates = toggleDatesAndMakeups(c);
+    if (courseManagerSessionFocusId.value && pendingDates) {
+      sessionFocusLoad.value = pendingDates;
+      await pendingDates;
+      if (sessionFocusLoad.value === pendingDates) sessionFocusLoad.value = null;
+    }
+  }
+  if (tab === 'settings') {
+    await nextTick();
+    editCourse(c, { ...options, openModal: false });
+  }
 }
 function closeCourseManager() {
   courseManagerOpen.value = false;
   editScheduleOnly.value = false;
   courseManagerCourse.value = null;
   courseManagerTab.value = 'overview';
+  courseManagerSessionFocusId.value = null;
+  sessionFocusLoad.value = null;
   showEditModal.value = false;
 }
 // The one 放棄未儲存的變更？ question every form dialog on this page asks (編輯課程, 更正未收款堂數, 轉成多科共用).
@@ -2903,16 +3028,31 @@ function returnFocusToCourseRow(event, course) {
   event.preventDefault();
   trigger.focus();
 }
+
+function returnFocusAfterCourseEdit(event) {
+  if (editDialogHandedOff) {
+    event.preventDefault();
+  } else if (!showEditModal.value) {
+    returnFocusToCourseRow(event, editingCourseRaw.value);
+  }
+}
+
 // 編輯課程視窗: Esc and 取消 share this guard; unsaved edits ask first (same wording as leaveCourseManagerSettings).
 const { requestClose: requestCloseEditDialog } = useEditDialogCloseGuard({
-  isOpen: () => showEditModal.value,
-  isDirty: () => !!editFormSnapshot.value && JSON.stringify(editForm.value) !== editFormSnapshot.value,
+  isOpen: () => showEditModal.value && !courseEditSaving.value,
+  isDirty: () => editFormDirty.value,
   ask: () => askDiscardChanges('課程設定有修改還沒儲存。'),
   close: () => { showEditModal.value = false; },
 });
+async function requestCloseCourseManager() {
+  if (courseEditSaving.value) return;
+  if (courseManagerTab.value === 'settings' && !(await leaveCourseManagerSettings())) return;
+  closeCourseManager();
+}
 async function leaveCourseManagerSettings() {
+  if (courseEditSaving.value) return false;
   const dirty = editFormSnapshot.value && JSON.stringify(editForm.value) !== editFormSnapshot.value;
-  if (dirty && !await askDiscardChanges('課程設定有修改還沒儲存。')) return;
+  if (dirty && !await askDiscardChanges('課程設定有修改還沒儲存。')) return false;
   if (dirty && editFormSnapshot.value) {
     try {
       editForm.value = JSON.parse(editFormSnapshot.value);
@@ -2923,6 +3063,7 @@ async function leaveCourseManagerSettings() {
     } catch (_) { /* keep current form if snapshot corrupt */ }
   }
   courseManagerTab.value = 'overview';
+  return true;
 }
 // #4178: a drawer close that removed its own opener (course closed under 「進行中」) lands on the student's group, else the list.
 const courseTableCard = ref(null);
@@ -2939,10 +3080,13 @@ function syncCourseManagerCourseFromList() {
   if (!next) { closeCourseManager(); return; }
   courseManagerCourse.value = next;
 }
-function onCourseManagerTab(tab) {
+async function onCourseManagerTab(tab) {
+  if (courseEditSaving.value || tab === courseManagerTab.value) return;
+  if (courseManagerTab.value === 'settings' && !(await leaveCourseManagerSettings())) return;
   courseManagerTab.value = tab;
   const c = courseManagerCourse.value;
-  if (tab === 'settings' && c && Number(editingId.value) !== Number(c.id)) editCourse(c, { openModal: false });
+  // #4916: 設定 always opens the full editor; a finished 只改上課時間 (schedule-only) session does not stick.
+  if (tab === 'settings' && c && (Number(editingId.value) !== Number(c.id) || editScheduleOnly.value)) editCourse(c, { openModal: false });
 }
 const courseManagerActionModel = (c) => {
   const m = rowModelFor(c, { fallback: 'manage', details: false });
@@ -2972,7 +3116,7 @@ function onCourseManagerAction({ name, payload } = {}) {
     // in-app #415: 結束課程 in the drawer closes in place (no jump to 學生管理).
     close: () => courseCloseFlow.closeFromDrawer(c), delete: () => { confirmDeleteTarget.value = c; },
     'monthly-correction': () => openMonthlyCorrection(c),
-    'manual-session': () => openManualSessionModal(c), 'monthly-session': () => openMonthlySessionModal(c),
+    'manual-session': () => openManualSessionModal(c),
     'quick-add': () => { if (canQuickAddSession(c) || isMonthlyMode(c)) openQuickAddSessionModal(c); },
     'retry-sessions': () => retryLoadCourseSessions(c),
     'cancel-makeup': () => { if (payload) cancelMakeupSchedule(payload, c); },
@@ -3188,12 +3332,21 @@ function openPurchaseModal(course) {
     return;
   }
   purchaseCourse.value = course;
+  const days = course.days_of_week?.length ? course.days_of_week : [course.day_of_week].filter(Boolean);
+  const slots = course.day_time_slots?.length ? course.day_time_slots
+    : days.map(day => ({ day, start_time: course.start_time }));
   purchaseForm.value = {
     sessions: 8,
     start_date: localTodayYmd(),
     student_name: course?.student_name || '—',
     subject: course?.subject || 'Math',
     package_op: 'add',
+    original_slots: slots.map(slot => ({
+      day: Number(slot.day), start_time: String(slot.start_time || '').slice(0, 5),
+      duration_minutes: Number(slot.duration_minutes) || Math.round(60 * Number(slot.duration_hours || course.duration_hours || 0)) || Number(course.SessionDuration) || null,
+    })),
+    day_time_slots: null,
+    price_per_session: renewalSessionPrice(course),
   };
   if (course?.class_type === 'trial') {
     purchaseForm.value.start_date = nextManualSessionDate(course) || localTodayYmd();
@@ -3254,13 +3407,25 @@ async function submitPurchaseSessions() {
   if (purchaseSubmitting.value) return;
   const course = purchaseCourse.value;
   if (!course?.id) return;
+  purchaseError.value = '';
+  const { start_date: startDate, package_op: packageOp, price_per_session: pricePerSession, day_time_slots: slots } = purchaseForm.value;
+  const sessions = Number(purchaseForm.value.sessions);
+  const times = slots?.map(slot => ({ ...slot }));
   const isPackage = isPackageMember(course);
-  if (!isPackage && (!Number.isFinite(Number(purchaseForm.value.sessions)) || Number(purchaseForm.value.sessions) <= 0)) {
-    alert('請輸入正確堂數');
+  if (!isPackage && (!Number.isFinite(sessions) || sessions <= 0)) {
+    purchaseError.value = '請輸入正確堂數';
     return;
   }
-  if (!isPackage && !purchaseForm.value.start_date) {
-    alert('請選擇新批次開始日期');
+  if (!isPackage && !startDate) {
+    purchaseError.value = '請選擇新批次開始日期';
+    return;
+  }
+  if (times?.some(slot => !slot.day || !slot.start_time || !Number.isInteger(slot.duration_minutes) || slot.duration_minutes < 30 || slot.duration_minutes > 480)) {
+    purchaseError.value = '請選擇每個時段的星期、開始時間及課長（30 到 480 分鐘）。';
+    return;
+  }
+  if (pricePerSession != null && (!Number.isFinite(pricePerSession) || pricePerSession < 0)) {
+    purchaseError.value = '請輸入有效的單堂費用';
     return;
   }
   purchaseSubmitting.value = true;
@@ -3268,7 +3433,7 @@ async function submitPurchaseSessions() {
     if (course?.class_type === 'trial') {
       const trialToken = await getAccessToken();
       if (!trialToken) {
-        alert('請重新登入後再試');
+        purchaseError.value = '請重新登入後再試';
         return;
       }
       const res = await authedFetch(`/api/v1/student-classes/${course.id}/convert-trial`, {
@@ -3279,8 +3444,8 @@ async function submitPurchaseSessions() {
           Accept: 'application/json',
         },
         body: JSON.stringify({
-          sessions: Number(purchaseForm.value.sessions),
-          start_date: purchaseForm.value.start_date,
+          sessions,
+          start_date: startDate,
           class_type: 'one_on_one',
         }),
       }, trialToken);
@@ -3289,7 +3454,7 @@ async function submitPurchaseSessions() {
         const details = json?.conflicts?.map((c) => c.message).filter(Boolean).join(' ') || '';
         const actions = Array.isArray(json?.suggested_actions) ? json.suggested_actions : [];
         const actionLine = actions.length ? `\n下一步：${actions.slice(0, 3).join('；')}` : '';
-        alert((details || json?.message || '試聽轉正式失敗') + actionLine);
+        purchaseError.value = (details || json?.message || '試聽轉正式失敗') + actionLine;
         return;
       }
       showPurchaseModal.value = false;
@@ -3309,21 +3474,21 @@ async function submitPurchaseSessions() {
     }
     if (isPackage) {
       const packageId = Number(course.PackageID ?? course.package_id);
-      const op = purchaseForm.value.package_op === 'set' ? 'set' : 'add';
+      const op = packageOp === 'set' ? 'set' : 'add';
       const currentTotal = getPackageTotalSessions(course);
       const usedSessions = getPackageUsedSessions(course);
       const { ok, nextTotal, error } = computePackageNextTotal({
         mode: op,
         currentTotal,
-        value: Number(purchaseForm.value.sessions),
+        value: sessions,
         usedSessions,
       });
       if (!ok) {
-        alert(error);
+        purchaseError.value = error;
         return;
       }
       if (!packageId) {
-        alert('找不到方案，請先重新整理後再試');
+        purchaseError.value = '找不到方案，請先重新整理後再試';
         return;
       }
       await updatePackage(packageId, { total_sessions: nextTotal });
@@ -3345,7 +3510,7 @@ async function submitPurchaseSessions() {
 
     const token = await getAccessToken();
     if (!token) {
-      alert('請重新登入後再試');
+      purchaseError.value = '請重新登入後再試';
       return;
     }
     const res = await authedFetch(`/api/v1/student-classes/${course.id}/purchase-batch`, {
@@ -3356,9 +3521,11 @@ async function submitPurchaseSessions() {
         Accept: 'application/json',
       },
       body: JSON.stringify({
-        sessions: Number(purchaseForm.value.sessions),
-        start_date: purchaseForm.value.start_date,
+        sessions,
+        start_date: startDate,
+        ...(times ? { day_time_slots: times } : {}),
         mode: 'new_purchase',
+        ...(pricePerSession == null ? {} : { price_per_session: pricePerSession }),
       }),
     }, token);
     const json = await res.json().catch(() => ({}));
@@ -3367,7 +3534,7 @@ async function submitPurchaseSessions() {
       const duplicateHint = json?.duplicate_course?.id
         ? formatDuplicatePurchaseHint({ subject: course?.subject_name || course?.subject || '' })
         : '';
-      alert((details || json?.message || '續課失敗') + duplicateHint);
+      purchaseError.value = (details || json?.message || '續課失敗') + duplicateHint;
       return;
     }
     showPurchaseModal.value = false;
@@ -3392,7 +3559,7 @@ async function submitPurchaseSessions() {
       durationMs: 7000,
     });
   } catch (e) {
-    alert('續課失敗：' + (e?.message || '請稍後再試'));
+    purchaseError.value = '續課失敗：' + (e?.message || '請稍後再試');
   } finally {
     purchaseSubmitting.value = false;
   }
@@ -3448,6 +3615,7 @@ async function submitRenewMonthly(endDate) {
 
 function openQuickAddSessionModal(course, prefill = null) {
   quickAddSessionCourse.value = course;
+  quickAddBillingNotice.value = null;
   quickAddConflict.value = null;
   quickAddChecking.value = false;
   const prefillDate = prefill?.date ? String(prefill.date).slice(0, 10) : '';
@@ -3629,6 +3797,7 @@ function openConflictBlockerCourse(blocker) {
   const loaded = courses.value.find((c) => c.id === id);
   if (loaded) { openCourseManager(loaded, 'sessions'); return; }
   pendingLessonsCourseId.value = id;
+  pendingLessonSessionId.value = null;
   if (blocker.student_name) filters.value.name = String(blocker.student_name).slice(0, 40);
   loadCourses(1);
 }
@@ -3644,10 +3813,6 @@ function closeManualSessionModal() {
     handoffNarrowedList.value = false;
     loadCourses(1);
   }
-}
-
-function openMonthlySessionModal(course) {
-  openManualSessionModal(course);
 }
 
 function backfillFromManualSession() {
@@ -4540,11 +4705,11 @@ const coursesBySubject = computed(() => {
 });
 
 const hasActiveCourseFilters = computed(() => (
-  ['name', 'class_type', 'teacher_name', 'teacher_id', 'course_status']
+  Boolean(trustStudentId.value) || ['name', 'class_type', 'teacher_name', 'teacher_id', 'course_status']
     .some((key) => String(filters.value[key] ?? '').trim() !== '')
 ));
 const activeCourseFilterLabels = computed(() => [
-  filters.value.name && `學生：${filters.value.name}`,
+  (filters.value.name || trustStudentId.value) && `學生：${filters.value.name || '已指定'}`,
   filters.value.class_type && `類型：${classTypeLabel(filters.value.class_type)}`,
   (filters.value.teacher_name || filters.value.teacher_id) && `老師：${filters.value.teacher_name || '已指定'}`,
   filters.value.course_status && `狀態：${filters.value.course_status === 'active' ? '進行中' : '已暫停'}`,
@@ -4552,6 +4717,7 @@ const activeCourseFilterLabels = computed(() => [
 
 function clearCourseFilters() {
   filters.value = { name: '', class_type: '', teacher_name: '', teacher_id: '', course_status: '' };
+  trustStudentId.value = 0;
   loadCourses(1);
 }
 
@@ -4573,7 +4739,7 @@ const courseLensMetrics = computed(() => {
       key: 'students',
       label: '本頁學生',
       value: groupedCourses.value.length,
-      hint: pagination.value.total ? `篩選結果 ${pagination.value.total} 筆課程` : '目前沒有篩選結果',
+      hint: pagination.value.total ? `篩選結果 ${pagination.value.total} ${pagination.value.byStudent ? '位學生' : '筆課程'}` : '目前沒有篩選結果',
       tone: 'neutral',
     },
     {
@@ -4618,10 +4784,11 @@ const BILLING_STATE = 'tw:px-5 tw:py-4 tw:text-tpl-body';
 // Under 1024px the table is a list of stacked cards (CSS `max-lg`, see dataTable.stack*): one primary action stays visible, the rest sit in the 更多 menu.
 // The period `start ~ end` breaks between its two dates, never inside one (each date is one non-breaking fact).
 const billingPeriodParts = (course) => String(formatCoursePeriod(course.first_class_date || course.StartDate, course.end_date || course.EndDate)).split(' ~ ');
-const billingPrimaryIsNext = (row, group) => !billingPackageLead(row, group) && showsBillingRowNextAction(row.course);
+const billingPrimaryIsNext = (row, group) => !isEstimateBillingRow(row) && !billingLeadCourse(row, group) && showsBillingRowNextAction(row.course);
+const showsBillingRowPaymentNotice = (row, group) => !isEstimateBillingRow(row) && !billingLeadCourse(row, group) && isPaymentNoticeAvailable(row.course);
 const billingMenuGroups = (row, group) => {
   const items = [];
-  if (isPaymentNoticeAvailable(row.course) && !billingPackageLead(row, group)) items.push({ id: 'payment-slip', label: '繳費單' });
+  if (showsBillingRowPaymentNotice(row, group)) items.push({ id: 'payment-slip', label: '繳費單' });
   if (billingPrimaryIsNext(row, group)) items.push({ id: 'ledger', label: '在這裡看帳務' });
   return items.length ? [{ id: 'billing', items }] : [];
 };
@@ -4636,6 +4803,11 @@ const remainingValueTone = (course) => {
 const currentInvoiceForBillingRow = (row) => {
   const invoices = Array.isArray(row?.invoices) ? row.invoices.filter((invoice) => invoice?.status !== 'void') : [];
   return invoices.find((invoice) => ['unpaid', 'partial'].includes(invoice?.status)) || invoices[0] || null;
+};
+const isEstimateBillingRow = (row) => {
+  const invoice = currentInvoiceForBillingRow(row);
+  return row.sharedMonthlyBill?.isEstimate === true || invoice?.status === 'estimate'
+    || (!invoice && row.course?.monthly_payment?.payment_status === 'estimate');
 };
 const paymentStatusButtonLabel = (course) => paymentBadge(course).label;
 // Chip text: long billing sentences shorten through the one helper (courseMoneyState); the full sentence stays in title / aria-label.
@@ -4660,10 +4832,9 @@ const paymentStatusHelpTitle = (course) => {
   return `${paymentStatusButtonLabel(course)}；付款狀態不可直接操作，請使用「${paymentNextActionLabel(course)}」`;
 };
 const reportStatusLabel = (status) => REPORT_STATUS_LABELS[status] || status || '—';
-// in-app #442: a count-mode shared package is one payment obligation, so only its lead row offers 繳費單 / 登記收款;
-// the other member rows point to it. Returns the lead course for a follower row, else null.
-const billingPackageLead = (row, group) => {
-  const lead = sharedPackageBillingLead(row.course, studentBillingState.value[group.key]?.rows || []);
+// Shared packages (#442) and a confirmed shared monthly bill (#645) each guide covered rows to the course carrying the payment.
+const billingLeadCourse = (row, group) => {
+  const lead = row.sharedMonthlyBill?.leadCourse || sharedPackageBillingLead(row.course, studentBillingState.value[group.key]?.rows || []);
   return lead && lead.id !== row.course.id && !isTutoringCourse(row.course) ? lead : null;
 };
 const hasMixedPackagePaymentStatuses = (key) => {
@@ -4692,6 +4863,16 @@ const onCancelledRestored = async () => {
   await reloadCoursesQuietly();
 };
 const reloadCoursesQuietly = () => { quietRefreshNext = true; return loadCourses(pagination.value.page); };
+// in-app #610: an ended contract that still owes can be waived right here (same dialog and request as 帳務中心).
+// Package members are waived as a whole in 帳務中心; the server still decides (WaiveGate) and its refusal shows in the dialog.
+const waiveTarget = ref(null);
+const canWaiveClosed = (c) => isDirectorRole(props.userRole) && closedPaymentState(c) === 'pending' && !isPackageMember(c);
+const openWaive = (c, group) => { waiveTarget.value = { id: c.id, student_name: c.student_name || group?.student_name || '', subject: getSubjectLabel(c.subject) }; };
+function onCourseWaived() {
+  waiveTarget.value = null;
+  toastRef.value?.show?.({ title: `已改成「${WAIVED_LABEL}」`, variant: 'success' });
+  reloadCoursesQuietly();
+}
 const loadCourses = async (page = 1) => {
   const requestId = ++courseLoadRequestId;
   closedCourseNotice.value = null;
@@ -4711,7 +4892,8 @@ const loadCourses = async (page = 1) => {
   if (!quiet) coursesLoading.value = true;
   // Cleared only once this request wins, so a failed/superseded load keeps them (Codex r4289665973).
   const sessionCaches = [completedSessionDatesByCourse, sessionsByCourse];
-  const listKey = JSON.stringify([props.branchId, page, filters.value, pendingConvertTrialId.value, pendingManualSessionId.value, pendingLessonsCourseId.value, convertTrialStudentId.value]);
+  const selectedTrustStudentId = trustStudentId.value;
+  const listKey = JSON.stringify([props.branchId, page, filters.value, selectedTrustStudentId, pendingConvertTrialId.value, pendingManualSessionId.value, pendingLessonsCourseId.value, convertTrialStudentId.value]);
   try {
     const { data: { session: sess } } = await supabase.auth.getSession();
     let token = sess?.access_token;
@@ -4724,6 +4906,7 @@ const loadCourses = async (page = 1) => {
     if (token) {
       const params = new URLSearchParams({
         branch_id: String(props.branchId),
+        page_by: 'student',
         per_page: String(pagination.value.perPage),
         page: String(page),
       });
@@ -4733,7 +4916,8 @@ const loadCourses = async (page = 1) => {
       if (!pinnedHandoff && filters.value.teacher_id) params.set('teacher_id', String(filters.value.teacher_id));
       if (!pinnedHandoff && filters.value.teacher_name?.trim()) params.set('teacher_name', filters.value.teacher_name.trim());
       if (!pinnedHandoff && filters.value.course_status) params.set('status', filters.value.course_status);
-      if (!pinnedHandoff && filters.value.name) params.set('name', filters.value.name);
+      if (!pinnedHandoff && !selectedTrustStudentId && filters.value.name) params.set('name', filters.value.name);
+      if (selectedTrustStudentId) params.set('student_id', String(selectedTrustStudentId));
       // convert-trial deep link: pin the target student so same-name/pagination can't hide the course.
       if ((pendingConvertTrialId.value || pendingManualSessionId.value || pendingLessonsCourseId.value) && convertTrialStudentId.value) params.set('student_id', String(convertTrialStudentId.value));
       if (pendingLessonsCourseId.value) {
@@ -4765,6 +4949,7 @@ const loadCourses = async (page = 1) => {
           page: Number(json?.current_page ?? page),
           lastPage: Number(json?.last_page ?? 1),
           total: Number(json?.total ?? arr.length),
+          byStudent: json?.page_by === 'student',
           perPage: pagination.value.perPage,
         };
         courseListSource = 'primary';
@@ -4794,6 +4979,7 @@ const loadCourses = async (page = 1) => {
 
   if (filters.value.class_type) query = query.eq('class_type', filters.value.class_type);
   if (filters.value.teacher_id) query = query.eq('teacher_id', Number(filters.value.teacher_id));
+  if (selectedTrustStudentId) query = query.eq('student_id', selectedTrustStudentId);
   const { data, error: fallbackError } = await query;
   const fallbackRows = fallbackListRows({ data, error: fallbackError });
   if (fallbackRows === null) {
@@ -4827,7 +5013,7 @@ const loadCourses = async (page = 1) => {
     const id = String(filters.value.teacher_id);
     result = result.filter(c => String(c.teacher_id ?? c.TeacherID ?? '') === id);
   }
-  if (filters.value.name) {
+  if (!selectedTrustStudentId && filters.value.name) {
     const q = filters.value.name.toLowerCase();
     const courseNumber = courseNumberFromSearch(filters.value.name); // 「課程 004635」 typed in the search box
     result = result.filter(c => c.student_name.toLowerCase().includes(q) || (courseNumber !== null && Number(c.id) === courseNumber));
@@ -4887,8 +5073,9 @@ const {
 
 function toggleDatesAndMakeups(c) {
   const wasExpanded = expandedDates.value.has(c.id);
-  toggleDates(c);
+  const pendingDates = toggleDates(c);
   if (!wasExpanded) fetchPendingMakeups(c).catch(() => {});
+  return pendingDates;
 }
 
 function formatMakeupDate(ms) {
@@ -5164,7 +5351,7 @@ const loadTeachers = async () => {
     if (shouldClearTeacherSelection(backfillForm.value.teacher_id, teachers.value)) {
       backfillForm.value.teacher_id = '';
     }
-    if (shouldClearTeacherSelection(editForm.value?.teacher_id, teachers.value, { isEditing: showEditModal.value })) {
+    if (!editForm.value?.teaching_campus_id && shouldClearTeacherSelection(editForm.value?.teacher_id, teachers.value, { isEditing: showEditModal.value })) {
       editForm.value.teacher_id = '';
     }
   } catch (_) {
@@ -5177,6 +5364,10 @@ const debouncedLoad = () => {
   clearTimeout(_debouncedTimer);
   _debouncedTimer = setTimeout(() => loadCourses(1), 300);
 };
+const onStudentSearch = () => {
+  trustStudentId.value = 0;
+  debouncedLoad();
+};
 const goToPage = (p) => {
   if (p < 1 || p > pagination.value.lastPage) return;
   loadCourses(p);
@@ -5188,7 +5379,7 @@ const loadRoomsForBranch = async () => {
     const token = await getAccessToken();
     const headers = { 'Accept': 'application/json' };
     if (token) headers['Authorization'] = `Bearer ${token}`;
-    const res = await trackedFetch(`/api/v1/rooms?branch_id=${props.branchId}`, { credentials: 'include', headers });
+    const res = await trackedFetch(`/api/v1/rooms?branch_id=${props.branchId}&shared=1`, { credentials: 'include', headers });
     if (res.ok) {
       const data = await res.json();
       rooms.value = Array.isArray(data) ? data : [];
@@ -5266,6 +5457,8 @@ const editCourse = (c, options = {}) => {
     first_class_date: c.first_class_date || '',
     end_date: c.end_date || (c.EndDate ? String(c.EndDate).slice(0, 10) : ''),
     scheduling_policy: c.scheduling_policy || 'auto_recurrence',
+    teaching_campus_id: c.teaching_campus_id ? Number(c.teaching_campus_id) : null,
+    original_teaching_campus_id: c.teaching_campus_id ? Number(c.teaching_campus_id) : null,
     room_id: c.room_id ?? null,
     memo: c.memo ?? c.Memo ?? '',
     paid_at: c.paid_at || c.last_paid_at || '',
@@ -5274,8 +5467,10 @@ const editCourse = (c, options = {}) => {
   originalFirstClassDate.value = c.first_class_date || '';
   editFormSnapshot.value = JSON.stringify(editForm.value);
   loadRoomsForBranch();
+  void loadPartnerCampuses();
   const openModal = options.openModal !== false;
   showEditModal.value = openModal && !courseManagerOpen.value;
+  if (showEditModal.value) editDialogHandedOff = false;
   if (editingCourseFromLaravel.value) void loadCourseEditability(c.id);
   nextTick(() => {
     editScheduleBaseline.value = scheduleFingerprintForEdit(editForm.value);
@@ -5283,21 +5478,37 @@ const editCourse = (c, options = {}) => {
   });
 };
 
+const courseEditSaving = ref(false);
 const submitEdit = async () => {
+  if (courseEditSaving.value || partnerEditLoading.value || editFormRef.value?.hasErrors || editabilityLoading.value) return;
+  courseEditSaving.value = true;
+  try {
+    await persistEdit();
+  } finally {
+    courseEditSaving.value = false;
+  }
+};
+const persistEdit = async () => {
   const id = editingId.value;
-  const form = editForm.value;
+  const submittedForm = editForm.value;
+  const form = JSON.parse(JSON.stringify(submittedForm));
+  const submittedCourse = editingCourseRaw.value;
+  const branchId = props.branchId;
+  const current = () => editForm.value === submittedForm && props.branchId === branchId;
+  const baseline = editScheduleBaseline.value;
+  const scheduleOnly = editScheduleOnly.value;
+  const originalSnapshot = editFormSnapshot.value;
   editSaveError.value = null;
   if (editingCourseFromLaravel.value) {
     try {
       const token = await getAccessToken();
       if (token) {
         const endTime = computeEndTime(form.start_time, form.duration_hours);
-        const isPackageCourse = isPackageMember(editingCourseRaw.value);
+        const isPackageCourse = isPackageMember(submittedCourse);
         // A memo/payment/teacher edit must not be interpreted as a schedule
         // edit. Sending the schedule fields on every save caused the backend
         // to reconcile or rebuild future projected sessions even when the
         // director only added a note (#231).
-        const baseline = editScheduleBaseline.value;
         const scheduleChanged = baseline != null && scheduleFingerprintForEdit(form) !== baseline;
         const scheduleFields = scheduleChanged ? {
           duration_hours: form.duration_hours,
@@ -5316,7 +5527,7 @@ const submitEdit = async () => {
           force_rebuild_if_mismatch: true,
         } : {};
         // A paid time-only edit never resubmits pricing or entitlement fields to their writers.
-        const body = editScheduleOnly.value
+        const body = scheduleOnly
           ? Object.fromEntries(['days_of_week', 'start_time', 'day_time_slots', 'end_time', 'force_rebuild_if_mismatch']
             .filter((key) => Object.hasOwn(scheduleFields, key)).map((key) => [key, scheduleFields[key]]))
           : {
@@ -5336,11 +5547,14 @@ const submitEdit = async () => {
           scheduling_policy: form.scheduling_policy || 'auto_recurrence',
           settlement_day: form.payment_type === 'monthly' ? form.settlement_day : null,
           monthly_sessions: form.payment_type === 'monthly' ? form.monthly_sessions : null,
+          ...(String(form.teaching_campus_id ?? '') !== String(form.original_teaching_campus_id ?? '')
+            ? { teaching_campus_id: form.teaching_campus_id || null }
+            : {}),
           room_id: form.room_id || null,
           Memo: form.memo || null,
           ...scheduleFields,
         };
-        if (!editScheduleOnly.value && String(form.paid_at || '') !== String(form.original_paid_at || '')) {
+        if (!scheduleOnly && String(form.paid_at || '') !== String(form.original_paid_at || '')) {
           body.paid_at = form.paid_at ? form.paid_at : null;
         }
         const res = await authedFetch(`/api/v1/student-classes/${id}`, {
@@ -5351,6 +5565,7 @@ const submitEdit = async () => {
         }, token);
         if (res.ok) {
           const payload = await res.json().catch(() => ({}));
+          if (!current()) return;
           const sync = payload?.session_sync || {};
           editScheduleBaseline.value = null;
           let successMsg = '課程已更新。';
@@ -5387,13 +5602,18 @@ const submitEdit = async () => {
           } else if (sync?.reason === 'start_date_not_updated') {
             successMsg += ' 本次未更新開課日，故未重排堂次。';
           }
+          const savedTitle = courseSaveResultTitle(submittedCourse?.Charge ?? submittedCourse?.charge, payload);
           showEditModal.value = false;
           await loadCourses();
+          if (!current()) return;
           syncCourseManagerCourseFromList();
-          if (courseManagerOpen.value && courseManagerCourse.value) {
+          if (courseManagerOpen.value && Number(courseManagerCourse.value?.id) === Number(id)) {
             editCourse(courseManagerCourse.value, { openModal: false, scheduleOnly: editScheduleOnly.value });
           }
-          if (sync?.warning) {
+          const billToast = billBehindFeeToast(payload); // #5930 (b)
+          if (billToast) {
+            toastRef.value?.show?.({ ...billToast, description: [billToast.description, sync?.warning].filter(Boolean).join('\n\n') });
+          } else if (sync?.warning) {
             toastRef.value?.show?.({
               title: '部分堂次未同步',
               description: sync.warning,
@@ -5401,11 +5621,12 @@ const submitEdit = async () => {
               durationMs: 8000,
             });
           } else {
-            toastRef.value?.show?.({ title: '已儲存', description: successMsg, variant: 'success', durationMs: 4000 });
+            toastRef.value?.show?.({ title: savedTitle, description: successMsg, variant: 'success', durationMs: 4000 });
           }
           return;
         }
         const err = await res.json().catch(() => ({}));
+        if (!current()) return;
         const details = err?.errors
           ? Object.values(err.errors).flat().filter(Boolean).join(' ')
           : '';
@@ -5416,7 +5637,7 @@ const submitEdit = async () => {
           details,
           hint: editabilityNextStepLabel(editabilityNextStepForError(err)),
           nextStep: editabilityNextStepForError(err),
-          transferPrefill: transferPrefillFromBlockedEdit(err, form, JSON.parse(editFormSnapshot.value || '{}')),
+          transferPrefill: transferPrefillFromBlockedEdit(err, form, JSON.parse(originalSnapshot || '{}')),
           conflicts: Array.isArray(err?.conflicts) ? err.conflicts : [], // shown under the matching slot row (in-app #613)
         };
         toastRef.value?.show?.({
@@ -5428,6 +5649,7 @@ const submitEdit = async () => {
         return;
       }
     } catch (e) {
+      if (!current()) return;
       editSaveError.value = {
         message: '連線失敗，請稍後再試。',
         details: e?.message || '',
@@ -5449,6 +5671,7 @@ const submitEdit = async () => {
     payment_type: form.payment_type,
     first_class_date: form.first_class_date || null
   }).eq('id', id);
+  if (!current()) return;
   if (error) {
     editSaveError.value = {
       message: '更新失敗，請檢查欄位後再試。',
@@ -5459,8 +5682,9 @@ const submitEdit = async () => {
   editScheduleBaseline.value = null;
   showEditModal.value = false;
   await loadCourses();
+  if (!current()) return;
   syncCourseManagerCourseFromList();
-  if (courseManagerOpen.value && courseManagerCourse.value) {
+  if (courseManagerOpen.value && Number(courseManagerCourse.value?.id) === Number(id)) {
     editCourse(courseManagerCourse.value, { openModal: false });
   }
   alert('課程已更新。');
@@ -5571,14 +5795,21 @@ const loadStudentGroupBilling = async (group) => {
       return {
         course: c,
         invoices: Array.isArray(invJson?.invoices) ? invJson.invoices : [],
+        invoicesKnown: invRes.ok && Array.isArray(invJson?.invoices),
         reports: Array.isArray(rptJson?.data) ? rptJson.data : [],
+        reportsKnown: rptRes.ok && Array.isArray(rptJson?.data),
       };
     }));
     const ledgerRes = await ledgerPromise;
     const ledgerJson = ledgerRes ? await ledgerRes.json().catch(() => ({})) : {};
+    const ledgerInvoices = ledgerRes?.ok && Array.isArray(ledgerJson?.invoices) ? ledgerJson.invoices : [];
     studentBillingState.value = {
       ...studentBillingState.value,
-      [key]: { loading: false, error: '', rows, ledgerSummary: ledgerRes?.ok ? (ledgerJson?.summary || null) : null },
+      [key]: {
+        loading: false, error: '',
+        rows: rows.map(row => ({ ...row, sharedMonthlyBill: sharedMonthlyBillForRow(row, rows, ledgerInvoices) })),
+        ledgerSummary: ledgerRes?.ok ? (ledgerJson?.summary || null) : null,
+      },
     };
   } catch (e) {
     studentBillingState.value = {
@@ -5595,8 +5826,20 @@ const studentBillingAnchorCourse = (group) => {
     || null;
 };
 
+let ledgerCourseOpener = null;
+const closeCourseLedger = async () => {
+  ledgerOpen.value = false;
+  const opener = ledgerCourseOpener;
+  ledgerCourseOpener = null;
+  if (opener) {
+    await nextTick();
+    if (opener.isConnected) opener.focus();
+  }
+};
 const openLedgerForCourse = (course, initialAction = null) => {
   if (!course?.id) return;
+  ledgerCourseOpener = courseManagerOpen.value && document.activeElement instanceof HTMLElement
+    ? document.activeElement : null;
   ledgerStudentClassId.value = course.id;
   ledgerInitialAction.value = initialAction;
   // Step 3 of #4659: 登記收款/補登收款 open the entry form in a right-side sheet over the list (no ledger, no page switch).
@@ -5844,7 +6087,14 @@ const submitBackfill = async () => {
   loadCourses();
 };
 
-watch(() => props.branchId, () => { courseListBranchId = null; loadCourses(); loadStudents(); loadTeachers(); });
+watch(() => props.branchId, () => {
+  if (trustStudentId.value) applyExplicitNav({ ...filters.value, name: '' });
+  courseListBranchId = null;
+  loadCourses();
+  loadStudents();
+  loadTeachers();
+  loadPartnerCampuses();
+});
 watch(
   () => [props.initialTeacherId, teachers.value],
   () => {
@@ -5862,9 +6112,11 @@ watch(coursesLoading, (loading) => {
   const studentId = Number(convertTrialStudentId.value) || 0;
   const course = courses.value.find((c) => c.id === pendingLessonsCourseId.value
     && (!studentId || Number(c.student_id ?? c.StudentID) === studentId));
+  const sessionId = pendingLessonSessionId.value;
   pendingLessonsCourseId.value = 0;
+  pendingLessonSessionId.value = null;
   convertTrialStudentId.value = null;
-  if (course) openCourseManager(course, 'sessions');
+  if (course) openCourseManager(course, 'sessions', { sessionId });
   else courseNavigationError.value = '無法定位指定課程，請確認連結、分校權限或重新整理後再試。';
 });
 watch(coursesLoading, (loading) => {
@@ -5877,7 +6129,7 @@ watch(coursesLoading, (loading) => {
     openManualSessionModal(course);
     return;
   }
-  alert('找不到這門課，請清除篩選後在課程卡按「新增下一堂」。');
+  alert('找不到這門課，請清除篩選後在課程卡按「排課」。');
   loadCourses(1);
 });
 watch(coursesLoading, (loading) => {
@@ -5888,12 +6140,14 @@ watch(coursesLoading, (loading) => {
   if (trial) openPurchaseModal(trial);
 });
 watch(
-  () => [props.initialStudentId, props.initialCourseId, props.initialStudentName],
+  () => [props.initialStudentId, props.initialCourseId, props.initialStudentName, props.initialSessionId],
   () => {
     const name = String(props.initialStudentName || '').trim();
     const sid = props.initialStudentId;
     if (!name && (sid == null || sid === '')) return;
     applyExplicitNav({ name: name.slice(0, 40) });
+    pendingLessonsCourseId.value = 0;
+    pendingLessonSessionId.value = null;
     // in-app #374: Students sends trial 「轉為正式課程」 here. Consumed by the coursesLoading watcher
     // below, so it survives the mount-time reload (stale requests never set coursesLoading=false).
     if (props.initialCourseIntent === 'convert-trial') {
@@ -5904,6 +6158,7 @@ watch(
       closeCourseManager();
       courses.value = [];
       pendingLessonsCourseId.value = Number(props.initialCourseId) || 0;
+      pendingLessonSessionId.value = props.initialSessionId;
       convertTrialStudentId.value = sid ?? null;
     } else if (props.initialCourseIntent === 'manual-session') {
       pendingManualSessionId.value = Number(props.initialCourseId) || 0;
@@ -5949,7 +6204,7 @@ const { rowModel: rowModelFor, runRowAction, moveLesson, pickLesson } = useCours
   requestDelete: (c) => { confirmDeleteTarget.value = c; },
   openCourseTransfer: (c) => openCourseTransfer(c), openSiblingTransfer, openSubjectCredit,
   openSessionEditFromAction, startSessionReschedule, startSubstitute, openSubstituteV2FromEdit,
-  editCourse, toggleDatesAndMakeups, requestCoursePause, closeCourseInPlace, openManualSessionModal, openMonthlySessionModal,
+  editCourse, toggleDatesAndMakeups, requestCoursePause, closeCourseInPlace, openManualSessionModal,
   openQuickAddSessionModal, duplicateCourseForTeacher, openCommercialPurchaseEntry, openContractAdjustmentModal,
   openContractRevertModal, openPackageConversionPreview, openPaymentSlip, openTuitionLedger,
 });
@@ -5964,8 +6219,15 @@ function consumeTrustFocus() {
     sessionStorage.removeItem('alltrue_ops_trust_focus');
     const focus = JSON.parse(raw);
     const ageMs = Date.now() - Number(focus?.at || 0);
-    if (!(ageMs >= 0 && ageMs < 5 * 60 * 1000 && focus?.student_name)) return false;
-    applyExplicitNav({ name: String(focus.student_name).slice(0, 40) });
+    if (!(ageMs >= 0 && ageMs < 5 * 60 * 1000)) return false;
+    const id = Number(focus.student_id);
+    const studentId = Number.isSafeInteger(id) && id > 0 ? id : 0;
+    if (!focus.student_name && !studentId && focus.clear_filters !== true) return false;
+    if (focus.student_name) applyExplicitNav({ name: String(focus.student_name).slice(0, 40) });
+    else applyExplicitNav({});
+    trustStudentId.value = studentId;
+    courses.value = [];
+    courseListBranchId = null;
     return true;
   } catch (_) { return false; }
 }
@@ -5976,7 +6238,7 @@ onMounted(() => {
   unregisterDiagnostics = registerPageDiagnostics('course-mgmt', () => (courseListBranchId === props.branchId
     ? buildCourseListSnapshot({ source: courseListSource, courses: courses.value })
     : buildCourseListSnapshot({ source: null, courses: [] })));
-  loadCourses(); loadStudents(); loadTeachers(); loadSubjects();
+  loadCourses(); loadStudents(); loadTeachers(); loadSubjects(); loadPartnerCampuses();
   document.addEventListener('click', closeActionMenu);
 });
 // Kept alive by App.vue: a hidden page must not listen to the document or hold the body scroll lock.
@@ -5994,6 +6256,7 @@ onActivated(() => {
   pageVisible = true;
   syncScrollLock();
   document.addEventListener('click', closeActionMenu);
+  void loadPartnerCampuses();
   if (consumeTrustFocus()) { void loadCourses(1); return; }
   if (!coursesLoading.value) { quietRefreshNext = true; void loadCourses(pagination.value.page); } // stale-while-revalidate, rows stay on screen
 });

@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-11-30-teaching-campus-calendar-audit
+    published_at: "2026-11-30"
+    audiences:
+      - director
+    importance: digest
+    title: 授課分校行事曆完整顯示跨校課程
+    summary: 設定合作上課分校的課程，不論是否已指派教室，都會顯示於實際上課分校的行事曆。
+    items:
+      - category: improved
+        text: 授課分校主任與老師可在行事曆看到該校所有跨校堂次，未設定跨校的既有課程顯示規則維持不變。
+    source_refs:
+      - "changelog:2026-11-30:teaching-campus-calendar-audit"

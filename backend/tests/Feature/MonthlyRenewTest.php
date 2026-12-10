@@ -160,7 +160,7 @@ class MonthlyRenewTest extends TestCase
         $invoice = Invoice::where('StudentClassID', $newCourse->ID)->first();
         $this->assertNotNull($invoice);
         $this->assertSame('2026-05', (string) $invoice->billing_period);
-        $this->assertSame('unpaid', (string) $invoice->Status);
+        $this->assertSame('estimate', (string) $invoice->Status); // Founder 2026-12-06: 預估 until the month is counted
     }
 
     public function test_monthly_renewal_preview_and_execute_share_start_month_and_clamped_due_date(): void
@@ -174,7 +174,7 @@ class MonthlyRenewTest extends TestCase
             ->assertOk()->assertJsonPath('proposed_course.start_date', '2026-09-11')->assertJsonPath('billing.invoice.billing_period', '2026-09')->assertJsonPath('billing.invoice.due_date', '2026-09-30');
         $response = $this->withHeaders($headers)->postJson("/api/v1/student-classes/{$course->ID}/renew-monthly", ['end_date' => '2026-10-31'])->assertCreated();
         $invoice = Invoice::where('StudentClassID', $response->json('new_course.id'))->firstOrFail();
-        $this->assertSame('2026-09', $invoice->billing_period); $this->assertSame('2026-09-30', $invoice->DueDate);
+        $this->assertSame('2026-09', $invoice->billing_period); $this->assertNull($invoice->DueDate, 'an estimate has no due date; the formal bill gets one');
         $this->assertSame((int) $response->json('new_course.id'), (int) $invoice->items()->firstOrFail()->StudentClassID);
     }
 
@@ -658,6 +658,152 @@ class MonthlyRenewTest extends TestCase
         // date; session-dates intentionally keeps those occurrences visible.
         // The cancellation assertion must stay scoped to the linked exception
         // row rather than treating every date occurrence as that ClassSession.
+    }
+
+    public function test_ensure_projected_rejects_superseded_cross_date_reschedule_destination(): void
+    {
+        $token = $this->createDirectorToken([1], 'director-superseded-cross-date@example.com');
+        $student = $this->createStudent();
+
+        // Recurring slot is Mondays 10:00-12:00 (week=1); Tuesday/Wednesday/Thursday are off-contract.
+        $course = $this->createStudentClass($student->id, [
+            'ScheduleMode' => 'date',
+            'StartDate' => '2026-04-01',
+            'EndDate' => '2026-04-30',
+            'SessionCount' => 0,
+            'RemainingSessions' => 0,
+            'week' => 1,
+            'time' => '10:00:00',
+            'SessionDuration' => 120,
+        ]);
+
+        // Leg 1: Tue 2026-04-07 10:00 rescheduled -> Wed 2026-04-08 10:00 (stale scheduled destination).
+        $firstAnchor = Schedule::create([
+            'student_id' => $student->id,
+            'teacher_id' => $course->TeacherID,
+            'subject' => '數學',
+            'day_of_week' => 2,
+            'start_time' => '10:00',
+            'end_time' => '12:00',
+            'branch_id' => 1,
+            'schedule_date' => '2026-04-07',
+            'status' => 'rescheduled',
+            'type' => 'normal',
+            'student_course_id' => $course->ID,
+        ]);
+        Schedule::create([
+            'student_id' => $student->id,
+            'teacher_id' => $course->TeacherID,
+            'subject' => '數學',
+            'day_of_week' => 3,
+            'start_time' => '10:00',
+            'end_time' => '12:00',
+            'branch_id' => 1,
+            'schedule_date' => '2026-04-08',
+            'status' => 'scheduled',
+            'type' => 'normal',
+            'student_course_id' => $course->ID,
+            'original_schedule_id' => $firstAnchor->id,
+        ]);
+
+        // Leg 2: Wed 2026-04-08 10:00 rescheduled again -> Thu 2026-04-09 14:00 (newer rescheduled marker).
+        $secondAnchor = Schedule::create([
+            'student_id' => $student->id,
+            'teacher_id' => $course->TeacherID,
+            'subject' => '數學',
+            'day_of_week' => 3,
+            'start_time' => '10:00',
+            'end_time' => '12:00',
+            'branch_id' => 1,
+            'schedule_date' => '2026-04-08',
+            'status' => 'rescheduled',
+            'type' => 'normal',
+            'student_course_id' => $course->ID,
+        ]);
+        Schedule::create([
+            'student_id' => $student->id,
+            'teacher_id' => $course->TeacherID,
+            'subject' => '數學',
+            'day_of_week' => 4,
+            'start_time' => '14:00',
+            'end_time' => '16:00',
+            'branch_id' => 1,
+            'schedule_date' => '2026-04-09',
+            'status' => 'scheduled',
+            'type' => 'normal',
+            'student_course_id' => $course->ID,
+            'original_schedule_id' => $secondAnchor->id,
+        ]);
+
+        // Live session already exists at the final destination (2026-04-09 14:00).
+        ClassSession::create([
+            'StudentClassID' => $course->ID,
+            'SubjectID' => $course->SubjectID,
+            'SessionDate' => '2026-04-09',
+            'StartTime' => '14:00:00',
+            'EndTime' => '16:00:00',
+            'Status' => 'scheduled',
+        ]);
+
+        $headers = [
+            'Authorization' => "Bearer {$token}",
+            'Accept' => 'application/json',
+        ];
+
+        // Superseded intermediate destination (2026-04-08 10:00) must be rejected.
+        $this->withHeaders($headers)
+            ->postJson('/api/v1/class-sessions/ensure-projected', [
+                'student_class_id' => (int) $course->ID,
+                'session_date' => '2026-04-08',
+                'start_time' => '10:00',
+                'branch_id' => 1,
+            ])
+            ->assertStatus(422);
+
+        $this->assertDatabaseMissing('ClassSession', [
+            'StudentClassID' => $course->ID,
+            'SessionDate' => '2026-04-08',
+        ]);
+
+        // Control: a newer cross-date destination moved INTO a slot that only has an OLDER rescheduled marker still succeeds.
+        $laterAnchor = Schedule::create([
+            'student_id' => $student->id,
+            'teacher_id' => $course->TeacherID,
+            'subject' => '數學',
+            'day_of_week' => 5,
+            'start_time' => '10:00',
+            'end_time' => '12:00',
+            'branch_id' => 1,
+            'schedule_date' => '2026-04-10',
+            'status' => 'rescheduled',
+            'type' => 'normal',
+            'student_course_id' => $course->ID,
+        ]);
+        Schedule::create([
+            'student_id' => $student->id,
+            'teacher_id' => $course->TeacherID,
+            'subject' => '數學',
+            'day_of_week' => 3,
+            'start_time' => '10:00',
+            'end_time' => '12:00',
+            'branch_id' => 1,
+            'schedule_date' => '2026-04-08',
+            'status' => 'scheduled',
+            'type' => 'normal',
+            'student_course_id' => $course->ID,
+            'original_schedule_id' => $laterAnchor->id,
+        ]);
+
+        $this->withHeaders($headers)
+            ->postJson('/api/v1/class-sessions/ensure-projected', [
+                'student_class_id' => (int) $course->ID,
+                'session_date' => '2026-04-08',
+                'start_time' => '10:00',
+                'branch_id' => 1,
+            ])
+            ->assertOk()
+            ->assertJsonPath('session.session_date', '2026-04-08')
+            ->assertJsonPath('session.start_time', '10:00');
     }
 
     public function test_cancelling_a_regular_session_does_not_cancel_same_day_substitute_schedule(): void
@@ -1176,7 +1322,7 @@ class MonthlyRenewTest extends TestCase
         $this->assertDatabaseHas('Invoice', [
             'StudentClassID' => $newCourseId,
             'billing_period' => '2026-05',
-            'Status'         => 'unpaid',
+            'Status'         => 'estimate',
         ]);
 
         $invoice = Invoice::where('StudentClassID', $newCourseId)
@@ -1243,7 +1389,7 @@ class MonthlyRenewTest extends TestCase
             'StudentID'      => $student->id,
             'StudentClassID' => $newCourseId,
             'billing_period' => '2026-05',
-            'Status'         => 'unpaid',
+            'Status'         => 'estimate', // #6002: the renewed month is an estimate until month end
         ]);
         $this->assertSame(2, Invoice::where('StudentID', $student->id)->count());
         // The unpaid old period must stay in the accounting queue (木柵 2026-10-05: unpaid months vanished as 'settled').

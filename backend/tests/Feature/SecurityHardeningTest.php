@@ -614,6 +614,41 @@ class SecurityHardeningTest extends TestCase
         $this->assertSame($logins + 1, $get('sign_ins_today'));
     }
 
+    public function test_delayed_business_probe_counts_only_the_requested_taipei_day_and_campus(): void
+    {
+        $friday = \Illuminate\Support\Carbon::parse('2026-11-27 23:59:59', 'Asia/Taipei');
+        $this->travelTo($friday);
+        [$token] = $this->makeDirectorToken();
+        $campusB = Campus::factory()->create();
+        foreach ([$this->campus->id, $campusB->id] as $campusId) {
+            $this->todaySessionOnCampus($campusId);
+            $this->todayInvoiceOnCampus($campusId);
+            $this->loginOnCampus($campusId);
+        }
+        $this->todaySessionOnCampus($this->campus->id, '');
+        $this->travelTo($friday->copy()->addSecond());
+        $this->todaySessionOnCampus($this->campus->id);
+        $this->todayInvoiceOnCampus($this->campus->id);
+        $this->loginOnCampus($this->campus->id);
+
+        $url = '/api/v1/health/detailed?business_date=';
+        $this->withToken($token)->getJson($url.'2026-11-27')->assertOk()
+            ->assertJsonPath('business_day.date', '2026-11-27')
+            ->assertJsonPath('business_day.lessons_written', 1)
+            ->assertJsonPath('business_day.bills_created', 1)
+            ->assertJsonPath('business_day.sign_ins', 1);
+        $this->withToken($token)->getJson($url.'2026-11-28')->assertOk()
+            ->assertJsonPath('business_day.date', '2026-11-28')
+            ->assertJsonPath('business_day.lessons_written', 1);
+        // #5380: a form saved with a field other than `Content` is a written lesson too.
+        $this->todaySessionOnCampus($this->campus->id, '');
+        LearningRecord::query()->latest('id')->first()->forceFill(['Progress' => 'unit 3'])->save();
+        $this->withToken($token)->getJson($url.'2026-11-28')->assertOk()->assertJsonPath('business_day.lessons_written', 2);
+        foreach (['2026-11-26', '2026-11-29', 'bad-date', ''] as $unavailable) {
+            $this->withToken($token)->getJson($url.$unavailable)->assertStatus(422);
+        }
+    }
+
     /** @test */
     public function health_detailed_omits_business_today_for_teachers(): void
     {
@@ -624,5 +659,7 @@ class SecurityHardeningTest extends TestCase
 
         $this->withHeaders(['Authorization' => "Bearer {$token}"])->getJson('/api/v1/health/detailed')
             ->assertStatus(200)->assertJsonMissingPath('business_today');
+        $this->withToken($token)->getJson('/api/v1/health/detailed?business_date='.now()->toDateString())
+            ->assertOk()->assertJsonMissingPath('business_day')->assertJsonMissingPath('business_today');
     }
 }

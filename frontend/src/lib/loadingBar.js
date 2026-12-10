@@ -1,6 +1,6 @@
 import { ref } from 'vue';
 
-// Number of requests / lazy chunk loads in flight. The top bar shows only after
+// Number of requests / lazy chunk loads in flight. The loading chip shows only after
 // this stays above 0 for SHOW_DELAY_MS, so fast work never flashes it.
 export const pending = ref(0);
 export const SHOW_DELAY_MS = 300;

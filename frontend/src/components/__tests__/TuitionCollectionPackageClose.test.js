@@ -9,7 +9,7 @@ async function pageWith(rows, role = 'director') {
   localStorage.setItem('alltrue_session', JSON.stringify({ access_token: 'synthetic-token', user: { role } }));
   const fetch = vi.fn(async input => json(String(input).includes('/api/v1/alerts/tuition') ? rows : []));
   vi.stubGlobal('fetch', fetch);
-  const page = shallowMount(TuitionCollectionPage, { props: { branchId: 1 } });
+  const page = shallowMount(TuitionCollectionPage, { props: { branchId: 1 }, global: { renderStubDefaultSlot: true } });
   await flushPromises();
   return { page, fetch, ledger: page.findComponent({ name: 'AccountingLedgerModal' }) };
 }
@@ -23,7 +23,7 @@ describe('Package close boundary from actual alert rows', () => {
       expect(actions.settleBlockedReason).toContain('共用方案');
       ledger.vm.$emit('row-action', { kind: 'settle', courseId: 31 });
       await flushPromises();
-      expect(page.find('.tc-overlay').exists()).toBe(false);
+      expect(page.find('[data-testid="tc-settle-dialog"]').exists()).toBe(false);
       expect(fetch.mock.calls.every(([, options]) => !options?.method || options.method === 'GET')).toBe(true);
       expect(ledger.props('rowActions')[31]).toBeDefined();
     } finally { page.unmount(); }
@@ -34,7 +34,7 @@ describe('Package close boundary from actual alert rows', () => {
       expect(ledger.props('rowActions')[41].settle).toBe(true);
       ledger.vm.$emit('row-action', { kind: 'settle', courseId: 41 });
       await flushPromises();
-      expect(page.find('.tc-overlay').text()).toContain('結案');
+      expect(page.find('[data-testid="tc-settle-dialog"]').text()).toContain('結案');
     } finally { page.unmount(); }
   });
   it.each([['director', true], ['teacher', false]])('opens package review only for a permitted %s role', async (role, allowed) => {

@@ -1,0 +1,15 @@
+updates:
+  - id: staff-2026-12-06-attendance-exams-main-landmarks
+    published_at: "2026-12-06"
+    audiences:
+      - director
+      - teacher
+      - super_admin
+    importance: digest
+    title: 出缺勤與段考成績的輔助導覽
+    summary: 使用螢幕閱讀器時，可直接跳到出缺勤與段考成績的主要內容。
+    items:
+      - category: improved
+        text: 從主畫面開啟 App 時，也可使用主要內容導覽。
+    source_refs:
+      - "changelog:2026-12-06:attendance-exams-main-landmarks"

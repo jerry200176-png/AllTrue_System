@@ -1,0 +1,16 @@
+updates:
+  - id: staff-2026-12-06-line-setup-guide-portrait
+    published_at: "2026-12-06"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 手機直向可閱讀 LINE 設定步驟
+    summary: Webhook 網址會換行，手機上可複製網址和家長綁定說明。
+    items:
+      - category: improved
+        text: 可展開單一步驟，並複製家長簡版或管理員長版。
+      - category: improved
+        text: Webhook 網址會對應目前選擇的分校。
+    source_refs:
+      - "changelog:2026-12-06:line-setup-guide-portrait"

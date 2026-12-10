@@ -1,78 +1,18 @@
 <template>
-  <div class="th-page">
-    <!-- Page Header -->
-    <AtPageHeader
+  <div class="th-page tw:px-[calc(var(--ds-space-4)-10px)] tw:md:px-0">
+    <PageHeader
       title="教學工作台"
-      description="今日待辦一覽、本週跨分校課表。"
-      icon="today"
+      context="查看今日待辦與本週跨分校課表。"
+      class="tw:mb-4"
       data-guide="teacher-home-header"
     >
       <template #actions>
-        <AtButton variant="ghost" shape="rect" icon="refresh" :loading="refreshing" @click="refreshAll">重新整理</AtButton>
+        <Button type="button" variant="outline" :class="control.pageIcon" aria-label="重新整理" title="重新整理"
+          :disabled="refreshing" :aria-busy="refreshing || undefined" @click="refreshAll">
+          <RefreshCw aria-hidden="true" :class="{ 'tw:motion-safe:animate-spin': refreshing }" />
+        </Button>
       </template>
-    </AtPageHeader>
-
-    <!-- Clock-in Status Card -->
-    <button
-      type="button"
-      class="th-clockin-card card"
-      aria-describedby="teacher-clockin-status"
-      :class="clockinCardClass"
-      @click="goAttendance"
-    >
-
-      <!-- Header row: icon + title + badge + arrow -->
-      <div class="th-clockin-header">
-        <div class="th-clockin-icon-wrap" :class="clockinIconWrapClass" aria-hidden="true">
-          <span class="material-symbols-outlined">fingerprint</span>
-        </div>
-        <div class="th-clockin-title-group">
-          <span id="teacher-clockin-title" class="th-clockin-title">今日打卡狀態</span>
-          <span id="teacher-clockin-status" class="th-clockin-badge" :class="clockinBadgeClass" aria-live="polite">{{ clockinBadgeLabel }}</span>
-        </div>
-        <span class="material-symbols-outlined th-clockin-arrow" aria-hidden="true">chevron_right</span>
-      </div>
-
-      <!-- Body: two time chips side by side -->
-      <div class="th-clockin-chips" v-if="!clockinLoading && !clockinError">
-        <!-- 簽到 chip -->
-        <div class="th-clockin-chip">
-          <span class="th-chip-label">簽到</span>
-          <span class="th-chip-val" v-if="clockinRecord.sign_in_dt">
-            {{ formatTime(clockinRecord.sign_in_dt) }}
-          </span>
-          <span class="th-chip-val th-chip-empty" v-else>—</span>
-        </div>
-        <!-- 簽退 chip -->
-        <div class="th-clockin-chip">
-          <span class="th-chip-label">簽退</span>
-          <span class="th-chip-val" v-if="clockinRecord.sign_out_dt">
-            {{ formatTime(clockinRecord.sign_out_dt) }}
-          </span>
-          <span class="th-chip-val th-chip-warn" v-else-if="clockinRecord.sign_in_dt">未簽退</span>
-          <span class="th-chip-val th-chip-empty" v-else>—</span>
-        </div>
-      </div>
-
-      <!-- Skeleton while loading -->
-      <div class="th-clockin-chips" v-else-if="clockinLoading" aria-hidden="true">
-        <div class="th-clockin-chip th-chip-skeleton"></div>
-        <div class="th-clockin-chip th-chip-skeleton"></div>
-      </div>
-
-      <div v-else class="th-clockin-hint">打卡狀態無法載入，請稍後重新整理。</div>
-
-      <!-- Hint: first class time -->
-      <div class="th-clockin-hint" v-if="!clockinLoading && !clockinError && clockinRecord.first_class_start_time">
-        <span class="material-symbols-outlined" aria-hidden="true" style="font-size:13px;vertical-align:-2px">schedule</span>
-        第一堂課：{{ clockinRecord.first_class_start_time }}
-      </div>
-    </button>
-
-    <details class="card th-month-attendance">
-      <summary>我的本月打卡紀錄</summary>
-      <TeacherMonthlyAttendance title="我的月出勤表" />
-    </details>
+    </PageHeader>
 
     <!-- Single source of truth for today's work. Secondary metrics stay below the fold. -->
     <section
@@ -82,75 +22,33 @@
       aria-labelledby="teacher-work-queue-title"
     >
       <div class="th-work-queue__header">
-        <div>
-          <p class="th-work-queue__eyebrow">今天</p>
-          <h3 id="teacher-work-queue-title" tabindex="-1">今天要完成</h3>
+        <div class="tw:min-w-0">
+          <h3 id="teacher-work-queue-title" ref="workQueueTitle" tabindex="-1" class="tw:m-0 tw:text-tpl-list tw:font-bold">今天要完成</h3>
           <p class="th-work-queue__description">依照期限與影響排序；完成後會從清單移除。</p>
         </div>
         <span class="th-work-queue__count" aria-live="polite">{{ teacherTasksLoading ? '載入中…' : (teacherTasksError ? '待確認' : (teacherTasksProgressive ? `至少 ${teacherTaskCount} 項` : `${teacherTaskCount} 項`)) }}</span>
       </div>
 
-      <details v-if="!teacherTasksLoading && !teacherTasksError && !teacherTasksProgressive && teacherTasks.length" class="th-priority-disclosure">
-        <summary>
-          <span>查看排序規則</span>
-          <strong>依期限與影響</strong>
-          <span class="material-symbols-outlined" aria-hidden="true">expand_more</span>
-        </summary>
-        <section class="th-priority-rules-panel" aria-labelledby="th-priority-rules-title">
-          <h4 id="th-priority-rules-title">今天的處理順序</h4>
-          <ol class="th-priority-rules">
-            <li class="th-priority-rules__item">
-              <strong>先處理需修改或逾期</strong>
-              <span>先排除會影響後續工作的項目。</span>
-            </li>
-            <li class="th-priority-rules__item">
-              <strong>再處理今天尚未完成</strong>
-              <span>包含點名與學習評量。</span>
-            </li>
-            <li class="th-priority-rules__item">
-              <strong>最後查看家長回覆</strong>
-              <span>需要回覆的訊息會保留在工作列。</span>
-            </li>
-          </ol>
-        </section>
-      </details>
-
-      <div v-if="teacherTasksLoading" class="th-work-queue__list" aria-label="今日工作載入中">
-        <div v-for="i in 3" :key="i" class="th-work-task th-work-task--skeleton"></div>
+      <div v-if="teacherTasksLoading" class="th-work-queue__list" role="status" aria-label="今日工作載入中" aria-busy="true">
+        <Skeleton v-for="i in 3" :key="i" class="tw:h-18 tw:motion-reduce:animate-none" aria-hidden="true" />
       </div>
-      <div v-else-if="teacherTasksError" class="th-work-queue__error" role="alert">
-        <span class="material-symbols-outlined" aria-hidden="true">cloud_off</span>
-        <div>
-          <strong>今天的工作清單尚未完整載入</strong>
-          <p>為避免漏掉點名或評量，暫時不把空白清單當成已完成。</p>
-        </div>
-        <AtButton type="button" shape="rect" size="sm" variant="ghost" :disabled="refreshing" @click="refreshAll">
+      <Alert v-else-if="teacherTasksError" tone="danger" title="今天的工作清單尚未完整載入" class="tw:mt-3 tw:text-tpl-body">
+        <p class="tw:mt-1 tw:text-tpl-body">重新整理今日待辦，確認是否還有點名或評量。</p>
+        <Button type="button" variant="outline" :class="control.row" class="tw:mt-2" :disabled="refreshing" @click="retryTeacherWorkQueue">
           {{ refreshing ? '整理中…' : '重新整理' }}
-        </AtButton>
-      </div>
-      <div v-else-if="teacherTasks.length === 0" class="th-work-queue__empty">
-        <span class="material-symbols-outlined" aria-hidden="true">task_alt</span>
-        <div>
-          <strong>今天沒有待完成工作</strong>
-          <p>可以查看本週課表，先準備下一堂課。</p>
-        </div>
-        <AtButton type="button" shape="rect" size="sm" variant="ghost" @click="scrollToWeekSchedule">查看本週課表</AtButton>
+        </Button>
+      </Alert>
+      <div v-else-if="teacherTasks.length === 0" class="tw:mt-3 tw:grid tw:justify-items-start tw:gap-2">
+        <p role="status" class="tw:m-0 tw:text-tpl-body tw:font-semibold">今天沒有待完成工作</p>
+        <Button type="button" variant="outline" :class="control.row" @click="scrollToWeekSchedule">查看本週課表</Button>
       </div>
       <div v-else class="th-work-queue__list">
-        <div v-if="teacherTasksProgressive" class="th-work-queue__partial-error" role="status">
-          <span class="material-symbols-outlined" aria-hidden="true">hourglass_top</span>
-          <div>
-            <strong>已載入的工作可以先處理</strong>
-            <p>其他待辦仍在整理，項目與順序可能變動。</p>
-          </div>
-        </div>
-        <div v-if="teacherTasksPartialError" class="th-work-queue__partial-error" role="alert">
-          <span class="material-symbols-outlined" aria-hidden="true">info</span>
-          <div>
-            <strong>部分待辦尚未載入</strong>
-            <p>{{ teacherTasksPartialError }}其他工作仍可繼續處理。</p>
-          </div>
-        </div>
+        <Alert v-if="teacherTasksProgressive" title="已載入的工作可以先處理" class="tw:text-tpl-body">
+          <p class="tw:mt-1 tw:text-tpl-body">其他待辦仍在整理，項目與順序可能變動。</p>
+        </Alert>
+        <Alert v-if="teacherTasksPartialError" tone="warning" title="部分待辦尚未載入" class="tw:text-tpl-body">
+          <p class="tw:mt-1 tw:text-tpl-body">{{ teacherTasksPartialError }}其他工作仍可繼續處理。</p>
+        </Alert>
         <article
           class="th-next-action"
           data-guide="teacher-next-action"
@@ -168,10 +66,31 @@
             <p class="th-next-action__summary">{{ teacherTasks[0].summary }}</p>
             <small>期限：{{ teacherTasks[0].dueAt || '今天' }}</small>
           </div>
-          <AtButton type="button" shape="rect" size="sm" variant="primary" class="th-next-action__cta" @click="openTeacherTask(teacherTasks[0])">
+          <Button type="button" variant="default" :class="control.row" class="th-next-action__cta" @click="openTeacherTask(teacherTasks[0])">
             {{ teacherTasks[0].actionLabel }}
-          </AtButton>
+          </Button>
         </article>
+
+        <details v-if="!teacherTasksProgressive" class="th-priority-disclosure tw:group">
+          <AttendanceDisclosureSummary title="查看排序規則" />
+          <section class="th-priority-rules-panel" aria-labelledby="th-priority-rules-title">
+            <h4 id="th-priority-rules-title">今天的處理順序</h4>
+            <ol class="th-priority-rules">
+              <li class="th-priority-rules__item">
+                <strong>先處理需修改或逾期</strong>
+                <span>先排除會影響後續工作的項目。</span>
+              </li>
+              <li class="th-priority-rules__item">
+                <strong>再處理今天尚未完成</strong>
+                <span>包含點名與學習評量。</span>
+              </li>
+              <li class="th-priority-rules__item">
+                <strong>最後查看家長回覆</strong>
+                <span>需要回覆的訊息會保留在工作列。</span>
+              </li>
+            </ol>
+          </section>
+        </details>
 
         <div v-if="teacherTasks.length > 1" class="th-work-queue__remaining" data-guide="teacher-secondary-actions">
           <p class="th-work-queue__remaining-label">{{ teacherTasksProgressive ? '其他已載入工作' : '接著處理' }}</p>
@@ -184,13 +103,70 @@
               <p>{{ task.summary }}</p>
               <small>期限：{{ task.dueAt || '今天' }}</small>
             </div>
-            <AtButton type="button" shape="rect" size="sm" variant="ghost" class="th-work-task__cta" @click="openTeacherTask(task)">
+            <Button type="button" variant="ghost" :class="control.row" class="th-work-task__cta" @click="openTeacherTask(task)">
               {{ task.actionLabel }}
-            </AtButton>
+            </Button>
           </article>
         </div>
       </div>
     </section>
+
+    <!-- Clock-in Status Card -->
+    <button
+      type="button"
+      class="th-clockin-card card"
+      data-guide="teacher-home-clockin"
+      aria-describedby="teacher-clockin-status"
+      :class="clockinCardClass"
+      @click="goAttendance"
+    >
+
+      <span class="th-clockin-header">
+        <span class="th-clockin-icon-wrap" aria-hidden="true">
+          <Fingerprint class="tw:size-5" />
+        </span>
+        <span class="th-clockin-title-group">
+          <span id="teacher-clockin-title" class="th-clockin-title">今日打卡狀態</span>
+          <span id="teacher-clockin-status" class="th-clockin-badge" :class="clockinBadgeClass" aria-live="polite">{{ clockinBadgeLabel }}</span>
+        </span>
+        <ChevronRight class="th-clockin-arrow" aria-hidden="true" />
+      </span>
+
+      <span class="th-clockin-chips" v-if="!clockinLoading && !clockinError">
+        <span class="th-clockin-chip">
+          <span class="th-chip-label">簽到</span>
+          <span class="th-chip-val" v-if="clockinRecord.sign_in_dt">
+            {{ formatTime(clockinRecord.sign_in_dt) }}
+          </span>
+          <span class="th-chip-val th-chip-empty" v-else>—</span>
+        </span>
+        <span class="th-clockin-chip">
+          <span class="th-chip-label">簽退</span>
+          <span class="th-chip-val" v-if="clockinRecord.sign_out_dt">
+            {{ formatTime(clockinRecord.sign_out_dt) }}
+          </span>
+          <span class="th-chip-val th-chip-warn" v-else-if="clockinRecord.sign_in_dt">未簽退</span>
+          <span class="th-chip-val th-chip-empty" v-else>—</span>
+        </span>
+      </span>
+      <span class="th-clockin-chips" v-else-if="clockinLoading" aria-hidden="true">
+        <span v-for="item in 2" :key="item" class="tw:h-15 tw:flex-1 tw:rounded-md tw:bg-primary/10 tw:motion-safe:animate-pulse" />
+      </span>
+
+      <span v-else class="th-clockin-hint">打卡狀態無法載入，請稍後重新整理。</span>
+
+      <span class="th-clockin-hint" v-if="!clockinLoading && !clockinError && clockinRecord.first_class_start_time">
+        <Clock3 class="tw:size-4 tw:shrink-0" aria-hidden="true" />
+        <span>第一堂課：{{ clockinRecord.first_class_start_time }}</span>
+      </span>
+    </button>
+
+    <details :class="surface.card" class="tw:group tw:mb-3 tw:min-w-0">
+      <AttendanceDisclosureSummary title="我的本月打卡紀錄" />
+      <div class="tw:px-4 tw:pt-2 tw:pb-3">
+        <TeacherMonthlyAttendance title="我的月出勤表" />
+      </div>
+    </details>
 
     <!-- Keep the warm brand moment after the operational queue so it cannot hide
       the first action. The illustration remains decorative and the copy remains
@@ -231,36 +207,32 @@
 
 
     <!-- B. Weekly Schedule (merged across all branches) -->
-    <div class="th-week card" data-guide="teacher-home-week">
+    <section class="th-week card" data-guide="teacher-home-week" aria-labelledby="teacher-week-title">
       <div class="th-week-header">
-        <h3 class="th-section-title">
-          <span class="material-symbols-outlined th-section-icon">date_range</span>
+        <h3 id="teacher-week-title" ref="weekTitle" class="th-section-title" tabindex="-1">
+          <span class="material-symbols-outlined th-section-icon" aria-hidden="true">date_range</span>
           本週課表
           <span class="th-week-badge" v-if="allBranchNames.length > 1">{{ allBranchNames.length }} 校合併</span>
         </h3>
         <div class="th-week-nav">
-          <button type="button" class="ghost small icon-btn" @click="weekOffset--" title="上一週" aria-label="上一週">‹</button>
+          <Button type="button" variant="ghost" :class="control.pageIcon" @click="weekOffset--" title="上一週" aria-label="上一週">
+            <ChevronLeft aria-hidden="true" />
+          </Button>
           <span class="th-week-label">{{ weekLabel }}</span>
-          <button type="button" class="ghost small icon-btn" @click="weekOffset++" title="下一週" aria-label="下一週">›</button>
+          <Button type="button" variant="ghost" :class="control.pageIcon" @click="weekOffset++" title="下一週" aria-label="下一週">
+            <ChevronRight aria-hidden="true" />
+          </Button>
         </div>
       </div>
-      <div v-if="weekLoadError && weekLoadedOnce" class="th-week-refresh-error" role="status">
-        <span class="material-symbols-outlined" aria-hidden="true">cloud_off</span>
-        <span>{{ weekLoadError }}，目前仍顯示上次成功載入的課表。</span>
-        <button type="button" class="ghost small" @click="loadWeekSchedule">重試</button>
-      </div>
+      <Alert v-if="weekLoadError" :tone="weekLoadedOnce ? 'info' : 'danger'" :title="weekLoadError" class="tw:my-3 tw:text-tpl-body">
+        <p v-if="weekLoadedOnce" class="tw:mt-1 tw:text-tpl-body">仍顯示這週上次成功載入的課表。</p>
+        <Button type="button" variant="outline" :class="control.row" class="tw:mt-2" @click="retryWeekSchedule">重試</Button>
+      </Alert>
 
-      <div v-if="loadingWeek && !weekLoadedOnce" class="th-loading">
-        <div class="th-skeleton" v-for="i in 3" :key="i"></div>
+      <div v-if="loadingWeek && !weekLoadedOnce" class="tw:grid tw:gap-2 tw:py-3" role="status" aria-label="課表載入中" aria-busy="true">
+        <Skeleton v-for="i in 3" :key="i" class="tw:h-11 tw:motion-reduce:animate-none" aria-hidden="true" />
       </div>
-      <div v-else-if="weekLoadError && !weekLoadedOnce" class="th-error">
-        <span class="material-symbols-outlined">error_outline</span>
-        {{ weekLoadError }}
-        <button type="button" class="ghost small" @click="loadWeekSchedule">重試</button>
-      </div>
-      <div v-else-if="weekDays.length === 0" class="th-empty">本週無排課</div>
-
-      <div v-else class="th-days" :aria-busy="loadingWeek ? 'true' : 'false'">
+      <div v-else-if="weekLoadedOnce" class="th-days" :aria-busy="loadingWeek ? 'true' : 'false'">
         <details
           v-for="day in weekDays"
           :key="day.date"
@@ -282,69 +254,80 @@
               :key="ev.key"
               class="th-event"
               :class="{
+                'th-report-retry': failedReportId === ev.id,
                 'th-event-done': ev.status === 'attended' || ev.formStatus === 'approved',
                 'th-event-leave': ev.formStatus === 'leave',
               }"
             >
-              <div class="th-event-time">{{ ev.startTime }}<br>{{ ev.endTime }}</div>
+              <div class="th-event-time">
+                <span>{{ ev.startTime }}</span><span class="th-event-time-separator">–</span><span>{{ ev.endTime }}</span>
+              </div>
               <button
                 type="button"
                 class="th-event-details"
                 @click="openCourseDetails(ev)"
-                :aria-label="`查看${ev.studentName}的${ev.subject}課程詳情`"
               >
+                <span class="tw:sr-only">查看課程詳情</span>
                 <span class="th-event-info">
                   <span class="th-event-student">{{ ev.studentName }}</span>
                   <span class="th-event-meta">
                     <span class="th-event-subject">{{ ev.subject }}</span>
-                    <span v-if="campusIdFrom(ev.branchId)" class="th-branch-chip" :style="{ background: branchColor(ev.branchId) }">{{ branchShortName(ev.branchId) }}</span>
+                    <span v-if="campusIdFrom(ev.branchId)" class="th-branch-chip" :style="{ '--campus-color': branchColor(ev.branchId) }">{{ branchShortName(ev.branchId) }}</span>
                     <span v-if="ev.formStatus && ev.formStatus !== 'missing'" :class="['th-form-chip', `th-form-${ev.formStatus}`]">{{ formStatusLabel(ev.formStatus) }}</span>
                   </span>
                 </span>
-                <span class="material-symbols-outlined th-event-details-icon" aria-hidden="true">open_in_new</span>
+                <ChevronRight class="th-event-details-icon" aria-hidden="true" />
               </button>
-              <button
-                v-if="!ev.isProjected && (ev.formStatus === 'missing' || ev.formStatus === 'changes_requested')"
-                type="button"
-                class="th-fill-btn"
-                @click="goFillRecord(ev)"
-                title="填寫評量"
-                :aria-label="ev.formStatus === 'changes_requested' ? '開啟需修改的評量' : '開啟待填評量'"
-              >
-                <span class="material-symbols-outlined">edit_note</span>
-              </button>
-              <button
-                v-else-if="!ev.isProjected && ev.formStatus === 'pending'"
-                type="button"
-                class="th-fill-btn th-view-submitted-btn"
-                @click="goFillRecord(ev)"
-                title="查看已送出評量"
-                aria-label="查看已送出、等待主任核准的評量"
-              >
-                查看
-              </button>
-              <span v-else-if="ev.formStatus === 'approved'" class="th-check-icon material-symbols-outlined">check_circle</span>
-              <button
-                v-if="!ev.isProjected"
-                type="button"
-                class="th-report-btn"
-                :class="{ 'th-report-btn--active': activeReportMap[ev.id] }"
-                :title="activeReportMap[ev.id] ? '查看課表回報' : '回報課表有誤'"
-                :aria-label="activeReportMap[ev.id] ? '查看課表回報' : '回報課表有誤'"
-                @click.stop="openReport(ev)"
-              >
-                <span
-                  v-if="reportFetching && reportModalSession?.sessionId === ev.id"
-                  class="material-symbols-outlined th-report-loading"
-                >hourglass_empty</span>
-                <span v-else class="material-symbols-outlined">flag</span>
-              </button>
+              <div class="th-event-actions">
+                <Button
+                  v-if="!ev.isProjected && (ev.formStatus === 'missing' || ev.formStatus === 'changes_requested')"
+                  type="button"
+                  class="th-fill-btn"
+                  :class="control.row"
+                  variant="outline"
+                  @click="goFillRecord(ev)"
+                  title="填寫評量"
+                  :aria-label="ev.formStatus === 'changes_requested' ? '開啟需修改的評量' : '開啟待填評量'"
+                >
+                  <FilePenLine aria-hidden="true" />
+                  <span class="th-event-action-label">評量</span>
+                </Button>
+                <Button
+                  v-else-if="!ev.isProjected && ev.formStatus === 'pending'"
+                  type="button"
+                  class="th-fill-btn"
+                  :class="control.row"
+                  variant="outline"
+                  @click="goFillRecord(ev)"
+                  title="查看已送出評量"
+                  aria-label="查看評量，已送出、等待主任核准"
+                >
+                  查看評量
+                </Button>
+                <CircleCheck v-else-if="ev.formStatus === 'approved'" class="th-check-icon" aria-hidden="true" />
+                <Button
+                  v-if="!ev.isProjected"
+                  type="button"
+                  class="th-report-btn"
+                  :class="[control.row, { 'th-report-btn--active': activeReportMap[ev.id] }]"
+                  variant="ghost"
+                  :aria-label="reportButtonLabel(ev.id)"
+                  :title="reportButtonLabel(ev.id)"
+                  :aria-busy="(reportFetching && reportModalSession?.sessionId === ev.id) || undefined"
+                  @click.stop="openReport(ev, $event)"
+                >
+                  <LoaderCircle v-if="reportFetching && reportModalSession?.sessionId === ev.id" class="tw:motion-safe:animate-spin" aria-hidden="true" />
+                  <Flag v-else aria-hidden="true" />
+                  <span class="th-event-action-label">{{ failedReportId === ev.id ? '重試' : activeReportMap[ev.id] ? '查看' : '回報' }}</span>
+                </Button>
                 <span v-else class="th-form-chip th-form-pending">待建立堂次</span>
+              </div>
+              <p v-if="failedReportId === ev.id" role="alert" class="th-event-feedback tw:m-0 tw:text-tpl-caption">無法查詢此堂回報，請再點旗標重試。</p>
             </div>
           </div>
         </details>
       </div>
-    </div>
+    </section>
 
   </div>
 
@@ -353,6 +336,7 @@
     :branch-id="reportModalSession?.branchId"
     :class-session-id="reportModalSession?.sessionId"
     :session-context="reportModalSession"
+    :return-focus="reportTrigger"
     :existing="reportModalExisting"
     @close="reportModalOpen = false"
     @submitted="handleReportSubmitted"
@@ -361,7 +345,8 @@
 </template>
 
 <script setup>
-import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue';
+import { ref, shallowReactive, computed, watch, onMounted, onBeforeUnmount } from 'vue';
+import { ChevronLeft, ChevronRight, CircleCheck, Clock3, FilePenLine, Fingerprint, Flag, LoaderCircle, RefreshCw } from 'lucide-vue-next';
 import learningCompanionUrl from '../assets/alltrue-learning-companion.png';
 import { supabase } from '../supabase';
 import { branches, campusIdFrom, getBranchName } from '../lib/useBranches';
@@ -372,8 +357,11 @@ import { dedupeSessionsByStudentSlot } from '../lib/classSessionPick';
 import ReportDiscrepancyModal from '../components/ReportDiscrepancyModal.vue';
 import TeacherMonthlyAttendance from '../components/TeacherMonthlyAttendance.vue';
 import EngagementRankStrip from '../components/EngagementRankStrip.vue';
-import AtButton from '../components/design-system/AtButton.vue';
-import AtPageHeader from '../components/design-system/AtPageHeader.vue';
+import AttendanceDisclosureSummary from '../components/AttendanceDisclosureSummary.vue';
+import { Alert } from '@/components/ui/alert';
+import { Button } from '@/components/ui/button';
+import { PageHeader, control, surface } from '@/components/ui/page';
+import { Skeleton } from '@/components/ui/skeleton';
 import {
   isUserEngagementRankDisplayEnabled,
   USER_ENGAGEMENT_DISPLAY_REFRESH_EVENT,
@@ -486,17 +474,6 @@ const clockinCardClass = computed(() => {
   return 'th-ckin-empty';
 });
 
-// Icon wrap colour class
-const clockinIconWrapClass = computed(() => {
-  if (clockinLoading.value || clockinError.value) return 'th-icon-empty';
-  const s = clockinRecord.value.status;
-  if ((s === 'normal' || s === 'late') && !clockinRecord.value.sign_in_dt) return 'th-icon-empty';
-  if (!s || s === 'no_record') return 'th-icon-empty';
-  if (s === 'late')   return 'th-icon-late';
-  if (s === 'normal') return clockinRecord.value.sign_out_dt ? 'th-icon-done' : 'th-icon-working';
-  return 'th-icon-empty';
-});
-
 async function fetchClockinStatus() {
   const sequence = ++clockinLoadSequence;
   clockinLoading.value = true;
@@ -530,10 +507,14 @@ function formatTime(dt) {
 
 // ── Report discrepancy modal ──
 const reportModalOpen = ref(false);
+const reportTrigger = ref(null);
 const reportModalSession = ref(null); // { sessionId, date, time, subject, student, branchId }
 const reportModalExisting = ref(null);
 const activeReportMap = ref({});      // { [sessionId]: discrepancy | null }
 const reportFetching = ref(false);
+let reportRequest = 0;
+let reportScope = 0;
+const failedReportId = ref(null);
 const awaitingReplyCount = ref(0);
 const awaitingReplyLoading = ref(false);
 const awaitingReplyLoadError = ref('');
@@ -710,41 +691,42 @@ function formatDateUtil(d) {
 
 // ── Weekly schedule (merged across ALL teacher branches) ──
 const weekOffset = ref(0);
-const loadingWeek = ref(true);
-const weekLoadedOnce = ref(false);
-const weekLoadError = ref('');
-const weekSessions = ref([]);
-let weekLoadSequence = 0;
-// In-app #441: when the week list last loaded successfully. The poll skips the (heavy) week projection, so returning to the
-// foreground is what refreshes it: a lesson assigned or restored while the app sat in the background must not stay missing.
-let weekLoadedAt = 0;
+const todayStr = ref(localTodayYmd());
+const weekTitle = ref(null);
+const weekStates = shallowReactive(new Map());
+const pendingWeeks = new Map();
+const initialWeekState = { sessions: null, loading: true, error: '', checkedAt: 0 };
+const teacherScheduleScope = computed(() => JSON.stringify([props.userId, [...props.teacherBranchIds].sort()]));
 const WEEK_STALE_MS = 60000;
 
 const dayNames = ['日', '一', '二', '三', '四', '五', '六'];
 
-function getWeekStart(offset = 0) {
-  const d = new Date();
+function getWeekRange(offset) {
+  const d = new Date(`${todayStr.value}T12:00:00`);
   const day = d.getDay();
   const monday = new Date(d);
   monday.setDate(d.getDate() - ((day + 6) % 7) + offset * 7);
   monday.setHours(0, 0, 0, 0);
-  return monday;
+  const sunday = new Date(monday);
+  sunday.setDate(sunday.getDate() + 6);
+  const start = formatDate(monday);
+  return { monday, sunday, start, end: formatDate(sunday), key: `${teacherScheduleScope.value}:${start}` };
 }
 
 function formatDate(d) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
-const weekStart = computed(() => getWeekStart(weekOffset.value));
-const weekEnd = computed(() => {
-  const d = new Date(weekStart.value);
-  d.setDate(d.getDate() + 6);
-  return d;
-});
+const selectedWeek = computed(() => getWeekRange(weekOffset.value));
+const currentWeek = computed(() => getWeekRange(0));
+const selectedWeekState = computed(() => weekStates.get(selectedWeek.value.key) || initialWeekState);
+const currentWeekState = computed(() => weekStates.get(currentWeek.value.key) || initialWeekState);
+const loadingWeek = computed(() => selectedWeekState.value.loading);
+const weekLoadedOnce = computed(() => selectedWeekState.value.sessions !== null);
+const weekLoadError = computed(() => selectedWeekState.value.error);
 const weekLabel = computed(() => {
-  const s = weekStart.value;
-  const e = weekEnd.value;
-  return `${s.getMonth() + 1}/${s.getDate()} – ${e.getMonth() + 1}/${e.getDate()}`;
+  const { monday, sunday } = selectedWeek.value;
+  return `${monday.getMonth() + 1}/${monday.getDate()} – ${sunday.getMonth() + 1}/${sunday.getDate()}`;
 });
 
 const allBranchNames = computed(() => {
@@ -753,108 +735,128 @@ const allBranchNames = computed(() => {
   return ids.map(id => getBranchName(Number(id))).filter(Boolean);
 });
 
-async function loadWeekSchedule() {
-  // Multiple reactive inputs can refresh this view at once. The projection API
-  // is the completeness-safe contract for a whole week; ignore stale responses
-  // instead of allowing one to overwrite the current week/branch projection.
-  const requestSequence = ++weekLoadSequence;
-  loadingWeek.value = true;
-  weekLoadError.value = '';
+function readWeekSchedule({ key, start: startStr, end: endStr }) {
+  const existing = pendingWeeks.get(key);
+  if (existing) return existing.promise;
 
-  const token = await getToken();
-  if (!token) {
-    if (requestSequence === weekLoadSequence) loadingWeek.value = false;
-    return;
-  }
+  const previous = weekStates.get(key) || initialWeekState;
+  const pending = {};
+  pendingWeeks.set(key, pending);
+  weekStates.set(key, { ...previous, loading: true, error: '' });
 
-  const startStr = formatDate(weekStart.value);
-  const endStr = formatDate(weekEnd.value);
+  const isCurrent = () => pendingWeeks.get(key) === pending
+    && (key === selectedWeek.value.key || key === currentWeek.value.key);
+  pending.promise = (async () => {
+    try {
+      const token = await getToken();
+      if (!isCurrent()) return;
+      if (!token) throw new Error('Missing teacher schedule token');
 
-  // in-app bug 178 (GH-941): fetch the teacher's whole week WITHOUT branch_id. The class-sessions
-  // endpoint already scopes the teacher role to their own sessions (contract or
-  // substitute) across every campus they can access (auth_campus_ids). Passing a
-  // single branch_id collapsed that to one campus and hid cross-campus classes
-  // (e.g. a class at branch 9 while the workbench branch was 15) — even though the
-  // attendance page, which omits branch_id, showed them. This matches that path.
-  try {
-    const result = await fetchClassSessionsProjection({ token, start: startStr, end: endStr });
-    const items = dedupeSessionsByStudentSlot(result.items || []);
-    items.sort((a, b) => {
-      if (a.date !== b.date) return a.date.localeCompare(b.date);
-      if (a.startTime !== b.startTime) return a.startTime.localeCompare(b.startTime);
-      return (a.branchId || 0) - (b.branchId || 0);
-    });
-    if (requestSequence === weekLoadSequence) weekSessions.value = items;
-    if (requestSequence === weekLoadSequence) { weekLoadedOnce.value = true; weekLoadedAt = Date.now(); }
-  } catch {
-    if (requestSequence !== weekLoadSequence) return;
-    weekLoadError.value = '無法載入課表，請稍後重試';
-  }
-  if (requestSequence === weekLoadSequence) loadingWeek.value = false;
+      // The API scopes the teacher's projection across authorized campuses. A branch filter would hide valid classes (#941).
+      const result = await fetchClassSessionsProjection({ token, start: startStr, end: endStr });
+      if (!isCurrent()) return;
+      const sessions = dedupeSessionsByStudentSlot(result.items || []);
+      sessions.sort((a, b) => (
+        a.date.localeCompare(b.date) || a.startTime.localeCompare(b.startTime) || (a.branchId || 0) - (b.branchId || 0)
+      ));
+      weekStates.set(key, { sessions, loading: false, error: '', checkedAt: Date.now() });
+    } catch {
+      if (isCurrent()) {
+        weekStates.set(key, { ...previous, loading: false, error: '無法載入課表，請稍後重試', checkedAt: Date.now() });
+      }
+    } finally {
+      if (pendingWeeks.get(key) === pending) pendingWeeks.delete(key);
+    }
+  })();
+  return pending.promise;
 }
 
-const todayStr = computed(() => localTodayYmd());
+function loadWeekSchedule() {
+  return readWeekSchedule(selectedWeek.value);
+}
+
+function loadWorkbenchWeeks() {
+  return Promise.all([loadWeekSchedule(), readWeekSchedule(currentWeek.value)]);
+}
+
+function retryWeekSchedule() {
+  weekTitle.value?.focus();
+  return loadWeekSchedule();
+}
+
+watch(
+  [() => selectedWeek.value.key, () => currentWeek.value.key],
+  ([selected, current], [previousSelected, previousCurrent]) => {
+    for (const key of weekStates.keys()) {
+      if (key === selected || key === current) continue;
+      weekStates.delete(key);
+      pendingWeeks.delete(key);
+    }
+    if (selected !== previousSelected) loadWeekSchedule();
+    if (current !== previousCurrent && current !== selected) readWeekSchedule(currentWeek.value);
+  },
+);
+
+function eventsOnDate(sessions, dateStr) {
+  return (sessions || [])
+    .filter(s => s.date === dateStr && String(s.status || '').toLowerCase() !== 'cancelled')
+    .map(s => {
+      const status = String(s.status || '').toLowerCase();
+      const isLeave = status === 'leave' || status === 'leave_adjusted' || status === 'excused';
+      // 請假待審核：與出缺勤管理／課表與評量同一認定，不列入今日待填（in-app bug 194）
+      const isLeaveRequested = status === 'leave_requested';
+      return {
+        key: `${s.studentClassId}-${s.date}-${s.startTime}-${campusIdFrom(s.branchId) || 'none'}`,
+        id: s.id,
+        classSessionId: s.id,
+        studentId: s.studentId,
+        studentClassId: s.studentClassId,
+        studentName: s.studentName || '—',
+        subject: s.subjectName || s.subject || (s.teacherName ? `${s.teacherName}` : '—'),
+        classId: s.studentClassId,
+        date: s.date || dateStr,
+        sessionDate: s.date || dateStr,
+        startTime: s.startTime || '—',
+        endTime: s.endTime || '',
+        branchId: campusIdFrom(s.branchId),
+        status: s.status,
+        formStatus: isLeave
+          ? 'leave'
+          : (isLeaveRequested
+            ? 'leave_requested'
+            : resolveLearningSessionState({
+              sessionStatus: status,
+              learningRecordStatus: s.learningRecordStatus,
+              learningRecordBodyFilled: !!s.learningRecordBodyFilled,
+              sessionStarted: true,
+            }).formStatus),
+        recordId: s.learningRecordId || null,
+        isProjected: !!s.isProjected,
+      };
+    });
+}
 
 const weekDays = computed(() => {
   const days = [];
+  const { monday } = selectedWeek.value;
   for (let i = 0; i < 7; i++) {
-    const d = new Date(weekStart.value);
-    d.setDate(weekStart.value.getDate() + i);
+    const d = new Date(monday);
+    d.setDate(monday.getDate() + i);
     const dateStr = formatDate(d);
-    const events = weekSessions.value
-      .filter(s => s.date === dateStr && String(s.status || '').toLowerCase() !== 'cancelled')
-      .map(s => {
-        const status = String(s.status || '').toLowerCase();
-        const isLeave = status === 'leave' || status === 'leave_adjusted' || status === 'excused';
-        // 請假待審核：與出缺勤管理／課表與評量同一認定，不列入今日待填（in-app bug 194）
-        const isLeaveRequested = status === 'leave_requested';
-        return {
-          key: `${s.studentClassId}-${s.date}-${s.startTime}-${campusIdFrom(s.branchId) || 'none'}`,
-          id: s.id,
-          classSessionId: s.id,
-          studentId: s.studentId,
-          studentClassId: s.studentClassId,
-          studentName: s.studentName || '—',
-          subject: s.subjectName || s.subject || (s.teacherName ? `${s.teacherName}` : '—'),
-          classId: s.studentClassId,
-          date: s.date || dateStr,
-          sessionDate: s.date || dateStr,
-          startTime: s.startTime || '—',
-          endTime: s.endTime || '',
-          branchId: campusIdFrom(s.branchId),
-          status: s.status,
-          formStatus: isLeave
-            ? 'leave'
-            : (isLeaveRequested
-              ? 'leave_requested'
-              : resolveLearningSessionState({
-                sessionStatus: status,
-                learningRecordStatus: s.learningRecordStatus,
-                learningRecordBodyFilled: !!s.learningRecordBodyFilled,
-                sessionStarted: true,
-              }).formStatus),
-          recordId: s.learningRecordId || null,
-          isProjected: !!s.isProjected,
-        };
-      });
     days.push({
       date: dateStr,
       label: `週${dayNames[d.getDay()]}`,
       shortDate: `${d.getMonth() + 1}/${d.getDate()}`,
       isToday: dateStr === todayStr.value,
-      events,
+      events: eventsOnDate(selectedWeekState.value.sessions, dateStr),
     });
   }
   return days;
 });
 
-const todayPendingEvents = computed(() => {
-  const today = weekDays.value.find(d => d.isToday);
-  if (!today) return [];
-  return today.events
-    .filter(ev => ev.formStatus === 'missing' || ev.formStatus === 'changes_requested')
-    .sort((a, b) => (a.startTime || '').localeCompare(b.startTime || ''));
-});
+const todayPendingEvents = computed(() => eventsOnDate(currentWeekState.value.sessions, todayStr.value)
+  .filter(ev => ev.formStatus === 'missing' || ev.formStatus === 'changes_requested')
+  .sort((a, b) => (a.startTime || '').localeCompare(b.startTime || '')));
 
 const teacherTasks = computed(() => buildTeacherTasks({
   pendingAttendance: todayAllSessions.value.filter((row) => String(row?.status || '').toLowerCase() === 'scheduled'),
@@ -865,13 +867,13 @@ const teacherTasks = computed(() => buildTeacherTasks({
 }));
 const teacherTaskCount = computed(() => countTeacherTasks(teacherTasks.value));
 
-// Attendance and weekly projection are critical task sources: if either fails,
+// Attendance and the current week's projection are critical task sources: if either fails,
 // fail closed to avoid a false all-clear state. Overdue reminders and reply
 // counts are supplemental; when another known task exists, surface their
 // failure without hiding actionable attendance or assessment work.
 const teacherTasksCriticalError = computed(() => (
   attendanceLoadError.value
-  || weekLoadError.value
+  || currentWeekState.value.error
 ));
 const teacherTasksHasNonFeedbackWork = computed(() => teacherTasks.value.some((task) => task.type !== 'feedback'));
 const teacherTasksError = computed(() => (
@@ -880,7 +882,7 @@ const teacherTasksError = computed(() => (
   || (awaitingReplyLoadError.value && !teacherTasksHasNonFeedbackWork.value)
 ));
 const teacherTasksPhase = computed(() => teacherWorkQueuePhase({
-  criticalLoading: loadingAttendance.value || (loadingWeek.value && !weekLoadedOnce.value),
+  criticalLoading: loadingAttendance.value || (currentWeekState.value.loading && currentWeekState.value.sessions === null),
   supplementalLoading: loadingOverdue.value || awaitingReplyLoading.value,
   hasError: !!teacherTasksError.value,
   taskCount: teacherTasks.value.length,
@@ -903,11 +905,18 @@ function teacherTaskTypeLabel(type) {
   return ({ attendance: '出缺勤', learning: '學習評量', feedback: '家長回饋', exam: '段考成績' }[type] || '待辦');
 }
 
+const workQueueTitle = ref(null);
+
 function focusTeacherWorkQueue(event) {
   event.preventDefault();
-  const target = document.getElementById('teacher-work-queue-title');
+  const target = workQueueTitle.value;
   target?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   target?.focus({ preventScroll: true });
+}
+
+function retryTeacherWorkQueue() {
+  workQueueTitle.value?.focus();
+  return refreshAll();
 }
 
 function openTeacherTask(task) {
@@ -931,7 +940,7 @@ function openTeacherTask(task) {
   if (task.type === 'learning') {
     const row = task.source || {};
     goFillRecord({
-      branchId: row.branch_id ?? row.branchId,
+      branchId: row.teaching_campus_id ?? row.teachingCampusId ?? row.branch_id ?? row.branchId,
       recordId: row.learning_record_id ?? row.record_id ?? row.recordId ?? null,
       classSessionId: row.class_session_id ?? row.session_id ?? row.id,
       sessionDate: row.session_date ?? row.date,
@@ -1000,16 +1009,21 @@ function openCourseDetails(ev) {
 
 // ── Lifecycle ──
 async function refreshAll() {
+  if (refreshing.value) return;
   refreshing.value = true;
-  await Promise.all([
-    fetchPendingAttendance(),
-    fetchAwaitingReplyCount(),
-    fetchOverdueLearning(),
-    fetchPendingExams(),
-    loadWeekSchedule(),
-    fetchClockinStatus(),
-  ]);
-  refreshing.value = false;
+  todayStr.value = localTodayYmd();
+  try {
+    await Promise.all([
+      fetchPendingAttendance(),
+      fetchAwaitingReplyCount(),
+      fetchOverdueLearning(),
+      fetchPendingExams(),
+      loadWorkbenchWeeks(),
+      fetchClockinStatus(),
+    ]);
+  } finally {
+    refreshing.value = false;
+  }
 }
 
 let pollTimer = null;
@@ -1019,6 +1033,11 @@ function startPolling() {
   stopPolling();
   pollTimer = setInterval(() => {
     if (document.visibilityState === 'visible') {
+      const date = localTodayYmd();
+      if (date !== todayStr.value) {
+        todayStr.value = date;
+        quietly(loadWorkbenchWeeks);
+      }
       quietly(fetchPendingAttendance, fetchOverdueLearning, fetchAwaitingReplyCount, fetchPendingExams, fetchClockinStatus);
     }
   }, POLL_INTERVAL);
@@ -1030,6 +1049,7 @@ function stopPolling() {
 
 function onVisibilityChange() {
   if (document.visibilityState === 'visible') {
+    todayStr.value = localTodayYmd();
     refreshTeacherStreakUi();
     refreshEngagementUi();
     fetchPendingAttendance();
@@ -1037,7 +1057,15 @@ function onVisibilityChange() {
     fetchOverdueLearning();
     fetchPendingExams();
     fetchClockinStatus();
-    if (Date.now() - weekLoadedAt >= WEEK_STALE_MS) loadWeekSchedule();
+    const now = Date.now();
+    // Today’s tasks use the current week even when the teacher is browsing another week.
+    const current = currentWeekState.value;
+    if (current.error || now - current.checkedAt >= WEEK_STALE_MS) {
+      readWeekSchedule(currentWeek.value);
+    }
+    if (selectedWeek.value.key !== currentWeek.value.key && now - selectedWeekState.value.checkedAt >= WEEK_STALE_MS) {
+      loadWeekSchedule();
+    }
   }
 }
 
@@ -1051,17 +1079,36 @@ watch(
 );
 
 // ── Report discrepancy helpers ──
+watch([() => selectedWeek.value.key, () => props.branchId], () => {
+  reportScope++;
+  reportRequest++;
+  reportFetching.value = false;
+  reportModalOpen.value = false;
+  reportModalSession.value = null;
+  failedReportId.value = null;
+  activeReportMap.value = {};
+}, { flush: 'sync' });
+
 async function refreshActiveReport(sessionId) {
-  if (!sessionId) return;
+  const scope = reportScope;
   try {
     const result = await fetchActiveForSession(sessionId);
+    if (scope !== reportScope) return false;
     activeReportMap.value = { ...activeReportMap.value, [sessionId]: result?.discrepancy ?? null };
+    return true;
   } catch {
-    activeReportMap.value = { ...activeReportMap.value, [sessionId]: null };
+    return false;
   }
 }
 
-async function openReport(ev) {
+function reportButtonLabel(sessionId) {
+  if (failedReportId.value === sessionId) return '重試查詢回報';
+  return activeReportMap.value[sessionId] ? '查看課表回報' : '回報課表有誤';
+}
+
+async function openReport(ev, event) {
+  const request = ++reportRequest;
+  reportTrigger.value = event?.currentTarget;
   const sessionId = ev.id;
   reportModalSession.value = {
     sessionId,
@@ -1072,19 +1119,15 @@ async function openReport(ev) {
     branchId: ev.branchId,
   };
 
-  // Lazy-load active report if not yet cached
-  if (activeReportMap.value[sessionId] === undefined) {
-    reportFetching.value = true;
-    try {
-      const result = await fetchActiveForSession(sessionId);
-      activeReportMap.value = { ...activeReportMap.value, [sessionId]: result?.discrepancy ?? null };
-    } catch {
-      activeReportMap.value = { ...activeReportMap.value, [sessionId]: null };
-    } finally {
-      reportFetching.value = false;
-    }
+  failedReportId.value = null;
+  reportFetching.value = true;
+  const loaded = await refreshActiveReport(sessionId);
+  if (request !== reportRequest) return;
+  reportFetching.value = false;
+  if (!loaded) {
+    failedReportId.value = sessionId;
+    return;
   }
-
   reportModalExisting.value = activeReportMap.value[sessionId] ?? null;
   reportModalOpen.value = true;
 }
@@ -1114,7 +1157,7 @@ onMounted(() => {
     fetchPendingAttendance(),
     fetchOverdueLearning(),
     fetchPendingExams(),
-    loadWeekSchedule(),
+    loadWorkbenchWeeks(),
     fetchAwaitingReplyCount(),
     fetchClockinStatus(),
   ]);
@@ -1124,7 +1167,6 @@ onMounted(() => {
   window.addEventListener(USER_ENGAGEMENT_DISPLAY_REFRESH_EVENT, onEngagementDisplayRefreshEvent);
 });
 
-watch(weekOffset, () => loadWeekSchedule());
 watch(() => props.branchId, () => {
   fetchPendingAttendance();
   fetchOverdueLearning();
@@ -1132,15 +1174,13 @@ watch(() => props.branchId, () => {
 });
 watch(() => props.teacherBranchIds, () => {
   // The login payload can name only the current campus while /me later
-  // hydrates the full teacher campus list. Refresh both campus-scoped queues
-  // so overdue learning work is never left limited to that first campus.
+  // hydrates the full teacher campus list. The week keys update separately.
   fetchOverdueLearning();
-  loadWeekSchedule();
 }, { deep: true });
 onBeforeUnmount(() => {
   clockinLoadSequence++;
   overdueLoadSequence++;
-  weekLoadSequence++;
+  pendingWeeks.clear();
   stopPolling();
   document.removeEventListener('visibilitychange', onVisibilityChange);
   window.removeEventListener(TEACHER_STREAK_REFRESH_EVENT, onTeacherStreakRefreshEvent);
@@ -1165,29 +1205,15 @@ onBeforeUnmount(() => {
   border-bottom: 1px solid var(--ds-hairline);
 }
 
-.th-work-queue__eyebrow {
-  margin: 0 0 4px;
-  color: var(--ds-primary-text);
-  font-size: 12px;
-  font-weight: 700;
-}
-
-.th-work-queue h3 { margin: 0; color: var(--ds-ink); font-size: 20px; }
-.th-work-queue__description { margin: 5px 0 0; color: var(--ds-ink-mute); font-size: 13px; }
-.th-work-queue__count { flex: 0 0 auto; color: var(--ds-ink); font-size: 18px; font-variant-numeric: tabular-nums; font-weight: 700; white-space: nowrap; }
+.th-work-queue__description { margin: 5px 0 0; color: var(--ds-ink-secondary); font-size: var(--tpl-text-caption); }
+.th-work-queue__count { flex: 0 0 auto; color: var(--ds-ink); font-size: var(--tpl-text-list); font-variant-numeric: tabular-nums; font-weight: 700; white-space: nowrap; }
 .th-priority-disclosure { margin: 12px 0 4px; border-top: 1px solid var(--ds-hairline); border-bottom: 1px solid var(--ds-hairline); }
-.th-priority-disclosure summary { display: flex; align-items: center; gap: 10px; min-height: 42px; color: var(--ds-ink-secondary); font-size: 11px; font-weight: 800; cursor: pointer; list-style: none; }
-.th-priority-disclosure summary::-webkit-details-marker { display: none; }
-.th-priority-disclosure summary::after { content: '＋'; margin-left: auto; color: var(--ds-ink-mute); font-size: 15px; }
-.th-priority-disclosure[open] summary::after { content: '−'; }
-.th-priority-disclosure summary strong { color: var(--ds-warning); font-size: 11px; }
-.th-priority-disclosure summary:focus-visible { outline: 3px solid var(--ds-info-wash); outline-offset: 2px; border-radius: 4px; }
 .th-priority-rules-panel { margin: 12px 0 4px; padding: 14px 16px; border: 1px solid var(--ds-hairline); border-radius: 12px; background: var(--ds-canvas-soft); }
-.th-priority-rules-panel h4 { margin: 0 0 8px; color: var(--ds-ink-secondary); font-size: 12px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.02em; }
+.th-priority-rules-panel h4 { margin: 0 0 8px; color: var(--ds-ink-secondary); font-size: var(--tpl-text-caption); font-weight: 700; }
 .th-priority-rules { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; }
 .th-priority-rules__item { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border-radius: 8px; background: var(--ds-canvas); }
-.th-priority-rules__item strong { color: var(--ds-ink); font-size: 13px; }
-.th-priority-rules__item span { color: var(--ds-ink-mute); font-size: 12px; }
+.th-priority-rules__item strong { color: var(--ds-ink); font-size: var(--tpl-text-body); }
+.th-priority-rules__item span { color: var(--ds-ink-secondary); font-size: var(--tpl-text-caption); }
 .th-work-queue__list { display: grid; gap: 8px; padding-top: 12px; }
 .th-next-action {
   display: grid;
@@ -1211,41 +1237,23 @@ onBeforeUnmount(() => {
 }
 .th-next-action__marker .material-symbols-outlined { font-size: 20px; }
 .th-next-action__content { min-width: 0; }
-.th-next-action__eyebrow { margin: 0 0 4px; color: var(--ds-primary-text); font-size: 12px; font-weight: 800; letter-spacing: 0.04em; }
+.th-next-action__eyebrow { margin: 0 0 4px; color: var(--ds-primary-text); font-size: var(--tpl-text-caption); font-weight: 700; }
 .th-next-action__title-row { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; }
-.th-next-action__title-row h4 { margin: 0; color: var(--ds-ink); font-size: 16px; }
-.th-next-action__summary { margin: 5px 0 0; color: var(--ds-ink-secondary); font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
-.th-next-action__content small { display: block; margin-top: 5px; color: var(--ds-ink-mute); font-size: 12px; font-variant-numeric: tabular-nums; }
+.th-next-action__title-row h4 { margin: 0; color: var(--ds-ink); font-size: var(--tpl-text-list); }
+.th-next-action__summary { margin: 5px 0 0; color: var(--ds-ink-secondary); font-size: var(--tpl-text-caption); line-height: 1.45; overflow-wrap: anywhere; }
+.th-next-action__content small { display: block; margin-top: 5px; color: var(--ds-ink-secondary); font-size: var(--tpl-text-caption); font-variant-numeric: tabular-nums; }
 .th-next-action__cta { flex: 0 0 auto; min-width: 104px; min-height: var(--ds-control-height-touch, 44px); }
 .th-work-queue__remaining { display: grid; gap: 0; padding-top: 4px; }
-.th-work-queue__remaining-label { margin: 4px 0 0; color: var(--ds-ink-mute); font-size: 12px; font-weight: 800; }
+.th-work-queue__remaining-label { margin: 4px 0 0; color: var(--ds-ink-secondary); font-size: var(--tpl-text-caption); font-weight: 700; }
 .th-work-task { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-width: 0; padding: 14px 0; border-bottom: 1px solid var(--ds-hairline); }
 .th-work-task:last-child { border-bottom: 0; }
 .th-work-task__main { min-width: 0; }
 .th-work-task__title-row { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; }
-.th-work-task__title-row strong { color: var(--ds-ink); font-size: 15px; }
-.th-work-task__type { color: var(--ds-ink-mute); font-size: 12px; font-weight: 700; }
-.th-work-task__main p { margin: 5px 0 0; color: var(--ds-ink-secondary); font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
-.th-work-task__main small { display: block; margin-top: 5px; color: var(--ds-ink-mute); font-size: 12px; font-variant-numeric: tabular-nums; }
+.th-work-task__title-row strong { color: var(--ds-ink); font-size: var(--tpl-text-body); }
+.th-work-task__type { color: var(--ds-ink-secondary); font-size: var(--tpl-text-caption); font-weight: 700; }
+.th-work-task__main p { margin: 5px 0 0; color: var(--ds-ink-secondary); font-size: var(--tpl-text-caption); line-height: 1.45; overflow-wrap: anywhere; }
+.th-work-task__main small { display: block; margin-top: 5px; color: var(--ds-ink-secondary); font-size: var(--tpl-text-caption); font-variant-numeric: tabular-nums; }
 .th-work-task__cta { flex: 0 0 auto; min-width: 104px; min-height: var(--ds-control-height-touch, 44px); }
-.th-work-queue__empty { display: flex; align-items: center; gap: 12px; padding-top: 16px; color: var(--ds-ink-secondary); }
-.th-work-queue__empty > .material-symbols-outlined { color: var(--ds-success); font-size: 26px; }
-.th-work-queue__empty strong { color: var(--ds-ink); }
-.th-work-queue__empty p { margin: 4px 0 0; font-size: 13px; }
-.th-work-queue__empty button { margin-left: auto; }
-.th-work-queue__empty .at-btn,
-.th-work-queue__error .at-btn { min-height: var(--ds-control-height-touch, 44px); }
-.th-work-queue__error { display: flex; align-items: flex-start; gap: 12px; padding: 16px 0 2px; color: var(--ds-ink-secondary); }
-.th-work-queue__error > .material-symbols-outlined { flex: 0 0 auto; color: var(--ds-danger); font-size: 24px; }
-.th-work-queue__error strong { color: var(--ds-ink); }
-.th-work-queue__error p { margin: 4px 0 0; font-size: 13px; line-height: 1.5; }
-.th-work-queue__error button { flex: 0 0 auto; margin-left: auto; }
-.th-work-queue__partial-error { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border: 1px solid var(--ds-warning); border-radius: 8px; background: var(--ds-warning-wash); color: var(--ds-ink-secondary); }
-.th-work-queue__partial-error > .material-symbols-outlined { flex: 0 0 auto; color: var(--ds-warning); font-size: 20px; }
-.th-work-queue__partial-error strong { color: var(--ds-ink); }
-.th-work-queue__partial-error p { margin: 3px 0 0; font-size: 13px; line-height: 1.45; }
-.th-work-task--skeleton { height: 72px; border-radius: 8px; background: var(--ds-canvas-soft); animation: th-work-skeleton 1.2s ease-in-out infinite alternate; }
-@keyframes th-work-skeleton { to { opacity: 0.55; } }
 @media (max-width: 640px) {
   .th-work-queue { padding: 16px; }
   .th-work-queue__header { gap: 10px; }
@@ -1254,12 +1262,7 @@ onBeforeUnmount(() => {
   .th-next-action__cta { grid-column: 1 / -1; width: 100%; }
   .th-work-task { align-items: stretch; flex-direction: column; gap: 10px; }
   .th-work-task__cta { width: 100%; }
-  .th-work-queue__empty { align-items: flex-start; flex-wrap: wrap; }
-  .th-work-queue__empty button { width: 100%; margin-left: 38px; }
-  .th-work-queue__error { align-items: flex-start; flex-wrap: wrap; }
-  .th-work-queue__error button { width: 100%; margin-left: 36px; }
 }
-@media (prefers-reduced-motion: reduce) { .th-work-task--skeleton { animation: none; } }
 
 /* ──────── Page Layout ──────── */
 .th-page { max-width: 720px; margin: 0 auto; padding-bottom: 80px; }
@@ -1413,44 +1416,27 @@ onBeforeUnmount(() => {
 
 /* ──────── Section Titles ──────── */
 .th-section-title {
-  display: flex; align-items: center; gap: 6px;
-  font-size: 16px; font-weight: 700; color: var(--text); margin-bottom: 12px;
+  display: flex; align-items: center; flex-wrap: wrap; gap: 6px;
+  font-size: var(--tpl-text-list); line-height: 1.3; font-weight: 700; color: var(--text); margin: 0;
 }
 .th-section-icon { font-size: 20px; color: var(--ds-primary-text); }
 /* ──────── B. Weekly Schedule ──────── */
-.th-week { padding: 20px; }
-.th-week-header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-bottom: 4px; }
-.th-week-nav { display: flex; align-items: center; gap: 4px; }
-.th-week-label { font-size: 14px; font-weight: 600; color: var(--text); min-width: 100px; text-align: center; }
+.th-week { min-width: 0; padding: 20px; }
+.th-week-header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+.th-week-nav { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 4px; min-width: 0; }
+.th-week-label { font-size: var(--tpl-text-body); font-weight: 600; color: var(--text); text-align: center; font-variant-numeric: tabular-nums; }
 .th-week-badge {
-  font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 10px;
-  background: var(--ds-primary); color: var(--ds-on-primary); margin-left: 6px;
+  font-size: var(--tpl-text-caption); font-weight: 600; padding: 2px 8px; border-radius: 10px;
+  background: var(--ds-warning-wash); color: var(--ds-warning-text);
 }
-
-.th-loading, .th-empty, .th-error {
-  padding: 24px 0; text-align: center; color: var(--text-light); font-size: 14px;
-}
-.th-error { color: var(--danger); display: flex; flex-direction: column; align-items: center; gap: 8px; }
-.th-week-refresh-error {
-  display: flex; align-items: center; gap: 8px; margin: 8px 0 10px; padding: 8px 10px;
-  border: 1px solid var(--ds-warning); border-radius: 8px; background: var(--ds-warning-wash);
-  color: var(--ds-ink-secondary); font-size: 12px;
-}
-.th-week-refresh-error .material-symbols-outlined { color: var(--ds-warning); font-size: 18px; }
-.th-week-refresh-error button { flex: 0 0 auto; margin-left: auto; }
-.th-skeleton {
-  height: 52px; border-radius: 10px; background: var(--border); opacity: 0.4;
-  margin-bottom: 8px; animation: th-pulse 1.2s ease-in-out infinite;
-}
-@keyframes th-pulse { 0%, 100% { opacity: 0.3; } 50% { opacity: 0.6; } }
 
 /* Day accordion */
 .th-days { display: flex; flex-direction: column; gap: 2px; }
 .th-day { border-radius: 10px; }
 .th-day-summary {
   position: sticky; top: 0; z-index: 2;
-  display: flex; align-items: center; gap: 8px; padding: 10px 12px;
-  cursor: pointer; user-select: none; min-height: var(--ds-control-height-touch, 44px); font-size: 14px; font-weight: 600;
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 10px 12px;
+  cursor: pointer; user-select: none; min-height: var(--ds-control-height-touch, 44px); font-size: var(--tpl-text-body); font-weight: 600;
   color: var(--text); list-style: none; border-radius: 10px;
   background: var(--card-bg);
   transition: background 0.15s;
@@ -1464,108 +1450,92 @@ onBeforeUnmount(() => {
 .th-day-label { min-width: 36px; }
 .th-day-short-date { color: var(--text-light); font-weight: 500; }
 .th-today-tag {
-  font-size: 11px; font-weight: 700; padding: 1px 7px; border-radius: 6px;
-  background: var(--ds-primary); color: var(--ds-on-primary);
+  font-size: var(--tpl-text-caption); font-weight: 700; padding: 1px 7px; border-radius: 6px;
+  background: var(--ds-warning-wash); color: var(--ds-warning-text);
 }
-.th-day-count { margin-left: auto; font-size: 12px; color: var(--text-light); font-weight: 500; }
+.th-day-count { margin-left: auto; font-size: var(--tpl-text-caption); color: var(--text-light); font-weight: 500; }
 
 .th-day-today { background: rgba(245,124,0,0.04); }
 [data-theme="dark"] .th-day-today { background: rgba(245,124,0,0.06); }
 
-.th-day-empty { padding: 8px 20px; font-size: 13px; color: var(--text-light); }
+.th-day-empty { padding: 8px 20px; font-size: var(--tpl-text-caption); color: var(--text-light); }
 
 /* Event row */
 .th-day-events { padding: 0 4px 8px; }
 .th-event {
-  display: flex; align-items: center; gap: 10px;
-  padding: 10px 10px; border-radius: 10px; margin-bottom: 4px;
+  display: flex; align-items: center; gap: 12px;
+  min-width: 0; padding: 10px; border-radius: 10px; margin-bottom: 4px;
   border: 1px solid transparent; transition: var(--transition);
 }
+.th-report-retry { flex-wrap: wrap; }
 .th-event:hover { background: rgba(0,0,0,0.02); border-color: var(--border); }
 [data-theme="dark"] .th-event:hover { background: rgba(255,255,255,0.03); }
 
 .th-event-time {
-  font-size: 13px; font-weight: 600; color: var(--text-light);
-  min-width: 44px; text-align: center; line-height: 1.4;
+  display: grid; flex-shrink: 0;
+  font-size: var(--tpl-text-caption); font-weight: 600; color: var(--text-light);
+  min-width: var(--ds-control-height-touch, 44px); text-align: center; line-height: 1.4;
   font-variant-numeric: tabular-nums;
 }
+.th-event-time-separator, .th-event-action-label { display: none; }
 .th-event-info { flex: 1; min-width: 0; }
 .th-event-details {
   display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0;
-  padding: 0; border: 0; color: inherit; background: transparent; font: inherit;
-  text-align: left; cursor: pointer;
+  min-height: var(--ds-control-height-touch, 44px); padding: 4px 0;
+  border: 0; color: inherit; background: transparent; font: inherit;
+  text-align: start; cursor: pointer;
 }
-.th-event-details:hover { color: var(--ds-primary-text); }
+.th-event-details:hover .th-event-student { text-decoration: underline; }
 .th-event-details:focus-visible { outline: 3px solid var(--ds-focus-ring); outline-offset: 3px; border-radius: 6px; }
-.th-event-details-icon { flex: 0 0 auto; color: var(--text-light); font-size: 18px; }
-.th-event-student { font-size: 14px; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.th-event-details-icon { flex: 0 0 auto; color: var(--text-light); width: 18px; height: 18px; }
+.th-event-student { display: block; font-size: var(--tpl-text-body); line-height: 1.5; font-weight: 700; color: var(--text); overflow-wrap: anywhere; }
 .th-event-meta { display: flex; align-items: center; gap: 6px; margin-top: 2px; flex-wrap: wrap; }
-.th-event-subject { font-size: 12px; color: var(--text-light); }
+.th-event-subject { font-size: var(--tpl-text-caption); color: var(--text-light); overflow-wrap: anywhere; }
 
+.th-branch-chip, .th-form-chip {
+  font-size: var(--tpl-text-caption); line-height: 1.4; font-weight: 600;
+  padding: 1px 7px; border-radius: 6px; min-width: 0; overflow-wrap: anywhere;
+}
 .th-branch-chip {
-  font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 6px;
-  color: var(--ds-on-primary); white-space: nowrap;
+  background: var(--ds-canvas-soft); color: var(--text);
 }
-
-.th-form-chip {
-  font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 6px;
+.th-branch-chip::before {
+  content: '';
+  display: inline-block;
+  inline-size: 6px;
+  block-size: 6px;
+  margin-inline-end: 4px;
+  border-radius: 50%;
+  vertical-align: 0.1em;
+  background: var(--campus-color);
 }
-.th-form-pending { background: var(--warning-bg); color: var(--warning); }
-.th-form-approved { background: var(--success-bg); color: var(--success); }
-.th-form-changes_requested { background: var(--danger-bg); color: var(--danger); }
-.th-form-rejected { background: var(--danger-bg); color: var(--danger); }
+.th-form-pending, .th-form-leave, .th-form-leave_requested { background: var(--ds-warning-wash); color: var(--ds-warning-text); }
+.th-form-approved { background: var(--ds-success-wash); color: var(--ds-success-text); }
+.th-form-changes_requested, .th-form-rejected { background: var(--ds-danger-wash); color: var(--ds-danger-text); }
 .th-form-substituted { background: var(--ds-canvas-soft); color: var(--ds-ink-mute); }
-.th-form-leave { background: var(--ds-warning-wash); color: var(--ds-danger); }
-[data-theme="dark"] .th-form-leave { background: rgba(194,65,12,0.18); color: var(--ds-warning); }
 
-.th-event-done { opacity: 0.7; }
+.th-event-done { background: var(--ds-canvas-soft); }
 .th-event-leave {
   border-color: color-mix(in srgb, var(--ds-warning) 50%, var(--ds-hairline));
   background: linear-gradient(90deg, rgba(249,115,22,0.10), transparent 55%);
 }
 
-.th-fill-btn {
-  background: var(--primary-bg); border: none; border-radius: 8px;
-  width: var(--ds-control-height-touch, 44px); height: var(--ds-control-height-touch, 44px); display: flex; align-items: center; justify-content: center;
-  cursor: pointer; color: var(--ds-primary-text); transition: var(--transition); flex-shrink: 0;
-}
-.th-fill-btn:hover { background: var(--ds-primary); color: var(--ds-on-primary); }
-.th-view-submitted-btn {
-  width: auto; min-width: 44px; padding: 0 10px;
-  font-size: 12px; font-weight: 600; white-space: nowrap;
-}
-
-.th-report-btn {
-  background: transparent; border: none; border-radius: 8px;
-  width: var(--ds-control-height-touch, 44px); height: var(--ds-control-height-touch, 44px); display: flex; align-items: center; justify-content: center;
-  cursor: pointer; color: var(--text-light); transition: var(--transition); flex-shrink: 0;
-  font-size: 20px;
-}
-.th-report-btn:hover { background: var(--ds-danger-wash); color: var(--ds-danger); }
-.th-report-btn--active { color: var(--ds-danger); }
-.th-report-btn--active:hover { background: var(--ds-danger-wash); filter: brightness(0.95); }
-.th-report-loading { animation: spin-once 0.8s linear infinite; font-size: 18px; }
-@keyframes spin-once { to { transform: rotate(360deg); } }
-
-.th-check-icon { color: var(--success); font-size: 22px; flex-shrink: 0; }
+.th-event-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 4px; }
+.th-fill-btn, .th-report-btn { min-width: var(--ds-control-height-touch, 44px); padding-inline: 10px; }
+.th-report-btn--active { color: var(--ds-danger-text); }
+.th-report-btn--active:hover { background: var(--ds-danger-wash); color: var(--ds-danger-text); }
+.th-check-icon { color: var(--ds-success-text); width: 22px; height: 22px; flex-shrink: 0; }
+.th-event-feedback { flex-basis: 100%; color: var(--ds-danger-text); }
 
 /* ──────── Responsive ──────── */
 @media (max-width: 480px) {
   .th-page { padding-bottom: 100px; }
   .th-week { padding: 14px; }
-  .th-event { padding: 8px 6px; gap: 8px; }
-  .th-event-time { font-size: 12px; min-width: 38px; }
-  .th-event-student { font-size: 13px; }
-  .th-week-label { font-size: 13px; min-width: 90px; }
+  .th-week-nav { width: 100%; }
+  .th-event { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; border-color: var(--ds-hairline); }
+  .th-event-time { display: flex; flex-wrap: wrap; gap: 4px; }
+  .th-event-time-separator, .th-event-action-label { display: inline; }
 }
-
-.icon-btn {
-  width: var(--ds-control-height-touch, 44px); height: var(--ds-control-height-touch, 44px); display: inline-flex; align-items: center; justify-content: center;
-  padding: 0; font-size: 18px; font-weight: 700; border-radius: 8px;
-}
-
-.th-month-attendance { padding: 12px 16px; }
-.th-month-attendance > summary { cursor: pointer; font-weight: 600; margin-bottom: 8px; }
 
 /* ──────── Clock-in Card ──────── */
 .th-clockin-card {
@@ -1577,7 +1547,9 @@ onBeforeUnmount(() => {
   margin-bottom: 12px;
 }
 .th-clockin-card:hover  { background: var(--ds-canvas-soft); }
-.th-clockin-card:active { transform: scale(0.99); }
+@media (prefers-reduced-motion: no-preference) {
+  .th-clockin-card:active { transform: scale(0.99); }
+}
 .th-clockin-card:focus-visible { outline: 3px solid var(--ds-focus-ring); outline-offset: 2px; }
 
 /* Status: full-border tint (status text stays in the card header) */
@@ -1592,26 +1564,25 @@ onBeforeUnmount(() => {
 .th-clockin-icon-wrap {
   width: 40px; height: 40px; border-radius: 10px; flex-shrink: 0;
   display: flex; align-items: center; justify-content: center;
-  font-size: 22px;
+  background: var(--ds-canvas-soft); color: var(--ds-ink-mute);
 }
-.th-icon-empty   { background: var(--ds-canvas-soft); color: var(--ds-ink-mute); }
-.th-icon-working { background: var(--primary-bg); color: var(--ds-primary-text); }
-.th-icon-done    { background: var(--success-bg); color: var(--success); }
-.th-icon-late    { background: var(--ds-danger-wash); color: var(--ds-danger); }
+.th-ckin-working .th-clockin-icon-wrap { background: var(--ds-warning-wash); color: var(--ds-warning-text); }
+.th-ckin-done .th-clockin-icon-wrap { background: var(--ds-success-wash); color: var(--ds-success-text); }
+.th-ckin-late .th-clockin-icon-wrap { background: var(--ds-danger-wash); color: var(--ds-danger-text); }
 
 .th-clockin-title-group {
   flex: 1; min-width: 0;
   display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
 }
-.th-clockin-title  { font-weight: 600; font-size: 15px; white-space: nowrap; }
-.th-clockin-arrow  { color: var(--text-light); font-size: 22px; flex-shrink: 0; margin-left: auto; }
+.th-clockin-title  { font-weight: 700; font-size: var(--tpl-text-body); line-height: 1.4; }
+.th-clockin-arrow  { color: var(--text-light); width: 20px; height: 20px; flex-shrink: 0; margin-inline-start: auto; }
 
 .th-clockin-badge {
-  padding: 2px 8px; border-radius: 20px; font-size: 12px; font-weight: 600;
+  padding: 2px 8px; border-radius: 20px; font-size: var(--tpl-text-caption); line-height: 1.4; font-weight: 600;
 }
-.th-badge-ok   { background: var(--success-bg); color: var(--success); }
-.th-badge-warn { background: var(--primary-bg);  color: var(--ds-primary-text); }
-.th-badge-late { background: var(--ds-danger-wash); color: var(--ds-danger); }
+.th-badge-ok   { background: var(--ds-success-wash); color: var(--ds-success-text); }
+.th-badge-warn { background: var(--ds-warning-wash); color: var(--ds-warning-text); }
+.th-badge-late { background: var(--ds-danger-wash); color: var(--ds-danger-text); }
 
 /* Two chips row */
 .th-clockin-chips {
@@ -1623,21 +1594,14 @@ onBeforeUnmount(() => {
   padding: 10px 12px; border-radius: 10px; min-height: 44px;
   border: 1px solid var(--ds-hairline); background: var(--ds-canvas);
 }
-.th-chip-label { font-size: 11px; color: var(--text-light); font-weight: 500; }
-.th-chip-val   { font-size: 16px; font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums; }
+.th-chip-label { font-size: var(--tpl-text-caption); color: var(--text-light); font-weight: 500; }
+.th-chip-val   { font-size: var(--tpl-text-list); line-height: 1.3; font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .th-chip-empty { color: var(--text-light); font-weight: 400; }
-.th-chip-warn  { color: var(--ds-primary-text); font-size: 13px; font-weight: 600; }
-
-/* Skeleton animation */
-.th-chip-skeleton {
-  min-height: 44px; border: none;
-  background: var(--border); border-radius: 10px;
-  animation: skeleton-pulse 1.2s ease-in-out infinite;
-}
+.th-chip-warn  { color: var(--ds-warning-text); font-size: var(--tpl-text-body); font-weight: 600; }
 
 /* Hint row */
 .th-clockin-hint {
-  font-size: 12px; color: var(--text-light);
+  font-size: var(--tpl-text-caption); line-height: 1.4; color: var(--text-light);
   display: flex; align-items: center; gap: 4px;
 }
 </style>

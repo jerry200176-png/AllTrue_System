@@ -1,7 +1,7 @@
 // @ts-check
 import { test, expect } from '@playwright/test';
 import { latestReleaseVersionForRole } from '../src/lib/releaseNotes.js';
-import { coursePaymentBadge, REPORT_STATUS_LABELS, shortPaymentLabel } from '../src/lib/courseMoneyState.js';
+import { coursePaymentBadge, REPORT_STATUS_LABELS, sharedMonthlyBillForRow, shortPaymentLabel } from '../src/lib/courseMoneyState.js';
 import { getNavigationGroups, sidebarMoreTrigger } from '../src/lib/navigationRegistry.js';
 import { formatCourseRef, formatCoursePeriod } from '../src/lib/studentBillingRows.js';
 import { dismissOverlays } from './fixtures/dismissOverlays.js';
@@ -211,6 +211,10 @@ function monthEndFor(value) {
   return new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10);
 }
 
+function subjectUnitsContributionTable(page) {
+  return page.getByRole('table', { name: '老師分校科目數貢獻', exact: true });
+}
+
 async function assertSubjectUnitsRenderedAgainstApi(page, request, token, start, end, branchId) {
   const payload = await getJson(request, subjectUnitsPath(start, end, branchId), token);
   expect(payload.scope?.role).toBe('director');
@@ -230,9 +234,11 @@ async function assertSubjectUnitsRenderedAgainstApi(page, request, token, start,
   }
 
   const firstApiTeacher = payload.teacher_contributions[0];
-  const row = page.locator('.contribution-table tbody tr').filter({ hasText: firstApiTeacher.teacher_name }).first();
+  const row = subjectUnitsContributionTable(page).getByRole('row').filter({
+    has: page.getByRole('rowheader', { name: firstApiTeacher.teacher_name, exact: true }),
+  }).first();
   await expect(row).toBeVisible({ timeout: 15_000 });
-  const cells = row.locator('td');
+  const cells = row.getByRole('cell');
   await expect(cells).toHaveCount(3);
   expect(displayedNumber(await cells.nth(0).innerText())).toBe(displayedNumberAtTwoDecimals(firstApiTeacher.raw_subject_count));
   expect(displayedNumber(await cells.nth(1).innerText())).toBe(displayedNumberAtTwoDecimals(firstApiTeacher.payroll_subject_count));
@@ -595,23 +601,24 @@ test.describe('production acceptance — calendar/course parity', () => {
     await switchAndAwaitSubjectUnits(page, 'initial period',
       { start: periodStart, end: periodEnd, branchId: initialBranch },
       () => dateInputs.nth(1).fill(periodEnd));
-    await expect(page.locator('.contribution-table tbody tr').first()).toBeVisible({ timeout: 15_000 });
     const initial = await assertSubjectUnitsRenderedAgainstApi(page, request, token, periodStart, periodEnd, initialBranch);
 
-    const rawSort = page.getByRole('button', { name: /原始科目數/ }).first();
+    const contributionTable = subjectUnitsContributionTable(page);
+    const rawSort = contributionTable.getByRole('button', { name: /原始科目數/ });
+    const rawCells = contributionTable.locator('tbody td:first-of-type');
+    const expectedRaw = initial.payload.teacher_contributions
+      .map(({ raw_subject_count }) => displayedNumberAtTwoDecimals(raw_subject_count))
+      .sort((a, b) => a - b);
     await expect(rawSort).toBeVisible();
     await rawSort.click();
-    const ascendingRaw = await page.locator('.contribution-table tbody tr td:nth-child(2)').evaluateAll((cells) => cells.map((cell) => Number(cell.textContent.replace(/[^0-9.-]/g, ''))));
-    expect(ascendingRaw).toEqual([...ascendingRaw].sort((a, b) => a - b));
+    expect((await rawCells.allTextContents()).map(displayedNumber)).toEqual(expectedRaw);
     await rawSort.click();
-    const descendingRaw = await page.locator('.contribution-table tbody tr td:nth-child(2)').evaluateAll((cells) => cells.map((cell) => Number(cell.textContent.replace(/[^0-9.-]/g, ''))));
-    expect(descendingRaw).toEqual([...descendingRaw].sort((a, b) => b - a));
+    expect((await rawCells.allTextContents()).map(displayedNumber)).toEqual([...expectedRaw].reverse());
 
     const switchedBranch = branchIds.find((branchId) => branchId !== initialBranch);
     await switchAndAwaitSubjectUnits(page, 'campus switch',
       { start: periodStart, end: periodEnd, branchId: switchedBranch },
       () => branchSelect.selectOption(switchedBranch));
-    await expect(page.locator('.contribution-table tbody tr').first()).toBeVisible({ timeout: 15_000 });
     const switchedCampus = await assertSubjectUnitsRenderedAgainstApi(page, request, token, periodStart, periodEnd, switchedBranch);
 
     const widerStart = `${periodStart.slice(0, 7)}-01`;
@@ -622,7 +629,6 @@ test.describe('production acceptance — calendar/course parity', () => {
     await switchAndAwaitSubjectUnits(page, 'period switch',
       { start: widerStart, end: widerEnd, branchId: switchedBranch },
       () => dateInputs.nth(1).fill(widerEnd));
-    await expect(page.locator('.contribution-table tbody tr').first()).toBeVisible({ timeout: 15_000 });
     const switchedPeriod = await assertSubjectUnitsRenderedAgainstApi(page, request, token, widerStart, widerEnd, switchedBranch);
 
     expect(switchedCampus.rawDenominator).not.toBe(initial.rawDenominator);
@@ -793,7 +799,7 @@ test.describe('production acceptance — calendar/course parity', () => {
       expect((await loaded).status(), `帳務中心 ${view.where} loads`).toBe(200);
       const panel = view.panel;
       await expect(panel).toBeVisible({ timeout: 15_000 });
-      await expect(panel.locator('.tc-skeleton-area')).toHaveCount(0, { timeout: 15_000 });
+      await expect(panel.getByTestId('at-skeleton')).toHaveCount(0, { timeout: 15_000 });
       await expect(panel.getByText(view.failed, { exact: true }), `帳務中心 ${view.where} shows no load error`).toHaveCount(0);
       await expectNoRetiredBillingLabels(center, `帳務中心 ${view.where}`);
     }
@@ -849,6 +855,23 @@ test.describe('production acceptance — calendar/course parity', () => {
   test('director desktop: in-app 404 課程查找帳務資料每份合約顯示期間與付款狀態', async ({ page }) => {
     test.setTimeout(90_000);
     countBlockedKnownPostReads();
+    // Observe reads already made by the page. This acceptance must not issue extra billing requests.
+    const billingResponses = new Map();
+    page.on('response', (response) => {
+      const url = new URL(response.url());
+      if (url.origin !== APP_ORIGIN || response.request().method() !== 'GET') return;
+      const invoiceId = /^\/api\/v1\/student-classes\/(\d+)\/invoices$/.exec(url.pathname)?.[1];
+      const courseId = url.searchParams.get('student_class_id');
+      const key = invoiceId ? `invoices:${invoiceId}`
+        : url.pathname === '/api/v1/payment-reports' ? `reports:${courseId}`
+        : url.pathname === '/api/v1/accounting/ledger' ? `ledger:${courseId}` : null;
+      if (key) billingResponses.set(key, response.json().catch(() => ({})).then(body => ({ body, ok: response.ok() })));
+    });
+    async function readBilling(kind, id) {
+      const read = billingResponses.get(`${kind}:${id}`);
+      expect(read, `course ${id} ${kind} request was observed`).toBeDefined();
+      return await read;
+    }
     await openDirectorApp(page, DESKTOP);
     const courses = recordCourseLists(page);
     await navigate(page, COURSE_NAV_LABEL);
@@ -857,6 +880,8 @@ test.describe('production acceptance — calendar/course parity', () => {
     const groups = page.locator('.student-group-card');
     const groupCount = Math.min(await groups.count(), 3);
     let checkedRows = 0;
+    let sharedRows = 0;
+    let estimateRows = 0;
     for (let index = 0; index < groupCount; index += 1) {
       const group = groups.nth(index);
       await group.getByTestId('student-tab-billing').click();
@@ -869,9 +894,8 @@ test.describe('production acceptance — calendar/course parity', () => {
       // Every course row, found without the #4101 cell so a revert fails instead of reading as no rows.
       // The empty-state row is one colspan cell.
       const rows = billing.locator('table.student-billing-table > tbody > tr').filter({ hasNot: page.locator('td[colspan]') });
-      const rowCount = await rows.count();
-      for (let rowIndex = 0; rowIndex < rowCount; rowIndex += 1) {
-        const row = rows.nth(rowIndex);
+      const displayed = [];
+      for (const row of await rows.all()) {
         const period = row.getByTestId('billing-contract-period');
         await expect(period, 'each course row shows its contract and period').toHaveCount(1);
         const ref = (await period.locator('div').first().innerText()).trim();
@@ -882,17 +906,47 @@ test.describe('production acceptance — calendar/course parity', () => {
         expect(course, `course ${id} is in the list 課程查找 loaded`).toBeTruthy();
         await expect(period.getByTestId('billing-contract-period-range'), `course ${id} period`)
           .toHaveText(formatCoursePeriod(course?.first_class_date || course?.StartDate, course?.end_date || course?.EndDate));
-        // The chip shows the short form of a long billing sentence (#5230); the full sentence is its accessible name.
-        const paymentLabel = coursePaymentBadge(course ?? {}, { monthlyPeriod: true }).label;
-        const paymentChip = row.locator('.payment-status-badge[role="status"]');
-        await expect(paymentChip, `course ${id} payment state`).toHaveText(shortPaymentLabel(paymentLabel));
-        await expect(paymentChip, `course ${id} payment state, full sentence`).toHaveAttribute('aria-label', paymentLabel);
+        const [invoiceRead, reportRead] = await Promise.all([readBilling('invoices', id), readBilling('reports', id)]);
+        const invoices = Array.isArray(invoiceRead.body?.invoices) ? invoiceRead.body.invoices : [];
+        const reports = Array.isArray(reportRead.body?.data) ? reportRead.body.data : [];
+        displayed.push({ row, id, course, invoices, reports,
+          invoicesKnown: invoiceRead.ok && Array.isArray(invoiceRead.body?.invoices),
+          reportsKnown: reportRead.ok && Array.isArray(reportRead.body?.data) });
+      }
+      if (!displayed.length) continue;
+      const ledger = await readBilling('ledger', displayed[0].id);
+      const ledgerInvoices = ledger.ok && Array.isArray(ledger.body?.invoices) ? ledger.body.invoices : [];
+      for (const entry of displayed) {
+        const { row, id, course } = entry;
+        const shared = sharedMonthlyBillForRow(entry, displayed, ledgerInvoices);
+        const visibleInvoices = entry.invoices.filter((invoice) => invoice?.status !== 'void');
+        const invoice = visibleInvoices.find((item) => ['unpaid', 'partial'].includes(item?.status)) || visibleInvoices[0];
+        const paymentChip = row.locator('td:nth-child(3) [data-slot="status-badge"]');
+        if (shared?.isEstimate || invoice?.status === 'estimate' || (!invoice && course?.monthly_payment?.payment_status === 'estimate')) {
+          await expect(paymentChip, `course ${id} estimate`).toHaveText('預估學費');
+          if (shared) await expect(row.getByTestId('billing-amount')).toHaveText('已併入共用預估學費');
+          estimateRows += 1;
+        } else if (shared) {
+          await expect(paymentChip, `course ${id} shared bill`).toHaveText('依共用帳單');
+          await expect(row.getByTestId('billing-amount')).toHaveText('已併入共用帳單');
+          sharedRows += 1;
+        } else {
+          // Long billing sentences retain their full accessible name (#5230).
+          const paymentLabel = coursePaymentBadge(course, { monthlyPeriod: true }).label;
+          await expect(paymentChip, `course ${id} payment state`).toHaveText(shortPaymentLabel(paymentLabel));
+          await expect(paymentChip).toHaveAttribute('role', 'status');
+          await expect(paymentChip).toHaveAttribute('aria-label', paymentLabel);
+        }
         await expect(row.getByRole('button', { name: BILLING_ACTION, exact: true }), `course ${id} offers 在這裡看帳務 once`).toHaveCount(1);
         checkedRows += 1;
       }
     }
     noteCoverage('billing_rows', checkedRows);
     if (checkedRows === 0) notePreconditionAbsent('billing_rows');
+    if (sharedRows > 0) noteCoverage('billing_shared_rows', sharedRows);
+    else notePreconditionAbsent('billing_shared_rows');
+    if (estimateRows > 0) noteCoverage('billing_estimate_rows', estimateRows);
+    else notePreconditionAbsent('billing_estimate_rows');
   });
 
   test('director desktop: in-app 400 家長 LINE 綁定清單與統計卡和 API 一致', async ({ page }) => {
@@ -906,8 +960,18 @@ test.describe('production acceptance — calendar/course parity', () => {
       readySelector: '[data-guide="binding-stats"]',
     });
     await expect.poll(() => Boolean(bindings() && stats()), { timeout: 20_000, message: 'GET /bindings and /bindings/stats' }).toBe(true);
-    const metric = (label) => page.locator('[data-guide="binding-stats"] .at-metric')
-      .filter({ has: page.locator('.at-metric__label', { hasText: label }) });
+    const statsArea = page.locator('[data-guide="binding-stats"]');
+    const disclosure = statsArea.locator('summary');
+    // The same acceptance test can run against a deployment that still serves the previous screen.
+    const hasDisclosure = await disclosure.count() === 1;
+    if (hasDisclosure) {
+      await disclosure.click();
+      await expect(statsArea).toHaveJSProperty('open', true);
+    }
+    const metric = (label) => statsArea.locator(hasDisclosure ? '[data-slot="stat-item"]' : '.at-metric')
+      .filter({ has: page.getByText(label, { exact: true }) });
+    const value = (label) => metric(label).locator(hasDisclosure ? 'dd:first-of-type' : '.at-metric__value');
+    const rateTotal = metric('綁定率').locator(hasDisclosure ? 'dd:nth-of-type(2)' : '.at-metric__delta');
     const desktopRows = page.locator('.bmp-desktop-table tbody tr');
     let rowCount = 0;
     // Compare with the latest responses the page received (a campus watch may reload once).
@@ -920,15 +984,19 @@ test.describe('production acceptance — calendar/course parity', () => {
         expect(Number.isFinite(totals?.[key]), `GET /bindings/stats ${key}`).toBe(true);
       }
       const rate = totals.student_total ? `${((totals.bound_count / totals.student_total) * 100).toFixed(1)}%` : '—';
-      await expect(metric('已綁定 LINE').locator('.at-metric__value')).toHaveText(String(totals.bound_count), { timeout: 1_000 });
-      await expect(metric('綁定率').locator('.at-metric__value')).toHaveText(rate, { timeout: 1_000 });
-      await expect(metric('綁定率').locator('.at-metric__delta')).toHaveText(`${totals.bound_count}/${totals.student_total}`, { timeout: 1_000 });
-      await expect(metric('未驗證綁定').locator('.at-metric__value')).toHaveText(String(totals.unverified_bound_count), { timeout: 1_000 });
-      await expect(metric('總活躍學生').locator('.at-metric__value')).toHaveText(String(totals.student_total), { timeout: 1_000 });
+      await expect(value('已綁定 LINE')).toHaveText(String(totals.bound_count), { timeout: 1_000 });
+      await expect(value('綁定率')).toHaveText(rate, { timeout: 1_000 });
+      await expect(rateTotal).toHaveText(`${totals.bound_count}/${totals.student_total}`, { timeout: 1_000 });
+      await expect(value('未驗證綁定')).toHaveText(String(totals.unverified_bound_count), { timeout: 1_000 });
+      await expect(value('總活躍學生')).toHaveText(String(totals.student_total), { timeout: 1_000 });
       rowCount = list.data.length;
-      await expect(page.getByText(`列表 ${rowCount} 筆`, { exact: true })).toBeVisible({ timeout: 1_000 });
+      if (hasDisclosure && rowCount > 0) {
+        await expect(page.getByRole('heading', { name: `綁定清單 ${rowCount} 筆`, exact: true })).toBeVisible({ timeout: 1_000 });
+      } else if (!hasDisclosure) {
+        await expect(page.getByText(`列表 ${rowCount} 筆`, { exact: true })).toBeVisible({ timeout: 1_000 });
+      }
+      await expect(desktopRows).toHaveCount(rowCount, { timeout: 1_000 });
       if (rowCount > 0) {
-        await expect(desktopRows).toHaveCount(rowCount, { timeout: 1_000 });
         const verified = list.data.filter((row) => Boolean(row?.verified_at || row?.status === 'verified')).length;
         await expect(desktopRows.filter({ hasText: '已驗證' }), 'verified rows').toHaveCount(verified, { timeout: 1_000 });
       } else {

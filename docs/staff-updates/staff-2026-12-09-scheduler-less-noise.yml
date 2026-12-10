@@ -1,0 +1,15 @@
+updates:
+  - id: staff-2026-12-09-scheduler-less-noise
+    published_at: "2026-12-09"
+    audiences:
+      - director
+    importance: digest
+    title: 新增課程畫面變簡單一點
+    summary: 手動排課不再顯示用不到的星期與日曆；建立成功不用再按一次確定。
+    items:
+      - category: improved
+        text: 選「逐堂手動排課」時，固定星期、時段、日曆會收起來。
+      - category: improved
+        text: 課程建立成功改成角落提示，不用再按「確定」。
+    source_refs:
+      - "changelog:2026-12-09:scheduler-less-noise"

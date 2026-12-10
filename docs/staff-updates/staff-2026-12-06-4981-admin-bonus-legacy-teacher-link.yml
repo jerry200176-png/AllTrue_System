@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-12-06-4981-admin-bonus-legacy-teacher-link
+    published_at: "2026-12-06"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 行政加給可以存給所有本分校兼職老師
+    summary: 選單裡看得到的本分校兼職老師，現在都能儲存行政加給。
+    items:
+      - category: fixed
+        text: 少數舊資料連結的兼職老師，在「新增行政加給」按儲存會被擋；現在可以正常儲存。
+    source_refs:
+      - "changelog:2026-12-06:4981-admin-bonus-legacy-teacher-link"

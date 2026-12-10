@@ -4,7 +4,6 @@ namespace App\Services;
 
 use App\Models\ClassSession;
 use App\Models\Notification;
-use App\Models\Schedule;
 use App\Models\Student;
 use App\Models\StudentClass;
 use App\Models\UserCampus;
@@ -46,12 +45,13 @@ class SubstituteService
 
         // 來源 1：schedules 內正班 / 代課 / 加課 (status=scheduled)
         $scheduleQuery = DB::table('schedules')
-            ->where('teacher_id', $teacherId)
-            ->whereDate('schedule_date', $ymd)
-            ->where('status', 'scheduled')
-            ->select('id', 'start_time', 'end_time', 'branch_id', 'student_course_id', 'student_id');
+            ->leftJoin('StudentClass as sc2', 'sc2.ID', '=', 'schedules.student_course_id')
+            ->where('schedules.teacher_id', $teacherId)
+            ->whereDate('schedules.schedule_date', $ymd)
+            ->where('schedules.status', 'scheduled')
+            ->select('schedules.id', 'schedules.start_time', 'schedules.end_time', DB::raw('COALESCE(sc2.teaching_campus_id, schedules.branch_id) as branch_id'), 'schedules.student_course_id', 'schedules.student_id');
         if (!empty($excludeScheduleIds)) {
-            $scheduleQuery->whereNotIn('id', $excludeScheduleIds);
+            $scheduleQuery->whereNotIn('schedules.id', $excludeScheduleIds);
         }
         if ($excludeStudentId) {
             $scheduleQuery->where(function ($q) use ($excludeStudentId) {
@@ -59,12 +59,12 @@ class SubstituteService
             });
         }
         // #1296：ClassSession 已全數取消的 scheduled 例外 row 不再佔用時段
+        SubstituteScheduleService::excludeLeaveAnchors($scheduleQuery);
         $scheduleRows = app(StaleScheduleExceptionFilter::class)
             ->rejectStale($scheduleQuery->get(), $ymd);
 
         // 來源 2：ClassSession.SessionDate 當日 + StudentClass.TeacherID = 老師，
         // 排除已 cancelled / leave，以及已有其他代課老師的堂次（合約老師不需出席）。
-        // 由 Student.CampusID 推斷分校。
         $sessionQuery = DB::table('ClassSession as cs')
             ->join('StudentClass as sc', 'cs.StudentClassID', '=', 'sc.ID')
             ->leftJoin('Student as st', 'sc.StudentID', '=', 'st.id')
@@ -92,7 +92,7 @@ class SubstituteService
                 'sc.ID as course_id',
                 'cs.StartTime as start_time',
                 'cs.EndTime as end_time',
-                'st.CampusID as campus_id'
+                DB::raw(StudentClass::teachingCampusSql().' as campus_id')
             )
             ->get()
             ->reject(fn ($r) => $this->substitutedAway($r, $ymd));
@@ -193,7 +193,7 @@ class SubstituteService
                 'sc.ID as course_id',
                 'sc.StudentID as student_id',
                 'sc.ClassType as class_type',
-                'st.CampusID as campus_id'
+                DB::raw(StudentClass::teachingCampusSql().' as campus_id')
             )
             ->get()
             ->reject(fn ($r) => $this->substitutedAway($r, $ymd));
@@ -209,7 +209,7 @@ class SubstituteService
                 'schedules.id',
                 'schedules.start_time',
                 'schedules.end_time',
-                'schedules.branch_id',
+                DB::raw('COALESCE(sc2.teaching_campus_id, schedules.branch_id) as branch_id'),
                 'schedules.student_course_id',
                 DB::raw('COALESCE(schedules.student_id, sc2.StudentID) as student_id'),
                 DB::raw("COALESCE(sc2.ClassType, 'one_on_one') as class_type")
@@ -224,6 +224,7 @@ class SubstituteService
             });
         }
         // #1296：ClassSession 已全數取消的 scheduled 例外 row 不再佔用時段
+        SubstituteScheduleService::excludeLeaveAnchors($scheduleQuery);
         $scheduleRows = app(StaleScheduleExceptionFilter::class)
             ->rejectStale($scheduleQuery->get(), $ymd);
 
@@ -365,10 +366,6 @@ class SubstituteService
      */
     private function applyGuardLiveRowRules(int $teacherId, string $ymd, array $excludeScheduleIds, iterable $sessionRows, iterable $scheduleRows): array
     {
-        // ponytail: guard frees by course+date only; we also match start time so a same-day
-        // rescheduled-TO session stays busy (StaleScheduleExceptionBusyTest second-reschedule, R114).
-        // Only the LATEST schedules row per course+time decides: a lesson moved away and later moved back
-        // has an old rescheduled marker but a newer scheduled row, and must stay busy.
         // One query: schedules LEFT JOIN StudentClass also yields the Stop flag (no separate lookup).
         $rowsQuery = DB::table('schedules')
             ->leftJoin('StudentClass as sc_stop', 'sc_stop.ID', '=', 'schedules.student_course_id')
@@ -378,29 +375,20 @@ class SubstituteService
         if (!empty($excludeScheduleIds)) {
             $rowsQuery->whereNotIn('schedules.id', $excludeScheduleIds);
         }
-        $latest = [];
-        $stopped = [];
-        foreach ($rowsQuery->orderBy('schedules.id')->get(['schedules.id', 'schedules.student_course_id', 'schedules.start_time', 'schedules.status', 'sc_stop.Stop']) as $f) {
-            if ((int) $f->Stop === 1) {
-                $stopped[(int) $f->student_course_id] = true;
-            }
-            if ((string) $f->status === Schedule::STATUS_SUPERSEDED) {
-                continue; // retired rows must not overwrite a leave/rescheduled marker
-            }
-            $latest[(int) $f->student_course_id . '|' . $this->hhmm($f->start_time)] = (string) $f->status;
-        }
-        $freed = array_filter($latest, fn ($status) => in_array($status, ['leave', 'rescheduled'], true));
+        $rows = $rowsQuery->get(['schedules.id', 'schedules.student_course_id', 'schedules.start_time', 'schedules.status', 'sc_stop.Stop']);
+        $stopped = $rows->where('Stop', 1)->pluck('student_course_id')->flip()->all();
+        $freed = SubstituteScheduleService::freedOccurrences($rows, $ymd);
 
         // Planned (schedules) rows of stopped courses never occupy a slot, same as their sessions.
 
         $sessions = collect($sessionRows)
-            ->reject(fn ($r) => isset($freed[(int) $r->course_id . '|' . $this->hhmm($r->start_time)]))
+            ->reject(fn ($r) => isset($freed[SubstituteScheduleService::occurrenceKey((int) $r->course_id, $ymd, $r->start_time)]))
             ->values();
         $sessionCourses = array_flip($sessions->pluck('course_id')->map(fn ($v) => (int) $v)->all());
-        $schedules = collect($scheduleRows)->reject(function ($r) use ($freed, $sessionCourses, $stopped) {
+        $schedules = collect($scheduleRows)->reject(function ($r) use ($freed, $sessionCourses, $stopped, $ymd) {
             $cid = (int) ($r->student_course_id ?? 0);
 
-            return $cid > 0 && (isset($stopped[$cid]) || isset($freed[$cid . '|' . $this->hhmm($r->start_time)]) || isset($sessionCourses[$cid]));
+            return $cid > 0 && (isset($stopped[$cid]) || isset($freed[SubstituteScheduleService::occurrenceKey($cid, $ymd, $r->start_time)]) || isset($sessionCourses[$cid]));
         })->values();
 
         return [$sessions, $schedules];

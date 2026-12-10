@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-08-attendance-missing-class-portrait
+    published_at: "2026-12-08"
+    audiences:
+      - teacher
+    importance: digest
+    title: 手機直向補建堂次
+    summary: 課程找不到時，可在出缺勤直接補建堂次或回報。
+    items:
+      - category: improved
+        text: 補建欄位會跟著字級放大，開始和結束時間並排。填寫錯誤會顯示在送出按鈕上方。
+    source_refs:
+      - "changelog:2026-12-08:attendance-missing-class-portrait"

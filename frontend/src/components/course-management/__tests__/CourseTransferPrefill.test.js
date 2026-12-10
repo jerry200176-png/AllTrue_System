@@ -179,7 +179,8 @@ describe('課程設定 save error wiring', () => {
   const page = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), '../../../pages/CourseManagement.vue'), 'utf8');
 
   it('stores the prefill on the save error and offers the CTA in both edit surfaces', () => {
-    expect(page).toContain("transferPrefill: transferPrefillFromBlockedEdit(err, form, JSON.parse(editFormSnapshot.value || '{}'))");
+    expect(page).toContain('const originalSnapshot = editFormSnapshot.value;');
+    expect(page).toContain("transferPrefill: transferPrefillFromBlockedEdit(err, form, JSON.parse(originalSnapshot || '{}'))");
     expect(page.match(/<CourseSaveErrorAlert /g)).toHaveLength(2);
     expect(page).toContain(':prefill="courseTransferPrefill"');
     expect(page).toContain("openCourseTransfer(course, editSaveError.value?.transferPrefill || null)");

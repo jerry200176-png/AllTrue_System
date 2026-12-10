@@ -148,6 +148,23 @@ class BillingController extends Controller
                         'code' => 'invoice_course_student_mismatch',
                     ], 422);
                 }
+                // #6071: an ended count contract with no bill is billed for its lessons taught at most (alone or on a shared bill).
+                foreach ($courseIds as $courseId) {
+                    $taughtOnly = app(\App\Services\BillingPayableResolver::class)->endedCountOwed($courseId);
+                    // An item with no course of its own belongs to the bill's header course (InvoiceIssuer::issue), and so does
+                    // whatever part of the total the items of other courses do not explain.
+                    $header = (int) ($data['StudentClassID'] ?? 0);
+                    $itemsOf = fn (bool $mine) => (int) collect($data['Items'] ?? [])
+                        ->filter(fn ($item) => (((int) ($item['StudentClassID'] ?? 0) ?: $header) === $courseId) === $mine)->sum('Amount');
+                    $asked = count($courseIds) === 1 ? (int) $data['TotalAmount']
+                        : ($courseId === $header ? max($itemsOf(true), (int) $data['TotalAmount'] - $itemsOf(false)) : $itemsOf(true));
+                    if ($taughtOnly !== null && $asked > $taughtOnly) {
+                        return response()->json([
+                            'message' => '這門課已結束，只收已上堂數：最多 NT$' . number_format($taughtOnly) . '。沒有建立任何帳單。',
+                            'code' => 'ended_course_taught_only', 'max_amount' => $taughtOnly,
+                        ], 422);
+                    }
+                }
             }
             if (!empty($data['StudentClassID'])) {
                 $course = StudentClass::query()->whereKey($data['StudentClassID'])->lockForUpdate()->first();
@@ -230,6 +247,9 @@ class BillingController extends Controller
             if (!$fresh || (string) $fresh->getAttribute('Status') === 'void' || $fresh->zero_amount_reason !== null) { // #3991: a 免費／贈送 bill takes no payment
                 return response()->json(['message' => $fresh?->zero_amount_reason !== null ? '免費／贈送帳單不能登記收款；這門課要收費的話，請先作廢這張帳單再開立新帳單' : '作廢帳單不可登記收款'], 422);
             }
+            if ($fresh->isEstimate()) { // Founder 2026-12-06: an estimate bill is shown, never collected
+                return response()->json(['message' => Invoice::ESTIMATE_REFUSAL, 'code' => 'estimate_bill_not_collectible'], 422);
+            }
             $this->assertInvoiceOwnersUnchanged($fresh, $route, (int) $invoice->StudentID);
             $invoice = $fresh;
             // R28 (#3873 item 4), same rule as payment-report confirm: what is paid comes from Payment rows, never
@@ -237,7 +257,25 @@ class BillingController extends Controller
             // A bill spanning several courses cannot be priced from its anchor course's lessons alone.
             $multiCourse = count($route['courses']) > 1;
             $before = $this->lockedInvoiceProjection($invoice, $multiCourse);
+            $billingMonth = $invoice->billing_period;
+            if ((int) $before['total_amount'] === 0 && $billingMonth !== null && $billingMonth !== ''
+                && !InvoiceAmountReconciliationService::isCalendarBillingMonth($billingMonth)
+                && ($invoice->studentClass->ScheduleMode ?? $invoice->ScheduleModeAtIssue) === 'date') {
+                return response()->json([
+                    'message' => '這張帳單的月份與收款金額需先核對。沒有登記任何款項。',
+                    'code' => 'billing_period_invalid',
+                ], 422);
+            }
             $repriced = $before['amount_source'] === 'billable_sessions';
+            // Priced from the anchor course's held lessons (unpaid, no net payment, one course): the same rule MonthlyBillFreeze uses.
+            $repriceable = !$multiCourse && (bool) ($before['repriceable'] ?? false);
+            // #3949 item 2: an old bill whose anchor course belongs to another student is never priced from that student's lessons.
+            if ($repriceable && (int) DB::table('StudentClass')->where('ID', (int) $invoice->getAttribute('StudentClassID'))->value('StudentID') !== (int) $invoice->getAttribute('StudentID')) {
+                return response()->json([
+                    'message' => '這張帳單掛的課程不是這位學生的，請先在學生帳務更正帳單。沒有登記任何款項。',
+                    'code' => 'invoice_course_student_mismatch',
+                ], 422);
+            }
             if ((int) $before['total_amount'] > 0 && (int) $before['outstanding_amount'] <= 0) {
                 return response()->json([
                     'message' => '這張帳單已有確認的收款，不能再登記；若帳單狀態對不上，請在學生帳務核對收款紀錄。沒有登記任何款項。',
@@ -255,22 +293,24 @@ class BillingController extends Controller
             if ($repriced) {
                 // Unpaid monthly bill priced from its held lessons: keep that amount, as confirm does.
                 $invoice->TotalAmount = (int) $before['total_amount'];
-                if (empty($invoice->billing_snapshot)) {
-                    // Same immutable evidence confirm stores, so later session edits cannot explain the amount away.
-                    $period = (string) $before['billing_period'];
-                    $course = StudentClass::query()->where('ID', (int) $invoice->getAttribute('StudentClassID'))->firstOrFail();
-                    $invoice->billing_period = $period;
-                    $invoice->billing_snapshot = [
-                        'version' => 1,
-                        'source' => 'monthly_billable_sessions',
-                        'billing_period' => $period,
-                        'period_start' => $before['period_start'],
-                        'period_end' => $before['period_end'],
-                        'period_sessions' => (int) $before['period_sessions'],
-                        'charge' => (int) $before['total_amount'],
-                        'sessions' => $this->monthlyBilling->billableSessionDetailsForPeriod($course, $period),
-                    ];
-                }
+            }
+            // #3949: the lesson evidence follows every repriceable payment (also when a swap keeps the same total); a lesson
+            // snapshot left by a reversed payment is replaced, any other kind (package, discount, estimate) is never touched.
+            if ($repriceable && (empty($invoice->billing_snapshot) || ($invoice->billing_snapshot['source'] ?? null) === 'monthly_billable_sessions')) {
+                // Same immutable evidence confirm stores, so later session edits cannot explain the amount away.
+                $period = (string) $before['billing_period'];
+                $course = StudentClass::query()->where('ID', (int) $invoice->getAttribute('StudentClassID'))->firstOrFail();
+                $invoice->billing_period = $period;
+                $invoice->billing_snapshot = [
+                    'version' => 1,
+                    'source' => 'monthly_billable_sessions',
+                    'billing_period' => $period,
+                    'period_start' => $before['period_start'],
+                    'period_end' => $before['period_end'],
+                    'period_sessions' => (int) $before['period_sessions'],
+                    'charge' => (int) $before['total_amount'],
+                    'sessions' => $this->monthlyBilling->billableSessionDetailsForPeriod($course, $period),
+                ];
             }
             $payment = Payment::create([
                 'InvoiceID' => $invoice->id,
@@ -625,11 +665,21 @@ class BillingController extends Controller
         $totalAmount = $projection['total_amount'];
         $paidAmount = $projection['net_applied'];
         $remaining = $projection['outstanding_amount'];
-        $sessions = $this->monthlyBilling->invoiceCoveredSessions($invoice, $projection);
+        $singleItem = $invoice->items->count() === 1 ? $invoice->items->first() : null;
+        $coverageCourse = $slipCourse;
+        if (!$slipCourse && !$invoice->StudentClassID) {
+            // A bill can name its only course on the line. Use it for
+            // service coverage, without treating it as a repriceable invoice header.
+            $lineCourse = $singleItem?->getRelationValue('studentClass');
+            if ($lineCourse instanceof StudentClass && $lineCourse->ScheduleMode === 'date'
+                && (int) $lineCourse->StudentID === (int) $invoice->StudentID) {
+                $coverageCourse = $lineCourse;
+            }
+        }
+        $sessions = $this->monthlyBilling->invoiceCoveredSessions($invoice, $projection, $coverageCourse);
+        $wholeInvoiceTotal = $coverageCourse?->ScheduleMode === 'date' && !$projection['repriceable'];
 
-        $singleItem = $invoice->items->first();
-        $singleCourseItem = $invoice->items->count() === 1
-            && $singleItem !== null
+        $singleCourseItem = $singleItem !== null
             && ($invoice->getRelationValue('studentClass') !== null
                 || (int) ($singleItem->StudentClassID ?? 0) > 0);
         $useReconciledItem = $singleCourseItem
@@ -654,7 +704,11 @@ class BillingController extends Controller
             )
         );
 
-        $items = $invoice->items->map(function ($item) use ($invoice, $projection, $useReconciledItem, $alignItemAmount) {
+        if (!$wholeInvoiceTotal) {
+            $invoice->items->loadMissing('studentClass.pricingAmendments');
+        }
+
+        $items = $invoice->items->map(function ($item) use ($invoice, $projection, $useReconciledItem, $alignItemAmount, $wholeInvoiceTotal) {
             $itemAmount = $alignItemAmount ? $projection['total_amount'] : (int) $item->Amount;
             $itemDescription = (string) $item->Description;
             $itemPeriodStart = $item->PeriodStart;
@@ -693,7 +747,7 @@ class BillingController extends Controller
                 'period_end'   => $itemPeriodEnd,
                 // 單價 (Founder 2026-11-16), display only: the price of the course this line bills, over the line's dates.
                 // A line with no course of its own on a bill of several lines gets none.
-                ...(($lineCourse = $item->getRelationValue('studentClass') ?? ($invoice->items->count() === 1 ? $invoice->getRelationValue('studentClass') : null)) instanceof StudentClass
+                ...(!$wholeInvoiceTotal && ($lineCourse = $item->getRelationValue('studentClass') ?? ($invoice->items->count() === 1 ? $invoice->getRelationValue('studentClass') : null)) instanceof StudentClass
                     ? app(\App\Services\StudentClassPricingService::class)->slipUnitPrice($lineCourse, $itemPeriodStart ? (string) $itemPeriodStart : null, $itemPeriodEnd ? (string) $itemPeriodEnd : null)
                     : ['unit_price' => null, 'unit_price_unit' => 'session']),
             ];
@@ -718,6 +772,8 @@ class BillingController extends Controller
             'campus_name'  => $campus->name ?? '',
             'issue_date'   => $invoice->IssueDate,
             'due_date'     => $invoice->DueDate,
+            'whole_invoice_total' => $wholeInvoiceTotal,
+            'billing_period' => $this->monthlyBilling->invoiceSlipBillingPeriod($invoice, $projection['billing_period']),
             'amount_pending_confirmation' => $amountPending,
             'total_amount' => $amountPending ? null : $totalAmount,
             'stored_total_amount' => $amountPending ? null : $projection['stored_total_amount'],

@@ -1,0 +1,15 @@
+updates:
+  - id: staff-2026-12-06-feedback-launcher-portrait
+    published_at: "2026-12-06"
+    audiences:
+      - director
+      - teacher
+      - super_admin
+    importance: digest
+    title: 手機直向可填寫意見與建議
+    summary: 回報視窗跟隨字級，向下捲動時仍看得到取消和送出。
+    items:
+      - category: improved
+        text: 加入圖片後可繼續編輯。關閉未送出的回報時，可選擇回到原草稿。
+    source_refs:
+      - "changelog:2026-12-06:feedback-launcher-portrait"

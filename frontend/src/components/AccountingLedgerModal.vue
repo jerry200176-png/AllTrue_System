@@ -110,9 +110,10 @@
             <h4>合約（每一堂課與付款）</h4>
             <p class="ledger-muted">待確認入帳、未繳及待開帳單優先；同科依開課日由新到舊</p>
             <AtHelpDisclosure v-if="contractCourses.some(hasMultiplePackageBills)" label="共用方案" data-testid="ledger-package-batch-note"><p>共用方案有多門課的帳單待收，請從要處理的課程卡「登記這筆」；不加入下方批次收款。</p></AtHelpDisclosure>
+            <p v-for="[reason, noticeId] in sharedPackageCloseNotices" :id="noticeId" :key="noticeId" class="ledger-muted" data-testid="ledger-shared-package-close">{{ reason }}</p>
             <div class="ledger-contracts">
               <ContractCard
-                v-for="c in displayContractCourses"
+                v-for="c in shownContractCourses"
                 :key="c.id"
                 :course="c"
                 :focused="isOpenedCourse(c)"
@@ -133,8 +134,10 @@
                 :rate-note="issuedBillRateNote(c, payload.invoices)"
                 :can-resolve-legacy="canManageInvoices()"
                 :has-confirmed-report="hasConfirmedReportFor(c.id)"
-                :auto-confirm="autoConfirmId === Number(c.id)"
+                :auto-confirm="autoConfirmId === Number(c.id) && !autoReject"
+                :auto-reject="autoConfirmId === Number(c.id) && autoReject"
                 :row-actions="actionsForCourse(c)"
+                :package-close-notice-id="sharedPackageCloseNotices.get(actionsForCourse(c)?.settleBlockedReason)"
                 @row-action="(kind) => onContractRowAction(c, kind)"
                 @record="openEntry"
                 @legacy-backfill="openEntry($event, 'legacy-backfill')"
@@ -144,6 +147,7 @@
                 @slip="openSlip"
               />
             </div>
+            <button v-if="doneContractCourses.length" class="ledger-more" type="button" :aria-expanded="showDoneContracts" data-testid="ledger-done-contracts-toggle" @click="showDoneContracts = !showDoneContracts">{{ showDoneContracts ? '收合已結清的舊合約' : `已結清的舊合約（${doneContractCourses.length}）` }}</button>
           </section>
 
           <section class="ledger-section">
@@ -423,7 +427,7 @@
 
 <script setup>
 import { ymdInTaipei } from '@/lib/sessionDates.js';
-import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, reactive, ref, useId, watch } from 'vue';
 import { formatDate as fmtDate } from '../lib/billingDocumentView.js';
 import { splitOwed } from '../lib/studentBillingRows.js';
 import { isDirectorRole } from '../lib/roleCapabilities.js';
@@ -441,7 +445,7 @@ import {
 } from '../lib/studentClassDisplay.js';
 import { humanizeApiErrorMessage } from '../lib/humanizeApiErrorMessage.js';
 import { confirmReport, voidReport as voidReportAction, voidInvoice as voidInvoiceAction } from '../lib/paymentActions.js';
-import { FREE_GIFT_LABEL, INVOICE_STATUS_LABELS, REPORT_STATUS_LABELS, ZERO_REASON_FREE_GIFT, LEGACY_CONFIRMED_REPORT_HELP, canResolveLegacyPaidFlag, isWaivedContract } from '../lib/courseMoneyState.js';
+import { FREE_GIFT_LABEL, INVOICE_STATUS_LABELS, REPORT_STATUS_LABELS, ZERO_REASON_FREE_GIFT, LEGACY_CONFIRMED_REPORT_HELP, canResolveLegacyPaidFlag, invoiceCoversCourse, isWaivedContract } from '../lib/courseMoneyState.js';
 import LedgerCoverageDates from './LedgerCoverageDates.vue';
 import BillingNotesPanel from './BillingNotesPanel.vue';
 import ContractCard from './tuition/ContractCard.vue';
@@ -792,12 +796,6 @@ function scrollToOpenedContract() {
   card?.scrollIntoView?.({ block: 'start' });
 }
 
-// #3912: a combined bill belongs to every course it has a line for (covered_student_class_ids), not only its anchor.
-const invoiceCoversCourse = (inv, id) => {
-  const covered = Array.isArray(inv?.covered_student_class_ids) && inv.covered_student_class_ids.length
-    ? inv.covered_student_class_ids : [inv?.student_class_id];
-  return covered.some((x) => Number(x) === Number(id));
-};
 function uniqueInvoiceForCourse(courseId) {
   const matches = (payload.value?.invoices || []).filter((invoice) => invoiceCoversCourse(invoice, courseId));
   return matches.length === 1 ? matches[0] : null;
@@ -810,13 +808,16 @@ async function showInvoiceDocuments(courseId) {
   fold.inv = true;
   if (!isExpanded(invoice.id)) toggleExpand(invoice.id);
   await focusInvoiceToggle(invoice.id);
+  // In-app #618: with one receipt on the bill there is nothing to choose, so open it; the expanded row alone read as "nothing happened".
+  const withReceipt = (invoice.payments || []).filter(paymentHasReceipt);
+  if (withReceipt.length === 1) viewReceipt(Number(withReceipt[0].report_id));
 }
 
 async function focusInvoiceToggle(invoiceId) {
   await nextTick();
   const rowToggle = modalEl.value?.querySelector(`[data-testid="ledger-invoice-toggle-${Number(invoiceId)}"]`);
   rowToggle?.focus({ preventScroll: true });
-  rowToggle?.scrollIntoView?.({ block: 'nearest' });
+  rowToggle?.scrollIntoView?.({ block: 'center' });
 }
 
 // 開啟的是單一課程時，列表裡別的課程的帳單要標「其他課程」（#3894）。
@@ -1222,6 +1223,35 @@ const displayContractCourses = computed(() => contractCourses.value
     || contractOrderDate(b).localeCompare(contractOrderDate(a))
     || Number(b.id) - Number(a.id))
   .map(({ course }) => course));
+// in-app #665: finished and fully paid contracts pile up over the years. They fold behind one line (open items first,
+// as Stripe / QuickBooks list Open before Paid); the contract the drawer was opened on is never folded.
+const showDoneContracts = ref(false);
+const isDoneContract = (c) => c.paid === true && !payLineFor(c)?.legacyUnverified && !(owedFor(c.id) > 0)
+  && !pendingReportFor(c.id) && !draftFor(c.id) && !isOpenedCourse(c) && autoConfirmId.value !== Number(c.id)
+  && !openCards.has(Number(c.id)) // a card opened by hand (maybe with an unsaved note) stays
+  // any warning the card would show keeps it in view
+  && (!c.record_block || c.record_block.code === 'course_already_paid') && !c.amount_pending_confirmation
+  && !(Array.isArray(c.lessons_outside_contract) && c.lessons_outside_contract.length)
+  // A count contract's end date alone does not prove its lessons are used up (R109): it must be closed or at 0 left.
+  && (c.stop === true || c.schedule_mode === 'date' || (c.remaining_sessions != null && Number(c.remaining_sessions) <= 0))
+  && /^\d{4}-\d{2}-\d{2}/.test(String(c.end_date || '')) && String(c.end_date).slice(0, 10) < todayStr();
+const doneContractCourses = computed(() => {
+  const done = displayContractCourses.value.filter(isDoneContract);
+  return done.length >= 2 ? done : []; // one old card is not clutter
+});
+const shownContractCourses = computed(() => (showDoneContracts.value || !doneContractCourses.value.length
+  ? displayContractCourses.value : displayContractCourses.value.filter((c) => !doneContractCourses.value.includes(c))));
+const packageCloseNoticePrefix = useId();
+const sharedPackageCloseNotices = computed(() => {
+  const counts = new Map();
+  for (const course of displayContractCourses.value) {
+    const reason = actionsForCourse(course)?.settleBlockedReason;
+    if (reason) counts.set(reason, (counts.get(reason) || 0) + 1);
+  }
+  return new Map([...counts]
+    .filter(([, count]) => count > 1)
+    .map(([reason], index) => [reason, `${packageCloseNoticePrefix}-package-close-${index}`]));
+});
 const openIssue = (draft) => { issueError.value = ''; issueDraft.value = draft; };
 const closeIssue = () => { issueDraft.value = null; };
 async function submitIssue() {
@@ -1260,6 +1290,9 @@ function openEntry(course, mode = 'record') {
   const oldest = oldestOpenInvoice(course.id);
   // in-app #432: no open bill on a monthly contract → the month and amount the server will check (collection_period).
   const collect = oldest ? null : course.collection_period;
+  // in-app #623: an unbilled count contract owes its fee (Founder Q3, #4582); show it as the estimate instead of a bare 還沒開帳單.
+  // Same test as 登記這筆 (isUnbilledCountOwingFee): package, stopped, 金額待確認 or server-blocked contracts get none.
+  const countFee = !oldest && !collect && mode === 'record' && isUnbilledCountOwingFee(course) ? Number(course.charge) : null;
   entryRow.value = {
     id: course.id,
     charge: mode === 'legacy-backfill' ? (course.current_contract_charge ?? course.charge) : course.charge,
@@ -1270,7 +1303,7 @@ function openEntry(course, mode = 'record') {
     billing_period: oldest ? oldest.billing_period : collect?.billing_period,
     billing_period_start: oldest?.period_start || undefined,
     billing_period_end: oldest?.period_end || undefined,
-    ...(collect ? { estimated_amount: Number(collect.amount) } : {}),
+    ...(collect ? { estimated_amount: Number(collect.amount) } : countFee != null ? { estimated_amount: countFee } : {}),
     payable_status: oldest ? 'invoiced' : 'unbilled',
     payable_amount: oldest ? Number(oldest.outstanding_amount) : null,
     payable_outstanding: oldest ? Number(oldest.outstanding_amount) : null,
@@ -1336,12 +1369,14 @@ watch(sheetWaiting, (waiting) => {
 onBeforeUnmount(() => clearTimeout(waitTimer));
 // F-2: 'confirm' (list row 確認入帳) asks the card's own confirm question straight away.
 const autoConfirmId = ref(null);
-watch(() => props.show, () => { autoConfirmId.value = null; });
+const autoReject = ref(false); // 'reject' reuses the same lead-card lookup, then asks for the reason
+watch(() => props.show, () => { autoConfirmId.value = null; autoReject.value = false; showDoneContracts.value = false; });
 async function runInitialAction(draftsReady) {
   const action = pendingInitialAction;
   pendingInitialAction = null;
   const id = Number(props.studentClassId || 0);
-  if (action === 'confirm') {
+  if (action === 'confirm' || action === 'reject') {
+    autoReject.value = action === 'reject';
     // A shared package shows its one pending report on the lead card, which may not be the alert's anchor id.
     const course = contractCourses.value.find((c) => Number(c.id) === id);
     const leadId = course ? Number(packageLeadOf(course).id) : id;
@@ -1387,14 +1422,18 @@ async function runInitialAction(draftsReady) {
   // Say why the form did not open (the same conditions the card uses), instead of falling back silently.
   initialActionNote.value = recordBlockedReason(course);
 }
-function canRecordUnbilledCountCourse(course, id) {
-  const ledger = payload.value;
-  return canManageInvoices() && Number(ledger?.scope?.student_class_id) === id
-    && course.schedule_mode === 'count' && !course.in_package && !course.package_id
+/** An open, unbilled count contract that owes its fee (no live bill, not stopped / paid / 金額待確認 / server-blocked, not a package member). */
+function isUnbilledCountOwingFee(course) {
+  const id = Number(course.id);
+  return course.schedule_mode === 'count' && !course.in_package && !course.package_id
     && !course.stop && !course.paid && !course.amount_pending_confirmation
     && Number(course.charge) > 0
     && !course.record_block // the server would refuse this record (RecordGate)
-    && !ledger.invoices?.some((inv) => inv.status !== 'void' && invoiceCoversCourse(inv, id))
+    && !payload.value?.invoices?.some((inv) => inv.status !== 'void' && invoiceCoversCourse(inv, id));
+}
+function canRecordUnbilledCountCourse(course, id) {
+  return canManageInvoices() && Number(payload.value?.scope?.student_class_id) === id
+    && isUnbilledCountOwingFee(course)
     && allocContracts.value.some((c) => Number(c.id) === id);
 }
 function recordBlockedReason(c) {
@@ -1422,12 +1461,15 @@ async function onEntryRecorded(result) {
   const offer = entryMode.value === 'record' && result?.status === 'pending' && reportId > 0 && canManageInvoices();
   const scope = drawerScope();
   await onPanelChanged();
-  // 儲存並看下一筆未繳: the report stays pending (D9, confirm later from the list); hand over to the next row.
+  // 儲存並看下一筆未繳: hand over to the next row.
   if (result?.save_and_next && sheetOnly.value && scope === drawerScope()) { emit('save-next'); return; }
   // The director may have stepped to another student while the ledger reloaded: offer only for a drawer that still shows this report.
   const stillHere = scope === drawerScope()
     && (payload.value?.receipts || []).some((r) => Number(r.report_id) === reportId && r.status === 'pending');
   if (offer && stillHere) justRecorded.value = { reportId, busy: false, error: '' };
+  // #6124 item 2: the director's record came back posted; show its receipt, only on the ledger that holds that report.
+  else if (!sheetOnly.value && entryMode.value === 'record' && result?.status === 'confirmed' && scope === drawerScope()
+    && (payload.value?.receipts || []).some((r) => Number(r.report_id) === reportId)) openReceipt(reportId);
   else if (sheetOnly.value && scope === drawerScope()) emit('close'); // sheet flow: no confirm offer (same conditions as the ledger prompt), nothing left to show
 }
 function dismissRecorded() {
@@ -1561,6 +1603,7 @@ const invoiceStatusClass = (status) => labelMap({
   unpaid: 'chip--danger',
   partial: 'chip--warning',
   void: 'chip--muted',
+  estimate: 'chip--muted',
 }, status);
 const reportStatusClass = (status) => labelMap({
   confirmed: 'chip--success',

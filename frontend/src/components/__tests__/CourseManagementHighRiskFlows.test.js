@@ -88,8 +88,8 @@ describe('CourseManagement high-risk flow characterization', () => {
 
     expect(flow).toContain('if (purchaseSubmitting.value) return;');
     expect(flow).toContain('if (!course?.id) return;');
-    expect(flow).toContain("alert('請輸入正確堂數')");
-    expect(flow).toContain("alert('請選擇新批次開始日期')");
+    expect(flow).toContain("purchaseError.value = '請輸入正確堂數'");
+    expect(flow).toContain("purchaseError.value = '請選擇新批次開始日期'");
     expect(flow).toContain('`/api/v1/student-classes/${course.id}/convert-trial`');
     expect(flow).toContain('`/api/v1/student-classes/${course.id}/purchase-batch`');
     expect(flow).toContain("mode: 'new_purchase'");

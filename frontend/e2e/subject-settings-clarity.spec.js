@@ -7,6 +7,7 @@ import path from 'node:path';
 
 const VIEWPORTS = [
   { name: '390', width: 390, height: 844 },
+  { name: '402', width: 402, height: 874 },
   { name: '412', width: 412, height: 915 },
   { name: '768', width: 768, height: 1024 },
   { name: '1280', width: 1280, height: 900 },

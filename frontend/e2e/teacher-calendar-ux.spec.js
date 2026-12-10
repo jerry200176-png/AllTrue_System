@@ -1,5 +1,6 @@
 // @ts-check
 import { test, expect } from '@playwright/test';
+import AxeBuilder from '@axe-core/playwright';
 
 const session = {
   access_token: 'e2e-teacher-token',
@@ -44,6 +45,113 @@ async function installCalendarMocks(page, { mode = 'normal' } = {}) {
   });
 }
 
+test.describe('evaluation records in the calendar session sheet', () => {
+  test.use({ isMobile: true, hasTouch: true });
+  // Field names as the learning-record list really sends them (in-app #648).
+  const evaluationRecord = { id: 510, SessionDate: '2026-01-12', student_class_label: '數學', teacher_name: '合成數學教師', Status: 'approved', Progress: '合成進度' };
+
+  for (const [width, height] of [[390, 844], [402, 874]]) {
+    test(`distinguishes loading failure from empty records and retries in place @${width}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await installCalendarMocks(page);
+      let reads = 0;
+      await page.route(/\/api\/v1\/learning-records\?student_class_id=101&end_date=\d{4}-\d\d-\d\d&per_page=100$/, (route) => {
+        reads++;
+        if (reads === 1) return route.fulfill({ status: 503, json: { message: '合成評量服務暫時無法使用' } });
+        return route.fulfill({
+          json: { data: reads === 2 ? [evaluationRecord] : [] },
+        });
+      });
+      await page.goto('/pilot-mount.html?page=calendar&role=teacher');
+      const card = page.locator('.course-block').filter({ hasText: '王小明' }).first();
+      await card.tap();
+
+      const sheet = page.locator('.session-edit-modal');
+      const evaluation = sheet.getByRole('region', { name: '評量紀錄' });
+      const empty = evaluation.getByText('（尚無評量紀錄）', { exact: true });
+      await expect(evaluation.getByRole('alert')).toHaveText('評量紀錄載入失敗');
+      await expect(empty).toHaveCount(0);
+      const retry = evaluation.getByRole('button', { name: '重新載入評量' });
+      await retry.scrollIntoViewIfNeeded();
+      await expect(retry).toBeInViewport({ ratio: 1 });
+      expect((await retry.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+      await retry.tap();
+      await expect(evaluation.getByRole('row', { name: /合成數學教師.*已審核/ })).toBeVisible();
+      await expect(evaluation.getByRole('alert')).toHaveCount(0);
+      await expect(evaluation).toBeFocused();
+      expect(reads).toBe(2);
+      expect(await sheet.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+
+      await sheet.getByRole('button', { name: '關閉單堂檢視', exact: true }).tap();
+      await expect(sheet).toHaveCount(0);
+      await card.tap();
+      await expect(empty).toBeVisible();
+      await expect(retry).toHaveCount(0);
+      expect(reads).toBe(3);
+    });
+  }
+
+  test('explains access failures without offering an ineffective retry', async ({ page }) => {
+    await page.setViewportSize({ width: 402, height: 874 });
+    await installCalendarMocks(page);
+    let status = 401;
+    await page.route(/\/api\/v1\/learning-records\?student_class_id=101&end_date=\d{4}-\d\d-\d\d&per_page=100$/, route => route.fulfill({
+      status,
+      json: { message: '合成評量存取失敗' },
+    }));
+    await page.goto('/pilot-mount.html?page=calendar&role=teacher');
+    const card = page.locator('.course-block').filter({ hasText: '王小明' }).first();
+    const sheet = page.locator('.session-edit-modal');
+    const evaluation = sheet.getByRole('region', { name: '評量紀錄' });
+    for (const responseStatus of [401, 403]) {
+      status = responseStatus;
+      await card.tap();
+      await expect(evaluation.getByRole('alert')).toHaveText('評量紀錄無法查看，請確認登入狀態與存取權限。');
+      await expect(evaluation.getByRole('button', { name: '重新載入評量' })).toHaveCount(0);
+      await expect(evaluation.getByText('（尚無評量紀錄）', { exact: true })).toHaveCount(0);
+      await sheet.getByRole('button', { name: '關閉單堂檢視', exact: true }).tap();
+      await expect(sheet).toHaveCount(0);
+    }
+  });
+
+  test('keeps the selected course records when another course finishes loading late', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await installCalendarMocks(page);
+    const firstRequestStarted = Promise.withResolvers();
+    const firstRequestMayFinish = Promise.withResolvers();
+    await page.route(/\/api\/v1\/learning-records\?student_class_id=(101|102)&end_date=\d{4}-\d\d-\d\d&per_page=100$/, async (route) => {
+      const courseId = new URL(route.request().url()).searchParams.get('student_class_id');
+      if (courseId === '101') {
+        firstRequestStarted.resolve();
+        await firstRequestMayFinish.promise;
+      }
+      const teacher_name = courseId === '101' ? '合成第一堂教師' : '合成第二堂教師';
+      return route.fulfill({ json: { data: [{ ...evaluationRecord, teacher_name }] } });
+    });
+
+    try {
+      await page.goto('/pilot-mount.html?page=calendar&role=teacher');
+      await page.locator('.course-block').filter({ hasText: '王小明' }).first().tap();
+      await firstRequestStarted.promise;
+      const sheet = page.locator('.session-edit-modal');
+      await sheet.getByRole('button', { name: '關閉單堂檢視', exact: true }).tap();
+      await expect(sheet).toHaveCount(0);
+      await page.locator('.course-block').filter({ hasText: '測試長姓名學生' }).first().tap();
+      const currentRecord = sheet.getByRole('row', { name: /合成第二堂教師/ });
+      await expect(currentRecord).toBeVisible();
+
+      const lateResponse = page.waitForResponse(response => response.url().includes('/learning-records?student_class_id=101'));
+      firstRequestMayFinish.resolve();
+      await (await lateResponse).finished();
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      await expect(currentRecord).toBeVisible();
+      await expect(sheet.getByRole('row', { name: /合成第一堂教師/ })).toHaveCount(0);
+    } finally {
+      firstRequestMayFinish.resolve();
+    }
+  });
+});
+
 test.describe('Teacher "我的課表" Desktop & Mobile UX Verification', () => {
   const viewports = [
     { name: 'desktop', width: 1280, height: 800 },
@@ -59,10 +167,7 @@ test.describe('Teacher "我的課表" Desktop & Mobile UX Verification', () => {
 
       await page.goto('/pilot-mount.html?page=calendar&role=teacher');
       await expect(page.locator('html')).toHaveAttribute('data-pilot-ready', '1');
-      await page.waitForSelector('.at-page-header__title');
-
-      // 1. Verify title identifies as teacher schedule
-      await expect(page.locator('.at-page-header__title')).toContainText('我的課表');
+      await expect(page.getByRole('heading', { name: '我的課表', exact: true })).toBeVisible();
 
       // 2. Verify weekday headers exist and "Today" indicator
       const gridWrapper = page.locator('.week-overview-grid-wrapper');
@@ -97,7 +202,7 @@ test.describe('Teacher "我的課表" Desktop & Mobile UX Verification', () => {
       await courseBlocks.first().click();
       const modal = page.locator('.session-edit-modal');
       await expect(modal).toBeVisible();
-      await expect(modal.locator('h3')).toHaveText('單堂詳細資訊');
+      await expect(modal.getByRole('heading', { name: '單堂詳細資訊' })).toHaveText('單堂詳細資訊');
 
       // Details displayed & financial privacy guarded
       await expect(courseBlocks.first()).toContainText('王小明');
@@ -126,12 +231,37 @@ test.describe('Teacher "我的課表" Desktop & Mobile UX Verification', () => {
     });
   }
 
+  for (const width of [375, 1280]) {
+    test(`teacher calendar session sheet supports keyboard and large text @${width}`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 800 });
+      await installCalendarMocks(page);
+      await page.goto('/pilot-mount.html?page=calendar&role=teacher');
+      const card = page.locator('.course-block').first();
+      await card.focus();
+      await card.press('Enter');
+      const sheet = page.getByRole('dialog', { name: '單堂詳細資訊' });
+      await expect(sheet).toBeVisible();
+      const label = sheet.locator('.session-info-key').first();
+      const baseline = await label.evaluate(el => parseFloat(getComputedStyle(el).fontSize));
+      await page.evaluate(() => { document.documentElement.dataset.textSize = 'large'; });
+      expect(await label.evaluate(el => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThan(baseline);
+      await expect(sheet.getByRole('button', { name: '關閉單堂檢視' })).toBeInViewport();
+      await expect(sheet.locator('[data-slot="sheet-footer"] button.ghost')).toBeInViewport();
+      expect(await sheet.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+      const report = await new AxeBuilder({ page }).include('.session-edit-modal').analyze();
+      expect(report.violations.map(v => ({ rule: v.id, nodes: v.nodes.map(n => n.target) }))).toEqual([]);
+      await page.keyboard.press('Escape');
+      await expect(sheet).toHaveCount(0);
+      await expect(card).toBeFocused();
+    });
+  }
+
   test('verifies long student and course names display without horizontal break', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await installCalendarMocks(page);
     await page.goto('/pilot-mount.html?page=calendar&role=teacher');
     await expect(page.locator('html')).toHaveAttribute('data-pilot-ready', '1');
-    await page.waitForSelector('.at-page-header__title');
+    await expect(page.getByRole('heading', { name: '我的課表', exact: true })).toBeVisible();
 
     const longCard = page.locator('.course-block').filter({ hasText: '測試長姓名學生' });
     await expect(longCard).toBeVisible();
@@ -150,7 +280,7 @@ test.describe('Teacher "我的課表" Desktop & Mobile UX Verification', () => {
     await installCalendarMocks(page, { mode: 'empty' });
     await page.goto('/pilot-mount.html?page=calendar&role=teacher');
     await expect(page.locator('html')).toHaveAttribute('data-pilot-ready', '1');
-    await page.waitForSelector('.at-page-header__title');
+    await expect(page.getByRole('heading', { name: '我的課表', exact: true })).toBeVisible();
 
     const emptyState = page.locator('.week-overview-empty');
     await expect(emptyState).toBeVisible();

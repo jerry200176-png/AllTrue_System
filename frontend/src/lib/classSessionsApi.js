@@ -35,6 +35,7 @@
  * @property {string|null} [contractRateUnit]
  * @property {string} [subject]
  * @property {string} [subjectName]
+ * @property {boolean} [slotOnly] session-dates slot: date/time/status only, no teacher or record fields
  */
 
 import { trackedFetch as fetch } from './loadingBar.js';
@@ -74,6 +75,8 @@ export function createSessionViewModel(input) {
     studentId: input.studentId != null ? Number(input.studentId) : undefined,
     teacherId: input.teacherId != null ? Number(input.teacherId) : undefined,
     branchId: input.branchId != null ? Number(input.branchId) : undefined,
+    teachingCampusId: input.teachingCampusId != null ? Number(input.teachingCampusId) : undefined,
+    billingCampusId: input.billingCampusId != null ? Number(input.billingCampusId) : undefined,
     isContractException: input.isContractException,
     // Derived on the server (dated before the contract StartDate); display only, never a quota rule. Not isContractException.
     beforeContractStart: input.beforeContractStart === true,
@@ -133,6 +136,9 @@ export function sessionViewModelFromClassSessionsRow(raw) {
   const date = ymd(raw?.session_date || raw?.SessionDate);
   if (!id || !studentClassId || !date) return null;
 
+  const teachingCampusId = Number(raw?.teaching_campus_id || raw?.teachingCampusId || 0) || undefined;
+  const billingCampusId = Number(raw?.branch_id || raw?.CampusID || 0) || undefined;
+
   return createSessionViewModel({
     id,
     kind: 'materialized',
@@ -144,7 +150,9 @@ export function sessionViewModelFromClassSessionsRow(raw) {
     isProjected: false,
     studentId: Number(raw?.student_id || raw?.StudentID || 0) || undefined,
     teacherId: Number(raw?.teacher_id || raw?.TeacherID || 0) || undefined,
-    branchId: Number(raw?.branch_id || raw?.CampusID || 0) || undefined,
+    branchId: teachingCampusId ?? billingCampusId,
+    teachingCampusId,
+    billingCampusId,
     isContractException: !!(raw?.is_contract_exception ?? raw?.IsContractException ?? false),
     beforeContractStart: raw?.before_contract_start === true,
     substituteTeacherId: raw?.substitute_teacher_id != null ? Number(raw.substitute_teacher_id) : null,
@@ -218,7 +226,11 @@ export function sessionViewModelFromSessionDatesSlot(raw, fallbackClassId = 0) {
     // Projected slots now carry branch_id from the backend (in-app #235) --
     // without it this fell through to `s.branchId || 0` at render time and
     // showed "Branch #0" for any not-yet-materialized session.
-    branchId: raw?.branch_id != null ? Number(raw.branch_id) : undefined,
+    // #5776 Phase 5: cross-campus courses use teaching_campus_id as their display/navigation campus.
+    branchId: (Number(raw?.teaching_campus_id || raw?.teachingCampusId || 0) || undefined)
+      ?? (raw?.branch_id != null ? Number(raw.branch_id) : undefined),
+    teachingCampusId: Number(raw?.teaching_campus_id || raw?.teachingCampusId || 0) || undefined,
+    billingCampusId: raw?.branch_id != null ? Number(raw.branch_id) : undefined,
     studentId: raw?.student_id != null ? Number(raw.student_id) : undefined,
     studentName: raw?.student_name || '',
     teacherId: raw?.teacher_id != null ? Number(raw.teacher_id) : undefined,
@@ -298,7 +310,10 @@ export function mergeSessionViewModels(existing = [], incoming = []) {
       snapshots.push(vm);
       continue;
     }
+    // in-app #626: a bare session-dates slot must not wipe the full row's teacher / record fields.
+    if (vm.slotOnly && !snapshots[index].slotOnly) continue;
     const latest = { ...snapshots[index], ...vm };
+    if (!vm.slotOnly) delete latest.slotOnly;
     // Calendar caches also carry legacy aliases; keep them on the same slot.
     snapshots[index] = 'session_date' in latest || 'start_time' in latest || 'end_time' in latest
       ? sessionViewModelWithLegacyFields(latest)
@@ -410,7 +425,7 @@ export function normalizeSessionDatesPayload(json) {
     if (entry && typeof entry === 'object' && (Array.isArray(entry.materialized) || Array.isArray(entry.projected))) {
       for (const raw of entry.materialized || []) {
         const vm = sessionViewModelFromSessionDatesSlot(raw, Number(key));
-        if (vm && !vm.isProjected) rows.push(vm);
+        if (vm && !vm.isProjected) rows.push({ ...vm, slotOnly: true });
       }
       for (const raw of entry.projected || []) {
         const vm = sessionViewModelFromSessionDatesSlot(raw, Number(key));
@@ -595,6 +610,8 @@ export function sessionViewModelWithLegacyFields(vm) {
     student_class_id: vm.studentClassId,
     student_id: vm.studentId,
     branch_id: vm.branchId,
+    teaching_campus_id: vm.teachingCampusId ?? null,
+    billing_campus_id: vm.billingCampusId ?? null,
     teacher_id: vm.teacherId,
     teacher_name: vm.teacherName,
     student_name: vm.studentName,

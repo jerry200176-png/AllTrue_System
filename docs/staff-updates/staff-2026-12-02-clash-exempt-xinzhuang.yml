@@ -1,0 +1,15 @@
+updates:
+  - id: staff-2026-12-02-clash-exempt-xinzhuang
+    published_at: "2026-12-02"
+    audiences:
+      - director
+    importance: digest
+    title: 新莊與新莊中平排課不再互相擋
+    summary: 新莊與新莊中平之間，不再因為同時段在另一校有課而擋排課；其他分校不變。
+    items:
+      - category: improved
+        text: 新莊與新莊中平之間排課、改時間、代課，不再跳出「不能排在兩個分校」。
+      - category: action_required
+        text: 過渡期間兩校之間排錯也不會擋，請自行留意；之後改為兩校合併計算。
+    source_refs:
+      - "changelog:2026-12-02:clash-exempt-xinzhuang"

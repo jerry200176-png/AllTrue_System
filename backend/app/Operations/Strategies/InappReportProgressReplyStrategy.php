@@ -2,13 +2,13 @@
 
 namespace App\Operations\Strategies;
 
+use App\Operations\Inapp\InappSafetyHold;
 use App\Console\Commands\BugAutoIntakeCommand;
 use App\Models\BugReport;
 use App\Models\BugReportComment;
 use App\Operations\Inapp\InappProgressReplyTemplates as Templates;
 use App\Operations\Inapp\InappStandingPolicy;
 use App\Services\BugReportService;
-use App\Services\BugSafetyScreen;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
 use Throwable;
@@ -128,8 +128,7 @@ final class InappReportProgressReplyStrategy
         if (count($posted) >= self::MAX_PER_REPORT) $errors[] = 'progress_reply_cap_reached';
         if (in_array(Templates::text($template), $posted, true)) $errors[] = 'template_already_posted';
         // Same rule as triage: automation does not write to a report the safety screen flags; a person handles it in the app.
-        $own = BugReportComment::query()->where('bug_report_id', $bug->getKey())->where('author_user_id', $bug->getAttribute('reporter_user_id'))->pluck('body')->all();
-        if (BugSafetyScreen::screenReport($bug->title, $bug->description, $own)['flagged']) $errors[] = 'safety_review_required';
+        if (InappSafetyHold::held($bug)) $errors[] = 'safety_review_required';
 
         return $errors;
     }

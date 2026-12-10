@@ -61,7 +61,9 @@ class BugAutoIntakeCommand extends Command
                 ->whereColumn('c.bug_report_id', 'bug_reports.id')->whereIn('c.body', [self::ACK_TEXT, self::SAFETY_ACK_TEXT])
                 ->where('c.author_user_id', $actor))
             ->orderBy('id')->limit($limit)
-            ->get(['id', 'CampusID', 'severity', 'created_at', 'page_key', 'title', 'description'])
+            ->get(['id', 'CampusID', 'severity', 'created_at', 'page_key', 'title', 'description', 'reporter_user_id']);
+        $own = self::reporterComments($rows->pluck('id')->all());
+        $rows = $rows
             ->map(fn (BugReport $b) => [
                 'bug_id' => (int) $b->id,
                 'campus_id' => (int) $b->CampusID,
@@ -69,7 +71,7 @@ class BugAutoIntakeCommand extends Command
                 'created_at' => optional($b->created_at)->toIso8601String(),
                 // Family name only (config/bug_families.php); the text it was derived from never leaves production.
                 'family' => BugFamily::classify($b->page_key, $b->title . ' ' . $b->description),
-            ] + self::safetyField($b))->values()->all();
+            ] + self::safetyField($b, $own[(int) $b->id] ?? []))->values()->all();
         $latest = DB::table('bug_report_status_logs')->selectRaw('MAX(id) AS id')->groupBy('bug_report_id');
         $reopened = DB::table('bug_report_status_logs as l')->joinSub($latest, 'm', 'm.id', '=', 'l.id')
             ->join('bug_reports as b', 'b.id', '=', 'l.bug_report_id')
@@ -119,7 +121,7 @@ class BugAutoIntakeCommand extends Command
                 return ['bug_id' => $bugId, 'ack' => 'skipped', 'issue' => $issueUrl];
             }
             // Recomputed here, not trusted from the workflow: a flagged report only ever gets the neutral reply.
-            $text = self::safety($locked)['flagged'] ? self::SAFETY_ACK_TEXT : self::ACK_TEXT;
+            $text = self::safety($locked, self::reporterComments([$bugId])[$bugId] ?? [])['flagged'] ? self::SAFETY_ACK_TEXT : self::ACK_TEXT;
             $comment = BugReportService::addComment($bugId, $actor, $text, false);
             \App\Operations\Inapp\NativeInappCommentOrigin::recordAck($locked, $comment);
             return ['bug_id' => $bugId, 'status' => $status, 'ack' => 'posted', 'issue' => $issueUrl];
@@ -129,18 +131,35 @@ class BugAutoIntakeCommand extends Command
     }
 
 
-    /** @return array{flagged: bool, reasons: list<string>} */
-    private static function safety(BugReport $b): array
+    /**
+     * #4967: the report and the reporter's own comments (added before the hourly run), the same screenReport() the
+     * write-back strategies use.
+     *
+     * @param list<string> $comments
+     * @return array{flagged: bool, reasons: list<string>}
+     */
+    private static function safety(BugReport $b, array $comments): array
     {
-        return BugSafetyScreen::screen($b->title, $b->description);
+        return BugSafetyScreen::screenReport($b->title, $b->description, $comments);
     }
 
-    /** Codes only, and only when flagged, so unflagged output keeps its shape. */
-    private static function safetyField(BugReport $b): array
+    /** @return array<int, list<string>> report id => bodies of comments its reporter wrote (one query for the page) */
+    private static function reporterComments(array $bugIds): array
     {
-        $s = self::safety($b);
+        return $bugIds === [] ? [] : BugReportComment::query()->join('bug_reports as b', 'b.id', '=', 'bug_report_comments.bug_report_id')
+            ->whereIn('bug_report_comments.bug_report_id', $bugIds)
+            ->whereColumn('bug_report_comments.author_user_id', 'b.reporter_user_id')
+            ->orderBy('bug_report_comments.id')->get(['bug_report_comments.bug_report_id', 'bug_report_comments.body'])
+            ->groupBy('bug_report_id')->map(fn ($c) => $c->pluck('body')->map(fn ($b) => (string) $b)->all())->all();
+    }
 
-        return $s['flagged'] ? ['safety_reasons' => $s['reasons']] : [];
+    /**
+     * Codes only. Always present (empty when clean): #4967, the workflow holds a candidate without the field as unscreened
+     * (a backend that predates the screen), so a clean report must say so explicitly.
+     */
+    private static function safetyField(BugReport $b, array $comments): array
+    {
+        return ['safety_reasons' => self::safety($b, $comments)['reasons']];
     }
 
     /** The automation sender: the first super admin (type S). Also the ack marker's author. */

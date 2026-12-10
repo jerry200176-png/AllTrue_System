@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-02-parent-lesson-order
+    published_at: "2026-12-02"
+    audiences:
+      - director
+    importance: digest
+    title: 家長端紀錄照上課日排
+    summary: 家長端學習紀錄改照上課日期由新到舊排，批次核准或調課後順序不再亂。
+    items:
+      - category: fixed
+        text: 家長端學習紀錄照上課日期排列，不再照核准時間。
+    source_refs:
+      - "changelog:2026-12-02:parent-lesson-order"

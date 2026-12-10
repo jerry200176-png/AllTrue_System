@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-08-calendar-print-portrait
+    published_at: "2026-12-08"
+    audiences:
+      - director
+    importance: digest
+    title: 手機可完整讀取課表列印選項
+    summary: 大字級下，列印範圍與方向完整顯示。
+    items:
+      - category: fixed
+        text: 可將鍵盤焦點移到課表預覽，再用方向鍵左右捲動紙張。
+    source_refs:
+      - "changelog:2026-12-08:calendar-print-portrait"

@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\ClassSession;
 use App\Models\LearningRecord;
 use App\Models\StudentSignIn;
+use App\Services\DuplicateSessionGroups;
 use App\Services\SessionDeductionService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -12,6 +13,11 @@ use Illuminate\Support\Facades\Log;
 
 class AdminDuplicateSessionController extends Controller
 {
+    /** Read-only groups (in-app 657, DuplicateSessionGroups::needsManualReview); an operator resolves them. */
+    private const MANUAL_REVIEW_MESSAGE = '請聯絡系統管理員處理這組';
+
+    private const ALREADY_RESOLVED_MESSAGE = '這組已經有人處理過了，請重新整理';
+
     private function allowedCampusIds(Request $request): array
     {
         return $request->attributes->get('auth_role') === 'super_admin'
@@ -63,20 +69,16 @@ class AdminDuplicateSessionController extends Controller
      */
     public function p2Review(Request $request)
     {
-        $groups = $this->crossScDuplicateGroups($this->effectiveCampusIds($request));
+        // In-app 657: same group source as the director 課表正確度 card, so the card never counts a
+        // group this page hides. Ghost pairs (one side SessionCount=0; may be a real monthly contract)
+        // and groups with no lesson left to keep are listed read-only as manual_review.
+        $groups = app(DuplicateSessionGroups::class)->groups($this->effectiveCampusIds($request));
         $p2Groups = [];
 
         foreach ($groups as $g) {
             $bySc = [];
             foreach ($g['rows'] as $row) {
                 $bySc[(int) $row->StudentClassID][] = $row;
-            }
-            if (count($bySc) === 2) {
-                $counts = array_map(fn ($rows) => (int) $rows[0]->SessionCount, array_values($bySc));
-                sort($counts);
-                if ($counts[0] === 0 && $counts[1] > 0) {
-                    continue; // ghost pair → handled by p1-ghost
-                }
             }
 
             $liveLr = $this->liveLearningRecordSessionIds(
@@ -117,11 +119,12 @@ class AdminDuplicateSessionController extends Controller
             $p2Groups[] = [
                 'id' => $this->encodeGroupId($g['student_id'], $g['date'], $g['hm']),
                 'student_id' => $g['student_id'],
-                'student_name' => (string) ($g['student_name'] ?? ''),
+                'student_name' => $g['student_name'],
                 'session_date' => $g['date'],
                 'start_time' => $g['hm'],
                 'sides' => $sides,
                 'is_shared_package' => $isSharedMultiSubject,
+                'manual_review' => DuplicateSessionGroups::needsManualReview($bySc),
                 'resolved_keeper_sc_id' => null,
             ];
         }
@@ -143,6 +146,8 @@ class AdminDuplicateSessionController extends Controller
         $request->validate([
             'keep_student_class_id' => 'required|integer',
             'reason' => 'nullable|string|max:500',
+            'session_ids' => 'nullable|array',
+            'session_ids.*' => 'integer',
         ]);
 
         try {
@@ -152,21 +157,39 @@ class AdminDuplicateSessionController extends Controller
         }
 
         $keepScId = (int) $request->input('keep_student_class_id');
+        // Sessions the director saw on the page (in-app 657). Absent from older clients: then the
+        // reviewed set is this request's own first read.
+        $shownIds = $request->has('session_ids')
+            ? collect((array) $request->input('session_ids'))->map(fn ($id) => (int) $id)->unique()->sort()->values()->all()
+            : null;
         $campusIds = $this->allowedCampusIds($request);
 
-        $rows = DB::table('ClassSession as cs')
+        $loadGroupRows = fn () => DB::table('ClassSession as cs')
             ->join('StudentClass as sc', 'sc.ID', '=', 'cs.StudentClassID')
             ->join('Student as s', 's.id', '=', 'sc.StudentID')
             ->where('sc.StudentID', $studentId)
             ->where('cs.SessionDate', $date)
             ->whereRaw('SUBSTRING(cs.StartTime,1,5) = ?', [$time])
-            ->where($this->duplicateReviewEligibility())
+            ->where(DuplicateSessionGroups::eligibility())
             ->when(!empty($campusIds), fn ($q) => $q->whereIn('s.CampusID', $campusIds))
-            ->select('cs.id', 'cs.StudentClassID', 'cs.Status', 'cs.Note')
+            ->select('cs.id', 'cs.StudentClassID', 'cs.Status', 'cs.Status as session_status', 'cs.Note', 'sc.SessionCount')
+            ->orderBy('cs.id')
             ->get();
+        $rows = $loadGroupRows();
 
         if ($rows->isEmpty()) {
             return response()->json(['message' => '找不到對應的重複群組'], 404);
+        }
+        $rowsBySc = [];
+        foreach ($rows as $row) {
+            $rowsBySc[(int) $row->StudentClassID][] = $row;
+        }
+        if (count($rowsBySc) < 2) {
+            // Already resolved elsewhere: one contract left, nothing to cancel.
+            return response()->json(['message' => self::ALREADY_RESOLVED_MESSAGE], 409);
+        }
+        if (DuplicateSessionGroups::needsManualReview($rowsBySc)) {
+            return response()->json(['message' => self::MANUAL_REVIEW_MESSAGE], 422);
         }
         if (!$rows->contains(fn ($row) => (int) $row->StudentClassID === $keepScId)) {
             return response()->json(['message' => 'keep_student_class_id 不在此重複群組內'], 422);
@@ -185,11 +208,15 @@ class AdminDuplicateSessionController extends Controller
         $voidedLearningRecordCount = 0;
         $voidedSignInCount = 0;
         $affectedStudentClassIds = [];
+        $conflict = false;
         $actorId = $request->attributes->get('auth_user')?->id;
         $reason = trim((string) $request->input('reason', '')) ?: '跨合約重複課程審核';
 
         DB::transaction(function () use (
-            $rows,
+            &$rows,
+            &$conflict,
+            $shownIds,
+            $loadGroupRows,
             $keepScId,
             $actorId,
             $reason,
@@ -201,6 +228,33 @@ class AdminDuplicateSessionController extends Controller
             &$voidedSignInCount,
             &$affectedStudentClassIds
         ) {
+            // Two saves on one group must serialize: lock EVERY reviewed session (both sides) by primary key in
+            // ascending id order before deciding, then re-derive the group. The pre-transaction read may be stale
+            // (a concurrent save keeping the other side), so nothing below trusts it. Primary-key locks only:
+            // a range lock on course/date would also hold other lesson times (deadlock with attendance undo).
+            $reviewedIds = $shownIds ?? $rows->pluck('id')->map(fn ($id) => (int) $id)->sort()->values()->all();
+            // Contracts first, then sessions: the same order as SessionEntitlementTransferService and
+            // SessionDeductionService, so a concurrent transfer cannot form a lock cycle with this save.
+            $scIds = $rows->pluck('StudentClassID')->map(fn ($id) => (int) $id)->unique()->sort()->values()->all();
+            DB::table('StudentClass')->whereIn('ID', $scIds)->orderBy('ID')->lockForUpdate()->pluck('ID');
+            DB::table('ClassSession')->whereIn('id', $reviewedIds)->orderBy('id')->lockForUpdate()->pluck('id');
+            $rows = $loadGroupRows();
+            $currentIds = $rows->pluck('id')->map(fn ($id) => (int) $id)->sort()->values()->all();
+            $lockedBySc = [];
+            foreach ($rows as $row) {
+                $lockedBySc[(int) $row->StudentClassID][] = $row;
+            }
+            $keeperLive = $rows->contains(fn ($row) => (int) $row->StudentClassID === $keepScId
+                && in_array(strtolower((string) $row->Status), ['attended', 'completed'], true));
+            // Membership must equal what the director reviewed: a lesson that joined or left the group since
+            // the read is never cancelled or kept on a stale view.
+            if ($currentIds !== $reviewedIds || count($lockedBySc) < 2 || !$keeperLive
+                || DuplicateSessionGroups::needsManualReview($lockedBySc)) {
+                $conflict = true;
+
+                return; // nothing written
+            }
+
             foreach ($rows as $row) {
                 if ((int) $row->StudentClassID === $keepScId) {
                     $keptSessionIds[] = (int) $row->id;
@@ -266,6 +320,10 @@ class AdminDuplicateSessionController extends Controller
             }
         });
 
+        if ($conflict) {
+            return response()->json(['message' => self::ALREADY_RESOLVED_MESSAGE], 409);
+        }
+
         $decision = [
             'student_id' => $studentId,
             'date' => $date,
@@ -308,73 +366,7 @@ class AdminDuplicateSessionController extends Controller
         ]);
     }
 
-    // ── Helpers (mirror RepairDuplicateSessionSlots logic) ──
-
-    private function duplicateReviewEligibility(): \Closure
-    {
-        return static function ($q) {
-            $q->whereRaw("LOWER(cs.Status) IN ('attended','completed')")
-                ->orWhere(function ($cancelled) {
-                    $cancelled->whereRaw("LOWER(cs.Status) = 'cancelled'")
-                        ->where(function ($artifact) {
-                            $artifact->whereExists(function ($sub) {
-                                $sub->selectRaw('1')
-                                    ->from('StudentSingIn as duplicate_si')
-                                    ->whereColumn('duplicate_si.ClassSessionID', 'cs.id')
-                                    ->whereNull('duplicate_si.VoidedAt')
-                                    ->where('duplicate_si.SessionDeducted', true);
-                            })->orWhereExists(function ($sub) {
-                                $sub->selectRaw('1')
-                                    ->from('LearningRecord as duplicate_lr')
-                                    ->whereColumn('duplicate_lr.ClassSessionID', 'cs.id')
-                                    ->whereNull('duplicate_lr.VoidedAt');
-                            })->orWhereRaw("(
-                                SELECT COALESCE(SUM(CASE WHEN l.event_type = 'deduct' THEN 1 ELSE -1 END), 0)
-                                FROM session_deduction_ledger l
-                                WHERE l.student_class_id = cs.StudentClassID
-                                  AND l.class_session_id = cs.id
-                            ) > 0");
-                        });
-                });
-        };
-    }
-
-    private function crossScDuplicateGroups(array $campusIds = []): array
-    {
-        $rows = DB::table('ClassSession as cs')
-            ->join('StudentClass as sc', 'sc.ID', '=', 'cs.StudentClassID')
-            ->join('Student as s', 's.id', '=', 'sc.StudentID')
-            ->leftJoin('User as u', 'u.ID', '=', 'sc.TeacherID')
-            ->leftJoin('Subject as sub', 'sub.id', '=', 'sc.SubjectID')
-            ->where($this->duplicateReviewEligibility())
-            ->when(!empty($campusIds), fn ($q) => $q->whereIn('s.CampusID', $campusIds))
-            ->selectRaw('
-                cs.id, cs.StudentClassID, cs.SessionDate, SUBSTRING(cs.StartTime,1,5) as hm,
-                sc.StudentID, sc.SessionCount, sc.Stop, sc.RemainingSessions, sc.ScheduleMode, sc.StartDate, sc.PackageID, sc.SubjectID,
-                s.name as student_name, u.Name as teacher_name, sub.Subject_Name as subject_name,
-                cs.Status as session_status
-            ')
-            ->orderBy('sc.StudentID')->orderBy('cs.SessionDate')->orderBy('cs.id')
-            ->get();
-
-        $groups = [];
-        foreach ($rows as $row) {
-            $key = $row->StudentID . '|' . $row->SessionDate . '|' . $row->hm;
-            $groups[$key]['student_name'] = (string) ($row->student_name ?? '');
-            $groups[$key]['student_id'] = (int) $row->StudentID;
-            $groups[$key]['date'] = (string) $row->SessionDate;
-            $groups[$key]['hm'] = (string) $row->hm;
-            $groups[$key]['rows'][] = $row;
-        }
-
-        return array_values(array_filter($groups, function ($g) {
-            if (count($g['rows']) < 2) {
-                return false;
-            }
-            $scIds = array_unique(array_map(fn ($r) => (int) $r->StudentClassID, $g['rows']));
-            return count($scIds) > 1;
-        }));
-    }
+    // ── Helpers ──
 
     private function liveLearningRecordSessionIds(array $sessionIds): array
     {

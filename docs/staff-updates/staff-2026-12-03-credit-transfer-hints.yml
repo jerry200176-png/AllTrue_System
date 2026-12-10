@@ -1,0 +1,17 @@
+updates:
+  - id: staff-2026-12-03-credit-transfer-hints
+    published_at: "2026-12-03"
+    audiences:
+      - director
+    importance: digest
+    title: 跨科轉用會說還缺什麼
+    summary: 跨科轉用的按鈕按不動時，會寫出還缺哪一步；試聽課填錯科目可以直接改。
+    items:
+      - category: improved
+        text: 跨科轉用的按鈕變灰時，下方會寫還缺什麼：選科目、填原因，或先按試算。
+      - category: improved
+        text: 試聽課不能當轉入的科目。學生沒有另一科正式課程時，會提示先開新科目的課程。
+      - category: fixed
+        text: 試聽課已上完但科目填錯，主任可以在課程設定直接改科目。
+    source_refs:
+      - "changelog:2026-12-03:credit-transfer-hints"

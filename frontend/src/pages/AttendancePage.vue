@@ -1,188 +1,166 @@
 <template>
-  <div class="att-page at-page">
-    <AtPageHeader
+  <Tabs as="main" :model-value="isTeacher ? 'student' : activeTab" :class="['att-page', appShell ? pageShell : 'at-page', 'tw:block']" @update:model-value="switchTab">
+    <PageHeader
       title="出缺勤管理"
-      :description="isTeacher ? '查看今日堂次並完成點名，也可補登過去堂次。' : '追蹤學生到班狀態、點名核課與補登過往堂次。'"
-      icon="fact_check"
+      :context="isTeacher ? '查看今日堂次並完成點名，也可補登過去堂次。' : '追蹤學生到班狀態、點名核課與補登過往堂次。'"
       data-guide="attendance-header"
     >
       <template #actions>
-        <AtButton variant="secondary" shape="rect" icon="refresh" @click="refreshAll">重新整理</AtButton>
+        <Button ref="refreshButton" v-if="isTeacher || activeTab === 'student'" type="button" variant="outline" :class="control.page" @click="refreshAll">
+          <RefreshCw aria-hidden="true" />重新整理
+        </Button>
+        <TabsList v-if="!isTeacher" aria-label="出缺勤工作區" class="tw:h-auto">
+          <TabsTrigger value="student" class="tw:min-h-11 tw:text-tpl-body">學生點名</TabsTrigger>
+          <TabsTrigger value="teacher" class="tw:min-h-11 tw:text-tpl-body">老師打卡</TabsTrigger>
+        </TabsList>
       </template>
-    </AtPageHeader>
+    </PageHeader>
     <SuccessorLeaveBlockers :blockers="leaveBlockers" :date="leaveBlockerDate" @navigate="emit('navigate-context', $event)" />
-    <ConfirmDialogHost />
-
-    <!-- Tab Switcher（director/super_admin 才顯示） -->
-    <div v-if="!isTeacher" class="att-tabs at-tabs" role="tablist" aria-label="出缺勤工作區">
-      <button
-        id="attendance-tab-student"
-        type="button"
-        class="att-tab-btn at-tab"
-        :class="{ active: activeTab === 'student' }"
-        role="tab"
-        :aria-selected="activeTab === 'student'"
-        aria-controls="attendance-student-panel"
-        @click="switchTab('student')"
-      >學生點名</button>
-      <button
-        id="attendance-tab-teacher"
-        type="button"
-        class="att-tab-btn at-tab"
-        :class="{ active: activeTab === 'teacher' }"
-        role="tab"
-        :aria-selected="activeTab === 'teacher'"
-        aria-controls="attendance-teacher-panel"
-        @click="switchTab('teacher')"
-      >老師打卡</button>
-    </div>
+    <ConfirmDialogHost @close-auto-focus="onStatusConfirmClosed" />
 
     <!-- ═══ Teacher Attendance Tab ═══ -->
-    <div v-if="activeTab === 'teacher' && !isTeacher" id="attendance-teacher-panel" role="tabpanel" aria-labelledby="attendance-tab-teacher" tabindex="0">
-      <section class="att-workspace-intro" aria-labelledby="teacher-attendance-focus-title">
-        <div>
-          <p class="att-workspace-eyebrow">老師打卡工作區</p>
-          <h2 id="teacher-attendance-focus-title">先處理課表異常</h2>
-          <p>只列出需要主任介入的遲到或漏刷；正常到班與完整紀錄收在下方。</p>
-        </div>
-        <span v-if="teacherAnomalies.length" class="att-focus-count">{{ teacherAnomalies.length }} 筆待處理</span>
-        <span v-else class="att-focus-count is-clear">今日無待處理</span>
-      </section>
-
-      <!-- Anomaly List：只顯示 late / missed（真正需要人工介入的） -->
-      <div class="card att-checkin-card">
-        <div class="att-checkin-header">
-          <div class="att-section-title">課表異常待處理</div>
-          <span v-if="teacherAnomalies.length" class="att-badge">{{ teacherAnomalies.length }}</span>
-        </div>
-      <div v-if="teacherLoading" class="att-empty enterprise-empty enterprise-loading" role="status" aria-live="polite">載入中…</div>
-      <div v-else-if="teacherAnomalies.length === 0" class="att-empty enterprise-empty" role="status">
-          今日無課表異常 ✓
-        </div>
-        <div v-else class="ta-anomaly-list">
-          <div v-for="r in teacherAnomalies" :key="r.teacher_id" class="ta-anomaly-row">
-            <div class="ta-row-info">
-              <span class="ta-name">{{ r.teacher_name }}</span>
-              <span class="ta-time">第一堂 {{ r.first_class ?? '—' }} · 刷卡 {{ r.sign_in ?? '—' }}</span>
-              <span class="att-status-badge" :class="teacherStatusClass(r.status)">
-                {{ r.status === 'late' ? `遲到 ${r.late_minutes} 分` : teacherStatusLabel(r.status) }}
-              </span>
-            </div>
-            <button v-if="r.record" type="button" class="primary small" @click="openAdjust(r.record)">補卡</button>
+    <TabsContent v-if="!isTeacher && activeTab === 'teacher'" value="teacher" tabindex="0">
+      <SectionCard title="課表異常待處理" :count="teacherAnomalies.length || null">
+        <div class="tw:px-5 tw:pb-4">
+          <p v-if="!branchId" role="status">請先選擇分校。</p>
+          <p v-else-if="teacherLoading" role="status">載入中…</p>
+          <div v-else-if="teacherRecordsError" class="tw:grid tw:justify-items-start tw:gap-2">
+            <p role="alert">無法載入老師打卡紀錄。</p>
+            <Button type="button" variant="outline" :class="control.row" @click="fetchTeacherRecords">重新載入</Button>
           </div>
+          <p v-else-if="!teacherAnomalies.length" role="status">{{ teacherDayLabel }}無課表異常</p>
+          <ul v-else class="tw:m-0 tw:grid tw:list-none tw:gap-2 tw:p-0">
+            <li v-for="r in teacherAnomalies" :key="r.teacher_id" class="tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-2 tw:border-b tw:pb-2 tw:last:border-0">
+              <div class="tw:grid tw:min-w-0 tw:flex-1 tw:justify-items-start tw:gap-1 tw:wrap-anywhere">
+                <strong>{{ r.teacher_name }}</strong>
+                <span class="tw:text-tpl-caption tw:text-tpl-secondary">第一堂 {{ r.first_class ?? '—' }} · 刷卡 {{ r.sign_in ?? '—' }}</span>
+                <StatusBadge :tone="teacherRecordTones[r.status] || 'neutral'">{{ r.status === 'late' ? `遲到 ${r.late_minutes} 分` : teacherStatusLabel(r.status) }}</StatusBadge>
+              </div>
+              <Button v-if="r.record" type="button" variant="outline" :class="control.row" :disabled="teacherAdjustBlocked" :data-punch-adjust="'anomaly-' + r.record.id" @click="openAdjust(r.record, $event.currentTarget)">補卡</Button>
+              <Button v-else-if="r.sign_in || r.status === 'late'" type="button" variant="outline" :class="control.row" @click="showPunchHistory">查看紀錄</Button>
+            </li>
+          </ul>
         </div>
+      </SectionCard>
+      <SectionCard v-if="!teacherLoading && (teacherUnclosedError || teacherUnclosed.length)" title="需要補卡的未簽退" :count="teacherUnclosed.length || null" class="tw:mt-3">
+        <div class="tw:px-5 tw:pb-4">
+          <template v-if="teacherUnclosedError">
+            <p role="alert">無法載入未簽退紀錄。</p>
+            <Button type="button" variant="outline" :class="control.row" @click="fetchTeacherRecords">重新載入</Button>
+          </template>
+          <template v-else>
+            <p class="tw:text-tpl-caption tw:text-tpl-secondary">截止時間前未簽退的老師，請確認後補卡。</p>
+            <ul class="tw:m-0 tw:grid tw:list-none tw:gap-2 tw:p-0">
+              <li v-for="u in teacherUnclosed" :key="u.id ?? u.teacher_id" class="tw:flex tw:items-center tw:justify-between tw:gap-2">
+                <div class="tw:grid tw:min-w-0 tw:wrap-anywhere"><strong>{{ u.teacher_name }}</strong><span>簽到 {{ u.sign_in_dt?.slice(11, 16) }}</span></div>
+                <Button type="button" variant="outline" :class="control.row" :disabled="teacherAdjustBlocked" :data-punch-adjust="'unclosed-' + u.id" @click="openAdjust(u, $event.currentTarget)">補卡</Button>
+              </li>
+            </ul>
+          </template>
+        </div>
+      </SectionCard>
 
-      </div>
-
-      <div v-if="teacherUnclosed.length" class="card att-followup-card">
-        <div class="att-checkin-header">
-          <div class="att-section-title">需要補卡的未簽退</div>
-          <span class="att-badge att-badge-warn">{{ teacherUnclosed.length }}</span>
-        </div>
-        <p class="att-hint">截止時間前未簽退的老師，請確認後補卡。</p>
-        <div v-for="u in teacherUnclosed" :key="u.teacher_id" class="ta-unclosed-row">
-          {{ u.teacher_name }}
-          <span class="ta-time">簽到 {{ u.sign_in_dt?.slice(11, 16) }}</span>
-          <button type="button" class="ghost small" @click="openAdjust(u)">補卡</button>
-        </div>
-      </div>
-
-      <details class="att-secondary-summary">
-        <summary>查看今日打卡摘要 <span>到班 {{ teacherStats.total }} · 行政出勤 {{ teacherOnDuty.length }} · 缺卡 {{ teacherStats.missed }}</span></summary>
-        <div class="att-stats" aria-label="老師打卡摘要">
-          <AtMetric label="今日到班" :value="teacherStats.total" accent="var(--ds-success)" />
-          <AtMetric label="行政出勤" :value="teacherOnDuty.length" accent="var(--ds-primary)" />
-          <AtMetric label="遲到" :value="teacherStats.late" accent="var(--ds-warning)" />
-          <AtMetric label="有課未刷卡" :value="teacherStats.missed" accent="var(--ds-danger)" />
-        </div>
-        <!-- 行政出勤區：有刷卡但無排課，正常到班，不需處理 -->
-        <div v-if="!teacherLoading && teacherOnDuty.length" class="ta-onduty-section">
-          <div class="ta-onduty-title">
-            <span class="material-symbols-outlined" style="font-size:15px;vertical-align:-3px">badge</span>
-            行政出勤（{{ teacherOnDuty.length }} 人，無排課，自動記錄）
-          </div>
-          <div class="ta-onduty-list">
-            <span v-for="r in teacherOnDuty" :key="r.teacher_id" class="ta-onduty-chip">
-              {{ r.teacher_name }} {{ r.sign_in }}
-            </span>
-          </div>
+      <details :class="disclosureCard">
+        <AttendanceDisclosureSummary :title="`查看${teacherDayLabel}打卡摘要`">
+          <template v-if="branchId && !teacherRecordsError && !teacherLoading">到班 {{ teacherStats.total }} · 行政出勤 {{ teacherOnDuty.length }} · 缺卡 {{ teacherStats.missed }}</template>
+        </AttendanceDisclosureSummary>
+        <p v-if="!branchId" role="status">請先選擇分校。</p>
+        <p v-else-if="teacherLoading" role="status">載入中…</p>
+        <p v-else-if="teacherRecordsError" role="status">打卡摘要暫時無法載入。</p>
+        <StatStrip v-else class="tw:m-3.5" aria-label="老師打卡摘要">
+          <StatItem :label="teacherDayLabel + '到班'" :value="teacherStats.total" tone="success" />
+          <StatItem label="行政出勤" :value="teacherOnDuty.length" tone="neutral" />
+          <StatItem label="遲到" :value="teacherStats.late" tone="warning" />
+          <StatItem label="有課未刷卡" :value="teacherStats.missed" tone="danger" />
+        </StatStrip>
+        <div v-if="!teacherLoading && teacherOnDuty.length" class="tw:mx-4 tw:mb-4 tw:grid tw:min-w-0 tw:gap-2">
+          <p class="tw:text-tpl-caption tw:text-tpl-secondary">行政出勤（{{ teacherOnDuty.length }} 人，無排課，自動記錄）</p>
+          <ul aria-label="行政出勤名單" class="tw:m-0 tw:grid tw:list-none tw:gap-1 tw:p-0">
+            <li v-for="r in teacherOnDuty" :key="r.teacher_id" class="tw:grid tw:grid-cols-[minmax(0,1fr)_auto] tw:items-baseline tw:gap-3 tw:text-tpl-body">
+              <span class="tw:min-w-0 tw:wrap-anywhere">{{ r.teacher_name }}</span>
+              <span v-if="r.sign_in" class="tw:tabular-nums">{{ r.sign_in }}</span>
+              <span v-else class="tw:col-span-full tw:wrap-anywhere tw:text-tpl-caption tw:text-tpl-secondary">{{ r.note || '簽到時間未提供' }}</span>
+            </li>
+          </ul>
         </div>
       </details>
 
-      <details class="att-secondary-summary att-records-disclosure">
-        <summary>查看月出勤表 <span>每天上下班、工時、只刷一次</span></summary>
+      <details class="att-records-disclosure" :class="disclosureCard">
+        <AttendanceDisclosureSummary title="查看月出勤表">每天上下班、工時、只刷一次</AttendanceDisclosureSummary>
         <div class="card att-checkin-card">
           <TeacherMonthlyAttendance :campus-id="props.branchId" :can-close="isDirectorOrAdmin" />
         </div>
       </details>
 
-      <!-- Full Records Table -->
-      <details class="att-secondary-summary att-records-disclosure">
-        <summary>查看完整打卡紀錄與匯出 <span>今日 {{ teacherRecords.length }} 筆</span></summary>
-        <div class="card att-checkin-card">
-        <div class="att-checkin-header">
-          <div class="att-section-title">今日完整打卡記錄</div>
-          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-            <input
-              type="month"
-              v-model="exportMonthRef"
-              class="att-date-input"
-              style="width:140px"
-              aria-label="選擇匯出月份"
-            />
-            <button
-              class="ghost small"
-              type="button"
-              :disabled="exportMonthLoading"
-              @click="exportTeacherMonthly"
-              title="匯出老師月度出缺勤 XLSX"
-            >
-              <span v-if="!exportMonthLoading" class="material-symbols-outlined" style="font-size:18px">calendar_month</span>
-              <span v-else class="att-spinner" style="display:inline-block;width:16px;height:16px"></span>
-              月報
-            </button>
-            <input type="date" v-model="teacherDate" class="att-date-input" aria-label="查詢老師打卡日期" @change="fetchTeacherRecords" />
-            <button type="button" class="ghost small" @click="exportTeacherCsv" title="匯出 CSV">
-              <span class="material-symbols-outlined" style="font-size:18px">download</span>
-            </button>
+      <details ref="punchHistory" class="att-records-disclosure" :class="disclosureCard" data-guide="teacher-punch-history">
+        <AttendanceDisclosureSummary title="查看完整打卡紀錄與匯出">
+          {{ teacherDate }}<template v-if="branchId && !teacherLoading && !teacherRecordsError"> · {{ teacherRecordTotal }} 筆</template>
+        </AttendanceDisclosureSummary>
+        <SectionCard title="老師打卡紀錄">
+          <div class="tw:grid tw:min-w-0 tw:gap-4 tw:px-4 tw:pb-4 tw:lg:flex tw:lg:flex-wrap tw:md:px-5">
+            <div class="tw:grid tw:min-w-0 tw:grid-cols-[minmax(0,1fr)_auto] tw:items-end tw:gap-2">
+              <label class="tw:grid tw:min-w-0 tw:gap-1 tw:text-tpl-caption tw:font-semibold">查詢日期
+                <input type="date" v-model="teacherDate" aria-label="查詢老師打卡日期" class="tw:w-full tw:min-w-0 tw:text-tpl-body" @change="fetchTeacherRecords" />
+              </label>
+              <Button type="button" variant="outline" :class="[control.row, 'tw:hover:bg-muted tw:hover:text-foreground']" title="匯出 CSV" :disabled="!branchId" @click="exportTeacherCsv">匯出 CSV</Button>
+            </div>
+            <div class="tw:grid tw:min-w-0 tw:grid-cols-[minmax(0,1fr)_auto] tw:items-end tw:gap-2">
+              <label class="tw:grid tw:min-w-0 tw:gap-1 tw:text-tpl-caption tw:font-semibold">匯出月份
+                <input type="month" v-model="exportMonthRef" aria-label="選擇匯出月份" class="tw:w-full tw:min-w-0 tw:text-tpl-body" />
+              </label>
+              <Button type="button" variant="outline" :class="[control.row, 'tw:hover:bg-muted tw:hover:text-foreground']" :disabled="!branchId || exportMonthLoading" @click="exportTeacherMonthly" title="匯出老師月度出缺勤 XLSX">
+                {{ exportMonthLoading ? '匯出中…' : '匯出月報' }}
+              </Button>
+            </div>
           </div>
-        </div>
-        <div v-if="teacherLoading" class="att-empty enterprise-empty enterprise-loading" role="status" aria-live="polite">載入中…</div>
-        <div v-else-if="teacherRecords.length === 0" class="att-empty enterprise-empty" role="status">今日無老師打卡紀錄</div>
-        <div v-else class="att-table-scroll">
-          <table>
-            <thead>
+          <p v-if="!branchId" role="status">請先選擇分校。</p>
+          <p v-else-if="teacherLoading" class="att-empty enterprise-empty enterprise-loading" role="status" aria-live="polite">載入中…</p>
+          <p v-else-if="teacherRecordsError" role="status">所選日期的打卡紀錄暫時無法載入。</p>
+          <p v-else-if="teacherRecords.length === 0" class="att-empty enterprise-empty" role="status">所選日期無老師打卡紀錄</p>
+          <table v-else ref="teacherHistoryTable" :class="[dataTable.table, dataTable.stackTable, 'tw:w-full tw:border-collapse tw:wrap-anywhere']" aria-label="老師打卡紀錄">
+            <thead :class="dataTable.stackHead">
               <tr>
-                <th>老師</th>
-                <th>簽到</th>
-                <th>簽退</th>
-                <th>狀態</th>
-                <th>修正原因</th>
-                <th>操作</th>
+                <th scope="col" :class="dataTable.head">老師</th>
+                <th scope="col" :class="dataTable.head">簽到</th>
+                <th scope="col" :class="dataTable.head">簽退</th>
+                <th scope="col" :class="dataTable.head">狀態</th>
+                <th scope="col" :class="dataTable.head">修正原因</th>
+                <th scope="col" :class="dataTable.numHead">操作</th>
               </tr>
             </thead>
-            <tbody>
-              <tr v-for="r in teacherRecords" :key="r.id">
-                <td>{{ r.teacher_name }}</td>
-                <td>{{ r.sign_in_dt?.slice(11, 16) ?? '—' }}</td>
-                <td :class="{ 'ta-cell-warn': !r.sign_out_dt }">
-                  {{ r.sign_out_dt ? r.sign_out_dt.slice(11, 16) : '未簽退' }}
+            <tbody :class="dataTable.stackBody">
+              <tr v-for="r in teacherRecords" :key="r.id" tabindex="-1" :class="dataTable.stackRow">
+                <td :class="[dataTable.cell, dataTable.stackCell, dataTable.stackWide, 'tw:font-semibold tw:lg:min-w-28']">{{ r.teacher_name }}</td>
+                <td :class="[dataTable.cell, dataTable.stackCell]"><span :class="dataTable.stackLabel">簽到</span><span :class="dataTable.fact">{{ r.sign_in_dt?.slice(11, 16) ?? '—' }}</span></td>
+                <td :class="[dataTable.cell, dataTable.stackCell]"><span :class="dataTable.stackLabel">簽退</span>
+                  <span v-if="r.sign_out_dt" :class="dataTable.fact">{{ r.sign_out_dt.slice(11, 16) }}</span>
+                  <StatusBadge v-else tone="warning">未簽退</StatusBadge>
                 </td>
-                <td>
-                  <span class="att-status-badge" :class="teacherStatusClass(r.status)">
-                    {{ teacherStatusLabel(r.status) }}
-                  </span>
-                  <span v-if="r.latest_adjustment && r.status !== 'adjusted'" class="att-status-badge ts-badge-muted">已補卡</span>
+                <td :class="[dataTable.cell, dataTable.stackCell]"><span :class="dataTable.stackLabel">狀態</span>
+                  <div class="tw:flex tw:flex-wrap tw:gap-1">
+                    <StatusBadge :tone="teacherRecordTones[r.status] || 'neutral'">{{ teacherStatusLabel(r.status) }}</StatusBadge>
+                    <StatusBadge v-if="r.latest_adjustment && r.status !== 'adjusted'">已補卡</StatusBadge>
+                  </div>
                 </td>
-                <td class="ta-cell-muted">{{ r.latest_adjustment?.adjust_reason ?? '' }}</td>
-                <td>
-                  <button type="button" class="ghost small" @click="openAdjust(r)">補卡</button>
+                <td :class="[dataTable.cell, dataTable.stackCell]"><span :class="dataTable.stackLabel">修正原因</span>{{ r.latest_adjustment?.adjust_reason || '—' }}</td>
+                <td :class="[dataTable.cell, dataTable.stackCell, dataTable.stackWide, 'tw:text-right']">
+                  <Button type="button" variant="outline" :class="control.row" :disabled="teacherAdjustBlocked" :data-punch-adjust="'history-' + r.id" @click="openAdjust(r, $event.currentTarget)">補卡</Button>
                 </td>
               </tr>
             </tbody>
           </table>
-        </div>
-        </div>
+          <div v-if="teacherNextPage" class="tw:grid tw:justify-items-start tw:gap-2 tw:p-4">
+            <p role="status" class="tw:text-tpl-caption tw:text-tpl-secondary">已顯示 {{ teacherRecords.length }} / {{ teacherRecordTotal }} 筆</p>
+            <p v-if="teacherMoreError" role="alert">無法載入後續打卡紀錄。</p>
+            <Button type="button" variant="outline" :class="control.row" :aria-disabled="teacherMoreLoading" @click="loadMoreTeacherRecords">
+              {{ teacherMoreLoading ? '載入中…' : (teacherMoreError ? '重新載入更多紀錄' : '載入更多打卡紀錄') }}
+            </Button>
+          </div>
+          <div v-else-if="branchId && !teacherLoading && !teacherRecordsError && teacherHistoryChanged" class="tw:grid tw:justify-items-start tw:gap-2 tw:p-4">
+            <p role="status">打卡紀錄已變更，請重新載入完整清單。</p>
+            <Button type="button" variant="outline" :class="control.row" @click="fetchTeacherRecords">重新載入打卡紀錄</Button>
+          </div>
+        </SectionCard>
       </details>
 
       <!-- Adjust Modal -->
@@ -192,93 +170,93 @@
         @close="adjustModal.visible = false"
         @submitted="onAdjustSubmitted"
       />
-    </div>
+    </TabsContent>
 
     <!-- ═══ Student Attendance Tab（原有內容） ═══ -->
-    <div
+    <component
+      :is="isTeacher ? 'section' : TabsContent"
       v-if="activeTab === 'student' || isTeacher"
-      id="attendance-student-panel"
-      role="tabpanel"
-      :aria-labelledby="isTeacher ? 'attendance-student-panel-title' : 'attendance-tab-student'"
+      v-bind="isTeacher ? { role: 'region', 'aria-labelledby': 'attendance-student-panel-title' } : { value: 'student' }"
       tabindex="0"
     >
 
     <h2 id="attendance-student-panel-title" class="sr-only">學生點名</h2>
 
     <!-- Teacher first-run summary: one decision, one next action. -->
-    <section v-if="isTeacher" class="att-teacher-snapshot card" aria-labelledby="att-teacher-snapshot-title">
-      <div>
-        <p class="att-snapshot-eyebrow">今天</p>
-        <h3 id="att-teacher-snapshot-title">先完成今日點名</h3>
-        <p v-if="pendingLoading" class="att-snapshot-copy">正在整理今天的課表…</p>
-        <p v-else-if="pendingSessions.length" class="att-snapshot-copy">
-          還有 <strong>{{ pendingSessions.length }}</strong> 堂待處理；選擇每堂狀態後再確認送出。
-        </p>
-        <p v-else class="att-snapshot-copy">今日點名已完成，沒有需要處理的堂次。</p>
+    <SectionCard v-if="isTeacher" title="先完成今日點名">
+      <div class="tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-3 tw:px-5 tw:pb-4">
+        <p v-if="pendingLoading" role="status">正在整理今天的課表…</p>
+        <template v-else-if="pendingLoadError">
+          <p role="alert">{{ pendingLoadError }}</p>
+          <Button type="button" variant="outline" :class="control.row" @click="fetchPendingSessions">重新載入待點名堂次</Button>
+        </template>
+        <template v-if="!pendingLoading && pendingSessions.length">
+          <p>還有 <strong>{{ pendingSessions.length }}</strong> 堂待處理。</p>
+          <Button type="button" :class="control.row" @click="focusPendingList">開始點名</Button>
+        </template>
+        <template v-else-if="!pendingLoading && !pendingLoadError">
+          <p>今日沒有待點名堂次。</p>
+          <Button type="button" :class="control.row" data-test="btn-snapshot-learning" @click="goToLearningRecords">下一步：填寫課堂評量</Button>
+        </template>
       </div>
-      <button v-if="pendingSessions.length" type="button" class="primary" @click="focusPendingList">開始點名</button>
-      <button v-else type="button" class="primary" data-test="btn-snapshot-learning" @click="goToLearningRecords">
-        <span class="material-symbols-outlined" style="font-size:16px;vertical-align:-2px">arrow_forward</span>
-        下一步：填寫課堂評量
-      </button>
-    </section>
+    </SectionCard>
 
     <!-- Stats Summary -->
-    <details v-else class="att-secondary-summary">
-      <summary>查看今日點名摘要 <span>已點名 {{ markedSessionsCount }} · 待處理 {{ pendingSessions.length }}</span></summary>
-      <div class="att-stats" aria-label="今日出缺勤摘要">
-        <AtMetric label="已點名" :value="markedSessionsCount" :delta="`今日課表 ${todaySessionTotal} 堂`" delta-tone="neutral" accent="var(--ds-primary)" />
-        <AtMetric label="到班" :value="stats.present" accent="var(--ds-success)" />
-        <AtMetric label="遲到" :value="stats.late" accent="var(--ds-warning)" />
-        <AtMetric label="缺席／請假" :value="stats.absent + stats.excused" accent="var(--ds-danger)" />
-      </div>
+    <details v-else :class="disclosureCard">
+      <AttendanceDisclosureSummary title="查看今日點名摘要">已點名 {{ markedSessionsCount }} · 待處理 {{ pendingSessions.length }}</AttendanceDisclosureSummary>
+      <StatStrip class="tw:m-3.5" aria-label="今日出缺勤摘要">
+        <StatItem label="已點名" :value="markedSessionsCount" :sub="`今日課表 ${todaySessionTotal} 堂`" tone="neutral" />
+        <StatItem label="到班" :value="stats.present" tone="success" />
+        <StatItem label="遲到" :value="stats.late" tone="warning" />
+        <StatItem label="缺席／請假" :value="stats.absent + stats.excused" tone="danger" />
+      </StatStrip>
     </details>
 
     <div v-if="fetchError" class="att-msg error" role="alert" aria-live="assertive" style="margin-bottom:12px">{{ fetchError }}</div>
 
     <!-- Unified Check-in Panel -->
-    <div class="card att-checkin-card" data-guide="attendance-pending-list">
-      <div class="att-checkin-header">
-        <div class="att-section-title">今日待點名堂次</div>
-        <span v-if="pendingSessions.length > 0" class="att-badge">{{ pendingSessions.length }}</span>
-      </div>
-      <p class="att-hint">
+    <SectionCard title="今日待點名堂次" :count="pendingSessions.length || null" data-guide="attendance-pending-list" tabindex="-1" class="tw:overflow-visible tw:has-[.searchable-select.open]:relative tw:has-[.searchable-select.open]:z-10 tw:px-4 tw:pb-5 tw:md:px-5 tw:[&>header]:px-0">
+      <p class="tw:mb-3 tw:text-tpl-caption tw:text-tpl-secondary">
         {{ isTeacher
           ? '你今天尚未點名的堂次。點名後立即核課並扣堂。'
           : '該分校今日已結束但尚未點名的堂次。點名後到班/遲到會自動扣堂。' }}
       </p>
+      <template v-if="pendingLoadError">
+        <div v-if="!isTeacher" class="tw:grid tw:justify-items-start tw:gap-2">
+          <p role="alert">{{ pendingLoadError }}</p>
+          <Button type="button" variant="outline" :class="control.row" @click="fetchPendingSessions">重新載入待點名堂次</Button>
+        </div>
+      </template>
       <div v-if="!isTeacher && !branchId" class="att-empty enterprise-empty">請先選擇分校</div>
       <div v-else-if="pendingLoading" class="att-empty enterprise-empty enterprise-loading" role="status" aria-live="polite">載入中…</div>
-      <div v-else-if="pendingSessions.length === 0" class="att-completed-next-step" role="status" data-test="attendance-next-action">
-        <div class="att-completed-msg">
-          <span class="material-symbols-outlined att-completed-icon" aria-hidden="true">check_circle</span>
+      <div v-else-if="!pendingLoadError && pendingSessions.length === 0" class="tw:my-2 tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-3 tw:rounded-2xl tw:bg-muted tw:p-4" role="status" data-test="attendance-next-action">
+        <div class="tw:flex tw:min-w-0 tw:items-start tw:gap-3">
+          <CircleCheck aria-hidden="true" class="tw:mt-0.5 tw:size-6 tw:shrink-0 tw:text-[var(--ds-success-text)]" />
           <div>
-            <strong>今日待點名堂次已全部完成</strong>
-            <p>{{ isTeacher ? '教學現場點名已記錄完畢。下一步請前往填寫課堂評量與進度。' : '本分校今日課堂均已點名。下一步可前往學習評量審核。' }}</p>
+            <strong class="tw:text-tpl-body">今日待點名堂次已全部完成</strong>
+            <p class="tw:mt-1 tw:text-tpl-caption tw:text-tpl-secondary">{{ isTeacher ? '教學現場點名已記錄完畢。下一步請前往填寫課堂評量與進度。' : '本分校今日課堂均已點名。下一步可前往學習評量審核。' }}</p>
           </div>
         </div>
-        <button type="button" class="primary small att-completed-btn" @click="goToLearningRecords">
-          <span>{{ isTeacher ? '前往填寫評量' : '前往評量審核' }}</span>
-          <span class="material-symbols-outlined" style="font-size:16px" aria-hidden="true">arrow_forward</span>
-        </button>
+        <Button type="button" :class="control.row" @click="goToLearningRecords">
+          {{ isTeacher ? '前往填寫評量' : '前往評量審核' }}<ArrowRight aria-hidden="true" />
+        </Button>
       </div>
-      <template v-else>
-        <!-- Batch action bar -->
-        <div class="att-batch-bar">
-          <AtSelectAll :selection="selection" unit="堂" />
-          <AtSubmitButton
-            v-if="selection.count > 0"
-            size="sm"
-            :action="batchMarkAllPresent"
-            pending-text="送出中…"
-            success-text="已到班"
-          >
-            全部到班（{{ selection.count }}）
-          </AtSubmitButton>
-          <span v-if="selection.count > 0" class="att-batch-hint">
-            或逐列選擇其他狀態
-          </span>
-        </div>
+      <template v-else-if="pendingSessions.length">
+        <SelectionBar class="att-batch-bar tw:mb-3 tw:rounded-xl" label="待點名堂次勾選">
+          <label class="tw:inline-flex tw:min-h-11 tw:cursor-pointer tw:items-center tw:gap-2">
+            <input type="checkbox" :checked="selection.all" :indeterminate.prop="selection.mixed" :disabled="selection.empty" @change="selection.toggleAll($event.target.checked)" />
+            全選
+          </label>
+          <span class="tw:ml-2 tw:text-tpl-caption tw:text-tpl-secondary" role="status">{{ selection.count ? `已選 ${selection.count} 堂` : '' }}</span>
+          <template #actions>
+            <Button ref="queueBatchButton" v-if="selection.count > 0" type="button" :class="control.row" v-bind="batchButtonAttrs" @click="submitSelectedSessions">
+              {{ batchButtonLabel || `全部到班（${selection.count}）` }}
+            </Button>
+            <span v-if="selection.count > 0" class="tw:text-tpl-caption tw:text-tpl-secondary">
+              或逐列選擇其他狀態
+            </span>
+          </template>
+        </SelectionBar>
 
         <!-- Desktop table (hidden on mobile) -->
         <div class="att-table-scroll att-desktop-only">
@@ -307,48 +285,47 @@
                 <td class="att-time-range">{{ s.start_time }}–{{ s.end_time }}</td>
                 <td>
                   <span class="att-person-name">{{ s.student_name || '—' }}</span>
-                  <span
+                  <StatusBadge
                     v-if="getSessionDiscrepancy(s.class_session_id)"
-                    class="att-report-badge"
-                    :class="`att-report-badge-${getSessionDiscrepancy(s.class_session_id).status}`"
-                  >
-                    <span class="material-symbols-outlined" aria-hidden="true">flag</span>
-                    {{ discrepancyBadgeLabel(getSessionDiscrepancy(s.class_session_id)) }}
-                  </span>
+                    class="tw:ms-1 tw:align-middle"
+                    :tone="discrepancyTones[getSessionDiscrepancy(s.class_session_id).status] || 'neutral'"
+                  >{{ discrepancyBadgeLabel(getSessionDiscrepancy(s.class_session_id)) }}</StatusBadge>
                 </td>
                 <td>{{ s.subject_name || '—' }}</td>
                 <td>{{ s.teacher_name || '—' }}</td>
                 <td>
-                  <div class="att-status-group">
-                    <button
+                  <div role="group" :aria-label="(s.student_name || '學生') + '點名狀態'" class="tw:flex tw:flex-wrap tw:gap-1">
+                    <Button
                       v-for="opt in statusOptions" :key="opt.value"
                       type="button"
                       :aria-pressed="isStatusChosen(s.class_session_id, opt.value)"
-                      :class="['att-status-btn', `att-st-${opt.value}`, { active: isStatusChosen(s.class_session_id, opt.value) }]"
+                      :variant="isStatusChosen(s.class_session_id, opt.value) ? 'default' : 'outline'"
+                      class="tw:h-11 tw:min-w-11 tw:px-2 tw:text-tpl-caption"
                       @click="setStatus(s.class_session_id, opt.value)"
-                    >{{ opt.short }}</button>
+                    >{{ opt.label }}</Button>
                   </div>
                 </td>
                 <td style="text-align:right">
-                  <div class="att-ops-stack">
-                    <button
-                      class="primary small"
+                  <div class="tw:flex tw:flex-row tw:flex-nowrap tw:justify-end tw:gap-1">
+                    <Button
+                      :class="control.row"
                       type="button"
                       :disabled="pendingMarkSubmitting[s.class_session_id]"
-                      @click="submitPendingMark(s)"
+                      @click="submitPendingMark(s, $event.currentTarget)"
                     >
                       {{ pendingMarkSubmitting[s.class_session_id] ? '送出中…' : '點名' }}
-                    </button>
-                    <button
-                      class="att-report-btn"
-                      :class="{ 'att-report-btn-active': !!getSessionDiscrepancy(s.class_session_id) }"
+                    </Button>
+                    <Button
+                      class="tw:size-11 tw:p-0"
+                      :disabled="pendingReportWrites.has(reportWriteKey(s.class_session_id))"
+                      :variant="getSessionDiscrepancy(s.class_session_id) ? 'secondary' : 'outline'"
                       type="button"
-                      @click="openReportModalForSession(s)"
+                      @click="openReportModalForSession(s, $event)"
                       :title="getSessionDiscrepancy(s.class_session_id) ? '已回報 — 點此查看' : '回報出入：課表與實際不符？點此回報'"
                       :aria-label="getSessionDiscrepancy(s.class_session_id) ? '已回報，查看出入回報' : '回報出入'"
                     >
-                      <span class="material-symbols-outlined" aria-hidden="true">flag</span>
-                    </button>
+                      <Flag aria-hidden="true" />
+                    </Button>
                   </div>
                 </td>
               </tr>
@@ -357,510 +334,520 @@
         </div>
 
         <!-- Mobile cards (hidden on desktop) -->
-        <div class="att-mobile-only att-cards" :style="selection.count > 0 ? { paddingBottom: '72px' } : {}">
+        <div class="att-mobile-only att-cards tw:flex-col tw:gap-3" :class="{ 'tw:pb-20': selection.count > 0 }">
           <div
             v-for="s in pendingSessions" :key="'m-' + s.class_session_id"
-            class="att-card"
-            :class="{ 'att-card-selected': selection.has(s.class_session_id) }"
+            class="att-card tw:min-w-0 tw:rounded-lg tw:border tw:p-3"
+            :class="selection.has(s.class_session_id) ? 'tw:border-primary tw:bg-primary/5' : 'tw:border-border tw:bg-card'"
           >
-            <div class="att-card-top">
+            <label class="tw:flex tw:min-h-11 tw:cursor-pointer tw:items-start tw:gap-3">
               <input
                 type="checkbox"
                 :checked="selection.has(s.class_session_id)"
                 :aria-label="'選取' + (s.student_name || '未命名學生') + ' ' + s.start_time + '–' + s.end_time + (s.subject_name ? ' ' + s.subject_name : '') + ' 的點名堂次'"
                 @change="selection.toggle(s.class_session_id)"
-                class="att-card-check"
+                class="tw:mt-1 tw:size-5 tw:shrink-0 tw:accent-primary"
               />
-              <div class="att-card-info">
-                <div class="att-card-student">
+              <span class="tw:min-w-0 tw:flex-1">
+                <span class="att-card-student tw:block tw:text-tpl-body tw:font-semibold tw:wrap-anywhere">
                   {{ s.student_name || '—' }}
-                  <span
+                  <StatusBadge
                     v-if="getSessionDiscrepancy(s.class_session_id)"
-                    class="att-report-badge att-report-badge-mobile"
-                    :class="`att-report-badge-${getSessionDiscrepancy(s.class_session_id).status}`"
-                  >
-                    <span class="material-symbols-outlined" aria-hidden="true">flag</span>
-                    {{ discrepancyBadgeLabel(getSessionDiscrepancy(s.class_session_id)) }}
-                  </span>
-                </div>
-                <div class="att-card-meta">
-                  <span class="att-card-time">{{ s.start_time }}–{{ s.end_time }}</span>
-                  <span class="att-card-subject">{{ s.subject_name || '—' }}</span>
-                  <span v-if="s.teacher_name" class="att-card-teacher">{{ s.teacher_name }}</span>
-                </div>
-              </div>
-            </div>
-            <div class="att-card-actions">
-              <div class="att-status-group att-status-group-mobile">
-                <button
+                    class="tw:ms-1 tw:align-middle"
+                    :tone="discrepancyTones[getSessionDiscrepancy(s.class_session_id).status] || 'neutral'"
+                  >{{ discrepancyBadgeLabel(getSessionDiscrepancy(s.class_session_id)) }}</StatusBadge>
+                </span>
+                <span class="tw:mt-1 tw:flex tw:flex-wrap tw:gap-x-2 tw:gap-y-1 tw:text-tpl-caption tw:text-tpl-secondary">
+                  <span class="tw:font-semibold tw:tabular-nums">{{ s.start_time }}–{{ s.end_time }}</span>
+                  <span class="tw:min-w-0 tw:wrap-anywhere">{{ s.subject_name || '—' }}</span>
+                  <span v-if="s.teacher_name" class="tw:min-w-0 tw:wrap-anywhere">{{ s.teacher_name }}</span>
+                </span>
+              </span>
+            </label>
+            <div class="tw:mt-3 tw:grid tw:gap-2">
+              <div role="group" :aria-label="(s.student_name || '學生') + '點名狀態'" class="tw:grid tw:grid-cols-4 tw:gap-2">
+                <Button
                   v-for="opt in statusOptions" :key="opt.value"
                   type="button"
                   :aria-pressed="isStatusChosen(s.class_session_id, opt.value)"
-                  :class="['att-status-btn', `att-st-${opt.value}`, { active: isStatusChosen(s.class_session_id, opt.value) }]"
+                  :variant="isStatusChosen(s.class_session_id, opt.value) ? 'default' : 'outline'"
+                  class="tw:h-11 tw:min-w-11 tw:px-2 tw:text-tpl-caption"
                   @click="setStatus(s.class_session_id, opt.value)"
-                >{{ opt.label }}</button>
+                >{{ opt.label }}</Button>
               </div>
-              <div class="att-card-cta-row">
-                <button
-                  class="att-report-btn att-report-btn-mobile"
-                  :class="{ 'att-report-btn-active': !!getSessionDiscrepancy(s.class_session_id) }"
+              <div class="tw:flex tw:flex-wrap tw:justify-end tw:gap-2">
+                <Button
+                  :class="control.row"
+                  :disabled="pendingReportWrites.has(reportWriteKey(s.class_session_id))"
+                  :variant="getSessionDiscrepancy(s.class_session_id) ? 'secondary' : 'outline'"
                   type="button"
-                  @click="openReportModalForSession(s)"
+                  @click="openReportModalForSession(s, $event)"
                 >
-                  <span class="material-symbols-outlined" aria-hidden="true">flag</span>
+                  <Flag aria-hidden="true" />
                   <span>{{ getSessionDiscrepancy(s.class_session_id) ? '已回報' : '回報出入' }}</span>
-                </button>
-                <button
-                  class="primary small att-card-submit"
+                </Button>
+                <Button
+                  :class="control.row"
                   type="button"
                   :disabled="pendingMarkSubmitting[s.class_session_id]"
-                  @click="submitPendingMark(s)"
+                  @click="submitPendingMark(s, $event.currentTarget)"
                 >
-                  {{ pendingMarkSubmitting[s.class_session_id] ? '…' : '確認' }}
-                </button>
+                  {{ pendingMarkSubmitting[s.class_session_id] ? '送出中…' : '確認' }}
+                </Button>
               </div>
             </div>
           </div>
         </div>
 
-        <!-- Sticky batch bar (mobile) -->
-        <div v-if="selection.count > 0" class="att-sticky-batch att-mobile-only">
-          <span>已選 {{ selection.count }} 堂</span>
-          <AtSubmitButton size="sm" :action="batchMarkAllPresent" pending-text="送出中…" success-text="已到班">全部到班</AtSubmitButton>
-        </div>
       </template>
 
-      <div v-if="!pendingLoading && sessionStatusRows.length" class="att-status-summary">
-        <div class="att-status-summary-title">今日已標記狀態堂次</div>
-        <p class="att-status-summary-hint">
-          這些堂次已有課表狀態，但沒有出現在待點名清單中，可用來和課表／評量核對。
-        </p>
-        <div class="att-status-summary-list">
-          <div v-for="s in sessionStatusRows" :key="'status-' + s.class_session_id" class="att-status-summary-row">
-            <span class="att-time-range">{{ s.start_time }}–{{ s.end_time }}</span>
-            <span class="att-person-name">{{ s.student_name || '—' }}</span>
-            <span>{{ s.subject_name || '—' }}</span>
-            <span>{{ s.teacher_name || '—' }}</span>
-            <span :class="['att-status-readonly', statusToneClass(s.status_label)]">{{ s.status_label }}</span>
-            <span v-if="s.status_note" class="att-status-note">{{ s.status_note }}</span>
-          </div>
-        </div>
-      </div>
+      <section v-if="!pendingLoading && sessionStatusRows.length" aria-labelledby="att-marked-title" class="tw:mt-4 tw:border-t tw:border-border tw:pt-4">
+        <h3 id="att-marked-title" class="tw:text-tpl-body tw:font-semibold">今日已標記狀態堂次</h3>
+        <p class="tw:mt-1 tw:text-tpl-caption tw:text-tpl-secondary">這些堂次已有課表狀態，但沒有出現在待點名清單中，可用來和課表／評量核對。</p>
+        <ul class="tw:mt-2 tw:list-none tw:divide-y tw:divide-border tw:p-0">
+          <li v-for="s in sessionStatusRows" :key="s.class_session_id" class="tw:grid tw:min-w-0 tw:grid-cols-[minmax(0,1fr)_auto] tw:items-start tw:gap-x-3 tw:gap-y-1 tw:py-3 tw:md:grid-cols-[minmax(0,1fr)_auto_auto]">
+            <span class="tw:min-w-0 tw:text-tpl-body tw:font-semibold tw:wrap-anywhere">{{ s.student_name || '—' }}</span>
+            <StatusBadge class="tw:col-start-2 tw:row-start-1 tw:justify-self-end tw:md:col-start-3" :tone="markedStatusTone[s.status_label] || 'neutral'">{{ s.status_label }}</StatusBadge>
+            <span class="tw:col-span-full tw:text-tpl-caption tw:tabular-nums tw:md:col-span-1 tw:md:col-start-2 tw:md:row-start-1">{{ s.start_time }}–{{ s.end_time }}</span>
+            <span class="tw:col-span-full tw:flex tw:min-w-0 tw:flex-wrap tw:gap-x-3 tw:text-tpl-caption tw:text-tpl-secondary">
+              <span class="tw:wrap-anywhere">{{ s.subject_name || '—' }}</span>
+              <span class="tw:wrap-anywhere"><span class="tw:sr-only">老師：</span>{{ s.teacher_name || '—' }}</span>
+            </span>
+            <p v-if="s.status_note" class="tw:col-span-full tw:min-w-0 tw:text-tpl-caption tw:text-tpl-secondary tw:wrap-anywhere">{{ s.status_note }}</p>
+          </li>
+        </ul>
+      </section>
 
       <!-- "Class missing from system" entry point (always visible per FR-004) -->
       <div class="att-missing-cta">
         <span class="material-symbols-outlined" aria-hidden="true">help</span>
         <span>有課不在列表中？</span>
         <div class="att-missing-cta-actions">
-          <button
+          <Button
             v-if="isTeacher"
-            class="att-build-btn"
+            ref="quickAttendTrigger"
             type="button"
-            :class="{ active: quickAttendOpen }"
+            :class="control.row"
+            :disabled="quickSubmitting"
+            :aria-expanded="quickAttendOpen"
+            aria-controls="att-teacher-quick-entry"
             @click="quickAttendOpen = !quickAttendOpen"
           >
-            <span class="material-symbols-outlined">add_task</span>
+            <span class="material-symbols-outlined" aria-hidden="true">add_task</span>
             補建並點名
-          </button>
-          <button class="att-missing-link" type="button" @click="openReportModalMissing">點此回報</button>
+          </Button>
+          <button class="att-missing-link" type="button" :disabled="pendingReportWrites.has(reportWriteKey(null))" @click="openReportModalMissing">點此回報</button>
         </div>
       </div>
 
       <!-- Teacher quick-attend inline form -->
-      <div v-if="isTeacher" class="att-quick-attend-wrap" :class="{ open: quickAttendOpen }">
-        <div class="att-quick-attend-form">
-          <div class="att-quick-grid">
-            <div class="form-group">
-              <label for="att-quick-course">課程 <span class="att-required">*</span></label>
-              <div v-if="teacherCoursesLoading" class="att-skeleton-bar"></div>
+      <div v-if="isTeacher" v-show="quickAttendOpen" id="att-teacher-quick-entry" class="tw:mt-3 tw:w-full tw:max-w-xl tw:min-w-0">
+        <fieldset :disabled="quickSubmitting" aria-label="補建堂次資料" class="tw:m-0 tw:grid tw:min-w-0 tw:grid-cols-2 tw:gap-3 tw:border-0 tw:p-0">
+          <div class="tw:col-span-2 tw:grid tw:min-w-0 tw:gap-1">
+            <template v-if="teacherCoursesLoading">
+              <p role="status" class="tw:text-tpl-caption tw:text-tpl-secondary">課程載入中…</p>
+              <Skeleton aria-hidden="true" class="tw:h-11 tw:motion-reduce:animate-none" />
+            </template>
+            <template v-else>
+              <Label for="att-quick-course" class="tw:text-tpl-body">課程 <span class="att-required">*</span></Label>
               <SearchableSelect
-                v-else
+                class="tw:min-w-0 tw:[&_input]:text-tpl-body!"
+                :disabled="quickSubmitting"
                 input-id="att-quick-course"
                 v-model="quickForm.studentClassId"
                 :options="teacherCourseOptions"
                 placeholder="搜尋課程（學生／科目）…"
               />
-              <p v-if="teacherCoursesError" class="att-field-err">{{ teacherCoursesError }}</p>
-            </div>
-            <div class="form-group">
-              <label for="att-quick-date">上課日期 <span class="att-required">*</span></label>
-              <input
-                id="att-quick-date"
-                v-model="quickForm.date"
-                type="date"
-                :min="quickMinDate"
-                :max="localTodayYmd()"
-              />
-              <p v-if="quickForm.date < quickMinDate" class="att-field-err">超出可補登範圍（14 天），請聯絡管理員</p>
-            </div>
-            <div class="form-group">
-              <label for="att-quick-start">開始時間 <span class="att-required">*</span></label>
-              <input id="att-quick-start" v-model="quickForm.startTime" type="time" step="1800" />
-            </div>
-            <div class="form-group">
-              <label for="att-quick-end">結束時間 <span class="att-required">*</span></label>
-              <input id="att-quick-end" v-model="quickForm.endTime" type="time" step="1800" />
-              <p v-if="quickTimeError" class="att-field-err">{{ quickTimeError }}</p>
-            </div>
-            <div class="form-group">
-              <label for="att-quick-status">點名狀態 <span class="att-required">*</span></label>
-              <select id="att-quick-status" v-model="quickForm.status">
-                <option v-for="opt in allStatusOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
-              </select>
+            </template>
+            <div v-if="teacherCoursesError" class="tw:grid tw:justify-items-start tw:gap-1">
+              <p role="alert" class="tw:text-tpl-body tw:text-[var(--ds-danger-text)]">{{ teacherCoursesError }}</p>
+              <Button id="att-quick-retry" type="button" variant="outline" :class="control.row" @click="retryTeacherCourses">重新載入課程</Button>
             </div>
           </div>
-          <div class="att-quick-actions">
-            <button class="ghost small" type="button" @click="quickAttendOpen = false">取消</button>
-            <button
-              class="primary small"
-              type="button"
-              :disabled="quickSubmitting"
-              @click="submitQuickAttend"
-            >
-              <span v-if="quickSubmitting" class="material-symbols-outlined att-spin">progress_activity</span>
-              {{ quickSubmitting ? '送出中…' : '補建並點名' }}
-            </button>
+          <div class="tw:col-span-2 tw:grid tw:min-w-0 tw:gap-1">
+            <Label for="att-quick-date" class="tw:text-tpl-body">上課日期 <span class="att-required">*</span></Label>
+            <Input
+              id="att-quick-date"
+              v-model="quickForm.date"
+              :class="quickDateTimeField"
+              type="date"
+              :min="quickMinDate"
+              :max="localTodayYmd()"
+            />
+            <p v-if="quickForm.date && quickForm.date < quickMinDate" role="alert" class="tw:text-tpl-body tw:text-[var(--ds-danger-text)]">超出可補登範圍（14 天），請聯絡管理員</p>
           </div>
+          <div class="tw:grid tw:min-w-0 tw:gap-1">
+            <Label for="att-quick-start" class="tw:text-tpl-body">開始時間 <span class="att-required">*</span></Label>
+            <Input id="att-quick-start" v-model="quickForm.startTime" :class="quickDateTimeField" type="time" step="1800" />
+          </div>
+          <div class="tw:grid tw:min-w-0 tw:gap-1">
+            <Label for="att-quick-end" class="tw:text-tpl-body">結束時間 <span class="att-required">*</span></Label>
+            <Input id="att-quick-end" v-model="quickForm.endTime" :class="quickDateTimeField" type="time" step="1800" />
+          </div>
+          <div class="tw:col-span-2 tw:grid tw:min-w-0 tw:gap-1">
+            <Label for="att-quick-status" class="tw:text-tpl-body">點名狀態 <span class="att-required">*</span></Label>
+            <select id="att-quick-status" v-model="quickForm.status" class="tw:h-11 tw:w-full tw:min-w-0 tw:rounded-md tw:border tw:border-input tw:bg-background tw:px-3 tw:py-1! tw:text-tpl-body! tw:text-foreground tw:disabled:opacity-50 tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50">
+              <option v-for="opt in allStatusOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
+            </select>
+          </div>
+        </fieldset>
+        <p v-if="quickTimeError" role="alert" class="tw:mt-2 tw:text-tpl-body tw:text-[var(--ds-danger-text)] tw:wrap-anywhere">{{ quickTimeError }}</p>
+        <div class="tw:mt-3 tw:flex tw:flex-wrap tw:justify-end tw:gap-2">
+          <Button type="button" variant="outline" :class="control.row" :disabled="quickSubmitting" @click="closeQuickAttend(true)">取消</Button>
+          <Button type="button" :class="control.row" :disabled="quickSubmitting" @click="submitQuickAttend">
+            {{ quickSubmitting ? '送出中…' : '補建並點名' }}
+          </Button>
         </div>
       </div>
 
-      <p v-if="pendingMarkMsg" class="att-msg" :class="pendingMarkMsgType">{{ pendingMarkMsg }}</p>
+      <p v-if="pendingMarkMsg" role="status" class="att-msg" :class="pendingMarkMsgType">{{ pendingMarkMsg }}</p>
 
-      <!-- Batch result detail -->
-      <div v-if="batchResults.length > 0" class="att-batch-results">
-        <div v-for="r in batchResults" :key="r.class_session_id" :class="['att-batch-result-item', r.success ? 'success' : 'error']">
-          <span>{{ r.student_name || `#${r.class_session_id}` }}</span>
-          <span>{{ r.success ? ['✓', r.data?.package_notice].filter(Boolean).join(' ') : ('✕ ' + (r.error || '')) }}</span>
-        </div>
-      </div>
+      <ul v-if="batchResults.length" aria-label="批次點名結果" class="tw:mt-3 tw:grid tw:list-none tw:gap-2 tw:p-0">
+        <li v-for="r in batchResults" :key="r.class_session_id" class="tw:grid tw:min-w-0 tw:grid-cols-[minmax(0,1fr)_auto] tw:items-start tw:gap-x-3 tw:gap-y-1 tw:rounded-xl tw:border tw:border-border tw:px-3 tw:py-2">
+          <span class="tw:font-semibold tw:[overflow-wrap:anywhere]">{{ r.student_name || `#${r.class_session_id}` }}</span>
+          <StatusBadge :tone="r.success ? 'success' : 'danger'">{{ r.success ? '已到班' : '點名失敗' }}</StatusBadge>
+          <span v-if="r.success ? r.data?.package_notice : r.error" class="tw:col-span-full tw:text-tpl-caption tw:text-tpl-secondary tw:[overflow-wrap:anywhere]">{{ r.success ? r.data.package_notice : r.error }}</span>
+        </li>
+      </ul>
 
       <!-- Manual Entry (collapsed) -->
-      <details v-if="!isTeacher" class="att-manual-details">
-        <summary class="att-manual-toggle">+ 手動登記</summary>
+      <details v-if="!isTeacher" data-guide="attendance-manual" class="tw:mt-4 tw:border-t tw:border-border">
+        <summary class="tw:min-h-11 tw:cursor-pointer tw:py-3 tw:text-tpl-body tw:font-semibold tw:text-foreground">+ 手動登記</summary>
+        <Tabs :model-value="dirMode" @update:model-value="switchDirMode">
+          <TabsList aria-label="點名對象" class="tw:grid tw:h-auto tw:w-full tw:max-w-full tw:grid-cols-2 tw:md:w-fit">
+            <TabsTrigger :disabled="dirSubmitting" value="system" class="tw:min-h-11 tw:whitespace-normal tw:text-tpl-body">已排課程學生</TabsTrigger>
+            <TabsTrigger :disabled="dirSubmitting" value="external" class="tw:min-h-11 tw:whitespace-normal tw:text-tpl-body">系統外人員</TabsTrigger>
+          </TabsList>
+          <TabsContent value="system" class="tw:mt-3 tw:grid tw:min-w-0 tw:items-end tw:gap-3 tw:md:grid-cols-3 tw:xl:grid-cols-4">
+            <div class="form-group tw:min-w-0">
+              <label for="att-dir-student">學生 <span class="att-required">*</span></label>
+              <SearchableSelect
+                input-id="att-dir-student"
+                :disabled="dirSubmitting"
+                v-model="dirForm.studentId"
+                :options="studentOptions"
+                placeholder="搜尋學生姓名…"
+                @update:modelValue="onDirStudentChange"
+              />
+            </div>
+            <div class="form-group tw:min-w-0">
+              <label for="att-dir-course">課程 <span class="att-required">*</span></label>
+              <p v-if="dirCoursesLoading" role="status">載入課程中…</p>
+              <div v-else-if="dirCoursesError" class="tw:grid tw:justify-items-start tw:gap-2">
+                <p role="alert">無法載入這位學生的課程。</p>
+                <Button type="button" variant="outline" :class="control.row" @click="onDirStudentChange(dirForm.studentId)">重新載入課程</Button>
+              </div>
+              <select
+                v-else
+                id="att-dir-course"
+                v-model="dirForm.studentClassId"
+                :disabled="dirSubmitting || !dirForm.studentId || dirCourses.length === 0"
+              >
+                <option value="">{{ !dirForm.studentId ? '請先選擇學生' : (dirCourses.length === 0 ? '此學生無進行中的課程' : '選擇課程') }}</option>
+                <option v-for="c in dirCourses" :key="c.value" :value="c.value">{{ c.label }}</option>
+              </select>
+            </div>
+            <div class="form-group tw:min-w-0">
+              <label for="att-dir-date">日期 <span class="att-required">*</span></label>
+              <input id="att-dir-date" :disabled="dirSubmitting" v-model="dirForm.date" type="date" />
+            </div>
+            <div class="form-group tw:min-w-0">
+              <label for="att-dir-start">開始時間 <span class="att-required">*</span></label>
+              <input id="att-dir-start" :disabled="dirSubmitting" v-model="dirForm.startTime" type="time" step="1800" />
+            </div>
+            <div class="form-group tw:min-w-0">
+              <label for="att-dir-end">結束時間 <span class="att-required">*</span></label>
+              <input id="att-dir-end" :disabled="dirSubmitting" v-model="dirForm.endTime" type="time" step="1800" />
+              <p v-if="dirTimeError" class="att-field-err">{{ dirTimeError }}</p>
+            </div>
+            <div class="form-group tw:min-w-0">
+              <label for="att-dir-status">狀態 <span class="att-required">*</span></label>
+              <select id="att-dir-status" :disabled="dirSubmitting" v-model="dirForm.status">
+                <option value="present">到班</option>
+                <option value="late">遲到</option>
+                <option value="leave">請假</option>
+                <option value="absent">缺席</option>
+              </select>
+            </div>
+            <div class="form-group tw:min-w-0">
+              <label for="att-dir-memo">備註</label>
+              <input id="att-dir-memo" :disabled="dirSubmitting" v-model="dirForm.memo" type="text" placeholder="選填…" />
+            </div>
+            <div class="tw:min-w-0">
+              <Button type="button" :class="[control.row, 'tw:w-full']" :disabled="dirSubmitting" @click="submitDirQuick">
+                <span v-if="dirSubmitting" class="material-symbols-outlined att-spin">progress_activity</span>
+                {{ dirSubmitting ? '送出中…' : '補建並點名' }}
+              </Button>
+            </div>
+          </TabsContent>
+          <TabsContent value="external" class="tw:mt-3 tw:grid tw:min-w-0 tw:items-end tw:gap-3 tw:md:grid-cols-3 tw:xl:grid-cols-4">
+            <div class="form-group tw:min-w-0">
+              <label for="att-man-student">選擇學生 <span class="att-required">*</span></label>
+              <SearchableSelect
+                input-id="att-man-student"
+                :disabled="dirSubmitting"
+                v-model="manualForm.personKey"
+                :options="personOptions"
+                placeholder="搜尋學生姓名…"
+              />
+            </div>
+            <div class="form-group tw:min-w-0">
+              <label for="att-man-date">日期</label>
+              <input :disabled="dirSubmitting" id="att-man-date" v-model="manualForm.date" type="date" />
+            </div>
+            <div class="form-group tw:min-w-0">
+              <label for="att-man-time">時間</label>
+              <input :disabled="dirSubmitting" id="att-man-time" v-model="manualForm.time" type="time" />
+            </div>
+            <div class="form-group tw:min-w-0">
+              <label for="att-man-status">狀態</label>
+              <select :disabled="dirSubmitting" id="att-man-status" v-model="manualForm.status">
+                <option value="present">到班</option>
+                <option value="late">遲到</option>
+                <option value="leave">請假</option>
+                <option value="absent">缺席</option>
+              </select>
+            </div>
+            <div class="form-group tw:min-w-0">
+              <label for="att-man-memo">備註</label>
+              <input :disabled="dirSubmitting" id="att-man-memo" v-model="manualForm.memo" type="text" placeholder="選填…" />
+            </div>
+            <div class="tw:min-w-0">
+              <Button type="button" :class="[control.row, 'tw:w-full']" @click="submitManual" :disabled="dirSubmitting">{{ dirSubmitting ? '送出中…' : '登記' }}</Button>
+            </div>
+          </TabsContent>
+        </Tabs>
 
-        <!-- Mode tabs -->
-        <AtTabs
-          :model-value="dirMode"
-          class="att-dir-mode-tabs"
-          variant="segmented"
-          label="點名對象"
-          :tabs="[{ value: 'system', label: '已排課程學生' }, { value: 'external', label: '系統外人員' }]"
-          @update:model-value="switchDirMode"
-        />
-
-        <!-- System student mode -->
-        <div v-if="dirMode === 'system'" class="att-manual-grid">
-          <div class="form-group">
-            <label for="att-dir-student">學生 <span class="att-required">*</span></label>
-            <SearchableSelect
-              input-id="att-dir-student"
-              v-model="dirForm.studentId"
-              :options="studentOptions"
-              placeholder="搜尋學生姓名…"
-              @update:modelValue="onDirStudentChange"
-            />
-          </div>
-          <div class="form-group">
-            <label for="att-dir-course">課程 <span class="att-required">*</span></label>
-            <div v-if="dirCoursesLoading" class="att-skeleton-bar"></div>
-            <select
-              v-else
-              id="att-dir-course"
-              v-model="dirForm.studentClassId"
-              :disabled="!dirForm.studentId || dirCourses.length === 0"
-            >
-              <option value="">{{ !dirForm.studentId ? '請先選擇學生' : (dirCourses.length === 0 ? '此學生無進行中的課程' : '選擇課程') }}</option>
-              <option v-for="c in dirCourses" :key="c.value" :value="c.value">{{ c.label }}</option>
-            </select>
-          </div>
-          <div class="form-group">
-            <label for="att-dir-date">日期 <span class="att-required">*</span></label>
-            <input id="att-dir-date" v-model="dirForm.date" type="date" />
-          </div>
-          <div class="form-group">
-            <label for="att-dir-start">開始時間 <span class="att-required">*</span></label>
-            <input id="att-dir-start" v-model="dirForm.startTime" type="time" step="1800" />
-          </div>
-          <div class="form-group">
-            <label for="att-dir-end">結束時間 <span class="att-required">*</span></label>
-            <input id="att-dir-end" v-model="dirForm.endTime" type="time" step="1800" />
-            <p v-if="dirTimeError" class="att-field-err">{{ dirTimeError }}</p>
-          </div>
-          <div class="form-group">
-            <label for="att-dir-status">狀態 <span class="att-required">*</span></label>
-            <select id="att-dir-status" v-model="dirForm.status">
-              <option value="present">到班</option>
-              <option value="late">遲到</option>
-              <option value="leave">請假</option>
-              <option value="absent">缺席</option>
-            </select>
-          </div>
-          <div class="form-group">
-            <label for="att-dir-memo">備注</label>
-            <input id="att-dir-memo" v-model="dirForm.memo" type="text" placeholder="選填…" />
-          </div>
-          <div class="form-group att-submit-wrap">
-            <label>&nbsp;</label>
-            <button type="button" class="primary" :disabled="dirSubmitting" @click="submitDirQuick">
-              <span v-if="dirSubmitting" class="material-symbols-outlined att-spin">progress_activity</span>
-              {{ dirSubmitting ? '送出中…' : '補建並點名' }}
-            </button>
-          </div>
-        </div>
-
-        <!-- External (original) mode -->
-        <div v-else class="att-manual-grid">
-          <div class="form-group">
-            <label for="att-man-student">選擇學生 <span class="att-required">*</span></label>
-            <SearchableSelect
-              input-id="att-man-student"
-              v-model="manualForm.personKey"
-              :options="personOptions"
-              placeholder="搜尋學生姓名…"
-            />
-          </div>
-          <div class="form-group">
-            <label for="att-man-date">日期</label>
-            <input id="att-man-date" v-model="manualForm.date" type="date" />
-          </div>
-          <div class="form-group">
-            <label for="att-man-time">時間</label>
-            <input id="att-man-time" v-model="manualForm.time" type="time" />
-          </div>
-          <div class="form-group">
-            <label for="att-man-status">狀態</label>
-            <select id="att-man-status" v-model="manualForm.status">
-              <option value="present">到班</option>
-              <option value="late">遲到</option>
-              <option value="leave">請假</option>
-              <option value="absent">缺席</option>
-            </select>
-          </div>
-          <div class="form-group">
-            <label for="att-man-memo">備註</label>
-            <input id="att-man-memo" v-model="manualForm.memo" type="text" placeholder="選填…" />
-          </div>
-          <div class="form-group att-submit-wrap">
-            <label>&nbsp;</label>
-            <button type="button" class="primary" @click="submitManual">登記</button>
-          </div>
-        </div>
-
-        <p v-if="manualMsg" class="att-msg" :class="manualMsgType">{{ manualMsg }}</p>
+        <p v-if="manualMsg" role="status" class="att-msg" :class="manualMsgType">{{ manualMsg }}</p>
       </details>
+    </SectionCard>
+
+    <!-- Sticky batch bar (mobile) -->
+    <div
+      v-if="(isTeacher || branchId) && !pendingLoading && pendingSessions.length && selection.count > 0"
+      role="group" aria-label="已選堂次操作"
+      class="att-sticky-batch att-mobile-only tw:fixed tw:inset-x-0 tw:bottom-[calc(56px+env(safe-area-inset-bottom,0px))] tw:z-50 tw:transform-gpu tw:items-center tw:justify-between tw:gap-2 tw:border-t tw:border-border tw:bg-card tw:px-5 tw:py-3 tw:text-tpl-body tw:font-semibold"
+    >
+      <span>已選 {{ selection.count }} 堂</span>
+      <Button ref="stickyBatchButton" type="button" :class="[control.row, 'tw:min-w-25']" v-bind="batchButtonAttrs" @click="submitSelectedSessions">
+        {{ batchButtonLabel || '全部到班' }}
+      </Button>
     </div>
 
     <!-- Records (today / last 7 days / selected date) -->
-    <div class="card att-records-card">
-      <div class="att-records-header">
-        <div class="att-section-title">
-          出缺勤紀錄
-          <span v-if="!isTeacher && recordsMode === 'week'" class="att-records-date-badge">最近 7 天</span>
-          <span v-else-if="recordsDate !== localTodayYmd()" class="att-records-date-badge">{{ recordsDate }}</span>
-        </div>
-        <div class="att-records-controls">
-          <!-- Admin/Director: today by default, with recent 7 days for review. -->
-          <template v-if="!isTeacher">
-            <div class="att-mode-toggle">
-              <button
-                :class="['att-mode-btn', { active: recordsMode === 'day' }]"
-                type="button"
-                @click="recordsMode = 'day'; recordsDate = localTodayYmd(); fetchRecords()"
-              >今天</button>
-              <button
-                :class="['att-mode-btn', { active: recordsMode === 'week' }]"
-                type="button"
-                @click="recordsMode = 'week'; recordsDate = localTodayYmd(); fetchRecords()"
-              >最近 7 天</button>
-            </div>
-            <input
-              v-if="recordsMode === 'day'"
-              v-model="recordsDate"
-              type="date"
-              :max="localTodayYmd()"
-              class="att-date-input"
-              aria-label="查詢出缺勤日期"
-              @change="fetchRecords"
-              title="查詢指定日期的出缺勤紀錄"
-            />
-          </template>
+    <SectionCard title="出缺勤紀錄" data-guide="attendance-records">
+      <template #actions>
+        <span v-if="!isTeacher && recordsMode === 'week'" class="tw:text-tpl-caption tw:text-tpl-secondary">最近 7 天</span>
+        <span v-else-if="recordsDate !== localTodayYmd()" class="tw:text-tpl-caption tw:text-tpl-secondary">{{ recordsDate }}</span>
+      </template>
+      <div class="tw:grid tw:gap-2 tw:px-4 tw:pb-4 tw:md:flex tw:md:flex-wrap tw:md:items-center tw:md:px-5">
+        <!-- Admin/Director: today by default, with recent 7 days for review. -->
+        <template v-if="!isTeacher">
+          <div class="tw:flex tw:flex-wrap tw:gap-2" role="group" aria-label="紀錄日期範圍">
+            <Button
+              :class="control.row"
+              :aria-pressed="recordsMode === 'day'"
+              :variant="recordsMode === 'day' ? 'default' : 'outline'"
+              type="button"
+              @click="recordsMode = 'day'; recordsDate = localTodayYmd(); fetchRecords()"
+            >今天</Button>
+            <Button
+              :class="control.row"
+              :aria-pressed="recordsMode === 'week'"
+              :variant="recordsMode === 'week' ? 'default' : 'outline'"
+              type="button"
+              @click="recordsMode = 'week'; recordsDate = localTodayYmd(); fetchRecords()"
+            >最近 7 天</Button>
+          </div>
           <input
-            v-else
+            v-if="recordsMode === 'day'"
             v-model="recordsDate"
             type="date"
             :max="localTodayYmd()"
-            class="att-date-input"
+            class="tw:min-w-0 tw:w-full tw:md:w-auto tw:text-tpl-body"
             aria-label="查詢出缺勤日期"
             @change="fetchRecords"
             title="查詢指定日期的出缺勤紀錄"
           />
-          <input v-model="searchName" type="text" placeholder="搜尋姓名…" aria-label="搜尋學生姓名" class="att-search-input" />
-          <select v-model="filterStatus" aria-label="依出缺勤狀態篩選" class="att-filter-select">
-            <option value="">全部</option>
-            <option value="present">到班</option>
-            <option value="late">遲到</option>
-            <option value="leave">請假</option>
-            <option value="absent">缺席</option>
-            <option value="self_study">自修</option>
-          </select>
-        </div>
+        </template>
+        <input
+          v-else
+          v-model="recordsDate"
+          type="date"
+          :max="localTodayYmd()"
+          class="tw:min-w-0 tw:w-full tw:md:w-auto tw:text-tpl-body"
+          aria-label="查詢出缺勤日期"
+          @change="fetchRecords"
+          title="查詢指定日期的出缺勤紀錄"
+        />
+        <input v-model="searchName" type="text" placeholder="搜尋姓名…" aria-label="搜尋學生姓名" class="tw:min-w-0 tw:w-full tw:md:w-40 tw:text-tpl-body" />
+        <select ref="recordStatusFilter" v-model="filterStatus" aria-label="依出缺勤狀態篩選" class="tw:min-w-0 tw:w-full tw:md:w-auto tw:text-tpl-body">
+          <option value="">全部</option>
+          <option value="present">到班</option>
+          <option value="late">遲到</option>
+          <option value="leave">請假</option>
+          <option value="absent">缺席</option>
+          <option value="self_study">自修</option>
+        </select>
       </div>
 
-      <div class="att-table-scroll">
-        <table>
-          <thead>
-            <tr>
-              <th>日期</th>
-              <th>時段</th>
-              <th>學生</th>
-              <th>科目</th>
-              <th>老師</th>
-              <th>分校</th>
-              <th>狀態</th>
-              <th>建立來源</th>
-              <th style="text-align:right">操作</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="record in filteredRecords" :key="record.id" class="att-record-row">
-              <td>
-                <span class="att-record-date">{{ formatRecordDate(record.SignInDT) }}</span>
-              </td>
-              <td>
-                <span class="att-time-range">{{ formatTime(record.SignInDT) }}</span>
-                <span v-if="record.SignOutDT" class="att-time-sep">–{{ formatTime(record.SignOutDT) }}</span>
-              </td>
-              <td><span class="att-person-name">{{ record.person_name }}</span></td>
-              <td>{{ record.subject_name || '—' }}</td>
-              <td>{{ record.teacher_name || record.course_teacher_name || '—' }}</td>
-              <td>{{ record.campus_name || '—' }}</td>
-              <td>
-                <span
-                  v-if="record.Memo === 'self_study'"
-                  class="status-tag att-self-study-tag"
-                  aria-label="自修記錄"
-                >自修</span>
-                <span v-else class="status-tag" :class="statusTagClass(record.Status)">
-                  {{ record.status_label }}
-                </span>
-              </td>
-              <td>
-                <span :title="record.recorded_at ? `建立時間：${record.recorded_at}` : ''">
-                  {{ record.record_source === 'manual'
-                    ? (record.recorded_by_name || '人工登記')
-                    : '系統／刷卡' }}
-                </span>
-              </td>
-              <td style="text-align:right">
+      <p v-if="undoLeaveMessage" role="status">{{ undoLeaveMessage }}</p>
+      <table :class="[dataTable.table, dataTable.stackTable, 'tw:w-full tw:border-collapse tw:wrap-anywhere']" aria-label="出缺勤紀錄">
+        <thead :class="dataTable.stackHead">
+          <tr>
+            <th scope="col" :class="dataTable.head">學生</th>
+            <th scope="col" :class="dataTable.head">日期</th>
+            <th scope="col" :class="dataTable.head">時段</th>
+            <th scope="col" :class="dataTable.head">科目</th>
+            <th scope="col" :class="dataTable.head">老師</th>
+            <th scope="col" :class="dataTable.head">分校</th>
+            <th scope="col" :class="dataTable.head">狀態</th>
+            <th scope="col" :class="dataTable.head">建立來源</th>
+            <th scope="col" :class="dataTable.numHead">操作</th>
+          </tr>
+        </thead>
+        <tbody :class="dataTable.stackBody">
+          <tr v-for="record in filteredRecords" :key="record.id" :class="[dataTable.stackRow, 'tw:hover:bg-muted/60']">
+            <td :class="[dataTable.cell, dataTable.stackCell, dataTable.stackWide, 'tw:font-semibold']">{{ record.person_name }}</td>
+            <td :class="[dataTable.cell, dataTable.stackCell]"><span :class="dataTable.stackLabel">日期</span>
+              <span class="att-record-date">{{ formatRecordDate(record.SignInDT) }}</span>
+            </td>
+            <td :class="[dataTable.cell, dataTable.stackCell]"><span :class="dataTable.stackLabel">時段</span>
+              <span class="att-time-range">{{ formatTime(record.SignInDT) }}</span>
+              <span v-if="record.SignOutDT" class="att-time-sep">–{{ formatTime(record.SignOutDT) }}</span>
+            </td>
+            <td :class="[dataTable.cell, dataTable.stackCell]"><span :class="dataTable.stackLabel">科目</span>{{ record.subject_name || '—' }}</td>
+            <td :class="[dataTable.cell, dataTable.stackCell]"><span :class="dataTable.stackLabel">老師</span>{{ record.teacher_name || record.course_teacher_name || '—' }}</td>
+            <td :class="[dataTable.cell, dataTable.stackCell]"><span :class="dataTable.stackLabel">分校</span>{{ record.campus_name || '—' }}</td>
+            <td :class="[dataTable.cell, dataTable.stackCell]"><span :class="dataTable.stackLabel">狀態</span>
+              <StatusBadge v-if="record.Memo === 'self_study'" tone="warning" aria-label="自修記錄">自修</StatusBadge>
+              <StatusBadge v-else :tone="recordStatusTones[record.Status] || 'neutral'">{{ record.status_label }}</StatusBadge>
+            </td>
+            <td :class="[dataTable.cell, dataTable.stackCell]"><span :class="dataTable.stackLabel">建立來源</span>
+              <span :title="record.recorded_at ? `建立時間：${record.recorded_at}` : ''">
+                {{ record.record_source === 'manual'
+                  ? (record.recorded_by_name || '人工登記')
+                  : '系統／刷卡' }}
+              </span>
+            </td>
+            <td :class="[dataTable.cell, dataTable.stackCell, dataTable.stackWide, 'tw:text-right']">
+              <div class="tw:flex tw:flex-wrap tw:items-center tw:justify-end tw:gap-2">
                 <!-- 自修記錄 -->
                 <template v-if="record.Memo === 'self_study'">
-                  <button
+                  <Button
                     v-if="isDirectorOrAdmin"
-                    class="ghost xs"
+                    variant="outline" :class="control.row"
                     type="button"
-                    style="color:var(--color-primary)"
-                    @click="openConvertModal(record)"
-                  >轉換為到班</button>
-                  <button
+                    @click="openConvertModal(record, $event.currentTarget)"
+                  >轉換為到班</Button>
+                  <Button
                     v-if="isDirectorOrAdmin"
-                    class="ghost xs"
+                    variant="outline" :class="control.row"
                     type="button"
-                    style="color:var(--ds-danger);margin-left:4px"
-                    :title="'刪除此記錄'"
-                    @click="openDeleteDialog(record)"
-                  ><span class="material-symbols-outlined" style="font-size:16px;vertical-align:-3px">delete</span></button>
+                    aria-label="刪除此記錄" title="刪除此記錄"
+                    @click="openDeleteDialog(record, $event.currentTarget)"
+                  ><Trash2 aria-hidden="true" /></Button>
+                </template>
+                <template v-else-if="['leave', 'excused', 'leave_requested'].includes(record.Status)">
+                  <span v-if="record.retro_leave_without_sign_in" :data-edit-status="record.id" tabindex="-1">原點名紀錄已作廢，無法直接取消補請假</span>
+                  <Button v-else-if="record.ClassSessionID && isDirectorOrAdmin" type="button" variant="outline" :class="control.row"
+                    :data-edit-status="record.id" :disabled="pendingLeaveUndos.has(record.ClassSessionID)"
+                    @click="undoRecordLeave(record, $event.currentTarget)">取消請假</Button>
+                  <span v-else :data-edit-status="record.id" tabindex="-1">{{ !record.ClassSessionID ? '缺少堂次關聯，請聯絡主任核對紀錄' : '取消請假請洽主任' }}</span>
+                  <Button v-if="!record.ClassSessionID && isDirectorOrAdmin" variant="outline" :class="control.row"
+                    type="button" aria-label="刪除此記錄" title="刪除此記錄"
+                    @click="openDeleteDialog(record, $event.currentTarget)"><Trash2 aria-hidden="true" /></Button>
+                  <span v-if="undoErrorsBySession.has(record.ClassSessionID)" role="alert" class="tw:basis-full tw:text-start tw:text-[var(--ds-danger-text)]">{{ undoErrorsBySession.get(record.ClassSessionID) }}</span>
                 </template>
                 <!-- 一般記錄，未進入編輯 -->
                 <template v-else-if="!record._editing">
-                  <button type="button" class="ghost xs" @click="record._editing = true; record._newStatus = record.Status">修改</button>
-                  <button
+                  <Button type="button" variant="outline" :class="control.row" :data-edit-status="record.id" @click="toggleRecordEditor(record, true, $event.currentTarget)">修改</Button>
+                  <Button v-if="record.can_undo_own" type="button" variant="outline" :class="control.row" :disabled="undoingOwn.has(record.id)" data-testid="undo-own-mark" @click="undoOwnMark(record)">{{ undoingOwn.has(record.id) ? '復原中…' : '按錯了，復原' }}</Button>
+                  <Button
                     v-if="isDirectorOrAdmin"
-                    class="ghost xs"
+                    variant="outline" :class="control.row"
                     type="button"
-                    style="color:var(--ds-danger);margin-left:4px"
-                    :title="'刪除此記錄'"
-                    @click="openDeleteDialog(record)"
-                  ><span class="material-symbols-outlined" style="font-size:16px;vertical-align:-3px">delete</span></button>
+                    aria-label="刪除此記錄" title="刪除此記錄"
+                    @click="openDeleteDialog(record, $event.currentTarget)"
+                  ><Trash2 aria-hidden="true" /></Button>
                 </template>
                 <!-- 編輯狀態 -->
-                <div v-else class="att-inline-edit">
-                  <select v-model="record._newStatus" class="att-status-select" :aria-label="`${record.person_name || ''} 點名狀態`.trim()">
+                <div v-else class="tw:flex tw:max-w-full tw:flex-wrap tw:items-center tw:justify-end tw:gap-2">
+                  <select v-model="record._newStatus" :disabled="record._saving" class="tw:min-h-11 tw:max-w-full tw:text-tpl-body" :aria-label="`${record.person_name || ''} 點名狀態`.trim()">
                     <option value="present">到班</option>
                     <option value="late">遲到</option>
                     <option value="leave">請假</option>
                     <option value="absent">缺席</option>
                   </select>
-                  <button type="button" class="primary xs" :disabled="record._saving" @click="saveStatusEdit(record)">
-                    {{ record._saving ? '…' : '✓' }}
-                  </button>
-                  <button type="button" class="ghost xs" @click="record._editing = false">✕</button>
+                  <Button type="button" :class="control.row" :disabled="record._saving" @click="saveStatusFromRow(record, $event.currentTarget)">
+                    {{ record._saving ? '儲存中…' : '儲存' }}
+                  </Button>
+                  <Button type="button" variant="outline" :class="control.row" :disabled="record._saving" @click="toggleRecordEditor(record, false, $event.currentTarget)">取消</Button>
+                  <span v-if="record._editError" role="alert" class="tw:basis-full tw:text-start tw:text-[var(--ds-danger-text)]">{{ record._editError }}</span>
                 </div>
-              </td>
-            </tr>
-            <tr v-if="filteredRecords.length === 0">
-              <td colspan="9" class="empty-text">
-                <span v-if="filterStatus === 'self_study'">{{ recordsMode === 'week' ? '最近 7 天暫無自修記錄' : '今日暫無自修記錄' }}</span>
-                <span v-else>{{ recordsMode === 'week' ? '最近 7 天尚無出缺勤紀錄' : '今日尚無出缺勤紀錄' }}</span>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-      <div class="att-refresh-hint">
+              </div>
+            </td>
+          </tr>
+          <tr v-if="filteredRecords.length === 0">
+            <td colspan="9" class="tw:p-6 tw:text-center tw:text-tpl-body tw:text-muted-foreground">
+              <span v-if="filterStatus === 'self_study'">{{ recordsMode === 'week' ? '最近 7 天暫無自修記錄' : '今日暫無自修記錄' }}</span>
+              <span v-else>{{ recordsMode === 'week' ? '最近 7 天尚無出缺勤紀錄' : '今日尚無出缺勤紀錄' }}</span>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+      <template #footer>
         每 30 秒自動更新 · 上次更新：{{ lastRefresh }}
-      </div>
-    </div>
+      </template>
+    </SectionCard>
 
     <!-- Makeup Attendance (事後補點名) -->
-    <div class="card att-checkin-card att-makeup-card">
-      <div class="att-checkin-header">
-        <div class="att-section-title">待補點名（已結束節次）</div>
-        <span v-if="makeupSessions.length > 0" class="att-badge att-badge-warn">{{ makeupTotal }}</span>
-      </div>
-      <p class="att-hint">
+    <SectionCard title="待補點名（已結束節次）" :count="makeupSessions.length ? makeupTotal : null" data-guide="attendance-makeup">
+      <p class="tw:mx-4 tw:mb-3 tw:text-tpl-body tw:text-tpl-secondary tw:md:mx-5">
         {{ isTeacher
           ? '你過去尚未點名的已結束堂次。選擇日期範圍查詢，補登後會依課程類型更新堂次與帳務；月結請假不補尾。'
           : '過去尚未點名的已結束堂次。可選擇日期範圍查詢，補登後會依課程類型更新堂次與帳務；月結請假不補尾。' }}
       </p>
-      <div class="att-makeup-filters">
-        <div class="form-group">
-          <label for="att-makeup-start">起始日期</label>
-          <input id="att-makeup-start" v-model="makeupStartDate" type="date" />
-        </div>
-        <div class="form-group">
-          <label for="att-makeup-end">結束日期</label>
-          <input id="att-makeup-end" v-model="makeupEndDate" type="date" />
-        </div>
-        <div class="form-group att-submit-wrap">
-          <label>&nbsp;</label>
-          <button type="button" class="primary" :disabled="makeupLoading" @click="fetchMakeupSessions">查詢</button>
-        </div>
+      <div class="tw:grid tw:gap-3 tw:px-4 tw:pb-4 tw:md:flex tw:md:flex-wrap tw:md:items-end tw:md:px-5">
+        <label for="att-makeup-start" class="tw:grid tw:min-w-0 tw:gap-1 tw:text-tpl-caption tw:font-semibold">
+          起始日期
+          <input id="att-makeup-start" v-model="makeupStartDate" type="date" class="tw:min-w-0 tw:w-full tw:text-tpl-body" />
+        </label>
+        <label for="att-makeup-end" class="tw:grid tw:min-w-0 tw:gap-1 tw:text-tpl-caption tw:font-semibold">
+          結束日期
+          <input id="att-makeup-end" v-model="makeupEndDate" type="date" class="tw:min-w-0 tw:w-full tw:text-tpl-body" />
+        </label>
+        <Button type="button" :class="control.row" :disabled="makeupLoading" @click="fetchMakeupSessions()">查詢</Button>
       </div>
-      <div v-if="!isTeacher && !branchId" class="att-empty enterprise-empty">請先選擇分校</div>
-      <div v-else-if="makeupLoading" class="att-empty enterprise-empty enterprise-loading">載入中…</div>
-      <div v-else-if="makeupSessions.length === 0" class="att-empty enterprise-empty">此期間沒有尚未點名的已結束節次；已點名的課不會出現在這裡</div>
-      <div v-else class="att-table-scroll">
-        <table>
-          <thead>
+      <p v-if="!isTeacher && !branchId" class="att-empty enterprise-empty">請先選擇分校</p>
+      <p v-else-if="makeupLoading" class="att-empty enterprise-empty enterprise-loading" role="status">載入中…</p>
+      <p v-else-if="makeupSessions.length === 0" class="att-empty enterprise-empty">此期間沒有尚未點名的已結束節次；已點名的課不會出現在這裡</p>
+      <template v-else>
+        <table :class="[dataTable.table, dataTable.stackTable, 'tw:w-full tw:border-collapse tw:wrap-anywhere']" aria-label="待補點名堂次">
+          <thead :class="dataTable.stackHead">
             <tr>
-              <th>日期</th>
-              <th>時段</th>
-              <th>學生</th>
-              <th>科目</th>
-              <th>老師</th>
-              <th>狀態</th>
-              <th style="text-align:right">操作</th>
+              <th scope="col" :class="dataTable.head">學生</th>
+              <th scope="col" :class="dataTable.head">日期</th>
+              <th scope="col" :class="dataTable.head">時段</th>
+              <th scope="col" :class="dataTable.head">科目</th>
+              <th scope="col" :class="dataTable.head">老師</th>
+              <th scope="col" :class="dataTable.head">狀態</th>
+              <th scope="col" :class="dataTable.numHead">操作</th>
             </tr>
           </thead>
-          <tbody>
-            <tr v-for="s in makeupSessions" :key="s.class_session_id">
-              <td>{{ s.session_date }}</td>
-              <td class="att-time-range">{{ s.start_time }}–{{ s.end_time }}</td>
-              <td><span class="att-person-name">{{ s.student_name || '—' }}</span></td>
-              <td>{{ s.subject_name || '—' }}</td>
-              <td>{{ s.teacher_name || '—' }}</td>
-              <td>
-                <select v-model="makeupMarkStatus[s.class_session_id]" class="att-status-select" :aria-label="`${s.student_name || ''} 補登點名狀態`.trim()">
+          <tbody :class="dataTable.stackBody">
+            <tr v-for="s in makeupSessions" :key="s.class_session_id" :class="dataTable.stackRow">
+              <td :class="[dataTable.cell, dataTable.stackCell, dataTable.stackWide, 'tw:font-semibold']">{{ s.student_name || '—' }}</td>
+              <td :class="[dataTable.cell, dataTable.stackCell]"><span :class="dataTable.stackLabel">日期</span>{{ s.session_date }}</td>
+              <td :class="[dataTable.cell, dataTable.stackCell]"><span :class="dataTable.stackLabel">時段</span>{{ s.start_time }}–{{ s.end_time }}</td>
+              <td :class="[dataTable.cell, dataTable.stackCell]"><span :class="dataTable.stackLabel">科目</span>{{ s.subject_name || '—' }}</td>
+              <td :class="[dataTable.cell, dataTable.stackCell]"><span :class="dataTable.stackLabel">老師</span>{{ s.teacher_name || '—' }}</td>
+              <td :class="[dataTable.cell, dataTable.stackCell]"><span :class="dataTable.stackLabel">狀態</span>
+                <span v-if="taughtSessionStatuses.has(s.session_status)"
+                  :id="`makeup-reason-${s.class_session_id}`"
+                  class="tw:mb-1 tw:block tw:w-0 tw:min-w-full tw:text-tpl-caption tw:text-tpl-secondary">課程已上，缺點名紀錄</span>
+                <select :aria-describedby="taughtSessionStatuses.has(s.session_status) ? `makeup-reason-${s.class_session_id}` : undefined"
+                  v-model="makeupMarkStatus[s.class_session_id]" class="tw:min-h-11 tw:max-w-full tw:text-tpl-body" :aria-label="`${s.student_name || ''} 補登點名狀態`.trim()">
                   <option value="" disabled>請選擇</option>
                   <option value="present">到班</option>
                   <option value="late">遲到</option>
@@ -868,76 +855,72 @@
                   <option value="absent">缺席</option>
                 </select>
               </td>
-              <td style="text-align:right">
-                <button
-                  class="primary small"
-                  type="button"
+              <td :class="[dataTable.cell, dataTable.stackCell, 'tw:text-right tw:max-lg:self-end']">
+                <Button
+                  type="button" :class="control.row"
                   :disabled="makeupMarkSubmitting[s.class_session_id] || !makeupMarkStatus[s.class_session_id]"
                   @click="submitMakeupMark(s)"
-                >
-                  {{ makeupMarkSubmitting[s.class_session_id] ? '送出中…' : '補登' }}
-                </button>
+                >{{ makeupMarkSubmitting[s.class_session_id] ? '送出中…' : '補登' }}</Button>
               </td>
             </tr>
           </tbody>
         </table>
-        <div v-if="makeupHasMore" class="att-load-more">
-          <button type="button" class="ghost small" :disabled="makeupLoading" @click="fetchMakeupSessions(makeupPage + 1)">載入更多</button>
+        <div v-if="makeupHasMore" class="tw:flex tw:justify-center tw:p-3">
+          <Button type="button" variant="outline" :class="control.row" :disabled="makeupLoading" @click="fetchMakeupSessions(makeupPage + 1)">載入更多</Button>
         </div>
-      </div>
-      <p v-if="makeupMsg" class="att-msg" :class="makeupMsgType">{{ makeupMsg }}</p>
-    </div>
+      </template>
+      <p v-if="makeupMsg" class="att-msg" :class="makeupMsgType" role="status">{{ makeupMsg }}</p>
+    </SectionCard>
 
-    <!-- Pending Swipes -->
-    <div v-if="!isTeacher && pendingSwipes.length > 0" class="card att-pending-card">
-      <div class="att-section-title">未識別刷卡紀錄</div>
-      <div class="att-table-scroll">
-        <table>
-          <thead>
-            <tr>
-              <th>時間</th>
-              <th>卡片 UID</th>
-              <th>原因</th>
-              <th style="text-align:right">操作</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="swipe in pendingSwipes" :key="swipe.id">
-              <td>{{ formatTime(swipe.SwipeAt) }}</td>
-              <td class="att-rfid">{{ maskRfid(swipe.RFID) }}</td>
-              <td>{{ reasonLabel(swipe.Reason) }}</td>
-              <td style="text-align:right">
-                <button type="button" class="ghost xs" @click="handleDismiss(swipe.id)">忽略</button>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
+    <SectionCard v-if="!isTeacher && pendingSwipes.length > 0" title="未識別刷卡紀錄" data-guide="attendance-pending-swipes">
+      <table :class="[dataTable.table, dataTable.stackTable, 'tw:w-full tw:border-collapse tw:wrap-anywhere']" aria-label="未識別刷卡紀錄">
+        <thead :class="dataTable.stackHead">
+          <tr>
+            <th scope="col" :class="dataTable.head">時間</th>
+            <th scope="col" :class="dataTable.head">卡片 UID</th>
+            <th scope="col" :class="dataTable.head">原因</th>
+            <th scope="col" :class="dataTable.numHead">操作</th>
+          </tr>
+        </thead>
+        <tbody :class="dataTable.stackBody">
+          <tr v-for="swipe in pendingSwipes" :key="swipe.id" :class="dataTable.stackRow">
+            <td :class="[dataTable.cell, dataTable.stackCell]"><span :class="dataTable.stackLabel">時間</span>{{ formatTime(swipe.SwipeAt) }}</td>
+            <td :class="[dataTable.cell, dataTable.stackCell]"><span :class="dataTable.stackLabel">卡片 UID</span><span class="tw:font-mono">{{ maskRfid(swipe.RFID) }}</span></td>
+            <td :class="[dataTable.cell, dataTable.stackCell]"><span :class="dataTable.stackLabel">原因</span>{{ reasonLabel(swipe.Reason) }}</td>
+            <td :class="[dataTable.cell, dataTable.stackCell, 'tw:text-right tw:max-lg:self-end']">
+              <Button type="button" variant="outline" :class="control.row" @click="openSwipeDialog(swipe, $event.currentTarget)">忽略</Button>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </SectionCard>
 
-    </div><!-- end student tab wrapper -->
-  </div>
+    </component><!-- end student tab wrapper -->
+  </Tabs>
 
-  <!-- Teleport to body so z-index beats the fixed bottom nav (z:10000) -->
-  <Teleport to="body">
-    <div v-if="confirmDialog.visible" class="att-confirm-overlay" @click.self="!confirmDialog.submitting && (confirmDialog.visible = false)">
-      <div class="att-confirm-sheet">
-        <div class="att-confirm-title">{{ confirmDialog.title }}</div>
-        <div class="att-confirm-body">{{ confirmDialog.body }}</div>
-        <div v-if="confirmDialog.error" class="att-msg error" style="margin-bottom:12px;font-size:13px">{{ confirmDialog.error }}</div>
-        <div class="att-confirm-actions">
-          <button type="button" class="ghost" :disabled="confirmDialog.submitting" @click="confirmDialog.visible = false">取消</button>
-          <button type="button" class="primary" :disabled="confirmDialog.submitting" @click="handleConfirmSubmit">
-            {{ confirmDialog.submitting ? '送出中…' : '確認送出' }}
-          </button>
-        </div>
-      </div>
-    </div>
-  </Teleport>
+  <ConfirmDialog
+    v-if="!leaveConfirmOwner"
+    :open="confirmDialog.visible" :title="confirmDialog.title" :description="confirmDialog.body"
+    :confirm-label="confirmDialog.submitting ? '送出中…' : '確認送出'" :loading="confirmDialog.submitting"
+    @update:open="onMarkConfirmOpen" @confirm="handleConfirmSubmit" @close-auto-focus="restoreMarkFocus"
+  >
+    <p v-if="confirmDialog.error" role="alert" class="tw:text-[var(--ds-danger-text)] tw:[overflow-wrap:anywhere]">{{ confirmDialog.error }}</p>
+  </ConfirmDialog>
+
+  <ConfirmDialog
+    :open="!!dismissSwipe" title="忽略這筆刷卡紀錄？"
+    :description="dismissSwipe ? formatTime(dismissSwipe.SwipeAt) + ' · ' + maskRfid(dismissSwipe.RFID) + '。忽略後，這筆紀錄會從待處理清單移除。' : ''"
+    confirm-label="忽略紀錄" destructive :loading="swipeSaving"
+    @update:open="onSwipeDialogOpen" @confirm="submitDismissSwipe" @close-auto-focus="restoreSwipeFocus"
+  >
+    <p v-if="swipeError" role="alert" class="tw:text-[var(--ds-danger-text)]">{{ swipeError }}</p>
+  </ConfirmDialog>
 
   <!-- Schedule-discrepancy report modal -->
   <ReportDiscrepancyModal
     v-if="discrepancyModal.visible"
+    :return-focus="discrepancyModal.trigger"
+    :perform-report-write="performDiscrepancyWrite"
     :mode="discrepancyModal.mode"
     :branch-id="discrepancyModal.branchId || props.branchId || 0"
     :class-session-id="discrepancyModal.sessionId"
@@ -986,124 +969,98 @@
   </Teleport>
 
   <!-- ── Delete Attendance Dialog ── -->
-  <Teleport to="body">
-    <div v-if="deleteDialog.visible" class="att-overlay" @click.self="closeDeleteDialog" role="dialog" aria-modal="true" aria-labelledby="delete-dialog-title">
-      <div class="att-dialog">
-        <h3 id="delete-dialog-title" style="margin:0 0 12px;font-size:16px;color:var(--ds-danger)">確認刪除出缺勤紀錄</h3>
-        <div class="att-dialog-summary">
-          <div><span class="att-dialog-label">學生：</span>{{ deleteDialog.record?.person_name ?? deleteDialog.record?.student_name ?? '—' }}</div>
-          <div><span class="att-dialog-label">時間：</span>{{ deleteDialog.record ? formatTime(deleteDialog.record.SignInDT) : '—' }}</div>
-          <div><span class="att-dialog-label">狀態：</span>{{ deleteDialog.record?.status_label ?? deleteDialog.record?.Memo ?? '—' }}</div>
-          <div><span class="att-dialog-label">建立來源：</span>{{ deleteDialog.record?.record_source === 'manual' ? (deleteDialog.record?.recorded_by_name || '人工登記') : '系統／刷卡' }}</div>
-        </div>
-        <div class="att-dialog-field">
-          <label for="delete-reason" style="font-size:14px;font-weight:500">
-            刪除原因 <span style="color:var(--ds-danger)">*</span>
-          </label>
-          <textarea
-            id="delete-reason"
-            v-model="deleteDialog.reason"
-            rows="3"
-            class="att-dialog-textarea"
-            placeholder="請說明刪除原因，例如：測試資料、誤刷"
-            style="margin-top:6px"
-          ></textarea>
-        </div>
-        <div class="att-dialog-actions">
-          <button type="button" class="ghost small" @click="closeDeleteDialog" :disabled="deleteDialog.loading">取消</button>
-          <button
-            class="primary small danger"
-            type="button"
-            :disabled="deleteDialog.reason.trim().length < 2 || deleteDialog.loading"
-            @click="confirmDelete"
-          >
-            {{ deleteDialog.loading ? '刪除中…' : '確認刪除' }}
-          </button>
-        </div>
+  <Dialog :open="deleteDialog.visible" @update:open="open => { if (!open) closeDeleteDialog() }">
+    <DialogContent
+      :show-close-button="false"
+      class="tw:max-h-[calc(100dvh-2rem)] tw:auto-rows-max tw:overflow-y-auto tw:wrap-anywhere"
+      @close-auto-focus="restoreDeleteFocus"
+    >
+      <DialogHeader>
+        <DialogTitle>確認刪除出缺勤紀錄</DialogTitle>
+        <DialogDescription>請核對紀錄並填寫刪除原因。</DialogDescription>
+      </DialogHeader>
+      <dl class="tw:grid tw:min-w-0 tw:grid-cols-[auto_minmax(0,1fr)] tw:gap-x-3 tw:gap-y-1 tw:text-tpl-body">
+        <dt>學生</dt><dd>{{ deleteDialog.record?.person_name ?? deleteDialog.record?.student_name ?? '—' }}</dd>
+        <dt>時間</dt><dd>{{ deleteDialog.record ? formatTime(deleteDialog.record.SignInDT) : '—' }}</dd>
+        <dt>狀態</dt><dd>{{ deleteDialog.record?.status_label ?? deleteDialog.record?.Memo ?? '—' }}</dd>
+        <dt>建立來源</dt><dd>{{ deleteDialog.record?.record_source === 'manual' ? (deleteDialog.record?.recorded_by_name || '人工登記') : '系統／刷卡' }}</dd>
+      </dl>
+      <div class="tw:grid tw:gap-2">
+        <Label for="delete-reason">刪除原因（至少兩個字）</Label>
+        <Textarea id="delete-reason" v-model="deleteDialog.reason" rows="3" required placeholder="例如：測試資料、誤刷" />
       </div>
-    </div>
-  </Teleport>
+      <DialogFooter>
+        <Button type="button" variant="outline" class="tw:min-h-11" :disabled="deleteDialog.loading" @click="closeDeleteDialog">取消</Button>
+        <Button type="button" variant="destructive" class="tw:min-h-11" :disabled="deleteDialog.reason.trim().length < 2 || deleteDialog.loading" @click="confirmDelete">
+          {{ deleteDialog.loading ? '刪除中…' : '確認刪除' }}
+        </Button>
+      </DialogFooter>
+    </DialogContent>
+  </Dialog>
 
   <!-- ── Convert Self-Study Modal ── -->
-  <Teleport to="body">
-    <div v-if="convertModal.visible" class="att-overlay" @click.self="closeConvertModal" role="dialog" aria-modal="true" aria-labelledby="convert-modal-title">
-      <div class="att-dialog" style="max-width:480px">
-        <h3 id="convert-modal-title" style="margin:0 0 12px;font-size:16px">將自修轉換為到班</h3>
-        <div class="att-dialog-summary">
-          <div><span class="att-dialog-label">學生：</span>{{ convertModal.record?.person_name ?? '—' }}</div>
-          <div><span class="att-dialog-label">時間：</span>{{ convertModal.record ? formatTime(convertModal.record.SignInDT) : '—' }}</div>
-        </div>
-        <div v-if="convertModal.coursesLoading" class="att-empty" style="padding:24px 0">載入課程中…</div>
-        <template v-else-if="convertModal.courses.length === 0">
-          <div class="att-empty" style="flex-direction:column;padding:24px 0;gap:8px">
-            <span class="material-symbols-outlined" style="font-size:48px;color:var(--ds-ink-mute)">book</span>
-            <div>此學生目前無進行中的課程合約</div>
-            <div style="font-size:13px;color:var(--ds-ink-mute)">請先在「學生課程」建立課程後再操作</div>
-          </div>
-        </template>
-        <template v-else>
-          <div style="font-size:14px;font-weight:500;margin-bottom:8px">請選擇要套用的課程：</div>
-          <div class="att-course-list">
-            <label
-              v-for="course in convertModal.courses"
-              :key="course.ID"
-              class="att-course-item"
-              :class="{ disabled: course.remaining_sessions <= 0 }"
-            >
-              <input
-                type="radio"
-                :value="course.ID"
-                v-model="convertModal.selectedId"
-                :disabled="course.remaining_sessions <= 0"
-              />
-              <div class="att-course-info">
-                <span class="att-course-name">{{ course.subject_name || '—' }}</span>
-                <span class="att-course-teacher">{{ course.teacher_name || '—' }}</span>
-                <span class="att-course-sessions" :class="{ 'sessions-empty': course.remaining_sessions <= 0 }">
-                  剩餘：{{ course.remaining_sessions }} 堂{{ course.remaining_sessions <= 0 ? '（堂數已滿）' : '' }}
-                </span>
-              </div>
-            </label>
-          </div>
-          <div style="font-size:13px;color:var(--ds-warning);margin-top:12px">
-            <span class="material-symbols-outlined" style="font-size:14px;vertical-align:-2px">warning</span>
-            轉換後將自動扣除一堂，此操作無法直接復原
-          </div>
-        </template>
-        <div class="att-dialog-actions" style="margin-top:16px">
-          <button type="button" class="ghost small" @click="closeConvertModal" :disabled="convertModal.loading">取消</button>
-          <button
-            v-if="convertModal.courses.length > 0"
-            class="primary small"
-            type="button"
-            :disabled="!convertModal.selectedId || convertModal.loading"
-            @click="confirmConvert"
-          >
-            {{ convertModal.loading ? '轉換中…' : '確認轉換' }}
-          </button>
-        </div>
-      </div>
-    </div>
-  </Teleport>
+  <Dialog :open="convertModal.visible" @update:open="open => { if (!open) closeConvertModal() }">
+    <DialogContent
+      :show-close-button="false"
+      class="tw:max-h-[calc(100dvh-2rem)] tw:auto-rows-max tw:overflow-y-auto tw:wrap-anywhere"
+      @close-auto-focus="restoreConvertFocus"
+    >
+      <DialogHeader>
+        <DialogTitle>將自修轉換為到班</DialogTitle>
+        <DialogDescription>學生：{{ convertModal.record?.person_name ?? '—' }}　時間：{{ convertModal.record ? formatTime(convertModal.record.SignInDT) : '—' }}</DialogDescription>
+      </DialogHeader>
+      <p v-if="convertModal.coursesLoading" role="status">載入課程中…</p>
+      <p v-else-if="convertModal.coursesError" role="alert">無法載入課程，請關閉後再試一次。</p>
+      <p v-else-if="!convertModal.courses.length">此學生目前無進行中的課程合約，請先在「學生課程」建立課程後再操作。</p>
+      <template v-else>
+        <fieldset class="tw:grid tw:min-w-0 tw:gap-2" :disabled="convertModal.loading">
+          <legend class="tw:mb-2 tw:font-medium">請選擇要套用的課程</legend>
+          <label v-for="course in convertModal.courses" :key="course.ID" class="tw:flex tw:min-h-11 tw:min-w-0 tw:items-center tw:gap-3 tw:rounded-md tw:border tw:p-3 tw:has-checked:border-primary">
+            <input v-model="convertModal.selectedId" type="radio" name="convert-course" :value="course.ID" :disabled="!(course.remaining_sessions > 0)" />
+            <span class="tw:grid tw:min-w-0 tw:gap-1">
+              <span class="tw:font-medium">{{ course.subject_name || '—' }}</span>
+              <span>{{ course.teacher_name || '—' }}</span>
+              <span>剩餘：{{ course.remaining_sessions ?? 0 }} 堂{{ course.remaining_sessions > 0 ? '' : '（堂數已滿）' }}</span>
+            </span>
+          </label>
+        </fieldset>
+        <p>轉換後將自動扣除一堂，此操作無法直接復原。</p>
+      </template>
+      <p v-if="convertModal.submitError" role="alert" class="tw:text-destructive">{{ convertModal.submitError }}</p>
+      <DialogFooter>
+        <Button type="button" variant="outline" class="tw:min-h-11" :disabled="convertModal.loading" @click="closeConvertModal">取消</Button>
+        <Button v-if="convertModal.courses.length" type="button" class="tw:min-h-11" :disabled="!convertModal.selectedId || convertModal.loading" @click="confirmConvert">
+          {{ convertModal.loading ? '轉換中…' : '確認轉換' }}
+        </Button>
+      </DialogFooter>
+    </DialogContent>
+  </Dialog>
 </template>
 
 <script setup>
 import { trackedFetch as fetch, quietly } from '../lib/loadingBar';
 import { ymdInTaipei, recentDaysRangeTaipei } from '@/lib/sessionDates.js';
 import { withPoolNotice } from '../lib/sharedPoolNotice.js';
-import { ref, computed, reactive, onMounted, onBeforeUnmount, watch } from 'vue';
+import { ref, computed, reactive, nextTick, onMounted, onBeforeUnmount, watch } from 'vue';
 import { supabase } from '../supabase';
 import SearchableSelect from '../components/SearchableSelect.vue';
 import ReportDiscrepancyModal from '../components/ReportDiscrepancyModal.vue';
 import TeacherAdjustModal from '../components/TeacherAdjustModal.vue';
 import TeacherMonthlyAttendance from '../components/TeacherMonthlyAttendance.vue';
-import AtButton from '../components/design-system/AtButton.vue';
-import AtSelectAll from '../components/design-system/AtSelectAll.vue';
-import AtSubmitButton from '../components/design-system/AtSubmitButton.vue';
+import { ArrowRight, CircleCheck, Flag, RefreshCw, Trash2 } from 'lucide-vue-next';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../components/ui/dialog';
+import { Label } from '../components/ui/label';
+import { Input } from '../components/ui/input';
+import { Skeleton } from '../components/ui/skeleton';
+import { Textarea } from '../components/ui/textarea';
+import { Button } from '../components/ui/button';
+import { ConfirmDialog } from '../components/app-overlay';
+import { PageHeader, SectionCard, SelectionBar, StatusBadge, StatStrip, StatItem } from '../components/ui/page';
+import AttendanceDisclosureSummary from '../components/AttendanceDisclosureSummary.vue';
+import { control, dataTable, pageShell, surface } from '../components/ui/page/tones.js';
+import { Tabs, TabsList, TabsTrigger, TabsContent } from '../components/ui/tabs';
+import { useTimeoutFn } from '@vueuse/core';
 import { useSelection } from '../composables/useSelection';
-import AtMetric from '../components/design-system/AtMetric.vue';
-import AtPageHeader from '../components/design-system/AtPageHeader.vue';
-import AtTabs from '../components/design-system/AtTabs.vue';
 import { fetchMyDiscrepancies, STATUS_LABELS as DISCREPANCY_STATUS_LABELS } from '../lib/scheduleDiscrepanciesApi';
 import { classifyAttendanceSessionRows } from '../lib/sessionConsistency';
 import { attendanceMarkConfirmHint } from '../lib/attendanceMarkConfirmHint';
@@ -1114,18 +1071,24 @@ import SuccessorLeaveBlockers from '../components/course-management/SuccessorLea
 import ConfirmDialogHost from '../components/course-management/ConfirmDialogHost.vue';
 import { askConfirm, confirmState, settleConfirm } from '../composables/useConfirmDialog';
 
+const disclosureCard = [surface.card, 'att-secondary-summary tw:group tw:mt-3 tw:min-w-0'];
+
 const props = defineProps({
   branchId: [String, Number],
   userRole: String,
   userId: [String, Number],
+  appShell: Boolean,
 });
 const emit = defineEmits(['navigate', 'navigate-learning', 'navigate-context']);
 const leaveBlockers = ref([]);
 const leaveBlockerDate = ref('');
 const leaveConfirmOwner = ref(null);
 const statusEditOwner = ref(0);
-async function confirmSuccessorLeave(message) {
-  const answer = askConfirm({ title: '請假與續約順延影響', message, confirmLabel: '確認請假與順延' });
+function confirmSuccessorLeave(message) {
+  return confirmOwnedLeave({ title: '請假與續約順延影響', message, confirmLabel: '確認請假與順延' });
+}
+async function confirmOwnedLeave(options) {
+  const answer = askConfirm(options);
   const owner = confirmState.value;
   leaveConfirmOwner.value = owner;
   try { return await answer; } finally { if (leaveConfirmOwner.value === owner) leaveConfirmOwner.value = null; }
@@ -1173,14 +1136,34 @@ function switchTab(tab) {
 const teacherRecords  = ref([]);
 const teacherUnclosed = ref([]);
 const teacherLoading  = ref(false);
+const teacherRecordsError = ref(false);
+const teacherUnclosedError = ref(false);
+let teacherRequest = 0;
 const teacherDate     = ref(ymdInTaipei());
+const teacherDayLabel = computed(() => teacherDate.value === ymdInTaipei() ? '今日' : teacherDate.value);
 
 // 當天每位老師一列（後端依課表重算，跟月出勤表同一套規則）；有課沒刷的老師也在裡面
 const teacherDays = ref([]);
-const teacherDayRows = computed(() => teacherDays.value.map(d => ({
-  ...d,
-  record: teacherRecords.value.find(r => r.teacher_id === d.teacher_id) ?? null,
-})));
+const punchHistory = ref(null);
+const teacherHistoryTable = ref(null);
+const teacherRecordTotal = ref(0);
+const teacherNextPage = ref(null);
+let teacherLoadedPage = 0;
+const teacherMoreLoading = ref(false);
+const teacherMoreError = ref(false);
+const teacherHistoryChanged = ref(false);
+const teacherRecordsComplete = ref(false);
+function showPunchHistory() {
+  punchHistory.value.open = true;
+  const summary = punchHistory.value.querySelector('summary');
+  summary.focus();
+  summary.scrollIntoView({ block: 'start' });
+}
+const teacherDayRows = computed(() => teacherDays.value.map(day => {
+  const matches = teacherRecords.value.filter(record =>
+    record.teacher_id === day.teacher_id && record.sign_in_dt?.slice(11, 16) === day.sign_in);
+  return { ...day, record: teacherRecordsComplete.value && !day.corrected && matches.length === 1 ? matches[0] : null };
+}));
 
 // 真正需要人工介入的異常：有課遲到 / 有課沒刷
 const teacherAnomalies = computed(() =>
@@ -1193,12 +1176,13 @@ const teacherOnDuty = computed(() =>
 );
 
 const teacherStats = computed(() => ({
-  total:  teacherRecords.value.length,
+  total:  teacherDays.value.filter(day => day.sign_in != null || day.anomaly).length,
   late:   teacherDayRows.value.filter(r => r.status === 'late').length,
   missed: teacherDayRows.value.filter(r => r.status === 'missed').length,
 }));
 
 const adjustModal = reactive({ visible: false, record: null });
+const teacherAdjustBlocked = computed(() => teacherLoading.value || teacherMoreLoading.value || teacherHistoryChanged.value);
 
 const TEACHER_STATUS_LABEL = {
   normal:         '準時到班',
@@ -1210,28 +1194,36 @@ const TEACHER_STATUS_LABEL = {
   source_only:    '行政出勤',
   no_record:      '未打卡',
 };
-const TEACHER_STATUS_CLASS = {
-  normal:         'ts-badge-ok',
-  late:           'ts-badge-late',
-  early_leave:    'ts-badge-warn',
-  missed:         'ts-badge-error',
-  adjusted:       'ts-badge-muted',
-  pending_review: 'ts-badge-muted',
-  source_only:    'ts-badge-ok',
-};
+const teacherRecordTones = { normal: 'success', source_only: 'success', late: 'danger', early_leave: 'warning', missed: 'danger' };
 
 function teacherStatusLabel(s) { return TEACHER_STATUS_LABEL[s] ?? s; }
-function teacherStatusClass(s) { return TEACHER_STATUS_CLASS[s] ?? 'ts-badge-muted'; }
 
-function openAdjust(record) {
+let adjustTrigger = null;
+function openAdjust(record, trigger) {
+  if (teacherAdjustBlocked.value) return;
+  adjustTrigger = trigger;
   adjustModal.record  = record;
   adjustModal.visible = true;
 }
 
 async function onAdjustSubmitted() {
+  const trigger = adjustTrigger;
+  const closingDialog = document.activeElement?.closest('[role="dialog"]');
+  const campus = props.branchId;
+  const date = teacherDate.value;
   adjustModal.visible = false;
   showTeacherToast('補卡成功');
-  await fetchTeacherRecords();
+  const refresh = fetchTeacherRecords({ throughPage: teacherLoadedPage });
+  const request = teacherRequest;
+  await refresh;
+  await nextTick();
+  const history = punchHistory.value;
+  if (!history || request !== teacherRequest || props.branchId !== campus || teacherDate.value !== date || adjustModal.visible) return;
+  const active = document.activeElement;
+  if (active !== document.body && active !== trigger && !closingDialog?.contains(active)) return;
+  const key = trigger?.dataset.punchAdjust;
+  const replacement = key && history.closest('[role="tabpanel"]')?.querySelector(`[data-punch-adjust="${CSS.escape(key)}"]`);
+  (replacement && !replacement.disabled ? replacement : history.querySelector('summary'))?.focus();
 }
 
 const teacherToast = reactive({ visible: false, text: '' });
@@ -1286,7 +1278,18 @@ function showAttToast(text, tone = 'success') {
 // ── 刪除記錄 Dialog ──
 const deleteDialog = reactive({ visible: false, record: null, reason: '', loading: false });
 
-function openDeleteDialog(record) {
+const recordStatusFilter = ref(null);
+const undoLeaveMessage = ref('');
+const pendingLeaveUndos = ref(new Set());
+const undoErrorsBySession = ref(new Map());
+let deleteTrigger;
+function restoreDeleteFocus(event) {
+  event.preventDefault();
+  const target = deleteTrigger?.isConnected ? deleteTrigger : recordStatusFilter.value;
+  target?.focus();
+}
+function openDeleteDialog(record, trigger) {
+  deleteTrigger = trigger;
   deleteDialog.record  = record;
   deleteDialog.reason  = '';
   deleteDialog.loading = false;
@@ -1308,6 +1311,7 @@ async function confirmDelete() {
     });
     const json = await res.json().catch(() => ({}));
     if (res.ok) {
+      deleteTrigger = null;
       deleteDialog.visible = false;
       showAttToast('已刪除記錄', 'success');
       await fetchRecords();
@@ -1321,14 +1325,48 @@ async function confirmDelete() {
   }
 }
 
+// Teacher takes back a mark they just made (the server decides who may: record.can_undo_own).
+const undoingOwn = ref(new Set());
+async function undoOwnMark(record) {
+  if (undoingOwn.value.has(record.id) || !confirm(`復原 ${record.person_name || ''} 的這筆點名？這堂會回到「還沒點名」。`)) return;
+  undoingOwn.value = new Set(undoingOwn.value).add(record.id);
+  try {
+    const token = await getToken();
+    const res = await fetch(`/api/v1/attendance/${record.id}`, {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({}),
+    });
+    const json = await res.json().catch(() => ({}));
+    if (res.ok) showAttToast('已復原，這堂回到還沒點名', 'success');
+    else showAttToast('復原失敗：' + httpFailureMessage(res.status, json), 'error');
+    await Promise.all([fetchPendingSessions(), fetchRecords()]);
+  } catch {
+    showAttToast('復原失敗：網路錯誤', 'error');
+  } finally {
+    const next = new Set(undoingOwn.value); next.delete(record.id); undoingOwn.value = next;
+  }
+}
+
 // ── 自修轉到班 Modal ──
 const convertModal = reactive({
   visible: false, record: null,
-  courses: [], coursesLoading: false,
-  selectedId: null, loading: false,
+  courses: [], coursesLoading: false, coursesError: false,
+  selectedId: null, loading: false, submitError: '',
 });
 
-async function openConvertModal(record) {
+let convertTrigger;
+let convertRequest = 0;
+function restoreConvertFocus(event) {
+  event.preventDefault();
+  const target = convertTrigger?.isConnected ? convertTrigger : recordStatusFilter.value;
+  target?.focus();
+}
+async function openConvertModal(record, trigger) {
+  const request = ++convertRequest;
+  convertTrigger = trigger;
+  convertModal.coursesError = false;
+  convertModal.submitError = '';
   convertModal.record       = record;
   convertModal.selectedId   = null;
   convertModal.loading      = false;
@@ -1341,23 +1379,25 @@ async function openConvertModal(record) {
     const res = await fetch(`/api/v1/student-classes?student_id=${studentId}`, {
       headers: { Authorization: `Bearer ${token}` },
     });
-    if (res.ok) {
-      const json = await res.json();
-      const list = json.data ?? json ?? [];
-      convertModal.courses = list.filter(c => (c.remaining_sessions ?? 0) >= 0);
-    }
-  } catch { /* ignore, empty list */ }
-  finally {
-    convertModal.coursesLoading = false;
+    if (!res.ok) throw new Error('course lookup failed');
+    const json = await res.json();
+    const list = json.data ?? json ?? [];
+    if (request === convertRequest) convertModal.courses = list.filter(c => (c.remaining_sessions ?? 0) >= 0);
+  } catch {
+    if (request === convertRequest) convertModal.coursesError = true;
+  } finally {
+    if (request === convertRequest) convertModal.coursesLoading = false;
   }
 }
 function closeConvertModal() {
   if (convertModal.loading) return;
+  convertRequest++;
   convertModal.visible = false;
 }
 async function confirmConvert() {
   if (!convertModal.selectedId || convertModal.loading) return;
   convertModal.loading = true;
+  convertModal.submitError = '';
   try {
     const token = await getToken();
     const res = await fetch(`/api/v1/attendance/${convertModal.record.id}/convert-to-attended`, {
@@ -1367,44 +1407,124 @@ async function confirmConvert() {
     });
     const json = await res.json().catch(() => ({}));
     if (res.ok) {
+      convertTrigger = null;
       convertModal.visible = false;
       showAttToast(`已轉換為到班，已扣除一堂（剩餘 ${json.remaining_sessions} 堂）`, 'success');
       await fetchRecords();
     } else {
-      showAttToast('轉換失敗：' + httpFailureMessage(res.status, json), 'error');
+      convertModal.submitError = '轉換失敗：' + httpFailureMessage(res.status, json);
     }
   } catch {
-    showAttToast('轉換失敗：網路錯誤', 'error');
+    convertModal.submitError = '轉換失敗：網路錯誤';
   } finally {
     convertModal.loading = false;
   }
 }
 
-async function fetchTeacherRecords() {
-  if (!props.branchId) return;
-  teacherLoading.value = true;
+async function readTeacherAttendance(path, token) {
+  const response = await fetch(path, { headers: { Authorization: `Bearer ${token}` } });
+  if (!response.ok) throw new Error('Teacher attendance unavailable');
+  return response.json();
+}
+
+function teacherRecordsPath(date, campus, page) {
+  return `/api/v1/teacher-attendance?date=${encodeURIComponent(date)}&campus_id=${encodeURIComponent(campus)}&page=${page}`;
+}
+
+function applyTeacherRecordsPage(result, page) {
+  if (!Array.isArray(result.data) || (result.current_page != null && Number(result.current_page) !== page)) {
+    throw new Error('Unexpected teacher attendance page');
+  }
+  const records = new Map(teacherRecords.value.map(row => [row.id, row]));
+  if (page > 1 && (result.total !== teacherRecordTotal.value || result.last_page < page ||
+    result.data.some(row => records.has(row.id)))) {
+    teacherHistoryChanged.value = true;
+    teacherNextPage.value = null;
+    return;
+  }
+  for (const row of result.data) records.set(row.id, row);
+  teacherLoadedPage = page;
+  teacherRecords.value = [...records.values()];
+  teacherRecordTotal.value = result.total ?? records.size;
+  teacherNextPage.value = page < (result.last_page ?? 1) ? page + 1 : null;
+  teacherHistoryChanged.value = !teacherNextPage.value && records.size !== teacherRecordTotal.value;
+  // Only pair an anomaly with a record when both came from the same complete response.
+  teacherRecordsComplete.value = page === 1 && !teacherNextPage.value && !teacherHistoryChanged.value;
+}
+
+async function loadMoreTeacherRecords(event) {
+  const button = event?.currentTarget;
+  if (button && teacherLoading.value) return;
+  const page = teacherNextPage.value;
+  if (!page || teacherMoreLoading.value || adjustModal.visible) return;
+  const request = teacherRequest;
+  const campus = props.branchId;
+  const date = teacherDate.value;
+  const isCurrent = () => request === teacherRequest && campus === props.branchId && date === teacherDate.value;
+  const previousCount = teacherRecords.value.length;
+  teacherMoreLoading.value = true;
+  teacherMoreError.value = false;
   try {
-    const { data: { session } } = await supabase.auth.getSession();
-    const token = session?.access_token;
-    const [recRes, unclosedRes] = await Promise.all([
-      fetch(`/api/v1/teacher-attendance?date=${teacherDate.value}&campus_id=${props.branchId}&per_page=100`, {
-        headers: { Authorization: `Bearer ${token}` },
-      }),
-      fetch(`/api/v1/teacher-attendance/unclosed?date=${teacherDate.value}&campus_id=${props.branchId}`, {
-        headers: { Authorization: `Bearer ${token}` },
-      }),
+    const token = await getToken();
+    if (!isCurrent()) return;
+    const result = await readTeacherAttendance(teacherRecordsPath(date, campus, page), token);
+    if (!isCurrent()) return;
+    const restoreFocus = document.activeElement === button;
+    applyTeacherRecordsPage(result, page);
+    await nextTick();
+    if (isCurrent() && restoreFocus) teacherHistoryTable.value?.tBodies[0]?.rows[previousCount]?.focus();
+  } catch {
+    if (isCurrent()) teacherMoreError.value = true;
+  } finally {
+    if (isCurrent()) teacherMoreLoading.value = false;
+  }
+}
+
+async function fetchTeacherRecords({ throughPage = 1 } = {}) {
+  adjustModal.visible = false;
+  adjustModal.record = null;
+  const request = ++teacherRequest;
+  const campus = props.branchId;
+  const date = teacherDate.value;
+  teacherRecords.value = [];
+  teacherLoadedPage = 0;
+  teacherNextPage.value = null;
+  teacherHistoryChanged.value = false;
+  teacherRecordsComplete.value = false;
+  teacherRecordTotal.value = 0;
+  teacherMoreError.value = false;
+  teacherMoreLoading.value = false;
+  teacherDays.value = [];
+  teacherUnclosed.value = [];
+  teacherRecordsError.value = false;
+  teacherUnclosedError.value = false;
+  teacherLoading.value = Boolean(campus);
+  if (!campus) return;
+  try {
+    const token = await getToken();
+    const [records, unclosed] = await Promise.allSettled([
+      readTeacherAttendance(teacherRecordsPath(date, campus, 1), token),
+      readTeacherAttendance(`/api/v1/teacher-attendance/unclosed?date=${date}&campus_id=${campus}`, token),
     ]);
-    if (recRes.ok) {
-      const json = await recRes.json();
-      teacherRecords.value = json.data ?? [];
-      teacherDays.value = json.days ?? [];
+    if (request !== teacherRequest || campus !== props.branchId || date !== teacherDate.value) return;
+    if (records.status === 'fulfilled') {
+      applyTeacherRecordsPage(records.value, 1);
+      teacherDays.value = records.value.days ?? [];
+    } else teacherRecordsError.value = true;
+    if (unclosed.status === 'fulfilled') teacherUnclosed.value = unclosed.value.data ?? [];
+    else teacherUnclosedError.value = true;
+    // Rebuild only the pages the user had open before confirming a correction.
+    for (let page = 2; page <= throughPage && teacherNextPage.value === page; page++) {
+      await loadMoreTeacherRecords();
+      if (request !== teacherRequest || campus !== props.branchId || date !== teacherDate.value) return;
     }
-    if (unclosedRes.ok) {
-      const json = await unclosedRes.json();
-      teacherUnclosed.value = json.data ?? [];
+  } catch {
+    if (request === teacherRequest) {
+      teacherRecordsError.value = true;
+      teacherUnclosedError.value = true;
     }
-  } catch (_) { /* silent */ } finally {
-    teacherLoading.value = false;
+  } finally {
+    if (request === teacherRequest) teacherLoading.value = false;
   }
 }
 
@@ -1460,9 +1580,10 @@ const manualMsgType = ref('');
 const pendingSessions = ref([]);
 const sessionStatusRows = ref([]);
 // 已標記狀態的色調：只有缺席用紅色，到班不該看起來像錯誤。
-const STATUS_TONE = { 到班: 'is-ok', 遲到: 'is-warn', '請假(待審)': 'is-warn', 請假: 'is-muted', 缺席: 'is-bad' };
-const statusToneClass = (label) => STATUS_TONE[String(label || '').trim()] || 'is-muted';
-const pendingLoading = ref(false);
+const markedStatusTone = { 到班: 'success', 遲到: 'warning', '請假(待審)': 'warning', 缺席: 'danger' };
+const pendingLoading = ref(true);
+const pendingLoadError = ref('');
+let pendingRequest = 0;
 const pendingMarkStatus = ref({});
 const pendingMarkSubmitting = ref({});
 const pendingMarkMsg = ref('');
@@ -1473,10 +1594,28 @@ const fetchError = ref('');
 // Batch selection
 const selection = useSelection(pendingSessions, { key: 'class_session_id' });
 const batchResults = ref([]);
+let attendanceScope = 0;
 
 const confirmDialog = reactive({ visible: false, title: '', body: '', onConfirm: () => {}, submitting: false, error: '' });
 
+let markTrigger = null;
+let markSection = null;
+function restoreMarkFocus(event) {
+  const target = markTrigger?.isConnected ? markTrigger : markSection;
+  if (!target?.getClientRects().length || leaveConfirmOwner.value) return;
+  event.preventDefault();
+  target.focus();
+}
+
+// The shared action requests dismissal on click. Keep the dialog available for errors until the write succeeds.
+function onMarkConfirmOpen(open) {
+  if (!open) queueMicrotask(() => {
+    if (!confirmDialog.submitting) confirmDialog.visible = false;
+  });
+}
+
 async function handleConfirmSubmit() {
+  if (confirmDialog.submitting) return;
   confirmDialog.submitting = true;
   confirmDialog.error = '';
   try {
@@ -1489,6 +1628,7 @@ async function handleConfirmSubmit() {
   }
 }
 
+const taughtSessionStatuses = new Set(['attended', 'completed']);
 const makeupSessions = ref([]);
 const makeupLoading = ref(false);
 const makeupMarkStatus = ref({});
@@ -1521,6 +1661,8 @@ const manualForm = ref({
 const dirMode = ref('system'); // 'system' | 'external'
 const dirCourses = ref([]);
 const dirCoursesLoading = ref(false);
+const dirCoursesError = ref(false);
+let courseLookup = 0;
 const dirSubmitting = ref(false);
 const dirTimeError = ref('');
 const dirForm = ref({
@@ -1544,35 +1686,41 @@ function switchDirMode(mode) {
 }
 
 async function onDirStudentChange(studentId) {
+  const lookup = ++courseLookup;
   dirForm.value.studentClassId = '';
   dirCourses.value = [];
   dirTimeError.value = '';
+  dirCoursesError.value = false;
+  dirCoursesLoading.value = Boolean(studentId);
   if (!studentId) return;
-  dirCoursesLoading.value = true;
   try {
     const token = await getToken();
-    const res = await fetch(`/api/v1/student-classes?student_id=${studentId}&per_page=100&status=active`, {
-      headers: { 'Authorization': `Bearer ${token}` }
+    if (lookup !== courseLookup) return;
+    const query = new URLSearchParams({ student_id: studentId, per_page: '100', status: 'active' });
+    const res = await fetch(`/api/v1/student-classes?${query}`, {
+      headers: { Authorization: `Bearer ${token}` },
     });
-    if (res.ok) {
-      const data = await res.json();
-      const list = data.data || data || [];
-      dirCourses.value = list.map(c => ({
-        value: String(c.ID || c.id),
-        label: `${c.student_name || ''}・${c.subject_name || c.subject || ''}（${c.teacher_name || ''}）`,
-      }));
-    }
-  } catch (e) {
-    console.error('onDirStudentChange', e);
+    if (!res.ok) throw new Error('Course lookup failed');
+    const data = await res.json();
+    if (lookup !== courseLookup) return;
+    const list = data.data ?? data;
+    dirCourses.value = list.map(c => ({
+      value: String(c.ID || c.id),
+      label: `${c.student_name || ''}・${c.subject_name || c.subject || ''}（${c.teacher_name || ''}）`,
+    }));
+  } catch {
+    if (lookup === courseLookup) dirCoursesError.value = true;
   } finally {
-    dirCoursesLoading.value = false;
+    if (lookup === courseLookup) dirCoursesLoading.value = false;
   }
 }
 
 async function submitDirQuick() {
+  if (dirSubmitting.value) return;
+  const lookup = courseLookup;
   dirTimeError.value = '';
   manualMsg.value = '';
-  if (!dirForm.value.studentId || !dirForm.value.studentClassId) {
+  if (!dirForm.value.studentId || !dirCourses.value.some(c => c.value === dirForm.value.studentClassId)) {
     manualMsg.value = '請選擇學生與課程';
     manualMsgType.value = 'error';
     return;
@@ -1584,6 +1732,7 @@ async function submitDirQuick() {
   dirSubmitting.value = true;
   try {
     const token = await getToken();
+    if (lookup !== courseLookup) return;
     const res = await fetch('/api/v1/attendance', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
@@ -1597,8 +1746,10 @@ async function submitDirQuick() {
         mark_mode: 'arrival',
       }),
     });
+    const result = await res.json().catch(() => ({}));
+    if (lookup !== courseLookup) return;
     if (res.ok) {
-      manualMsg.value = withPoolNotice('已補建堂次並完成點名', await res.json().catch(() => ({})));
+      manualMsg.value = withPoolNotice('已補建堂次並完成點名', result);
       manualMsgType.value = 'success';
       dirForm.value.studentId = '';
       dirForm.value.studentClassId = '';
@@ -1606,11 +1757,11 @@ async function submitDirQuick() {
       dirCourses.value = [];
       fetchRecords();
     } else {
-      const err = await res.json().catch(() => ({}));
-      manualMsg.value = '補建失敗：' + httpFailureMessage(res.status, err);
+      manualMsg.value = '補建失敗：' + httpFailureMessage(res.status, result);
       manualMsgType.value = 'error';
     }
-  } catch (e) {
+  } catch {
+    if (lookup !== courseLookup) return;
     manualMsg.value = '補建失敗：網路錯誤';
     manualMsgType.value = 'error';
   } finally {
@@ -1619,7 +1770,15 @@ async function submitDirQuick() {
 }
 
 // ── Teacher: quick-attend inline form ─────────────────────────────────
+const quickDateTimeField = 'tw:h-11 tw:py-1! tw:text-[length:var(--tpl-text-body)]! tw:md:text-[length:var(--tpl-text-body)]! tw:tabular-nums';
 const quickAttendOpen = ref(false);
+const quickAttendTrigger = ref(null);
+function closeQuickAttend(fromCancel = false) {
+  const active = document.activeElement;
+  const returnFocus = fromCancel || active === document.body || active?.closest('#att-teacher-quick-entry');
+  quickAttendOpen.value = false;
+  if (returnFocus) nextTick(() => quickAttendTrigger.value?.$el?.focus());
+}
 const quickSubmitting = ref(false);
 const quickTimeError = ref('');
 const teacherCourses = ref([]);
@@ -1683,7 +1842,17 @@ async function fetchTeacherCourses() {
   }
 }
 
+async function retryTeacherCourses(event) {
+  const retryHadFocus = document.activeElement === event.currentTarget;
+  await fetchTeacherCourses();
+  await nextTick();
+  if (retryHadFocus && quickAttendOpen.value && document.activeElement === document.body) {
+    document.getElementById(teacherCoursesError.value ? 'att-quick-retry' : 'att-quick-course')?.focus();
+  }
+}
+
 async function submitQuickAttend() {
+  if (quickSubmitting.value) return;
   quickTimeError.value = '';
   if (!quickForm.value.studentClassId) {
     quickTimeError.value = '請選擇課程';
@@ -1714,39 +1883,43 @@ async function submitQuickAttend() {
     return;
   }
 
+  const scope = attendanceScope;
+  const payload = {
+    StudentID: studentId,
+    StudentClassID: Number(quickForm.value.studentClassId),
+    SessionDate: quickForm.value.date,
+    StartTime: quickForm.value.startTime + ':00',
+    EndTime: quickForm.value.endTime + ':00',
+    Status: quickForm.value.status,
+    mark_mode: 'arrival',
+  };
   quickSubmitting.value = true;
   try {
     const token = await getToken();
+    if (scope !== attendanceScope) return;
     const res = await fetch('/api/v1/attendance', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-      body: JSON.stringify({
-        StudentID: studentId,
-        StudentClassID: Number(quickForm.value.studentClassId),
-        SessionDate: quickForm.value.date,   // BUG-C fix: use selected date, not hardcoded today
-        StartTime: quickForm.value.startTime + ':00',
-        EndTime: quickForm.value.endTime + ':00',
-        Status: quickForm.value.status,
-        mark_mode: 'arrival',
-      }),
+      body: JSON.stringify(payload),
     });
+    const result = await res.json().catch(() => ({}));
+    if (scope !== attendanceScope) return;
     if (res.ok) {
-      quickAttendOpen.value = false;
+      closeQuickAttend();
       quickForm.value.studentClassId = '';
       quickForm.value.date = localTodayYmd();
       quickForm.value.startTime = roundToHalfHour();
       quickForm.value.endTime = halfHourLater();
       quickForm.value.status = 'present';
-      showDiscrepancyToast(withPoolNotice('已補建堂次並完成點名', await res.json().catch(() => ({}))), 'success');
+      showDiscrepancyToast(withPoolNotice('已補建堂次並完成點名', result), 'success');
       fetchRecords();
     } else {
-      const err = await res.json().catch(() => ({}));
-      quickTimeError.value = '補建失敗：' + (err.message || `HTTP ${res.status}`);
+      quickTimeError.value = '補建失敗：' + (result.message || `HTTP ${res.status}`);
     }
   } catch (e) {
-    quickTimeError.value = '補建失敗：網路錯誤';
+    if (scope === attendanceScope) quickTimeError.value = '補建失敗：網路錯誤';
   } finally {
-    quickSubmitting.value = false;
+    if (scope === attendanceScope) quickSubmitting.value = false;
   }
 }
 
@@ -1805,7 +1978,9 @@ function setStatus(sessionId, status) {
 }
 
 function focusPendingList() {
-  document.querySelector('[data-guide="attendance-pending-list"]')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  const list = document.querySelector('[data-guide="attendance-pending-list"]');
+  list?.focus({ preventScroll: true });
+  list?.scrollIntoView({ block: 'start' });
 }
 
 // --- API calls ---
@@ -1813,9 +1988,16 @@ const recordsDate = ref(localTodayYmd());
 // Admin/Director default to today; recent 7 days remains available for review.
 const recordsMode = ref('day');
 
-const fetchRecords = async () => {
+let recordsRequest = 0;
+const fetchRecords = async ({ background = false } = {}) => {
+  const editing = () => background && records.value.some(row => row._editing || row._saving);
+  if (editing()) return;
+  const request = ++recordsRequest;
+  const scope = attendanceScope;
+  const current = () => scope === attendanceScope && request === recordsRequest && !editing();
   try {
     const token = await getToken();
+    if (!current()) return;
     if (!token) return;
     const params = new URLSearchParams({ per_page: '200' });
     if (isTeacher.value) {
@@ -1836,8 +2018,10 @@ const fetchRecords = async () => {
     const res = await fetch(`/api/v1/attendance?${params.toString()}`, {
       headers: { 'Authorization': `Bearer ${token}` }
     });
+    if (!current()) return;
     if (res.ok) {
       const data = await res.json();
+      if (!current()) return;
       records.value = (data.data || []).map(r => ({ ...r, _editing: false, _newStatus: r.Status, _saving: false }));
     } else if (res.status === 403) {
       fetchError.value = '無此分校的存取權限，請確認分校設定';
@@ -1845,6 +2029,7 @@ const fetchRecords = async () => {
       fetchError.value = `載入出缺勤記錄失敗（HTTP ${res.status}），請重新整理`;
     }
   } catch (e) {
+    if (!current()) return;
     console.error('fetchRecords', e);
   }
   lastRefresh.value = new Date().toLocaleTimeString('zh-TW');
@@ -1852,14 +2037,26 @@ const fetchRecords = async () => {
 
 // Single API call for both todaySessionTotal and pendingSessions (fixes duplicate fetch)
 const fetchPendingSessions = async () => {
-  if (!isTeacher.value && !props.branchId) { pendingSessions.value = []; sessionStatusRows.value = []; return; }
+  const request = ++pendingRequest;
+  pendingLoadError.value = '';
+  if (!isTeacher.value && !props.branchId) {
+    pendingSessions.value = [];
+    sessionStatusRows.value = [];
+    todaySessionTotal.value = 0;
+    pendingLoading.value = false;
+    return;
+  }
   pendingLoading.value = true;
   // Keep the last action's result (批次完成／已核課／請假): every mark refetches this list right
   // after writing that message. Manual refresh and branch change clear it instead.
-  fetchError.value = '';
+  let failureMessage = '載入待點名堂次失敗，請重新整理。';
   try {
     const token = await getToken();
-    if (!token) { sessionStatusRows.value = []; return; }
+    if (request !== pendingRequest) return;
+    if (!token) {
+      failureMessage = '請先登入後載入待點名堂次。';
+      throw new Error(failureMessage);
+    }
     const today = localTodayYmd();
     const qs = new URLSearchParams({ start: today, end: today, per_page: '500' });
     if (!isTeacher.value && props.branchId) qs.set('branch_id', String(props.branchId));
@@ -1868,22 +2065,18 @@ const fetchPendingSessions = async () => {
       headers: { 'Authorization': `Bearer ${token}` }
     });
 
+    if (request !== pendingRequest) return;
     if (!res.ok) {
-      pendingSessions.value = [];
-      sessionStatusRows.value = [];
-      todaySessionTotal.value = 0;
-      if (res.status === 403) {
-        fetchError.value = '無此分校的存取權限，請確認分校設定';
-      } else {
-        fetchError.value = `載入待點名堂次失敗（HTTP ${res.status}），請重新整理`;
-      }
-      return;
+      failureMessage = res.status === 403 ? '無此分校的存取權限，請確認分校設定' : `載入待點名堂次失敗（HTTP ${res.status}），請重新整理`;
+      throw new Error(failureMessage);
     }
-
-    const json = await res.json().catch(() => ({}));
-    const rows = Array.isArray(json?.data) ? json.data : [];
+    const json = await res.json();
+    if (request !== pendingRequest) return;
+    if (!Array.isArray(json?.data)) throw new Error('載入待點名堂次失敗，請重新整理。');
+    const rows = json.data;
 
     const classified = classifyAttendanceSessionRows(rows);
+    if (classified.incomplete) pendingLoadError.value = '部分待點名堂次資料不完整，請重新載入。';
     todaySessionTotal.value = classified.totalCount;
     const pending = classified.pending.map((r) => ({
       ...r,
@@ -1895,22 +2088,27 @@ const fetchPendingSessions = async () => {
     const next = {};
     pending.forEach(r => { next[r.class_session_id] = pendingMarkStatus.value[r.class_session_id] || 'present'; });
     pendingMarkStatus.value = next;
-  } catch (e) {
-    console.error('fetchPendingSessions', e);
+  } catch {
+    if (request !== pendingRequest) return;
+    pendingLoadError.value = failureMessage;
+    todaySessionTotal.value = 0;
     pendingSessions.value = [];
     sessionStatusRows.value = [];
   } finally {
-    pendingLoading.value = false;
+    if (request === pendingRequest) pendingLoading.value = false;
   }
 };
 
 // Single-item submit with confirmation for non-present
-const submitPendingMark = async (s) => {
+const submitPendingMark = async (s, trigger) => {
   const status = pendingMarkStatus.value[s.class_session_id] ?? 'present';
 
   if (status !== 'present' && status !== 'late') {
+    markTrigger = trigger;
+    markSection = trigger?.closest('[data-guide="attendance-pending-list"]');
     confirmDialog.title = `確認${statusLabelMap[status]}`;
     confirmDialog.body = `${s.student_name}（${s.start_time}–${s.end_time} ${s.subject_name}）\n狀態：${statusLabelMap[status]}\n${attendanceMarkConfirmHint(status)}`;
+    confirmDialog.error = '';
     confirmDialog.onConfirm = () => doSubmitPendingMark(s, status);
     confirmDialog.visible = true;
     return;
@@ -2001,15 +2199,59 @@ async function doSubmitPendingMark(s, status) {
 
 // Batch mark all selected as "present" using the backend batch API
 // Resolves true only when every selected session was marked; failed rows stay selected for retry.
-// The batch bar and the mobile sticky bar share this action, so AtSubmitButton runs it once.
-async function batchMarkAllPresent() {
-  if (selection.count === 0) return;
+// Both controls use the same guard, including after a selection or layout change remounts a button.
+const batchSubmitting = ref(false);
+const batchFeedback = ref('');
+const submittedSessions = ref(new Set());
+const batchButtonLabel = computed(() => {
+  if (batchSubmitting.value) return '送出中…';
+  return selection.keys.every(id => submittedSessions.value.has(id)) ? batchFeedback.value : '';
+});
+const queueBatchButton = ref(null);
+const stickyBatchButton = ref(null);
+const refreshButton = ref(null);
+const batchButtonAttrs = computed(() => ({
+  'aria-disabled': batchSubmitting.value || undefined,
+  'aria-busy': batchSubmitting.value || undefined,
+}));
+const feedbackDuration = ref(1600);
+const feedbackTimeout = useTimeoutFn(() => { batchFeedback.value = ''; }, feedbackDuration, { immediate: false });
+
+async function submitSelectedSessions(event) {
+  if (batchSubmitting.value || !selection.count) return;
+  const scope = attendanceScope;
+  const fromSticky = event.currentTarget === stickyBatchButton.value?.$el;
+  submittedSessions.value = new Set(selection.keys);
+  feedbackTimeout.stop();
+  batchFeedback.value = '';
+  batchSubmitting.value = true;
+  try {
+    const ok = await batchMarkAllPresent(scope);
+    if (scope !== attendanceScope) return;
+    if (typeof ok === 'boolean') {
+      batchFeedback.value = ok ? '已到班' : '未完成';
+      feedbackDuration.value = ok ? 1600 : 3200;
+      feedbackTimeout.start();
+    }
+  } finally {
+    if (scope !== attendanceScope) return;
+    batchSubmitting.value = false;
+    await nextTick();
+    if (scope === attendanceScope && document.activeElement === document.body) {
+      const preferred = fromSticky ? stickyBatchButton : queueBatchButton;
+      const alternate = fromSticky ? queueBatchButton : stickyBatchButton;
+      const target = [preferred, alternate, refreshButton].map(button => button.value?.$el).find(el => el?.getClientRects().length);
+      target?.focus({ preventScroll: true });
+    }
+  }
+}
+
+async function batchMarkAllPresent(scope) {
+  if (scope !== attendanceScope || selection.count === 0) return;
+  const branchId = props.branchId;
   batchResults.value = [];
   pendingMarkMsg.value = '';
   try {
-    const token = await getToken();
-    if (!token) { pendingMarkMsg.value = '請先登入'; pendingMarkMsgType.value = 'error'; return; }
-
     const sessionMap = {};
     pendingSessions.value.forEach(s => { sessionMap[s.class_session_id] = s; });
 
@@ -2025,6 +2267,10 @@ async function batchMarkAllPresent() {
       };
     });
 
+    const token = await getToken();
+    if (scope !== attendanceScope) return;
+    if (!token) { pendingMarkMsg.value = '請先登入'; pendingMarkMsgType.value = 'error'; return; }
+
     const res = await fetch('/api/v1/attendance/batch-mark', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
@@ -2033,6 +2279,7 @@ async function batchMarkAllPresent() {
 
     const json = await res.json().catch(() => ({}));
 
+    if (scope !== attendanceScope) return;
     if (json.results) {
       batchResults.value = json.results.map(r => ({
         ...r,
@@ -2044,7 +2291,7 @@ async function batchMarkAllPresent() {
     if (json.success_count > 0) {
       pendingMarkMsg.value = `批次完成：${json.success_count} 成功` + (json.fail_count > 0 ? `，${json.fail_count} 失敗` : '');
       pendingMarkMsgType.value = json.fail_count > 0 ? 'error' : 'success';
-      trackAdoptionEvent('attendance_batch_marked', props.branchId, { count: json.success_count, role: props.userRole });
+      trackAdoptionEvent('attendance_batch_marked', branchId, { count: json.success_count, role: props.userRole });
     } else {
       pendingMarkMsg.value = '批次送出失敗';
       pendingMarkMsgType.value = 'error';
@@ -2052,21 +2299,31 @@ async function batchMarkAllPresent() {
 
     // Marked sessions leave the pending list on refetch, which drops them from the selection.
     await Promise.all([fetchPendingSessions(), fetchRecords()]);
+    if (scope !== attendanceScope) return;
     return json.success_count > 0 && !json.fail_count;
   } catch (e) {
+    if (scope !== attendanceScope) return;
     pendingMarkMsg.value = '批次送出失敗：網路錯誤';
     pendingMarkMsgType.value = 'error';
     return false;
   }
 }
 
+let makeupRequest = 0;
 const fetchMakeupSessions = async (page = 1) => {
-  if (!isTeacher.value && !props.branchId) { makeupSessions.value = []; return; }
+  const request = ++makeupRequest;
+  const scope = attendanceScope;
+  const role = props.userRole;
+  const start = makeupStartDate.value;
+  const end = makeupEndDate.value;
+  const current = () => request === makeupRequest && scope === attendanceScope && role === props.userRole
+    && start === makeupStartDate.value && end === makeupEndDate.value;
+  if (!isTeacher.value && !props.branchId) { makeupSessions.value = []; makeupLoading.value = false; return; }
   makeupLoading.value = true;
   makeupMsg.value = '';
   try {
     const token = await getToken();
-    if (!token) return;
+    if (!token || !current()) return;
     const qs = new URLSearchParams({
       start_date: makeupStartDate.value,
       end_date: makeupEndDate.value,
@@ -2077,8 +2334,10 @@ const fetchMakeupSessions = async (page = 1) => {
     const res = await fetch(`/api/v1/attendance/ended-sessions?${qs}`, {
       headers: { 'Authorization': `Bearer ${token}` }
     });
+    if (!current()) return;
     if (res.ok) {
       const json = await res.json().catch(() => ({}));
+      if (!current()) return;
       const rows = (Array.isArray(json?.data) ? json.data : []).map(r => ({
         class_session_id: Number(r.class_session_id || r.id || 0),
         student_id: Number(r.student_id || 0),
@@ -2109,15 +2368,17 @@ const fetchMakeupSessions = async (page = 1) => {
       makeupMsgType.value = 'error';
     } else {
       const err = await res.json().catch(() => ({}));
+      if (!current()) return;
       makeupMsg.value = '查詢失敗：' + (err.message || `HTTP ${res.status}`);
       makeupMsgType.value = 'error';
     }
   } catch (e) {
+    if (!current()) return;
     console.error('fetchMakeupSessions', e);
     makeupMsg.value = '查詢失敗：網路錯誤';
     makeupMsgType.value = 'error';
   } finally {
-    makeupLoading.value = false;
+    if (request === makeupRequest) makeupLoading.value = false;
   }
 };
 
@@ -2197,20 +2458,110 @@ const submitMakeupMark = async (s) => {
   }
 };
 
+let statusFocusReturn = null;
+
+async function toggleRecordEditor(record, editing, button) {
+  const row = button.closest('tr');
+  record._editError = '';
+  record._newStatus = record.Status;
+  record._editing = editing;
+  await nextTick();
+  row?.querySelector(editing ? 'select' : '[data-edit-status]')?.focus();
+}
+
+function restoreStatusPosition(source) {
+  if (statusFocusReturn !== source || source.scope !== statusEditOwner.value) return;
+  const edit = document.querySelector(`[data-edit-status="${CSS.escape(String(source.record.id))}"]`);
+  const target = source.record._editing && source.trigger.isConnected ? source.trigger : edit || recordStatusFilter.value;
+  if (!target || target.disabled) return;
+  target.focus();
+  statusFocusReturn = null;
+}
+
+function onStatusConfirmClosed(event) {
+  const source = statusFocusReturn;
+  if (!source || source.scope !== statusEditOwner.value) return;
+  event.preventDefault();
+  if (!source.record._saving) restoreStatusPosition(source);
+}
+
+async function undoRecordLeave(record, trigger) {
+  const sessionId = record.ClassSessionID;
+  if (!sessionId || record.retro_leave_without_sign_in || !isDirectorOrAdmin.value || pendingLeaveUndos.value.has(sessionId)) return;
+  const branch = props.branchId;
+  const role = props.userRole;
+  pendingLeaveUndos.value.add(sessionId);
+  const source = { record, trigger, scope: statusEditOwner.value };
+  const viewErrors = undoErrorsBySession.value;
+  const owns = () => source.scope === statusEditOwner.value && viewErrors === undoErrorsBySession.value
+    && records.value.some(row => row.ClassSessionID === sessionId && !row.retro_leave_without_sign_in
+      && ['leave', 'excused', 'leave_requested'].includes(row.Status));
+  statusFocusReturn = source;
+  undoLeaveMessage.value = '';
+  viewErrors.delete(sessionId);
+  record._saving = true;
+  try {
+    const confirmed = await confirmOwnedLeave({
+      title: '取消這堂課的請假？',
+      message: [record.person_name, record.subject_name, formatRecordDate(record.SignInDT), formatTime(record.SignInDT)].filter(Boolean).join(' · ')
+        + '\n堂次將恢復為未上。若請假曾順延排課，系統會一併回復；後續堂次若已上課，會提示無法取消。',
+      confirmLabel: '確認取消請假',
+    });
+    if (!confirmed || !owns()) return;
+    const token = await getToken();
+    if (!owns()) return;
+    if (!token) throw new Error('工作階段已失效，請重新登入後再試。');
+    const res = await fetch('/api/v1/schedules/undo-leave-by-session', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, Accept: 'application/json' },
+      body: JSON.stringify({ class_session_id: record.ClassSessionID }),
+    });
+    const json = await res.json().catch(() => ({}));
+    if (props.branchId !== branch || props.userRole !== role) return;
+    if (!res.ok) throw new Error(httpFailureMessage(res.status, json));
+    const sameView = owns();
+    records.value = records.value.filter(row => row.id !== record.id);
+    if (sameView) undoLeaveMessage.value = json.message || '已取消請假，堂次恢復為未上。';
+    await Promise.all([fetchRecords(), fetchPendingSessions(), fetchMakeupSessions()]);
+  } catch (error) {
+    if (owns()) viewErrors.set(sessionId, '取消請假失敗：' + (error?.message || '連線失敗'));
+  } finally {
+    pendingLeaveUndos.value.delete(sessionId);
+    record._saving = false;
+    await nextTick();
+    if (document.activeElement === document.body || document.activeElement === trigger) restoreStatusPosition(source);
+  }
+}
+
+async function saveStatusFromRow(record, trigger) {
+  const source = { record, trigger, scope: statusEditOwner.value };
+  statusFocusReturn = source;
+  await saveStatusEdit(record);
+  await nextTick();
+  if (document.activeElement?.closest('[role="alertdialog"]')) return;
+  if (document.activeElement === document.body || document.activeElement === trigger) restoreStatusPosition(source);
+  else if (statusFocusReturn === source) statusFocusReturn = null;
+}
+
 const saveStatusEdit = async (record) => {
   if (record._saving) return;
   if (record._newStatus === record.Status) { record._editing = false; return; }
   const context = { owner: statusEditOwner.value, branch: props.branchId, role: props.userRole,
     session: record.ClassSessionID, course: record.StudentClassID, status: record.Status, nextStatus: record._newStatus };
-  const ownsEdit = () => statusEditOwner.value === context.owner && props.branchId === context.branch
+  const ownsEdit = () => records.value.includes(record) && record._editing && statusEditOwner.value === context.owner && props.branchId === context.branch
     && props.userRole === context.role && record.ClassSessionID === context.session
     && record.StudentClassID === context.course && record.Status === context.status && record._newStatus === context.nextStatus;
   record._saving = true;
+  record._editError = '';
   try {
     const token = await getToken();
-    if (!token || !ownsEdit()) return;
+    if (!ownsEdit()) return;
+    if (!token) {
+      record._editError = '工作階段已失效，請重新登入後再試。';
+      return;
+    }
     if (!record.ClassSessionID) {
-      alert('此記錄缺少堂次關聯，無法修改狀態');
+      record._editError = '此記錄缺少堂次關聯，無法修改狀態';
       record._saving = false;
       return;
     }
@@ -2241,13 +2592,17 @@ const saveStatusEdit = async (record) => {
           return;
         }
       }
+      const scheduleImpact = '月結課程維持原日期區間，不自動補課。按堂計算的課程會在尾端補回一堂。';
       const confirmMsg = isAttended
-        ? `此堂已登記到班，確定要補請假？\n（將作廢出缺勤記錄與評量記錄、沖回堂數；未來既有上課日不變，僅於尾端補回一堂）`
-        : `確定要將此堂標記為「請假」？\n未來既有上課日不變，系統僅於尾端補回一堂。`;
-      if (!confirm(confirmMsg)) {
-        record._saving = false;
-        return;
-      }
+        ? `將作廢這堂的出缺勤及評量紀錄，沖回堂數。\n${scheduleImpact}`
+        : scheduleImpact;
+      const accepted = await confirmOwnedLeave({
+        title: isAttended ? '將已到班紀錄改為補請假？' : '將這堂課改為請假？',
+        message: confirmMsg,
+        confirmLabel: isAttended ? '確認補請假' : '確認請假',
+        danger: isAttended,
+      });
+      if (!accepted || !ownsEdit()) return;
 
       let res;
       if (isAttended) {
@@ -2271,6 +2626,7 @@ const saveStatusEdit = async (record) => {
       }
 
       const json = await res.json().catch(() => ({}));
+      if (!ownsEdit()) return;
       if (res.ok) {
         record.Status = 'leave';
         record.status_label = '請假';
@@ -2283,7 +2639,7 @@ const saveStatusEdit = async (record) => {
         pendingMarkMsgType.value = 'success';
         await Promise.all([fetchPendingSessions(), fetchRecords()]);
       } else {
-        alert('請假失敗：' + httpFailureMessage(res.status, json));
+        record._editError = '請假失敗：' + httpFailureMessage(res.status, json);
       }
       return;
     }
@@ -2295,6 +2651,7 @@ const saveStatusEdit = async (record) => {
       headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'Authorization': `Bearer ${token}` },
       body: JSON.stringify({ status: csStatus }),
     });
+    if (!ownsEdit()) return;
     if (res.ok) {
       record.Status = record._newStatus;
       record.status_label = { present: '到班', late: '遲到', absent: '缺席' }[record._newStatus] || record._newStatus;
@@ -2303,18 +2660,20 @@ const saveStatusEdit = async (record) => {
       await fetchRecords();
     } else {
       const err = await res.json().catch(() => ({}));
-      alert('修改失敗：' + httpFailureMessage(res.status, err));
+      if (ownsEdit()) record._editError = '修改失敗：' + httpFailureMessage(res.status, err);
     }
   } catch (e) {
-    alert('修改失敗：' + (e?.message || '網路錯誤'));
+    if (ownsEdit()) record._editError = '修改失敗：' + (e?.message || '網路錯誤');
   } finally {
     record._saving = false;
   }
 };
 
 const submitManual = async () => {
+  if (dirSubmitting.value) return;
+  const generation = studentListGeneration;
   manualMsg.value = '';
-  if (!manualForm.value.personKey) {
+  if (!personOptions.value.some(option => option.value === manualForm.value.personKey)) {
     manualMsg.value = '請選擇人員';
     manualMsgType.value = 'error';
     return;
@@ -2322,8 +2681,10 @@ const submitManual = async () => {
   const [personType, personIdStr] = manualForm.value.personKey.split(':');
   const personId = parseInt(personIdStr);
   const signInDT = `${manualForm.value.date} ${manualForm.value.time}:00`;
+  dirSubmitting.value = true;
   try {
     const token = await getToken();
+    if (generation !== studentListGeneration) return;
     const res = await fetch('/api/v1/attendance', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
@@ -2335,58 +2696,110 @@ const submitManual = async () => {
         Memo: manualForm.value.memo
       })
     });
+    const data = await res.json().catch(() => ({}));
+    if (generation !== studentListGeneration) return;
     if (res.ok) {
-      const data = await res.json();
       manualMsg.value = withPoolNotice(`已登記：${data.person_name || ''}`, data);
       manualMsgType.value = 'success';
       manualForm.value.personKey = '';
       manualForm.value.memo = '';
       fetchRecords();
     } else {
-      const err = await res.json().catch(() => ({}));
-      manualMsg.value = '登記失敗：' + httpFailureMessage(res.status, err);
+      manualMsg.value = '登記失敗：' + httpFailureMessage(res.status, data);
       manualMsgType.value = 'error';
     }
-  } catch (e) {
+  } catch {
+    if (generation !== studentListGeneration) return;
     manualMsg.value = '登記失敗：網路錯誤';
     manualMsgType.value = 'error';
+  } finally {
+    dirSubmitting.value = false;
   }
 };
 
+let swipeRead = 0;
 const fetchPending = async () => {
-  if (isTeacher.value) { pendingSwipes.value = []; return; }
+  const request = ++swipeRead;
+  const scope = attendanceScope;
+  const campus = props.branchId;
+  if (isTeacher.value || !campus) { pendingSwipes.value = []; return; }
   try {
     const token = await getToken();
     if (!token) return;
-    const res = await fetch('/api/v1/pending-swipes', { headers: { 'Authorization': `Bearer ${token}` } });
+    if (scope !== attendanceScope) return;
+    const res = await fetch(`/api/v1/pending-swipes?campus_id=${encodeURIComponent(campus)}`, { headers: { 'Authorization': `Bearer ${token}` } });
     if (res.ok) {
       const data = await res.json();
-      pendingSwipes.value = data.data || data || [];
+      if (request === swipeRead && scope === attendanceScope && !isTeacher.value) pendingSwipes.value = data.data || data || [];
     }
   } catch (e) { console.error('fetchPending', e); }
 };
 
+let studentListGeneration = 0;
 const fetchStudents = async () => {
+  const generation = ++studentListGeneration;
   if (isTeacher.value) { studentList.value = []; return; }
+  const campus = props.branchId;
   try {
     const token = await getToken();
     if (!token) return;
-    const res = await fetch(`/api/v1/students?per_page=500&branch_id=${props?.branchId || ''}`, { headers: { 'Authorization': `Bearer ${token}` } });
+    const res = await fetch(`/api/v1/students?per_page=500&branch_id=${campus || ''}`, { headers: { 'Authorization': `Bearer ${token}` } });
     if (res.ok) {
       const data = await res.json();
+      if (generation !== studentListGeneration || campus !== props.branchId) return;
       studentList.value = data.data || data || [];
     }
   } catch (e) { console.error('fetchStudents', e); }
 };
 
-const handleDismiss = async (id) => {
-  if (!confirm('確定忽略此刷卡紀錄？')) return;
+const dismissSwipe = ref(null);
+const swipeSaving = ref(false);
+const swipeError = ref('');
+let swipeTrigger;
+let swipeTable;
+
+function openSwipeDialog(swipe, trigger) {
+  swipeTrigger = trigger;
+  swipeTable = trigger.closest('table');
+  swipeError.value = '';
+  dismissSwipe.value = swipe;
+}
+
+function restoreSwipeFocus(event) {
+  event.preventDefault();
+  const remaining = swipeTable?.isConnected && swipeTable.querySelector('button');
+  const target = swipeTrigger?.isConnected ? swipeTrigger : remaining || refreshButton.value?.$el;
+  target?.focus();
+}
+
+function onSwipeDialogOpen(open) {
+  if (!open) queueMicrotask(() => {
+    if (!swipeSaving.value) dismissSwipe.value = null;
+  });
+}
+
+async function submitDismissSwipe() {
+  const swipe = dismissSwipe.value;
+  if (!swipe || swipeSaving.value || isTeacher.value) return;
+  const scope = attendanceScope;
+  swipeSaving.value = true;
+  swipeError.value = '';
   try {
     const token = await getToken();
-    await fetch(`/api/v1/pending-swipes/${id}`, { method: 'DELETE', headers: { 'Authorization': `Bearer ${token}` } });
+    if (scope !== attendanceScope || isTeacher.value) return;
+    if (!token) throw new Error();
+    const res = await fetch(`/api/v1/pending-swipes/${swipe.id}`, { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } });
+    if (scope !== attendanceScope) return;
+    if (!res.ok) throw new Error();
+    pendingSwipes.value = pendingSwipes.value.filter(row => row.id !== swipe.id);
+    dismissSwipe.value = null;
     fetchPending();
-  } catch (e) { console.error(e); }
-};
+  } catch {
+    if (scope === attendanceScope) swipeError.value = '無法忽略這筆刷卡紀錄，請再試一次。';
+  } finally {
+    if (scope === attendanceScope) swipeSaving.value = false;
+  }
+}
 
 const refreshAll = () => {
   fetchError.value = '';
@@ -2402,6 +2815,8 @@ const refreshAll = () => {
 // Map of class_session_id → most recent active/resolved discrepancy authored by this user.
 // Drives the "已回報" badge and the duplicate-guard behaviour on the report button.
 const discrepancyMap = ref({});
+const discrepancyTones = { pending: 'warning', resolved: 'success' };
+let discrepancyRequest = 0;
 const discrepancyModal = reactive({
   visible: false,
   mode: 'session',         // 'session' | 'missing'
@@ -2422,10 +2837,12 @@ function showDiscrepancyToast(text, tone = 'success') {
 }
 
 async function fetchMyDiscrepanciesMap() {
+  const request = ++discrepancyRequest;
   if (!isTeacher.value && !props.branchId) return;
   try {
     const branchId = props.branchId ? Number(props.branchId) : null;
     const resp = await fetchMyDiscrepancies({ branchId, perPage: 100 });
+    if (request !== discrepancyRequest) return;
     const rows = Array.isArray(resp?.data) ? resp.data : [];
     const map = {};
     rows.forEach((r) => {
@@ -2446,11 +2863,42 @@ async function fetchMyDiscrepanciesMap() {
   }
 }
 
+const pendingReportWrites = reactive(new Set());
+
+function reportWriteKey(sessionId) {
+  return sessionId ? `lesson-${sessionId}` : `missing-${props.branchId || 0}`;
+}
+
+async function performDiscrepancyWrite(request) {
+  const key = reportWriteKey(discrepancyModal.sessionId);
+  const scope = attendanceScope;
+  const branch = props.branchId;
+  pendingReportWrites.add(key);
+  try {
+    const result = await request();
+    if (scope !== attendanceScope && branch === props.branchId && pendingReportWrites.has(key)) {
+      // The original dialog was unmounted during the campus switch. Keep the confirmed
+      // result visible even if the subsequent list refresh fails.
+      const report = result?.discrepancy || result?.existing;
+      if (report?.class_session_id) {
+        discrepancyRequest++;
+        if (report.status === 'withdrawn') delete discrepancyMap.value[report.class_session_id];
+        else discrepancyMap.value[report.class_session_id] = report;
+      }
+      await fetchMyDiscrepanciesMap();
+    }
+    return result;
+  } finally {
+    pendingReportWrites.delete(key);
+  }
+}
+
 function getSessionDiscrepancy(sessionId) {
   return discrepancyMap.value[Number(sessionId) || 0] || null;
 }
 
-function openReportModalForSession(session) {
+function openReportModalForSession(session, event) {
+  discrepancyModal.trigger = event?.currentTarget;
   const existing = getSessionDiscrepancy(session.class_session_id);
   discrepancyModal.mode = 'session';
   discrepancyModal.sessionId = session.class_session_id;
@@ -2465,7 +2913,8 @@ function openReportModalForSession(session) {
   discrepancyModal.visible = true;
 }
 
-function openReportModalMissing() {
+function openReportModalMissing(event) {
+  discrepancyModal.trigger = event?.currentTarget;
   discrepancyModal.mode = 'missing';
   discrepancyModal.sessionId = null;
   discrepancyModal.sessionContext = null;
@@ -2495,6 +2944,7 @@ function onDiscrepancySubmitted(result) {
 }
 
 function onDiscrepancyWithdrawn(result) {
+  discrepancyRequest++;
   const existing = discrepancyModal.existing;
   const sid = Number(result?.discrepancy?.class_session_id || existing?.class_session_id || 0);
   if (sid) {
@@ -2532,14 +2982,12 @@ const formatRecordDate = (dt) => {
 };
 
 const maskRfid = (rfid) => {
-  if (!rfid || rfid.length <= 4) return rfid || '-';
-  return rfid.slice(0, 2) + '****' + rfid.slice(-2);
+  if (rfid == null || rfid === '') return '—';
+  const id = String(rfid);
+  return id.length <= 4 ? '****' : id.slice(0, 2) + '****' + id.slice(-2);
 };
 
-const statusTagClass = (status) => {
-  const map = { present: 'active', late: 'pending', leave: 'excused', excused: 'excused', absent: 'rejected' };
-  return map[status] || '';
-};
+const recordStatusTones = { present: 'success', late: 'warning', leave: 'neutral', excused: 'neutral', absent: 'danger' };
 
 const reasonLabel = (reason) => {
   const map = {
@@ -2563,7 +3011,7 @@ onMounted(() => {
     fetchTeacherCourses();
   }
   refreshTimer = setInterval(() => {
-    quietly(fetchRecords, fetchPendingSessions, !isTeacher.value && fetchPending);
+    quietly(() => fetchRecords({ background: true }), fetchPendingSessions, !isTeacher.value && fetchPending);
   }, 30000);
 });
 
@@ -2574,13 +3022,56 @@ function handleEsc(e) {
 }
 
 onBeforeUnmount(() => {
+  pendingReportWrites.clear();
+  discrepancyRequest++;
+  attendanceScope++;
+  pendingRequest++;
   if (refreshTimer) clearInterval(refreshTimer);
   document.removeEventListener('keydown', handleEsc);
 });
 
+watch([recordsDate, recordsMode, () => props.branchId, () => props.userRole], () => {
+  undoLeaveMessage.value = '';
+  undoErrorsBySession.value = new Map();
+  records.value = [];
+  recordsRequest++;
+  if (statusFocusReturn) {
+    statusFocusReturn = null;
+    cancelLeaveConfirmation();
+  }
+}, { flush: 'sync' });
+
 watch(() => props.branchId, () => {
+  closeDiscrepancyModal();
+  discrepancyMap.value = {};
+  discrepancyToast.visible = false;
+  attendanceScope++;
+  pendingSwipes.value = [];
+  dismissSwipe.value = null;
+  swipeSaving.value = false;
+  quickSubmitting.value = false;
+  quickAttendOpen.value = false;
+  quickForm.value.studentClassId = '';
+  quickTimeError.value = '';
+  batchSubmitting.value = false;
+  feedbackTimeout.stop();
+  batchFeedback.value = '';
+  submittedSessions.value = new Set();
+  selection.clear();
+  records.value = [];
+  pendingSessions.value = [];
+  sessionStatusRows.value = [];
+  pendingMarkStatus.value = {};
   pendingMarkMsg.value = '';
   batchResults.value = [];
+  dirForm.value.studentId = '';
+  onDirStudentChange('');
+  manualForm.value.personKey = '';
+  manualForm.value.memo = '';
+  manualMsg.value = '';
+  dirForm.value.memo = '';
+  studentList.value = [];
+  if (!isTeacher.value) fetchStudents();
   fetchRecords();
   fetchPendingSessions();
   fetchMakeupSessions();
@@ -2594,372 +3085,34 @@ watch(() => props.branchId, () => {
 
 <style scoped>
 
-.att-teacher-snapshot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 20px;
-  margin-bottom: 16px;
-  padding: 18px 20px;
-  border: 1px solid var(--ds-hairline);
-  background: var(--ds-canvas);
-}
-.att-snapshot-eyebrow { margin: 0 0 3px; color: var(--ds-primary-text); font-size: 12px; font-weight: 700; }
-.att-teacher-snapshot h3 { margin: 0; color: var(--ds-ink); font-size: 18px; }
-.att-snapshot-copy { margin: 5px 0 0; color: var(--ds-ink-secondary); font-size: 13px; line-height: 1.5; }
-.att-snapshot-copy strong { color: var(--ds-ink); font-variant-numeric: tabular-nums; }
-@media (max-width: 640px) {
-  .att-teacher-snapshot { align-items: stretch; flex-direction: column; gap: 12px; padding: 16px; }
-  .att-teacher-snapshot .primary { width: 100%; }
-}
-
-/* Stats */
-.att-stats {
-  display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 16px;
-}
-
-/* Workspace hierarchy: action first, context on demand. */
-.att-workspace-intro {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  margin-bottom: 12px;
-  padding: 14px 16px;
-  border: 1px solid var(--ds-hairline);
-  border-radius: 10px;
-  background: var(--ds-canvas);
-}
-.att-workspace-intro h2 {
-  margin: 0;
-  color: var(--ds-ink);
-  font-size: 17px;
-  line-height: 1.3;
-}
-.att-workspace-intro p:last-child {
-  margin: 4px 0 0;
-  color: var(--ds-ink-secondary);
-  font-size: 13px;
-  line-height: 1.45;
-}
-.att-workspace-eyebrow {
-  margin: 0 0 3px;
-  color: var(--ds-primary-text);
-  font-size: 12px;
-  font-weight: 700;
-}
-.att-focus-count {
-  flex: 0 0 auto;
-  padding: 6px 10px;
-  border-radius: 999px;
-  background: var(--ds-danger-wash);
-  color: var(--ds-danger);
-  font-size: 12px;
-  font-weight: 700;
-  white-space: nowrap;
-}
-.att-focus-count.is-clear {
-  background: var(--ds-success-wash);
-  color: var(--ds-success);
-}
-.att-followup-card {
-  margin-top: 12px;
-  padding: 16px 20px;
-  border-color: color-mix(in srgb, var(--ds-warning) 50%, var(--ds-hairline));
-}
-.att-secondary-summary {
-  margin-top: 12px;
-  border: 1px solid var(--ds-hairline);
-  border-radius: 10px;
-  background: var(--ds-canvas);
-}
-.att-secondary-summary > summary {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  min-height: 46px;
-  padding: 10px 14px;
-  color: var(--ds-ink);
-  cursor: pointer;
-  font-size: 13px;
-  font-weight: 700;
-  list-style-position: inside;
-}
-.att-secondary-summary > summary::marker { color: var(--ds-primary-text); }
-.att-secondary-summary > summary span {
-  color: var(--ds-ink-mute);
-  font-size: 12px;
-  font-weight: 500;
-}
-.att-secondary-summary[open] > summary { border-bottom: 1px solid var(--ds-hairline); }
-.att-secondary-summary > .att-stats { margin: 14px; }
-.att-secondary-summary .ta-onduty-section { margin: 0 14px 14px; }
 .att-records-disclosure .att-checkin-card {
   margin: 0;
   border: 0;
   box-shadow: none;
 }
 
-/* Section */
-.att-section-title {
-  font-size: 15px; font-weight: 700; color: var(--ds-primary-text);
-  letter-spacing: 0.3px;
-}
-.att-checkin-header {
-  display: flex; align-items: center; gap: 8px; margin-bottom: 12px;
-}
-.att-badge {
-  display: inline-flex; align-items: center; justify-content: center;
-  min-width: 22px; height: 22px; border-radius: 999px; padding: 0 6px;
-  font-size: 12px; font-weight: 700; color: var(--ds-canvas); background: var(--primary);
-}
-.att-hint {
-  font-size: 0.88rem; color: var(--ds-ink-mute); margin-bottom: 12px;
-}
 .att-empty {
   padding: 24px; text-align: center; font-size: 14px; color: var(--ds-ink-mute);
-}
-.att-completed-next-step {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 20px 24px;
-  background: var(--ds-primary-wash, rgba(232, 121, 36, 0.05));
-  border: 1px solid var(--ds-primary-wash, rgba(232, 121, 36, 0.2));
-  border-radius: 12px;
-  margin: 8px 0;
-}
-.att-completed-msg {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-}
-.att-completed-icon {
-  font-size: 28px;
-  color: var(--ds-success);
-  flex-shrink: 0;
-}
-.att-completed-msg strong {
-  display: block;
-  font-size: 15px;
-  font-weight: 700;
-  color: var(--ds-ink);
-  margin-bottom: 3px;
-}
-.att-completed-msg p {
-  margin: 0;
-  font-size: 13px;
-  color: var(--ds-ink-secondary);
-  line-height: 1.4;
-}
-.att-completed-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-@media (max-width: 640px) {
-  .att-completed-next-step {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 14px;
-    padding: 16px;
-  }
-  .att-completed-btn {
-    width: 100%;
-    justify-content: center;
-  }
 }
 .att-required { color: var(--danger); }
 
 /* Check-in card */
 .att-checkin-card { padding: 20px 24px; }
 
-/* Batch action bar */
-.att-batch-bar {
-  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
-  margin-bottom: 14px; padding: 10px 12px;
-  background: var(--primary-bg, rgba(232,121,36,0.06)); border-radius: 10px;
-}
-.att-batch-hint { font-size: 12px; color: var(--text-light); }
-
-/* Status button group (replaces dropdown) */
-.att-status-group {
-  display: inline-flex; border-radius: 8px; overflow: hidden;
-  border: 1px solid var(--ds-hairline);
-}
-.att-status-btn {
-  padding: 4px 10px; font-size: 12px; font-weight: 600;
-  border: none; background: var(--ds-canvas); color: var(--text-light);
-  cursor: pointer; transition: all 0.15s; min-height: 30px;
-  border-right: 1px solid var(--ds-hairline);
-}
-.att-status-btn:last-child { border-right: none; }
-.att-status-btn:hover { background: rgba(0,0,0,0.04); }
-.att-status-btn.active.att-st-present { background: var(--ds-success); color: var(--ds-canvas); }
-.att-status-btn.active.att-st-late { background: var(--ds-warning); color: var(--ds-canvas); }
-.att-status-btn.active.att-st-excused, .att-status-btn.active.att-st-leave { background: var(--ds-primary); color: var(--ds-canvas); }
-.att-status-btn.active.att-st-absent { background: var(--ds-danger); color: var(--ds-canvas); }
-.att-status-summary {
-  margin-top: 14px;
-  padding: 12px;
-  border: 1px solid rgba(245, 158, 11, 0.28);
-  border-radius: 10px;
-  background: rgba(255, 251, 235, 0.72);
-}
-.att-status-summary-title {
-  font-size: 13px;
-  font-weight: 800;
-  color: var(--ds-warning);
-}
-.att-status-summary-hint {
-  margin: 4px 0 10px;
-  font-size: 12px;
-  color: var(--ds-warning);
-}
-.att-status-summary-list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.att-status-summary-row {
-  display: grid;
-  grid-template-columns: 96px 1fr 1fr 1fr auto 1.5fr;
-  gap: 8px;
-  align-items: center;
-  font-size: 12px;
-}
-.att-status-readonly {
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: var(--ds-canvas-soft, var(--ds-hairline));
-  color: var(--ds-ink-mute);
-  font-weight: 700;
-  text-align: center;
-}
-.att-status-readonly.is-ok { background: var(--ds-success-wash); color: var(--ds-success); }
-.att-status-readonly.is-warn { background: var(--ds-warning-wash); color: var(--ds-warning); }
-.att-status-readonly.is-bad { background: var(--ds-danger-wash); color: var(--ds-danger); }
-/* dark theme only overrides the -wash tokens; keep chip text readable on the dark washes */
-:global([data-theme="dark"]) .att-status-readonly.is-ok,
-:global([data-theme="dark"]) .att-status-readonly.is-warn { color: var(--ds-ink); }
-.att-status-note {
-  color: var(--ds-warning);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 /* Row selected highlight */
 .att-row-selected { background: rgba(232,121,36,0.04); }
 .att-row-selected td { background: transparent; }
 
-/* Mobile card layout */
-.att-cards { display: flex; flex-direction: column; gap: 10px; }
-.att-card {
-  border: 1.5px solid var(--border, rgba(148,163,184,0.2)); border-radius: 12px;
-  padding: 14px; background: var(--ds-canvas); transition: border-color 0.15s;
-}
-.att-card-selected { border-color: var(--primary); background: var(--primary-bg, rgba(232,121,36,0.04)); }
-.att-card-top { display: flex; align-items: flex-start; gap: 10px; }
-.att-card-check { width: 18px; height: 18px; margin-top: 2px; accent-color: var(--primary); flex-shrink: 0; }
-.att-card-info { flex: 1; min-width: 0; }
-.att-card-student { font-size: 15px; font-weight: 700; color: var(--text); }
-.att-card-meta { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; font-size: 13px; color: var(--text-light); }
-.att-card-time { font-weight: 600; }
-.att-card-actions { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
-.att-status-group-mobile { flex: 1; }
-.att-status-group-mobile .att-status-btn { flex: 1; padding: 8px 4px; font-size: 13px; min-height: 40px; }
-.att-card-submit { min-height: 40px; min-width: 56px; }
-
-/* Sticky batch bar (mobile) */
-.att-sticky-batch {
-  position: fixed; bottom: calc(56px + env(safe-area-inset-bottom, 0px)); left: 0; right: 0; z-index: 50;
-  display: flex; align-items: center; justify-content: space-between;
-  padding: 12px 20px;
-  background: var(--ds-canvas); border-top: 1px solid var(--border);
-  box-shadow: 0 -2px 12px rgba(0,0,0,0.08);
-  font-size: 14px; font-weight: 600; color: var(--text);
-  will-change: transform; transform: translateZ(0);
-}
-.att-sticky-batch button { min-width: 100px; }
-
-/* Batch results */
-.att-batch-results {
-  margin-top: 10px; display: flex; flex-direction: column; gap: 4px;
-  max-height: 200px; overflow-y: auto;
-}
-.att-batch-result-item {
-  display: flex; justify-content: space-between; padding: 6px 10px;
-  border-radius: 6px; font-size: 13px;
-}
-.att-batch-result-item.success { background: var(--success-bg); color: var(--success); }
-.att-batch-result-item.error { background: var(--danger-bg); color: var(--danger); }
-
-/* Confirm dialog styles moved to non-scoped block (Teleport renders outside component root) */
-
 /* Desktop / Mobile visibility */
 .att-desktop-only { display: block; }
 .att-mobile-only { display: none; }
-
-.att-status-select {
-  padding: 4px 8px; border-radius: 6px; border: 1px solid var(--ds-hairline);
-  font-size: 13px;
-}
-
-/* Manual entry (collapsed) */
-.att-manual-details {
-  margin-top: 16px; border-top: 1px solid rgba(148,163,184,0.15); padding-top: 12px;
-}
-.att-manual-toggle {
-  cursor: pointer; font-size: 13px; font-weight: 600; color: var(--ds-primary-text);
-  padding: 6px 0; user-select: none;
-}
-.att-manual-toggle:hover { text-decoration: underline; }
-.att-manual-grid {
-  display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
-  gap: 10px 14px; align-items: end; margin-top: 12px;
-}
-.att-submit-wrap { display: flex; flex-direction: column; }
-.att-submit-wrap button { width: 100%; }
-
-/* Records card */
-.att-records-card { padding: 20px 24px; }
-.att-records-header {
-  display: flex; justify-content: space-between; align-items: center;
-  flex-wrap: wrap; gap: 12px; margin-bottom: 16px;
-}
-.att-records-controls { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-.att-search-input { width: 150px; padding: 7px 12px; font-size: 13px; }
-.att-filter-select { width: 100px; padding: 7px 10px; font-size: 13px; }
-.att-date-input { width: 140px; padding: 7px 10px; font-size: 13px; }
-.att-records-date-badge { font-size: 12px; font-weight: 400; color: var(--ds-primary-text); background: var(--ds-canvas-soft); border-radius: 6px; padding: 2px 8px; margin-left: 8px; }
-.att-mode-toggle { display: inline-flex; border-radius: 8px; overflow: hidden; border: 1px solid var(--ds-hairline); }
-.att-mode-btn { padding: 5px 12px; font-size: 12px; font-weight: 600; border: none; background: var(--ds-canvas); color: var(--text-light); cursor: pointer; transition: all 0.15s; border-right: 1px solid var(--ds-hairline); }
-.att-mode-btn:last-child { border-right: none; }
-.att-mode-btn:hover { background: rgba(0,0,0,0.04); }
-.att-mode-btn.active { background: var(--ds-primary); color: var(--ds-canvas); }
 
 /* Table */
 .att-table-scroll { overflow-x: auto; }
 .att-time-range { font-weight: 600; font-size: 13.5px; white-space: nowrap; }
 .att-time-sep { color: var(--text-light); font-size: 13px; }
 .att-person-name { font-weight: 600; font-size: 13.5px; }
-.att-rfid { font-family: 'Courier New', monospace; font-size: 13px; letter-spacing: 1px; color: var(--text-light); }
 
-.att-record-row:hover { background: rgba(245,124,0,0.04); }
-
-/* Inline edit */
-.att-inline-edit { display: flex; gap: 4px; align-items: center; justify-content: flex-end; }
-.att-inline-edit .att-status-select { font-size: 12px; padding: 2px 4px; }
-
-/* Tags */
-.status-tag.excused, .status-tag.leave { background: var(--ds-canvas-soft); color: var(--ds-primary-text); }
-.status-tag.rejected { background: var(--danger-bg); color: var(--danger); }
-.att-self-study-tag { background: var(--ds-warning-wash); color: var(--ds-warning); border: 1px solid var(--ds-warning); }
 
 /* Messages */
 .att-msg {
@@ -2968,78 +3121,17 @@ watch(() => props.branchId, () => {
 .att-msg.success { background: var(--success-bg); color: var(--success); }
 .att-msg.error { background: var(--danger-bg); color: var(--danger); }
 
-/* Refresh hint */
-.att-refresh-hint {
-  margin-top: 12px; font-size: 12px; color: var(--text-light); text-align: right;
-}
-
-/* Makeup attendance filters */
-.att-makeup-filters {
-  display: flex; gap: 12px; align-items: end; flex-wrap: wrap; margin-bottom: 16px;
-}
-.att-makeup-filters .form-group { min-width: 140px; }
-.att-makeup-filters .att-submit-wrap { min-width: 112px; }
-.att-badge-warn { background: var(--ds-warning); }
-.att-load-more { text-align: center; padding: 12px 0; }
-
-/* Pending card */
-.att-pending-card { padding: 20px 24px; border-color: color-mix(in srgb, var(--ds-warning) 50%, var(--ds-hairline)); }
-
 /* ──────── Responsive ──────── */
 @media (max-width: 768px) {
-  .att-stats { grid-template-columns: repeat(2, 1fr); }
-  .att-manual-grid { grid-template-columns: 1fr; }
-  .att-records-header { flex-direction: column; align-items: stretch; }
-  .att-records-controls { flex-direction: column; }
-  .att-search-input, .att-filter-select { width: 100%; }
   .att-desktop-only { display: none; }
   .att-mobile-only { display: flex; }
-  .att-sticky-batch { display: flex; }
-  .att-status-summary-row {
-    grid-template-columns: 1fr;
-    gap: 3px;
-    padding: 8px 0;
-    border-top: 1px solid rgba(245, 158, 11, 0.18);
-  }
-  .att-status-note {
-    white-space: normal;
-  }
-
-  .att-makeup-card {
-    padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px));
-  }
-  .att-makeup-filters {
-    display: grid;
-    grid-template-columns: 1fr;
-    align-items: stretch;
-    gap: 10px;
-  }
-  .att-makeup-filters .form-group,
-  .att-makeup-filters .att-submit-wrap {
-    min-width: 0;
-    width: 100%;
-  }
-  .att-makeup-filters .att-submit-wrap label {
-    display: none;
-  }
-  .att-makeup-filters .att-submit-wrap button {
-    min-height: 46px;
-    width: 100%;
-  }
-  .att-makeup-card .att-table-scroll {
-    margin-bottom: 16px;
-  }
 
 }
 
 @media (max-width: 480px) {
-  .att-stats { grid-template-columns: repeat(2, 1fr); gap: 8px; }
-  .att-checkin-card, .att-records-card, .att-pending-card { padding: 16px; }
-  .att-card { padding: 12px; }
-  .att-status-group-mobile .att-status-btn { padding: 8px 2px; font-size: 12px; }
+  .att-checkin-card { padding: 16px; }
 }
 
-/* ── Missing CTA actions ─────────────────────────────────────── */
 .att-missing-cta-actions {
   display: flex;
   align-items: center;
@@ -3047,67 +3139,10 @@ watch(() => props.branchId, () => {
   margin-left: auto;
   flex-wrap: wrap;
 }
-.att-build-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 6px 12px;
-  min-height: 44px;
-  background: var(--ds-primary);
-  color: var(--ds-canvas);
-  border: none;
-  border-radius: 8px;
-  font-size: 13px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: background 0.15s;
-}
-.att-build-btn:hover { background: var(--ds-primary); }
-.att-build-btn.active { background: var(--ds-primary); }
-.att-build-btn .material-symbols-outlined { font-size: 17px; }
-
-/* ── Teacher quick-attend inline form ───────────────────────── */
-.att-quick-attend-wrap {
-  max-height: 0;
-  overflow: hidden;
-  transition: max-height 0.15s ease;
-}
-.att-quick-attend-wrap.open {
-  max-height: 500px;
-}
-.att-quick-attend-form {
-  border: 1px solid var(--ds-hairline);
-  border-radius: 10px;
-  padding: 16px;
-  margin-top: 10px;
-  background: var(--ds-canvas-soft);
-}
-.att-quick-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
-  gap: 10px 14px;
-  margin-bottom: 12px;
-}
-.att-quick-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-}
 .att-field-err {
   font-size: 12px;
   color: var(--ds-danger);
   margin: 4px 0 0;
-}
-.att-skeleton-bar {
-  height: 36px;
-  background: linear-gradient(90deg, var(--ds-hairline) 25%, var(--ds-canvas-soft) 50%, var(--ds-hairline) 75%);
-  background-size: 200% 100%;
-  animation: att-shimmer 1.2s infinite;
-  border-radius: 6px;
-}
-@keyframes att-shimmer {
-  0% { background-position: 200% 0; }
-  100% { background-position: -200% 0; }
 }
 .att-spin {
   animation: att-spin-anim 0.8s linear infinite;
@@ -3116,127 +3151,17 @@ watch(() => props.branchId, () => {
 }
 @keyframes att-spin-anim { to { transform: rotate(360deg); } }
 
-/* ── Director mode tabs ─────────────────────────────────────── */
-.att-dir-mode-tabs { margin: 14px 0 12px; }
-
 @media (max-width: 768px) {
-  .att-quick-grid { grid-template-columns: 1fr; }
   .att-missing-cta { flex-wrap: wrap; }
   .att-missing-cta-actions { width: 100%; justify-content: flex-end; }
 }
 @media (max-width: 480px) {
   .att-missing-cta-actions { flex-direction: column; align-items: stretch; }
-  .att-build-btn, .att-missing-link { width: 100%; justify-content: center; }
+  .att-missing-cta-actions > button { width: 100%; justify-content: center; }
 }
 </style>
 
-<!-- Non-scoped: Teleport'd confirm dialog renders outside component root -->
 <style>
-.att-confirm-overlay {
-  position: fixed; inset: 0; z-index: 10100; background: rgba(0,0,0,0.4);
-  display: flex; align-items: flex-end; justify-content: center;
-}
-.att-confirm-sheet {
-  background: var(--ds-canvas); border-radius: 16px 16px 0 0;
-  padding: 24px; padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px));
-  width: 100%; max-width: 480px;
-  box-shadow: 0 -4px 24px rgba(0,0,0,0.12);
-}
-.att-confirm-title { font-size: 16px; font-weight: 700; color: var(--text); margin-bottom: 12px; }
-.att-confirm-body { font-size: 14px; color: var(--text-light); white-space: pre-line; margin-bottom: 20px; line-height: 1.6; }
-.att-confirm-actions { display: flex; gap: 10px; justify-content: flex-end; }
-.att-confirm-actions button { min-width: 80px; min-height: 40px; }
-
-@media (max-width: 768px) {
-  .att-confirm-overlay { align-items: flex-end; }
-}
-@media (min-width: 769px) {
-  .att-confirm-overlay { align-items: center; }
-  .att-confirm-sheet { border-radius: 16px; }
-}
-
-/* ── Schedule-discrepancy UI ─────────────────────────────────── */
-.att-ops-stack {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  align-items: flex-end;
-}
-.att-ops-stack { flex-direction: row; align-items: center; justify-content: flex-end; flex-wrap: nowrap; white-space: nowrap; }
-.att-ops-stack .att-report-btn { padding: 6px; min-width: 36px; justify-content: center; }
-
-.att-report-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 6px 10px;
-  min-height: 36px;
-  border: 1px solid var(--ds-hairline);
-  background: var(--ds-warning-wash);
-  color: var(--ds-warning);
-  border-radius: 6px;
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: background 120ms ease, border-color 120ms ease;
-}
-.att-report-btn:hover { background: var(--ds-warning-wash); }
-.att-report-btn .material-symbols-outlined { font-size: 16px; }
-.att-report-btn-active {
-  border-color: var(--ds-warning);
-  background: var(--ds-warning);
-  color: var(--ds-canvas);
-}
-.att-report-btn-active:hover { background: var(--ds-warning); border-color: var(--ds-warning); }
-
-.att-report-btn-mobile {
-  min-height: 44px;
-  padding: 10px 14px;
-  font-size: 13px;
-}
-
-.att-card-cta-row {
-  display: flex;
-  gap: 6px;
-  align-items: center;
-}
-
-.att-report-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  padding: 2px 8px;
-  font-size: 11px;
-  font-weight: 600;
-  border-radius: 999px;
-  margin-left: 6px;
-  vertical-align: middle;
-  border: 1px solid transparent;
-  white-space: nowrap;
-}
-.att-report-badge .material-symbols-outlined { font-size: 13px; }
-.att-report-badge-pending,
-.att-report-badge-acknowledged {
-  background: var(--ds-warning-wash);
-  color: var(--ds-warning);
-  border-color: var(--ds-hairline);
-}
-.att-report-badge-acknowledged {
-  background: var(--ds-canvas-soft);
-  color: var(--ds-primary-text);
-  border-color: var(--ds-hairline);
-}
-.att-report-badge-resolved {
-  background: var(--ds-success-wash);
-  color: var(--ds-success);
-  border-color: var(--ds-hairline);
-}
-.att-report-badge-mobile {
-  margin-left: 0;
-  margin-top: 4px;
-  display: inline-flex;
-}
-
 .att-missing-cta {
   display: flex;
   align-items: center;
@@ -3247,7 +3172,7 @@ watch(() => props.branchId, () => {
   border-radius: 8px;
   background: var(--ds-canvas-soft);
   color: var(--ds-ink-mute);
-  font-size: 13px;
+  font-size: var(--tpl-text-body);
 }
 .att-missing-cta .material-symbols-outlined { font-size: 18px; color: var(--ds-warning); }
 .att-missing-link {
@@ -3255,7 +3180,7 @@ watch(() => props.branchId, () => {
   background: none;
   border: 0;
   color: var(--ds-primary-text);
-  font-size: 13px;
+  font-size: var(--tpl-text-body);
   font-weight: 600;
   cursor: pointer;
   padding: 6px 10px;
@@ -3293,137 +3218,6 @@ watch(() => props.branchId, () => {
   .sd-toast { top: 12px; right: 12px; left: 12px; }
 }
 
-/* ──────── Tab Switcher ──────── */
-.att-status-btn:focus-visible { outline: 3px solid var(--ds-info-wash); outline-offset: 2px; }
-@media (max-width: 640px) {
-  .att-workspace-intro { align-items: flex-start; flex-direction: column; gap: 10px; }
-  .att-focus-count { align-self: flex-start; }
-  .att-secondary-summary > summary { align-items: flex-start; flex-direction: column; gap: 3px; }
-}
-
-/* ──────── Teacher Tab Content ──────── */
-.ta-anomaly-list { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
-.ta-anomaly-row {
-  display: flex; align-items: center; justify-content: space-between;
-  padding: 10px 12px;
-  background: var(--ds-canvas-soft);
-  border-radius: 8px; gap: 8px;
-}
-.ta-row-info { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; flex: 1; }
-.ta-name { font-weight: 600; font-size: 14px; }
-.ta-time { font-size: 13px; color: var(--ds-ink-mute); }
-.ta-cell-warn { color: var(--ds-warning); font-weight: 500; }
-.ta-cell-muted { color: var(--ds-ink-mute); font-size: 13px; }
-.ta-unclosed-row {
-  display: flex; align-items: center; gap: 10px;
-  padding: 8px 0;
-  border-top: 1px solid var(--border);
-  font-size: 14px;
-}
-.att-date-input {
-  border: 1px solid var(--border); border-radius: 6px;
-  padding: 4px 8px; font-size: 13px;
-}
-
-/* Teacher Status Badges */
-.ts-badge-ok    { background: var(--ds-success-wash); color: var(--ds-success); padding: 2px 8px; border-radius: 20px; font-size: 12px; font-weight: 600; }
-.ts-badge-late  { background: var(--ds-danger-wash); color: var(--ds-danger); padding: 2px 8px; border-radius: 20px; font-size: 12px; font-weight: 600; }
-.ts-badge-warn  { background: var(--ds-warning-wash); color: var(--ds-warning); padding: 2px 8px; border-radius: 20px; font-size: 12px; font-weight: 600; }
-.ts-badge-error { background: var(--ds-danger-wash); color: var(--ds-danger); padding: 2px 8px; border-radius: 20px; font-size: 12px; font-weight: 600; }
-.ts-badge-muted { background: var(--ds-canvas-soft); color: var(--ds-ink-mute); padding: 2px 8px; border-radius: 20px; font-size: 12px; font-weight: 600; }
-
-/* 行政出勤區（source_only — 到班但無排課，正常狀態） */
-.ta-onduty-section {
-  margin-top: 12px;
-  padding: 10px 12px;
-  background: var(--ds-success-wash);
-  border-radius: 8px;
-  border: 1px solid var(--ds-hairline);
-}
-.ta-onduty-title {
-  font-size: 12px;
-  color: var(--ds-success);
-  font-weight: 600;
-  margin-bottom: 8px;
-}
-.ta-onduty-list { display: flex; flex-wrap: wrap; gap: 6px; }
-.ta-onduty-chip {
-  font-size: 12px;
-  background: var(--ds-success-wash);
-  color: var(--ds-success);
-  padding: 2px 10px;
-  border-radius: 20px;
-}
-
-/* ── DeleteDialog / ConvertModal 共用 overlay ── */
-.att-overlay {
-  position: fixed; inset: 0; z-index: 10200;
-  background: rgba(0,0,0,0.45);
-  display: flex; align-items: center; justify-content: center;
-  padding: 16px;
-}
-.att-dialog {
-  background: var(--ds-canvas);
-  border-radius: 12px;
-  padding: 24px;
-  width: 100%; max-width: 420px;
-  box-shadow: 0 8px 32px rgba(0,0,0,0.18);
-}
-.att-dialog-summary {
-  background: var(--ds-canvas-soft);
-  border-radius: 8px;
-  padding: 10px 14px;
-  font-size: 14px;
-  display: flex; flex-direction: column; gap: 4px;
-  margin-bottom: 16px;
-}
-.att-dialog-label { font-weight: 600; margin-right: 6px; }
-.att-dialog-field { display: flex; flex-direction: column; gap: 4px; }
-.att-dialog-textarea {
-  width: 100%; resize: vertical; min-height: 72px;
-  border: 1px solid var(--ds-hairline);
-  border-radius: 8px; padding: 8px 10px;
-  font-size: 14px; font-family: inherit;
-  background: var(--ds-canvas);
-  color: var(--ds-ink);
-}
-.att-dialog-textarea:focus { outline: 2px solid var(--ds-primary); outline-offset: 1px; }
-.att-dialog-actions {
-  display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px;
-}
-button.danger { background: var(--ds-danger) !important; color: var(--ds-canvas) !important; }
-button.danger:hover:not(:disabled) { background: var(--ds-danger) !important; }
-
-/* ── 課程選擇列表 ── */
-.att-course-list {
-  display: flex; flex-direction: column; gap: 8px;
-  max-height: 240px; overflow-y: auto;
-  padding: 4px 2px;
-}
-.att-course-item {
-  display: flex; align-items: center; gap: 10px;
-  padding: 10px 12px;
-  border: 1px solid var(--ds-hairline);
-  border-radius: 8px; cursor: pointer;
-  transition: border-color .15s, background .15s;
-}
-.att-course-item:hover:not(.disabled) { border-color: var(--ds-primary); background: var(--ds-primary-wash); }
-.att-course-item.disabled { opacity: 0.5; cursor: not-allowed; }
-.att-course-info { display: flex; flex-direction: column; gap: 2px; }
-.att-course-name { font-size: 14px; font-weight: 500; }
-.att-course-teacher { font-size: 12px; color: var(--ds-ink-mute); }
-.att-course-sessions { font-size: 12px; color: var(--ds-ink-mute); }
-.att-course-sessions.sessions-empty { color: var(--ds-danger); }
-
-/* ── spinner for month export loading ── */
-.att-spinner {
-  border: 2px solid rgba(0,0,0,0.15);
-  border-top-color: var(--ds-primary);
-  border-radius: 50%; animation: spin .7s linear infinite;
-  vertical-align: -2px;
-}
-@keyframes spin { to { transform: rotate(360deg); } }
-
 /* Keep attendance actions and compact filters on the shared touch rhythm. */
 .att-page button {
   min-height: var(--ds-control-height-touch, 44px);
@@ -3433,10 +3227,7 @@ button.danger:hover:not(:disabled) { background: var(--ds-danger) !important; }
 .att-page textarea {
   min-height: var(--ds-control-height-touch, 44px);
 }
-.att-page .at-btn,
-.att-page .att-status-btn,
-.att-page .att-card-submit,
-.att-page .att-mode-btn {
+.att-page .at-btn {
   min-height: var(--ds-control-height-touch, 44px) !important;
 }
 </style>

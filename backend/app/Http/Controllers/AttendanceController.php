@@ -6,6 +6,7 @@ use App\Models\Campus;
 use App\Models\ClassSession;
 use App\Models\LearningRecord;
 use App\Support\AttendanceStatus;
+use App\Support\TeachingCampus;
 use App\Support\DeadlockRetry;
 use App\Models\PendingSwipe;
 use App\Models\Schedule;
@@ -23,6 +24,7 @@ use App\Services\SharedPackagePlanningService;
 use App\Services\SubstituteScheduleService;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
+use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
@@ -30,6 +32,23 @@ class AttendanceController extends Controller
 {
     public function __construct(private LeaveAttendanceService $leaveAttendanceService)
     {
+    }
+
+    /** Minutes a teacher has to take back their own attendance mark; later corrections go through a director. */
+    public const OWN_UNDO_MINUTES = 10;
+
+    /** @param object $signin a StudentSingIn row (model or query row) */
+    public static function teacherMayUndo(object $signin, int $userId): bool
+    {
+        return $userId > 0
+            && (int) ($signin->RecordedByUserID ?? 0) === $userId
+            && empty($signin->VoidedAt)
+            // Only the marks the void flow returns to 還沒點名. A leave also moves the course end date (取消請假, director);
+            // trial / tutoring / duty lessons keep their own lesson status after a void.
+            && in_array($signin->Status ?? '', ['present', 'late', 'absent'], true)
+            // RecordedAt is written once on insert; MDT moves on every later edit and would reopen the window.
+            && ! empty($signin->RecordedAt)
+            && Carbon::parse($signin->RecordedAt)->gte(now()->subMinutes(self::OWN_UNDO_MINUTES));
     }
 
     public function index(Request $request)
@@ -81,8 +100,10 @@ class AttendanceController extends Controller
         // sign-in time) instead of the student's current CampusID. This ensures
         // records stay with the correct branch even after a student transfers.
         if ($selectedCampusId !== null) {
-            $query->where(function ($q) use ($selectedCampusId) {
+            $query->where(function ($q) use ($selectedCampusId, $role) {
                 $q->where('si.CampusID', $selectedCampusId)
+                  // Same rule as store(): a teacher's lesson belongs to where it is taught (rows are already their own).
+                  ->when($role === 'teacher', fn ($t) => $t->orWhere('sc.teaching_campus_id', $selectedCampusId))
                   ->orWhere(function ($q2) use ($selectedCampusId) {
                       // Fallback for legacy records that don't have CampusID set
                       $q2->whereNull('si.CampusID')
@@ -90,8 +111,9 @@ class AttendanceController extends Controller
                   });
             });
         } elseif (!empty($campusIds)) {
-            $query->where(function ($q) use ($campusIds) {
+            $query->where(function ($q) use ($campusIds, $role) {
                 $q->whereIn('si.CampusID', $campusIds)
+                  ->when($role === 'teacher', fn ($t) => $t->orWhereIn('sc.teaching_campus_id', $campusIds))
                   ->orWhere(function ($q2) use ($campusIds) {
                       // Fallback for legacy records that don't have CampusID set
                       $q2->whereNull('si.CampusID')
@@ -200,6 +222,7 @@ class AttendanceController extends Controller
                     DB::raw('NOW() as MDT'),
                     'cs.id as ClassSessionID',
                     DB::raw("'leave' as Status"),
+                    DB::raw("CASE WHEN cs.Status = 'leave_adjusted' THEN 1 ELSE 0 END as retro_leave_without_sign_in"),
                     DB::raw("'student' as PersonType"),
                     'st.CampusID',
                     DB::raw('0 as SessionDeducted'),
@@ -231,16 +254,18 @@ class AttendanceController extends Controller
             'excused' => '請假',
         ];
 
-        $records->getCollection()->transform(function ($row) use ($statusLabelMap) {
+        $viewerUserId = $role === 'teacher' ? (int) ($request->attributes->get('auth_user')->id ?? 0) : 0;
+        $records->getCollection()->transform(function ($row) use ($statusLabelMap, $viewerUserId) {
             $personType = strtolower((string) ($row->PersonType ?? 'student'));
             $isTeacher = $personType === 'teacher';
             $personName = $isTeacher
                 ? ($row->teacher_name ?: ($row->student_name ?: '—'))
                 : ($row->student_name ?: ($row->teacher_name ?: '—'));
 
+            $row->retro_leave_without_sign_in = (bool) ($row->retro_leave_without_sign_in ?? false);
             $row->person_name = $personName;
             $row->person_type_label = $isTeacher ? '老師' : '學生';
-            $row->status_label = $statusLabelMap[$row->Status] ?? $row->Status;
+            $row->status_label = $row->retro_leave_without_sign_in ? '補請假' : ($statusLabelMap[$row->Status] ?? $row->Status);
             if (empty($row->campus_name) && !empty($row->student_campus_id)) {
                 $row->campus_name = '分校 #' . $row->student_campus_id;
             }
@@ -249,6 +274,7 @@ class AttendanceController extends Controller
             $row->recorded_by_name = $row->recorded_by_name ?? '';
             $row->recorded_at = $row->MDT ?? null;
             $row->record_source = !empty($row->RecordedByUserID) ? 'manual' : 'automated';
+            $row->can_undo_own = $viewerUserId > 0 && ! $row->retro_leave_without_sign_in && self::teacherMayUndo($row, $viewerUserId);
             $row->class_type = $row->class_type ?? '';
             return $row;
         });
@@ -273,7 +299,7 @@ class AttendanceController extends Controller
 
         if ($request->filled('branch_id')) {
             $bid = (int) $request->input('branch_id');
-            if ($role !== 'super_admin' && !empty($campusIds) && !in_array($bid, $campusIds, true)) {
+            if ($role !== 'super_admin' && !in_array($bid, $campusIds, true)) {
                 return response()->json(['message' => 'Forbidden'], 403);
             }
             $campusIds = [$bid];
@@ -283,78 +309,57 @@ class AttendanceController extends Controller
 
         $startDate = $request->input('start_date', Carbon::now()->subDays(7)->toDateString());
         $endDate = $request->input('end_date', Carbon::now()->toDateString());
-        $perPage = min((int) ($request->input('per_page', 50)), 200);
-
-        $studentIds = Student::whereIn('CampusID', $campusIds)->pluck('id');
-        $allClassIdsInCampus = StudentClass::whereIn('StudentID', $studentIds)->where('Stop', 0)->pluck('ID');
-        if ($role === 'teacher') {
-            $teacherId = (int) ($request->attributes->get('auth_teacher_id') ?? 0);
-            if ($teacherId > 0) {
-                $contractClassIds = StudentClass::whereIn('StudentID', $studentIds)
-                    ->where('TeacherID', $teacherId)
-                    ->where('Stop', 0)
-                    ->pluck('ID');
-                $subClassIds = DB::table('schedules')
-                    ->where('status', 'scheduled')
-                    ->whereNotNull('original_schedule_id')
-                    ->where('teacher_id', $teacherId)
-                    ->whereBetween(DB::raw('DATE(schedule_date)'), [$startDate, $endDate])
-                    ->whereIn('student_course_id', $allClassIdsInCampus)
-                    ->pluck('student_course_id')
-                    ->unique();
-                $classIds = $contractClassIds->merge($subClassIds)->unique()->values();
-            } else {
-                $classIds = collect();
-            }
-        } else {
-            $classIds = $allClassIdsInCampus;
-        }
-
+        $perPage = max(1, min((int) $request->input('per_page', 50), 200));
         $now = Carbon::now()->format('Y-m-d H:i:s');
-        $sessionsBuilder = ClassSession::with(['studentClass.student'])
-            ->whereIn('StudentClassID', $classIds)
-            ->whereBetween('SessionDate', [$startDate, $endDate])
-            ->endedUnmarked($now);
+        $query = ClassSession::query()->join('StudentClass as sc', 'sc.ID', '=', 'ClassSession.StudentClassID')
+            ->join('Student as st', 'st.id', '=', 'sc.StudentID')->where('sc.Stop', 0)
+            ->select('ClassSession.*', 'sc.TeacherID as contract_teacher')
+            ->whereBetween('ClassSession.SessionDate', [$startDate, $endDate])->endedUnmarked($now)
+            ->orderByDesc('ClassSession.SessionDate')->orderByDesc('ClassSession.StartTime')->orderByDesc('ClassSession.id');
 
-        // Bug fix (2026-04-21)：堂次級精確過濾——代課後原老師不應在補點名看到被代課堂
-        // classIds 是保守超集合（課程級）；此處補做堂次級（session × date × time）確認
-        if ($role === 'teacher' && isset($teacherId) && $teacherId > 0) {
-            $sessionsBuilder->where(function ($outer) use ($teacherId) {
-                $outer->whereExists(function ($q) use ($teacherId) {
-                    $q->select(DB::raw(1))
-                        ->from('schedules as sub_s')
-                        ->whereColumn('sub_s.student_course_id', 'ClassSession.StudentClassID')
-                        ->whereColumn('sub_s.schedule_date', 'ClassSession.SessionDate')
-                        ->whereRaw('sub_s.start_time = SUBSTRING(ClassSession.StartTime, 1, 5)')
-                        ->where('sub_s.status', 'scheduled')
-                        ->whereNotNull('sub_s.original_schedule_id')
-                        ->where('sub_s.teacher_id', $teacherId);
-                });
-                $outer->orWhere(function ($noSub) use ($teacherId) {
-                    $noSub->whereNotExists(function ($q) {
-                        $q->select(DB::raw(1))
-                            ->from('schedules as sub_s2')
-                            ->whereColumn('sub_s2.student_course_id', 'ClassSession.StudentClassID')
-                            ->whereColumn('sub_s2.schedule_date', 'ClassSession.SessionDate')
-                            ->whereRaw('sub_s2.start_time = SUBSTRING(ClassSession.StartTime, 1, 5)')
-                            ->where('sub_s2.status', 'scheduled')
-                            ->whereNotNull('sub_s2.original_schedule_id');
-                    })->whereExists(function ($q) use ($teacherId) {
-                        $q->select(DB::raw(1))
-                            ->from('StudentClass as sc_self')
-                            ->whereColumn('sc_self.ID', 'ClassSession.StudentClassID')
-                            ->where('sc_self.TeacherID', $teacherId);
+        if ($role === 'teacher') {
+            $teacher = (int) $request->attributes->get('auth_teacher_id', 0);
+            $query->whereIn(DB::raw(StudentClass::teachingCampusSql()), $campusIds)
+                ->where(function ($q) use ($teacher) {
+                    $q->where('sc.TeacherID', $teacher)->orWhereExists(function ($rows) use ($teacher) {
+                        $rows->selectRaw('1')->from('schedules as sched')->whereColumn('sched.student_course_id', 'sc.ID')
+                            ->whereColumn('sched.schedule_date', 'ClassSession.SessionDate')
+                            ->where('sched.teacher_id', $teacher)->whereIn('sched.status', ['scheduled', 'leave']);
+                    })->orWhereExists(function ($rows) use ($teacher) {
+                        $rows->selectRaw('1')->from('LearningRecord as lr')->whereColumn('lr.ClassSessionID', 'ClassSession.id')
+                            ->whereNull('lr.VoidedAt')->where('lr.TeacherID', $teacher);
                     });
                 });
-            });
+            // Only the effective teacher at each date/start may see the student. Count after resolving
+            // assignments, and retain just the requested page before loading student names.
+            $page = LengthAwarePaginator::resolveCurrentPage();
+            $offset = ($page - 1) * $perPage;
+            $count = 0;
+            $items = (new ClassSession)->newCollection();
+            if ($teacher > 0) {
+                $query->chunk(250, function ($chunk) use ($teacher, $offset, $perPage, &$count, $items) {
+                    $assigned = $this->effectiveTeachersForSessions($chunk);
+                    foreach ($chunk as $session) {
+                        if ($assigned[$session->id] === $teacher) {
+                            if ($count >= $offset && $items->count() < $perPage) {
+                                $session->setAttribute('effective_teacher', $teacher);
+                                $items->push($session);
+                            }
+                            $count++;
+                        }
+                    }
+                });
+            }
+            $sessions = new LengthAwarePaginator($items, $count, $perPage, $page, ['path' => $request->url()]);
+        } else {
+            $sessions = $query->whereIn('st.CampusID', $campusIds)->paginate($perPage);
+            $items = $sessions->getCollection();
+            $assigned = $this->effectiveTeachersForSessions($items);
+            foreach ($items as $session) {
+                $session->setAttribute('effective_teacher', $assigned[$session->id]);
+            }
         }
-
-        $sessions = $sessionsBuilder
-            ->orderBy('SessionDate', 'desc')
-            ->orderBy('StartTime', 'desc')
-            ->paginate($perPage);
-
-        $items = $sessions->getCollection();
+        $items->load('studentClass.student');
 
         $subjectIds = $items->pluck('studentClass.SubjectID')->filter()->unique()->values();
         $subjectNames = [];
@@ -365,24 +370,17 @@ class AttendanceController extends Controller
                 ->all();
         }
 
-        $substituteBySession = $this->batchSubstituteTeacherIdsForClassSessions($items);
-
-        $teacherIds = $items->pluck('studentClass.TeacherID')->filter()->unique()->values()
-            ->merge(collect($substituteBySession)->filter()->values())
-            ->unique()
-            ->values();
+        $teacherIds = $items->pluck('effective_teacher')->filter()->unique()->values();
         $teacherNames = [];
         if ($teacherIds->isNotEmpty()) {
             $teacherNames = DB::table('User')->whereIn('id', $teacherIds)->pluck('Name', 'id')->all();
         }
 
-        $sessions->getCollection()->transform(function (ClassSession $cs) use ($subjectNames, $teacherNames, $substituteBySession) {
+        $sessions->getCollection()->transform(function (ClassSession $cs) use ($subjectNames, $teacherNames) {
             $sc = $cs->studentClass;
             $student = $sc ? $sc->student : null;
             $subjectId = $sc ? ($sc->SubjectID ?? 0) : 0;
-            $contractTeacherId = $sc ? (int) ($sc->TeacherID ?? 0) : 0;
-            $subId = (int) ($substituteBySession[$cs->id] ?? 0);
-            $teacherId = $subId > 0 ? $subId : $contractTeacherId;
+            $teacherId = (int) $cs->getAttribute('effective_teacher');
             $sessionStatus = strtolower(trim((string) ($cs->Status ?? 'scheduled')));
             return [
                 'id' => $cs->id,
@@ -469,13 +467,11 @@ class AttendanceController extends Controller
                 }
             }
 
-            if (!empty($campusIds)) {
-                $allowed = Student::whereIn('CampusID', $campusIds)
-                    ->where('id', $studentClass->StudentID)
-                    ->exists();
-                if (!$allowed) {
-                    return response()->json(['message' => 'Forbidden'], 403);
-                }
+            $student = Student::find($data['StudentID']);
+            $teachingCampus = $studentClass->teaching_campus_id;
+            $requiredCampus = $role === 'teacher' && $teachingCampus ? $teachingCampus : $student?->CampusID;
+            if ($role !== 'super_admin' && !in_array((int) $requiredCampus, $campusIds, true)) {
+                return response()->json(['message' => 'Forbidden'], 403);
             }
             $classSession = null;
 
@@ -490,6 +486,9 @@ class AttendanceController extends Controller
                     ->whereRaw('SUBSTRING(StartTime, 1, 5) = ?', [substr((string) $data['StartTime'], 0, 5)])
                     ->orderBy('id')
                     ->first();
+                if (!$classSession && $role === 'teacher' && $teachingCampus && !in_array((int) $student->CampusID, $campusIds, true)) {
+                    return response()->json(['message' => '找不到已安排的跨校堂次。'], 422);
+                }
                 if (!$classSession) {
                     $classSession = app(ClassSessionMaterializationService::class)->upsertSlot([
                         'StudentClassID' => $studentClass->ID,
@@ -521,10 +520,15 @@ class AttendanceController extends Controller
                 $effectiveTeacherId = $authTeacherId;
             }
 
-            $student = Student::find($data['StudentID']);
-
             if ($status === 'excused') {
                 $status = 'leave';
+            }
+
+            // Founder 2026-12-03: a shared lesson plan that has used everything it bought takes no new lesson until renewed.
+            if (in_array($status, AttendanceStatus::deductibleCodes(), true)
+                && ($refusal = app(SharedPackagePlanningService::class)->lessonRefusal($studentClass, (int) $classSession->id ?: null))) {
+                // Thrown, not returned: a lesson slot created above for this check-in must roll back with it.
+                throw new \Illuminate\Http\Exceptions\HttpResponseException(response()->json(['message' => $refusal, 'code' => 'package_used_up'], 422));
             }
 
             // Attendance writes must not revive a leave/cancelled occurrence
@@ -664,6 +668,8 @@ class AttendanceController extends Controller
             return DB::transaction($transaction, DeadlockRetry::ATTEMPTS); // re-reads its rows; batchMark calls it per item
         } catch (\InvalidArgumentException $e) {
             return response()->json(['message' => $e->getMessage()], 422);
+        } catch (\Illuminate\Http\Exceptions\HttpResponseException $e) {
+            return $e->getResponse(); // rolled back; batchMark reads it like any other refusal
         }
     }
 
@@ -742,7 +748,60 @@ class AttendanceController extends Controller
 
         $swipeAt = !empty($data['SwipeAt']) ? Carbon::parse($data['SwipeAt']) : now();
         $apiCampusId = $request->attributes->get('api_campus_id');
-        $student = Student::where('RFID', $data['RFID'])->first();
+        $student = null;
+        $matchedPartnerSessions = null;
+        if ($apiCampusId) {
+            $student = Student::where('RFID', $data['RFID'])
+                ->where('CampusID', (int) $apiCampusId)
+                ->where('enable', 1)
+                ->first();
+            if (!$student) {
+                $partnerIds = TeachingCampus::partnerIds((int) $apiCampusId);
+                if ($partnerIds !== []) {
+                    $partnerCandidates = Student::where('RFID', $data['RFID'])
+                        ->whereIn('CampusID', $partnerIds)
+                        ->where('enable', 1)
+                        ->orderBy('id')
+                        ->get();
+                    $partnerWindowMinutes = $this->resolveSwipeWindowMinutes((int) $apiCampusId);
+                    $inWindowMatches = [];
+                    foreach ($partnerCandidates as $candidate) {
+                        $candidateSessions = ClassSession::with('studentClass')
+                            ->whereDate('SessionDate', $swipeAt->toDateString())
+                            ->whereNotIn(DB::raw('LOWER(Status)'), array_merge(
+                                [\App\Support\SessionStatus::CANCELLED],
+                                \App\Support\SessionStatus::leaveFamily()
+                            ))
+                            ->whereHas('studentClass', function ($query) use ($candidate, $apiCampusId) {
+                                $query->where('StudentID', $candidate->id)->where('Stop', 0);
+                                TeachingCampus::scopeStudentCourseToCampus($query, (int) $candidate->CampusID, (int) $apiCampusId);
+                            })
+                            ->get();
+                        if ($candidateSessions->isEmpty()) {
+                            continue;
+                        }
+                        [$candidateMatched, $candidateStatus] = $this->matchClosestSession($candidateSessions, $swipeAt, $partnerWindowMinutes);
+                        if (($candidateStatus === 'matched' && $candidateMatched) || $candidateStatus === 'ambiguous_session') {
+                            $inWindowMatches[] = [$candidate, $candidateSessions, $candidateStatus];
+                        }
+                    }
+                    if (count($inWindowMatches) === 1) {
+                        if ($inWindowMatches[0][2] === 'ambiguous_session') {
+                            return response()->json(['status' => 'pending', 'reason' => 'ambiguous_session'], 202);
+                        }
+                        [$student, $matchedPartnerSessions] = [$inWindowMatches[0][0], $inWindowMatches[0][1]];
+                    } elseif (count($inWindowMatches) > 1) {
+                        // Multiple partner students share this RFID and both have in-window classes: fail closed.
+                        return response()->json(['status' => 'pending', 'reason' => 'ambiguous_student'], 202);
+                    } elseif ($partnerCandidates->isNotEmpty()) {
+                        // Partner student(s) exist but none has an in-window lesson at this campus:
+                        // fail closed without exposing a billing-campus StudentID in partner PendingSwipe.
+                        return response()->json(['status' => 'pending', 'reason' => 'no_session'], 202);
+                    }
+                }
+            }
+        }
+        $student ??= Student::where('RFID', $data['RFID'])->first();
 
         if (!$student) {
             $this->recordPendingSwipe($data['RFID'], $swipeAt, null, $apiCampusId, 'student_not_found', $request->all());
@@ -750,17 +809,24 @@ class AttendanceController extends Controller
         }
 
         if ($apiCampusId && (int) $student->CampusID !== (int) $apiCampusId) {
-            $this->recordPendingSwipe($data['RFID'], $swipeAt, $student->id, $apiCampusId, 'campus_mismatch', $request->all());
-            return response()->json(['status' => 'pending', 'reason' => 'campus_mismatch'], 202);
+            if (!TeachingCampus::arePartners((int) $student->CampusID, (int) $apiCampusId)) {
+                $this->recordPendingSwipe($data['RFID'], $swipeAt, $student->id, $apiCampusId, 'campus_mismatch', $request->all());
+                return response()->json(['status' => 'pending', 'reason' => 'campus_mismatch'], 202);
+            }
+            if ((int) ($student->enable ?? 0) !== 1) {
+                $this->recordPendingSwipe($data['RFID'], $swipeAt, null, $apiCampusId, 'student_not_found', $request->all());
+                return response()->json(['status' => 'pending', 'reason' => 'student_not_found'], 202);
+            }
         }
 
-        $campusId = $apiCampusId ?: $student->CampusID;
+        $campusId = (int) ($apiCampusId ?: $student->CampusID);
         $windowMinutes = $this->resolveSwipeWindowMinutes($campusId);
-        $sessions = ClassSession::with('studentClass')
+        $sessions = $matchedPartnerSessions ?? ClassSession::with('studentClass')
             ->whereDate('SessionDate', $swipeAt->toDateString())
-            ->whereHas('studentClass', function ($query) use ($student) {
+            ->whereHas('studentClass', function ($query) use ($student, $campusId) {
                 $query->where('StudentID', $student->id)
                     ->where('Stop', 0);
+                TeachingCampus::scopeStudentCourseToCampus($query, (int) $student->CampusID, $campusId);
             })
             ->get();
 
@@ -786,6 +852,13 @@ class AttendanceController extends Controller
                     ->lockForUpdate()->first();
                 if (!$studentClass) {
                     throw new \InvalidArgumentException('找不到原本的課程，請重新確認堂次。');
+                }
+                if (TeachingCampus::effectiveCampusId($studentClass, (int) $student->CampusID) !== $campusId) {
+                    throw new \InvalidArgumentException('課程上課分校已變更，無法完成簽到。');
+                }
+                // Founder 2026-12-03: a used-up shared lesson plan takes no new lesson (course lock, then package).
+                if ($refusal = app(SharedPackagePlanningService::class)->lessonRefusal($studentClass, (int) $matchedSession->id)) {
+                    throw new \InvalidArgumentException($refusal);
                 }
                 $matchedSessionId = $matchedSession->id;
                 $matchedSession = ClassSession::query()->where('StudentClassID', $studentClass->ID)
@@ -1002,24 +1075,32 @@ class AttendanceController extends Controller
      */
     public function destroy(Request $request, int $id)
     {
-        $request->validate([
-            'void_reason' => 'required|string|min:2|max:500',
-        ]);
-
         $role      = $request->attributes->get('auth_role');
         $campusIds = $request->attributes->get('auth_campus_ids', []);
         $authUser  = $request->attributes->get('auth_user');
-        $voidReason = $request->input('void_reason');
+        // A teacher may only take back a mark they just made themselves (Founder 2026-12-04: 老師常按錯).
+        $ownUndo = $role === 'teacher';
+        $request->validate([
+            'void_reason' => ($ownUndo ? 'nullable' : 'required') . '|string|min:2|max:500',
+        ]);
+        $voidReason = $request->input('void_reason') ?: '老師按錯，自行復原';
 
         $signin = StudentSignIn::whereNull('VoidedAt')->find($id);
         if (! $signin) {
             return response()->json(['message' => '記錄不存在或已刪除'], 404);
         }
+        if ($ownUndo && ! self::teacherMayUndo($signin, (int) ($authUser->id ?? 0))) {
+            return response()->json(['message' => '只能復原自己在 ' . self::OWN_UNDO_MINUTES . ' 分鐘內點的名；超過時間請洽主任。', 'code' => 'own_undo_expired'], 403);
+        }
 
         // 分校隔離
         if ($role !== 'super_admin' && ! empty($campusIds)) {
             $campusId = $signin->CampusID;
-            if (! $campusId || ! in_array($campusId, $campusIds, true)) {
+            // Own undo follows store(): a teacher's lesson belongs to the campus where it is taught.
+            $teachingCampus = $ownUndo && $signin->StudentClassID
+                ? StudentClass::whereKey($signin->StudentClassID)->value('teaching_campus_id') : null;
+            if ((! $campusId || ! in_array($campusId, $campusIds, true))
+                && ! ($teachingCampus && in_array((int) $teachingCampus, array_map('intval', $campusIds), true))) {
                 return response()->json(['message' => 'Forbidden'], 403);
             }
         }
@@ -1028,12 +1109,59 @@ class AttendanceController extends Controller
         $classSessionReverted  = false;
 
         try {
-            DB::transaction(function () use ($signin, $authUser, $voidReason, &$sessionReversed, &$classSessionReverted) {
+            $voided = DB::transaction(function () use ($signin, $authUser, $voidReason, $ownUndo, &$sessionReversed, &$classSessionReverted) {
+                $sessionReversed = false;
+                $classSessionReverted = false;
+                $course = $signin->StudentClassID
+                    ? StudentClass::whereKey($signin->StudentClassID)->lockForUpdate()->first()
+                    : null;
+                $session = $signin->ClassSessionID
+                    ? ClassSession::whereKey($signin->ClassSessionID)->lockForUpdate()->first()
+                    : null;
+                $signin = StudentSignIn::whereKey($signin->id)->where('StudentClassID', $signin->StudentClassID)
+                    ->where('ClassSessionID', $signin->ClassSessionID)->where('StudentID', $signin->StudentID)
+                    ->where('CampusID', $signin->CampusID)->whereNull('VoidedAt')->lockForUpdate()->first();
+                if (!$signin) {
+                    return false;
+                }
+                // An approved evaluation already counts for payroll; a teacher may not take that lesson back. Read under
+                // lock, after the course and lesson locks, so an approval landing meanwhile is seen.
+                if ($ownUndo && $signin->ClassSessionID && LearningRecord::where('ClassSessionID', $signin->ClassSessionID)
+                    ->active()->lockForUpdate()->get()->contains('Status', 'approved')) {
+                    return 'evaluation_approved';
+                }
                 // ① Soft-delete
                 $signin->VoidedAt        = now();
                 $signin->VoidedByUserID  = $authUser?->id;
                 $signin->VoidReason      = $voidReason;
                 $signin->save();
+
+                // Legacy duplicate sign-ins can share a single lesson debit. Keep it with the surviving attendance.
+                $survivingPayable = false;
+                if ($session && $course && (int) $session->StudentClassID === (int) $course->ID
+                    && (int) $course->StudentID === (int) $signin->StudentID
+                    && in_array($signin->Status, AttendanceStatus::payableCodes(), true)
+                    && $session->Status !== 'cancelled') {
+                    $survivors = StudentSignIn::where('ClassSessionID', $session->id)
+                        ->where('StudentClassID', $signin->StudentClassID)->where('StudentID', $signin->StudentID)
+                        ->where('CampusID', $signin->CampusID)->whereNull('VoidedAt')
+                        ->whereIn('Status', AttendanceStatus::payableCodes())->orderBy('id')->lockForUpdate()->get();
+                    if ($survivors->isNotEmpty()) {
+                        $survivingPayable = true;
+                        $deductible = $survivors->filter(fn ($row) => AttendanceStatus::isDeductible($row->Status));
+                        if ($signin->SessionDeducted && $deductible->isNotEmpty() && !$deductible->contains('SessionDeducted', true)) {
+                            $deductible->first()->update(['SessionDeducted' => true]);
+                        }
+                        $statuses = $survivors->map(fn ($row) => AttendanceStatus::sessionStatus($row->Status))->unique();
+                        if ($statuses->count() === 1 && !($session->Status === 'completed' && $statuses->first() === 'attended')) {
+                            $session->Status = $statuses->first();
+                            $session->save();
+                        }
+                        if ($deductible->isNotEmpty() || !$signin->SessionDeducted) {
+                            return true;
+                        }
+                    }
+                }
 
                 // ② 若已扣堂，沖回堂數
                 $wasPaused = $signin->StudentClassID && (int) StudentClass::where('ID', $signin->StudentClassID)->value('Stop') === 1;
@@ -1041,7 +1169,8 @@ class AttendanceController extends Controller
                     SessionDeductionService::reverseForSession(
                         (int) $signin->StudentClassID,
                         $signin->ClassSessionID ? (int) $signin->ClassSessionID : null,
-                        'void_attendance',
+                        // A remaining duty entry changes the lesson status and must reverse its prior teaching debit.
+                        $survivingPayable ? 'status_adjust' : 'void_attendance',
                         $authUser?->id,
                         $voidReason
                     );
@@ -1053,24 +1182,35 @@ class AttendanceController extends Controller
                     }
                 }
 
+                if ($survivingPayable) {
+                    return true;
+                }
+
                 // ③ 若 ClassSession 為出勤狀態，退回 scheduled
                 if ($signin->ClassSessionID) {
-                    $session = ClassSession::find($signin->ClassSessionID);
                     // in-app #512: a lesson marked 'completed' (taught, no sign-in) that this sign-in debited has no
                     // basis left once the debit is reversed. A 'completed' lesson nobody debited stays as it was.
                     $stillSignedIn = StudentSignIn::where('ClassSessionID', $signin->ClassSessionID)->whereNull('VoidedAt')->exists();
                     if ($session && (in_array($session->Status, ['attended', 'late', 'absent'], true)
                         || ($session->Status === 'completed' && $sessionReversed && ! $stillSignedIn))) {
-                        if ($session->Status === 'completed') {
-                            // Same cleanup as ClassSessionController::voidAttendanceArtifacts (attended-like -> scheduled): the
-                            // lesson did not happen, so its live evaluation (pending or approved) must not reach payroll.
-                            LearningRecord::where('ClassSessionID', $session->id)->active()->get()->each(function ($lr) use ($authUser) {
-                                $lr->VoidedAt = now();
-                                $lr->VoidedByUserID = $authUser?->id;
-                                $lr->VoidReason = LearningRecordResurrectionPolicy::VOID_REASON_STATUS_ADJUST; // system reason, so re-marking restores it
-                                $lr->save();
-                            });
-                        }
+                        // Same cleanup as ClassSessionController::voidAttendanceArtifacts (attended-like -> scheduled): the
+                        // lesson goes back to not-marked, so its live evaluation (pending or approved) must not stay
+                        // approvable or reach payroll. Marking the lesson again restores it.
+                        LearningRecord::where('ClassSessionID', $session->id)->active()->get()->each(function ($lr) use ($authUser) {
+                            if ($lr->Status === 'approved') {
+                                // Same rollback as LearningRecordController (delete of an approved record): re-marking restores
+                                // the evaluation as pending and a new approval awards and counts it again.
+                                app(\App\Services\UserEngagementXpAwardService::class)->revokeLearningRecordApproved((int) $lr->id);
+                                // System-created approved rows (auto-approval / back-fill) never added to the count.
+                                if ($lr->TeacherID && ! \App\Support\LearningRecordMutableOwnership::isSystemFillContent((string) $lr->Content)) {
+                                    \App\Models\User::where('id', $lr->TeacherID)->where('TeachingSessionCount', '>', 0)->decrement('TeachingSessionCount');
+                                }
+                            }
+                            $lr->VoidedAt = now();
+                            $lr->VoidedByUserID = $authUser?->id;
+                            $lr->VoidReason = LearningRecordResurrectionPolicy::VOID_REASON_STATUS_ADJUST; // system reason, so re-marking restores it
+                            $lr->save();
+                        });
                         $revertedCompleted = $session->Status === 'completed';
                         $session->Status = 'scheduled';
                         $session->save();
@@ -1084,7 +1224,14 @@ class AttendanceController extends Controller
                         }
                     }
                 }
-            });
+                return true;
+            }, DeadlockRetry::ATTEMPTS);
+            if ($voided === false) {
+                return response()->json(['message' => '這筆點名已變更，請重新整理後確認。'], 409);
+            }
+            if ($voided === 'evaluation_approved') {
+                return response()->json(['message' => '這堂的評量已審核通過，請洽主任處理。', 'code' => 'own_undo_evaluation_approved'], 403);
+            }
         } catch (\Throwable $e) {
             Log::error('[attendance-void] transaction failed', ['id' => $id, 'error' => $e->getMessage()]);
             return response()->json(['message' => '刪除失敗，請稍後再試'], 500);
@@ -1230,10 +1377,19 @@ class AttendanceController extends Controller
                 $authUser, &$classSessionId, &$remainingSessions
             ) {
                 // ① 複用同日 scheduled ClassSession，或建立新的（Q2: 選項 A）
+                // Locked lesson → course → package, the order the calendar status change uses.
                 $existing = ClassSession::where('StudentClassID', $studentClassId)
                     ->whereDate('SessionDate', $sessionDate)
                     ->where('Status', 'scheduled')
+                    ->lockForUpdate()
                     ->first();
+                StudentClass::query()->whereKey($studentClassId)->lockForUpdate()->exists();
+
+                // Founder 2026-12-03: a used-up shared lesson plan takes no new lesson. Checked here, under the package lock
+                // held until the debit below, against the lesson this conversion lands on (its group slot may be paid).
+                if ($refusal = app(SharedPackagePlanningService::class)->lessonRefusal($studentClass, $existing?->id)) {
+                    throw new \Illuminate\Http\Exceptions\HttpResponseException(response()->json(['message' => $refusal, 'code' => 'package_used_up'], 422));
+                }
 
                 if ($existing) {
                     $existing->Status = 'attended';
@@ -1270,6 +1426,8 @@ class AttendanceController extends Controller
 
                 $remainingSessions = (int) (StudentClass::find($studentClassId)?->RemainingSessions ?? 0);
             });
+        } catch (\Illuminate\Http\Exceptions\HttpResponseException $e) {
+            return $e->getResponse(); // a refusal, rolled back
         } catch (\Throwable $e) {
             Log::error('[attendance-convert] transaction failed', ['id' => $id, 'error' => $e->getMessage()]);
             return response()->json(['message' => '轉換失敗，請稍後再試'], 500);
@@ -1297,66 +1455,19 @@ class AttendanceController extends Controller
         return SubstituteScheduleService::resolveSubstituteUserId($studentClassId, $sessionDate, $startTime);
     }
 
-    /**
-     * @param  \Illuminate\Support\Collection<int, ClassSession>  $items
-     * @return array<int, int>  class_session_id => substitute teacher user id
-     */
-    private function batchSubstituteTeacherIdsForClassSessions($items): array
+    /** @return array<int, int> session id => effective teacher, using the same precedence as attendance writes */
+    private function effectiveTeachersForSessions($items): array
     {
-        if ($items->isEmpty()) {
-            return [];
-        }
-        $courseIds = $items->pluck('StudentClassID')->unique()->filter()->values()->all();
-        if ($courseIds === []) {
-            return [];
-        }
-        $rows = DB::table('schedules')
-            ->whereIn('student_course_id', $courseIds)
-            ->where('status', 'scheduled')
-            ->whereNotNull('original_schedule_id')
-            ->orderByDesc('id')
-            ->get(['student_course_id', 'schedule_date', 'start_time', 'teacher_id']);
-
-        $byCourseDateStart = [];
-        foreach ($rows as $r) {
-            try {
-                $d = Carbon::parse((string) $r->schedule_date)->toDateString();
-            } catch (\Throwable) {
-                continue;
-            }
-            $cid = (int) ($r->student_course_id ?? 0);
-            $tid = (int) ($r->teacher_id ?? 0);
-            $start = substr((string) ($r->start_time ?? ''), 0, 5);
-            if ($cid <= 0 || $tid <= 0 || $start === '') {
-                continue;
-            }
-            $key = $cid . '|' . $d . '|' . $start;
-            if (!isset($byCourseDateStart[$key])) {
-                $byCourseDateStart[$key] = $tid;
-            }
-        }
-
+        $slots = $items->map(fn ($session) => [
+            'course_id' => (int) $session->StudentClassID, 'date' => substr((string) $session->SessionDate, 0, 10),
+            'start_time' => $session->StartTime, 'contract_teacher_id' => (int) $session->contract_teacher,
+        ]);
+        $assigned = SubstituteScheduleService::teachersForOccurrences($slots);
         $out = [];
-        foreach ($items as $cs) {
-            try {
-                $d = Carbon::parse((string) $cs->SessionDate)->toDateString();
-            } catch (\Throwable) {
-                continue;
-            }
-            $start = substr((string) ($cs->StartTime ?? ''), 0, 5);
-            $key = (int) $cs->StudentClassID . '|' . $d . '|' . $start;
-            if (!empty($byCourseDateStart[$key])) {
-                $out[(int) $cs->id] = (int) $byCourseDateStart[$key];
-            }
-            // TD-076 flag on: the resolver (one live row / makeup LearningRecord) overrides the MAX(id) pick.
-            if (SubstituteScheduleService::anyCampusOn() && ($o = SubstituteScheduleService::occurrence((int) $cs->StudentClassID, $d, $start)) !== null) {
-                unset($out[(int) $cs->id]);
-                if ($o[0] > 0 && $o[0] !== $o[1]) {
-                    $out[(int) $cs->id] = $o[0];
-                }
-            }
+        foreach ($items as $session) {
+            $key = SubstituteScheduleService::occurrenceKey($session->StudentClassID, (string) $session->SessionDate, $session->StartTime);
+            $out[$session->id] = $assigned[$key];
         }
-
         return $out;
     }
 }

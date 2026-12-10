@@ -1,0 +1,16 @@
+updates:
+  - id: staff-2026-12-05-learning-editor-dialog
+    published_at: "2026-12-05"
+    audiences:
+      - director
+      - teacher
+    importance: digest
+    title: 關閉評量視窗可回到原本的位置
+    summary: 手機直向填寫評量時，可捲動表單，關閉與提交按鈕仍可操作。
+    items:
+      - category: improved
+        text: 關閉評量視窗後，焦點回到原本的堂次、評量或家長留言回覆按鈕。
+      - category: improved
+        text: 主任可從手機評量卡片換老師，選擇單堂或連同後續堂次後再確認。
+    source_refs:
+      - "changelog:2026-12-05:learning-editor-dialog"

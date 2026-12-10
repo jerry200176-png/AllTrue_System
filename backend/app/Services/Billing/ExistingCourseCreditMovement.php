@@ -169,7 +169,7 @@ final class ExistingCourseCreditMovement
                     $this->refuse('existing_credit_reverse_expired', '原先釋出的堂次已有開始上課的時間，不能在這裡還原。');
                 $conflicts = app(ScheduleGuardService::class)->validateScheduleOccurrence([
                     'teacher_id' => (int) $meta->TeacherID, 'class_type' => $meta->ClassType, 'room_id' => $meta->room_id,
-                    'branch_id' => (int) $student->CampusID, 'schedule_date' => $date,
+                    'branch_id' => (int) ($course->teaching_campus_id ?? 0) ?: (int) $student->CampusID, 'schedule_date' => $date,
                     'start_time' => $old['StartTime'], 'end_time' => $old['EndTime'],
                     'exclude_course_id' => (int) $course->ID, 'exclude_student_id' => (int) $student->id,
                 ], true);

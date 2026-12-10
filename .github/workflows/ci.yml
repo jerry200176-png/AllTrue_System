@@ -25,7 +25,7 @@ permissions:
   pull-requests: read
 
 jobs:
-  # Contract I1–I5 gate — must pass before any test/build job (deploy triggers on this workflow).
+  # Contract I1–I5 gate — runs in parallel with changes; required check + workflow status gate deploy.
   control_plane:
     name: Control Plane Contract Lint
     if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
@@ -161,7 +161,9 @@ jobs:
 
   changes:
     name: Detect changed areas
-    needs: control_plane
+    # Runs in parallel with control_plane (Control Plane Contract Lint is an independent
+    # required check and deploy.yml requires the whole CI workflow to succeed).
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 3
     outputs:
@@ -170,6 +172,16 @@ jobs:
       ci_config: ${{ steps.filter.outputs.ci_config }}
       ui_foundation: ${{ steps.filter.outputs.ui_foundation }}
     steps:
+      - name: PR dispatch guard (fail closed)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.pr_number != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+        run: |
+          read -r head base state < <(gh api "/repos/$REPO/pulls/$PR_NUMBER" --jq '[.head.sha,.base.ref,.state]|join(" ")')
+          [ "$head" = "$GITHUB_SHA" ] && [ "$base" = main ] && [ "$state" = open ] \
+            || { echo "::error::pr_number $PR_NUMBER is not an open PR to main with head $GITHUB_SHA"; exit 1; }
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -192,6 +204,7 @@ jobs:
             # missed ParttimePayroll*, so #4979 merged with a broken payroll spec and main went red (fixed by #4999).
             ui_foundation:
               - 'frontend/**'
+              - '.github/workflows/ci.yml'  # #4916: a change to these jobs runs them on its own PR
               - 'backend/tests/Fixtures/slip_receipt_states_3894.json'
               - 'scripts/check-no-public-ui-fixtures.sh'
 
@@ -476,8 +489,16 @@ jobs:
           python3 - <<'PYEOF'
           import os, pathlib, re
           files = sorted(str(p) for d in ("tests/Unit", "tests/Feature") for p in pathlib.Path(d).rglob("*Test.php"))
-          # ponytail: the three ~4 min concurrency files go first so round-robin puts one per shard; re-measure if shards drift.
-          heavy = [f"tests/Feature/{n}Test.php" for n in ("Billing/AgreedFeeConcurrency", "Billing/InvoiceCorrectionReissue", "InvoiceVoidSerialization")]
+          # Top 6 slowest PHPUnit files (measured 2026-12-07 from run 47729895875 JUnit):
+          # snake-ordered so shards 1/2/3 pair [327+90, 293+108, 265+125] before round-robin of the rest.
+          heavy = [f"tests/Feature/{n}Test.php" for n in (
+              "Billing/InvoiceCorrectionReissue",
+              "InvoiceVoidSerialization",
+              "Billing/AgreedFeeConcurrency",
+              "OrdinaryCloseBillingCensus",
+              "BugReportAttachmentConcurrency",
+              "Billing/AgreedFeeSchemaLifecycle",
+          )]
           assert all(h in files for h in heavy), heavy
           files = heavy + [f for f in files if f not in heavy]
           mine = files[int(os.environ["SHARD"]) - 1::3]
@@ -780,7 +801,7 @@ jobs:
 
       - name: "Component unit tests + coverage gate (Vitest, #731)"
         working-directory: frontend
-        run: npm run test:unit:cov
+        run: npm run test:unit:cov -- --pool=threads
 
       - name: "Coverage report → step summary (#731)"
         if: always()
@@ -932,7 +953,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        # #4916: "flag" = the course specs once more with production's VITE_COURSE_MANAGER_V1=true, in parallel
+        # (adding them to shard 1 would push it past the 25-minute limit).
+        # Split the regular suite three ways to stay within the same job limit as coverage grows.
+        shard: [1, 2, 3, flag]
     runs-on: ubuntu-latest
     # Browsers + system deps are baked in; the tag must equal @playwright/test in frontend/package-lock.json.
     container: mcr.microsoft.com/playwright:v1.65.1-noble
@@ -962,7 +986,7 @@ jobs:
       # #5178: exercise the same acceptance spec against its loopback-only fixture
       # on the PR and merge-batch refs, once per run alongside the existing UI suite.
       - name: Calendar and course acceptance with synthetic data
-        if: matrix.shard == 1 && github.ref != 'refs/heads/main'
+        if: matrix.shard == '1' && github.ref != 'refs/heads/main'
         working-directory: frontend
         timeout-minutes: 3
         run: |
@@ -974,10 +998,21 @@ jobs:
             node ../.github/scripts/acceptance-report-gate.mjs
 
       - name: UI foundation page-level Playwright (real Vue + mocked API)
+        if: matrix.shard != 'flag'
         working-directory: frontend
         env:
           UI_FOUNDATION_SHOT_DIR: ${{ github.workspace }}/docs/design/evidence/raw
-        run: npm run test:e2e:ui-foundation -- --shard=${{ matrix.shard }}/2
+        run: npm run test:e2e:ui-foundation -- --shard=${{ matrix.shard }}/3
+
+      # #4916: production builds with VITE_COURSE_MANAGER_V1=true; run the course-row specs once with it on
+      # (#4911 broke the live row payment entry with no CI job building that way).
+      - name: UI foundation course specs with the production course-manager flag
+        if: matrix.shard == 'flag'
+        working-directory: frontend
+        env:
+          VITE_COURSE_MANAGER_V1: "true"
+          UI_FOUNDATION_SHOT_DIR: ${{ github.workspace }}/docs/design/evidence/raw
+        run: npx playwright test -c playwright.ui-foundation.config.js ui-foundation-course-payment-entry.spec.js ui-foundation-pages.spec.js
 
       - name: Upload UI foundation visual evidence
         if: always()
@@ -1031,6 +1066,8 @@ jobs:
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: "22"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
 
       - name: Install frontend dependencies (knip needs them to resolve imports)
         working-directory: frontend

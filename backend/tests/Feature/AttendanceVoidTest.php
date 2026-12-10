@@ -120,6 +120,56 @@ class AttendanceVoidTest extends TestCase
         $this->assertNull(StudentSignIn::whereNull('VoidedAt')->find($signin->id)?->VoidedAt);
     }
 
+    // Founder 2026-12-04: a teacher may take back their own mark for a few minutes; everything else stays with a director.
+    public function test_teacher_can_undo_only_their_own_recent_non_leave_mark(): void
+    {
+        [, $student] = $this->scaffold();
+        $token = $this->createTeacherToken();
+        $me = (int) AuthToken::where('token', $token)->value('user_id');
+        $headers = ['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'];
+        $mark = fn (array $o = []) => StudentSignIn::create($o + [
+            'StudentID' => $student->id, 'SignInDT' => now()->toDateTimeString(), 'Status' => 'present',
+            'CampusID' => 1, 'PersonType' => 'student', 'SessionDeducted' => false, 'MDT' => now(), 'RecordedByUserID' => $me, 'TeacherID' => $me,
+        ]);
+
+        $old = $mark();
+        // A later edit moves MDT; it must not reopen the window.
+        $old->forceFill(['RecordedAt' => now()->subMinutes(11), 'MDT' => now()])->save();
+        $this->assertNull($mark(['RecordedByUserID' => null])->RecordedAt, 'swipe/system rows carry no mark time');
+        $leave = $mark(['Status' => 'leave', 'SignOutDT' => now()->addHour()->toDateTimeString()]);
+        $duty = $mark(['Status' => 'duty']);
+        $someoneElses = $mark(['RecordedByUserID' => $me + 999]);
+        foreach ([$old, $leave, $duty, $someoneElses] as $row) {
+            $this->withHeaders($headers)->deleteJson("/api/v1/attendance/{$row->id}")->assertStatus(403)->assertJsonPath('code', 'own_undo_expired');
+            $this->assertNotNull(StudentSignIn::whereNull('VoidedAt')->find($row->id));
+        }
+
+        // A lesson whose evaluation is already approved counts for payroll: the teacher cannot take the mark back.
+        [$taughtLesson] = $this->completedSessionWithSignIn($student, false);
+        StudentSignIn::where('ClassSessionID', $taughtLesson->id)->update(['RecordedByUserID' => $me, 'RecordedAt' => now(), 'Status' => 'present']);
+        $approved = StudentSignIn::where('ClassSessionID', $taughtLesson->id)->firstOrFail();
+        \App\Models\LearningRecord::create([
+            'StudentClassID' => $taughtLesson->StudentClassID, 'ClassSessionID' => $taughtLesson->id, 'TeacherID' => $me, 'Content' => 'x',
+            'Subject' => 'x', 'SessionDate' => '2026-11-01', 'StartTime' => '15:00:00', 'EndTime' => '17:00:00', 'Status' => 'approved',
+        ]);
+        $this->withHeaders($headers)->deleteJson("/api/v1/attendance/{$approved->id}")->assertStatus(403)->assertJsonPath('code', 'own_undo_evaluation_approved');
+        $this->assertNull($approved->fresh()->VoidedAt);
+
+        $mine = $mark();
+        $rows = collect($this->withHeaders($headers)->getJson('/api/v1/attendance?branch_id=1&per_page=100')->assertOk()->json('data'))->keyBy('id');
+        $this->assertTrue($rows[$mine->id]['can_undo_own']);
+        $this->assertFalse($rows[$old->id]['can_undo_own']);
+        $this->assertFalse($rows[$leave->id]['can_undo_own']);
+        $this->assertFalse($rows[$duty->id]['can_undo_own']);
+        $this->assertFalse($rows[$someoneElses->id]['can_undo_own']);
+
+        $this->withHeaders($headers)->deleteJson("/api/v1/attendance/{$mine->id}")->assertOk()->assertJson(['ok' => true]);
+        $voided = \Illuminate\Support\Facades\DB::table('StudentSingIn')->where('id', $mine->id)->first();
+        $this->assertNotNull($voided->VoidedAt);
+        $this->assertSame($me, (int) $voided->VoidedByUserID);
+        $this->assertSame('老師按錯，自行復原', $voided->VoidReason);
+    }
+
     // ── AC-5: void 已 voided 記錄 → 404（active scope 找不到） ──────────────
 
     public function test_void_already_voided_record_returns_404(): void
@@ -164,8 +214,10 @@ class AttendanceVoidTest extends TestCase
     public function test_void_of_completed_lesson_voids_its_pending_and_approved_learning_records(): void
     {
         [$token, $student] = $this->scaffold();
-        foreach (['pending', 'approved'] as $status) {
+        // 'attended' = the ordinary marked lesson (a teacher's own undo lands here); 'completed' = in-app #512.
+        foreach ([['pending', 'completed'], ['approved', 'completed'], ['pending', 'attended']] as [$status, $lessonStatus]) {
             [$session, $signin] = $this->completedSessionWithSignIn($student, true);
+            $session->update(['Status' => $lessonStatus]);
             $lr = \App\Models\LearningRecord::create([
                 'StudentClassID' => $session->StudentClassID, 'ClassSessionID' => $session->id, 'TeacherID' => 99, 'Content' => '',
                 'Subject' => 'x', 'SessionDate' => '2026-11-01', 'StartTime' => '15:00:00', 'EndTime' => '17:00:00', 'Status' => $status,
@@ -175,6 +227,9 @@ class AttendanceVoidTest extends TestCase
                 ->deleteJson("/api/v1/attendance/{$signin->id}", ['void_reason' => '誤登'])->assertOk();
 
             $this->assertNotNull($lr->fresh()->VoidedAt, "{$status} learning record is voided with the lesson");
+            // A review page left open must not approve the voided evaluation (it would bring the mark back and debit again).
+            $this->withHeaders(['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'])
+                ->postJson("/api/v1/learning-records/{$lr->id}/approve")->assertStatus(409)->assertJsonPath('code', 'evaluation_voided');
             $this->assertSame(\App\Services\LearningRecordResurrectionPolicy::VOID_REASON_STATUS_ADJUST, $lr->fresh()->VoidReason);
 
             // StudentSingIn.ClassSessionID is unique even for voided rows (existing limit, not this change): free it so the re-mark can insert.
@@ -187,6 +242,24 @@ class AttendanceVoidTest extends TestCase
                 ])->assertStatus(201);
             $this->assertNull($lr->fresh()->VoidedAt, "{$status} learning record is restored by the re-mark");
         }
+    }
+
+    public function test_void_of_an_approved_lesson_takes_back_the_teachers_taught_count(): void
+    {
+        [$token, $student] = $this->scaffold();
+        $teacher = (int) AuthToken::where('token', $this->createTeacherToken())->value('user_id');
+        User::whereKey($teacher)->update(['TeachingSessionCount' => 1]);
+        [$session, $signin] = $this->completedSessionWithSignIn($student, true);
+        $session->update(['Status' => 'attended']);
+        \App\Models\LearningRecord::create([
+            'StudentClassID' => $session->StudentClassID, 'ClassSessionID' => $session->id, 'TeacherID' => $teacher, 'Content' => '',
+            'Subject' => 'x', 'SessionDate' => '2026-11-01', 'StartTime' => '15:00:00', 'EndTime' => '17:00:00', 'Status' => 'approved',
+        ]);
+
+        $this->withHeaders(['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'])
+            ->deleteJson("/api/v1/attendance/{$signin->id}", ['void_reason' => '誤登'])->assertOk();
+
+        $this->assertSame(0, (int) User::whereKey($teacher)->value('TeachingSessionCount'));
     }
 
     public function test_void_on_a_paused_course_keeps_it_paused(): void
@@ -217,6 +290,44 @@ class AttendanceVoidTest extends TestCase
     }
 
     // ── helpers ───────────────────────────────────────────────────────────────
+
+    /** In-app #631: the debit was written to the ledger (the real flow); voiding must hand the lesson back in the counter too. */
+    public function test_void_of_a_ledger_backed_debit_no_longer_counts_as_used(): void
+    {
+        [$token, $student] = $this->scaffold();
+        [$session, $signin] = $this->completedSessionWithSignIn($student, true);
+        \App\Models\SessionDeductionLedger::create([
+            'student_class_id' => $session->StudentClassID, 'class_session_id' => $session->id, 'event_type' => 'deduct', 'source' => 'attendance',
+        ]);
+
+        $this->withHeaders(['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'])
+            ->deleteJson("/api/v1/attendance/{$signin->id}", ['void_reason' => '誤登'])->assertOk();
+
+        $this->assertSame(['deduct', 'reverse'], \App\Models\SessionDeductionLedger::where('class_session_id', $session->id)->orderBy('id')->pluck('event_type')->all());
+        $this->assertSame(0, (int) StudentClass::find($session->StudentClassID)->UsedSessions);
+    }
+
+    /** A debit and the void that reverses it are netted together, whatever wrote the debit (minute-counted course: no other evidence caps it). */
+    public function test_a_voided_self_study_conversion_nets_to_zero_minutes(): void
+    {
+        [, $student] = $this->scaffold();
+        $class = StudentClass::create([
+            'StudentID' => $student->id, 'GradeID' => 1, 'SubjectID' => 1, 'TeacherID' => 99, 'by1' => 1, 'Period' => 1,
+            'StartDate' => '2026-11-01', 'TotalHours' => 16, 'Charge' => 0, 'Paid' => 0, 'Rate' => 500, 'MDate' => now(), 'Stop' => 0,
+            'ScheduleMode' => 'count', 'SessionCount' => 8, 'RemainingSessions' => 8, 'UsedSessions' => 0, 'SessionDuration' => 120, 'ClassType' => 'one_on_one',
+        ]);
+        $row = fn (string $event, string $source, int $minutes) => \App\Models\SessionDeductionLedger::create([
+            'student_class_id' => $class->ID, 'event_type' => $event, 'source' => $source, 'minutes' => $minutes,
+        ]);
+        $row('deduct', 'attendance', 45); // a partial lesson: minutes decide the counter from here on
+        $row('deduct', 'convert_self_study', 120);
+        $row('reverse', 'void_attendance', 120);
+
+        \App\Services\SessionDeductionService::recomputeCounters((int) $class->ID);
+
+        $class->refresh();
+        $this->assertSame(45, (int) $class->PurchasedMinutes - (int) $class->RemainingMinutes);
+    }
 
     private function completedSessionWithSignIn(Student $student, bool $deducted): array
     {

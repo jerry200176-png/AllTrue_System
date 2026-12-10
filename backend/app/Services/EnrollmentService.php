@@ -14,6 +14,7 @@ use App\Services\Scheduling\LessonEntitlementCoverageCalculator;
 use App\Services\ScheduleGuardService;
 use App\Services\TeacherScopeService;
 use App\Support\MysqlCharsetRejection;
+use App\Support\TeachingCampus;
 use App\Services\StudentIdentityService;
 use Carbon\Carbon;
 use Illuminate\Database\QueryException;
@@ -502,8 +503,16 @@ class EnrollmentService
             ], 422);
         }
 
+        // #5776: a course billed here may be taught at a partner campus; its teacher and room then belong to that campus.
+        [$teachingCampusId, $teachingRefusal] = TeachingCampus::requested($data['teaching_campus_id'] ?? null, $targetCampusId, $role);
+        if ($teachingRefusal !== null) {
+            return response()->json(['message' => $teachingRefusal, 'code' => 'teaching_campus_refused',
+                'errors' => ['teaching_campus_id' => [$teachingRefusal]]], 422);
+        }
+        $teachingCampusForChecks = $teachingCampusId ?? $targetCampusId;
+
         $teacherHasCampus = UserCampus::where('UserID', (int) $data['teacher_id'])
-            ->where('CampusID', $targetCampusId)
+            ->where('CampusID', $teachingCampusForChecks)
             ->exists();
         if (!$teacherHasCampus) {
             return response()->json([
@@ -516,14 +525,26 @@ class EnrollmentService
 
         if (!empty($data['room_id'])) {
             $roomCampusId = DB::table('rooms')->where('id', (int) $data['room_id'])->value('campus_id');
-            if ($roomCampusId !== null && (int) $roomCampusId !== $targetCampusId) {
-                return response()->json(['message' => '所選教室不屬於學生所在分校'], 422);
+            if ($roomCampusId !== null && !in_array((int) $roomCampusId, \App\Support\TeachingCampus::sameSiteIds((int) $teachingCampusForChecks), true)) { // #5855: one site shares rooms
+                return response()->json(['message' => $teachingCampusId === null ? '所選教室不屬於學生所在分校' : '所選教室不在上課分校。沒有變更任何資料。'], 422);
             }
         }
 
         $globalTeacherId = (int) $data['teacher_id'];
         $allowMultiTeacher = !empty($data['allow_multi_teacher']);
         $subjectGroups = $this->groupSessionRowsBySubjectAndTeacher($sessionRows, $globalTeacherId);
+        if ($teachingCampusId !== null) {
+            // #5776 (Codex #5778): every teacher a course will be created for (top-level and per-slot, the same set the
+            // groups persist) must be bound to the teaching campus, not only the top-level one.
+            $effectiveTeacherIds = array_unique(array_merge([$globalTeacherId], array_map(
+                fn ($groupKey) => $this->teacherFromGroupKey((string) $groupKey, $globalTeacherId), array_keys($subjectGroups))));
+            foreach ($effectiveTeacherIds as $effectiveTeacherId) {
+                if ($slotRefusal = TeachingCampus::teacherRefusal((int) $effectiveTeacherId, $teachingCampusId)) {
+                    return response()->json(['message' => $slotRefusal, 'code' => 'teaching_campus_teacher_not_bound',
+                        'errors' => ['teacher_id' => [$slotRefusal]]], 422);
+                }
+            }
+        }
         if ($isManualOccurrence && empty($subjectGroups)) {
             $manualSubject = trim((string) ($data['subject'] ?? 'Math')) ?: 'Math';
             $manualSubjectId = FrontendSubjectIdResolver::resolve($manualSubject);
@@ -705,6 +726,7 @@ class EnrollmentService
             $request,
             $data,
             $targetCampusId,
+            $teachingCampusId,
             $startTime,
             $isSessionMode,
             $isManualOccurrence,
@@ -741,7 +763,7 @@ class EnrollmentService
             ))));
             sort($teacherIds);
             DB::table('User')->whereIn('id', $teacherIds)->orderBy('id')->lockForUpdate()->pluck('id');
-            $capacityConflicts = $this->capacityConflicts($data, $subjectGroups, $globalTeacherId, $targetCampusId, $studentId);
+            $capacityConflicts = $this->capacityConflicts($data, $subjectGroups, $globalTeacherId, $teachingCampusId ?? $targetCampusId, $studentId);
             if ($capacityConflicts !== []) {
                 throw new HttpResponseException(response()->json([
                     'message' => $capacityConflicts[0]['message'] ?? '老師此時段已有其他課程或已達人數上限，無法排課。',
@@ -961,6 +983,10 @@ class EnrollmentService
                     'MDate' => now(),
                 ], $weekFields);
                 $studentClass = $this->createStudentClassResilient($studentClassPayload);
+                if ($teachingCampusId !== null) {
+                    // #5776: not in $fillable; set only after the partner/teacher/room checks above.
+                    $studentClass->forceFill(['teaching_campus_id' => $teachingCampusId])->save();
+                }
                 $createdStudentClasses[] = $studentClass;
 
                 if ($firstStudentClassId === null) {
@@ -1853,7 +1879,7 @@ class EnrollmentService
      * @param  array<string, array<int, array<string, mixed>>>  $subjectGroups
      * @return array<int, array<string, mixed>>
      */
-    private function capacityConflicts(array $data, array $subjectGroups, int $globalTeacherId, int $targetCampusId, int $studentId): array
+    private function capacityConflicts(array $data, array $subjectGroups, int $globalTeacherId, int $teachingCampusId, int $studentId): array
     {
         $conflicts = [];
         $classType = (string) ($data['class_type'] ?? 'one_on_one');
@@ -1875,7 +1901,7 @@ class EnrollmentService
                 'class_type' => $classType,
                 'trial_target_class_type' => $data['trial_target_class_type'] ?? null,
                 'room_id' => $roomId,
-                'branch_id' => $targetCampusId,
+                'branch_id' => $teachingCampusId,
                 'exclude_student_id' => $studentId > 0 ? $studentId : null,
                 // Only AdmissionInquiryController::scheduleTrial sets this, after locking the hold it converts;
                 // the HTTP callers pass validated arrays, so a request cannot inject it.

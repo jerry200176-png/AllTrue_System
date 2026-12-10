@@ -44,6 +44,38 @@ describe('paymentSlipView', () => {
     expect(invoice.items[0].unit_price).toBe('NT$ 750／堂');
   });
 
+  it('shows a whole monthly invoice with its service dates and attendance records in both slip formats', () => {
+    const common = {
+      student_name: '測試', whole_invoice_total: true,
+      sessions: [10, 13, 20].map(day => ({ date: `2026-11-${day}`, status: 'attended' })),
+    };
+    const payloads = [
+      { ...common, student_class_id: 9, subject: '英文', schedule_mode: 'date',
+        payable_status: 'invoiced', payable_amount: 10000, payable_outstanding: 10000,
+        billing_period_start: '2026-10-31', billing_period_end: '2026-11-30' },
+      { ...common, invoice_id: 22, total_amount: 10000, remaining: 10000,
+        items: [{ description: '英文月結費用', amount: 10000, period_start: '2026-10-31', period_end: '2026-11-30' }] },
+    ];
+    for (const payload of payloads) {
+      const doc = paymentSlipView(payload);
+      const wrapper = mount(BillingDocument, { props: { doc } });
+      expect(wrapper.get('.slip-hero').text()).toContain('整張帳單應繳');
+      expect(wrapper.get('.slip-items').text()).toContain('2026/10/31 – 2026/11/30');
+      expect(wrapper.get('.slip-items').text()).not.toContain('單價');
+      expect(slipPlainText(doc)).toContain('出席與排課紀錄（共 3 筆）');
+      expect(slipPlainText(doc)).toContain('整張帳單應繳：NT$ 10,000');
+    }
+  });
+
+  it('keeps the billing month visible on a legacy fixed invoice without service dates', () => {
+    const doc = paymentSlipView({
+      invoice_id: 22, whole_invoice_total: true, billing_period: '2026-11', remaining: 2500, items: [],
+    });
+    const wrapper = mount(BillingDocument, { props: { doc } });
+    expect(wrapper.get('.slip-meta').text()).toContain('帳單期別2026/11');
+    expect(slipPlainText(doc)).toContain('帳單期別：2026/11');
+  });
+
   it('in-app #553: the slip can be copied as text', () => {
     const text = slipPlainText(paymentSlipView({ ...overplanned, unit_price: 1000, unit_price_unit: 'session', campus_name: '測試分校', due_date: '2026-11-20', sessions: overplanned.sessions.slice(0, 2) }));
     expect(text.split('\n')).toEqual(expect.arrayContaining([

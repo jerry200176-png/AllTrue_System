@@ -126,7 +126,7 @@ B1 是「排課時長與該課程自己的契約時長不符」的規模，並�
    - 課程列表顯示的 `remaining_lesson_equivalent` 與 `remaining_hours`
    - 每一次點名後 `RemainingMinutes` 的變化量 = 該次實際分鐘數
    - `session_deduction_ledger.minutes` 記到的是分鐘，不是堂數
-   - 額度用盡後點名依然成功（D5：超額不擋點名）
+   - 額度用盡後點名會被擋，提示先續課（Founder 2026-12-04「用完就擋」，取代 D5 的超額不擋點名）
    - 扣堂後修改標準堂長回 422（`BillingContractLockGuard`）
 
 ---
@@ -182,7 +182,7 @@ Actions → Actual-Duration Billing Activation (Founder-gated) → Run workflow
 | 訊號 | 正常 | 不正常時怎麼辦 |
 |---|---|---|
 | `RemainingMinutes` 為負 | 不應發生（floor 在 0） | 立刻跑 `disable_backend`，保留現場，開 issue |
-| 點名被擋 | **不應發生** | D5 明訂超額不擋點名。若被擋 = bug，立刻 `disable_backend` |
+| 點名被擋 | 額度用盡時為**預期** | Founder 2026-12-04「用完就擋」取代 D5。還有額度卻被擋 = bug，立刻 `disable_backend` |
 | `remaining_lesson_equivalent` 與 `RemainingMinutes` 不一致 | 不應發生 | 兩者同源，不一致代表換算有問題 |
 | 建課 422 `overage_confirmation_required` | 正常，這是設計 | 老師勾確認即可繼續 |
 

@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-06-feedback-parent-content-portrait
+    published_at: "2026-12-06"
+    audiences:
+      - super_admin
+    importance: digest
+    title: 手機直向閱讀家長回饋
+    summary: 長文與連結會隨字級在卡片內換行。
+    items:
+      - category: improved
+        text: 回饋可依類型篩選，未讀與已處理狀態有文字標示。
+    source_refs:
+      - "changelog:2026-12-06:feedback-parent-content-portrait"

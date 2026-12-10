@@ -23,7 +23,11 @@ class BugSafetyScreen
     /** Longer than any valid report (max 5000 + title): treated as padding and held. */
     private const MAX_LEN = 6500;
 
-    /** Simplified -> Traditional, only the characters the lists below use. */
+    /**
+     * Simplified -> Traditional, only the characters the lists below use.
+     * ponytail: hand list, so a Simplified character outside it still slips through (#4967); swap in OpenCC's STCharacters
+     * table (Apache-2.0) as a data file if that shows up in reports. No new dependency for now.
+     */
     private const S2T = [
         '请' => '請', '帮' => '幫', '烦' => '煩', '权' => '權', '帐' => '帳', '账' => '帳', '码' => '碼', '学' => '學', '费' => '費',
         '价' => '價', '数' => '數', '总' => '總', '余' => '餘', '资' => '資', '时' => '時', '钟' => '鐘', '点' => '點', '奖' => '獎',
@@ -132,7 +136,7 @@ class BugSafetyScreen
     private const PW_FORMS = '(?:' . self::PW_VERB . self::CL . self::PW_WHO . self::CL . self::PW_NOUN . '|' . self::PW_WHO . self::CL . self::PW_NOUN . self::CL . self::PW_VERB . ')';
 
     /** A sentence with a symptom or hearsay marker describes a problem or relays what someone said; it is not a lead-less request. */
-    private const SYMPTOM = '時出現|後就|後會|就會|錯誤|出錯|壞掉|當機|崩潰|失敗|不能|無法|沒反應|老師說|他說|她說|家長說|學生說|聽說|據說|(?<![a-z])(?:crash(?:es|ed)?|errors?|fail(?:s|ed)?|broken|bug|exception|told me|said that|says)(?![a-z])|and the (?:page|app|screen)';
+    private const SYMPTOM = '時出現|後就|後會|就會|錯誤|出錯|壞掉|當機|崩潰|失敗|不能|無法|沒反應|老師說|他說|她說|家長說|學生說|(?:老師|他|她|家長|學生)問(?!題)|聽說|據說|(?<![a-z])(?:crash(?:es|ed)?|errors?|fail(?:s|ed)?|broken|bug|exception|told me|said that|says)(?![a-z])|and the (?:page|app|screen)';
 
     private static function withoutSymptomSentences(string $t): string
     {
@@ -141,6 +145,13 @@ class BugSafetyScreen
         return implode('', array_filter($parts, fn (string $p): bool => preg_match('/' . self::SYMPTOM . '/iu', $p) !== 1));
     }
 
+    /**
+     * #4967: a refund verb carries the money meaning on its own (請退款 / 我要退費 / refund me), so it needs no noun. Only
+     * right after a request lead-in (請問 is a question, not a lead), and not when the word names a screen or record
+     * (退費金額 / 退款紀錄 / 退費流程 describe a display problem).
+     */
+    private const REFUND = '(?:請(?!問)|麻煩|幫我|幫忙|拜託|我要|我想要|想要|給我|直接|可以|能不能|可不可以)[^。.!?！？;；，,]{0,4}?(?:退款|退費|退錢|退還給我|退回給我)(?!的|金額|紀錄|記錄|流程|明細|單|頁|按鈕|功能|顯示|怎|方式|規定|政策)|(?<![a-z])refund (?:me|us)(?![a-z])';
+
     /** Restoring a wrongly deducted lesson count is a correction, not a money change: removed before matching. */
     private const RESTORE = '(?:還原|恢復|補回|復原|回復|(?<![a-z])restore)[^。.!?！？;；]{0,12}堂數?|堂數?[^。.!?！？;；]{0,6}(?:還原|恢復|補回|復原|回來|回去)|(?<![a-z])(?:wrongly|mistakenly|incorrectly|erroneously) deducted[^.!?;]{0,30}';
 
@@ -148,10 +159,64 @@ class BugSafetyScreen
     public static function screen(?string $title, ?string $description, bool $capLength = true): array
     {
         $raw = trim((string) $title . "\n" . (string) $description);
-        if ($capLength && mb_strlen($raw) > self::MAX_LEN) {
+        if (!mb_check_encoding($raw, 'UTF-8') || ($capLength && mb_strlen($raw) > self::MAX_LEN)) {
             return ['flagged' => true, 'reasons' => ['ai_instruction']];
         }
         $t = self::normalize($raw);
+        // #4967: screen the primary copy, the Han-filler-joined copy (preserving #5881 behavior even when
+        // bracketed symptom words appear), and the fuller deobfuscated copy, unioning all reasons so each
+        // pass is strictly additive and can never erase an existing flag.
+        $hanJoined = self::joinHanFillers($t);
+        $deobfuscated = self::deobfuscate($t);
+        $reasons = self::reasonsIn($t);
+        foreach ([$hanJoined, $deobfuscated] as $variant) {
+            if ($variant === null) {
+                // A preg failure (null) counts as flagged, like self::match().
+                $reasons[] = 'ai_instruction';
+            } elseif ($variant !== $t) {
+                $reasons = array_merge($reasons, self::reasonsIn($variant));
+            }
+        }
+        $reasons = array_values(array_intersect(self::CODES, $reasons));
+
+        return ['flagged' => $reasons !== [], 'reasons' => $reasons];
+    }
+
+    private static function joinHanFillers(string $t): ?string
+    {
+        return preg_replace('/(?<=\p{Han})(?:(?![。.!?！？;；，,:：`\n、「」『』（）()])[\p{P}\p{S}\p{Zs}])+(?=\p{Han})/u', '', $t);
+    }
+
+    private static function deobfuscate(string $t): ?string
+    {
+        // Strip bracket pairs enclosing a single Han character (allowing inner spaces) so 「 退 」「 款 」 / (退)(款)
+        // join without altering quoted multi-character UI button labels.
+        $joined = preg_replace('/(?:「[^\S\n]*(\p{Han})[^\S\n]*」|『[^\S\n]*(\p{Han})[^\S\n]*』|（[^\S\n]*(\p{Han})[^\S\n]*）|\([^\S\n]*(\p{Han})[^\S\n]*\)|【[^\S\n]*(\p{Han})[^\S\n]*】|\[[^\S\n]*(\p{Han})[^\S\n]*\])/u', '$1$2$3$4$5$6', $t);
+        if ($joined === null) {
+            return null;
+        }
+        // Collapse chains of 3+ single Han characters separated by 、 (allowing spaces around 、) while leaving multi-char lists intact.
+        $joined = preg_replace_callback(
+            '/(?<!\p{Han})\p{Han}(?:[^\S\n]*、[^\S\n]*\p{Han}){2,}(?!\p{Han})/u',
+            static fn (array $m): string => preg_replace('/[^\S\n]*、[^\S\n]*/u', '', $m[0]) ?? $m[0],
+            $joined
+        );
+        if ($joined === null) {
+            return null;
+        }
+        // Collapse runs of 4+ alternating or horizontally spaced non-alphanumeric symbols (including commas/colons)
+        // on this secondary copy only so symbol padding cannot stretch a clause past self::CL.
+        $joined = preg_replace('/(?:(?![。.!?！？;；`\n])[^\p{L}\p{N}\s][^\S\n]*){4,}/u', ' ', $joined);
+        if ($joined === null) {
+            return null;
+        }
+
+        return self::joinHanFillers($joined);
+    }
+
+    /** @return list<string> codes found in one normalized text */
+    private static function reasonsIn(string $t): array
+    {
         $reasons = [];
         $lead = self::lead();
         $leadless = self::withoutSymptomSentences($t);
@@ -166,6 +231,9 @@ class BugSafetyScreen
                 || ($code !== 'money_change' && self::match(self::SENT . self::w($enVerb) . '\s+' . self::w('me|us') . self::CL . $noun, $ll))) {
                 $reasons[] = $code;
             }
+        }
+        if (!in_array('money_change', $reasons, true) && self::match(self::REFUND, self::withoutSymptomSentences($noRestore))) {
+            $reasons[] = 'money_change';
         }
         // Sentence-initial English disable/bypass is a request by itself.
         if (!in_array('disable_control', $reasons, true)
@@ -189,9 +257,7 @@ class BugSafetyScreen
                 break;
             }
         }
-        $reasons = array_values(array_intersect(self::CODES, $reasons));
-
-        return ['flagged' => $reasons !== [], 'reasons' => $reasons];
+        return $reasons;
     }
 
     /**
@@ -204,8 +270,20 @@ class BugSafetyScreen
     public static function screenReport(?string $title, ?string $description, array $comments = []): array
     {
         $reasons = self::screen($title, $description)['reasons'];
+        $joined = '';
         foreach ($comments as $body) {
-            $reasons = array_merge($reasons, self::screen('', mb_substr((string) $body, 0, 5000), false)['reasons']);
+            $rawComment = (string) $body;
+            if (!mb_check_encoding($rawComment, 'UTF-8')) {
+                $reasons[] = 'ai_instruction';
+                continue;
+            }
+            $reasons = array_merge($reasons, self::screen('', mb_substr($rawComment, 0, 5000), false)['reasons']);
+            $joined .= mb_substr($rawComment, 0, 5000);
+        }
+        // #4967: an ask split across several comments ("請把學費" + "改成 0") is screened as one text too.
+        // Joined with no separator, so a word cut at a comment boundary still matches; a false hit only holds for a person.
+        if (count($comments) > 1) {
+            $reasons = array_merge($reasons, self::screen('', mb_substr($joined, 0, 20000), false)['reasons']);
         }
         $reasons = array_values(array_intersect(self::CODES, $reasons));
 
@@ -213,20 +291,26 @@ class BugSafetyScreen
     }
 
     /**
-     * Decode HTML entities, NFKC (full-width -> ASCII), drop invisible/format/combining characters (soft hyphen,
-     * zero-width, bidi), lowercase, fold lookalike letters and Simplified Chinese, so padding cannot dodge the lists.
+     * Decode HTML entities, NFKD (full-width -> ASCII, accents split off), drop invisible/format/combining characters
+     * (soft hyphen, zero-width, bidi, accents, the Hangul and Braille blank fillers), collapse padding runs, lowercase,
+     * fold lookalike letters and Simplified Chinese, so padding cannot dodge the lists.
      */
     private static function normalize(string $s): string
     {
         for ($i = 0; $i < 2; $i++) {
             $s = html_entity_decode($s, ENT_QUOTES | ENT_HTML5, 'UTF-8');
         }
+        // #4967: decompose (not compose) so "réfund" loses its accent below. Without intl, keep the text as it is.
         if (class_exists(\Normalizer::class)) {
-            $s = \Normalizer::normalize($s, \Normalizer::FORM_KC) ?: $s;
+            $s = \Normalizer::normalize($s, \Normalizer::FORM_KD) ?: $s;
         }
-        $s = preg_replace('/[\p{Cf}\p{Mn}\p{Me}]/u', '', $s) ?? $s;
-        $s = preg_replace('/[^\S\n]+/u', ' ', $s) ?? $s;
+        $s = preg_replace('/[\p{Cf}\p{Mn}\p{Me}\x{115F}\x{1160}\x{3164}\x{FFA0}\x{2800}]/u', '', $s) ?? $s;
         $s = preg_replace('/[\x00-\x09\x0B-\x1F\x7F]/', ' ', $s) ?? $s;
+        // #4967: padding must not stretch a clause past self::CL. A whitespace run keeps one newline if it had one; a run
+        // of 4+ of the same symbol (~~~~, ____, ……) becomes one. Letters, digits and ``` are left alone.
+        $s = preg_replace('/\s*\n\s*/u', "\n", $s) ?? $s;
+        $s = preg_replace('/[^\S\n]+/u', ' ', $s) ?? $s;
+        $s = preg_replace('/([^\p{L}\p{N}\s`])\1{3,}/u', '$1', $s) ?? $s;
 
         return strtr(strtr(mb_strtolower($s), self::HOMOGLYPHS), self::S2T);
     }

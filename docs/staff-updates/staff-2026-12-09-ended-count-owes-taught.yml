@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-09-ended-count-owes-taught
+    published_at: "2026-12-09"
+    audiences:
+      - director
+    importance: digest
+    title: 已結束的堂數課只收已上堂數
+    summary: 課程結束後還沒開帳單時，未收金額只算已經上過的堂數；一堂都沒上就不會出現在未收。
+    items:
+      - category: improved
+        text: 不用再手動「改成不收」。
+    source_refs:
+      - "changelog:2026-12-09:ended-count-owes-taught"

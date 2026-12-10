@@ -41,8 +41,11 @@ const netPaid = (inv) => (inv.payments || []).reduce((sum, p) => {
  * 要繳的錢: unpaid invoices summed. A stored-"paid" invoice whose Payment rows fall short may still owe
  * (backend Invoice::mayOweSql, #3781); this card does not re-derive that rule, it shows `review: true` (確認中).
  */
+export const isEstimateBill = (i) => String(i?.Status ?? i?.status ?? '').toLowerCase() === 'estimate';
+
 export function pickAmountDue(invoices, paymentAlerts) {
-  const list = Array.isArray(invoices) ? invoices : [];
+  // Founder 2026-12-06: an estimate bill is shown, never added to what is owed.
+  const list = (Array.isArray(invoices) ? invoices : []).filter((i) => !isEstimateBill(i));
   const isPaid = (i) => String(i?.Status ?? i?.status ?? '').toLowerCase() === 'paid';
   const total = (i) => Number(i.TotalAmount ?? i.total_amount) || 0;
   const staleSuspect = list.some((i) => isPaid(i) && Array.isArray(i.payments) && netPaid(i) < total(i));
@@ -59,6 +62,22 @@ export function pickAmountDue(invoices, paymentAlerts) {
   if (staleSuspect || (unbilled && open.length)) return { amount: null, dueDateLabel, review: true, count: open.length };
   if (open.length) return { amount: open.reduce((sum, i) => sum + i.due, 0), dueDateLabel, count: open.length };
   return unbilled ? { amount: null, dueDateLabel: '', count: 0 } : null;
+}
+
+/**
+ * One bill as a parent reads it: how much the bill is, how much came in, how much is left.
+ * Same payment arithmetic as pickAmountDue, so the 繳費 tab and the home card never disagree.
+ * status: paid | partial | unpaid | estimate | review_required (stored "paid" but the payments fall short: no amount is claimed).
+ */
+export function invoiceMoney(inv) {
+  if (isEstimateBill(inv)) return { total: Number(inv?.TotalAmount ?? inv?.total_amount) || 0, paid: 0, due: 0, status: 'estimate' };
+  const total = Number(inv?.TotalAmount ?? inv?.total_amount) || 0;
+  const storedPaid = String(inv?.Status ?? inv?.status ?? '').toLowerCase() === 'paid';
+  const known = Array.isArray(inv?.payments);
+  const paid = known ? Math.min(total, Math.max(0, netPaid(inv))) : (storedPaid ? total : 0);
+  if (storedPaid) return known && paid < total ? { total, paid, due: null, status: 'review_required' } : { total, paid: total, due: 0, status: 'paid' };
+  const due = Math.max(0, total - paid);
+  return { total, paid, due, status: due === 0 ? 'paid' : paid > 0 ? 'partial' : 'unpaid' };
 }
 
 /** 老師的新回饋: latest record with an unread teacher reply, else the latest record. */

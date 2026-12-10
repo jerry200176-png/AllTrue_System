@@ -1,0 +1,11 @@
+updates:
+  - id: staff-2026-12-04-refund-receipt-correction-guidance
+    published_at: "2026-12-04"
+    audiences:
+      - director
+    importance: digest
+    title: 退費受阻時提示收款更正
+    summary: 收款金額輸入有誤時，可從收款紀錄核對原收據，再撤銷該筆。
+    items:
+      - category: improved
+        text: 退費畫面會保留無法退費的原因，並提示更正原收款的入口。

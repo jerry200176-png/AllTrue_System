@@ -47,6 +47,8 @@ export function fetchTeacherAvailability(teacherId, date, {
   classType,
   startTime,
   endTime,
+  teachingCampusId,
+  studentId,
 } = {}) {
   const qs = new URLSearchParams({ date: String(date || '') });
   const sid = Number(excludeStudentId || 0);
@@ -54,6 +56,12 @@ export function fetchTeacherAvailability(teacherId, date, {
   if (classType) qs.set('class_type', String(classType));
   if (startTime) qs.set('start_time', String(startTime));
   if (endTime) qs.set('end_time', String(endTime));
+  const tcid = Number(teachingCampusId || 0);
+  if (tcid > 0) {
+    qs.set('teaching_campus_id', String(tcid));
+    const stId = Number(studentId || excludeStudentId || 0);
+    if (stId > 0) qs.set('student_id', String(stId));
+  }
   return call('GET', `/api/v1/teachers/${encodeURIComponent(teacherId)}/availability?${qs}`, undefined, { withTrace: true });
 }
 

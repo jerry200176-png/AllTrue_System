@@ -166,9 +166,9 @@ describe('CourseManager polish', () => {
     })
     const ctas = w.findAll('[data-testid="course-manager-schedule-cta"]')
     expect(ctas).toHaveLength(1)
-    expect(ctas[0].text()).toBe('新增月結堂次')
+    expect(ctas[0].text()).toBe('排課')
     expect(w.text()).not.toContain('排月結')
-    expect(w.findAll('button').filter((b) => b.text() === '新增月結堂次')).toHaveLength(1)
+    expect(w.findAll('button').filter((b) => b.text() === '排課')).toHaveLength(1)
     await ctas[0].trigger('click')
     expect(w.emitted('action')?.at(-1)?.[0]).toEqual({ name: 'manual-session' })
     w.unmount()
@@ -222,6 +222,15 @@ describe('CourseManager polish', () => {
     expect(w.text()).toContain('2026-09-30')
     expect(w.text()).toContain('預排')
     expect(w.html()).not.toMatch(/取消此堂|改老師|改時間|this and future|this-and-future/i)
+    w.unmount()
+  })
+
+  it('keeps the director focused on the edit form while on the settings tab', async () => {
+    const w = mountCm({ tab: 'settings', actionModel: { primary: { id: 'purchase', label: '續課' }, groups: [] } })
+    expect(w.find('[data-testid="course-manager-primary"]').exists()).toBe(false)
+    expect(w.find('[data-testid="course-manager-tab-overview"]').exists()).toBe(true)
+    await w.setProps({ tab: 'overview' })
+    expect(w.get('[data-testid="course-manager-primary"]').text()).toBe('續課')
     w.unmount()
   })
 

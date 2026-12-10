@@ -2,6 +2,143 @@ import { test, expect } from '@playwright/test';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import AxeBuilder from '@axe-core/playwright';
+import { dismissOverlays } from './fixtures/dismissOverlays.js';
+
+test.describe('billing renewal on iPhone', () => {
+  test.use({ hasTouch: true, isMobile: true });
+
+  for (const [width, height, schedule] of [[390, 844, 'fixed'], [402, 874, 'fixed'], [390, 844, 'manual'], [402, 874, 'legacy']]) {
+    test(`shows the existing teacher and ${schedule} lesson schedule @${width}`, async ({ page, baseURL }) => {
+      const director = { id: 9001, name: '合成主任', role: 'director', campuses: [1], must_change_password: false };
+      const student = { id: 99, name: '合成續課學生', status: 'active', enable: 1 };
+      const teacher = '測試固定課程教師姓名換行驗證';
+      const course = {
+        id: 42, student_id: student.id, student_name: student.name, subject: 'Math', subject_name: '數學',
+        class_type: 'one_on_one', schedule_mode: 'count', payment_type: 'session',
+        payment_status: 'renew_needed', payable_outstanding: 0, sessions_purchased: 8,
+        sessions_used: 7, remaining_sessions: 1, rate_per_30min: 1000, rate_unit: 'session',
+        status: 'active', branch_id: 1, teacher_id: 3000, teacher_name: teacher,
+        scheduling_policy: schedule === 'manual' ? 'manual_occurrence' : 'auto_recurrence',
+        ...(schedule === 'legacy'
+          ? { day_of_week: 3, start_time: '15:00', duration_hours: 1 }
+          : { day_time_slots: [{ day: 2, start_time: '16:15', duration_hours: 0.8, duration_minutes: 50 }, { day: 4, start_time: '18:00', duration_hours: 1 }] }),
+      };
+      const renewals = [];
+      await page.setViewportSize({ width, height });
+      await page.addInitScript((user) => {
+        localStorage.setItem('alltrue_session', JSON.stringify({ access_token: 'local-e2e-only', user }));
+        localStorage.setItem('alltrue_text_size', 'large');
+        localStorage.setItem('app_branch', '1');
+        Object.defineProperty(navigator, 'standalone', { value: true });
+      }, director);
+      await page.route('**/*', (route) => new URL(route.request().url()).origin === new URL(baseURL).origin
+        ? route.fallback() : route.abort('blockedbyclient'));
+      await page.route('**/api/v1/**', (route) => {
+        const request = route.request();
+        const { pathname } = new URL(request.url());
+        if (pathname === '/api/v1/me') return route.fulfill({ json: director });
+        if (pathname === '/api/v1/branches' || pathname === '/api/v1/campuses') {
+          return route.fulfill({ json: [{ id: 1, name: '合成分校', code: 'local' }] });
+        }
+        if (pathname.endsWith('/pin/status')) return route.fulfill({ json: { verified: true, pin_set: true } });
+        if (pathname === '/api/v1/alerts/tuition') return route.fulfill({ json: [course] });
+        if (pathname === '/api/v1/students') return route.fulfill({ json: { data: [student], total: 1 } });
+        if (pathname.endsWith('/active-courses')) return route.fulfill({ json: { courses: [{
+          id: course.id, subject_name: course.subject_name, teacher_id: course.teacher_id,
+          class_type: course.class_type, payment_type: course.payment_type, scheduling_policy: course.scheduling_policy,
+        }] } });
+        if (pathname === '/api/v1/student-classes') return route.fulfill({ json: { data: [course], total: 1 } });
+        if (request.method() !== 'GET' && pathname.endsWith('/purchase-batch')) renewals.push(pathname);
+        return route.fulfill({ json: { data: [], total: 0 } });
+      });
+
+      await page.goto('/app-pilot-mount.html?app_page=tuition-collect&branch_id=1');
+      await expect(page.locator('html')).toHaveAttribute('data-text-size', 'large');
+      await dismissOverlays(page);
+      await page.getByTestId('billing-guide-start').tap();
+      await page.getByRole('button', { name: '去續課', exact: true }).tap();
+      const renewal = page.getByRole('dialog', { name: '續課 — 數學', exact: true });
+      await expect(renewal).toBeVisible();
+      await expect(renewal.getByText('原課程老師', { exact: true })).toBeVisible();
+      const teacherValue = renewal.getByText(teacher, { exact: true });
+      const scheduleValue = renewal.getByText('原課程上課時段', { exact: true }).locator('..').locator('dd');
+      if (schedule === 'manual') {
+        await expect(scheduleValue).toHaveText('逐堂安排');
+      } else if (schedule === 'legacy') {
+        await expect(scheduleValue).toHaveText('週三 15:00~16:00');
+      } else {
+        await expect(scheduleValue).toContainText('週二 16:15~17:05 50 分鐘');
+        await expect(scheduleValue).toContainText('週四 18:00~19:00');
+      }
+      expect(await renewal.evaluate((dialog) => dialog.scrollWidth - dialog.clientWidth)).toBeLessThanOrEqual(1);
+      const dialogBounds = await renewal.boundingBox();
+      for (const control of [teacherValue, scheduleValue, renewal.getByLabel('新批次開始日期'), renewal.getByLabel('新批次單堂費用')]) {
+        await expect(control).toBeVisible();
+        const bounds = await control.boundingBox();
+        expect(bounds.x).toBeGreaterThanOrEqual(dialogBounds.x - 1);
+        expect(bounds.x + bounds.width).toBeLessThanOrEqual(dialogBounds.x + dialogBounds.width + 1);
+      }
+      const confirm = renewal.getByRole('button', { name: '確認續課', exact: true });
+      await expect(confirm).toBeEnabled();
+      const cancel = renewal.getByRole('button', { name: '取消', exact: true });
+      expect((await confirm.boundingBox()).height).toBeGreaterThanOrEqual(44);
+      expect((await cancel.boundingBox()).height).toBeGreaterThanOrEqual(44);
+      await cancel.tap();
+      await expect(renewal).toHaveCount(0);
+      expect(renewals).toEqual([]);
+    });
+  }
+});
+
+for (const viewport of [{ width: 390, height: 844 }, { width: 402, height: 874 }]) {
+  test(`in-app #643 blocked partial refund points to the original receipt @${viewport.width}`, async ({ page }) => {
+    const course = { id: 701, student_id: 99, student_name: '合成部分付款學生', subject: '數學',
+      schedule_mode: 'count', payment_status: 'partial', charge: 8000, paid_amount: 2000,
+      payable_status: 'invoiced', payable_outstanding: 6000, payable_invoice_id: 702, stop: false };
+    const receipt = { report_id: 703, student_class_id: 701, student_id: 99, student_name: course.student_name,
+      subject: course.subject, receipt_no: 'R20261204001', payment_date: '2026-12-04',
+      status: 'confirmed', amount: 2000, cash_amount: 2000, total_amount: 2000 };
+    const writes = [];
+    page.on('request', request => {
+      if (request.method() !== 'GET' && new URL(request.url()).pathname.startsWith('/api/v1/')) writes.push(request.method());
+    });
+    await page.setViewportSize(viewport);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.route('**/api/v1/**', route => route.fulfill({ json: { data: [] } }));
+    await page.route('**/api/v1/students**', route => route.fulfill({ json: [{ id: 99, name: course.student_name, status: 'active', enable: 1 }] }));
+    await page.route('**/api/v1/alerts/tuition**', route => route.fulfill({ json: [course] }));
+    await page.route('**/api/v1/accounting/ledger?**', route => route.fulfill({ json: {
+      student: { id: 99, name: course.student_name }, scope: { student_class_id: 701 },
+      summary: {}, courses: [course], receipts: [receipt], anomalies: [],
+      invoices: [{ id: 702, student_class_id: 701, status: 'partial', total_amount: 8000,
+        outstanding_amount: 6000, calculated_applied_amount: 2000, payments: [] }],
+    } }));
+    await page.route('**/api/v1/accounting/payments?**', route => route.fulfill({ json: { data: [receipt], summary: { total_count: 1 } } }));
+    await page.route('**/api/v1/student-classes/701/refund/preview', route => route.fulfill({
+      status: 422, json: { errors: { course: ['這門課還有未繳金額，請先在帳務處理完再退費。'] } },
+    }));
+    await page.goto('/tuition-collection-pilot-mount.html');
+    await page.getByTestId('bill-documents-c701').click();
+    const ledger = page.getByRole('dialog', { name: '合成部分付款學生的帳務', exact: true });
+    await ledger.getByTestId('contract-card-701').locator('button[aria-haspopup="menu"]').press('ArrowDown');
+    await page.getByRole('menuitem', { name: '退費', exact: true }).click();
+
+    const refund = page.getByRole('dialog', { name: '退費', exact: true });
+    await expect(refund.getByRole('alert')).toContainText('這門課還有未繳金額');
+    const guidance = refund.getByTestId('refund-correction-guidance');
+    await expect(guidance).toContainText('核對原收據');
+    await expect(guidance).toHaveCSS('font-size', '15px');
+    await expect(refund.getByRole('button', { name: '確認退費', exact: true })).toBeDisabled();
+    expect(await refund.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    await refund.getByRole('button', { name: '取消', exact: true }).click();
+    await ledger.getByRole('button', { name: '關閉學生帳務', exact: true }).click();
+    await page.getByRole('tab', { name: '收款紀錄', exact: true }).click();
+    const originalReceipt = page.getByRole('row').filter({ hasText: receipt.receipt_no });
+    await originalReceipt.getByRole('button', { name: /^撤銷/ }).click();
+    await expect(page.getByTestId('tc-void-dialog')).toBeVisible();
+    expect(writes).toEqual([]);
+  });
+}
 
 for (const width of [390, 1440]) for (const theme of ['light', 'dark']) {
   test(`In-App564: grouped contract periods keep owed priority and every record ${theme} @${width}`, async ({ page }, info) => {
@@ -407,22 +544,14 @@ test('In-App348: settled labels explain existing meaning without adding payment 
     await page.setViewportSize({ width, height: 900 });
     await page.goto('/tuition-collection-pilot-mount.html?mode=normal');
     await page.locator('[data-testid="tc-reminder-settled"]').click();
-    const help = page.getByRole('note', { name: '帳務標籤說明' });
-    await expect(help).toBeVisible();
-    await expect(help).toContainText('舊制無帳單：課程已標記繳費，但目前沒有有效帳單');
-    await expect(help).toContainText('例外待處理：至少一張有效帳單的淨收款超過帳單金額');
-    await expect(help).toContainText('請從同一列的「繳費明細」查看既有紀錄，再與帳務負責人核對');
-    const box = await help.boundingBox();
-    expect(box.x).toBeGreaterThanOrEqual(0);
-    expect(box.x + box.width).toBeLessThanOrEqual(width);
     await expect(page.locator('.acct-table--settled:visible tbody tr')).toHaveCount(2);
-    await expect(page.locator('.tc-card').filter({ has: page.getByText('舊制無帳單', { exact: true }) }).locator('.tc-card-num')).toHaveText('1');
-    await expect(page.locator('.tc-card').filter({ has: page.getByText('例外待處理', { exact: true }) }).locator('.tc-card-num')).toHaveText('1');
+    await expect(page.locator('[data-slot="stat-item"]').filter({ has: page.getByText('舊制無帳單', { exact: true }) }).locator('dd')).toHaveText('1');
+    await expect(page.locator('[data-slot="stat-item"]').filter({ has: page.getByText('例外待處理', { exact: true }) }).locator('dd')).toHaveText('1');
     await expect(page.locator('.acct-table--settled:visible tbody tr').first()).toContainText('舊制無帳單');
     await expect(page.locator('.acct-table--settled:visible tbody tr').last()).toContainText('例外待處理');
     await expect(page.locator('.acct-table--settled:visible tbody tr').first()).toContainText('4,200');
     await expect(page.locator('.acct-table--settled:visible tbody tr').last()).toContainText('5,600');
-    await expect(page.locator('.acct-table--settled:visible button')).toHaveText(['account_balance繳費明細', 'account_balance繳費明細']);
+    await expect(page.locator('.acct-table--settled:visible button')).toHaveText(['繳費明細', '繳費明細']);
     await page.screenshot({ path: path.join(outDir, `inapp348-label-help-${width}.png`), fullPage: true });
   }
   expect(writes).toEqual([]);
@@ -432,6 +561,7 @@ const accountingRows = [
   { report_id: 701, payment_date: '2026-09-08', receipt_no: 'AT-260908-0001', student_name: '林宥辰', subject: '國中數學', cash_amount: 0, transfer_amount: 4200, total_amount: 4200, confirmed_by_name: 'E2E 主任' },
   { report_id: 702, payment_date: '2026-09-07', receipt_no: 'AT-260907-0002', student_name: '陳品妤', subject: '高中英文', cash_amount: 5600, transfer_amount: 0, total_amount: 5600, confirmed_by_name: 'E2E 主任', is_prepaid: true },
 ];
+
 const settledRows = [
   { student_class_id: 101, course_ref: '000101', student_name: '林宥辰', subject: '國中數學', schedule_mode: 'date', paid_amount: 4200, last_paid_at: '2026-09-08' },
   { student_class_id: 102, course_ref: '000102', student_name: '陳品妤', subject: '高中英文', schedule_mode: 'count', paid_amount: 5600, last_paid_at: '2026-09-07', pending_reconciliation: true },
@@ -643,7 +773,7 @@ test.describe('Tuition Collection clarity browser verification', () => {
     const roster = page.getByTestId('monthly-roster');
     const current = roster.locator('[data-slot="stat-item"]').filter({ hasText: '本月帳單未收' });
     await expect(current).toContainText('NT$0');
-    await expect(roster.getByText('其他月份帳單未收 NT$3,400・未開單合約餘額 NT$5,700')).toHaveCount(2);
+    await expect(roster.getByText('其他月份帳單未收 NT$3,400・未開單合約未繳 NT$5,700')).toHaveCount(2);
     await page.getByRole('button', { name: '上一月' }).click();
     await expect(current).toContainText('NT$3,400');
     await expect(roster.getByTestId('roster-record-42')).toBeVisible();
@@ -931,6 +1061,10 @@ for (const width of [375, 1280]) {
     await page.goto('/tuition-collection-pilot-mount.html?with-report-form');
     await page.getByTestId('bill-search').fill('合成結案學生');
     const report = page.getByRole('dialog', { name: '意見與建議' });
+    async function discardReportDraft() {
+      await report.getByRole('button', { name: '關閉回報視窗' }).click();
+      await page.getByRole('alertdialog', { name: '放棄這筆回報草稿？' }).getByRole('button', { name: '放棄草稿' }).click();
+    }
     for (const id of [42, 44]) {
       const bill = page.getByTestId(`bill-row-c${id}`);
       await bill.getByRole('button', { name: /更多操作/ }).click();
@@ -942,16 +1076,20 @@ for (const width of [375, 1280]) {
       });
       expect(context.join(' ')).toBe(id === 42 ? '共用方案編號 81' : '');
       await expect(report.getByRole('button', { name: '送出意見' })).toBeDisabled();
-      page.once('dialog', dialog => dialog.accept());
-      await report.getByRole('button', { name: '關閉回報視窗' }).click();
+      await discardReportDraft();
       await expect(report).toBeHidden();
     }
     await page.getByTestId('bill-documents-c42').click();
     const card = page.getByTestId('contract-card-42');
-    const reason = card.getByTestId('contract-package-close');
+    const reason = page.getByTestId('ledger-shared-package-close');
     const support = card.getByRole('button', { name: '回報給總部' });
+    await expect(reason).toHaveCount(1);
     await expect(reason).toHaveText('共用方案須整包核對，目前不能只結束其中一門課。');
+    await expect(page.getByTestId('contract-package-close')).toHaveCount(0);
+    const reasonId = await reason.getAttribute('id');
+    expect(reasonId).toBeTruthy();
     await expect(support).toBeVisible();
+    await expect(support).toHaveAttribute('aria-describedby', reasonId);
     await reason.scrollIntoViewIfNeeded();
     await expect(reason).toBeInViewport();
     const box = await reason.boundingBox();
@@ -963,7 +1101,7 @@ for (const width of [375, 1280]) {
     await expect(reason).toBeVisible();
     await expect(support).toBeInViewport({ ratio: 1 });
     const shot = info.outputPath(`package-close-${width}.png`);
-    await reason.locator('..').screenshot({ path: shot }); await info.attach('package-close-explanation', { path: shot, contentType: 'image/png' });
+    await reason.screenshot({ path: shot }); await info.attach('package-close-explanation', { path: shot, contentType: 'image/png' });
     await support.click();
     await expect(report.getByLabel('相關資料')).toHaveValue(/app_page=course-mgmt&branch_id=1&student_id=99&course_id=42 共用方案編號 81$/);
     await expect(report.getByLabel('請告訴我們發生了什麼')).toHaveValue(/請總部一併核對/);
@@ -971,27 +1109,26 @@ for (const width of [375, 1280]) {
     await report.screenshot({ path: formShot });
     await info.attach('package-close-report-form', { path: formShot, contentType: 'image/png' });
     await expect(writes).toEqual([]);
-    page.once('dialog', dialog => dialog.accept());
-    await report.getByRole('button', { name: '關閉回報視窗' }).click();
+    await discardReportDraft();
     await expect(report).toBeHidden();
     for (const id of [43, 45]) {
       const member = page.getByTestId(`contract-card-${id}`);
-      await expect(member.getByTestId('contract-package-close')).toBeVisible();
-      await member.getByRole('button', { name: '回報給總部' }).click();
+      const memberSupport = member.getByRole('button', { name: '回報給總部' });
+      await expect(memberSupport).toHaveAttribute('aria-describedby', reasonId);
+      await memberSupport.click();
       const [url, ...context] = (await report.getByLabel('相關資料').inputValue()).split(' ');
       expect(Object.fromEntries(new URL(url).searchParams)).toEqual({
         app_page: 'course-mgmt', branch_id: '1', student_id: '99', course_id: String(id),
       });
       expect(context.join(' ')).toBe(id === 43 ? '共用方案編號 81' : '');
-      page.once('dialog', dialog => dialog.accept());
-      await report.getByRole('button', { name: '關閉回報視窗' }).click();
+      await discardReportDraft();
       await expect(report).toBeHidden();
     }
     const single = page.getByTestId('contract-card-44');
     await expect(single.getByRole('button', { name: '回報給總部' })).toHaveCount(0);
     await single.getByRole('button', { name: '合成單科 的更多操作', exact: true }).click();
     await page.getByRole('menuitem', { name: '結案（不續報）', exact: true }).click();
-    await expect(page.locator('.tc-overlay')).toContainText('合成單科');
+    await expect(page.getByRole('dialog')).toContainText('合成單科');
 
     // #573: reflect the next backend read after retiring a settled package.
     packageRetired = true;
@@ -1063,7 +1200,7 @@ for (const width of [375, 1280]) {
     const settle = step.getByRole('button', { name: '結案（不續報）', exact: true });
     await expect(settle).toBeVisible();
     await step.screenshot({ path: info.outputPath('renewal-actions.png') });
-    const dialog = page.locator('.tc-dialog').filter({ hasText: '確認結案此課程' });
+    const dialog = page.getByRole('dialog').filter({ hasText: '確認結案此課程' });
     await settle.click();
     await expect(dialog).toContainText('合成單科');
     await expect(dialog).toContainText('還有 1 堂未上');

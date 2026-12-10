@@ -25,6 +25,13 @@ const CONTENT_FIELDS = [
   'NextWeekTestScope',
   'Performance',
   'Comment',
+  // TrueFit V1 (#4970): the learning loop. Old drafts lack these keys and leave the form's values alone.
+  'StuckPoints',
+  'Remedy',
+  'NextCheck',
+  'CheckResult',
+  'CheckOfRecordID', // #6094: which check the result graded; the editor asks again when another check is shown
+  'CheckText', // #6094: the check text the result graded; a changed text asks again too
 ];
 
 const positiveId = value => Number.isInteger(Number(value)) && Number(value) > 0;

@@ -9,7 +9,7 @@
   API 僅 3 props：course / badges / layout。
 -->
 <template>
-  <div v-if="badges.teacherTag" class="cb-teacher-tag" :style="{ background: badges.teacherTag.color }">{{ badges.teacherTag.name }}</div>
+  <div v-if="badges.teacherTag" class="cb-teacher-tag" :style="{ background: badges.teacherTag.color, color: badges.teacherTag.textColor }">{{ badges.teacherTag.name }}</div>
   <div class="cb-student" :class="studentClass">{{ course.student_name }}</div>
   <div v-if="horizontalMeta" class="cb-meta-row" :class="metaRowClass">
     <span class="cb-detail cb-meta-item">{{ subjectLabel }}</span>
@@ -36,7 +36,7 @@
 <script setup>
 import { computed } from 'vue';
 import { getSubjectLabel } from '../../lib/constants';
-import { classTypeLabel, classTypeShortLabel } from '../../lib/calendarFormat.js';
+import { courseCardTypeLabel } from '../../lib/calendarFormat.js';
 
 const props = defineProps({
   course: { type: Object, required: true },
@@ -52,13 +52,7 @@ const subjectLabel = computed(() => getSubjectLabel(props.course.subject));
 const horizontalMeta = computed(() => (
   !!props.layout.splitSlot && MULTI_STUDENT_TYPES.has(String(props.course.class_type || ''))
 ));
-const typeLabel = computed(() => {
-  const type = String(props.course.class_type || '');
-  if (horizontalMeta.value || (props.layout.compact && MULTI_STUDENT_TYPES.has(type))) {
-    return classTypeShortLabel(type);
-  }
-  return classTypeLabel(type);
-});
+const typeLabel = computed(() => courseCardTypeLabel(props.course.class_type, props.layout.compact || props.layout.splitSlot));
 const hasRc = computed(() => !!(props.badges.rollCall || props.badges.evalMissing));
 
 const splitCount = computed(() => Math.max(0, Number(props.layout.splitCount || 0)));
@@ -79,9 +73,9 @@ const metaRowClass = computed(() => ({
 
 <style scoped>
 .cb-teacher-tag {
-  font-size: 10px;
+  font-size: var(--ds-font-size-xs);
   font-weight: 700;
-  color: var(--ds-canvas);
+  color: inherit;
   border-radius: 3px;
   padding: 1px 4px;
   margin-bottom: 1px;
@@ -92,19 +86,17 @@ const metaRowClass = computed(() => ({
 }
 .cb-student {
   font-weight: 800;
-  font-size: 14px;
+  font-size: var(--ds-font-size-base);
   line-height: 1.2;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   display: block;
   letter-spacing: -0.2px;
-  text-shadow: 0 1px 2px rgba(15, 23, 42, 0.18);
 }
 .cb-detail {
-  font-size: 9px;
+  font-size: var(--ds-font-size-xs);
   line-height: 1.2;
-  opacity: 0.9;
   margin-top: 1px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -112,9 +104,8 @@ const metaRowClass = computed(() => ({
   display: block;
 }
 .cb-type {
-  font-size: 9px;
+  font-size: var(--ds-font-size-xs);
   line-height: 1.2;
-  opacity: 0.78;
   margin-top: 1px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -136,13 +127,12 @@ const metaRowClass = computed(() => ({
 }
 .cb-meta-row .cb-type.cb-meta-item {
   flex: 0 0 auto;
-  opacity: 0.85;
   font-weight: 700;
 }
 
 /* in-app #317：並排窄欄改橫排 meta + 短標；靠 wrap/間距，不靠極小字 */
 .cb-student.cbc-split-slot {
-  font-size: 11px;
+  font-size: var(--ds-font-size-xs);
   line-height: 1.15;
   letter-spacing: -0.2px;
   white-space: normal;
@@ -151,7 +141,7 @@ const metaRowClass = computed(() => ({
   word-break: keep-all;
 }
 .cb-student.cbc-split-triple {
-  font-size: 11px;
+  font-size: var(--ds-font-size-xs);
   letter-spacing: -0.25px;
   white-space: normal;
   overflow: visible;
@@ -165,7 +155,7 @@ const metaRowClass = computed(() => ({
   line-height: 1.15;
 }
 .cb-meta-row.cbc-split-slot .cb-meta-item {
-  font-size: 9px;
+  font-size: var(--ds-font-size-xs);
   line-height: 1.15;
   overflow: visible;
   text-overflow: unset;
@@ -189,34 +179,34 @@ const metaRowClass = computed(() => ({
   position: absolute;
   top: 2px;
   right: 3px;
-  font-size: 9px;
+  font-size: var(--ds-font-size-xs);
   font-weight: 700;
   line-height: 1;
   padding: 1px 4px;
   border-radius: 4px;
   pointer-events: none;
 }
-.rc-done  { background: rgba(34,197,94,.85); color: var(--ds-canvas); }
-.rc-missed { background: rgba(245,158,11,.9); color: var(--ds-canvas); }
-.rc-leave { background: rgba(148,163,184,.75); color: var(--ds-canvas); }
-.rc-cancelled { background: rgba(100,116,139,.6); color: var(--ds-canvas); font-size: 8px; }
+.rc-done  { background: var(--ds-success-wash); color: var(--ds-success-text); }
+.rc-missed { background: var(--ds-warning-wash); color: var(--ds-warning-text); }
+.rc-leave { background: var(--ds-surface-2); color: var(--ds-ink); }
+.rc-cancelled { background: var(--ds-surface-2); color: var(--ds-ink); font-size: var(--ds-font-size-xs); }
 .rc-upcoming { background: var(--ds-canvas); color: var(--ds-ink-mute); box-shadow: inset 0 0 0 1px var(--ds-ink-mute); }
-.rc-eval-missing { background: rgba(239,68,68,.85); color: var(--ds-canvas); }
+.rc-eval-missing { background: var(--ds-danger-wash); color: var(--ds-danger-text); }
 .rc-tag-second { top: auto; bottom: 2px; }
 
 /* ── 解耦：原 .teacher-grid-compact .cb-* → .cbc-compact ── */
 .cb-student.cbc-compact {
-  font-size: 12px;
+  font-size: var(--ds-font-size-sm);
   line-height: 1.15;
 }
 .cb-detail.cbc-compact,
 .cb-type.cbc-compact {
-  font-size: 8px;
+  font-size: var(--ds-font-size-xs);
   margin-top: 1px;
 }
 /* 解耦：原 .teacher-grid-compact .rc-tag */
 .rc-tag.cbc-compact {
-  font-size: 8px;
+  font-size: var(--ds-font-size-xs);
   padding: 0 2px;
   right: 2px;
 }
@@ -236,18 +226,23 @@ const metaRowClass = computed(() => ({
 
 /* ── RWD cb-*（非祖先耦合，原樣搬移） ── */
 @media (max-width: 900px) {
-  .cb-student { font-size: 12px; }
-  .cb-detail, .cb-type { font-size: 8px; margin-top: 1px; }
+  .cb-student { font-size: var(--ds-font-size-sm); }
+  .cb-detail, .cb-type { font-size: var(--ds-font-size-xs); margin-top: 1px; }
 }
 @media (max-width: 768px) {
-  .cb-student { font-size: 12px; }
-  .cb-detail, .cb-type { font-size: 8px; }
+  .cb-student { font-size: var(--ds-font-size-sm); }
+  .cb-detail, .cb-type { font-size: var(--ds-font-size-xs); }
 }
 @media (max-width: 640px) {
-  .cb-student { font-size: 11px; line-height: 1.15; }
-  .cb-detail, .cb-type { font-size: 7px; }
+  .cb-student { font-size: var(--ds-font-size-xs); line-height: 1.15; }
+  .cb-detail, .cb-type { font-size: var(--ds-font-size-xs); }
   /* in-app #600: a full-width card on a phone is ~50px wide; beside the status badge only one character of the
      name fit. Put the name under the badge and let it wrap, as the side-by-side cards already do. */
   .cb-student.cbc-has-rc:not(.cbc-split-slot):not(.cbc-compact) { padding-right: 0; padding-top: 13px; white-space: normal; word-break: break-all; }
+}
+/* Tall, wide cards can follow the user's text size without clipping a short or shared slot. */
+@container course-card (min-width: 125px) and (min-height: 80px) {
+  .cb-student { font-size: var(--tpl-text-body); }
+  .cb-detail, .cb-type { font-size: var(--tpl-text-caption); }
 }
 </style>

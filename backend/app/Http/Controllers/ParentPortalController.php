@@ -415,8 +415,12 @@ class ParentPortalController extends Controller
                 $lineUserId
             );
             // Defence in depth: re-read after the insert and expire the session
-            // if access is gone. The response is built from this fresh set.
-            $students = $access->studentsForLineUser($lineUserId, $preferredCampusId);
+            // if access is gone. The response lists only students in both this
+            // fresh set and the locked one (#4346): a binding committed after the
+            // lock was never locked, so a concurrent unbind could beat this commit.
+            $lockedIds = $students->map(fn ($s) => (int) $s->id)->all();
+            $students = $access->studentsForLineUser($lineUserId, $preferredCampusId)
+                ->filter(fn ($s) => in_array((int) $s->id, $lockedIds, true))->values();
             if (!$students->contains(fn ($s) => (int) $s->id === (int) $firstStudent->id)) {
                 ParentSession::query()
                     ->where('TokenHash', hash('sha256', $result['token']))
@@ -701,8 +705,11 @@ class ParentPortalController extends Controller
                 ->whereIn('StudentClassID', $classIds)
                 ->where('Status', 'approved');
             $lrTotal = $lrQuery->count();
+            // In-app #625: by lesson date, not by when it was approved; a batch approval shuffled the parent's list.
             $recordsRaw = $lrQuery
-                ->orderBy('ApprovedAt', 'desc')
+                ->orderBy('SessionDate', 'desc')
+                ->orderBy('StartTime', 'desc')
+                ->orderBy('id', 'desc')
                 ->skip(($lrPage - 1) * $lrPerPage)
                 ->take($lrPerPage)
                 ->get();
@@ -727,6 +734,7 @@ class ParentPortalController extends Controller
                 : collect();
 
             $records = $recordsRaw->map(function ($rec) use ($classes, $sessionNumbers, $feedbacks, $repliesByFeedback, $replyAuthorNames, $recordTeacherNames, $studentCampusMap) {
+                    $rec->makeHidden([...LearningRecord::LOOP_FIELDS, ...LearningRecord::CHECK_LINK_FIELDS]); // TrueFit V1: teacher-internal, never shown to parents
                     $rec->teacher_name = $rec->TeacherID ? ($recordTeacherNames[$rec->TeacherID] ?? null) : null;
                     $sc = $classes->firstWhere('ID', $rec->StudentClassID);
                     $campus = $sc ? $studentCampusMap->get((int) $sc->StudentID, []) : [];
@@ -874,6 +882,7 @@ class ParentPortalController extends Controller
                         'free' => ['free', '免費（不適用）'],
                         'partial' => ['partial', '部分繳'],
                         'review_required' => ['review_required', '帳務確認中'],
+                        'estimate' => ['estimate', '預估學費'], // Founder 2026-12-06: shown, not owed
                         default => $cardStatus,
                     };
                 }
@@ -993,7 +1002,7 @@ class ParentPortalController extends Controller
                     return false;
                 }
 
-                $paid = $this->isClassPaid($c, $courseStatuses);
+                $paid = $this->isClassPaid($c, $courseStatuses) || $this->courseState($c, $courseStatuses) === 'estimate'; // an estimate bill asks for no payment
                 $stopped = (bool) $c->Stop;
 
                 // Parent portal reminders are payment actions, not director renewal alerts.
@@ -1081,12 +1090,16 @@ class ParentPortalController extends Controller
             });
         }
 
+        // #5939: a used-up course that still owes is asked to pay (payment_alerts) but is not in the course list;
+        // its bill must reach the parent too, or 繳費 names the course with no bill and no amount.
+        $billClassIds = array_values(array_unique(array_merge($visibleClassIds,
+            collect($paymentAlerts)->pluck('class_id')->map(fn ($id) => (int) $id)->all())));
         $invoices = [];
         try {
-            $invoices = !empty($visibleClassIds)
+            $invoices = !empty($billClassIds)
                 ? Invoice::with(['items', 'payments'])
                     ->whereIn('StudentID', $studentIds)
-                    ->whereIn('StudentClassID', $visibleClassIds)
+                    ->whereIn('StudentClassID', $billClassIds)
                     ->notVoided()
                     ->orderBy('IssueDate', 'desc')
                     ->get()
@@ -2049,6 +2062,8 @@ class ParentPortalController extends Controller
             if (($billed['source'] ?? null) === 'invoice' && (int) ($billed['payable_total'] ?? 0) > 0 && !isset($sharedBillHeaders[(int) $course->ID])) {
                 $charge = (int) $billed['payable_total'];
                 $paid = (int) ($billed['applied'] ?? 0);
+            } elseif ((int) $course->Stop === 1 && in_array($billed['status'] ?? null, ['unbilled', 'free'], true)) {
+                $charge = (int) $billed['payable_total']; // #6071: an ended course asks for the lessons taught
             }
             $campusId = (int) ($studentCampusIds->get((int) $course->StudentID) ?? 0);
 
@@ -2060,9 +2075,10 @@ class ParentPortalController extends Controller
                 'period' => $course->StartDate ? substr($course->StartDate, 0, 7) : null,
                 'charge' => $charge,
                 'paid' => min($paid, $charge),
-                'status' => ContractMoneyState::parentRecordStatus(ContractMoneyState::isWaived($course), $paid, $charge),
+                'status' => ($billed['status'] ?? null) === 'estimate' ? 'estimate'
+                    : ContractMoneyState::parentRecordStatus(ContractMoneyState::isWaived($course), $paid, $charge),
             ];
-        })->values();
+        })->filter(fn (array $r) => $r['charge'] > 0)->values();
 
         return response()->json([
             'records' => $records,

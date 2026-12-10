@@ -97,7 +97,7 @@ class CourseLeaveCascadeService
      * write the same row. With two lessons on the date the marker also carries the lesson's start (#3914).
      * The caller owns the leave transaction and its row locks.
      */
-    public static function recordLeaveMarker(StudentClass $course, ClassSession $session, int $campusId): void
+    public static function recordLeaveMarker(StudentClass $course, ClassSession $session): void
     {
         $date = Carbon::parse($session->SessionDate)->toDateString();
         $key = ['student_course_id' => (int) $course->ID, 'schedule_date' => $date, 'status' => 'leave']
@@ -110,7 +110,7 @@ class CourseLeaveCascadeService
             'class_type'  => $course->ClassType ?? 'one_on_one',
             'type'        => 'normal',
             'deduction'   => 0,
-            'branch_id'   => $campusId,
+            'branch_id'   => (int) (\App\Models\Student::where('id', $course->StudentID)->value('CampusID') ?? 0),
             'teacher_id'  => (int) ($course->TeacherID ?? 0),
             'subject'     => $course->SubjectID ?? null,
         ]);

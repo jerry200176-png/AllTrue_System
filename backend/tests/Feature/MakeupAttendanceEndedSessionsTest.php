@@ -271,6 +271,28 @@ class MakeupAttendanceEndedSessionsTest extends TestCase
         $this->assertNotContains($cs->id, $ids);
     }
 
+    public function test_daily_records_distinguish_adjusted_and_ordinary_leave_without_a_sign_in(): void
+    {
+        $teacher = $this->createTeacher(1, 'teacher-projection@example.com');
+        $token = $this->createDirectorToken([1], 'director-projection@example.com');
+        $student = $this->createStudent(1, '測試學生');
+        $course = $this->createStudentClass($student->id, $teacher);
+        $date = Carbon::yesterday()->toDateString();
+        $ids = [];
+        foreach (['leave' => '09:00', 'leave_adjusted' => '12:00'] as $status => $start) {
+            $ids[$status] = ClassSession::create([
+                'StudentClassID' => $course, 'SessionDate' => $date, 'StartTime' => $start,
+                'EndTime' => $status === 'leave' ? '10:00' : '13:00', 'Status' => $status,
+            ])->id;
+        }
+
+        $response = $this->withToken($token)->getJson("/api/v1/attendance?branch_id=1&date={$date}")->assertOk();
+        $rows = collect($response->json('data'))->keyBy('id');
+        $this->assertFalse($rows[-$ids['leave']]['retro_leave_without_sign_in']);
+        $this->assertTrue($rows[-$ids['leave_adjusted']]['retro_leave_without_sign_in']);
+        $this->assertSame('補請假', $rows[-$ids['leave_adjusted']]['status_label']);
+    }
+
     public function test_ended_sessions_excludes_leave_adjusted_sessions(): void
     {
         $teacherId = $this->createTeacher(1, 'teacher-la@example.com');

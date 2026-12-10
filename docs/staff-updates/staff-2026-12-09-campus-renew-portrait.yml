@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-09-campus-renew-portrait
+    published_at: "2026-12-09"
+    audiences:
+      - director
+    importance: digest
+    title: 月結續報手機直向
+    summary: 月結續報的長姓名及課程資訊會在手機視窗內換行。
+    items:
+      - category: fixed
+        text: 取消和續報按鈕加高，手機直向可直接點按。
+    source_refs:
+      - "changelog:2026-12-09:campus-renew-portrait"

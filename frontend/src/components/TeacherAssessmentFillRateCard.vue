@@ -34,7 +34,7 @@
       </div>
       <div class="tafr-guidance" :class="{ 'tafr-guidance--alert': overall.missing > 0 }" role="status">
         <strong>主任下一步</strong>
-        <span v-if="overall.missing > 0">有 {{ overall.missing }} 堂已上課但沒有評量表，這是資料一致性異常；先按「前往評量審核」確認，勿要求家長重新操作。</span>
+        <span v-if="overall.missing > 0">有 {{ overall.missing }} 堂已上課但沒有評量表，這是資料一致性異常；先按「看未填評量」確認，勿要求家長重新操作。</span>
         <span v-else-if="overall.pending > 0">評量表都有建立，但仍有 {{ overall.pending }} 堂尚未完成；請依老師列出的狀態提醒或協助。</span>
         <span v-else>目前已上課堂次都有評量表，且沒有待完成項目；持續維持即可。</span>
       </div>
@@ -53,7 +53,10 @@
         </table>
       </div>
       <p class="tafr-note">口徑：已到班、遲到、已完成與其他「有到課」堂次；缺席、取消與請假不列入。完成率只代表有有效進度文字，主任仍應查看內容品質。</p>
-      <footer class="tafr-card__footer"><button type="button" class="text-action" @click="$emit('view-learning')">前往評量審核</button></footer>
+      <footer class="tafr-card__footer">
+        <small v-if="overall.missing > 0" class="tafr-footnote">打開後會先建立空白評量，再列出還沒寫的</small>
+        <button type="button" class="text-action" data-testid="tafr-view-learning" @click="viewLearning">看未填評量</button>
+      </footer>
     </template>
   </section>
 </template>
@@ -65,18 +68,21 @@ import {
   normalizeTeacherAssessmentFillRate,
   sortTeacherAssessmentFillRates,
 } from '../lib/teacherAssessmentFillRate.js';
+import { fillRateWindow } from '../lib/learningUnfilledTarget.js';
 
 const props = defineProps({
   branchId: { type: [Number, String], default: null },
   fetchReport: { type: Function, required: true },
 });
 
-defineEmits(['view-learning']);
+const emit = defineEmits(['view-learning']);
 
 const selectedDays = ref(14);
 const loading = ref(false);
 const error = ref('');
 const rows = ref([]);
+const reportTarget = ref(null);
+let requestVersion = 0;
 
 const followUpCount = computed(() => rows.value.filter((row) => row.status === 'follow_up').length);
 const periodLabel = computed(() => `近 ${selectedDays.value} 天`);
@@ -105,24 +111,34 @@ function statusFor(row) {
 }
 
 async function load() {
-  if (!props.branchId) {
-    rows.value = [];
-    return;
-  }
-  loading.value = true;
+  const version = ++requestVersion;
+  const branchId = Number(props.branchId);
+  const days = selectedDays.value;
+  reportTarget.value = null;
+  rows.value = [];
   error.value = '';
+  loading.value = Boolean(branchId);
+  if (!branchId) return;
   try {
-    const report = await props.fetchReport({ branch_id: props.branchId, days: selectedDays.value });
+    const report = await props.fetchReport({ branch_id: branchId, days });
+    if (version !== requestVersion) return;
     const normalized = Array.isArray(report?.teachers)
       ? report.teachers.map((row) => normalizeTeacherAssessmentFillRate(row))
       : [];
     rows.value = sortTeacherAssessmentFillRates(normalized);
+    const window = report?.start && report?.end ? { startDate: report.start, endDate: report.end } : fillRateWindow(days);
+    reportTarget.value = { onlyUnfilled: true, branchId, ...window };
   } catch (e) {
-    rows.value = [];
+    if (version !== requestVersion) return;
     error.value = e?.message || '評量完成率暫時無法載入。';
   } finally {
-    loading.value = false;
+    if (version === requestVersion) loading.value = false;
   }
+}
+
+// #4529 A follow-up: open the learning page on the same scope as these counts (this campus, this window, 未填, all statuses).
+function viewLearning() {
+  if (reportTarget.value?.branchId === Number(props.branchId)) emit('view-learning', reportTarget.value);
 }
 
 watch(() => props.branchId, load, { immediate: true });
@@ -164,7 +180,8 @@ defineExpose({ reload: load });
 .tafr-guidance { display: flex; align-items: baseline; gap: 8px; padding: 10px 12px; border-left: 3px solid var(--ds-primary); background: var(--ds-canvas-soft); color: var(--ds-ink-secondary); font-size: 12px; line-height: 1.5; }
 .tafr-guidance strong { flex: 0 0 auto; color: var(--ds-ink); }
 .tafr-guidance--alert { border-left-color: var(--ds-danger); background: var(--ds-danger-wash); }
-.tafr-card__footer { display: flex; justify-content: flex-end; }
+.tafr-card__footer { display: flex; justify-content: flex-end; align-items: center; gap: 10px; }
+.tafr-footnote { color: var(--ds-ink-mute); font-size: var(--ds-font-size-xs); }
 .tafr-state { display: flex; align-items: center; gap: 8px; min-height: 80px; color: var(--ds-ink-secondary); font-size: 13px; }
 .tafr-state--error { justify-content: space-between; color: var(--ds-danger); }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }

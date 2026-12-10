@@ -17,5 +17,12 @@ export default defineConfig({
     reuseExistingServer: !process.env.CI,
     timeout: 120_000,
   },
-  projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
+  projects: [
+    { name: 'chromium', use: { ...devices['Desktop Chrome'] } },
+    {
+      name: 'webkit-portrait',
+      grep: /home-screen attachment|report descriptions and the comment composer|notes follow the large text setting|report status form can submit|long parent feedback stays readable/,
+      use: { browserName: 'webkit', isMobile: true, hasTouch: true, deviceScaleFactor: 3 },
+    },
+  ],
 });

@@ -225,9 +225,9 @@ describe('bug report attachments', () => {
     expect(document.body.querySelector('#bug-report-description')).toBeNull();
 
     bodyElement('.success-track-button').click();
-    await nextTick();
+    await flushPromises();
     expect(wrapper.emitted('open-bugs')).toEqual([[1]]);
-    expect(document.body.querySelector('.at-dialog-overlay')).toBeNull();
+    expect(bodyCount('.bug-report-dialog')).toBe(0);
     wrapper.unmount();
   });
 
@@ -291,7 +291,6 @@ describe('bug report attachments', () => {
   });
 
   it('prompts confirmation when closing dirty form and aborts if user cancels', async () => {
-    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false);
     const wrapper = await openLauncher();
     const textarea = bodyElement('#bug-report-description');
     textarea.value = '未儲存的草稿';
@@ -301,14 +300,17 @@ describe('bug report attachments', () => {
     bodyElement('.btn-cancel').click();
     await nextTick();
 
-    expect(confirmSpy).toHaveBeenCalled();
-    expect(document.body.querySelector('.bug-report-dialog')).not.toBeNull();
+    expect(bodyElement('[role="alertdialog"]').textContent).toContain('放棄這筆回報草稿？');
+    bodyElement('[data-testid="confirm-dialog-cancel"]').click();
+    await flushPromises();
+    expect(bodyCount('[role="alertdialog"]')).toBe(0);
+    expect(bodyElement('#bug-report-description').value).toBe('未儲存的草稿');
 
-    confirmSpy.mockReturnValue(true);
     bodyElement('.btn-cancel').click();
     await nextTick();
-    expect(document.body.querySelector('.at-dialog-overlay')).toBeNull();
-    confirmSpy.mockRestore();
+    bodyElement('[data-testid="confirm-dialog-confirm"]').click();
+    await flushPromises();
+    expect(bodyCount('.bug-report-dialog')).toBe(0);
     wrapper.unmount();
   });
 
@@ -379,6 +381,31 @@ describe('open reports on this page (F13)', () => {
     bodyElement('.open-on-page-link').click();
     await flushPromises();
     expect(wrapper.emitted('open-bugs')).toEqual([[359]]);
+    wrapper.unmount();
+  });
+
+  it('opens the selected report only after confirming discard of the current draft', async () => {
+    fetchOpenReportsOnPage.mockResolvedValueOnce([{ id: 359, title: '分校測試回報' }]);
+    const wrapper = await openLauncher();
+    await flushPromises();
+    const textarea = bodyElement('#bug-report-description');
+    textarea.value = '未儲存的草稿';
+    textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    await nextTick();
+
+    bodyElement('.open-on-page-link').click();
+    await nextTick();
+    bodyElement('[data-testid="confirm-dialog-cancel"]').click();
+    await flushPromises();
+    expect(wrapper.emitted('open-bugs')).toBeUndefined();
+    expect(textarea.value).toBe('未儲存的草稿');
+
+    bodyElement('.open-on-page-link').click();
+    await nextTick();
+    bodyElement('[data-testid="confirm-dialog-confirm"]').click();
+    await flushPromises();
+    expect(wrapper.emitted('open-bugs')).toEqual([[359]]);
+    expect(bodyCount('.bug-report-dialog')).toBe(0);
     wrapper.unmount();
   });
 

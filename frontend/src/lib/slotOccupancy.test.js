@@ -125,6 +125,15 @@ const otherCampus = pickerSlotConflict({
   branchNameMap: { 9: '新店' },
 });
 assert.equal(otherCampus.conflict, true);
+// Campuses the server says are the same place (same_site_campus_ids) are a capacity question, not another campus.
+const sameSite = (ids) => pickerSlotConflict({
+  overlappingSlots: [{ start_time: '15:00', end_time: '17:00', campus_id: 13, same_site_campus_ids: ids, class_type: 'one_on_three', remaining_capacity: 2, occupant: 1 }],
+  coveredClassType: 'one_on_three',
+  sessionCampusId: 11,
+});
+assert.equal(sameSite([13, 11]).otherCampusConflict, false);
+assert.equal(sameSite([13, 11]).conflict, false);
+assert.equal(sameSite([13]).otherCampusConflict, true);
 assert.match(otherCampus.conflictTooltip, /其他分校（新店）/);
 assert.equal(otherCampus.otherCampusConflict, true);
 assert.equal(coverTwo.otherCampusConflict, false);

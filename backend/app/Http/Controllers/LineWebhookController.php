@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Helpers\FeatureFlag;
 use App\Models\Student;
 use App\Services\Line\LinePush;
 use App\Models\StudentLineBinding;
@@ -9,6 +10,7 @@ use App\Models\SecurityAuditEvent;
 use App\Models\SystemSetting;
 use App\Services\ParentBinding\ParentBindingObservability;
 use App\Services\ParentBinding\GuardianSyncService;
+use App\Services\ParentBinding\LinePairingService;
 use App\Support\ParentBinding\ParentBindingCodes;
 use App\Support\LineNotifySettings;
 use App\Support\StudentContactPhone;
@@ -16,6 +18,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\RateLimiter;
 
 class LineWebhookController extends Controller
 {
@@ -158,6 +161,12 @@ class LineWebhookController extends Controller
             return;
         }
 
+        // PB-05: one-time code from the staff-issued chat link. Never logged or echoed.
+        if (preg_match('/^綁定碼\s*([0-9A-Za-z]{16})$/u', $trimmed, $m)) {
+            $this->handleBindingByCode($lineUserId, $m[1], $replyToken, $campus);
+            return;
+        }
+
         // 綁定 {StudentID} {Phone}
         if (preg_match('/^綁定\s+(\d+)\s+([\d\-\+]+)$/', $trimmed, $m)) {
             $this->handleBindingById($lineUserId, (int) $m[1], $m[2], $replyToken, $campus);
@@ -196,7 +205,10 @@ class LineWebhookController extends Controller
         $obs = app(ParentBindingObservability::class);
         $cid = $obs->newCorrelationId();
         $normalized = preg_replace('/[^0-9]/', '', $phone) ?? '';
-        $candidates = Student::whereRaw('TRIM(name) = ?', [$name])->where('CampusID', $campus->id)->get();
+        // #5572 sibling: a 4-byte character can never be in the 3-byte name column and makes MySQL fail with error 1267;
+        // answer as "no such student". Never strip it: the remainder could be another student's name.
+        $candidates = \App\Support\Utf8mb3SearchSanitizer::hasFourByte($name) ? collect()
+            : Student::whereRaw('TRIM(name) = ?', [$name])->where('CampusID', $campus->id)->get();
         $c = $obs->classifier()->classifyLineNameCandidates($candidates, $normalized, (int) $campus->id, fn (int $sid) => $this->isAlreadyBound($sid, $lineUserId, (int) $campus->id));
         $obs->observe($cid, ParentBindingCodes::CHANNEL_LINE, ParentBindingCodes::METHOD_NAME, $c, $normalized !== '' ? $normalized : null);
         if ($c['outcome'] === ParentBindingCodes::OUTCOME_FAILURE) {
@@ -264,7 +276,53 @@ class LineWebhookController extends Controller
         );
     }
 
-    private function bindStudent(Student $student, string $lineUserId): void
+    private function handleBindingByCode(string $lineUserId, string $code, ?string $replyToken, object $campus): void
+    {
+        $campusId = (int) $campus->id;
+        $fail = fn () => $this->replyMessage($replyToken, "綁定碼無效或已過期，請向 {$campus->name} 索取新的 QR code。", $campus);
+        if (!FeatureFlag::enabled(LinePairingService::FLAG, $campusId)) {
+            $fail();
+            return;
+        }
+        // 10 attempts / 10 min per LINE user (as Telegram), so a code cannot be guessed.
+        if (!RateLimiter::attempt('line-pair:' . $campusId . ':' . hash('sha256', $lineUserId), 10, static fn () => true, 600)) {
+            $this->replyMessage($replyToken, '嘗試次數過多，請 10 分鐘後再試。', $campus);
+            return;
+        }
+        $pairing = app(LinePairingService::class);
+        $credential = $pairing->find($code, $campusId);
+        $student = $credential ? Student::where('id', $credential->student_id)->where('enable', 1)->where('CampusID', $campusId)->first() : null;
+        if (!$credential || !$student) {
+            $fail();
+            return;
+        }
+        if ($this->isAlreadyBound((int) $student->id, $lineUserId, $campusId)) {
+            $this->replyMessage($replyToken, "「{$student->name}」已經綁定過了喔！如需綁定其他孩子，請輸入「綁定 學生姓名 家長手機」。", $campus);
+            return;
+        }
+        try {
+            // Bind and consume commit together: a lost race on the code rolls the binding back.
+            DB::transaction(function () use ($student, $lineUserId, $pairing, $credential) {
+                $binding = $this->bindStudent($student, $lineUserId, 'pairing_code');
+                if (!$pairing->consume($credential, (int) $binding->getKey())) {
+                    throw new \RuntimeException('pairing code already consumed');
+                }
+            });
+        } catch (\Throwable $e) {
+            Log::warning('line.pairing_code.bind_failed', ['campus_id' => $campusId, 'error_class' => $e::class]);
+            $fail();
+            return;
+        }
+        $this->replyFlexMessage(
+            $replyToken,
+            "✅ 綁定成功！",
+            "{$student->name} 的帳號已連結至 {$campus->name}，點選下方按鈕查看學習狀況 📚",
+            $this->getPortalUrl($campus),
+            $campus
+        );
+    }
+
+    private function bindStudent(Student $student, string $lineUserId, string $method = 'contact_phone'): StudentLineBinding
     {
         $binding = StudentLineBinding::query()->firstOrNew([
             'student_id' => $student->id,
@@ -274,7 +332,7 @@ class LineWebhookController extends Controller
             'campus_id' => $student->CampusID,
             'bound_at' => now(),
             'verified_at' => now(),
-            'verification_method' => 'contact_phone',
+            'verification_method' => $method,
         ]);
         $binding->save();
         SecurityAuditEvent::append(
@@ -286,7 +344,7 @@ class LineWebhookController extends Controller
                 'subject_id' => $student->getKey(),
                 'binding_id' => $binding->getKey(),
             ],
-            ['method' => 'line_webhook', 'verification_method' => 'contact_phone']
+            ['method' => 'line_webhook', 'verification_method' => $method]
         );
         // Canonical parent LINE identity is student_line_bindings (multi-parent).
         // Do not overwrite legacy Student.LineID — last-writer-wins misleads when
@@ -294,12 +352,19 @@ class LineWebhookController extends Controller
         try {
             app(GuardianSyncService::class)->linkFromLineBinding($student, $lineUserId, (int) $binding->getKey());
         } catch (\Throwable $e) {
+            // Inside the pairing-code transaction a deadlock has already rolled the binding back: let it out, so the
+            // code is not consumed with no binding behind it. The name+phone flow runs outside a transaction and keeps its binding.
+            if ($e instanceof \Illuminate\Database\DeadlockException && DB::transactionLevel() > 0) {
+                throw $e;
+            }
             Log::warning('guardian.dual_write.line_bind_failed', [
                 'student_id' => (int) $student->getKey(),
                 'binding_id' => (int) $binding->getKey(),
                 'error' => $e->getMessage(),
             ]);
         }
+
+        return $binding;
     }
 
     /**
@@ -385,6 +450,7 @@ class LineWebhookController extends Controller
         $update = [];
         if (array_key_exists('messaging_channel_token', $data)) {
             $update['messaging_channel_token'] = $data['messaging_channel_token'] ?? '';
+            \Illuminate\Support\Facades\Cache::forget('line_basic_id:' . $campusId); // a new channel means a new bot id for pairing links
         }
         if (array_key_exists('messaging_channel_secret', $data)) {
             $update['messaging_channel_secret'] = $data['messaging_channel_secret'] ?? '';

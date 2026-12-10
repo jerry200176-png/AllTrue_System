@@ -18,10 +18,11 @@ describe('DayTabsBar', () => {
     expect(tabs[0].find('.day-tab-date').text()).toBe('6/2');
     // badge：count>0 顯示，count===0 不顯示
     expect(tabs[0].find('.day-tab-badge').exists()).toBe(true);
-    expect(tabs[0].find('.day-tab-badge').text()).toBe('3');
+    expect(tabs[0].find('.day-tab-badge').text()).toBe('3 堂');
     expect(tabs[1].find('.day-tab-badge').exists()).toBe(false);
     // active 只標在 activeIdx
     expect(tabs[2].classes()).toContain('active');
+    expect(tabs[2].attributes('aria-pressed')).toBe('true');
     expect(tabs[0].classes()).not.toContain('active');
   });
 
@@ -50,5 +51,6 @@ describe('DayTabsBar', () => {
     const wrapper = mount(DayTabsBar, { props: { tabs: tabsWithToday, activeIdx: 0 } });
     expect(wrapper.find('.day-tab-today').exists()).toBe(true);
     expect(wrapper.find('.day-tab-today-pill').text()).toBe('今天');
+    expect(wrapper.find('.day-tab-today').attributes('aria-current')).toBe('date');
   });
 });

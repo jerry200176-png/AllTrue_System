@@ -46,7 +46,9 @@ export function useDuplicateReview() {
   const groupsWithLocalDecisions = computed(() =>
     groups.value.map((g) => {
       const gk = groupKey(g);
-      const d = decisions[gk];
+      // In-app 657: a read-only (manual_review) group never carries a draft keeper, even one picked
+      // before a refresh turned it read-only.
+      const d = g.manual_review ? null : decisions[gk];
       return {
         ...g,
         _key: gk,
@@ -124,6 +126,7 @@ export function useDuplicateReview() {
       const result = await patchP2ReviewGroup(g.id, {
         keep_student_class_id: d.keepScId,
         reason: d.reason || undefined,
+        session_ids: (g.sides || []).flatMap((side) => side.session_ids || []),
       });
       delete decisions[gk];
       // Mark as submitted to remove from pending list

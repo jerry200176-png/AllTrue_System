@@ -69,7 +69,8 @@ class CloseStaleResolvedBugsCommand extends Command
         $queues = [];
         $eligible = [];
         $lists = [
-            'resolved' => BugReportService::listEligibleForReporterTimeout($days),
+            // #5498: only the individually reviewed manual path reads a self-filed resolve's own reply as support; --auto stays strict.
+            'resolved' => BugReportService::listEligibleForReporterTimeout($days, null, !$auto),
             'awaiting_reporter' => BugReportService::listEligibleForAwaitingReporterTimeout(),
         ];
         if ($auto) {
@@ -117,7 +118,7 @@ class CloseStaleResolvedBugsCommand extends Command
                 $skipped++;
                 continue;
             }
-            $result = BugReportService::closeByReporterTimeout($bugId, $actorId, $dryRun, $days);
+            $result = BugReportService::closeByReporterTimeout($bugId, $actorId, $dryRun, $days, !$auto);
             $action = $result['action'];
             $this->line("bug #{$bugId} [{$queues[$bugId]}]: {$action}");
             if ($result['ok'] && in_array($action, ['closed', 'would_close'], true)) {

@@ -1,0 +1,17 @@
+updates:
+  - id: staff-2026-12-02-one-site-rooms
+    published_at: "2026-12-02"
+    audiences:
+      - director
+    importance: digest
+    title: 新莊與新莊中平共用教室
+    summary: 排課時可以直接選另一校的教室，不必再選「上課分校」。
+    items:
+      - category: improved
+        text: 教室選單會同時列出兩校的教室，另一校的教室名稱後面會標示分校名。
+      - category: improved
+        text: 選了另一校的教室，課程仍留在學生自己分校的行事曆與課程管理；學費與薪資歸屬不變。
+      - category: improved
+        text: 兩校之間不再顯示「上課分校」欄位；老師要能被選到，仍需綁定學生所屬的分校。
+    source_refs:
+      - "changelog:2026-12-02:one-site-rooms"

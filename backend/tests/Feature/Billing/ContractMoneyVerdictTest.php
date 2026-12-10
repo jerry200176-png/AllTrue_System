@@ -37,7 +37,8 @@ class ContractMoneyVerdictTest extends TestCase
         $this->assertSame(['partial', 10000, 4000, 6000, 'invoice', '2026-08'],
             $this->verdict($this->course([['2026-08', 10000, 'partial', 4000, [[4000, 'cash']]]], ['Stop' => 1, 'closed_reason' => 'settled_pending'])));
         $this->assertSame(['free', 0, 0, 0, 'none', null], $this->verdict($this->course([], ['Charge' => 0, 'Rate' => 0])));
-        $this->assertSame(['unbilled', 6000, 0, 6000, 'none', null],
+        // in-app #635: an ended unbilled month owes its held lessons (1 x 1500), not the planned Charge.
+        $this->assertSame(['unbilled', 1500, 0, 1500, 'none', null],
             $this->verdict($this->course([], ['ScheduleMode' => 'date', 'Charge' => 6000, 'EndDate' => '2026-07-31'], ['2026-07-06'])));
     }
 

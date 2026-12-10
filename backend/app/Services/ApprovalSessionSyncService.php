@@ -23,6 +23,7 @@ class ApprovalSessionSyncService
      * 3. SessionDate > today → skip（未來堂次不預扣）
      * 4. 已有 active + SessionDeducted SignIn → idempotent skip
      * 5. 已有 active 但不可扣堂的 SignIn（如缺席）→ skip，不再新增第二筆（#4931）
+     * 6. 共用方案堂數已用完、且這堂還沒扣過 → skip（先續課，Founder 2026-12-03）
      */
     public static function syncOnApprove(LearningRecord $lr, StudentClass $sc, int $approvedByUserId): void
     {
@@ -31,7 +32,8 @@ class ApprovalSessionSyncService
             return;
         }
 
-        $skipStatuses = ['leave', 'leave_adjusted', 'cancelled'];
+        // Trial and tutoring lessons require an evaluation but cannot generate a paid attendance.
+        $skipStatuses = ['leave', 'leave_adjusted', 'cancelled', AttendanceStatus::sessionStatus('trial'), AttendanceStatus::sessionStatus('tutoring')];
         if (in_array(strtolower(trim((string) $cs->Status)), $skipStatuses, true)) {
             return;
         }
@@ -51,6 +53,13 @@ class ApprovalSessionSyncService
                 $cs->Status = 'attended';
                 $cs->save();
             }
+            return;
+        }
+
+        // 6. Founder 2026-12-03: a used-up shared lesson plan takes no new lesson; the lesson waits for the renewal.
+        //    Lesson, course, then package: the calendar status change's lock order.
+        if (StudentClass::query()->whereKey($sc->getKey())->lockForUpdate()->exists()
+            && app(\App\Services\SharedPackagePlanningService::class)->lessonRefusal($sc, (int) $cs->id) !== null) {
             return;
         }
 
@@ -106,7 +115,7 @@ class ApprovalSessionSyncService
             // since the void, so the row takes the lesson's current values (times, course, student, campus).
             $voided = StudentSignIn::where('ClassSessionID', $cs->id)->voided()->orderByDesc('id')->lockForUpdate()->first();
             if ($voided) {
-                $voided->update($fields + ['VoidedAt' => null, 'VoidedByUserID' => null, 'VoidReason' => null]);
+                $voided->fill($fields + ['VoidedAt' => null, 'VoidedByUserID' => null, 'VoidReason' => null])->stampRecordedAt()->save();
                 return $voided;
             }
 
@@ -171,13 +180,13 @@ class ApprovalSessionSyncService
     private static function resolveClassSession(LearningRecord $lr, StudentClass $sc): ?ClassSession
     {
         if ((int) ($lr->ClassSessionID ?? 0) > 0) {
-            $cs = ClassSession::find($lr->ClassSessionID);
+            $cs = ClassSession::whereKey($lr->ClassSessionID)->lockForUpdate()->first();
             if ($cs && (int) $cs->StudentClassID === (int) $sc->ID) {
                 return $cs;
             }
         }
 
-        $query = ClassSession::where('StudentClassID', $sc->ID)
+        $query = ClassSession::where('StudentClassID', $sc->ID)->lockForUpdate()
             ->whereNotIn('Status', ['leave', 'cancelled']);
 
         $sessionDate = $lr->SessionDate

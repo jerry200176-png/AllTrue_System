@@ -8,6 +8,7 @@ use App\Models\Student;
 use App\Models\StudentClass;
 use App\Models\User;
 use App\Models\UserCampus;
+use App\Services\ScheduleGuardService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
@@ -66,6 +67,59 @@ class StudentClassDestroyBillingTest extends TestCase
         $this->assertSame('void', $invoice->Status);
         $this->assertStringContainsString("合約 #{$c->ID} 刪除", (string) $invoice->Note);
         $this->assertSame(1, DB::table('security_audit_events')->where('event_type', 'student_class.deleted')->count());
+    }
+
+    public function test_deleted_contract_projection_does_not_block_the_teachers_slot(): void
+    {
+        $course = $this->course($this->student()->id);
+        $date = now()->addDays(2);
+        $slot = [
+            'teacher_id' => $course->TeacherID,
+            'branch_id' => 1,
+            'schedule_date' => $date->toDateString(),
+            'day_of_week' => $date->dayOfWeekIso,
+            'start_time' => '23:00',
+            'end_time' => '23:30',
+            'class_type' => 'one_on_one',
+        ];
+        $projection = DB::table('schedules')->insertGetId($slot + [
+            'student_id' => $course->StudentID,
+            'student_course_id' => $course->ID,
+            'status' => 'scheduled',
+            'type' => 'normal',
+        ]);
+        $recurringSlot = $slot + [
+            'slots' => [$slot],
+            'start_date' => $date->toDateString(),
+            'end_date' => $date->toDateString(),
+        ];
+        $guard = app(ScheduleGuardService::class);
+        $this->assertNotEmpty($guard->validateScheduleOccurrence($slot));
+        $this->assertNotEmpty($guard->validateRecurringCourse($recurringSlot));
+
+        $this->deleteJson("/api/v1/student-classes/{$course->ID}", [], $this->auth())->assertOk();
+
+        // The delete takes its schedule rows with it (in-app #650/#651).
+        $this->assertDatabaseMissing('schedules', ['id' => $projection]);
+        // Rows left by deletes before that fix still must not occupy the slot.
+        DB::table('schedules')->insert($slot + [
+            'student_id' => $course->StudentID,
+            'student_course_id' => $course->ID,
+            'status' => 'scheduled',
+            'type' => 'normal',
+        ]);
+        $this->assertSame([], $guard->validateScheduleOccurrence($slot));
+        $this->assertSame([], DB::transaction(fn () => $guard->validateScheduleOccurrence($slot, lock: true)));
+        $this->assertSame([], $guard->validateRecurringCourse($recurringSlot));
+
+        DB::table('schedules')->insert($slot + [
+            'student_id' => $this->student()->id,
+            'student_course_id' => null,
+            'status' => 'scheduled',
+            'type' => 'extra',
+        ]);
+        $this->assertNotEmpty($guard->validateScheduleOccurrence($slot));
+        $this->assertNotEmpty($guard->validateRecurringCourse($recurringSlot));
     }
 
     public function test_paid_flag_and_foreign_item_on_own_invoice_block_delete(): void

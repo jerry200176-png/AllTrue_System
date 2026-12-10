@@ -75,6 +75,13 @@ return [
     // only narrows what can be created and changes no balance.
     'actual_duration_campus_ids' => env('PERF_ACTUAL_DURATION_CAMPUS_IDS', '11,13'),
 
+    // Founder 2026-12-02 (#5855): campus pairs that are one place, as "a-b,c-d" ("" = none). "11-13" = 新莊分校 +
+    // 新莊中平分校 (same building; teachers teach mixed classes, students attend at both). The schedule guard reads a
+    // pair together: teacher clashes, 1-on-3 capacity and the student's own overlap are checked as in one campus, and
+    // the pair is never "another campus" to itself. Billing and payroll stay per campus. Emptying it restores the
+    // per-campus rule; no data changes. (The name is from the interim step #5854.)
+    'clash_exempt_campus_pairs' => env('CLASH_EXEMPT_CAMPUS_PAIRS', '11-13'),
+
     // Multi-guardian (Student 1:N). Flag gates staff UX + Portal canonical authZ
     // (guardians/student_guardians). Dual-write runs whenever tables exist.
     // Flag off ⇒ Portal/LINE auth falls back to verified SLB + legacy parent_phone.

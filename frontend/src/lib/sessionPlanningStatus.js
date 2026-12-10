@@ -49,6 +49,7 @@ export function buildSessionPlanningStatus({
   leaveCount = 0,
   sessionLoadFailed = false,
   hasAnySessionRows = false,
+  hasProjectedDates = false,
 } = {}) {
   if (sessionLoadFailed) {
     return {
@@ -83,6 +84,10 @@ export function buildSessionPlanningStatus({
     packageFuturePlanned, packageOverage,
   };
 
+  const projectedDatesNote = hasProjectedDates
+    ? '標記「預排」的日期依固定時段推算，完成排課後才會計入已排堂數。'
+    : '';
+
   if (!hasAnySessionRows && effective === 0) {
     return {
       code: 'empty_schedule',
@@ -90,9 +95,23 @@ export function buildSessionPlanningStatus({
       title: '此科尚未排入堂次',
       message: isPackage
         ? '這是共用方案中的成員課程；新增排課後，日期會顯示在這裡。'
-        : `購買 ${purchased} 堂；新增排課後，日期會顯示在這裡。`,
+        : `購買 ${purchased} 堂。${projectedDatesNote || '新增排課後，日期會顯示在這裡。'}`,
       action: 'quick_add',
       counts,
+    };
+  }
+
+  // Founder 2026-12-04: lessons taught past what the shared plan bought are said out loud (the remaining count stops at 0).
+  const poolTaught = isPackage ? Number(course?.package_used_sessions) : NaN;
+  if (isPackage && Number.isFinite(poolTaught) && poolTaught > poolTotal) {
+    const overBy = poolTaught - poolTotal;
+    return {
+      code: 'package_overused',
+      severity: 'danger',
+      title: `共用方案已上課超出購買 ${overBy} 堂`,
+      message: `購買 ${poolTotal} 堂，已上 ${poolTaught} 堂。要先續課才能再點名；超出的 ${overBy} 堂請在續課時一併處理。`,
+      action: 'review_package_renewal',
+      counts: { ...counts, overBy },
     };
   }
 
@@ -101,7 +120,7 @@ export function buildSessionPlanningStatus({
       code: 'package_overplanned',
       severity: 'warning',
       title: `共用方案預排超過剩餘 ${packageOverage} 堂`,
-      message: course?.package_renewal_message || '仍可排課，但請安排續課；未來預排不會鎖住其他科目。',
+      message: course?.package_renewal_message || '請先續課再排新的堂次。',
       action: 'review_package_renewal',
       counts: { ...counts, overBy: packageOverage },
     };
@@ -155,7 +174,7 @@ export function buildSessionPlanningStatus({
     code: 'course_partially_scheduled',
     severity: 'info',
     title: '尚未排滿',
-    message: `已排 ${effective}／購買 ${purchased} 堂，尚有 ${unscheduled} 堂未安排；下方日期清單只列已實際排定的堂次。`,
+    message: `已排 ${effective}／購買 ${purchased} 堂，尚有 ${unscheduled} 堂未安排。${projectedDatesNote || '下方日期清單只列已實際排定的堂次。'}`,
     action: 'quick_add',
     counts: { ...counts, unscheduled },
   };
@@ -170,6 +189,7 @@ export function planningStatusToLegacyWarning(status) {
     pending_makeup: 'under_leave',
     package_partially_scheduled: 'under_other',
     package_overplanned: 'over',
+    package_overused: 'over',
     course_partially_scheduled: 'under_other',
     empty_schedule: 'under_other',
   };

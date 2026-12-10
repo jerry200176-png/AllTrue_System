@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-12-05-teacher-management-editor-portrait
+    published_at: "2026-12-05"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 新增與編輯老師在手機保留取消與儲存
+    summary: 手機直向可捲動欄位，底部可隨時取消或儲存。
+    items:
+      - category: improved
+        text: 儲存失敗會保留輸入。關閉後會回到原本的入口。
+    source_refs:
+      - "changelog:2026-12-05:teacher-management-editor-portrait"

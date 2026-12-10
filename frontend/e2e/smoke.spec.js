@@ -1,6 +1,7 @@
 // @ts-check
 import { test, expect } from '@playwright/test';
 import { dismissOverlays } from './fixtures/dismissOverlays.js';
+import { openPageFromSidebarSearch } from './fixtures/openPageFromSidebarSearch.js';
 import { installReadOnlyAppGuard, isKnownStatefulRead, isKnownBlockedStatefulRead, unexpectedCreateEntryRequests } from './fixtures/readOnlyAppGuard.js';
 
 /**
@@ -219,7 +220,11 @@ test.describe('UI smoke — teacher 關鍵業務路徑', () => {
     page.on('pageerror', (e) => errors.push(String(e)));
 
     await login(page, 'teacher', TEACHER);
-    await navTo(page, '科目數統計');
+    await openPageFromSidebarSearch(page, {
+      role: 'teacher',
+      pageKey: 'subject-units',
+      readySelector: '[data-guide="subject-units-header"]',
+    });
 
     await expect(page.locator('[data-guide="subject-units-header"]')).toBeVisible({ timeout: 15_000 });
     expect(errors, `頁面 JS 錯誤：\n${errors.join('\n')}`).toEqual([]);

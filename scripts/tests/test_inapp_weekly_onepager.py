@@ -24,6 +24,16 @@ MONDAY = datetime(2026, 10, 12, 1, 0, tzinfo=timezone.utc)  # 09:00 Taipei
 
 
 class OnePagerTest(unittest.TestCase):
+    def test_logged_reports_whose_issue_is_closed_are_listed(self):
+        snap = {**SNAP, "weekly": {**WEEKLY, "logged_not_done": [[405, 7], [416, 8], [421, 0], [430, 9]]}}
+        issues = ISSUES + [{"number": 7, "state": "CLOSED"}, {"number": 8, "state": "OPEN"}]  # 9 is not in the list: unknown, not stale
+        _, body = op.render(snap, issues, MONDAY, OWNER)
+        self.assertIn("- 已記錄、還沒做：4 筆；其中 issue 已關、回報者還沒收到結果：1 筆（#405）", body)
+        self.assertIn("已記錄、還沒做：0 筆；其中 issue 已關、回報者還沒收到結果：0 筆（無）", op.render(SNAP, ISSUES, MONDAY, OWNER)[1])
+        for bad in ([[405]], [[0, 7]], [["405", 7]], [[405, -1]], "x"):
+            with self.assertRaises(SystemExit):
+                op.render({**SNAP, "weekly": {**WEEKLY, "logged_not_done": bad}}, ISSUES, MONDAY, OWNER)
+
     def test_title_is_taipei_iso_week(self):
         title, _ = op.render(SNAP, ISSUES, MONDAY, OWNER)
         self.assertEqual(title, "in-app 週報 2026-W42")

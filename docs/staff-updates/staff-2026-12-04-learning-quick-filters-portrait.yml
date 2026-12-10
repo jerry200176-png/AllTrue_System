@@ -1,0 +1,12 @@
+updates:
+  - id: staff-2026-12-04-learning-quick-filters-portrait
+    published_at: "2026-12-04"
+    audiences:
+      - director
+      - teacher
+    importance: digest
+    title: 手機可直接篩選評量與留言
+    summary: 評量優先順序與家長留言的篩選都能在手機直向操作。
+    items:
+      - category: improved
+        text: 收起篩選後仍可看到已套用的項數，查看單一學生時可直接取消範圍。

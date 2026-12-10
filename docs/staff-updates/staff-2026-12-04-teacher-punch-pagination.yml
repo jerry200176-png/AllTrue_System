@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-04-teacher-punch-pagination
+    published_at: "2026-12-04"
+    audiences:
+      - director
+    importance: digest
+    title: 可繼續查閱老師當日打卡紀錄
+    summary: 「完整打卡紀錄與匯出」會顯示所選日期的總筆數。
+    items:
+      - category: improved
+        text: 在清單末端點「載入更多打卡紀錄」可接著查閱。載入失敗時可就地重試。
+    source_refs:
+      - "changelog:2026-12-04:teacher-punch-pagination"

@@ -101,6 +101,66 @@ async function installDirectorDayCalendarMocks(page, { tripleSlot = true, pairSl
   });
 }
 
+test('647 split course cards show a readable desktop preview on hover and focus', async ({ page }) => {
+  await page.setViewportSize({ width: 1536, height: 739 });
+  await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
+  await installDirectorDayCalendarMocks(page);
+  await openDirectorMondayDayView(page);
+
+  const card = page.locator('.teacher-grid .course-block').filter({ hasText: '巫同學' });
+  const preview = page.getByTestId('calendar-course-preview');
+  await card.hover();
+  await expect(preview.getByText('巫同學', { exact: true })).toBeVisible();
+  await expect(preview).toContainText('陳老師');
+  const subject = await card.locator('.cb-detail').textContent();
+  expect(subject).toBeTruthy();
+  await expect(preview).toContainText(subject || '');
+  await expect(preview).toContainText('14:00');
+  expect(await preview.evaluate(el => Number.parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(18);
+  await expect(preview).toBeInViewport({ ratio: 1 });
+  await preview.hover();
+  await expect(preview).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(preview).toBeHidden();
+
+  await page.keyboard.press('Tab');
+  await card.focus();
+  await expect(preview).toBeVisible();
+  await card.press('Enter');
+  await expect(preview).toBeHidden();
+  const details = page.getByRole('dialog', { name: '單堂檢視', exact: true });
+  await expect(details.getByTestId('calendar-session-student')).toHaveText('巫同學');
+  await details.getByRole('button', { name: '關閉單堂檢視', exact: true }).click();
+
+  await page.getByRole('button', { name: '週檢視', exact: true }).click();
+  await page.locator('.week-overview-grid-wrapper .course-block').filter({ hasText: '巫同學' }).hover();
+  await expect(preview.getByText('巫同學', { exact: true })).toBeVisible();
+  await expect(preview).toContainText('陳老師');
+});
+
+test.describe('647 course card details on touch', () => {
+  test.use({ hasTouch: true, isMobile: true });
+
+  for (const viewport of [{ width: 390, height: 844 }, { width: 402, height: 874 }]) {
+    test(`tap a split card and return at ${viewport.width}px`, async ({ page }) => {
+      await page.setViewportSize(viewport);
+      await installDirectorDayCalendarMocks(page);
+      await openDirectorMondayDayView(page);
+
+      const card = page.locator('.teacher-grid .course-block').filter({ hasText: '巫同學' });
+      await card.tap();
+      const dialog = page.getByRole('dialog', { name: '單堂檢視', exact: true });
+      const student = dialog.getByTestId('calendar-session-student');
+      await expect(student).toHaveText('巫同學');
+      expect(await student.evaluate(el => Number.parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(20);
+      await expect(page.getByTestId('calendar-course-preview')).toBeHidden();
+      await dialog.getByRole('button', { name: '關閉單堂檢視', exact: true }).tap();
+      await expect(dialog).toBeHidden();
+      await expect(card).toBeInViewport();
+    });
+  }
+});
+
 test('director calendar filters omit disabled teachers while keeping their existing cards', async ({ page }) => {
   await installDirectorDayCalendarMocks(page, {
     pairSlot: true,

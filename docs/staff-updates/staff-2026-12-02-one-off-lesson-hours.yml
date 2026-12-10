@@ -1,0 +1,15 @@
+updates:
+  - id: staff-2026-12-02-one-off-lesson-hours
+    published_at: "2026-12-02"
+    audiences:
+      - director
+    importance: digest
+    title: 單次課的時數照實際排定長度算
+    summary: 加開或調到別的時間的單次課，老師時數改照那堂課排定的長度算；固定每週的課不變。
+    items:
+      - category: fixed
+        text: 單次加開、調動的課，時數照那堂課排定的開始到結束時間算，不再套用每週課的時長。
+      - category: fixed
+        text: 固定每週時段的課照舊；已鎖定的月份不會變。
+    source_refs:
+      - "changelog:2026-12-02:one-off-lesson-hours"

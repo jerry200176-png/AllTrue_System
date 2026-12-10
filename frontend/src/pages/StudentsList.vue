@@ -9,6 +9,7 @@
         <Button type="button" variant="outline" :class="[control.page, phoneAction]" aria-label="匯入名單（學生）" @click="openImportDialog"><FileUp :size="22" aria-hidden="true" />匯入名單</Button>
         <Button type="button" variant="outline" :class="[control.page, phoneAction]" aria-label="下載範例（學生名單匯入）" @click="downloadImportTemplate"><Download :size="22" aria-hidden="true" />下載範例</Button>
         <Button type="button" variant="outline" :class="[control.page, phoneAction]" @click="openIdentityModal"><Merge :size="22" aria-hidden="true" />跨分校身份</Button>
+        <Button v-if="campusRenewCourses.length" type="button" variant="outline" :class="[control.page, phoneAction]" data-testid="campus-monthly-renew" @click="campusRenewOpen = true"><RefreshCw :size="22" aria-hidden="true" />整間月結續報</Button>
         <input
           ref="importInput"
           class="tw:sr-only"
@@ -218,7 +219,7 @@
 
           <!-- Expanded Course Detail -->
           <tr v-if="expandedId === student.id" :id="`student-course-detail-${student.id}`" class="course-detail-row tw:max-lg:block">
-            <td colspan="10" class="tw:max-lg:block">
+            <td colspan="10" class="tw:max-lg:block tw:p-0! tw:bg-[var(--ds-canvas-soft)]!">
               <div class="course-panel tw:box-border tw:min-w-0 tw:space-y-3 tw:px-4 tw:py-5 tw:md:px-6 tw:max-md:max-w-[calc(100vw-2rem)]">
                 <div class="course-panel-header tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-3">
                   <h3 class="tw:m-0 tw:flex tw:min-w-0 tw:items-center tw:gap-2 tw:text-tpl-list tw:font-semibold tw:text-foreground">
@@ -241,7 +242,7 @@
                   <span class="tw:min-w-0 tw:whitespace-pre-wrap tw:wrap-anywhere">{{ student.notes || '無' }}</span>
                 </div>
 
-                <div v-if="getStudentCourses(student.id).length === 0" class="empty-text">
+                <div v-if="getStudentCourses(student.id).length === 0" class="tw:py-3 tw:text-tpl-body tw:text-tpl-secondary">
                   {{ showHistoricalCourses ? '尚未建立課程，請點擊「+ 新增課程」開始設定' : '目前沒有進行中的課程（可切換「顯示已結業/歷史課程」查看歷史資料）' }}
                 </div>
 
@@ -249,7 +250,7 @@
                 <!-- Phase 2A: make the record answer count / attention / next action before
                      exposing one course's full detail. Existing course and payment handlers
                      remain on the focused card and are not changed. -->
-                <div v-if="getActiveStudentCourses(student.id).length > 0" class="student-course-workspace" data-testid="student-course-workspace">
+                <div v-if="getActiveStudentCourses(student.id).length > 0" class="student-course-workspace tw:grid tw:gap-3" data-testid="student-course-workspace">
                   <section class="student-course-overview tw:min-w-0" aria-labelledby="student-course-overview-title">
                     <div class="tw:flex tw:flex-wrap tw:items-start tw:justify-between tw:gap-2">
                       <div>
@@ -259,7 +260,7 @@
                       <span class="tw:text-tpl-caption tw:text-tpl-secondary">快速定位合約，逐筆核對日期</span>
                     </div>
                     <StatStrip class="tw:mt-3 tw:rounded-none tw:border-x-0 tw:shadow-none" aria-label="課程摘要">
-                      <StatItem label="進行中" :value="getActiveStudentCourses(student.id).length" data-testid="course-overview-metric" data-metric="active" />
+                      <StatItem label="進行中" :value="getActiveStudentCourses(student.id).filter(isActiveCourse).length" data-testid="course-overview-metric" data-metric="active" />
                       <StatItem label="需要處理" :value="getStudentCourseAttentionCount(student.id)" :tone="getStudentCourseAttentionCount(student.id) > 0 ? 'warning' : 'neutral'" data-testid="course-overview-metric" data-metric="attention" />
                       <StatItem label="歷史" :value="getStudentHistoryCourseCount(student.id)" class="tw:max-lg:col-span-2" data-testid="course-overview-metric" data-metric="history" />
                     </StatStrip>
@@ -274,7 +275,7 @@
                         已使用超出方案 {{ poolOverusedSessions(pool) }} 堂。請核對點名與扣堂紀錄；確實超上請安排續約。
                       </p>
                     </section>
-                    <div class="student-course-picker tw:mt-3 tw:divide-y tw:divide-border tw:border-y tw:border-border" role="list" aria-label="進行中的課程">
+                    <div class="student-course-picker tw:mt-3 tw:divide-y tw:divide-border tw:border-y tw:border-border" role="list" aria-label="目前課程">
                       <div
                         v-for="course in getActiveStudentCourses(student.id)"
                         :key="`picker-${course.id}`"
@@ -302,30 +303,30 @@
 
                   <!-- Active courses: task-first card keeps the next action visible without
                        changing any existing course or payment handlers. -->
-                  <section class="student-course-detail" aria-labelledby="student-course-detail-title">
-                    <div class="student-course-detail__heading">
+                  <section class="student-course-detail tw:grid tw:gap-2.5" aria-labelledby="student-course-detail-title">
+                    <div class="student-course-detail__heading tw:flex tw:items-baseline tw:justify-between tw:gap-4 tw:max-md:flex-col tw:max-md:items-start tw:max-md:gap-1">
                       <div>
                         <h4 id="student-course-detail-title" class="tw:m-0 tw:text-tpl-list tw:font-semibold tw:text-foreground">目前課程工作區</h4>
                         <p class="tw:m-0 tw:text-tpl-caption tw:text-tpl-secondary">逐筆核對合約與上課日期</p>
                       </div>
-                      <div class="student-course-detail__tools">
-                        <span class="student-course-detail__hint">每筆合約獨立列示，堂次不混合</span>
+                      <div class="student-course-detail__tools tw:flex tw:flex-wrap tw:items-center tw:justify-end tw:gap-x-3 tw:gap-y-2 tw:max-md:flex-col tw:max-md:items-start">
+                        <span class="student-course-detail__hint tw:text-right tw:text-tpl-caption tw:text-tpl-secondary tw:max-md:text-left">在上方點哪一科，這裡就顯示哪一科</span>
                         <button
                           v-if="hasExpandableStudentCourseDates(student.id)"
                           type="button"
-                          class="small ghost student-course-detail__bulk-toggle"
+                          class="student-course-detail__bulk-toggle tw:gap-1" :class="rowAction.secondary"
                           :aria-label="areAllStudentCourseDatesExpanded(student.id) ? '全部收合上課日期' : '全部展開上課日期'"
                           @click.stop="toggleAllStudentCourseDates(student.id)"
                         >
-                          <span class="material-symbols-outlined" aria-hidden="true">{{ areAllStudentCourseDatesExpanded(student.id) ? 'unfold_less' : 'unfold_more' }}</span>
+                          <span class="material-symbols-outlined tw:text-[1.25em]" aria-hidden="true">{{ areAllStudentCourseDatesExpanded(student.id) ? 'unfold_less' : 'unfold_more' }}</span>
                           {{ areAllStudentCourseDatesExpanded(student.id) ? '全部收合上課日期' : '全部展開上課日期' }}
                         </button>
                       </div>
                     </div>
-                    <div class="student-course-cards" data-testid="student-course-cards">
-                  <template v-for="course in getActiveStudentCourses(student.id)" :key="course.id">
+                    <div class="student-course-cards tw:grid tw:border-0 tw:border-t tw:border-solid tw:border-border" data-testid="student-course-cards">
+                  <template v-for="course in getWorkspaceStudentCourses(student.id)" :key="course.id">
                   <article
-                    class="student-course-card"
+                    class="student-course-card tw:border-0 tw:border-b tw:border-solid tw:border-border tw:bg-background tw:p-4"
                     :class="{ 'student-course-card--attention': isCourseNeedsAttention(course) }"
                     :data-course-id="course.id"
                   >
@@ -373,10 +374,14 @@
                         <button type="button" :class="rowAction.secondary" @click.stop="retryLoadStudentCourseSessions(student.id)">重試</button>
                       </div>
                       <ol v-else-if="studentCourseSessionPreview(student.id, course).total > 0" class="student-course-dates__list tw:m-0 tw:mt-2.5 tw:grid tw:list-none tw:gap-1.5 tw:p-0">
-                        <li class="tw:flex tw:min-h-9 tw:items-center tw:justify-between tw:gap-2.5 tw:rounded-md tw:bg-muted tw:px-2.5 tw:py-1.5" v-for="session in studentCourseSessionPreview(student.id, course).visible" :key="studentCourseSessionRowKey(session, course)">
-                          <span class="student-course-dates__date tw:text-tpl-caption tw:text-foreground tw:tabular-nums">{{ formatStudentCourseSessionDate(session) }}</span>
-                          <span v-if="studentCourseSessionStatus(session)" class="student-course-dates__status tw:text-tpl-caption tw:whitespace-nowrap tw:text-tpl-secondary">{{ studentCourseSessionStatus(session) }}</span>
-                        </li>
+                        <StudentCourseSessionRow
+                          v-for="session in studentCourseSessionPreview(student.id, course).visible"
+                          :key="studentCourseSessionRowKey(session, course.id)"
+                          :session="session"
+                          :course-label="getStudentCourseSubjectDisplayLabel(course)"
+                          :can-open="canOpenCourseSessions"
+                          @open="openStudentCourseSession(course, $event)"
+                        />
                       </ol>
                       <div v-else :class="['student-course-dates__state', DATES_STATE, DATES_QUIET]">目前沒有可顯示的上課日期。</div>
                     </section>
@@ -457,7 +462,7 @@
                             <template v-if="paymentChipIsShort(course)"><span aria-hidden="true">{{ paymentStatusChipText(course) }}</span><span class="tw:sr-only">{{ paymentStatusButtonLabel(course) }}</span></template>
                             <template v-else>{{ paymentStatusChipText(course) }}</template>
                           </StatusBadge>
-                          <span v-if="isTutoringBillingAnomaly(course)" class="payment-anomaly-hint" role="alert">帳務資料需修正</span>
+                          <span v-if="isTutoringBillingAnomaly(course)" class="payment-anomaly-hint tw:ml-1.5 tw:inline-block tw:text-tpl-caption tw:font-bold" :class="toneText.danger" role="alert">帳務資料需修正</span>
                           <span v-if="course.last_paid_at" :class="[factRow.sub, 'tw:tabular-nums']">{{ course.last_paid_at }}</span>
                         </dd>
                       </div>
@@ -468,18 +473,18 @@
                       <div v-if="coursePaymentSummary(course)" class="tw:wrap-anywhere"><strong class="tw:mr-2">最近繳費：</strong>{{ formatPaymentSummary(course.latest_payment_summary) }}</div>
                     </div>
 
-                    <details class="student-course-card__actions">
+                    <details class="student-course-card__actions tw:mt-3.5 tw:border-0 tw:border-t tw:border-solid tw:border-border tw:pt-2.5">
                       <summary :class="[rowAction.secondary, 'tw:gap-1.5']">更多操作 <ChevronDown class="tw:size-4" aria-hidden="true" /></summary>
-                      <div class="student-course-card__actions-body">
+                      <div class="student-course-card__actions-body tw:flex tw:flex-wrap tw:gap-2 tw:pt-2.5">
                         <StatusBadge class="payment-status-badge tw:max-w-full tw:whitespace-normal" :tone="coursePaymentStatusTone(course)" role="status" :title="paymentStatusHelpTitle(course)" :aria-label="paymentStatusButtonLabel(course)">{{ paymentStatusChipText(course) }}</StatusBadge>
-                        <span v-if="isTutoringBillingAnomaly(course)" class="payment-anomaly-hint" role="alert">帳務資料需由主任檢查，暫不提供付款操作。</span>
-                        <button v-if="shouldShowPaymentAction(course)" type="button" class="small ghost" @click="goToTuitionBilling(course)">{{ paymentNextActionLabel(course) }}</button>
-                        <button type="button" class="small ghost" @click="openAddSessionsForCourse(course)">{{ isTutoringCourse(course) ? '延續輔導課（不收費）' : isTrialCourse(course) ? '轉為正式課程' : course.payment_type === 'monthly' ? '結算 / 續約下月' : RENEW_LESSONS_LABEL }}</button>
-                        <button v-if="course.payment_type === 'monthly'" type="button" class="small ghost" title="打開這位學生的帳務" @click="openTuitionLedger(course)">學生帳務</button>
-                        <button type="button" class="small ghost" title="這位學生還沒填的評量（所有科目）" data-testid="student-unfilled-evaluations" @click="$emit('navigate', { target: 'learning', studentName: student.name, onlyUnfilled: true })">待補評量</button>
-                        <button v-if="isSessionPaymentLow(course)" type="button" class="small ghost" @click="editCourse(course)">編輯課程</button>
-                        <button v-if="canCloseCourse(course)" type="button" class="small close-btn" @click="closeCourseNoRenew(course, student.name)">結案</button>
-                        <button type="button" class="small danger" @click="deleteCourse(course)">刪除</button>
+                        <span v-if="isTutoringBillingAnomaly(course)" class="payment-anomaly-hint tw:ml-1.5 tw:inline-block tw:text-tpl-caption tw:font-bold" :class="toneText.danger" role="alert">帳務資料需由主任檢查，暫不提供付款操作。</span>
+                        <button v-if="getCoursePrimaryAction(course).key !== 'payment' && shouldShowPaymentAction(course)" type="button" :class="[rowAction.secondary, 'tw:max-w-full tw:max-md:shrink tw:max-md:flex-[1_1_calc(50%-0.5rem)] tw:max-md:whitespace-normal tw:max-md:h-auto tw:max-md:min-h-11 tw:max-md:py-2']" @click="goToTuitionBilling(course)">{{ paymentNextActionLabel(course) }}</button>
+                        <button v-if="getCoursePrimaryAction(course).key !== 'renew'" type="button" :class="[rowAction.secondary, 'tw:max-w-full tw:max-md:shrink tw:max-md:flex-[1_1_calc(50%-0.5rem)] tw:max-md:whitespace-normal tw:max-md:h-auto tw:max-md:min-h-11 tw:max-md:py-2']" @click="openAddSessionsForCourse(course)">{{ isTutoringCourse(course) ? '延續輔導課（不收費）' : isTrialCourse(course) ? '轉為正式課程' : course.payment_type === 'monthly' ? '結算 / 續約下月' : RENEW_LESSONS_LABEL }}</button>
+                        <button v-if="course.payment_type === 'monthly'" type="button" :class="[rowAction.secondary, 'tw:max-w-full tw:max-md:shrink tw:max-md:flex-[1_1_calc(50%-0.5rem)] tw:max-md:whitespace-normal tw:max-md:h-auto tw:max-md:min-h-11 tw:max-md:py-2']" title="打開這位學生的帳務" @click="openTuitionLedger(course)">學生帳務</button>
+                        <button type="button" :class="[rowAction.secondary, 'tw:max-w-full tw:max-md:shrink tw:max-md:flex-[1_1_calc(50%-0.5rem)] tw:max-md:whitespace-normal tw:max-md:h-auto tw:max-md:min-h-11 tw:max-md:py-2']" title="這位學生所有課程中還沒寫內容的評量（含已核准但空白的）" data-testid="student-unfilled-evaluations" @click="$emit('navigate', studentUnfilledNav(student, getStudentAllCourses(student.id)))">待補評量</button>
+                        <button v-if="getCoursePrimaryAction(course).key !== 'edit'" type="button" :class="[rowAction.secondary, 'tw:max-w-full tw:max-md:shrink tw:max-md:flex-[1_1_calc(50%-0.5rem)] tw:max-md:whitespace-normal tw:max-md:h-auto tw:max-md:min-h-11 tw:max-md:py-2']" @click="editCourse(course)">編輯課程</button>
+                        <button v-if="canCloseCourse(course)" type="button" :class="[rowAction.warning, 'tw:max-w-full tw:max-md:shrink tw:max-md:flex-[1_1_calc(50%-0.5rem)] tw:max-md:whitespace-normal tw:max-md:h-auto tw:max-md:min-h-11 tw:max-md:py-2']" @click="closeCourseNoRenew(course, student.name)">結案</button>
+                        <button type="button" :class="[rowAction.dangerWrap, 'tw:max-w-full tw:max-md:shrink tw:max-md:flex-[1_1_calc(50%-0.5rem)] tw:max-md:whitespace-normal tw:max-md:h-auto tw:max-md:min-h-11 tw:max-md:py-2']" @click="deleteCourse(course)">刪除</button>
                       </div>
                     </details>
                   </article>
@@ -556,10 +561,14 @@
                             <button type="button" :class="rowAction.secondary" @click.stop="retryLoadStudentCourseSessions(student.id)">重試</button>
                           </div>
                           <ol v-else-if="studentCourseSessionPreview(student.id, hc).total > 0" class="student-course-dates__list tw:m-0 tw:mt-2.5 tw:grid tw:list-none tw:gap-1.5 tw:p-0">
-                            <li class="tw:flex tw:min-h-9 tw:items-center tw:justify-between tw:gap-2.5 tw:rounded-md tw:bg-muted tw:px-2.5 tw:py-1.5" v-for="session in studentCourseSessionPreview(student.id, hc).visible" :key="studentCourseSessionRowKey(session, hc)">
-                              <span class="student-course-dates__date tw:text-tpl-caption tw:text-foreground tw:tabular-nums">{{ formatStudentCourseSessionDate(session) }}</span>
-                              <span v-if="studentCourseSessionStatus(session)" class="student-course-dates__status tw:text-tpl-caption tw:whitespace-nowrap tw:text-tpl-secondary">{{ studentCourseSessionStatus(session) }}</span>
-                            </li>
+                            <StudentCourseSessionRow
+                              v-for="session in studentCourseSessionPreview(student.id, hc).visible"
+                              :key="studentCourseSessionRowKey(session, hc.id)"
+                              :session="session"
+                              :course-label="getStudentCourseSubjectDisplayLabel(hc)"
+                              :can-open="canOpenCourseSessions"
+                              @open="openStudentCourseSession(hc, $event)"
+                            />
                           </ol>
                           <div v-else :class="['student-course-dates__state', DATES_STATE, DATES_QUIET]">目前沒有可顯示的上課日期。</div>
                         </section>
@@ -677,6 +686,7 @@
                   <span :class="dataTable.sub">{{ lineBindingDisplay(b).date }}</span>
                 </li>
               </ul>
+              <button v-if="canIssuePairingCode" type="button" :class="rowAction.secondary" data-testid="line-pairing-open" @click="pairingStudent = students.find((s) => s.id === editingStudentId)">產生綁定 QR</button>
               <button type="button" :class="rowAction.secondary" @click="goToBindingManagement(students.find((s) => s.id === editingStudentId))">前往家長 LINE 綁定</button>
             </section>
 
@@ -770,12 +780,16 @@
           <DialogTitle class="tw:text-tpl-list"><span id="course-modal-title">編輯課程</span></DialogTitle>
           <DialogDescription class="tw:sr-only">編輯目前選取的課程設定。</DialogDescription>
         </header>
-        <fieldset :class="[STUDENT_TOOL_BODY, 'tw:min-w-0']" :disabled="courseEditSaving">
+        <!-- The scroll container is a plain div: a <fieldset> ignores min-height:0 as a flex item, so the form pushed the footer over itself. -->
+        <div :class="STUDENT_TOOL_BODY" data-testid="course-edit-body">
+        <fieldset class="tw:m-0 tw:min-w-0 tw:space-y-4 tw:border-0 tw:p-0" :disabled="courseEditSaving">
           <CourseEditForm
             ref="editFormRef"
             v-model="courseForm"
             :teachers="editTeacherOptions"
-            :rooms="rooms"
+            :rooms="editRoomOptions"
+            :teaching-campus-options="editTeachingCampusOptions"
+            :teaching-campus-loading="partnerEditLoading"
             :subjects="subjectOptions"
             :day-options="dayOptions"
             :time-options="TIME_OPTIONS_30"
@@ -792,10 +806,12 @@
             <button type="button" :class="rowAction.secondaryWrap" @click="goToCourseMgmtOps({ id: editingCourseId, student_id: courseForm.student_id }, selectedStudent?.name)">補課／補登請至課程管理 →</button>
           </div>
         </fieldset>
-        <p v-if="courseEditError" role="alert" :class="[toneText.danger, 'tw:shrink-0 tw:px-4 tw:py-2 tw:sm:px-6']">{{ courseEditError }}</p>
+        </div>
+        <CourseEditStatus :course="editingCourseRaw" :dirty="courseFormDirty" :error="courseEditError" :blocked-reason="courseEditBlockedReason" />
         <DialogFooter :class="STUDENT_TOOL_FOOTER">
           <Button type="button" variant="outline" :class="control.row" :disabled="courseEditSaving" @click="closeCourseModal">取消</Button>
           <Button type="button" :class="control.row" :disabled="courseEditSaving || editFormRef?.hasErrors" @click="submitCourse">
+            <Loader2 v-if="courseEditSaving" class="tw:animate-spin tw:motion-reduce:animate-none" aria-hidden="true" />
             {{ courseEditSaving ? '儲存中…' : '儲存' }}
           </Button>
         </DialogFooter>
@@ -818,6 +834,8 @@
       title="新增排課（統一排課介面）"
       submit-label="建立課程並寫入堂次"
       :branch-id="props.branchId"
+      :branch-name="currentBranchName"
+      :partner-campuses="partnerCampuses"
       :students="schedulerStudents"
       :teachers="teachers"
       :rooms="rooms"
@@ -830,10 +848,10 @@
     />
 
     <MonthlyBatchRenewModal
-      :show="!!batchRenewStudent"
+      :show="!!batchRenewStudent || campusRenewOpen"
       :student-name="batchRenewStudent?.name || ''"
-      :courses="batchRenewStudent ? getRenewableMonthlyCourses(batchRenewStudent.id) : []"
-      @close="batchRenewStudent = null"
+      :courses="batchRenewStudent ? getRenewableMonthlyCourses(batchRenewStudent.id) : (campusRenewOpen ? campusRenewCourses : [])"
+      @close="batchRenewStudent = null; campusRenewOpen = false"
       @done="loadAllStudentCourses"
     />
 
@@ -852,7 +870,7 @@
       <DialogContent aria-modal="true" :class="STUDENT_TOOL_DIALOG" :show-close-button="false">
         <header :class="STUDENT_TOOL_HEADER">
           <DialogTitle class="tw:text-tpl-list"><span id="sessions-modal-title">{{ isTutoringCourse(selectedCourse) ? '延續輔導課（不收費）' : RENEW_LESSONS_LABEL }} — {{ getStudentCourseSubjectDisplayLabel(selectedCourse) }}</span></DialogTitle>
-          <DialogDescription class="tw:sr-only">確認學生、剩餘堂數與新批次資料。</DialogDescription>
+          <DialogDescription class="tw:sr-only">確認學生、原課程安排、剩餘堂數與新批次資料。</DialogDescription>
         </header>
         <div :class="STUDENT_TOOL_BODY">
           <dl class="tw:m-0 tw:grid tw:grid-cols-2 tw:gap-3">
@@ -869,6 +887,14 @@
                 {{ isTutoringCourse(selectedCourse) ? '（即將用完，可建立下一期）' : '（即將用完，建議盡快續課）' }}
               </dd>
             </div>
+            <div class="tw:min-w-0">
+              <dt :class="factRow.label">原課程老師</dt>
+              <dd :class="[factRow.value, 'tw:m-0 tw:wrap-anywhere']">{{ selectedCourse?.teacher_name || '待指派' }}</dd>
+            </div>
+            <div class="tw:col-span-2 tw:min-w-0">
+              <dt :class="factRow.label">原課程上課時段</dt>
+              <dd :class="[factRow.value, 'tw:m-0 tw:wrap-anywhere tw:tabular-nums']">{{ renewalScheduleLabel }}</dd>
+            </div>
           </dl>
           <p :class="[toneText.warning, 'tw:m-0 tw:text-tpl-caption']">
             {{ isTutoringCourse(selectedCourse)
@@ -880,11 +906,15 @@
           </p>
           <div v-if="!(isTutoringCourse(selectedCourse) && selectedCourse?.payment_type === 'monthly')" class="tw:grid tw:gap-1.5">
             <Label for="student-renew-count">{{ isTutoringCourse(selectedCourse) ? '下一期堂數' : `${RENEW_LESSONS_LABEL}堂數` }}</Label>
-            <AtNumberStepper id="student-renew-count" v-model.number="addSessionCount" :min="1" aria-label="續課堂數" placeholder="8" />
+            <Input id="student-renew-count" v-model.number="addSessionCount" type="number" inputmode="numeric" min="1" step="1" aria-label="續課堂數" placeholder="8" :class="STUDENT_EDITOR_INPUT" />
           </div>
           <div v-if="!isPackageMember(selectedCourse)" class="tw:grid tw:gap-1.5">
             <Label for="student-renew-start">{{ isTutoringCourse(selectedCourse) ? '下一期開始日期（須在原課程最後堂次之後）' : '新批次開始日期' }}</Label>
             <Input id="student-renew-start" v-model="addSessionStartDate" type="date" :class="STUDENT_EDITOR_INPUT" />
+          </div>
+          <div v-if="addSessionPrice != null" class="tw:grid tw:gap-1.5">
+            <Label for="student-renewal-session-price">新批次單堂費用</Label>
+            <Input id="student-renewal-session-price" v-model.number="addSessionPrice" type="number" min="0" step="any" :class="STUDENT_EDITOR_INPUT" />
           </div>
           <div v-if="isTutoringCourse(selectedCourse) && selectedCourse?.payment_type === 'monthly'" class="tw:grid tw:gap-1.5">
             <Label for="student-renew-end">下一期結束日期</Label>
@@ -1035,22 +1065,25 @@
       @load-audit="loadIdentityAudit"
     />
   </div>
-  <div v-if="toastVisible && studentsPageActive" class="toast-notification" role="status">{{ toastMsg }}</div>
+  <div v-if="toastVisible && studentsPageActive" class="toast-notification tw:fixed tw:bottom-24 tw:left-1/2 tw:z-[var(--ds-z-toast)] tw:max-w-[calc(100vw-2rem)] tw:-translate-x-1/2 tw:rounded-full tw:bg-foreground tw:px-6 tw:py-2.5 tw:text-center tw:text-tpl-caption tw:text-background tw:shadow-tpl-card tw:md:bottom-8" role="status">{{ toastMsg }}</div>
   <ConfirmDialogHost />
+  <LinePairingDialog :student="pairingStudent" @close="pairingStudent = null; fetchLineBindings(editingStudentId)" />
 </template>
 
 <script setup>
 import { ymdInTaipei } from '@/lib/sessionDates.js';
 import ConfirmDialogHost from '../components/course-management/ConfirmDialogHost.vue';
+import LinePairingDialog from '../components/LinePairingDialog.vue';
 import { askConfirm } from '../composables/useConfirmDialog';
 import { ref, onMounted, onActivated, onDeactivated, watch, computed, nextTick } from 'vue';
 import { supabase } from '../supabase';
 import { authedFetch, getAccessToken } from '../lib/authedFetch';
 import { humanizeApiErrorMessage } from '../lib/humanizeApiErrorMessage.js';
 import { slotSaveErrorMessage } from '../lib/scheduleDisplay.js';
+import { addMinutesToTime } from '../lib/learningRecordDate.js';
 import { isCourseSettled, isPaymentNoticeStatus } from '../lib/paymentStatus.js';
 import {
-  closedReason as effectiveClosedReason, courseHistoryReason, courseProgress, isLowRemaining, isMonthlyPaymentType, isPackageMember, isSessionPaymentLow,
+  closedReason as effectiveClosedReason, courseHistoryReason, courseProgress, isActiveCourse, isLowRemaining, isMonthlyPaymentType, isPackageMember, isSessionPaymentLow,
   modalRemainingSessions, ownRemainingSessions, poolTotalSessions, REPORT_STATUS_LABELS, ENDED_PENDING_LABEL, ENDED_REVIEW_LABEL, reviewReasonText, WAIVED_LABEL, coursePaymentBadge, coursePaymentStatusTone, shortPaymentLabel, closedPaymentState,
 } from '../lib/courseMoneyState.js';
 import { closeCourseNoRenew as runCloseCourseNoRenew } from '../lib/closeCourseNoRenew.js';
@@ -1062,6 +1095,7 @@ import { useMonthlyRenewal, RENEW_NEED_PREVIEW_ALERT } from '../composables/cour
 import {
   estimateMonthlyRenewalCharge,
   courseUnitPrice,
+  renewalSessionPrice,
 } from '../lib/coursePricing';
 import { formatDuplicatePurchaseHint, formatRenewSuccessMessage } from '../lib/studentClassDisplay.js';
 import {
@@ -1077,19 +1111,22 @@ import {
 import { courseBadgeSessionLabel, poolOverusedSessions, sharedPackageSummaries } from '../lib/courseBadgeDisplay.js';
 import { fetchAllPages } from '../lib/pagedFetchAll';
 import { fetchClassSessions } from '../lib/classSessionsApi.js';
+import { studentUnfilledNav } from '../lib/learningUnfilledTarget.js';
 import {
   buildStudentCourseSessionPreview,
-  formatStudentCourseSessionDate,
   sessionDateKey,
-  studentCourseSessionRowKey as buildStudentCourseSessionRowKey,
-  studentCourseSessionStatusLabel,
+  studentCourseSessionRowKey,
 } from '../lib/studentCourseSessionDisplay.js';
+import StudentCourseSessionRow from '../components/StudentCourseSessionRow.vue';
 import { createUniversalClassSchedule } from '../lib/universalSchedulerApi';
 import { updatePackage } from '../lib/coursePackagesApi';
 import CourseEditForm from '../components/CourseEditForm.vue';
-import { buildEditTeacherOptions, isAssignableTeacher } from '../lib/courseTeacherOptions.js';
+import CourseEditStatus from '../components/CourseEditStatus.vue';
+import { Loader2 } from 'lucide-vue-next';
+import { courseSaveResultTitle, billBehindFeeToast } from '../lib/coursePricing.js';
+import { isAssignableTeacher } from '../lib/courseTeacherOptions.js';
+import { usePartnerCampuses, useTeachingCampusEditPickers } from '../composables/usePartnerCampuses';
 import UniversalClassScheduler from '../components/UniversalClassScheduler.vue';
-import AtNumberStepper from '../components/design-system/AtNumberStepper.vue';
 import AccountingLedgerModal from '../components/AccountingLedgerModal.vue';
 import IdentityLinkModal from '../components/students/IdentityLinkModal.vue';
 import StudentLearningTimeline from '../components/students/StudentLearningTimeline.vue';
@@ -1138,6 +1175,7 @@ const props = defineProps({
   initialCourseId: [String, Number],
   initialStudentIntent: String,
   userRole: { type: String, default: '' },
+  canOpenCourseSessions: { type: Boolean, default: false },
 });
 const emit = defineEmits(['navigate', 'clear-initial-student']);
 
@@ -1156,6 +1194,10 @@ const goToCourseMgmtOps = (course, studentName = '') => {
     ...buildCourseMgmtOpsNav(course),
     studentName,
   });
+};
+const openStudentCourseSession = (course, sessionId) => {
+  if (!props.canOpenCourseSessions) return;
+  emit('navigate', { ...buildCourseMgmtOpsNav(course, { intent: 'lessons' }), sessionId });
 };
 
 // in-app #374: trial -> formal conversion lives only in Course Management's convert-trial modal.
@@ -1243,6 +1285,8 @@ const studentForm = ref({ name: '', grade: 'J1', phone: '', school: '', parent_n
 
 // LINE bindings (in edit modal)
 const lineBindings = ref([]);
+const canIssuePairingCode = ref(false);
+const pairingStudent = ref(null);
 const lineBindingsLoading = ref(false);
 const multiGuardianEnabled = ref(false);
 /** Edit + multi-guardian: guardians are SSOT — hide duplicate parent_name/phone editors. */
@@ -1266,7 +1310,6 @@ const courseEditError = ref('');
 const courseEditConflicts = ref([]); // conflicts of the last failed save, shown under the matching slot row (in-app #613)
 const editingCourseFromLaravel = ref(false);
 const editingCourseRaw = ref(null);
-const editTeacherOptions = computed(() => buildEditTeacherOptions(teachers.value, editingCourseRaw.value));
 const editFormRef = ref(null);
 const toastRef = ref(null);
 const selectedStudent = ref(null);
@@ -1279,6 +1322,7 @@ const isLaravelCourse = (course) => (
   || course?.settlement_day != null
 );
 const courseFormSnapshot = ref('');
+const courseFormDirty = computed(() => Boolean(courseEditorOpen.value && courseFormSnapshot.value && JSON.stringify(courseForm.value) !== courseFormSnapshot.value));
 const courseForm = ref({
   subject: 'Math',
   teacher_id: '',
@@ -1295,10 +1339,29 @@ const courseForm = ref({
   start_time: '16:00',
   end_time: '18:00',
   first_class_date: '',
+  teaching_campus_id: null,
+  original_teaching_campus_id: null,
   room_id: null,
   memo: ''
 });
 const rooms = ref([]);
+const { partnerCampuses, currentBranchName, loadPartnerCampuses } = usePartnerCampuses(() => props.branchId);
+const {
+  editTeachingCampusOptions,
+  editRoomOptions,
+  editTeacherOptions,
+  partnerEditLoading,
+} = useTeachingCampusEditPickers({
+  getBranchId: () => props.branchId,
+  form: courseForm,
+  isOpen: () => courseEditorOpen.value,
+  editingId: editingCourseId,
+  editingCourseRaw,
+  partnerCampuses,
+  currentBranchName,
+  baseTeachers: teachers,
+  baseRooms: rooms,
+});
 const schedulerStudents = computed(() => (
   (students.value || []).map((s) => ({
     id: Number(s?._laravelId ?? s?.id ?? 0) || Number(s?.id ?? 0),
@@ -1353,6 +1416,7 @@ const tutoringEndDate = ref('');
 const addSessionsSubmitting = ref(false);
 const addSessionsError = ref('');
 const addSessionCount = ref(8);
+const addSessionPrice = ref(null);
 const selectedCourse = ref(null);
 const addSessionStartDate = ref(ymdInTaipei());
 const showRenewMonthlyModal = ref(false);
@@ -1452,21 +1516,21 @@ const scheduleTimeRange = (course) => {
 /** 有 day_time_slots 時每段一行（與課程管理「時段」一致） */
 const scheduleDisplayLines = (course) => {
   const slots = Array.isArray(course?.day_time_slots) ? course.day_time_slots : [];
-  const globalDur = Number(course?.duration_hours) || 2;
+  const globalMinutes = Math.round((Number(course?.duration_hours) || 2) * 60);
   if (!slots.length) return [];
   const normalized = slots
     .map((slot) => ({
       day: Number(slot?.day || 0),
       start: String(slot?.start_time || '').slice(0, 5),
-      dur: Number(slot?.duration_hours || 0) || globalDur,
+      minutes: Number(slot?.duration_minutes) || Math.round(Number(slot?.duration_hours || 0) * 60) || globalMinutes,
     }))
     .filter((slot) => slot.day >= 1 && slot.day <= 7 && slot.start)
     .sort((a, b) => a.day - b.day || a.start.localeCompare(b.start));
   if (!normalized.length) return [];
-  const allSameDur = new Set(normalized.map((s) => s.dur)).size <= 1;
+  const allSameDur = new Set(normalized.map((slot) => slot.minutes)).size <= 1;
   return normalized.map((slot) => {
-    const end = computeEndTime(slot.start, slot.dur) || course?.end_time || '';
-    const durSuffix = !allSameDur ? ` ${slot.dur}h` : '';
+    const end = addMinutesToTime(slot.start, slot.minutes) || course?.end_time || '';
+    const durSuffix = allSameDur ? '' : ` ${slot.minutes} 分鐘`;
     return `${dayLabel(slot.day)} ${slot.start}~${end}${durSuffix}`;
   });
 };
@@ -1476,10 +1540,17 @@ const scheduleDisplay = (course) => {
   if (lines.length > 0) {
     return lines.join('、');
   }
-  const daysText = (course?.days_of_week || []).map((d) => dayLabel(d)).join(' ');
+  const legacyDay = course?.day_of_week ? dayLabel(course.day_of_week) : '';
+  const daysText = (course?.days_of_week || []).map((d) => dayLabel(d)).join(' ') || legacyDay;
   const range = scheduleTimeRange(course);
   return `${daysText} ${range}`.trim();
 };
+
+const renewalScheduleLabel = computed(() => {
+  const course = selectedCourse.value;
+  if (course?.scheduling_policy === 'manual_occurrence') return '逐堂安排';
+  return hasCourseSchedule(course) ? scheduleDisplay(course) : '未排定固定時段';
+});
 
 const parseCourseNumber = (value) => {
   const n = Number(value);
@@ -1492,13 +1563,21 @@ const isHistoricalCourse = (course) => isHistoryCourseByReason(course)
   && (!course?.closed_reason || ['settled_pending', 'waived'].includes(courseHistoryReason(course)));
 const getActiveStudentCourses = (id) => getStudentAllCourses(id).filter((c) => !isHistoryCourseByReason(c));
 /** Active, billable monthly courses: what the one-dialog 月結續報 offers. */
-const getRenewableMonthlyCourses = (id) => getActiveStudentCourses(id).filter((c) => (
-  isMonthlyPaymentType(c)
+const renewableMonthly = (courses) => courses.filter((c) => (
+  !isHistoryCourseByReason(c)
+  && isMonthlyPaymentType(c)
   && !isTutoringCourse(c)
   && !isTrialCourse(c)
   && String(c?.status || '').toLowerCase() !== 'inactive'
 ));
+const getRenewableMonthlyCourses = (id) => renewableMonthly(getStudentAllCourses(id));
 const openBatchRenew = (student) => { batchRenewStudent.value = student; };
+// in-app #462: every active monthly course of this campus in one renewal pass (same modal, same per-course endpoints).
+// Built from its own branch-scoped snapshot of the campus course load: not the (search/grade/status-filtered)
+// student list, and not studentCourses, which an expanded row refills with that student's other-campus courses.
+const campusRenewOpen = ref(false);
+const campusCourseMap = ref({});
+const campusRenewCourses = computed(() => Object.values(campusCourseMap.value).flatMap(renewableMonthly));
 const getHistoryStudentCourses = (id) => {
   // History is a detail disclosure inside an expanded student, so it must remain
   // available even when the top-level list is showing active courses only.
@@ -1635,6 +1714,11 @@ const getFocusedStudentCourse = (studentId) => {
     || activeCourses.find(isCourseNeedsAttention)
     || activeCourses[0];
 };
+// in-app 621 / 628: the workspace shows only the course picked in the overview list, not every course at once.
+const getWorkspaceStudentCourses = (studentId) => {
+  const focused = getFocusedStudentCourse(studentId);
+  return focused ? [focused] : [];
+};
 const selectStudentCourse = (studentId, courseId, event) => {
   const scrollWrap = event?.currentTarget?.closest?.('.table-scroll-wrap');
   const scrollLeft = scrollWrap?.scrollLeft ?? 0;
@@ -1676,8 +1760,6 @@ const studentCourseSessionPreview = (studentId, course) => buildStudentCourseSes
   getStudentCourseSessions(course),
   isStudentCourseDatesExpanded(studentId, course),
 );
-const studentCourseSessionRowKey = (session, course) => buildStudentCourseSessionRowKey(session, course?.id);
-const studentCourseSessionStatus = (session) => studentCourseSessionStatusLabel(session);
 const studentCourseDateSummary = (course) => {
   const total = getStudentCourseSessions(course).length;
   return total > 0 ? `${total} 堂` : '尚無已載入堂次';
@@ -2104,6 +2186,7 @@ const loadStudentCourseSessions = async (studentId, courses = getStudentAllCours
       branchId: props.branchId,
       studentClassIds: ids,
       perPage: 2000,
+      excludeHistoryFuture: true,
     });
     const next = { ...studentCourseSessions.value };
     ids.forEach((id) => {
@@ -2133,74 +2216,76 @@ const loadStudentCourses = async (studentId) => {
   try {
     const token = await getAccessToken();
     if (token) {
-      const res = await authedFetch(`/api/v1/student-classes?student_id=${laravelId}&per_page=100`, {
-        credentials: 'include',
-        headers: {}
-      }, token);
-      if (res.ok) {
-        const json = await res.json();
-        const list = json?.data ?? json;
-        const arr = Array.isArray(list) ? list : (list?.data ?? []);
-        const courses = arr.map(c => ({
-          id: c.id,
-          student_id: studentId,
-          subject: c.subject,
-          subject_name: c.subject_name ?? null,
-          teacher_id: c.teacher_id,
-          teacher_name: c.teacher_name,
-          class_type: c.class_type,
-          tutoring_billing_anomaly: c.tutoring_billing_anomaly === true,
-          tutoring_billing_anomaly_reasons: c.tutoring_billing_anomaly_reasons || [],
-          payment_status: c.payment_status ?? null,
-          billing_verdict: c.billing_verdict ?? null,
-          ScheduleMode: c.ScheduleMode ?? c.schedule_mode ?? null,
-          monthly_payment: c.monthly_payment ?? null,
-          rate_per_30min: c.rate_per_30min,
-          current_unit_price: c.current_unit_price ?? null,
-          current_unit_price_unit: c.current_unit_price_unit ?? null,
-          duration_hours: c.duration_hours,
-          payment_type: c.payment_type,
-          end_date: c.end_date || (c.EndDate ? String(c.EndDate).slice(0, 10) : ''),
-          sessions_purchased: c.sessions_purchased,
-          remaining_sessions: c.remaining_sessions ?? c.RemainingSessions ?? null,
-          sessions_used: c.sessions_used ?? c.UsedSessions ?? null,
-          start_time: c.start_time,
-          end_time: c.end_time,
-          days_of_week: c.days_of_week,
-          day_time_slots: c.day_time_slots,
-          day_of_week: c.day_of_week,
-          first_class_date: c.first_class_date,
-          branch_id: c.branch_id,
-          branch_name: c.branch_name,
-          room_name: c.room_name,
-          room_id: c.room_id,
-          trial_target_class_type: c.trial_target_class_type ?? null,
-          settlement_day: c.settlement_day,
-          monthly_sessions: c.monthly_sessions,
-          memo: c.memo ?? c.Memo,
-          PackageID: c.PackageID ?? c.package_id ?? null,
-          PackageName: c.PackageName ?? c.package_name ?? null,
-          package_remaining_sessions: c.package_remaining_sessions ?? null,
-          package_total_sessions: c.package_total_sessions ?? null,
-          package_used_sessions: c.package_used_sessions ?? null,
-          package_future_planned_sessions: c.package_future_planned_sessions ?? 0,
-          package_overage_sessions: c.package_overage_sessions ?? 0,
-          package_renewal_warning: c.package_renewal_warning ?? false,
-          package_renewal_message: c.package_renewal_message ?? null,
-          status: c.status ?? null,
-          closed_reason: c.closed_reason ?? null,
-          history_reason: c.history_reason ?? null,
-          is_active_course: c.is_active_course ?? null,
-          paid_at: c.paid_at ?? null,
-          last_paid_at: c.last_paid_at ?? null,
-          Charge: c.Charge ?? c.charge ?? 0,
-          charge: c.charge ?? c.Charge ?? 0,
-          data_source: 'laravel'
-        }));
-        studentCourses.value = { ...studentCourses.value, [studentId]: courses };
-        await loadStudentCourseSessions(studentId, courses);
-        return;
-      }
+      const { data: arr } = await fetchAllPages(`/api/v1/student-classes?student_id=${laravelId}`, token, {
+        perPage: 100,
+        fetcher: (url, options) => authedFetch(url, { ...options, credentials: 'include' }, token),
+      });
+      const courses = arr.map(c => ({
+        id: c.id,
+        student_id: studentId,
+        subject: c.subject,
+        subject_name: c.subject_name ?? null,
+        teacher_id: c.teacher_id,
+        teacher_name: c.teacher_name,
+        class_type: c.class_type,
+        tutoring_billing_anomaly: c.tutoring_billing_anomaly === true,
+        tutoring_billing_anomaly_reasons: c.tutoring_billing_anomaly_reasons || [],
+        payment_status: c.payment_status ?? null,
+        billing_verdict: c.billing_verdict ?? null,
+        ScheduleMode: c.ScheduleMode ?? c.schedule_mode ?? null,
+        monthly_payment: c.monthly_payment ?? null,
+        rate_per_30min: c.rate_per_30min,
+        current_unit_price: c.current_unit_price ?? null,
+        current_unit_price_unit: c.current_unit_price_unit ?? null,
+        current_unit_price_source: c.current_unit_price_source ?? null,
+        agreed_renewal_price: c.agreed_renewal_price ?? null,
+        duration_hours: c.duration_hours,
+        payment_type: c.payment_type,
+        end_date: c.end_date || (c.EndDate ? String(c.EndDate).slice(0, 10) : ''),
+        sessions_purchased: c.sessions_purchased,
+        remaining_sessions: c.remaining_sessions ?? c.RemainingSessions ?? null,
+        sessions_used: c.sessions_used ?? c.UsedSessions ?? null,
+        start_time: c.start_time,
+        end_time: c.end_time,
+        scheduling_policy: c.scheduling_policy,
+        days_of_week: c.days_of_week,
+        day_time_slots: c.day_time_slots,
+        day_of_week: c.day_of_week,
+        first_class_date: c.first_class_date,
+        branch_id: c.branch_id,
+        branch_name: c.branch_name,
+        teaching_campus_id: c.teaching_campus_id ? Number(c.teaching_campus_id) : null,
+        room_name: c.room_name,
+        room_id: c.room_id,
+        trial_target_class_type: c.trial_target_class_type ?? null,
+        settlement_day: c.settlement_day,
+        monthly_sessions: c.monthly_sessions,
+        memo: c.memo ?? c.Memo,
+        PackageID: c.PackageID ?? c.package_id ?? null,
+        PackageName: c.PackageName ?? c.package_name ?? null,
+        package_remaining_sessions: c.package_remaining_sessions ?? null,
+        package_total_sessions: c.package_total_sessions ?? null,
+        package_used_sessions: c.package_used_sessions ?? null,
+        package_future_planned_sessions: c.package_future_planned_sessions ?? 0,
+        package_overage_sessions: c.package_overage_sessions ?? 0,
+        package_renewal_warning: c.package_renewal_warning ?? false,
+        package_renewal_message: c.package_renewal_message ?? null,
+        status: c.status ?? null,
+        closed_reason: c.closed_reason ?? null,
+        history_reason: c.history_reason ?? null,
+        is_active_course: c.is_active_course ?? null,
+        paid_at: c.paid_at ?? null,
+        last_paid_at: c.last_paid_at ?? null,
+        Charge: c.Charge ?? c.charge ?? 0,
+        TotalHours: c.TotalHours ?? c.total_hours ?? null,
+        Rate: c.Rate ?? null,
+        rate_unit: c.rate_unit ?? null,
+        charge: c.charge ?? c.Charge ?? 0,
+        data_source: 'laravel'
+      }));
+      studentCourses.value = { ...studentCourses.value, [studentId]: courses };
+      await loadStudentCourseSessions(studentId, courses);
+      return;
     }
   } catch (_) {}
   const { data } = await supabase
@@ -2219,6 +2304,7 @@ const loadStudentCourses = async (studentId) => {
 };
 
 const loadAllStudentCourses = async () => {
+  campusCourseMap.value = {};
   if (!props.branchId) {
     studentCourses.value = {};
     return;
@@ -2238,6 +2324,7 @@ const loadAllStudentCourses = async () => {
           map[sid].push({
             id: c.id,
             student_id: sid,
+            student_name: c.student_name ?? null,
             subject: c.subject,
             subject_name: c.subject_name ?? null,
             teacher_id: c.teacher_id,
@@ -2252,6 +2339,8 @@ const loadAllStudentCourses = async () => {
             rate_per_30min: c.rate_per_30min,
             current_unit_price: c.current_unit_price ?? null,
             current_unit_price_unit: c.current_unit_price_unit ?? null,
+            current_unit_price_source: c.current_unit_price_source ?? null,
+            agreed_renewal_price: c.agreed_renewal_price ?? null,
             duration_hours: c.duration_hours,
             payment_type: c.payment_type,
             end_date: c.end_date || (c.EndDate ? String(c.EndDate).slice(0, 10) : ''),
@@ -2260,12 +2349,14 @@ const loadAllStudentCourses = async () => {
             sessions_used: c.sessions_used ?? c.UsedSessions ?? null,
             start_time: c.start_time,
             end_time: c.end_time,
+            scheduling_policy: c.scheduling_policy,
             days_of_week: c.days_of_week,
             day_time_slots: c.day_time_slots,
             day_of_week: c.day_of_week,
             first_class_date: c.first_class_date,
             branch_id: c.branch_id,
             branch_name: c.branch_name,
+            teaching_campus_id: c.teaching_campus_id ? Number(c.teaching_campus_id) : null,
             room_name: c.room_name,
             room_id: c.room_id,
             trial_target_class_type: c.trial_target_class_type ?? null,
@@ -2274,6 +2365,9 @@ const loadAllStudentCourses = async () => {
             memo: c.memo ?? c.Memo,
             Paid: c.Paid,
             Charge: c.Charge,
+            TotalHours: c.TotalHours ?? c.total_hours ?? null,
+            Rate: c.Rate ?? null,
+            rate_unit: c.rate_unit ?? null,
             Pay: c.Pay,
             PackageID: c.PackageID ?? c.package_id ?? null,
             PackageName: c.PackageName ?? c.package_name ?? null,
@@ -2294,6 +2388,7 @@ const loadAllStudentCourses = async () => {
           });
         });
         studentCourses.value = map;
+        campusCourseMap.value = map;
         return;
       }
     }
@@ -2410,7 +2505,10 @@ onDeactivated(() => { studentsPageActive.value = false; });
 let studentsActivatedOnce = false;
 onActivated(() => {
   studentsPageActive.value = true;
-  if (studentsActivatedOnce) void loadStudents({ quiet: true }); // stale-while-revalidate, list stays on screen
+  if (studentsActivatedOnce) {
+    void loadStudents({ quiet: true }); // stale-while-revalidate, list stays on screen
+    void loadPartnerCampuses();
+  }
   studentsActivatedOnce = true;
 });
 
@@ -2418,6 +2516,7 @@ const fetchLineBindings = async (studentId) => {
   if (!studentId) return;
   lineBindingsLoading.value = true;
   lineBindings.value = [];
+  canIssuePairingCode.value = false;
   try {
     const sess = JSON.parse(localStorage.getItem('alltrue_session') || '{}');
     const token = sess?.access_token;
@@ -2428,6 +2527,7 @@ const fetchLineBindings = async (studentId) => {
     if (res.ok) {
       const json = await res.json();
       lineBindings.value = json.bindings || [];
+      canIssuePairingCode.value = json.can_issue_pairing_code === true; // key present only where the campus flag is on
     }
   } catch (_) {}
   lineBindingsLoading.value = false;
@@ -2912,7 +3012,7 @@ const loadRoomsForBranch = async () => {
     const token = await getAccessToken();
     const headers = { 'Accept': 'application/json' };
     if (token) headers['Authorization'] = `Bearer ${token}`;
-    const res = await trackedFetch(`/api/v1/rooms?branch_id=${props.branchId}`, { credentials: 'include', headers });
+    const res = await trackedFetch(`/api/v1/rooms?branch_id=${props.branchId}&shared=1`, { credentials: 'include', headers });
     if (res.ok) {
       const data = await res.json();
       rooms.value = Array.isArray(data) ? data : [];
@@ -2967,9 +3067,10 @@ const proceedOpenAddCourse = (student) => {
     rate_per_30min: 500, duration_hours: 2, payment_type: 'session',
     sessions_purchased: 8, settlement_day: null, monthly_sessions: null,
     day_of_week: 0, days_of_week: [], day_time_slots: [], start_time: '16:00', end_time: '18:00',
-    first_class_date: today, room_id: null, memo: ''
+    first_class_date: today, teaching_campus_id: null, original_teaching_campus_id: null, room_id: null, memo: ''
   };
   loadRoomsForBranch();
+  void loadPartnerCampuses();
   showCourseModal.value = true;
 };
 
@@ -3076,6 +3177,8 @@ const editCourse = (course) => {
     start_time: normalizeTo30Min(course.start_time || '16:00'),
     end_time: course.end_time || '18:00',
     first_class_date: course.first_class_date || '',
+    teaching_campus_id: course.teaching_campus_id ? Number(course.teaching_campus_id) : null,
+    original_teaching_campus_id: course.teaching_campus_id ? Number(course.teaching_campus_id) : null,
     room_id: course.room_id ?? null,
     memo: course.memo || '',
     paid_at: course.paid_at || course.last_paid_at || '',
@@ -3083,6 +3186,7 @@ const editCourse = (course) => {
   };
   courseFormSnapshot.value = JSON.stringify(courseForm.value);
   loadRoomsForBranch();
+  void loadPartnerCampuses();
   showCourseModal.value = true;
 };
 
@@ -3117,7 +3221,10 @@ const resetCourseModal = () => {
 };
 
 const closeCourseModal = () => {
-  if (!courseEditSaving.value) resetCourseModal();
+  if (courseEditSaving.value) return false;
+  if (courseFormDirty.value && !window.confirm('課程設定還沒儲存，要放棄修改嗎？')) return false;
+  resetCourseModal();
+  return true;
 };
 
 const guardCourseDismissal = (event) => {
@@ -3128,12 +3235,7 @@ const handleOpenBillingFromEdit = () => {
   if (courseEditSaving.value) return;
   const course = editingCourseRaw.value;
   if (!course) return;
-  if (courseFormSnapshot.value && JSON.stringify(courseForm.value) !== courseFormSnapshot.value) {
-    if (typeof window !== 'undefined' && window.confirm && !window.confirm('編輯內容尚未儲存，前往帳務更正將捨棄目前的修改，確定要前往嗎？')) {
-      return;
-    }
-  }
-  closeCourseModal();
+  if (!closeCourseModal()) return;
   goToTuitionBilling(course);
 };
 
@@ -3338,6 +3440,9 @@ const persistCourse = async () => {
           first_class_date: form.first_class_date || null,
           force_rebuild_if_mismatch: true,
         } : {}),
+        ...(String(form.teaching_campus_id ?? '') !== String(form.original_teaching_campus_id ?? '')
+          ? { teaching_campus_id: form.teaching_campus_id || null }
+          : {}),
         room_id: form.room_id || null,
         ...trialTargetPayload(form),
         settlement_day: form.payment_type === 'monthly' ? form.settlement_day : null,
@@ -3385,11 +3490,15 @@ const persistCourse = async () => {
         if (payload?.scope_warning) {
           successMsg += `\n\n⚠️ 學段提示：${payload.scope_warning}`;
         }
+        const savedTitle = courseSaveResultTitle(rawCourse?.Charge ?? rawCourse?.charge, payload);
         if (editingCourseId.value === courseId) resetCourseModal();
-        if (sync?.warning) {
+        const billToast = billBehindFeeToast(payload); // #5930 (b)
+        if (billToast) {
+          toastRef.value?.show?.({ ...billToast, description: [billToast.description, sync?.warning].filter(Boolean).join('\n\n') });
+        } else if (sync?.warning) {
           toastRef.value?.show?.({ title: '部分堂次未同步', description: sync.warning, variant: 'warning', durationMs: 8000 });
         } else {
-          toastRef.value?.show?.({ title: '已儲存', description: successMsg, variant: 'success', durationMs: 4000 });
+          toastRef.value?.show?.({ title: savedTitle, description: successMsg, variant: 'success', durationMs: 4000 });
         }
         await loadAllStudentCourses();
         await loadStudentCourses(student.id);
@@ -3436,8 +3545,14 @@ const persistCourse = async () => {
   await loadAllStudentCourses();
 };
 
+// Why 儲存 is disabled: the first form error, so the button never fails without a reason.
+const courseEditBlockedReason = computed(() => {
+  const first = Object.values(editFormRef.value?.fieldErrors || {})[0];
+  return first ? `還不能儲存：${first}` : '';
+});
+
 const submitCourse = async () => {
-  if (!courseEditorOpen.value || courseEditSaving.value || editFormRef.value?.hasErrors) return;
+  if (!courseEditorOpen.value || courseEditSaving.value || partnerEditLoading.value || editFormRef.value?.hasErrors) return;
   courseEditError.value = '';
   courseEditConflicts.value = [];
   courseEditSaving.value = true;
@@ -3530,7 +3645,8 @@ const openAddSessionsForCourse = (course) => {
   selectedStudent.value = students.value.find(s => s.id === course.student_id);
   selectedCourse.value = course;
   addSessionsError.value = '';
-    addSessionCount.value = 8;
+  addSessionCount.value = 8;
+  addSessionPrice.value = renewalSessionPrice(course);
   addSessionStartDate.value = ymdInTaipei();
   tutoringEndDate.value = '';
   if (isTutoringCourse(course)) {
@@ -3560,6 +3676,7 @@ const submitAddSessions = async () => {
   const submittedStudent = selectedStudent.value ? { ...selectedStudent.value } : null;
   const submittedBranch = props.branchId;
   const submittedCount = Number(addSessionCount.value);
+  const submittedPrice = addSessionPrice.value;
   const submittedStart = addSessionStartDate.value;
   const submittedEnd = tutoringEndDate.value;
   const tutoring = isTutoringCourse(course);
@@ -3573,6 +3690,10 @@ const submitAddSessions = async () => {
   }
   if (!isPackageMember(course) && !submittedStart) {
     alert('請選擇新批次開始日期');
+    return;
+  }
+  if (submittedPrice != null && (!Number.isFinite(submittedPrice) || submittedPrice < 0)) {
+    addSessionsError.value = '請輸入有效的單堂費用';
     return;
   }
 
@@ -3625,6 +3746,7 @@ const submitAddSessions = async () => {
           ? (course.payment_type === 'monthly' ? { end_date: submittedEnd } : {})
           : {
             mode: 'new_purchase',
+            ...(submittedPrice == null ? {} : { price_per_session: submittedPrice }),
           })
       })
     }, token);
@@ -3788,7 +3910,7 @@ const importStudents = async (event) => {
   }
 };
 
-watch(() => props.branchId, () => { loadStudents(); loadTeachers(); loadAllStudentCourses(); });
+watch(() => props.branchId, () => { loadStudents(); loadTeachers(); loadAllStudentCourses(); void loadPartnerCampuses(); });
 watch(() => [props.initialStudentId, props.initialCourseId, props.initialStudentIntent], async () => {
   handledInitialFocusKey.value = null;
   // A kept-alive list may still carry filters/search from before. An explicit jump to a student missing from
@@ -3809,347 +3931,7 @@ watch(displayStudents, () => {
   }
 });
 onMounted(async () => {
-  loadStudents(); loadTeachers(); loadAllStudentCourses();
+  loadStudents(); loadTeachers(); loadAllStudentCourses(); void loadPartnerCampuses();
   try { const opts = await fetchSubjectOptions({ branchId: props.branchId }); if (opts.length > 0) subjectOptions.value = opts; } catch { /* keep defaults */ }
 });
 </script>
-
-<style scoped>
-.empty-text {
-  color: var(--ds-ink-mute);
-}
-
-/* Page-level table font bump for readability */
-table td { font-size: 14px; }
-table th { font-size: 12.5px; }
-
-.text-secondary { color: var(--text-light); font-size: 0.9rem; }
-.computed-end-time { margin: 0; font-weight: 600; font-size: 1rem; }
-.close-btn { color: var(--ds-warning); border-color: var(--ds-warning); }
-.close-btn:hover { background: var(--ds-warning-wash); }
-
-.duplicate-course-heading {
-  color: var(--ds-warning);
-}
-
-/* ═══ Ops page shell ═══ */
-.button-outline {
-  border: 1px solid var(--ds-hairline);
-  padding: 0 12px;
-  min-height: var(--ds-control-height-md, 32px);
-  border-radius: var(--ds-radius-md, 6px);
-  cursor: pointer;
-  background: var(--ds-canvas);
-  color: var(--ds-ink-secondary);
-  font-size: 13px;
-  font-weight: 600;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  transition: background-color var(--ds-motion-fast, 120ms) var(--ds-ease-standard, ease);
-}
-.button-outline:hover {
-  background: var(--ds-canvas-soft);
-  border-color: var(--ds-hairline-input);
-  color: var(--ds-ink);
-}
-.button-outline:focus-visible {
-  outline: none;
-  box-shadow: 0 0 0 3px var(--ds-focus-ring);
-}
-.btn-icon {
-  font-size: 18px;
-  vertical-align: middle;
-}
-
-/* ═══ Bulk Action Toolbar ═══ */
-
-/* ═══ Filter Bar ═══ */
-
-
-.text-red {
-  color: var(--danger) !important;
-}
-
-/* paused 對應 ds-warning；graduated 藍、transferred 紫無 ds token，維持 raw。 */
-
-.students-page .at-btn,
-.students-page .at-icon-btn {
-  min-height: var(--ds-control-height-touch, 44px);
-}
-.students-page .at-icon-btn {
-  min-width: var(--ds-control-height-touch, 44px);
-}
-.icon-btn {
-  display: inline-flex !important;
-  align-items: center;
-  justify-content: center;
-  padding: 4px 6px !important;
-  min-width: 30px;
-}
-.icon-btn .material-symbols-outlined {
-  font-size: 18px;
-}
-
-/* ═══ Mini Progress Bar (in course table) ═══ */
-.sessions-cell {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-.mini-progress {
-  height: 4px;
-  background: var(--ds-hairline);
-  border-radius: 2px;
-  overflow: hidden;
-  width: 80px;
-}
-.mini-progress-fill {
-  height: 100%;
-  border-radius: 2px;
-  transition: width 0.3s ease;
-}
-
-/* ═══ Day Chips ═══ */
-.day-checkbox-group {
-  display: flex;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-.day-chip {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 36px;
-  height: 36px;
-  border-radius: 50%;
-  border: 2px solid var(--ds-hairline);
-  background: var(--ds-canvas-soft);
-  cursor: pointer;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--ds-ink-secondary);
-  transition: all 0.2s;
-  user-select: none;
-}
-.day-chip:hover {
-  border-color: var(--ds-primary);
-  background: var(--ds-primary-wash);
-}
-.day-chip.selected {
-  border-color: var(--ds-primary-deep);
-  background: var(--ds-primary);
-  color: var(--ds-on-primary);
-}
-
-/* ═══ Course Detail Panel ═══ */
-.course-detail-row td {
-  padding: 0 !important;
-  background: var(--ds-canvas-soft) !important;
-}
-.student-course-workspace {
-  display: grid;
-  gap: 12px;
-}
-.student-course-detail {
-  display: grid;
-  gap: 10px;
-}
-.student-course-detail__heading {
-  align-items: baseline;
-  display: flex;
-  gap: 16px;
-  justify-content: space-between;
-  padding: 2px 2px 0;
-}
-.student-course-detail__hint {
-  color: var(--ds-ink-mute);
-  font-size: 12px;
-  line-height: 1.5;
-  text-align: right;
-}
-.student-course-detail__tools {
-  align-items: center;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 12px;
-  justify-content: flex-end;
-}
-.student-course-detail__bulk-toggle {
-  align-items: center;
-  display: inline-flex;
-  gap: 4px;
-  min-height: 36px;
-  white-space: nowrap;
-}
-.student-course-detail__bulk-toggle .material-symbols-outlined {
-  font-size: 17px;
-}
-.student-course-cards {
-  border-top: 1px solid var(--ds-hairline);
-  display: grid;
-  gap: 0;
-}
-.student-course-card {
-  background: var(--ds-canvas);
-  border: 0 solid var(--ds-hairline);
-  border-bottom-width: 1px;
-  border-radius: 0;
-  box-shadow: none;
-  padding: 16px;
-}
-.student-course-card__actions {
-  border-top: 1px solid var(--ds-hairline);
-  margin-top: 14px;
-  padding-top: 10px;
-}
-.student-course-card__actions-body {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding-top: 10px;
-}
-.payment-anomaly-hint {
-  display: inline-block;
-  margin-left: 6px;
-  color: var(--ds-danger);
-  font-size: 12px;
-  font-weight: 700;
-}
-.student-course-card__actions-body button {
-  min-height: 44px;
-}
-/* one_on_one 對應 ds-primary（1對1=主打）、tutoring 對應 ds-success；
-   1對2/1對3/trial 屬多態語意色（無對應 ds token），維持 raw。 */
-.status-tag.one_on_one { background: var(--ds-primary-wash); color: var(--ds-primary-text); }
-.status-tag.one_on_two { background: #FFF8E1; color: #F57F17; }
-.status-tag.one_on_three { background: #FBE9E7; color: #BF360C; }
-.status-tag.tutoring { background: var(--ds-success-wash); color: var(--ds-success); }
-.status-tag.trial { background: #E8EAF6; color: #3949AB; }
-.course-memo-line {
-  margin-top: 4px;
-  font-size: 12px;
-  color: var(--ds-ink-mute);
-  line-height: 1.4;
-  word-break: break-word;
-}
-.course-payment-summary {
-  margin-top: 4px;
-  font-size: 12px;
-  color: var(--ds-success);
-  line-height: 1.45;
-  word-break: break-word;
-}
-.course-payment-summary__label { font-weight: 800; }
-
-.cell-schedule-slots .schedule-slot-lines {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  align-items: flex-start;
-}
-
-.cell-schedule-slots .schedule-slot-line {
-  font-size: 13px;
-  line-height: 1.4;
-}
-
-/* ═══ Form Section ═══ */
-.form-section-title {
-  font-size: 13px;
-  font-weight: 700;
-  color: var(--ds-primary-text);
-  margin: 16px 0 8px 0;
-  padding-bottom: 4px;
-  border-bottom: 1px solid var(--ds-hairline);
-}
-.form-section-title:first-of-type {
-  margin-top: 0;
-}
-/* ═══ Cost Preview ═══ */
-.cost-preview {
-  background: var(--ds-primary-wash);
-  border: 1px solid var(--ds-hairline-input);
-  border-radius: 10px;
-  padding: 16px;
-  text-align: center;
-  margin-top: 16px;
-}
-.cost-preview-label {
-  font-size: 12px;
-  color: var(--ds-ink-secondary);
-  font-weight: 600;
-}
-.cost-preview-value {
-  font-size: 28px;
-  font-weight: 800;
-  color: var(--ds-primary-text);
-  margin: 4px 0;
-  font-variant-numeric: tabular-nums;
-}
-.cost-preview-formula {
-  font-size: 12px;
-  color: var(--ds-ink-mute);
-  font-variant-numeric: tabular-nums;
-}
-
-/* ═══ Mobile Responsive ═══ */
-@media (max-width: 768px) {
-  .student-course-detail__heading {
-    align-items: flex-start;
-    display: block;
-  }
-  .student-course-detail__hint {
-    display: block;
-    margin-top: 4px;
-    text-align: left;
-  }
-  .student-course-detail__tools {
-    align-items: flex-start;
-    display: block;
-  }
-  .student-course-detail__bulk-toggle {
-    margin-top: 8px;
-  }
-  .student-course-card__actions-body button {
-    flex: 1 1 calc(50% - 8px);
-  }
-}
-
-/* tag-package 紫色屬包套餐多態語意色（無對應 ds token），維持 raw 待 token 擴充。 */
-.tag-package {
-  background: #ede9fe;
-  color: #6d28d9;
-  border: 1px solid #c4b5fd;
-  font-size: 0.65rem;
-  cursor: help;
-}
-
-/* Toast notification */
-.toast-notification {
-  position: fixed;
-  bottom: 32px;
-  left: 50%;
-  transform: translateX(-50%);
-  background: var(--ds-ink);
-  color: var(--ds-on-primary);
-  padding: 10px 24px;
-  border-radius: 8px;
-  font-size: 14px;
-  z-index: var(--ds-z-toast);
-  box-shadow: var(--ds-shadow-2);
-  animation: toast-in 0.25s ease;
-}
-@keyframes toast-in {
-  from { opacity: 0; transform: translateX(-50%) translateY(12px); }
-  to   { opacity: 1; transform: translateX(-50%) translateY(0); }
-}
-
-/* Dark mode override：只剩無 ds token 的多態色（completed 藍 / tag-package 紫）。
-   其餘 history section / card / empty 已改用 --ds-* 自動適應 dark mode（styles.css 已定義 [data-theme="dark"] 變體），原 override 為 token 化前殘留，全部移除。 */
-[data-theme="dark"] .sl-tag-history--completed {
-   background: #172554;
-  color: #60a5fa;
-  border-color: #1e40af;
-}
-</style>

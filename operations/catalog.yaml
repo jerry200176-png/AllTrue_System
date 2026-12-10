@@ -1,6 +1,6 @@
 # AllTrue Production Operations Catalog
 # Authority: ADR-POP-005 | Phase 2: approved catalog operations execute via Pi-local POP
-version: 20
+version: 21
 
 operations:
   reviewed-legacy-reversal-restatement:
@@ -742,7 +742,7 @@ operations:
     blast_radius: one_bug_resolved_or_one_authorized_logged_suggestion_notified_with_one_public_reply
     strategy_class: App\Operations\Strategies\InappReportResolveAfterDeployStrategy
     parameter_keys: [bug_id, campus_id, deploy_run_id, fix_commit_sha, github_issue_url, public_reply, request_id, smoke_result_ref, writeback_proof]
-    notes: ADR-POP-015 (b), Founder 2026-11-15 extension. Existing bugs resolve with both retest outcomes. A suggestion/ux_friction closed as logged for the same issue instead gets one ship notice per latest close cycle and stays closed. Both require successful deploy.yml actual production job, current manifest, fix ancestry/linkage, post-deploy smoke, health, trusted SourceRef and fresh review proof rechecked under lock. Logged replies cannot be attributed to the reporter or bury an unanswered reporter message. Other dispositions never use this branch. Pi-local POP only.
+    notes: ADR-POP-015 (b), Founder 2026-11-15 extension. Existing bugs resolve with both retest outcomes. A suggestion/ux_friction closed as logged for the same issue instead gets one ship notice per latest close cycle and stays closed. Both require successful deploy.yml actual production job, current manifest, fix ancestry/linkage, post-deploy smoke, health, trusted SourceRef and fresh review proof rechecked under lock. Logged replies cannot be attributed to the reporter or bury an unanswered reporter message. Other dispositions never use this branch. Any other report never closed as logged (suggestion, ux_friction, needs_info, already_solved) whose own fix passes these gates resolves like a bug; duplicate/not_planned never do (2026-12-07). Pi-local POP only.
 
   inapp-report-triage:
     lifecycle: active
@@ -999,6 +999,35 @@ operations:
     tags: [repair, billing, contract, session, issue-5617]
     notes: Exact manifest of GitHub #5617 (in-app #594, Founder 2026-11-25). StudentClass 2201 keeps the 2 lessons it used. Six past, never-attended scheduled lessons are cancelled; SessionCount 8 to 2, RemainingSessions 0, Charge Rate x 2, closed_reason contract_amended; the one header-only bill 2821 follows the Charge, and its Status and the course Paid flag come from the canonical projection. Payments, reports, receipts and taught lessons are not written. Any other drift fails the whole plan. No production rollback adapter: the execute snapshot records the before values, and undoing is a new Founder-reviewed operation (runbook). Pi-local POP only.
 
+  backfilled-past-lessons-removal-5803:
+    lifecycle: active
+    domain: session
+    business_owner: director-scheduling
+    technical_owner: platform-scheduling
+    owner: platform-ops
+    approver_roles: [super_admin]
+    approval_policy: founder-exact-backfilled-past-lessons-removal
+    founder_approval_required: true
+    runbook: docs/incidents/RM-BACKFILLED-PAST-LESSONS-5803.md
+    alert_group: LINE:ops-scheduling
+    escalation_policy: session-critical-escalation
+    capabilities: [repair, plan, dry_run, verify, snapshot, audit]
+    risk: critical
+    reversible: false
+    snapshot_required: true
+    transaction_required: true
+    rollback_supported: false
+    verification_required: true
+    approval_required: true
+    execution_authority: pop-pi-local
+    blast_radius: systemwide_untouched_backfilled_past_lessons_deleted_open_course_counters_recomputed
+    estimated_duration: 5m
+    invariant_packs: [session-pack@1.0.0]
+    strategy_class: App\Operations\Strategies\BackfilledPastLessonsRemovalStrategy
+    parameter_keys: [decision_reference, expected_digest]
+    tags: [repair, session, backfill, issue-5803]
+    notes: GitHub #5803/#5804 (in-app #619/#620). Deletes the `completed` lessons carrying the bought-count back-fill note that a raise back-filled into past slots before #5821, with their blank pending learning records. Only untouched rows on an open course with older non-back-fill lessons and nothing pointing at them; every other candidate (closed course included) is listed as review, never written. After the delete the canonical recompute runs for each affected course and package, so remaining lessons rise by the deleted count and an active count-mode course may then get that many future lessons planned by the normal projection. No ledger or billing value is written. Execute is pinned to the dry-run digest (rows and course counters); no production rollback adapter, the execute snapshot keeps rows and counters whole and undoing is a new Founder-reviewed operation (runbook). Pi-local POP only.
+
   shared-pool-trim-overplan-20261101:
     lifecycle: active
     domain: session
@@ -1172,3 +1201,61 @@ operations:
     parameter_keys: [campus_id, decision_reference, expected_digest, restore_request_id]
     tags: [repair, session, package, issue-4554, issue-4753]
     notes: GitHub #4554 #4753, Founder decision B 2026-11-02 (fix only the clear errors). Hard-coded scope - three over-used courses each hold an attended, deducted lesson that the same student also has attended and deducted on a later contract at the same date and start; the old-course copy is cancelled through the app's reverse/void path and counters recomputed. Two duplicate package records (same student, identical totals and ledger, no course linked) are retired with stop and closed_reason. Any row failing a guard is only listed. Execute is pinned to the dry-run digest and is all or nothing; restore_request_id puts everything back from the snapshot. Pi-local POP only.
+
+  lesson-reassign-48562-20261207:
+    lifecycle: active
+    domain: session
+    business_owner: director-scheduling
+    technical_owner: platform-scheduling
+    owner: platform-ops
+    approver_roles: [super_admin]
+    approval_policy: founder-exact-lesson-reassign-48562
+    founder_approval_required: true
+    runbook: docs/incidents/RM-LESSON-REASSIGN-48562.md
+    alert_group: LINE:ops-scheduling
+    escalation_policy: session-critical-escalation
+    capabilities: [repair, plan, dry_run, verify, snapshot, audit]
+    risk: critical
+    reversible: false
+    snapshot_required: true
+    transaction_required: true
+    rollback_supported: false
+    verification_required: true
+    approval_required: true
+    execution_authority: pop-pi-local
+    blast_radius: exact_manifest_two_courses_lesson_reassign_schedule_align
+    estimated_duration: 5m
+    invariant_packs: [session-pack@1.0.0]
+    strategy_class: App\Operations\Strategies\ExactLessonContractReassignStrategy
+    parameter_keys: [decision_reference]
+    tags: [repair, session, contract, reassign]
+    notes: Exact manifest of Founder decision 2026-12-07 (campus 9, student 44, subject 66, teacher 53). Moves attended ClassSession 48562 (2026-11-09 16:00-18:00) from paid one_on_three StudentClass 4804 to free tutoring StudentClass 4955 via ClassSessionContractReassigner (with StudentSingIn, LearningRecord, session_deduction_ledger, reassignment audit and Get1byID aligned to 4955.by1), removes legacy reschedule schedule pair 16255/16256 on 4804, restores 4804's scheduled slot on 2026-12-30 18:00-20:00, cancels surplus tail slot 50243 (2027-01-11) on 4955, aligns 4955 StartDate/EndDate to 2026-11-09..2027-01-04, and recomputes counters through SessionDeductionService. Money/billing tables are never written; both courses must have zero invoices/payment_reports. No production rollback adapter: execute snapshots the full before-state and created session id; undoing is a new Founder-reviewed operation (runbook). Pi-local POP only.
+
+  package-reassign-2219-20261207:
+    lifecycle: active
+    domain: billing-entitlement
+    business_owner: director-data
+    technical_owner: platform-data
+    owner: platform-ops
+    approver_roles: [super_admin]
+    approval_policy: founder-exact-package-reassign-2219
+    founder_approval_required: true
+    runbook: docs/incidents/RM-PACKAGE-REASSIGN-2219.md
+    alert_group: LINE:ops-data
+    escalation_policy: billing-entitlement-critical-escalation
+    capabilities: [repair, plan, dry_run, verify, snapshot, audit]
+    risk: critical
+    reversible: false
+    snapshot_required: true
+    transaction_required: true
+    rollback_supported: false
+    verification_required: true
+    approval_required: true
+    execution_authority: pop-pi-local
+    blast_radius: exact_manifest_student2219_package_reassign_and_invoice
+    estimated_duration: 5m
+    invariant_packs: [session-pack@1.0.0]
+    strategy_class: App\Operations\Strategies\ExactPackageReassign2219Strategy
+    parameter_keys: [decision_reference]
+    tags: [repair, session, package, invoice, reassign]
+    notes: Exact manifest of Founder decision 2026-12-07 (campus 17, student 2219). Cancels and waives mistaken standalone contracts 5319 and 5339 (including duplicate 2026-11-30 completed session 52818 and blank pending LearningRecord 28420) plus 3 stale past scheduled sessions (41726, 52256, 52264). Creates a new 16-session multi-subject package (one_on_two, NT$1,650/session, NT$26,400) with 7 future slots each for subject 65 (teacher 151, 2026-12-11..2027-01-22) and subject 66 (teacher 289, 2026-12-14..2027-01-25), reassigns over-used attended lessons 48480 (2026-11-28) and 48876 (2026-11-30) from package 170 (3328/3327) into the new package members via ClassSessionContractReassigner (syncing package_session_ledger to 2 used / 14 remaining), settles package 170 (16/16), and issues one combined unpaid NT$26,400 invoice via InvoiceIssuer. No production rollback adapter: execute snapshots all before-state and created IDs; undoing is a new Founder-reviewed operation (runbook). Pi-local POP only.

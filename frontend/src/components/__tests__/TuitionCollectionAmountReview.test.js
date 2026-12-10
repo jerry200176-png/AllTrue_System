@@ -1,5 +1,5 @@
 // Founder D2 (in-app #394): a stopped review_required contract with an open bill is findable as 金額待確認,
-// but never counted in 待處理 / 已結束，未收 or summed into the confirmed money totals.
+// but never counted in 待處理 / 未繳 or summed into the confirmed money totals.
 import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
 import TuitionCollectionPage from '../../pages/TuitionCollectionPage.vue';
@@ -33,14 +33,34 @@ async function mountPage(alertRows = [CONFIRMED, REVIEW]) {
 const badges = (w, id) => w.find(`[data-testid="bill-row-c${id}"]`).findAll('[data-slot="status-badge"]').map((b) => b.text());
 
 describe('金額待確認 rows in the student list (Founder D2)', () => {
+  it('loads review actions when first opened directly on the settled courses tab', async () => {
+    const row = {
+      student_name: '合成學生', subject: '數學', student_class_id: 6056,
+      payment_review_required: true, review_reasons: ['contract_not_covered_to_end'],
+    };
+    const request = vi.fn(async (url) => json(String(url).includes('/api/v1/accounting/settled-courses')
+      ? { data: [row], summary: { course_count: 1 } }
+      : []));
+    vi.stubGlobal('fetch', request);
+    const wrapper = mount(TuitionCollectionPage, { props: { branchId: 1, initialTab: 'settled' } });
+    try {
+      await flushPromises();
+      expect(request.mock.calls.filter(([url]) => String(url).includes('/api/v1/accounting/settled-courses'))).toHaveLength(1);
+      expect(wrapper.get('[data-testid="tc-review-hq-6056"]').text()).toBe('回報給總部');
+    } finally {
+      wrapper.unmount();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('marks the row 需核對 and keeps its amount out of the 未繳 total', async () => {
     const w = await mountPage();
     expect(badges(w, 2)).toEqual(['需核對']);
-    expect(badges(w, 1)).toEqual(['已結束，未收']);
+    expect(badges(w, 1)).toEqual(['未繳']);
     // the review amount is never part of 到今天未收
     expect(w.find('[data-testid="bill-sum-owed"]').text()).toContain('NT$ 8,800');
     expect(w.find('[data-testid="bill-filter-review"]').text()).toContain('1');
-    expect(w.find('[data-testid="bill-review-c2"]').text()).toBe('需核對金額 NT$ 3,400'); // D2: the amount stays on the row
+    expect(w.find('[data-testid="bill-review-c2"]').text()).toBe('需核對 NT$ 3,400'); // D2: the amount stays on the row
     w.unmount();
   });
 
@@ -50,7 +70,7 @@ describe('金額待確認 rows in the student list (Founder D2)', () => {
     expect(w.find('[data-testid="bill-action-c3"]').text()).toBe('確認入帳');
     expect(w.find('[data-testid="bill-sum-owed"]').text()).toContain('NT$ 8,800');
     expect(w.find('[data-testid="bill-sum-confirm"]').text()).toContain('1');
-    expect(w.find('[data-testid="bill-review-c3"]').text()).toBe('需核對金額 NT$ 4,400');
+    expect(w.find('[data-testid="bill-review-c3"]').text()).toBe('需核對 NT$ 4,400');
     w.unmount();
   });
 });

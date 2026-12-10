@@ -116,6 +116,17 @@
 | GET | `api/v1/alerts/tuition` | `AlertController@tuition` | role+campus |
 | GET | `api/v1/alerts/tuition-slip/{studentClassId}` | `AlertController@tuitionSlipData` | role+campus |
 
+## /api/v1/announcements
+
+| Method | URI | Action | Auth |
+|--------|-----|--------|------|
+| GET | `api/v1/announcements` | `AnnouncementController@index` | role+campus |
+| POST | `api/v1/announcements` | `AnnouncementController@store` | role+campus |
+| GET | `api/v1/announcements/students` | `AnnouncementController@students` | role+campus |
+| PUT | `api/v1/announcements/{announcement}` | `AnnouncementController@update` | role+campus |
+| POST | `api/v1/announcements/{announcement}/activate` | `AnnouncementController@activate` | role+campus |
+| POST | `api/v1/announcements/{announcement}/deactivate` | `AnnouncementController@deactivate` | role+campus |
+
 ## /api/v1/api-clients
 
 | Method | URI | Action | Auth |
@@ -201,6 +212,13 @@
 | POST | `api/v1/bugs/{id}/reporter-verify` | `BugReportController@reporterVerify` | role+campus |
 | POST | `api/v1/bugs/{id}/status` | `BugReportController@updateStatus` | role+campus |
 
+## /api/v1/calendar
+
+| Method | URI | Action | Auth |
+|--------|-----|--------|------|
+| GET | `api/v1/calendar/teacher-colors` | `TeacherColorController@index` | role |
+| PUT | `api/v1/calendar/teacher-colors/{teacherId}` | `TeacherColorController@update` | role |
+
 ## /api/v1/campuses
 
 | Method | URI | Action | Auth |
@@ -266,6 +284,7 @@
 | GET | `api/v1/course-packages/{id}` | `CoursePackageController@show` | role+campus |
 | PUT | `api/v1/course-packages/{id}` | `CoursePackageController@update` | role+campus |
 | POST | `api/v1/course-packages/{id}/bind-courses` | `CoursePackageController@bindCourses` | role+campus |
+| POST | `api/v1/course-packages/{id}/month-bill` | `CoursePackageController@monthBill` | role+campus |
 | POST | `api/v1/course-packages/{id}/rebuild-ledger` | `CoursePackageController@rebuildLedger` | role+campus |
 | POST | `api/v1/course-packages/{id}/recompute` | `CoursePackageController@recompute` | role+campus |
 
@@ -852,6 +871,9 @@
 | GET | `api/v1/students/{student}/learning-timeline` | `LearningRecordStudentTimelineController@show` | role+campus |
 | GET | `api/v1/students/{student}/line-bindings` | `StudentController@lineBindings` | role+campus |
 | DELETE | `api/v1/students/{student}/line-bindings/{binding}` | `StudentController@removeLineBinding` | role+campus |
+| GET | `api/v1/students/{student}/line-pairing-codes` | `StudentController@linePairingCodes` | role+campus |
+| POST | `api/v1/students/{student}/line-pairing-codes` | `StudentController@issueLinePairingCode` | role+campus |
+| DELETE | `api/v1/students/{student}/line-pairing-codes/{code}` | `StudentController@revokeLinePairingCode` | role+campus |
 | GET | `api/v1/students/{student}/study-classmates` | `StudentStudyTaskBulkController@classmates` | role+campus |
 | GET | `api/v1/students/{student}/study-tasks` | `StudentStudyTaskController@index` | role+campus |
 | POST | `api/v1/students/{student}/study-tasks` | `StudentStudyTaskController@store` | role+campus |
@@ -903,6 +925,8 @@
 
 | Method | URI | Action | Auth |
 |--------|-----|--------|------|
+| GET | `api/v1/system/settings/campus-partners` | `CampusPartnerSettingController@show` | role |
+| PUT | `api/v1/system/settings/campus-partners` | `CampusPartnerSettingController@update` | role |
 | GET | `api/v1/system/settings/substitute-undo` | `SubstituteController@getUndoSetting` | role+campus |
 | PUT | `api/v1/system/settings/substitute-undo` | `SubstituteController@setUndoSetting` | role+campus |
 | GET | `api/v1/system/trust-summary` | `SystemTrustController@summary` | role+campus |

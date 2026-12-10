@@ -50,6 +50,11 @@ return [
     // @see: https://docs.sentry.io/platforms/php/guides/laravel/configuration/options/#send_default_pii
     'send_default_pii' => env('SENTRY_SEND_DEFAULT_PII', false),
 
+    // Scrub Telegram Bot API tokens from HTTP breadcrumbs and tracing spans.
+    // Static callable arrays remain serializable for `php artisan config:cache`.
+    'before_breadcrumb' => [App\Support\SentryTelegramScrubber::class, 'scrubBreadcrumb'],
+    'before_send_transaction' => [App\Support\SentryTelegramScrubber::class, 'scrubTransaction'],
+
     // @see: https://docs.sentry.io/platforms/php/guides/laravel/configuration/options/#ignore_exceptions
     // 'ignore_exceptions' => [],
 

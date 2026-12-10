@@ -5,7 +5,6 @@ import axe from 'axe-core';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import ClassroomManagement from '../../pages/ClassroomManagement.vue';
-import { resolvePageGuideSteps } from '../../lib/pageGuideConfig';
 
 // #4989: 教室管理 on components/ui + app-overlay, mounted with fetch and the session mocked.
 vi.mock('../../supabase', () => ({
@@ -71,15 +70,6 @@ describe('ClassroomManagement on the template', () => {
     // The page never had a main landmark; it must not add a second one inside a shell that may own it.
     expect(w.element.tagName).toBe('DIV');
     expect(w.findAll('main, [role="main"]')).toHaveLength(0);
-  });
-
-  it('every page-guide step of 教室管理 finds exactly one element', async () => {
-    const w = await mountPage();
-    const targets = resolvePageGuideSteps('classroom').map((step) => step.target);
-    expect(targets).toEqual(['[data-guide="classroom-header"]', '[data-guide="classroom-table"]']);
-    for (const target of targets) expect(w.findAll(target)).toHaveLength(1);
-    expect(w.find('[data-guide="classroom-header"] h2').exists()).toBe(true);
-    expect(w.find('[data-guide="classroom-table"] table').exists()).toBe(true);
   });
 
   it('keeps table semantics, the phone list, the status labels and the named row actions', async () => {
@@ -265,29 +255,41 @@ describe('ClassroomManagement on the template', () => {
     const [url, init] = writes()[0];
     expect([url, init.method]).toEqual(['/api/v1/rooms/102', 'PUT']);
     expect(JSON.parse(init.body)).toEqual({ name: '多功能教室', capacity: 24, memo: '後方有櫃子', is_active: false });
-    expect(alertSpy).toHaveBeenCalledWith('教室名稱已存在');
+    expect(q('[role=dialog] [role="alert"]').textContent).toContain('教室名稱已存在');
     expect(q('[role=dialog]')).not.toBeNull();
+    expect(q('#classroom-memo').value).toBe('後方有櫃子');
 
     fetchMock.mockRejectedValueOnce(new Error('連線中斷'));
     await submitForm();
-    expect(alertSpy).toHaveBeenLastCalledWith('儲存失敗：連線中斷');
+    expect(q('[role=dialog] [role="alert"]').textContent).toContain('連線中斷');
     expect(q('[role=dialog] button[type="submit"]').disabled).toBe(false);
+    expect(alertSpy).not.toHaveBeenCalled();
   });
 
   it('啟用／停用 sends only is_active and flips the row; a failure reports 更新失敗 and changes nothing', async () => {
     const w = await mountPage();
-    await w.findAll('tbody tr')[0].findAll('button')[1].trigger('click');
+    const toggle = w.findAll('tbody tr')[0].findAll('button')[1];
+    let completeToggle;
+    fetchMock.mockReturnValueOnce(new Promise(resolve => { completeToggle = resolve; }));
+    await toggle.trigger('click');
+    await tick();
+    expect(toggle.element.disabled).toBe(true);
+    await toggle.trigger('click');
+    expect(writes()).toHaveLength(1);
+    completeToggle(json({}));
     await tick();
     const [url, init] = writes()[0];
     expect([url, init.method, init.body]).toEqual(['/api/v1/rooms/101', 'PUT', JSON.stringify({ is_active: false })]);
     expect(w.findAll('tbody tr')[0].findAll('button')[1].attributes('aria-label')).toBe('啟用教室：201 教室');
-    expect(w.findAll('tbody tr')[0].find('[data-slot="badge"]').text()).toBe('停用');
+    const status = w.findAll('tbody tr')[0].find('[data-slot="status-badge"]');
+    expect([status.text(), status.attributes('data-tone')]).toEqual(['停用', 'neutral']);
 
     fetchMock.mockResolvedValueOnce(json({}, false));
     await w.findAll('tbody tr')[1].findAll('button')[1].trigger('click');
     await tick();
-    expect(alertSpy).toHaveBeenCalledWith('更新失敗');
-    expect(w.findAll('tbody tr')[1].find('[data-slot="badge"]').text()).toBe('停用');
+    expect(w.findAll('tbody tr')[1].get('[role="alert"]').text()).toContain('更新失敗');
+    expect(w.findAll('tbody tr')[1].get('[data-slot="status-badge"]').text()).toBe('停用');
+    expect(alertSpy).not.toHaveBeenCalled();
   });
 
   it('delete confirm: same question, 取消 deletes nothing, 刪除 sends one DELETE and reloads; a failure keeps it open', async () => {
@@ -305,8 +307,9 @@ describe('ClassroomManagement on the template', () => {
     await open();
     q('[data-testid="confirm-dialog-confirm"]').click();
     await tick();
-    expect(alertSpy).toHaveBeenCalledWith('刪除失敗');
+    expect(q('[role=alertdialog] [role="alert"]').textContent).toContain('刪除失敗');
     expect(q('[role=alertdialog]')).not.toBeNull();
+    expect(alertSpy).not.toHaveBeenCalled();
 
     const loadsBefore = fetchMock.mock.calls.filter(([, i]) => !i?.method).length;
     q('[data-testid="confirm-dialog-confirm"]').click();

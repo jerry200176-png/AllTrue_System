@@ -1,0 +1,15 @@
+updates:
+  - id: staff-2026-12-06-teacher-workbench-week-recovery-portrait
+    published_at: "2026-12-06"
+    audiences:
+      - teacher
+    importance: digest
+    title: 切換課表週次失敗可就地重試
+    summary: 點「重試」會重新載入目前選擇的週次。
+    items:
+      - category: fixed
+        text: 其他週的課表載入失敗時，今天的點名與評量待辦仍可查看。
+      - category: improved
+        text: 同一週重新整理失敗時，會保留該週上次成功載入的課表。
+    source_refs:
+      - "changelog:2026-12-06:teacher-workbench-week-recovery-portrait"

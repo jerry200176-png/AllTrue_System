@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-09-billing-less-text
+    published_at: "2026-12-09"
+    audiences:
+      - director
+    importance: digest
+    title: 帳務中心畫面變簡單一點
+    summary: 拿掉幾段長說明文字，按鈕、流程、金額都沒變。
+    items:
+      - category: improved
+        text: 帳務中心的說明文字變少了。
+    source_refs:
+      - "changelog:2026-12-09:billing-less-text"

@@ -5,21 +5,21 @@ import { fileURLToPath } from 'node:url';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const source = readFileSync(resolve(__dirname, '../../pages/AttendancePage.vue'), 'utf8');
-const nativeButtonTags = [...source.matchAll(/<button\b(?:[^>"']|"[^"]*"|'[^']*')*>/g)].map(([tag]) => tag);
+const actionButtonTags = [...source.matchAll(/<[Bb]utton\b(?:[^>"']|"[^"]*"|'[^']*')*>/g)].map(([tag]) => tag);
 
 describe('AttendancePage workspace accessibility', () => {
   it('connects director tabs to exactly one keyboard-focusable panel', () => {
-    expect(source).toContain('id="attendance-tab-student"');
-    expect(source).toContain('id="attendance-tab-teacher"');
-    expect(source).toContain('id="attendance-tab-student"\n        type="button"');
-    expect(source).toContain('id="attendance-tab-teacher"\n        type="button"');
-    expect(source).toContain('aria-controls="attendance-student-panel"');
-    expect(source).toContain('aria-controls="attendance-teacher-panel"');
-    expect(source).toContain('aria-labelledby="attendance-tab-teacher"');
-    expect(source).toContain(':aria-labelledby="isTeacher ? \'attendance-student-panel-title\' : \'attendance-tab-student\'"');
-    expect(source).toContain('id="attendance-student-panel"');
-    expect(source).toContain('id="attendance-teacher-panel"');
-    expect(source).toContain('role="tabpanel"');
+    expect(source).toMatch(/<Tabs\s+as="main"\s+:model-value="isTeacher \? 'student' : activeTab"/);
+    expect(source).toContain('@update:model-value="switchTab"');
+    expect(source).toContain('<TabsList v-if="!isTeacher" aria-label="出缺勤工作區"');
+    expect(source).toContain('<TabsTrigger value="student"');
+    expect(source).toContain('<TabsTrigger value="teacher"');
+    expect(source).toContain('value="teacher" tabindex="0"');
+    expect(source).toContain(`:is="isTeacher ? 'section' : TabsContent"`);
+    expect(source).toContain("role: 'region'");
+    expect(source).toContain("'aria-labelledby': 'attendance-student-panel-title'");
+    expect(source).toContain("{ value: 'student' }");
+    expect(source).toContain('id="attendance-student-panel-title"');
     expect(source).toContain('tabindex="0"');
   });
 
@@ -40,9 +40,9 @@ describe('AttendancePage workspace accessibility', () => {
     expect(source.match(/@change="selection\.toggle\(s\.class_session_id\)"/g)).toHaveLength(2);
   });
 
-  it('keeps every native action button explicit as a non-submit control', () => {
-    expect(nativeButtonTags.length).toBeGreaterThan(20);
-    expect(nativeButtonTags.filter((tag) => !/\btype\s*=\s*["']button["']/.test(tag))).toEqual([]);
+  it('keeps every native and shared action button explicit as a non-submit control', () => {
+    expect(actionButtonTags.length).toBeGreaterThan(20);
+    expect(actionButtonTags.filter((tag) => !/\btype\s*=\s*["']button["']/.test(tag))).toEqual([]);
   });
 
   it('provides a prominent next action to learning records upon completion', () => {

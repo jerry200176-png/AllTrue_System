@@ -154,6 +154,31 @@ class SwipeRfidHardeningTest extends TestCase
         $this->assertSame($signIn->id, $alert->Payload['sign_in_id']);
     }
 
+    /** Founder 2026-12-03: a used-up shared lesson plan takes no new lesson; the swipe still records the arrival. */
+    public function test_swipe_on_a_used_up_shared_plan_records_arrival_without_a_lesson(): void
+    {
+        $student = $this->student();
+        $package = \App\Models\CoursePackage::create([
+            'student_id' => $student->id, 'campus_id' => $this->campus->id, 'name' => '共用方案', 'billing_mode' => 'count',
+            'total_sessions' => 1, 'remaining_sessions' => 0, 'used_sessions' => 1, 'rate' => 500, 'rate_unit' => 'session',
+            'class_type' => 'one_on_one', 'paid' => true, 'stop' => false, 'enabled' => true,
+        ]);
+        $sc = $this->studentClass($student->id, ['PackageID' => $package->id]);
+        $this->studentClass($student->id, ['PackageID' => $package->id, 'SubjectID' => 2]);
+        \Illuminate\Support\Facades\DB::table('package_session_ledger')->insert(['package_id' => $package->id, 'student_class_id' => $sc->ID,
+            'class_session_id' => null, 'delta' => -1, 'reason' => 'earlier-lesson', 'created_at' => now(), 'updated_at' => now()]);
+        $session = $this->mkSession($sc->ID, now()->toDateString(), '09:50:00', '12:00:00');
+
+        $this->swipe($student->RFID)->assertCreated()->assertJsonPath('action', 'sign_in');
+
+        $signIn = StudentSignIn::where('StudentID', $student->id)->firstOrFail();
+        $this->assertSame('self_study', $signIn->Memo);
+        $this->assertNull($signIn->ClassSessionID);
+        $this->assertSame('scheduled', $session->fresh()->Status);
+        $this->assertSame(-1, (int) \Illuminate\Support\Facades\DB::table('package_session_ledger')->where('package_id', $package->id)->sum('delta'));
+        $this->assertSame(0, Notification::where('Type', 'deduction_failed')->count());
+    }
+
     public function test_successful_swipe_raises_no_alert(): void
     {
         $student = $this->student();

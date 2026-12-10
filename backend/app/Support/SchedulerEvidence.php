@@ -39,6 +39,11 @@ final class SchedulerEvidence
         'seat_held_by_finished_contract',
         'monthly_period_billed_twice', 'monthly_lessons_without_bill',
         'lesson_before_start_unbilled', 'lesson_uncovered_in_billed_month',
+        'backfilled_past_lesson_unmarked',
+        'monthly_package_lessons_without_bill',
+        'package_month_bill_line_vs_held_lessons',
+        'count_bill_above_charge_paid_in_full',
+        'schedule_row_without_course',
     ];
     public const BUG_CONDITION_STATES = [
         'FIXED-OK', 'BASELINE-PENDING', 'REGRESSED', 'WITHIN-BASELINE', 'OPEN-CLEARED', 'OPEN', 'INCOMPLETE',
@@ -47,6 +52,7 @@ final class SchedulerEvidence
     /** @var array<string,array{command:string,time:string}> */
     private const JOBS = [
         'teacher-signin-close-orphans' => ['command' => 'teacher-signin:close-orphans', 'time' => '00:05'],
+        'monthly-estimate-finalize' => ['command' => 'billing:finalize-monthly-estimates', 'time' => '01:30'],
         'reconcile-nightly' => ['command' => 'reconcile:nightly', 'time' => '02:00'],
         'student-signin-close-orphans' => ['command' => 'student-signin:close-orphans', 'time' => '02:30'],
         'rfid-prune-pending' => ['command' => 'rfid:prune-pending', 'time' => '03:00'],
@@ -58,6 +64,7 @@ final class SchedulerEvidence
         'learning-records-void-stale-leave' => ['command' => 'learning-records:void-stale-leave', 'time' => '03:55'],
         'bugs-verify-reproductions' => ['command' => 'bugs:verify-reproductions --json', 'time' => '04:00'],
         'ops-business-digest' => ['command' => 'ops:business-digest', 'time' => '04:10'],
+        'teaching-campus-audit' => ['command' => 'teaching-campus:audit --json --fail-on-findings', 'time' => '04:20'],
         'bindings-cleanup-orphans' => ['command' => 'bindings:cleanup-orphans', 'time' => '04:30'],
         'grade-promotion-scheduled-preview' => [
             'command' => 'grade-promotion:scheduled-preview',
@@ -349,6 +356,9 @@ final class SchedulerEvidence
         if (isset($parsed['actionable'])) {
             return (int) $parsed['actionable'];
         }
+        if (isset($parsed['total_findings'])) {
+            return (int) $parsed['total_findings'];
+        }
         if ($job === 'ops-business-digest' && isset($parsed['revenue_at_risk_sessions'])) {
             return (int) $parsed['revenue_at_risk_sessions'];
         }
@@ -446,7 +456,8 @@ final class SchedulerEvidence
                 || !is_string($condition->state ?? null)
                 || !in_array($condition->state, self::BUG_CONDITION_STATES, true)
                 || (property_exists($condition, 'unevaluated') && (!is_int($condition->unevaluated) || $condition->unevaluated < 0))
-                || (property_exists($condition, 'census_error') && !in_array($condition->census_error, [0, 1], true))) {
+                || (property_exists($condition, 'census_error') && !in_array($condition->census_error, [0, 1], true))
+                || (property_exists($condition, 'truncated') && !is_bool($condition->truncated))) {
                 return null;
             }
             $seen[$condition->key] = true;
@@ -532,6 +543,7 @@ final class SchedulerEvidence
             'learning-records-backfill-missing' => '/total created:\s*(\d+)/',
             'learning-records-void-stale-leave' => '/total voided:\s*(\d+)/',
             'bugs-reporter-timeout' => '/^done acted=(\d+) skipped=\d+\r?$/m',
+            'monthly-estimate-finalize' => '/^finalized=(\d+) voided=\d+ skipped=\d+/m',
         ];
         if (isset($countPatterns[$job]) && preg_match($countPatterns[$job], $output, $matches)) {
             return ['affected_rows' => (int) $matches[1]];
@@ -577,7 +589,8 @@ final class SchedulerEvidence
                     'state' => $condition['state'] ?? 'unknown',
                     // Census conditions only (absent for COUNT(*) ones): bills not evaluated, and 1 when the census itself failed.
                 ] + (is_int($condition['unevaluated'] ?? null) ? ['unevaluated' => $condition['unevaluated']] : [])
-                    + (is_int($condition['census_error'] ?? null) ? ['census_error' => $condition['census_error']] : []), $decoded['conditions']),
+                    + (is_int($condition['census_error'] ?? null) ? ['census_error' => $condition['census_error']] : [])
+                    + (is_bool($condition['truncated'] ?? null) ? ['truncated' => $condition['truncated']] : []), $decoded['conditions']),
             ];
         }
 
@@ -599,6 +612,21 @@ final class SchedulerEvidence
                 'scheduler_status' => $decoded['status'],
                 'season_year' => isset($decoded['season_year']) ? (int) $decoded['season_year'] : null,
                 'actionable' => $actionable,
+            ];
+        }
+
+        if ($job === 'teaching-campus-audit') {
+            $decoded = json_decode(trim($output), true);
+            if (!is_array($decoded) || !isset($decoded['total_findings']) || !is_numeric($decoded['total_findings'])) {
+                return null;
+            }
+            return [
+                'ok' => (bool) ($decoded['ok'] ?? ((int) $decoded['total_findings'] === 0)),
+                'total_findings' => (int) $decoded['total_findings'],
+                'unpartnered_courses' => (int) ($decoded['unpartnered_courses']['count'] ?? 0),
+                'room_campus_mismatch' => (int) ($decoded['room_campus_mismatch']['count'] ?? 0),
+                'teacher_unbound_at_teaching_campus' => (int) ($decoded['teacher_unbound_at_teaching_campus']['count'] ?? 0),
+                'double_payroll_sessions' => (int) ($decoded['double_payroll_sessions']['count'] ?? 0),
             ];
         }
 

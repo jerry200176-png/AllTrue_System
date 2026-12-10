@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-08-calendar-delete-result
+    published_at: "2026-12-08"
+    audiences:
+      - director
+    importance: digest
+    title: 刪除調課會顯示實際結果
+    summary: 刪除被拒絕時會顯示原因。已排入堂次的調課可用「取消本堂」。
+    items:
+      - category: fixed
+        text: 若只完成部分刪除，課表會更新並提示尚待確認的紀錄。
+    source_refs:
+      - "changelog:2026-12-08:calendar-delete-result"

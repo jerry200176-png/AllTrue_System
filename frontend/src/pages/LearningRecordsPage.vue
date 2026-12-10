@@ -1,284 +1,278 @@
 <template>
-  <div :class="['lr-page', 'at-page', { 'lr-page--teacher': isTeacher }]">
-    <!-- Page Header -->
-    <AtPageHeader
+  <Tabs :model-value="pageMode" :class="['lr-page', 'at-page', 'tw:block', { 'lr-page--teacher': isTeacher }]" @update:model-value="setPageMode">
+    <PageHeader
       :title="pageMode === 'parent_messages' ? (isTeacher ? '家長回覆' : '家長留言') : (isTeacher ? '評量待辦' : '學習評量表')"
-      :description="pageMode === 'parent_messages' ? (isTeacher ? '先看新留言與尚未回覆；範圍為我的所有分校' : '查看範圍：目前分校（可改）') : (isTeacher ? '先處理未填與需修改；完整評量需要時再展開' : '先處理待審與需修改的評量；已核准僅供查閱')"
-      icon="assignment"
+      :context="pageMode === 'parent_messages' ? (isTeacher ? '先看新留言與尚未回覆；範圍為我的所有分校' : '查看範圍：目前分校（可改）') : (isTeacher ? '先處理未填與需修改；完整評量需要時再展開' : '先處理待審與需修改的評量；已核准僅供查閱')"
       data-guide="learning-header"
     >
-      <template #actions>
-        <AtButton
-          v-if="pageMode !== 'parent_messages'"
-          variant="secondary"
-          shape="rect"
-          icon="refresh"
-          :loading="recordsPagination.loading"
+      <template v-if="pageMode !== 'parent_messages'" #actions>
+        <Button
+          type="button"
+          variant="outline"
+          :class="control.pageIcon"
+          aria-label="重新整理"
+          title="重新整理"
+          :disabled="recordsPagination.loading"
+          :aria-busy="recordsPagination.loading || undefined"
           @click="fetchRecords"
         >
-          重新整理
-        </AtButton>
-        <AtButton
-          v-if="isTeacher && pageMode !== 'parent_messages'"
-          variant="ghost"
-          shape="rect"
-          icon="drafts"
-          class="lr-draft-list-btn"
-          @click="openDraftPanel"
-        >
-          草稿<span v-if="draftList.length > 0" class="lr-draft-badge">{{ draftList.length }}</span>
-        </AtButton>
-        <AtButton v-if="pageMode !== 'parent_messages'" variant="ghost" shape="rect" icon="download" @click="openExportModal">匯出評量圖</AtButton>
-        <AtButton v-if="isTeacher && pageMode !== 'parent_messages'" variant="primary" shape="rect" icon="edit_note" @click="focusTeacherSchedule">從課表填寫</AtButton>
+          <RefreshCw aria-hidden="true" :class="{ 'tw:motion-safe:animate-spin': recordsPagination.loading }" />
+        </Button>
+        <Button v-if="isTeacher" type="button" variant="outline" :class="control.page" @click="openDraftPanel">
+          草稿<span v-if="draftList.length > 0" class="tw:tabular-nums">（{{ draftList.length }}）</span>
+        </Button>
+        <Button type="button" variant="outline" :class="control.page" @click="openExportModal">匯出評量圖</Button>
+        <Button v-if="isTeacher" type="button" :class="control.page" @click="focusTeacherSchedule">從課表填寫</Button>
       </template>
-    </AtPageHeader>
+    </PageHeader>
+    <p v-if="targetRecordUnavailable" role="alert" class="lr-field-hint">
+      無法開啟所選評量。請回教學工作台重新整理，再選一次。
+    </p>
 
-    <AtTabs
+    <TabsList
       v-if="isTeacher || isDirectorRole"
-      :model-value="pageMode"
-      class="lr-mode-tabs"
-      :label="isTeacher ? '評量待辦與家長回覆' : '學習評量與家長留言'"
-      :tabs="[
-        { value: 'records', label: isTeacher ? '評量待辦' : '學習評量' },
-        { value: 'parent_messages', label: isTeacher ? '家長回覆' : '家長留言' },
-      ]"
-      @update:model-value="setPageMode"
-    />
+      :aria-label="isTeacher ? '評量待辦與家長回覆' : '學習評量與家長留言'"
+      :class="[pageTabs.list, 'tw:mb-3 tw:h-auto tw:w-full tw:justify-start tw:overflow-visible tw:rounded-none tw:bg-transparent tw:p-0']"
+      @keydown.up.prevent="focusOtherLearningMode"
+      @keydown.down.prevent="focusOtherLearningMode"
+    >
+      <TabsTrigger as-child value="records" :class="learningModeTab(pageMode === 'records')">
+        <button id="lr-mode-records" type="button" aria-controls="lr-mode-panel">
+          {{ isTeacher ? '評量待辦' : '學習評量' }}
+        </button>
+      </TabsTrigger>
+      <TabsTrigger as-child value="parent_messages" :class="learningModeTab(pageMode === 'parent_messages')">
+        <button id="lr-mode-parent-messages" type="button" aria-controls="lr-mode-panel">
+          {{ isTeacher ? '家長回覆' : '家長留言' }}
+        </button>
+      </TabsTrigger>
+    </TabsList>
+
+    <div
+      id="lr-mode-panel"
+      :role="isTeacher || isDirectorRole ? 'tabpanel' : undefined"
+      :aria-labelledby="isTeacher || isDirectorRole ? (pageMode === 'records' ? 'lr-mode-records' : 'lr-mode-parent-messages') : undefined"
+    >
 
     <!-- Teacher quick-filter tabs -->
     <div v-if="isTeacher && pageMode === 'records'" class="lr-review-tabs" data-guide="learning-teacher-tabs">
-      <div class="lr-tabs-row at-tabs" role="tablist" aria-label="老師評量審核狀態">
-        <button
+      <div class="tw:flex tw:flex-wrap tw:gap-1.5" role="tablist" aria-label="老師評量審核狀態">
+        <FilterChip
           id="lr-teacher-tab-all"
-          type="button"
           role="tab"
           aria-controls="lr-review-panel"
           :aria-selected="teacherFilterTab === 'all'"
-          :class="['lr-tab', 'at-tab', { active: teacherFilterTab === 'all' }]"
-          @click="teacherFilterTab = 'all'"
-        >
-          全部 <span class="lr-tab-count">{{ (records || []).length }}</span>
-        </button>
-        <button
+          :active="teacherFilterTab === 'all'"
+          :toggle="false"
+          :count="(records || []).length"
+          @click="selectTeacherReviewTab('all')"
+        >全部</FilterChip>
+        <FilterChip
           id="lr-teacher-tab-pending"
-          type="button"
           role="tab"
           aria-controls="lr-review-panel"
           :aria-selected="teacherFilterTab === 'pending'"
-          :class="['lr-tab', 'at-tab', { active: teacherFilterTab === 'pending' }]"
-          @click="teacherFilterTab = 'pending'"
-        >
-          待審核 <span v-if="kpiPendingOnlyCount > 0" class="lr-tab-count">{{ kpiPendingOnlyCount }}</span>
-        </button>
-        <button
+          :active="teacherFilterTab === 'pending'"
+          :toggle="false"
+          :count="kpiPendingOnlyCount || null"
+          @click="selectTeacherReviewTab('pending')"
+        >待審核</FilterChip>
+        <FilterChip
           id="lr-teacher-tab-changes_requested"
-          type="button"
           role="tab"
           aria-controls="lr-review-panel"
           :aria-selected="teacherFilterTab === 'changes_requested'"
-          :class="['lr-tab', 'at-tab', { active: teacherFilterTab === 'changes_requested' }]"
-          @click="teacherFilterTab = 'changes_requested'"
-        >
-          需修改 <span v-if="changesRequestedCount > 0" class="lr-tab-count warn">{{ changesRequestedCount }}</span>
-        </button>
-        <button
+          :active="teacherFilterTab === 'changes_requested'"
+          :toggle="false"
+          :count="changesRequestedCount || null"
+          @click="selectTeacherReviewTab('changes_requested')"
+        >需修改</FilterChip>
+        <FilterChip
           id="lr-teacher-tab-approved"
-          type="button"
           role="tab"
           aria-controls="lr-review-panel"
           :aria-selected="teacherFilterTab === 'approved'"
-          :class="['lr-tab', 'at-tab', { active: teacherFilterTab === 'approved' }]"
-          @click="teacherFilterTab = 'approved'"
-        >
-          已核准 <span class="lr-tab-count ok">{{ approvedCount }}</span>
-        </button>
+          :active="teacherFilterTab === 'approved'"
+          :toggle="false"
+          :count="approvedCount"
+          @click="selectTeacherReviewTab('approved')"
+        >已核准</FilterChip>
       </div>
     </div>
 
     <!-- Director review queue tabs -->
     <div v-if="isDirectorRole && pageMode === 'records'" class="lr-review-tabs" data-guide="learning-director-review-tabs">
-      <div class="lr-tabs-row at-tabs" role="tablist" aria-label="主任評量審核佇列">
-        <button
+      <div class="tw:flex tw:flex-wrap tw:gap-1.5" role="tablist" aria-label="主任評量審核佇列">
+        <FilterChip
           id="lr-review-tab-pending"
-          type="button"
           role="tab"
           aria-controls="lr-review-panel"
           :aria-selected="reviewTab === 'pending'"
-          :class="['lr-tab', 'at-tab', { active: reviewTab === 'pending' }]"
+          :active="reviewTab === 'pending'"
+          :toggle="false"
+          :count="serverPendingBadge || null"
           @click="reviewTab = 'pending'; exitSelectionMode()"
-        >
-          待主任核准 <span v-if="serverPendingBadge > 0" class="lr-tab-count warn">{{ serverPendingBadge }}</span>
-        </button>
-        <button
+        >待主任核准</FilterChip>
+        <FilterChip
           id="lr-review-tab-changes_requested"
-          type="button"
           role="tab"
           aria-controls="lr-review-panel"
           :aria-selected="reviewTab === 'changes_requested'"
-          :class="['lr-tab', 'at-tab', { active: reviewTab === 'changes_requested' }]"
+          :active="reviewTab === 'changes_requested'"
+          :toggle="false"
+          :count="serverChangesBadge || null"
           @click="reviewTab = 'changes_requested'; exitSelectionMode()"
-        >
-          老師需修改 <span v-if="serverChangesBadge > 0" class="lr-tab-count warn">{{ serverChangesBadge }}</span>
-        </button>
-        <button
+        >老師需修改</FilterChip>
+        <FilterChip
           id="lr-review-tab-approved"
-          type="button"
           role="tab"
           aria-controls="lr-review-panel"
           :aria-selected="reviewTab === 'approved'"
-          :class="['lr-tab', 'at-tab', { active: reviewTab === 'approved' }]"
+          :active="reviewTab === 'approved'"
+          :toggle="false"
+          :count="serverApprovedBadge"
           @click="reviewTab = 'approved'; exitSelectionMode()"
-        >
-          已核准 <span class="lr-tab-count ok">{{ serverApprovedBadge }}</span>
-        </button>
-        <button
+        >已核准</FilterChip>
+        <FilterChip
           id="lr-review-tab-rejected"
-          type="button"
           role="tab"
           aria-controls="lr-review-panel"
           :aria-selected="reviewTab === 'rejected'"
-          :class="['lr-tab', 'at-tab', { active: reviewTab === 'rejected' }]"
+          :active="reviewTab === 'rejected'"
+          :toggle="false"
           @click="reviewTab = 'rejected'; exitSelectionMode()"
-        >
-          已退回
-        </button>
-        <button
+        >已退回</FilterChip>
+        <FilterChip
           id="lr-review-tab-all"
-          type="button"
           role="tab"
           aria-controls="lr-review-panel"
           :aria-selected="reviewTab === 'all'"
-          :class="['lr-tab', 'at-tab', { active: reviewTab === 'all' }]"
+          :active="reviewTab === 'all'"
+          :toggle="false"
           @click="reviewTab = 'all'; exitSelectionMode()"
-        >
-          全部
-        </button>
+        >全部</FilterChip>
       </div>
 
       <div class="lr-toolbar-row">
         <div
           v-if="reviewTab === 'pending' || reviewTab === 'changes_requested' || reviewTab === 'approved' || reviewTab === 'all'"
-          class="lr-fill-segment"
+          class="lr-fill-segment tw:flex tw:flex-wrap tw:gap-1"
           role="group"
           aria-label="填寫狀態"
           title="未填：待審／需修改且正文未填；已填：只顯示評量正文已填寫的紀錄"
         >
-          <button
+          <FilterChip
             v-for="opt in fillLensOptions"
             :key="opt.value"
-            type="button"
-            :class="['lr-fill-segment__btn', { active: fillLens === opt.value }]"
-            :aria-pressed="fillLens === opt.value ? 'true' : 'false'"
+            :active="fillLens === opt.value"
             @click="fillLens = opt.value"
-          >{{ opt.label }}</button>
+          >{{ opt.label }}</FilterChip>
         </div>
 
         <!-- Selection mode toggle: checkboxes/batch bar only appear once this is on
              (Gmail/Files-app pattern) instead of cluttering every row by default. -->
-        <button
+        <Button
           v-if="reviewTab === 'pending' || reviewTab === 'changes_requested'"
           type="button"
-          class="ghost xs lr-select-mode-btn"
-          :class="{ active: selectionMode }"
+          variant="outline"
+          class="tw:min-h-11 tw:text-tpl-caption"
+          :aria-pressed="selectionMode"
           @click="toggleSelectionMode"
-        >{{ selectionMode ? '取消選取' : '批次操作' }}</button>
+        >{{ selectionMode ? '取消選取' : '批次操作' }}</Button>
       </div>
 
-      <div v-if="isDirectorRole" class="lr-status-explainer" role="note">
-        <strong>{{ directorReviewHint }}</strong>
+      <div v-if="isDirectorRole" class="tw:mt-2 tw:flex tw:flex-wrap tw:gap-x-4 tw:gap-y-1 tw:text-tpl-caption tw:text-tpl-secondary" role="note">
+        <strong class="tw:text-foreground">{{ directorReviewHint }}</strong>
         <span>評量內容：未填／已填</span>
         <span>審核：待主任核准／老師需修改／已核准／已退回</span>
       </div>
 
-      <!-- Selection toolbar: select-all + batch actions, only visible in selection mode.
-           Two deliberate rows (meta / actions) instead of a single flex-wrap row, so it
-           never breaks into an uneven 3-then-2 wrap on narrow viewports. -->
-      <div v-if="selectionMode" class="lr-batch-bar">
-        <div class="lr-batch-bar__meta">
-          <AtSelectAll :selection="selection" label="全選本頁" />
-        </div>
-        <div class="lr-batch-bar__actions">
-          <button type="button" class="primary xs" :disabled="batchOperating || selection.count === 0" @click="batchApproveSelected">批次核准</button>
-          <button type="button" class="ghost xs" :disabled="batchOperating || selection.count === 0" @click="batchRequestChangesSelected">批次需修改</button>
-          <button type="button" class="danger xs" :disabled="batchOperating || selection.count === 0" @click="batchRejectSelected">批次退回</button>
-        </div>
-      </div>
+      <SelectionBar
+        v-if="selectionMode"
+        label="評量批次操作"
+        class="tw:mt-3 tw:grid tw:grid-cols-1 tw:rounded-xl tw:border tw:border-border tw:md:flex"
+      >
+        <span class="tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-x-3">
+          <label class="tw:inline-flex tw:min-h-11 tw:cursor-pointer tw:items-center tw:gap-2 tw:text-tpl-caption tw:has-[:disabled]:cursor-not-allowed">
+            <Checkbox
+              :model-value="selectAllState"
+              :disabled="selection.empty"
+              class="tw:relative tw:size-5 tw:after:absolute tw:after:-inset-3 tw:after:content-['']"
+              aria-label="全選本頁"
+              @update:model-value="(value) => selection.toggleAll(value === true)"
+            />
+            全選本頁
+          </label>
+          <span class="tw:text-tpl-caption tw:font-normal tw:text-tpl-secondary tw:tabular-nums" role="status">
+            {{ selection.count ? `已選 ${selection.count} 筆` : '未選取' }}
+          </span>
+        </span>
+        <template #actions>
+          <Button type="button" :class="[control.row, 'tw:max-md:flex-1']" :disabled="batchOperating || selection.count === 0" @click="batchApproveSelected">批次核准</Button>
+          <Button type="button" variant="outline" :class="[control.row, 'tw:max-md:flex-1']" :disabled="batchOperating || selection.count === 0" @click="openRequestChanges">批次需修改</Button>
+        </template>
+      </SelectionBar>
     </div>
 
-    <div v-if="isTeacher || isDirectorRole" class="lr-filters-bar card">
+    <div v-if="isTeacher || isDirectorRole" class="lr-filters-bar" data-guide="learning-quick-filters">
       <div class="lr-filters-quick">
-        <template v-if="pageMode === 'parent_messages'">
-          <button
-            type="button"
-            :class="['lr-feedback-filter-chip', { active: feedbackFilter === 'awaiting_reply' }]"
-            :aria-pressed="feedbackFilter === 'awaiting_reply' ? 'true' : 'false'"
-            @click="feedbackFilter = 'awaiting_reply'"
-          >尚未回覆</button>
-          <button
-            type="button"
-            :class="['lr-feedback-filter-chip', { active: feedbackFilter === 'unread' }]"
-            :aria-pressed="feedbackFilter === 'unread' ? 'true' : 'false'"
-            @click="feedbackFilter = 'unread'"
-          >新留言 <span v-if="unreadParentFeedbackCount > 0" class="lr-tab-count warn">{{ unreadParentFeedbackCount }}</span></button>
-          <button
-            type="button"
-            :class="['lr-feedback-filter-chip', { active: feedbackFilter === 'has' }]"
-            :aria-pressed="feedbackFilter === 'has' ? 'true' : 'false'"
-            @click="feedbackFilter = 'has'"
-          >全部留言</button>
-          <span class="lr-feedback-filter-label">{{ isTeacher ? '查看範圍：我的所有分校' : '查看範圍：目前分校' }}</span>
-        </template>
-        <template v-else>
-          <button
-            v-if="(isTeacher ? weekTotalMissingCount : kpiUnfilledCount) > 0"
-            type="button"
-            :class="['lr-feedback-filter-chip', 'lr-unfilled-shortcut', { active: isTeacher ? teacherPriorityFilter === 'unfilled' : onlyUnfilled }]"
-            :aria-pressed="(isTeacher ? teacherPriorityFilter === 'unfilled' : onlyUnfilled) ? 'true' : 'false'"
+        <FilterChip
+          v-if="targetStudentClassIds.length"
+          class="lr-target-scope-chip tw:h-auto tw:max-w-full tw:whitespace-normal"
+          active
+          :toggle="false"
+          data-testid="lr-target-student-scope"
+          :aria-label="`取消只看${targetStudentLabel || '這位學生'}的課程`"
+          @click="clearTargetStudentClasses()"
+        >只看{{ targetStudentLabel || '這位學生' }}的課程 · 取消</FilterChip>
+        <div v-if="pageMode === 'parent_messages'" class="lr-filter-group" role="group" aria-label="家長留言篩選">
+          <FilterChip :active="feedbackFilter === 'awaiting_reply'" @click="feedbackFilter = 'awaiting_reply'">尚未回覆</FilterChip>
+          <FilterChip :active="feedbackFilter === 'unread'" :count="unreadParentFeedbackCount || null" @click="feedbackFilter = 'unread'">新留言</FilterChip>
+          <FilterChip :active="feedbackFilter === 'has'" @click="feedbackFilter = 'has'">全部留言</FilterChip>
+        </div>
+        <div v-else class="lr-filter-group" role="group" aria-label="評量快捷篩選">
+          <FilterChip
+            v-if="unfilledShortcutCount > 0"
+            :active="isTeacher ? teacherPriorityFilter === 'unfilled' : onlyUnfilled"
+            :count="unfilledShortcutCount"
             @click="toggleUnfilledShortcut()"
-          >
-            未填 <span class="lr-tab-count warn">{{ isTeacher ? weekTotalMissingCount : kpiUnfilledCount }}</span>
-          </button>
-          <button
+          >未填</FilterChip>
+          <FilterChip
             v-if="unreadParentFeedbackCount > 0"
-            type="button"
-            :class="['lr-feedback-filter-chip', 'lr-unread-shortcut', { active: feedbackFilter === 'unread' }]"
-            :aria-pressed="feedbackFilter === 'unread' ? 'true' : 'false'"
+            :active="feedbackFilter === 'unread'"
+            :count="unreadParentFeedbackCount"
             @click="feedbackFilter = feedbackFilter === 'unread' ? 'all' : 'unread'; showMoreFilters = true"
-          >
-            新留言 <span class="lr-tab-count warn">{{ unreadParentFeedbackCount }}</span>
-          </button>
-          <button
-            v-if="pageMode === 'parent_messages'"
+          >新留言</FilterChip>
+          <Button
             type="button"
-            class="lr-more-filters-toggle"
-            :class="{ active: showMoreFilters || activeSecondaryFilterCount > 0 }"
-            :aria-expanded="showMoreFilters ? 'true' : 'false'"
+            variant="outline"
+            :class="control.row"
+            :aria-expanded="showMoreFilters"
+            aria-controls="lr-secondary-filters"
             @click="showMoreFilters = !showMoreFilters"
           >
-            篩選<span v-if="activeSecondaryFilterCount > 0" class="lr-tab-count">{{ activeSecondaryFilterCount }}</span>
-            <svg class="lr-more-filters-chev" :class="{ open: showMoreFilters }" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>
-          </button>
-        </template>
+            {{ isTeacher ? '優先與留言' : '留言篩選' }}
+            <span v-if="activeSecondaryFilterCount" class="tw:tabular-nums">{{ activeSecondaryFilterCount }} 項</span>
+            <ChevronDown v-if="!showMoreFilters" aria-hidden="true" />
+            <ChevronUp v-else aria-hidden="true" />
+          </Button>
+        </div>
       </div>
 
-      <div v-show="pageMode === 'records' && showMoreFilters" class="lr-filters-panel">
-        <div v-if="isTeacher" class="lr-filter-group">
-          <span class="lr-feedback-filter-label">優先</span>
-          <button type="button" :class="['lr-feedback-filter-chip', { active: teacherPriorityFilter === 'all' }]" :aria-pressed="teacherPriorityFilter === 'all' ? 'true' : 'false'" @click="teacherPriorityFilter = 'all'">全部</button>
-          <button type="button" :class="['lr-feedback-filter-chip', { active: teacherPriorityFilter === 'unfilled' }]" :aria-pressed="teacherPriorityFilter === 'unfilled' ? 'true' : 'false'" @click="teacherPriorityFilter = 'unfilled'">未填優先</button>
-          <button type="button" :class="['lr-feedback-filter-chip', { active: teacherPriorityFilter === 'changes_requested' }]" :aria-pressed="teacherPriorityFilter === 'changes_requested' ? 'true' : 'false'" @click="teacherPriorityFilter = 'changes_requested'">需修改</button>
-          <button type="button" :class="['lr-feedback-filter-chip', { active: teacherPriorityFilter === 'overdue' }]" :aria-pressed="teacherPriorityFilter === 'overdue' ? 'true' : 'false'" @click="teacherPriorityFilter = 'overdue'">逾期</button>
+      <div v-show="pageMode === 'records' && showMoreFilters" id="lr-secondary-filters" class="lr-filters-panel">
+        <div v-if="isTeacher" class="lr-filter-group" role="group" aria-labelledby="lr-priority-filter-label">
+          <span id="lr-priority-filter-label" class="lr-feedback-filter-label">優先</span>
+          <FilterChip :active="teacherPriorityFilter === 'all'" @click="selectTeacherPriority('all')">全部</FilterChip>
+          <FilterChip :active="teacherPriorityFilter === 'unfilled'" @click="selectTeacherPriority('unfilled')">未填優先</FilterChip>
+          <FilterChip :active="teacherPriorityFilter === 'changes_requested'" @click="selectTeacherPriority('changes_requested')">需修改</FilterChip>
+          <FilterChip :active="teacherPriorityFilter === 'overdue'" @click="selectTeacherPriority('overdue')">逾期</FilterChip>
         </div>
-        <div class="lr-filter-group">
-          <span class="lr-feedback-filter-label">家長留言</span>
-          <button type="button" :class="['lr-feedback-filter-chip', { active: feedbackFilter === 'all' }]" :aria-pressed="feedbackFilter === 'all' ? 'true' : 'false'" @click="feedbackFilter = 'all'">全部</button>
-          <button type="button" :class="['lr-feedback-filter-chip', { active: feedbackFilter === 'has' }]" :aria-pressed="feedbackFilter === 'has' ? 'true' : 'false'" @click="feedbackFilter = 'has'">
-            有留言 <span v-if="parentFeedbackCount > 0" class="lr-tab-count">{{ parentFeedbackCount }}</span>
-          </button>
-          <button type="button" :class="['lr-feedback-filter-chip', { active: feedbackFilter === 'unread' }]" :aria-pressed="feedbackFilter === 'unread' ? 'true' : 'false'" @click="feedbackFilter = 'unread'">
-            新留言 <span v-if="unreadParentFeedbackCount > 0" class="lr-tab-count warn">{{ unreadParentFeedbackCount }}</span>
-          </button>
-          <button type="button" :class="['lr-feedback-filter-chip', { active: feedbackFilter === 'awaiting_reply' }]" :aria-pressed="feedbackFilter === 'awaiting_reply' ? 'true' : 'false'" @click="feedbackFilter = 'awaiting_reply'">尚未回覆</button>
+        <div class="lr-filter-group" role="group" aria-labelledby="lr-feedback-filter-label">
+          <span id="lr-feedback-filter-label" class="lr-feedback-filter-label">家長留言</span>
+          <FilterChip :active="feedbackFilter === 'all'" @click="feedbackFilter = 'all'">全部</FilterChip>
+          <FilterChip :active="feedbackFilter === 'has'" :count="parentFeedbackCount || null" @click="feedbackFilter = 'has'">有留言</FilterChip>
+          <FilterChip :active="feedbackFilter === 'unread'" :count="unreadParentFeedbackCount || null" @click="feedbackFilter = 'unread'">新留言</FilterChip>
+          <FilterChip :active="feedbackFilter === 'awaiting_reply'" @click="feedbackFilter = 'awaiting_reply'">尚未回覆</FilterChip>
         </div>
       </div>
     </div>
@@ -291,109 +285,57 @@
       <button type="button" class="primary" @click="switchToTeacherLogin">切換到老師登入</button>
     </div>
 
-    <!-- ===== TEACHER: Week Schedule Widget ===== -->
-    <div v-if="isTeacher && pageMode === 'records'" class="teacher-schedule card" data-guide="learning-teacher-schedule">
-      <div class="ts-header">
-        <h3>課表</h3>
-        <div class="ts-tabs ts-tabs--ios" role="group" aria-label="課表檢視">
-          <button
-            type="button"
-            :class="{ active: scheduleView === 'today' }"
-            :aria-pressed="scheduleView === 'today' ? 'true' : 'false'"
-            @click="scheduleView = 'today'"
-          >今日</button>
-          <button
-            type="button"
-            :class="{ active: scheduleView === 'week' }"
-            :aria-pressed="scheduleView === 'week' ? 'true' : 'false'"
-            @click="scheduleView = 'week'"
-          >本週</button>
+    <SectionCard
+      v-if="isTeacher && pageMode === 'records'"
+      title="課表"
+      tabindex="-1"
+      data-guide="learning-teacher-schedule"
+      class="tw:scroll-mt-4 tw:my-3"
+    >
+      <template #actions>
+        <div role="group" aria-label="課表檢視" class="tw:flex tw:flex-wrap tw:gap-1">
+          <FilterChip :active="scheduleView === 'today'" @click="scheduleView = 'today'">今日</FilterChip>
+          <FilterChip :active="scheduleView === 'week'" @click="scheduleView = 'week'">本週</FilterChip>
         </div>
-        <div class="ts-nav" v-if="scheduleView === 'week'">
-          <button type="button" class="icon-btn" aria-label="上一週" @click="weekOffset--">‹</button>
-          <span class="ts-week-label">{{ weekLabel }}</span>
-          <button type="button" class="icon-btn" aria-label="下一週" @click="weekOffset++">›</button>
-        </div>
-      </div>
+      </template>
 
-      <!-- Today view -->
-      <div v-if="scheduleView === 'today'" class="ts-today">
-        <div v-if="todayEvents.length === 0" class="ts-empty enterprise-empty">今日無排課</div>
-        <div
-          v-for="ev in todayEvents"
-          :key="ev.key"
-          class="ts-event"
-          :class="{ 'ts-event-leave': ev.isLeave, 'ts-event-cancelled': ev.isCancelled }"
-        >
-          <div class="ts-time">{{ ev.timeRange }}</div>
-          <div class="ts-info">
-            <div class="ts-student">{{ ev.studentName }}</div>
-            <div class="ts-subject-row">
-              <span class="ts-subject">{{ ev.subjectName }}</span>
-              <span :class="['ts-status-chip', `status-${ev.formStatus}`]">{{ ev.formStatusLabel }}</span>
-            </div>
-          </div>
-          <button
-            type="button"
-            class="ts-fill-btn"
-            :disabled="(!ev.recordId && ev.fillLocked) || ev.isLeave || ev.isCancelled"
-            :title="(ev.isLeave || ev.isCancelled) ? ev.fillLockReason : (!ev.recordId && ev.fillLocked ? ev.fillLockReason : '')"
-            @click="openFromScheduleMaybe(ev)"
-          >{{ scheduleActionLabel(ev) }}</button>
+      <div v-if="teacherScheduleError" class="tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-2 tw:px-4 tw:py-3">
+        <p class="tw:text-tpl-caption tw:text-tpl-secondary" role="alert">課表載入失敗，請再試一次。</p>
+        <Button type="button" variant="outline" class="tw:min-h-11" @click="focusTeacherSchedule(); fetchTeacherClasses()">重新載入</Button>
+      </div>
+      <p v-if="teacherScheduleLoading" class="tw:px-4 tw:py-6 tw:text-center tw:text-tpl-caption tw:text-tpl-secondary" role="status">正在載入課表…</p>
+      <template v-else-if="teacherSchedule?.owner === ownerEpoch && scheduleView === 'today'">
+        <p v-if="todayEvents.length === 0" class="ts-today tw:px-4 tw:py-6 tw:text-center tw:text-tpl-caption tw:text-tpl-secondary" role="status">今日無排課</p>
+        <ul v-else role="list" aria-label="今日課程" class="tw:m-0 tw:list-none tw:p-0">
+          <LearningScheduleLesson v-for="lesson in todayEvents" :key="lesson.key" :lesson="lesson" :action-label="scheduleActionLabel(lesson)" :open-error="scheduleOpenErrorKey === lesson.key" @open="openScheduleLesson(lesson, $event)" />
+        </ul>
+      </template>
+      <template v-else-if="teacherSchedule?.owner === ownerEpoch">
+        <div class="tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-2 tw:border-y tw:border-border tw:px-4 tw:py-2">
+          <Button type="button" variant="outline" class="tw:size-11 tw:p-0" aria-label="上一週" @click="weekOffset--"><ChevronLeft aria-hidden="true" /></Button>
+          <p class="ts-week-label tw:text-tpl-body tw:font-semibold tw:tabular-nums" aria-live="polite">{{ weekLabel }}</p>
+          <Button type="button" variant="outline" class="tw:size-11 tw:p-0" aria-label="下一週" @click="weekOffset++"><ChevronRight aria-hidden="true" /></Button>
         </div>
-      </div>
-
-      <!-- Week view: summary when no items need filling -->
-      <div
-        v-if="scheduleView === 'week' && weekHasEvents && weekTotalMissingCount === 0"
-        class="ts-week-allclear"
-      >本週無待填評量</div>
-
-      <!-- Week view -->
-      <div v-if="scheduleView === 'week'" class="ts-week-scroll">
-      <div class="ts-week">
-        <div
-          v-for="day in weekDays"
-          :key="day.date"
-          :class="['ts-day', { today: day.isToday, 'has-events': day.events.length > 0 }]"
-        >
-          <div class="ts-day-header">
-            <span class="ts-day-name">{{ day.label }}<span v-if="day.missingCount > 0" class="ts-missing-pill">{{ day.missingCount }} 未填</span></span>
-            <span class="ts-day-date">{{ day.shortDate }}</span>
-          </div>
-          <div v-if="day.events.length === 0" class="ts-day-empty">—</div>
-          <div
-            v-for="ev in day.events"
-            :key="ev.key"
-            role="button"
-            tabindex="0"
-            :aria-disabled="(ev.isLeave || ev.isCancelled) ? 'true' : 'false'"
-            :aria-label="`${ev.timeRange} ${ev.studentName} ${ev.subjectName}，${scheduleActionLabel(ev)}`"
-            class="ts-event ts-event-sm"
-            :class="{
-              locked: !ev.recordId && ev.fillLocked && !ev.isLeave && !ev.isCancelled,
-              substituted: ev.isSubstituted,
-              'ts-event-leave': ev.isLeave,
-              'ts-event-cancelled': ev.isCancelled,
-            }"
-            @click="openFromScheduleMaybe(ev)"
-            @keydown.enter.prevent="openFromScheduleMaybe(ev)"
-            @keydown.space.prevent="openFromScheduleMaybe(ev)"
-          >
-            <div class="ts-time">{{ ev.timeRange }}</div>
-            <div class="ts-info">
-              <div class="ts-student">{{ ev.studentName }}</div>
-              <div class="ts-subject-row">
-                <span class="ts-subject">{{ ev.subjectName }}</span>
-                <span :class="['ts-status-chip', `status-${ev.formStatus}`]">{{ ev.formStatusLabel }}</span>
-              </div>
-            </div>
-            <span class="ts-fill-hint">{{ scheduleActionLabel(ev) }}</span>
-          </div>
+        <p v-if="weekHasEvents && weekTotalMissingCount === 0" class="tw:px-4 tw:py-2 tw:text-tpl-caption tw:text-tpl-secondary" role="status">本週無待填評量</p>
+        <div class="tw:grid tw:grid-cols-1 tw:md:grid-cols-2 tw:xl:grid-cols-7 tw:xl:divide-x tw:divide-border">
+          <section v-for="day in weekDays" :key="day.date" class="tw:min-w-0 tw:border-b tw:border-border" :aria-labelledby="`learning-schedule-${day.date}`">
+            <h4 :id="`learning-schedule-${day.date}`" class="tw:flex tw:flex-wrap tw:items-baseline tw:gap-x-2 tw:px-4 tw:pt-3 tw:pb-2 tw:text-tpl-body tw:font-semibold" :aria-current="day.isToday ? 'date' : undefined">
+              {{ day.label }}
+              <span class="tw:tabular-nums">{{ day.shortDate }}</span>
+              <span v-if="day.isToday" class="tw:text-tpl-caption tw:text-tpl-secondary">今日</span>
+              <span v-if="day.missingCount" class="tw:text-tpl-caption tw:text-tpl-secondary">{{ day.missingCount }} 未填</span>
+            </h4>
+            <p v-if="day.events.length === 0" class="tw:px-4 tw:pb-3 tw:text-tpl-caption tw:text-tpl-secondary">無排課</p>
+            <ul v-else role="list" class="tw:m-0 tw:list-none tw:p-0">
+              <LearningScheduleLesson
+                v-for="lesson in day.events" :key="lesson.key" :lesson="lesson" :action-label="scheduleActionLabel(lesson)"
+                :open-error="scheduleOpenErrorKey === lesson.key" compact @open="openScheduleLesson(lesson, $event)"
+              />
+            </ul>
+          </section>
         </div>
-      </div>
-      </div>
-    </div>
+      </template>
+    </SectionCard>
 
     <!-- ===== 一鍵補登 Modal ===== -->
     <div v-if="showBulkModal" class="modal-overlay lr-modal-overlay">
@@ -449,124 +391,79 @@
       </div>
     </div>
 
-    <!-- Filters: collapsed by default (expands automatically if a filter is already active) -->
-    <div class="card lr-filters" data-guide="learning-filters">
-      <div class="lr-filters-header">
-        <button
-          type="button"
-          class="lr-filters-header-toggle"
-          :aria-expanded="showAdvancedFilters ? 'true' : 'false'"
-          @click="showAdvancedFilters = !showAdvancedFilters"
-        >
-          <div class="lr-filters-title">
-            <svg class="lr-filters-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"></polygon>
-            </svg>
-            <span>篩選條件</span>
-            <span v-if="activeFilterCount > 0" class="lr-filters-badge" :title="`共 ${activeFilterCount} 個篩選條件已啟用`">{{ activeFilterCount }}</span>
-          </div>
-        </button>
-        <div class="lr-filters-header-right">
-          <button
-            v-if="hasActiveFilters"
-            type="button"
-            class="lr-filters-clear-link"
-            @click.stop="clearAllFilters"
-          >清除全部</button>
-          <button
-            type="button"
-            class="lr-filters-chevron-toggle"
-            :aria-expanded="showAdvancedFilters ? 'true' : 'false'"
-            aria-label="展開或收合篩選條件"
-            @click="showAdvancedFilters = !showAdvancedFilters"
-          >
-            <svg class="lr-more-filters-chev" :class="{ open: showAdvancedFilters }" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>
-          </button>
-        </div>
-      </div>
+    <SectionCard data-guide="learning-filters" class="tw:my-3">
+      <CollapsibleGroup
+        :expanded="showAdvancedFilters"
+        controls="lr-advanced-filters"
+        toggle-id="lr-advanced-filters-toggle"
+        toggle-class="tw:min-h-14"
+        @toggle="showAdvancedFilters = !showAdvancedFilters"
+      >
+        <template #title>
+          篩選條件
+          <span v-if="activeFilterCount > 0" class="tw:text-tpl-caption tw:text-tpl-secondary tw:tabular-nums">（{{ activeFilterCount }}）</span>
+        </template>
+        <template v-if="hasActiveFilters" #actions>
+          <Button type="button" variant="ghost" :class="control.row" @click="clearAdvancedFilters">清除全部</Button>
+        </template>
 
-      <div v-show="showAdvancedFilters" class="lr-filters-grid">
-        <div class="form-group lr-field">
-          <label>搜尋學生</label>
-          <input
-            v-model="filters.student_name"
-            type="search"
-            class="lr-input"
-            autocomplete="off"
-            placeholder="搜尋學生姓名…"
-            @keyup.enter="fetchRecords"
-          >
+        <div v-show="showAdvancedFilters" id="lr-advanced-filters">
+          <form class="tw:grid tw:gap-4 tw:border-t tw:px-4 tw:py-4" novalidate @submit.prevent="!loadingAll && !dateRangeError && fetchRecords()">
+            <div class="tw:grid tw:gap-3 tw:md:grid-cols-3">
+              <div class="tw:grid tw:min-w-0 tw:gap-1">
+                <label for="lr-student-name-filter" class="tw:text-tpl-caption tw:text-tpl-secondary">搜尋學生</label>
+                <Input id="lr-student-name-filter" v-model="filters.student_name" type="search" autocomplete="off" placeholder="搜尋學生姓名…" :class="filterField" />
+              </div>
+              <div v-if="!isTeacher" class="tw:grid tw:min-w-0 tw:gap-1">
+                <label for="lr-teacher-name-filter" class="tw:text-tpl-caption tw:text-tpl-secondary">搜尋老師</label>
+                <Input id="lr-teacher-name-filter" v-model="filters.teacher_name" type="search" list="lr-teacher-name-options" autocomplete="off" placeholder="輸入老師姓名..." :class="filterField" />
+                <datalist id="lr-teacher-name-options">
+                  <option v-for="name in teacherFilterNames" :key="name" :value="name" />
+                </datalist>
+              </div>
+              <div class="tw:grid tw:min-w-0 tw:gap-1">
+                <label for="lr-subject-filter" class="tw:text-tpl-caption tw:text-tpl-secondary">科目</label>
+                <select
+                  id="lr-subject-filter"
+                  v-model="filters.subject"
+                  :class="filterField"
+                  class="tw:w-full tw:rounded-md tw:border tw:border-input tw:bg-background tw:px-3 tw:py-0 tw:leading-normal tw:text-foreground tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50"
+                  :disabled="availableSubjects.length === 0"
+                  :title="availableSubjects.length === 0 ? '目前無科目資料' : '篩選範圍：目前已載入的記錄'"
+                >
+                  <option value="">全部科目</option>
+                  <option v-for="subject in availableSubjects" :key="subject" :value="subject">{{ subject }}</option>
+                </select>
+              </div>
+            </div>
+            <fieldset class="tw:m-0 tw:min-w-0 tw:border-0 tw:p-0">
+              <legend class="tw:mb-2 tw:p-0 tw:text-tpl-caption tw:font-semibold">日期範圍</legend>
+              <div class="tw:grid tw:items-end tw:gap-3 tw:sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
+                <div class="tw:grid tw:min-w-0 tw:gap-1">
+                  <label for="lr-filter-start" class="tw:text-tpl-caption tw:text-tpl-secondary">起始日期</label>
+                  <input id="lr-filter-start" type="date" v-model="filters.start_date" :class="[filterField, filterDateField]" @change="onDateRangeChange" />
+                </div>
+                <div class="tw:grid tw:min-w-0 tw:gap-1">
+                  <label for="lr-filter-end" class="tw:text-tpl-caption tw:text-tpl-secondary">結束日期</label>
+                  <input id="lr-filter-end" type="date" v-model="filters.end_date" :class="[filterField, filterDateField]" @change="onDateRangeChange" />
+                </div>
+                <div class="tw:sm:min-w-28">
+                  <Button v-if="filters.start_date || filters.end_date" type="button" variant="outline" :class="control.row" @click="clearFilterDates">
+                    清除日期
+                  </Button>
+                </div>
+              </div>
+              <Alert v-if="dateRangeError" tone="danger" class="tw:mt-2"><p class="tw:text-tpl-caption">{{ dateRangeError }}</p></Alert>
+            </fieldset>
+            <div>
+              <Button type="submit" :class="control.row" :disabled="loadingAll || Boolean(dateRangeError)">
+                <Search aria-hidden="true" />搜尋
+              </Button>
+            </div>
+          </form>
         </div>
-        <div v-if="!isTeacher" class="form-group lr-field">
-          <label for="lr-teacher-name-filter">搜尋老師</label>
-          <input
-            id="lr-teacher-name-filter"
-            v-model="filters.teacher_name"
-            type="search"
-            class="lr-input"
-            list="lr-teacher-name-options"
-            autocomplete="off"
-            placeholder="輸入老師姓名..."
-            @keyup.enter="fetchRecords"
-          >
-          <datalist id="lr-teacher-name-options">
-            <option v-for="name in teacherFilterNames" :key="name" :value="name" />
-          </datalist>
-        </div>
-        <div class="form-group lr-field lr-field-wide">
-          <label>日期範圍</label>
-          <div class="lr-date-range-wrap">
-            <input v-model="filters.start_date" type="date" class="lr-input lr-date-input" aria-label="起始日期" @change="onDateRangeChange">
-            <span class="lr-date-range-dash" aria-hidden="true">～</span>
-            <input v-model="filters.end_date" type="date" class="lr-input lr-date-input" aria-label="結束日期" @change="onDateRangeChange">
-            <button
-              v-if="filters.start_date || filters.end_date"
-              type="button"
-              class="lr-date-clear"
-              title="清除日期篩選"
-              aria-label="清除日期篩選"
-              @click="filters.start_date = ''; filters.end_date = ''; fetchRecords()"
-            >✕</button>
-          </div>
-          <div v-if="dateRangeError" class="lr-date-range-error" role="alert">{{ dateRangeError }}</div>
-        </div>
-        <div class="form-group lr-field">
-          <label>科目</label>
-          <select
-            v-model="filters.subject"
-            class="lr-input lr-subject-select"
-            :disabled="availableSubjects.length === 0"
-            :title="availableSubjects.length === 0 ? '目前無科目資料' : '篩選範圍：目前已載入的記錄'"
-          >
-            <option value="">全部科目</option>
-            <option v-for="s in availableSubjects" :key="s" :value="s">{{ s }}</option>
-          </select>
-        </div>
-      </div>
-
-      <div v-show="showAdvancedFilters" class="lr-filters-actions">
-        <button
-          class="primary lr-filters-search"
-          type="button"
-          :disabled="loadingAll"
-          :title="loadingAll ? '正在載入全部記錄，請稍候' : ''"
-          @click="fetchRecords"
-        >
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <circle cx="11" cy="11" r="7"></circle>
-            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
-          </svg>
-          <span>搜尋</span>
-        </button>
-        <button
-          v-if="hasActiveFilters"
-          class="ghost lr-filters-reset"
-          type="button"
-          :disabled="loadingAll"
-          @click="clearAllFilters"
-        >清除篩選</button>
-      </div>
-    </div>
+      </CollapsibleGroup>
+    </SectionCard>
 
     <!-- Default time-window banner (Jira / Salesforce "Last N days" pattern).
          Shown whenever the page auto-applies the 90-day window. Offers a text-link
@@ -632,15 +529,16 @@
           卡片
         </button>
         </div>
-        <button
+        <Button
           type="button"
-          class="ghost xs lr-preview-toggle"
+          variant="outline"
+          :class="[control.row, 'lr-preview-toggle']"
           :aria-pressed="showContentPreview ? 'true' : 'false'"
           @click="showContentPreview = !showContentPreview"
         >
-          <span class="material-symbols-outlined" aria-hidden="true">visibility</span>
+          <Eye aria-hidden="true" />
           {{ showContentPreview ? '收合完整評量' : '顯示完整評量' }}
-        </button>
+        </Button>
       </div>
 
     <div
@@ -650,7 +548,11 @@
       :role="pageMode === 'records' ? 'tabpanel' : undefined"
       :tabindex="pageMode === 'records' ? 0 : undefined"
       :aria-labelledby="pageMode === 'records' ? (isDirectorRole ? `lr-review-tab-${reviewTab}` : `lr-teacher-tab-${teacherFilterTab}`) : undefined"
-    >      <div v-if="(recordsPagination.loading || !recordsSettled) && records.length === 0 && !recordsLoadError" class="lr-record-skeleton-grid" aria-hidden="true">
+    >
+      <Alert v-if="recordsLoadError && records.length && teacherChangesRefreshing.size" tone="warning" title="更換已儲存，評量清單尚未更新" class="tw:mb-3">
+        <Button type="button" variant="outline" :class="control.row" @click="fetchRecords">重新載入評量清單</Button>
+      </Alert>
+      <div v-if="(recordsPagination.loading || !recordsSettled) && records.length === 0 && !recordsLoadError" class="lr-record-skeleton-grid" aria-hidden="true">
         <div v-for="i in 5" :key="i" class="lr-record-skeleton-card">
           <div class="lr-skel-line lr-skel-title"></div>
           <div class="lr-skel-line"></div>
@@ -703,12 +605,13 @@
           class="lr-card-student-group"
         >
           <div class="lr-card-student-head">
-            <button
+            <Button
               type="button"
-              class="lr-group-student lr-group-student-btn"
+              variant="ghost"
+              :class="[control.row, 'lr-card-student-filter tw:h-auto tw:min-h-11 tw:justify-start tw:whitespace-normal']"
               :title="`點此只載入 ${group.student_name} 的全部記錄`"
               @click.stop.prevent="filterByStudent(group.student_name)"
-            >{{ group.student_name }}</button>
+            ><span class="lr-card-student-name">{{ group.student_name }}</span></Button>
             <span class="lr-group-count">{{ group.records.length }} 筆</span>
           </div>
           <div class="lr-card-grid">
@@ -726,17 +629,21 @@
             >
               <div class="lr-record-card__top">
                 <div class="lr-record-card__title-row">
-                  <input
+                  <label
                     v-if="selectionMode && isDirectorRole && (reviewTab === 'pending' || reviewTab === 'changes_requested') && (record.Status === 'pending' || record.Status === 'changes_requested')"
-                    type="checkbox"
-                    class="lr-record-card__select"
-                    :checked="selection.has(record.id)"
+                    class="lr-record-card__selection"
                     @click.stop
-                    @change="selection.toggle(record.id)"
-                    :aria-label="'選取' + (record.student_name || '未命名學生') + ' ' + record.SessionDate + (record.StartTime ? ' ' + record.StartTime : '') + ' ' + (record.Subject || record.student_class_label || '未分類') + ' 的評量'"
-                    title="選取以批次核准"
                   >
-                  <div>
+                    <input
+                      type="checkbox"
+                      class="lr-record-card__select"
+                      :checked="selection.has(record.id)"
+                      @change="selection.toggle(record.id)"
+                      :aria-label="'選取' + (record.student_name || '未命名學生') + ' ' + record.SessionDate + (record.StartTime ? ' ' + record.StartTime : '') + ' ' + (record.Subject || record.student_class_label || '未分類') + ' 的評量'"
+                      title="選取以批次核准"
+                    >
+                  </label>
+                  <div class="lr-record-card__identity">
                     <div class="lr-record-card__student">{{ record.student_name }}</div>
                     <div class="lr-record-card__meta">
                       {{ record.student_class_label || record.Subject || '未分類' }}
@@ -781,13 +688,20 @@
               />
               <LearningRecordPreview v-if="showContentPreview" :record="record" />
               <div class="lr-record-card__actions" @click.stop>
-                <button type="button" class="ghost xs" @click="openRecordAction(record)">{{ primaryActionLabel(record) }}</button>
-                <button v-if="isDirectorRole && record.id" type="button" class="ghost xs lr-btn-director-note" @click="openDirectorNoteModal(record)">主任評語</button>
-                <button v-if="canApprove(record)" type="button" class="primary xs" :disabled="isRollingBack(record)" @click="approveRecord(record)">核准</button>
-                <button v-if="canRequestChanges(record)" type="button" class="ghost xs" :disabled="isRollingBack(record)" @click="requestChangesRecord(record)">需修改</button>
-                <button v-if="canReject(record)" type="button" class="danger xs" :disabled="isRollingBack(record)" @click="rejectRecord(record)">退回</button>
-                <button v-if="canRollbackApproval(record)" type="button" class="ghost xs" :disabled="isRollingBack(record) || submitInFlight" @click="rollbackApproval(record)">{{ isRollbackPending(record) ? '處理中…' : '退回待審' }}</button>
-                <span v-if="rollbackIssue(record)" role="status">{{ rollbackIssue(record) }} <button type="button" class="ghost xs" :disabled="isRollbackPending(record)" @click="recheckRollback(record)">重新查詢狀態</button></span>
+                <Button type="button" variant="outline" :class="control.row" @click="openRecordAction(record, $event.currentTarget)">{{ primaryActionLabel(record) }}</Button>
+                <Button v-if="isDirectorRole && record.id" type="button" variant="ghost" :class="[control.row, 'lr-btn-director-note']" @click="openDirectorNoteModal(record, $event)">主任評語</Button>
+                <Button
+                  v-if="canChangeTeacher(record)" type="button" variant="ghost" :class="control.row"
+                  class="tw:aria-disabled:opacity-50" :aria-disabled="isTeacherChangeRefreshing(record) || undefined"
+                  @click="openChangeTeacherModal(record, $event)"
+                >換老師</Button>
+                <Button v-if="canApprove(record)" type="button" :class="control.row" :disabled="isRollingBack(record)" @click="approveRecord(record)">核准</Button>
+                <Button v-if="canRequestChanges(record)" type="button" variant="ghost" :class="control.row" :disabled="isRollingBack(record)" @click="openRequestChanges($event, record)">需修改</Button>
+                <Button v-if="canRollbackApproval(record)" type="button" variant="outline" :class="control.row" :disabled="isRollingBack(record) || submitInFlight" @click="rollbackApproval(record)">{{ isRollbackPending(record) ? '處理中…' : '退回待審' }}</Button>
+                <p v-if="rollbackIssue(record)" class="lr-record-card__action-status" role="status">
+                  {{ rollbackIssue(record) }}
+                  <Button type="button" variant="outline" :class="control.row" :disabled="isRollbackPending(record)" @click="recheckRollback(record)">重新查詢狀態</Button>
+                </p>
               </div>
             </article>
           </div>
@@ -880,7 +794,13 @@
                   <thead>
                     <tr>
                       <th v-if="selectionMode && isDirectorRole && (reviewTab === 'pending' || reviewTab === 'changes_requested')" style="width:36px">
-                        <AtSelectAll :selection="selection" label="全選本頁評量" hide-label :show-count="false" />
+                        <Checkbox
+                          :model-value="selectAllState"
+                          :disabled="selection.empty"
+                          class="tw:size-5"
+                          aria-label="全選本頁評量"
+                          @update:model-value="(value) => selection.toggleAll(value === true)"
+                        />
                       </th>
                       <th>日期</th>
                       <th>學生 / 班級</th>
@@ -950,13 +870,16 @@
                       </td>
                       <td class="lr-actions" @click.stop>
                         <div class="lr-actions-inner">
-                          <button type="button" class="ghost xs" @click="openRecordAction(record)">{{ primaryActionLabel(record) }}</button>
-                          <button v-if="isDirectorRole && record.id" type="button" class="ghost xs lr-btn-director-note" @click="openDirectorNoteModal(record)">主任評語</button>
-                          <button v-if="canChangeTeacher(record)" type="button" class="ghost xs" @click="openChangeTeacherModal(record)">換老師</button>
+                          <button type="button" class="ghost xs" @click="openRecordAction(record, $event.currentTarget)">{{ primaryActionLabel(record) }}</button>
+                          <button v-if="isDirectorRole && record.id" type="button" class="ghost xs lr-btn-director-note" @click="openDirectorNoteModal(record, $event)">主任評語</button>
+                          <button
+                            v-if="canChangeTeacher(record)" type="button" class="ghost xs tw:aria-disabled:opacity-50"
+                            :aria-disabled="isTeacherChangeRefreshing(record) || undefined"
+                            @click="openChangeTeacherModal(record, $event)"
+                          >換老師</button>
                           <span v-if="showTimeLockHint(record)" class="lr-lock-hint">未開放</span>
                           <button v-if="canApprove(record)" type="button" class="primary xs" :disabled="isRollingBack(record)" @click="approveRecord(record)">核准</button>
-                          <button v-if="canRequestChanges(record)" type="button" class="ghost xs" :disabled="isRollingBack(record)" @click="requestChangesRecord(record)">需修改</button>
-                          <button v-if="canReject(record)" type="button" class="danger xs" :disabled="isRollingBack(record)" @click="rejectRecord(record)">退回</button>
+                          <button v-if="canRequestChanges(record)" type="button" class="ghost xs" :disabled="isRollingBack(record)" @click="openRequestChanges($event, record)">需修改</button>
                           <button v-if="canRollbackApproval(record)" type="button" class="ghost xs" :disabled="isRollingBack(record) || submitInFlight" @click="rollbackApproval(record)">{{ isRollbackPending(record) ? '處理中…' : '退回待審' }}</button>
                           <span v-if="rollbackIssue(record)" role="status">{{ rollbackIssue(record) }} <button type="button" class="ghost xs" :disabled="isRollbackPending(record)" @click="recheckRollback(record)">重新查詢狀態</button></span>
                           <button v-if="canDelete(record)" type="button" class="danger xs" @click="deleteRecord(record)">刪除</button>
@@ -1020,81 +943,118 @@
       </transition>
     </div>
 
-    <div v-if="showChangeTeacherModal" class="modal-overlay lr-modal-overlay">
-      <div class="modal lr-modal" style="max-width: 520px;">
-        <div class="lr-modal-header">
-          <h3>更換授課老師</h3>
-          <button type="button" class="lr-modal-close" @click="closeChangeTeacherModal">&times;</button>
-        </div>
-
-        <div class="lr-form">
-          <div class="lr-form-section">
-            <div class="lr-form-grid">
-              <div class="form-group">
-                <label>學生</label>
-                <input :value="teacherChangeForm.student_name" type="text" disabled>
-              </div>
-              <div class="form-group">
-                <label>上課日期</label>
-                <input :value="teacherChangeForm.session_date" type="text" disabled>
-              </div>
-              <div class="form-group">
-                <label>目前老師</label>
-                <input :value="teacherChangeForm.current_teacher_name" type="text" disabled>
-              </div>
-              <div class="form-group">
-                <label>新老師 *</label>
-                <SearchableSelect
-                  v-model="teacherChangeForm.teacher_id"
-                  :options="teacherOptions"
-                  placeholder="搜尋並選擇老師..."
-                />
-              </div>
-              <div class="form-group" style="grid-column: 1 / -1;">
-                <label>調整原因</label>
-                <textarea v-model="teacherChangeForm.reason" rows="3" placeholder="例如：轉由陳老師接手授課"></textarea>
-              </div>
-              <div class="form-group" style="grid-column: 1 / -1;">
-                <small style="color: var(--ds-hairline);">預設僅代課此堂，不影響後續排課</small>
-                <label style="display: flex; align-items: center; gap: 8px; cursor: pointer; margin-top: 4px;">
-                  <input type="checkbox" v-model="teacherChangeForm.update_class" style="width: auto;">
-                  同時更換此課程的授課老師（影響後續所有堂次）
-                </label>
-              </div>
-            </div>
-          </div>
-
-          <div class="lr-form-actions">
-            <button type="button" class="ghost" @click="closeChangeTeacherModal">取消</button>
-            <button type="button" class="primary" :disabled="teacherChangeSubmitting" @click="submitTeacherChange">
-              {{ teacherChangeSubmitting ? '更新中...' : '確認更換老師' }}
-            </button>
-          </div>
-        </div>
-      </div>
     </div>
 
+    <Dialog :open="showChangeTeacherModal" @update:open="requestTeacherChangeClose">
+      <DialogContent
+        :show-close-button="false"
+        class="tw:max-h-[calc(100dvh-env(safe-area-inset-top)-env(safe-area-inset-bottom)-2rem)] tw:overflow-y-auto tw:p-4 tw:sm:max-w-lg"
+        @close-auto-focus="focusTeacherChangeTrigger"
+      >
+        <DialogHeader class="tw:grid tw:grid-cols-[minmax(0,1fr)_auto] tw:items-start tw:gap-3 tw:text-left">
+          <div>
+            <DialogTitle class="tw:text-tpl-unit">更換授課老師</DialogTitle>
+            <DialogDescription class="tw:mt-2 tw:text-tpl-caption tw:text-tpl-secondary">
+              預設只更換這一堂的老師。
+            </DialogDescription>
+          </div>
+          <DialogClose as-child>
+            <Button type="button" variant="ghost" class="tw:size-11 tw:p-0" aria-label="關閉更換授課老師" :disabled="teacherChangeSubmitting">
+              <X aria-hidden="true" />
+            </Button>
+          </DialogClose>
+        </DialogHeader>
+        <form class="tw:grid tw:min-w-0 tw:gap-4" @submit.prevent="submitTeacherChange">
+          <dl class="lr-teacher-change-details">
+            <div><dt>學生</dt><dd>{{ teacherChangeForm.student_name }}</dd></div>
+            <div><dt>上課日期</dt><dd>{{ teacherChangeForm.session_date }}</dd></div>
+            <div><dt>目前老師</dt><dd>{{ teacherChangeForm.current_teacher_name }}</dd></div>
+          </dl>
+          <div class="tw:grid tw:min-w-0 tw:gap-1">
+            <label for="lr-new-teacher" class="tw:text-tpl-body tw:font-semibold">新老師</label>
+            <SearchableSelect
+              v-model="teacherChangeForm.teacher_id"
+              input-id="lr-new-teacher"
+              :options="teacherOptions"
+              :disabled="teacherChangeSubmitting || teacherListStatus !== 'ready'"
+              class="lr-teacher-change-picker"
+              placeholder="搜尋並選擇老師…"
+            />
+            <p v-if="teacherListStatus === 'loading'" role="status" class="tw:text-tpl-caption">載入老師清單中…</p>
+            <Alert v-else-if="teacherListStatus === 'error'" tone="danger">
+              <p class="tw:text-tpl-body">老師清單載入失敗。</p>
+              <Button type="button" variant="outline" class="tw:mt-2" :class="control.row" @click="fetchTeachers">
+                重新載入老師清單
+              </Button>
+            </Alert>
+            <p v-else-if="!teacherOptions.length" role="status" class="tw:text-tpl-caption">目前分校沒有可選的授課老師。</p>
+          </div>
+          <div class="tw:grid tw:min-w-0 tw:gap-1">
+            <label for="lr-teacher-change-reason" class="tw:text-tpl-body tw:font-semibold">調整原因</label>
+            <Textarea
+              id="lr-teacher-change-reason"
+              v-model="teacherChangeForm.reason"
+              class="tw:text-tpl-body tw:md:text-tpl-body"
+              rows="3"
+              maxlength="255"
+              placeholder="例如轉由陳老師接手授課…"
+              :disabled="teacherChangeSubmitting"
+            />
+          </div>
+          <label class="lr-teacher-change-scope">
+            <input v-model="teacherChangeForm.update_class" type="checkbox" :disabled="teacherChangeSubmitting">
+            同時更換此課程的授課老師（影響後續所有堂次）
+          </label>
+          <Alert v-if="teacherChangeError" tone="danger">
+            <p class="tw:text-tpl-body tw:[overflow-wrap:anywhere]">{{ teacherChangeError }}</p>
+          </Alert>
+          <DialogFooter class="tw:border-t tw:pt-3">
+            <DialogClose as-child>
+              <Button type="button" variant="outline" :class="control.row" :disabled="teacherChangeSubmitting">取消</Button>
+            </DialogClose>
+            <Button type="submit" :class="control.row" :disabled="teacherChangeSubmitting || teacherListStatus !== 'ready' || !teacherOptions.length" :aria-busy="teacherChangeSubmitting || undefined">
+              {{ teacherChangeSubmitting ? '更新中…' : '確認更換老師' }}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+
     <!-- ======== Modal Form ======== -->
-    <div v-if="showModal" class="modal-overlay lr-modal-overlay">
-      <div class="modal lr-modal lr-modal--learning-form">
+    <Dialog :open="showModal" @update:open="open => !open && closeModal()">
+      <DialogContent
+        :show-close-button="false"
+        class="lr-modal lr-modal--learning-form tw:flex tw:max-h-[90dvh] tw:flex-col tw:gap-0 tw:overflow-hidden tw:p-0 tw:max-sm:top-auto tw:max-sm:bottom-[env(safe-area-inset-bottom,0px)] tw:max-sm:left-0 tw:max-sm:max-h-[calc(100dvh-env(safe-area-inset-bottom,0px)-12px)] tw:max-sm:max-w-full tw:max-sm:translate-none tw:max-sm:rounded-b-none tw:sm:max-w-[min(45rem,calc(100%-2rem))]"
+        @interact-outside.prevent
+        @open-auto-focus="focusEditorOnOpen"
+        @close-auto-focus="restoreEditorFocus"
+      >
         <!-- Modal Header -->
-        <div class="lr-modal-header">
-          <h3>{{ isEditing ? (isReadOnly ? '檢視評量' : '編輯評量') : '新增學習評量' }}<span v-if="_activeRecordRef?.session_number" class="lr-modal-session-num">第{{ _activeRecordRef.session_number }}堂</span></h3>
+        <DialogHeader class="tw:shrink-0 tw:flex-row tw:flex-wrap tw:items-center tw:justify-between tw:gap-1 tw:border-b tw:border-border tw:px-5 tw:py-3 tw:text-left tw:sm:px-7 tw:sm:py-4">
+          <DialogTitle class="tw:min-w-0 tw:text-tpl-list">
+            {{ isEditing ? (isReadOnly ? '檢視評量' : '編輯評量') : '新增學習評量' }}<span v-if="_activeRecordRef?.session_number" class="lr-modal-session-num">第{{ _activeRecordRef.session_number }}堂</span>
+          </DialogTitle>
+          <DialogDescription class="tw:sr-only">查看這堂課的評量與教學紀錄。</DialogDescription>
           <div class="lr-modal-header-actions">
             <button
               v-if="isReadOnly"
               type="button"
               class="lr-download-btn"
               :disabled="downloadingPng"
+              :aria-label="downloadingPng ? '下載中' : '下載圖檔'"
               @click="downloadSingleRecord"
               title="下載圖檔"
             >
-              <span class="material-symbols-outlined">download</span>
+              <span class="material-symbols-outlined" aria-hidden="true">download</span>
               <span class="lr-download-label">{{ downloadingPng ? '下載中…' : '下載圖檔' }}</span>
             </button>
-            <button type="button" class="lr-modal-close" @click="closeModal">&times;</button>
+            <DialogClose as-child>
+              <Button ref="editorCloseButton" type="button" variant="ghost" class="tw:size-11 tw:p-0" aria-label="關閉評量">
+                <X aria-hidden="true" />
+              </Button>
+            </DialogClose>
           </div>
-        </div>
+        </DialogHeader>
 
         <!-- 固定在標題下方，避免捲動時與表頭重疊或被捲出視野（手機尤甚） -->
         <div
@@ -1111,7 +1071,7 @@
           <div class="lr-form-scroll">
           <!-- Section 1: 基本資訊 -->
           <div class="lr-form-section">
-            <div class="lr-form-section-title">基本資訊</div>
+            <h4 class="lr-form-section-title">基本資訊</h4>
             <div class="lr-form-grid">
               <div class="form-group">
                 <label>{{ isTeacher ? '學生' : '選擇學生' }} <span class="lr-required">*</span></label>
@@ -1140,17 +1100,17 @@
                 />
               </div>
               <div class="form-group">
-                <label>授課科目 <span class="lr-required">*</span></label>
+                <label :for="isTeacher ? undefined : 'lr-editor-subject'">授課科目 <span class="lr-required">*</span></label>
                 <div v-if="isTeacher" class="lr-readonly-field">{{ form.Subject || '—' }}</div>
-                <select v-else v-model="form.Subject" :disabled="isReadOnly">
+                <select v-else id="lr-editor-subject" v-model="form.Subject" :class="editorTextField" :disabled="isReadOnly">
                   <option value="">請選擇科目</option>
                   <option v-for="s in subjectList" :key="s" :value="s">{{ s }}</option>
                 </select>
               </div>
               <div class="form-group">
-                <label>上課日期 <span class="lr-required">*</span></label>
+                <label :for="isTeacher ? undefined : 'lr-editor-date'">上課日期 <span class="lr-required">*</span></label>
                 <div v-if="isTeacher" class="lr-readonly-field">{{ form.SessionDate || '—' }}</div>
-                <input v-else v-model="form.SessionDate" type="date" :disabled="isReadOnly || isSessionDateLocked">
+                <input v-else id="lr-editor-date" v-model="form.SessionDate" :class="editorTextField" type="date" :disabled="isReadOnly || isSessionDateLocked">
               </div>
               <template v-if="isSessionTimeLocked">
                 <div class="form-group">
@@ -1170,12 +1130,12 @@
               </template>
               <template v-else>
                 <div class="form-group">
-                  <label>開始時間</label>
-                  <input type="time" v-model="form.StartTime" @change="onStartTimeChange" :disabled="isReadOnly">
+                  <label for="lr-editor-start">開始時間</label>
+                  <input id="lr-editor-start" v-model="form.StartTime" :class="editorTextField" type="time" @change="onStartTimeChange" :disabled="isReadOnly">
                 </div>
                 <div class="form-group">
-                  <label>結束時間</label>
-                  <input type="time" v-model="form.EndTime" :disabled="isReadOnly">
+                  <label for="lr-editor-end">結束時間</label>
+                  <input id="lr-editor-end" v-model="form.EndTime" :class="editorTextField" type="time" :disabled="isReadOnly">
                 </div>
               </template>
               <p v-if="isSessionTimeLocked" class="lr-time-lock-note lr-time-lock-note--inline">
@@ -1187,7 +1147,20 @@
 
           <!-- Section 2: 作業與進度 -->
           <div class="lr-form-section">
-            <div class="lr-form-section-title">作業與進度</div>
+            <h4 class="lr-form-section-title">作業與進度</h4>
+            <div v-if="previousCheck?.next_check" class="lr-prev-summary lr-prev-check" data-testid="lr-prev-check">
+              <div id="lr-editor-prev-check" class="lr-prev-summary-head">
+                <span aria-hidden="true" class="material-symbols-outlined">fact_check</span>
+                <span>上次約定驗收：{{ previousCheck.next_check }}（{{ formatMonthDay(previousCheck.session_date) }}）</span>
+              </div>
+              <div class="lr-radio-group" data-group="check-result" role="radiogroup" aria-labelledby="lr-editor-prev-check">
+                <label v-for="opt in CHECK_RESULT_OPTIONS" :key="opt.value" class="lr-radio" :data-value="opt.value">
+                  <input v-model="form.CheckResult" type="radio" name="learning-check-result" :value="opt.value" :disabled="isReadOnly" @change="onCheckResultPicked(opt.value)">
+                  {{ opt.label }}
+                </label>
+                <Button v-if="form.CheckResult && !isReadOnly" variant="ghost" type="button" class="tw:min-h-11 tw:text-[length:var(--tpl-text-caption)]" data-testid="lr-check-clear" @click="clearCheckResult">清除</Button>
+              </div>
+            </div>
             <div class="lr-prev-summary" aria-live="polite">
               <div class="lr-prev-summary-head">
                 <span class="material-symbols-outlined">history</span>
@@ -1220,81 +1193,117 @@
                   <span>{{ previousLessonSummary.next_homework || '—' }}</span>
                 </div>
               </div>
-              <AtEmpty
-                v-else
-                icon="history_edu"
-                title="尚無上一堂評量資料"
-                description="這可能是該課程第一堂，或前一堂評量尚未經主任審核通過。"
-              />
-            </div>
-            <div class="form-group">
-              <label>上次作業</label>
-              <div class="lr-radio-group" data-group="homework">
-                <label class="lr-radio" data-value="completed"><input v-model="form.HomeworkStatus" type="radio" value="completed" :disabled="isReadOnly"><span class="material-symbols-outlined lr-radio-icon">check_circle</span> 已完成</label>
-                <label class="lr-radio" data-value="partial"><input v-model="form.HomeworkStatus" type="radio" value="partial" :disabled="isReadOnly"><span class="material-symbols-outlined lr-radio-icon">hourglass_top</span> 部分完成</label>
-                <label class="lr-radio" data-value="incomplete"><input v-model="form.HomeworkStatus" type="radio" value="incomplete" :disabled="isReadOnly"><span class="material-symbols-outlined lr-radio-icon">cancel</span> 未完成</label>
-                <label class="lr-radio" data-value="missing"><input v-model="form.HomeworkStatus" type="radio" value="missing" :disabled="isReadOnly"><span class="material-symbols-outlined lr-radio-icon">help</span> 未攜帶</label>
+              <div v-else class="tw:space-y-1 tw:text-tpl-caption tw:text-tpl-secondary">
+                <p class="tw:font-semibold tw:text-foreground">尚無上一堂評量資料</p>
+                <p>這可能是該課程第一堂，或前一堂評量尚未經主任審核通過。</p>
               </div>
             </div>
             <div class="form-group">
-              <label>週考成績</label>
-              <input
+              <div id="lr-editor-homework" class="lr-editor-label">上次作業</div>
+              <div class="lr-radio-group" data-group="homework" role="group" aria-labelledby="lr-editor-homework">
+                <label class="lr-radio" data-value="completed">
+                  <input v-model="form.HomeworkStatus" type="radio" name="learning-homework" value="completed" :disabled="isReadOnly">
+                  <span aria-hidden="true" class="material-symbols-outlined lr-radio-icon">check_circle</span> 已完成
+                </label>
+                <label class="lr-radio" data-value="partial">
+                  <input v-model="form.HomeworkStatus" type="radio" name="learning-homework" value="partial" :disabled="isReadOnly">
+                  <span aria-hidden="true" class="material-symbols-outlined lr-radio-icon">hourglass_top</span> 部分完成
+                </label>
+                <label class="lr-radio" data-value="incomplete">
+                  <input v-model="form.HomeworkStatus" type="radio" name="learning-homework" value="incomplete" :disabled="isReadOnly">
+                  <span aria-hidden="true" class="material-symbols-outlined lr-radio-icon">cancel</span> 未完成
+                </label>
+                <label class="lr-radio" data-value="missing">
+                  <input v-model="form.HomeworkStatus" type="radio" name="learning-homework" value="missing" :disabled="isReadOnly">
+                  <span aria-hidden="true" class="material-symbols-outlined lr-radio-icon">help</span> 未攜帶
+                </label>
+              </div>
+            </div>
+            <div class="form-group">
+              <label for="lr-editor-quiz">週考成績</label>
+              <Input
+                id="lr-editor-quiz"
                 v-model="form.QuizScore"
+                :class="editorTextField"
                 type="text"
-                :disabled="isReadOnly"
+                :readonly="isReadOnly"
                 maxlength="32"
-                placeholder="可填分數或文字（例：92、缺考、待補考）"
-              >
+                :aria-describedby="isReadOnly ? undefined : 'lr-editor-quiz-hint'"
+              />
+              <p v-if="!isReadOnly" id="lr-editor-quiz-hint" class="lr-editor-hint">可填分數，也可填「缺考」或「待補考」。</p>
             </div>
             <div class="form-group">
-              <label>授課進度</label>
-              <textarea v-model="form.Progress" rows="3" :disabled="isReadOnly" placeholder="紀錄本次上課內容..."></textarea>
+              <label for="lr-editor-progress">授課進度</label>
+              <Textarea id="lr-editor-progress" v-model="form.Progress" :class="editorTextField" rows="3" :readonly="isReadOnly" placeholder="紀錄本次上課內容..." />
               <div v-if="!isReadOnly" class="lr-phrase-row lr-phrase-row--hscroll">
-                <button v-for="p in templatePhrases.Progress" :key="p" class="lr-phrase-btn" type="button" @click="insertPhrase('Progress', p)">{{ p }}</button>
+                <Button v-for="p in templatePhrases.Progress" :key="p" class="lr-phrase-btn tw:h-auto tw:whitespace-normal tw:text-[length:var(--tpl-text-caption)]" variant="outline" type="button" @click="insertPhrase('Progress', p)">{{ p }}</Button>
               </div>
+            </div>
+            <div class="form-group">
+              <label for="lr-editor-stuck">卡在哪裡</label>
+              <Textarea id="lr-editor-stuck" v-model="form.StuckPoints" :class="editorTextField" rows="2" :readonly="isReadOnly" maxlength="2000" placeholder="這堂卡住的觀念或題型..." />
+            </div>
+            <div class="form-group">
+              <label for="lr-editor-remedy">這次怎麼補強</label>
+              <Textarea id="lr-editor-remedy" v-model="form.Remedy" :class="editorTextField" rows="2" :readonly="isReadOnly" maxlength="2000" placeholder="用了什麼方法補強..." />
+            </div>
+            <div class="form-group">
+              <label for="lr-editor-next-check">下次要驗收什麼</label>
+              <Textarea id="lr-editor-next-check" v-model="form.NextCheck" :class="editorTextField" rows="2" :readonly="isReadOnly" maxlength="2000" placeholder="下一堂開頭要確認學生會的一件事..." />
+              <p v-if="!isReadOnly" class="lr-editor-hint">只給老師與主任看，家長看不到這三欄。</p>
             </div>
             <LessonPlanUnits ref="planUnitsRef" :class-session-id="form.ClassSessionID" :disabled="isReadOnly" :restore-ids="draftPlanUnitIds" @change="saveDraftThrottled" />
             <div class="form-group">
-              <label>本次作業範圍</label>
-              <textarea v-model="form.NextHomework" rows="2" :disabled="isReadOnly" placeholder="指定本次作業範圍..."></textarea>
+              <label for="lr-editor-next-homework">本次作業範圍</label>
+              <Textarea id="lr-editor-next-homework" v-model="form.NextHomework" :class="editorTextField" rows="2" :readonly="isReadOnly" placeholder="指定本次作業範圍..." />
               <div v-if="!isReadOnly" class="lr-phrase-row lr-phrase-row--hscroll">
-                <button v-for="p in templatePhrases.NextHomework" :key="p" class="lr-phrase-btn" type="button" @click="insertPhrase('NextHomework', p)">{{ p }}</button>
+                <Button v-for="p in templatePhrases.NextHomework" :key="p" class="lr-phrase-btn tw:h-auto tw:whitespace-normal tw:text-[length:var(--tpl-text-caption)]" variant="outline" type="button" @click="insertPhrase('NextHomework', p)">{{ p }}</Button>
               </div>
             </div>
             <div class="form-group">
-              <label>下次週考範圍</label>
-              <textarea v-model="form.NextWeekTestScope" rows="2" :disabled="isReadOnly" placeholder="指定下次週考範圍..."></textarea>
+              <label for="lr-editor-next-quiz">下次週考範圍</label>
+              <Textarea id="lr-editor-next-quiz" v-model="form.NextWeekTestScope" :class="editorTextField" rows="2" :readonly="isReadOnly" placeholder="指定下次週考範圍..." />
               <div v-if="!isReadOnly" class="lr-phrase-row lr-phrase-row--hscroll">
-                <button v-for="p in templatePhrases.NextWeekTestScope" :key="p" class="lr-phrase-btn" type="button" @click="insertPhrase('NextWeekTestScope', p)">{{ p }}</button>
+                <Button v-for="p in templatePhrases.NextWeekTestScope" :key="p" class="lr-phrase-btn tw:h-auto tw:whitespace-normal tw:text-[length:var(--tpl-text-caption)]" variant="outline" type="button" @click="insertPhrase('NextWeekTestScope', p)">{{ p }}</Button>
               </div>
             </div>
           </div>
 
           <!-- Section 3: 上課狀況 -->
           <div class="lr-form-section">
-            <div class="lr-form-section-title">上課狀況與評語</div>
+            <h4 class="lr-form-section-title">上課狀況與評語</h4>
             <div class="form-group">
-              <label>上課狀況</label>
-              <div class="lr-radio-group" data-group="performance">
-                <label class="lr-radio" data-value="good"><input v-model="form.Performance" type="radio" value="good" :disabled="isReadOnly"><span class="material-symbols-outlined lr-radio-icon">sentiment_satisfied</span> 良好</label>
-                <label class="lr-radio" data-value="average"><input v-model="form.Performance" type="radio" value="average" :disabled="isReadOnly"><span class="material-symbols-outlined lr-radio-icon">sentiment_neutral</span> 普通</label>
-                <label class="lr-radio" data-value="bad"><input v-model="form.Performance" type="radio" value="bad" :disabled="isReadOnly"><span class="material-symbols-outlined lr-radio-icon">sentiment_dissatisfied</span> 不良</label>
+              <div id="lr-editor-performance" class="lr-editor-label">上課狀況</div>
+              <div class="lr-radio-group" data-group="performance" role="group" aria-labelledby="lr-editor-performance">
+                <label class="lr-radio" data-value="good">
+                  <input v-model="form.Performance" type="radio" name="learning-performance" value="good" :disabled="isReadOnly">
+                  <span aria-hidden="true" class="material-symbols-outlined lr-radio-icon">sentiment_satisfied</span> 良好
+                </label>
+                <label class="lr-radio" data-value="average">
+                  <input v-model="form.Performance" type="radio" name="learning-performance" value="average" :disabled="isReadOnly">
+                  <span aria-hidden="true" class="material-symbols-outlined lr-radio-icon">sentiment_neutral</span> 普通
+                </label>
+                <label class="lr-radio" data-value="bad">
+                  <input v-model="form.Performance" type="radio" name="learning-performance" value="bad" :disabled="isReadOnly">
+                  <span aria-hidden="true" class="material-symbols-outlined lr-radio-icon">sentiment_dissatisfied</span> 不良
+                </label>
               </div>
             </div>
             <div class="form-group">
-              <label>學習進度與家長溝通</label>
-              <textarea v-model="form.Comment" rows="4" :disabled="isReadOnly" placeholder="綜合評語與聯絡事項..."></textarea>
+              <label for="lr-editor-comment">學習進度與家長溝通</label>
+              <Textarea id="lr-editor-comment" v-model="form.Comment" :class="editorTextField" rows="4" :readonly="isReadOnly" placeholder="綜合評語與聯絡事項..." />
               <div v-if="!isReadOnly" class="lr-phrase-row lr-phrase-row--hscroll lr-phrase-row--comment">
-                <button v-for="p in visibleCommentPhrases" :key="p" class="lr-phrase-btn" type="button" @click="insertPhrase('Comment', p)">{{ p }}</button>
-                <button
+                <Button v-for="p in visibleCommentPhrases" :key="p" class="lr-phrase-btn tw:h-auto tw:whitespace-normal tw:text-[length:var(--tpl-text-caption)]" variant="outline" type="button" @click="insertPhrase('Comment', p)">{{ p }}</Button>
+                <Button
                   v-if="commentExtraCount > 0"
-                  class="lr-phrase-btn lr-phrase-toggle"
+                  class="lr-phrase-btn lr-phrase-toggle tw:h-auto tw:whitespace-normal tw:text-[length:var(--tpl-text-caption)]"
+                  variant="outline"
                   type="button"
                   :aria-expanded="showAllCommentPhrases ? 'true' : 'false'"
                   @click="showAllCommentPhrases = !showAllCommentPhrases"
                 >
                   {{ showAllCommentPhrases ? '收合選項' : `顯示更多 ${commentExtraCount} 個` }}
-                </button>
+                </Button>
               </div>
             </div>
             <div v-if="_activeRecordRef?.parent_feedback" class="lr-parent-feedback-box" :class="{ 'lr-parent-feedback-box--reply-mode': replyMode }">
@@ -1376,7 +1385,7 @@
           </div>
 
           <!-- Status Context -->
-          <div v-if="form.Status === 'rejected' || form.Status === 'changes_requested'" class="lr-reject-note">
+          <div v-if="(form.Status === 'rejected' || form.Status === 'changes_requested') && (form.ReviewNote || '').trim() !== (_activeRecordRef?.teacher_comment?.content ?? null)" class="lr-reject-note">
             <div class="lr-reject-note-title">
               {{ form.Status === 'rejected' ? '退回原因' : '需修改說明' }}
             </div>
@@ -1385,7 +1394,9 @@
 
           <div v-if="form.id && _activeRecordRef?.author_snapshot_count > 0" class="lr-reject-note" role="note" data-testid="lr-author-snapshot-note">
             <p>原內容已保存，請新老師重填</p>
-            <button v-if="isDirectorRole" type="button" class="ghost xs" @click="openAuthorSnapshots">查看原作者內容（唯讀）</button>
+            <Button v-if="isDirectorRole" type="button" variant="outline" :class="control.row" @click="openAuthorSnapshots">
+              查看原作者內容（唯讀）
+            </Button>
           </div>
 
           <div v-if="form.Status === 'approved' && form.id" class="lr-approved-note">
@@ -1397,13 +1408,15 @@
           </div>
           <!-- Actions: fixed footer inside modal (mobile-safe; avoids overlap with sticky/chrome) -->
           <div class="lr-form-actions lr-form-actions--modal-footer">
-            <button type="button" class="ghost" @click="closeModal">關閉</button>
-            <button v-if="isEditing && canRollbackApproval(_activeRecordRef)" type="button" class="ghost" :disabled="isRollingBack(_activeRecordRef) || submitInFlight" @click="rollbackApproval(_activeRecordRef)">
+            <DialogClose as-child>
+              <Button type="button" variant="outline" :class="control.row">關閉</Button>
+            </DialogClose>
+            <Button v-if="isEditing && canRollbackApproval(_activeRecordRef)" type="button" variant="outline" :class="control.row" :disabled="isRollingBack(_activeRecordRef) || submitInFlight" @click="rollbackApproval(_activeRecordRef)">
               {{ isRollbackPending(_activeRecordRef) ? '處理中…' : '退回待審' }}
-            </button>
-            <button v-if="!isReadOnly" type="submit" class="primary" :disabled="submitInFlight || isRollingBack(_activeRecordRef)">
+            </Button>
+            <Button v-if="!isReadOnly" type="submit" :class="control.row" :disabled="submitInFlight || isRollingBack(_activeRecordRef)">
               {{ submitInFlight ? '儲存中…' : (isEditing ? '儲存變更' : '提交評量') }}
-            </button>
+            </Button>
             <p v-if="rollbackIssue(_activeRecordRef)" class="lr-time-lock-note" role="status">
               {{ rollbackIssue(_activeRecordRef) }}
               <button type="button" class="ghost" :disabled="isRollbackPending(_activeRecordRef)" @click="recheckRollback(_activeRecordRef)">重新查詢狀態</button>
@@ -1411,103 +1424,212 @@
             <p v-if="submitError" class="lr-time-lock-note" role="alert">{{ submitError }}</p>
           </div>
         </form>
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
 
     <!-- ===== Export Modal ===== -->
-    <LearningRecordExportModal v-if="showExportModal" :branch-id="branchId" @close="showExportModal = false" />
+    <LearningRecordExportModal
+      v-if="showExportModal"
+      :branch-id="branchId"
+      :student-name="filters.student_name.trim()"
+      :student-class-ids="targetStudentClassIds"
+      :student-label="targetStudentLabel"
+      :return-focus="exportTrigger"
+      @close="showExportModal = false"
+    />
 
     <!-- ===== Draft List Panel ===== -->
-    <div v-if="showDraftPanel" class="modal-overlay lr-modal-overlay" @click.self="closeDraftPanel">
-      <div class="lr-modal lr-draft-panel lr-draft-panel--sheet" style="max-width: 480px;">
-        <div class="lr-modal-header">
-          <h3>
-            <span class="material-symbols-outlined" style="font-size:20px;vertical-align:-4px;margin-right:4px">drafts</span>
-            未完成草稿
-          </h3>
-          <button type="button" class="lr-modal-close" @click="closeDraftPanel">&times;</button>
-        </div>
-        <div class="lr-draft-panel-body">
-          <div v-if="draftList.length === 0" class="lr-draft-empty">
-            <span class="material-symbols-outlined lr-draft-empty-icon">note_stack</span>
-            <p class="lr-draft-empty-text">目前沒有未完成的草稿</p>
-            <p class="lr-draft-empty-hint">從課表點一筆課程開始填寫評量，中途離開時系統會自動儲存草稿。</p>
+    <Dialog v-model:open="showDraftPanel">
+      <DialogContent
+        :show-close-button="false"
+        class="lr-draft-panel tw:p-4"
+        @close-auto-focus="restoreDraftPanelTrigger"
+      >
+        <DialogHeader class="tw:grid tw:grid-cols-[minmax(0,1fr)_auto] tw:items-start tw:gap-3 tw:text-left">
+          <div>
+            <DialogTitle class="tw:text-tpl-unit">未完成草稿</DialogTitle>
+            <DialogDescription class="tw:mt-2 tw:text-tpl-caption tw:text-tpl-secondary">
+              從課表點一筆課程開始填寫評量，中途離開時系統會自動儲存草稿。
+            </DialogDescription>
           </div>
-          <div v-else class="lr-draft-items">
-            <div v-for="d in draftList" :key="d.key" class="lr-draft-item">
-              <div class="lr-draft-item-info" @click="closeDraftPanel">
+          <DialogClose as-child>
+            <Button ref="draftPanelClose" type="button" variant="ghost" class="tw:size-11 tw:p-0" aria-label="關閉草稿">
+              <X aria-hidden="true" />
+            </Button>
+          </DialogClose>
+        </DialogHeader>
+        <div class="lr-draft-panel-body">
+          <p v-if="draftList.length === 0" class="lr-draft-empty">目前沒有未完成的草稿</p>
+          <ul v-else class="lr-draft-items" role="list">
+            <li v-for="d in draftList" :key="d.key" class="lr-draft-item">
+              <div class="lr-draft-item-info">
                 <div class="lr-draft-item-student">{{ d.studentName }}</div>
                 <div class="lr-draft-item-meta">
-                  <span>{{ d.subject }}</span>
-                  <span v-if="d.sessionDate"> · {{ d.sessionDate }}</span>
-                  <span v-if="d.startTime"> · {{ d.startTime }}–{{ d.endTime }}</span>
+                  <span v-if="d.subject" class="lr-draft-item-subject">{{ d.subject }}</span>
+                  <span v-if="d.sessionDate">{{ d.sessionDate }}</span>
+                  <span v-if="d.startTime">{{ d.startTime }}–{{ d.endTime }}</span>
                 </div>
                 <div class="lr-draft-item-time">儲存於 {{ formatDraftTime(d.savedAt) }}</div>
               </div>
-              <button type="button" class="lr-draft-item-delete" @click.stop="deleteDraftFromList(d)" title="清除此草稿">
-                <span class="material-symbols-outlined">delete_outline</span>
-              </button>
-            </div>
-          </div>
+              <Button
+                type="button"
+                variant="ghost"
+                class="lr-draft-item-delete tw:size-11 tw:p-0"
+                :aria-label="`清除「${draftLessonLabel(d)}」的草稿`"
+                @click="requestDraftDeletion(d, $event)"
+              >
+                <Trash2 aria-hidden="true" />
+              </Button>
+            </li>
+          </ul>
         </div>
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
+    <ConfirmDialog
+      v-model:open="showDraftDelete"
+      title="清除這份草稿？"
+      :description="draftDeleteDescription"
+      confirm-label="清除草稿"
+      destructive
+      @confirm="deleteDraftFromList"
+      @close-auto-focus="restoreDraftDeleteTrigger"
+    />
+
+    <FormDialog
+      class="tw:[&_[data-slot=dialog-header]]:pr-16 tw:[&_[data-slot=dialog-close]]:grid tw:[&_[data-slot=dialog-close]]:size-11 tw:[&_[data-slot=dialog-close]]:place-items-center"
+      :open="Boolean(changeRequest)"
+      :title="changeRequest?.batch ? '批次需修改' : '評量需修改'"
+      :description="changeRequestDescription"
+      submit-label="送出評語"
+      :loading="changeRequestSaving"
+      :dirty="Boolean(changeRequestDraft)"
+      :submit-disabled="!changeRequestNote || changeRequestTooLong"
+      @update:open="open => !open && resetChangeRequest()"
+      @close-auto-focus="restoreChangeRequestFocus"
+      @submit="submitChangeRequest"
+    >
+      <label for="lr-change-request-note" class="tw:mb-2 tw:block tw:text-tpl-label">主任評語</label>
+      <Textarea
+        id="lr-change-request-note"
+        v-model="changeRequestDraft"
+        class="tw:min-h-24 tw:text-tpl-body"
+        rows="4"
+        required
+        :disabled="changeRequestSaving"
+        :aria-invalid="changeRequestTooLong || undefined"
+        aria-describedby="lr-change-request-note-limit"
+      />
+      <p id="lr-change-request-note-limit" class="tw:mt-2 tw:text-tpl-caption" :class="changeRequestTooLong ? 'tw:text-destructive' : 'tw:text-tpl-secondary'">
+        最多 {{ CHANGE_REQUEST_NOTE_LIMIT }} 字
+      </p>
+      <Alert v-if="changeRequestError" tone="danger" class="tw:mt-3 tw:[overflow-wrap:anywhere]">
+        {{ changeRequestError }}
+      </Alert>
+    </FormDialog>
 
     <!-- #3824: director/super_admin read-only view of the original author's saved body -->
-    <AtDialog
-      :open="showAuthorSnapshots"
-      title="原作者內容（唯讀）"
-      size="sm"
-      close-label="關閉原作者內容"
-      @close="showAuthorSnapshots = false"
-    >
-      <p v-if="!authorSnapshots.length" class="lr-director-note-hint">載入中或沒有資料。</p>
-      <div v-for="snap in authorSnapshots" :key="snap.id" class="lr-director-note-body">
-        <p class="lr-director-note-meta">{{ snap.author_teacher_name }} · {{ snap.created_at }}</p>
-        <pre style="white-space:pre-wrap">{{ snap.payload?.Content }}</pre>
-        <template v-for="[key, label] in AUTHOR_SNAPSHOT_FIELDS" :key="key">
-          <p v-if="snap.payload?.[key]">{{ label }}：{{ snap.payload[key] }}</p>
-        </template>
-        <p v-if="safeAttachmentHref(snap.payload?.AttachmentUrl)">附件：<a :href="safeAttachmentHref(snap.payload.AttachmentUrl)" target="_blank" rel="noopener noreferrer">開啟附件</a></p>
-        <p v-if="snap.payload?.teacher_comment?.content">給家長的話：{{ snap.payload.teacher_comment.content }}</p>
-      </div>
-    </AtDialog>
+    <Dialog :open="showAuthorSnapshots" @update:open="open => !open && closeAuthorSnapshots()">
+      <DialogContent
+        :show-close-button="false"
+        class="lr-author-snapshots tw:p-4"
+        @close-auto-focus="focusAuthorSnapshotsTrigger"
+      >
+        <DialogHeader class="tw:grid tw:grid-cols-[minmax(0,1fr)_auto] tw:items-start tw:gap-3 tw:text-left">
+          <div>
+            <DialogTitle class="tw:text-tpl-unit">原作者內容（唯讀）</DialogTitle>
+            <DialogDescription class="tw:mt-2 tw:text-tpl-caption tw:text-tpl-secondary">
+              評量更換授課老師前保存的內容。
+            </DialogDescription>
+          </div>
+          <DialogClose as-child>
+            <Button type="button" variant="ghost" class="tw:size-11 tw:p-0" aria-label="關閉原作者內容">
+              <X aria-hidden="true" />
+            </Button>
+          </DialogClose>
+        </DialogHeader>
+        <div class="lr-author-snapshots-body">
+          <p v-if="authorSnapshotsBusy" role="status" class="tw:text-tpl-body">載入中…</p>
+          <Alert v-else-if="authorSnapshotsError" tone="danger">
+            <p class="tw:text-tpl-body">{{ authorSnapshotsError }}</p>
+            <Button type="button" variant="outline" class="tw:mt-2" :class="control.row" @click="loadAuthorSnapshots">
+              重新載入
+            </Button>
+          </Alert>
+          <p v-else-if="!authorSnapshots.length" class="tw:text-tpl-body">目前沒有已保存的原作者內容。</p>
+          <article v-for="snap in authorSnapshots" :key="snap.id" class="lr-author-snapshot">
+            <h4 class="tw:text-tpl-body tw:font-semibold">{{ snap.author_teacher_name }}</h4>
+            <p class="tw:text-tpl-caption tw:text-tpl-secondary">{{ snap.created_at }}</p>
+            <p v-if="snap.payload?.Content">{{ snap.payload.Content }}</p>
+            <template v-for="[key, label] in AUTHOR_SNAPSHOT_FIELDS" :key="key">
+              <p v-if="snap.payload?.[key]">{{ label }}：{{ snap.payload[key] }}</p>
+            </template>
+            <Button
+              v-if="safeAttachmentHref(snap.payload?.AttachmentUrl)"
+              as="a"
+              :href="safeAttachmentHref(snap.payload.AttachmentUrl)"
+              target="_blank"
+              rel="noopener noreferrer"
+              variant="outline"
+              :class="control.row"
+            >開啟附件</Button>
+            <p v-if="snap.payload?.teacher_comment?.content">給家長的話：{{ snap.payload.teacher_comment.content }}</p>
+          </article>
+        </div>
+      </DialogContent>
+    </Dialog>
 
     <!-- Director: quick internal note to teacher (no full edit flow) -->
-    <AtDialog
-      :open="showDirectorNoteModal"
-      title="主任給老師評語"
-      size="sm"
-      panel-class="lr-director-note-dialog"
-      close-label="關閉主任評語"
-      @close="closeDirectorNoteModal"
-    >
-        <div class="lr-director-note-body">
-          <p v-if="directorNoteTarget" class="lr-director-note-meta">
-            {{ directorNoteTarget.student_name }} · {{ directorNoteTarget.SessionDate }} {{ directorNoteTarget.StartTime || '' }}
-            <span v-if="directorNoteTarget.teacher_name"> · {{ directorNoteTarget.teacher_name }}</span>
+    <Dialog :open="showDirectorNoteModal" @update:open="requestDirectorNoteClose">
+      <DialogContent
+        :show-close-button="false"
+        class="tw:max-h-[calc(100dvh-env(safe-area-inset-top)-env(safe-area-inset-bottom)-2rem)] tw:overflow-y-auto tw:p-4 tw:sm:max-w-lg"
+        @close-auto-focus="focusDirectorNoteTrigger"
+      >
+        <DialogHeader class="tw:grid tw:grid-cols-[minmax(0,1fr)_auto] tw:items-start tw:gap-3 tw:text-left">
+          <div class="tw:min-w-0">
+            <DialogTitle class="tw:text-tpl-unit">主任給老師評語</DialogTitle>
+            <DialogDescription class="tw:mt-2 tw:text-tpl-caption tw:text-tpl-secondary">
+              內部留言，老師可見，不會顯示給家長。按「需修改」時寫的說明也會存在這裡，可補充或改寫，原審核狀態會保留。
+            </DialogDescription>
+          </div>
+          <DialogClose as-child>
+            <Button type="button" variant="ghost" class="tw:size-11 tw:p-0" aria-label="關閉主任評語" :disabled="directorNoteSaving">
+              <X aria-hidden="true" />
+            </Button>
+          </DialogClose>
+        </DialogHeader>
+        <form class="tw:grid tw:min-w-0 tw:gap-3" @submit.prevent="submitDirectorNoteModal">
+          <p v-if="directorNoteTarget" class="lr-director-note-context">
+            <span>{{ directorNoteTarget.student_name }}</span>
+            <span>{{ directorNoteTarget.SessionDate }} {{ directorNoteTarget.StartTime || '' }}</span>
+            <span v-if="directorNoteTarget.teacher_name">{{ directorNoteTarget.teacher_name }}</span>
           </p>
-          <p class="lr-director-note-hint">內部留言，老師可見，不會顯示給家長。與「需修改說明」不同，可不送審狀態也能補充。</p>
-          <textarea
-            v-model="directorNoteDraft"
-            class="lr-director-note-textarea"
-            rows="5"
-            maxlength="500"
-            placeholder="例：請補上週考錯題類型、或提醒下堂帶課本…"
-          ></textarea>
-          <div v-if="directorNoteError" class="lr-teacher-comment-error">{{ directorNoteError }}</div>
-        </div>
-      <template #actions>
-        <AtButton variant="ghost" shape="rect" @click="closeDirectorNoteModal">取消</AtButton>
-        <AtButton
-          variant="primary"
-          shape="rect"
-          :loading="directorNoteSaving"
-          :disabled="directorNoteSaving"
-          @click="submitDirectorNoteModal"
-        >儲存</AtButton>
-      </template>
-    </AtDialog>
+          <div class="tw:grid tw:min-w-0 tw:gap-1">
+            <label for="lr-director-note-text" class="tw:text-tpl-body tw:font-semibold">評語內容</label>
+            <Textarea
+              id="lr-director-note-text"
+              v-model="directorNoteDraft"
+              class="tw:text-tpl-body tw:md:text-tpl-body"
+              rows="5"
+              maxlength="500"
+              placeholder="例如請補上週考錯題類型，或提醒下堂帶課本…"
+              :disabled="directorNoteSaving"
+            />
+          </div>
+          <Alert v-if="directorNoteError" tone="danger">
+            <p class="tw:text-tpl-body tw:[overflow-wrap:anywhere]">{{ directorNoteError }}</p>
+          </Alert>
+          <DialogFooter class="tw:border-t tw:pt-3">
+            <DialogClose as-child>
+              <Button type="button" variant="outline" :class="control.row" :disabled="directorNoteSaving">取消</Button>
+            </DialogClose>
+            <Button type="submit" :class="control.row" :disabled="directorNoteSaving" :aria-busy="directorNoteSaving || undefined">
+              {{ directorNoteSaving ? '儲存中…' : '儲存' }}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
 
     <!-- Page-level toast: must stay outside the modal (closeModal hides showModal). -->
     <Transition name="lr-toast">
@@ -1522,25 +1644,32 @@
         {{ downloadToast }}
       </div>
     </Transition>
-  </div>
+  </Tabs>
 </template>
 
 <script setup>
 import { trackedFetch as fetch } from '../lib/loadingBar';
-import { ref, onMounted, onBeforeUnmount, reactive, computed, watch, nextTick } from 'vue';
+import { shallowRef, ref, onMounted, onBeforeUnmount, reactive, computed, watch, nextTick } from 'vue';
 import { safeHttpHref } from '../lib/safeHttpHref.js';
 import { deleteRecordConfirmText } from '../lib/learningRecordDeleteConfirm.js';
 import { isDirectorRole as roleIsDirector } from '../lib/roleCapabilities.js';
 import { supabase } from '../supabase';
 import LearningRecordExportModal from '../components/learning-records/LearningRecordExportModal.vue';
+import LearningScheduleLesson from '../components/learning-records/LearningScheduleLesson.vue';
 import SearchableSelect from '../components/SearchableSelect.vue';
-import AtEmpty from '../components/design-system/AtEmpty.vue';
-import AtButton from '../components/design-system/AtButton.vue';
-import AtSelectAll from '../components/design-system/AtSelectAll.vue';
+import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Eye, RefreshCw, Search, Trash2, X } from 'lucide-vue-next';
+import { CollapsibleGroup, FilterChip, PageHeader, SectionCard, SelectionBar, control, pageTabs } from '../components/ui/page';
+import { Button } from '../components/ui/button';
+import { Checkbox } from '../components/ui/checkbox';
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../components/ui/dialog';
+import { Alert } from '../components/ui/alert';
+import { Input } from '../components/ui/input';
+import { Textarea } from '../components/ui/textarea';
+import { Tabs, TabsList, TabsTrigger } from '../components/ui/tabs';
 import AtDisclosureCard from '../components/design-system/AtDisclosureCard.vue';
-import AtDialog from '../components/design-system/AtDialog.vue';
-import AtPageHeader from '../components/design-system/AtPageHeader.vue';
-import AtTabs from '../components/design-system/AtTabs.vue';
+import ConfirmDialog from '../components/app-overlay/ConfirmDialog.vue';
+import FormDialog from '../components/app-overlay/FormDialog.vue';
+import { useToast } from '../composables/useToast';
 import FeedbackInlinePreview from '../components/learning-records/FeedbackInlinePreview.vue';
 import LearningRecordPreview from '../components/learning-records/LearningRecordPreview.vue';
 import LessonPlanUnits from '../components/learning-records/LessonPlanUnits.vue';
@@ -1557,7 +1686,6 @@ import { createPerfTracker } from '../lib/usePerformanceMetrics';
 import perfFlags, { loadRemoteFlags } from '../lib/perfFlags';
 import {
   buildTeacherClassParams,
-  learningSessionStatusLabel,
   resolveLearningSessionState,
 } from '../lib/sessionConsistency';
 import { resolveLearningRecordsDefaultWindowStart } from '../lib/learningRecordsWindow';
@@ -1592,7 +1720,8 @@ import { createLearningRecordSaver } from '../composables/useLearningRecordSave'
 import { useSelection } from '../composables/useSelection';
 import { createLearningRecordReadLane, useLearningRecordRollback } from '../composables/useLearningRecordRollback';
 
-const props = defineProps(['branchId', 'userRole', 'userId', 'targetRecordId', 'targetSession', 'targetStudentName', 'targetOnlyUnfilled', 'feedbackFocusToken']);
+const props = defineProps(['branchId', 'userRole', 'userId', 'targetRecordId', 'targetSession', 'targetStudentName', 'targetUnfilled', 'feedbackFocusToken']);
+const editorTextField = 'lr-editor-entry tw:text-[length:var(--tpl-text-body)] tw:md:text-[length:var(--tpl-text-body)]';
 const emit = defineEmits(['feedback-read', 'clear-target-student']);
 
 const feedbackPreviewOpen = ref(new Set());
@@ -1641,12 +1770,33 @@ const updateViewportMode = () => {
 const loadingAll = ref(false);
 const recordsLoadError = ref('');
 const showModal = ref(false);
+const editorCloseButton = shallowRef(null);
+let editorTrigger = null;
+const scheduleActionTrigger = shallowRef(null);
+const scheduleOpenErrorKey = ref(null);
+let scheduleOpenController = null;
 const isEditing = ref(false);
 // 從課表點選堂次開啟評量表時設為該 ClassSessionID（無 csId 則為 -1），用於阻擋 form watch 的 applyTeacherFormDefaults 覆蓋（Bug fix 2026-04-18）
 const _openedFromScheduleSession = ref(0);
 const showChangeTeacherModal = ref(false);
 const showDraftPanel = ref(false);
+const showDraftDelete = ref(false);
 const draftList = ref([]);
+const draftPanelClose = shallowRef(null);
+const draftToDelete = ref(null);
+let draftPanelTrigger = null;
+let draftDeleteTrigger = null;
+const draftLessonLabel = (draft) => [
+  draft.studentName,
+  draft.subject,
+  draft.sessionDate,
+  [draft.startTime, draft.endTime].filter(Boolean).join('–'),
+].filter(Boolean).join(' · ');
+const draftDeleteDescription = computed(() => {
+  const draft = draftToDelete.value;
+  if (!draft) return '';
+  return `「${draftLessonLabel(draft)}」的未完成草稿清除後就無法復原。`;
+});
 const draftStatusText = ref('');
 const draftSaveError = ref(false);
 const submitInFlight = ref(false);
@@ -1662,11 +1812,19 @@ const draftScope = ref(null);
 const saveLearningRecord = createLearningRecordSaver();
 const _draftThrottleTimer = ref(null);
 const teacherChangeSubmitting = ref(false);
+const teacherChangeError = ref('');
+const teacherChangesRefreshing = reactive(new Map());
+let teacherChangeTrigger = null;
 const teacherList = ref([]);
+const teacherListStatus = ref('loading');
 const studentList = ref([]);
 const courseList = ref([]);
-const teacherClassList = ref([]);  // teacher's own StudentClasses for schedule
-const sessionDatesByClassId = ref({});
+const teacherSchedule = shallowRef(null);
+const teacherScheduleLoading = ref(true);
+const teacherScheduleError = ref(false);
+let teacherScheduleRequest = 0;
+const teacherClassList = computed(() => teacherSchedule.value?.rows || []);
+const sessionDatesByClassId = computed(() => teacherSchedule.value?.byClass || {});
 /** Director: class-sessions keyed by student_class id (for form time binding). */
 const directorSessionsByClassId = ref({});
 /** Director 新增：時間已由課程／堂次帶入，與 ClassSessionID>0 一併鎖定。 */
@@ -1754,9 +1912,15 @@ const loadedOldestDate = computed(() => {
   return dates.reduce((min, d) => (d < min ? d : min));
 });
 
+// #4529 A: 待補評量's course-id scope (declared before hasActiveFilters, which counts it).
+const unfilledTarget = props.targetUnfilled || null;
+const targetStudentClassIds = ref(unfilledTarget?.studentClassIds?.length ? [...unfilledTarget.studentClassIds] : []);
+const fillRateAttendance = ref(Boolean(unfilledTarget?.startDate && unfilledTarget?.endDate));
+const targetStudentLabel = ref(targetStudentClassIds.value.length ? String(unfilledTarget.label || '') : '');
 /** 是否有啟用中的篩選條件，供空狀態 CTA 與清除按鈕用。 */
 const hasActiveFilters = computed(() =>
-  !!(filters.student_name || filters.teacher_name.trim() || filters.start_date || filters.end_date || filters.subject)
+  !!(filters.student_name || filters.teacher_name.trim() || filters.start_date || filters.end_date || filters.subject
+    || targetStudentClassIds.value.length)
 );
 
 /** 啟用中的篩選項目數，顯示在標題列 badge（不計 status，已由上方 tab 處理）。 */
@@ -1785,10 +1949,18 @@ if (openedForStudent) {
   reviewTab.value = 'all';
   emit('clear-target-student'); // consumed once: a later plain visit to 學習日誌 must not keep this filter
 }
+// #4529 A: opened from 待補評量 (a student's course ids, whole history) or the dashboard's 看未填評量 (this campus,
+// the card's window) = 未填 on every status, the same scope the entry point counted. Consumed once, like the student name.
+if (unfilledTarget) {
+  filters.start_date = unfilledTarget.startDate || '';
+  filters.end_date = unfilledTarget.endDate || '';
+  if (targetStudentClassIds.value.length) defaultWindowDisabled.value = true;
+  reviewTab.value = 'all';
+  emit('clear-target-student');
+}
 const replyMode = ref(false);
 const feedbackReplyTextareaEl = ref(null);
-// #4529 A: opened from the student list's 待補評量 = that student's evaluations still to fill (待審／需修改, body empty).
-const onlyUnfilled = ref(openedForStudent && props.targetOnlyUnfilled === true);
+const onlyUnfilled = ref(Boolean(unfilledTarget));
 // #199: symmetric "only filled" lens so directors/super-admins can review completed
 // assessments — every other filter here is unfilled/to-do oriented. Client-side display
 // only (no API/data/permission change); mutually exclusive with onlyUnfilled below.
@@ -1808,17 +1980,22 @@ const showMoreFilters = ref(false);
 // permanently expanded, adding 4+ always-visible form rows above the record list on
 // every load. Auto-expand only if a filter is already active on mount so context isn't hidden.
 const showAdvancedFilters = ref(false);
-const activeSecondaryFilterCount = computed(() => {
-  let n = 0;
-  if (isTeacher.value && teacherPriorityFilter.value !== 'all') n += 1;
-  if (feedbackFilter.value !== 'all') n += 1;
-  return n;
-});
+const filterField = 'tw:h-11 tw:min-w-0 tw:text-tpl-body tw:md:text-tpl-body';
+const filterDateField = 'tw:w-full tw:rounded-md tw:border tw:border-input tw:bg-background tw:px-3 tw:py-0 tw:leading-normal tw:text-foreground tw:tabular-nums tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50';
+const activeSecondaryFilterCount = computed(() => Number(isTeacher.value && teacherPriorityFilter.value !== 'all')
+  + Number(feedbackFilter.value !== 'all'));
+function selectTeacherReviewTab(tab) {
+  teacherFilterTab.value = tab;
+  teacherPriorityFilter.value = 'all';
+}
+function selectTeacherPriority(priority) {
+  if (priority !== 'all') teacherFilterTab.value = 'all';
+  teacherPriorityFilter.value = priority;
+}
 function toggleUnfilledShortcut() {
   if (isTeacher.value) {
     const on = teacherPriorityFilter.value === 'unfilled';
-    teacherFilterTab.value = 'all';
-    teacherPriorityFilter.value = on ? 'all' : 'unfilled';
+    selectTeacherPriority(on ? 'all' : 'unfilled');
     if (!on) showMoreFilters.value = true;
   } else {
     const on = onlyUnfilled.value;
@@ -1831,7 +2008,10 @@ watch(reviewTab, (t) => {
   if (t === 'rejected' && onlyUnfilled.value) onlyUnfilled.value = false;
 });
 // #199: the two "only" lenses are mutually exclusive.
-watch(onlyUnfilled, (v) => { if (v) onlyFilled.value = false; });
+watch(onlyUnfilled, (v) => {
+  if (v) onlyFilled.value = false;
+  if (fillRateAttendance.value) fetchRecords();
+});
 watch(onlyFilled, (v) => { if (v) onlyUnfilled.value = false; });
 // Bulk-approve is opt-in (Gmail/Files-style "Select" mode) rather than always-on
 // checkboxes on every row/card — the checkbox only appears once the director
@@ -1958,6 +2138,8 @@ const filteredRecords = computed(() => {
       if (r.Status === 'approved') {
         return reviewTab.value === 'approved' || reviewTab.value === 'all';
       }
+      // #4529 A: a rejected record can be edited again, so an empty one is still to fill (the fill-rate card counts it).
+      if (r.Status === 'rejected') return reviewTab.value === 'all';
       return false;
     });
   }
@@ -2017,7 +2199,7 @@ const filteredGroupedRecords = computed(() => {
     else if (s === 'rejected') c.rejected += 1;
     else if (s === 'changes_requested') c.changes_requested += 1;
     else if (s === 'pending') c.pending += 1;
-    if (!hasBody(record) && (s === 'pending' || s === 'changes_requested' || s === 'approved')) c.unfilled += 1;
+    if (!hasBody(record) && (s === 'pending' || s === 'changes_requested' || s === 'approved' || s === 'rejected')) c.unfilled += 1;
   }
 
   for (const record of filteredRecords.value) {
@@ -2134,7 +2316,7 @@ const serverApprovedBadge = computed(() => {
 const kpiUnfilledCount = computed(() =>
   (records.value || []).filter((r) => {
     if (hasLearningRecordBody(r)) return false;
-    return r.Status === 'pending' || r.Status === 'changes_requested' || r.Status === 'approved';
+    return r.Status === 'pending' || r.Status === 'changes_requested' || r.Status === 'approved' || r.Status === 'rejected';
   }).length
 );
 const directorReviewHint = computed(() => ({
@@ -2415,6 +2597,7 @@ const selection = useSelection(computed(() => filteredGroupedRecords.value.flatM
     && (reviewTab.value === 'pending' || reviewTab.value === 'changes_requested')
     && (r.Status === 'pending' || r.Status === 'changes_requested'),
 });
+const selectAllState = computed(() => selection.all ? true : selection.mixed ? 'indeterminate' : false);
 
 // While in selection mode, tapping the row/card toggles its checkbox instead of
 // opening the detail modal — matches the mode's own affordance (Gmail/Files pattern).
@@ -2460,6 +2643,12 @@ const form = reactive({
   NextWeekTestScope: '',
   Performance: 'good',
   Comment: '',
+  StuckPoints: '',
+  Remedy: '',
+  NextCheck: '',
+  CheckResult: '',
+  CheckOfRecordID: null,
+  CheckText: '',
   Status: '',
   ReviewNote: ''
 });
@@ -2469,7 +2658,39 @@ const _activeRecordRef = ref(null);
 const previousLessonSummary = ref(null);
 const previousSummaryLoading = ref(false);
 const previousSummaryError = ref('');
-const previousSummaryContext = ref({ studentClassId: 0, sessionDate: '', excludeId: 0 });
+const previousSummaryContext = ref({ studentClassId: 0, sessionDate: '', excludeId: 0, startTime: '' });
+// TrueFit V1 (#4970): the previous lesson's 下次要驗收什麼, graded here into CheckResult.
+const previousCheck = ref(null);
+const CHECK_RESULT_OPTIONS = [
+  { value: 'independent', label: '獨立完成' },
+  { value: 'hinted', label: '需要提示' },
+  { value: 'not_yet', label: '還不會' },
+];
+const formatMonthDay = (ymd) => String(ymd || '').slice(5, 10).replace('-', '/');
+// 還不會: carry the same check into this lesson unless the teacher already wrote a new one.
+// #6094: the result belongs to the check it was picked for; a draft keeps the pair, and a different check asks again.
+const onCheckResultPicked = (value) => {
+  form.CheckOfRecordID = previousCheck.value?.id ?? null;
+  form.CheckText = previousCheck.value?.next_check || '';
+  if (value === 'not_yet' && !String(form.NextCheck || '').trim() && previousCheck.value?.next_check) {
+    form.NextCheck = carriedNextCheck = previousCheck.value.next_check;
+  }
+};
+// A check copied by 還不會 belongs to that lesson: another lesson drops the card at once, and the copy unless edited since.
+let carriedNextCheck = '';
+const dropPreviousCheckCard = () => {
+  previousCheck.value = null;
+  if (carriedNextCheck && form.NextCheck === carriedNextCheck) form.NextCheck = '';
+  carriedNextCheck = '';
+};
+const clearCheckResult = () => { form.CheckResult = ''; form.CheckOfRecordID = null; form.CheckText = ''; };
+// A restored draft or saved record whose result graded another check than the one now shown: clear it to grade again.
+// A result stays only while the card shows the same check (record and text) it graded; a saved record learns its text here.
+watch(() => [previousCheck.value?.id, previousCheck.value?.next_check, form.CheckResult, form.CheckOfRecordID, form.CheckText], ([shownId, shownText, result, gradedId, gradedText]) => {
+  if (!shownId || !result) return;
+  if (Number(gradedId || 0) !== Number(shownId) || (gradedText && gradedText !== shownText)) clearCheckResult();
+  else if (!gradedText) form.CheckText = shownText || '';
+});
 const teacherCommentContent = ref('');
 const teacherCommentSaving = ref(false);
 const teacherCommentError = ref('');
@@ -2482,17 +2703,70 @@ const feedbackReplyError = ref('');
 const AUTHOR_SNAPSHOT_FIELDS = [
   ['Progress', '進度'], ['NextHomework', '作業'], ['NextWeekTestScope', '下週考試範圍'], ['QuizScore', '測驗成績'],
   ['HomeworkStatus', '作業完成度'], ['Performance', '課堂表現'], ['Comment', '備註'],
+  ['StuckPoints', '卡在哪裡'], ['Remedy', '補強方法'], ['NextCheck', '下次驗收'],
 ];
 const safeAttachmentHref = safeHttpHref;
 const showAuthorSnapshots = ref(false);
 const authorSnapshots = ref([]);
-const openAuthorSnapshots = async () => {
+const authorSnapshotsBusy = ref(false);
+const authorSnapshotsError = ref('');
+let authorSnapshotsTrigger = null;
+let authorSnapshotsRequest = null;
+
+const openAuthorSnapshots = (event) => {
   if (!isDirectorRole.value || !form.id) return;
-  authorSnapshots.value = [];
+  authorSnapshotsTrigger = event.currentTarget;
   showAuthorSnapshots.value = true;
-  const token = await getToken();
-  const res = await fetch(`/api/v1/learning-records/${form.id}/author-snapshots`, { headers: { Authorization: `Bearer ${token}` } });
-  if (res.ok) authorSnapshots.value = await res.json();
+  loadAuthorSnapshots();
+};
+
+const loadAuthorSnapshots = async () => {
+  if (!isDirectorRole.value || !showAuthorSnapshots.value || !form.id || authorSnapshotsBusy.value) return;
+  const recordId = form.id;
+  const controller = new AbortController();
+  authorSnapshotsRequest = controller;
+  authorSnapshots.value = [];
+  authorSnapshotsBusy.value = true;
+  authorSnapshotsError.value = '';
+  try {
+    const token = await getToken();
+    if (controller.signal.aborted) return;
+    if (!token) {
+      authorSnapshotsError.value = '請重新登入後再開啟原作者內容。';
+      return;
+    }
+    const res = await fetch(`/api/v1/learning-records/${recordId}/author-snapshots`, {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: controller.signal,
+    });
+    if (!res.ok) throw new Error('Failed to load author snapshots');
+    const snapshots = await res.json();
+    if (!controller.signal.aborted && form.id === recordId) authorSnapshots.value = snapshots;
+  } catch {
+    if (!controller.signal.aborted && form.id === recordId) {
+      authorSnapshotsError.value = '原作者內容載入失敗，請重新載入。';
+    }
+  } finally {
+    if (authorSnapshotsRequest === controller) {
+      authorSnapshotsBusy.value = false;
+      authorSnapshotsRequest = null;
+    }
+  }
+};
+
+const closeAuthorSnapshots = () => {
+  authorSnapshotsRequest?.abort();
+  authorSnapshotsRequest = null;
+  authorSnapshots.value = [];
+  authorSnapshotsBusy.value = false;
+  authorSnapshotsError.value = '';
+  showAuthorSnapshots.value = false;
+};
+
+const focusAuthorSnapshotsTrigger = (event) => {
+  event.preventDefault();
+  if (showModal.value && authorSnapshotsTrigger?.isConnected) authorSnapshotsTrigger.focus();
+  authorSnapshotsTrigger = null;
 };
 
 const showDirectorNoteModal = ref(false);
@@ -2500,9 +2774,11 @@ const directorNoteTarget = ref(null);
 const directorNoteDraft = ref('');
 const directorNoteSaving = ref(false);
 const directorNoteError = ref('');
+let directorNoteTrigger = null;
 
-const openDirectorNoteModal = (record) => {
+const openDirectorNoteModal = (record, event) => {
   if (!isDirectorRole.value || !record?.id) return;
+  directorNoteTrigger = event.currentTarget;
   directorNoteTarget.value = record;
   directorNoteDraft.value = String(record?.teacher_comment?.content || '').trim() || '';
   directorNoteError.value = '';
@@ -2517,6 +2793,16 @@ const closeDirectorNoteModal = () => {
   directorNoteSaving.value = false;
 };
 
+const requestDirectorNoteClose = (open) => {
+  if (!open && !directorNoteSaving.value) closeDirectorNoteModal();
+};
+
+const focusDirectorNoteTrigger = (event) => {
+  event.preventDefault();
+  if (directorNoteTrigger?.isConnected) directorNoteTrigger.focus();
+  directorNoteTrigger = null;
+};
+
 const submitDirectorNoteModal = async () => {
   const recordId = Number(directorNoteTarget.value?.id || 0);
   if (!recordId || directorNoteSaving.value) return;
@@ -2527,8 +2813,10 @@ const submitDirectorNoteModal = async () => {
   }
   directorNoteSaving.value = true;
   directorNoteError.value = '';
+  const savedOwnerEpoch = ownerEpoch.value;
   try {
     const token = await getToken();
+    if (savedOwnerEpoch !== ownerEpoch.value) return;
     if (!token) throw new Error('請重新登入');
     const res = await fetch(`/api/v1/learning-records/${recordId}/teacher-comment`, {
       method: 'PUT',
@@ -2539,6 +2827,7 @@ const submitDirectorNoteModal = async () => {
       body: JSON.stringify({ content }),
     });
     const json = await res.json().catch(() => ({}));
+    if (savedOwnerEpoch !== ownerEpoch.value) return;
     if (!res.ok) throw new Error(json?.message || '儲存主任評語失敗');
     updateRecordTeacherComment(recordId, json.comment || null);
     if (Number(form.id) === recordId) {
@@ -2546,9 +2835,9 @@ const submitDirectorNoteModal = async () => {
     }
     closeDirectorNoteModal();
   } catch (e) {
-    directorNoteError.value = e?.message || '儲存主任評語失敗';
+    if (savedOwnerEpoch === ownerEpoch.value) directorNoteError.value = e?.message || '儲存主任評語失敗';
   } finally {
-    directorNoteSaving.value = false;
+    if (savedOwnerEpoch === ownerEpoch.value) directorNoteSaving.value = false;
   }
 };
 const teacherChangeForm = reactive({
@@ -2754,29 +3043,41 @@ const homeworkStatusLabel = (status) => {
   return map[String(status || '').trim()] || '—';
 };
 
+// #6094: a newer load or a reset supersedes any in-flight summary request (its late answer is dropped).
+let previousSummaryRequest = 0;
 const resetPreviousSummaryState = () => {
+  previousSummaryRequest += 1;
   previousLessonSummary.value = null;
+  previousCheck.value = null;
   previousSummaryError.value = '';
   previousSummaryLoading.value = false;
-  previousSummaryContext.value = { studentClassId: 0, sessionDate: '', excludeId: 0 };
+  previousSummaryContext.value = { studentClassId: 0, sessionDate: '', excludeId: 0, startTime: '' };
+  carriedNextCheck = '';
 };
 
 const loadLatestApprovedSummary = async ({ studentClassId = 0, sessionDate = '', excludeId = 0 } = {}) => {
+  const requestId = ++previousSummaryRequest;
+  const isLatest = () => requestId === previousSummaryRequest;
   const sid = Number(studentClassId || 0);
   if (sid <= 0) {
     previousLessonSummary.value = null;
+    previousCheck.value = null;
     previousSummaryError.value = '';
     previousSummaryLoading.value = false;
     return;
   }
 
+  // #6094: an earlier lesson on the same day counts as the previous one, as the save check allows.
+  const startTime = normalizeTime(form.StartTime) || String(form.StartTime || '').slice(0, 5);
   previousSummaryContext.value = {
     studentClassId: sid,
     sessionDate: String(sessionDate || '').slice(0, 10),
     excludeId: Number(excludeId || 0),
+    startTime: /^\d{1,2}:\d{2}/.test(startTime) ? startTime : '',
   };
   previousSummaryLoading.value = true;
   previousSummaryError.value = '';
+  dropPreviousCheckCard(); // only a response for the current lesson can be graded or copied
 
   try {
     const token = await getToken();
@@ -2784,36 +3085,46 @@ const loadLatestApprovedSummary = async ({ studentClassId = 0, sessionDate = '',
     const params = new URLSearchParams({ student_class_id: String(sid) });
     if (previousSummaryContext.value.sessionDate) params.set('session_date', previousSummaryContext.value.sessionDate);
     if (previousSummaryContext.value.excludeId > 0) params.set('exclude_id', String(previousSummaryContext.value.excludeId));
+    if (previousSummaryContext.value.startTime) params.set('start_time', previousSummaryContext.value.startTime);
     const res = await fetch(`/api/v1/learning-records/latest-approved-summary?${params.toString()}`, {
       headers: { Authorization: `Bearer ${token}` },
     });
     const json = await res.json().catch(() => ({}));
+    if (!isLatest()) return;
     if (!res.ok) throw new Error(json?.message || '上一堂資料載入失敗');
     previousLessonSummary.value = json?.summary || null;
+    previousCheck.value = json?.previous_check || null;
   } catch (e) {
+    if (!isLatest()) return;
     console.error('[LR] load latest-approved-summary failed:', e);
     previousLessonSummary.value = null;
+    previousCheck.value = null;
     previousSummaryError.value = '上一堂資料暫時無法讀取，請稍後再試';
   } finally {
-    previousSummaryLoading.value = false;
+    if (isLatest()) previousSummaryLoading.value = false;
   }
 };
 
 // ── Fetch dropdown data ──
 const fetchTeachers = async () => {
+  const requestedOwnerEpoch = ownerEpoch.value;
+  const branchId = props.branchId;
+  teacherListStatus.value = 'loading';
   try {
     const token = await getToken();
-    if (!token) return;
+    if (requestedOwnerEpoch !== ownerEpoch.value) return;
+    if (!token) throw new Error('No session for teacher list');
     const params = new URLSearchParams({ per_page: 'all', status: 'active' });
-    if (props.branchId) params.set('branch_id', String(props.branchId));
+    if (branchId) params.set('branch_id', String(branchId));
 
     const res = await fetch(`/api/v1/teachers?${params.toString()}`, {
       headers: { 'Authorization': `Bearer ${token}` }
     });
     if (res.ok) {
       const json = await res.json();
+      if (requestedOwnerEpoch !== ownerEpoch.value) return;
       const rows = Array.isArray(json?.data) ? json.data : (Array.isArray(json) ? json : []);
-      const currentBranchId = props.branchId != null ? String(props.branchId) : '';
+      const currentBranchId = branchId != null ? String(branchId) : '';
       const filteredRows = rows.filter((teacher) => {
         if ((teacher?.status || 'active') !== 'active') return false;
         if (!currentBranchId) return true;
@@ -2827,8 +3138,13 @@ const fetchTeachers = async () => {
       const dedupById = new Map();
       filteredRows.forEach((teacher) => dedupById.set(String(teacher.id), teacher));
       teacherList.value = Array.from(dedupById.values());
+      teacherListStatus.value = 'ready';
+      return;
     }
-  } catch (e) { console.error('fetchTeachers', e); }
+  } catch (e) {
+    if (requestedOwnerEpoch === ownerEpoch.value) console.error('fetchTeachers', e);
+  }
+  if (requestedOwnerEpoch === ownerEpoch.value) teacherListStatus.value = 'error';
 };
 
 const fetchStudents = async () => {
@@ -2870,59 +3186,51 @@ const fetchSubjects = async () => {
 // ── Teacher: fetch own student-classes for schedule widget ──
 const fetchTeacherClasses = async () => {
   if (!isTeacher.value) return;
+  const branchId = props.branchId;
+  const owner = ownerEpoch.value;
+  const request = ++teacherScheduleRequest;
+  const isCurrent = () => owner === ownerEpoch.value && request === teacherScheduleRequest;
+  teacherScheduleLoading.value = teacherSchedule.value?.owner !== owner;
+  teacherScheduleError.value = false;
   try {
     const token = await getToken();
-    if (!token) return;
+    if (!isCurrent()) return;
+    if (!token) throw new Error('Teacher schedule requires a session');
     // Include inactive/closed classes as well. Teachers may still need to fill
     // recent learning records for sessions that were attended before closure.
-    const params = buildTeacherClassParams({ branchId: props.branchId, perPage: 200 });
+    const params = buildTeacherClassParams({ branchId, perPage: 200 });
     const res = await fetch(`/api/v1/student-classes?${params}`, {
       headers: { 'Authorization': `Bearer ${token}`, 'Accept': 'application/json' }
     });
-    if (res.ok) {
-      const json = await res.json();
-      const rows = json.data || json || [];
-      teacherClassList.value = rows;
-      await fetchTeacherSessionDates(rows);
-    }
-  } catch (e) { console.error('fetchTeacherClasses', e); }
-};
-
-const fetchTeacherSessionDates = async (rows = []) => {
-  if (!isTeacher.value) {
-    sessionDatesByClassId.value = {};
-    return;
-  }
-  try {
-    const token = await getToken();
-    if (!token) return;
-    const classIds = (rows || [])
+    if (!res.ok) throw new Error(`Teacher classes request failed (${res.status})`);
+    const json = await res.json();
+    if (!isCurrent()) return;
+    const rows = json.data || json || [];
+    const classIds = rows
       .map((c) => Number(c.id || c.ID || 0))
       .filter((id) => id > 0);
-    if (classIds.length === 0) {
-      sessionDatesByClassId.value = {};
-      return;
-    }
-
-    const now = new Date();
-    const rangeStart = new Date(now.getFullYear(), now.getMonth() - 2, 1);
-    const rangeEnd = new Date(now.getFullYear(), now.getMonth() + 2, 0);
-    const startStr = `${rangeStart.getFullYear()}-${String(rangeStart.getMonth() + 1).padStart(2, '0')}-01`;
-    const endStr = `${rangeEnd.getFullYear()}-${String(rangeEnd.getMonth() + 1).padStart(2, '0')}-${String(rangeEnd.getDate()).padStart(2, '0')}`;
-
-    const { byClass } = await fetchClassSessions({
-      token,
-      studentClassIds: classIds,
-      start: startStr,
-      end: endStr,
-      perPage: perfFlags.SESSION_MAX_PER_PAGE,
-    });
-
-    sessionDatesByClassId.value = byClass || {};
-  } catch (e) {
-    console.error('fetchTeacherSessionDates', e);
+    const byClass = classIds.length > 0 ? await getTeacherScheduleSessions(token, classIds) : {};
+    if (isCurrent()) teacherSchedule.value = { owner, rows, byClass };
+  } catch (error) {
+    if (!isCurrent()) return;
+    teacherScheduleError.value = true;
+    console.error('fetchTeacherClasses', error);
+  } finally {
+    if (isCurrent()) teacherScheduleLoading.value = false;
   }
 };
+
+async function getTeacherScheduleSessions(token, classIds) {
+  const now = new Date();
+  const rangeStart = new Date(now.getFullYear(), now.getMonth() - 2, 1);
+  const rangeEnd = new Date(now.getFullYear(), now.getMonth() + 2, 0);
+  const start = `${rangeStart.getFullYear()}-${String(rangeStart.getMonth() + 1).padStart(2, '0')}-01`;
+  const end = `${rangeEnd.getFullYear()}-${String(rangeEnd.getMonth() + 1).padStart(2, '0')}-${String(rangeEnd.getDate()).padStart(2, '0')}`;
+  const { byClass } = await fetchClassSessions({
+    token, studentClassIds: classIds, start, end, perPage: perfFlags.SESSION_MAX_PER_PAGE,
+  });
+  return byClass;
+}
 
 const fetchDirectorSessionsForCourses = async (courses) => {
   if (!isDirectorRole.value || !props.branchId) {
@@ -2988,13 +3296,6 @@ const scheduleStatusPriority = (status) => {
   if (status === 'rejected') return 1;
   return 0;
 };
-
-const scheduleStatusLabel = learningSessionStatusLabel;
-
-// 與 SmartCalendar.vue 的 LEAVE_STATUSES 保持一致（請假類堂次不需填評量）。
-// 若未來新增請假類 ClassSession.Status，前後端（LearningRecord::scopeExcludeLeaveSessionPendingReview）
-// 必須同步更新，避免語意漂移。
-const LEAVE_STATUSES = new Set(['leave', 'leave_adjusted', 'excused']);
 
 const recordLookup = computed(() => {
   const map = new Map();
@@ -3075,16 +3376,22 @@ const resolveStudentClassIdForCurrentForm = () => {
 };
 
 watch(
-  () => [showModal.value, isEditing.value, form.StudentID, form.Subject, form.TeacherID, form.SessionDate],
+  () => [showModal.value, isEditing.value, form.StudentID, form.Subject, form.TeacherID, form.SessionDate, form.StartTime],
   ([visible, editing]) => {
     if (!visible || editing) return;
     const studentClassId = resolveStudentClassIdForCurrentForm();
-    if (studentClassId <= 0) return;
+    if (studentClassId <= 0) {
+      dropPreviousCheckCard();
+      resetPreviousSummaryState(); // a pending response is stale, and reselecting the course loads again
+      return;
+    }
     const sessionDate = String(form.SessionDate || '').slice(0, 10);
+    const startTime = normalizeTime(form.StartTime) || String(form.StartTime || '').slice(0, 5);
     const current = previousSummaryContext.value;
     if (
       Number(current.studentClassId || 0) === studentClassId &&
       String(current.sessionDate || '') === sessionDate &&
+      String(current.startTime || '') === (/^\d{1,2}:\d{2}/.test(startTime) ? startTime : '') &&
       Number(current.excludeId || 0) === 0
     ) {
       return;
@@ -3198,8 +3505,10 @@ const buildEvents = (targetDates) => {
 
       events.push({
         key: eventKey,
+        owner: teacherSchedule.value?.owner,
         classSessionId: csId || null,
         classId,
+        branchId: rawSession.branchId ?? props.branchId,
         studentId: sc.student_id || sc.StudentID,
         studentName,
         subject: sc.subject || sc.Subject || '?',
@@ -3255,6 +3564,7 @@ const weekDays = computed(() => {
 
 const weekHasEvents = computed(() => weekDays.value.some((day) => day.events.length > 0));
 const weekTotalMissingCount = computed(() => weekDays.value.reduce((sum, day) => sum + day.missingCount, 0));
+const unfilledShortcutCount = computed(() => isTeacher.value ? weekTotalMissingCount.value : kpiUnfilledCount.value);
 
 const findTeacherCourseForStudent = (studentId) => {
   if (!studentId) return null;
@@ -3297,7 +3607,7 @@ const resolveTeacherFormDefaults = ({ studentId = '', dateStr = localTodayYmd() 
 };
 
 const applyTeacherFormDefaults = ({ studentId = '', preserveStudent = false } = {}) => {
-  if (!isTeacher.value || isEditing.value) return;
+  if (!isTeacher.value || isEditing.value || _openedFromScheduleSession.value > 0) return;
   const defaults = resolveTeacherFormDefaults({
     studentId: preserveStudent ? (studentId || form.StudentID) : studentId,
     dateStr: form.SessionDate || localTodayYmd(),
@@ -3376,19 +3686,7 @@ const syncFormTimesFromCourseSchedule = () => {
   }
 };
 
-const openFromSchedule = async (ev) => {
-  if (ev.recordId) {
-    let existing = records.value.find((r) => Number(r.id) === Number(ev.recordId));
-    if (!existing) {
-      // 記錄存在於伺服器但不在本地清單（90 天視窗外）→ 重新拉取後重試
-      await fetchRecords();
-      existing = records.value.find((r) => Number(r.id) === Number(ev.recordId));
-    }
-    if (existing) {
-      openRecordAction(existing);
-      return;
-    }
-  }
+const openFromSchedule = (ev) => {
   _clearForm();
   forceReadOnly.value = false;
   Object.assign(form, {
@@ -3414,7 +3712,45 @@ const openFromSchedule = async (ev) => {
   }
 };
 
-const openFromScheduleMaybe = (ev) => {
+async function openScheduleLesson(lesson, event) {
+  if (lesson.owner !== ownerEpoch.value) return;
+  const trigger = event.currentTarget;
+  scheduleOpenController?.abort();
+  const controller = new AbortController();
+  scheduleOpenController = controller;
+  scheduleOpenErrorKey.value = null;
+  const owner = ownerEpoch.value;
+  const context = contextEpoch.value;
+  const stillSelected = () => !controller.signal.aborted && owner === ownerEpoch.value
+    && context === contextEpoch.value && !showModal.value;
+
+  if (lesson.recordId) {
+    const record = await findTargetRecord(lesson.recordId, lesson, controller.signal, row =>
+      !Number(row.ClassSessionID || 0)
+        && Number(row.StudentClassID || row.student_class_id) === lesson.classId
+        && String(row.SessionDate || '').slice(0, 10) === lesson.date
+        && normalizeTime(row.StartTime) === lesson.startTime);
+    if (!stillSelected()) return;
+    if (!record) {
+      scheduleOpenErrorKey.value = lesson.key;
+      trigger?.focus({ preventScroll: true });
+      return;
+    }
+    openRecordAction(record);
+  } else {
+    if (!stillSelected()) return;
+    openFromScheduleMaybe(lesson);
+  }
+  if (!showModal.value) return;
+  scheduleActionTrigger.value = trigger;
+}
+
+watch([ownerEpoch, scheduleView, weekOffset, pageMode], () => {
+  scheduleOpenController?.abort();
+  scheduleOpenErrorKey.value = null;
+}, { flush: 'sync' });
+
+const openFromScheduleMaybe = (ev, handoff) => {
   if (ev?.isSubstituted) {
     alert('此堂已由代課老師處理');
     return;
@@ -3425,6 +3761,10 @@ const openFromScheduleMaybe = (ev) => {
   }
   if (!ev?.recordId && ev?.fillLocked) {
     alert(ev.fillLockReason || '上課開始後開放填寫');
+    return;
+  }
+  if (ev?.recordId) {
+    if (handoff) void openTargetRecord(ev.recordId, handoff.target, handoff.signal);
     return;
   }
   openFromSchedule(ev);
@@ -3445,6 +3785,8 @@ const _buildRecordsParams = (page = 1, { beforeId = null } = {}) => {
   const params = new URLSearchParams();
   if (props.branchId) params.set('branch_id', props.branchId);
   if (filters.student_name) params.set('student_name', filters.student_name);
+  if (targetStudentClassIds.value.length) params.set('student_class_ids', targetStudentClassIds.value.join(','));
+  if (fillRateAttendance.value && onlyUnfilled.value) params.set('fill_rate_attendance', '1');
   if (filters.teacher_name.trim()) params.set('teacher_name', filters.teacher_name.trim());
   // 起始 > 結束時不送 API，由 dateRangeError 顯示 inline 錯誤
   if (!dateRangeError.value) {
@@ -3494,10 +3836,34 @@ const clearAllFilters = () => {
   filters.start_date = '';
   filters.end_date = '';
   filters.subject = '';
+  clearTargetStudentClasses(false);
+  fillRateAttendance.value = false;
   teacherPriorityFilter.value = 'all';
   defaultWindowDisabled.value = false;
   fetchRecords();
 };
+
+async function clearAdvancedFilters() {
+  clearAllFilters();
+  await nextTick();
+  document.getElementById('lr-advanced-filters-toggle')?.focus({ preventScroll: true });
+}
+
+async function clearFilterDates() {
+  filters.start_date = '';
+  filters.end_date = '';
+  fetchRecords();
+  await nextTick();
+  document.getElementById('lr-filter-start')?.focus({ preventScroll: true });
+}
+
+/** Drop the 待補評量 course-id scope (its chip's ✕, or 清除篩選). */
+function clearTargetStudentClasses(refetch = true) {
+  if (!targetStudentClassIds.value.length) return;
+  targetStudentClassIds.value = [];
+  targetStudentLabel.value = '';
+  if (refetch) fetchRecords();
+}
 
 // 抓主任審核分頁 badge 用的伺服器端全量 per-status 計數（#139/#595）。
 // 與列表查詢分離，不帶 status/feedback，故得到該分校全量、權威的各狀態總數。
@@ -3555,6 +3921,9 @@ const fetchRecords = () => runRecordsRead(async () => {
     if (!ownerIsCurrent()) return false;
     if (!validOffsetRecords(data)) throw new Error('Invalid records page');
     records.value = data.data;
+    for (const [recordId, refreshEpoch] of teacherChangesRefreshing) {
+      if (requestEpoch >= refreshEpoch) teacherChangesRefreshing.delete(recordId);
+    }
     recordsPagination.value = {
       currentPage: data.current_page || 1,
       lastPage: data.last_page || 1,
@@ -3743,6 +4112,12 @@ const _fillForm = (record) => {
     NextWeekTestScope: record.NextWeekTestScope || '',
     Performance: record.Performance || 'good',
     Comment: record.Comment || '',
+    StuckPoints: record.StuckPoints || '',
+    Remedy: record.Remedy || '',
+    NextCheck: record.NextCheck || '',
+    CheckResult: record.CheckResult || '',
+    CheckOfRecordID: record.CheckOfRecordID || null,
+    CheckText: '',
     Status: record.Status,
     ReviewNote: record.ReviewNote || ''
   });
@@ -3781,6 +4156,12 @@ const _clearForm = () => {
     NextWeekTestScope: '',
     Performance: 'good',
     Comment: '',
+    StuckPoints: '',
+    Remedy: '',
+    NextCheck: '',
+    CheckResult: '',
+    CheckOfRecordID: null,
+    CheckText: '',
     Status: 'pending',
     ReviewNote: ''
   });
@@ -3831,13 +4212,27 @@ const viewRecord = (record) => {
   markParentFeedbackRead(record);
   markTeacherCommentRead(record);
   _attachTextareaResize();
-  if (replyMode.value && record?.parent_feedback) {
-    nextTick(() => {
-      const box = document.querySelector('.lr-parent-feedback-box');
-      if (box) box.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      feedbackReplyTextareaEl.value?.focus?.();
-    });
+};
+
+const focusEditorOnOpen = (event) => {
+  event.preventDefault();
+  const replyField = replyMode.value && feedbackReplyTextareaEl.value;
+  if (replyField) {
+    replyField.closest('.lr-parent-feedback-box')?.scrollIntoView({ block: 'center' });
+    replyField.focus({ preventScroll: true });
+    return;
   }
+  editorCloseButton.value?.$el?.focus({ preventScroll: true });
+};
+
+const restoreEditorFocus = (event) => {
+  event.preventDefault();
+  const scheduleTrigger = scheduleActionTrigger.value;
+  const target = scheduleTrigger || editorTrigger;
+  scheduleActionTrigger.value = null;
+  editorTrigger = null;
+  if (target?.isConnected) target.focus({ preventScroll: true });
+  else if (scheduleTrigger) document.querySelector('[data-guide="learning-teacher-schedule"]')?.focus({ preventScroll: true });
 };
 
 const editRecord = (record) => {
@@ -3854,6 +4249,8 @@ const editRecord = (record) => {
 };
 
 const closeModal = ({ preserveDraft = true } = {}) => {
+  scheduleOpenController?.abort();
+  closeAuthorSnapshots();
   contextEpoch.value += 1;
   if (_draftThrottleTimer.value) {
     clearTimeout(_draftThrottleTimer.value);
@@ -3932,7 +4329,9 @@ const downloadSingleRecord = async () => {
 const focusTeacherSchedule = () => {
   const scheduleEl = document.querySelector('[data-guide="learning-teacher-schedule"]');
   if (!scheduleEl) return;
-  scheduleEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  scheduleEl.focus({ preventScroll: true });
+  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  scheduleEl.scrollIntoView({ behavior: reduceMotion ? 'instant' : 'smooth', block: 'start' });
 };
 
 const switchToTeacherLogin = async () => {
@@ -3956,15 +4355,26 @@ const submitForm = async () => {
     alert(timeLockMessage.value);
     return;
   }
+  if (isReadOnly.value) return;
   if (isTeacher.value && Number(form.ClassSessionID || 0) <= 0) {
     alert('請從課表點選該堂課進入評量，系統會自動帶入並鎖定上課時間。');
     return;
   }
   if (submitInFlight.value || isRollingBack(_activeRecordRef.value)) return;
+  // PR 6094: a picked result needs its check confirmed; while that read is pending or failed, keep the form and draft.
+  if (form.CheckResult && !previousCheck.value?.next_check && (previousSummaryLoading.value || previousSummaryError.value)) {
+    submitError.value = '上一堂的驗收還沒載入，驗收結果無法確認。內容已保留，請稍候再送出或重新開啟評量表。';
+    return;
+  }
   submitInFlight.value = true;
   submitError.value = '';
   const submissionSnapshot = JSON.parse(JSON.stringify(form));
   if (!submissionSnapshot.ClassSessionID) submissionSnapshot.ClassSessionID = 0;
+  // PR 6094: the result grades the check the card showed; the server checks that record. No card: leave any saved result as is.
+  // Built apart from submissionSnapshot, which must stay equal to `form` for the unsaved-changes check below.
+  const payload = { ...submissionSnapshot };
+  if (previousCheck.value?.next_check) Object.assign(payload, { check_of_record_id: previousCheck.value.id, check_text: form.CheckText || previousCheck.value.next_check });
+  else delete payload.CheckResult;
   const submissionEpoch = contextEpoch.value;
   const submissionScope = { ..._draftKeyParams() };
   const ownerIsCurrent = () => String(props.userId) === String(submissionScope.teacherId)
@@ -3976,7 +4386,7 @@ const submitForm = async () => {
     const token = await getToken();
     if (!isCurrent()) return;
     if (!token) throw new Error('登入狀態無法確認');
-    const result = await saveLearningRecord({ fetchImpl: fetch, url, token, snapshot: submissionSnapshot });
+    const result = await saveLearningRecord({ fetchImpl: fetch, url, token, snapshot: payload });
     if (!isCurrent()) return;
     if (!result.ok) { submitError.value = result.message; return; }
     const savedRecord = result.record;
@@ -4057,29 +4467,6 @@ const approveRecord = async (record) => {
   }
 };
 
-const rejectRecord = async (record) => {
-  if (isRollingBack(record)) return;
-  const note = prompt('請輸入退回原因：');
-  if (!note) return;
-
-  const token = await getToken();
-  const res = await fetch(`/api/v1/learning-records/${record.id}/reject`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'Authorization': `Bearer ${token}`
-    },
-    body: JSON.stringify({ ReviewNote: note })
-  });
-  if (res.ok) {
-    fetchRecords();
-    fetchStatusCounts();
-  } else {
-    const err = await res.json().catch(() => ({}));
-    alert('退回失敗: ' + (err.message || '未知錯誤'));
-  }
-};
-
 const rollbackOwner = () => JSON.stringify([props.userId, props.branchId, props.userRole]);
 const applyRollbackReviewState = (id, reviewState, editorIsCurrent) => {
   // Replace rows, never mutate an object a newly opened modal may still reference.
@@ -4152,9 +4539,14 @@ const { rollbackApproval, isRollingBack, isRollbackPending, rollbackIssue, reche
   },
 });
 
-const openChangeTeacherModal = (record) => {
+const isTeacherChangeRefreshing = record => teacherChangesRefreshing.has(String(record.id));
+
+const openChangeTeacherModal = (record, event) => {
+  if (!canChangeTeacher(record) || isTeacherChangeRefreshing(record)) return;
+  teacherChangeTrigger = event.currentTarget;
+  teacherChangeError.value = '';
   teacherChangeForm.record_id = record.id;
-  teacherChangeForm.teacher_id = Number((record.effective_teacher_id ?? record.TeacherID) || 0) || '';
+  teacherChangeForm.teacher_id = '';
   teacherChangeForm.reason = '';
   teacherChangeForm.student_name = record.student_name || '';
   teacherChangeForm.current_teacher_name = record.teacher_name || '';
@@ -4165,6 +4557,7 @@ const openChangeTeacherModal = (record) => {
 const closeChangeTeacherModal = () => {
   showChangeTeacherModal.value = false;
   teacherChangeSubmitting.value = false;
+  teacherChangeError.value = '';
   teacherChangeForm.record_id = null;
   teacherChangeForm.teacher_id = '';
   teacherChangeForm.reason = '';
@@ -4174,40 +4567,67 @@ const closeChangeTeacherModal = () => {
   teacherChangeForm.update_class = false;
 };
 
+const requestTeacherChangeClose = (open) => {
+  if (!open && !teacherChangeSubmitting.value) closeChangeTeacherModal();
+};
+
+const focusTeacherChangeTrigger = (event) => {
+  event.preventDefault();
+  const target = teacherChangeTrigger?.isConnected ? teacherChangeTrigger : document.getElementById('lr-advanced-filters-toggle');
+  target?.focus({ preventScroll: true });
+  teacherChangeTrigger = null;
+};
+
 const submitTeacherChange = async () => {
-  if (!teacherChangeForm.record_id) return;
+  if (!showChangeTeacherModal.value || !teacherChangeForm.record_id || teacherChangeSubmitting.value
+      || !isDirectorRole.value || teacherListStatus.value !== 'ready') return;
   if (!teacherChangeForm.teacher_id) {
-    alert('請選擇新老師');
+    teacherChangeError.value = '請選擇新老師。';
     return;
   }
 
+  const recordId = teacherChangeForm.record_id;
+  const payload = {
+    TeacherID: Number(teacherChangeForm.teacher_id),
+    reason: teacherChangeForm.reason || null,
+    update_class: teacherChangeForm.update_class,
+  };
+  if (!teacherOptions.value.some(option => Number(option.value) === payload.TeacherID)) {
+    teacherChangeError.value = '請從目前分校的老師清單選擇新老師。';
+    return;
+  }
+  const savedOwnerEpoch = ownerEpoch.value;
   teacherChangeSubmitting.value = true;
+  teacherChangeError.value = '';
   try {
     const token = await getToken();
-    const res = await fetch(`/api/v1/learning-records/${teacherChangeForm.record_id}/teacher`, {
+    if (savedOwnerEpoch !== ownerEpoch.value) return;
+    if (!token) throw new Error('請重新登入後再更換授課老師。');
+    const res = await fetch(`/api/v1/learning-records/${recordId}/teacher`, {
       method: 'PATCH',
       headers: {
         'Content-Type': 'application/json',
         'Authorization': `Bearer ${token}`,
       },
-      body: JSON.stringify({
-        TeacherID: Number(teacherChangeForm.teacher_id),
-        reason: teacherChangeForm.reason || null,
-        update_class: teacherChangeForm.update_class,
-      }),
+      body: JSON.stringify(payload),
     });
 
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err?.message || '更新授課老師失敗');
-    }
+    const saved = await res.json().catch(() => null);
+    if (!res.ok) throw new Error(saved?.message || '更新授課老師失敗');
+    if (savedOwnerEpoch !== ownerEpoch.value) return;
 
-    await fetchRecords();
+    const changeKey = String(recordId);
+    if (String(saved?.id) === changeKey && records.value.some(row => String(row.id) === changeKey)) {
+      upsertRecordInList(saved);
+    }
+    // Keep this row's change action locked until a read started after the write succeeds.
+    teacherChangesRefreshing.set(changeKey, recordsRequestEpoch + 1);
     closeChangeTeacherModal();
+    void fetchRecords();
   } catch (error) {
-    alert(error?.message || '更新授課老師失敗');
+    if (savedOwnerEpoch === ownerEpoch.value) teacherChangeError.value = error?.message || '更新授課老師失敗';
   } finally {
-    teacherChangeSubmitting.value = false;
+    if (savedOwnerEpoch === ownerEpoch.value) teacherChangeSubmitting.value = false;
   }
 };
 
@@ -4260,11 +4680,6 @@ const canApprove = (record) => {
   return record.Status === 'pending' || record.Status === 'changes_requested';
 };
 
-const canReject = (record) => {
-  if (!isDirectorRole.value) return false;
-  return record.Status === 'pending' || record.Status === 'changes_requested';
-};
-
 const canRequestChanges = (record) => {
   if (!isDirectorRole.value) return false;
   return record.Status === 'pending';
@@ -4303,13 +4718,14 @@ const primaryActionLabel = (record) => {
   return canEdit(record) ? '編輯評量' : '檢視評量';
 };
 
-const openRecordAction = (record) => {
+const openRecordAction = (record, trigger) => {
   if (!record) return;
   if (canEdit(record)) {
     editRecord(record);
-    return;
+  } else {
+    viewRecord(record);
   }
-  viewRecord(record);
+  if (trigger) editorTrigger = trigger;
 };
 
 const findRecordById = (recordId) => {
@@ -4376,78 +4792,82 @@ const batchApproveSelected = async () => {
   finally { batchOperating.value = false; }
 };
 
-const batchRejectSelected = async () => {
-  const ids = [...selection.keys];
+const CHANGE_REQUEST_NOTE_LIMIT = 255;
+const changeRequest = ref(null);
+const changeRequestDraft = ref('');
+const changeRequestNote = computed(() => changeRequestDraft.value.trim());
+const changeRequestTooLong = computed(() => [...changeRequestNote.value].length > CHANGE_REQUEST_NOTE_LIMIT);
+const changeRequestSaving = ref(false);
+const changeRequestError = ref('');
+const changeRequestDescription = computed(() => {
+  const visibility = '評語只有老師看得到。';
+  return changeRequest.value?.batch
+    ? `此評語會套用到選取的 ${changeRequest.value.ids.length} 筆評量。${visibility}`
+    : `請填寫這份評量要修改的地方。${visibility}`;
+});
+let changeRequestTrigger = null;
+const reviewToast = useToast();
+
+function openRequestChanges(event, record = null) {
+  if (!isDirectorRole.value || batchOperating.value || changeRequest.value) return;
+  if (record && (!canRequestChanges(record) || isRollingBack(record))) return;
+
+  const ids = record ? [record.id] : [...selection.keys];
   if (ids.length === 0) return;
-  const note = prompt(`請輸入退回原因（將套用到 ${ids.length} 筆）：`);
-  if (!note) return;
-  batchOperating.value = true;
+  changeRequestTrigger = event.currentTarget;
+  changeRequest.value = { ids, batch: !record };
+}
+
+function resetChangeRequest() {
+  changeRequest.value = null;
+  changeRequestDraft.value = '';
+  changeRequestError.value = '';
+  changeRequestSaving.value = false;
+}
+
+function restoreChangeRequestFocus(event) {
+  event.preventDefault();
+  const target = changeRequestTrigger?.isConnected
+    ? changeRequestTrigger
+    : document.getElementById(`lr-review-tab-${reviewTab.value}`);
+  target?.focus();
+  changeRequestTrigger = null;
+}
+
+async function submitChangeRequest() {
+  const target = changeRequest.value;
+  const note = changeRequestNote.value;
+  if (!target || !note || changeRequestTooLong.value || changeRequestSaving.value || !isDirectorRole.value) return;
+
+  const scopeEpoch = ownerEpoch.value;
+  const isCurrent = () => changeRequest.value === target && ownerEpoch.value === scopeEpoch;
+  const endpoint = target.batch ? 'batch-request-changes' : `${target.ids[0]}/request-changes`;
+  const body = target.batch ? { ids: target.ids, ReviewNote: note } : { ReviewNote: note };
+  changeRequestSaving.value = true;
+  changeRequestError.value = '';
   try {
     const token = await getToken();
-    const res = await fetch('/api/v1/learning-records/batch-reject', {
+    if (!isCurrent()) return;
+    if (!token) throw new Error('請重新登入');
+    const res = await fetch(`/api/v1/learning-records/${endpoint}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-      body: JSON.stringify({ ids, ReviewNote: note })
+      body: JSON.stringify(body),
     });
-    if (res.ok) {
-      const json = await res.json();
-      alert(json.message || '批次退回完成');
-      exitSelectionMode();
-      await fetchRecords();
-      fetchStatusCounts();
-    } else {
-      const err = await res.json().catch(() => ({}));
-      alert('批次退回失敗: ' + (err.message || ''));
-    }
-  } catch (e) { alert('批次退回失敗: ' + e.message); }
-  finally { batchOperating.value = false; }
-};
-
-const batchRequestChangesSelected = async () => {
-  const ids = [...selection.keys];
-  if (ids.length === 0) return;
-  const note = prompt(`請輸入修改說明（將套用到 ${ids.length} 筆）：`);
-  if (!note) return;
-  batchOperating.value = true;
-  try {
-    const token = await getToken();
-    const res = await fetch('/api/v1/learning-records/batch-request-changes', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-      body: JSON.stringify({ ids, ReviewNote: note })
-    });
-    if (res.ok) {
-      const json = await res.json();
-      alert(json.message || '批次標記需修改完成');
-      exitSelectionMode();
-      await fetchRecords();
-      fetchStatusCounts();
-    } else {
-      const err = await res.json().catch(() => ({}));
-      alert('操作失敗: ' + (err.message || ''));
-    }
-  } catch (e) { alert('操作失敗: ' + e.message); }
-  finally { batchOperating.value = false; }
-};
-
-const requestChangesRecord = async (record) => {
-  if (isRollingBack(record)) return;
-  const note = prompt('請輸入修改說明：');
-  if (!note) return;
-  const token = await getToken();
-  const res = await fetch(`/api/v1/learning-records/${record.id}/request-changes`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-    body: JSON.stringify({ ReviewNote: note })
-  });
-  if (res.ok) {
+    const json = await res.json().catch(() => ({}));
+    if (!isCurrent()) return;
+    if (!res.ok) throw new Error(json.message || '送出評語失敗，請重試。');
+    if (target.batch) exitSelectionMode();
+    resetChangeRequest();
+    reviewToast.success(target.batch ? json.message || '已標記所選評量需修改' : '已送出主任評語');
     fetchRecords();
     fetchStatusCounts();
-  } else {
-    const err = await res.json().catch(() => ({}));
-    alert('操作失敗: ' + (err.message || ''));
+  } catch (error) {
+    if (isCurrent()) changeRequestError.value = error.message || '送出評語失敗，請重試。';
+  } finally {
+    if (isCurrent()) changeRequestSaving.value = false;
   }
-};
+}
 
 const insertPhrase = (field, phrase) => {
   const current = form[field] || '';
@@ -4458,6 +4878,7 @@ const _draftKeyParams = () => draftScope.value || {};
 
 watch(showModal, (visible) => {
   if (!visible) return;
+  editorTrigger = document.activeElement;
   contextEpoch.value += 1;
   draftScope.value = { teacherId: props.userId, branchId: props.branchId, classSessionId: form.ClassSessionID };
   submitError.value = '';
@@ -4526,19 +4947,38 @@ const refreshDraftList = () => {
   draftList.value = _listDraftsFromStorage(props.userId, props.branchId);
 };
 
-const openDraftPanel = () => {
+const openDraftPanel = (event) => {
+  draftPanelTrigger = event.currentTarget;
   refreshDraftList();
   showDraftPanel.value = true;
 };
 
-const closeDraftPanel = () => {
-  showDraftPanel.value = false;
+const restoreDraftPanelTrigger = (event) => {
+  event.preventDefault();
+  if (draftPanelTrigger?.isConnected) draftPanelTrigger.focus();
+  draftPanelTrigger = null;
 };
 
-const deleteDraftFromList = (draftItem) => {
-  if (!confirm(`確定清除「${draftItem.studentName} — ${draftItem.sessionDate}」的草稿嗎？`)) return;
-  removeDraftByKey(draftItem.key, { teacherId: props.userId, branchId: props.branchId });
+const requestDraftDeletion = (draft, event) => {
+  draftDeleteTrigger = event.currentTarget;
+  draftToDelete.value = draft;
+  showDraftDelete.value = true;
+};
+
+const deleteDraftFromList = () => {
+  if (!showDraftPanel.value || !draftToDelete.value) return;
+  removeDraftByKey(draftToDelete.value.key, { teacherId: props.userId, branchId: props.branchId });
   refreshDraftList();
+};
+
+const restoreDraftDeleteTrigger = (event) => {
+  event.preventDefault();
+  if (showDraftPanel.value) {
+    const target = draftDeleteTrigger?.isConnected ? draftDeleteTrigger : draftPanelClose.value?.$el;
+    target?.focus();
+  }
+  draftDeleteTrigger = null;
+  draftToDelete.value = null;
 };
 
 const formatDraftTime = (ts) => {
@@ -4547,13 +4987,36 @@ const formatDraftTime = (ts) => {
   return `${d.getMonth()+1}/${d.getDate()} ${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`;
 };
 
-const openTargetRecord = () => {
-  const targetId = Number(props.targetRecordId || 0);
-  if (!targetId) return;
-  const record = records.value.find(r => Number(r.id) === targetId);
-  if (record) {
-    openRecordAction(record);
+let markInitialRecordsLoaded;
+const initialRecordsReady = new Promise(resolve => { markInitialRecordsLoaded = resolve; });
+const targetRecordUnavailable = ref(false);
+
+const findTargetRecord = async (recordId, target, signal, matchesUnbound = () => false) => {
+  const recordMatches = row => Number(row.id) === Number(recordId) && !row.VoidedAt
+    && (!target?.classSessionId || Number(row.ClassSessionID) === Number(target.classSessionId) || matchesUnbound(row));
+  let record = records.value.find(recordMatches);
+  if (!record && target?.classSessionId) {
+    try {
+      const token = await getToken();
+      if (token && !signal.aborted) {
+        const params = new URLSearchParams({ for_conflict_lookup: '1', class_session_id: String(target.classSessionId) });
+        const branch = resolveDeepLinkBranchId({ targetBranchId: target.branchId, currentBranchId: props.branchId });
+        if (branch) params.set('branch_id', String(branch));
+        const response = await fetch(`/api/v1/learning-records?${params}`, { headers: { Authorization: `Bearer ${token}` }, signal });
+        if (response.ok) record = (await response.json()).data?.find(recordMatches);
+      }
+    } catch {
+      // A stale or inaccessible existing assessment must never become a new one.
+    }
   }
+  return signal.aborted ? undefined : record;
+};
+
+const openTargetRecord = async (recordId, target, signal) => {
+  const record = await findTargetRecord(recordId, target, signal);
+  if (signal.aborted) return;
+  if (record) openRecordAction(record);
+  else if (target?.classSessionId) targetRecordUnavailable.value = true;
 };
 
 /**
@@ -4582,17 +5045,17 @@ const fetchTargetSessionEvent = async ({ classSessionId, sessionDate, branchId }
     });
     const row = (items || []).find((s) => Number(s?.id || 0) === targetId);
     if (!row) return null;
-    const status = String(row?.status || '').toLowerCase();
-    const isLeaveSession = LEAVE_STATUSES.has(status);
-    const isLeaveRequestedSession = status === 'leave_requested';
-    const isCancelledSession = status === 'cancelled';
-    if (isTeacher.value && isCancelledSession) return { skip: true };
-    const fillLocked = isLeaveRequestedSession || !isSessionStarted(dateStr, row?.startTime);
-    let fillLockReason = '';
-    if (isLeaveSession) fillLockReason = '此堂為請假，無需填寫評量';
-    else if (isLeaveRequestedSession) fillLockReason = '請假申請審核中，暫不需填寫評量';
-    else if (isCancelledSession) fillLockReason = '此堂已取消，無需填寫評量';
-    else if (fillLocked) fillLockReason = '上課開始後開放填寫';
+    const recordTeacherId = Number(row.learningRecordTeacherId || 0);
+    const teacherId = Number(props.userId || 0);
+    const isSubstituted = teacherId > 0 && recordTeacherId > 0 && recordTeacherId !== teacherId;
+    const state = resolveLearningSessionState({
+      sessionStatus: row.status,
+      learningRecordStatus: row.learningRecordStatus,
+      learningRecordBodyFilled: row.learningRecordBodyFilled,
+      isSubstituted,
+      sessionStarted: isSessionStarted(dateStr, row.startTime),
+    });
+    if (isTeacher.value && state.isCancelled) return { skip: true };
     return {
       key: `target-${targetId}`,
       classSessionId: targetId,
@@ -4605,14 +5068,15 @@ const fetchTargetSessionEvent = async ({ classSessionId, sessionDate, branchId }
       startTime: normalizeTime(row?.startTime) || String(row?.startTime || '').slice(0, 5),
       endTime: normalizeTime(row?.endTime) || String(row?.endTime || '').slice(0, 5),
       timeRange: `${String(row?.startTime || '').slice(0, 5)}~${String(row?.endTime || '').slice(0, 5)}`,
-      recordId: (isLeaveSession || isLeaveRequestedSession || isCancelledSession) ? null : (row?.learningRecordId || null),
-      formStatus: isLeaveSession ? 'leave' : (isLeaveRequestedSession ? 'leave_requested' : (isCancelledSession ? 'cancelled' : (row?.learningRecordStatus || 'missing'))),
-      formStatusLabel: isLeaveRequestedSession ? '請假(待審)' : scheduleStatusLabel(isLeaveSession ? 'leave' : (isCancelledSession ? 'cancelled' : (row?.learningRecordStatus || 'missing'))),
-      fillLocked,
-      fillLockReason,
-      isSubstituted: false,
-      isLeave: isLeaveSession,
-      isCancelled: isCancelledSession,
+      recordId: state.recordIdAllowed ? (row.learningRecordId || null) : null,
+      formStatus: state.formStatus,
+      formStatusLabel: state.label,
+      fillLocked: state.fillLocked,
+      fillLockReason: state.fillLockReason,
+      isSubstituted,
+      isLeave: state.isLeave,
+      isCancelled: state.isCancelled,
+      isAbsent: state.isAbsent,
     };
   } catch (e) {
     console.warn('fetchTargetSessionEvent failed', e);
@@ -4620,7 +5084,11 @@ const fetchTargetSessionEvent = async ({ classSessionId, sessionDate, branchId }
   }
 };
 
-const openTargetSession = async ({ classSessionId, sessionDate, branchId } = {}) => {
+// A later handoff or leaving the page invalidates any outstanding lookup.
+let activeSessionHandoff = null;
+const openTargetSession = async (target) => {
+  if (target !== activeSessionHandoff?.target) return;
+  const { classSessionId, sessionDate, branchId } = target;
   if (!classSessionId || !sessionDate) return;
   const dateStr = String(sessionDate).slice(0, 10);
 
@@ -4634,28 +5102,29 @@ const openTargetSession = async ({ classSessionId, sessionDate, branchId } = {})
   thisMonday.setDate(today.getDate() + mondayOffset);
   thisMonday.setHours(0, 0, 0, 0);
   const diffDays = Math.round((sessionDateObj.getTime() - thisMonday.getTime()) / 86400000);
-  weekOffset.value = diffDays >= 0 ? Math.floor(diffDays / 7) : Math.ceil(diffDays / 7);
+  weekOffset.value = Math.floor(diffDays / 7);
   scheduleView.value = 'week';
 
   // 找到對應的 event 並直接開 modal
   const dayEvents = buildEvents([dateStr]);
   const targetEv = dayEvents.find(ev => ev.classSessionId === Number(classSessionId));
   if (targetEv) {
-    openFromScheduleMaybe(targetEv);
+    openFromScheduleMaybe(targetEv, activeSessionHandoff);
     _pendingTargetSession.value = null;
   } else {
     const fetchedEvent = await fetchTargetSessionEvent({ classSessionId, sessionDate: dateStr, branchId });
+    if (target !== activeSessionHandoff?.target) return;
     if (fetchedEvent?.skip) {
       _pendingTargetSession.value = null;
       return;
     }
     if (fetchedEvent) {
-      openFromScheduleMaybe(fetchedEvent);
+      openFromScheduleMaybe(fetchedEvent, activeSessionHandoff);
       _pendingTargetSession.value = null;
       return;
     }
     // sessionDatesByClassId 可能還沒載入，先暫存等資料到齊後觸發（保留目標分校）
-    _pendingTargetSession.value = { classSessionId, sessionDate, branchId };
+    _pendingTargetSession.value = target;
   }
 };
 
@@ -4673,7 +5142,7 @@ watch(
     if (!showModal.value || isEditing.value || forceReadOnly.value) return;
     if (isTeacher.value) {
       if (!form.StudentID) return;
-      if (_openedFromScheduleSession.value !== 0) {
+      if (_openedFromScheduleSession.value === -1) {
         _openedFromScheduleSession.value = 0;
         return;
       }
@@ -4704,22 +5173,35 @@ watch(
 );
 
 watch(
-  () => [form.Progress, form.NextHomework, form.NextWeekTestScope, form.Comment, form.HomeworkStatus, form.QuizScore, form.Performance],
+  () => [form.Progress, form.NextHomework, form.NextWeekTestScope, form.Comment, form.HomeworkStatus, form.QuizScore, form.Performance, form.StuckPoints, form.Remedy, form.NextCheck, form.CheckResult, form.CheckOfRecordID],
   () => { saveDraftThrottled(); },
   { deep: false }
 );
 
-watch(() => props.targetRecordId, (newId) => {
-  if (newId) {
-    nextTick(() => openTargetRecord());
+watch([() => props.targetRecordId, () => props.targetSession], async ([recordId, target], _, onCleanup) => {
+  targetRecordUnavailable.value = false;
+  if (!recordId && !target?.classSessionId) return;
+  const controller = new AbortController();
+  const invalidate = () => {
+    controller.abort();
+    activeSessionHandoff = null;
+    _pendingTargetSession.value = null;
+    targetRecordUnavailable.value = false;
+  };
+  const stopOwnerWatch = watch(ownerEpoch, invalidate, { flush: 'sync' });
+  onCleanup(() => {
+    stopOwnerWatch();
+    invalidate();
+  });
+  await initialRecordsReady;
+  if (controller.signal.aborted) return;
+  if (recordId) {
+    void openTargetRecord(recordId, target, controller.signal);
+  } else {
+    activeSessionHandoff = { target, signal: controller.signal };
+    void openTargetSession(target);
   }
-});
-
-watch(() => props.targetSession, (newSession) => {
-  if (newSession?.classSessionId) {
-    nextTick(() => openTargetSession(newSession));
-  }
-});
+}, { immediate: true, flush: 'post' });
 
 /**
  * 從「家長回饋待看」CTA 導入時，把資料集放到最大並切到未讀回饋，確保有回饋的紀錄一定被載入並列出。
@@ -4766,7 +5248,17 @@ async function applyFeedbackFocus() {
   });
 }
 
+const learningModeTab = (active) => [
+  ...pageTabs.tab(active),
+  'tw:flex-none tw:rounded-none tw:data-[state=active]:bg-transparent tw:data-[state=active]:shadow-none tw:dark:data-[state=active]:bg-transparent tw:dark:data-[state=active]:border-current tw:motion-reduce:transition-none',
+];
+
+function focusOtherLearningMode(event) {
+  event.currentTarget.querySelector('[role="tab"][aria-selected="false"]')?.focus();
+}
+
 function setPageMode(mode) {
+  fillRateAttendance.value = false;
   pageMode.value = mode === 'parent_messages' ? 'parent_messages' : 'records';
   if (pageMode.value === 'parent_messages') {
     defaultWindowDisabled.value = true;
@@ -4959,7 +5451,11 @@ const ensurePastRecords = async () => {
 
 // ── Export ──
 const showExportModal = ref(false);
-const openExportModal = () => { showExportModal.value = true; };
+const exportTrigger = shallowRef(null);
+const openExportModal = (event) => {
+  exportTrigger.value = event.currentTarget;
+  showExportModal.value = true;
+};
 
 // ── Init ──
 onMounted(async () => {
@@ -4984,6 +5480,7 @@ onMounted(async () => {
     .catch(() => null);
 
   await recordsPromise;
+  markInitialRecordsLoaded();
 
   // Secondary data: fire in parallel, don't block TTI except cheap filter lists.
   const secondaryLoads = [
@@ -5013,26 +5510,40 @@ onMounted(async () => {
   }
   ensurePastPromise.catch(() => {});
 
-  nextTick(() => openTargetRecord());
   // 首次掛載即帶有回饋 focus（從其他頁點 CTA 切過來）→ 套用回饋篩選。(#138)
   // App keeps the feedback-focus token after a past 家長回饋 jump; a 學習日誌 entry for one student wins over it (Codex r4430425687).
-  if (props.feedbackFocusToken && !openedForStudent) nextTick(() => applyFeedbackFocus());
+  // A student entry or a 未填 target wins over a 家長回饋 focus token left in App (Codex r4430425687, PR 5774 P2).
+  if (props.feedbackFocusToken && !openedForStudent && !unfilledTarget) nextTick(() => applyFeedbackFocus());
 });
 
 onBeforeUnmount(() => {
+  teacherScheduleRequest += 1;
+  scheduleOpenController?.abort();
+  resetChangeRequest();
   closeModal();
   window.removeEventListener('resize', updateViewportMode);
 });
 
 watch(() => [props.userId, props.branchId, props.userRole], () => {
+  showExportModal.value = false;
   ownerEpoch.value += 1;
   contextEpoch.value += 1;
+  teacherChangesRefreshing.clear();
+  teacherList.value = [];
+  teacherListStatus.value = 'loading';
+  teacherSchedule.value = null;
+  teacherScheduleError.value = false;
+  teacherScheduleLoading.value = isTeacher.value;
 }, { flush: 'sync' });
 
-watch(() => [props.userId, props.branchId], () => {
+watch(() => [props.userId, props.branchId, props.userRole], () => {
   closeModal();
   _clearForm();
+  showDraftDelete.value = false;
   showDraftPanel.value = false;
+  closeDirectorNoteModal();
+  closeChangeTeacherModal();
+  resetChangeRequest();
   refreshDraftList();
   fetchRecords();
   fetchTeachers();
@@ -5057,18 +5568,6 @@ watch([reviewTab, resolvedDefaultWindowStart], ([rt, win], [prt, pwin]) => {
 </script>
 
 <style scoped>
-/* ── Page Layout ── */
-.lr-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  flex-wrap: wrap;
-  gap: 12px;
-}
-
-.lr-header button {
-  white-space: nowrap;
-}
 
 /* ── Review / Filter Tabs ── */
 
@@ -5082,29 +5581,14 @@ watch([reviewTab, resolvedDefaultWindowStart], ([rt, win], [prt, pwin]) => {
   font-variant-numeric: tabular-nums;
 }
 
-.lr-tab.active .lr-tab-count {
-  background: rgba(255,255,255,0.25);
-  color: var(--ds-canvas);
-}
-
 .lr-tab-count.warn {
   background: var(--ds-warning-wash);
   color: var(--ds-warning);
 }
 
-.lr-tab.active .lr-tab-count.warn {
-  background: rgba(255,255,255,0.3);
-  color: var(--ds-canvas);
-}
-
 .lr-tab-count.ok {
   background: var(--ds-success-wash);
   color: var(--ds-success);
-}
-
-.lr-tab.active .lr-tab-count.ok {
-  background: rgba(255,255,255,0.3);
-  color: var(--ds-canvas);
 }
 
 .lr-tab-hint {
@@ -5115,7 +5599,8 @@ watch([reviewTab, resolvedDefaultWindowStart], ([rt, win], [prt, pwin]) => {
 
 .lr-filters-bar {
   margin-bottom: 12px;
-  padding: 10px 16px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--ds-hairline);
 }
 
 .lr-parent-feedback-box--reply-mode {
@@ -5128,40 +5613,6 @@ watch([reviewTab, resolvedDefaultWindowStart], ([rt, win], [prt, pwin]) => {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-}
-
-.lr-more-filters-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 32px;
-  padding: 5px 12px;
-  border-radius: 999px;
-  border: 1px solid var(--ds-hairline);
-  background: var(--ds-canvas);
-  color: var(--ds-ink-secondary);
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: all 0.15s ease;
-}
-
-.lr-more-filters-toggle:hover {
-  background: var(--ds-canvas-soft);
-  border-color: var(--ds-hairline-input);
-}
-
-.lr-more-filters-toggle.active {
-  border-color: var(--ds-primary);
-  color: var(--ds-primary-text);
-}
-
-.lr-more-filters-chev {
-  transition: transform 0.15s ease;
-}
-
-.lr-more-filters-chev.open {
-  transform: rotate(180deg);
 }
 
 .lr-filters-panel {
@@ -5181,40 +5632,22 @@ watch([reviewTab, resolvedDefaultWindowStart], ([rt, win], [prt, pwin]) => {
 }
 
 .lr-feedback-filter-label {
-  font-size: 13px;
+  font-size: var(--tpl-text-caption);
   font-weight: 600;
-  color: var(--ds-ink-mute);
-}
-
-.lr-feedback-filter-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 32px;
-  padding: 5px 12px;
-  border-radius: 999px;
-  border: 1px solid var(--ds-hairline);
-  background: var(--ds-canvas);
   color: var(--ds-ink-secondary);
-  font-size: 12px;
-  cursor: pointer;
-  transition: all 0.15s ease;
 }
 
-.lr-feedback-filter-chip:hover {
-  background: var(--ds-canvas-soft);
-  border-color: var(--ds-hairline-input);
+@media (max-width: 640px) {
+  .lr-feedback-filter-label {
+    flex-basis: 100%;
+  }
 }
 
-.lr-feedback-filter-chip.active {
-  background: var(--ds-primary);
-  border-color: var(--ds-primary);
-  color: var(--ds-on-primary);
-}
-
-.lr-feedback-filter-chip.active .lr-tab-count {
-  background: rgba(255,255,255,0.3);
-  color: var(--ds-canvas);
+.lr-target-scope-chip {
+  min-height: 44px;
+  overflow-wrap: anywhere;
+  text-align: start;
+  padding-block: 8px;
 }
 
 .lr-toolbar-row {
@@ -5225,106 +5658,12 @@ watch([reviewTab, resolvedDefaultWindowStart], ([rt, win], [prt, pwin]) => {
   margin-top: 8px;
 }
 
-.lr-status-explainer {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 18px;
-  margin-top: 8px;
-  color: var(--ds-ink-mute);
-  font-size: 12px;
-}
-
-.lr-status-explainer strong {
-  color: var(--ds-ink-secondary);
-  font-weight: 700;
-}
-.lr-fill-segment {
-  display: inline-flex;
-  border: 1px solid var(--ds-hairline);
-  border-radius: 8px;
-  overflow: hidden;
-}
-.lr-fill-segment__btn {
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  padding: 4px 12px;
-  font-size: 13px;
-  color: var(--ds-ink-mute);
-  cursor: pointer;
-}
-.lr-fill-segment__btn + .lr-fill-segment__btn { border-left: 1px solid var(--ds-hairline); }
-.lr-fill-segment__btn.active {
-  background: var(--ds-primary-wash);
-  color: var(--ds-primary-text);
-  font-weight: 600;
-}
-.lr-select-mode-btn.active {
-  background: var(--ds-primary-wash);
-  border-color: var(--ds-primary);
-  color: var(--ds-primary-text);
-}
-
-/* ── Batch Action Bar ── */
-.lr-batch-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 10px;
-  margin-top: 10px;
-  padding: 10px 12px;
-  background: var(--ds-primary-wash);
-  border: 1px solid var(--ds-hairline);
-  border-radius: 8px;
-}
-.lr-batch-bar__meta {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-.lr-batch-bar__actions {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-/* Below the point where 3 text buttons + meta row fit on one line, stack into two
-   deliberate rows (meta on top, actions as an evenly-spaced full-width row) instead
-   of letting flex-wrap break the buttons unevenly (3-then-2). */
-@media (max-width: 640px) {
-  .lr-batch-bar {
-    flex-direction: column;
-    align-items: stretch;
-  }
-  .lr-batch-bar__meta {
-    justify-content: space-between;
-  }
-  .lr-batch-bar__actions {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-  }
-  .lr-batch-bar__actions button {
-    width: 100%;
-  }
-}
-
 /* ── Template Phrases ── */
 .lr-phrase-row {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
   margin-top: 6px;
-}
-
-.lr-phrase-btn {
-  font-size: 11px;
-  padding: 3px 10px;
-  border-radius: 12px;
-  border: 1px solid var(--ds-hairline);
-  background: var(--ds-canvas-soft);
-  color: var(--ds-ink-secondary);
-  cursor: pointer;
-  transition: all 0.15s;
 }
 
 .lr-phrase-btn:hover {
@@ -5412,88 +5751,6 @@ watch([reviewTab, resolvedDefaultWindowStart], ([rt, win], [prt, pwin]) => {
   flex: 1;
 }
 
-/* ── Teacher Schedule Widget ── */
-.teacher-schedule {
-  padding: 16px 20px;
-  margin-bottom: 16px;
-}
-
-.ts-header {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin-bottom: 14px;
-  flex-wrap: wrap;
-}
-
-.ts-header h3 {
-  margin: 0;
-  font-size: 15px;
-  font-weight: 700;
-}
-
-.ts-tabs {
-  display: flex;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  overflow: hidden;
-}
-
-.ts-tabs button {
-  padding: 8px 16px;
-  font-size: 14px;
-  min-height: 40px;
-  border: none;
-  background: none;
-  cursor: pointer;
-  color: var(--text-light);
-  transition: var(--transition);
-}
-
-.ts-tabs button.active {
-  background: var(--primary);
-  color: var(--ds-canvas);
-}
-
-.ts-tabs button:focus-visible,
-.icon-btn:focus-visible,
-.ts-fill-btn:focus-visible,
-.ts-event[role="button"]:focus-visible {
-  outline: 3px solid var(--ds-focus-ring);
-  outline-offset: 2px;
-}
-
-.ts-nav {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-left: auto;
-}
-
-.ts-week-label {
-  font-size: 13px;
-  color: var(--text-light);
-  min-width: 110px;
-  text-align: center;
-}
-
-.icon-btn {
-  background: none;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  padding: 3px 8px;
-  cursor: pointer;
-  font-size: 16px;
-  color: var(--text);
-  line-height: 1;
-}
-
-.ts-empty {
-  color: var(--text-light);
-  font-size: 13px;
-  padding: 8px 0;
-}
-
 .lr-readonly-field {
   width: 100%;
   min-height: 40px;
@@ -5502,552 +5759,10 @@ watch([reviewTab, resolvedDefaultWindowStart], ([rt, win], [prt, pwin]) => {
   border-radius: 8px;
   background: var(--ds-canvas-soft);
   color: var(--text);
-  font-size: 14px;
+  font-size: var(--tpl-text-body);
+  overflow-wrap: anywhere;
   display: flex;
   align-items: center;
-}
-
-/* Today view */
-.ts-today {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.ts-event {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 10px 12px;
-  min-height: 48px;
-  background: var(--primary-bg);
-  border-radius: 8px;
-  cursor: pointer;
-  transition: var(--transition);
-}
-
-.ts-event:hover {
-  background: var(--ds-canvas-soft);
-}
-
-.ts-time {
-  font-weight: 700;
-  font-size: 15px;
-  color: var(--ds-primary-text);
-  min-width: 48px;
-}
-
-.ts-info {
-  flex: 1;
-}
-
-.ts-student {
-  font-weight: 600;
-  font-size: 14px;
-}
-
-.ts-subject {
-  font-size: 12px;
-  color: var(--text-light);
-  margin-top: 1px;
-}
-
-.ts-subject-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: 1px;
-}
-
-.ts-status-chip {
-  display: inline-flex;
-  align-items: center;
-  padding: 1px 6px;
-  border-radius: 10px;
-  font-size: 10px;
-  font-weight: 700;
-  white-space: nowrap;
-}
-
-.ts-status-chip.status-missing {
-  background: var(--ds-danger-wash);
-  color: var(--ds-danger);
-}
-
-.ts-status-chip.status-pending {
-  background: var(--ds-warning-wash);
-  color: var(--ds-danger);
-}
-
-.ts-status-chip.status-approved {
-  background: var(--ds-success-wash);
-  color: var(--ds-success);
-}
-
-.ts-status-chip.status-changes_requested,
-.ts-status-chip.status-rejected {
-  background: var(--ds-canvas-soft);
-  color: var(--ds-ink-mute);
-}
-
-.ts-status-chip.status-substituted {
-  background: var(--ds-canvas-soft);
-  color: var(--ds-ink-mute);
-}
-
-.ts-status-chip.status-leave {
-  background: var(--ds-canvas-soft);
-  color: var(--ds-ink);
-}
-
-.ts-status-chip.status-leave_requested {
-  background: var(--ds-warning-wash);
-  color: var(--ds-ink);
-}
-
-.ts-status-chip.status-absent {
-  background: var(--ds-danger-wash);
-  color: var(--ds-danger);
-}
-
-.ts-status-chip.status-cancelled {
-  background: var(--ds-canvas-soft);
-  color: var(--ds-ink-mute);
-  text-decoration: line-through;
-}
-
-.ts-fill-btn {
-  background: var(--primary);
-  color: var(--ds-canvas);
-  border: none;
-  padding: 10px 16px;
-  border-radius: 8px;
-  font-size: 14px;
-  min-height: 44px;
-  cursor: pointer;
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-
-.ts-fill-btn:hover {
-  background: var(--primary-dark, var(--ds-ink-mute));
-}
-
-.ts-fill-btn:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
-  background: var(--ds-ink-mute);
-}
-
-/* Week view */
-.ts-week-scroll {
-  width: 100%;
-}
-
-.ts-week {
-  display: grid;
-  grid-template-columns: repeat(7, 1fr);
-  gap: 6px;
-}
-
-.ts-week-allclear {
-  margin: 0 0 10px;
-  padding: 10px 14px;
-  background: var(--ds-success-wash);
-  color: var(--ds-success);
-  border: 1px solid var(--ds-success);
-  border-radius: 8px;
-  font-size: 13px;
-  font-weight: 600;
-  text-align: center;
-}
-
-.ts-day {
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  overflow: hidden;
-}
-
-.ts-day.today {
-  border-color: var(--primary);
-  box-shadow: 0 0 0 1px var(--primary);
-}
-
-.ts-day-header {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  padding: 6px 4px;
-  background: var(--ds-canvas);
-  font-size: 11px;
-}
-
-.ts-day.today .ts-day-header {
-  background: var(--primary);
-  color: var(--ds-canvas);
-}
-
-.ts-day-name {
-  font-weight: 700;
-  font-size: 12px;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.ts-missing-pill {
-  display: inline-flex;
-  align-items: center;
-  border-radius: 999px;
-  padding: 0 6px;
-  font-size: 10px;
-  line-height: 16px;
-  background: var(--ds-danger-wash);
-  color: var(--ds-danger);
-}
-
-.ts-day-date {
-  font-size: 11px;
-  opacity: 0.7;
-}
-
-.ts-day-empty {
-  text-align: center;
-  color: var(--ds-hairline);
-  padding: 8px;
-  font-size: 16px;
-}
-
-.ts-event-sm {
-  border-radius: 0;
-  border-left: none;
-  border-top: 1px solid rgba(0,0,0,0.05);
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 2px;
-  padding: 6px 8px;
-  background: var(--primary-bg);
-}
-
-.ts-event-sm.locked {
-  opacity: 0.72;
-}
-
-.ts-event-sm.substituted {
-  opacity: 0.6;
-  background: var(--ds-canvas-soft);
-}
-
-.ts-event-sm.ts-event-leave,
-.ts-event-sm.ts-event-cancelled {
-  opacity: 0.72;
-  background: var(--ds-canvas-soft);
-  cursor: not-allowed;
-}
-
-.ts-event-sm.ts-event-leave:hover,
-.ts-event-sm.ts-event-cancelled:hover {
-  background: var(--ds-canvas-soft);
-}
-
-.ts-event-sm.ts-event-leave .ts-fill-hint,
-.ts-event-sm.ts-event-cancelled .ts-fill-hint {
-  color: var(--ds-ink-mute);
-  font-weight: 500;
-}
-
-.ts-event.ts-event-leave,
-.ts-event.ts-event-cancelled {
-  background: var(--ds-canvas-soft);
-}
-
-.ts-event.ts-event-leave .ts-fill-btn,
-.ts-event.ts-event-cancelled .ts-fill-btn {
-  background: var(--ds-canvas-soft);
-  color: var(--ds-ink);
-  cursor: not-allowed;
-}
-
-.ts-event.ts-event-leave .ts-fill-btn:hover,
-.ts-event.ts-event-cancelled .ts-fill-btn:hover {
-  background: var(--ds-canvas-soft);
-}
-
-.ts-event-sm .ts-time {
-  font-size: 12px;
-  min-width: unset;
-}
-
-.ts-event-sm .ts-student {
-  font-size: 12px;
-}
-
-.ts-event-sm .ts-subject {
-  font-size: 11px;
-}
-
-.ts-fill-hint {
-  font-size: 10px;
-  color: var(--ds-primary-text);
-  font-weight: 600;
-  margin-top: 2px;
-}
-
-/* ── Filters ── */
-.lr-filters {
-  padding: 18px 22px 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-
-/* Filter card header */
-.lr-filters-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding-bottom: 10px;
-  border-bottom: 1px dashed var(--ds-canvas-soft);
-}
-.lr-filters-header-toggle {
-  flex: 1 1 auto;
-  min-width: 0;
-  width: auto;
-  background: none;
-  border: none;
-  font: inherit;
-  cursor: pointer;
-  text-align: left;
-}
-.lr-filters-header-right {
-  flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  color: var(--ds-ink-mute);
-}
-.lr-filters-title {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--ds-ink);
-}
-.lr-filters-icon {
-  color: var(--ds-ink-mute);
-  flex-shrink: 0;
-}
-.lr-filters-badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 20px;
-  height: 20px;
-  padding: 0 6px;
-  border-radius: 10px;
-  background: var(--ds-canvas-soft);
-  color: var(--ds-ink-mute);
-  font-size: 11px;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-  line-height: 1;
-}
-.lr-filters-clear-link {
-  background: none;
-  border: none;
-  padding: 4px 8px;
-  font: inherit;
-  font-size: 12px;
-  color: var(--ds-ink-mute);
-  cursor: pointer;
-  border-radius: 6px;
-  transition: background 0.15s, color 0.15s;
-}
-.lr-filters-clear-link:hover {
-  background: var(--ds-canvas-soft);
-  color: var(--ds-ink);
-  text-decoration: underline;
-}
-.lr-filters-chevron-toggle {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  padding: 4px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: inherit;
-  cursor: pointer;
-}
-.lr-filters-chevron-toggle:hover {
-  background: var(--ds-canvas-soft);
-  color: var(--ds-ink);
-}
-
-/* Filter fields grid */
-.lr-filters-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-  gap: 14px 16px;
-  align-items: start;
-}
-.lr-field {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  min-width: 0;
-  margin: 0;
-}
-.lr-field > label {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--ds-ink);
-  line-height: 1.2;
-  margin: 0;
-}
-/* Date range occupies 2 grid columns to avoid cramped inputs */
-.lr-field-wide {
-  grid-column: span 2;
-  min-width: 260px;
-}
-
-/* Unified input appearance across the filter bar */
-.lr-input {
-  width: 100%;
-  min-width: 0;
-  height: 38px;
-  padding: 0 12px;
-  font-size: 14px;
-  line-height: 1.2;
-  color: var(--ds-ink);
-  background: var(--ds-canvas);
-  border: 1px solid var(--ds-canvas-soft);
-  border-radius: 8px;
-  box-sizing: border-box;
-  transition: border-color 0.15s, box-shadow 0.15s, background 0.15s;
-}
-.lr-input::placeholder {
-  color: var(--ds-ink-mute);
-}
-.lr-input:hover:not(:disabled) {
-  border-color: var(--ds-ink-mute);
-}
-.lr-input:focus,
-.lr-input:focus-visible {
-  outline: none;
-  border-color: var(--ds-primary);
-  box-shadow: 0 0 0 3px var(--ds-focus-ring);
-}
-.lr-input:disabled {
-  background: var(--ds-canvas-soft);
-  color: var(--ds-ink-mute);
-  cursor: not-allowed;
-  border-color: var(--ds-canvas-soft);
-}
-/* native select chevron */
-select.lr-input {
-  appearance: none;
-  -webkit-appearance: none;
-  -moz-appearance: none;
-  padding-right: 34px;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2364748b' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E");
-  background-repeat: no-repeat;
-  background-position: right 12px center;
-  background-size: 12px 12px;
-  cursor: pointer;
-}
-
-/* Date range group */
-.lr-date-range-wrap {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: nowrap;
-}
-.lr-date-range-wrap .lr-date-input {
-  flex: 1 1 0;
-  min-width: 0;
-  font-variant-numeric: tabular-nums;
-}
-.lr-date-range-dash {
-  flex-shrink: 0;
-  color: var(--ds-ink-mute);
-  font-size: 13px;
-  user-select: none;
-}
-.lr-date-clear {
-  flex-shrink: 0;
-  width: 32px;
-  height: 32px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  border: 1px solid var(--ds-canvas-soft);
-  border-radius: 8px;
-  background: var(--ds-canvas-soft);
-  color: var(--ds-ink-mute);
-  font-size: 12px;
-  cursor: pointer;
-  transition: background 0.15s, color 0.15s, border-color 0.15s;
-}
-.lr-date-clear:hover {
-  background: var(--ds-danger-wash);
-  border-color: var(--ds-danger-wash);
-  color: var(--ds-danger);
-}
-.lr-date-range-error {
-  font-size: 12px;
-  color: var(--ds-danger);
-  background: var(--ds-danger-wash);
-  border: 1px solid var(--ds-danger-wash);
-  border-radius: 6px;
-  padding: 4px 8px;
-  line-height: 1.4;
-}
-
-/* Subject select (kept for legacy) */
-.lr-subject-select:disabled {
-  background: var(--ds-canvas-soft);
-  color: var(--ds-ink-mute);
-  cursor: not-allowed;
-}
-
-/* Action bar at the bottom of the filter card */
-.lr-filters-actions {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding-top: 4px;
-}
-.lr-filters-search {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  height: 38px;
-  padding: 0 20px;
-  font-size: 14px;
-  font-weight: 600;
-  border-radius: 8px;
-}
-.lr-filters-search svg {
-  flex-shrink: 0;
-}
-.lr-filters-reset {
-  height: 38px;
-  padding: 0 16px;
-  font-size: 14px;
-  border-radius: 8px;
-}
-
-/* SearchableSelect inside filter grid — align visual height with siblings */
-.lr-field :deep(.searchable-select),
-.lr-field :deep(.searchable-select-input) {
-  min-height: 38px;
 }
 
 /* ── Table ── */
@@ -6096,16 +5811,6 @@ select.lr-input {
   background: var(--primary);
   color: var(--ds-canvas);
   box-shadow: 0 2px 8px rgba(59, 130, 246, .22);
-}
-
-.lr-preview-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-}
-
-.lr-preview-toggle .material-symbols-outlined {
-  font-size: 16px;
 }
 
 .lr-error-state {
@@ -6180,10 +5885,27 @@ select.lr-input {
 }
 
 .lr-card-student-head {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, max-content) auto;
   align-items: center;
+  justify-content: start;
   gap: 10px;
   margin-bottom: 10px;
+}
+
+.lr-card-student-filter,
+.lr-card-student-name {
+  min-width: 0;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.lr-card-student-name {
+  white-space: normal;
+}
+
+.lr-card-student-filter {
+  max-width: 100%;
 }
 
 .lr-card-grid {
@@ -6228,18 +5950,34 @@ select.lr-input {
   display: flex;
   align-items: flex-start;
   gap: 10px;
+  min-width: 0;
+}
+
+.lr-record-card__identity {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.lr-record-card__top > .status-tag {
+  flex-shrink: 0;
+}
+
+.lr-record-card__selection {
+  display: grid;
+  place-items: center;
+  flex: 0 0 44px;
+  min-height: 44px;
+  cursor: pointer;
 }
 
 .lr-record-card__select {
   width: 18px;
   height: 18px;
-  margin-top: 2px;
-  flex-shrink: 0;
 }
 
 
 .lr-record-card__student {
-  font-size: 17px;
+  font-size: var(--tpl-text-body);
   font-weight: 800;
   color: var(--text);
 }
@@ -6248,7 +5986,8 @@ select.lr-input {
 .lr-record-card__time,
 .lr-record-card__teacher {
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--tpl-text-caption);
+  overflow-wrap: anywhere;
 }
 
 .lr-contract-id {
@@ -6262,6 +6001,7 @@ select.lr-input {
 
 .lr-record-card__time {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 5px;
   margin-top: 10px;
@@ -6279,6 +6019,11 @@ select.lr-input {
   margin-top: 12px;
 }
 
+.lr-record-card__chips .lr-parent-feedback-chip {
+  min-height: 44px;
+  font-size: var(--tpl-text-caption);
+}
+
 .lr-page:not(.lr-page--teacher) .lr-record-card .status-tag,
 .lr-page:not(.lr-page--teacher) .lr-record-card .fill-badge,
 .lr-page:not(.lr-page--teacher) .lr-table-scroll .status-tag,
@@ -6293,6 +6038,14 @@ select.lr-input {
   flex-wrap: wrap;
   gap: 8px;
   margin-top: 14px;
+}
+
+.lr-record-card__action-status {
+  width: 100%;
+  margin: 0;
+  color: var(--ds-ink-secondary);
+  font-size: var(--tpl-text-caption);
+  overflow-wrap: anywhere;
 }
 
 .lr-groups {
@@ -7198,12 +6951,24 @@ tr.lr-row-unread { background: var(--ds-warning-wash); }
   padding: 0;
 }
 
-/* 評量主表單：標頭 + 可捲動內容 + 底部按鈕（手機不會被內容或底欄吃掉） */
-.lr-modal--learning-form {
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  max-height: min(90vh, 90dvh);
+.lr-editor-entry,
+.lr-readonly-time {
+  min-height: 44px;
+}
+
+.lr-readonly-time {
+  font-size: var(--tpl-text-body);
+}
+
+textarea.lr-editor-entry {
+  min-height: 90px;
+}
+
+.lr-form--stacked .form-group > label,
+.lr-editor-label {
+  color: var(--ds-ink);
+  font-size: var(--tpl-text-caption);
+  font-weight: 600;
 }
 
 .lr-form--stacked {
@@ -7212,6 +6977,12 @@ tr.lr-row-unread { background: var(--ds-warning-wash); }
   flex: 1 1 auto;
   min-height: 0;
   padding: 0;
+}
+
+.lr-editor-hint {
+  margin: 4px 0 0;
+  color: var(--ds-ink-secondary);
+  font-size: var(--tpl-text-caption);
 }
 
 .lr-form-scroll {
@@ -7229,6 +7000,11 @@ tr.lr-row-unread { background: var(--ds-warning-wash); }
   background: var(--card-bg);
   border-top: 1px solid var(--border);
   box-shadow: 0 -4px 12px rgba(15, 23, 42, 0.06);
+}
+
+.lr-form-actions--modal-footer button {
+  min-height: 44px;
+  font-size: var(--tpl-text-body);
 }
 
 /* 橫向快速語句：避免窄螢幕被裁切；全寬可滑 */
@@ -7251,46 +7027,92 @@ tr.lr-row-unread { background: var(--ds-warning-wash); }
   text-align: left;
   line-height: 1.25;
   padding: 8px 12px;
-  min-height: 40px;
-}
-
-.lr-director-note-body {
-  display: grid;
-  gap: var(--ds-space-3);
-}
-.lr-director-note-meta {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text);
-  margin: 0 0 8px;
-}
-.lr-director-note-hint {
-  font-size: 12px;
-  color: var(--text-light);
-  line-height: 1.45;
-  margin: 0 0 12px;
-}
-.lr-director-note-textarea {
-  width: 100%;
-  box-sizing: border-box;
-  font-size: 15px;
-  padding: 12px;
-  border-radius: 8px;
-  border: 1px solid var(--border);
-  min-height: 120px;
-  resize: vertical;
-}
-:global(.at-dialog__panel.lr-director-note-dialog) {
-  max-width: 440px;
-  animation: none;
-}
-
-:global(.at-dialog__panel.lr-director-note-dialog) .lr-director-note-textarea {
-  min-height: 120px;
-}
-
-:global(.at-dialog__panel.lr-director-note-dialog) .at-btn {
   min-height: 44px;
+  overflow-wrap: anywhere;
+}
+
+:global(.lr-author-snapshots) {
+  max-height: calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 2rem);
+  grid-template-rows: auto minmax(0, 1fr);
+}
+.lr-author-snapshots-body {
+  min-width: 0;
+  overflow: auto;
+  overscroll-behavior-y: contain;
+  padding: 4px;
+}
+.lr-author-snapshot {
+  display: grid;
+  gap: 8px;
+  padding-block: 12px;
+  border-top: 1px solid var(--ds-hairline);
+  font-size: var(--tpl-text-body);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.lr-author-snapshot > :is(p, h4) {
+  margin: 0;
+}
+.lr-author-snapshot > a {
+  justify-self: start;
+}
+.lr-director-note-context {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 8px;
+  margin: 0;
+  color: var(--ds-ink-secondary);
+  font-size: var(--tpl-text-caption);
+  overflow-wrap: anywhere;
+}
+.lr-director-note-context > span {
+  min-width: 0;
+}
+
+.lr-teacher-change-details {
+  display: grid;
+  gap: 4px 12px;
+  margin: 0;
+  font-size: var(--tpl-text-caption);
+}
+.lr-teacher-change-details > div {
+  display: grid;
+  grid-template-columns: minmax(5em, max-content) minmax(0, 1fr);
+  gap: 8px;
+}
+.lr-teacher-change-details dt {
+  color: var(--ds-ink-secondary);
+}
+.lr-teacher-change-details dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.lr-teacher-change-picker :deep(.ss-input) {
+  min-height: 44px;
+  font-size: var(--tpl-text-body);
+}
+.lr-teacher-change-picker :deep(.ss-dropdown) {
+  position: static;
+  margin-top: 4px;
+}
+.lr-teacher-change-picker :deep(.ss-option) {
+  min-height: 44px;
+  font-size: var(--tpl-text-body);
+  overflow-wrap: anywhere;
+}
+.lr-teacher-change-scope {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding-block: 4px;
+  font-size: var(--tpl-text-body);
+  cursor: pointer;
+}
+.lr-teacher-change-scope > input {
+  width: 1.25rem;
+  height: 1.25rem;
+  flex: none;
 }
 
 :deep(.lr-modal-header) {
@@ -7311,25 +7133,6 @@ tr.lr-row-unread { background: var(--ds-warning-wash); }
   font-size: 18px;
 }
 
-.lr-modal-close {
-  background: none;
-  border: none;
-  font-size: 28px;
-  line-height: 1;
-  color: var(--text-light);
-  padding: 0 4px;
-  transition: color 0.2s;
-  min-width: 44px;
-  min-height: 44px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.lr-modal-close:hover {
-  color: var(--danger);
-}
-
 .lr-modal-header-actions {
   display: flex;
   align-items: center;
@@ -7339,6 +7142,9 @@ tr.lr-row-unread { background: var(--ds-warning-wash); }
 .lr-download-btn {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
   gap: 4px;
   padding: 6px 14px;
   border: 1px solid var(--border);
@@ -7403,14 +7209,12 @@ tr.lr-row-unread { background: var(--ds-warning-wash); }
 }
 
 .lr-form-section-title {
-  font-size: 13px;
+  font-size: var(--tpl-text-list);
   font-weight: 700;
-  color: var(--ds-primary-text);
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
-  margin-bottom: 14px;
+  color: var(--ds-ink);
+  margin: 0 0 12px;
   padding-bottom: 8px;
-  border-bottom: 2px solid var(--primary-bg);
+  border-bottom: 1px solid var(--ds-hairline);
 }
 
 .lr-prev-summary {
@@ -7419,6 +7223,14 @@ tr.lr-row-unread { background: var(--ds-warning-wash); }
   border: 1px solid var(--border);
   border-radius: 10px;
   background: var(--ds-canvas-soft);
+}
+
+.lr-prev-check {
+  border-color: var(--primary);
+}
+
+.lr-prev-check .lr-prev-summary-head {
+  font-size: var(--ds-font-size-sm);
 }
 
 .lr-prev-summary-head {
@@ -7504,8 +7316,8 @@ tr.lr-row-unread { background: var(--ds-warning-wash); }
   padding: 8px 12px;
   border: 1px solid var(--border);
   border-radius: 6px;
-  font-size: 14px;
-  min-height: 40px;
+  font-size: var(--tpl-text-caption);
+  min-height: 44px;
   transition: var(--transition);
   user-select: none;
 }
@@ -7517,9 +7329,11 @@ tr.lr-row-unread { background: var(--ds-warning-wash); }
   font-weight: 600;
 }
 
-.lr-radio input[type="radio"] {
+.lr-radio-group .lr-radio input[type="radio"] {
   width: 16px;
   height: 16px;
+  min-height: 0;
+  padding: 0;
   accent-color: var(--primary);
   cursor: pointer;
   flex-shrink: 0;
@@ -7594,58 +7408,7 @@ tr.lr-row-unread { background: var(--ds-warning-wash); }
   background: var(--ds-success-wash);
 }
 
-/* ── Responsive: Tablet ── */
-@media (max-width: 900px) {
-  .ts-week-scroll {
-    overflow-x: auto;
-    -webkit-overflow-scrolling: touch;
-  }
-  .ts-week {
-    grid-template-columns: repeat(7, minmax(86px, 1fr));
-    min-width: 602px;
-  }
-}
-
 @media (max-width: 768px) {
-  .lr-filters {
-    padding: 14px 16px;
-  }
-  .lr-filters-grid {
-    grid-template-columns: 1fr;
-  }
-  .lr-field-wide {
-    grid-column: auto;
-    min-width: 0;
-  }
-  .lr-input {
-    height: 44px;
-    font-size: 16px;
-  }
-  select.lr-input {
-    background-position: right 14px center;
-  }
-  .lr-date-range-wrap {
-    flex-wrap: nowrap;
-  }
-  .lr-date-range-wrap .lr-date-input {
-    flex: 1 1 0;
-    min-width: 0;
-  }
-  .lr-date-clear {
-    width: 40px;
-    height: 40px;
-  }
-  .lr-filters-actions {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 8px;
-  }
-  .lr-filters-search,
-  .lr-filters-reset {
-    width: 100%;
-    height: 44px;
-    justify-content: center;
-  }
   .lr-empty-state {
     padding: 32px 16px;
   }
@@ -7662,15 +7425,6 @@ tr.lr-row-unread { background: var(--ds-warning-wash); }
     max-height: 100vh;
     max-height: 100dvh;
     border-radius: 0;
-  }
-  .lr-header {
-    flex-direction: column;
-  }
-  .lr-header button {
-    width: 100%;
-  }
-  .ts-week {
-    grid-template-columns: repeat(4, 1fr);
   }
   :deep(.form-group input),
   :deep(.form-group select),
@@ -7693,104 +7447,11 @@ tr.lr-row-unread { background: var(--ds-warning-wash); }
     padding: 0;
   }
 
-  .lr-header {
-    flex-direction: column;
-    gap: 8px;
-  }
 
-  .lr-header h2 {
-    font-size: 1.1rem;
-  }
 
-  .lr-header > div:last-child {
-    display: flex;
-    gap: 8px;
-    width: 100%;
-  }
 
-  .lr-header button {
-    flex: 1;
-    padding: 10px;
-    font-size: 13px;
-  }
 
-  .lr-filters-grid {
-    grid-template-columns: 1fr;
-    gap: 8px;
-  }
 
-  .lr-filters {
-    padding: 12px;
-  }
-
-  /* Teacher schedule on mobile */
-  .teacher-schedule {
-    padding: 12px;
-  }
-
-  .ts-week {
-    grid-template-columns: 1fr;
-    gap: 10px;
-  }
-
-  .ts-day {
-    border-radius: 8px;
-  }
-
-  .ts-day-header {
-    flex-direction: row;
-    justify-content: flex-start;
-    gap: 10px;
-    padding: 8px 12px;
-  }
-
-  .ts-day-name {
-    font-size: 14px;
-  }
-
-  .ts-day-date {
-    font-size: 13px;
-    opacity: 1;
-    color: var(--text-light);
-  }
-
-  .ts-day-empty {
-    padding: 8px 12px;
-    text-align: left;
-    font-size: 13px;
-    color: var(--text-light);
-  }
-
-  .ts-event-sm {
-    flex-direction: row;
-    align-items: center;
-    padding: 8px 12px;
-    gap: 10px;
-    border-radius: 0;
-    border-top: none;
-    margin: 2px 0;
-  }
-
-  .ts-event-sm .ts-time {
-    font-size: 13px;
-    font-weight: 700;
-    min-width: 44px;
-  }
-
-  .ts-event-sm .ts-info {
-    flex: 1;
-  }
-
-  .ts-event-sm .ts-student {
-    font-size: 14px;
-  }
-
-  .ts-fill-hint {
-    font-size: 12px;
-    padding: 4px 10px;
-    border: 1px solid var(--primary);
-    border-radius: 4px;
-  }
 
   /* Modal: full screen bottom sheet on mobile */
   .modal-overlay {
@@ -7807,12 +7468,6 @@ tr.lr-row-unread { background: var(--ds-warning-wash); }
     border-radius: 20px 20px 0 0;
     overflow-y: auto;
     -webkit-overflow-scrolling: touch;
-  }
-
-  .lr-modal--learning-form {
-    max-height: calc(100dvh - env(safe-area-inset-bottom, 0px) - 12px);
-    max-height: calc(100vh - env(safe-area-inset-bottom, 0px) - 12px);
-    overflow: hidden;
   }
 
   :deep(.lr-modal-header) {
@@ -7850,7 +7505,6 @@ tr.lr-row-unread { background: var(--ds-warning-wash); }
   .lr-form-actions--modal-footer button {
     width: 100%;
     padding: 14px;
-    font-size: 15px;
   }
 
   :deep(.lr-form-grid) {
@@ -7879,7 +7533,6 @@ tr.lr-row-unread { background: var(--ds-warning-wash); }
   .lr-radio {
     flex: 1 1 calc(50% - 6px);
     justify-content: center;
-    font-size: 14px;
     padding: 10px 8px;
     min-height: 44px;
     text-align: center;
@@ -7899,7 +7552,6 @@ tr.lr-row-unread { background: var(--ds-warning-wash); }
     gap: 4px;
     padding: 12px 8px;
     min-height: 64px;
-    font-size: 13px;
     border-radius: 10px;
   }
 
@@ -7917,7 +7569,6 @@ tr.lr-row-unread { background: var(--ds-warning-wash); }
     gap: 4px;
     padding: 12px 6px;
     min-height: 64px;
-    font-size: 13px;
     border-radius: 10px;
   }
 
@@ -7971,8 +7622,6 @@ tr.lr-row-unread { background: var(--ds-warning-wash); }
   .lr-phrase-row--hscroll .lr-phrase-btn {
     flex: 0 0 auto;
     max-width: 100%;
-    min-height: 44px; /* Apple HIG / Material 3 觸控目標 */
-    font-size: 13px;
     padding: 8px 12px;
   }
 
@@ -7987,23 +7636,8 @@ tr.lr-row-unread { background: var(--ds-warning-wash); }
 }
 
 @media (max-width: 480px) {
-  .ts-header {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 8px;
-  }
 
-  .ts-nav {
-    margin-left: 0;
-    width: 100%;
-    justify-content: space-between;
-  }
 
-  .ts-week-label {
-    min-width: 0;
-    flex: 1;
-    text-align: center;
-  }
 }
 
 /* ── Draft Status Bar (inside modal) ── */
@@ -8056,157 +7690,77 @@ tr.lr-row-unread { background: var(--ds-warning-wash); }
   padding: 8px 28px;
 }
 
-/* ── Draft List Button (header) ── */
-.lr-draft-list-btn {
-  position: relative;
-}
-.lr-draft-badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 18px;
-  height: 18px;
-  border-radius: 9px;
-  background: var(--ds-warning);
-  color: var(--ds-canvas);
-  font-size: 11px;
-  font-weight: 600;
-  padding: 0 5px;
-  margin-left: 4px;
-  line-height: 1;
-}
-
 /* ── Draft Panel Modal ── */
-.lr-draft-panel {
-  max-height: 80vh;
-  display: flex;
-  flex-direction: column;
+:global(.lr-draft-panel) {
+  max-height: calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 2rem);
+  grid-template-rows: auto minmax(0, 1fr);
 }
 .lr-draft-panel-body {
-  flex: 1;
-  overflow-y: auto;
-  padding: 0 16px 16px;
+  min-width: 0;
+  overflow: auto;
+  overscroll-behavior-y: contain;
+  padding: 4px;
 }
 
-/* Empty state */
 .lr-draft-empty {
-  text-align: center;
-  padding: 32px 16px;
-}
-.lr-draft-empty-icon {
-  font-size: 48px;
-  color: var(--ds-hairline);
-  margin-bottom: 12px;
-}
-.lr-draft-empty-text {
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--ds-ink-mute);
-  margin: 0 0 6px;
-}
-.lr-draft-empty-hint {
-  font-size: 13px;
-  color: var(--ds-hairline);
   margin: 0;
-  line-height: 1.5;
+  padding-block: 16px;
+  font-size: var(--tpl-text-body);
+  color: var(--ds-ink-mute);
+  text-align: center;
 }
 
-/* Draft items */
 .lr-draft-items {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding-top: 8px;
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 .lr-draft-item {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 8px;
-  padding: 10px 12px;
+  padding: 12px;
   border-radius: 8px;
   background: var(--ds-canvas);
-  border: 1px solid var(--ds-canvas-soft);
-  transition: background 0.15s;
-}
-.lr-draft-item:hover {
-  background: var(--ds-canvas-soft);
-  border-color: var(--ds-canvas-soft);
+  border: 1px solid var(--ds-hairline);
 }
 .lr-draft-item-info {
-  flex: 1;
-  min-width: 0;
-  cursor: default;
+  overflow-wrap: anywhere;
 }
 .lr-draft-item-student {
-  font-size: 14px;
+  font-size: var(--tpl-text-body);
   font-weight: 600;
   color: var(--ds-ink);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+}
+.lr-draft-item-meta,
+.lr-draft-item-time {
+  font-size: var(--tpl-text-caption);
+  color: var(--ds-ink-secondary);
+  margin-top: 2px;
 }
 .lr-draft-item-meta {
-  font-size: 12px;
-  color: var(--ds-ink-mute);
-  margin-top: 2px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 8px;
 }
-.lr-draft-item-time {
-  font-size: 11px;
-  color: var(--ds-hairline);
-  margin-top: 2px;
+.lr-draft-item-meta > span {
+  white-space: nowrap;
+}
+.lr-draft-item-meta > .lr-draft-item-subject {
+  min-width: 0;
+  white-space: normal;
 }
 .lr-draft-item-delete {
-  all: unset;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 32px;
-  height: 32px;
-  border-radius: 6px;
   color: var(--ds-danger);
-  flex-shrink: 0;
-}
-.lr-draft-item-delete:hover {
-  background: rgba(192, 57, 43, 0.08);
-}
-.lr-draft-item-delete .material-symbols-outlined {
-  font-size: 18px;
 }
 
 @media (max-width: 600px) {
-  .lr-draft-panel--sheet {
-    max-width: 100% !important;
-    margin: 0;
-    border-radius: 12px 12px 0 0;
-    max-height: min(92dvh, calc(100dvh - env(safe-area-inset-top, 0px) - 8px)) !important;
-    height: auto;
-    align-self: flex-end;
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
-    padding-bottom: env(safe-area-inset-bottom, 0);
-  }
-  .lr-draft-panel--sheet .lr-draft-panel-body {
-    flex: 1 1 auto;
-    min-height: 0;
-    overflow-y: auto;
-    -webkit-overflow-scrolling: touch;
-    padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px));
-  }
   .lr-draft-bar {
     font-size: 11px;
     padding: 5px 10px;
-  }
-  .lr-draft-item {
-    padding: 12px;
-  }
-  .lr-draft-item-delete {
-    width: 44px;
-    height: 44px;
-  }
-  .lr-draft-list-btn {
-    min-height: 44px;
   }
 }
 
@@ -8228,242 +7782,6 @@ tr.lr-row-unread { background: var(--ds-warning-wash); }
   --ios-font: -apple-system, 'SF Pro Text', 'Helvetica Neue', system-ui, sans-serif;
 }
 
-/* Page header */
-.lr-page--teacher .lr-header {
-  padding: 4px 0 16px;
-  border-bottom: none;
-}
-.lr-page--teacher .lr-header h2 {
-  font-family: var(--ios-font);
-  font-size: 28px;
-  font-weight: 700;
-  color: var(--ios-label);
-  letter-spacing: -0.5px;
-  margin-bottom: 2px;
-}
-.lr-page--teacher .lr-header .page-desc {
-  font-family: var(--ios-font);
-  font-size: 15px;
-  color: var(--ios-label-secondary);
-}
-
-/* Teacher schedule card */
-.lr-page--teacher .teacher-schedule {
-  background: var(--ios-surface);
-  border-radius: var(--ios-radius);
-  box-shadow: var(--ios-shadow);
-  border: none;
-  padding: 0;
-  overflow: hidden;
-}
-.lr-page--teacher .ts-header {
-  padding: 16px 18px 12px;
-  border-bottom: 1px solid var(--ios-separator);
-  gap: 10px;
-}
-.lr-page--teacher .ts-header h3 {
-  font-family: var(--ios-font);
-  font-size: 17px;
-  font-weight: 600;
-  color: var(--ios-label);
-}
-
-/* iOS segmented control */
-.lr-page--teacher .ts-tabs--ios {
-  display: flex;
-  background: var(--ios-surface-secondary);
-  border-radius: 9px;
-  padding: 2px;
-  border: none;
-  gap: 0;
-}
-.lr-page--teacher .ts-tabs--ios button {
-  padding: 6px 14px;
-  font-family: var(--ios-font);
-  font-size: 13px;
-  font-weight: 500;
-  min-height: 32px;
-  border-radius: 7px;
-  color: var(--ios-label-secondary);
-  background: transparent;
-  transition: background 0.18s, color 0.18s, box-shadow 0.18s;
-}
-.lr-page--teacher .ts-tabs--ios button.active {
-  background: var(--ios-surface);
-  color: var(--ios-label);
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12), 0 0 0 0.5px rgba(0, 0, 0, 0.04);
-}
-.lr-page--teacher .ts-nav {
-  margin-left: auto;
-}
-.lr-page--teacher .icon-btn {
-  border: none;
-  background: var(--ios-surface-secondary);
-  border-radius: 50%;
-  width: 30px;
-  height: 30px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 18px;
-  color: var(--ios-accent);
-  padding: 0;
-}
-.lr-page--teacher .ts-week-label {
-  font-family: var(--ios-font);
-  font-size: 14px;
-  font-weight: 500;
-  color: var(--ios-label);
-}
-
-/* Today events — iOS list rows */
-.lr-page--teacher .ts-today {
-  padding: 6px 0;
-  gap: 0;
-}
-.lr-page--teacher .ts-event {
-  padding: 13px 18px;
-  border-radius: 0;
-  background: var(--ios-surface);
-  border: none;
-  border-bottom: 1px solid var(--ios-separator);
-  gap: 14px;
-  min-height: 64px;
-}
-.lr-page--teacher .ts-today .ts-event:last-child {
-  border-bottom: none;
-}
-.lr-page--teacher .ts-time {
-  font-family: var(--ios-font);
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--ios-label-secondary);
-  min-width: 56px;
-}
-.lr-page--teacher .ts-student {
-  font-family: var(--ios-font);
-  font-size: 16px;
-  font-weight: 500;
-  color: var(--ios-label);
-}
-.lr-page--teacher .ts-subject {
-  font-family: var(--ios-font);
-  font-size: 13px;
-  color: var(--ios-label-secondary);
-}
-.lr-page--teacher .ts-fill-btn {
-  font-family: var(--ios-font);
-  font-size: 14px;
-  font-weight: 500;
-  color: var(--ios-accent);
-  background: none;
-  border: none;
-  padding: 0 4px;
-  cursor: pointer;
-  white-space: nowrap;
-  margin-left: auto;
-}
-.lr-page--teacher .ts-fill-btn:disabled {
-  color: var(--ios-label-tertiary);
-}
-.lr-page--teacher .ts-fill-hint {
-  font-family: var(--ios-font);
-  font-size: 13px;
-  color: var(--ios-accent);
-  margin-left: auto;
-}
-.lr-page--teacher .ts-empty {
-  padding: 24px 18px;
-  font-family: var(--ios-font);
-  font-size: 15px;
-  color: var(--ios-label-tertiary);
-  text-align: center;
-}
-
-/* Week view grid */
-.lr-page--teacher .ts-week {
-  gap: 0;
-}
-.lr-page--teacher .ts-day {
-  padding: 14px 18px;
-  border-right: 1px solid var(--ios-separator);
-}
-.lr-page--teacher .ts-day:last-child { border-right: none; }
-.lr-page--teacher .ts-day-header {
-  margin-bottom: 10px;
-}
-.lr-page--teacher .ts-day-name {
-  font-family: var(--ios-font);
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--ios-label-secondary);
-  text-transform: uppercase;
-  letter-spacing: 0.4px;
-}
-.lr-page--teacher .ts-day-date {
-  font-family: var(--ios-font);
-  font-size: 11px;
-  color: var(--ios-label-tertiary);
-}
-.lr-page--teacher .ts-day.today .ts-day-name {
-  color: var(--ios-accent);
-}
-.lr-page--teacher .ts-event-sm {
-  padding: 9px 10px;
-  border-radius: 10px;
-  background: var(--ios-surface-secondary);
-  border: none;
-  margin-bottom: 6px;
-  gap: 6px;
-  min-height: 0;
-}
-.lr-page--teacher .ts-event-sm:last-child { margin-bottom: 0; }
-.lr-page--teacher .ts-event-sm .ts-time {
-  font-size: 11px;
-  min-width: 0;
-}
-.lr-page--teacher .ts-event-sm .ts-student {
-  font-size: 14px;
-}
-.lr-page--teacher .ts-missing-pill {
-  font-size: 10px;
-  background: var(--ds-danger);
-  color: var(--ds-canvas);
-  padding: 1px 6px;
-  border-radius: 10px;
-  margin-left: 5px;
-  font-weight: 600;
-}
-.lr-page--teacher .ts-week-allclear {
-  padding: 20px 18px;
-  font-family: var(--ios-font);
-  font-size: 15px;
-  color: var(--ds-success);
-  font-weight: 500;
-  text-align: center;
-}
-.lr-page--teacher .ts-day-empty {
-  font-family: var(--ios-font);
-  font-size: 13px;
-  color: var(--ios-label-tertiary);
-}
-
-/* Status chips → iOS pills */
-.lr-page--teacher .ts-status-chip {
-  font-family: var(--ios-font);
-  font-size: 11px;
-  font-weight: 600;
-  padding: 2px 8px;
-  border-radius: 10px;
-  letter-spacing: 0.2px;
-}
-.lr-page--teacher .ts-status-chip.status-pending { background: var(--ds-warning-wash); color: var(--ds-warning); }
-.lr-page--teacher .ts-status-chip.status-approved { background: var(--ds-success-wash); color: var(--ds-success); }
-.lr-page--teacher .ts-status-chip.status-rejected,
-.lr-page--teacher .ts-status-chip.status-changes_requested { background: var(--ds-danger-wash); color: var(--ds-danger); }
-.lr-page--teacher .ts-status-chip.status-unfilled { background: var(--ds-canvas-soft); color: var(--ds-ink-mute); }
-.lr-page--teacher .ts-status-chip.status-locked { background: var(--ios-surface-secondary); color: var(--ios-label-tertiary); }
-
 /* Teacher filter tabs → iOS segmented control */
 .lr-page--teacher .lr-tab-count {
   font-size: 11px;
@@ -8479,23 +7797,6 @@ tr.lr-row-unread { background: var(--ds-warning-wash); }
   color: var(--ios-label-tertiary);
   margin-top: 10px;
 }
-.lr-page--teacher .lr-feedback-filter-chip {
-  font-family: var(--ios-font);
-  font-size: 13px;
-  padding: 5px 14px;
-  border-radius: 20px;
-  border: 1px solid var(--ios-separator);
-  background: var(--ios-surface-secondary);
-  color: var(--ios-label-secondary);
-  cursor: pointer;
-  transition: background 0.15s, color 0.15s;
-}
-.lr-page--teacher .lr-feedback-filter-chip.active {
-  background: var(--ios-accent);
-  color: var(--ds-canvas);
-  border-color: transparent;
-}
-
 /* Record cards → iOS grouped table rows */
 .lr-page--teacher .lr-card-view .lr-groups {
   gap: 20px;
@@ -8557,42 +7858,21 @@ tr.lr-row-unread { background: var(--ds-warning-wash); }
 }
 .lr-page--teacher .lr-record-card__student {
   font-family: var(--ios-font);
-  font-size: 16px;
   font-weight: 600;
   color: var(--ios-label);
 }
 .lr-page--teacher .lr-record-card__meta {
   font-family: var(--ios-font);
-  font-size: 13px;
   color: var(--ios-label-secondary);
 }
 .lr-page--teacher .lr-record-card__time {
   font-family: var(--ios-font);
-  font-size: 13px;
   color: var(--ios-label-secondary);
   margin-top: 6px;
 }
 .lr-page--teacher .lr-record-card__actions {
   margin-top: 10px;
   gap: 8px;
-}
-.lr-page--teacher .lr-record-card__actions .ghost.xs {
-  font-family: var(--ios-font);
-  font-size: 14px;
-  font-weight: 500;
-  color: var(--ios-accent);
-  background: none;
-  border: none;
-  padding: 4px 2px;
-}
-.lr-page--teacher .lr-record-card__actions .primary.xs {
-  font-family: var(--ios-font);
-  font-size: 14px;
-  font-weight: 600;
-  background: var(--ios-accent);
-  border-radius: 8px;
-  padding: 6px 14px;
-  border: none;
 }
 /* Status tags */
 .lr-page--teacher .status-tag {
@@ -8612,9 +7892,7 @@ tr.lr-row-unread { background: var(--ds-warning-wash); }
 .lr-page:not(.lr-page--teacher) {
   padding-bottom: 48px;
 }
-.lr-page:not(.lr-page--teacher) .lr-mode-tabs,
-.lr-page:not(.lr-page--teacher) .lr-review-tabs,
-.lr-page:not(.lr-page--teacher) .lr-filters-bar {
+.lr-page:not(.lr-page--teacher) .lr-review-tabs {
   border: 0;
   border-radius: 0;
   box-shadow: none;
@@ -8624,64 +7902,10 @@ tr.lr-row-unread { background: var(--ds-warning-wash); }
   margin: 0;
   padding: 0;
 }
-.lr-page:not(.lr-page--teacher) .lr-review-tabs .lr-tab-count {
-  min-width: 20px;
-  padding: 2px 6px;
-  border-radius: 999px;
-  background: var(--ds-canvas-soft);
-  color: var(--ds-ink-mute);
-}
-.lr-page:not(.lr-page--teacher) .lr-review-tabs .lr-tab.active .lr-tab-count {
-  background: var(--ds-primary-wash);
-  color: var(--ds-cta);
-}
 .lr-page:not(.lr-page--teacher) .lr-review-tabs .lr-toolbar-row {
   gap: 10px 16px;
   margin-top: 8px;
   color: var(--ds-ink-mute);
-}
-.lr-page:not(.lr-page--teacher) .lr-filters-bar {
-  margin: 0;
-  padding: 12px 0;
-  border-bottom: 1px solid var(--ds-hairline);
-}
-.lr-page:not(.lr-page--teacher) .lr-feedback-filter-chip,
-.lr-page:not(.lr-page--teacher) .lr-more-filters-toggle {
-  min-height: 34px;
-  padding: 7px 11px;
-  border-radius: 7px;
-  font-weight: 700;
-}
-.lr-page:not(.lr-page--teacher) .lr-feedback-filter-chip.active,
-.lr-page:not(.lr-page--teacher) .lr-more-filters-toggle.active {
-  border-color: var(--ds-cta);
-  background: var(--ds-primary-wash);
-  color: var(--ds-cta);
-}
-.lr-page:not(.lr-page--teacher) .lr-filters {
-  gap: 0;
-  margin: 14px 0 10px;
-  padding: 0;
-  border: 1px solid var(--ds-hairline);
-  border-radius: 10px;
-  background: var(--ds-canvas);
-  box-shadow: var(--ds-shadow-1);
-  overflow: hidden;
-}
-.lr-page:not(.lr-page--teacher) .lr-filters-header {
-  min-height: 50px;
-  padding: 0 16px;
-  border: 0;
-}
-.lr-page:not(.lr-page--teacher) .lr-filters-grid,
-.lr-page:not(.lr-page--teacher) .lr-filters-actions {
-  padding: 16px;
-}
-.lr-page:not(.lr-page--teacher) .lr-filters-grid {
-  border-top: 1px solid var(--ds-hairline);
-}
-.lr-page:not(.lr-page--teacher) .lr-filters-actions {
-  padding-top: 0;
 }
 .lr-page:not(.lr-page--teacher) .lr-view-toolbar {
   margin: 12px 0 8px;
@@ -8717,6 +7941,5 @@ tr.lr-row-unread { background: var(--ds-warning-wash); }
   .lr-page:not(.lr-page--teacher) * { transition-duration: 0.01ms !important; }
 }
 @media (max-width: 680px) {
-  .lr-page:not(.lr-page--teacher) .lr-filters { margin-top: 10px; }
 }
 </style>

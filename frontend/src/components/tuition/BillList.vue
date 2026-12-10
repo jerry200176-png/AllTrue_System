@@ -40,7 +40,7 @@
         <slot name="actions" />
         <div v-show="!receiptSearchOpen" role="group" aria-label="篩選"
           class="tw:-mx-4 tw:flex tw:max-w-[100vw] tw:min-w-0 tw:flex-1 tw:items-center tw:gap-2 tw:px-4 tw:md:max-lg:order-3 tw:max-lg:basis-full tw:max-md:overflow-x-auto tw:md:mx-0 tw:md:flex-wrap tw:md:px-0"
-          :class="{ 'tw:lg:shrink-0 tw:lg:basis-[min(100%,24rem)]': $slots.actions }" data-guide="tuition-chips">
+          :class="{ 'tw:lg:shrink-0 tw:lg:basis-[min(100%,24rem)]': $slots.actions }">
           <FilterChip
             v-for="c in CHIPS"
             :key="c.key"
@@ -69,7 +69,6 @@
       <SectionCard v-if="receiptSearchOpen && canDocs" aria-label="查帳單、收款與收據" data-testid="bill-receipt-search">
         <div class="tw:p-4 tw:md:p-5">
           <p class="tw:m-0 tw:text-tpl-body tw:font-semibold">查帳單、收款與收據</p>
-          <p class="tw:mt-1 tw:mb-0 tw:text-tpl-caption tw:text-tpl-secondary">輸入學生姓名，也能查已結清或暫停學生的舊收據，不會加入待收清單。</p>
           <p v-if="!receiptStudents.length" class="tw:mt-4 tw:mb-0 tw:text-tpl-body" role="status">{{ query.trim() ? '找不到符合的學生' : '請先輸入學生姓名' }}</p>
           <ul v-else class="tw:mt-3 tw:mb-0 tw:list-none tw:divide-y tw:p-0">
             <li v-for="st in receiptStudents" :key="st.id" class="tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-2 tw:py-3">
@@ -89,7 +88,7 @@
           </template>
         </SelectionBar>
 
-        <div v-if="!visible.length && !noRowStudents.length" class="tw:flex tw:flex-col tw:items-center tw:gap-2 tw:px-5 tw:py-12 tw:text-center" data-testid="bill-empty" data-guide="tuition-rows">
+        <div v-if="!visible.length && !noRowStudents.length" class="tw:flex tw:flex-col tw:items-center tw:gap-2 tw:px-5 tw:py-12 tw:text-center" data-testid="bill-empty">
           <SearchX class="tw:size-8 tw:text-tpl-secondary" :stroke-width="1.75" aria-hidden="true" />
           <p class="tw:m-0 tw:text-tpl-body tw:font-semibold tw:text-pretty">{{ query.trim() ? '找不到符合的帳單' : `目前沒有「${chipLabel}」的帳單` }}</p>
           <p class="tw:m-0 tw:text-tpl-caption tw:text-tpl-secondary tw:text-pretty">{{ query.trim() ? `找不到符合「${query.trim()}」的學生。請調整搜尋。` : '可以切換上方的狀態看其他帳單。' }}</p>
@@ -104,6 +103,7 @@
                   :class="checkBox"
                   aria-label="全選"
                   data-testid="bill-select-all"
+                  :disabled="!allRows.length && !picked.length"
                   @update:model-value="(v) => pickAll(v === true)"
                 />
               </TableHead>
@@ -124,7 +124,7 @@
               <TableCell :class="[t.cell, pc, 'tw:text-tpl-secondary']" colspan="5">沒有待收款項</TableCell>
             </TableRow>
           </TableBody>
-          <TableBody v-if="visible.length" class="tw:max-md:block" data-guide="tuition-rows">
+          <TableBody v-if="visible.length" class="tw:max-md:block">
             <TableRow
               v-for="b in visible"
               :key="b.key"
@@ -138,8 +138,8 @@
                 <Checkbox
                   v-if="selectable(b)"
                   :model-value="selected.has(b.key)"
-                  :disabled="Boolean(pickedKind) && pickedKind !== b.kind"
-                  :title="pickedKind && pickedKind !== b.kind ? '一次只能選同一種' : undefined"
+                  :disabled="Boolean(pickedKind) && pickedKind !== modeOf(b)"
+                  :title="pickedKind && pickedKind !== modeOf(b) ? '一次只能選同一種' : undefined"
                   :class="['bl__check', checkBox]"
                   :aria-label="`選取 ${b.student_name} ${b.subject}`"
                   :data-testid="`bill-pick-${b.key}`"
@@ -163,12 +163,12 @@
                 <template v-if="b.owed > 0">{{ money(b.owed) }}</template>
                 <template v-else-if="!(b.owed_later > 0 || b.review_amount > 0)">—</template>
                 <span v-if="b.owed_later > 0 && !(b.review_amount > 0)" :class="[t.sub, 'bl__review']" :data-testid="`bill-later-${b.key}`">之後還會到期 <span class="tw:whitespace-nowrap">{{ money(b.owed_later) }}</span></span>
-                <span v-if="b.review_amount > 0" :class="[t.sub, 'bl__review']" :data-testid="`bill-review-${b.key}`">需核對金額 <span class="tw:whitespace-nowrap">{{ money(b.review_amount) }}</span></span>
+                <span v-if="b.review_amount > 0" :class="[t.sub, 'bl__review']" :data-testid="`bill-review-${b.key}`">需核對 <span class="tw:whitespace-nowrap">{{ money(b.review_amount) }}</span></span>
                 <span v-if="dueText(b) !== '—'" :class="[t.sub, 'tw:lg:hidden bl__due tw:font-normal', b.overdue_days > 0 ? 'tw:text-[var(--ds-danger-text)]' : '']">{{ dueText(b) }}</span>
               </TableCell>
               <TableCell :class="[t.cell, pc, 'tw:pr-4 tw:pl-0 tw:md:pr-5', phoneButton(b) ? 'tw:max-md:col-span-2 tw:max-md:col-start-3 tw:max-md:row-start-2 tw:max-md:justify-self-end tw:max-md:pt-0 tw:max-md:pb-3' : 'tw:max-md:col-start-4 tw:max-md:row-span-2 tw:max-md:row-start-1 tw:max-md:self-center']">
                 <ChevronRight v-if="!phoneButton(b)" :class="['tw:ml-auto tw:size-5 tw:text-tpl-secondary', t.phoneOnly]" :stroke-width="2" aria-hidden="true" />
-                <!-- A row whose main action the quick view cannot do keeps its own button on a phone (and its ⋯ menu). -->
+                <!-- A row whose main action a row tap (the student ledger) does not start keeps its own button on a phone (and its ⋯ menu). -->
                 <span :class="['bl__actions tw:flex tw:items-center tw:justify-end tw:gap-1', phoneButton(b) ? '' : t.phoneHide, canRecordUnbilled(b) && 'tw:flex-wrap']" @click.stop>
                   <Button
                     v-if="canRecordUnbilled(b)"
@@ -264,17 +264,18 @@ const PRIMARY = { confirm: ['確認入帳', 'confirm'], owing: ['登記收款', 
 function primaryOf(b) {
   if (PRIMARY[b.kind]) return { label: PRIMARY[b.kind][0], action: PRIMARY[b.kind][1] };
   if (b.kind !== 'issue') return null;
+  // #5866: a finished month of a monthly package is billed as one bill for the whole package.
+  if (b.package_id && b.src.package_month_period) return { label: '開整包帳單', action: 'package-month-bill' };
   // #4919: a package row has no contract to issue against (class_id null), so it only opens the billing.
   if (b.class_id == null) return { label: '看帳務', action: 'open' };
   if (props.canDocs && isPaidCountRenewal(b)) return { label: '續課', action: 'renew' };
   if (b.src.schedule_mode === 'date') return { label: '開帳單', action: 'issue' };
   return slipOf(b).ok ? { label: '繳費單', action: 'slip' } : { label: '看帳務', action: 'open' };
 }
-// What the quick view (the row tap) can do for a bill: 確認入帳 and 登記收款 on a contract. Anything else (開帳單, 繳費單, 看帳務, 核對,
+// What the row tap (it opens the student ledger) covers for a bill: 確認入帳 and 登記收款 on a contract. Anything else (開帳單, 繳費單, 看帳務, 核對,
 // and 登記收款 on a package row) is only reachable from the row's own button, so on a phone that row keeps the button and the tap does the same.
 const phone = useMediaQuery('(max-width: 767px)');
-const quickCovers = (b) => { const p = primaryOf(b); return !p || p.action === 'confirm' || (p.action === 'record' && b.class_id != null); };
-const phoneButton = (b) => Boolean(primaryOf(b)) && !quickCovers(b);
+const phoneButton = (b) => Boolean(primaryOf(b)); // #6124: on a phone every row with a main action shows its button, and a tap does it
 function rowTap(b) {
   if (phone.value && phoneButton(b)) emit('action', b, primaryOf(b).action);
   else emit('quick', b);
@@ -365,14 +366,16 @@ const visibleOwed = computed(() => sumOwed(visible.value));
 const exportPayload = () => ({
   filter: activeFilter.value,
   search: query.value.trim(),
-  items: visible.value.map((b) => ({ id: b.class_id, package_id: b.package_id })),
+  items: visible.value.map((b) => ({ id: b.class_id, package_id: b.package_id, ...(b.src.package_month_period ? { package_month_period: b.src.package_month_period } : {}) })),
 });
 
 const menuGroups = (b) => billMenuGroups(b, props);
 
-// Batch: only rows of the same kind can be picked together, and only contracts the page's batch preview accepts.
+// Batch: only rows of the same action (登記 or 確認入帳) can be picked together, and only contracts the page's batch
+// preview accepts. A count contract with no bill yet is 登記 too (in-app #622), so it can go with the unpaid bills.
 const selected = ref(new Set());
-const selectable = (b) => (b.kind === 'confirm' || b.kind === 'owing') && b.class_id != null && Boolean(props.batchModes[b.class_id]);
+const modeOf = (b) => (b?.class_id != null && props.batchModes[b.class_id]) || '';
+const selectable = (b) => Boolean(modeOf(b)) && (b.kind === 'confirm' || b.kind === 'owing' || canRecordUnbilled(b));
 // Why a row has no checkbox while others do (the column stays reserved so every row lines up).
 const noPickReason = (b) => (b.kind === 'confirm' || b.kind === 'owing'
   ? '這一筆目前不能批次處理（缺少帳單或金額）'
@@ -382,16 +385,18 @@ const anyCheck = computed(() => selectableRows.value.length > 0);
 // Derived from every selected row (not just the visible ones), and cleared on any view change, so the bar never mixes kinds.
 const picked = computed(() => rows.value.filter((b) => selected.value.has(b.key) && selectable(b)));
 const pickedOwed = computed(() => sumOwed(picked.value));
-const pickedKind = computed(() => picked.value[0]?.kind || '');
-const pickedMode = computed(() => (pickedKind.value === 'confirm' ? 'confirm' : 'report'));
-const allKind = computed(() => pickedKind.value || selectableRows.value[0]?.kind);
-const allPicked = computed(() => { const same = selectableRows.value.filter((b) => b.kind === allKind.value); return same.length > 0 && picked.value.length === same.length; });
+const pickedKind = computed(() => modeOf(picked.value[0])); // the picked action, '' when nothing is picked
+const pickedMode = computed(() => pickedKind.value || 'report');
+const allKind = computed(() => pickedKind.value || modeOf(selectableRows.value.find((b) => b.kind !== 'issue')));
+// 全選 takes issued bills only. A contract with no bill yet is recorded at its full price, so it is ticked one by one.
+const allRows = computed(() => selectableRows.value.filter((b) => modeOf(b) === allKind.value && b.kind !== 'issue'));
+const allPicked = computed(() => allRows.value.length > 0 && allRows.value.every((b) => selected.value.has(b.key)));
 function pick(key, on) {
   const next = new Set(selected.value);
   if (on) next.add(key); else next.delete(key);
   selected.value = next;
 }
-const pickAll = (on) => { selected.value = on ? new Set(selectableRows.value.filter((b) => b.kind === allKind.value).map((b) => b.key)) : new Set(); };
+const pickAll = (on) => { selected.value = on ? new Set([...picked.value, ...allRows.value].map((b) => b.key)) : new Set(); };
 const clearSelection = () => { selected.value = new Set(); };
 // Adjacent student in the list as filtered (drawer ↑/↓): the first visible contract of the next/previous student.
 function neighbor(studentId, dir) {

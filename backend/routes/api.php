@@ -296,29 +296,55 @@ Route::prefix('v1')->group(function () {
         $sentryDsn = config('sentry.dsn') ?: env('SENTRY_LARAVEL_DSN');
         // #5070 gap 3: aggregate business counts for the daily health workflow. Numbers only.
         // super_admin sees all campuses; a director only their own campuses (auth_campus_ids); others get nothing.
-        $business = null;
+        $business = [];
         $role = request()->attributes->get('auth_role');
         $campusIds = array_map('intval', (array) request()->attributes->get('auth_campus_ids', []));
         if ($role === 'super_admin' || ($role === 'director' && $campusIds !== [])) {
-            $today = now()->startOfDay();
+            $start = now('Asia/Taipei')->startOfDay();
+            $hasRequestedDate = request()->query->has('business_date');
+            $requestedDate = request()->query('business_date');
+            if ($hasRequestedDate && $requestedDate !== $start->toDateString()) {
+                $start->subDay();
+                if ($requestedDate !== $start->toDateString()) {
+                    return response()->json(['message' => 'Business date must be today or yesterday in Asia/Taipei.'], 422);
+                }
+            }
+            $end = $start->copy()->addDay();
             $db = \Illuminate\Support\Facades\DB::class;
             $scoped = $role !== 'super_admin';
-            // Authored today = filled-in content saved today. Attendance auto-creates an empty pending form
-            // (LearningRecordBackfillService), so created_at alone would hide a broken submission flow.
-            $records = $db::table('LearningRecord as lr')->where('lr.updated_at', '>=', $today)
-                ->whereNull('lr.VoidedAt')->whereRaw("TRIM(COALESCE(lr.Content, '')) <> ''");
-            $bills = $db::table('Invoice as i')->where('i.created_at', '>=', $today);
-            $logins = $db::table('user_login_activities as l')->where('l.login_at', '>=', $today)->where('l.success', 1);
+            // Count filled-in forms last saved on the sampled date. Attendance auto-creates an empty pending form
+            // (LearningRecordBackfillService), so created_at alone would hide a broken submission flow. Any written field counts:
+            // the save form has no `Content` field, so an attendance-created form keeps it empty after the teacher saves (#5380).
+            $records = $db::table('LearningRecord as lr')->where('lr.updated_at', '>=', $start)->where('lr.updated_at', '<', $end)
+                ->whereNull('lr.VoidedAt')->where(function ($q) {
+                    foreach (\App\Models\LearningRecord::BODY_FIELDS as $field) {
+                        $q->orWhereRaw("TRIM(COALESCE(lr.{$field}, '')) <> ''");
+                    }
+                });
+            $bills = $db::table('Invoice as i')->where('i.created_at', '>=', $start)->where('i.created_at', '<', $end);
+            $logins = $db::table('user_login_activities as l')->where('l.login_at', '>=', $start)->where('l.login_at', '<', $end)->where('l.success', 1);
             if ($scoped) {
                 $records->join('StudentClass as sc', 'sc.ID', '=', 'lr.StudentClassID')->join('Student as st', 'st.id', '=', 'sc.StudentID')->whereIn('st.CampusID', $campusIds);
                 $bills->join('Student as st', 'st.id', '=', 'i.StudentID')->whereIn('st.CampusID', $campusIds);
                 $logins->whereIn('l.user_id', $db::table('UserCampus')->whereIn('CampusID', $campusIds)->where(fn ($q) => $q->where('Approved', true)->orWhereNull('Approved'))->select('UserID'));
             }
-            $business = [
-                'lessons_written_today' => $records->count(),
-                'bills_created_today'   => $bills->count(),
-                'sign_ins_today'        => $logins->count(),
-            ];
+            $lessons = $records->count();
+            $invoices = $bills->count();
+            $signIns = $logins->count();
+            if (!$hasRequestedDate) {
+                $business['business_today'] = [
+                    'lessons_written_today' => $lessons,
+                    'bills_created_today' => $invoices,
+                    'sign_ins_today' => $signIns,
+                ];
+            } else {
+                $business['business_day'] = [
+                    'date' => $start->toDateString(),
+                    'lessons_written' => $lessons,
+                    'bills_created' => $invoices,
+                    'sign_ins' => $signIns,
+                ];
+            }
         }
         return response()->json([
             'status'    => 'ok',
@@ -332,7 +358,7 @@ Route::prefix('v1')->group(function () {
             'log_pipeline' => $logPipeline,
             'sentry' => ['configured' => !empty($sentryDsn), 'sdk_bound' => app()->bound('sentry')],
             'security' => ['debug_mode' => config('app.debug')],
-        ] + ($business === null ? [] : ['business_today' => $business]));
+        ] + $business);
     });
 
     // ── Engagement / Gamification ──
@@ -341,6 +367,11 @@ Route::prefix('v1')->group(function () {
     // so an unauthenticated request reached the controller (null-deref) and any caller
     // could mutate. Engagement is a teacher-workbench feature → require an authenticated
     // director/teacher/super_admin role. No public/parent caller uses these endpoints.
+    // Calendar teacher colours: everyone on staff reads them; a director or super_admin picks one.
+    Route::get('calendar/teacher-colors', [\App\Http\Controllers\TeacherColorController::class, 'index'])->middleware('role:director,teacher,super_admin');
+    Route::put('calendar/teacher-colors/{teacherId}', [\App\Http\Controllers\TeacherColorController::class, 'update'])->whereNumber('teacherId')
+        ->middleware(['role:director,super_admin', 'require_password_change']);
+
     Route::middleware(['role:director,teacher,super_admin'])->group(function () {
         Route::get('engagement/rank-thresholds', [\App\Http\Controllers\EngagementController::class, 'rankThresholds']);
         Route::get('engagement/my-progress', [\App\Http\Controllers\EngagementController::class, 'myProgress']);
@@ -367,6 +398,9 @@ Route::prefix('v1')->group(function () {
         Route::post('admin/campuses', [AdminCampusController::class, 'store']);
         Route::put('admin/campuses/{id}', [AdminCampusController::class, 'update'])->whereNumber('id');
         Route::delete('admin/campuses/{id}', [AdminCampusController::class, 'destroy'])->whereNumber('id');
+        // #5776: partner campuses (a course billed at one may be taught at the other); super_admin only, audited.
+        Route::get('system/settings/campus-partners', [\App\Http\Controllers\CampusPartnerSettingController::class, 'show']);
+        Route::put('system/settings/campus-partners', [\App\Http\Controllers\CampusPartnerSettingController::class, 'update']);
 
         // CRDE Phase 4 — immutable versioned routing store (create-version-only, never overwrite).
         Route::get('admin/routing-rules', [AdminRoutingRuleController::class, 'index']);
@@ -418,6 +452,13 @@ Route::prefix('v1')->group(function () {
         Route::post('trial-holds', [TrialHoldController::class, 'store']);
         Route::post('trial-holds/{trialHold}/cancel', [TrialHoldController::class, 'cancel'])->whereNumber('trialHold');
         Route::post('admission-inquiries/{admissionInquiry}/lost', [AdmissionInquiryController::class, 'markLost'])->whereNumber('admissionInquiry');
+        // 公告發布 (#3922 item 5): staff write what the parent portal dashboard already reads. No hard delete.
+        Route::get('announcements', [\App\Http\Controllers\AnnouncementController::class, 'index']);
+        Route::get('announcements/students', [\App\Http\Controllers\AnnouncementController::class, 'students']);
+        Route::post('announcements', [\App\Http\Controllers\AnnouncementController::class, 'store']);
+        Route::put('announcements/{announcement}', [\App\Http\Controllers\AnnouncementController::class, 'update'])->whereNumber('announcement');
+        Route::post('announcements/{announcement}/deactivate', [\App\Http\Controllers\AnnouncementController::class, 'deactivate'])->whereNumber('announcement');
+        Route::post('announcements/{announcement}/activate', [\App\Http\Controllers\AnnouncementController::class, 'activate'])->whereNumber('announcement');
     });
 
     Route::middleware(['role:director', 'require_campus', 'require_password_change'])->group(function () {
@@ -438,6 +479,9 @@ Route::prefix('v1')->group(function () {
         Route::delete('students/{student}/bind-card', [StudentController::class, 'unbindCard'])->whereNumber('student');
         Route::get('students/{student}/line-bindings', [StudentController::class, 'lineBindings'])->whereNumber('student');
         Route::delete('students/{student}/line-bindings/{binding}', [StudentController::class, 'removeLineBinding'])->whereNumber('student');
+        Route::get('students/{student}/line-pairing-codes', [StudentController::class, 'linePairingCodes'])->whereNumber('student');
+        Route::post('students/{student}/line-pairing-codes', [StudentController::class, 'issueLinePairingCode'])->whereNumber('student');
+        Route::delete('students/{student}/line-pairing-codes/{code}', [StudentController::class, 'revokeLinePairingCode'])->whereNumber(['student', 'code']);
         Route::get('students/{student}/guardians', [StudentGuardianController::class, 'index'])->whereNumber('student');
         Route::post('students/{student}/guardians', [StudentGuardianController::class, 'store'])->whereNumber('student');
         Route::put('students/{student}/guardians/{studentGuardian}', [StudentGuardianController::class, 'update'])->whereNumber('student')->whereNumber('studentGuardian');
@@ -733,6 +777,7 @@ Route::prefix('v1')->group(function () {
         Route::put('course-packages/{id}', [\App\Http\Controllers\CoursePackageController::class, 'update'])->middleware('role:director');
         Route::post('course-packages/{id}/recompute', [\App\Http\Controllers\CoursePackageController::class, 'recompute'])->middleware('role:director');
         Route::post('course-packages/{id}/rebuild-ledger', [\App\Http\Controllers\CoursePackageController::class, 'rebuildLedger'])->middleware('role:director');
+        Route::post('course-packages/{id}/month-bill', [\App\Http\Controllers\CoursePackageController::class, 'monthBill'])->middleware('role:director');
         Route::post('course-packages/{id}/bind-courses', [\App\Http\Controllers\CoursePackageController::class, 'bindCourses'])->middleware('role:director');
 
         Route::get('attendance', [AttendanceController::class, 'index']);
@@ -740,7 +785,7 @@ Route::prefix('v1')->group(function () {
         Route::post('attendance', [AttendanceController::class, 'store']);
         Route::post('attendance/batch-mark', [AttendanceController::class, 'batchMark']);
         Route::patch('attendance/{id}', [AttendanceController::class, 'update'])->middleware('role:director,super_admin')->whereNumber('id');
-        Route::delete('attendance/{id}', [AttendanceController::class, 'destroy'])->middleware('role:director,super_admin')->whereNumber('id');
+        Route::delete('attendance/{id}', [AttendanceController::class, 'destroy'])->middleware('role:teacher,director,super_admin')->whereNumber('id'); // teacher: own mark, within AttendanceController::OWN_UNDO_MINUTES
         Route::post('attendance/{id}/convert-to-attended', [AttendanceController::class, 'convertToAttended'])->middleware('role:director,super_admin')->whereNumber('id');
 
         // ── Teacher Attendance (teacher-attendance-v1) ────────────────────

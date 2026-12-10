@@ -13,7 +13,7 @@ use Illuminate\Support\Facades\{DB, Schema};
  *
  * Two shapes. Count: the director types the new total. Monthly: the server adds the lessons no live bill covers (coverage gap).
  * One `invoice_corrections` row (kind bill_correction; new_charge = the new bill total, old_charge = the course Charge before).
- * Off unless the bill's campus is listed in config billing.bill_correction_campus_ids (empty = off).
+ * Off unless config billing.bill_correction_campus_ids is 'all' or lists the bill's campus (empty = off).
  * Lock order: course, reports, bills, items, payments. Apply recomputes the plan under the locks and needs the preview's state_hash.
  */
 final class BillCorrection
@@ -46,7 +46,9 @@ final class BillCorrection
 
     public static function campusOn(int $campusId): bool
     {
-        return $campusId > 0 && in_array($campusId, array_map('intval', (array) config('billing.bill_correction_campus_ids', [])), true);
+        $ids = config('billing.bill_correction_campus_ids', []);
+
+        return $campusId > 0 && ($ids === 'all' || in_array($campusId, array_map('intval', (array) $ids), true));
     }
 
     /** The extension columns of the #4132 history table; without them nothing here may run (fail closed). */
@@ -252,6 +254,9 @@ final class BillCorrection
         }
         if ((string) $bill->Status === 'void') {
             return $this->refuse('invoice_void', '這張帳單已作廢，不能更正。');
+        }
+        if ((string) $bill->Status === \App\Models\Invoice::STATUS_ESTIMATE) { // Founder 2026-12-06: correcting would turn an estimate into a collectible bill
+            return $this->refuse('estimate_bill', '這是預估學費帳單，月底結算成正式繳費單後才能更正。');
         }
         if ($reports->contains(fn ($r) => $r->status === 'pending')) {
             return $this->refuse('pending_report', '這門課還有待確認的繳費回報，請先確認或退回再更正。');

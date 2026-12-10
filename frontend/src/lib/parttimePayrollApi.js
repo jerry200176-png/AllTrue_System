@@ -61,9 +61,11 @@ export async function lockPayroll({ month, branchId }) {
   });
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
-    const error = new Error(body.error || 'Lock failed');
-    error.anomalies = body.anomalies || [];
-    error.anomaly_count = body.anomaly_count || error.anomalies.length;
+    const message = typeof body?.error === 'string' ? body.error.trim() : '';
+    const error = new Error(message || 'Lock failed');
+    if (res.status === 409) error.conflictMessage = message;
+    error.anomalies = body?.anomalies || [];
+    error.anomaly_count = body?.anomaly_count || error.anomalies.length;
     throw error;
   }
   return res.json();

@@ -39,23 +39,32 @@ it('In-App #367: shows shared balance once at package level, never on member car
     await flushPromises();
     await wrapper.find('[data-testid="student-row"]').trigger('click');
     await flushPromises();
-    const cards = wrapper.findAll('.student-course-card');
-    expect(cards).toHaveLength(3);
+    // in-app 621 / 628: the workspace shows only the picked course, so each card is read after picking it.
+    expect(wrapper.findAll('.student-course-picker__button')).toHaveLength(3);
+    const pick = async (index) => {
+      await wrapper.findAll('.student-course-picker__button')[index].trigger('click');
+      await flushPromises();
+      const shown = wrapper.findAll('.student-course-card');
+      expect(shown).toHaveLength(1);
+      return shown[0];
+    };
     const pools = wrapper.findAll('.student-package-summary');
     expect(pools).toHaveLength(1);
     expect(pools[0].text()).toContain('共用方案');
     expect(pools[0].find('[data-testid="package-remaining"]').text()).toBe('17');
     expect(pools[0].find('[data-testid="package-total"]').text()).toBe('25');
     expect(pools[0].find('[data-testid="package-overused"]').exists()).toBe(false);
-    for (const card of cards.slice(0, 2)) {
+    for (const index of [0, 1]) {
+      const card = await pick(index);
       expect(card.find('.student-course-card__progress').exists()).toBe(false);
       expect(card.find('[role="progressbar"]').exists()).toBe(false);
       expect(card.text()).not.toContain('堂剩餘');
       expect(card.find('.student-course-dates').exists()).toBe(true);
       expect(card.text()).toContain('共用方案');
     }
-    expect(cards[2].find('.student-course-card__progress-head').text()).toBe('課程進度3 / 8 堂剩餘');
-    expect(cards[2].text()).not.toContain('各科共用同一堂數池');
+    const math = await pick(2);
+    expect(math.find('.student-course-card__progress-head').text()).toBe('課程進度3 / 8 堂剩餘');
+    expect(math.text()).not.toContain('各科共用同一堂數池');
     expect(fetchMock.mock.calls.every(([, options]) => !options?.method || options.method === 'GET')).toBe(true);
   } finally {
     wrapper.unmount();

@@ -6,6 +6,7 @@ import './styles.css';
 import './ui.css';
 import { initTextSize } from './composables/useTextSize';
 import { installFetchRecorder, installUiRecorder } from './lib/recentApiFailures';
+import { installPageAssetRecovery } from './lib/pageAssetRecovery';
 import { installScheduleWarnings } from './lib/scheduleWarnings';
 
 initTextSize();
@@ -13,24 +14,7 @@ installFetchRecorder();
 installScheduleWarnings();
 installUiRecorder();
 
-// Deploy 後舊 chunk hash 失效時，自動 reload 一次讓使用者取得最新版
-// vite:preloadError 處理 <link rel="modulepreload"> 層失敗
-// Ref: https://vite.dev/guide/build#load-error-handling
-window.addEventListener('vite:preloadError', (event) => {
-  event.preventDefault();
-  window.location.reload();
-});
-
-// 處理更底層的 MIME type 錯誤：瀏覽器嘗試執行舊 chunk 時，
-// 伺服器回傳 HTML 404（text/html），瀏覽器拒絕以 JS 執行
-// 偵測到此錯誤時同樣 reload，讓使用者取得最新版
-window.addEventListener('error', (event) => {
-  const msg = event?.message || '';
-  if (msg.includes('is not a valid JavaScript MIME type') || msg.includes('MIME type')) {
-    event.preventDefault();
-    window.location.reload();
-  }
-}, true);
+installPageAssetRecovery();
 
 const app = createApp(App);
 

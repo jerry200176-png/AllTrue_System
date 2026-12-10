@@ -11,6 +11,7 @@ use App\Models\StudentSignIn;
 use App\Services\ClassSessionMaterializationService;
 use App\Services\AttendanceEffectsService;
 use App\Services\SessionDeductionService;
+use App\Support\TeachingCampus;
 use App\Services\StudentPresenceBackfillService;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
@@ -96,10 +97,24 @@ class PendingSwipeController extends Controller
             if ((int) $studentClass->StudentID !== (int) $pendingSwipe->StudentID) {
                 return response()->json(['message' => 'Class does not match student'], 422);
             }
+            $pendingCampusId = (int) ($pendingSwipe->CampusID ?? 0);
+            if ($pendingCampusId > 0) {
+                $studentCampusId = (int) (DB::table('Student')->where('id', (int) $pendingSwipe->StudentID)->value('CampusID') ?? 0);
+                if (TeachingCampus::effectiveCampusId($studentClass, $studentCampusId) !== $pendingCampusId) {
+                    return response()->json(['message' => 'Class is not taught at this campus'], 403);
+                }
+            }
 
             $swipeAt = Carbon::parse($pendingSwipe->SwipeAt);
             $session = null;
             $createdFromSwipe = false;
+            // Founder 2026-12-03: a used-up shared lesson plan takes no new lesson. Before any write; the package lock is held.
+            $knownSessionId = !empty($data['ClassSessionID']) ? (int) $data['ClassSessionID']
+                : $this->pickClosestSession(ClassSession::where('StudentClassID', $studentClass->ID)->whereDate('SessionDate', $swipeAt->toDateString())->get(), $swipeAt)?->id;
+            // A lesson made up from the swipe itself is never debited, so only an existing lesson is checked.
+            if ($knownSessionId && ($refusal = app(\App\Services\SharedPackagePlanningService::class)->lessonRefusal($studentClass, (int) $knownSessionId))) {
+                return response()->json(['message' => $refusal, 'code' => 'package_used_up'], 422);
+            }
 
             if (!empty($data['ClassSessionID'])) {
                 $session = ClassSession::findOrFail($data['ClassSessionID']);

@@ -40,6 +40,8 @@ function labelOf(kind, r, owedNow) {
 function hintOf(kind, r) {
   if (kind === 'confirm') return '家長已回報';
   if (kind === 'owing' && r.payment_status === 'partial' && Number(r.paid_amount) > 0) return `已收 ${money(r.paid_amount)}`;
+  // #5866: a finished package month with no bill yet; the amount is what 開整包帳單 will bill (held lessons).
+  if (kind === 'issue' && r.package_month_period) return `${Number(r.monthly_sessions) || 0} 堂，應收 ${money(r.estimated_amount)}`;
   return '';
 }
 
@@ -50,8 +52,11 @@ function warningsOf(r) {
   const overlap = formatNewerCourseOverlapWarning(r);
   if (overlap.show) out.push(`${who}${overlap.primary}`);
   if (r.invoice_amount_discrepancy) out.push(`${who}依實際 ${r.invoice_period_sessions} 堂計算（原始帳單 ${money(r.invoice_stored_amount)}；實際計算 ${money(r.invoice_computed_amount)}）`);
-  // 帳務中心重整 第 1 步: a 需核對 row says why and what to do, where the director is (the same texts as 已結清課程).
-  for (const fix of reviewReasonFixes(r.review_reasons)) out.push(`${who}需核對：${fix.label}。怎麼處理：${fix.text}`);
+  // #6124 item 5: the reasons in one line and one next step (this list has no 回報給總部 button, so the step only HQ
+  // can do comes first), not a paragraph per reason.
+  const fixes = reviewReasonFixes(r.review_reasons);
+  const step = (fixes.find((f) => f.hq) || fixes[0])?.text;
+  if (fixes.length) out.push(`${who}需核對：${fixes.map((f) => f.label).join('、')}。${step ? `怎麼處理：${step}` : ''}`);
   return out;
 }
 
@@ -67,7 +72,7 @@ export function billRows(alertRows, today = ymdInTaipei()) {
     const kind = kindOf(r, items);
     const dues = items.filter((it) => it.amount > 0 && it.due_date && !isDueLater(it.due_date, today)).map((it) => String(it.due_date).slice(0, 10)).sort();
     const nextDue = dues[0] || items.filter((it) => it.amount > 0 && it.due_date).map((it) => String(it.due_date).slice(0, 10)).sort()[0] || null;
-    const base = r.id != null ? `c${r.id}` : r.package_id != null ? `p${r.package_id}` : `i${i}`;
+    const base = r.id != null ? `c${r.id}` : r.package_id != null ? `p${r.package_id}${r.package_month_period ? `-${r.package_month_period}` : ''}` : `i${i}`;
     const key = seen.has(base) ? `${base}-${i}` : base;
     seen.add(base);
     const remaining = r.schedule_mode === 'date' || r.remaining_sessions == null ? null : Math.max(0, Number(r.remaining_sessions));

@@ -12,5 +12,6 @@ assert.doesNotMatch(cm, /typeFilter/, 'fetch-all-pages workaround removed; backe
 assert.match(cm, /const loadStudents = async[\s\S]{0,400}fetchAllPages\(`\/api\/v1\/students\?/, '新增課程 scheduler needs every student page, not the first 500');
 
 const bugs = readFileSync(new URL('../pages/BugReportsPage.vue', import.meta.url), 'utf8');
-assert.match(bugs, /listDisplay\(bug\)\.title/);
+assert.match(bugs, /\.\.\.bugListDisplay\(bug, key => PAGE_LABELS\[key\]\)/);
+assert.match(bugs, /<span class="bug-title\b[^>]*>\s*\{\{ title \}\}/);
 console.log('asyncPageAndCourseTypeFilter.test.js: all assertions passed');

@@ -9,6 +9,7 @@ use App\Models\StudentClass;
 use App\Models\User;
 use App\Services\ScheduleGuardService;
 use App\Services\SubstituteService;
+use App\Services\SubstituteScheduleService;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -90,6 +91,25 @@ class MakeupSubstituteBusyV2Test extends TestCase
         DB::table('LearningRecord')->update(['VoidedAt' => now()]);
         $this->assertSame([], $svc->collectTeacherBusySlots($this->bId, self::DATE));
         $this->assertSame([], $this->guard());
+    }
+
+    public function test_partner_makeup_reserves_the_teaching_campus_on_preview_and_locked_apply(): void
+    {
+        $this->flag(true); // Course ownership and its assignment rollout remain at the student's campus.
+        $courseId = DB::table('schedules')->where('id', 9)->value('student_course_id');
+        DB::table('StudentClass')->where('ID', $courseId)->update(['teaching_campus_id' => 2]);
+        foreach ([false, true] as $lock) {
+            $this->assertSame([9], array_column(SubstituteScheduleService::makeupOccurrencesTaughtBy(
+                $this->bId, self::DATE, branchId: 2, lock: $lock), 'id'));
+            $this->assertSame([], SubstituteScheduleService::makeupOccurrencesTaughtBy(
+                $this->bId, self::DATE, branchId: 1, lock: $lock));
+        }
+        $this->flag(false);
+        config(['feature_flags.values.FEATURE_SCHEDULE_OCCURRENCE_V2_CAMPUS_2' => true]);
+        foreach ([false, true] as $lock) {
+            $this->assertSame([], SubstituteScheduleService::makeupOccurrencesTaughtBy(
+                $this->bId, self::DATE, branchId: 2, lock: $lock));
+        }
     }
 
     public function test_recurring_booking_respects_makeup_substitute_date_and_campus(): void

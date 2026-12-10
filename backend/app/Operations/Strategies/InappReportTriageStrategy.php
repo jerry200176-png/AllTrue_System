@@ -2,6 +2,7 @@
 
 namespace App\Operations\Strategies;
 
+use App\Operations\Inapp\InappSafetyHold;
 use App\Models\BugReport;
 use App\Models\BugReportComment;
 use App\Models\BugReportStatusLog;
@@ -10,7 +11,6 @@ use App\Operations\Inapp\InappReportResolveEvidence;
 use App\Operations\Inapp\InappStandingPolicy;
 use App\Services\BugReportService;
 use App\Services\BugReportWritebackEvidence;
-use App\Services\BugSafetyScreen;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
 
@@ -64,8 +64,7 @@ final class InappReportTriageStrategy
         }
         // Automation never writes to a report the safety screen flags (its text or the reporter's own comments); a person handles it
         // in the app. A comment that arrives after this plan makes the write-back proof stale, which execute() re-checks under the lock.
-        $own = BugReportComment::query()->where('bug_report_id', $bugId)->where('author_user_id', $bug->getAttribute('reporter_user_id'))->pluck('body')->all();
-        if (BugSafetyScreen::screenReport($bug->title, $bug->description, $own)['flagged']) $errors[] = 'safety_review_required';
+        if (InappSafetyHold::held($bug)) $errors[] = 'safety_review_required';
         if ($errors !== []) return $this->result($errors, $p, $status);
 
         // Remote evidence before the proof check, so no report row is locked while waiting on the network.

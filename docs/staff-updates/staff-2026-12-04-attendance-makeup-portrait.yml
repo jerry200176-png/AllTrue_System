@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-12-04-attendance-makeup-portrait
+    published_at: "2026-12-04"
+    audiences:
+      - director
+      - teacher
+    importance: digest
+    title: 手機直向即可補點名
+    summary: 在「待補點名」選日期查詢後，每堂課的學生、時段、狀態及補登按鈕會顯示在一起。
+    items:
+      - category: improved
+        text: 手機直向或放大字級時，可讀完整姓名與科目，直接選狀態、補登或載入更多堂次。
+    source_refs:
+      - "changelog:2026-12-04:attendance-makeup-portrait"

@@ -107,8 +107,8 @@ class ActualDurationEndToEndAcceptanceTest extends TestCase
         );
     }
 
-    /** 額度用盡之後，第 7 次上課依然點得到名 —— 這是 D5 最重要的一條。 */
-    public function test_attendance_still_works_after_the_balance_is_exhausted(): void
+    /** Founder 2026-12-03/04（用完就擋，取代 D5「超額不擋點名」）：額度用盡之後，再點名會請主任先續課，餘額仍停在 0。 */
+    public function test_attendance_is_refused_after_the_balance_is_exhausted(): void
     {
         $this->api()->postJson('/api/v1/class-sessions/batch', $this->payload())->assertCreated();
         $sc = StudentClass::where('StudentID', $this->studentId)->firstOrFail();
@@ -126,8 +126,7 @@ class ActualDurationEndToEndAcceptanceTest extends TestCase
             'StartTime' => '14:00:00', 'EndTime' => '17:00:00', 'Status' => 'scheduled',
         ]);
 
-        $this->attend($sc->ID, (int) $extra->id)
-            ->assertCreated('超額不得擋住點名 —— 學生已經來上課了');
+        $this->attend($sc->ID, (int) $extra->id)->assertStatus(422)->assertJsonPath('code', 'package_used_up');
 
         $this->assertSame(0, (int) $sc->fresh()->RemainingMinutes, '仍然停在 0，不會變負');
     }

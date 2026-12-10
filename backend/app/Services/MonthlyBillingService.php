@@ -216,17 +216,39 @@ class MonthlyBillingService
         if ((string) $course->getAttribute('ScheduleMode') !== 'date' || !$start || !$end) {
             return null;
         }
-        $invoices ??= Invoice::query()->where('StudentClassID', $id)
-            ->where(fn ($q) => $q->whereNull('Status')->orWhere('Status', '!=', 'void'))->with('items')->get();
+        $live = fn ($q) => $q->where(fn ($q) => $q->whereNull('Status')->orWhere('Status', '!=', 'void'));
+        $invoices ??= $live(Invoice::query()->where('StudentClassID', $id))->with('items')->get();
+        // #4874: a month carried by an item on another course's live bill (a shared bill) is billed for this course too;
+        // its range comes from that item (serviceRangeForCourse). Without this the month stays "unbilled" and is refused
+        // forever as period_on_shared_bill. ponytail: one extra query per call, preload alongside $invoices if lists get slow.
+        $invoices = $invoices->concat($live(Invoice::query()->where('StudentClassID', '!=', $id))
+            ->whereHas('items', fn ($q) => $q->where('StudentClassID', $id))->with('items')->get());
         $ranges = [];
         foreach ($invoices as $invoice) {
             $period = (string) $invoice->billing_period;
+            $foreign = (int) $invoice->StudentClassID !== $id;
+            // #4874 (Codex P2 x2): another course's bill counts only through this course's own item dates, one range per item
+            // (gaps between items stay open, as in BillingPeriod::datesCoveredByBills). Its header month is that course's
+            // label, so it neither marks a month "labelled" here nor, when unreadable, stops the whole scan.
+            if ($foreign) {
+                $linked = $invoice->getRelationValue('items')
+                    ->filter(fn ($item) => (int) ($item->StudentClassID ?? 0) === $id && $item->PeriodStart && $item->PeriodEnd);
+                foreach ($linked as $item) {
+                    $ranges[] = ['', Carbon::parse($item->PeriodStart)->toDateString(), Carbon::parse($item->PeriodEnd)->toDateString()];
+                }
+                if ($linked->isNotEmpty()) {
+                    continue;
+                }
+            }
+            [$from, $to] = $this->serviceRangeForCourse($invoice, $id);
             if (!preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $period)) {
+                if ($foreign) {
+                    continue;
+                }
                 return null;
             }
             $month = Carbon::createFromFormat('!Y-m', $period);
-            [$from, $to] = $this->serviceRangeForCourse($invoice, $id);
-            $ranges[] = [$period, $from ?? $month->copy()->startOfMonth()->toDateString(), $to ?? $month->copy()->endOfMonth()->toDateString()];
+            $ranges[] = [$foreign ? '' : $period, $from ?? $month->copy()->startOfMonth()->toDateString(), $to ?? $month->copy()->endOfMonth()->toDateString()];
         }
         $preloaded = $this->preloadedSessions[$id] ?? null;
         $dates = ($preloaded !== null
@@ -477,66 +499,35 @@ class MonthlyBillingService
     }
 
     /** Same rows as periodSessionQuery() (month window, date-mode contract bounds), or null when this course was not preloaded. */
-    private function preloadedPeriodSessions(Model $course, string $billingPeriod): ?Collection
+    private function preloadedPeriodSessions(Model $course, string $billingPeriod, ?string $serviceStart = null, ?string $serviceEnd = null): ?Collection
     {
         $all = $this->preloadedSessions[(int) $course->getKey()] ?? null;
         if ($all === null) {
             return null;
         }
-        try {
-            $anchor = Carbon::createFromFormat('!Y-m', $billingPeriod);
-        } catch (\Throwable) {
-            $anchor = Carbon::today();
-        }
-        $from = $anchor->copy()->startOfMonth()->toDateString();
-        $to = $anchor->copy()->endOfMonth()->toDateString();
-        if (strtolower((string) ($course->getAttribute('ScheduleMode') ?? 'count')) === 'date') {
-            $courseStart = $course->getAttribute('StartDate') ? Carbon::parse($course->getAttribute('StartDate'))->toDateString() : $from;
-            $courseEnd = $course->getAttribute('EndDate') ? Carbon::parse($course->getAttribute('EndDate'))->toDateString() : $to;
-            [$from, $to] = [max($from, $courseStart), min($to, $courseEnd)];
-        }
-
+        [$from, $to] = $this->sessionWindow($course, $billingPeriod, $serviceStart, $serviceEnd);
         return $all->filter(fn (ClassSession $session) => substr((string) $session->SessionDate, 0, 10) >= $from && substr((string) $session->SessionDate, 0, 10) <= $to)->values();
     }
 
-    /** @return \Illuminate\Database\Eloquent\Builder<\App\Models\ClassSession> */
-    private function periodSessionQuery(
-        Model $course,
-        string $billingPeriod,
-        ?string $serviceStart = null,
-        ?string $serviceEnd = null,
-    ): Builder {
+    /** @return Builder<ClassSession> */
+    private function periodSessionQuery(Model $course, string $billingPeriod, ?string $serviceStart = null, ?string $serviceEnd = null): Builder
+    {
+        return ClassSession::query()->where('StudentClassID', (int) $course->getKey())
+            ->whereBetween('SessionDate', $this->sessionWindow($course, $billingPeriod, $serviceStart, $serviceEnd));
+    }
+
+    /** @return array{string, string} Inclusive lesson dates; an invoice item can span calendar months. */
+    private function sessionWindow(Model $course, string $billingPeriod, ?string $serviceStart, ?string $serviceEnd): array
+    {
+        if ($serviceStart !== null && $serviceEnd !== null) {
+            return self::boundByContract($course, $serviceStart, $serviceEnd);
+        }
         try {
             $anchor = Carbon::createFromFormat('!Y-m', $billingPeriod);
         } catch (\Throwable) {
             $anchor = Carbon::today();
         }
-
-        // A cycle invoice is labelled with the month of its first lesson (in-app #514,
-        // e.g. 8/30–9/28 with September lessons → 2026-09); its own service range, when
-        // known, is the window instead of the calendar month (#3445).
-        $hasServiceRange = $serviceStart !== null && $serviceEnd !== null;
-        $periodStart = $hasServiceRange
-            ? Carbon::parse($serviceStart)->toDateString()
-            : $anchor->copy()->startOfMonth()->toDateString();
-        $periodEnd = $hasServiceRange
-            ? Carbon::parse($serviceEnd)->toDateString()
-            : $anchor->copy()->endOfMonth()->toDateString();
-
-        $query = ClassSession::query();
-        $query->where('StudentClassID', (int) $course->getKey())
-            ->whereBetween('SessionDate', [$periodStart, $periodEnd])
-            ->where(function ($query) use ($course, $periodStart, $periodEnd) {
-                // Monthly/date-mode courses are bounded by their contract
-                // interval even when legacy ClassSession rows exist outside it.
-                // Count-based courses retain their purchased-session behavior.
-                if (strtolower((string) ($course->getAttribute('ScheduleMode') ?? 'count')) !== 'date') {
-                    return;
-                }
-
-                $query->whereBetween('SessionDate', self::boundByContract($course, $periodStart, $periodEnd));
-            });
-        return $query;
+        return self::boundByContract($course, $anchor->copy()->startOfMonth()->toDateString(), $anchor->endOfMonth()->toDateString());
     }
 
     /**
@@ -578,44 +569,34 @@ class MonthlyBillingService
         \DateTimeInterface|string|null $serviceEnd = null,
         bool $includeUpcoming = false,
     ): array {
-        $sessions = $this->billableSessionsForPeriod($course, $billingPeriod);
-        if ($includeUpcoming) {
-            // A paid/partly paid amount is fixed and covers its whole service
-            // period: list held lessons plus those still to come in that range
-            // (the item range when known, else the billing month).
-            $rangeStart = $serviceStart !== null && $serviceEnd !== null ? (string) $serviceStart : null;
-            $rangeEnd = $rangeStart !== null ? (string) $serviceEnd : null;
-            $held = $this->periodSessionQuery($course, $billingPeriod, $rangeStart, $rangeEnd)
-                ->whereIn('Status', self::BILLABLE_STATUSES)
-                ->get(['id', 'SessionDate', 'StartTime', 'EndTime', 'Status', 'session_charge']);
-            $upcomingQuery = $this->periodSessionQuery($course, $billingPeriod, $rangeStart, $rangeEnd);
-            $upcomingQuery->whereDate('SessionDate', '>=', Carbon::today()->toDateString());
-            $sessions = $held->concat($this->plannedSessions($upcomingQuery))
-                ->sortBy(fn (ClassSession $session) => sprintf('%s %s %010d', substr((string) $session->SessionDate, 0, 10), (string) $session->StartTime, (int) $session->getKey()))
-                ->values();
-            if ($rangeStart !== null) {
-                // The item range is authoritative: never widen to the whole month.
-                // Nothing held or upcoming (e.g. attendance not recorded yet):
-                // list every planned lesson inside that range.
-                if ($sessions->isEmpty()) {
-                    $sessions = $this->plannedSessions($this->periodSessionQuery($course, $billingPeriod, $rangeStart, $rangeEnd));
-                }
+        $hasRange = $serviceStart !== null && $serviceEnd !== null;
+        $from = $hasRange ? Carbon::parse($serviceStart)->toDateString() : null;
+        $to = $hasRange ? Carbon::parse($serviceEnd)->toDateString() : null;
+        $rows = $this->slipSessions($course, $billingPeriod, $includeUpcoming ? $from : null, $includeUpcoming ? $to : null);
+        $today = Carbon::today()->toDateString();
+        $sessions = $rows->filter(fn ($row) => in_array(strtolower(rtrim($row->Status)), self::BILLABLE_STATUSES, true)
+            || ($includeUpcoming && substr((string) $row->SessionDate, 0, 10) >= $today));
 
-                return $this->sessionDetails($course, $sessions);
-            }
-        }
+        // Before attendance is recorded, the planned lessons in this window explain the slip.
         if ($sessions->isEmpty()) {
-            $sessions = $this->plannedSessions($this->periodSessionQuery($course, $billingPeriod));
+            $sessions = $rows;
         }
-        if ($sessions->isEmpty() && $serviceStart !== null && $serviceEnd !== null) {
-            // The service range is the whole prepaid period: held and still-to-happen lessons.
-            $sessions = $this->periodSessionQuery($course, $billingPeriod, (string) $serviceStart, (string) $serviceEnd)
-                ->whereIn('Status', [...self::BILLABLE_STATUSES, ...self::PLANNED_STATUSES])
-                ->orderBy('SessionDate')->orderBy('StartTime')->orderBy('id')
-                ->get(['id', 'SessionDate', 'StartTime', 'EndTime', 'Status', 'session_charge']);
+        if ($sessions->isEmpty() && !$includeUpcoming && $hasRange) {
+            $sessions = $this->slipSessions($course, $billingPeriod, $from, $to);
         }
 
         return $this->sessionDetails($course, $sessions);
+    }
+
+    public function invoiceSlipBillingPeriod(Invoice $invoice, ?string $projectedPeriod): ?string
+    {
+        foreach ([$projectedPeriod, $invoice->billing_period, substr((string) $invoice->IssueDate, 0, 7)] as $period) {
+            if (InvoiceAmountReconciliationService::isCalendarBillingMonth($period)) {
+                return $period;
+            }
+        }
+
+        return null;
     }
 
     /**
@@ -627,7 +608,7 @@ class MonthlyBillingService
      * @param  array<string,mixed>  $projection  InvoiceAmountReconciliationService::resolve()
      * @return list<array<string,mixed>>
      */
-    public function invoiceCoveredSessions(Invoice $invoice, array $projection): array
+    public function invoiceCoveredSessions(Invoice $invoice, array $projection, ?StudentClass $coverageCourse = null): array
     {
         $studentClassIds = $invoice->loadMissing('items')->getRelationValue('items')
             ->pluck('StudentClassID')
@@ -640,21 +621,33 @@ class MonthlyBillingService
             $studentClassIds[] = (int) $invoice->StudentClassID;
             $studentClassIds = array_values(array_unique($studentClassIds));
         }
-        $monthlyCourse = $invoice->getRelationValue('studentClass');
-        if ($monthlyCourse instanceof StudentClass && $monthlyCourse->getAttribute('ScheduleMode') === 'date' && $projection['billing_period']) {
+        $monthlyCourse = $coverageCourse ?? $invoice->getRelationValue('studentClass');
+        if ($monthlyCourse instanceof StudentClass && $monthlyCourse->getAttribute('ScheduleMode') === 'date') {
             [$serviceStart, $serviceEnd] = $this->serviceRangeForCourse($invoice, (int) $monthlyCourse->getKey());
+            $period = $this->invoiceSlipBillingPeriod($invoice, $projection['billing_period'])
+                ?? ($serviceStart !== null ? substr($serviceStart, 0, 7) : null);
+            if ($period === null) {
+                return [];
+            }
 
-            return $this->slipSessionDetailsForPeriod(
-                $monthlyCourse,
-                $projection['billing_period'],
-                $serviceStart,
-                $serviceEnd,
-                // A fixed amount (never repriced from held lessons: paid, partly
-                // paid, or a cross-month cycle) covers upcoming lessons too.
-                // Void/cancelled invoices keep the billed-only list.
-                includeUpcoming: !$projection['repriceable']
-                    && !in_array((string) ($invoice->Status ?? ''), ['void', 'cancelled'], true),
-            );
+            // A fixed amount (never repriced from held lessons: paid, partly paid, or a cross-month cycle) covers
+            // upcoming lessons too. Void/cancelled invoices keep the billed-only list.
+            $includeUpcoming = !$projection['repriceable']
+                && !in_array((string) ($invoice->Status ?? ''), ['void', 'cancelled'], true);
+            $rows = $this->slipSessionDetailsForPeriod($monthlyCourse, $period, $serviceStart, $serviceEnd, includeUpcoming: $includeUpcoming);
+            // in-app #638: a bill for several monthly courses lists every course's lessons, not only the first one's.
+            $others = array_values(array_diff($studentClassIds, [(int) $monthlyCourse->getKey()]));
+            if ($others === []) {
+                return $rows;
+            }
+            foreach (StudentClass::query()->whereIn('ID', $others)->where('ScheduleMode', 'date')
+                ->where('StudentID', $monthlyCourse->getAttribute('StudentID'))->orderBy('ID')->get() as $other) {
+                [$from, $to] = $this->serviceRangeForCourse($invoice, (int) $other->getKey());
+                array_push($rows, ...$this->slipSessionDetailsForPeriod($other, $period, $from, $to, includeUpcoming: $includeUpcoming));
+            }
+            usort($rows, fn (array $a, array $b): int => [$a['date'], $a['start_time']] <=> [$b['date'], $b['start_time']]);
+
+            return $rows;
         }
 
         return ClassSession::sessionsForPaymentSlip(
@@ -687,15 +680,24 @@ class MonthlyBillingService
         ];
     }
 
-    /**
- * @return Collection<int, ClassSession>
- * @param Builder<ClassSession> $query
- */
-    private function plannedSessions(Builder $query): Collection
+    /** Whether the course has a held or planned lesson from $from up to (not including) $before, inside its contract dates. */
+    public function hasLessonBefore(Model $course, string $from, string $before): bool
     {
-        // Still-to-happen lessons only (same set as receipts' upcoming list);
-        // leave/excused/absent outcomes are not lessons the charge covers.
-        return $query->whereIn('Status', self::PLANNED_STATUSES)
+        $to = Carbon::parse($before)->subDay()->toDateString();
+
+        return $from <= $to && $this->slipSessions($course, substr($from, 0, 7), $from, $to)->isNotEmpty();
+    }
+
+    /** Held and planned lessons, in the same order whether loaded for one slip or an entire list. */
+    private function slipSessions(Model $course, string $period, ?string $from, ?string $to): Collection
+    {
+        $statuses = [...self::BILLABLE_STATUSES, ...self::PLANNED_STATUSES];
+        $cached = $this->preloadedPeriodSessions($course, $period, $from, $to);
+        if ($cached !== null) {
+            return $cached->filter(fn ($row) => in_array(strtolower(rtrim((string) $row->Status)), $statuses, true))
+                ->sortBy(fn ($row) => [(string) $row->SessionDate, (string) $row->StartTime, (int) $row->id])->values();
+        }
+        return $this->periodSessionQuery($course, $period, $from, $to)->whereIn('Status', $statuses)
             ->orderBy('SessionDate')->orderBy('StartTime')->orderBy('id')
             ->get(['id', 'SessionDate', 'StartTime', 'EndTime', 'Status', 'session_charge']);
     }

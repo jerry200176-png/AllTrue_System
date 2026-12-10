@@ -21,16 +21,15 @@ class BillingPayableResolver
     /**
      * F7 S5 outbound reminders: ids of courses that owe nothing (paid/free). review_required / unknown are NOT
      * returned (callers keep their legacy decision). Resolver failure => [] (legacy fallback) plus a warning.
-     * Flag billing.paid_status_outbound_notifications=false => [] (callers then run the shadow comparison).
+     * Flag billing.paid_status_outbound_notifications=false => only estimate-only courses (callers then run the shadow comparison).
      *
      * @param iterable<StudentClass> $courses
      * @return array<int, true> keyed by StudentClass ID
      */
     public function settledCourseIds(iterable $courses, string $site): array
     {
-        if (!config('billing.paid_status_outbound_notifications', true)) {
-            return [];
-        }
+        // Founder 2026-12-06: an estimate-only course is never chased, whatever the paid-status switch says.
+        $settledStatuses = config('billing.paid_status_outbound_notifications', true) ? ['paid', 'free', 'estimate'] : ['estimate'];
         $courses = collect($courses);
         if ($courses->isEmpty()) {
             return [];
@@ -47,7 +46,7 @@ class BillingPayableResolver
         }
 
         /** @var array<int, true> $settled Every selected course is mapped to the literal true. */
-        $settled = collect($statuses)->filter(fn ($s) => in_array($s['status'] ?? null, ['paid', 'free'], true))->map(fn () => true)->all();
+        $settled = collect($statuses)->filter(fn ($s) => in_array($s['status'] ?? null, $settledStatuses, true))->map(fn () => true)->all();
 
         return $settled;
     }
@@ -125,6 +124,23 @@ class BillingPayableResolver
         return ['classes' => $classes, 'packages' => $paidPackages];
     }
 
+    /** #6071: a committed close (not a plain pause, not 確認不收) of a count contract that is not a package member. */
+    private static function endsOnLessonsTaught(StudentClass $course): bool
+    {
+        return (int) $course->Stop === 1 && !in_array(trim((string) $course->closed_reason), ['', 'waived'], true)
+            && (string) $course->ScheduleMode !== 'date' && (int) $course->PackageID <= 0 && (int) $course->SessionCount > 0;
+    }
+
+    /** #6071: the most a first bill may ask of such a contract (lessons taught); null when the rule does not apply. */
+    public function endedCountOwed(int $studentClassId): ?int
+    {
+        $course = StudentClass::query()->find($studentClassId);
+        $verdict = $course ? ($this->courseStatusesByStudentClassIds([$studentClassId], [$course])[$studentClassId] ?? []) : [];
+
+        return $course && self::endsOnLessonsTaught($course) && in_array($verdict['status'] ?? null, ['unbilled', 'free'], true)
+            ? (int) $verdict['outstanding'] : null;
+    }
+
     /**
      * F7 S1: course-level paid status over ALL non-void invoices (additive; byStudentClassIds is unchanged).
      *
@@ -179,18 +195,44 @@ class BillingPayableResolver
             ->when($activeOwnedOnly, fn ($query) => $query->where(fn ($bill) => $bill->whereNull('Invoice.Status')->orWhere('Invoice.Status', '!=', 'cancelled')))
             ->selectRaw('course.ID AS course_id, Invoice.id, Invoice.TotalAmount <= ' . Invoice::netPaidSql() . ' AS covered')
             ->distinct()->get()->groupBy('course_id');
+        // #5866: the one bill of a monthly package month names its other members on lines only.
+        $packageMonthBills = Invoice::packageMonthLineBills($ids->all())
+            ->selectRaw('course.ID AS course_id, course.PackageID AS package_id, Invoice.id, Invoice.billing_period, Invoice.billing_snapshot, Invoice.TotalAmount <= ' . Invoice::netPaidSql() . ' AS covered')
+            ->distinct()->get()
+            ->filter(function ($bill) {
+                $snapshot = json_decode((string) $bill->billing_snapshot, true);
 
+                return is_array($snapshot) && ($snapshot['source'] ?? null) === \App\Services\Billing\PackageMonthBill::SOURCE
+                    && (int) ($snapshot['package_id'] ?? 0) === (int) $bill->package_id;
+            })->groupBy('course_id');
+
+        // #5061 (Sentry PHP-LARAVEL-3R/40): courseStatus() resolves each monthly bill from its period lessons; read them
+        // once for the batch, as byStudentClassIds() does. Same rows, filtered in memory.
+        $this->invoiceAmounts->preloadSessions($ids->filter(fn (int $id) => (string) ($courseMap[$id]->ScheduleMode ?? '') === 'date')->values()->all());
+        // Founder 2026-12-09 (in-app #654, #6071): an ended count contract with no bill owes the lessons taught, not the plan.
+        $endedCount = $ids->filter(fn (int $id) => isset($courseMap[$id]) && self::endsOnLessonsTaught($courseMap[$id]) && !$invoicesByClass->has($id))->values()->all();
+        // A reported payment above the lessons-taught amount keeps the contract price, so that report can still be confirmed.
+        $endedReported = $endedCount === [] ? [] : DB::table('payment_reports')->whereIn('StudentClassID', $endedCount)
+            ->whereIn('status', ['pending', 'confirmed'])->groupBy('StudentClassID')->selectRaw('StudentClassID, SUM(reported_amount) AS total')->pluck('total', 'StudentClassID')->all();
+        $endedUsed = $endedCount === [] ? [] : SessionDeductionService::batchObservedUsedSessions($endedCount) + array_fill_keys($endedCount, 0);
         $out = [];
-        foreach ($ids as $classId) {
-            if (!isset($courseMap[$classId])) {
-                continue; // unknown course: never classify missing authoritative data as free
+        try {
+            foreach ($ids as $classId) {
+                if (!isset($courseMap[$classId])) {
+                    continue; // unknown course: never classify missing authoritative data as free
+                }
+                $out[$classId] = $this->courseStatus(
+                    $courseMap[$classId],
+                    $invoicesByClass->get($classId, collect()),
+                    $monthlyByClass[$classId] ?? [],
+                    $sharedBills->get($classId, collect()),
+                    $packageMonthBills->get($classId, collect()),
+                    $endedUsed[$classId] ?? null,
+                    (int) ($endedReported[$classId] ?? 0),
+                );
             }
-            $out[$classId] = $this->courseStatus(
-                $courseMap[$classId],
-                $invoicesByClass->get($classId, collect()),
-                $monthlyByClass[$classId] ?? [],
-                $sharedBills->get($classId, collect()),
-            );
+        } finally {
+            $this->invoiceAmounts->forgetPreloadedSessions();
         }
 
         return $out;
@@ -203,7 +245,7 @@ class BillingPayableResolver
     }
 
     /** @param Collection<int, Invoice> $invoices */
-    private function courseStatus(StudentClass $course, Collection $invoices, array $monthly, Collection $sharedBills): array
+    private function courseStatus(StudentClass $course, Collection $invoices, array $monthly, Collection $sharedBills, ?Collection $packageMonthBills = null, ?int $endedUsed = null, int $endedReported = 0): array
     {
         $result = fn (string $status, int $total, int $applied, int $overpaid, array $periods, string $source, ?int $invoiceId) => [
             'status' => $status, 'payable_total' => $total, 'applied' => $applied,
@@ -212,6 +254,10 @@ class BillingPayableResolver
             'review_reasons' => array_values($monthly['review_reasons'] ?? []),
             'review_signature' => null, 'review_checked' => false,
         ];
+        // Founder 2026-12-06: an estimate bill is shown, never owed. It leaves every total below, and a course whose bills are
+        // all estimates is its own `estimate` state (not unbilled, not paid) until the month is finalized.
+        $estimates = $invoices->filter(fn ($invoice) => (string) $invoice->getAttribute('Status') === Invoice::STATUS_ESTIMATE)->values();
+        $invoices = $invoices->reject(fn ($invoice) => (string) $invoice->getAttribute('Status') === Invoice::STATUS_ESTIMATE)->values();
         $charge = max(0, (int) ($course->getAttribute('Charge') ?? 0));
         $hasBillableInvoice = $sharedBills->isNotEmpty() || $invoices->contains(fn ($invoice) => (int) $invoice->getAttribute('TotalAmount') > 0);
         $sharedBillOwes = $sharedBills->contains(fn ($invoice) => !(bool) $invoice->covered);
@@ -239,9 +285,27 @@ class BillingPayableResolver
         if ($tutoring || $zeroFee) {
             return $result('free', 0, 0, 0, [], 'none', null);
         }
+        if ($invoices->isEmpty() && $estimates->isNotEmpty()) {
+            $periods = $estimates->map(fn ($invoice) => ['billing_period' => $invoice->getAttribute('billing_period'), 'invoice_ids' => [(int) $invoice->getAttribute('id')],
+                'total' => 0, 'applied' => 0, 'overpaid' => 0, 'amount_discrepancy' => false, 'open_invoice_ids' => [], 'due_date' => null,
+                'outstanding' => 0, 'status' => 'estimate', 'estimate_total' => max(0, (int) $invoice->getAttribute('TotalAmount'))])->all();
+
+            return $result('estimate', 0, 0, 0, $periods, 'invoice', null);
+        }
         if ($invoices->isEmpty() && $sharedBills->isNotEmpty()) {
             // Coverage is a fact about the whole bill. Keep amounts at its header instead of duplicating cash on its item courses.
             return $result($sharedBillOwes ? 'review_required' : 'paid', 0, 0, 0, [], 'invoice', null);
+        }
+        if ($invoices->isEmpty() && $packageMonthBills !== null && $packageMonthBills->isNotEmpty()) {
+            // #5866: this member's months are collected on its package's month bills (amounts stay at each bill's header course).
+            // Settled only when every month it has is on such a bill and each of those bills is covered by payments.
+            $billedMonths = $packageMonthBills->pluck('billing_period')->all();
+            // A taught lesson outside the contract dates is on no bill line, so that member stays in review (in-app #607).
+            $allBilled = ($monthly['periods'] ?? []) !== [] && !in_array('outside_contract_sessions', $monthly['review_reasons'] ?? [], true)
+                && collect($monthly['periods'])->pluck('billing_period')->diff($billedMonths)->isEmpty();
+            $owes = $packageMonthBills->contains(fn ($bill) => !(bool) $bill->covered);
+
+            return $result($allBilled && !$owes ? 'paid' : 'review_required', 0, 0, 0, [], 'invoice', null);
         }
         if ($invoices->isEmpty() && ($unattributed !== [] || $monthlyReview)) {
             $periods = array_map(fn ($billingPeriod) => $this->unattributedPeriod($billingPeriod), $unattributed);
@@ -255,6 +319,22 @@ class BillingPayableResolver
             }
             // Charge 0 yet not free: package members (amount authority is the package, S3) or a positive Rate
             // with an empty Charge column. Never report a settled/zero balance for that shape.
+            // in-app #635: an ended unbilled month owes its held lessons (the period engine's amount), not the planned Charge.
+            $legacyMonth = $isPackageMember ? null : collect($monthly['periods'] ?? [])->firstWhere('source', 'single_period_legacy');
+            if ($legacyMonth) {
+                $charge = (int) $legacyMonth['charge'];
+            }
+            if ($endedUsed !== null && $charge > 0) {
+                // Share of the stored Charge (keeps its discounts), never above it. Nothing taught = nothing to collect.
+                // The stored counter also counts: older contracts have lessons taught with no session rows left.
+                $taught = min($charge, (int) round($charge * max($endedUsed, (int) $course->getAttribute('UsedSessions')) / (int) $course->getAttribute('SessionCount')));
+                if ($endedReported <= $taught) {
+                    $charge = $taught;
+                    if ($charge <= 0) {
+                        return $result('free', 0, 0, 0, [], 'none', null);
+                    }
+                }
+            }
             if ($charge <= 0) {
                 return $result('review_required', 0, 0, 0, [], 'none', null);
             }
@@ -401,7 +481,7 @@ class BillingPayableResolver
             $resolved[$classId] = [
                 'payable_amount' => $amount,
                 'payable_outstanding' => max(0, $amount - $applied),
-                'payable_status' => 'invoiced',
+                'payable_status' => $projection['is_estimate'] ? 'estimate' : 'invoiced',
                 'payable_source' => 'invoice',
                 'payable_invoice_id' => (int) $invoice->getAttribute('id'),
                 'payable_billing_period' => $projection['billing_period'],
@@ -436,7 +516,7 @@ class BillingPayableResolver
             ->select(
                 'StudentClassID',
                 DB::raw('COALESCE(SUM(PaidAmount), 0) as paid_amount'),
-                DB::raw('COALESCE(SUM(TotalAmount), 0) as total_amount'),
+                DB::raw("COALESCE(SUM(CASE WHEN Status = 'estimate' THEN 0 ELSE TotalAmount END), 0) as total_amount"), // an estimate is not billed money
                 DB::raw('COUNT(*) as active_invoice_count')
             )
             ->groupBy('StudentClassID')

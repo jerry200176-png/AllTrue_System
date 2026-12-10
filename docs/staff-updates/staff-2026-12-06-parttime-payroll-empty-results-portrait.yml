@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-06-parttime-payroll-empty-results-portrait
+    published_at: "2026-12-06"
+    audiences:
+      - director
+    importance: digest
+    title: 兼職薪資搜尋提示更清楚
+    summary: 依畫面提示判斷本月是否有紀錄，或需要修改搜尋姓名。
+    items:
+      - category: improved
+        text: 找不到老師時，可清除姓名回到整月結果，或切換月份。
+    source_refs:
+      - "changelog:2026-12-06:parttime-payroll-empty-results-portrait"

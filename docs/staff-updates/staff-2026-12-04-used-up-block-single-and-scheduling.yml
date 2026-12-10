@@ -1,0 +1,18 @@
+updates:
+  - id: staff-2026-12-04-used-up-block-single-and-scheduling
+    published_at: "2026-12-04"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 堂數用完要先續課才能點名與排課
+    summary: 單一課程堂數用完也會擋點名；共用方案排滿後不能再排新堂次；畫面會顯示超出幾堂。
+    items:
+      - category: improved
+        text: 單一課程的堂數用完後，點名會提示先續課；已點過名的堂次仍可更正。
+      - category: improved
+        text: 共用方案剩餘堂數排滿後，新增未來堂次會提示先續課。
+      - category: added
+        text: 課程管理顯示共用方案已上課超出購買幾堂。
+    source_refs:
+      - "changelog:2026-12-04:used-up-block-single-and-scheduling"

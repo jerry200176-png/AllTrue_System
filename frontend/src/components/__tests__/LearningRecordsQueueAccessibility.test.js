@@ -13,6 +13,9 @@ describe('LearningRecords review queue accessibility', () => {
     expect(source).toContain('id="lr-review-tab-changes_requested"');
     expect(source).toContain('id="lr-review-tab-approved"');
     expect(source).toContain('id="lr-review-tab-rejected"');
+    // Founder 2026-12-04: one way to send a record back (需修改); old 已退回 rows stay readable.
+    expect(source).not.toContain('批次退回'); expect(source).not.toContain('/reject`');
+    expect(readFileSync(resolve(__dirname, '../../pages/DirectorDashboard.vue'), 'utf8')).not.toContain('learning-records/${evalItem.id}/reject');
     expect(source).toContain('id="lr-review-tab-all"');
     expect(source).toContain('aria-controls="lr-review-panel"');
   });
@@ -37,31 +40,43 @@ describe('LearningRecords review queue accessibility', () => {
   });
 
   it('keeps filter clearing separate from the expand/collapse control', () => {
-    const headerStart = source.indexOf('<div class="lr-filters-header">');
+    const headerStart = source.indexOf('<SectionCard data-guide="learning-filters"');
     const headerEnd = source.indexOf('<div v-show="showAdvancedFilters"', headerStart);
     const header = source.slice(headerStart, headerEnd);
-    const clearControl = header.match(/<button[\s\S]*?class="lr-filters-clear-link"[\s\S]*?>/);
+    const clearControl = header.match(/<Button[^>]+@click="clearAdvancedFilters"[^>]*>/);
 
     expect(headerStart).toBeGreaterThanOrEqual(0);
     expect(headerEnd).toBeGreaterThan(headerStart);
-    expect(header).toContain('class="lr-filters-header-toggle"');
-    expect(header).toContain('class="lr-filters-chevron-toggle"');
+    expect(header).toContain('<CollapsibleGroup');
+    expect(header).toContain('controls="lr-advanced-filters"');
+    expect(header).toContain(':expanded="showAdvancedFilters"');
     expect(clearControl).not.toBeNull();
     expect(clearControl[0]).toContain('type="button"');
-    expect(clearControl[0]).not.toContain('role="button"');
-    expect(clearControl[0]).not.toContain('tabindex=');
+    expect(clearControl[0]).not.toContain('@toggle');
+    expect(header).toContain('#actions>');
   });
 
   it('exposes every quick filter chip as a real toggle button', () => {
-    const filterButtons = [...source.matchAll(/<button[\s\S]*?>/g)]
-      .map((match) => match[0])
-      .filter((openingTag) => openingTag.includes('lr-feedback-filter-chip'));
+    const start = source.indexOf('data-guide="learning-quick-filters"');
+    const end = source.indexOf('data-guide="learning-teacher-login-entry"', start);
+    const quickFilters = source.slice(start, end);
+    const sharedChip = readFileSync(resolve(__dirname, '../ui/page/FilterChip.vue'), 'utf8');
+    const filterButtons = [...quickFilters.matchAll(/<FilterChip\b(?:[^"'<>]|"[^"]*"|'[^']*')*>/g)].map((match) => match[0]);
+    const scopeChip = filterButtons.filter((openingTag) => openingTag.includes('data-testid="lr-target-student-scope"'));
+    const toggles = filterButtons.filter((openingTag) => !scopeChip.includes(openingTag));
 
-    expect(filterButtons.length).toBeGreaterThan(0);
-    for (const openingTag of filterButtons) {
-      expect(openingTag).toContain('type="button"');
-      expect(openingTag).toContain(':aria-pressed=');
+    expect(sharedChip).toMatch(/<button\s+type="button"/);
+    expect(sharedChip).toContain(':aria-pressed="props.toggle ? props.active : undefined"');
+    expect(sharedChip).toContain('toggle: { type: Boolean, default: true }');
+    expect(scopeChip).toHaveLength(1);
+    expect(toggles.length).toBeGreaterThan(0);
+    for (const openingTag of toggles) {
+      expect(openingTag).toContain(':active=');
+      expect(openingTag).not.toContain(':toggle="false"');
     }
+    expect(scopeChip[0]).toContain(':toggle="false"');
+    expect(scopeChip[0]).toContain(':aria-label="`取消只看');
+    expect(scopeChip[0]).not.toContain('aria-pressed');
   });
 
   it('makes parent-feedback preview chips keyboard-operable disclosures', () => {
@@ -90,7 +105,15 @@ describe('LearningRecords review queue accessibility', () => {
       expect(openingTag).toContain('record.Subject || record.student_class_label || \'未分類\'');
     }
 
-    expect(source).toContain('<AtSelectAll :selection="selection" label="全選本頁評量" hide-label :show-count="false" />');
+    const selectAllCheckboxes = [...source.matchAll(/<Checkbox[^>]*:model-value="selectAllState"[\s\S]*?\/>/g)]
+      .map((match) => match[0]);
+    expect(selectAllCheckboxes).toHaveLength(2);
+    expect(selectAllCheckboxes[0]).toContain('aria-label="全選本頁"');
+    expect(selectAllCheckboxes[1]).toContain('aria-label="全選本頁評量"');
+    for (const openingTag of selectAllCheckboxes) {
+      expect(openingTag).toContain(':disabled="selection.empty"');
+      expect(openingTag).toContain('@update:model-value="(value) => selection.toggleAll(value === true)"');
+    }
   });
 
   it('distinguishes assessment completion from director review status on cards', () => {

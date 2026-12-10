@@ -1,19 +1,18 @@
 <template>
-  <div class="bhd-page tw:mx-auto tw:flex tw:max-w-6xl tw:flex-col tw:gap-4 tw:px-[calc(var(--ds-space-4)-10px)] tw:pb-24 tw:text-foreground tw:md:px-0 tw:md:pb-0" data-testid="binding-health-page">
-    <header class="tw:pb-2">
-      <div class="tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-x-4 tw:gap-y-2">
-        <h2 class="tw:flex tw:items-center tw:gap-2 tw:text-tpl-page tw:font-bold tw:tracking-tight">
-          <HeartPulse class="tw:size-6 tw:shrink-0 tw:text-tpl-secondary" :stroke-width="2" aria-hidden="true" />
-          綁定健康度
-        </h2>
-        <Button ref="refreshButton" variant="outline" :class="actionButton" @click="refresh">
-          <RefreshCw class="tw:size-4" :stroke-width="2" aria-hidden="true" />
-          重新整理
-        </Button>
-      </div>
-      <p class="tw:mt-2 tw:text-tpl-body tw:text-tpl-secondary tw:text-pretty">全校與各分校 LINE 綁定概況、趨勢與異常事件。</p>
-      <p class="tw:mt-1 tw:text-tpl-caption tw:text-tpl-secondary" data-testid="binding-health-updated">更新於 <strong class="tw:text-foreground tw:tabular-nums">{{ updatedLabel }}</strong></p>
-    </header>
+  <div class="bhd-page tw:min-w-0" :class="pageShell" data-testid="binding-health-page">
+    <div>
+      <PageHeader title="綁定健康度" :context="summaryContext">
+        <template #actions>
+          <Button ref="refreshButton" type="button" variant="outline" :class="control.page" @click="refresh">
+            <RefreshCw class="tw:size-4" :stroke-width="2" aria-hidden="true" />
+            重新整理
+          </Button>
+        </template>
+      </PageHeader>
+      <p v-if="!loading && hasMetricsData" class="tw:mt-2 tw:text-tpl-caption tw:text-tpl-secondary" data-testid="binding-health-updated">
+        更新於 <strong class="tw:text-foreground tw:tabular-nums">{{ updatedLabel }}</strong>
+      </p>
+    </div>
 
     <div class="tw:flex tw:flex-col tw:gap-4" :aria-busy="loading ? 'true' : 'false'" data-testid="binding-health-content">
       <div v-if="loading" class="tw:flex tw:flex-col tw:gap-3" role="status" aria-live="polite" data-testid="binding-health-loading">
@@ -29,6 +28,27 @@
         <h3 class="tw:text-tpl-list tw:font-bold">目前沒有可顯示的綁定健康度資料</h3>
         <p class="tw:max-w-prose tw:px-5 tw:text-tpl-body tw:text-tpl-secondary">資料準備好後會顯示在這裡。請使用右上角重新整理。</p>
       </Card>
+
+      <template v-else-if="operationalMetrics && !hasDashboardMetrics">
+        <section aria-labelledby="bhd-binding-summary" class="tw:grid tw:min-w-0 tw:gap-2">
+          <h3 id="bhd-binding-summary" :class="panelTitle">綁定摘要</h3>
+          <StatStrip aria-label="綁定筆數">
+            <StatItem label="綁定總數" :value="operationalMetrics.total_bindings" />
+            <StatItem label="活躍綁定" :value="operationalMetrics.active_bindings ?? '—'" sub="學生仍在啟用中" />
+            <StatItem label="孤立綁定" :value="operationalMetrics.orphan_bindings ?? '—'" sub="學生已停用或不存在" />
+            <StatItem label="跨分校衝突" :value="operationalMetrics.cross_campus_conflicts ?? '—'" />
+          </StatStrip>
+        </section>
+        <section aria-labelledby="bhd-binding-attempts" class="tw:grid tw:min-w-0 tw:gap-2">
+          <h3 id="bhd-binding-attempts" :class="panelTitle">{{ attemptsHeading }}</h3>
+          <StatStrip aria-label="綁定嘗試結果">
+            <StatItem label="嘗試總數" :value="operationalAttempts.total ?? '—'" :sub="noChangeLabel" />
+            <StatItem label="成功次數" :value="operationalAttempts.successes ?? '—'" />
+            <StatItem label="失敗次數" :value="operationalAttempts.failures ?? '—'" />
+            <StatItem label="成功率" :value="attemptSuccessLabel" sub="以成功及失敗次數計算" />
+          </StatStrip>
+        </section>
+      </template>
 
       <template v-else>
         <!-- 每週摘要卡 -->
@@ -167,15 +187,18 @@ import { Alert } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
+import { control, pageShell, PageHeader, StatItem, StatStrip } from '@/components/ui/page';
 import { Progress } from '@/components/ui/progress';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Sparkline } from '@/components/ui/sparkline';
 import { fetchBindingMetrics } from '../lib/bindingsApi';
+import { getBranchName } from '../lib/useBranches';
 
 const props = defineProps({
   branchId: { type: [Number, String], default: null },
   userRole: { type: String, default: 'director' },
 });
+const emit = defineEmits(['navigate']);
 
 const loading = ref(false);
 const loadError = ref('');
@@ -183,6 +206,7 @@ const data = ref(null);
 const granularity = ref('day');
 const updatedLabel = ref('—');
 const refreshButton = ref(null);
+let loadSequence = 0;
 
 // Presentation only. Controls are 48px tall; panels are hairline cards; the two-column grids fold to one at 768px and below.
 const actionButton = 'tw:h-12 tw:px-4 tw:text-[length:var(--tpl-text-body)] tw:font-semibold tw:shadow-none';
@@ -202,7 +226,22 @@ const weekly = computed(() => data.value?.weekly_summary || {});
 const campusRates = computed(() => Array.isArray(data.value?.by_campus) ? data.value.by_campus : []);
 const unboundActive = computed(() => Array.isArray(data.value?.unbound_active) ? data.value.unbound_active : []);
 const anomalies = computed(() => Array.isArray(data.value?.anomalies) ? data.value.anomalies : []);
-const hasMetricsData = computed(() => {
+const operationalMetrics = computed(() => Number.isInteger(data.value?.total_bindings) ? data.value : null);
+const operationalAttempts = computed(() => operationalMetrics.value?.attempts ?? {});
+const summaryContext = computed(() => {
+  if (!loading.value && hasDashboardMetrics.value) return '全校與各分校 LINE 綁定概況、趨勢與異常事件。';
+  return props.branchId
+    ? `顯示${getBranchName(props.branchId)}的 LINE 綁定和嘗試紀錄。`
+    : '顯示權限範圍內分校的 LINE 綁定和嘗試紀錄。';
+});
+const attemptsHeading = computed(() => operationalMetrics.value?.period_days
+  ? `近 ${operationalMetrics.value.period_days} 天的綁定嘗試`
+  : '近期綁定嘗試');
+const noChangeLabel = computed(() => operationalAttempts.value.noops > 0
+  ? `其中 ${operationalAttempts.value.noops} 次未變更綁定` : '');
+const attemptSuccessLabel = computed(() => operationalAttempts.value.success_rate == null
+  ? '—' : `${(operationalAttempts.value.success_rate * 100).toFixed(1)}%`);
+const hasDashboardMetrics = computed(() => {
   const d = data.value || {};
   return Object.keys(d.overall || {}).length > 0
     || Object.keys(d.weekly_summary || {}).length > 0
@@ -213,6 +252,7 @@ const hasMetricsData = computed(() => {
     || unboundActive.value.length > 0
     || anomalies.value.length > 0;
 });
+const hasMetricsData = computed(() => operationalMetrics.value !== null || hasDashboardMetrics.value);
 
 const overallRateLabel = computed(() => {
   const o = overall.value;
@@ -264,26 +304,29 @@ function formatDateTime(s) {
   } catch { return String(s); }
 }
 
-function viewStudent(s) {
-  try {
-    window.location.hash = '#/students';
-    sessionStorage.setItem('alltrue_binding_student_focus', JSON.stringify({ studentId: s.student_id, studentName: s.student_name }));
-  } catch { /* ignore */ }
+function viewStudent(student) {
+  emit('navigate', { target: 'students', studentId: student.student_id });
 }
 
 async function load() {
+  const sequence = ++loadSequence;
+  const { branchId, userRole } = props;
+  const isCurrent = () => sequence === loadSequence && branchId === props.branchId && userRole === props.userRole;
   loading.value = true;
   loadError.value = '';
   try {
-    data.value = await fetchBindingMetrics({ campusId: props.branchId || undefined });
-    updatedLabel.value = formatDateTime(new Date().toISOString());
+    const result = await fetchBindingMetrics({ campusId: branchId || undefined });
+    if (!isCurrent()) return;
+    data.value = result;
+    updatedLabel.value = formatDateTime(result?.generated_at || new Date().toISOString());
   } catch (e) {
+    if (!isCurrent()) return;
     data.value = null;
     loadError.value = (e?.status === 404 || e?.status === 500)
-      ? `後端健康度 API 尚未上線（HTTP ${e.status}）。此頁依賴 W31 P3-1 端點，合併後即可使用。`
+      ? '請稍後重試，以取得最新綁定統計。'
       : (e?.payload?.message || e?.message || '無法載入健康度資料');
   } finally {
-    loading.value = false;
+    if (isCurrent()) loading.value = false;
   }
 }
 function refresh() { load(); }
@@ -293,6 +336,6 @@ function retry() {
   load();
 }
 
-watch(() => props.branchId, () => load());
+watch(() => [props.branchId, props.userRole], load);
 onMounted(load);
 </script>

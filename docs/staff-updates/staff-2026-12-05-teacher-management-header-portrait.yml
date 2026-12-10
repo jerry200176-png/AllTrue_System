@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-12-05-teacher-management-header-portrait
+    published_at: "2026-12-05"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 老師管理可在手機直向搜尋與篩選
+    summary: 搜尋、選科目及新增入口會跟隨個人字級。
+    items:
+      - category: improved
+        text: 在頁首可以開啟單筆新增或批次新增老師，再回到同一份清單。
+    source_refs:
+      - "changelog:2026-12-05:teacher-management-header-portrait"

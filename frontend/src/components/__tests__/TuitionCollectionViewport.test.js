@@ -7,28 +7,28 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const source = readFileSync(resolve(__dirname, '../../pages/TuitionCollectionPage.vue'), 'utf8');
 
 describe('tuition collection viewport containment', () => {
-  it('allows the page and table wrapper to shrink inside the app shell', () => {
+  it('allows the page and panel wrapper to shrink inside the app shell', () => {
     expect(source).toContain('min-width: 0;');
     expect(source).toContain('max-width: 100%;');
-    expect(source).toContain('overflow-x: auto;');
+    expect(source).toContain('tw:min-w-0');
   });
 
-  it('reduces filter density before tablet content can be clipped', () => {
-    expect(source).toContain('@media (max-width: 1100px)');
-    expect(source).toContain('@media (max-width: 900px) and (min-width: 769px)');
-    expect(source).toContain('grid-template-columns: repeat(2, minmax(0, 1fr));');
+  it('uses responsive grid columns for accounting filters without clipping', () => {
+    expect(source).toContain('tw:sm:grid-cols-2 tw:lg:grid-cols-4');
+    expect(source).toContain('tw:flex-wrap');
+    expect(source).toContain('tw:sm:grid-cols-3');
   });
 
-  it('wraps accounting actions and bulk controls on touch layouts', () => {
-    expect(source).toContain('.tc-table.acct-table .tc-actions {\n    flex-wrap: wrap;');
-    expect(source).toContain('.acct-bulkbar { flex-wrap: wrap; }');
-    expect(source).toContain('flex: 1 1 9rem;');
+  it('stacks accounting tables and wraps actions cleanly on touch layouts', () => {
+    expect(source).toContain('dataTable.stackTable');
+    expect(source).toContain('dataTable.stackRow');
+    expect(source).toContain('SelectionBar');
   });
 
-  it('keeps dense-table actions visible while the table scrolls horizontally', () => {
-    expect(source).toContain('@media (min-width: 769px)');
-    expect(source).toContain('.tc-table td:last-child');
-    expect(source).toContain('position: sticky;');
-    expect(source).toContain('right: 0;');
+  it('keeps accounting row actions aligned on desktop and wrapped on mobile', () => {
+    expect(source).toContain('tw:flex tw:flex-wrap tw:items-center tw:gap-1.5 tw:lg:flex-nowrap tw:lg:justify-end');
+    expect(source).toContain('dataTable.stackWide');
+    expect(source).toContain('dataTable.stackHead');
+    expect(source).toContain('dataTable.stackBody');
   });
 });

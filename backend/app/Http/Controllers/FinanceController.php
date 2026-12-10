@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\ClassSession;
 use App\Models\LearningRecord;
 use App\Support\AttendanceStatus;
+use App\Support\LessonHours;
 use App\Models\PayrollAuditLog;
 use App\Models\PayrollBranchRule;
 use App\Models\PayrollMonthStatus;
@@ -157,7 +158,7 @@ class FinanceController extends Controller
                 ->courseStatusesByStudentClassIds($chunk->pluck('ID')->all(), $chunk);
             foreach ($chunk as $c) {
                 $status = $statuses[(int) $c->ID]['status'] ?? null;
-                $unpaid = $status !== null && !in_array($status, ['paid', 'free'], true) && $c->closed_reason !== 'waived';
+                $unpaid = $status !== null && !in_array($status, ['paid', 'free', 'estimate'], true) && $c->closed_reason !== 'waived';
                 if ($unpaid || ($c->RemainingSessions !== null && (int) $c->RemainingSessions <= 2)) {
                     $statusByClass[(int) $c->ID] = $status;
                     $rows->push($c);
@@ -196,8 +197,7 @@ class FinanceController extends Controller
     {
         $campusIds      = $this->getCampusIds($request);
         $branchFiltered = !empty($campusIds);
-        $studentIds     = $branchFiltered ? Student::whereIn('CampusID', $campusIds)->pluck('id')->all() : [];
-        $classIds       = !empty($studentIds) ? StudentClass::whereIn('StudentID', $studentIds)->pluck('ID')->all() : [];
+        $classIds       = $branchFiltered ? $this->teachingCampusClassIds($campusIds) : [];
 
         if ($branchFiltered && empty($classIds)) {
             return response()->json([]);
@@ -273,7 +273,7 @@ class FinanceController extends Controller
         }
 
         $query = LearningRecord::active()->where('Status', 'approved')
-            ->with('studentClass');
+            ->with(['studentClass', 'classSession']);
 
         // #137/#575：主任補登的空白評量（ExcludeFromSubjectCount=1）不計入科目數。
         // 以 hasColumn 防呆（部分環境可能尚未有此欄位）。
@@ -314,7 +314,7 @@ class FinanceController extends Controller
             if (!isset($buckets[$tid])) {
                 $buckets[$tid] = ['one_on_one' => 0, 'one_on_two' => 0, 'one_on_three' => 0, 'tutoring' => 0];
             }
-            $hours     = $this->calcHours($r->StartTime, $r->EndTime, $r->studentClass, $r->SessionDate ? substr((string) $r->SessionDate, 0, 10) : null);
+            $hours     = $this->calcHours($r->StartTime, $r->EndTime, $r->studentClass, $r->SessionDate ? substr((string) $r->SessionDate, 0, 10) : null, $r->classSession);
             $key       = in_array($classType, ['one_on_one', 'one_on_two', 'one_on_three'])
                          ? $classType : 'one_on_one';
             $buckets[$tid][$key] += $hours;
@@ -351,7 +351,7 @@ class FinanceController extends Controller
                 if (!isset($buckets[$tid])) {
                     $buckets[$tid] = ['one_on_one' => 0, 'one_on_two' => 0, 'one_on_three' => 0, 'tutoring' => 0];
                 }
-                $hours = $this->calcHours($cs->StartTime, $cs->EndTime, $sc, $cs->SessionDate ? substr((string) $cs->SessionDate, 0, 10) : null);
+                $hours = $this->calcHours($cs->StartTime, $cs->EndTime, $sc, $cs->SessionDate ? substr((string) $cs->SessionDate, 0, 10) : null, $cs);
                 $buckets[$tid]['tutoring'] += $hours;
 
                 if ($includeLevel) {
@@ -641,8 +641,13 @@ class FinanceController extends Controller
      * Priority: per-weekday contract > SessionDuration default > null (unknown).
      * Returns null when no contract data is available (caller should then fall back to actual times).
      */
-    private function contractedDurationMinutes($studentClass, ?string $sessionDate): ?int
+    private function contractedDurationMinutes($studentClass, ?string $sessionDate, $session = null): ?int
     {
+        // in-app #627: a one-off lesson counts its own scheduled length.
+        $oneOff = LessonHours::oneOffMinutes($session?->IsContractException, $session?->StartTime, $session?->EndTime);
+        if ($oneOff !== null) {
+            return $oneOff;
+        }
         if (!$studentClass) {
             return null;
         }
@@ -665,10 +670,10 @@ class FinanceController extends Controller
      * annotation adjustments (e.g. 20:00 → 19:30) do not affect teacher pay.
      * Priority: per-weekday contracted duration > SessionDuration > actual times > 2h default.
      */
-    private function calcHours(?string $startTime, ?string $endTime, $studentClass = null, ?string $sessionDate = null): float
+    private function calcHours(?string $startTime, ?string $endTime, $studentClass = null, ?string $sessionDate = null, $session = null): float
     {
         // FR-005: contracted duration takes precedence — see AI_REGRESSION_LESSONS §2026-04-17.
-        $contracted = $this->contractedDurationMinutes($studentClass, $sessionDate);
+        $contracted = $this->contractedDurationMinutes($studentClass, $sessionDate, $session);
         if ($contracted !== null) {
             return $contracted / 60.0;
         }
@@ -951,31 +956,27 @@ class FinanceController extends Controller
             ['status' => 'draft']
         );
 
-        if ($row->status === 'locked') {
-            return response()->json(['error' => 'Already locked'], 422);
-        }
-
         $authUser = $request->attributes->get('auth_user');
         $userId   = $authUser ? (int) $authUser->id : null;
-
         $campusIds = $this->getCampusIds($request);
-        $startDate = $month . '-01';
-        $endDate = date('Y-m-t', strtotime($startDate));
-        $anomalies = $this->parttimePayrollAnomalies($campusIds, $startDate, $endDate);
-        if (!empty($anomalies)) {
-            return response()->json([
-                'error' => 'Payroll contains attendance anomalies; resolve them before locking.',
-                'anomaly_count' => count($anomalies),
-                'anomalies' => array_values($anomalies),
-            ], 422);
-        }
 
-        DB::transaction(function () use ($row, $branchId, $month, $userId, $campusIds) {
-            // Serialise with admin-bonus writes (same month-status row lock).
-            PayrollMonthStatus::whereKey($row->id)->lockForUpdate()->first();
+        return DB::transaction(function () use ($row, $branchId, $month, $userId, $campusIds) {
+            $row = PayrollMonthStatus::whereKey($row->id)->lockForUpdate()->firstOrFail();
+            if ($row->status === 'locked') {
+                return response()->json(['error' => 'Already locked'], 422);
+            }
+            $startDate = $month . '-01';
+            $endDate = date('Y-m-t', strtotime($startDate));
+            $anomalies = $this->parttimePayrollAnomalies($campusIds, $startDate, $endDate);
+            if ($anomalies) {
+                return response()->json([
+                    'error' => 'Payroll contains attendance anomalies; resolve them before locking.',
+                    'anomaly_count' => count($anomalies),
+                    'anomalies' => array_values($anomalies),
+                ], 422);
+            }
             $currentRule = PayrollBranchRule::latestForBranch($branchId);
-            $asOfDate    = date('Y-m-t', strtotime($month . '-01'));
-            $teacherMap  = PayrollTeacherBranchRule::latestMapForBranch($branchId, $asOfDate);
+            $teacherMap  = PayrollTeacherBranchRule::latestMapForBranch($branchId, $endDate);
 
             $teacherSnapshots = [];
             foreach ($teacherMap as $tid => $rule) {
@@ -983,7 +984,77 @@ class FinanceController extends Controller
             }
 
             $ruleCtx = $this->resolvePayrollRule($branchId, $row, $month);
-            $records = $this->parttimePayrollRecords($campusIds, $month . '-01', $asOfDate);
+            $records = $this->parttimePayrollRecords($campusIds, $startDate, $endDate);
+            $sessionIds = $records->pluck('id')->map(fn ($id) => (int) $id)->filter(fn ($id) => $id > 0)->unique()->values()->all();
+            sort($sessionIds);
+            if ($sessionIds !== []) {
+                // Serialize concurrent campus locks per ClassSession PK (ascending order avoids deadlocks)
+                // and perform InnoDB current reads (bypassing REPEATABLE READ stale snapshots) on
+                // ClassSession, StudentClass, Student, and other campuses' locked/paid runs via run_id index.
+                $currentSessions = ClassSession::query()
+                    ->whereIn('id', $sessionIds)
+                    ->orderBy('id')
+                    ->lockForUpdate()
+                    ->get(['id', 'StudentClassID', 'Status'])
+                    ->keyBy('id');
+                $classIds = $currentSessions->pluck('StudentClassID')->map(fn ($id) => (int) $id)->filter(fn ($id) => $id > 0)->unique()->values()->all();
+                sort($classIds);
+                $currentClasses = $classIds === [] ? collect() : StudentClass::query()
+                    ->whereIn('ID', $classIds)
+                    ->orderBy('ID')
+                    ->lockForUpdate()
+                    ->get(['ID', 'StudentID', 'teaching_campus_id'])
+                    ->keyBy('ID');
+                $studentIds = $currentClasses->pluck('StudentID')->map(fn ($id) => (int) $id)->filter(fn ($id) => $id > 0)->unique()->values()->all();
+                sort($studentIds);
+                $studentCampuses = $studentIds === [] ? [] : DB::table('Student')
+                    ->whereIn('id', $studentIds)
+                    ->orderBy('id')
+                    ->sharedLock()
+                    ->pluck('CampusID', 'id')
+                    ->map(fn ($cid) => (int) $cid)
+                    ->all();
+
+                $allowedCampusSet = array_flip(array_values(array_unique(array_filter(array_map('intval', $campusIds ?: [$branchId]), fn ($id) => $id > 0))));
+                foreach ($sessionIds as $sid) {
+                    $cs = $currentSessions->get($sid);
+                    $sc = $cs ? $currentClasses->get((int) $cs->StudentClassID) : null;
+                    $effectiveCampus = $sc
+                        ? ((int) ($sc->teaching_campus_id ?? 0) ?: ($studentCampuses[(int) $sc->StudentID] ?? 0))
+                        : 0;
+                    if (!$cs || (string) $cs->Status === 'cancelled' || $effectiveCampus <= 0 || !isset($allowedCampusSet[$effectiveCampus])) {
+                        return response()->json([
+                            'error' => '部分堂次的授課分校或狀態已變更，請重新整理後再鎖帳。',
+                            'conflicting_session_ids' => [$sid],
+                        ], 409);
+                    }
+                }
+
+                $otherLockedRunIds = PayrollRun::query()
+                    ->where('month', $month)
+                    ->whereIn('status', ['locked', 'paid'])
+                    ->where('branch_id', '!=', $branchId)
+                    ->orderBy('id')
+                    ->sharedLock()
+                    ->pluck('id')
+                    ->map(fn ($id) => (int) $id)
+                    ->all();
+                $conflictingSessionIds = $otherLockedRunIds === [] ? [] : PayrollRunLine::query()
+                    ->whereIn('run_id', $otherLockedRunIds)
+                    ->whereIn('class_session_id', $sessionIds)
+                    ->sharedLock()
+                    ->pluck('class_session_id')
+                    ->map(fn ($id) => (int) $id)
+                    ->unique()
+                    ->values()
+                    ->all();
+                if ($conflictingSessionIds !== []) {
+                    return response()->json([
+                        'error' => '部分堂次已於其他分校完成薪資鎖帳，請先核對或重開原分校薪資單後再鎖帳。',
+                        'conflicting_session_ids' => $conflictingSessionIds,
+                    ], 409);
+                }
+            }
             $rateMap = $this->buildRateMap($records, $ruleCtx);
             $segments = [];
             $bonusMap = $this->buildConcurrencyBonusMap($records, $rateMap, $ruleCtx, $segments);
@@ -1037,9 +1108,9 @@ class FinanceController extends Controller
                 'user_id'    => $userId,
                 'created_at' => now(),
             ]);
-        });
 
-        return response()->json(['ok' => true, 'status' => 'locked']);
+            return response()->json(['ok' => true, 'status' => 'locked']);
+        }, 3);
     }
 
     /**
@@ -1088,15 +1159,81 @@ class FinanceController extends Controller
 
     // ── Parttime Payroll helpers ─────────────────────────────────────
 
+    /**
+     * #5776 Phase 4: part-time / teacher payroll follows the course's effective teaching campus
+     * (COALESCE(teaching_campus_id, Student.CampusID)), while billing/revenue stays at Student.CampusID.
+     *
+     * @param  array<int, int>  $campusIds
+     * @return list<int>
+     */
+    private function teachingCampusClassIds(array $campusIds): array
+    {
+        $ids = array_values(array_unique(array_filter(array_map('intval', $campusIds), fn ($id) => $id > 0)));
+        if ($ids === []) {
+            return [];
+        }
+
+        return DB::table('StudentClass as sc')
+            ->join('Student as st', 'st.id', '=', 'sc.StudentID')
+            ->where(function ($q) use ($ids) {
+                $q->whereIn('sc.teaching_campus_id', $ids)
+                    ->orWhere(fn ($own) => $own->whereNull('sc.teaching_campus_id')->whereIn('st.CampusID', $ids));
+            })
+            ->pluck('sc.ID')
+            ->map(fn ($id) => (int) $id)
+            ->all();
+    }
+
+    /**
+     * Scope a StudentClass+Student joined query (`sc` and `st`) to courses taught at $campusIds.
+     *
+     * @param  array<int, int>  $campusIds
+     */
+    private function scopeJoinedCoursesToTeachingCampuses(mixed $query, array $campusIds): void
+    {
+        $ids = array_values(array_unique(array_filter(array_map('intval', $campusIds), fn ($id) => $id > 0)));
+        if ($ids === []) {
+            $query->whereRaw('1=0');
+
+            return;
+        }
+        $query->where(function ($q) use ($ids) {
+            $q->whereIn('sc.teaching_campus_id', $ids)
+                ->orWhere(fn ($own) => $own->whereNull('sc.teaching_campus_id')->whereIn('st.CampusID', $ids));
+        });
+    }
+
+    /**
+     * #5776 Phase 4: preserve immutable attribution of sessions already locked/paid under another campus's run,
+     * so switching attribution from billing campus to teaching campus can never double-pay a pre-locked month.
+     *
+     * @param  array<int, int>  $campusIds
+     */
+    private function excludeLockedInOtherCampuses(mixed $query, string $sessionIdColumn, array $campusIds): void
+    {
+        $ids = array_values(array_unique(array_filter(array_map('intval', $campusIds), fn ($id) => $id > 0)));
+        if ($ids === []) {
+            return;
+        }
+        $query->whereNotExists(function ($sub) use ($sessionIdColumn, $ids) {
+            $sub->select(DB::raw(1))
+                ->from('payroll_run_lines as prl_other')
+                ->join('payroll_runs as pr_other', 'pr_other.id', '=', 'prl_other.run_id')
+                ->whereColumn('prl_other.class_session_id', $sessionIdColumn)
+                ->whereIn('pr_other.status', ['locked', 'paid'])
+                ->whereNotIn('pr_other.branch_id', $ids);
+        });
+    }
+
     private function parttimeBaseQuery(array $campusIds, string $startDate, string $endDate)
     {
         $branchFiltered = !empty($campusIds);
-        $studentIds = $branchFiltered ? Student::whereIn('CampusID', $campusIds)->pluck('id')->all() : [];
-        $classIds   = !empty($studentIds) ? StudentClass::whereIn('StudentID', $studentIds)->pluck('ID')->all() : [];
+        $ids = array_values(array_unique(array_filter(array_map('intval', $campusIds), fn ($id) => $id > 0)));
 
         // 薪資以「有效到班點名」為準，不再依賴評量表是否填寫或核准。
-        // StudentSingIn 對 ClassSession 有唯一約束，因此每個已點名堂次只會計一次。
+        // 舊版資料允許同一堂次有多筆有效點名，鎖帳前需逐筆檢查異常。
         // 兼職歸屬老師於 parttimePayrollRecords() 依代課課表解析，不在 SQL 層過濾 TeacherID。
+        // #5776 Phase 4: 兼職薪資依實際授課分校（COALESCE(teaching_campus_id, Student.CampusID)）歸屬。
         $query = ClassSession::query()
             ->select('ClassSession.*', 'StudentSingIn.id as StudentSignInID', 'StudentSingIn.Status as AttendanceStatus', 'StudentSingIn.TeacherID as TeacherID')
             ->join('StudentSingIn', 'StudentSingIn.ClassSessionID', '=', 'ClassSession.id')
@@ -1106,16 +1243,24 @@ class FinanceController extends Controller
             ->whereBetween('ClassSession.SessionDate', [$startDate, $endDate])
             ->with(['studentClass.student', 'subject']);
 
-        if ($branchFiltered && empty($classIds)) {
+        if ($branchFiltered && empty($ids)) {
             $query->whereRaw('1=0');
-        } elseif (!empty($classIds)) {
-            $query->whereIn('ClassSession.StudentClassID', $classIds);
+        } elseif ($branchFiltered) {
+            $this->excludeLockedInOtherCampuses($query, 'ClassSession.id', $ids);
         }
 
-        $query->whereHas('studentClass', function ($q) {
-            $q->where(function ($w) {
-                $w->where('ClassType', '!=', 'trial')->orWhereNull('ClassType');
-            });
+        // Founder 2026-12-08 (in-app #633/#646): trial lessons are paid like regular lessons (rate by grade level).
+        // A trial hold is not a lesson; it is paid once it becomes a real trial lesson with attendance.
+        $query->whereHas('studentClass', function ($q) use ($branchFiltered, $ids) {
+            if ($branchFiltered && !empty($ids)) {
+                $q->where(function ($loc) use ($ids) {
+                    $loc->whereIn('teaching_campus_id', $ids)
+                        ->orWhere(function ($own) use ($ids) {
+                            $own->whereNull('teaching_campus_id')
+                                ->whereHas('student', fn ($st) => $st->whereIn('CampusID', $ids));
+                        });
+                });
+            }
         });
 
         return $query;
@@ -1169,6 +1314,10 @@ class FinanceController extends Controller
 
                 return $record;
             })
+            ->toBase()
+            ->groupBy('id')
+            ->filter(fn ($lesson) => $lesson->pluck('TeacherID')->unique()->count() === 1)
+            ->map(fn ($lesson) => $lesson->last())
             ->filter(fn ($record) => isset($partTimeTeacherIds[(int) $record->TeacherID]))
             ->values();
     }
@@ -1188,10 +1337,6 @@ class FinanceController extends Controller
     /** @return array<int, array<string, mixed>> */
     private function parttimePayrollAnomalies(array $campusIds, string $startDate, string $endDate): array
     {
-        $studentIds = !empty($campusIds)
-            ? Student::whereIn('CampusID', $campusIds)->pluck('id')->all()
-            : [];
-
         $partTimeIdSet = array_flip($this->partTimeTeacherUserIds());
         $query = DB::table('ClassSession as cs')
             ->join('StudentSingIn as si', 'si.ClassSessionID', '=', 'cs.id')
@@ -1208,22 +1353,18 @@ class FinanceController extends Controller
                 'st.name as student_name', 'su.Subject_Name as subject_name',
             ]);
 
-        if (!empty($campusIds) && empty($studentIds)) {
-            $query->whereRaw('1=0'); // campus scope with no students must fail closed
-        } elseif (!empty($studentIds)) {
-            $query->whereIn('sc.StudentID', $studentIds);
+        if (!empty($campusIds)) {
+            $this->scopeJoinedCoursesToTeachingCampuses($query, $campusIds);
+            $this->excludeLockedInOtherCampuses($query, 'cs.id', $campusIds);
         }
 
         $rows = $query->get();
         $anomalies = [];
         $seen = [];
+        $teachersByLesson = [];
         $rowOf = [];
 
         foreach ($rows as $row) {
-            if (($row->ClassType ?? null) === 'trial') {
-                continue;
-            }
-
             $effectiveTeacherId = $this->resolveParttimePayrollTeacherId((object) [
                 'StudentClassID' => (int) ($row->StudentClassID ?? 0),
                 'SessionDate' => $row->SessionDate,
@@ -1231,11 +1372,12 @@ class FinanceController extends Controller
                 'TeacherID' => $row->TeacherID,
                 'studentClass' => (object) ['TeacherID' => $row->ContractTeacherID ?? 0],
             ]);
+            $key = (int) $row->class_session_id;
+            $teachersByLesson[$key][$effectiveTeacherId] = true;
             if ($effectiveTeacherId <= 0 || !isset($partTimeIdSet[$effectiveTeacherId])) {
                 continue;
             }
 
-            $key = (int) $row->class_session_id;
             $seen[$key][] = (int) $row->student_sign_in_id;
             $rowOf[$key] = $row;
             $add = function (string $code, string $message) use (&$anomalies, $row, $key): void {
@@ -1264,10 +1406,13 @@ class FinanceController extends Controller
         }
 
         foreach ($seen as $sessionId => $signInIds) {
-            if (count($signInIds) > 1) {
+            $conflictingTeachers = count($teachersByLesson[$sessionId]) > 1;
+            if ($conflictingTeachers || count($signInIds) > 1) {
                 $anomalies[] = [
                     'code' => 'duplicate_attendance',
-                    'message' => '同一堂存在多筆有效點名',
+                    'message' => $conflictingTeachers
+                        ? '授課老師待確認：同一堂的有效點名對應不同老師，請核對並更正點名後再計薪。'
+                        : '同一堂存在多筆有效點名',
                     'class_session_id' => (int) $sessionId,
                     'student_sign_in_id' => null,
                     'session_date' => $rowOf[$sessionId]->SessionDate ? substr((string) $rowOf[$sessionId]->SessionDate, 0, 10) : null,
@@ -1299,10 +1444,7 @@ class FinanceController extends Controller
 
     private function parttimeUnmarkedLessons(array $campusIds, string $startDate, string $endDate): array
     {
-                $partTimeIdSet = array_flip($this->partTimeTeacherUserIds());
-        $studentIds = !empty($campusIds)
-            ? Student::whereIn('CampusID', $campusIds)->pluck('id')->all()
-            : [];
+        $partTimeIdSet = array_flip($this->partTimeTeacherUserIds());
         $lessons = [];
         $unmarked = DB::table('ClassSession as cs')
             ->join('StudentClass as sc', 'sc.ID', '=', 'cs.StudentClassID')
@@ -1312,15 +1454,12 @@ class FinanceController extends Controller
             ->whereIn(DB::raw('LOWER(TRIM(cs.Status))'), ['scheduled', 'completed', 'attended'])
             ->whereBetween('cs.SessionDate', [$startDate, $endDate])
             ->where('cs.SessionDate', '<=', date('Y-m-d'))
-            ->where(fn ($q) => $q->where('sc.ClassType', '!=', 'trial')->orWhereNull('sc.ClassType'))
             ->whereNotExists(fn ($q) => $q->select(DB::raw(1))->from('StudentSingIn as si')
                 ->whereColumn('si.ClassSessionID', 'cs.id')->whereNull('si.VoidedAt'))
             ->select(['cs.id', 'cs.StudentClassID', 'cs.SessionDate', 'cs.StartTime', 'cs.EndTime', 'sc.TeacherID as ContractTeacherID',
                 'st.name as student_name', 'su.Subject_Name as subject_name']);
-        if (!empty($campusIds) && empty($studentIds)) {
-            $unmarked->whereRaw('1=0'); // campus scope with no students must fail closed
-        } elseif (!empty($studentIds)) {
-            $unmarked->whereIn('sc.StudentID', $studentIds);
+        if (!empty($campusIds)) {
+            $this->scopeJoinedCoursesToTeachingCampuses($unmarked, $campusIds);
         }
 
         // ponytail: per-row payee lookup, same cost model as the sign-in loop above; batch if month volume grows.
@@ -1542,7 +1681,7 @@ class FinanceController extends Controller
         $sc        = $r->studentClass;
         $classType = $sc->ClassType ?? 'one_on_one';
         $gradeId   = (int) ($sc->GradeID ?? 0);
-        $hours     = round($this->calcHours($r->StartTime, $r->EndTime, $sc, $r->SessionDate ? substr((string) $r->SessionDate, 0, 10) : null), 2);
+        $hours     = round($this->calcHours($r->StartTime, $r->EndTime, $sc, $r->SessionDate ? substr((string) $r->SessionDate, 0, 10) : null, $r), 2);
 
         $levelMap = config('payroll.grade_level_map', []);
         $level    = $levelMap[$gradeId] ?? 'unknown';
@@ -1697,7 +1836,7 @@ class FinanceController extends Controller
 
                 $sessionDate = $r->SessionDate ? substr((string) $r->SessionDate, 0, 10) : null;
                 $sc = $r->studentClass;
-                $contracted = $this->contractedDurationMinutes($sc, $sessionDate);
+                $contracted = $this->contractedDurationMinutes($sc, $sessionDate, $r);
                 if ($contracted !== null) {
                     $endMin = $startMin + $contracted;
                 } else {

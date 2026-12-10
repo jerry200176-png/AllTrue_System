@@ -209,6 +209,11 @@ class PaymentReportController extends Controller
             return $blockedTutoringPayment;
         }
 
+        // Founder 2026-12-06: a parent cannot report payment on an estimate bill (it is shown, not owed).
+        if ($this->courseMoneyBlockReason((int) $sc->getKey(), 0) === 'estimate') {
+            return $this->duplicateCoursePaymentResponse('estimate', $sc);
+        }
+
         // 確認不收（waived）為終態：鎖課程後再建立回報，避免與 waive 競爭。
         $refusal = null;
         $report = DB::transaction(function () use ($sc, $data, $tokenHash, $payload, &$refusal) {
@@ -418,6 +423,10 @@ class PaymentReportController extends Controller
             if ($sc && !$legacyFlagBackfill && ($blockReason = $this->courseMoneyBlockReason((int) $sc->getKey(), (int) ($sc->getAttribute('Paid') ?? 0)))) {
                 return $this->duplicateCoursePaymentResponse($blockReason, $sc);
             }
+            // Founder 2026-12-06: the legacy 補登 path skips the check above, but an estimate bill never takes money either.
+            if ($sc && $legacyFlagBackfill && $this->courseMoneyBlockReason((int) $sc->getKey(), 0) === 'estimate') {
+                return $this->duplicateCoursePaymentResponse('estimate', $sc);
+            }
             if ($sc && !$legacyFlagBackfill && ($over = $this->amountExceedsOutstandingResponse((int) $sc->getKey(), (float) $report->reported_amount))) {
                 return $over;
             }
@@ -435,10 +444,15 @@ class PaymentReportController extends Controller
                         'code' => 'void_invoice_cannot_confirm',
                     ], 422);
                 }
+                if ($invoice && $invoice->isEstimate()) {
+                    return response()->json(['message' => Invoice::ESTIMATE_REFUSAL, 'code' => 'estimate_bill_not_collectible'], 422);
+                }
             }
 
             if (! $invoice) {
-                $invoice = $this->pickOpenInvoice((int) $report->StudentClassID, $sc);
+                // in-app #666: a report stamped with its month follows the new-entry rule; the month check below still refuses
+                // any other month, so a waiting report never moves. An unstamped report keeps the older rule.
+                $invoice = $this->recordGate->pickOpenInvoice((int) $report->StudentClassID, $sc, true, $report->billing_period !== null);
             }
             // #4597 Codex P1: a count package owes one obligation; a payment through another member pays its open bill.
             if (! $invoice && $sc && $this->isSharedPackageObligation($package, $sc)) {
@@ -597,13 +611,14 @@ class PaymentReportController extends Controller
                 'payment_id' => $payment->id,
                 'invoice_id' => $invoice->id,
             ]);
-        });
+        }, DeadlockRetry::ATTEMPTS); // #3986: a shared-package lock cycle with the other writer re-runs instead of a 500
     }
 
     /**
      * POST /api/v1/payment-reports/director-record
-     * Admin/director records a claimed payment (LINE / verbal). Does not mark Paid
-     * or issue a receipt — accounting confirm does that (#1827 Phase 1).
+     * Admin/director records a claimed payment (LINE / verbal). Without `post` it does not mark Paid
+     * or issue a receipt — accounting confirm does that (#1827 Phase 1). With `post` (#6124 item 2) the
+     * record and that confirm are one transaction.
      */
     public function directorRecord(Request $request)
     {
@@ -621,8 +636,16 @@ class PaymentReportController extends Controller
             'replaces_invoice_id' => 'nullable|integer|min:1',
             'correction_reason' => 'required_with:replaces_invoice_id|string|min:3|max:80',
             'idempotency_key'   => 'required_with:replaces_invoice_id|uuid',
+            // in-app #666: the month the form quoted (monthly). When sent, another month is refused, even at the same price.
+            'billing_period'    => 'nullable|date_format:Y-m',
+            // #6124 item 2: the director's own record posts in this request (record + 確認入帳, one transaction).
+            'post'              => 'sometimes|boolean',
         ]);
         $freeGift = (bool) ($data['free_gift'] ?? false);
+        $post = (bool) ($data['post'] ?? false);
+        if ($post) {
+            $request->validate(['idempotency_key' => 'required|uuid']);
+        }
 
         $sc = StudentClass::with('student')->findOrFail($data['student_class_id']);
         if (!$sc->student) {
@@ -685,8 +708,24 @@ class PaymentReportController extends Controller
             return $this->recordFreeGiftBill((int) $data['student_class_id'], $data, $userId);
         }
 
-        return DB::transaction(function () use ($data, $sc, $userId) {
+        // The scope 確認入帳 locks, read before the transaction and taken first, in its order (course ids ascending).
+        $postLocks = $post ? $this->paymentCourseLockIds((int) $sc->getKey(), (int) $sc->getAttribute('StudentID')) : null;
+        $postHash = $post ? hash('sha256', 'director-post|' . $sc->getKey() . '|' . $data['idempotency_key']) : null;
+
+        return DB::transaction(function () use ($request, $data, $sc, $userId, $postLocks, $postHash) {
             $invoice = null;
+            if ($postLocks !== null) {
+                StudentClass::query()->whereIn('ID', $postLocks)->orderBy('ID')->lockForUpdate()->get(['ID']);
+                // A resend of the same key (the first answer was lost) gets the first result; nothing is recorded twice.
+                $replay = PaymentReport::query()->where('StudentClassID', $sc->getKey())->where('report_token_hash', $postHash)->first();
+                if ($replay) {
+                    return $replay->status === 'confirmed' && (int) $replay->reported_amount === (int) $data['amount']
+                        && $replay->payment_method === $data['payment_method'] && $replay->payment_date?->toDateString() === Carbon::parse($data['payment_date'])->toDateString()
+                        ? response()->json(['message' => '這筆收款已經入帳', 'report_id' => $replay->id, 'payment_id' => $replay->payment_id,
+                            'invoice_id' => $replay->InvoiceID, 'status' => $replay->status, 'replayed' => true])
+                        : response()->json(['message' => '這筆收款剛才已經送出過，和現在填的不同或已被更正。請重新載入後核對。沒有再登記任何款項。', 'code' => 'post_key_reused'], 409);
+                }
+            }
             $lockedCourse = StudentClass::query()->whereKey($sc->getKey())->lockForUpdate()->first();
             if (!$lockedCourse) {
                 return response()->json(['message' => '找不到此課程'], 404); // deleted concurrently
@@ -724,11 +763,14 @@ class PaymentReportController extends Controller
                         'code' => 'void_invoice_cannot_record',
                     ], 422);
                 }
+                if ($invoice->isEstimate()) {
+                    return response()->json(['message' => Invoice::ESTIMATE_REFUSAL, 'code' => 'estimate_bill_not_collectible'], 422);
+                }
             }
 
             // 沒指定帳單：用名單上顯示的那張（月結＝最早未繳清的一期；Founder 2026-10-13，取代 FR-006 當月優先）
             if (! $invoice) {
-                $invoice = $this->recordGate->pickOpenInvoice((int) $sc->ID, $lockedCourse, true);
+                $invoice = $this->recordGate->pickOpenInvoice((int) $sc->ID, $lockedCourse, true, true);
             }
 
             if ($invoice && ($covered = $this->recordGate->coveredRefusal($invoice, $lockedCourse, true))) {
@@ -751,6 +793,16 @@ class PaymentReportController extends Controller
                 $projection = $invoice ? $this->invoiceProjection($invoice, $lockedCourse) : null;
                 $expectedAmount = $projection && !$projection['repriceable'] ? (int) $projection['outstanding_amount']
                     : max(0, (int) $billing['charge'] - (int) ($projection['net_applied'] ?? 0));
+                if (!empty($data['billing_period']) && $data['billing_period'] !== $billingPeriod) {
+                    return response()->json([
+                        'message' => sprintf('畫面上是 %s，現在要先收 %s（出席或帳單有變動）。沒有登記任何款項，請核對期別和應收金額後再登記。',
+                            Carbon::createFromFormat('!Y-m', $data['billing_period'])->format('Y 年 n 月'),
+                            Carbon::createFromFormat('!Y-m', $billingPeriod)->format('Y 年 n 月')),
+                        'code' => 'monthly_period_changed',
+                        'billing_period' => $billingPeriod,
+                        'expected_amount' => $expectedAmount,
+                    ], 422);
+                }
                 if ((int) $data['amount'] !== $expectedAmount) {
                     $month = Carbon::createFromFormat('!Y-m', $billingPeriod)->format('Y 年 n 月');
                     return response()->json([
@@ -784,7 +836,15 @@ class PaymentReportController extends Controller
             }
 
             // #4574: keep the month checked above (monthly, no bill yet) so confirm can refuse if it moves.
-            $report = $this->createPendingReport($lockedCourse, $data, $invoice?->id, null, $invoice ? null : ($billingPeriod ?? null));
+            $report = $this->createPendingReport($lockedCourse, $data, $invoice?->id, $postHash, $invoice ? null : ($billingPeriod ?? null));
+            if ($postLocks !== null) {
+                $confirmed = $this->confirmReport($request, $report->id, false, $postLocks);
+                if (!$confirmed instanceof JsonResponse || $confirmed->getStatusCode() !== 200) {
+                    throw new HttpResponseException($confirmed); // roll the pending report back with the refusal: nothing is recorded
+                }
+
+                return response()->json(['status' => 'confirmed'] + $confirmed->getData(true));
+            }
 
             Log::info('PaymentReport director-record pending', [
                 'report_id'  => $report->id,
@@ -799,7 +859,7 @@ class PaymentReportController extends Controller
                 'invoice_id' => $invoice?->id,
                 'status'     => 'pending',
             ]);
-        });
+        }, DeadlockRetry::ATTEMPTS); // #3986: a shared-package lock cycle with the other writer re-runs instead of a 500
     }
 
     /**
@@ -1263,7 +1323,10 @@ class PaymentReportController extends Controller
             'entries.*.amount'           => 'required|integer|min:0|max:999999',
             'entries.*.account_last5'    => 'nullable|string|max:5|regex:/^[0-9]*$/',
             'entries.*.invoice_id'       => 'nullable|integer',
+            'post'            => 'sometimes|boolean', // #6124 item 2: each entry posts in its own transaction
+            'idempotency_key' => 'required_if:post,true|uuid',
         ]);
+        $post = (bool) ($data['post'] ?? false);
 
         $results = [];
         $accepted = 0;
@@ -1283,14 +1346,21 @@ class PaymentReportController extends Controller
             if (!empty($data['note'])) {
                 $payload['note'] = $data['note'];
             }
+            if ($post) {
+                $payload += ['post' => true, 'idempotency_key' => $data['idempotency_key']]; // the per-course hash keeps entries apart
+            }
 
             $inner = Request::create('/api/v1/payment-reports/director-record', 'POST', $payload);
             $inner->headers->set('Accept', 'application/json');
-            foreach (['auth_user_id', 'auth_role', 'auth_campus_ids'] as $key) {
+            foreach (['auth_user', 'auth_user_id', 'auth_role', 'auth_campus_ids'] as $key) { // auth_user: bearer auth sets only this, and it names who confirmed
                 $inner->attributes->set($key, $request->attributes->get($key));
             }
 
-            $resp = $this->directorRecord($inner);
+            try {
+                $resp = $this->directorRecord($inner);
+            } catch (HttpResponseException $e) {
+                $resp = $e->getResponse(); // a posting that was refused and rolled back: this entry recorded nothing
+            }
             $body = json_decode($resp->getContent(), true) ?: [];
             $http = $resp->getStatusCode();
             if ($http < 300) {
@@ -1301,13 +1371,14 @@ class PaymentReportController extends Controller
                 'student_class_id' => (int) $entry['student_class_id'],
                 'http_status' => $http,
                 'report_id' => $body['report_id'] ?? null,
+                'status' => $body['status'] ?? null,
                 'message' => $body['message'] ?? null,
                 'code' => $body['code'] ?? null,
             ];
         }
 
         return response()->json([
-            'message' => "已送出 {$accepted} / " . count($data['entries']) . ' 筆，待確認入帳',
+            'message' => ($post ? '已收' : '已送出') . " {$accepted} / " . count($data['entries']) . ' 筆' . ($post ? '' : '，待確認入帳'),
             'accepted' => $accepted,
             'results' => $results,
         ], $accepted === count($data['entries']) ? 200 : 207);
@@ -1331,7 +1402,7 @@ class PaymentReportController extends Controller
                 'note' => $data['note'] ?? '',
             ]);
             $inner->headers->set('Accept', 'application/json');
-            foreach (['auth_user_id', 'auth_role', 'auth_campus_ids'] as $key) {
+            foreach (['auth_user', 'auth_user_id', 'auth_role', 'auth_campus_ids'] as $key) { // auth_user: bearer auth sets only this, and it names who confirmed
                 $inner->attributes->set($key, $request->attributes->get($key));
             }
             try {

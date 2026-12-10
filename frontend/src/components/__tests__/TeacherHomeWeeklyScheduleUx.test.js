@@ -18,7 +18,7 @@ describe('TeacherHome weekly schedule disclosure', () => {
 
   it('retains the last good week while refreshing and exposes course details', () => {
     expect(source).toContain('loadingWeek && !weekLoadedOnce');
-    expect(source).toContain('weekLoadedOnce.value = true');
+    expect(source).toContain('weekLoadedOnce = computed(() => selectedWeekState.value.sessions !== null)');
     expect(source).toContain('class="th-event-details"');
     expect(source).toContain('@click="openCourseDetails(ev)"');
     expect(source).toContain('classSessionId: s.id');
@@ -39,7 +39,9 @@ describe('TeacherHome weekly schedule disclosure', () => {
 
   it('refreshes every campus-scoped teacher queue when the full profile arrives', () => {
     expect(source).toContain('watch(() => props.teacherBranchIds, () => {');
-    expect(source).toContain('fetchOverdueLearning();\n  loadWeekSchedule();');
+    expect(source).toContain('const teacherScheduleScope = computed(() => JSON.stringify([props.userId, [...props.teacherBranchIds].sort()]))');
+    expect(source).toContain('if (selected !== previousSelected) loadWeekSchedule();');
+    expect(source).toContain('if (current !== previousCurrent && current !== selected) readWeekSchedule(currentWeek.value);');
   });
 
   it('prevents an older partial-campus overdue request from overwriting the full queue', () => {

@@ -1,0 +1,16 @@
+updates:
+  - id: staff-2026-12-06-monthly-renewal-estimate-bill
+    published_at: "2026-12-06"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 月結續報先開預估帳單
+    summary: 續報先開預估學費，不能收款；月底依實際上課結算成正式繳費單。
+    items:
+      - category: improved
+        text: 月結續報的新帳單先顯示「預估」，不算待收、不催繳、不能登記收款。
+      - category: improved
+        text: 月底結束後系統自動結算成正式帳單，依實際上課堂數，開單後一週內繳費。
+    source_refs:
+      - "changelog:2026-12-06:monthly-renewal-estimate-bill"

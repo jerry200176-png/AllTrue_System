@@ -27,14 +27,23 @@ final class MonthlyPeriodPaymentService
             ->whereNotIn('Status', ['cancelled', 'voided', 'leave', 'rescheduled'])
             ->orderBy('SessionDate')->get(['id', 'StudentClassID', 'SessionDate', 'StartTime', 'EndTime', 'Status', 'session_charge'])->groupBy('StudentClassID');
         $amendments = StudentClassPricingAmendment::query()->whereIn('student_class_id', $ids)->get()->groupBy('student_class_id');
+        // #5061 (Sentry PHP-LARAVEL-3R/40/4S): resolve() and summarizePeriod() below read each bill's period lessons;
+        // one read for every course instead of one per bill. Both services filter it exactly as their own query would.
+        $this->amounts->preloadSessions($ids);
+        $this->billing->preloadSessions($ids);
         $result = [];
-        foreach ($courses as $course) {
-            $hadPricing = $course->relationLoaded('pricingAmendments');
-            $originalPricing = $hadPricing ? $course->getRelation('pricingAmendments') : null;
-            $course->setRelation('pricingAmendments', $amendments->get($course->getAttribute('ID'), collect()));
-            $result[(int) $course->getAttribute('ID')] = $this->summarize($course, $invoices->get($course->getAttribute('ID'), collect()), $sessions->get($course->getAttribute('ID'), collect()));
-            if ($hadPricing) $course->setRelation('pricingAmendments', $originalPricing);
-            else $course->unsetRelation('pricingAmendments');
+        try {
+            foreach ($courses as $course) {
+                $hadPricing = $course->relationLoaded('pricingAmendments');
+                $originalPricing = $hadPricing ? $course->getRelation('pricingAmendments') : null;
+                $course->setRelation('pricingAmendments', $amendments->get($course->getAttribute('ID'), collect()));
+                $result[(int) $course->getAttribute('ID')] = $this->summarize($course, $invoices->get($course->getAttribute('ID'), collect()), $sessions->get($course->getAttribute('ID'), collect()));
+                if ($hadPricing) $course->setRelation('pricingAmendments', $originalPricing);
+                else $course->unsetRelation('pricingAmendments');
+            }
+        } finally {
+            $this->amounts->forgetPreloadedSessions();
+            $this->billing->forgetPreloadedSessions();
         }
         return $result;
     }
@@ -74,7 +83,10 @@ final class MonthlyPeriodPaymentService
             // #4803 (Founder 2026-11-03): a bill covering several courses or lines is normal once fully paid; only an owing one is reviewed.
             // Payment rows only, like BillingPayableResolver: a legacy PaidAmount alone cannot settle the course, so it keeps the review.
             $fullyPaid = $amount['total_amount'] > 0 && $invoice->payments->isNotEmpty() && $amount['net_applied'] >= $amount['total_amount'];
-            if ($invoice->items->count() !== $items->count() || $items->count() > 1) {
+            // Founder 2026-12-03 (#5866): the one bill of this course's monthly package month. Its header course (the anchor)
+            // owes the whole bill; the other lines are its package siblings, so it is not an ambiguous shared bill.
+            $ownPackageMonth = \App\Services\Billing\PackageMonthBill::isOf($invoice, (int) $course->getAttribute('PackageID') ?: -1);
+            if (!$ownPackageMonth && ($invoice->items->count() !== $items->count() || $items->count() > 1)) {
                 // A paid one is settled, but which month each line belongs to is still unclear to month reports.
                 $attributionAmbiguous = true;
                 // A paid bill still needs its own lines to run without a gap (Aug + Oct lines leave September unbilled).
@@ -113,7 +125,9 @@ final class MonthlyPeriodPaymentService
                     === $amount['stored_total_amount'];
             $existing['amount_deferred'] = ($existing['amount_deferred'] ?? false) || $deferrable;
             $existing['amount_undeferrable'] = ($existing['amount_undeferrable'] ?? false) || ($amount['amount_discrepancy'] && !$deferrable);
-            $existing['charge'] += $amount['total_amount'];
+            // Founder 2026-12-06: an estimate bill covers its month but is not money owed (charge stays 0 until it is finalized).
+            $existing['charge'] += $amount['is_estimate'] ? 0 : $amount['total_amount'];
+            $existing['estimate'] = ($existing['estimate'] ?? false) || $amount['is_estimate'];
             $existing['paid_amount'] += $paid;
             $existing['invoice_ids'][] = (int) $invoice->id;
             $periods[$period] = $existing;
@@ -142,8 +156,18 @@ final class MonthlyPeriodPaymentService
             && ($uncoveredMonths === [] || isset($uncoveredMonths[substr($start, 0, 7)]))) {
             $period = substr($start, 0, 7);
             // A monthly package member's stored Charge is 0: its month is priced from its own lessons (#3892 D4, in-app #478).
-            $charge = (int) $course->getAttribute('PackageID') > 0
+            // in-app #635: once an unbilled month is over it is worth its held lessons, the only amount 登記收款 accepts
+            // (PaymentReportController::directorRecord); the planned Charge made the list ask for a sum the form refused.
+            $priceFromLessons = (int) $course->getAttribute('PackageID') > 0 || ((string) $course->getAttribute('ScheduleMode') === 'date'
+                && !$course->isEffectivelyPaid() && $end < Carbon::now('Asia/Taipei')->toDateString());
+            $charge = $priceFromLessons
                 ? (int) $this->billing->summarizePeriod($course, $period)['charge'] : max(0, (int) $course->getAttribute('Charge'));
+            // Founder 2026-11-19: an ended month with no held lesson (NT$0) is reviewed, never read as settled (0 paid of 0).
+            if ($charge <= 0 && (int) $course->getAttribute('PackageID') <= 0 && (int) $course->getAttribute('Charge') > 0) {
+                $charge = (int) $course->getAttribute('Charge');
+                $ambiguous = true;
+                $reasons[] = 'no_held_lesson';
+            }
             $periods[$period] = ['billing_period' => $period, 'period_start' => $start, 'period_end' => $end,
                 'charge' => $charge, 'paid_amount' => $course->isEffectivelyPaid() ? $charge : 0, // a package marked paid counts (Codex P2 on #4867)
                 'invoice_ids' => [], 'source' => 'single_period_legacy'];
@@ -159,7 +183,8 @@ final class MonthlyPeriodPaymentService
         foreach ($periods as &$period) {
             $period['amount_discrepancy'] ??= false;
             $period['payment_status'] = $period['source'] === 'unattributed' ? 'unknown'
-                : ($period['paid_amount'] >= $period['charge'] ? 'paid' : ($period['paid_amount'] > 0 ? 'partial' : 'unpaid'));
+                : (($period['estimate'] ?? false) && $period['charge'] === 0 ? 'estimate'
+                : ($period['paid_amount'] >= $period['charge'] ? 'paid' : ($period['paid_amount'] > 0 ? 'partial' : 'unpaid')));
             $period['outstanding_amount'] = $period['charge'] === null ? null : max(0, $period['charge'] - $period['paid_amount']);
         }
         unset($period);

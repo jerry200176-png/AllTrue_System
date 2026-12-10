@@ -26,14 +26,16 @@ describe('TeacherHome controls accessibility', () => {
   it('gives icon-only schedule controls explicit button names', () => {
     expect(source).toContain('title="上一週" aria-label="上一週"');
     expect(source).toContain('title="下一週" aria-label="下一週"');
-    expect(source).toContain(':aria-label="activeReportMap[ev.id] ? \'查看課表回報\' : \'回報課表有誤\'"');
-    expect(source).toContain('type="button"\n                class="th-report-btn"');
+    expect(source).toContain(':aria-label="reportButtonLabel(ev.id)"');
+    expect(source).toMatch(/<Button\s+v-if="!ev\.isProjected"\s+type="button"\s+class="th-report-btn"/);
   });
 
   it('does not present an incomplete work queue as an all-clear state', () => {
     expect(source).toContain('const teacherTasksError = computed');
     expect(source).toContain('今天的工作清單尚未完整載入');
-    expect(source).toContain('為避免漏掉點名或評量，暫時不把空白清單當成已完成。');
+    expect(source).toMatch(/<Alert v-else-if="teacherTasksError" tone="danger" title="今天的工作清單尚未完整載入"/);
+    expect(source).toContain('重新整理今日待辦，確認是否還有點名或評量。');
+    expect(source).toMatch(/<div v-else-if="teacherTasks\.length === 0"[^>]+>\s*<p role="status"[^>]+>今天沒有待完成工作/);
     expect(source).toContain('role="alert"');
     expect(source).toContain('重新整理今日任務');
   });

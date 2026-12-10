@@ -27,6 +27,7 @@ DELETE api/v1/students/{student}
 DELETE api/v1/students/{student}/bind-card
 DELETE api/v1/students/{student}/guardians/{studentGuardian}
 DELETE api/v1/students/{student}/line-bindings/{binding}
+DELETE api/v1/students/{student}/line-pairing-codes/{code} => POST api/v1/students/{student}/line-pairing-codes
 DELETE api/v1/study-tasks/{task}
 DELETE api/v1/subjects/{id}
 DELETE api/v1/teacher_branches
@@ -66,6 +67,9 @@ POST api/v1/admission-inquiries/{admissionInquiry}/lost
 POST api/v1/admission-inquiries/{admissionInquiry}/trial
 POST api/v1/admission-inquiries/{admissionInquiry}/trial-result
 POST api/v1/adoption/events
+POST api/v1/announcements => POST api/v1/announcements/{announcement}/deactivate
+POST api/v1/announcements/{announcement}/activate => POST api/v1/announcements/{announcement}/deactivate
+POST api/v1/announcements/{announcement}/deactivate => POST api/v1/announcements/{announcement}/activate
 POST api/v1/api-clients
 POST api/v1/api-clients/{apiClient}/revoke
 POST api/v1/attendance
@@ -86,6 +90,7 @@ POST api/v1/bugs/mark-inbox-seen
 POST api/v1/bugs/{id}/comments
 POST api/v1/bugs/{id}/reporter-verify
 POST api/v1/bugs/{id}/status
+PUT api/v1/calendar/teacher-colors/{teacherId} => PUT api/v1/calendar/teacher-colors/{teacherId}
 POST api/v1/chat/threads/dm
 POST api/v1/chat/threads/group
 POST api/v1/chat/threads/{threadId}/attachments
@@ -283,6 +288,7 @@ POST api/v1/students/import
 POST api/v1/students/{student}/bind-card
 POST api/v1/students/{student}/guardians
 POST api/v1/students/{student}/learning-plans
+POST api/v1/students/{student}/line-pairing-codes => DELETE api/v1/students/{student}/line-pairing-codes/{code}
 POST api/v1/students/{student}/study-tasks
 POST api/v1/students/{student}/study-tasks/copy-week
 POST api/v1/study-tasks/{task}/apply-to-students
@@ -306,6 +312,7 @@ POST api/v1/truefit/mastery-evidence
 POST api/v1/truefit/observations
 POST api/v1/truefit/remediations
 PUT api/v1/admin/campuses/{id}
+PUT api/v1/announcements/{announcement} => PUT api/v1/announcements/{announcement} with the earlier text
 PUT api/v1/course-packages/{id}
 PUT api/v1/curriculum-templates/{template}/units
 PUT api/v1/directors/{id}/campuses
@@ -338,6 +345,8 @@ PUT api/v1/student-identities/{groupId}/access
 PUT api/v1/students/{student}
 PUT api/v1/students/{student}/guardians/{studentGuardian}
 PUT api/v1/subjects/{id}
+PUT api/v1/system/settings/campus-partners => PUT api/v1/system/settings/campus-partners
 PUT api/v1/system/settings/substitute-undo
 POST api/v1/invoices/{invoice}/correction/apply => none: no direct undo; the old bill stays voided and linked. A wrong correction is fixed on the replacement bill (correct or void it), RFC_MONTHLY_BILL_LIFECYCLE 3.6
 POST api/v1/invoices/{invoice}/correction/preview => none: computes a plan and a state hash, writes nothing
+POST api/v1/course-packages/{id}/month-bill => POST api/v1/invoices/{invoice}/void (the unpaid package month bill is voided like any bill; a second call before that returns the same bill)

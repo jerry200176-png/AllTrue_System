@@ -1,9 +1,198 @@
 // @ts-check
 import { test, expect } from '@playwright/test';
+import AxeBuilder from '@axe-core/playwright';
 
 import { LEGACY_FLAG_UNVERIFIED_HELP, REPORT_STATUS_LABELS, REVIEW_REQUIRED_LABEL, REVIEW_REQUIRED_SHORT_LABEL, TUITION_STATUS_CONFIG } from '../src/lib/courseMoneyState.js';
 import { dismissOverlays } from './fixtures/dismissOverlays.js';
 import { expectCoursePaymentEntryOpensLedgerInPlace, recordCourseLists } from './fixtures/coursePaymentEntry.js';
+
+for (const [width, height] of [[390, 844], [402, 874]]) {
+  for (const size of ['standard', 'medium', 'large']) {
+    test(`in-app642: edit a renewal time in portrait @${width} ${size}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await page.addInitScript(size => {
+        localStorage.setItem('alltrue_text_size', size);
+        Object.defineProperty(navigator, 'standalone', { value: true });
+      }, size);
+      const { target } = await installCourseLinkMocks(page);
+      Object.assign(target, { Rate: 1000, rate_unit: 'session', SessionCount: 8, UsedSessions: 7, RemainingSessions: 1,
+        sessions_purchased: 8, sessions_used: 7, day_time_slots: [{ day: 2, start_time: '17:00', duration_hours: 0.8, duration_minutes: 45 }] });
+      const writes = [];
+      let releaseConflict;
+      const firstResponse = new Promise(resolve => { releaseConflict = resolve; });
+      await page.route('**/student-classes/7101/purchase-batch', async route => {
+        writes.push(route.request().postDataJSON());
+        if (writes.length === 1) {
+          await firstResponse;
+          return route.fulfill({ status: 409, json: { message: '老師在這個時段已有其他課程' } });
+        }
+        return route.fulfill({ json: { new_course: { created_sessions: 8 } } });
+      });
+      await page.goto('/app-pilot-mount.html?app_page=course-mgmt&branch_id=1');
+      await expect(page.locator('html')).toHaveAttribute('data-text-size', size);
+      const group = page.locator('.student-group-card').filter({ hasText: target.student_name });
+      const toggle = group.locator('.student-group-toggle');
+      if (await toggle.getAttribute('aria-expanded') === 'false') await toggle.click();
+      const primary = group.getByTestId('course-row-primary');
+      await expect(primary).toBeVisible();
+      if ((await primary.textContent()).trim() === '續課') await primary.click();
+      else {
+        await group.getByRole('button', { name: /更多課程操作/ }).click();
+        await page.getByRole('menuitem', { name: /^續課/ }).click();
+      }
+      const dialog = page.getByRole('dialog', { name: '續課' });
+      await expect(dialog.getByLabel('續課堂數')).toHaveValue('8');
+      await expect(dialog.getByLabel('新批次開始日期')).toBeVisible();
+      const time = dialog.getByLabel('開始時間', { exact: true });
+      const bodyPixels = { standard: 17, medium: 18, large: 19 }[size];
+      for (const control of [time, dialog.getByRole('combobox'), dialog.getByLabel('課長（分鐘）'), dialog.locator('legend')]) {
+        await expect(control).toHaveCSS('font-size', bodyPixels + 'px');
+      }
+      await expect(dialog.locator('label[for="purchase-sheet-start"]')).toHaveCSS('font-size', (bodyPixels - 2) + 'px');
+      await expect(time).toHaveValue('17:00');
+      await time.fill('15:30');
+      await expect(dialog.getByLabel('課長（分鐘）')).toHaveValue('45');
+      await expect(dialog.getByRole('button', { name: '還原原課程時段' })).toBeVisible();
+      expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+      await dialog.getByRole('button', { name: '新增時段' }).click();
+      const remove = dialog.getByRole('button', { name: '移除第 2 個時段' });
+      await expect(remove).toBeVisible();
+      const undersized = await dialog.locator('button:visible, input:visible, select:visible').evaluateAll(controls =>
+        controls.filter(control => {
+          const { width, height } = control.getBoundingClientRect();
+          return width < 44 || height < 44;
+        }).map(control => control.getAttribute('aria-label') || control.textContent.trim() || control.type));
+      expect(undersized).toEqual([]);
+      const confirm = dialog.getByRole('button', { name: '確認續課' });
+      const error = dialog.getByRole('alert');
+      await confirm.click();
+      await expect(error).toContainText('請選擇每個時段');
+      await expect(error).toBeFocused();
+      expect(writes).toHaveLength(0);
+      await remove.click();
+      await expect(error).toHaveCount(0);
+      await dialog.getByRole('button', { name: '還原原課程時段' }).click();
+      await expect(time).toHaveValue('17:00');
+      await time.fill('15:30');
+      if (width === 390 && size === 'large') {
+        const accessibility = await new AxeBuilder({ page }).include('.purchase-sessions-panel').analyze();
+        expect(accessibility.violations).toEqual([]);
+      }
+      await confirm.click();
+      await expect.poll(() => writes.length).toBe(1);
+      for (const label of ['續課堂數', '新批次開始日期', '新批次單堂費用', '開始時間', '課長（分鐘）']) {
+        await expect(dialog.getByLabel(label, { exact: true })).toBeDisabled();
+      }
+      releaseConflict();
+      await expect(error.getByText('老師在這個時段已有其他課程', { exact: true })).toHaveCSS('font-size', bodyPixels + 'px');
+      await expect(error).toBeFocused();
+      await expect(error).toBeInViewport();
+      await expect(time).toHaveValue('15:30');
+      await time.fill('16:15');
+      await expect(error).toHaveCount(0);
+      await confirm.click();
+      await expect(dialog).toHaveCount(0);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+      expect(writes).toHaveLength(2);
+      expect(writes[1].day_time_slots).toEqual([{ day: 2, start_time: '16:15', duration_minutes: 45 }]);
+      expect(writes[0].day_time_slots).toEqual([{ day: 2, start_time: '15:30', duration_minutes: 45 }]);
+    });
+  }
+}
+
+test('617 paginates by student and keeps the student’s matching courses together', async ({ page }) => {
+  const { writes } = await installCourseLinkMocks(page);
+  const firstPage = Array.from({ length: 50 }, (_, i) => course(8000 + i, 9000 + i, `測試學生${i}`, 'unpaid'));
+  firstPage.push({ ...firstPage[0], id: 7000, subject: '英文' });
+  const amended = { ...firstPage[0], status: 'inactive', is_active_course: false,
+    closed_reason: 'contract_amended', UsedSessions: 8, RemainingSessions: 0 };
+  firstPage.push({ ...amended, id: 7001, subject: '國文', payment_status: 'paid', history_reason: 'contract_amended' });
+  firstPage.push({ ...amended, id: 7002, subject: '自然' });
+  const revertPreviews = [];
+  await page.route('**/api/v1/student-classes/7001/contract-amendment/revert/preview', route => {
+    revertPreviews.push(route.request().method());
+    return route.fulfill({ json: { current_session_count: 8, restored_session_count: 10,
+      current_remaining_sessions: 0, restored_remaining_sessions: 2, restorable_sessions_count: 2,
+      restorable_schedules_count: 0, unscheduled_remaining_sessions: 0, financial_mutation: 'none' } });
+  });
+  const seen = [];
+  await page.route('**/api/v1/student-classes?**', route => {
+    const params = new URL(route.request().url()).searchParams;
+    const number = Number(params.get('page'));
+    seen.push([number, params.get('page_by')]);
+    return route.fulfill({ json: { data: number === 1 ? firstPage : [course(6000, 9100, '末頁學生', 'unpaid')],
+      page_by: 'student', total: 51, current_page: number, last_page: 2, per_page: 50 } });
+  });
+  await page.goto('/app-pilot-mount.html?app_page=course-mgmt&branch_id=1');
+  const group = page.locator('.student-group-card').filter({ has: page.getByText('測試學生0', { exact: true }) });
+  await expect(group).toContainText('2 筆進行中');
+  await expect(group.locator('[data-contract-id="7002"]')).toBeVisible();
+  await group.getByRole('button', { name: /歷史課程 1 筆/ }).click();
+  const historyCourse = group.locator('.history-course-card[data-contract-id="7001"]');
+  await historyCourse.getByRole('button', { name: /更多/ }).click();
+  await historyCourse.getByRole('menuitem', { name: '撤銷調整' }).click();
+  const revert = page.getByRole('dialog', { name: '撤銷調整' });
+  await expect(revert.getByRole('status')).toContainText('剩餘堂數 0 → 2');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+  const confirmRevert = revert.getByRole('button', { name: '確認撤銷調整' });
+  await expect(confirmRevert).toBeDisabled();
+  await revert.getByLabel('撤銷原因（必填）').fill('測試取消');
+  await expect(confirmRevert).toBeEnabled();
+  await revert.getByRole('button', { name: '取消', exact: true }).click();
+  await expect(revert).toBeHidden();
+  expect(revertPreviews).toEqual(['POST']);
+  await historyCourse.getByRole('button', { name: /更多/ }).click();
+  await historyCourse.getByRole('menuitem', { name: '恢復課程' }).click();
+  const restore = page.getByRole('dialog', { name: '恢復課程？' });
+  await expect(restore).toBeVisible();
+  await expect(restore.getByRole('button', { name: '恢復課程', exact: true })).toBeEnabled();
+  await restore.getByRole('button', { name: '取消', exact: true }).click();
+  await expect(restore).toBeHidden();
+  await expect(historyCourse).toBeVisible();
+  expect(writes).toEqual([]);
+  await expect(page.locator('.pagination-info')).toContainText('第 1–50 位學生，共 51 位學生');
+  await page.getByRole('button', { name: /下一頁/ }).click();
+  await expect(page.locator('.student-group-card')).toHaveCount(1);
+  await expect(page.locator('.student-group-card')).toContainText('末頁學生');
+  await expect(page.locator('.pagination-info')).toContainText('第 51–51 位學生，共 51 位學生');
+  expect(seen).toContainEqual([1, 'student']);
+  expect(seen).toContainEqual([2, 'student']);
+});
+
+for (const [width, height] of [[390, 844], [402, 874]]) {
+  test(`course edit hands focus to billing correction in portrait @${width}`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    const { target, writes } = await installCourseLinkMocks(page);
+    Object.assign(target, { data_source: 'laravel', payment_status: 'unpaid', paid_amount: 0, has_valid_payment: false });
+    await page.route('**/api/v1/student-classes/7101/editability', (route) => route.fulfill({ json: {
+      reasons: [{ code: 'unpaid', message: '堂數需要透過帳務更正', next_step: 'billing_correction' }],
+      locked_fields: ['sessions_purchased'],
+    } }));
+    await page.goto('/app-pilot-mount.html?app_page=course-mgmt&branch_id=1');
+    const group = page.locator('.student-group-card').filter({ hasText: target.student_name });
+    const toggle = group.locator('.student-group-toggle');
+    if (await toggle.getAttribute('aria-expanded') === 'false') await toggle.click();
+    const trigger = group.locator('.action-menu-trigger');
+    await trigger.click();
+    await page.getByRole('menuitem', { name: '編輯', exact: true }).click();
+    await trigger.evaluate((element) => {
+      const focus = element.focus.bind(element);
+      element.focus = (...args) => {
+        element.setAttribute('data-focus-requested', 'true');
+        focus(...args);
+      };
+    });
+
+    const editor = page.getByTestId('course-edit-dialog');
+    await editor.getByRole('button', { name: '更正未付款堂數' }).click();
+    const correction = page.getByTestId('billing-correction-dialog');
+    await expect(correction).toBeVisible();
+    await expect(editor).toHaveCount(0);
+    await expect.poll(() => correction.evaluate((element) => element.contains(document.activeElement))).toBe(true);
+    await expect(trigger).not.toHaveAttribute('data-focus-requested', 'true');
+    expect(writes).toEqual([]);
+  });
+}
 
 for (const width of [375, 1280]) {
   test(`in-app577: different receipt amount needs acknowledgement and edits reset it @${width}`, async ({ page }, info) => {
@@ -30,10 +219,7 @@ for (const width of [375, 1280]) {
       return route.fulfill({ json: { report_id: 7, status: 'pending' } });
     });
     await page.goto('/tuition-collection-pilot-mount.html');
-    if (width < 768) {
-      await page.getByTestId('bill-row-c1').click();
-      await page.getByTestId('qv-record').click();
-    } else await page.getByTestId('bill-action-c1').click();
+    await page.getByTestId('bill-action-c1').click();
     const sheet = page.getByRole('dialog', { name: '登記收款', exact: true });
     const entered = sheet.locator('input[type="number"]');
     await entered.fill('2000');
@@ -112,7 +298,7 @@ for (const width of [375, 1280]) {
     const manager = page.getByTestId('course-manager');
     await expect(manager.getByRole('heading', { level: 2 })).toContainText(target.student_name);
     await manager.getByTestId('course-manager-schedule-cta').click();
-    const booking = page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: '新增月結堂次', exact: true }) });
+    const booking = page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: '排課', exact: true }) });
     await expect(booking).toBeVisible();
     await expect(booking.locator('input[type="date"]')).toHaveAttribute('min', '2026-11-18');
     await booking.locator('input[type="date"]').fill('2026-11-12');
@@ -361,6 +547,7 @@ function course(id, studentId, studentName, paymentStatus, legacyFlagOnly = fals
     paid_amount: paymentStatus === 'paid' && !legacyFlagOnly ? 4000 : 0, has_valid_payment: paymentStatus === 'paid' && !legacyFlagOnly,
     latest_payment_report_id: paymentStatus === 'pending_report' ? 7401 : null,
     days_of_week: [2], start_time: '17:00', end_time: '18:00', status: 'active', branch_id: 1,
+    history_reason: null, is_active_course: true,
   };
 }
 
@@ -580,3 +767,123 @@ for (const width of [375, 1280]) {
   });
 }
 }
+
+for (const [width, height] of [[390, 844], [402, 874], [1280, 900]]) {
+  test(`in-app 645 shows a shared monthly bill once without hiding another pending course @${width}`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
+    const { writes } = await installCourseLinkMocks(page);
+    const monthly = (id, subject, charge) => ({
+      ...course(id, 7201, '合成帳務學生', 'unpaid'),
+      subject, subject_name: subject, Charge: charge, payment_type: 'monthly', ScheduleMode: 'date',
+      StartDate: '2026-11-01', EndDate: '2026-11-30',
+      monthly_payment: { billing_period: '2026-11', payment_status: 'unpaid' },
+    });
+    const data = [monthly(7101, '數學', 4800), monthly(7102, '英文', 0), monthly(7103, '國文', 0),
+      monthly(7104, '自然', 0), monthly(7105, '美術', 0)];
+    const invoice = { id: 8001, student_class_id: 7101, billing_period: '2026-11', status: 'unpaid',
+      total_amount: 4800, outstanding_amount: 4800, covered_student_class_ids: [7101, 7102] };
+    const previousInvoice = { id: 8002, student_class_id: 7102, billing_period: '2026-10', status: 'paid',
+      total_amount: 1800, paid_amount: 1800, outstanding_amount: '0.00' };
+    const estimate = { id: 8003, student_class_id: 7104, billing_period: '2026-11', status: 'estimate',
+      total_amount: 3200, outstanding_amount: 0, covered_student_class_ids: [7104, 7105] };
+    await page.route('**/api/v1/**', route => {
+      const { pathname } = new URL(route.request().url());
+      if (route.request().method() !== 'GET') return route.fallback();
+      if (pathname === '/api/v1/student-classes') return route.fulfill({ json: { data, total: data.length, current_page: 1, last_page: 1 } });
+      if (pathname === '/api/v1/accounting/ledger') return route.fulfill({ json: { invoices: [invoice, estimate] } });
+      if (pathname.endsWith('/invoices')) {
+        if (pathname.includes('/7101/')) return route.fulfill({ json: { invoices: [invoice] } });
+        if (pathname.includes('/7102/')) return route.fulfill({ json: { invoices: [previousInvoice] } });
+        if (pathname.includes('/7104/')) return route.fulfill({ json: { invoices: [estimate] } });
+        return route.fulfill({ json: { invoices: [] } });
+      }
+      return route.fallback();
+    });
+    await page.goto('/app-pilot-mount.html?app_page=course-mgmt&branch_id=1');
+    await page.getByRole('tab', { name: '帳務資料', exact: true }).first().click();
+    const rows = page.locator('.student-billing-table tbody tr');
+    await expect(rows).toHaveCount(5);
+    const rowFor = (code) => rows.filter({ has: page.getByText(`課程 ${code}`, { exact: true }) });
+    const anchor = rowFor('007101');
+    const covered = rowFor('007102');
+    const separate = rowFor('007103');
+    const estimateAnchor = rowFor('007104');
+    const estimateCovered = rowFor('007105');
+    await expect(estimateAnchor.getByTestId('billing-amount')).toHaveText('預估學費 $3,200');
+    await expect(estimateCovered.getByTestId('billing-amount')).toHaveText('已併入共用預估學費');
+    await expect(estimateCovered.getByTestId('billing-package-follower')).toContainText('查看預估學費');
+    for (const estimateRow of [estimateAnchor, estimateCovered]) {
+      await expect(estimateRow.getByRole('button', { name: '登記收款', exact: true })).toHaveCount(0);
+      await expect(estimateRow.getByTestId('billing-payment-slip-action')).toHaveCount(0);
+      await expect(estimateRow.locator('.action-menu-trigger')).toHaveCount(0);
+    }
+    await expect(anchor.getByTestId('billing-amount')).toHaveText('應繳 $4,800');
+    await expect(covered.getByTestId('billing-amount')).toHaveText('已併入共用帳單');
+    await expect(covered.getByTestId('billing-package-follower')).toContainText('數學');
+    await expect(covered.getByRole('button', { name: '登記收款', exact: true })).toHaveCount(0);
+    await expect(covered.getByTestId('billing-payment-slip-action')).toHaveCount(0);
+    await expect(covered.locator('.action-menu-trigger')).toHaveCount(0);
+    await expect(separate.getByTestId('billing-amount').first()).toHaveText('應繳：待開單');
+    for (const payableRow of [anchor, separate]) {
+      const payment = payableRow.getByRole('button', { name: '登記收款', exact: true });
+      await expect(payment).toBeVisible();
+      const target = await payment.evaluate((element) => element.getBoundingClientRect().toJSON());
+      expect(target.left).toBeGreaterThanOrEqual(0);
+      expect(target.right).toBeLessThanOrEqual(width);
+      expect(target.width).toBeGreaterThanOrEqual(44);
+      expect(target.height).toBeGreaterThanOrEqual(44);
+    }
+    expect(await rows.evaluateAll((elements) => elements.map((element) => element.scrollWidth - element.clientWidth)))
+      .toEqual([0, 0, 0, 0, 0]);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+    expect(writes).toEqual([]);
+  });
+}
+
+test('616 ledger opens in front of the course and returns to its billing tab', async ({ page }) => {
+  const { writes } = await installCourseLinkMocks(page);
+  await page.goto('/app-pilot-mount.html?app_page=course-mgmt&branch_id=1&student_id=7201&course_id=7101');
+  const manager = page.getByTestId('course-manager');
+  const tab = manager.getByRole('tab', { name: '帳務', exact: true });
+  await tab.click();
+  const opener = manager.getByTestId('course-manager-invoice');
+  await opener.click();
+  await expect(manager).toBeHidden();
+  const close = page.getByRole('button', { name: '關閉學生帳務' });
+  await close.click();
+  await expect(tab).toHaveAttribute('aria-selected', 'true');
+  await expect(opener).toBeFocused();
+  expect(writes).toEqual([]);
+});
+
+test('615 course settings keep the original editor locked until its save returns', async ({ page }) => {
+  const { target } = await installCourseLinkMocks(page);
+  target.teacher_id = target.TeacherID;
+  let release;
+  const delayed = new Promise(resolve => { release = resolve; });
+  await page.route('**/api/v1/student-classes/7101', async route => {
+    if (route.request().method() !== 'PUT') return route.fallback();
+    await delayed;
+    await route.fulfill({ json: { id: 7101, Charge: 4200 } });
+  });
+  await page.goto('/app-pilot-mount.html?app_page=course-mgmt&branch_id=1&student_id=7201&course_id=7101');
+  const manager = page.getByTestId('course-manager');
+  await manager.getByRole('tab', { name: '設定' }).click();
+  const memo = manager.locator('textarea').first();
+  await memo.fill('尚未儲存的課程備註');
+  await expect(manager.getByText(/修改尚未儲存/)).toBeVisible();
+  const saving = page.waitForRequest(req => req.method() === 'PUT' && req.url().endsWith('/student-classes/7101'));
+  await manager.getByRole('button', { name: '儲存課程設定' }).click();
+  await saving;
+  try {
+    await expect(manager).toHaveAttribute('inert', '');
+    await page.keyboard.press('Escape');
+    await expect(manager).toBeVisible();
+    await expect(memo).toHaveValue('尚未儲存的課程備註');
+  } finally {
+    release();
+  }
+  await expect(manager).not.toHaveAttribute('inert', '');
+  await expect(manager.getByText(/修改尚未儲存/)).toHaveCount(0);
+});

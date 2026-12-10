@@ -312,6 +312,11 @@ class VerifyBugReproductionsTest extends TestCase
         $this->assertSame(1, $row['count']);
         $this->assertFalse($row['enforced']);
         $this->assertSame('OPEN', $row['state']);
+        // in-app #635: the unpaid monthly package member above (taught 10-03, no bill) is counted by its own check; a paid package is not.
+        $paidPackage = $this->package();
+        DB::table('course_packages')->where('id', $paidPackage)->update(['paid' => 1]);
+        $this->classSession($this->course($monthly + ['PackageID' => $paidPackage]), 'attended', '2026-10-03');
+        $this->assertSame(1, $this->condition('monthly_package_lessons_without_bill')['count']);
     }
 
     /** in-app #607 / #608: nightly counts of the two lesson-vs-bill shapes, so a recurrence shows up without a report. */
@@ -523,5 +528,53 @@ class VerifyBugReproductionsTest extends TestCase
 
         $this->course(['Rate' => 500, 'SessionCount' => 10, 'Charge' => 500, 'Paid' => 0]); // new drift
         $this->assertSame(1, Artisan::call('bugs:verify-reproductions'));
+    }
+
+    /** in-app #619 (#5803): only an unmarked back-fill on a course that had lessons before the batch is counted. */
+    public function test_backfilled_past_lesson_counts_only_unmarked_rows_on_a_course_with_older_lessons(): void
+    {
+        $fill = fn (int $course, string $date, string $at, ?string $edited = null) => DB::table('ClassSession')->insertGetId([
+            'StudentClassID' => $course, 'SessionDate' => $date, 'StartTime' => '10:00', 'EndTime' => '12:00', 'Status' => 'completed',
+            'Note' => '系統補建堂次（增加已購堂數）', 'created_at' => $at, 'updated_at' => $edited ?? $at,
+        ]);
+        $old = $this->course();
+        DB::table('ClassSession')->where('id', $this->classSession($old, 'attended', '2026-09-02'))
+            ->update(['created_at' => '2026-08-30 10:00:00', 'updated_at' => '2026-08-30 10:00:00']);
+        $fill($old, '2026-09-09', '2026-11-30 19:00:00');                        // counted
+        $fill($old, '2026-09-16', '2026-11-30 19:00:00', '2026-12-01 09:00:00'); // someone marked it since
+        $fresh = $this->course();
+        $fill($fresh, '2026-09-09', '2026-11-30 19:00:00');                      // back-filled when the course was created
+        $fill($fresh, '2026-09-16', '2026-11-30 19:00:00');
+
+        $row = $this->condition('backfilled_past_lesson_unmarked');
+        $this->assertSame([1, false, 'OPEN'], [$row['count'], $row['enforced'], $row['state']]);
+    }
+
+    /** #5930 (course 5197): a count bill left above the fee after the fee was lowered to what was received. */
+    public function test_count_bill_above_a_fully_received_fee_is_counted(): void
+    {
+        $bill = function (int $sc, int $total, int $paid, string $status = 'partial'): void {
+            $id = DB::table('Invoice')->insertGetId([
+                'StudentID' => (int) DB::table('StudentClass')->where('ID', $sc)->value('StudentID'), 'StudentClassID' => $sc,
+                'IssueDate' => '2026-12-01', 'TotalAmount' => $total, 'PaidAmount' => $paid, 'Status' => $status, 'ScheduleModeAtIssue' => 'count',
+            ]);
+            DB::table('Payment')->insert(['InvoiceID' => $id, 'Amount' => $paid, 'PaidAt' => '2026-12-01', 'Method' => 'cash']); // payment rows are the truth
+        };
+        $bill($this->course(['Charge' => 8000, 'Paid' => 0]), 9600, 8000);              // counted: fee received, bill still 9600
+        $bill($this->course(['Charge' => 9600, 'Paid' => 0]), 9600, 8000);              // a real balance
+        $bill($this->course(['Charge' => 8000, 'Paid' => 1]), 8000, 8000, 'paid');      // settled
+        $bill($this->course(['Charge' => 8000, 'Paid' => 0, 'ScheduleMode' => 'date']), 9600, 8000); // monthly bills follow lessons
+
+        $row = $this->condition('count_bill_above_charge_paid_in_full');
+        $this->assertSame([1, false, 'OPEN'], [$row['count'], $row['enforced'], $row['state']]);
+    }
+
+    public function test_schedule_row_without_course_counts_only_rows_of_missing_courses(): void
+    {
+        $live = $this->course();
+        $row = fn (?int $courseId) => ['student_id' => 1, 'day_of_week' => 1, 'branch_id' => 1, 'start_time' => '23:00', 'end_time' => '23:30', 'student_course_id' => $courseId];
+        DB::table('schedules')->insert([$row($live), $row($live + 1000), $row(null), $row(0)]); // null and 0 are standalone rows
+
+        $this->assertSame(1, $this->condition('schedule_row_without_course')['count']);
     }
 }

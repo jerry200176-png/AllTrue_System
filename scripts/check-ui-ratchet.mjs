@@ -2,7 +2,7 @@
 /**
  * UI ratchet (#4989): a .vue file may import design-system/At* only if it is listed in
  * scripts/ui-legacy-pages.json. Deterministic, so it runs in `npm run build`.
- * Also (#4989 overlays): counts of `class="modal`, `window.confirm`, `prompt(`, `alert(` and raw `<Teleport` in pages/ and components/
+ * Also (#4989 overlays): counts of small-print text (`text-tpl-caption`, `role="note"`), `class="modal`, `window.confirm`, `prompt(`, `alert(` and raw `<Teleport` in pages/ and components/
  * may not exceed scripts/ui-overlay-limits.json; the limits may only shrink.
  * `--vs-base <ref>` (presubmit only) also requires the list not to grow versus that ref; it fails closed
  * if the ref cannot be resolved. A ref that lacks the file (the introducing PR) skips the grow check; a file that exists but is unreadable or invalid JSON fails closed.
@@ -21,6 +21,8 @@ export const OVERLAY_PATTERNS = {
   prompt: /(?<![\w.$])(?:window\.)?prompt\(/g,
   alert: /(?<![\w.$])(?:window\.)?alert\(/g,
   teleport: /<Teleport\b/g,
+  // Founder 2026-12-09 (減法): small-print / explanatory text. Fix a confusing screen by changing the rule or removing the step, not by adding a line of text.
+  smallprint: /text-tpl-caption|role="note"/g,
 };
 const OVERLAY_DIR = /^src\/(?:pages|components)\//;
 const OVERLAY_SKIP = /(?:^|\/)(?:__tests__|ui|app-overlay)\/|\.(?:test|spec)\./;
@@ -48,12 +50,12 @@ export function checkOverlayLimits({ counts, limits, baseLimits }) {
   const errors = [];
   const valid = (v) => Number.isInteger(v) && v >= 0;
   for (const k of Object.keys(OVERLAY_PATTERNS)) {
-    if (!valid(limits?.[k]) || (baseLimits && !valid(baseLimits[k]))) {
+    if (!valid(limits?.[k]) || (baseLimits && k in baseLimits && !valid(baseLimits[k]))) { // a key the base lacks is new: no grow check yet
       errors.push(`${LIMITS}: ${k} limit must be a non-negative integer in current and base limits (got ${limits?.[k]} / ${baseLimits?.[k]})`);
       continue;
     }
     if (counts[k] > limits[k]) errors.push(`overlay ratchet: ${k} count ${counts[k]} > limit ${limits[k]}; use components/app-overlay (ConfirmDialog/useConfirm, FormDialog, DetailSheet)`);
-    if (baseLimits && limits[k] > baseLimits[k]) errors.push(`${LIMITS}: ${k} limit rose ${baseLimits[k]} -> ${limits[k]}; limits can only shrink`);
+    if (baseLimits && k in baseLimits && limits[k] > baseLimits[k]) errors.push(`${LIMITS}: ${k} limit rose ${baseLimits[k]} -> ${limits[k]}; limits can only shrink`);
   }
   return errors;
 }

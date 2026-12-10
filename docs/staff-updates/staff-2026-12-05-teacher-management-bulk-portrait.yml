@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-12-05-teacher-management-bulk-portrait
+    published_at: "2026-12-05"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 批次新增老師可在手機直向操作
+    summary: 手機直向可逐筆查看預覽與結果，關閉和送出固定在底部。
+    items:
+      - category: improved
+        text: 成功資料可下載 CSV，失敗資料可單獨保留後重試，包含有欄名的 CSV。
+    source_refs:
+      - "changelog:2026-12-05:teacher-management-bulk-portrait"

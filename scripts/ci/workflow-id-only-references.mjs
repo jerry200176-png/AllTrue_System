@@ -24,7 +24,7 @@ export const STRUCTURAL_WORDS = Object.freeze([
   // id prefixes: campus, repair round, tech-debt item
   'c', 'r', 'td',
   // operation vocabulary in use on main
-  'attended', 'backlog', 'billing', 'cancel', 'catchup', 'charge', 'closeout', 'closures', 'contract',
+  'attended', 'backfilled', 'backlog', 'billing', 'cancel', 'catchup', 'charge', 'closeout', 'closures', 'contract',
   'correction', 'dup', 'duplicate', 'extra', 'financial', 'forward', 'header', 'hidden',
   'history', 'invoice', 'item', 'ledger', 'lesson', 'lessons', 'mount', 'net', 'occurrence', 'once',
   'overdeduct', 'package', 'past', 'period', 'pin', 'pool', 'reassign', 'rekey', 'repair',

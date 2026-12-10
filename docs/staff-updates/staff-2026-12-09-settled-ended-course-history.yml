@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-09-settled-ended-course-history
+    published_at: "2026-12-09"
+    audiences:
+      - director
+    importance: digest
+    title: 已結算的提前結束課程移到歷史
+    summary: 在學生管理與課程查找，可以從歷史課程找到已確認結算的提前結束課程。
+    items:
+      - category: fixed
+        text: 還有帳務或堂數待處理的課程仍留在工作清單。進行中的數量會依實際課程狀態計算。
+    source_refs:
+      - "changelog:2026-12-09:settled-ended-course-history"

@@ -1,25 +1,24 @@
 <template>
   <div class="searchable-select" :class="{ open: isOpen, disabled: disabled }" ref="container">
-    <div class="ss-input-wrap" @click="onWrapClick">
+    <div class="ss-input-wrap">
       <input
         :id="inputId || undefined"
         ref="inputEl"
         type="text"
         class="ss-input"
+        :class="{ 'ss-input-selected': selectedLabel && !isOpen && !disabled }"
         :placeholder="selectedLabel || placeholder"
         :value="searchQuery"
         :disabled="disabled"
         @input="onInput"
         @focus="onFocus"
+        @click="onFocus"
         @keydown.down.prevent="moveHighlight(1)"
         @keydown.up.prevent="moveHighlight(-1)"
         @keydown.enter.prevent="selectHighlighted"
         @keydown.escape="close"
       />
       <span class="ss-arrow">&#9662;</span>
-    </div>
-    <div v-if="modelValue && !isOpen && !disabled" class="ss-selected-display">
-      {{ selectedLabel }}
     </div>
     <div v-if="isOpen" class="ss-dropdown">
       <div v-if="filteredOptions.length === 0" class="ss-no-results">
@@ -70,24 +69,6 @@ const filteredOptions = computed(() => {
   return props.options.filter(o => o.label.toLowerCase().includes(q));
 });
 
-function toggleOpen() {
-  if (props.disabled) return;
-  if (isOpen.value) {
-    close();
-  } else {
-    open();
-  }
-}
-
-function onWrapClick(event) {
-  // Focusing the input already opens the menu. Its subsequent click must not close it.
-  if (event.target === inputEl.value) {
-    if (!isOpen.value) toggleOpen();
-    return;
-  }
-  toggleOpen();
-}
-
 function open() {
   isOpen.value = true;
   searchQuery.value = '';
@@ -101,7 +82,7 @@ function close() {
 }
 
 function onFocus() {
-  if (!isOpen.value) open();
+  if (!props.disabled && !isOpen.value) open();
 }
 
 function onInput(e) {
@@ -194,20 +175,12 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', handleClickOutsi
   color: var(--ds-hairline);
 }
 
-.ss-selected-display {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  padding: 10px 32px 10px 12px;
-  font-size: 14px;
-  color: var(--text, var(--ds-ink));
-  line-height: 1.4;
-  pointer-events: none;
-  white-space: nowrap;
-  overflow: hidden;
+.ss-input-selected {
   text-overflow: ellipsis;
+}
+.ss-input-selected::placeholder {
+  color: var(--text, var(--ds-ink));
+  opacity: 1;
 }
 
 .ss-dropdown {

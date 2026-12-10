@@ -42,12 +42,12 @@
     />
   </div>
 
-  <div v-else-if="isStandaloneParent" class="standalone-parent-shell">
-    <ParentPortal :standalone="true" />
+  <div v-else-if="isStandaloneParent" class="standalone-parent-shell" :inert="guideTour.isOpen.value">
     <button
+      ref="parentGuideTrigger"
       class="global-guide-btn"
       type="button"
-      title="開啟本頁導覽（可拖移，放開後靠齊最近邊）"
+      title="開啟本頁導覽"
       aria-label="開啟本頁導覽"
       :class="{ 'is-dragging': guideFabDragging }"
       :style="guideFabStyle"
@@ -57,6 +57,7 @@
       @pointercancel="onGuideFabPointerUp"
       @click="onGuideFabClick"
     >?</button>
+    <ParentPortal :standalone="true" />
   </div>
 
   <div v-else-if="loading || showBootSpinner" class="loading-screen" role="status" aria-busy="true" aria-label="載入中">
@@ -289,7 +290,7 @@
         :aria-controls="tab.page === 'more' ? 'mobile-more-sheet' : undefined"
         @click="tab.page === 'more' ? toggleMoreMenu() : (setActivePage(tab.page), closeMoreMenu(false))"
       >
-        <span class="material-symbols-outlined mob-tab-icon">{{ tab.icon }}</span>
+        <component :is="mobileTabIcons[tab.icon]" :size="22" aria-hidden="true" />
         <span class="mob-tab-label">{{ tab.label }}</span>
         <span
           v-if="getMobileTabBadgeCount(tab) > 0"
@@ -375,7 +376,7 @@
           :aria-label="dashboardReturnContext.label"
           @click="returnToDashboard"
         >
-          <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
+          <ArrowLeft :size="20" class="tw:shrink-0" aria-hidden="true" />
           {{ dashboardReturnContext.label }}
         </button>
         <div class="main-topbar-spacer"></div>
@@ -391,7 +392,7 @@
             :aria-current="active === item.page ? 'page' : undefined"
             @click="setActivePage(item.page)"
           >
-            <span class="material-symbols-outlined" aria-hidden="true">{{ item.icon }}</span>
+            <component :is="topbarIcons[item.page]" :size="22" aria-hidden="true" />
             <span
               v-if="getItemBadgeCount(item) > 0"
               :class="['topbar-icon-badge', { 'topbar-icon-badge-urgent': isItemBadgeUrgent(item) }]"
@@ -419,7 +420,7 @@
               <div class="account-name">{{ userProfile?.username || session?.user?.name || 'User' }}</div>
               <div class="account-role">{{ roleLabel }}</div>
             </div>
-            <span class="material-symbols-outlined account-menu-chevron" aria-hidden="true">expand_more</span>
+            <ChevronDown :size="18" class="account-menu-chevron tw:shrink-0" aria-hidden="true" />
           </summary>
           <div class="account-menu-panel">
             <div class="account-menu-textsize" data-guide="app-text-size"><span>字級</span><TextSizeToggle /></div>
@@ -556,32 +557,38 @@
         @unread-change="onUnreadChange"
       />
       <KeepAlive><SmartCalendar v-if="!isPasswordChangeLocked && (!isDirector || directorBranchReady) && active === 'calendar'" :branch-id="currentBranch" :branch-name="currentBranchName" :user-role="role" :user-id="session.user.id" :initial-teacher-id="initialTeacherIdForNav" :initial-student-id="calendarInitialStudentId" :initial-course-id="calendarInitialCourseId" :initial-date="calendarInitialDate" :reset-week-token="calendarResetToken" :initial-intent="calendarInitialIntent" @clear-initial-teacher="initialTeacherIdForNav = null" @clear-initial-intent="calendarInitialIntent = ''" @clear-initial-context="clearCalendarNavigationContext" @navigate="onNavigateFromNotifications" /></KeepAlive>
-      <KeepAlive><StudentsList v-if="!isPasswordChangeLocked && directorBranchReady && active === 'students'" :branch-id="currentBranch" :initial-student-id="studentFocusIdForNav" :initial-course-id="studentFocusCourseIdForNav" :initial-student-intent="studentFocusIntentForNav" :user-role="role" @clear-initial-student="clearStudentNavigationContext" @navigate="onNavigateFromNotifications" /></KeepAlive>
-      <KeepAlive><TuitionCollectionPage v-if="!isPasswordChangeLocked && directorBranchReady && active === 'tuition-collect'" :branch-id="currentBranch" :initial-tab="tuitionInitialTab" :initial-student-id="tuitionInitialStudentId" :initial-course-id="tuitionInitialCourseId" @clear-initial-tab="tuitionInitialTab = ''" @clear-initial-context="clearTuitionNavigationContext" @navigate="onNavigateFromCourseManagement" @start-guide="guideTour.startTour('tuition-collect', { role })" /></KeepAlive>
-      <ParttimePayrollPage v-if="!isPasswordChangeLocked && directorBranchReady && active === 'parttime-payroll' && !pinModalActive" :branch-id="currentBranch" :user-role="role" />
+      <KeepAlive><StudentsList v-if="!isPasswordChangeLocked && directorBranchReady && active === 'students'" :branch-id="currentBranch" :initial-student-id="studentFocusIdForNav" :initial-course-id="studentFocusCourseIdForNav" :initial-student-intent="studentFocusIntentForNav" :user-role="role" :can-open-course-sessions="canOpenStudentCourseSessions" @clear-initial-student="clearStudentNavigationContext" @navigate="onNavigateFromNotifications" /></KeepAlive>
+      <KeepAlive><TuitionCollectionPage v-if="!isPasswordChangeLocked && directorBranchReady && active === 'tuition-collect'" :branch-id="currentBranch" :initial-tab="tuitionInitialTab" :initial-student-id="tuitionInitialStudentId" :initial-course-id="tuitionInitialCourseId" @clear-initial-tab="tuitionInitialTab = ''" @clear-initial-context="clearTuitionNavigationContext" @navigate="onNavigateFromCourseManagement" /></KeepAlive>
+      <ParttimePayrollPage v-if="!isPasswordChangeLocked && directorBranchReady && active === 'parttime-payroll' && !pinModalActive" :branch-id="currentBranch" :branch-name="currentBranchName" :user-role="role" />
       <TeacherEligibilityPage v-if="!isPasswordChangeLocked && directorBranchReady && active === 'teacher-eligibility' && !pinModalActive" :branch-id="currentBranch" :user-role="role" />
       <TeachersList v-if="!isPasswordChangeLocked && directorBranchReady && active === 'teachers' && !pinModalActive" :branch-id="currentBranch" @navigate-to-schedule="onNavigateToSchedule" />
-      <KeepAlive><CourseManagement v-if="!isPasswordChangeLocked && directorBranchReady && active === 'course-mgmt'" :branch-id="currentBranch" :user-role="role" :initial-teacher-id="initialTeacherIdForNav" :initial-student-id="courseMgmtFocusStudentId" :initial-course-id="courseMgmtFocusCourseId" :initial-student-name="courseMgmtFocusStudentName" :initial-course-intent="courseMgmtFocusIntent" @clear-initial-teacher="initialTeacherIdForNav = null" @clear-initial-student="clearCourseMgmtNavigationContext" @navigate="onNavigateFromCourseManagement" /></KeepAlive>
+      <KeepAlive><CourseManagement v-if="!isPasswordChangeLocked && directorBranchReady && active === 'course-mgmt'" :branch-id="currentBranch" :user-role="role" :initial-teacher-id="initialTeacherIdForNav" :initial-student-id="courseMgmtFocusStudentId" :initial-course-id="courseMgmtFocusCourseId" :initial-session-id="courseMgmtFocusSessionId" :initial-student-name="courseMgmtFocusStudentName" :initial-course-intent="courseMgmtFocusIntent" @clear-initial-teacher="initialTeacherIdForNav = null" @clear-initial-student="clearCourseMgmtNavigationContext" @navigate="onNavigateFromCourseManagement" /></KeepAlive>
       <AdmissionInquiriesPage v-if="!isPasswordChangeLocked && directorBranchReady && active === 'admission-inquiries'" :branch-id="currentBranch" :token="session?.access_token ?? ''" />
-      <ClassroomManagement v-if="!isPasswordChangeLocked && directorBranchReady && active === 'classroom'" :branch-id="currentBranch" />
-      <SubjectSettingsPage v-if="!isPasswordChangeLocked && directorBranchReady && active === 'subject-settings'" :branch-id="currentBranch" :user-role="role" />
+      <main v-if="!isPasswordChangeLocked && directorBranchReady && active === 'classroom'">
+        <ClassroomManagement :branch-id="currentBranch" />
+      </main>
+      <main v-if="!isPasswordChangeLocked && directorBranchReady && active === 'subject-settings'">
+        <SubjectSettingsPage :branch-id="currentBranch" :user-role="role" />
+      </main>
       <SubjectUnitsPage v-if="!isPasswordChangeLocked && (!isDirector || directorBranchReady) && (isDirector || isTeacher) && active === 'subject-units'" :branch-id="currentBranch" :user-role="role" />
 
-      <TeacherHomePage
-        v-if="!isPasswordChangeLocked && isTeacher && active === 'teacher-home'"
-        :branch-id="currentBranch"
-        :user-id="session.user.id"
-        :user-role="role"
-        :teacher-branch-ids="teacherBranches.map(b => b.id)"
-        :unread-feedback-count="unreadFeedbackCount"
-        :feedback-queue-epoch="feedbackQueueEpoch"
-        :initial-engagement="userProfile?.engagement ?? null"
-        @navigate="setActivePage($event)"
-        @navigate-learning="onNavigateLearningFromTeacherHome"
-        @navigate-exam="onNavigateExamFromTeacherHome"
-      />
+      <main v-if="!isPasswordChangeLocked && isTeacher && active === 'teacher-home'">
+        <TeacherHomePage
+          :branch-id="currentBranch"
+          :user-id="session.user.id"
+          :user-role="role"
+          :teacher-branch-ids="teacherBranches.map(b => b.id)"
+          :unread-feedback-count="unreadFeedbackCount"
+          :feedback-queue-epoch="feedbackQueueEpoch"
+          :initial-engagement="userProfile?.engagement ?? null"
+          @navigate="setActivePage($event)"
+          @navigate-learning="onNavigateLearningFromTeacherHome"
+          @navigate-exam="onNavigateExamFromTeacherHome"
+        />
+      </main>
       <AttendancePage
         v-if="!isPasswordChangeLocked && (!isDirector || directorBranchReady) && (isDirector || isTeacher) && active === 'attendance'"
+        app-shell
         :branch-id="currentBranch"
         :user-role="role"
         :user-id="session.user.id"
@@ -589,7 +596,7 @@
         @navigate-learning="onNavigateLearningFromTeacherHome"
         @navigate-context="onNavigateFromNotifications"
       />
-      <LearningRecordsPage v-if="!isPasswordChangeLocked && (!isDirector || directorBranchReady) && active === 'learning'" :branch-id="currentBranch" :user-role="role" :user-id="session.user.id" :target-record-id="learningTargetRecordId" :target-session="learningTargetSession" :target-student-name="learningTargetStudentName" :target-only-unfilled="learningTargetOnlyUnfilled" :feedback-focus-token="learningFeedbackFocusToken" @feedback-read="onFeedbackQueueChanged" @clear-target-student="learningTargetStudentName = ''" />
+      <LearningRecordsPage v-if="!isPasswordChangeLocked && (!isDirector || directorBranchReady) && active === 'learning'" :branch-id="currentBranch" :user-role="role" :user-id="session.user.id" :target-record-id="learningTargetRecordId" :target-session="learningTargetSession" :target-student-name="learningTargetStudentName" :target-unfilled="learningTargetUnfilled" :feedback-focus-token="learningFeedbackFocusToken" @feedback-read="onFeedbackQueueChanged" @clear-target-student="learningTargetStudentName = ''; learningTargetUnfilled = null" />
       <ExamGradesPage v-if="!isPasswordChangeLocked && (!isDirector || directorBranchReady) && (isDirector || isTeacher) && active === 'exam-grades'" :branch-id="currentBranch" :user-role="role" :focus-round-id="examFocusRoundId" />
       <ProfileCenterPage
         v-if="(isTeacher || isDirector) && active === 'profile'"
@@ -600,10 +607,21 @@
         @password-change-complete="onPasswordChangeComplete"
       />
       <ParentPortal v-if="!isPasswordChangeLocked && active === 'parent'" />
-      <LineIntegration v-if="!isPasswordChangeLocked && directorBranchReady && active === 'line-integration'" :branch-id="currentBranch" />
-      <BindingManagementPage v-if="!isPasswordChangeLocked && directorBranchReady && active === 'binding-management'" :branch-id="currentBranch" :user-role="role" :initial-student-name="bindingMgmtFocusStudentName" @clear-initial-student="bindingMgmtFocusStudentName = ''" />
-      <BindingConflictReviewPage v-if="!isPasswordChangeLocked && directorBranchReady && active === 'binding-conflicts'" :branch-id="currentBranch" :user-role="role" />
-      <BindingHealthDashboard v-if="!isPasswordChangeLocked && directorBranchReady && active === 'binding-health'" :branch-id="currentBranch" :user-role="role" />
+      <main v-if="!isPasswordChangeLocked && directorBranchReady && active === 'line-integration'">
+        <LineIntegration :branch-id="currentBranch" />
+      </main>
+      <main v-if="!isPasswordChangeLocked && directorBranchReady && active === 'binding-management'">
+        <BindingManagementPage :branch-id="currentBranch" :user-role="role" :initial-student-name="bindingMgmtFocusStudentName" @clear-initial-student="bindingMgmtFocusStudentName = ''" />
+      </main>
+      <main v-if="!isPasswordChangeLocked && directorBranchReady && active === 'binding-conflicts'">
+        <BindingConflictReviewPage :branch-id="currentBranch" :user-role="role" />
+      </main>
+      <main v-if="!isPasswordChangeLocked && directorBranchReady && active === 'announcements'">
+        <AnnouncementsPage :user-role="role" />
+      </main>
+      <main v-if="!isPasswordChangeLocked && directorBranchReady && active === 'binding-health'">
+        <BindingHealthDashboard :branch-id="currentBranch" :user-role="role" @navigate="onNavigateFromNotifications" />
+      </main>
       <DirectorAccountsPage v-if="!isPasswordChangeLocked && role === 'super_admin' && active === 'director-accounts'" :token="session?.access_token ?? ''" />
       <BranchManagementPage v-if="!isPasswordChangeLocked && role === 'super_admin' && active === 'branch-management'" :token="session?.access_token ?? ''" />
       <BranchHealthBoard v-if="!isPasswordChangeLocked && role === 'super_admin' && active === 'branch-health-board'" :token="session?.access_token ?? ''" />
@@ -624,6 +642,8 @@
       </div>
     </div>
 
+    <AppLoadingBar />
+    <ToastStack v-if="!pinModalActive" above-mobile-nav />
   </div>
 
   <div
@@ -747,7 +767,7 @@
   <div v-if="guideTour.isOpen.value && !guideTour.isPracticing.value" class="guide-tour-popover-layer" @click.self="guideTour.mode.value === 'onboarding' ? guideTour.practiceStep() : guideTour.skipTour()">
     <div
       ref="guidePopoverRef"
-      :class="['guide-tour-popover', `placement-${guideTour.effectivePlacement.value || 'bottom'}`]"
+      :class="['guide-tour-popover', `placement-${guideTour.effectivePlacement.value || 'bottom'}`, { 'guide-tour-parent tw:[&_.guide-tour-btn]:text-tpl-caption': isStandaloneParent }]"
       :style="guideTour.popoverStyle.value"
       role="dialog"
       aria-modal="true"
@@ -760,7 +780,7 @@
           <span v-if="guideTour.currentStep.value?.icon" class="guide-tour-icon material-symbols-outlined" aria-hidden="true">{{ guideTour.currentStep.value.icon }}</span>
           <div>
             <span v-if="guideTour.mode.value === 'onboarding'" class="guide-tour-mission-label">任務 {{ guideTour.stepIndex.value + 1 }} / {{ guideTour.steps.value.length }}</span>
-            <strong id="guide-tour-title">{{ guideTour.currentStep.value?.title }}</strong>
+            <strong id="guide-tour-title" :class="{ 'tw:text-tpl-unit': isStandaloneParent }">{{ guideTour.currentStep.value?.title }}</strong>
           </div>
         </div>
         <button type="button" class="guide-tour-close" @click.stop="guideTour.skipTour" aria-label="關閉導覽"><span class="material-symbols-outlined">close</span></button>
@@ -768,7 +788,7 @@
       <div v-if="guideTour.mode.value === 'onboarding'" class="guide-tour-trail" :aria-label="`已走過 ${guideTour.stepIndex.value} 個步驟，共 ${guideTour.steps.value.length} 個`">
         <span v-for="(_, index) in guideTour.steps.value" :key="index" :class="{ 'is-done': index < guideTour.stepIndex.value, 'is-current': index === guideTour.stepIndex.value }" />
       </div>
-      <p class="guide-tour-popover-text" aria-live="polite">{{ guideTour.currentStep.value?.description }}</p>
+      <p class="guide-tour-popover-text" :class="{ 'tw:text-tpl-body': isStandaloneParent }" aria-live="polite">{{ guideTour.currentStep.value?.description }}</p>
       <div v-if="guideTour.mode.value === 'onboarding' && guideTour.currentStep.value?.objective" class="guide-tour-objective">
         <span class="material-symbols-outlined" aria-hidden="true">flag</span>
         <div>
@@ -821,8 +841,6 @@
         </div>
       </div>
     </div>
-    <AtToast />
-    <AtLoadingBar />
   </div>
 
   <Transition name="onboarding-complete">
@@ -854,6 +872,7 @@
 
 <script setup>
 import { getActiveSpan, getRootSpan } from '@sentry/vue';
+import { ArrowLeft, CalendarDays, ChevronDown, ClipboardCheck, ClipboardList, Grip, Inbox, LayoutDashboard, MessageSquareText, MessagesSquare, Users } from 'lucide-vue-next';
 import { computed, nextTick, ref, watch, onMounted, onBeforeUnmount } from 'vue';
 import { isDirectorRole } from './lib/roleCapabilities.js';
 import TextSizeToggle from './components/TextSizeToggle.vue';
@@ -887,9 +906,9 @@ import directorMissionSceneUrl from './assets/onboarding/director-daily-control-
 
 // Pages — lazy-loaded per route for code splitting (reduces initial bundle size)
 import Login from './pages/Login.vue';
-import ParentPortal from './pages/ParentPortal.vue';
 
 const asyncPage = (loader) => defineAsyncPage(trackLoader(loader));
+const ParentPortal = asyncPage(() => import('./pages/ParentPortal.vue'));
 const AdmissionInquiriesPage = asyncPage(() => import('./pages/AdmissionInquiriesPage.vue'));
 const TrueFitApp = asyncPage(() => import('./pages/TrueFitApp.vue'));
 const StudentsList          = asyncPage(() => import('./pages/StudentsList.vue'));
@@ -900,6 +919,7 @@ const DirectorDashboard     = asyncPage(() => import('./pages/DirectorDashboard.
 const LineIntegration       = asyncPage(() => import('./pages/LineIntegration.vue'));
 const BindingManagementPage = asyncPage(() => import('./pages/BindingManagementPage.vue'));
 const BindingConflictReviewPage = asyncPage(() => import('./pages/BindingConflictReviewPage.vue'));
+const AnnouncementsPage = asyncPage(() => import('./pages/AnnouncementsPage.vue'));
 const BindingHealthDashboard = asyncPage(() => import('./pages/BindingHealthDashboard.vue'));
 const CourseManagement      = asyncPage(() => import('./pages/CourseManagement.vue'));
 const ClassroomManagement   = asyncPage(() => import('./pages/ClassroomManagement.vue'));
@@ -928,8 +948,8 @@ import EngagementRankStrip from './components/EngagementRankStrip.vue';
 import RoleFeatureMapSection from './components/RoleFeatureMapSection.vue';
 import BugReportLauncher from './components/BugReportLauncher.vue';
 import PinLockModal from './components/PinLockModal.vue';
-import AtToast from './components/AtToast.vue';
-import AtLoadingBar from './components/AtLoadingBar.vue';
+import ToastStack from './components/app-overlay/ToastStack.vue';
+import AppLoadingBar from './components/app-overlay/AppLoadingBar.vue';
 import { trackLoader, quietly } from './lib/loadingBar';
 import { useDelayedLoading } from './composables/useDelayedLoading';
 import { useToast } from './composables/useToast';
@@ -940,7 +960,8 @@ import { playTeacherUiSfx } from './lib/teacherUiSfx';
 import { recordTeacherVisitToday } from './lib/teacherLoginStreak';
 import { clearAllDraftsByTeacher } from './lib/learningRecordDrafts';
 import { clearUiBreadcrumbs } from './lib/recentApiFailures';
-import { latestReleaseVersionForRole, isReleaseTokenSeen, addSeenReleaseToken } from './lib/releaseNotes';
+import { isReleaseTokenSeen, addSeenReleaseToken } from './lib/staffReleasePolicy';
+import { latestStaffReleaseVersions } from './lib/staffReleaseTokens.generated';
 import {
   shouldShowPinModal,
   shouldBlurLock,
@@ -967,6 +988,7 @@ import {
 } from './lib/staffActingContext';
 import { parseTrueFitRoute, buildTrueFitWorkspaceUrl, buildAdminReturnUrl } from './lib/truefitRoute.js';
 import { isTrueFitHost } from './lib/truefitHost.js';
+import { unfilledTargetFromNav } from './lib/learningUnfilledTarget.js';
 import { isTrueFitFeatureEnabled, loadTrueFitBackendFlag } from './lib/truefitFlags.js';
 
 installActingAsFetchBridge();
@@ -1062,7 +1084,7 @@ const directorBranchScopedPages = new Set([
   'parttime-payroll', 'teacher-eligibility', 'teachers', 'course-mgmt', 'admission-inquiries',
   'classroom', 'subject-settings', 'subject-units', 'attendance', 'learning',
   'exam-grades', 'line-integration', 'binding-management', 'binding-conflicts',
-  'binding-health', 'chat', 'bugs', 'schedule-discrepancy', 'duplicate-review',
+  'binding-health', 'announcements', 'chat', 'bugs', 'schedule-discrepancy', 'duplicate-review',
 ]);
 let authRevision = 0;
 const beginAuthRevision = () => ++authRevision;
@@ -1088,6 +1110,10 @@ async function clearLocalIdentity(revision, { clearAuthStorage = false } = {}) {
 const toast = useToast();
 const guideTour = usePageGuideTour();
 const guidePopoverRef = ref(null);
+const parentGuideTrigger = ref(null);
+watch(guideTour.isOpen, (open) => {
+  if (!open && isStandaloneParent.value) parentGuideTrigger.value?.focus({ preventScroll: true });
+}, { flush: 'post' });
 const hadAppSessionBeforeLoad = (() => {
   try {
     return Boolean(localStorage.getItem('alltrue_session'));
@@ -1352,7 +1378,8 @@ let guideFabSuppressClick = false;
 const GUIDE_FAB_DRAG_THRESHOLD_PX = 6;
 
 function onGuideFabPointerDown(e) {
-  if (e.pointerType === 'mouse' && e.button !== 0) {
+  guideFabSuppressClick = false;
+  if (window.matchMedia('(max-width: 640px)').matches || (e.pointerType === 'mouse' && e.button !== 0)) {
     return;
   }
   guideFabPointerId = e.pointerId;
@@ -1387,20 +1414,21 @@ function onGuideFabPointerUp(e) {
   const didDragFab = guideFabDragDidMove;
   guideFabDragDidMove = false;
   if (didDragFab) {
-    guideFabSuppressClick = true;
+    guideFabSuppressClick = e.type === 'pointerup';
     guideFabPos.value = snapGuideFabToNearestEdge(guideFabPos.value.x, guideFabPos.value.y);
     saveGuideFabPos(guideFabPos.value);
   }
 }
 
 function onGuideFabClick(e) {
-  if (guideFabSuppressClick) {
-    guideFabSuppressClick = false;
+  const suppressReleaseClick = guideFabSuppressClick;
+  guideFabSuppressClick = false;
+  if (suppressReleaseClick && e.detail > 0) {
     e.preventDefault();
     e.stopPropagation();
     return;
   }
-  startGuideTour();
+  guideTour.startTour('parent', { role: 'parent' });
 }
 
 function onWindowResizeGuideFab() {
@@ -1420,7 +1448,7 @@ const currentBranchName = computed(() => {
 const learningTargetRecordId = ref(null);
 const learningTargetSession = ref(null);
 const learningTargetStudentName = ref('');
-const learningTargetOnlyUnfilled = ref(false); // #4529 A: the student list's 待補評量 opens that student's unfilled evaluations
+const learningTargetUnfilled = ref(null); // #4529 A: 待補評量 / 看未填評量 open 未填 on the scope their count used
 const learningFeedbackFocusToken = ref(0);
 
 // Sidebar collapse state (desktop)
@@ -1462,7 +1490,22 @@ function toggleSidebarCollapsed() {
   }
 }
 
-// Mobile bottom nav: 5 tabs + More
+// The bottom nav renders inline icons so its buttons stay usable if a font fails to load.
+const mobileTabIcons = {
+  apps: Grip,
+  assignment: ClipboardList,
+  calendar_today: CalendarDays,
+  dashboard: LayoutDashboard,
+  fact_check: ClipboardCheck,
+  forum: MessagesSquare,
+  groups: Users,
+  space_dashboard: LayoutDashboard,
+};
+const topbarIcons = {
+  notifications: Inbox,
+  chat: MessagesSquare,
+  bugs: MessageSquareText,
+};
 const showMoreMenu = ref(false);
 const mobileMoreSearchQuery = ref('');
 const mobileMoreSearchInput = ref(null);
@@ -1491,6 +1534,7 @@ const tuitionInitialStudentId = ref(null);
 const tuitionInitialCourseId = ref(null);
 const courseMgmtFocusStudentId = ref(null);
 const courseMgmtFocusCourseId = ref(null);
+const courseMgmtFocusSessionId = ref(null);
 const courseMgmtFocusStudentName = ref('');
 const courseMgmtFocusIntent = ref('');
 const bindingMgmtFocusStudentName = ref('');
@@ -1568,27 +1612,8 @@ function isItemBadgeUrgent(item) {
   return item.badgeTypes.some((t) => (badgeByType.value[t]?.urgent || 0) > 0);
 }
 
-const currentGuidePage = computed(() => (isStandaloneParent.value ? 'parent' : active.value));
 const buildTimeDisplay = computed(() => formatBuildTime(__APP_BUILD_TIME__));
 const { updateAvailable, dismissed: updateDismissed, dismiss: dismissUpdate, reload: reloadForUpdate } = useUpdateChecker();
-
-function startGuideTour() {
-  if (isDirector.value || isTeacher.value) {
-    if (guideTour.isOpen.value && guideTour.mode.value === 'onboarding') {
-      if (guideTour.isPracticing.value) {
-        guideTour.resumeStep();
-        return;
-      }
-      return;
-    }
-    startRoleOnboarding({ force: true });
-    return;
-  }
-  const started = guideTour.startTour(currentGuidePage.value, { role: role.value });
-  if (!started) {
-    guideTour.startTour('role-home', { role: role.value });
-  }
-}
 
 function onboardingUserId() {
   return session.value?.user?.id || userProfile.value?.id || '';
@@ -1741,6 +1766,7 @@ function authorizedNavigationPages() {
   [...toolbarItems.value, ...getTodoPages(role.value)].forEach((item) => pages.add(item.page));
   return pages;
 }
+const canOpenStudentCourseSessions = computed(() => authorizedNavigationPages().has('course-mgmt'));
 
 function syncAppPageUrl(page, { mode = 'replace', preserveInboxContext = false, preserveCourseContext = false } = {}) {
   if (typeof window === 'undefined' || !window.history || !page) return;
@@ -1862,7 +1888,6 @@ function onNavigateFromNotifications(payload = {}) {
     intent,
     studentName,
     teacherId,
-    onlyUnfilled,
   } = payload;
   if (isPasswordChangeLocked.value) {
     active.value = 'profile';
@@ -1900,7 +1925,9 @@ function onNavigateFromNotifications(payload = {}) {
     learningTargetRecordId.value = null;
   }
   learningTargetStudentName.value = target === 'learning' ? String(studentName || '').trim() : '';
-  learningTargetOnlyUnfilled.value = target === 'learning' && onlyUnfilled === true;
+  learningTargetUnfilled.value = unfilledTargetFromNav(payload, currentBranch.value);
+  // An explicit 未填 request (dashboard card, student shortcut) drops a stale 家長回饋 intent (Codex #5774 P2).
+  if (learningTargetUnfilled.value) learningFeedbackFocusToken.value = 0;
   if (target === 'students') {
     const normalizedStudentId = Number(studentId);
     const normalizedCourseId = Number(courseId);
@@ -1919,6 +1946,7 @@ function onNavigateFromNotifications(payload = {}) {
   if (target === 'course-mgmt') {
     courseMgmtFocusStudentId.value = normalizeNavigationId(studentId);
     courseMgmtFocusCourseId.value = normalizeNavigationId(courseId);
+    courseMgmtFocusSessionId.value = intent === 'lessons' ? normalizeNavigationId(payload.sessionId) : null;
     courseMgmtFocusStudentName.value = typeof studentName === 'string' ? studentName.trim() : '';
     courseMgmtFocusIntent.value = typeof intent === 'string' ? intent : '';
     if (teacherId != null && teacherId !== '') {
@@ -1982,6 +2010,7 @@ function clearStudentNavigationContext() {
 function clearCourseMgmtNavigationContext() {
   courseMgmtFocusStudentId.value = null;
   courseMgmtFocusCourseId.value = null;
+  courseMgmtFocusSessionId.value = null;
   courseMgmtFocusStudentName.value = '';
   courseMgmtFocusIntent.value = '';
 }
@@ -2871,8 +2900,11 @@ const onPasswordChangeComplete = async () => {
   }
 };
 
-// F15 privacy: breadcrumbs never cross a user or campus boundary.
-watch(() => [session.value?.user?.id ?? null, currentBranch.value], () => clearUiBreadcrumbs());
+// F15 privacy: breadcrumbs and visible messages belong to the current user and campus.
+watch(() => [session.value?.user?.id ?? null, currentBranch.value], () => {
+  clearUiBreadcrumbs();
+  toast.clear();
+});
 
 const logout = async () => {
     const uid = session.value?.user?.id;
@@ -2911,7 +2943,7 @@ watch(currentBranch, (value, previous) => {
     const branchList = Array.isArray(branches.value) && branches.value.length ? branches.value : (teacherBranches.value || []);
     const targetBranch = branchList.find((b) => Number(b.id) === Number(value));
     const branchName = targetBranch ? targetBranch.name.split('(')[0].trim() : `分校 #${value}`;
-    toast.info(`目前查看與操作範圍：${branchName}`, { title: `已切換分校：${branchName}` });
+    toast.info(`已切換分校：${branchName}`);
   }
   refreshUnreadNotifications();
 });
@@ -2976,7 +3008,7 @@ watch([session, role, isPasswordChangeLocked], () => {
     releaseNudgeOpen.value = false;
     return;
   }
-  const latestVersion = latestReleaseVersionForRole(role.value);
+  const latestVersion = latestStaffReleaseVersions[role.value] || '';
   releaseNudgeVersion.value = latestVersion;
   if (!latestVersion) {
     releaseNudgeOpen.value = false;
@@ -3330,6 +3362,14 @@ async function mergeChatUnreadBadge() {
     badgeByType.value = next;
   }
 }
+
+// Teacher task targets are one visit only, including visits ended by browser Back.
+watch(active, (page, previous) => {
+  if (previous === 'learning' && page !== 'learning') {
+    learningTargetSession.value = null;
+    learningTargetRecordId.value = null;
+  }
+});
 
 // Per-page usage in Sentry: pages switch by ?app_page on one path, and Sentry's history hook starts the
 // navigation span before the URL changes, so name the active root span after the page once it has switched.
@@ -3915,10 +3955,6 @@ function formatBuildTime(rawIso) {
   cursor: pointer;
 }
 
-.topbar-icon-btn .material-symbols-outlined {
-  font-size: 22px;
-}
-
 .topbar-icon-btn:hover,
 .topbar-icon-btn.active {
   background: var(--ds-primary-wash);
@@ -4057,7 +4093,6 @@ function formatBuildTime(rawIso) {
 
 .account-menu-chevron {
   color: var(--ds-ink-mute);
-  font-size: 18px;
   transition: transform 0.2s ease;
 }
 
@@ -4186,13 +4221,24 @@ function formatBuildTime(rawIso) {
   transition: none;
 }
 
-/* Keep the draggable guide control clear of the fixed mobile bottom nav. */
+/* Keep help in the parent page flow on phones so it cannot cover an action. */
 @media (max-width: 640px) {
+  .standalone-parent-shell {
+    padding-block-start: max(var(--ds-space-2), env(safe-area-inset-top, 0px));
+  }
+
   .global-guide-btn {
-    top: auto !important;
-    right: 8px !important;
-    bottom: calc(56px + env(safe-area-inset-bottom, 0px) + 8px) !important;
-    left: auto !important;
+    position: static;
+    display: grid;
+    place-items: center;
+    margin-inline-start: auto;
+    margin-inline-end: max(var(--ds-space-4), env(safe-area-inset-right, 0px));
+    border: 1px solid var(--ds-hairline);
+    background: var(--ds-surface-0);
+    color: var(--ds-text-primary);
+    box-shadow: none;
+    cursor: pointer;
+    touch-action: manipulation;
   }
 }
 
@@ -4350,6 +4396,16 @@ function formatBuildTime(rawIso) {
   cursor: pointer;
   font-size: 14px;
   flex-shrink: 0;
+}
+
+.guide-tour-parent .guide-tour-close,
+.guide-tour-parent .guide-tour-btn {
+  min-inline-size: 44px;
+  min-block-size: 44px;
+}
+
+.guide-tour-parent .guide-tour-btn {
+  white-space: normal;
 }
 
 .guide-tour-popover-text {
@@ -4867,6 +4923,19 @@ function formatBuildTime(rawIso) {
 
   .account-menu-trigger {
     padding: 5px 8px 5px 5px;
+  }
+
+  .account-menu-panel {
+    max-width: calc(100vw - 20px);
+    /* Leave space for a two-row header and the fixed mobile navigation. */
+    max-height: max(44px, min(70dvh, calc(100dvh - 128px - 56px - env(safe-area-inset-bottom, 0px))));
+    overflow-y: auto;
+  }
+
+  .account-menu-btn,
+  .account-menu-tools .theme-btn,
+  .account-menu-shortcuts summary {
+    min-height: 44px;
   }
 
   .account-name {

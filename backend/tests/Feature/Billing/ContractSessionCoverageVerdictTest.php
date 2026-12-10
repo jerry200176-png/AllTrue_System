@@ -34,6 +34,31 @@ class ContractSessionCoverageVerdictTest extends TestCase
         $this->assertSame(['partial', 'partial'], array_column($res->json('sessions'), 'payment'));
     }
 
+    public function test_monthly_coverage_reads_sessions_and_payments_in_bulk(): void
+    {
+        $course = $this->course([
+            ['2026-06', 1500, 'paid', 1500, [[1500, 'cash']]],
+            ['2026-07', 1500, 'partial', 500, [[500, 'cash']]],
+            ['2026-08', 1500, 'unpaid', 0, []],
+        ], ['ScheduleMode' => 'date', 'StartDate' => '2026-06-01'], ['2026-06-08', '2026-07-08', '2026-08-08']);
+        $token = $this->token();
+        $db = \Illuminate\Support\Facades\DB::connection();
+        $db->flushQueryLog();
+        $db->enableQueryLog();
+        try {
+            $response = $this->getJson("/api/v1/accounting/contracts/{$course->ID}/sessions",
+                ['Authorization' => 'Bearer '.$token])->assertOk();
+            $queries = array_column($db->getQueryLog(), 'query');
+        } finally {
+            $db->disableQueryLog();
+            $db->flushQueryLog();
+        }
+        $this->assertSame(['paid', 'partial', 'unpaid'], array_column($response->json('sessions'), 'payment'));
+        $reads = fn ($table) => array_filter($queries, fn ($sql) => str_contains(strtolower($sql), 'from `'.$table.'`'));
+        $this->assertCount(2, $reads('classsession')); // invoice coverage batch and the displayed course's lessons
+        $this->assertCount(1, $reads('payment'));
+    }
+
     /** #4842 review: a leave row uses no lesson, so 10 bought with 2 held and 1 leave leaves 8 to schedule (card reads 共 10 堂). */
     public function test_leave_row_does_not_shrink_unscheduled(): void
     {

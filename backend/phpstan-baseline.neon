@@ -73,12 +73,6 @@ parameters:
 			path: app/Http/Controllers/AccountingController.php
 
 		-
-			message: '#^Anonymous function has an unused use \$studentClass\.$#'
-			identifier: closure.unusedUse
-			count: 1
-			path: app/Http/Controllers/AttendanceController.php
-
-		-
 			message: '#^Using nullsafe property access "\?\-\>RemainingSessions" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
 			identifier: nullsafe.neverNull
 			count: 1
@@ -87,12 +81,6 @@ parameters:
 		-
 			message: '#^Using nullsafe property access "\?\-\>id" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
 			identifier: nullsafe.neverNull
-			count: 1
-			path: app/Http/Controllers/AttendanceController.php
-
-		-
-			message: '#^Variable \$teacherId in isset\(\) always exists and is not nullable\.$#'
-			identifier: isset.variable
 			count: 1
 			path: app/Http/Controllers/AttendanceController.php
 
@@ -143,12 +131,6 @@ parameters:
 
 		-
 			message: '#^Anonymous function has an unused use \$role\.$#'
-			identifier: closure.unusedUse
-			count: 1
-			path: app/Http/Controllers/ClassSessionController.php
-
-		-
-			message: '#^Anonymous function has an unused use \$roomId\.$#'
 			identifier: closure.unusedUse
 			count: 1
 			path: app/Http/Controllers/ClassSessionController.php

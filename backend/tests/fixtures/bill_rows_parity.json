@@ -181,7 +181,7 @@
    },
    "expect": {
     "kind": "review",
-    "status": "查無收款",
+    "status": "需核對",
     "period": "剩 4 堂",
     "due": "—",
     "owed": 0,
@@ -296,7 +296,7 @@
    },
    "expect": {
     "kind": "owing",
-    "status": "已結束，未收",
+    "status": "未繳",
     "period": "剩 4 堂",
     "due": "11/5 到期",
     "owed": 1000,
@@ -522,6 +522,63 @@
     "owed": 0,
     "paid": 4000,
     "payable": 4000
+   }
+  },
+  {
+   "row": {
+    "student_id": 20,
+    "student_name": "丙",
+    "subject": "數學",
+    "schedule_mode": "count",
+    "remaining_sessions": 6,
+    "payment_status": "partial",
+    "payable_status": "invoiced",
+    "payable_outstanding": 6000,
+    "outstanding": 12000,
+    "payable_amount": 30000,
+    "paid_amount": 24000,
+    "due_date": "2026-11-01",
+    "course_start_date": "2026-09-01",
+    "course_end_date": "2026-12-31",
+    "id": 20,
+    "package_id": 7
+   },
+   "expect": {
+    "kind": "owing",
+    "status": "繳了一部分",
+    "period": "剩 6 堂",
+    "due": "逾期 4 天",
+    "owed": 12000,
+    "paid": 24000,
+    "payable": 36000
+   }
+  },
+  {
+   "row": {
+    "student_id": 20,
+    "student_name": "丙",
+    "subject": "數學",
+    "schedule_mode": "count",
+    "remaining_sessions": 6,
+    "payment_status": "partial",
+    "payable_status": "invoiced",
+    "payable_outstanding": 6000,
+    "outstanding": 12000,
+    "payable_amount": 30000,
+    "paid_amount": 24000,
+    "due_date": "2026-11-01",
+    "course_start_date": "2026-09-01",
+    "course_end_date": "2026-12-31",
+    "id": 21
+   },
+   "expect": {
+    "kind": "owing",
+    "status": "繳了一部分",
+    "period": "剩 6 堂",
+    "due": "逾期 4 天",
+    "owed": 6000,
+    "paid": 24000,
+    "payable": 30000
    }
   }
  ]
