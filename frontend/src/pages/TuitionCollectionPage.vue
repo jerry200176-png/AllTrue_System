@@ -1281,7 +1281,7 @@ async function submitBatchReport() {
     }, token);
     responseStatus = resp.status;
     const json = await resp.json().catch(() => ({}));
-    batchRecordKey = ''; // the server answered: the next press is a new record
+    if (resp.status < 500) batchRecordKey = ''; // the server answered: the next press is a new record (a 5xx may still have recorded)
     if (!resp.ok && resp.status !== 207) {
       throw new Error(humanizeApiErrorMessage(json.message || `送出失敗（${resp.status}）`));
     }
