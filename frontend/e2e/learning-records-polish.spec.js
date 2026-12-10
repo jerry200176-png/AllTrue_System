@@ -190,6 +190,52 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 402, height: 874 }
   });
 }
 
+test.describe('assessment previous check result (in-app #505)', () => {
+  test.use({ hasTouch: true, isMobile: true });
+
+  for (const viewport of [{ name: 'iphone-17e', width: 390, height: 844 }, { name: 'iphone-17', width: 402, height: 874 }]) {
+    test(`assessment saves the tapped previous check result @${viewport.name}`, async ({ page }) => {
+      const previousCheck = { id: 400, session_date: '2026-12-03', next_check: '移項三題' };
+      const approved = {
+        id: 501, StudentID: 401, student_id: 401, student_name: '合成學生', TeacherID: 9001,
+        StudentClassID: 201, ClassSessionID: 901, Subject: '數學', Status: 'approved',
+        SessionDate: '2026-12-09', StartTime: '10:00', EndTime: '11:00', Progress: '已有課堂紀錄',
+      };
+      const saves = [];
+      await page.clock.setFixedTime(new Date('2026-12-10T05:00:00Z'));
+      await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
+      await openLearningPilot(page, viewport, 'director', async () => {
+        await page.route('**/api/v1/learning-records?**', route => route.fulfill({
+          json: { data: [approved], total: 1, current_page: 1, last_page: 1, status_counts: { approved: 1 } },
+        }));
+        await page.route('**/latest-approved-summary?**', route => route.fulfill({
+          json: { summary: null, previous_check: previousCheck },
+        }));
+        await page.route('**/api/v1/learning-records/501', route => {
+          expect(route.request().method()).toBe('POST');
+          const body = route.request().postDataJSON();
+          saves.push(body);
+          return route.fulfill({ json: { ...approved, ...body, Status: 'pending' } });
+        });
+      });
+      await page.locator('#lr-review-tab-approved').tap();
+      await page.getByRole('button', { name: '編輯評量', exact: true }).tap();
+      const editor = page.getByRole('dialog', { name: '編輯評量' });
+      const check = editor.getByTestId('lr-prev-check');
+      await expect(check).toContainText(previousCheck.next_check);
+      await check.getByText('還不會', { exact: true }).tap();
+      await expect(check.getByRole('radio', { name: '還不會' })).toBeChecked({ timeout: 2500 });
+      await expect(editor.getByLabel('下次要驗收什麼')).toHaveValue(previousCheck.next_check);
+      await editor.getByRole('button', { name: '儲存變更' }).tap();
+      await expect(editor).toHaveCount(0);
+      expect(saves).toEqual([expect.objectContaining({
+        CheckResult: 'not_yet', check_of_record_id: previousCheck.id, check_text: previousCheck.next_check,
+        NextCheck: previousCheck.next_check,
+      })]);
+    });
+  }
+});
+
 test('learning export downloads a PNG after retrying in portrait', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.addInitScript(() => Object.defineProperty(navigator, 'standalone', { value: true }));

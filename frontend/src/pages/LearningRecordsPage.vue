@@ -1155,7 +1155,7 @@
               </div>
               <div class="lr-radio-group" data-group="check-result" role="radiogroup" aria-labelledby="lr-editor-prev-check">
                 <label v-for="opt in CHECK_RESULT_OPTIONS" :key="opt.value" class="lr-radio" :data-value="opt.value">
-                  <input v-model="form.CheckResult" type="radio" name="learning-check-result" :value="opt.value" :disabled="isReadOnly" @change="onCheckResultPicked(opt.value)">
+                  <input :checked="form.CheckResult === opt.value" type="radio" name="learning-check-result" :value="opt.value" :disabled="isReadOnly" @change="onCheckResultPicked(opt.value)">
                   {{ opt.label }}
                 </label>
                 <Button v-if="form.CheckResult && !isReadOnly" variant="ghost" type="button" class="tw:min-h-11 tw:text-[length:var(--tpl-text-caption)]" data-testid="lr-check-clear" @click="clearCheckResult">清除</Button>
@@ -2670,8 +2670,10 @@ const formatMonthDay = (ymd) => String(ymd || '').slice(5, 10).replace('-', '/')
 // 還不會: carry the same check into this lesson unless the teacher already wrote a new one.
 // #6094: the result belongs to the check it was picked for; a draft keeps the pair, and a different check asks again.
 const onCheckResultPicked = (value) => {
+  // Update the source and result in one native handler before the stale-check watcher runs.
   form.CheckOfRecordID = previousCheck.value?.id ?? null;
   form.CheckText = previousCheck.value?.next_check || '';
+  form.CheckResult = value;
   if (value === 'not_yet' && !String(form.NextCheck || '').trim() && previousCheck.value?.next_check) {
     form.NextCheck = carriedNextCheck = previousCheck.value.next_check;
   }
