@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-10-actual-duration-all-campuses
+    published_at: "2026-12-10"
+    audiences:
+      - director
+    importance: digest
+    title: 照實際時長扣堂，所有分校都能用
+    summary: 上半堂或一個半小時的課，可選照實際時間扣堂。現在所有分校都能選。
+    items:
+      - category: improved
+        text: 建課或編輯課程時，所有分校都能選「依實際上課時長換算」。沒選的課不受影響。
+    source_refs:
+      - "changelog:2026-12-10:actual-duration-all-campuses"

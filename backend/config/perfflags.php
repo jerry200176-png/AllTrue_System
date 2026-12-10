@@ -68,12 +68,11 @@ return [
     // back off is a complete rollback with no data migration.
     'actual_duration_deduction_enabled' => (bool) env('PERF_ACTUAL_DURATION_DEDUCTION', false),
 
-    // Pilot boundary for that feature (Founder GO 2026-10-13, #3834): the campuses where a course may NEWLY opt in
-    // to deduction_basis=actual_duration. "11,13" = 新莊分校 + 新莊中平分校 (campus ids as in frontend useBranches),
-    // "*" = every campus, "" = none. An unknown campus (0) never passes. Creating or editing a course at any other
-    // campus answers 422. Courses that already are actual_duration are not touched by this list, so deploying it
-    // only narrows what can be created and changes no balance.
-    'actual_duration_campus_ids' => env('PERF_ACTUAL_DURATION_CAMPUS_IDS', '11,13'),
+    // Campuses where a course may NEWLY opt in to deduction_basis=actual_duration (#3834). "*" = every campus
+    // (Founder 2026-12-10, after the 新莊 11 + 中平 13 pilot from 2026-10-13), "11,13" = a list, "" = none. An unknown
+    // campus (0) never passes. Courses that already are actual_duration are not touched by this list, so changing
+    // it only changes what can be created or switched and changes no balance.
+    'actual_duration_campus_ids' => env('PERF_ACTUAL_DURATION_CAMPUS_IDS', '*'),
 
     // Founder 2026-12-02 (#5855): campus pairs that are one place, as "a-b,c-d" ("" = none). "11-13" = 新莊分校 +
     // 新莊中平分校 (same building; teachers teach mixed classes, students attend at both). The schedule guard reads a
