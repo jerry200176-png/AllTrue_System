@@ -233,6 +233,47 @@ test.describe('assessment previous check result (in-app #505)', () => {
         NextCheck: previousCheck.next_check,
       })]);
     });
+
+    test(`assessment loads the selected schedule's previous check @${viewport.name}`, async ({ page }) => {
+      const checkText = '用自己的話解釋移項';
+      const nextCheck = '下一堂檢查分配律';
+      const summaryReads = [];
+      const saves = [];
+      await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
+      await openLearningPilot(page, viewport, 'teacher', async () => {
+        await mockLearningSchedule(page);
+        await page.route('**/api/v1/learning-records?**', route => route.fulfill({
+          json: { data: [], total: 0, last_page: 1 },
+        }));
+        await page.route('**/latest-approved-summary?**', route => {
+          const query = new URL(route.request().url()).searchParams;
+          summaryReads.push([query.get('student_class_id'), query.get('session_date'), query.get('start_time')]);
+          return route.fulfill({ json: { summary: null, previous_check: { id: 400, session_date: '2026-11-25', next_check: checkText } } });
+        });
+        await page.route('**/api/v1/learning-records', route => {
+          expect(route.request().method()).toBe('POST');
+          const body = route.request().postDataJSON();
+          saves.push(body);
+          return route.fulfill({ json: { ...body, id: 501, Status: 'pending' } });
+        });
+      });
+      await page.getByRole('button', { name: '從課表填寫' }).tap();
+      const lesson = page.locator('[data-guide="learning-teacher-schedule"]').getByRole('listitem').filter({ hasText: '09:00' });
+      await lesson.getByRole('button', { name: /填評量/ }).tap();
+      const editor = page.getByRole('dialog', { name: '新增學習評量' });
+      const check = editor.getByTestId('lr-prev-check');
+      await expect(check).toContainText(checkText, { timeout: 3500 });
+      await editor.getByLabel('授課進度', { exact: true }).fill('已說明例題');
+      await editor.getByLabel('下次要驗收什麼').fill(nextCheck);
+      await check.getByText('還不會', { exact: true }).tap();
+      await expect(editor.getByLabel('下次要驗收什麼')).toHaveValue(nextCheck);
+      await editor.getByRole('button', { name: '提交評量' }).tap();
+      await expect(editor).toHaveCount(0);
+      expect(summaryReads).toEqual([['201', scheduleDates.today, '09:00']]);
+      expect(saves).toEqual([expect.objectContaining({
+        ClassSessionID: 901, CheckResult: 'not_yet', check_of_record_id: 400, check_text: checkText, NextCheck: nextCheck,
+      })]);
+    });
   }
 });
 
