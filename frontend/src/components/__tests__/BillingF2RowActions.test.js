@@ -1,5 +1,6 @@
 // Billing UX F-2 (Founder 2026-10-30, F2 = A): one main button per list row, the drawer opens on that step, and after
-// 登記 the director may press 現在確認入帳. Register and confirm stay two buttons and two requests; nothing merges them.
+// 登記 the director may press 現在確認入帳. Since #6124 item 2 the form sends that second request itself, so this prompt
+// is what the director sees only when that posting was refused (the form stub here hands over a still-pending report).
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
 import AccountingLedgerModal from '../AccountingLedgerModal.vue';

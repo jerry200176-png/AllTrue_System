@@ -15,6 +15,8 @@ async function open(overrides = {}, props = {}) {
   await wrapper.setProps({ show: true });
 }
 async function submit() { await wrapper.get('form').trigger('submit'); await flushPromises(); }
+// #6124 item 2: a record is followed by its own 確認入帳 request; these tests count the record request.
+const recorded = () => fetch.mock.calls.filter(([url]) => String(url).includes('director-record'));
 const amount = value => wrapper.get('input[type="number"]').setValue(value);
 const acknowledge = () => wrapper.get('[data-testid="pe-amount-ack"]').setValue(true);
 afterEach(() => { wrapper?.unmount(); vi.unstubAllGlobals(); localStorage.clear(); });
@@ -59,7 +61,7 @@ describe('in-app #577: preserve payment rules and invalidate stale acknowledgeme
             }
             await submit();
           } else equalCases += 1;
-          expect(fetch).toHaveBeenCalledTimes(1);
+          expect(recorded()).toHaveLength(1);
           expect(JSON.parse(fetch.mock.calls[0][1].body)).toMatchObject({ student_class_id: 5, invoice_id: 77, amount: entered });
         } finally {
           wrapper?.unmount(); wrapper = null; vi.unstubAllGlobals(); localStorage.clear();
@@ -72,10 +74,10 @@ describe('in-app #577: preserve payment rules and invalidate stale acknowledgeme
   it('keeps equal-amount entry one step, using outstanding rather than the original bill total', async () => {
     await open({ payable_amount: 6000 }); await submit();
     expect(wrapper.find('[data-testid="pe-amount-ack"]').exists()).toBe(false);
-    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(recorded()).toHaveLength(1);
     expect(JSON.parse(fetch.mock.calls[0][1].body)).toMatchObject({ amount: 3000, invoice_id: 77 });
-    expect(wrapper.emitted('confirmed')).toEqual([[{ report_id: 7, status: 'pending' }]]);
-    expect(wrapper.get('[data-testid="pe-workflow-hint"]').text()).toContain('按「確認入帳」才算已收');
+    expect(wrapper.emitted('confirmed')).toEqual([[{ report_id: 7, status: 'confirmed' }]]);
+    expect(wrapper.get('[data-testid="pe-workflow-hint"]').text()).toContain('送出就算已收');
   });
 
   it.each([2000, 4000])('requires acknowledgement for %i, then sends the actual amount without changing it', async value => {
@@ -84,7 +86,7 @@ describe('in-app #577: preserve payment rules and invalidate stale acknowledgeme
     expect(notice).toContain('3,000'); expect(notice).toContain('1,000');
     if (value < 3000) expect(notice).toContain('剩餘金額仍會列為未繳');
     await acknowledge(); await submit();
-    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(recorded()).toHaveLength(1);
     expect(JSON.parse(fetch.mock.calls[0][1].body)).toMatchObject({ student_class_id: 5, amount: value, invoice_id: 77 });
   });
 
@@ -93,7 +95,7 @@ describe('in-app #577: preserve payment rules and invalidate stale acknowledgeme
     await wrapper.get('[data-testid="pe-save-next"]').trigger('click'); await flushPromises();
     expect(fetch).not.toHaveBeenCalled();
     await acknowledge(); await wrapper.get('[data-testid="pe-save-next"]').trigger('click'); await flushPromises();
-    expect(wrapper.emitted('confirmed')).toEqual([[{ report_id: 7, status: 'pending', save_and_next: true }]]);
+    expect(wrapper.emitted('confirmed')).toEqual([[{ report_id: 7, status: 'confirmed', save_and_next: true }]]);
   });
 
   it('editing the amount invalidates its previous acknowledgement', async () => {
@@ -142,7 +144,7 @@ describe('in-app #577: preserve payment rules and invalidate stale acknowledgeme
     await open({ payable_status: 'unbilled', estimated_amount: unknown, payable_amount: null,
       payable_outstanding: null, payable_invoice_id: null });
     await amount(2000); await submit();
-    expect(wrapper.find('[data-testid="pe-amount-ack"]').exists()).toBe(false); expect(fetch).toHaveBeenCalledTimes(1);
+    expect(wrapper.find('[data-testid="pe-amount-ack"]').exists()).toBe(false); expect(recorded()).toHaveLength(1);
   });
 
   it('protects legacy backfill and preserves its idempotency key and separate mode', async () => {
@@ -163,8 +165,8 @@ describe('in-app #577: preserve payment rules and invalidate stale acknowledgeme
 
   it('does not duplicate an acknowledged submission while its request is in flight', async () => {
     await open(); await amount(2000); await acknowledge(); let finish;
-    fetch.mockImplementation(() => new Promise(resolve => { finish = resolve; }));
-    await wrapper.get('form').trigger('submit'); await wrapper.get('form').trigger('submit'); expect(fetch).toHaveBeenCalledTimes(1);
+    fetch.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    await wrapper.get('form').trigger('submit'); await wrapper.get('form').trigger('submit'); expect(recorded()).toHaveLength(1);
     finish(response({ report_id: 7, status: 'pending' })); await flushPromises(); expect(wrapper.emitted('confirmed')).toHaveLength(1);
   });
 

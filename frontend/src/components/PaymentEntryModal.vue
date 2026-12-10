@@ -93,7 +93,7 @@
           <span class="material-symbols-outlined" aria-hidden="true">info</span>
           <span v-if="legacyBackfill" data-testid="pe-legacy-hint">送出即入帳，不需要再確認：會建立已確認的收款紀錄（沒有帳單時一併開帳單）。收齊時維持已收；少於帳單未收額時，剩下的會列為未繳。</span>
           <span v-else-if="form.free_gift">送出後直接留下一張 NT$ 0「{{ FREE_GIFT_LABEL }}」帳單，不是收款，不需要確認入帳。</span>
-          <span v-else>送出後是「{{ TUITION_STATUS_CONFIG.pending_report.label }}」，按「確認入帳」才算已收。</span>
+          <span v-else>送出就算已收。</span>
         </div>
 
         <div class="pe-field">
@@ -123,8 +123,8 @@ import { ref, reactive, watch, computed, h } from 'vue';
 import AtDialog from './design-system/AtDialog.vue';
 import BillCorrectionDialog from './BillCorrectionDialog.vue';
 import { Button } from '@/components/ui/button';
-import { backfillLegacyPayment, recordPayment } from '../lib/paymentActions.js';
-import { FREE_GIFT_LABEL, REPORT_STATUS_LABELS, TUITION_STATUS_CONFIG } from '../lib/courseMoneyState.js';
+import { backfillLegacyPayment, confirmReport, recordPayment } from '../lib/paymentActions.js';
+import { FREE_GIFT_LABEL, REPORT_STATUS_LABELS } from '../lib/courseMoneyState.js';
 
 const props = defineProps({
   show: { type: Boolean, default: false },
@@ -368,7 +368,13 @@ async function submit(andNext = false) {
       throw new Error(res.message);
     }
 
-    const result = res.data;
+    let result = res.data;
+    // #6124 item 2 (Founder 2026-12-09): the director's own record posts in the same press, through the same 確認入帳
+    // request the button sends. If that request is refused the report stays 待確認入帳 and the owner shows why.
+    if (result?.status === 'pending' && Number(result.report_id) > 0) {
+      const posted = await confirmReport(result.report_id);
+      result = posted.ok ? { ...result, ...posted.data, report_id: result.report_id, status: 'confirmed' } : { ...result, confirm_error: posted.message };
+    }
     emit('confirmed', andNext ? { ...result, save_and_next: true } : result);
   } catch (e) {
     submitError.value = e.message || '登錄失敗';

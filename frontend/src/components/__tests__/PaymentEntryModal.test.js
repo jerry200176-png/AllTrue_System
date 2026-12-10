@@ -33,6 +33,7 @@ beforeEach(() => {
 describe('PaymentEntryModal — director-record submission contract', () => {
   it('emits confirmed with the API result on success (this is what report_id flows through)', async () => {
     global.fetch.mockResolvedValueOnce(ok({ message: '已送出待對帳', report_id: 42, payment_id: null, invoice_id: 2, status: 'pending' }));
+    global.fetch.mockResolvedValueOnce(ok({ message: '已確認入帳', payment_id: 9, invoice_id: 2 }));
     const wrapper = mount(PaymentEntryModal, { props: { show: false, row } });
     await wrapper.setProps({ show: true });
     await nextTick();
@@ -40,7 +41,22 @@ describe('PaymentEntryModal — director-record submission contract', () => {
     await wrapper.find('form').trigger('submit');
     await tick();
 
-    expect(wrapper.emitted('confirmed')).toEqual([[{ message: '已送出待對帳', report_id: 42, payment_id: null, invoice_id: 2, status: 'pending' }]]);
+    // #6124 item 2: the form posts its own record with the same 確認入帳 request the button sends.
+    expect(global.fetch.mock.calls.map(([url, o]) => `${o.method} ${String(url).replace(/^.*\/api\/v1\//, '')}`)).toEqual(['POST payment-reports/director-record', 'PUT payment-reports/42/confirm']);
+    expect(wrapper.emitted('confirmed')).toEqual([[{ message: '已確認入帳', report_id: 42, payment_id: 9, invoice_id: 2, status: 'confirmed' }]]);
+  });
+
+  it('a refused posting leaves the report pending and hands the reason to the owner', async () => {
+    global.fetch.mockResolvedValueOnce(ok({ report_id: 42, invoice_id: 2, status: 'pending' }));
+    global.fetch.mockResolvedValueOnce({ ok: false, status: 422, json: () => Promise.resolve({ message: '這張帳單已收齊' }) });
+    const wrapper = mount(PaymentEntryModal, { props: { show: false, row } });
+    await wrapper.setProps({ show: true });
+    await nextTick();
+
+    await wrapper.find('form').trigger('submit');
+    await tick();
+
+    expect(wrapper.emitted('confirmed')).toEqual([[{ report_id: 42, invoice_id: 2, status: 'pending', confirm_error: '這張帳單已收齊' }]]);
   });
 
   it('pays the queue row\'s payable invoice (the bill whose outstanding prefilled the amount)', async () => {
@@ -129,7 +145,7 @@ describe('PaymentEntryModal — director-record submission contract', () => {
     await wrapper.setProps({ show: true });
     await nextTick();
 
-    expect(wrapper.text()).toContain('按「確認入帳」才算已收');
+    expect(wrapper.text()).toContain('送出就算已收');
     expect(wrapper.text()).toContain('登記收款');
     await wrapper.find('form').trigger('submit');
     await tick();

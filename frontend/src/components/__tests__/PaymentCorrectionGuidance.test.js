@@ -115,10 +115,11 @@ it.each([
       expect(global.fetch).toHaveBeenCalledTimes(1);
       await w.get('[data-testid="pe-amount-ack"]').setValue(true);
       global.fetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ report_id: 902, status: 'pending' }) });
+      global.fetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({}) }); // #6124 item 2: the form's own 確認入帳
       await saveNext.trigger('click');
       await flushPromises();
       expect(JSON.parse(global.fetch.mock.calls[1][1].body)).toEqual({ ...body, amount: expected, billing_period: '2026-04' });
-      expect(w.emitted('confirmed')).toEqual([[{ report_id: 902, status: 'pending', save_and_next: true }]]);
+      expect(w.emitted('confirmed')).toEqual([[{ report_id: 902, status: 'confirmed', save_and_next: true }]]);
     }
   } finally { w.unmount(); }
 });

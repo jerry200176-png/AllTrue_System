@@ -320,13 +320,21 @@ function advance(how) {
   if (currentKey.value === key) showBill(); // the only one left came round again
 }
 
-// ── 登記 (existing form) → 現在確認入帳 → 收據 ──
+// ── 登記 (existing form, which also posts it: #6124 item 2) → 收據. 確認入帳 below is for a parent's report or a refused posting. ──
 async function onRecorded(result) {
   entryOpen.value = false;
-  recordedId.value = Number(result?.report_id) || null;
+  const id = Number(result?.report_id) || null;
+  const posted = id && result?.status === 'confirmed';
+  if (posted) { snapshot.value = bill.value; frozen.value = true; } // keep the bill being paid on screen through the reread, as confirmNow does
+  recordedId.value = id;
   // 免費／贈送 needs no confirmation and has no report: repeat what the server said.
-  notice.value = recordedId.value ? '已登記，還沒確認入帳。確認入帳後才算已收。' : (result?.message || '已登記。');
+  notice.value = posted ? '' : id ? '已登記，還沒確認入帳。確認入帳後才算已收。' : (result?.message || '已登記。');
+  if (id && !posted && result?.confirm_error) actionError.value = result.confirm_error;
   await refresh();
+  if (!posted) return;
+  paidInvoiceId.value = result.invoice_id ?? (ledger.value?.receipts || []).find((x) => Number(x.report_id) === id)?.invoice_id ?? null;
+  confirmedId.value = id;
+  await openReceipt(id);
 }
 async function onConflict(data) {
   // A second 登記 for a course that already has a pending report is refused by the server: carry on with that report.

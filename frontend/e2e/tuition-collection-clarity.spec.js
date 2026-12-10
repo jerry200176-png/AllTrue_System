@@ -1216,7 +1216,7 @@ for (const width of [375, 1280]) {
   });
 }
 
-// 智慧登帳引導: one bill at a time — the slip for an unpaid bill, then 登記 → 現在確認入帳 → that payment's receipt.
+// 智慧登帳引導: one bill at a time — the slip for an unpaid bill, then 登記 (posted in the same press) → that payment's receipt.
 for (const width of [375, 1280]) {
   test(`billing guide walks unpaid → slip → 登記 → 確認入帳 → receipt → next @${width}`, async ({ page, context }, info) => {
     const writes = []; const errors = []; const receiptReads = [];
@@ -1282,16 +1282,12 @@ for (const width of [375, 1280]) {
     await shot('unpaid-slip');
     expect(writes).toEqual([]);
 
-    // 繳了: the existing 登記 form, a part payment, then 現在確認入帳 on the same screen.
+    // 繳了: the existing 登記 form, a part payment; the form posts it in the same press (#6124 item 2), no second 確認入帳.
     await guide.getByTestId('bg-record').click();
     const form = page.getByRole('dialog', { name: '登記收款' });
     await form.locator('input[type="number"]').fill('3000');
     await form.getByTestId('pe-amount-ack').check(); // a part payment differs from the bill: the form asks for a check first (#5514)
     await form.getByRole('button', { name: '登記收款' }).click();
-    await expect(guide.getByTestId('bg-notice')).toContainText('還沒確認入帳');
-    await expect(guide.getByTestId('bg-report')).toContainText('NT$ 3,000');
-    await guide.getByTestId('bg-confirm').click();
-    await page.getByRole('button', { name: '確認入帳', exact: true }).last().click();
     await expect(guide.getByTestId('bg-step')).toContainText('本次實收 NT$ 3,000');
     await expect(guide.getByTestId('bg-remaining')).toContainText('未繳 NT$ 3,000');
 
