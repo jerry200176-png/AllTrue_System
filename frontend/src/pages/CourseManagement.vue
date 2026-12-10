@@ -2345,7 +2345,7 @@ async function onEnrollmentConflictDecision(decision) {
         ? '已建立下一期續報'
         : '已建立獨立課程';
     alert(`${label}（${created} 堂）`);
-    // in-app #382: a forced manual course also starts with no lesson — open 新增下一堂 for it.
+    // in-app #382: a forced manual course also starts with no lesson — open 排課 for it.
     if (payload.scheduling_policy === 'manual_occurrence' && result?.student_class_id) {
       pendingManualSessionId.value = Number(result.student_class_id);
       convertTrialStudentId.value = result.student_id ?? payload.student_id ?? null;
@@ -2381,7 +2381,7 @@ function interceptGoToPurchaseCM(conflict) {
 
 async function handleUniversalBackfillSuccess(result) {
   showBackfillModal.value = false;
-  // in-app #382: a manual course starts with no lesson — open 新增下一堂 for it right away.
+  // in-app #382: a manual course starts with no lesson — open 排課 for it right away.
   if (result?.scheduling_policy === 'manual_occurrence' && result.student_class_id) {
     pendingManualSessionId.value = Number(result.student_class_id);
     convertTrialStudentId.value = result.student_id ?? null;
@@ -3112,7 +3112,7 @@ function onCourseManagerAction({ name, payload } = {}) {
     // in-app #415: 結束課程 in the drawer closes in place (no jump to 學生管理).
     close: () => courseCloseFlow.closeFromDrawer(c), delete: () => { confirmDeleteTarget.value = c; },
     'monthly-correction': () => openMonthlyCorrection(c),
-    'manual-session': () => openManualSessionModal(c), 'monthly-session': () => openMonthlySessionModal(c),
+    'manual-session': () => openManualSessionModal(c),
     'quick-add': () => { if (canQuickAddSession(c) || isMonthlyMode(c)) openQuickAddSessionModal(c); },
     'retry-sessions': () => retryLoadCourseSessions(c),
     'cancel-makeup': () => { if (payload) cancelMakeupSchedule(payload, c); },
@@ -3809,10 +3809,6 @@ function closeManualSessionModal() {
     handoffNarrowedList.value = false;
     loadCourses(1);
   }
-}
-
-function openMonthlySessionModal(course) {
-  openManualSessionModal(course);
 }
 
 function backfillFromManualSession() {
@@ -6119,7 +6115,7 @@ watch(coursesLoading, (loading) => {
     openManualSessionModal(course);
     return;
   }
-  alert('找不到這門課，請清除篩選後在課程卡按「新增下一堂」。');
+  alert('找不到這門課，請清除篩選後在課程卡按「排課」。');
   loadCourses(1);
 });
 watch(coursesLoading, (loading) => {
@@ -6194,7 +6190,7 @@ const { rowModel: rowModelFor, runRowAction, moveLesson, pickLesson } = useCours
   requestDelete: (c) => { confirmDeleteTarget.value = c; },
   openCourseTransfer: (c) => openCourseTransfer(c), openSiblingTransfer, openSubjectCredit,
   openSessionEditFromAction, startSessionReschedule, startSubstitute, openSubstituteV2FromEdit,
-  editCourse, toggleDatesAndMakeups, requestCoursePause, closeCourseInPlace, openManualSessionModal, openMonthlySessionModal,
+  editCourse, toggleDatesAndMakeups, requestCoursePause, closeCourseInPlace, openManualSessionModal,
   openQuickAddSessionModal, duplicateCourseForTeacher, openCommercialPurchaseEntry, openContractAdjustmentModal,
   openContractRevertModal, openPackageConversionPreview, openPaymentSlip, openTuitionLedger,
 });

@@ -2,7 +2,7 @@
   <FormDialog
     ref="dialog"
     :open="show"
-    :title="form.is_monthly ? '補登已上過的課' : '補課／補登（總堂數不變）'"
+    :title="form.is_monthly ? '補登' : '補課／補登（總堂數不變）'"
     :description="`${form.student_name} — ${subjectLabel}`"
     size="sm"
     :submit-label="submitLabel"

@@ -344,10 +344,6 @@ export function usePageGuideTour() {
     nextTick(syncCurrentStep);
   }
 
-  function hasGuideForPage(pageKey, context = {}) {
-    const rawSteps = resolvePageGuideSteps(pageKey, context);
-    return rawSteps.some((step) => !step?.target || document.querySelector(step.target));
-  }
 
   onBeforeUnmount(() => {
     closeTour();
@@ -382,6 +378,5 @@ export function usePageGuideTour() {
     handlePageChange,
     nextStep,
     prevStep,
-    hasGuideForPage,
   };
 }

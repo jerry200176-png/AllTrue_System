@@ -79,7 +79,7 @@ last_reviewed: 2026-10-15
 - 家長端文字：「N 月預估學費，月底依實際上課結算」；轉正後「N 月學費」＋「繳費期限 M/D」。員工帳務明細顯示「預估」而非「未繳」。
 - 不轉換 2026-12-06 以前已開的未繳帳單（另案資料作業）。
 
-`directorRecord` 核帳時，優先找 `billing_period = 當月` 的未繳 Invoice；
+`directorRecord` 核帳時，收最早未繳清的一期（Founder 2026-10-13，取代當月優先）；較早的月份有上課卻還沒開帳單、而較晚那張帳單沒收過錢時，先收還沒開帳單的那個月（#6141）；
 主任收費後 Invoice.Status 更新為 `paid`，同時新一期 `StudentClass.Paid=1`。
 
 主任提醒若存在 `Status in (unpaid, partial)` 的逐期 Invoice，必須優先使用最早未結清 Invoice 的 `DueDate` / `billing_period` 判斷是否進入 0～4 天或逾期提醒；不可用「今天所在月份 + settlement_day」覆蓋未來期帳單。預估帳單不在此集合內。

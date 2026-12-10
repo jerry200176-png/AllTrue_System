@@ -60,7 +60,7 @@ describe('CourseManagement action hierarchy', () => {
   it('routes every ⋯ item to the handler the old row buttons used', () => {
     const rowActions = readFileSync(rowActionsPath, 'utf8');
     for (const h of ['editCourse', 'toggleDatesAndMakeups', 'requestCoursePause', 'closeCourseInPlace', 'openManualSessionModal',
-      'openMonthlySessionModal', 'openQuickAddSessionModal', 'duplicateCourseForTeacher', 'openCommercialPurchaseEntry',
+      'openQuickAddSessionModal', 'duplicateCourseForTeacher', 'openCommercialPurchaseEntry',
       'openContractAdjustmentModal', 'openContractRevertModal', 'openPackageConversionPreview', 'openPaymentSlip', 'openTuitionLedger']) {
       expect(rowActions).toContain(`d.${h}(c)`);
     }
