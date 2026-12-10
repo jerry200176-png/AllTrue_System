@@ -2345,7 +2345,7 @@ async function onEnrollmentConflictDecision(decision) {
         ? '已建立下一期續報'
         : '已建立獨立課程';
     alert(`${label}（${created} 堂）`);
-    // in-app #382: a forced manual course also starts with no lesson — open 新增下一堂 for it.
+    // in-app #382: a forced manual course also starts with no lesson — open 排課 for it.
     if (payload.scheduling_policy === 'manual_occurrence' && result?.student_class_id) {
       pendingManualSessionId.value = Number(result.student_class_id);
       convertTrialStudentId.value = result.student_id ?? payload.student_id ?? null;
@@ -2381,7 +2381,7 @@ function interceptGoToPurchaseCM(conflict) {
 
 async function handleUniversalBackfillSuccess(result) {
   showBackfillModal.value = false;
-  // in-app #382: a manual course starts with no lesson — open 新增下一堂 for it right away.
+  // in-app #382: a manual course starts with no lesson — open 排課 for it right away.
   if (result?.scheduling_policy === 'manual_occurrence' && result.student_class_id) {
     pendingManualSessionId.value = Number(result.student_class_id);
     convertTrialStudentId.value = result.student_id ?? null;
@@ -6115,7 +6115,7 @@ watch(coursesLoading, (loading) => {
     openManualSessionModal(course);
     return;
   }
-  alert('找不到這門課，請清除篩選後在課程卡按「新增下一堂」。');
+  alert('找不到這門課，請清除篩選後在課程卡按「排課」。');
   loadCourses(1);
 });
 watch(coursesLoading, (loading) => {
