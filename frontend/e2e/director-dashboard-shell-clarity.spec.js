@@ -359,7 +359,7 @@ for (const viewport of VIEWPORTS) {
 }
 
 for (const viewport of [VIEWPORTS[0], { name: '402', width: 402, height: 874 }]) {
-  test(`director workbench tabs fit at large text @${viewport.width}`, async ({ page }) => {
+  test(`director workbench tabs fit at large text @${viewport.width}`, { tag: '@iphone-17' }, async ({ page }) => {
     await openPilot(page, { pageName: 'app', viewport });
     const workbench = page.getByRole('main', { name: '主任總覽' });
     await expect(page.getByRole('main')).toHaveCount(1);

@@ -476,7 +476,9 @@ for (const { width, height } of [{ width: 390, height: 844 }, { width: 402, heig
     test.use({ isMobile: true, hasTouch: true });
 
     for (const [size, captionSize] of Object.entries({ standard: '15px', medium: '16px', large: '17px' })) {
-      test(`keeps all eight Settings pages reachable in portrait @${width} ${size}`, async ({ page }) => {
+      test(`keeps all eight Settings pages reachable in portrait @${width} ${size}`, {
+        tag: size === 'large' ? '@iphone-17' : [],
+      }, async ({ page }) => {
         await page.setViewportSize({ width, height });
         await page.addInitScript(textSize => {
           localStorage.setItem('alltrue_text_size', textSize);

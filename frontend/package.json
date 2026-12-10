@@ -64,7 +64,7 @@
     "test:director-acceptance-privacy": "node --test e2e/fixtures/directorPrivacy.test.js",
     "test:director-acceptance-helpers": "node --test e2e/fixtures/directorExportGuard.test.js e2e/fixtures/directorCalendarAcceptance.test.js && python3 ../scripts/tests/test_student_bill_xlsx_acceptance.py",
     "test:e2e:ui-foundation": "playwright test -c playwright.ui-foundation.config.js",
-    "test:iphone-portrait": "ALLTRUE_IPHONE_PORTRAIT=1 playwright test --config=playwright.ui-foundation.config.js ui-foundation-layout-guard.spec.js --grep @iphone-17",
+    "test:iphone-portrait": "ALLTRUE_IPHONE_PORTRAIT=1 playwright test --config=playwright.ui-foundation.config.js",
     "test:visual": "bash ../scripts/visual-docker.sh",
     "test:visual:update": "bash ../scripts/visual-docker.sh --update-snapshots",
     "test:safe-http-href": "node src/lib/safeHttpHref.test.js",

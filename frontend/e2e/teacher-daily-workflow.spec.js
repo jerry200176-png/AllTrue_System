@@ -393,7 +393,7 @@ test('teacher opens subject statistics through the staff search used by UI smoke
   await expect(page).toHaveURL(/app_page=subject-units/);
 });
 
-test.describe('installed teacher workbench in iPhone portrait', () => {
+test.describe('installed teacher workbench in iPhone portrait', { tag: '@iphone-17' }, () => {
   test.use({ isMobile: true, hasTouch: true, deviceScaleFactor: 3 });
 
   for (const viewport of [{ width: 390, height: 844 }, { width: 402, height: 874 }]) {
