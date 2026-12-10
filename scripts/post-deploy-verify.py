@@ -27,6 +27,7 @@ Read-only. Used by `.github/workflows/deploy.yml`:
                 rollback-or-hold decision as a failed verify.
 * `range-additive PREV TARGET` — prints 1 when every migration in the range is a new,
                 additive-only file per the previous commit's classifier, else 0.
+* `schema-staging-mode PREV TARGET` — selects the pre-cutover migration path independently of rollback.
 * `summarize` — the step summary for a failed production executor exit code.
 
 Stdlib only: it runs on the Pi and on a bare GitHub-hosted runner.
@@ -159,9 +160,21 @@ def decide(migration_files: str, migration_ran: str, migrations_additive: str = 
 
 MIGRATIONS_PATHSPEC = ":(top)backend/database/migrations"
 CLASSIFIER_PATH = "scripts/governance/autonomy_gate.py"
+LEARNING_LOOP_MIGRATION = "backend/database/migrations/2026_12_09_120000_add_learning_loop_fields_to_learning_records.php"
+LEARNING_LOOP_BLOB = "8d44c5839dfbfdad00c54db6453815b1606ac683"
+BOUNDED_4508_MIGRATION = "backend/database/migrations/2026_10_26_000001_add_expires_at_to_personal_access_tokens.php"
 
 
-def range_additive(previous_sha: str, target_sha: str, run=subprocess.run) -> str:
+def _git_stdout(run, *args: str) -> str | None:
+    try:
+        result = run(["git", *args], capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return result.stdout if result.returncode == 0 else None
+
+
+def range_additive(previous_sha: str, target_sha: str, run=subprocess.run, *,
+                   pathspecs=(MIGRATIONS_PATHSPEC,), allow_empty=False) -> str:
     """`1` only when every migration in the range is a new, additive-only file; otherwise `0`.
 
     Founder 2026-10-14 (三): code rolled back over additive-only schema (new
@@ -174,21 +187,16 @@ def range_additive(previous_sha: str, target_sha: str, run=subprocess.run) -> st
     import importlib.util
     import tempfile
 
-    def git(*args: str) -> str | None:
-        try:
-            result = run(["git", *args], capture_output=True, text=True, timeout=60)
-        except (OSError, subprocess.SubprocessError):
-            return None
-        return result.stdout if result.returncode == 0 else None
-
-    names = git("diff", "--no-renames", "--name-only", previous_sha, target_sha, "--", MIGRATIONS_PATHSPEC)
-    patch = git("diff", "--no-renames", "--no-color", "--no-ext-diff", "--no-textconv",
-                previous_sha, target_sha, "--", MIGRATIONS_PATHSPEC)
-    source = git("show", f"{previous_sha}:{CLASSIFIER_PATH}")
-    if names is None or patch is None or source is None:
+    names = _git_stdout(run, "diff", "--no-renames", "--name-only", previous_sha, target_sha, "--", *pathspecs)
+    if names is None:
         return "0"
     paths = {line.strip() for line in names.splitlines() if line.strip()}
     if not paths:
+        return "1" if allow_empty else "0"
+    patch = _git_stdout(run, "diff", "--no-renames", "--no-color", "--no-ext-diff", "--no-textconv",
+                        previous_sha, target_sha, "--", *pathspecs)
+    source = _git_stdout(run, "show", f"{previous_sha}:{CLASSIFIER_PATH}")
+    if patch is None or source is None:
         return "0"
     try:
         with tempfile.TemporaryDirectory(prefix="trusted-classifier-") as directory:
@@ -203,6 +211,30 @@ def range_additive(previous_sha: str, target_sha: str, run=subprocess.run) -> st
     except BaseException:  # noqa: BLE001 - any classifier failure (even SystemExit) means hold
         return "0"
     return "1" if set(additive) == paths else "0"
+
+
+def schema_staging_mode(previous_sha: str, target_sha: str, run=subprocess.run) -> str:
+    """Choose pre-cutover staging independently of production activation and rollback approval."""
+    special = _git_stdout(run, "diff", "--no-renames", "--name-status", previous_sha, target_sha,
+                          "--", f":(top,literal){LEARNING_LOOP_MIGRATION}", f":(top,literal){BOUNDED_4508_MIGRATION}")
+    if special is None:
+        return "hold"
+    if not special.strip():
+        return "additive" if range_additive(previous_sha, target_sha, run) == "1" else "legacy"
+    if LEARNING_LOOP_MIGRATION not in special:
+        # The bounded #4508 entry verifies the active checkout before executing.
+        return "legacy"
+
+    # The deployed classifier owns every companion migration. The only exception
+    # for ordering is the exact, independently reviewed LearningRecord expansion.
+    if special.strip() != f"A\t{LEARNING_LOOP_MIGRATION}":
+        return "hold"
+    blob = _git_stdout(run, "rev-parse", "--verify", f"{target_sha}:{LEARNING_LOOP_MIGRATION}")
+    if blob is None or blob.strip() != LEARNING_LOOP_BLOB:
+        return "hold"
+    companions = (MIGRATIONS_PATHSPEC, f":(top,exclude,literal){LEARNING_LOOP_MIGRATION}")
+    compatible = range_additive(previous_sha, target_sha, run, pathspecs=companions, allow_empty=True)
+    return "learning-loop" if compatible == "1" else "hold"
 
 
 _PENDING_RE = re.compile(r"\b(\d{4}_\d{2}_\d{2}_\d{6}_\w+)\b")
@@ -534,6 +566,10 @@ def main(argv=None) -> int:
     r.add_argument("previous_sha")
     r.add_argument("target_sha")
 
+    m = sub.add_parser("schema-staging-mode")
+    m.add_argument("previous_sha")
+    m.add_argument("target_sha")
+
     s = sub.add_parser("summarize")
     s.add_argument("--rc", type=int, required=True)
     s.add_argument("--target-sha", required=True)
@@ -556,6 +592,9 @@ def main(argv=None) -> int:
         return 0
     if args.command == "range-additive":
         print(range_additive(args.previous_sha, args.target_sha))
+        return 0
+    if args.command == "schema-staging-mode":
+        print(schema_staging_mode(args.previous_sha, args.target_sha))
         return 0
     sys.stdout.write(summarize(args.rc, args.target_sha, args.previous_sha, args.runner_verify))
     return 0

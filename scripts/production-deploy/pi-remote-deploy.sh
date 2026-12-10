@@ -338,23 +338,15 @@ PDV="$STAGED_DEPLOY/v.py"
 if ! git show "$TARGET_SHA:scripts/post-deploy-verify.py" > "$PDV" || [ ! -s "$PDV" ]; then
   abort_deploy "Could not capture the reviewed verifier before cutover"
 fi
-LEARNING_LOOP_PATH=backend/database/migrations/2026_12_09_120000_add_learning_loop_fields_to_learning_records.php
-LEARNING_LOOP_BLOB=8d44c5839dfbfdad00c54db6453815b1606ac683
 VERIFY_STAGED_SCHEMA=scripts/production-deploy/verify-staged-schema.php
-SCHEMA_MODE=--connection
-if ! MIGRATION_SCOPE=$(git diff --no-renames --name-status "$PREV_COMMIT" "$TARGET_SHA" -- backend/database/migrations); then
-  abort_deploy "Could not inspect the reviewed migration scope before cutover"
+if ! SCHEMA_MODE=$(python3 -I "$PDV" schema-staging-mode "$PREV_COMMIT" "$TARGET_SHA"); then
+  abort_deploy "Could not classify the reviewed migration scope before cutover"
 fi
-if grep -qF "$LEARNING_LOOP_PATH" <<<"$MIGRATION_SCOPE"; then
-  # #6108: staging applies only to the exact reviewed expansion. The existing
-  # activation and automatic rollback classifiers still judge this range independently.
-  if [ "$MIGRATION_SCOPE" != $'A\t'"$LEARNING_LOOP_PATH" ] \
-      || [ "$(git rev-parse --verify "$TARGET_SHA:$LEARNING_LOOP_PATH")" != "$LEARNING_LOOP_BLOB" ]; then
-    abort_deploy "Learning-loop migration scope differs from the reviewed pre-cutover expansion"
-  fi
-  SCHEMA_MODE=--learning-loop
-fi
-if [ "$SCHEMA_MODE" = --learning-loop ] || [ "$(python3 -I "$PDV" range-additive "$PREV_COMMIT" "$TARGET_SHA")" = 1 ]; then
+case "$SCHEMA_MODE" in
+  legacy|additive|learning-loop) ;;
+  *) abort_deploy "Migration range could not be verified for pre-cutover staging" ;;
+esac
+if [ "$SCHEMA_MODE" != legacy ]; then
   if ! git archive "$TARGET_SHA" -- backend "$VERIFY_STAGED_SCHEMA" | tar -xf - -C "$STAGED_DEPLOY"; then
     abort_deploy "Could not prepare the reviewed backend before schema migration"
   fi
@@ -373,8 +365,8 @@ if [ "$SCHEMA_MODE" = --learning-loop ] || [ "$(python3 -I "$PDV" range-additive
       || printf '%s\n' "$STAGED_MIGRATE_STATUS" | grep -qE '\| No|Pending'; then
     abort_deploy "Staged migration status could not confirm completion; the previous checkout is still live"
   fi
-  if [ "$SCHEMA_MODE" = --learning-loop ]; then
-    if ! DB_HOST=127.0.0.1 DB_SOCKET= DATABASE_URL= php "$STAGED_DEPLOY/$VERIFY_STAGED_SCHEMA" "$SCHEMA_MODE"; then
+  if [ "$SCHEMA_MODE" = learning-loop ]; then
+    if ! DB_HOST=127.0.0.1 DB_SOCKET= DATABASE_URL= php "$STAGED_DEPLOY/$VERIFY_STAGED_SCHEMA" --learning-loop; then
       abort_deploy "LearningRecord schema is incomplete; the previous checkout is still live"
     fi
     # A retry may find this range already applied. Once target code can write

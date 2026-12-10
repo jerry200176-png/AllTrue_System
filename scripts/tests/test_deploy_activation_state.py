@@ -2518,7 +2518,7 @@ class DeployActivationWorkflowContractTest(unittest.TestCase):
 
     def _execute_isolated_schema_cutover(
         self, *, migrate_exit, pending="2026_12_09_x", stage=True, ready=True, live_composer_exit=0,
-        learning_scope="", learning_blob_matches=True, learning_shape=True, connection_matches=True, already_ran=False,
+        staging_mode=None, staging_mode_exit=0, learning_shape=True, connection_matches=True, already_ran=False,
     ):
         """Execute the real pre-activation recipe with a synthetic live checkout and DB."""
         source = REMOTE_DEPLOY.read_text(encoding="utf-8")
@@ -2553,12 +2553,10 @@ class DeployActivationWorkflowContractTest(unittest.TestCase):
                     case "$1" in
                       config|fetch) return 0 ;;
                       show) printf '# fixture verifier\n' ;;
-                      diff) printf '%s\n' "$MIGRATION_SCOPE" ;;
                       archive) tar -cf - -C "$ROOT/target-tree" backend ;;
                       rev-parse)
                         case "$2" in
                             HEAD) cat "$ROOT/live-version" ;;
-                            --verify) printf '%s\n' "$MIGRATION_BLOB" ;;
                             *) printf 'target\n' ;;
                         esac ;;
                       reset) record cutover; printf 'target\n' > "$ROOT/live-version" ;;
@@ -2571,6 +2569,7 @@ class DeployActivationWorkflowContractTest(unittest.TestCase):
                 }
                 python3() {
                     case "$3" in
+                        schema-staging-mode) printf '%s\n' "$STAGING_MODE"; return "$STAGING_MODE_EXIT" ;;
                         range-additive) printf '%s\n' "$STAGE_ELIGIBLE" ;;
                         pending-in-range) printf '1\n' ;;
                         *) return 99 ;;
@@ -2619,8 +2618,9 @@ class DeployActivationWorkflowContractTest(unittest.TestCase):
                 env={"PATH": os.environ["PATH"], "TMPDIR": sandbox, "ROOT": sandbox,
                      "TRACE": str(trace), "MIGRATE_EXIT": str(migrate_exit), "PENDING_MIGRATION": pending,
                      "STAGE_ELIGIBLE": str(int(stage)), "SCHEMA_READY": str(int(ready)),
-                     "LIVE_COMPOSER_EXIT": str(live_composer_exit), "MIGRATION_SCOPE": learning_scope,
-                     "MIGRATION_BLOB": self.LEARNING_LOOP_BLOB if learning_blob_matches else "different",
+                     "LIVE_COMPOSER_EXIT": str(live_composer_exit),
+                     "STAGING_MODE": staging_mode if staging_mode is not None else ("additive" if stage else "legacy"),
+                     "STAGING_MODE_EXIT": str(staging_mode_exit),
                      "LEARNING_SHAPE": str(int(learning_shape)), "CONNECTION_MATCHES": str(int(connection_matches))},
             )
             self.assertEqual([], list(root.glob("tmp.*")), "private deployment directory must be removed")
@@ -2652,12 +2652,10 @@ class DeployActivationWorkflowContractTest(unittest.TestCase):
         self.assertEqual("previous", live)
 
     LEARNING_LOOP_NAME = "2026_12_09_120000_add_learning_loop_fields_to_learning_records"
-    LEARNING_LOOP_SCOPE = f"A\tbackend/database/migrations/{LEARNING_LOOP_NAME}.php"
-    LEARNING_LOOP_BLOB = "8d44c5839dfbfdad00c54db6453815b1606ac683"
 
     def test_learning_loop_schema_is_checked_before_cutover_under_manual_scope(self):
         result, calls, live = self._execute_isolated_schema_cutover(
-            migrate_exit=0, stage=False, learning_scope=self.LEARNING_LOOP_SCOPE, pending=self.LEARNING_LOOP_NAME,
+            migrate_exit=0, stage=False, staging_mode="learning-loop", pending=self.LEARNING_LOOP_NAME,
         )
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual(["backup@previous", "migrate@previous", "learning-schema@previous", "cutover@previous",
@@ -2666,7 +2664,7 @@ class DeployActivationWorkflowContractTest(unittest.TestCase):
 
     def test_learning_loop_completed_ledger_cannot_override_missing_columns(self):
         result, calls, live = self._execute_isolated_schema_cutover(
-            migrate_exit=0, stage=False, learning_scope=self.LEARNING_LOOP_SCOPE, pending=self.LEARNING_LOOP_NAME,
+            migrate_exit=0, stage=False, staging_mode="learning-loop", pending=self.LEARNING_LOOP_NAME,
             learning_shape=False,
         )
         self.assertEqual(14, result.returncode, result.stderr)
@@ -2677,7 +2675,7 @@ class DeployActivationWorkflowContractTest(unittest.TestCase):
         for already_ran, additive in ((False, False), (True, False), (True, True)):
             with self.subTest(already_ran=already_ran, additive=additive):
                 result, calls, live = self._execute_isolated_schema_cutover(
-                    migrate_exit=0, stage=additive, learning_scope=self.LEARNING_LOOP_SCOPE, pending=self.LEARNING_LOOP_NAME,
+                    migrate_exit=0, stage=additive, staging_mode="learning-loop", pending=self.LEARNING_LOOP_NAME,
                     live_composer_exit=1, already_ran=already_ran,
                 )
                 self.assertEqual(13, result.returncode, result.stderr)
@@ -2685,12 +2683,11 @@ class DeployActivationWorkflowContractTest(unittest.TestCase):
                 self.assertEqual(expected + ["learning-schema@previous", "cutover@previous", "flags-held@target"], calls)
                 self.assertEqual("target", live)
 
-    def test_learning_loop_extra_migration_or_different_blob_holds_before_backup(self):
-        for scope, blob_matches in ((self.LEARNING_LOOP_SCOPE + "\nA\tother", True),
-                                    (self.LEARNING_LOOP_SCOPE, False)):
-            with self.subTest(scope=scope, blob_matches=blob_matches):
+    def test_unverified_migration_scope_holds_before_backup(self):
+        for mode, status in (("hold", 0), ("unrecognized", 0), ("", 0), ("additive", 1)):
+            with self.subTest(mode=mode, status=status):
                 result, calls, live = self._execute_isolated_schema_cutover(
-                    migrate_exit=0, stage=False, learning_scope=scope, learning_blob_matches=blob_matches,
+                    migrate_exit=0, staging_mode=mode, staging_mode_exit=status,
                 )
                 self.assertEqual(14, result.returncode, result.stderr)
                 self.assertEqual([], calls)
@@ -3772,7 +3769,8 @@ class PostDeployVerifyRollbackTest(unittest.TestCase):
         for additive in ("0", "", "unknown", "true"):
             self.assertEqual("hold", self.pdv.decide("2", "1", additive), additive)
 
-    def _range_repo(self, repo, prev_classifier, migration, target_classifier=None, edit_existing=False):
+    def _range_repo(self, repo, prev_classifier, migration, target_classifier=None, edit_existing=False,
+                    learning_loop_source=None, prior_learning_loop=False, remove_after_base=(), migration_path=None):
         def git(*args):
             return subprocess.run(["git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", *args],
                                   check=True, capture_output=True, text=True).stdout.strip()
@@ -3782,21 +3780,68 @@ class PostDeployVerifyRollbackTest(unittest.TestCase):
         (root / "scripts" / "governance").mkdir(parents=True)
         old = root / "backend" / "database" / "migrations" / "2026_01_01_000000_old.php"
         old.write_text("<?php\n")
+        learning_loop = root / self.pdv.LEARNING_LOOP_MIGRATION
+        if prior_learning_loop:
+            learning_loop.write_bytes(b"<?php\n")
         if prev_classifier is not None:
             (root / "scripts" / "governance" / "autonomy_gate.py").write_text(prev_classifier)
         git("init", "-q")
         git("add", ".")
         git("commit", "-qm", "base")
         prev = git("rev-parse", "HEAD")
+        for name in remove_after_base:
+            (root / name).unlink()
         if migration is not None:
-            target = old if edit_existing else root / "backend" / "database" / "migrations" / "2026_10_14_000000_x.php"
+            target = old if edit_existing else root / (migration_path or "backend/database/migrations/2026_10_14_000000_x.php")
             target.write_text(migration)
+        if learning_loop_source is not None:
+            learning_loop.write_bytes(learning_loop_source)
         (root / "a.txt").write_text("code")
         if target_classifier is not None:
             (root / "scripts" / "governance" / "autonomy_gate.py").write_text(target_classifier)
         git("add", ".")
         git("commit", "-qm", "target")
         return prev, git("rev-parse", "HEAD")
+
+    def test_schema_staging_uses_exact_reviewed_expansion_and_trusted_companion_classifier(self):
+        classifier = (ROOT / self.pdv.CLASSIFIER_PATH).read_text()
+        learning = (ROOT / self.pdv.LEARNING_LOOP_MIGRATION).read_bytes()
+        migrations = ROOT / "backend" / "database" / "migrations"
+        additive = (migrations / "2026_11_29_120000_add_teaching_campus_id_to_student_class.php").read_text()
+        destructive = "<?php\nSchema::drop('StudentClass');\n"
+        permissive = "def additive_migration_paths(paths, patch): return set(paths)\n"
+        cases = (
+            ("ordinary release", dict(migration=None), "legacy", "0"),
+            ("ordinary additive range", dict(migration=additive), "additive", "1"),
+            ("reviewed expansion alone", dict(migration=None, learning_loop_source=learning), "learning-loop", "0"),
+            ("reviewed expansion with trusted additive companion",
+             dict(migration=additive, learning_loop_source=learning), "learning-loop", "0"),
+            ("destructive companion with permissive destination classifier",
+             dict(migration=destructive, learning_loop_source=learning, target_classifier=permissive), "hold", "0"),
+            ("edit to a previously deployed companion",
+             dict(migration=additive, learning_loop_source=learning, edit_existing=True), "hold", "0"),
+            ("different expansion blob",
+             dict(migration=additive, learning_loop_source=learning + b"\n"), "hold", "0"),
+            ("reviewed blob replacing a previously added migration",
+             dict(migration=None, learning_loop_source=learning, prior_learning_loop=True), "hold", "0"),
+            ("deleted learning-loop migration",
+             dict(migration=None, prior_learning_loop=True, remove_after_base=(self.pdv.LEARNING_LOOP_MIGRATION,)),
+             "hold", "0"),
+            ("reviewed expansion with a deleted companion",
+             dict(migration=None, learning_loop_source=learning,
+                  remove_after_base=("backend/database/migrations/2026_01_01_000000_old.php",)), "hold", "0"),
+            ("bounded #4508 stays target-bound even if structurally additive",
+             dict(migration=additive, migration_path=self.pdv.BOUNDED_4508_MIGRATION), "legacy", "1"),
+            ("bounded #4508 cannot accompany the reviewed expansion before cutover",
+             dict(migration=additive, migration_path=self.pdv.BOUNDED_4508_MIGRATION, learning_loop_source=learning), "hold", "0"),
+        )
+        for label, params, mode, additive_rollback in cases:
+            with self.subTest(label=label), tempfile.TemporaryDirectory(prefix="alltrue-schema-range-") as repo:
+                previous, target = self._range_repo(repo, classifier, **params)
+                run = lambda cmd, **kw: subprocess.run(cmd, cwd=Path(repo) / "backend", **kw)  # noqa: E731
+                self.assertEqual(mode, self.pdv.schema_staging_mode(previous, target, run=run))
+                self.assertEqual(additive_rollback, self.pdv.range_additive(previous, target, run=run))
+                self.assertEqual("hold", self.pdv.schema_staging_mode(previous, "f" * 40, run=run))
 
     def test_range_additive_uses_the_previous_commits_classifier_and_fails_closed(self):
         real = (ROOT / "scripts" / "governance" / "autonomy_gate.py").read_text()
