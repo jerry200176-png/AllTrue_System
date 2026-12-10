@@ -2,8 +2,11 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
 import { readFileSync } from 'node:fs';
 
+// Only the network and the session are faked: the real authedFetch builds the Authorization header (a token passed
+// as an un-awaited Promise once went out as "Bearer [object Promise]").
 const authedFetch = vi.fn();
-vi.mock('../../lib/authedFetch', () => ({ authedFetch: (...a) => authedFetch(...a), getAccessToken: () => 't' }));
+vi.mock('../../lib/loadingBar', () => ({ trackedFetch: (...a) => authedFetch(...a) }));
+vi.mock('../../supabase', () => ({ supabase: { auth: { getSession: async () => ({ data: { session: { access_token: 'tok-1' } } }) } } }));
 import WaiveCourseDialog from '../tuition/WaiveCourseDialog.vue';
 
 const json = (status, body) => ({ ok: status < 300, status, json: async () => body });
@@ -23,6 +26,7 @@ describe('WaiveCourseDialog (改成不收), shared by 帳務中心 and 課程管
     authedFetch.mockResolvedValueOnce(json(200, { data: [{ waivable_amount: 4400 }] })).mockResolvedValueOnce(json(200, {}));
     await open();
     expect(authedFetch.mock.calls[0][0]).toBe('/api/v1/accounting/settled-courses?course_id=7');
+    expect(new Headers(authedFetch.mock.calls[0][1].headers).get('Authorization')).toBe('Bearer tok-1');
     expect(q('tc-waive-amount').textContent).toContain('4,400');
     expect(q('tc-waive-confirm').disabled).toBe(true); // no reason yet
     await type('學生不上了');
@@ -31,6 +35,7 @@ describe('WaiveCourseDialog (改成不收), shared by 帳務中心 and 課程管
     const [url, init] = authedFetch.mock.calls[1];
     expect(url).toBe('/api/v1/accounting/courses/7/waive');
     expect(JSON.parse(init.body)).toEqual({ reason: '學生不上了', expected_amount: 4400 });
+    expect(new Headers(init.headers).get('Authorization')).toBe('Bearer tok-1');
     expect(w.emitted('waived')).toHaveLength(1);
   });
 
@@ -55,6 +60,7 @@ describe('WaiveCourseDialog (改成不收), shared by 帳務中心 and 課程管
     const page = readFileSync('src/pages/CourseManagement.vue', 'utf8');
     expect(page).toContain("const canWaiveClosed = (c) => isDirectorRole(props.userRole) && closedPaymentState(c) === 'pending' && !isPackageMember(c);");
     expect(page).toContain('<button v-if="canWaiveClosed(c)"');
+    expect(page).toContain('<button v-if="canWaiveClosed(hc)"'); // the history list, where an ended contract sits
     expect(page).toContain('<WaiveCourseDialog :course="waiveTarget" @close="waiveTarget = null" @waived="onCourseWaived" />');
     expect(page).not.toContain('在那一列的「•••」選「改成不收」');
   });

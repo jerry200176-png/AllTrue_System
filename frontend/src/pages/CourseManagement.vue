@@ -308,7 +308,7 @@
                         <span class="settled-course-callout__icon" aria-hidden="true">✅</span>
                         <span class="settled-course-callout__main tw:font-semibold">{{ effectiveClosedReason(c) === 'contract_amended' ? '合約已提前結束' : '已結案' }}</span>
                         <span class="settled-course-callout__sub tw:min-w-0 tw:text-pretty">{{ effectiveClosedReason(c) === 'converted_trial' ? '已轉正式，試聽紀錄保留' : (closedPaymentState(c) === 'unknown' ? PAYMENT_STATUS_LOADING_LABEL : closedPaymentState(c) === 'pending' ? '尚未完成繳費' : (effectiveClosedReason(c) === 'waived' ? `欠款：${WAIVED_LABEL}` : effectiveClosedReason(c) === 'settled' ? '手動結案，無需續報' : (effectiveClosedReason(c) === 'contract_amended' ? '堂數已調整結束' : '堂數已用完'))) }}</span>
-                        <button v-if="canWaiveClosed(c)" :class="rowAction.secondary" type="button" :data-testid="`course-waive-${c.id}`" @click.stop="waiveTarget = { id: c.id, student_name: c.student_name || group.student_name, subject: getSubjectLabel(c.subject) }">改成「{{ WAIVED_LABEL }}」</button>
+                        <button v-if="canWaiveClosed(c)" :class="rowAction.secondary" type="button" :data-testid="`course-waive-${c.id}`" @click.stop="openWaive(c, group)">改成「{{ WAIVED_LABEL }}」</button>
                       </div>
                       <div class="subject-line tw:flex tw:flex-wrap tw:items-center tw:gap-x-2 tw:gap-y-1.5">
                         <span :class="['subject-name', factRow.value, 'tw:text-tpl-body', { 'tw:text-tpl-secondary': c.status === 'inactive' }]">{{ getSubjectLabel(c.subject) }}</span><span class="subject-teacher tw:text-tpl-body tw:font-normal tw:whitespace-nowrap tw:text-tpl-secondary">{{ c.teacher_name || '待指派' }}</span>
@@ -658,6 +658,7 @@
                         <button class="action-dropdown-item" role="menuitem" @click="duplicateCourseForTeacher(hc); closeActionMenu()"><span class="material-symbols-outlined action-icon" aria-hidden="true">content_copy</span> {{ DUAL_TEACHER_COPY_LABEL }}</button>
                         <p class="action-section-label">狀態管理</p>
                         <button v-if="hc.status === 'inactive' && hc.closed_reason !== 'waived'" class="action-dropdown-item action-dropdown-resume" role="menuitem" @click="requestCoursePause(hc); closeActionMenu()"><span class="material-symbols-outlined action-icon" aria-hidden="true">play_circle</span> 恢復課程</button>
+                        <button v-if="canWaiveClosed(hc)" class="action-dropdown-item" role="menuitem" :data-testid="`course-waive-${hc.id}`" @click="openWaive(hc, group); closeActionMenu()"><span class="material-symbols-outlined action-icon" aria-hidden="true">money_off</span> 改成「{{ WAIVED_LABEL }}」</button>
                         <button v-if="effectiveClosedReason(hc) === 'contract_amended'" class="action-dropdown-item" role="menuitem" @click="runRowAction(hc, 'contract-revert'); closeActionMenu()"><span class="material-symbols-outlined action-icon" aria-hidden="true">undo</span> 撤銷調整</button>
                         <hr class="action-dropdown-divider" />
                         <p class="action-section-label action-section-label--danger">危險操作</p>
@@ -4866,6 +4867,7 @@ const reloadCoursesQuietly = () => { quietRefreshNext = true; return loadCourses
 // Package members are waived as a whole in 帳務中心; the server still decides (WaiveGate) and its refusal shows in the dialog.
 const waiveTarget = ref(null);
 const canWaiveClosed = (c) => isDirectorRole(props.userRole) && closedPaymentState(c) === 'pending' && !isPackageMember(c);
+const openWaive = (c, group) => { waiveTarget.value = { id: c.id, student_name: c.student_name || group?.student_name || '', subject: getSubjectLabel(c.subject) }; };
 function onCourseWaived() {
   waiveTarget.value = null;
   toastRef.value?.show?.({ title: `已改成「${WAIVED_LABEL}」`, variant: 'success' });
