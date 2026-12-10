@@ -11,6 +11,7 @@ use App\Models\PaymentReport;
 use App\Models\Student;
 use App\Models\StudentClass;
 use App\Services\Billing\ContractMoneyState;
+use App\Services\Billing\RecordGate;
 use App\Services\InvoiceAmountReconciliationService;
 use App\Services\MonthlyBillingService;
 use App\Services\BillingPayableResolver;
@@ -1059,8 +1060,11 @@ class AlertController extends Controller
         if ($payable['payable_status'] === 'review_required') {
             return response()->json(['message' => '這門課已列在共用帳單，請在原帳單查看繳費單。', 'code' => 'course_on_shared_bill'], 422);
         }
-        // in-app #432 (#4573 review): a settled bill does not hold the slip while a later month is still unbilled.
-        if ($mode === 'date' && (int) ($payable['payable_outstanding'] ?? 0) <= 0 && $this->monthlyBilling->unbilledPeriodFor($sc) !== null) {
+        // With no owing bill, use the same uncovered month as the collection ledger (#432, #666).
+        $unbilledPeriod = $mode === 'date' && (int) ($payable['payable_outstanding'] ?? 0) <= 0
+            ? $this->monthlyBilling->unbilledPeriodFor($sc)
+            : null;
+        if ($unbilledPeriod !== null) {
             $payable = $this->payableResolver->unbilled();
         }
         $payablePeriod = (string) ($payable['payable_billing_period'] ?? '');
@@ -1076,6 +1080,11 @@ class AlertController extends Controller
                 ->orderByDesc('id')
                 ->first())
             : null;
+        // Only ignore a fallback bill if a new director payment would also skip it (#666).
+        if ($unbilledPeriod !== null && $openInvoice !== null
+            && app(RecordGate::class)->pickOpenInvoice($studentClassId, $sc, newEntry: true) === null) {
+            $openInvoice = null;
+        }
         $invoiceProjection = $payableInvoice
             ? $this->invoiceAmounts->resolve($payableInvoice->setRelation('studentClass', $sc), $sc)
             : null;
@@ -1083,7 +1092,7 @@ class AlertController extends Controller
             ? $this->monthlyBilling->invoiceSlipBillingPeriod($openInvoice, $invoiceProjection['billing_period'] ?? $payablePeriod)
             : null;
         $billingPeriod = $mode === 'date'
-            ? ($openBillingPeriod ?? $this->monthlyBilling->collectionPeriodFor($sc, $today)) // in-app #432: oldest unbilled month first
+            ? ($openBillingPeriod ?? $unbilledPeriod ?? $this->monthlyBilling->collectionPeriodFor($sc, $today))
             : null;
         $billing = $mode === 'date'
             ? $this->monthlyBilling->summarizePeriod($sc, $billingPeriod)
