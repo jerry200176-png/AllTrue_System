@@ -880,6 +880,8 @@ class AccountingController extends Controller
                 'course_ref' => $this->courseRef((int) $class->ID),
                 'subject' => $class->displaySubjectName($subjectNames),
                 'schedule_mode' => (string) ($class->ScheduleMode ?? ''),
+                // in-app #665: lets the panel fold a used-up, paid old contract; display only.
+                'remaining_sessions' => $class->RemainingSessions !== null ? (float) $class->RemainingSessions : null,
                 'charge' => (int) ($class->Charge ?? 0),
                 // #4115 (Founder Q2 = A): display-only, compared with an issued bill; never rewrites a bill.
                 'current_contract_charge' => $class->currentContractCharge(),

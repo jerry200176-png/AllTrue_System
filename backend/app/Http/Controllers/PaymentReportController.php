@@ -450,7 +450,9 @@ class PaymentReportController extends Controller
             }
 
             if (! $invoice) {
-                $invoice = $this->pickOpenInvoice((int) $report->StudentClassID, $sc);
+                // in-app #666: a report stamped with its month follows the new-entry rule; the month check below still refuses
+                // any other month, so a waiting report never moves. An unstamped report keeps the older rule.
+                $invoice = $this->recordGate->pickOpenInvoice((int) $report->StudentClassID, $sc, true, $report->billing_period !== null);
             }
             // #4597 Codex P1: a count package owes one obligation; a payment through another member pays its open bill.
             if (! $invoice && $sc && $this->isSharedPackageObligation($package, $sc)) {
@@ -633,6 +635,8 @@ class PaymentReportController extends Controller
             'replaces_invoice_id' => 'nullable|integer|min:1',
             'correction_reason' => 'required_with:replaces_invoice_id|string|min:3|max:80',
             'idempotency_key'   => 'required_with:replaces_invoice_id|uuid',
+            // in-app #666: the month the form quoted (monthly). When sent, another month is refused, even at the same price.
+            'billing_period'    => 'nullable|date_format:Y-m',
         ]);
         $freeGift = (bool) ($data['free_gift'] ?? false);
 
@@ -743,7 +747,7 @@ class PaymentReportController extends Controller
 
             // 沒指定帳單：用名單上顯示的那張（月結＝最早未繳清的一期；Founder 2026-10-13，取代 FR-006 當月優先）
             if (! $invoice) {
-                $invoice = $this->recordGate->pickOpenInvoice((int) $sc->ID, $lockedCourse, true);
+                $invoice = $this->recordGate->pickOpenInvoice((int) $sc->ID, $lockedCourse, true, true);
             }
 
             if ($invoice && ($covered = $this->recordGate->coveredRefusal($invoice, $lockedCourse, true))) {
@@ -766,6 +770,16 @@ class PaymentReportController extends Controller
                 $projection = $invoice ? $this->invoiceProjection($invoice, $lockedCourse) : null;
                 $expectedAmount = $projection && !$projection['repriceable'] ? (int) $projection['outstanding_amount']
                     : max(0, (int) $billing['charge'] - (int) ($projection['net_applied'] ?? 0));
+                if (!empty($data['billing_period']) && $data['billing_period'] !== $billingPeriod) {
+                    return response()->json([
+                        'message' => sprintf('畫面上是 %s，現在要先收 %s（出席或帳單有變動）。沒有登記任何款項，請核對期別和應收金額後再登記。',
+                            Carbon::createFromFormat('!Y-m', $data['billing_period'])->format('Y 年 n 月'),
+                            Carbon::createFromFormat('!Y-m', $billingPeriod)->format('Y 年 n 月')),
+                        'code' => 'monthly_period_changed',
+                        'billing_period' => $billingPeriod,
+                        'expected_amount' => $expectedAmount,
+                    ], 422);
+                }
                 if ((int) $data['amount'] !== $expectedAmount) {
                     $month = Carbon::createFromFormat('!Y-m', $billingPeriod)->format('Y 年 n 月');
                     return response()->json([

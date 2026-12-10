@@ -52,7 +52,7 @@
                   type="button"
                   :disabled="submitting"
                   @click="emit('manual-session', c)"
-                >新增下一堂</button>
+                >排課</button>
                 <button
                   v-if="!isTrial && canPurchase"
                   class="small btn-renew-warn"
@@ -147,7 +147,7 @@ const props = defineProps({
   blockCreate: { type: Boolean, default: false },
   // Payment type of the course being attempted; a monthly attempt can never be a generic renewal.
   attemptedPaymentType: { type: String, default: '' },
-  // 新增下一堂 is director/admin only on the server (403 for teachers), so callers can hide it.
+  // 排課 is director/admin only on the server (403 for teachers), so callers can hide it.
   canManualSession: { type: Boolean, default: true },
   // #3965: 續課 opens the student's course page, which teachers do not have; callers hide it for them.
   canPurchase: { type: Boolean, default: true },
@@ -167,7 +167,7 @@ const canRenewHere = computed(() => !isTutoring.value
   && (!props.attemptedPaymentType || props.attemptedPaymentType === 'session')
   && !(props.conflicts || []).some((c) => c?.schedule_mode && c.schedule_mode !== 'count')
   && !(props.conflicts || []).some((c) => c?.existing_range && c?.new_range));
-// #3745: a trial has no 加購, but an empty manual trial still needs 新增下一堂.
+// #3745: a trial has no 加購, but an empty manual trial still needs 排課.
 const showActions = computed(() => (!isTrial.value && props.canPurchase)
   || (props.canManualSession && (props.conflicts || []).some(needsFirstManualLesson)));
 const isTutoring = computed(() => String(props.classType || '').toLowerCase() === 'tutoring');

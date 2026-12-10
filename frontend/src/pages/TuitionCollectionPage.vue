@@ -2,12 +2,11 @@
   <div ref="pageEl" :class="['tc-page', pageShell]">
     <PageHeader title="帳務中心" :context="`處理未繳、${REPORT_STATUS_LABELS.pending}與確認入帳。`" data-guide="tuition-header">
       <template #actions>
-        <Button variant="outline" :class="[control.page, 'tw:max-md:flex-1']" :disabled="loading" @click="startGuide"><CircleHelp class="tw:size-4" :stroke-width="2" aria-hidden="true" />操作導覽</Button>
         <Button variant="outline" size="icon" :class="control.pageIcon" aria-label="重新整理" :aria-busy="activeTabLoading ? 'true' : undefined" :disabled="activeTabLoading" @click="refreshActiveTab()"><RefreshCw :class="['tw:size-5', { 'tw:animate-spin': activeTabLoading }]" :stroke-width="2" aria-hidden="true" /></Button>
       </template>
     </PageHeader>
 
-    <div :class="pageTabs.list" role="tablist" aria-label="帳務中心分頁" data-guide="tuition-tabs">
+    <div :class="pageTabs.list" role="tablist" aria-label="帳務中心分頁">
       <button
         v-for="tab in visibleAccountingTabs"
         :key="tab.key"
@@ -466,9 +465,7 @@
                     <StatusBadge v-if="row.closed_reason === 'waived'" tone="neutral">{{ WAIVED_LABEL }}</StatusBadge>
                     <span v-else-if="!row.legacy_paid_without_invoice && !row.has_exception && !row.pending_reconciliation && !row.payment_review_required" class="tw:text-tpl-caption tw:text-tpl-secondary">正常</span>
                   </div>
-                  <template v-if="row.payment_review_required">
-                    <div v-for="r in reviewReasonFixes(row.review_reasons)" :key="r.code" :class="[dataTable.sub, 'tw:mt-1']" :data-testid="`tc-review-fix-${row.student_class_id}-${r.code}`">需核對：{{ r.label }}。怎麼處理：{{ r.text }}</div>
-                  </template>
+                  <div v-if="row.payment_review_required && reviewReasonsText(row.review_reasons)" :class="[dataTable.sub, 'tw:mt-1']" :data-testid="`tc-review-why-${row.student_class_id}`">{{ reviewReasonsText(row.review_reasons) }}</div>
                 </TableCell>
                 <TableCell :class="[dataTable.cell, dataTable.stackCell, dataTable.stackWide, 'tw:pr-4 tw:md:pr-5']">
                   <div class="tw:flex tw:flex-wrap tw:items-center tw:gap-1.5 tw:lg:flex-nowrap tw:lg:justify-end">
@@ -797,7 +794,7 @@ import { useSelection } from '../composables/useSelection';
 import { askConfirm } from '../composables/useConfirmDialog';
 import ConfirmDialogHost from '../components/course-management/ConfirmDialogHost.vue';
 import ActionMenu from '../components/ActionMenu.vue';
-import { ArrowLeft, CalendarCog, CalendarOff, CheckCircle2, CircleHelp, Crosshair, Download, Headset, Info, Landmark, Loader2, ReceiptText, RefreshCw, SlidersHorizontal, Undo2 } from '@lucide/vue';
+import { ArrowLeft, CalendarCog, CalendarOff, CheckCircle2, Crosshair, Download, Headset, Info, Landmark, Loader2, ReceiptText, RefreshCw, SlidersHorizontal, Undo2 } from '@lucide/vue';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -820,7 +817,7 @@ import {
 } from '../lib/studentClassDisplay.js';
 import { humanizeApiErrorMessage } from '../lib/humanizeApiErrorMessage.js';
 import { normalizeNavigationId, resolveTuitionFocusRow } from '../lib/workflowNavigationContext.js';
-import { isLegacyPaidFlagOnly, LEGACY_FLAG_UNVERIFIED_LABEL, TUITION_STATUS_CONFIG, REPORT_STATUS_LABELS, REVIEW_REQUIRED_LABEL, REVIEW_REQUIRED_SHORT_LABEL, LEGACY_FLAG_UNVERIFIED_HELP, reviewReasonFixes, WAIVED_LABEL, ENDED_PENDING_LABEL, PAUSED_PENDING_LABEL } from '../lib/courseMoneyState.js';
+import { isLegacyPaidFlagOnly, LEGACY_FLAG_UNVERIFIED_LABEL, TUITION_STATUS_CONFIG, REPORT_STATUS_LABELS, REVIEW_REQUIRED_LABEL, REVIEW_REQUIRED_SHORT_LABEL, LEGACY_FLAG_UNVERIFIED_HELP, reviewReasonFixes, reviewReasonsText, WAIVED_LABEL, ENDED_PENDING_LABEL, PAUSED_PENDING_LABEL } from '../lib/courseMoneyState.js';
 
 const props = defineProps({
   branchId: { type: [Number, String], default: null },
@@ -829,7 +826,7 @@ const props = defineProps({
   initialCourseId: { type: [Number, String], default: null },
 });
 
-const emit = defineEmits(['navigate', 'clear-initial-tab', 'clear-initial-context', 'start-guide']);
+const emit = defineEmits(['navigate', 'clear-initial-tab', 'clear-initial-context']);
 
 const loading = ref(false);
 const error = ref('');
@@ -1382,14 +1379,6 @@ function defaultAccountingFilters() {
 function openReceiptByReport(reportId) {
   receiptReportId.value = Number(reportId);
   receiptOpen.value = true;
-}
-
-// The guide's steps point at the student list; other tabs don't render it, and the tour drops absent targets (Codex P2 on #4889).
-// The button is disabled while the list loads, since the list hides its targets until then.
-async function startGuide() {
-  activeAccountingTab.value = 'students';
-  await nextTick();
-  emit('start-guide');
 }
 
 const roster = ref(null);
