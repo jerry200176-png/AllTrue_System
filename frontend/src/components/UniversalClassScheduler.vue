@@ -78,7 +78,7 @@
                 role="tab"
                 :aria-selected="pkgForm.payment_type === 'session'"
                 :class="['pkg-billing-option', { active: pkgForm.payment_type === 'session' }]"
-                @click="setPkgPaymentType('session')"
+                @click="setPkgPaymentType('session', $event.currentTarget)"
               >
                 <span class="pkg-billing-title">堂數制</span>
                 <span class="pkg-billing-tag badge-gray">一次購入 N 堂共用池</span>
@@ -88,7 +88,7 @@
                 role="tab"
                 :aria-selected="pkgForm.payment_type === 'monthly'"
                 :class="['pkg-billing-option', { active: pkgForm.payment_type === 'monthly' }]"
-                @click="setPkgPaymentType('monthly')"
+                @click="setPkgPaymentType('monthly', $event.currentTarget)"
               >
                 <span class="pkg-billing-title">月結制</span>
                 <span class="pkg-billing-tag badge-blue">按實際出席堂數計費</span>
@@ -252,16 +252,16 @@
                     :key="'c-' + d"
                     class="pkg-date-chip"
                     :style="{ borderColor: pkgSubjectColor(idx), color: pkgSubjectColor(idx) }"
-                  >{{ d.slice(5) }}<button type="button" @click.stop="removePkgConfirmedDate(idx, di)">✕</button></span>
+                  >{{ d.slice(5) }}<button type="button" :aria-label="`移除補登 ${d}`" @click.stop="removePkgConfirmedDate(idx, di)"><X :size="14" aria-hidden="true" /></button></span>
                 </template>
                 <template v-if="subj.planned_dates && subj.planned_dates.length > 0">
                   <span class="pkg-card-count">{{ subj.planned_dates.length }} 堂已排課（{{ subj.start_time || '16:00' }}）</span>
                   <span
                     v-for="(d, di) in subj.planned_dates"
                     :key="'p-' + d"
-                    class="pkg-date-chip pkg-date-chip--planned"
-                    :style="{ background: pkgSubjectColor(idx), borderColor: pkgSubjectColor(idx) }"
-                  >{{ d.slice(5) }}<button type="button" @click.stop="removePkgPlannedDate(idx, di)">✕</button></span>
+                    class="pkg-date-chip"
+                    :style="{ borderColor: pkgSubjectColor(idx) }"
+                  >{{ d.slice(5) }}<button type="button" :aria-label="`移除預排 ${d}`" @click.stop="removePkgPlannedDate(idx, di)"><X :size="14" aria-hidden="true" /></button></span>
                 </template>
               </div>
               <div v-else-if="pkgForm.payment_type !== 'monthly'" class="pkg-card-dates">
@@ -299,6 +299,7 @@
                 :key="idx"
                 type="button"
                 :class="['pkg-cal-tab', { active: pkgActiveSubjectIdx === idx }]"
+                :aria-pressed="pkgActiveSubjectIdx === idx"
                 :style="pkgActiveSubjectIdx === idx ? { background: pkgSubjectColor(idx), borderColor: pkgSubjectColor(idx) } : { borderColor: pkgSubjectColor(idx), color: pkgSubjectColor(idx) }"
                 @click="pkgActiveSubjectIdx = idx"
               >{{ pkgSubjectLabel(subj.subject) }}<span v-if="(subj.planned_dates?.length || 0) > 0"> ({{ subj.planned_dates.length }})</span></button>
@@ -333,6 +334,7 @@
                 :key="cell.key"
                 type="button"
                 :data-ymd="cell.ymd"
+                :aria-label="pkgCalendarCellLabel(cell)"
                 :class="['calendar-cell', { muted: !cell.inMonth || cell.disabled, 'pkg-cell-disabled': cell.disabled, 'pkg-cell-has-planned': cell.plannedIndices.length > 0 }]"
                 :disabled="cell.disabled"
                 @click="onPkgDateClick(cell)"
@@ -937,12 +939,21 @@
         </div>
       </div>
     </div>
+    <ConfirmDialog
+      :open="Boolean(pendingPkgPaymentType)"
+      title="切換計費方式？"
+      description="切換後會清空已補登與預排的日期。"
+      confirm-label="切換計費方式"
+      destructive
+      @confirm="confirmPkgPaymentType"
+      @update:open="onPkgPaymentConfirmationOpen"
+      @close-auto-focus="restorePkgPaymentFocus"
+    />
     <transition name="pkg-toast">
       <div
         v-if="pkgToast.show"
         :class="['pkg-toast', pkgToast.kind === 'error' ? 'pkg-toast--error' : 'pkg-toast--success']"
-        role="status"
-        aria-live="polite"
+        :role="pkgToast.kind === 'error' ? 'alert' : 'status'"
       >
         <span class="material-symbols-outlined">{{ pkgToast.kind === 'error' ? 'error' : 'check_circle' }}</span>
         <span>{{ pkgToast.message }}</span>
@@ -953,6 +964,8 @@
 
 <script setup>
 import { computed, onMounted, reactive, ref, watch } from 'vue';
+import { X } from '@lucide/vue';
+import ConfirmDialog from './app-overlay/ConfirmDialog.vue';
 import AtNumberStepper from './design-system/AtNumberStepper.vue';
 import { createUniversalClassSchedule } from '../lib/universalSchedulerApi';
 import { createMultiSubjectPackage } from '../lib/coursePackagesApi';
@@ -1283,7 +1296,7 @@ function showPkgToast(message, kind = 'success') {
   pkgToast.kind = kind;
   pkgToast.show = true;
   if (pkgToastTimer) clearTimeout(pkgToastTimer);
-  pkgToastTimer = setTimeout(() => { pkgToast.show = false; }, 3000);
+  pkgToastTimer = setTimeout(() => { pkgToast.show = false; }, kind === 'error' ? 5000 : 3000);
 }
 
 const pkgRateError = computed(() => {
@@ -1299,17 +1312,38 @@ const pkgSettlementDayError = computed(() => {
   return '';
 });
 
-function setPkgPaymentType(mode) {
+const pendingPkgPaymentType = ref(null);
+let pkgPaymentTrigger;
+
+function setPkgPaymentType(mode, trigger) {
   if (mode !== 'session' && mode !== 'monthly') return;
   if (pkgForm.payment_type === mode) return;
-  // 若已填入堂數資料（補登日期），切換前提醒使用者
-  const hasManualDates = pkgForm.subjects.some((s) => (s.confirmed_dates || []).length > 0 || (s.planned_dates || []).length > 0);
-  if (hasManualDates) {
-    const ok = confirm('切換計費方式將清空已補登與逐堂預排的堂數設定，確定繼續？');
-    if (!ok) return;
-    pkgForm.subjects.forEach((s) => { s.confirmed_dates = []; s.planned_dates = []; });
+  if (pkgForm.subjects.some((s) => s.confirmed_dates.length || s.planned_dates?.length)) {
+    pendingPkgPaymentType.value = mode;
+    pkgPaymentTrigger = trigger;
+    return;
   }
   pkgForm.payment_type = mode;
+}
+
+function confirmPkgPaymentType() {
+  if (!pendingPkgPaymentType.value) return;
+  pkgForm.subjects.forEach((s) => { s.confirmed_dates = []; s.planned_dates = []; });
+  pkgForm.payment_type = pendingPkgPaymentType.value;
+  pendingPkgPaymentType.value = null;
+}
+
+function onPkgPaymentConfirmationOpen(open) {
+  // The shared dialog can emit its close event before emitting confirm.
+  if (!open) queueMicrotask(() => { pendingPkgPaymentType.value = null; });
+}
+
+function restorePkgPaymentFocus(event) {
+  if (pkgPaymentTrigger?.isConnected) {
+    event.preventDefault();
+    pkgPaymentTrigger.focus();
+  }
+  pkgPaymentTrigger = undefined;
 }
 
 const PKG_SUBJECT_COLORS = [
@@ -1422,7 +1456,7 @@ function onPkgDateClick(cell) {
       return;
     }
     if (pkgTotalConfirmedCount.value + pkgTotalPlannedCount.value + 1 > pkgForm.total_sessions) {
-      alert(`已補登與預排合計不可超過總堂數 ${pkgForm.total_sessions}`);
+      showPkgToast(`已補登與預排合計不可超過總堂數 ${pkgForm.total_sessions}`, 'error');
       return;
     }
     subj.confirmed_dates.push(cell.ymd);
@@ -1436,12 +1470,20 @@ function onPkgDateClick(cell) {
     return;
   }
   if (pkgTotalConfirmedCount.value + pkgTotalPlannedCount.value + 1 > pkgForm.total_sessions) {
-    alert(`已補登與預排合計不可超過總堂數 ${pkgForm.total_sessions}`);
+    showPkgToast(`已補登與預排合計不可超過總堂數 ${pkgForm.total_sessions}`, 'error');
     return;
   }
   subj.planned_dates.push(cell.ymd);
   subj.planned_dates.sort();
   advancePkgAlternatingSubject();
+}
+
+function pkgCalendarCellLabel(cell) {
+  const formatSubjects = (indices) => indices.map((idx) => pkgSubjectLabel(pkgForm.subjects[idx]?.subject)).join('、');
+  const parts = [cell.ymd];
+  if (cell.subjectIndices.length) parts.push(`補登：${formatSubjects(cell.subjectIndices)}`);
+  if (cell.plannedIndices.length) parts.push(`預排：${formatSubjects(cell.plannedIndices)}`);
+  return parts.join('，');
 }
 
 function removePkgConfirmedDate(idx, dateIdx) {
@@ -1466,13 +1508,13 @@ function applyPkgQuickDraft() {
   const startYmd = pkgQuickFill.start_date || toYmd(new Date());
   const todayYmd = toYmd(new Date());
   if (startYmd < todayYmd) {
-    alert('快捷鋪稿起日須為今日或未來日期');
+    showPkgToast('快捷鋪稿起日須為今日或未來日期', 'error');
     return;
   }
   const available = Math.max(0, Number(pkgForm.total_sessions || 0) - pkgTotalConfirmedCount.value - pkgTotalPlannedCount.value);
   const count = Math.min(Math.max(1, Number(pkgQuickFill.count || 1)), available);
   if (count <= 0) {
-    alert(`已達方案總堂數上限（${pkgForm.total_sessions} 堂），請先清空或調高總堂數`);
+    showPkgToast(`已達方案總堂數上限（${pkgForm.total_sessions} 堂），請先清空或調高總堂數`, 'error');
     return;
   }
   const pattern = (pkgQuickFill.pattern === 'alternating' && manualIndices.length < 2) ? 'biweekly' : pkgQuickFill.pattern;
@@ -2545,7 +2587,7 @@ async function submitPackage() {
     if (!confirm(`科目「${[...new Set(dupes)].join('、')}」重複出現，確定要繼續嗎？`)) return;
   }
   if (!isMonthly && (pkgTotalConfirmedCount.value + pkgTotalPlannedCount.value) > pkgForm.total_sessions) {
-    alert(`補登與逐堂預排堂數合計（${pkgTotalConfirmedCount.value + pkgTotalPlannedCount.value}）超過總堂數（${pkgForm.total_sessions}）`);
+    showPkgToast(`補登與逐堂預排堂數合計（${pkgTotalConfirmedCount.value + pkgTotalPlannedCount.value}）超過總堂數（${pkgForm.total_sessions}）`, 'error');
     return;
   }
 
@@ -3909,6 +3951,8 @@ async function submit() {
   font-size: 11px;
   padding: 0 2px;
   line-height: 1;
+  display: inline-grid;
+  place-items: center;
 }
 .pkg-add-btn {
   margin-top: 8px;
@@ -3967,7 +4011,7 @@ async function submit() {
 .pkg-cal-mode-hint {
   font-weight: 400;
   color: var(--ds-ink-mute);
-  font-size: 11px;
+  font-size: var(--ds-font-size-xs);
 }
 .pkg-manual-schedule-row {
   display: flex;
@@ -3976,16 +4020,10 @@ async function submit() {
   gap: 8px;
   margin-top: 4px;
 }
-.pkg-date-chip--planned {
-  color: var(--ds-canvas);
-}
-.pkg-date-chip--planned button {
-  color: var(--ds-canvas);
-}
 .pkg-quick-draft {
   background: var(--ds-canvas-soft);
   border: 1px solid var(--ds-border);
-  border-radius: 8px;
+  border-radius: var(--ds-radius-lg);
   padding: 6px 8px;
   margin-bottom: 8px;
 }
@@ -3996,20 +4034,18 @@ async function submit() {
   gap: 6px;
 }
 .pkg-quick-date,
-.pkg-quick-select {
-  font-size: 12px;
+.pkg-quick-select,
+.pkg-quick-count {
+  min-width: 0;
+  max-width: 100%;
+  font-size: var(--ds-font-size-sm);
   padding: 3px 6px;
   border: 1px solid var(--ds-border);
-  border-radius: 6px;
+  border-radius: var(--ds-radius-md);
   background: var(--ds-canvas);
 }
 .pkg-quick-count {
   width: 54px;
-  font-size: 12px;
-  padding: 3px 6px;
-  border: 1px solid var(--ds-border);
-  border-radius: 6px;
-  background: var(--ds-canvas);
   text-align: center;
 }
 .pkg-cell-disabled {
@@ -4188,7 +4224,7 @@ async function submit() {
   to   { transform: rotate(360deg); }
 }
 
-/* Toast（右上角，綠色成功／紅色錯誤，3 秒） */
+/* Toast（右上角，成功／錯誤） */
 .pkg-toast {
   position: fixed;
   top: 24px;
@@ -4202,12 +4238,13 @@ async function submit() {
   font-size: 14px;
   font-weight: 500;
   box-shadow: 0 6px 18px rgba(15, 23, 42, 0.18);
-  max-width: 420px;
+  max-width: min(420px, calc(100% - 48px));
+  overflow-wrap: anywhere;
   line-height: 1.5;
 }
 .pkg-toast .material-symbols-outlined { font-size: 20px; }
 .pkg-toast--success { background: var(--ds-success-wash); color: var(--ds-success); }
-.pkg-toast--error   { background: var(--ds-danger-wash); color: var(--ds-danger); }
+.pkg-toast--error   { background: var(--ds-danger-wash); color: var(--ds-danger-text); }
 .pkg-toast-enter-active,
 .pkg-toast-leave-active { transition: opacity 200ms ease, transform 200ms ease; }
 .pkg-toast-enter-from,
@@ -4307,7 +4344,7 @@ async function submit() {
 
 @media (max-width: 760px) {
   .package-layout {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
   .pkg-card-fields {
     flex-direction: column;
@@ -4322,6 +4359,21 @@ async function submit() {
   }
   .pkg-billing-switch {
     grid-template-columns: 1fr;
+  }
+  .pkg-quick-date,
+  .pkg-quick-select,
+  .pkg-quick-count,
+  .pkg-manual-schedule-row .pkg-inline-time {
+    min-height: var(--ds-control-height-touch);
+    font-size: var(--ds-font-size-lg);
+  }
+  .pkg-quick-draft-row button,
+  .pkg-cal-tab,
+  .pkg-date-chip button {
+    min-height: var(--ds-control-height-touch);
+  }
+  .pkg-date-chip button {
+    min-width: var(--ds-control-height-touch);
   }
 }
 
