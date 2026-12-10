@@ -550,7 +550,6 @@ class MonthlyCalendarMonthCollectionTest extends TestCase
         $this->assertSame(['2026-10', '2026-10'], [$link['billing_period'], $form['billing_period']]);
     }
 
-    /** @return array{StudentClass, StudentClass, Invoice} */
     /** in-app #666: an unpaid September bill that owes nothing (its lessons were cancelled) must not block collecting August. */
     public function test_an_empty_later_bill_does_not_block_the_unbilled_earlier_month(): void
     {
@@ -584,6 +583,25 @@ class MonthlyCalendarMonthCollectionTest extends TestCase
         $this->assertCount(2, $this->bills($sc));
     }
 
+    public function test_the_slip_keeps_a_fallback_bill_with_an_applied_payment(): void
+    {
+        $course = $this->course('2026-08-07', '2026-09-04', ['2026-08-07' => 'attended', '2026-09-04' => 'cancelled'], ['Charge' => 6600]);
+        $bill = Invoice::create([
+            'StudentID' => $course->StudentID,
+            'StudentClassID' => $course->ID,
+            'IssueDate' => '2026-09-01',
+            'TotalAmount' => 1650,
+            'PaidAmount' => 0,
+            'Status' => 'unpaid',
+            'billing_period' => '2026-09',
+        ]);
+        $bill->payments()->create(['Amount' => 1650, 'PaidAt' => '2026-09-04', 'Method' => 'cash']);
+
+        $this->assertSame('2026-08', app(MonthlyBillingService::class)->unbilledPeriodFor($course));
+        $this->api('getJson', "/api/v1/alerts/tuition-slip/{$course->ID}")->assertOk()
+            ->assertJsonPath('billing_period', '2026-09');
+    }
+
     /** in-app #666 review: a waiting report with no month stamp stays on the old rule and is never posted to another month. */
     public function test_an_unstamped_waiting_report_is_not_moved_to_the_unbilled_month(): void
     {
@@ -599,6 +617,7 @@ class MonthlyCalendarMonthCollectionTest extends TestCase
         $this->assertSame(['2026-09'], array_column($this->bills($sc), 0));
     }
 
+    /** @return array{StudentClass, StudentClass, Invoice} */
     private function sharedCountBill(): array
     {
         $terms = ['ScheduleMode' => 'count', 'SessionCount' => 8, 'RemainingSessions' => 8, 'Charge' => 2000, 'Rate' => 250];
