@@ -79,7 +79,7 @@ export function courseSessionCalendarWeekdayLabels() {
   return WEEKDAY_LABELS;
 }
 
-/** Primary create path matches CM row CTA (排課 / ＋新增下一堂). */
+/** Primary create path matches CM row CTA (排課 / 排課). */
 export function resolveCourseSessionCreateWriter(course) {
   if (!course || String(course.status || '') === 'inactive') return 'none';
   return 'manual-sessions';
