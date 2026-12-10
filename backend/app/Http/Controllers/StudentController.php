@@ -11,6 +11,7 @@ use App\Models\UserCampus;
 use App\Services\StudentClassActivity;
 use App\Services\ParentBinding\BindingService;
 use App\Services\ParentBinding\GuardianSyncService;
+use App\Services\ParentBinding\LinePairingService;
 use App\Support\Utf8mb3SearchSanitizer;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -754,7 +755,74 @@ class StudentController extends Controller
                 'verification_method'  => $b->verification_method,
             ]);
 
-        return response()->json(['bindings' => $bindings]);
+        return response()->json([
+            'bindings' => $bindings,
+            ...(\App\Helpers\FeatureFlag::enabled(LinePairingService::FLAG, (int) $student->CampusID) ? ['can_issue_pairing_code' => true] : []),
+        ]);
+    }
+
+    public function issueLinePairingCode(Request $request, Student $student, LinePairingService $pairing)
+    {
+        if ($deny = $this->denyOutsideCampus($student)) {
+            return $deny;
+        }
+        $campusId = (int) $student->CampusID;
+        if (!\App\Helpers\FeatureFlag::enabled(LinePairingService::FLAG, $campusId)) {
+            return response()->json(['message' => 'Not found'], 404);
+        }
+        $ttl = (int) ($request->validate(['ttl_hours' => 'nullable|integer|in:' . implode(',', LinePairingService::TTL_HOURS)])['ttl_hours'] ?? 168);
+
+        // Look the bot id up before creating the row, so an unavailable link leaves nothing behind.
+        $campus = \App\Models\Campus::find($campusId);
+        if (!$campus || $pairing->basicId($campus) === null) {
+            return response()->json(['message' => 'LINE link not available'], 503);
+        }
+        $actorId = $request->attributes->get('auth_user_id');
+        $issued = $pairing->issue($student, $campusId, $actorId, $ttl);
+        if (!$issued) {
+            return response()->json(['message' => 'Too many active codes', 'code' => 'ACTIVE_CREDENTIAL_CAP'], 422);
+        }
+        $this->auditPairingCode('line.pairing_code.issued', $student, $actorId);
+
+        return response()->json([
+            'id' => $issued['id'],
+            'url' => $pairing->linkFor($campus, $issued['code']),
+            'expires_at' => $issued['expires_at'],
+        ], 201);
+    }
+
+    public function linePairingCodes(Request $request, Student $student, LinePairingService $pairing)
+    {
+        if ($deny = $this->denyOutsideCampus($student)) {
+            return $deny;
+        }
+
+        return response()->json(['codes' => $pairing->listActive((int) $student->id, (int) $student->CampusID)]);
+    }
+
+    public function revokeLinePairingCode(Request $request, Student $student, int $code, LinePairingService $pairing)
+    {
+        if ($deny = $this->denyOutsideCampus($student)) {
+            return $deny;
+        }
+        $actorId = $request->attributes->get('auth_user_id');
+        if (!$pairing->revoke($code, (int) $student->id, (int) $student->CampusID, $actorId)) {
+            return response()->json(['message' => 'Code not found'], 404);
+        }
+        $this->auditPairingCode('line.pairing_code.revoked', $student, $actorId);
+
+        return response()->json(['message' => 'ok']);
+    }
+
+    private function auditPairingCode(string $event, Student $student, $actorId): void
+    {
+        SecurityAuditEvent::append($event, 'success', [
+            'campus_id' => (int) $student->getAttribute('CampusID'),
+            'subject_type' => 'student',
+            'subject_id' => $student->getKey(),
+            'actor_type' => 'user',
+            'actor_id' => $actorId,
+        ], ['method' => 'director_api']);
     }
 
     public function removeLineBinding(Request $request, Student $student, int $bindingId)

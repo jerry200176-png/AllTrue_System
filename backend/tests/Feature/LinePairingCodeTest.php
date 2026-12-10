@@ -1,0 +1,333 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Campus;
+use App\Models\PairingCredential;
+use App\Models\Student;
+use App\Models\StudentLineBinding;
+use App\Models\User;
+use App\Services\ParentBinding\LinePairingService;
+use Database\Factories\CampusFactory;
+use Database\Factories\StudentFactory;
+use Database\Factories\UserCampusFactory;
+use Database\Factories\UserFactory;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Tests\TestCase;
+
+/** PB-05 (#1441): staff issue a one-time code; the parent sends it to the campus LINE OA to bind. */
+class LinePairingCodeTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private Campus $campus;
+
+    private User $director;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        config(['feature_flags.values' => ['FEATURE_PARENT_BINDING_PAIRING' => true]]);
+        $this->campus = CampusFactory::new()->create();
+        $this->director = $this->userFor($this->campus, UserFactory::new()->director());
+    }
+
+    private function userFor(Campus $campus, UserFactory $factory): User
+    {
+        $user = $factory->create();
+        UserCampusFactory::new()->create(['UserID' => $user->id, 'CampusID' => $campus->id, 'Approved' => true]);
+
+        return $user;
+    }
+
+    private function student(?Campus $campus = null): Student
+    {
+        return StudentFactory::new()->create(['CampusID' => ($campus ?? $this->campus)->id, 'enable' => 1]);
+    }
+
+    private function fakeLine(bool $botInfo = true): void
+    {
+        Http::fake([
+            'https://api.line.me/v2/bot/info' => $botInfo ? Http::response(['basicId' => '@abc123'], 200) : Http::response([], 500),
+            'https://api.line.me/v2/bot/message/reply' => Http::response(['ok' => true], 200),
+        ]);
+    }
+
+    private function hdr(User $user): array
+    {
+        return ['X-User-Id' => (string) $user->id];
+    }
+
+    private function issue(Student $student, array $body = [], ?User $as = null)
+    {
+        return $this->postJson("/api/v1/students/{$student->id}/line-pairing-codes", $body, $this->hdr($as ?? $this->director));
+    }
+
+    /** Issues through the service and returns the raw code (the API only exposes it inside the chat link). */
+    private function code(Student $student, ?Campus $campus = null, int $ttl = 168): string
+    {
+        return app(LinePairingService::class)->issue($student, (int) ($campus ?? $this->campus)->id, null, $ttl)['code'];
+    }
+
+    private function row(string $code): PairingCredential
+    {
+        return PairingCredential::where('token_hash', hash('sha256', strtoupper($code)))->firstOrFail();
+    }
+
+    private function send(Campus $campus, string $lineUserId, string $text): void
+    {
+        $secret = 'pair-test-secret';
+        DB::table('Campus')->where('id', $campus->id)->update(['messaging_channel_secret' => $secret, 'messaging_channel_token' => 'pair-test-token']);
+        $body = json_encode(['events' => [[
+            'type' => 'message',
+            'source' => ['userId' => $lineUserId],
+            'message' => ['type' => 'text', 'text' => $text],
+            'replyToken' => 'reply-token-1',
+        ]]]);
+        $this->call('POST', "/api/v1/line/webhook/{$campus->id}", [], [], [], [
+            'CONTENT_TYPE' => 'application/json',
+            'HTTP_X_LINE_SIGNATURE' => base64_encode(hash_hmac('sha256', $body, $secret, true)),
+        ], $body)->assertOk();
+    }
+
+    private function lastReply(): string
+    {
+        $replies = Http::recorded(fn (Request $r) => str_ends_with($r->url(), '/message/reply'));
+
+        return json_encode($replies->last()[0]->data()['messages'][0], JSON_UNESCAPED_UNICODE);
+    }
+
+    private function line(string $c): string
+    {
+        return 'U' . str_repeat($c, 32);
+    }
+
+    private function failText(): string
+    {
+        return "綁定碼無效或已過期，請向 {$this->campus->name} 索取新的 QR code。";
+    }
+
+    public function test_issue_returns_link_and_stores_only_the_hash(): void
+    {
+        $this->fakeLine();
+        $student = $this->student();
+
+        $res = $this->issue($student)->assertCreated();
+
+        $url = $res->json('url');
+        $this->assertStringContainsString('oaMessage', $url);
+        $this->assertSame(1, preg_match('/%E7%B6%81%E5%AE%9A%E7%A2%BC%20([0-9A-Z]{16})$/', $url, $m));
+        $row = PairingCredential::findOrFail($res->json('id'));
+        $this->assertSame(hash('sha256', $m[1]), $row->token_hash);
+        foreach ($row->getAttributes() as $value) {
+            $this->assertStringNotContainsString($m[1], (string) $value);
+        }
+        $this->assertEqualsWithDelta(168 * 3600, now()->diffInSeconds($row->expires_at, false), 5);
+        $this->issue($student, ['ttl_hours' => 100])->assertStatus(422);
+        $this->issue($student, ['ttl_hours' => 24])->assertCreated();
+    }
+
+    public function test_scope_role_and_flag_guards(): void
+    {
+        $this->fakeLine();
+        $other = $this->student(CampusFactory::new()->create());
+        $this->issue($other)->assertForbidden();
+
+        $teacher = $this->userFor($this->campus, UserFactory::new()->teacher());
+        $this->issue($this->student(), [], $teacher)->assertForbidden();
+
+        config(['feature_flags.values' => []]);
+        $this->issue($this->student())->assertNotFound();
+        $this->assertSame(0, PairingCredential::count());
+    }
+
+    public function test_fifth_active_code_is_refused_and_inactive_codes_do_not_count(): void
+    {
+        $this->fakeLine();
+        $student = $this->student();
+        $base = ['student_id' => $student->id, 'campus_id' => $this->campus->id];
+        PairingCredential::create($base + ['token_hash' => str_repeat('a', 64), 'expires_at' => now()->subMinute()]);
+        PairingCredential::create($base + ['token_hash' => str_repeat('b', 64), 'expires_at' => now()->addDay(), 'used_at' => now()]);
+        PairingCredential::create($base + ['token_hash' => str_repeat('c', 64), 'expires_at' => now()->addDay(), 'revoked_at' => now()]);
+
+        for ($i = 0; $i < 4; $i++) {
+            $this->issue($student)->assertCreated();
+        }
+        $this->issue($student)->assertStatus(422)->assertJsonPath('code', 'ACTIVE_CREDENTIAL_CAP');
+    }
+
+    public function test_list_hides_hash_and_revoking_another_students_code_is_404(): void
+    {
+        $this->fakeLine();
+        $student = $this->student();
+        $id = $this->issue($student)->json('id');
+
+        $list = $this->getJson("/api/v1/students/{$student->id}/line-pairing-codes", $this->hdr($this->director))->assertOk();
+        $this->assertSame(['created_at', 'expires_at', 'id'], collect($list->json('codes.0'))->keys()->sort()->values()->all());
+        $this->assertStringNotContainsString('token_hash', $list->getContent());
+
+        $stranger = $this->student();
+        $this->deleteJson("/api/v1/students/{$stranger->id}/line-pairing-codes/{$id}", [], $this->hdr($this->director))->assertNotFound();
+        $this->assertNull(PairingCredential::find($id)->revoked_at);
+        $this->deleteJson("/api/v1/students/{$student->id}/line-pairing-codes/{$id}", [], $this->hdr($this->director))->assertOk();
+        $this->assertNotNull(PairingCredential::find($id)->revoked_at);
+    }
+
+    public function test_bot_info_unavailable_gives_503_and_no_row(): void
+    {
+        $this->fakeLine(false);
+
+        $this->issue($this->student())->assertStatus(503);
+        $this->assertSame(0, PairingCredential::count());
+    }
+
+    public function test_lines_bindings_flag_key_only_when_flag_is_on(): void
+    {
+        $student = $this->student();
+        $url = "/api/v1/students/{$student->id}/line-bindings";
+        $this->getJson($url, $this->hdr($this->director))->assertJsonPath('can_issue_pairing_code', true);
+        config(['feature_flags.values' => []]);
+        $this->assertArrayNotHasKey('can_issue_pairing_code', $this->getJson($url, $this->hdr($this->director))->json());
+    }
+
+    public function test_webhook_binds_consumes_and_audits_without_the_raw_code(): void
+    {
+        $this->fakeLine();
+        $student = $this->student();
+        $code = $this->code($student);
+
+        $this->send($this->campus, $this->line('a'), '綁定碼 ' . $code);
+
+        $binding = StudentLineBinding::where('student_id', $student->id)->where('line_user_id', $this->line('a'))->firstOrFail();
+        $this->assertSame('pairing_code', $binding->verification_method);
+        $row = $this->row($code);
+        $this->assertNotNull($row->used_at);
+        $this->assertSame((int) $binding->id, (int) $row->binding_id);
+        $this->assertStringContainsString('綁定成功', $this->lastReply());
+        $this->assertTrue(DB::table('security_audit_events')->where('event_type', 'line.binding.created')->exists());
+        foreach (['security_audit_events', 'parent_binding_attempts'] as $table) {
+            $this->assertStringNotContainsString($code, json_encode(DB::table($table)->get()));
+        }
+    }
+
+    public function test_replay_by_a_second_line_user_fails(): void
+    {
+        $this->fakeLine();
+        $student = $this->student();
+        $code = $this->code($student);
+        $this->send($this->campus, $this->line('a'), '綁定碼 ' . $code);
+
+        $this->send($this->campus, $this->line('b'), '綁定碼 ' . $code);
+
+        $this->assertStringContainsString($this->failText(), $this->lastReply());
+        $this->assertSame(1, StudentLineBinding::where('student_id', $student->id)->count());
+    }
+
+    public function test_every_failure_gets_the_identical_reply(): void
+    {
+        $this->fakeLine();
+        $student = $this->student();
+        $expired = $this->code($student);
+        $this->row($expired)->update(['expires_at' => now()->subMinute()]);
+        $revoked = $this->code($student);
+        $this->row($revoked)->update(['revoked_at' => now()]);
+
+        $replies = [];
+        foreach ([str_repeat('Z', 16), $expired, $revoked] as $i => $code) {
+            $this->send($this->campus, $this->line('c'), '綁定碼 ' . $code);
+            $replies[] = $this->lastReply();
+        }
+
+        $this->assertCount(1, array_unique($replies));
+        $this->assertStringContainsString($this->failText(), $replies[0]);
+        $this->assertSame(0, StudentLineBinding::count());
+    }
+
+    public function test_code_of_another_campus_fails_and_stays_unused(): void
+    {
+        $this->fakeLine();
+        $code = $this->code($this->student());
+        $campusB = CampusFactory::new()->create();
+
+        $this->send($campusB, $this->line('a'), '綁定碼 ' . $code);
+
+        $this->assertStringContainsString("綁定碼無效或已過期，請向 {$campusB->name} 索取新的 QR code。", $this->lastReply());
+        $this->assertNull($this->row($code)->used_at);
+        $this->assertSame(0, StudentLineBinding::count());
+    }
+
+    public function test_student_moved_or_disabled_after_issue_cannot_be_bound(): void
+    {
+        $this->fakeLine();
+        $moved = $this->student();
+        $disabled = $this->student();
+        $movedCode = $this->code($moved);
+        $disabledCode = $this->code($disabled);
+        $moved->update(['CampusID' => CampusFactory::new()->create()->id]);
+        $disabled->update(['enable' => 0]);
+
+        foreach ([$movedCode, $disabledCode] as $code) {
+            $this->send($this->campus, $this->line('a'), '綁定碼 ' . $code);
+            $this->assertStringContainsString($this->failText(), $this->lastReply());
+            $this->assertNull($this->row($code)->used_at);
+        }
+        $this->assertSame(0, StudentLineBinding::count());
+    }
+
+    public function test_already_bound_user_gets_noop_reply_and_code_is_kept(): void
+    {
+        $this->fakeLine();
+        $student = $this->student();
+        StudentLineBinding::create([
+            'student_id' => $student->id, 'line_user_id' => $this->line('a'), 'campus_id' => $this->campus->id,
+            'bound_at' => now(), 'verified_at' => now(), 'verification_method' => 'contact_phone',
+        ]);
+        $code = $this->code($student);
+
+        $this->send($this->campus, $this->line('a'), '綁定碼 ' . $code);
+
+        $this->assertStringContainsString('已經綁定過了', $this->lastReply());
+        $this->assertNull($this->row($code)->used_at);
+    }
+
+    public function test_eleventh_attempt_in_ten_minutes_is_throttled(): void
+    {
+        $this->fakeLine();
+        for ($i = 0; $i < 10; $i++) {
+            $this->send($this->campus, $this->line('a'), '綁定碼 ' . str_repeat('Z', 16));
+            $this->assertStringContainsString($this->failText(), $this->lastReply());
+        }
+
+        $this->send($this->campus, $this->line('a'), '綁定碼 ' . $this->code($this->student()));
+
+        $this->assertStringContainsString('嘗試次數過多', $this->lastReply());
+        $this->assertSame(0, StudentLineBinding::count());
+    }
+
+    public function test_flag_off_gives_the_same_failure_reply(): void
+    {
+        $this->fakeLine();
+        $code = $this->code($this->student());
+        config(['feature_flags.values' => []]);
+
+        $this->send($this->campus, $this->line('a'), '綁定碼 ' . $code);
+
+        $this->assertStringContainsString($this->failText(), $this->lastReply());
+        $this->assertNull($this->row($code)->used_at);
+    }
+
+    public function test_lower_case_code_works(): void
+    {
+        $this->fakeLine();
+        $student = $this->student();
+        $code = $this->code($student);
+
+        $this->send($this->campus, $this->line('a'), '綁定碼' . strtolower($code));
+
+        $this->assertNotNull($this->row($code)->used_at);
+        $this->assertSame(1, StudentLineBinding::where('student_id', $student->id)->count());
+    }
+}
