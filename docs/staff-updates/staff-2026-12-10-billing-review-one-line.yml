@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-10-billing-review-one-line
+    published_at: "2026-12-10"
+    audiences:
+      - director
+    importance: digest
+    title: 需核對每列只留一行原因
+    summary: 帳務中心的需核對列不再印長段說明，只列原因；要做什麼看該列的按鈕。
+    items:
+      - category: improved
+        text: 需核對的原因縮成一行，清單比較好讀。
+    source_refs:
+      - "changelog:2026-12-10:billing-review-one-line"

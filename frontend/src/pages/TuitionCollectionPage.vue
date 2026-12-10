@@ -465,9 +465,7 @@
                     <StatusBadge v-if="row.closed_reason === 'waived'" tone="neutral">{{ WAIVED_LABEL }}</StatusBadge>
                     <span v-else-if="!row.legacy_paid_without_invoice && !row.has_exception && !row.pending_reconciliation && !row.payment_review_required" class="tw:text-tpl-caption tw:text-tpl-secondary">正常</span>
                   </div>
-                  <template v-if="row.payment_review_required">
-                    <div v-for="r in reviewReasonFixes(row.review_reasons)" :key="r.code" :class="[dataTable.sub, 'tw:mt-1']" :data-testid="`tc-review-fix-${row.student_class_id}-${r.code}`">需核對：{{ r.label }}。怎麼處理：{{ r.text }}</div>
-                  </template>
+                  <div v-if="row.payment_review_required && reviewReasonsText(row.review_reasons)" :class="[dataTable.sub, 'tw:mt-1']" :data-testid="`tc-review-why-${row.student_class_id}`">{{ reviewReasonsText(row.review_reasons) }}</div>
                 </TableCell>
                 <TableCell :class="[dataTable.cell, dataTable.stackCell, dataTable.stackWide, 'tw:pr-4 tw:md:pr-5']">
                   <div class="tw:flex tw:flex-wrap tw:items-center tw:gap-1.5 tw:lg:flex-nowrap tw:lg:justify-end">
@@ -819,7 +817,7 @@ import {
 } from '../lib/studentClassDisplay.js';
 import { humanizeApiErrorMessage } from '../lib/humanizeApiErrorMessage.js';
 import { normalizeNavigationId, resolveTuitionFocusRow } from '../lib/workflowNavigationContext.js';
-import { isLegacyPaidFlagOnly, LEGACY_FLAG_UNVERIFIED_LABEL, TUITION_STATUS_CONFIG, REPORT_STATUS_LABELS, REVIEW_REQUIRED_LABEL, REVIEW_REQUIRED_SHORT_LABEL, LEGACY_FLAG_UNVERIFIED_HELP, reviewReasonFixes, WAIVED_LABEL, ENDED_PENDING_LABEL, PAUSED_PENDING_LABEL } from '../lib/courseMoneyState.js';
+import { isLegacyPaidFlagOnly, LEGACY_FLAG_UNVERIFIED_LABEL, TUITION_STATUS_CONFIG, REPORT_STATUS_LABELS, REVIEW_REQUIRED_LABEL, REVIEW_REQUIRED_SHORT_LABEL, LEGACY_FLAG_UNVERIFIED_HELP, reviewReasonFixes, reviewReasonsText, WAIVED_LABEL, ENDED_PENDING_LABEL, PAUSED_PENDING_LABEL } from '../lib/courseMoneyState.js';
 
 const props = defineProps({
   branchId: { type: [Number, String], default: null },
