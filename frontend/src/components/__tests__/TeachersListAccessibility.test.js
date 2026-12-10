@@ -62,6 +62,5 @@ describe('TeachersList status workspace accessibility', () => {
   it('keeps the current results visible and ignores stale search responses', () => {
     expect(source).toContain('shouldShowInitialListSkeleton(loading.value, teachers.value)');
     expect(source).toContain('isCurrentListRequest(requestId, loadRequestId)');
-    expect(source).toContain('let rankRequestId = 0;');
   });
 });

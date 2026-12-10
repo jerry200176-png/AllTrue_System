@@ -35,7 +35,6 @@ const defaultFetch = (teachersResponse) => vi.fn((input) => {
   if (url.includes('/teachers?')) return Promise.resolve(teachersResponse);
   if (url.includes('/subjects')) return Promise.resolve(response({ data: [] }));
   if (url.includes('/branches')) return Promise.resolve(response([]));
-  if (url.includes('/engagement/ranks-for')) return Promise.resolve(response({ data: [] }));
   return Promise.resolve(response({ data: [] }));
 });
 
@@ -85,7 +84,6 @@ describe('TeachersList loading and recovery states', () => {
       }
       if (url.includes('/subjects')) return Promise.resolve(response({ data: [] }));
       if (url.includes('/branches')) return Promise.resolve(response([]));
-      if (url.includes('/engagement/ranks-for')) return Promise.resolve(response({ data: [] }));
       return Promise.resolve(response({ data: [] }));
     });
 
@@ -114,7 +112,6 @@ describe('TeachersList loading and recovery states', () => {
       }
       if (url.includes('/subjects')) return Promise.resolve(response({ data: [] }));
       if (url.includes('/branches')) return Promise.resolve(response([]));
-      if (url.includes('/engagement/ranks-for')) return Promise.resolve(response({ data: [] }));
       return Promise.resolve(response({ data: [] }));
     });
 

@@ -69,7 +69,7 @@ async function installTeacherMocks(page, mode = 'normal') {
     if (path.includes('/adoption/task-tracker')) {
       return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data: [] }) });
     }
-    if (path.includes('/teachers') || path.includes('/engagement/ranks-for')) {
+    if (path.includes('/teachers')) {
       return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data: [] }) });
     }
     return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data: [] }) });

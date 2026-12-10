@@ -25,7 +25,7 @@ let today;
 function render() {
   const w = mount(TeacherHomePage, {
     props: { branchId: 9, teacherBranchIds: [9], userRole: 'teacher' },
-    global: { stubs: { ReportDiscrepancyModal: true, EngagementRankStrip: true, TeacherMonthlyAttendance: true } },
+    global: { stubs: { ReportDiscrepancyModal: true, TeacherMonthlyAttendance: true } },
   });
   wrappers.push(w);
   return w;

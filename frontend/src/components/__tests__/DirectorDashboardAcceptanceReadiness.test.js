@@ -47,7 +47,7 @@ function lazyHomepage() {
     h('button', { 'data-test': 'students-nav', onClick: () => { active.value = 'students'; } }, '學生管理'),
     active.value === 'director' ? h(Dashboard, { branchId: 1 }) : h('div', 'student-page'),
   ]) }), { global: { stubs: { teleport: true, OperationsQuickStart: true, TodayProgressCard: true,
-    RecentSubstitutesCard: true, TeacherAssessmentFillRateCard: true, EngagementRankStrip: true, PaymentSlipModal: true } } });
+    RecentSubstitutesCard: true, TeacherAssessmentFillRateCard: true, PaymentSlipModal: true } } });
   wrappers.push(wrapper);
   const click = vi.fn(() => wrapper.get('[data-test="students-nav"]').trigger('click'));
   return { page: { getByRole: () => ({ click }) }, click, active, resolve: () => resolveDashboard(DirectorDashboard) };

@@ -194,14 +194,11 @@
       </div>
     </section>
 
-    <div v-if="streakChipVisible || engagementChipVisible" class="th-secondary-motivation" aria-label="工作進度與品牌資訊">
+    <div v-if="streakChipVisible" class="th-secondary-motivation" aria-label="工作進度與品牌資訊">
       <span v-if="streakChipVisible" class="th-streak-chip" role="status">
         <span class="material-symbols-outlined th-streak-icon" aria-hidden="true">local_fire_department</span>
         連續使用 <strong>{{ streakCurrent }}</strong> 天
         <span v-if="streakLongest > streakCurrent" class="th-streak-longest">（累積最高 {{ streakLongest }}）</span>
-      </span>
-      <span v-if="engagementChipVisible" class="th-engagement-chip" role="status">
-        <EngagementRankStrip :engagement="effectiveEngagement" :reduced-motion="engagementReducedMotion" />
       </span>
     </div>
 
@@ -356,16 +353,11 @@ import { resolveLearningSessionState } from '../lib/sessionConsistency.js';
 import { dedupeSessionsByStudentSlot } from '../lib/classSessionPick';
 import ReportDiscrepancyModal from '../components/ReportDiscrepancyModal.vue';
 import TeacherMonthlyAttendance from '../components/TeacherMonthlyAttendance.vue';
-import EngagementRankStrip from '../components/EngagementRankStrip.vue';
 import AttendanceDisclosureSummary from '../components/AttendanceDisclosureSummary.vue';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { PageHeader, control, surface } from '@/components/ui/page';
 import { Skeleton } from '@/components/ui/skeleton';
-import {
-  isUserEngagementRankDisplayEnabled,
-  USER_ENGAGEMENT_DISPLAY_REFRESH_EVENT,
-} from '../lib/userEngagementDisplay';
 import { fetchActiveForSession } from '../lib/scheduleDiscrepanciesApi.js';
 import { trackAdoptionEvent } from '../lib/adoptionTelemetry';
 import { buildTeacherTasks, countTeacherTasks } from '../lib/teacherDailyWorkflow.js';
@@ -383,7 +375,6 @@ const props = defineProps({
   teacherBranchIds: { type: Array, default: () => [] },
   unreadFeedbackCount: { type: Number, default: 0 },
   feedbackQueueEpoch: { type: Number, default: 0 },
-  initialEngagement: { type: Object, default: null },
 });
 
 const emit = defineEmits(['navigate', 'navigate-learning', 'navigate-exam']);
@@ -398,36 +389,6 @@ const streakCurrent = ref(0);
 const streakLongest = ref(0);
 const streakDisplayOn = ref(false);
 const streakChipVisible = computed(() => streakDisplayOn.value && streakCurrent.value > 0);
-
-const engagementSnapshot = ref(null);
-const engagementDisplayOn = ref(true);
-const engagementReducedMotion = ref(false);
-
-const effectiveEngagement = computed(() => engagementSnapshot.value ?? props.initialEngagement ?? null);
-
-function refreshEngagementUi() {
-  engagementDisplayOn.value = isUserEngagementRankDisplayEnabled();
-}
-
-const engagementChipVisible = computed(
-  () => Boolean(effectiveEngagement.value) && engagementDisplayOn.value,
-);
-
-function setupEngagementReducedMotion() {
-  try {
-    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
-    engagementReducedMotion.value = mq.matches;
-    mq.addEventListener?.('change', () => {
-      engagementReducedMotion.value = mq.matches;
-    });
-  } catch {
-    /* ignore */
-  }
-}
-
-function onEngagementDisplayRefreshEvent() {
-  refreshEngagementUi();
-}
 
 function refreshTeacherStreakUi() {
   streakDisplayOn.value = isTeacherStreakDisplayEnabled();
@@ -1051,7 +1012,6 @@ function onVisibilityChange() {
   if (document.visibilityState === 'visible') {
     todayStr.value = localTodayYmd();
     refreshTeacherStreakUi();
-    refreshEngagementUi();
     fetchPendingAttendance();
     fetchAwaitingReplyCount();
     fetchOverdueLearning();
@@ -1150,8 +1110,6 @@ function onTeacherStreakRefreshEvent() {
 
 onMounted(() => {
   refreshTeacherStreakUi();
-  refreshEngagementUi();
-  setupEngagementReducedMotion();
   trackAdoptionEvent('dashboard_opened', props.branchId, { role: 'teacher', page: 'teacher-home' });
   Promise.all([
     fetchPendingAttendance(),
@@ -1164,7 +1122,6 @@ onMounted(() => {
   startPolling();
   document.addEventListener('visibilitychange', onVisibilityChange);
   window.addEventListener(TEACHER_STREAK_REFRESH_EVENT, onTeacherStreakRefreshEvent);
-  window.addEventListener(USER_ENGAGEMENT_DISPLAY_REFRESH_EVENT, onEngagementDisplayRefreshEvent);
 });
 
 watch(() => props.branchId, () => {
@@ -1184,7 +1141,6 @@ onBeforeUnmount(() => {
   stopPolling();
   document.removeEventListener('visibilitychange', onVisibilityChange);
   window.removeEventListener(TEACHER_STREAK_REFRESH_EVENT, onTeacherStreakRefreshEvent);
-  window.removeEventListener(USER_ENGAGEMENT_DISPLAY_REFRESH_EVENT, onEngagementDisplayRefreshEvent);
 });
 </script>
 
@@ -1396,23 +1352,12 @@ onBeforeUnmount(() => {
   font-size: 12px;
 }
 
-.th-engagement-chip {
-  display: block;
-  margin: 8px 0 0;
-  padding: 8px 12px;
-  border-radius: 12px;
-  font-size: 13px;
-  color: var(--text);
-  background: color-mix(in srgb, var(--ds-primary) 8%, transparent);
-  border: 1px solid color-mix(in srgb, var(--ds-primary) 18%, transparent);
-}
 .th-secondary-motivation {
   display: grid;
   gap: 8px;
   margin-top: 12px;
 }
-.th-secondary-motivation .th-streak-chip,
-.th-secondary-motivation .th-engagement-chip { margin: 0; }
+.th-secondary-motivation .th-streak-chip { margin: 0; }
 
 /* ──────── Section Titles ──────── */
 .th-section-title {

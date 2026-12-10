@@ -112,7 +112,6 @@ const ROLE_ONBOARDING_MISSION_META = {
     eyebrow: '主任任務 · 今日營運巡檢',
     title: '完成今天的主任巡檢',
     description: '沿著真實的主任工作順序走一遍：先判斷優先級，再追蹤通知、課表與評量。',
-    rankNote: '導覽只記錄學習進度；軍階 XP 仍依既有可審計的營運事件累計。',
   },
   teacher: {
     id: 'teacher-daily-closeout-v1',
@@ -120,7 +119,6 @@ const ROLE_ONBOARDING_MISSION_META = {
     eyebrow: '老師任務 · 今日教學收尾',
     title: '完成一輪今日教學',
     description: '從今日待辦開始，實際走過「點名 → 評量 → 下一堂課」的日常教學節奏。',
-    rankNote: '導覽只記錄學習進度；軍階 XP 仍依既有點名與評量事件累計。',
   },
 };
 

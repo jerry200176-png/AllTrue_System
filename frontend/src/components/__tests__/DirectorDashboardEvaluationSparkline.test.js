@@ -48,7 +48,7 @@ describe('director pending-evaluation trend completeness (#5002)', () => {
     })));
     wrapper = mount(DirectorDashboard, { props: { branchId: 1 }, global: { stubs: {
       teleport: true, OperationsQuickStart: true, TodayProgressCard: true, RecentSubstitutesCard: true,
-      TeacherAssessmentFillRateCard: true, EngagementRankStrip: true, PaymentSlipModal: true,
+      TeacherAssessmentFillRateCard: true, PaymentSlipModal: true,
       BlurFade: { template: '<div><slot /></div>' },
       NumberTicker: { props: ['value'], template: '<span>{{ value }}</span>' },
     } } });

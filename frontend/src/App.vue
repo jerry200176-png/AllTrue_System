@@ -549,7 +549,7 @@
         :badge-count="getItemBadgeCount"
         @select="setActivePage"
       />
-      <KeepAlive><DirectorDashboard v-if="!isPasswordChangeLocked && directorBranchReady && active === 'director'" :branch-id="currentBranch" :unread-feedback-count="unreadFeedbackCount" :initial-engagement="userProfile?.engagement ?? null" :focus-workflow-id="directorFocusWorkflowId" :focus-section="directorFocusSection" @navigate="onNavigateFromNotifications" /></KeepAlive>
+      <KeepAlive><DirectorDashboard v-if="!isPasswordChangeLocked && directorBranchReady && active === 'director'" :branch-id="currentBranch" :unread-feedback-count="unreadFeedbackCount" :focus-workflow-id="directorFocusWorkflowId" :focus-section="directorFocusSection" @navigate="onNavigateFromNotifications" /></KeepAlive>
       <NotificationsCenter
         v-if="!isPasswordChangeLocked && directorBranchReady && active === 'notifications'"
         :branch-id="currentBranch"
@@ -580,7 +580,6 @@
           :teacher-branch-ids="teacherBranches.map(b => b.id)"
           :unread-feedback-count="unreadFeedbackCount"
           :feedback-queue-epoch="feedbackQueueEpoch"
-          :initial-engagement="userProfile?.engagement ?? null"
           @navigate="setActivePage($event)"
           @navigate-learning="onNavigateLearningFromTeacherHome"
           @navigate-exam="onNavigateExamFromTeacherHome"
@@ -704,14 +703,6 @@
           <span class="onboarding-launch-kicker">{{ onboardingPromptIsResume ? '接續你的任務' : onboardingPromptMission.eyebrow }}</span>
           <h2 id="onboarding-launch-title">{{ onboardingPromptIsResume ? '要繼續上次的任務嗎？' : onboardingPromptMission.title }}</h2>
           <p>{{ onboardingPromptIsResume ? '你上次停在中途，現在可以從原本的位置繼續。' : onboardingPromptMission.description }}</p>
-          <div v-if="onboardingPromptEngagement" class="onboarding-launch-rank">
-            <div class="onboarding-launch-rank-head">
-              <span>目前軍階</span>
-              <span class="material-symbols-outlined" aria-hidden="true">military_tech</span>
-            </div>
-            <EngagementRankStrip :engagement="onboardingPromptEngagement" :reduced-motion="onboardingReducedMotion" :overlay-z-index="2147483200" />
-            <p>{{ onboardingPromptMission.rankNote }}</p>
-          </div>
           <div class="onboarding-launch-progress" aria-label="新手任務清單">
             <div class="onboarding-launch-progress-head">
               <span>任務路線</span>
@@ -851,10 +842,6 @@
         <span class="onboarding-launch-kicker">任務完成</span>
         <h2>{{ roleLabel }}新手教學完成</h2>
         <p>你已經掌握最常用的工作路線，接下來可以直接開始今天的任務，或探索下方功能地圖。</p>
-        <div v-if="onboardingCompletionEngagement" class="onboarding-complete-rank">
-          <EngagementRankStrip :engagement="onboardingCompletionEngagement" :reduced-motion="onboardingReducedMotion" :overlay-z-index="2147483200" />
-          <span>{{ onboardingPromptMission.rankNote }}</span>
-        </div>
 
         <RoleFeatureMapSection
           :role="role"
@@ -944,7 +931,6 @@ const NightlyReconcilePanel  = asyncPage(() => import('./pages/NightlyReconcileP
 const BillCorrectionLogPage  = asyncPage(() => import('./pages/BillCorrectionLogPage.vue'));
 const DuplicateSessionReviewPage = asyncPage(() => import('./pages/DuplicateSessionReviewPage.vue'));
 import AmbientMusicPlayer from './components/AmbientMusicPlayer.vue';
-import EngagementRankStrip from './components/EngagementRankStrip.vue';
 import RoleFeatureMapSection from './components/RoleFeatureMapSection.vue';
 import BugReportLauncher from './components/BugReportLauncher.vue';
 import PinLockModal from './components/PinLockModal.vue';
@@ -974,7 +960,6 @@ import ActingContextChip from './components/ActingContextChip.vue';
 import { buildAppPageUrl, parseAppPage, parseCourseFocusSearch, COURSE_FOCUS_QUERY_KEYS } from './lib/appNavigationHistory.js';
 import { resolveActiveAfterProfileLoad } from './lib/resolveActiveAfterProfileLoad';
 import { createDashboardReturnContext } from './lib/dashboardReturnContext';
-import { isUserEngagementRankDisplayEnabled } from './lib/userEngagementDisplay';
 import GlobalSearchResults from './components/GlobalSearchResults.vue';
 import { createLatestRequestGuard, fetchGlobalSearch, MIN_QUERY_LENGTH } from './lib/globalSearchApi';
 import { getSessionUserId, isCurrentAuthRevision, shouldClearLocalIdentity } from './lib/authSessionIdentity';
@@ -1137,13 +1122,6 @@ const onboardingPromptMission = computed(() => getRoleOnboardingMission(role.val
 const onboardingMissionSceneUrl = computed(() => (
   role.value === 'teacher' ? teacherMissionSceneUrl : directorMissionSceneUrl
 ));
-const onboardingPromptEngagement = computed(() => (
-  isUserEngagementRankDisplayEnabled() ? userProfile.value?.engagement ?? null : null
-));
-const onboardingCompletionEngagement = computed(() => (
-  onboardingCompletionVisible.value ? onboardingPromptEngagement.value : null
-));
-const onboardingReducedMotion = computed(() => prefersReducedMotion());
 const releaseNudgeOpen = ref(false);
 const releaseNudgeVersion = ref('');
 const RELEASE_NOTES_SEEN_KEY = 'alltrue_release_notes_seen';
@@ -2801,7 +2779,6 @@ const fetchProfile = async (_uid, revision = authRevision) => {
             role: me.role,
             branch_ids: Array.isArray(me.campuses) ? me.campuses : [],
             must_change_password: mustChangePassword,
-            engagement: me.engagement ?? null,
             capabilities: caps,
             acting_as: me.acting_as ?? null,
             capability_campuses: me.capability_campuses ?? null,
@@ -4558,40 +4535,6 @@ function formatBuildTime(rawIso) {
   line-height: 1.7;
 }
 
-.onboarding-launch-rank {
-  display: grid;
-  gap: 7px;
-  margin-top: 18px;
-  padding: 12px 14px;
-  border: 1px solid var(--ds-hairline);
-  border-radius: 14px;
-  background: var(--ds-canvas-soft);
-}
-
-.onboarding-launch-rank-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  color: var(--ds-ink-mute);
-  font-size: 11px;
-  font-weight: 700;
-}
-
-.onboarding-launch-rank-head .material-symbols-outlined {
-  color: var(--ds-primary-text);
-  font-size: 18px;
-}
-
-.onboarding-launch-rank .ers {
-  gap: 5px 8px;
-}
-
-.onboarding-launch-rank > p {
-  margin: 0;
-  color: var(--ds-ink-mute);
-  font-size: 11px;
-  line-height: 1.5;
-}
 
 .onboarding-launch-progress {
   margin-top: 22px;
@@ -4712,21 +4655,6 @@ function formatBuildTime(rawIso) {
   height: 120px;
   object-fit: contain;
   animation: onboarding-complete-pop 0.7s cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-.onboarding-complete-rank {
-  display: grid;
-  justify-items: center;
-  gap: 7px;
-  margin-top: 18px;
-  padding: 10px 14px;
-  border-radius: 14px;
-  background: var(--ds-canvas-soft);
-}
-
-.onboarding-complete-rank > span {
-  color: var(--ds-ink-mute);
-  font-size: 11px;
 }
 
 .onboarding-complete-burst {
