@@ -13,7 +13,7 @@ use Illuminate\Support\Facades\Log;
  * PB-05 (#1441): one-time LINE pairing codes. The raw code exists only in the issuing response (inside the chat link);
  * the table keeps sha256(code). Consume is one conditional UPDATE, so a replay or a race binds at most once.
  */
-final class LinePairingService
+class LinePairingService
 {
     public const FLAG = 'parent_binding_pairing';
     public const TTL_HOURS = [24, 72, 168];

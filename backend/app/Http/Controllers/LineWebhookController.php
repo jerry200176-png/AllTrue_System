@@ -304,11 +304,6 @@ class LineWebhookController extends Controller
             // Bind and consume commit together: a lost race on the code rolls the binding back.
             DB::transaction(function () use ($student, $lineUserId, $pairing, $credential) {
                 $binding = $this->bindStudent($student, $lineUserId, 'pairing_code');
-                // bindStudent swallows its guardian-sync errors; if one of them (a deadlock) already rolled this
-                // transaction back, consuming now would burn the code with no binding behind it.
-                if (DB::transactionLevel() === 0) {
-                    throw new \RuntimeException('pairing transaction lost');
-                }
                 if (!$pairing->consume($credential, (int) $binding->getKey())) {
                     throw new \RuntimeException('pairing code already consumed');
                 }
@@ -357,6 +352,11 @@ class LineWebhookController extends Controller
         try {
             app(GuardianSyncService::class)->linkFromLineBinding($student, $lineUserId, (int) $binding->getKey());
         } catch (\Throwable $e) {
+            // Inside the pairing-code transaction a deadlock has already rolled the binding back: let it out, so the
+            // code is not consumed with no binding behind it. The name+phone flow runs outside a transaction and keeps its binding.
+            if ($e instanceof \Illuminate\Database\DeadlockException && DB::transactionLevel() > 0) {
+                throw $e;
+            }
             Log::warning('guardian.dual_write.line_bind_failed', [
                 'student_id' => (int) $student->getKey(),
                 'binding_id' => (int) $binding->getKey(),
