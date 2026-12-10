@@ -31,7 +31,8 @@ describe('tuition 確認不收 (waive) action', () => {
     expect(source).toContain(`<StatusBadge v-if="row.pending_reconciliation" tone="warning">{{ row.closed_reason ? ENDED_PENDING_LABEL : PAUSED_PENDING_LABEL }}</StatusBadge>`);
     expect(source).toContain(`<StatusBadge v-if="row.payment_review_required" tone="warning" :title="REVIEW_REQUIRED_LABEL">{{ REVIEW_REQUIRED_SHORT_LABEL }}</StatusBadge>`);
     expect(source).toContain(`!row.pending_reconciliation && !row.payment_review_required" class="tw:text-tpl-caption tw:text-tpl-secondary">正常`);
-    expect(source).toContain('需核對：{{ r.label }}。怎麼處理：{{ r.text }}'); // #4797, in-app #469
+    expect(source).toContain('{{ reviewReasonsText(row.review_reasons) }}'); // #4797; #6124 item 5: reasons in one line, the how-to stays on the course's review notice
+    expect(source).not.toContain('怎麼處理');
   });
 
   it('hides 確認不收 on paused rows (no closed_reason) because the waive endpoint rejects them', () => {
