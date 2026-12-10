@@ -87,7 +87,7 @@
 
         <template v-else-if="bill.kind === 'owing'">
           <p class="tw:m-0 tw:font-bold">家長繳了嗎？</p>
-          <Button class="tw:min-h-11 tw:justify-self-start" data-testid="bg-record" @click="entryOpen = true">繳了，登記收款</Button>
+          <Button class="tw:min-h-11 tw:justify-self-start" data-testid="bg-record" :disabled="busy" @click="entryOpen = true">繳了，登記收款</Button>
         </template>
 
         <template v-else-if="renewal">
@@ -323,9 +323,23 @@ function advance(how) {
 // ── 登記 (existing form) → 現在確認入帳 → 收據 ──
 async function onRecorded(result) {
   entryOpen.value = false;
-  recordedId.value = Number(result?.report_id) || null;
+  const id = Number(result?.report_id) || null;
+  recordedId.value = id;
+  if (id && result?.status === 'confirmed') {
+    // #6124 item 2: the server posted the record. Busy and frozen through the reread and the receipt, as confirmNow:
+    // 登記 and 處理下一筆 stay off, so this bill's receipt cannot land on the next one.
+    busy.value = true; actionError.value = ''; notice.value = '';
+    snapshot.value = bill.value;
+    frozen.value = true;
+    await refresh();
+    busy.value = false;
+    paidInvoiceId.value = result.invoice_id ?? null;
+    confirmedId.value = id;
+    await openReceipt(id);
+    return;
+  }
   // 免費／贈送 needs no confirmation and has no report: repeat what the server said.
-  notice.value = recordedId.value ? '已登記，還沒確認入帳。確認入帳後才算已收。' : (result?.message || '已登記。');
+  notice.value = id ? '已登記，還沒確認入帳。確認入帳後才算已收。' : (result?.message || '已登記。');
   await refresh();
 }
 async function onConflict(data) {

@@ -75,7 +75,7 @@ describe('in-app #577: preserve payment rules and invalidate stale acknowledgeme
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(JSON.parse(fetch.mock.calls[0][1].body)).toMatchObject({ amount: 3000, invoice_id: 77 });
     expect(wrapper.emitted('confirmed')).toEqual([[{ report_id: 7, status: 'pending' }]]);
-    expect(wrapper.get('[data-testid="pe-workflow-hint"]').text()).toContain('按「確認入帳」才算已收');
+    expect(wrapper.get('[data-testid="pe-workflow-hint"]').text()).toContain('送出就算已收');
   });
 
   it.each([2000, 4000])('requires acknowledgement for %i, then sends the actual amount without changing it', async value => {

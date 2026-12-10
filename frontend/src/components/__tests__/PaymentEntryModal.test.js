@@ -54,6 +54,22 @@ describe('PaymentEntryModal — director-record submission contract', () => {
 
   });
 
+  it('#6124 item 2: asks the server to post the record, with one request key kept across a resend', async () => {
+    global.fetch.mockResolvedValueOnce({ ok: false, status: 500, json: async () => ({}) }).mockResolvedValueOnce(ok({ report_id: 1, status: 'confirmed' }));
+    const wrapper = mount(PaymentEntryModal, { props: { show: false, row: { ...row, payable_invoice_id: 77 } } });
+    await wrapper.setProps({ show: true });
+    await nextTick();
+    await wrapper.find('form').trigger('submit');
+    await tick();
+    await wrapper.find('form').trigger('submit');
+    await tick();
+    const [first, again] = global.fetch.mock.calls.map((c) => JSON.parse(c[1].body));
+    expect(first).toMatchObject({ post: true, idempotency_key: expect.stringMatching(/^[0-9a-f-]{36}$/) });
+    expect(again.idempotency_key).toBe(first.idempotency_key);
+    expect(global.fetch).toHaveBeenCalledTimes(2); // no 確認入帳 request from the form
+    expect(wrapper.emitted('confirmed')).toEqual([[{ report_id: 1, status: 'confirmed' }]]);
+  });
+
   // #3875 item 1: a covered payable bill (outstanding 0) on a charging course never becomes a silent NT$0 report.
   it('blocks a NT$0 report on a course that charges instead of dropping the invoice id', async () => {
     const covered = await submitRow({ payable_invoice_id: 78, payable_outstanding: 0 });
@@ -129,7 +145,7 @@ describe('PaymentEntryModal — director-record submission contract', () => {
     await wrapper.setProps({ show: true });
     await nextTick();
 
-    expect(wrapper.text()).toContain('按「確認入帳」才算已收');
+    expect(wrapper.text()).toContain('送出就算已收');
     expect(wrapper.text()).toContain('登記收款');
     await wrapper.find('form').trigger('submit');
     await tick();

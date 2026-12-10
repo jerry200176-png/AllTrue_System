@@ -5,3 +5,7 @@ c10e49c2c59c555a2f61d3c3596caa8152d41f8e:scripts/tests/gitleaks-triage-rule.test
 # #4583: commit b6e30f2d held two made-up idempotency UUIDs in LegacyPaidFlagResolveTest; later commits build them at runtime.
 b6e30f2db47be14727ebd78b819c60fcd3cdf8d9:backend/tests/Feature/Billing/LegacyPaidFlagResolveTest.php:generic-api-key:151
 b6e30f2db47be14727ebd78b819c60fcd3cdf8d9:backend/tests/Feature/Billing/LegacyPaidFlagResolveTest.php:generic-api-key:201
+# #6152: made-up request keys (UUID literals) in a test of an earlier commit on the branch; replaced by generated keys in the next commit.
+436aab3c665eb5b7b618b92fc80017813c7cf12c:backend/tests/Feature/PaymentReportApiTest.php:generic-api-key:549
+436aab3c665eb5b7b618b92fc80017813c7cf12c:backend/tests/Feature/PaymentReportApiTest.php:generic-api-key:581
+436aab3c665eb5b7b618b92fc80017813c7cf12c:backend/tests/Feature/PaymentReportApiTest.php:generic-api-key:596

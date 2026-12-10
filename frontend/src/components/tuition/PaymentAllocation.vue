@@ -1,7 +1,7 @@
 <template>
   <section class="alloc" data-testid="alloc" aria-labelledby="alloc-title">
     <header class="alloc__head">
-      <button type="button" class="alloc__back" data-testid="alloc-back" :disabled="results.some((r) => r.confirming)" @click="$emit('close', accepted > 0)">← 回{{ studentName }}的帳務</button>
+      <button type="button" class="alloc__back" data-testid="alloc-back" @click="$emit('close', accepted > 0)">← 回{{ studentName }}的帳務</button>
       <h4 id="alloc-title">登記收款・{{ studentName }}</h4>
     </header>
 
@@ -49,7 +49,7 @@
         <input v-model="form.note" maxlength="500" data-testid="alloc-note" />
       </label>
 
-      <p class="alloc__hint">送出後是「待確認入帳」，按「確認入帳」才算已收。</p>
+      <p class="alloc__hint">送出就算已收。</p>
       <p v-if="submitError" class="alloc__err" role="alert" data-testid="alloc-submit-error">{{ submitError }}</p>
 
       <footer class="alloc__foot">
@@ -64,16 +64,14 @@
       <p class="alloc__verdict" role="status" data-testid="alloc-verdict">{{ verdict }}</p>
       <ul class="alloc__list">
         <li v-for="r in results" :key="r.id" :class="r.ok ? 'is-ok' : 'is-fail'" :data-testid="`alloc-result-${r.id}`">
-          <span v-if="r.ok">{{ r.subject }} 已登記 {{ money(r.amount) }}{{ r.confirmed ? '，已確認入帳' : '' }}</span>
+          <span v-if="r.ok">{{ r.subject }} 已收 {{ money(r.amount) }}</span>
           <span v-else>{{ r.subject }} 沒有登記：{{ r.message }}</span>
-          <AtButton v-if="r.ok && r.report_id && !r.confirmed" variant="secondary" size="sm" shape="rect" :disabled="r.confirming" :data-testid="`alloc-confirm-${r.id}`" @click="confirmNow(r)">現在確認入帳</AtButton>
-          <small v-if="r.confirm_error" class="alloc__err" role="alert">{{ r.confirm_error }}</small>
         </li>
       </ul>
       <footer class="alloc__foot">
         <AtSubmitButton v-if="failed.length && accepted" variant="secondary" shape="rect" :pending="submitting" pending-text="重新送出中…" data-testid="alloc-retry" @click="retryFailed">再試一次（只送沒登記的）</AtSubmitButton>
         <AtButton v-if="failed.length && !accepted" variant="secondary" shape="rect" data-testid="alloc-edit" @click="view = 'form'">回去修改</AtButton>
-        <AtButton v-if="accepted" shape="rect" :disabled="results.some((r) => r.confirming)" data-testid="alloc-done" @click="$emit('done')">完成</AtButton>
+        <AtButton v-if="accepted" shape="rect" data-testid="alloc-done" @click="$emit('done')">完成</AtButton>
       </footer>
     </div>
   </section>
@@ -84,7 +82,7 @@ import { ymdInTaipei } from '@/lib/sessionDates.js';
 import { computed, reactive, ref } from 'vue';
 import AtButton from '../design-system/AtButton.vue';
 import AtSubmitButton from '../design-system/AtSubmitButton.vue';
-import { confirmReport, recordPaymentBatch } from '../../lib/paymentActions.js';
+import { newKey, recordPaymentBatch } from '../../lib/paymentActions.js';
 import { humanizeApiErrorMessage } from '../../lib/humanizeApiErrorMessage.js';
 import { formatDate } from '../../lib/billingDocumentView.js';
 
@@ -115,6 +113,7 @@ const submitting = ref(false);
 const submitError = ref('');
 const results = ref([]);
 const entryBody = ref(null);
+const key = newKey(); // one key per opened form
 
 const num = (v) => (v === '' || v == null ? 0 : Number(v));
 const errors = computed(() => Object.fromEntries(payable.value.map((c) => {
@@ -154,7 +153,8 @@ function buildEntries(ids) {
   }));
 }
 
-const reasonOf = (r) => (r.code === 'pending_report_exists'
+const reasonOf = (r) => (r.http_status < 300 ? '已登記，還沒入帳。請到這份合約按「確認入帳」' // a server that did not post it
+  : r.code === 'pending_report_exists'
   ? '已有待確認入帳的回報，請先確認或退回'
   : humanizeApiErrorMessage(r.message || '登記失敗'));
 
@@ -167,6 +167,9 @@ async function send(entries) {
       payment_method: form.payment_method,
       ...(form.note.trim() ? { note: form.note.trim() } : {}),
       entries,
+      // #6124 item 2: the server records and posts each contract; the key makes a resend of this form safe.
+      post: true,
+      idempotency_key: key,
     };
     const res = await recordPaymentBatch(entryBody.value);
     const list = Array.isArray(res.data?.results) ? res.data.results : null;
@@ -175,13 +178,15 @@ async function send(entries) {
     const next = entries.map((e) => {
       const c = payable.value.find((x) => x.id === e.student_class_id);
       const r = byClass.get(Number(e.student_class_id));
-      const ok = Boolean(r) && r.http_status < 300;
+      const ok = Boolean(r) && r.http_status < 300 && r.status === 'confirmed';
       return { id: e.student_class_id, subject: c?.subject || '課程', amount: e.amount, ok, message: ok ? '' : reasonOf(r || {}), report_id: ok ? r.report_id : null };
     });
     // keep earlier successes when retrying only the failed rows
     const kept = results.value.filter((r) => r.ok && !next.some((n) => n.id === r.id));
     results.value = [...kept, ...next];
     view.value = 'result';
+    // A plain callback, not emit(): Vue drops emits from an unmounted component, and the drawer may have closed meanwhile.
+    if (next.some((r) => r.ok)) props.onConfirmed?.();
     return true;
   } catch {
     submitError.value = '連線失敗，請稍後再試';
@@ -201,25 +206,12 @@ function retryFailed() {
   return send(buildEntries(ids));
 }
 
-// F-2: 確認入帳 stays a separate explicit step per contract (its own request), offered right where 登記 reported.
-async function confirmNow(r) {
-  r.confirming = true;
-  r.confirm_error = '';
-  const res = await confirmReport(r.report_id);
-  r.confirming = false;
-  if (res.ok) {
-    r.confirmed = true;
-    // A plain callback, not emit(): Vue drops emits from an unmounted component, and the drawer may have closed meanwhile.
-    props.onConfirmed?.();
-  } else r.confirm_error = res.message;
-}
-
 const accepted = computed(() => results.value.filter((r) => r.ok).length);
 const failed = computed(() => results.value.filter((r) => !r.ok));
 const verdict = computed(() => {
-  if (!failed.value.length) return `已登記 ${accepted.value} 份合約，待確認入帳。`;
+  if (!failed.value.length) return `已收 ${accepted.value} 份合約。`;
   if (!accepted.value) return '都沒有登記成功，沒有任何金額被記下。';
-  return `只有部分登記成功：${accepted.value} 份已登記、${failed.value.length} 份沒有登記。`;
+  return `只有部分成功：${accepted.value} 份已收、${failed.value.length} 份沒有登記。`;
 });
 </script>
 
