@@ -608,6 +608,8 @@ class PaymentReportApiTest extends TestCase
             ->assertJsonPath('results.0.status', 'confirmed')->assertJsonPath('results.1.http_status', 422);
         $this->assertSame(1, Payment::query()->count());
         $this->assertSame(0, PaymentReport::where('status', 'pending')->count());
+        // The batch's inner request carries the signed-in director, so the posted record names who confirmed it.
+        $this->assertSame((int) User::where('Name', 'TestDirector')->max('id'), (int) PaymentReport::where('status', 'confirmed')->value('confirmed_by'));
 
         // The same press sent again: the posted contract replays, no second payment.
         $this->withHeaders($headers)->postJson('/api/v1/payment-reports/director-record-batch', $body)

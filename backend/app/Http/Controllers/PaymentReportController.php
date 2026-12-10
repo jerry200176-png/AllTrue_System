@@ -616,8 +616,9 @@ class PaymentReportController extends Controller
 
     /**
      * POST /api/v1/payment-reports/director-record
-     * Admin/director records a claimed payment (LINE / verbal). Does not mark Paid
-     * or issue a receipt — accounting confirm does that (#1827 Phase 1).
+     * Admin/director records a claimed payment (LINE / verbal). Without `post` it does not mark Paid
+     * or issue a receipt — accounting confirm does that (#1827 Phase 1). With `post` (#6124 item 2) the
+     * record and that confirm are one transaction.
      */
     public function directorRecord(Request $request)
     {
@@ -1351,7 +1352,7 @@ class PaymentReportController extends Controller
 
             $inner = Request::create('/api/v1/payment-reports/director-record', 'POST', $payload);
             $inner->headers->set('Accept', 'application/json');
-            foreach (['auth_user_id', 'auth_role', 'auth_campus_ids'] as $key) {
+            foreach (['auth_user', 'auth_user_id', 'auth_role', 'auth_campus_ids'] as $key) { // auth_user: bearer auth sets only this, and it names who confirmed
                 $inner->attributes->set($key, $request->attributes->get($key));
             }
 
@@ -1401,7 +1402,7 @@ class PaymentReportController extends Controller
                 'note' => $data['note'] ?? '',
             ]);
             $inner->headers->set('Accept', 'application/json');
-            foreach (['auth_user_id', 'auth_role', 'auth_campus_ids'] as $key) {
+            foreach (['auth_user', 'auth_user_id', 'auth_role', 'auth_campus_ids'] as $key) { // auth_user: bearer auth sets only this, and it names who confirmed
                 $inner->attributes->set($key, $request->attributes->get($key));
             }
             try {
