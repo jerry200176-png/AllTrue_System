@@ -103,6 +103,7 @@
                   :class="checkBox"
                   aria-label="全選"
                   data-testid="bill-select-all"
+                  :disabled="!allRows.length && !picked.length"
                   @update:model-value="(v) => pickAll(v === true)"
                 />
               </TableHead>
@@ -386,7 +387,7 @@ const picked = computed(() => rows.value.filter((b) => selected.value.has(b.key)
 const pickedOwed = computed(() => sumOwed(picked.value));
 const pickedKind = computed(() => modeOf(picked.value[0])); // the picked action, '' when nothing is picked
 const pickedMode = computed(() => pickedKind.value || 'report');
-const allKind = computed(() => pickedKind.value || modeOf(selectableRows.value[0]));
+const allKind = computed(() => pickedKind.value || modeOf(selectableRows.value.find((b) => b.kind !== 'issue')));
 // 全選 takes issued bills only. A contract with no bill yet is recorded at its full price, so it is ticked one by one.
 const allRows = computed(() => selectableRows.value.filter((b) => modeOf(b) === allKind.value && b.kind !== 'issue'));
 const allPicked = computed(() => allRows.value.length > 0 && allRows.value.every((b) => selected.value.has(b.key)));
@@ -395,7 +396,7 @@ function pick(key, on) {
   if (on) next.add(key); else next.delete(key);
   selected.value = next;
 }
-const pickAll = (on) => { selected.value = on ? new Set(allRows.value.map((b) => b.key)) : new Set(); };
+const pickAll = (on) => { selected.value = on ? new Set([...picked.value, ...allRows.value].map((b) => b.key)) : new Set(); };
 const clearSelection = () => { selected.value = new Set(); };
 // Adjacent student in the list as filtered (drawer ↑/↓): the first visible contract of the next/previous student.
 function neighbor(studentId, dir) {

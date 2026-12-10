@@ -107,6 +107,20 @@ describe('BillList', () => {
     expect([...w.emitted('batch')[0][1]].sort()).toEqual([2, 6]);
   });
 
+  it('in-app #622: 全選 still takes 確認入帳 rows when a no-bill contract sorts first, and keeps a hand-ticked one', async () => {
+    const unbilled = row({ id: 21, student_id: 7, student_name: '0先', payable_status: 'unbilled', payable_outstanding: null, charge: 4400, can_record_unbilled_count: true });
+    const w = mountList({ alertRows: [unbilled, ROWS[0]], batchModes: { 1: 'confirm', 21: 'report' }, canDocs: true, presetFilter: { key: 'all' } });
+    await w.get('[data-testid="bill-select-all"]').trigger('click');
+    await w.get('[data-testid="bill-batch"]').trigger('click');
+    expect(w.emitted('batch')[0]).toEqual(['confirm', [1]]);
+
+    const w2 = mountList({ alertRows: [ROWS[1], ROWS[5], unbilled], batchModes: { 2: 'report', 6: 'report', 21: 'report' }, canDocs: true, presetFilter: { key: 'all' } });
+    await w2.get('[data-testid="bill-pick-c21"]').trigger('click');
+    await w2.get('[data-testid="bill-select-all"]').trigger('click');
+    await w2.get('[data-testid="bill-batch"]').trigger('click');
+    expect([...w2.emitted('batch')[0][1]].sort()).toEqual([2, 21, 6]);
+  });
+
   it('emits the clicked row, so the page opens that contract and not the first owing one', async () => {
     const w = mountList({ alertRows: [row({ id: 10 }), row({ id: 11, subject: '英文' })] });
     await w.get('[data-testid="bill-action-c11"]').trigger('click');
