@@ -83,6 +83,9 @@ class TeacherAttendanceController extends Controller
             $action = 'already_in';
         } elseif ($data['intent'] === 'out' && ! $open) {
             $action = 'already_out';
+        } elseif ($data['intent'] === 'out' && (int) $open->CampusID !== $campusId) {
+            // 在別的分校上班中：這裡按「下班」不能把那筆關掉、又在這裡開一筆（那是上班的規則）。
+            return response()->json(['message' => '你在其他分校上班中，請在那邊下班'], 409);
         } else {
             $action = TeacherClock::punch((int) $authTeacherId, $campusId, now(), 'manual')['action'];
         }
@@ -118,6 +121,7 @@ class TeacherAttendanceController extends Controller
             'sign_out_dt'            => $record?->SignOutDT,
             'status'                 => $record?->Status ?? 'no_record',
             'source'                 => $record?->Source ?? null,
+            'sign_in_campus_id'      => $record?->CampusID,
             'first_class_start_time' => $firstClass?->start_time ?? null,
             'late_threshold_minutes' => self::LATE_THRESHOLD_MINUTES,
             'web_clock_campus_ids'   => array_values(array_filter(array_map('intval', $ownCampusIds), [TeacherClock::class, 'webCampusAllowed'])),

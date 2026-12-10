@@ -128,4 +128,16 @@ class TeacherWebClockTest extends TestCase
         $this->clock($t, 17, 'toggle')->assertStatus(422);
         $this->assertSame(0, TeacherSignIn::count());
     }
+
+    /** @test */
+    public function out_while_open_at_another_campus_writes_nothing(): void
+    {
+        $t = $this->teacher(17);
+        $row = TeacherSignIn::create(['TeacherID' => $t['user']->id, 'CampusID' => 15, 'SignInDT' => now(), 'SignOutDT' => null,
+            'MDT' => now(), 'Source' => 'rfid', 'Status' => 'normal']);
+
+        $this->clock($t, 17, 'out')->assertStatus(409);
+        $this->assertSame(1, TeacherSignIn::count());
+        $this->assertNull($row->fresh()->SignOutDT);
+    }
 }

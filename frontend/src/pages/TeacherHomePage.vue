@@ -454,7 +454,9 @@ const clockinPunching = ref(false);
 const clockinPunchError = ref(false);
 const canWebClock = computed(() => !clockinLoading.value && !clockinError.value
   && (clockinRecord.value.web_clock_campus_ids || []).includes(Number(props.branchId)));
-const clockinOpen = computed(() => !!clockinRecord.value.sign_in_dt && !clockinRecord.value.sign_out_dt);
+// 「下班」只對在這間分校開著的那筆；在別的分校上班中 → 這裡是「上班」（後端會先把那邊簽退）。
+const clockinOpen = computed(() => !!clockinRecord.value.sign_in_dt && !clockinRecord.value.sign_out_dt
+  && Number(clockinRecord.value.sign_in_campus_id ?? props.branchId) === Number(props.branchId));
 
 async function webClock() {
   if (clockinPunching.value) return;
