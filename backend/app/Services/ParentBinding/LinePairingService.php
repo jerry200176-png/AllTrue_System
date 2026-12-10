@@ -7,6 +7,7 @@ use App\Models\Student;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 
 /**
  * PB-05 (#1441): one-time LINE pairing codes. The raw code exists only in the issuing response (inside the chat link);
@@ -93,10 +94,12 @@ final class LinePairingService
             try {
                 $res = Http::withToken($token)->timeout(10)->get('https://api.line.me/v2/bot/info');
                 $id = $res->successful() ? $res->json('basicId') : null;
-            } catch (\Throwable) {
+            } catch (\Throwable $e) {
                 $id = null;
             }
             if (!is_string($id) || $id === '') {
+                Log::warning('line.pairing_code.bot_info_unavailable', ['campus_id' => $campus->id, 'error_class' => isset($e) ? $e::class : null]);
+
                 return null;
             }
             Cache::put($key, $id, now()->addDay());

@@ -228,6 +228,34 @@ class LinePairingCodeTest extends TestCase
         $this->assertSame(1, StudentLineBinding::where('student_id', $student->id)->count());
     }
 
+    public function test_losing_the_race_on_a_code_rolls_the_binding_back(): void
+    {
+        $this->fakeLine();
+        $student = $this->student();
+        $code = $this->code($student);
+        // Another LINE user consumed the code between lookup and consume.
+        $this->partialMock(LinePairingService::class, fn ($mock) => $mock->shouldReceive('consume')->once()->andReturn(false));
+
+        $this->send($this->campus, $this->line('a'), '綁定碼 ' . $code);
+
+        $this->assertStringContainsString($this->failText(), $this->lastReply());
+        $this->assertSame(0, StudentLineBinding::where('student_id', $student->id)->count());
+        $this->assertSame(0, DB::table('security_audit_events')->where('event_type', 'like', 'line.binding.%')->count());
+        $this->assertNull($this->row($code)->used_at);
+    }
+
+    public function test_a_malformed_code_message_gets_no_reply_and_never_reaches_the_name_and_phone_flow(): void
+    {
+        $this->fakeLine();
+        $student = $this->student();
+        foreach (['綁定碼 ' . str_repeat('A', 15), '綁定碼 ' . str_repeat('A', 17)] as $text) {
+            $this->send($this->campus, $this->line('a'), $text);
+        }
+
+        $this->assertCount(0, Http::recorded(fn (Request $r) => str_ends_with($r->url(), '/message/reply')));
+        $this->assertSame(0, StudentLineBinding::where('student_id', $student->id)->count());
+    }
+
     public function test_every_failure_gets_the_identical_reply(): void
     {
         $this->fakeLine();

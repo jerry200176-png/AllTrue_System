@@ -304,6 +304,11 @@ class LineWebhookController extends Controller
             // Bind and consume commit together: a lost race on the code rolls the binding back.
             DB::transaction(function () use ($student, $lineUserId, $pairing, $credential) {
                 $binding = $this->bindStudent($student, $lineUserId, 'pairing_code');
+                // bindStudent swallows its guardian-sync errors; if one of them (a deadlock) already rolled this
+                // transaction back, consuming now would burn the code with no binding behind it.
+                if (DB::transactionLevel() === 0) {
+                    throw new \RuntimeException('pairing transaction lost');
+                }
                 if (!$pairing->consume($credential, (int) $binding->getKey())) {
                     throw new \RuntimeException('pairing code already consumed');
                 }
@@ -445,6 +450,7 @@ class LineWebhookController extends Controller
         $update = [];
         if (array_key_exists('messaging_channel_token', $data)) {
             $update['messaging_channel_token'] = $data['messaging_channel_token'] ?? '';
+            \Illuminate\Support\Facades\Cache::forget('line_basic_id:' . $campusId); // a new channel means a new bot id for pairing links
         }
         if (array_key_exists('messaging_channel_secret', $data)) {
             $update['messaging_channel_secret'] = $data['messaging_channel_secret'] ?? '';
