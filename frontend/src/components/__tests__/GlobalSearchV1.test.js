@@ -62,4 +62,22 @@ describe('global search V1 contract', () => {
 
     expect(wrapper.find('button.global-search-item').text()).toContain('科目數統計');
   });
+
+  it('keeps the same navigation result usable when data search is slow or fails', async () => {
+    const feature = { page: 'subject-units', label: '科目數統計', icon: 'calculate' };
+    const wrapper = mount(GlobalSearchResults, {
+      props: {
+        query: feature.label,
+        featureGroups: [{ key: 'teaching-tools', title: '教學工具', items: [feature] }],
+      },
+    });
+    const result = wrapper.get('button.global-search-item');
+
+    await wrapper.setProps({ loading: true });
+    expect(wrapper.get('button.global-search-item').element).toBe(result.element);
+    await wrapper.setProps({ loading: false, error: 'search_failed' });
+    expect(wrapper.get('button.global-search-item').element).toBe(result.element);
+    await result.trigger('click');
+    expect(wrapper.emitted('select')).toEqual([[{ kind: 'feature', item: feature }]]);
+  });
 });
