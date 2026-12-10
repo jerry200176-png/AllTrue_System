@@ -67,7 +67,8 @@ class TeacherAttendanceController extends Controller
             return response()->json(['message' => 'teacher_id required'], 422);
         }
 
-        $campusId = (int) $request->validate(['campus_id' => 'required|integer'])['campus_id'];
+        $data     = $request->validate(['campus_id' => 'required|integer', 'intent' => 'required|in:in,out']);
+        $campusId = (int) $data['campus_id'];
         if (! in_array($campusId, array_map('intval', $campusIds), true)) {
             return response()->json(['message' => 'Forbidden'], 403);
         }
@@ -76,9 +77,17 @@ class TeacherAttendanceController extends Controller
         }
 
         // ponytail: Source 欄位是 ENUM(rfid, manual)，手機打卡先記 'manual'（月表顯示「手動」）；要分開顯示再加 migration。
-        $result = TeacherClock::punch((int) $authTeacherId, $campusId, now(), 'manual');
+        // 手機網路差：成功的回應可能掉了，老師會重按同一顆鈕。照按鈕的意思（intent）處理，不要把重按變成反向打卡。
+        $open = TeacherClock::openRecord((int) $authTeacherId, now());
+        if ($data['intent'] === 'in' && $open && (int) $open->CampusID === $campusId) {
+            $action = 'already_in';
+        } elseif ($data['intent'] === 'out' && ! $open) {
+            $action = 'already_out';
+        } else {
+            $action = TeacherClock::punch((int) $authTeacherId, $campusId, now(), 'manual')['action'];
+        }
 
-        return response()->json($this->todayPayload((int) $authTeacherId, $campusIds) + ['action' => $result['action']]);
+        return response()->json($this->todayPayload((int) $authTeacherId, $campusIds) + ['action' => $action]);
     }
 
     /** @param array<int> $ownCampusIds 呼叫者自己的分校（查別人時傳空陣列） */

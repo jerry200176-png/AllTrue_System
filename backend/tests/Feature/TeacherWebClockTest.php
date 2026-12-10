@@ -41,13 +41,13 @@ class TeacherWebClockTest extends TestCase
         return ['user' => $user, 'headers' => ['Authorization' => "Bearer {$raw}", 'Accept' => 'application/json']];
     }
 
-    private function clock(array $t, int $campusId)
+    private function clock(array $t, int $campusId, string $intent = 'in')
     {
-        return $this->withHeaders($t['headers'])->postJson('/api/v1/teacher-attendance/clock', ['campus_id' => $campusId]);
+        return $this->withHeaders($t['headers'])->postJson('/api/v1/teacher-attendance/clock', ['campus_id' => $campusId, 'intent' => $intent]);
     }
 
     /** @test */
-    public function allow_listed_campus_toggles_sign_in_duplicate_then_sign_out(): void
+    public function allow_listed_campus_signs_in_repeat_is_already_in_then_signs_out(): void
     {
         Carbon::setTestNow('2026-12-10 09:00:00');
         $t = $this->teacher(17);
@@ -57,11 +57,11 @@ class TeacherWebClockTest extends TestCase
         $this->assertSame('manual', TeacherSignIn::where('TeacherID', $t['user']->id)->value('Source'));
 
         Carbon::setTestNow('2026-12-10 09:00:30');
-        $this->clock($t, 17)->assertOk()->assertJsonPath('action', 'duplicate_ignored');
+        $this->clock($t, 17)->assertOk()->assertJsonPath('action', 'already_in');
         $this->assertSame(1, TeacherSignIn::where('TeacherID', $t['user']->id)->count());
 
         Carbon::setTestNow('2026-12-10 09:01:01');
-        $this->clock($t, 17)->assertOk()->assertJsonPath('action', 'sign_out')->assertJsonStructure(['sign_in_dt', 'sign_out_dt']);
+        $this->clock($t, 17, 'out')->assertOk()->assertJsonPath('action', 'sign_out')->assertJsonStructure(['sign_in_dt', 'sign_out_dt']);
         $this->assertNotNull(TeacherSignIn::where('TeacherID', $t['user']->id)->value('SignOutDT'));
     }
 
@@ -91,5 +91,41 @@ class TeacherWebClockTest extends TestCase
 
         $this->withHeaders($in['headers'])->getJson('/api/v1/teacher-attendance/today')->assertOk()->assertJsonPath('web_clock_campus_ids', [17]);
         $this->withHeaders($out['headers'])->getJson('/api/v1/teacher-attendance/today')->assertOk()->assertJsonPath('web_clock_campus_ids', []);
+    }
+
+    /** @test */
+    public function retry_with_same_intent_never_flips_the_punch(): void
+    {
+        Carbon::setTestNow('2026-12-10 09:00:00');
+        $t = $this->teacher(17);
+        $this->clock($t, 17, 'in')->assertJsonPath('action', 'sign_in');
+
+        Carbon::setTestNow('2026-12-10 09:01:01');
+        $this->clock($t, 17, 'in')->assertOk()->assertJsonPath('action', 'already_in');
+        $this->assertSame(1, TeacherSignIn::count());
+        $this->assertNull(TeacherSignIn::first()->SignOutDT);
+
+        $this->clock($t, 17, 'out')->assertJsonPath('action', 'sign_out');
+        $this->clock($t, 17, 'out')->assertOk()->assertJsonPath('action', 'already_out');
+        $this->assertSame(1, TeacherSignIn::count());
+    }
+
+    /** @test */
+    public function out_with_nothing_open_creates_nothing(): void
+    {
+        $t = $this->teacher(17);
+
+        $this->clock($t, 17, 'out')->assertOk()->assertJsonPath('action', 'already_out');
+        $this->assertSame(0, TeacherSignIn::count());
+    }
+
+    /** @test */
+    public function missing_or_invalid_intent_is_422(): void
+    {
+        $t = $this->teacher(17);
+
+        $this->withHeaders($t['headers'])->postJson('/api/v1/teacher-attendance/clock', ['campus_id' => 17])->assertStatus(422);
+        $this->clock($t, 17, 'toggle')->assertStatus(422);
+        $this->assertSame(0, TeacherSignIn::count());
     }
 }

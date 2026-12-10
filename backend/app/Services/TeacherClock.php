@@ -25,17 +25,23 @@ class TeacherClock
         return $raw === '*' || in_array($campusId, array_map('intval', array_filter(array_map('trim', explode(',', $raw)), 'ctype_digit')), true);
     }
 
+    /** 今天還沒簽退的最新一筆（打卡規則與手機「意圖」判斷共用同一個查詢）。 */
+    public static function openRecord(int $teacherId, Carbon $at): ?TeacherSignIn
+    {
+        return TeacherSignIn::where('TeacherID', $teacherId)
+            ->whereDate('SignInDT', $at->toDateString())
+            ->whereNull('SignOutDT')
+            ->orderBy('id', 'desc')
+            ->first();
+    }
+
     /**
      * @param 'rfid'|'manual' $source
      * @return array{action: 'sign_in'|'sign_out'|'duplicate_ignored', record: TeacherSignIn}
      */
     public static function punch(int $teacherId, int $campusId, Carbon $at, string $source): array
     {
-        $openRecord = TeacherSignIn::where('TeacherID', $teacherId)
-            ->whereDate('SignInDT', $at->toDateString())
-            ->whereNull('SignOutDT')
-            ->orderBy('id', 'desc')
-            ->first();
+        $openRecord = self::openRecord($teacherId, $at);
 
         // 還沒簽退就到別間分校打卡：前一筆標「跨校自動簽退」（月表算異常讓主任確認），這裡開新的上班
         if ($openRecord && (int) $openRecord->CampusID !== $campusId) {

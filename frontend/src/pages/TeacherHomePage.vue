@@ -465,10 +465,15 @@ async function webClock() {
     const res = await fetch('/api/v1/teacher-attendance/clock', {
       method: 'POST',
       headers: { Authorization: `Bearer ${token}`, Accept: 'application/json', 'Content-Type': 'application/json' },
-      body: JSON.stringify({ campus_id: Number(props.branchId) }),
+      body: JSON.stringify({ campus_id: Number(props.branchId), intent: clockinOpen.value ? 'out' : 'in' }),
     });
     if (!res.ok) throw new Error('clock failed');
-    await fetchClockinStatus();
+    // 回應就是今日狀態（含 already_in / already_out）：直接更新卡片，不再多打一次 today。
+    const body = await res.json();
+    if (!body || typeof body !== 'object' || !body.status) throw new Error('invalid clock response');
+    clockinLoadSequence++;
+    clockinError.value = false;
+    clockinRecord.value = body;
   } catch {
     clockinPunchError.value = true;
   } finally {
