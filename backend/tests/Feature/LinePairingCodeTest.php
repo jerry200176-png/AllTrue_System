@@ -32,6 +32,8 @@ class LinePairingCodeTest extends TestCase
         parent::setUp();
         config(['feature_flags.values' => ['FEATURE_PARENT_BINDING_PAIRING' => true]]);
         $this->campus = CampusFactory::new()->create();
+        DB::table('Campus')->where('id', $this->campus->id)->update(['messaging_channel_token' => 'pair-test-token']);
+        $this->campus->refresh();
         $this->director = $this->userFor($this->campus, UserFactory::new()->director());
     }
 

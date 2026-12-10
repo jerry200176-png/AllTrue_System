@@ -777,7 +777,7 @@ class StudentController extends Controller
         if (!$campus || $pairing->basicId($campus) === null) {
             return response()->json(['message' => 'LINE link not available'], 503);
         }
-        $actorId = $request->attributes->get('auth_user_id');
+        $actorId = $request->attributes->get('auth_user_id') ?? $request->attributes->get('auth_user')?->getKey(); // bearer logins set only auth_user
         $issued = $pairing->issue($student, $campusId, $actorId, $ttl);
         if (!$issued) {
             return response()->json(['message' => 'Too many active codes', 'code' => 'ACTIVE_CREDENTIAL_CAP'], 422);
@@ -805,7 +805,7 @@ class StudentController extends Controller
         if ($deny = $this->denyOutsideCampus($student)) {
             return $deny;
         }
-        $actorId = $request->attributes->get('auth_user_id');
+        $actorId = $request->attributes->get('auth_user_id') ?? $request->attributes->get('auth_user')?->getKey(); // bearer logins set only auth_user
         if (!$pairing->revoke($code, (int) $student->id, (int) $student->CampusID, $actorId)) {
             return response()->json(['message' => 'Code not found'], 404);
         }
