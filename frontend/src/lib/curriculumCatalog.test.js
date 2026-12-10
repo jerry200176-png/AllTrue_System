@@ -19,11 +19,11 @@ test('offers only the chosen subject and grade, in book order', () => {
   const j1 = catalogFor('Math', 'J1');
   assert.equal(j1.length, 6);
   assert.ok(j1.every((c) => c.subject === 'Math' && c.grade === 'J1'));
-  assert.deepEqual(catalogFor('Chinese', 'J1').map((c) => `${c.semester}${c.publisher}`), ['1康軒', '1翰林', '2康軒', '2翰林']);
+  assert.deepEqual(catalogFor('Chinese', 'J1').map((c) => `${c.semester}${c.publisher}`), ['1翰林', '2翰林']);
   assert.deepEqual(catalogFor('Chinese', 'J3'), []);
   assert.deepEqual(catalogUnits(catalogFor('Chinese', 'J1')[0])[0], { title: '第1課 夏夜', note: '' });
   const en = catalogFor('English', 'J2');
-  assert.deepEqual(en.map((c) => `${c.semester}${c.publisher}`), ['1康軒', '1翰林', '2康軒', '2翰林']);
+  assert.deepEqual(en.map((c) => `${c.semester}${c.publisher}`), ['1翰林', '2翰林']);
   assert.equal(en[0].label, '八年級上學期英文（康軒）');
   assert.equal(catalogUnits(en[0]).length, 6);
   assert.deepEqual(catalogUnits(en[0])[1], { title: "Lesson 2 Why Didn't You See a Doctor?", note: '' }); // no chapter level
