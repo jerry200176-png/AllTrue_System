@@ -42,7 +42,7 @@ describe('operations quick-start UX contract', () => {
 
   it('keeps the director first viewport task-first and progressively discloses secondary tools', () => {
     const director = pageSource('DirectorDashboard.vue');
-    const focusIndex = director.indexOf('aria-label="今天的主任工作"');
+    const focusIndex = director.search(/<TabsContent\s+as="section"\s+value="focus"/);
     const fillRateIndex = director.indexOf('class="surface-panel director-fill-rate-panel"');
     const quickStartIndex = director.indexOf('class="director-secondary-tools"');
     const analysisIndex = director.indexOf('class="director-analysis"');

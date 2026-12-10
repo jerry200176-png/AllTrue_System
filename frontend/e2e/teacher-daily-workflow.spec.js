@@ -3,7 +3,6 @@ import { test, expect } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { isFontCdn } from './fixtures/fontCdn.js';
 import { openPageFromSidebarSearch } from './fixtures/openPageFromSidebarSearch.js';
-import { resolvePageGuideSteps } from '../src/lib/pageGuideConfig.js';
 
 const session = {
   access_token: 'e2e-teacher-token',
@@ -458,12 +457,6 @@ test.describe('installed teacher workbench in iPhone portrait', () => {
 
       const main = page.getByRole('main');
       await expect(main).toHaveCount(1);
-      const workbenchSteps = resolvePageGuideSteps('teacher-home', { role: 'teacher' })
-        .filter(({ target }) => target.startsWith('[data-guide="teacher-home-'));
-      expect(workbenchSteps.map(({ title }) => title)).toContain('今日打卡狀態');
-      for (const { target } of workbenchSteps) {
-        await expect(main.locator(target)).toBeVisible();
-      }
       const primaryAction = main.locator('[data-guide="teacher-next-action"]').getByRole('button');
       await expect(primaryAction).toBeInViewport({ ratio: 1 });
       expect(await primaryAction.evaluate(button => {
@@ -584,6 +577,9 @@ test.describe('installed teacher workbench in iPhone portrait', () => {
         Object.defineProperty(navigator, 'standalone', { value: true });
       });
       await installTeacherWorkbenchMocks(page, 'long-weekly');
+      await page.route('**/api/v1/branches', route => route.fulfill({
+        json: [{ id: 1, name: '測試分校', code: 'test' }],
+      }));
       const lookups = [];
       await page.route('**/active-for-session?**', route => {
         lookups.push(new URL(route.request().url()).searchParams.get('class_session_id'));
@@ -605,6 +601,7 @@ test.describe('installed teacher workbench in iPhone portrait', () => {
       await expect(student).toHaveCSS('font-size', '19px');
       await expect(student).toHaveCSS('white-space', 'normal');
       await expect(lesson.getByText('英文進階閱讀與寫作', { exact: true })).toBeVisible();
+      await expect(details.getByText('測試', { exact: true })).toBeVisible();
       await expect(lesson.getByText('需修改', { exact: true })).toBeVisible();
       expect(await student.evaluate(node => node.getBoundingClientRect().height / parseFloat(getComputedStyle(node).lineHeight))).toBeGreaterThan(1);
       for (const control of [details, report, viewAssessment, lesson.getByRole('button', { name: '開啟需修改的評量' }),

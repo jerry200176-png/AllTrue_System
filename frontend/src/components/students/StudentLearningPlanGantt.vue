@@ -20,6 +20,7 @@ const props = defineProps({
   branchId: { type: [Number, String], default: null },
   studentGrade: { type: String, default: '' },
 });
+const emit = defineEmits(['changed']); // a plan was written: the profile overview re-reads its taught units (#6094)
 
 const FIELD = 'tw:h-11 tw:w-full tw:min-w-0 tw:rounded-md tw:border tw:bg-background tw:px-2 tw:text-sm';
 const TITLE_W = 'var(--gantt-title-w)';
@@ -87,6 +88,7 @@ const scrollAllToToday = async () => { await nextTick(); plans.value.forEach(scr
 
 let loadSeq = 0;
 async function load({ keepError = false } = {}) {
+  if (!props.studentId) return; // the parent clears the id on close while this is still mounted: no /students/null request
   const my = ++loadSeq;
   const id = props.studentId;
   today.value = ymdInTaipei();
@@ -119,6 +121,7 @@ async function write(path, method, body) {
     saving.value = false;
     return false;
   }
+  emit('changed');
   try { await load({ keepError: true }); } finally { saving.value = false; }
   return true;
 }

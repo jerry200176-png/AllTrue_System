@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-09-scheduler-fewer-hints
+    published_at: "2026-12-09"
+    audiences:
+      - director
+    importance: digest
+    title: 新增課程表單的說明文字變少了
+    summary: 拿掉多段長說明，欄位與按鈕都沒變。
+    items:
+      - category: improved
+        text: 新增課程表單少了多段說明文字，畫面比較乾淨。
+    source_refs:
+      - "changelog:2026-12-09:scheduler-fewer-hints"

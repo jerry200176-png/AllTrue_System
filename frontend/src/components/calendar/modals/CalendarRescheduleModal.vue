@@ -1,60 +1,72 @@
 <!--
   CalendarRescheduleModal（#740 Modals — 調課）
   Presentational：父層持有 rescheduleForm 與 submitReschedule API 邏輯。
+  UI 模板（#4989）：FormDialog（components/ui/dialog），不再使用 .modal-overlay。
 -->
 <template>
-  <div v-if="show" class="modal-overlay" @click.self="!submitting && $emit('close')">
-    <div class="modal" style="width: 420px;" role="dialog" aria-modal="true" aria-labelledby="cal-reschedule-title">
-      <h3 id="cal-reschedule-title">調課</h3>
-      <p class="hint">{{ rescheduleDesc }}</p>
-      <div class="form-group">
-        <label>學生</label>
-        <p style="font-weight: 600;">{{ studentName }}</p>
+  <FormDialog
+    :open="show"
+    title="調課"
+    :description="rescheduleDesc"
+    submit-label="確認調課"
+    :loading="submitting"
+    :submit-disabled="!form.new_date"
+    @update:open="(open) => { if (!open) $emit('close'); }"
+    @submit="$emit('submit')"
+  >
+    <div class="tw:flex tw:flex-col tw:gap-4">
+      <dl class="tw:m-0 tw:grid tw:grid-cols-2 tw:gap-x-4 tw:gap-y-3">
+        <div class="tw:min-w-0">
+          <dt class="tw:text-tpl-caption tw:text-tpl-secondary">學生</dt>
+          <dd class="tw:m-0 tw:break-words tw:text-tpl-body tw:font-semibold">{{ studentName }}</dd>
+        </div>
+        <div class="tw:min-w-0">
+          <dt class="tw:text-tpl-caption tw:text-tpl-secondary">科目</dt>
+          <dd class="tw:m-0 tw:break-words tw:text-tpl-body">{{ subjectLabel }}</dd>
+        </div>
+        <div class="tw:col-span-2 tw:min-w-0">
+          <dt class="tw:text-tpl-caption tw:text-tpl-secondary">原時段</dt>
+          <dd class="tw:m-0 tw:break-words tw:text-tpl-body">{{ originalSlotLabel }}</dd>
+        </div>
+      </dl>
+      <div class="tw:grid tw:grid-cols-1 tw:gap-4 tw:border-t tw:pt-4 tw:sm:grid-cols-2">
+        <div class="tw:flex tw:min-w-0 tw:flex-col tw:gap-2">
+          <Label for="cal-reschedule-date">新日期</Label>
+          <Input id="cal-reschedule-date" v-model="form.new_date" type="date" :disabled="submitting" class="tw:h-11" />
+        </div>
+        <div class="tw:flex tw:min-w-0 tw:flex-col tw:gap-2">
+          <Label for="cal-reschedule-start">新開始時間</Label>
+          <select
+            id="cal-reschedule-start"
+            v-model="form.new_start"
+            :disabled="submitting"
+            class="tw:h-11 tw:w-full tw:rounded-md tw:border tw:border-input tw:bg-background tw:px-3 tw:text-tpl-body"
+            @change="$emit('new-start-change')"
+          >
+            <option v-for="t in timeOptions" :key="t" :value="t">{{ t }}</option>
+          </select>
+        </div>
+        <div class="tw:flex tw:min-w-0 tw:flex-col tw:gap-2 tw:sm:col-span-2">
+          <span class="tw:text-sm tw:font-medium">預計新結束時間</span>
+          <p class="tw:m-0 tw:flex tw:h-11 tw:items-center tw:rounded-md tw:bg-muted tw:px-3 tw:text-tpl-body tw:font-semibold tw:tabular-nums">{{ newEndTime }}</p>
+        </div>
       </div>
-      <div class="form-group">
-        <label>科目</label>
-        <p>{{ subjectLabel }}</p>
-      </div>
-      <div class="form-group">
-        <label>原時段</label>
-        <p>{{ originalSlotLabel }}</p>
-      </div>
-      <hr style="border: none; border-top: 1px solid var(--ds-canvas-soft); margin: 12px 0;" />
-      <div class="form-group">
-        <label for="cal-reschedule-date">新日期</label>
-        <input id="cal-reschedule-date" v-model="form.new_date" type="date" :disabled="submitting" />
-      </div>
-      <div class="form-group">
-        <label for="cal-reschedule-start">新開始時間</label>
-        <select id="cal-reschedule-start" v-model="form.new_start" :disabled="submitting" @change="$emit('new-start-change')">
-          <option v-for="t in timeOptions" :key="t" :value="t">{{ t }}</option>
-        </select>
-      </div>
-      <div class="form-group">
-        <label>預計新結束時間</label>
-        <p class="computed-time">{{ newEndTime }}</p>
-      </div>
-      <div v-if="preview && preview.status === 'ready'" class="preview-box" :class="{ 'preview-box--blocked': preview.blocked }" role="status">
-        <strong>{{ preview.blocked ? '送出前提醒：可能有衝堂' : '送出前檢查' }}</strong>
-        <p>{{ preview.message }}</p>
-        <ul v-if="preview.blocked && preview.conflicts.length">
+      <Alert v-if="preview && preview.status === 'ready'" :tone="preview.blocked ? 'warning' : 'success'" :title="preview.blocked ? '送出前提醒：可能有衝堂' : '送出前檢查'">
+        <p class="tw:m-0 tw:text-tpl-caption">{{ preview.message }}</p>
+        <ul v-if="preview.blocked && preview.conflicts.length" class="tw:mt-2 tw:mb-0 tw:pl-5 tw:text-tpl-caption">
           <li v-for="item in preview.conflicts" :key="item">{{ item }}</li>
         </ul>
-      </div>
-      <div v-if="error" class="dialog-error" role="alert">{{ error }}</div>
-      <div class="actions">
-        <button class="ghost" type="button" :disabled="submitting" @click="$emit('close')">取消</button>
-        <AtSubmitButton shape="rect" :pending="submitting" :disabled="!form.new_date" pending-text="調課中…" @click="$emit('submit')">
-          確認調課
-        </AtSubmitButton>
-      </div>
+      </Alert>
+      <Alert v-if="error" tone="danger"><span class="tw:text-tpl-caption">{{ error }}</span></Alert>
     </div>
-  </div>
+  </FormDialog>
 </template>
 
 <script setup>
-import AtSubmitButton from '../../design-system/AtSubmitButton.vue';
-import './calendarModalRwd.css';
+import { FormDialog } from '@/components/app-overlay';
+import { Alert } from '@/components/ui/alert';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import { RESCHEDULE_ACTION_DESC } from '../../../lib/scheduleDisplay';
 
 defineProps({
@@ -72,42 +84,3 @@ defineProps({
 defineEmits(['close', 'submit', 'new-start-change']);
 const rescheduleDesc = RESCHEDULE_ACTION_DESC;
 </script>
-
-<style scoped>
-.computed-time {
-  margin: 0;
-  padding: 10px 12px;
-  background: var(--bg-muted, var(--ds-canvas-soft));
-  border-radius: 8px;
-  font-weight: 600;
-  font-size: 15px;
-  line-height: 1.4;
-  color: var(--text);
-}
-.dialog-error {
-  margin: 0 0 12px;
-  padding: 10px 12px;
-  border-radius: 8px;
-  border: 1px solid var(--ds-danger);
-  background: var(--ds-canvas-soft);
-  color: var(--ds-danger);
-  font-size: 13px;
-  line-height: 1.45;
-}
-.preview-box {
-  margin: 0 0 12px;
-  padding: 10px 12px;
-  border: 1px solid var(--ds-success, var(--success));
-  border-radius: 8px;
-  background: var(--ds-success-wash, var(--ds-canvas-soft));
-  color: var(--ds-ink);
-  font-size: 13px;
-  line-height: 1.45;
-}
-.preview-box--blocked {
-  border-color: var(--ds-danger);
-  background: var(--ds-danger-wash);
-}
-.preview-box p { margin: 4px 0 0; }
-.preview-box ul { margin: 4px 0 0; padding-left: 18px; }
-</style>

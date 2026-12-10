@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\AuthToken;
 use App\Models\ClassSession;
 use App\Models\Invoice;
+use App\Models\Payment;
 use App\Models\Student;
 use App\Models\StudentClass;
 use App\Models\Schedule;
@@ -110,6 +111,41 @@ class ContractAmendmentTest extends TestCase
         $match = collect($alert->json())->firstWhere('id', $course->ID);
         $this->assertNull($match, 'paid contract_amended course must not enter unpaid reconciliation queue');
         Carbon::setTestNow();
+    }
+
+    public function test_paid_original_bill_keeps_a_repriced_amendment_in_the_working_list(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-09-04 10:00:00', 'Asia/Taipei'));
+        try {
+            [$token] = $this->director();
+            $student = $this->student();
+            $course = $this->course($student->id, ['Paid' => 1]);
+            for ($i = 1; $i <= 3; $i++) {
+                $this->createClassSession($course->ID, "2026-09-0{$i}", 'attended');
+            }
+            $invoice = Invoice::create([
+                'StudentID' => $student->id, 'StudentClassID' => $course->ID,
+                'IssueDate' => '2026-09-01', 'TotalAmount' => 8800, 'PaidAmount' => 8800, 'Status' => 'paid',
+            ]);
+            Payment::create(['InvoiceID' => $invoice->id, 'Amount' => 8800, 'PaidAt' => now(), 'Method' => 'cash']);
+
+            $this->withToken($token)->postJson(
+                "/api/v1/student-classes/{$course->ID}/contract-amendment",
+                ['new_session_count' => 3, 'reason' => '已繳費提前結束']
+            )->assertOk()->assertJsonPath('financial_mutation', 'charge');
+
+            $this->assertSame(3300, (int) $course->fresh()->Charge);
+            $this->assertSame(8800, (int) $invoice->fresh()->TotalAmount);
+            $row = collect($this->withToken($token)->getJson("/api/v1/student-classes?student_id={$student->id}")
+                ->assertOk()->json('data'))->firstWhere('ID', $course->ID);
+            $this->assertNotNull($row);
+            $this->assertSame('ok', $row['usage_balance_status']);
+            $this->assertSame('paid', $row['billing_verdict']['status']);
+            $this->assertSame(0, $row['billing_verdict']['outstanding']);
+            $this->assertNull($row['history_reason']);
+        } finally {
+            Carbon::setTestNow();
+        }
     }
 
     public function test_partial_amendment_keeps_remaining_sessions_and_active_contract(): void

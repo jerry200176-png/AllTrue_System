@@ -61,13 +61,14 @@ export async function fetchP2ReviewGroups({ campusId, status = 'pending' } = {})
  * @param {object} payload
  * @param {number} payload.keep_student_class_id — 要保留的 StudentClassID
  * @param {string} [payload.reason] — 決策原因
+ * @param {number[]} [payload.session_ids] — 主任看到的本組所有堂次；伺服器鎖定後比對，不同就回 409（in-app 657）
  * @returns {Promise<{ cancelled_count: number, already_cancelled_count: number, reversed_count: number, voided_learning_record_count: number, voided_sign_in_count: number, kept_session_ids: number[] }>}
  */
-export async function patchP2ReviewGroup(groupId, { keep_student_class_id, reason } = {}) {
+export async function patchP2ReviewGroup(groupId, { keep_student_class_id, reason, session_ids } = {}) {
   const res = await fetch(`${API}/admin/duplicate-sessions/p2-review/${encodeURIComponent(groupId)}`, {
     method: 'PATCH',
     headers: headers(),
-    body: JSON.stringify({ keep_student_class_id, reason }),
+    body: JSON.stringify({ keep_student_class_id, reason, session_ids }),
   });
   return parse(res);
 }

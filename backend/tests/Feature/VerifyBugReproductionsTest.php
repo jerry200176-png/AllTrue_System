@@ -568,4 +568,13 @@ class VerifyBugReproductionsTest extends TestCase
         $row = $this->condition('count_bill_above_charge_paid_in_full');
         $this->assertSame([1, false, 'OPEN'], [$row['count'], $row['enforced'], $row['state']]);
     }
+
+    public function test_schedule_row_without_course_counts_only_rows_of_missing_courses(): void
+    {
+        $live = $this->course();
+        $row = fn (?int $courseId) => ['student_id' => 1, 'day_of_week' => 1, 'branch_id' => 1, 'start_time' => '23:00', 'end_time' => '23:30', 'student_course_id' => $courseId];
+        DB::table('schedules')->insert([$row($live), $row($live + 1000), $row(null), $row(0)]); // null and 0 are standalone rows
+
+        $this->assertSame(1, $this->condition('schedule_row_without_course')['count']);
+    }
 }

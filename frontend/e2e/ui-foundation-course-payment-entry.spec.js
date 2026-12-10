@@ -101,9 +101,20 @@ for (const [width, height] of [[390, 844], [402, 874]]) {
 }
 
 test('617 paginates by student and keeps the student’s matching courses together', async ({ page }) => {
-  await installCourseLinkMocks(page);
+  const { writes } = await installCourseLinkMocks(page);
   const firstPage = Array.from({ length: 50 }, (_, i) => course(8000 + i, 9000 + i, `測試學生${i}`, 'unpaid'));
   firstPage.push({ ...firstPage[0], id: 7000, subject: '英文' });
+  const amended = { ...firstPage[0], status: 'inactive', is_active_course: false,
+    closed_reason: 'contract_amended', UsedSessions: 8, RemainingSessions: 0 };
+  firstPage.push({ ...amended, id: 7001, subject: '國文', payment_status: 'paid', history_reason: 'contract_amended' });
+  firstPage.push({ ...amended, id: 7002, subject: '自然' });
+  const revertPreviews = [];
+  await page.route('**/api/v1/student-classes/7001/contract-amendment/revert/preview', route => {
+    revertPreviews.push(route.request().method());
+    return route.fulfill({ json: { current_session_count: 8, restored_session_count: 10,
+      current_remaining_sessions: 0, restored_remaining_sessions: 2, restorable_sessions_count: 2,
+      restorable_schedules_count: 0, unscheduled_remaining_sessions: 0, financial_mutation: 'none' } });
+  });
   const seen = [];
   await page.route('**/api/v1/student-classes?**', route => {
     const params = new URL(route.request().url()).searchParams;
@@ -115,6 +126,30 @@ test('617 paginates by student and keeps the student’s matching courses togeth
   await page.goto('/app-pilot-mount.html?app_page=course-mgmt&branch_id=1');
   const group = page.locator('.student-group-card').filter({ has: page.getByText('測試學生0', { exact: true }) });
   await expect(group).toContainText('2 筆進行中');
+  await expect(group.locator('[data-contract-id="7002"]')).toBeVisible();
+  await group.getByRole('button', { name: /歷史課程 1 筆/ }).click();
+  const historyCourse = group.locator('.history-course-card[data-contract-id="7001"]');
+  await historyCourse.getByRole('button', { name: /更多/ }).click();
+  await historyCourse.getByRole('menuitem', { name: '撤銷調整' }).click();
+  const revert = page.getByRole('dialog', { name: '撤銷調整' });
+  await expect(revert.getByRole('status')).toContainText('剩餘堂數 0 → 2');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+  const confirmRevert = revert.getByRole('button', { name: '確認撤銷調整' });
+  await expect(confirmRevert).toBeDisabled();
+  await revert.getByLabel('撤銷原因（必填）').fill('測試取消');
+  await expect(confirmRevert).toBeEnabled();
+  await revert.getByRole('button', { name: '取消', exact: true }).click();
+  await expect(revert).toBeHidden();
+  expect(revertPreviews).toEqual(['POST']);
+  await historyCourse.getByRole('button', { name: /更多/ }).click();
+  await historyCourse.getByRole('menuitem', { name: '恢復課程' }).click();
+  const restore = page.getByRole('dialog', { name: '恢復課程？' });
+  await expect(restore).toBeVisible();
+  await expect(restore.getByRole('button', { name: '恢復課程', exact: true })).toBeEnabled();
+  await restore.getByRole('button', { name: '取消', exact: true }).click();
+  await expect(restore).toBeHidden();
+  await expect(historyCourse).toBeVisible();
+  expect(writes).toEqual([]);
   await expect(page.locator('.pagination-info')).toContainText('第 1–50 位學生，共 51 位學生');
   await page.getByRole('button', { name: /下一頁/ }).click();
   await expect(page.locator('.student-group-card')).toHaveCount(1);
@@ -123,6 +158,41 @@ test('617 paginates by student and keeps the student’s matching courses togeth
   expect(seen).toContainEqual([1, 'student']);
   expect(seen).toContainEqual([2, 'student']);
 });
+
+for (const [width, height] of [[390, 844], [402, 874]]) {
+  test(`course edit hands focus to billing correction in portrait @${width}`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    const { target, writes } = await installCourseLinkMocks(page);
+    Object.assign(target, { data_source: 'laravel', payment_status: 'unpaid', paid_amount: 0, has_valid_payment: false });
+    await page.route('**/api/v1/student-classes/7101/editability', (route) => route.fulfill({ json: {
+      reasons: [{ code: 'unpaid', message: '堂數需要透過帳務更正', next_step: 'billing_correction' }],
+      locked_fields: ['sessions_purchased'],
+    } }));
+    await page.goto('/app-pilot-mount.html?app_page=course-mgmt&branch_id=1');
+    const group = page.locator('.student-group-card').filter({ hasText: target.student_name });
+    const toggle = group.locator('.student-group-toggle');
+    if (await toggle.getAttribute('aria-expanded') === 'false') await toggle.click();
+    const trigger = group.locator('.action-menu-trigger');
+    await trigger.click();
+    await page.getByRole('menuitem', { name: '編輯', exact: true }).click();
+    await trigger.evaluate((element) => {
+      const focus = element.focus.bind(element);
+      element.focus = (...args) => {
+        element.setAttribute('data-focus-requested', 'true');
+        focus(...args);
+      };
+    });
+
+    const editor = page.getByTestId('course-edit-dialog');
+    await editor.getByRole('button', { name: '更正未付款堂數' }).click();
+    const correction = page.getByTestId('billing-correction-dialog');
+    await expect(correction).toBeVisible();
+    await expect(editor).toHaveCount(0);
+    await expect.poll(() => correction.evaluate((element) => element.contains(document.activeElement))).toBe(true);
+    await expect(trigger).not.toHaveAttribute('data-focus-requested', 'true');
+    expect(writes).toEqual([]);
+  });
+}
 
 for (const width of [375, 1280]) {
   test(`in-app577: different receipt amount needs acknowledgement and edits reset it @${width}`, async ({ page }, info) => {
@@ -149,10 +219,7 @@ for (const width of [375, 1280]) {
       return route.fulfill({ json: { report_id: 7, status: 'pending' } });
     });
     await page.goto('/tuition-collection-pilot-mount.html');
-    if (width < 768) {
-      await page.getByTestId('bill-row-c1').click();
-      await page.getByTestId('qv-record').click();
-    } else await page.getByTestId('bill-action-c1').click();
+    await page.getByTestId('bill-action-c1').click();
     const sheet = page.getByRole('dialog', { name: '登記收款', exact: true });
     const entered = sheet.locator('input[type="number"]');
     await entered.fill('2000');
@@ -231,7 +298,7 @@ for (const width of [375, 1280]) {
     const manager = page.getByTestId('course-manager');
     await expect(manager.getByRole('heading', { level: 2 })).toContainText(target.student_name);
     await manager.getByTestId('course-manager-schedule-cta').click();
-    const booking = page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: '新增月結堂次', exact: true }) });
+    const booking = page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: '排課', exact: true }) });
     await expect(booking).toBeVisible();
     await expect(booking.locator('input[type="date"]')).toHaveAttribute('min', '2026-11-18');
     await booking.locator('input[type="date"]').fill('2026-11-12');
@@ -480,6 +547,7 @@ function course(id, studentId, studentName, paymentStatus, legacyFlagOnly = fals
     paid_amount: paymentStatus === 'paid' && !legacyFlagOnly ? 4000 : 0, has_valid_payment: paymentStatus === 'paid' && !legacyFlagOnly,
     latest_payment_report_id: paymentStatus === 'pending_report' ? 7401 : null,
     days_of_week: [2], start_time: '17:00', end_time: '18:00', status: 'active', branch_id: 1,
+    history_reason: null, is_active_course: true,
   };
 }
 
@@ -698,6 +766,79 @@ for (const width of [375, 1280]) {
     await expect(page.getByRole('dialog')).toHaveCount(0);
   });
 }
+}
+
+for (const [width, height] of [[390, 844], [402, 874], [1280, 900]]) {
+  test(`in-app 645 shows a shared monthly bill once without hiding another pending course @${width}`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
+    const { writes } = await installCourseLinkMocks(page);
+    const monthly = (id, subject, charge) => ({
+      ...course(id, 7201, '合成帳務學生', 'unpaid'),
+      subject, subject_name: subject, Charge: charge, payment_type: 'monthly', ScheduleMode: 'date',
+      StartDate: '2026-11-01', EndDate: '2026-11-30',
+      monthly_payment: { billing_period: '2026-11', payment_status: 'unpaid' },
+    });
+    const data = [monthly(7101, '數學', 4800), monthly(7102, '英文', 0), monthly(7103, '國文', 0),
+      monthly(7104, '自然', 0), monthly(7105, '美術', 0)];
+    const invoice = { id: 8001, student_class_id: 7101, billing_period: '2026-11', status: 'unpaid',
+      total_amount: 4800, outstanding_amount: 4800, covered_student_class_ids: [7101, 7102] };
+    const previousInvoice = { id: 8002, student_class_id: 7102, billing_period: '2026-10', status: 'paid',
+      total_amount: 1800, paid_amount: 1800, outstanding_amount: '0.00' };
+    const estimate = { id: 8003, student_class_id: 7104, billing_period: '2026-11', status: 'estimate',
+      total_amount: 3200, outstanding_amount: 0, covered_student_class_ids: [7104, 7105] };
+    await page.route('**/api/v1/**', route => {
+      const { pathname } = new URL(route.request().url());
+      if (route.request().method() !== 'GET') return route.fallback();
+      if (pathname === '/api/v1/student-classes') return route.fulfill({ json: { data, total: data.length, current_page: 1, last_page: 1 } });
+      if (pathname === '/api/v1/accounting/ledger') return route.fulfill({ json: { invoices: [invoice, estimate] } });
+      if (pathname.endsWith('/invoices')) {
+        if (pathname.includes('/7101/')) return route.fulfill({ json: { invoices: [invoice] } });
+        if (pathname.includes('/7102/')) return route.fulfill({ json: { invoices: [previousInvoice] } });
+        if (pathname.includes('/7104/')) return route.fulfill({ json: { invoices: [estimate] } });
+        return route.fulfill({ json: { invoices: [] } });
+      }
+      return route.fallback();
+    });
+    await page.goto('/app-pilot-mount.html?app_page=course-mgmt&branch_id=1');
+    await page.getByRole('tab', { name: '帳務資料', exact: true }).first().click();
+    const rows = page.locator('.student-billing-table tbody tr');
+    await expect(rows).toHaveCount(5);
+    const rowFor = (code) => rows.filter({ has: page.getByText(`課程 ${code}`, { exact: true }) });
+    const anchor = rowFor('007101');
+    const covered = rowFor('007102');
+    const separate = rowFor('007103');
+    const estimateAnchor = rowFor('007104');
+    const estimateCovered = rowFor('007105');
+    await expect(estimateAnchor.getByTestId('billing-amount')).toHaveText('預估學費 $3,200');
+    await expect(estimateCovered.getByTestId('billing-amount')).toHaveText('已併入共用預估學費');
+    await expect(estimateCovered.getByTestId('billing-package-follower')).toContainText('查看預估學費');
+    for (const estimateRow of [estimateAnchor, estimateCovered]) {
+      await expect(estimateRow.getByRole('button', { name: '登記收款', exact: true })).toHaveCount(0);
+      await expect(estimateRow.getByTestId('billing-payment-slip-action')).toHaveCount(0);
+      await expect(estimateRow.locator('.action-menu-trigger')).toHaveCount(0);
+    }
+    await expect(anchor.getByTestId('billing-amount')).toHaveText('應繳 $4,800');
+    await expect(covered.getByTestId('billing-amount')).toHaveText('已併入共用帳單');
+    await expect(covered.getByTestId('billing-package-follower')).toContainText('數學');
+    await expect(covered.getByRole('button', { name: '登記收款', exact: true })).toHaveCount(0);
+    await expect(covered.getByTestId('billing-payment-slip-action')).toHaveCount(0);
+    await expect(covered.locator('.action-menu-trigger')).toHaveCount(0);
+    await expect(separate.getByTestId('billing-amount').first()).toHaveText('應繳：待開單');
+    for (const payableRow of [anchor, separate]) {
+      const payment = payableRow.getByRole('button', { name: '登記收款', exact: true });
+      await expect(payment).toBeVisible();
+      const target = await payment.evaluate((element) => element.getBoundingClientRect().toJSON());
+      expect(target.left).toBeGreaterThanOrEqual(0);
+      expect(target.right).toBeLessThanOrEqual(width);
+      expect(target.width).toBeGreaterThanOrEqual(44);
+      expect(target.height).toBeGreaterThanOrEqual(44);
+    }
+    expect(await rows.evaluateAll((elements) => elements.map((element) => element.scrollWidth - element.clientWidth)))
+      .toEqual([0, 0, 0, 0, 0]);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+    expect(writes).toEqual([]);
+  });
 }
 
 test('616 ledger opens in front of the course and returns to its billing tab', async ({ page }) => {

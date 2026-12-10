@@ -140,6 +140,24 @@ class GuardianRevocationGapsTest extends TestCase
         $this->assertSame([], $after->json('identity_groups'));
     }
 
+    /** #4346: a binding committed after the login locked its set is not listed in that login's response. */
+    public function test_line_login_never_lists_a_binding_committed_after_the_lock(): void
+    {
+        $line = $this->lineId('7');
+        $a = StudentFactory::new()->create(['CampusID' => $this->campusA->id, 'enable' => 1]);
+        $late = StudentFactory::new()->create(['CampusID' => $this->campusA->id, 'enable' => 1]);
+        $this->bindLine($a, $line, $this->campusA);
+        // The session insert sits between the stable-set check and the final read: bind the late student right there.
+        ParentSession::created(fn () => StudentLineBinding::query()->where('student_id', $late->id)->exists() || $this->bindLine($late, $line, $this->campusA));
+        Http::fake(['https://api.line.me/v2/profile' => Http::response(['userId' => $line], 200)]);
+
+        $response = $this->postJson('/api/v1/parent/login-line', ['access_token' => 'valid-token'])->assertOk();
+
+        $response->assertJsonPath('student.id', $a->id);
+        $this->assertSame([$a->id], collect($response->json('students'))->pluck('id')->all());
+        $this->assertTrue(StudentLineBinding::query()->where('student_id', $late->id)->exists());
+    }
+
     /** Codex r4260862499: a three-member group keeps no name derived from the unbound member. */
     public function test_line_login_group_name_never_comes_from_an_unreachable_member(): void
     {

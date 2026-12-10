@@ -193,7 +193,7 @@ test.describe('feedback composer in portrait', () => {
   });
 });
 
-test.describe('installed App report attachment flow', () => {
+test.describe('installed App home-screen attachment flow', () => {
   test.use({ isMobile: true, hasTouch: true });
 
   for (const [model, width, height] of [['iPhone 17', 402, 874], ['iPhone 17e', 390, 844]]) {
@@ -205,7 +205,9 @@ test.describe('installed App report attachment flow', () => {
           sessionStorage.setItem('alltrue_brand_intro_seen_token', 'e2e-foundation-token');
           Object.defineProperty(navigator, 'standalone', { value: true });
         });
-        const attachment = { id: 1, original_name: '直向回報畫面.png', url: '/installed-report-image.svg' };
+        const image = { id: 1, original_name: '直向回報畫面.png', url: '/installed-report-image.svg' };
+        const unavailableImage = { id: 2, original_name: '暫時無法載入的畫面.png', url: '/unavailable-report-image.png' };
+        const attachments = [image, unavailableImage];
         const otherReport = { ...normalBug, id: 102, title: '另一筆測試回報' };
         const detailReads = [];
         const writes = [];
@@ -229,11 +231,11 @@ test.describe('installed App report attachment flow', () => {
             return route.fulfill({ json: { verified: true, pin_set: true } });
           }
           if (endpoint === '/api/v1/bugs') {
-            return route.fulfill({ json: { data: [{ ...normalBug, attachments_count: 1 }, otherReport], total: 2, current_page: 1, last_page: 1 } });
+            return route.fulfill({ json: { data: [{ ...normalBug, attachments_count: attachments.length }, otherReport], total: 2, current_page: 1, last_page: 1 } });
           }
           if (endpoint === '/api/v1/bugs/101') {
             detailReads.push(endpoint);
-            return route.fulfill({ json: { ...detail, attachments: [attachment] } });
+            return route.fulfill({ json: { ...detail, attachments } });
           }
           return route.fulfill({ json: { data: [], unread_count: 0 } });
         });
@@ -241,6 +243,7 @@ test.describe('installed App report attachment flow', () => {
           contentType: 'image/svg+xml',
           body: '<svg xmlns="http://www.w3.org/2000/svg" width="720" height="1800"><rect width="100%" height="100%" fill="steelblue"/></svg>',
         }));
+        await page.route('**/unavailable-report-image.png', route => route.fulfill({ status: 503 }));
 
         await page.goto(`/pilot-mount.html?page=app&role=${role}`);
         await expect(page.locator('html')).toHaveAttribute('data-text-size', 'large');
@@ -266,21 +269,27 @@ test.describe('installed App report attachment flow', () => {
         const reportDetail = main.locator('.detail-card');
         const draft = reportDetail.getByRole('textbox', { name: '留言內容' });
         await draft.fill('在站內查看附件時保留這段草稿');
-        const thumbnail = reportDetail.getByRole('button', { name: `查看附件 1：${attachment.original_name}` });
-        await thumbnail.tap();
-        const preview = page.getByRole('dialog', { name: attachment.original_name });
-        await expect.poll(() => preview.getByRole('img').evaluate(image => image.naturalHeight)).toBe(1800);
-        const back = preview.getByRole('button', { name: '返回回報', exact: true });
-        await expect(back).toBeInViewport({ ratio: 1 });
-        await expect.poll(async () => (await back.boundingBox())?.height).toBeGreaterThanOrEqual(44);
-        await back.tap({ trial: true });
-        await back.tap();
-        await expect(preview).toHaveCount(0);
-        await expect(thumbnail).toBeFocused();
-        await expect(draft).toHaveValue('在站內查看附件時保留這段草稿');
-        await expect(reportDetail.getByRole('heading', { name: normalBug.title, exact: true })).toBeVisible();
-        await expect(page).toHaveURL(reportUrl);
-        expect(context.pages()).toHaveLength(1);
+        for (const [index, attachment] of attachments.entries()) {
+          const thumbnail = reportDetail.getByRole('button', { name: `查看附件 ${index + 1}：${attachment.original_name}` });
+          await thumbnail.tap();
+          const preview = page.getByRole('dialog', { name: attachment.original_name });
+          if (attachment === unavailableImage) {
+            await expect(preview.getByText('此附件無法預覽。', { exact: true })).toBeVisible();
+          } else {
+            await expect.poll(() => preview.getByRole('img').evaluate(picture => picture.naturalHeight)).toBe(1800);
+          }
+          const back = preview.getByRole('button', { name: '返回回報', exact: true });
+          await expect(back).toBeInViewport({ ratio: 1 });
+          await expect.poll(async () => (await back.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+          await back.tap({ trial: true });
+          await back.tap();
+          await expect(preview).toHaveCount(0);
+          await expect(thumbnail).toBeFocused();
+          await expect(draft).toHaveValue('在站內查看附件時保留這段草稿');
+          await expect(reportDetail.getByRole('heading', { name: normalBug.title, exact: true })).toBeVisible();
+          await expect(page).toHaveURL(reportUrl);
+          expect(context.pages()).toHaveLength(1);
+        }
         expect(detailReads).toEqual(['/api/v1/bugs/101']);
         expect(writes).toEqual([]);
         expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
@@ -802,6 +811,34 @@ test.describe('Bug reports clarity browser verification', () => {
       expect(requestedPages).toEqual([1, 13, 13, 25]);
     });
 
+    for (const [status, title] of [['resolved', '已解決（待回報者確認）'], ['closed', '已關閉']]) {
+      test(`${status} notes follow the large text setting on ${model}`, async ({ page }) => {
+        await page.setViewportSize({ width, height });
+        await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
+        const note = `已核對原回報\n${'LongResolutionReference'.repeat(6)}`;
+        await installMock(page, { ...detail, status, reporter_user_id: 42, status_logs: [{
+          id: 1, to_status: status, note_display: note, created_at: '2026-09-09T10:00:00Z',
+        }] });
+        await page.goto('/bug-reports-pilot-mount.html');
+        await page.getByRole('button', { name: new RegExp(normalBug.title) }).press('Enter');
+        const banner = page.locator('.detail-card [data-slot="alert"]').filter({
+          has: page.getByText(title, { exact: true }),
+        });
+        await expect(banner).toHaveRole('status');
+        const resolution = banner.getByText(note.replace('\n', ' '), { exact: true });
+        await expect(resolution).toHaveCSS('font-size', '19px');
+        const metrics = await resolution.evaluate(node => ({
+          wraps: node.getBoundingClientRect().height > parseFloat(getComputedStyle(node).lineHeight),
+          overflows: node.scrollWidth > node.clientWidth + 1,
+        }));
+        expect(metrics).toEqual({ wraps: true, overflows: false });
+        expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
+        const { violations } = await new AxeBuilder({ page }).include('.detail-card [data-slot="alert"]')
+          .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
+        expect(violations).toEqual([]);
+      });
+    }
+
     test(`changing and closing report details keeps the selected report on ${model}`, async ({ page }) => {
       await page.setViewportSize({ width, height });
       await page.addInitScript(() => localStorage.setItem('alltrue_text_size', 'large'));
@@ -907,7 +944,10 @@ test.describe('Bug reports clarity browser verification', () => {
 
     test(`a late fix confirmation stays with its original report on ${model}`, async ({ page }) => {
       await page.setViewportSize({ width, height });
-      await page.addInitScript(() => localStorage.setItem('alltrue_session', JSON.stringify({ user: { id: 42 } })));
+      await page.addInitScript(() => {
+        localStorage.setItem('alltrue_text_size', 'large');
+        localStorage.setItem('alltrue_session', JSON.stringify({ user: { id: 42 } }));
+      });
       const original = { ...normalBug, status: 'resolved', reporter_user_id: 42 };
       const other = { ...normalBug, id: 102, title: '另一筆處理中的回報', reporter_user_id: 42 };
       const releaseVerify = Promise.withResolvers();
@@ -929,8 +969,20 @@ test.describe('Bug reports clarity browser verification', () => {
       await page.goto('/bug-reports-pilot-mount.html');
       await page.getByRole('button', { name: new RegExp(original.title) }).press('Enter');
       const panel = page.locator('.detail-card');
+      const prompt = panel.getByRole('alert').filter({ hasText: '請確認問題是否已修好' });
+      const reopen = prompt.getByRole('button', { name: '問題仍存在', exact: true });
+      const confirm = prompt.getByRole('button', { name: '確認已修好', exact: true });
+      for (const button of [reopen, confirm]) {
+        await expect(button).toHaveCSS('font-size', '19px');
+        const box = await button.boundingBox();
+        expect(box.height).toBeGreaterThanOrEqual(44);
+        expect(box.x + box.width).toBeLessThanOrEqual(width);
+      }
+      const firstAction = await reopen.boundingBox();
+      const secondAction = await confirm.boundingBox();
+      expect(firstAction.y + firstAction.height).toBeLessThan(secondAction.y);
       const sent = page.waitForRequest(request => request.method() === 'POST');
-      await panel.getByRole('button', { name: /確認已修好/ }).click();
+      await confirm.click();
       await sent;
       await page.getByRole('button', { name: /^另一筆處理中的回報/ }).press('Enter');
       const status = panel.locator('.detail-grid').getByText('處理中', { exact: true });
@@ -981,6 +1033,15 @@ test.describe('Bug reports clarity browser verification', () => {
         .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
       expect(violations).toEqual([]);
       await expect(draft).toHaveValue('尚未送出的留言草稿');
+
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+      const backToTop = page.getByRole('button', { name: '回到頂部' });
+      await expect(backToTop).toBeVisible();
+      const panelBox = await panel.boundingBox();
+      expect((await backToTop.boundingBox()).y).toBeGreaterThanOrEqual(panelBox.y + panelBox.height);
+      await backToTop.click();
+      await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
     });
 
     test(`the report status form can submit its evidence in portrait on ${model}`, async ({ page }) => {
@@ -1001,12 +1062,29 @@ test.describe('Bug reports clarity browser verification', () => {
             ...detail,
             status: writes.length ? 'resolved' : 'in_progress',
             resolve_reply_outcomes: outcomes,
+            safety_hold: true,
           } });
         }
         return route.fulfill({ json: { data: [normalBug], total: 1, current_page: 1, last_page: 1 } });
       });
       await page.goto('/bug-reports-pilot-mount.html?mode=admin');
       await page.getByRole('button', { name: new RegExp(normalBug.title) }).press('Enter');
+      const report = page.locator('.detail-card');
+      const release = report.getByRole('button', { name: '我看過了，解除鎖定', exact: true });
+      const visibility = report.getByRole('button', { name: '設為內部', exact: true });
+      const expectTouchTarget = async (button) => {
+        await expect(button).toBeVisible();
+        const { x, width: buttonWidth, height: buttonHeight } = await button.boundingBox();
+        expect(buttonHeight).toBeGreaterThanOrEqual(44);
+        expect(buttonWidth).toBeGreaterThanOrEqual(44);
+        expect(x).toBeGreaterThanOrEqual(0);
+        expect(x + buttonWidth).toBeLessThanOrEqual(width);
+      };
+      await expectTouchTarget(release);
+      await expectTouchTarget(visibility);
+      await expect(report.getByTestId('safety-hold')).toHaveCSS('font-size', '19px');
+      await expect(release).toHaveCSS('font-size', '17px');
+      await expect(visibility).toHaveCSS('font-size', '17px');
       const form = page.getByRole('region', { name: '更新回報狀態' });
       const state = form.getByLabel('更新狀態', { exact: true });
       const update = form.getByRole('button', { name: '更新', exact: true });
@@ -1031,12 +1109,18 @@ test.describe('Bug reports clarity browser verification', () => {
         nodes.map(node => node.getBoundingClientRect().toJSON()));
       expect(boxes.every(box => box.width >= 44 && box.height >= 44 && box.left >= 0 && box.right <= width)).toBe(true);
       expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
-      const { violations } = await new AxeBuilder({ page }).include('.admin-actions')
+      const { violations } = await new AxeBuilder({ page }).include('.admin-actions').include('[data-testid="safety-hold"]')
         .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
       expect(violations).toEqual([]);
       if (width === 390) await update.click();
       else await update.press('Enter');
-      await expect(page.getByText('狀態已更新。', { exact: true })).toBeVisible();
+      const statusUpdate = report.getByRole('status').filter({ hasText: '狀態已更新。' });
+      await expect(statusUpdate).toBeVisible();
+      const dismiss = report.getByRole('button', { name: '關閉', exact: true });
+      await expectTouchTarget(dismiss);
+      await expect(dismiss).toHaveCSS('font-size', '17px');
+      await dismiss.click();
+      await expect(statusUpdate).toHaveCount(0);
       expect(writes).toEqual([['POST', '/api/v1/bugs/101/status', {
         status: 'resolved', note: '合成的直向驗收', production_revision: sha, deploy_run_id: '12345',
         disposition: 'bug', github_issue_url: 'https://example.invalid/issues/11', github_pr_url: 'https://example.invalid/pull/22',

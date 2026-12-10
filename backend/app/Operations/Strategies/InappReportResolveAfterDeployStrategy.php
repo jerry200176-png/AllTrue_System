@@ -60,7 +60,7 @@ final class InappReportResolveAfterDeployStrategy
         if (!in_array($status, self::FROM, true) && $logged === null) $errors[] = 'status_not_resolvable';
         if ($logged !== null) {
             array_push($errors, ...$this->loggedBlockers($bug, $logged, InappStandingPolicy::plannedAttributionUserId($context), $url));
-        } elseif ($answered === null && !in_array(BugReportService::latestDispositionWithKind($bugId)['kind'] ?? null, [null, 'bug'], true)) {
+        } elseif ($answered === null && !$this->resolvesLikeBug($bugId)) {
             $errors[] = 'non_bug_requires_review';
         }
         array_push($errors, ...InappReportReplyGuard::violations($p['public_reply'], $url, $logged === null && $answered === null));
@@ -127,7 +127,7 @@ final class InappReportResolveAfterDeployStrategy
 
                     return $from;
                 }
-                if (!in_array(BugReportService::latestDispositionWithKind($bugId)['kind'] ?? null, [null, 'bug'], true)) {
+                if (!$this->resolvesLikeBug($bugId)) {
                     throw new RuntimeException('inapp_resolve_non_bug_requires_review');
                 }
                 $note = 'pop ' . self::OPERATION . ' ' . $context['operation_id'];
@@ -207,6 +207,24 @@ final class InappReportResolveAfterDeployStrategy
         if (($result['ok'] ?? false) !== true) {
             throw new RuntimeException('inapp_resolve_rejected_' . preg_replace('/[^a-z_]/', '', (string) ($result['code'] ?? 'unknown')));
         }
+    }
+
+    /**
+     * Any report whose own fix shipped resolves like a bug (both retest outcomes, then reporter confirm or the 14-day
+     * timeout), whatever triage first called it: bug, unclassified, suggestion, ux_friction, needs_info, already_solved.
+     * The evidence gates (fix PR names the issue, fix in the deployed revision, smoke, health) are what prove a fix exists.
+     * An allowlist: `duplicate`/`not_planned` and any future kind stay with a person; so does a report ever closed as logged (that has its own ship branch;
+     * a reporter-timeout close after an earlier resolve is not a logged close). In-app 631/634/641 sat in triaged for days.
+     */
+    /** Kinds whose own shipped fix resolves like a bug (null = deliberately unclassified legacy data). */
+    private const SHIPPABLE_KINDS = [null, 'bug', 'suggestion', 'ux_friction', 'needs_info', 'already_solved'];
+
+    private function resolvesLikeBug(int $bugId): bool
+    {
+        if (!in_array(BugReportService::latestDispositionWithKind($bugId)['kind'] ?? null, self::SHIPPABLE_KINDS, true)) return false;
+
+        return !BugReportStatusLog::query()->where('bug_report_id', $bugId)->where('to_status', 'closed')->pluck('note')
+            ->contains(fn ($note): bool => str_contains((string) $note, BugReportService::CLOSED_AS_LOGGED_NOTE));
     }
 
     /** Only this exact latest close cycle and its issue may use the newly authorized branch. */

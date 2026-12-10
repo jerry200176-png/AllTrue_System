@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-12-06-4011-package-row-member-bills
+    published_at: "2026-12-06"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 共用方案金額與收據看全部帳單
+    summary: 帳單開在別門課時，方案那列也會顯示正確的已收與收據。
+    items:
+      - category: fixed
+        text: 方案列的已收、未收與狀態會合計每門課的帳單，收據取最新確認的回報。
+    source_refs:
+      - "changelog:2026-12-06:4011-package-row-member-bills"

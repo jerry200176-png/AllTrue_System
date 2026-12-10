@@ -43,6 +43,7 @@ final class SchedulerEvidence
         'monthly_package_lessons_without_bill',
         'package_month_bill_line_vs_held_lessons',
         'count_bill_above_charge_paid_in_full',
+        'schedule_row_without_course',
     ];
     public const BUG_CONDITION_STATES = [
         'FIXED-OK', 'BASELINE-PENDING', 'REGRESSED', 'WITHIN-BASELINE', 'OPEN-CLEARED', 'OPEN', 'INCOMPLETE',
@@ -51,6 +52,7 @@ final class SchedulerEvidence
     /** @var array<string,array{command:string,time:string}> */
     private const JOBS = [
         'teacher-signin-close-orphans' => ['command' => 'teacher-signin:close-orphans', 'time' => '00:05'],
+        'monthly-estimate-finalize' => ['command' => 'billing:finalize-monthly-estimates', 'time' => '01:30'],
         'reconcile-nightly' => ['command' => 'reconcile:nightly', 'time' => '02:00'],
         'student-signin-close-orphans' => ['command' => 'student-signin:close-orphans', 'time' => '02:30'],
         'rfid-prune-pending' => ['command' => 'rfid:prune-pending', 'time' => '03:00'],
@@ -541,6 +543,7 @@ final class SchedulerEvidence
             'learning-records-backfill-missing' => '/total created:\s*(\d+)/',
             'learning-records-void-stale-leave' => '/total voided:\s*(\d+)/',
             'bugs-reporter-timeout' => '/^done acted=(\d+) skipped=\d+\r?$/m',
+            'monthly-estimate-finalize' => '/^finalized=(\d+) voided=\d+ skipped=\d+/m',
         ];
         if (isset($countPatterns[$job]) && preg_match($countPatterns[$job], $output, $matches)) {
             return ['affected_rows' => (int) $matches[1]];

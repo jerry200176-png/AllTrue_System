@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-09-billing-one-export
+    published_at: "2026-12-09"
+    audiences:
+      - director
+    importance: digest
+    title: 收據紀錄的匯出按鈕合成一顆
+    summary: 「匯出 CSV」「匯出 PDF」合成一顆「匯出」，點開再選格式；匯出內容沒變。
+    items:
+      - category: improved
+        text: 收據紀錄只留一顆「匯出」按鈕。
+    source_refs:
+      - "changelog:2026-12-09:billing-one-export"

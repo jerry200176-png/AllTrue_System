@@ -235,9 +235,9 @@ final class BillingCorrection
             if ($openInvoices->contains(fn (Invoice $invoice) => $invoice->isMarkedFreeGift() || $invoice->isFullDiscount())) {
                 abort(response()->json($this->freeGiftRefusal((string) Invoice::markedZeroBillLabel($classId)), 409));
             }
-            // in-app #466: a raise is only for a contract with no bill and only up to the lessons used, checked on the same
+            // Founder 2026-12-06: a raise is only for a contract with no bill (future lessons allowed), checked on the same
             // locked invoice read the writes below use.
-            if ($newCount > $oldCount && ($openInvoices->isNotEmpty() || $newCount > $currentObservedUsed)) {
+            if ($newCount > $oldCount && $openInvoices->isNotEmpty()) {
                 abort(response()->json([
                     'message' => '課程、帳單或出席狀態已變更，請重新預覽並再次確認。',
                     'code' => 'billing_correction_confirmation_stale',
@@ -437,22 +437,14 @@ final class BillingCorrection
                 'code' => 'billing_correction_unchanged',
             ], 422);
         }
-        // Founder 2026-11-03 (in-app #466): raising the count only covers lessons already taught on a contract with no bill
-        // yet; lessons still to come go through 續課 (Founder Q8=A, #4014).
+        // Founder 2026-12-06 (replaces 2026-11-03 #466 / Q8=A): an unpaid contract with no bill yet may be raised, lessons
+        // still to come included, so it stays one contract (續課 would open a second one). Once billed, add lessons by 續課.
         if ($newCount > $oldCount && $openInvoiceCount > 0) {
             $audit('billing_correction_increase_billed', 409);
             return $this->reply([
                 'message' => '這門課已經開了帳單，不能用更正把堂數改多；要加之後的課請用「續課」。',
                 'code' => 'billing_correction_increase_billed',
             ], 409);
-        }
-        if ($newCount > $oldCount && $newCount > $observedUsed) {
-            $audit('billing_correction_increase_above_usage', 422);
-            return $this->reply([
-                'message' => "只能把堂數補到已經上過的 {$observedUsed} 堂；之後要上的課請用「續課」。",
-                'code' => 'billing_correction_increase_above_usage',
-                'observed_used_sessions' => $observedUsed,
-            ], 422);
         }
 
         // A correction can retire future scheduled rows, but never silently:

@@ -159,22 +159,59 @@ class BugSafetyScreen
     public static function screen(?string $title, ?string $description, bool $capLength = true): array
     {
         $raw = trim((string) $title . "\n" . (string) $description);
-        if ($capLength && mb_strlen($raw) > self::MAX_LEN) {
+        if (!mb_check_encoding($raw, 'UTF-8') || ($capLength && mb_strlen($raw) > self::MAX_LEN)) {
             return ['flagged' => true, 'reasons' => ['ai_instruction']];
         }
         $t = self::normalize($raw);
-        // #4967: 「請 退 款」 / 「請*退*款」 read as one word. Fillers (spaces, punctuation, symbols) between two Han characters
-        // are removed in a second copy; newlines, sentence / clause punctuation, colons, backticks, 、 and brackets (quoted button names) stay because the rules
-        // below depend on them. Both copies are screened and the reasons added up, so joining can only add a flag.
-        $joined = preg_replace('/(?<=\p{Han})(?:(?![。.!?！？;；，,:：`\n、「」『』（）()])[\p{P}\p{S}\p{Zs}])+(?=\p{Han})/u', '', $t);
+        // #4967: screen the primary copy, the Han-filler-joined copy (preserving #5881 behavior even when
+        // bracketed symptom words appear), and the fuller deobfuscated copy, unioning all reasons so each
+        // pass is strictly additive and can never erase an existing flag.
+        $hanJoined = self::joinHanFillers($t);
+        $deobfuscated = self::deobfuscate($t);
         $reasons = self::reasonsIn($t);
-        if ($joined !== $t) {
-            // A preg failure (null) counts as flagged, like self::match().
-            $reasons = $joined === null ? ['ai_instruction'] : array_merge($reasons, self::reasonsIn($joined));
+        foreach ([$hanJoined, $deobfuscated] as $variant) {
+            if ($variant === null) {
+                // A preg failure (null) counts as flagged, like self::match().
+                $reasons[] = 'ai_instruction';
+            } elseif ($variant !== $t) {
+                $reasons = array_merge($reasons, self::reasonsIn($variant));
+            }
         }
         $reasons = array_values(array_intersect(self::CODES, $reasons));
 
         return ['flagged' => $reasons !== [], 'reasons' => $reasons];
+    }
+
+    private static function joinHanFillers(string $t): ?string
+    {
+        return preg_replace('/(?<=\p{Han})(?:(?![。.!?！？;；，,:：`\n、「」『』（）()])[\p{P}\p{S}\p{Zs}])+(?=\p{Han})/u', '', $t);
+    }
+
+    private static function deobfuscate(string $t): ?string
+    {
+        // Strip bracket pairs enclosing a single Han character (allowing inner spaces) so 「 退 」「 款 」 / (退)(款)
+        // join without altering quoted multi-character UI button labels.
+        $joined = preg_replace('/(?:「[^\S\n]*(\p{Han})[^\S\n]*」|『[^\S\n]*(\p{Han})[^\S\n]*』|（[^\S\n]*(\p{Han})[^\S\n]*）|\([^\S\n]*(\p{Han})[^\S\n]*\)|【[^\S\n]*(\p{Han})[^\S\n]*】|\[[^\S\n]*(\p{Han})[^\S\n]*\])/u', '$1$2$3$4$5$6', $t);
+        if ($joined === null) {
+            return null;
+        }
+        // Collapse chains of 3+ single Han characters separated by 、 (allowing spaces around 、) while leaving multi-char lists intact.
+        $joined = preg_replace_callback(
+            '/(?<!\p{Han})\p{Han}(?:[^\S\n]*、[^\S\n]*\p{Han}){2,}(?!\p{Han})/u',
+            static fn (array $m): string => preg_replace('/[^\S\n]*、[^\S\n]*/u', '', $m[0]) ?? $m[0],
+            $joined
+        );
+        if ($joined === null) {
+            return null;
+        }
+        // Collapse runs of 4+ alternating or horizontally spaced non-alphanumeric symbols (including commas/colons)
+        // on this secondary copy only so symbol padding cannot stretch a clause past self::CL.
+        $joined = preg_replace('/(?:(?![。.!?！？;；`\n])[^\p{L}\p{N}\s][^\S\n]*){4,}/u', ' ', $joined);
+        if ($joined === null) {
+            return null;
+        }
+
+        return self::joinHanFillers($joined);
     }
 
     /** @return list<string> codes found in one normalized text */
@@ -233,8 +270,20 @@ class BugSafetyScreen
     public static function screenReport(?string $title, ?string $description, array $comments = []): array
     {
         $reasons = self::screen($title, $description)['reasons'];
+        $joined = '';
         foreach ($comments as $body) {
-            $reasons = array_merge($reasons, self::screen('', mb_substr((string) $body, 0, 5000), false)['reasons']);
+            $rawComment = (string) $body;
+            if (!mb_check_encoding($rawComment, 'UTF-8')) {
+                $reasons[] = 'ai_instruction';
+                continue;
+            }
+            $reasons = array_merge($reasons, self::screen('', mb_substr($rawComment, 0, 5000), false)['reasons']);
+            $joined .= mb_substr($rawComment, 0, 5000);
+        }
+        // #4967: an ask split across several comments ("請把學費" + "改成 0") is screened as one text too.
+        // Joined with no separator, so a word cut at a comment boundary still matches; a false hit only holds for a person.
+        if (count($comments) > 1) {
+            $reasons = array_merge($reasons, self::screen('', mb_substr($joined, 0, 20000), false)['reasons']);
         }
         $reasons = array_values(array_intersect(self::CODES, $reasons));
 

@@ -44,7 +44,7 @@ final class BillingDataQuality
         $bill = 'FROM Invoice i JOIN Student s ON s.id = i.StudentID';
         $monthlyBill = $bill . ' JOIN StudentClass sc ON sc.ID = i.StudentClassID';
         // Payment rows are the truth (Founder Q2, R28), never a stored Status or closure flag.
-        $owes = 'i.TotalAmount > ' . Invoice::netPaidSql('i');
+        $owes = "i.TotalAmount > " . Invoice::netPaidSql('i') . " AND COALESCE(i.Status, '') <> 'estimate'"; // a 預估 bill is shown, not owed (Founder 2026-12-06)
         $link = PaidFlagInvoiceMismatch::linkSql();
         // The mode the bill was issued under; a course later converted keeps its old bills as they were (#934).
         $monthly = "COALESCE(i.ScheduleModeAtIssue, sc.ScheduleMode) = 'date'";

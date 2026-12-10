@@ -25,14 +25,14 @@ describe('課程帳務列 · 不重複顯示「在這裡看帳務」 (#3982)', (
   it('hides the main action when its label equals the ledger button', () => {
     const mainAction = billingRowActions.match(/<button v-(?:else-)?if="([^"]+)" :class="\[rowAction\.primary, 'tw:max-lg:hidden'\]"[^>]*>\{\{ paymentNextActionLabel\(row\.course\) \}\}<\/button>/);
     expect(mainAction).not.toBeNull();
-    expect(mainAction[1]).toBe('showsBillingRowNextAction(row.course)');
+    expect(mainAction[1]).toBe('billingPrimaryIsNext(row, group)');
     expect(source).toContain(
       "const showsBillingRowNextAction = (course) => shouldShowPaymentAction(course) && paymentNextActionLabel(course) !== '在這裡看帳務';",
     );
   });
 
   it('the stacked (under 1024px) row decides its primary action with the same predicate and moves the rest into the 更多 menu', () => {
-    expect(source).toContain('const billingPrimaryIsNext = (row, group) => !billingPackageLead(row, group) && showsBillingRowNextAction(row.course);');
+    expect(source).toContain('const billingPrimaryIsNext = (row, group) => !isEstimateBillingRow(row) && !billingLeadCourse(row, group) && showsBillingRowNextAction(row.course);');
     expect(source).toMatch(/const billingMenuGroups = [\s\S]*?id: 'payment-slip'[\s\S]*?if \(billingPrimaryIsNext\(row, group\)\) items\.push\(\{ id: 'ledger'/);
   });
 

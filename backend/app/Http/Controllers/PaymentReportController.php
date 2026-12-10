@@ -209,6 +209,11 @@ class PaymentReportController extends Controller
             return $blockedTutoringPayment;
         }
 
+        // Founder 2026-12-06: a parent cannot report payment on an estimate bill (it is shown, not owed).
+        if ($this->courseMoneyBlockReason((int) $sc->getKey(), 0) === 'estimate') {
+            return $this->duplicateCoursePaymentResponse('estimate', $sc);
+        }
+
         // 確認不收（waived）為終態：鎖課程後再建立回報，避免與 waive 競爭。
         $refusal = null;
         $report = DB::transaction(function () use ($sc, $data, $tokenHash, $payload, &$refusal) {
@@ -418,6 +423,10 @@ class PaymentReportController extends Controller
             if ($sc && !$legacyFlagBackfill && ($blockReason = $this->courseMoneyBlockReason((int) $sc->getKey(), (int) ($sc->getAttribute('Paid') ?? 0)))) {
                 return $this->duplicateCoursePaymentResponse($blockReason, $sc);
             }
+            // Founder 2026-12-06: the legacy 補登 path skips the check above, but an estimate bill never takes money either.
+            if ($sc && $legacyFlagBackfill && $this->courseMoneyBlockReason((int) $sc->getKey(), 0) === 'estimate') {
+                return $this->duplicateCoursePaymentResponse('estimate', $sc);
+            }
             if ($sc && !$legacyFlagBackfill && ($over = $this->amountExceedsOutstandingResponse((int) $sc->getKey(), (float) $report->reported_amount))) {
                 return $over;
             }
@@ -435,10 +444,15 @@ class PaymentReportController extends Controller
                         'code' => 'void_invoice_cannot_confirm',
                     ], 422);
                 }
+                if ($invoice && $invoice->isEstimate()) {
+                    return response()->json(['message' => Invoice::ESTIMATE_REFUSAL, 'code' => 'estimate_bill_not_collectible'], 422);
+                }
             }
 
             if (! $invoice) {
-                $invoice = $this->pickOpenInvoice((int) $report->StudentClassID, $sc);
+                // in-app #666: a report stamped with its month follows the new-entry rule; the month check below still refuses
+                // any other month, so a waiting report never moves. An unstamped report keeps the older rule.
+                $invoice = $this->recordGate->pickOpenInvoice((int) $report->StudentClassID, $sc, true, $report->billing_period !== null);
             }
             // #4597 Codex P1: a count package owes one obligation; a payment through another member pays its open bill.
             if (! $invoice && $sc && $this->isSharedPackageObligation($package, $sc)) {
@@ -597,7 +611,7 @@ class PaymentReportController extends Controller
                 'payment_id' => $payment->id,
                 'invoice_id' => $invoice->id,
             ]);
-        });
+        }, DeadlockRetry::ATTEMPTS); // #3986: a shared-package lock cycle with the other writer re-runs instead of a 500
     }
 
     /**
@@ -621,6 +635,8 @@ class PaymentReportController extends Controller
             'replaces_invoice_id' => 'nullable|integer|min:1',
             'correction_reason' => 'required_with:replaces_invoice_id|string|min:3|max:80',
             'idempotency_key'   => 'required_with:replaces_invoice_id|uuid',
+            // in-app #666: the month the form quoted (monthly). When sent, another month is refused, even at the same price.
+            'billing_period'    => 'nullable|date_format:Y-m',
         ]);
         $freeGift = (bool) ($data['free_gift'] ?? false);
 
@@ -724,11 +740,14 @@ class PaymentReportController extends Controller
                         'code' => 'void_invoice_cannot_record',
                     ], 422);
                 }
+                if ($invoice->isEstimate()) {
+                    return response()->json(['message' => Invoice::ESTIMATE_REFUSAL, 'code' => 'estimate_bill_not_collectible'], 422);
+                }
             }
 
             // 沒指定帳單：用名單上顯示的那張（月結＝最早未繳清的一期；Founder 2026-10-13，取代 FR-006 當月優先）
             if (! $invoice) {
-                $invoice = $this->recordGate->pickOpenInvoice((int) $sc->ID, $lockedCourse, true);
+                $invoice = $this->recordGate->pickOpenInvoice((int) $sc->ID, $lockedCourse, true, true);
             }
 
             if ($invoice && ($covered = $this->recordGate->coveredRefusal($invoice, $lockedCourse, true))) {
@@ -745,6 +764,11 @@ class PaymentReportController extends Controller
                 $billingPeriod = $invoice && preg_match('/^\d{4}-\d{2}$/', (string) $invoice->billing_period)
                     ? (string) $invoice->billing_period
                     : $this->monthlyBilling->collectionPeriodFor($lockedCourse, $data['payment_date']);
+                if (!empty($data['billing_period']) && $data['billing_period'] !== $billingPeriod) {
+                    return response()->json(['message' => sprintf('畫面上是 %s，現在要先收 %s（出席或帳單有變動）。沒有登記任何款項，請重新載入後再登記。',
+                        Carbon::createFromFormat('!Y-m', $data['billing_period'])->format('Y 年 n 月'), Carbon::createFromFormat('!Y-m', $billingPeriod)->format('Y 年 n 月')),
+                        'code' => 'monthly_period_changed', 'billing_period' => $billingPeriod], 422);
+                }
                 $billing = $this->monthlyBilling->summarizePeriod($sc, $billingPeriod);
                 // Paid so far = Payment rows, never the stored PaidAmount (#3864 hotfix P1-b). A non-repriceable bill
                 // (paid/partial/has payments) keeps its fixed total: owe its projected outstanding (#3888 review).
@@ -799,7 +823,7 @@ class PaymentReportController extends Controller
                 'invoice_id' => $invoice?->id,
                 'status'     => 'pending',
             ]);
-        });
+        }, DeadlockRetry::ATTEMPTS); // #3986: a shared-package lock cycle with the other writer re-runs instead of a 500
     }
 
     /**

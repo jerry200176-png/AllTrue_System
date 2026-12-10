@@ -114,7 +114,6 @@ export function useCourseRowActions(d) {
       close: () => d.closeCourseInPlace(c),
       delete: () => d.requestDelete(c),
       'manual-session': () => d.openManualSessionModal(c),
-      'monthly-session': () => d.openMonthlySessionModal(c),
       'quick-add': () => (d.canQuickAddSession(c) || d.isMonthlyMode(c)) && d.openQuickAddSessionModal(c),
       reschedule: () => moveNextLesson(c, 'reschedule'),
       substitute: () => moveNextLesson(c, 'substitute'),

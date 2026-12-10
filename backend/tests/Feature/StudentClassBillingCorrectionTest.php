@@ -454,6 +454,29 @@ class StudentClassBillingCorrectionTest extends TestCase
         ]);
     }
 
+    public function test_unbilled_course_can_be_raised_for_lessons_still_to_come(): void
+    {
+        // Founder 2026-12-06: one lesson taught, three to come, no bill: raising 4 -> 5 keeps one contract.
+        [$token] = $this->director();
+        $student = $this->student();
+        $course = $this->course($student->id, ['SessionCount' => 4, 'RemainingSessions' => 3, 'Charge' => 4400]);
+        ClassSession::create(['StudentClassID' => $course->ID, 'SessionDate' => '2026-05-01', 'StartTime' => '15:00', 'EndTime' => '17:00', 'Status' => 'attended']);
+        for ($i = 1; $i <= 3; $i++) {
+            ClassSession::create(['StudentClassID' => $course->ID, 'SessionDate' => "2099-01-0{$i}", 'StartTime' => '23:00', 'EndTime' => '23:50', 'Status' => 'scheduled']);
+        }
+        $url = "/api/v1/student-classes/{$course->ID}/billing-correction";
+        $body = ['new_session_count' => 5, 'new_charge' => 5500, 'reason' => '再加一堂'];
+
+        $preview = $this->withToken($token)->postJson($url, $body + ['preview' => true])->assertOk()
+            ->assertJsonPath('affected_scheduled_sessions', []);
+        $this->withToken($token)->postJson($url, $body + ['confirmation_token' => $preview->json('confirmation_token')])->assertOk()
+            ->assertJsonPath('new_charge', 5500);
+
+        $this->assertDatabaseHas('StudentClass', ['ID' => $course->ID, 'SessionCount' => 5, 'Charge' => 5500]);
+        $this->assertSame(3, ClassSession::where('StudentClassID', $course->ID)->where('Status', 'scheduled')->count());
+        $this->assertSame(4, (int) DB::table('StudentClass')->where('ID', $course->ID)->value('RemainingSessions'));
+    }
+
     public function test_unbilled_course_can_be_raised_to_cover_lessons_already_taught(): void
     {
         // in-app #466 (Founder 2026-11-03): a 4-lesson contract with a 5th lesson taught and no bill becomes 5 lessons.
@@ -480,7 +503,7 @@ class StudentClassBillingCorrectionTest extends TestCase
         $this->assertSame(1, DB::table('security_audit_events')->where('event_type', 'student_class.billing_contract_correction')->count());
     }
 
-    public function test_raise_is_refused_above_lessons_taught_or_once_billed(): void
+    public function test_raise_above_lessons_taught_is_allowed_until_billed(): void
     {
         [$token] = $this->director();
         $student = $this->student();
@@ -490,9 +513,9 @@ class StudentClassBillingCorrectionTest extends TestCase
         }
         $url = "/api/v1/student-classes/{$course->ID}/billing-correction";
 
-        // Lessons still to come go through 續課 (Founder Q8=A), not this correction.
+        // Founder 2026-12-06: an unpaid, unbilled contract may be raised for lessons still to come (one contract, not 續課).
         $this->withToken($token)->postJson($url, ['new_session_count' => 6, 'new_charge' => 6600, 'reason' => '加到六堂', 'preview' => true])
-            ->assertStatus(422)->assertJsonPath('code', 'billing_correction_increase_above_usage')->assertJsonPath('observed_used_sessions', 5);
+            ->assertOk()->assertJsonPath('new_session_count', 6)->assertJsonPath('requires_confirmation', true);
         // Keeping 4 while 5 were taught is below the usage; 'unchanged' is covered by the replay in the deduction test.
         $this->withToken($token)->postJson($url, ['new_session_count' => 4, 'new_charge' => 4400, 'reason' => '不變', 'preview' => true])
             ->assertStatus(422)->assertJsonPath('code', 'billing_correction_below_observed_usage');

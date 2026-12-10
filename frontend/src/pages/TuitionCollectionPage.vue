@@ -2,12 +2,11 @@
   <div ref="pageEl" :class="['tc-page', pageShell]">
     <PageHeader title="帳務中心" :context="`處理未繳、${REPORT_STATUS_LABELS.pending}與確認入帳。`" data-guide="tuition-header">
       <template #actions>
-        <Button variant="outline" :class="[control.page, 'tw:max-md:flex-1']" :disabled="loading" @click="startGuide"><CircleHelp class="tw:size-4" :stroke-width="2" aria-hidden="true" />操作導覽</Button>
         <Button variant="outline" size="icon" :class="control.pageIcon" aria-label="重新整理" :aria-busy="activeTabLoading ? 'true' : undefined" :disabled="activeTabLoading" @click="refreshActiveTab()"><RefreshCw :class="['tw:size-5', { 'tw:animate-spin': activeTabLoading }]" :stroke-width="2" aria-hidden="true" /></Button>
       </template>
     </PageHeader>
 
-    <div :class="pageTabs.list" role="tablist" aria-label="帳務中心分頁" data-guide="tuition-tabs">
+    <div :class="pageTabs.list" role="tablist" aria-label="帳務中心分頁">
       <button
         v-for="tab in visibleAccountingTabs"
         :key="tab.key"
@@ -62,12 +61,12 @@
         v-if="billingGuideOpen"
         :bills="guideBills"
         :branch-id="branchId"
-        :can-docs="canWaive"
+        :can-docs="canVoid"
         :row-actions="ledgerRowActions"
         :reload="reloadForGuide"
         @close="billingGuideOpen = false"
         @ledger="openBillLedger"
-        @reject="(b) => openQuick(b, true)"
+        @reject="(b) => openBillLedger(b, 'reject')"
         @renew="(b) => onBillAction(b, 'renew')"
         @settle="(b) => onLedgerRowAction({ kind: 'settle', courseId: b.class_id })"
         @waive="(b) => onLedgerRowAction({ kind: 'waive', courseId: b.class_id })"
@@ -83,7 +82,7 @@
         :preset-filter="listFilter"
         :batch-modes="billBatchModes"
         :row-actions="ledgerRowActions"
-        :can-docs="canWaive"
+        :can-docs="canVoid"
         :export-disabled="csvExporting"
         @batch="onBillBatch"
         @export="exportBills"
@@ -153,14 +152,7 @@
                 <RefreshCw :class="['tw:size-4', { 'tw:animate-spin': accountingLoading }]" :stroke-width="2" aria-hidden="true" />
                 查詢
               </Button>
-              <Button variant="outline" :class="[control.row, 'tw:text-foreground tw:max-sm:flex-1']" :disabled="!accountingRows.length || accountingExporting" @click="exportAccountingCSV">
-                <Download class="tw:size-4" :stroke-width="2" aria-hidden="true" />
-                匯出 CSV
-              </Button>
-              <Button variant="outline" :class="[control.row, 'tc-btn--receipt tw:text-foreground tw:max-sm:flex-1']" :disabled="!accountingRows.length || accountingExporting" data-testid="acct-export-pdf" @click="exportAccountingPDF">
-                <FileText class="tw:size-4" :stroke-width="2" aria-hidden="true" />
-                匯出 PDF
-              </Button>
+              <ActionMenu v-if="accountingRows.length" :groups="EXPORT_GROUPS" label="匯出收據紀錄" trigger-text="匯出" trigger-class="tw:inline-flex tw:min-h-11 tw:items-center tw:rounded-md tw:border tw:border-border tw:bg-card tw:px-4 tw:font-medium tw:text-foreground" data-testid="acct-export" @select="(id) => { if (!accountingExporting) (id === 'pdf' ? exportAccountingPDF : exportAccountingCSV)(); }" />
             </div>
           </div>
 
@@ -418,14 +410,6 @@
           <StatItem label="多收" :value="formatCurrency(settledSummary.overpaid_total || 0)" />
         </StatStrip>
 
-        <div class="tw:flex tw:flex-col tw:gap-1">
-          <p class="tw:m-0 tw:text-tpl-caption tw:text-tpl-secondary tw:text-pretty">「已結案課程」包含已收與課已結束、尚未收款的結案課程；「收據紀錄」是一筆筆收款與更正紀錄，兩邊統計方式不同。</p>
-          <p class="tw:m-0 tw:text-tpl-caption tw:text-tpl-secondary tw:text-pretty" role="note" aria-label="帳務標籤說明">
-            舊制無帳單：課程已標記繳費，但目前沒有有效帳單。例外待處理：至少一張有效帳單的淨收款超過帳單金額。
-            請從同一列的「繳費明細」查看既有紀錄，再與帳務負責人核對；標籤本身不會自動處理款項。
-            確定是舊標記：在繳費明細的課程卡，已收過就按「已收過，補登收款」，其實沒收就按「其實沒收，改成未繳」（月結、共用方案也一樣）。
-          </p>
-        </div>
 
         <SectionCard v-if="settledLoading && !settledRows.length" role="status" aria-label="載入已結清課程中" data-testid="at-skeleton">
           <div class="tw:flex tw:flex-col tw:gap-3 tw:p-5">
@@ -619,10 +603,10 @@
       :next-offer="ledgerSheetEntry"
       @save-next="onSaveNext"
       :row-actions="ledgerRowActions"
-      :can-report-package-close="canWaive"
+      :can-report-package-close="canVoid"
       :branch-id="branchId"
       :can-step="ledgerNavStudentId != null"
-      :student-wide="ledgerNavStudentId != null && (ledgerInitialAction !== 'documents' || ledgerStudentClassId == null)"
+      :student-wide="!ledgerScoped && ledgerNavStudentId != null && (ledgerInitialAction !== 'documents' || ledgerStudentClassId == null)"
       @close="ledgerOpen = false"
       @step="stepLedger"
       @changed="onLedgerChanged"
@@ -630,17 +614,6 @@
       @report-package-close="openPackageCloseReport"
     />
 
-    <BillQuickView
-      :open="Boolean(quickBill)"
-      :bill="quickBill"
-      :branch-id="branchId"
-      :menu-groups="quickMenuGroups"
-      :reject-wanted="quickReject"
-      @close="closeQuick"
-      @menu="onQuickMenu"
-      @record="onQuickRecord"
-      @done="onQuickDone"
-    />
     <PaymentSlipModal :show="slipOpen" :student-class-id="slipClassId" :invoice-id="slipInvoiceId" :return-focus-to="pageEl" @close="slipOpen = false" />
     <RefundDialog v-if="refundCourseId" :open="Boolean(refundCourseId)" :course-id="refundCourseId" @close="refundCourseId = null" @done="onRefundDone" />
 
@@ -790,7 +763,6 @@
     </Dialog>
 
     <!-- Toast -->
-    <!-- issue 708：本地 toast 已改用全站統一 AtToast（App.vue 掛載），此處移除。 -->
     <!-- #4798: askConfirm() needs a host on this page; App.vue mounts pages without a shared one. -->
     <ConfirmDialogHost />
     </div>
@@ -812,7 +784,6 @@ import ReceiptModal from '../components/ReceiptModal.vue';
 import AccountingLedgerModal from '../components/AccountingLedgerModal.vue';
 import BillList from '../components/tuition/BillList.vue';
 import MonthlyRosterPanel from '../components/tuition/MonthlyRosterPanel.vue';
-import BillQuickView from '../components/tuition/BillQuickView.vue';
 import BillingGuide from '../components/tuition/BillingGuide.vue';
 import { guideQueue } from '../lib/billingGuide.js';
 import { billMenuGroups, billRows } from '../lib/billRows.js';
@@ -824,7 +795,8 @@ import { slipAvailability } from '../lib/billingDocState.js';
 import { useSelection } from '../composables/useSelection';
 import { askConfirm } from '../composables/useConfirmDialog';
 import ConfirmDialogHost from '../components/course-management/ConfirmDialogHost.vue';
-import { ArrowLeft, CalendarCog, CalendarOff, CheckCircle2, CircleHelp, Crosshair, Download, FileText, Headset, Info, Landmark, Loader2, ReceiptText, RefreshCw, SlidersHorizontal, Undo2 } from '@lucide/vue';
+import ActionMenu from '../components/ActionMenu.vue';
+import { ArrowLeft, CalendarCog, CalendarOff, CheckCircle2, Crosshair, Download, Headset, Info, Landmark, Loader2, ReceiptText, RefreshCw, SlidersHorizontal, Undo2 } from '@lucide/vue';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -856,18 +828,19 @@ const props = defineProps({
   initialCourseId: { type: [Number, String], default: null },
 });
 
-const emit = defineEmits(['navigate', 'clear-initial-tab', 'clear-initial-context', 'start-guide']);
+const emit = defineEmits(['navigate', 'clear-initial-tab', 'clear-initial-context']);
 
 const loading = ref(false);
 const error = ref('');
 
+const EXPORT_GROUPS = [{ id: 'export', label: '', items: [{ id: 'csv', label: 'CSV' }, { id: 'pdf', label: 'PDF' }] }];
 const ACCOUNTING_TABS = [
   // 月對帳表 (Founder 2026-11-17) goes first; 帳單與收款 stays the default until the e2e suites move with it.
-  { key: 'roster', label: '月對帳表', icon: 'table_view' },
-  { key: 'students', label: '帳單與收款', icon: 'receipt' },
-  { key: 'monthly', label: '月結', icon: 'event_repeat' },
+  { key: 'roster', label: '月對帳表' },
+  { key: 'students', label: '帳單與收款' },
+  { key: 'monthly', label: '月結' },
   // In-app #439: pass-through fees have their own ledger, so they get their own tab, not a tuition list filter.
-  { key: 'fees', label: '代收代付', icon: 'menu_book', directorOnly: true },
+  { key: 'fees', label: '代收代付', directorOnly: true },
 ];
 const REMINDER_VIEWS = [
   { key: 'settled', label: '已結清課程' },
@@ -903,6 +876,7 @@ function stepLedger(dir) {
 // F-2: the row button opens the drawer on the contract the action is about, with that step already open.
 function openLedgerForStudent(r, action = null) {
   documentLookupOpener = null;
+  ledgerScoped.value = false;
   ledgerSheetEntry.value = false;
   ledgerNavStudentId.value = r.student_id;
   ledgerInitialAction.value = action?.kind || null;
@@ -1163,24 +1137,9 @@ async function reloadForGuide() { await loadAlerts({ quiet: true }); return !err
 watch(() => props.branchId, () => { billingGuideOpen.value = false; }); // another campus = another queue
 const guideBills = computed(() => billRows(rows.value));
 const guideTodoCount = computed(() => guideQueue(guideBills.value).length);
-// Billing v3 step 2: the quick view of THAT contract's bill (row click, 確認入帳 / 核對 primaries, row ⋯ 退回).
-const quickBill = ref(null);
-const quickReject = ref(false);
-const quickMenuGroups = computed(() => (quickBill.value
-  ? billMenuGroups(quickBill.value, { rowActions: ledgerRowActions.value, canDocs: canWaive.value })
-    .map((g) => ({ ...g, items: g.items.filter((i) => i.id !== 'reject') })) : []));
-function openQuick(b, reject = false) { quickReject.value = reject; quickBill.value = b; }
-function closeQuick() { quickBill.value = null; quickReject.value = false; }
-// A package row has no contract to read a ledger for: it keeps opening the student drawer.
-function onBillQuick(b) { if (b.class_id == null) openBillLedger(b, null); else openQuick(b); }
-function onQuickMenu(id) { const b = quickBill.value; closeQuick(); if (b) onBillMenu(b, id); }
-function onQuickRecord() { const b = quickBill.value; closeQuick(); if (b) openBillSheet(b); }
-function onQuickDone({ action, reportId }) {
-  closeQuick();
-  loadAlerts();
-  if (action === 'confirm') _toast.success('已確認入帳', { action: { label: '看收據', onClick: () => openReceiptByReport(reportId) } });
-  else showToast('已退回這筆回報');
-}
+// #6124: a row opens the student's full ledger; the old in-between quick view is gone.
+const ledgerScoped = ref(false); // a row tap opens the ledger on THAT contract (highlighted, its own receipts)
+function onBillQuick(b) { openBillLedger(b, null); ledgerScoped.value = b.class_id != null; }
 // Billing v3 step 3: 登記收款 opens the right-side payment sheet for THAT row's contract. The owing rows in list order are
 // remembered when it opens, so 儲存並看下一筆未繳 follows the list as the director sees it (current filter and sort).
 let recordQueue = [];
@@ -1203,10 +1162,10 @@ function onSaveNext() {
 }
 function onBillAction(b, action) {
   if (action === 'renew') {
-    if (!canWaive.value) return;
+    if (!canVoid.value) return;
     const target = buildStudentsCommercialNav({ id: b.class_id, student_id: b.student_id }, { intent: 'purchase' });
     if (target.studentId && target.courseId) emit('navigate', target);
-  } else if (action === 'confirm') onBillQuick(b);
+  } else if (action === 'confirm') openBillLedger(b, 'confirm');
   else if (action === 'record' || action === 'record-unbilled') openBillSheet(b, action);
   else if (action === 'slip') openBillSlip(b);
   else if (action === 'package-month-bill') issuePackageMonthBill(b);
@@ -1231,7 +1190,7 @@ async function issuePackageMonthBill(b) {
   }
 }
 function openBillSlip(b) {
-  if (!slipAvailability({ ...b.src, id: b.class_id }, canWaive.value).ok) return;
+  if (!slipAvailability({ ...b.src, id: b.class_id }, canVoid.value).ok) return;
   slipInvoiceId.value = b.src.payable_invoice_id ? Number(b.src.payable_invoice_id) : null;
   slipClassId.value = slipInvoiceId.value ? null : b.class_id;
   slipOpen.value = true;
@@ -1247,7 +1206,7 @@ function onRefundDone() {
 }
 function onBillMenu(b, id) {
   if (id === 'student') openBillLedger(b, null);
-  else if (id === 'reject') { if (b.class_id == null) openBillLedger(b, null); else openQuick(b, true); }
+  else if (id === 'reject') openBillLedger(b, 'reject');
   else if (id === 'sessions') openSessionDetail(b.src);
   else if (id === 'report-bill') openBillReport(b);
   else if (id === 'slip') openBillSlip(b);
@@ -1272,7 +1231,7 @@ function openPackageCloseReport(course) {
 }
 
 function openCourseReport({ branchId, studentId, courseId, packageId, description }) {
-  if (!canWaive.value) return;
+  if (!canVoid.value) return;
   const courseLink = buildCourseFocusUrl(window.location.href, { branchId, studentId, courseId });
   if (!courseLink) return;
   const id = Number(packageId);
@@ -1309,7 +1268,7 @@ async function submitBatchReport() {
         payment_method: batchForm.value.payment_method,
         note: batchForm.value.note || undefined,
         entries: rows.map((r) => ({
-          student_class_id: r.id,
+          student_class_id: Number(r.payable_class_id) || r.id, // #4011: the course the shown bill belongs to
           amount: Number(r.payable_outstanding ?? r.payable_amount ?? 0),
           // #3875: the bill this row shows; without it the backend fallback may pick an older one.
           invoice_id: r.payable_invoice_id || undefined,
@@ -1322,7 +1281,7 @@ async function submitBatchReport() {
     if (!resp.ok && resp.status !== 207) {
       throw new Error(humanizeApiErrorMessage(json.message || `送出失敗（${resp.status}）`));
     }
-    const partial = resp.status === 207 ? summarizeBatchResults(json, rows, (r) => r.id, batchRowLabel) : null;
+    const partial = resp.status === 207 ? summarizeBatchResults(json, rows, (r) => Number(r.payable_class_id) || r.id, batchRowLabel) : null;
     showToast(partial?.text ? `${json.message}\n${partial.text}` : (json.message || `已送出，狀態改為「${REPORT_STATUS_LABELS.pending}」`), partial?.text ? 'warning' : 'success');
     batchPreviewOpen.value = false;
     // Keep the entries that did not go through selected so the director can see and retry them.
@@ -1399,13 +1358,6 @@ function statusLabel(r) {
   return r.paid ? TUITION_STATUS_CONFIG.paid.label : TUITION_STATUS_CONFIG.unpaid.label;
 }
 
-function statusClass(r) {
-  const ps = r.payment_status;
-  if (legacyPaidOnly(r)) return 'st-pending';
-  if (ps && STATUS_CONFIG[ps]) return STATUS_CONFIG[ps].cls;
-  return r.paid ? 'st-paid' : 'st-unpaid';
-}
-
 function formatCurrency(v) {
   if (v == null || isNaN(v)) return '—';
   return 'NT$ ' + Number(v).toLocaleString('zh-TW');
@@ -1429,14 +1381,6 @@ function defaultAccountingFilters() {
 function openReceiptByReport(reportId) {
   receiptReportId.value = Number(reportId);
   receiptOpen.value = true;
-}
-
-// The guide's steps point at the student list; other tabs don't render it, and the tour drops absent targets (Codex P2 on #4889).
-// The button is disabled while the list loads, since the list hides its targets until then.
-async function startGuide() {
-  activeAccountingTab.value = 'students';
-  await nextTick();
-  emit('start-guide');
 }
 
 const roster = ref(null);
@@ -1799,13 +1743,12 @@ function escapeHtml(value) {
 // ═══ Toast ═══
 const _toast = useToast();
 
-// issue 708：改用統一 toast（useToast / AtToast）；繳費錯誤等場景全站一致。
+// issue 708：繳費錯誤等場景沿用全站統一的通知。
 function showToast(msg, type = 'success') {
   ({ error: _toast.error, warning: _toast.warning, success: _toast.success }[type] || _toast.success)(msg);
 }
 
 // ═══ Waive (確認不收) Dialog — director only ═══
-const canWaive = computed(() => isDirectorRole(getAuthRole()));
 const waiveDialogOpen = ref(false);
 const waiveTarget = ref(null);
 const waiveReason = ref('');
@@ -1885,7 +1828,7 @@ const ledgerModal = ref(null);
 const ledgerRowActions = computed(() => Object.fromEntries(rows.value.filter((r) => r?.id != null).map((r) => {
   const paidGroup = ['paid', 'renew_needed', 'monthly_due_soon'].includes(r.payment_status);
   return [Number(r.id), {
-    waive: canWaive.value && r.payment_status === 'pending_reconciliation' && Boolean(r.closed_reason),
+    waive: canVoid.value && r.payment_status === 'pending_reconciliation' && Boolean(r.closed_reason),
     // Issue 5721: the waive endpoint's own refusal (server WaiveGate); shown as a disabled item with this reason.
     waiveBlock: r.waive_block || '',
     void: canVoid.value && paidGroup && hasVoidableReceipt(r),
@@ -1920,7 +1863,9 @@ async function confirmVoid() {
 
   voidLoading.value = true;
   try {
-    const reportId = Number(voidTarget.value.report_id || 0) || await findConfirmedReportForClass(voidTarget.value);
+    // Issue 4011: a package row's receipt can sit on a non-anchor member; reverse the report the row shows, not the anchor's.
+    const pkgReceipt = voidTarget.value.package_id != null ? Number(voidTarget.value.receipt_report_id || 0) : 0;
+    const reportId = Number(voidTarget.value.report_id || 0) || pkgReceipt || await findConfirmedReportForClass(voidTarget.value);
     if (!reportId) {
       showToast('找不到此課程的已確認核帳紀錄', 'error');
       return;
@@ -2130,6 +2075,8 @@ onActivated(() => {
 
 loadAlerts();
 loadCampusStudents();
+// A direct link sets the tab before the tab-change watcher is registered.
+if (activeAccountingTab.value === 'settled') loadSettledCourses();
 if (activeAccountingTab.value === 'payments') loadAccountingPayments();
 </script>
 

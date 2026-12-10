@@ -2,13 +2,11 @@
 
 namespace App\Http\Controllers;
 
-use App\Imports\StudentClassesImport;
 use App\Imports\StudentsImport;
 use App\Models\ImportJob;
 use App\Models\Student;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
-use Maatwebsite\Excel\Facades\Excel;
 
 class ImportController extends Controller
 {
@@ -83,33 +81,17 @@ class ImportController extends Controller
         ], $statusCode);
     }
 
+    /**
+     * Retired (#5588): the Excel course import created contracts and lessons for any student id with
+     * no campus check and no schedule guard, and no screen calls it. Courses are created through
+     * the course wizard (POST class-sessions/batch) and its guards.
+     */
     public function studentClasses(Request $request)
     {
-        $request->validate([
-            'file' => 'required|file|mimes:xlsx,csv',
-        ]);
-
-        $file = $request->file('file');
-        $job = ImportJob::create([
-            'Type' => 'student_classes',
-            'Status' => 'processing',
-            'FileName' => $file->getClientOriginalName(),
-            'Summary' => '',
-            'ErrorLog' => '',
-        ]);
-
-        try {
-            Excel::import(new StudentClassesImport(), $file);
-            $job->Status = 'done';
-            $job->Summary = 'student classes imported';
-        } catch (\Throwable $e) {
-            $job->Status = 'failed';
-            $job->ErrorLog = $e->getMessage();
-        }
-
-        $job->save();
-
-        return response()->json($job);
+        return response()->json([
+            'message' => 'Excel course import retired. Create courses in the course screens (POST /api/v1/class-sessions/batch).',
+            'code' => 'student_class_import_retired',
+        ], 410);
     }
 
     private function importStudentsFromXlsx(UploadedFile $file, int $branchId): array

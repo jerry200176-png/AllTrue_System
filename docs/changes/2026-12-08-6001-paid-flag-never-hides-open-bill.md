@@ -1,0 +1,1 @@
+- #6001 / #3873 items 1–2 (Founder Q2): 帳務中心 no longer hides a shared count package marked paid (more than 2 lessons left) while a member bill may still owe, and no longer treats a monthly course with `Paid=1` as paid when its invoices + Payment rows still owe (e.g. an open bill without a due date after the settlement day).

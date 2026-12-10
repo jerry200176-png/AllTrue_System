@@ -201,12 +201,14 @@ export function useCourseSessionsDisplay({
 
   const toggleDates = (c) => {
     const s = new Set(expandedDates.value);
+    let pending;
     if (s.has(c.id)) s.delete(c.id);
     else {
       s.add(c.id);
-      ensureCompletedSessionDatesLoaded(c).catch(() => {});
+      pending = ensureCompletedSessionDatesLoaded(c).catch(() => {});
     }
     expandedDates.value = s;
+    return pending;
   };
 
   const sessionRowKey = sessionViewModelKey;
@@ -472,8 +474,8 @@ export function useCourseSessionsDisplay({
 
   const effectiveSessionCount = (course) => {
     const rows = getCourseSessionRows(course);
-    if (rows.length > 0) return rows.filter((row) => rowOccupiesPurchasedQuota(row)).length;
-    return countNonLeaveSessions(course);
+    if (!rows.length && isPackageMember(course)) return countNonLeaveSessions(course);
+    return rows.filter(rowOccupiesPurchasedQuota).length;
   };
 
   const leaveSessionCount = (course) =>
@@ -487,6 +489,7 @@ export function useCourseSessionsDisplay({
       leaveCount: leaveSessionCount(course),
       sessionLoadFailed,
       hasAnySessionRows: rows.length > 0,
+      hasProjectedDates: getCourseSessions(course).some((row) => row.isProjected),
     });
   };
 

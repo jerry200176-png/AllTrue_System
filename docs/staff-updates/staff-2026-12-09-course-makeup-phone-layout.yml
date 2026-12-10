@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-09-course-makeup-phone-layout
+    published_at: "2026-12-09"
+    audiences:
+      - director
+    importance: digest
+    title: 手機補排視窗更好操作
+    summary: 補課與補登視窗在手機直向時可以捲動欄位，並操作底部按鈕。
+    items:
+      - category: fixed
+        text: 開啟視窗時先顯示表單，點選欄位後才會叫出鍵盤。
+    source_refs:
+      - "changelog:2026-12-09:course-makeup-phone-layout"

@@ -299,17 +299,16 @@ class AccountingController extends Controller
         if ($invoices->isEmpty()) {
             // in-app #635: an unbilled monthly contract owes what 待收 shows (the resolver's amount: held lessons once the
             // month is over), so the write-off records that figure and not the planned Charge.
-            if ((string) $course->ScheduleMode === 'date') {
-                $status ??= app(BillingPayableResolver::class)->courseStatusesByStudentClassIds([(int) $course->ID], [$course])[(int) $course->ID] ?? [];
-                if (($status['status'] ?? null) === 'unbilled') {
-                    return (int) $status['outstanding'];
-                }
+            // #6071: the same holds for an ended count contract (lessons taught; nothing taught = nothing to write off).
+            $status ??= app(BillingPayableResolver::class)->courseStatusesByStudentClassIds([(int) $course->ID], [$course])[(int) $course->ID] ?? [];
+            if (in_array($status['status'] ?? null, ['unbilled', 'free'], true)) {
+                return (int) $status['outstanding'];
             }
 
             return (int) ($course->Charge ?? 0);
         }
 
-        return (int) $invoices->filter(fn ($i) => (string) ($i->Status ?? '') !== 'paid')
+        return (int) $invoices->filter(fn ($i) => !in_array((string) ($i->Status ?? ''), ['paid', Invoice::STATUS_ESTIMATE], true)) // an estimate bill is no write-off amount
             ->sum(fn ($i) => (int) $this->invoiceAmounts->resolve($i, $i->getRelationValue('studentClass'))['total_amount']);
     }
 
@@ -319,6 +318,9 @@ class AccountingController extends Controller
         $invoiceTotal = $appliedTotal = $overpaidTotal = $outstandingTotal = 0;
         foreach ($invoices as $invoice) {
             $projection = $this->invoiceAmounts->resolve($invoice, $invoice->getRelationValue('studentClass'));
+            if ($projection['is_estimate']) {
+                continue; // not billed yet
+            }
             $invoiceTotal += $projection['total_amount'];
             $appliedTotal += $projection['applied_amount'];
             $overpaidTotal += $projection['overpaid_amount'];
@@ -808,8 +810,10 @@ class AccountingController extends Controller
         ]))->values();
 
         $appliedTotal = (int) $invoiceRows->sum('calculated_applied_amount');
-        $invoiceTotal = (int) $invoiceRows->sum('total_amount');
-        $openInvoiceTotal = (int) $invoiceRows->where('status', '!=', 'void')->sum('total_amount');
+        // Founder 2026-12-06: an estimate is money not billed yet; staff totals leave it out and report it apart.
+        $estimateTotal = (int) $invoiceRows->where('status', 'estimate')->sum('total_amount');
+        $invoiceTotal = (int) $invoiceRows->where('status', '!=', 'estimate')->sum('total_amount');
+        $openInvoiceTotal = (int) $invoiceRows->whereNotIn('status', ['void', 'estimate'])->sum('total_amount');
 
         // In-app #425: 金額待確認 only applies to a stopped contract (BillingPayableResolver::isAmountPendingConfirmation),
         // so the resolver runs for stopped courses only; none stopped = no extra query.
@@ -840,6 +844,7 @@ class AccountingController extends Controller
             ],
             'summary' => [
                 'invoice_total' => $invoiceTotal,
+                'estimate_total' => $estimateTotal,
                 'applied_total' => $appliedTotal,
                 'voided_total' => (int) $invoiceRows->sum('voided_amount'),
                 'overpaid_total' => (int) $invoiceRows->sum('overpaid_amount'),
@@ -875,6 +880,8 @@ class AccountingController extends Controller
                 'course_ref' => $this->courseRef((int) $class->ID),
                 'subject' => $class->displaySubjectName($subjectNames),
                 'schedule_mode' => (string) ($class->ScheduleMode ?? ''),
+                // in-app #665: lets the panel fold a used-up, paid old contract; display only.
+                'remaining_sessions' => $class->RemainingSessions !== null ? (float) $class->RemainingSessions : null,
                 'charge' => (int) ($class->Charge ?? 0),
                 // #4115 (Founder Q2 = A): display-only, compared with an issued bill; never rewrites a bill.
                 'current_contract_charge' => $class->currentContractCharge(),

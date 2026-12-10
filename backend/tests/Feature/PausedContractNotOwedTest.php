@@ -99,13 +99,24 @@ class PausedContractNotOwedTest extends TestCase
         $this->assertNotNull($this->listedInTuition($c) ?? $this->settledRow($c));
     }
 
-    /** Count mode keeps the F7 S3a rule: 登記收款 still accepts money on a closed count contract. */
-    public function test_a_closed_pending_count_contract_that_never_started_is_still_listed(): void
+    /** Founder 2026-12-09 (in-app #654, #6071): a closed count contract owes the lessons taught; none taught = not listed. */
+    public function test_a_closed_count_contract_with_no_lesson_taught_is_not_listed(): void
     {
         $c = $this->paused(['closed_reason' => 'settled_pending']);
+        $this->addSession($c, '2026-10-31', 'leave');
 
-        $this->assertFalse($c->isUnstartedPause());
-        $this->assertNotNull($this->listedInTuition($c) ?? $this->settledRow($c));
+        $this->assertNull($this->listedInTuition($c) ?? $this->settledRow($c));
+    }
+
+    /** In-app #654 (Founder 2026-12-09): the reported contract was a plain pause whose only lessons were cancelled or on leave. */
+    public function test_a_pause_with_only_leave_lessons_is_owed_nowhere(): void
+    {
+        $c = $this->paused();
+        $this->addSession($c, '2026-10-31', 'leave');
+        $this->addSession($c, '2026-11-07', 'cancelled');
+
+        $this->assertTrue($c->isUnstartedPause());
+        $this->assertNull($this->listedInTuition($c) ?? $this->settledRow($c));
     }
 
     public function test_it_is_listed_again_on_resume(): void
@@ -128,13 +139,11 @@ class PausedContractNotOwedTest extends TestCase
         match ($case) {
             'held session' => $this->addSession($c, '2026-10-17', 'attended'),
             'scheduled session left on the pause' => $this->addSession($c, '2026-11-07', 'scheduled'),
-            'leave session' => $this->addSession($c, '2026-10-31', 'leave'),
             'open bill' => Invoice::create(['StudentID' => $c->StudentID, 'StudentClassID' => $c->ID, 'IssueDate' => '2026-10-15', 'DueDate' => '2026-10-25',
                 'TotalAmount' => 10400, 'PaidAmount' => 0, 'Status' => 'unpaid']),
             'pending payment report' => PaymentReport::create(['StudentID' => $c->StudentID, 'StudentClassID' => $c->ID, 'reported_by_name' => 'S',
                 'payment_date' => '2026-10-16', 'payment_method' => 'cash', 'reported_amount' => 3000, 'status' => 'pending',
                 'report_token_hash' => hash('sha256', uniqid('t', true)), 'token_expires_at' => Carbon::now()->addDay()]),
-            'closed contract' => $c->update(['closed_reason' => 'completed']),
             'legacy taught lesson without a session link' => StudentSignIn::create(['StudentClassID' => $c->ID, 'StudentID' => $c->StudentID, 'TeacherID' => 99,
                 'RecordedByUserID' => 99, 'GradeID' => 1, 'SubjectID' => 1, 'CampusID' => 1, 'SignInDT' => '2026-10-17 16:05:00', 'MDT' => now(),
                 'ClassSessionID' => null, 'Status' => 'present', 'SessionDeducted' => 1]),
@@ -147,7 +156,7 @@ class PausedContractNotOwedTest extends TestCase
 
     public static function startedPauses(): array
     {
-        return array_map(fn ($c) => [$c], ['held session', 'scheduled session left on the pause', 'leave session', 'open bill', 'pending payment report', 'closed contract',
+        return array_map(fn ($c) => [$c], ['held session', 'scheduled session left on the pause', 'open bill', 'pending payment report',
             'legacy taught lesson without a session link']);
     }
 

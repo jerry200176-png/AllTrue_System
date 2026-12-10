@@ -200,9 +200,9 @@ export const TUITION_STATUS_CONFIG = {
   waived: { label: '不收了', cls: 'st-paid' },
   pending_report: { label: '待確認入帳', cls: 'st-pending' },
   // Tab/badge (in-app #395-#404): no money received yet. Rows say ended vs paused (ENDED_/PAUSED_PENDING_LABEL).
-  pending_reconciliation: { label: '已結束，未收', cls: 'st-pending' },
+  pending_reconciliation: { label: '未繳', cls: 'st-pending' },
   // Founder D2 (in-app #394): an open bill whose amount is still to be confirmed. Listed, never summed as owed.
-  amount_review: { label: '需核對金額', cls: 'st-pending' },
+  amount_review: { label: '需核對', cls: 'st-pending' },
   paid: { label: '已收', cls: 'st-paid' },
   // #4150: free-gift contract (BillingPayableResolver 'free'). Settled, nothing to collect. Same text as FREE_GIFT_LABEL.
   free: { label: '免費／贈送', cls: 'st-paid' },
@@ -215,7 +215,7 @@ export const isWaivedContract = (course) => course?.waived === true;
 
 // #4114 (Founder Q3): paid only by the legacy Paid / package flag, no Payment on record. Neutral: never green 已收, never 未繳.
 // UI/UX #4659 (Q6): the row label is a short status word; the full sentence goes behind a 「?」 / title.
-export const LEGACY_FLAG_UNVERIFIED_LABEL = '查無收款';
+export const LEGACY_FLAG_UNVERIFIED_LABEL = '需核對';
 export const LEGACY_FLAG_UNVERIFIED_HELP = '需核對（舊資料標已收，查無收款）';
 export const isLegacyPaidFlagOnly = (row) => row?.legacy_paid_flag_only === true;
 // Founder GO 2026-10-21: on the ledger card the director gets the next step, not a dead-end label.
@@ -230,8 +230,8 @@ export const canResolveLegacyPaidFlag = (course, {
 } = {}) => Boolean(legacyUnverified && canResolveLegacy && course?.paid === true
   && course.class_type !== 'tutoring' && !course.free_gift_settled && !waived
   && !pendingReport && !sharedFollower);
-export const ENDED_PENDING_LABEL = '已結束，未收';
-export const ENDED_REVIEW_LABEL = '已結束，待核對';
+export const ENDED_PENDING_LABEL = '未繳';
+export const ENDED_REVIEW_LABEL = '需核對';
 export const REVIEW_REASON_LABELS = {
   billing_period_invalid: '帳單沒有填所屬月份',
   shared_or_multi_line_bill: '帳單含多個項目或其他課程',
@@ -254,7 +254,7 @@ export const REVIEW_REASON_FIX = {
   shared_or_multi_line_bill: { text: '打開「繳費明細」，確認每一項是哪門課、哪個月；都對、也收齊了，就按「已核對」。' },
   item_period_outside_contract: { text: '打開「繳費明細」看帳單期間：帳單開錯，按「回報給總部」請總部更正（不要先作廢）；課其實要上更久，就按「到課程處理」用「續課」接下一期。', action: 'course', hq: true },
   period_mismatch: { text: '同一個月有兩張期間不同的帳單（例如 1–15 號和 16–30 號，這樣是正常的）。打開「繳費明細」對照兩張的期間；真的重複了，按「回報給總部」請總部更正，不要自己作廢。', hq: true },
-  contract_not_covered_to_end: { text: '合約後段還沒有帳單。到期的月份會出現在「要開帳單」；已經上過課卻沒開的月份，按「回報給總部」請總部補開。', hq: true },
+  contract_not_covered_to_end: { text: '到期的月份會出現在「要開帳單」；已經上過課卻沒開的月份，按「回報給總部」請總部補開。', hq: true },
   month_double_counted: { text: '這個月有帳單，但有幾堂課不在帳單期間裡（例如帳單寫到 15 號，20 號還有課）。打開「繳費明細」對照帳單期間和上課日期，先確認再處理，不要直接作廢。' },
   amount_discrepancy: { text: '「繳費明細」會列出帳單金額和照堂數算的金額。金額沒錯、也收齊了，就按「已核對」；金額要改，按「回報給總部」請總部更正，不要先作廢（舊月份的帳單還不能自己重開）。', hq: true },
   outside_contract_sessions: { text: '有課排在合約日期外。按「到課程處理」：日期排錯，就把這幾堂改到合約日期內；其實是下一期的課，先「續課」建立下一期，再用「合約／堂次調整」把這幾堂移過去。', action: 'course' },
@@ -266,8 +266,8 @@ export const reviewReasonFixes = (codes) => (Array.isArray(codes) ? codes : [])
   .map((code) => ({ code, label: REVIEW_REASON_LABELS[code], ...REVIEW_REASON_FIX[code] }));
 export const reviewReasonsText = (codes) => (Array.isArray(codes) ? codes.map((code) => REVIEW_REASON_LABELS[code]).filter(Boolean).join('、') : '');
 export const reviewReasonText = (course) => reviewReasonsText(course?.monthly_payment?.review_reasons);
-export const PAUSED_PENDING_LABEL = '暫停中，未收';
-export const INVOICE_STATUS_LABELS = { paid: '已收', unpaid: '未繳', partial: '繳了一部分', void: '已作廢' };
+export const PAUSED_PENDING_LABEL = '未繳';
+export const INVOICE_STATUS_LABELS = { paid: '已收', unpaid: '未繳', partial: '繳了一部分', void: '已作廢', estimate: '預估' };
 // #3991 (Founder 2026-10-13): a NT$0 bill exists only when marked free/gift. Mirrors Invoice::ZERO_REASON_FREE_GIFT.
 export const ZERO_REASON_FREE_GIFT = 'free_gift';
 export const FREE_GIFT_LABEL = '免費／贈送';
@@ -277,10 +277,10 @@ export const REPORT_STATUS_LABELS = { pending: '待確認入帳', confirmed: '�
 // ── monthly period payment labels (folded from monthlyPaymentDisplay.js) ──
 // Review wording only for review cases; any other unmapped status stays neutral (in-app #395-#404).
 export const REVIEW_REQUIRED_LABEL = '月結帳單與上課堂數不符，請核對';
-export const REVIEW_REQUIRED_SHORT_LABEL = '月結待核對'; // chip text on the payment page; REVIEW_REQUIRED_LABEL goes in its title
-export const UNKNOWN_STATUS_LABEL = '狀態待確認';
+export const REVIEW_REQUIRED_SHORT_LABEL = '需核對'; // chip text on the payment page; REVIEW_REQUIRED_LABEL goes in its title
+export const UNKNOWN_STATUS_LABEL = '需核對';
 export const periodPaymentLabel = (status) => ({
-  paid: '已收', unpaid: '未繳', partial: '繳了一部分', pending_report: REPORT_STATUS_LABELS.pending,
+  paid: '已收', unpaid: '未繳', partial: '繳了一部分', pending_report: REPORT_STATUS_LABELS.pending, estimate: '預估',
   // 'unknown' = sessions with no bill (MonthlyPeriodPaymentService), itself a review case.
   review_required: REVIEW_REQUIRED_LABEL, unknown: REVIEW_REQUIRED_LABEL,
 })[status] || UNKNOWN_STATUS_LABEL;
@@ -311,7 +311,7 @@ const NEXT_ACTIONS = { unpaid: 'report_payment', partial: 'report_payment', pend
 /**
  * #4150: the one course payment badge. Returns { label, tone, nextAction }; pages map tone to their
  * own CSS class and nextAction to their own button text. Every server status passes through;
- * a status this does not know is neutral (狀態待確認), never 未繳.
+ * a status this does not know is neutral (需核對), never 未繳.
  * tone: anomaly | no_payment | settled | free | owing | review | neutral
  * nextAction: none | report_payment | view_report | billing
  * monthlyPeriod: show the dated monthly period label (課程查找) when the course has one.
@@ -363,6 +363,46 @@ const PAYMENT_BADGE_TONES = {
 
 export const coursePaymentStatusTone = (course, options) =>
   isPartialCoursePayment(course, options) ? 'warning' : (PAYMENT_BADGE_TONES[coursePaymentBadge(course, options).tone] || 'warning');
+
+// A combined bill belongs to its anchor and the courses identified by its ledger lines (#3912).
+export const invoiceCoversCourse = (invoice, courseId) => {
+  const covered = Array.isArray(invoice?.covered_student_class_ids) && invoice.covered_student_class_ids.length
+    ? invoice.covered_student_class_ids : [invoice?.student_class_id];
+  return covered.some(id => Number(id) === Number(courseId));
+};
+
+const BILLING_PERIOD_PATTERN = /^\d{4}-(0[1-9]|1[0-2])$/;
+
+export function sharedMonthlyBillForRow(row, rows, ledgerInvoices) {
+  const course = row.course;
+  const courseId = Number(course?.id);
+  const period = course?.monthly_payment?.billing_period;
+  if (!(courseId > 0) || !isMonthlyPaymentType(course) || !BILLING_PERIOD_PATTERN.test(period || '')) return null;
+  if (!row.invoicesKnown || !row.reportsKnown || row.reports.some(report => report?.status === 'pending')) return null;
+
+  const hasSeparateInvoice = row.invoices.some((invoice) => {
+    if (invoice?.status === 'void') return false;
+    const invoicePeriod = invoice?.billing_period;
+    const balance = invoice?.outstanding_amount;
+    const hasNoBalance = balance === 0
+      || (typeof balance === 'string' && balance.trim() !== '' && Number(balance) === 0);
+    const settledEarlier = invoice?.status === 'paid' && hasNoBalance
+      && BILLING_PERIOD_PATTERN.test(invoicePeriod || '') && invoicePeriod < period;
+    return !settledEarlier;
+  });
+  if (hasSeparateInvoice) return null;
+
+  // Only the ledger establishes coverage. An estimate of zero, a matching subject, or a prior month's bill cannot do that.
+  const shared = ledgerInvoices.filter(invoice => invoice?.status !== 'void' && invoice?.billing_period === period
+    && Number(invoice?.student_class_id) > 0 && Number(invoice.student_class_id) !== courseId
+    && invoiceCoversCourse(invoice, courseId));
+  if (shared.length !== 1) return null;
+
+  const [invoice] = shared;
+  const leadCourse = rows.find(({ course: lead }) => Number(lead?.id) === Number(invoice.student_class_id)
+    && lead.class_type !== 'tutoring')?.course;
+  return leadCourse ? { leadCourse, isEstimate: invoice.status === 'estimate' } : null;
+}
 
 /**
  * in-app #442: members of one count-mode shared package are ONE payment obligation (PaymentReportController: one report

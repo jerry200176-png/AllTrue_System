@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\ClassSession;
 use App\Models\LearningRecord;
+use App\Models\SecurityAuditEvent;
 use App\Models\StudentClass;
 use App\Models\StudentSignIn;
 use App\Support\ClassTypeCapacity;
@@ -941,6 +942,8 @@ class ScheduleGuardService
                 fn ($q) => $q->whereIn(DB::raw(StudentClass::teachingCampusSql()), \App\Support\TeachingCampus::sameSiteIds($branchId)))
             // In-app #373: used-up count courses no longer hold a weekly seat (F8 single rule).
             ->tap(fn ($q) => StudentClass::applyHoldsTemplateSeat($q, 'sc'))
+            // #5588 B3 (Founder 2026-12-08, option 1): an idle count course frees its weekly slot at other campuses.
+            ->when($otherCampuses, fn ($q) => StudentClass::applyNotIdleCountSeat($q, 'sc'))
             ->select([
                 'sc.ID',
                 'sc.StudentID',
@@ -1224,6 +1227,7 @@ class ScheduleGuardService
             static fn ($r) => (int) ($r->student_course_id ?? 0),
             $filteredScheduledRows
         ));
+        $filteredScheduledRows = $this->withoutDeletedCourseSchedules($filteredScheduledRows, $recurringCourseMeta);
         $scheduleTeachers = $this->scheduleTeachers($filteredScheduledRows, $recurringCourseMeta, $teacherId);
         $filteredScheduledRows = array_values(array_filter(
             $filteredScheduledRows,
@@ -2295,6 +2299,7 @@ class ScheduleGuardService
         // 不可再計入老師佔用（否則代課挑選會出現假衝堂／假已滿）。
         $scheduledRows = app(StaleScheduleExceptionFilter::class)
             ->rejectStale($scheduledRows, $date, $lock);
+        $scheduledRows = $this->withoutDeletedCourseSchedules($scheduledRows, $courseMeta);
 
         $sessionTeachers = SubstituteScheduleService::teachersForOccurrences(array_map(fn ($row) => [
             'course_id' => (int) $row->StudentClassID, 'date' => $date,
@@ -2509,6 +2514,45 @@ class ScheduleGuardService
         }
 
         return $courseMeta;
+    }
+
+    /** Nightly count (bugs:verify-reproductions): rows withoutDeletedCourseSchedules() has to hide. Standalone rows (null / 0) are not orphans. */
+    public const ORPHAN_SCHEDULE_ROWS_SQL = 'SELECT COUNT(*) AS c FROM schedules s WHERE s.student_course_id > 0
+        AND NOT EXISTS (SELECT 1 FROM StudentClass sc WHERE sc.ID = s.student_course_id)';
+
+    /**
+     * @param array<int, object> $rows
+     * @param array<int, object> $courseMeta
+     * @return array<int, object>
+     */
+    private function withoutDeletedCourseSchedules(array $rows, array $courseMeta): array
+    {
+        $refs = [];
+        foreach ($rows as $row) {
+            $courseId = (int) ($row->student_course_id ?? 0);
+            if ($courseId > 0 && !isset($courseMeta[$courseId]) && !isset($refs[$courseId])) {
+                $refs[$courseId] = SecurityAuditEvent::ref('student_class', $courseId);
+            }
+        }
+        if ($refs === []) {
+            return $rows;
+        }
+
+        // A missing course alone is ambiguous. Contract deletion writes the
+        // audit row in the same transaction, so require that evidence to free the slot.
+        $deletedRefs = DB::table('security_audit_events')
+            ->where('event_type', 'student_class.deleted')
+            ->where('outcome', 'success')
+            ->whereIn('subject_ref', array_values($refs))
+            ->pluck('subject_ref')
+            ->flip()
+            ->all();
+
+        return array_values(array_filter($rows, static function ($row) use ($refs, $deletedRefs): bool {
+            $ref = $refs[(int) ($row->student_course_id ?? 0)] ?? null;
+
+            return $ref === null || !isset($deletedRefs[$ref]);
+        }));
     }
 
     /**

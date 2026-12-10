@@ -1,5 +1,5 @@
 <template>
-  <main class="bugs-page" :class="cn(pageShell, 'tw:gap-0')">
+  <main :class="cn(pageShell, 'tw:gap-0')">
     <PageHeader
       :title="pageTitle"
       :context="pageDesc"
@@ -41,11 +41,11 @@
       <TabsContent
         v-if="isSuperAdmin"
         value="feedback"
-        class="card pf-admin-card"
+        :class="surface.card" class="tw:mb-4 tw:p-4"
       >
         <!-- 篩選 -->
-        <div class="pf-filter-row">
-          <div class="report-field tw:flex-1">
+        <div class="tw:mb-3 tw:flex tw:flex-wrap tw:items-center tw:gap-3">
+          <div :class="reportField" class="tw:flex-1">
             <label for="parent-feedback-category" class="tw:text-tpl-caption tw:font-semibold tw:text-tpl-secondary">回饋類型</label>
             <select id="parent-feedback-category" ref="pfCategoryInput" v-model="pfCategoryFilter" :class="reportFieldControl">
               <option value="">全部類型</option>
@@ -78,11 +78,11 @@
         </div>
 
         <!-- 列表 -->
-        <div v-else class="pf-list">
+        <div v-else class="tw:divide-y tw:divide-border">
           <div v-for="fb in pfList" :key="fb.id"
-            class="pf-item" :class="{ unread: !fb.is_read }">
-            <div class="pf-item-head">
-              <div class="pf-item-meta">
+            class="tw:grid tw:min-w-0 tw:gap-2 tw:py-3 tw:first:pt-1">
+            <div class="tw:flex tw:flex-wrap tw:items-start tw:justify-between tw:gap-2">
+              <div class="tw:flex tw:min-w-0 tw:flex-wrap tw:items-center tw:gap-2">
                 <span class="tw:max-w-full tw:font-semibold tw:[overflow-wrap:anywhere]">{{ fb.student_name }}</span>
                 <StatusBadge class="tw:max-w-full tw:whitespace-normal tw:[overflow-wrap:anywhere]">{{ pfCategoryLabel(fb.category) }}</StatusBadge>
                 <StatusBadge v-if="!fb.is_read" tone="warning">未讀</StatusBadge>
@@ -90,14 +90,13 @@
               <time :datetime="fb.created_at" class="tw:text-tpl-caption tw:text-tpl-secondary">{{ fb.created_at?.substring(0, 16).replace('T', ' ') }}</time>
             </div>
             <!-- 星評 -->
-            <div v-if="fb.rating" class="pf-stars">
-              <span v-for="n in 5" :key="n" class="material-symbols-outlined pf-star"
-                :style="{ color: n <= fb.rating ? 'var(--ds-warning)' : 'var(--ds-canvas-soft)' }">star</span>
+            <div v-if="fb.rating" role="img" :aria-label="`評分 ${fb.rating}／5`" class="tw:flex tw:gap-1 tw:text-tpl-secondary">
+              <Star v-for="n in 5" :key="n" aria-hidden="true" class="tw:size-4" :class="n <= fb.rating && 'tw:fill-current'" />
             </div>
             <!-- 內容 -->
             <p class="tw:m-0 tw:whitespace-pre-wrap tw:text-tpl-body tw:[overflow-wrap:anywhere]">{{ fb.content }}</p>
             <!-- 動作 -->
-            <div class="pf-actions">
+            <div class="tw:flex tw:items-center">
               <Button v-if="!fb.is_read" type="button" variant="outline" :class="control.row" @click="markRead(fb)">標記已讀</Button>
               <StatusBadge v-else tone="success">已處理</StatusBadge>
             </div>
@@ -122,7 +121,7 @@
         class="bugs-tab-panel"
       >
       <!-- Quick filter buttons（意見與建議；篩選狀態而非頁面分頁） -->
-      <div class="card quick-filter-card" data-guide="bugs-quick-filter">
+      <div class="tw:mb-3 tw:px-4" data-guide="bugs-quick-filter">
         <div
           class="tw:grid tw:grid-cols-2 tw:gap-2 tw:sm:flex tw:sm:flex-wrap"
           :class="{ 'tw:min-[375px]:grid-cols-4': isSuperAdmin }"
@@ -147,10 +146,10 @@
         </div>
       </div>
 
-      <div class="card controls-card" role="group" aria-label="搜尋與篩選意見與建議" data-guide="bugs-filters">
-        <div class="report-field tw:px-4">
+      <div :class="surface.card" class="tw:mb-4 tw:pt-3 tw:pb-1" role="group" aria-label="搜尋與篩選意見與建議" data-guide="bugs-filters">
+        <div :class="reportField" class="tw:px-4">
           <label for="report-filter-keyword" class="tw:text-tpl-caption tw:font-semibold tw:text-tpl-secondary">搜尋</label>
-          <div class="report-filter-search">
+          <div class="tw:flex tw:min-w-0 tw:gap-1">
             <input
               id="report-filter-keyword"
               ref="keywordInput"
@@ -188,81 +187,83 @@
               清除篩選
             </Button>
           </template>
-          <div v-show="advancedFiltersOpen" id="advanced-report-filters" class="report-filter-grid tw:px-4 tw:pt-2 tw:pb-3">
-            <div v-if="isSuperAdmin" class="report-field">
-              <label for="report-filter-reporter" class="tw:text-tpl-caption tw:font-semibold tw:text-tpl-secondary">回報者姓名</label>
-              <div class="report-filter-search">
-                <input
-                  id="report-filter-reporter"
-                  ref="reporterInput"
-                  v-model="filterReporter"
-                  :class="reportFieldControl"
-                  @input="onKeywordInput"
-                />
-                <Button
-                  v-if="filterReporter"
-                  type="button"
-                  variant="outline"
-                  :class="reportIconControl"
-                  aria-label="清除回報者姓名"
-                  @click="filterReporter = ''; reporterInput?.focus(); onFilterChange()"
-                >
-                  <X aria-hidden="true" />
-                </Button>
+          <div v-show="advancedFiltersOpen" id="advanced-report-filters">
+            <div class="tw:grid tw:grid-cols-[repeat(auto-fit,minmax(min(100%,8.75rem),1fr))] tw:gap-3 tw:px-4 tw:pt-2 tw:pb-3">
+              <div v-if="isSuperAdmin" :class="reportField">
+                <label for="report-filter-reporter" class="tw:text-tpl-caption tw:font-semibold tw:text-tpl-secondary">回報者姓名</label>
+                <div class="tw:flex tw:min-w-0 tw:gap-1">
+                  <input
+                    id="report-filter-reporter"
+                    ref="reporterInput"
+                    v-model="filterReporter"
+                    :class="reportFieldControl"
+                    @input="onKeywordInput"
+                  />
+                  <Button
+                    v-if="filterReporter"
+                    type="button"
+                    variant="outline"
+                    :class="reportIconControl"
+                    aria-label="清除回報者姓名"
+                    @click="filterReporter = ''; reporterInput?.focus(); onFilterChange()"
+                  >
+                    <X aria-hidden="true" />
+                  </Button>
+                </div>
               </div>
-            </div>
 
-            <div class="report-field">
-              <label for="report-filter-status" class="tw:text-tpl-caption tw:font-semibold tw:text-tpl-secondary">處理狀態</label>
-              <select id="report-filter-status" v-model="filterStatus" :class="reportFieldControl" @change="onFilterChange">
-                <option value="">全部狀態</option>
-                <option value="new">新提交</option>
-                <option value="triaged">已分類</option>
-                <option value="in_progress">處理中</option>
-                <option value="resolved">已解決</option>
-                <option value="closed">已關閉</option>
-              </select>
-            </div>
+              <div :class="reportField">
+                <label for="report-filter-status" class="tw:text-tpl-caption tw:font-semibold tw:text-tpl-secondary">處理狀態</label>
+                <select id="report-filter-status" v-model="filterStatus" :class="reportFieldControl" @change="onFilterChange">
+                  <option value="">全部狀態</option>
+                  <option value="new">新提交</option>
+                  <option value="triaged">已分類</option>
+                  <option value="in_progress">處理中</option>
+                  <option value="resolved">已解決</option>
+                  <option value="closed">已關閉</option>
+                </select>
+              </div>
 
-            <div class="report-field">
-              <label for="report-filter-severity" class="tw:text-tpl-caption tw:font-semibold tw:text-tpl-secondary">嚴重度</label>
-              <select id="report-filter-severity" v-model="filterSeverity" :class="reportFieldControl" @change="onFilterChange">
-                <option value="">全部嚴重度</option>
-                <option value="critical">嚴重</option>
-                <option value="high">高</option>
-                <option value="medium">中</option>
-                <option value="low">低</option>
-              </select>
-            </div>
+              <div :class="reportField">
+                <label for="report-filter-severity" class="tw:text-tpl-caption tw:font-semibold tw:text-tpl-secondary">嚴重度</label>
+                <select id="report-filter-severity" v-model="filterSeverity" :class="reportFieldControl" @change="onFilterChange">
+                  <option value="">全部嚴重度</option>
+                  <option value="critical">嚴重</option>
+                  <option value="high">高</option>
+                  <option value="medium">中</option>
+                  <option value="low">低</option>
+                </select>
+              </div>
 
-            <div class="report-field">
-              <label for="report-filter-sort" class="tw:text-tpl-caption tw:font-semibold tw:text-tpl-secondary">排序</label>
-              <select id="report-filter-sort" v-model="filterSort" :class="reportFieldControl" @change="onFilterChange">
-                <option value="">預設順序</option>
-                <option value="created_at_desc">最新建立</option>
-                <option value="created_at_asc">最舊建立</option>
-                <option value="updated_at_desc">最近更新</option>
-                <option value="severity_desc">嚴重度優先</option>
-              </select>
-            </div>
+              <div :class="reportField">
+                <label for="report-filter-sort" class="tw:text-tpl-caption tw:font-semibold tw:text-tpl-secondary">排序</label>
+                <select id="report-filter-sort" v-model="filterSort" :class="reportFieldControl" @change="onFilterChange">
+                  <option value="">預設順序</option>
+                  <option value="created_at_desc">最新建立</option>
+                  <option value="created_at_asc">最舊建立</option>
+                  <option value="updated_at_desc">最近更新</option>
+                  <option value="severity_desc">嚴重度優先</option>
+                </select>
+              </div>
 
-            <div class="report-field">
-              <label for="report-filter-date-from" class="tw:text-tpl-caption tw:font-semibold tw:text-tpl-secondary">建立日期起</label>
-              <input id="report-filter-date-from" type="date" v-model="filterDateFrom" :class="reportFieldControl" @change="onFilterChange" />
-            </div>
+              <div :class="reportField">
+                <label for="report-filter-date-from" class="tw:text-tpl-caption tw:font-semibold tw:text-tpl-secondary">建立日期起</label>
+                <input id="report-filter-date-from" type="date" v-model="filterDateFrom" :class="reportFieldControl" @change="onFilterChange" />
+              </div>
 
-            <div class="report-field">
-              <label for="report-filter-date-to" class="tw:text-tpl-caption tw:font-semibold tw:text-tpl-secondary">建立日期迄</label>
-              <input id="report-filter-date-to" type="date" v-model="filterDateTo" :class="reportFieldControl" @change="onFilterChange" />
-            </div>
+              <div :class="reportField">
+                <label for="report-filter-date-to" class="tw:text-tpl-caption tw:font-semibold tw:text-tpl-secondary">建立日期迄</label>
+                <input id="report-filter-date-to" type="date" v-model="filterDateTo" :class="reportFieldControl" @change="onFilterChange" />
+              </div>
 
-            <div class="report-field">
-              <label for="report-filter-per-page" class="tw:text-tpl-caption tw:font-semibold tw:text-tpl-secondary">每頁筆數</label>
-              <select id="report-filter-per-page" v-model.number="perPage" :class="reportFieldControl" @change="onFilterChange">
-                <option :value="20">20 筆</option>
-                <option :value="50">50 筆</option>
-                <option :value="100">100 筆</option>
-              </select>
+              <div :class="reportField">
+                <label for="report-filter-per-page" class="tw:text-tpl-caption tw:font-semibold tw:text-tpl-secondary">每頁筆數</label>
+                <select id="report-filter-per-page" v-model.number="perPage" :class="reportFieldControl" @change="onFilterChange">
+                  <option :value="20">20 筆</option>
+                  <option :value="50">50 筆</option>
+                  <option :value="100">100 筆</option>
+                </select>
+              </div>
             </div>
           </div>
         </CollapsibleGroup>
@@ -382,18 +383,20 @@
       </section>
 
       <!-- Bug detail -->
-      <div v-if="activeBug" ref="detailCardEl" class="card detail-card">
-        <div class="detail-header">
-          <h3 ref="detailTitleEl" tabindex="-1">{{ detail?.title || activeBug.title }}</h3>
+      <div v-if="activeBug" ref="detailCardEl" :class="surface.card" class="detail-card tw:mb-4 tw:min-w-0 tw:p-4">
+        <div class="tw:flex tw:items-start tw:justify-between tw:gap-3">
+          <h3 ref="detailTitleEl" tabindex="-1" class="tw:m-0 tw:min-w-0 tw:text-tpl-unit tw:leading-tight tw:[overflow-wrap:anywhere]">{{ detail?.title || activeBug.title }}</h3>
           <Button type="button" variant="ghost" :class="reportIconControl" aria-label="關閉意見與建議詳情" @click="closeDetail">
             <X aria-hidden="true" />
           </Button>
         </div>
 
-        <div v-if="actionFeedback" class="att-msg bugs-action-feedback" :class="actionFeedback.tone" :role="actionFeedback.tone === 'error' ? 'alert' : 'status'">
-          <span>{{ actionFeedback.text }}</span>
-          <button type="button" class="btn-sm btn-ghost" @click="actionFeedback = null">關閉</button>
-        </div>
+        <Alert v-if="actionFeedback" :tone="actionFeedback.tone === 'error' ? 'danger' : 'success'" class="tw:mt-3">
+          <div class="tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-2">
+            <p class="tw:m-0 tw:min-w-0 tw:text-tpl-body tw:[overflow-wrap:anywhere]">{{ actionFeedback.text }}</p>
+            <Button type="button" variant="outline" :class="control.row" @click="actionFeedback = null">關閉</Button>
+          </div>
+        </Alert>
 
         <div v-if="loadingDetail" class="tw:mt-3 tw:grid tw:gap-2" role="status">
           <p class="tw:text-tpl-body tw:text-tpl-secondary">正在載入意見與建議詳情</p>
@@ -407,48 +410,38 @@
         </Alert>
         <template v-else-if="detail">
           <!-- Resolved: reporter sees verification prompt; others see read-only banner -->
-          <div v-if="detail.status === 'resolved' && isReporter" class="verify-prompt">
-            <div class="verify-prompt__icon">🔍</div>
-            <div class="verify-prompt__body">
-              <strong>請確認問題是否已修好</strong>
-              <p>開發者已標記修復完成，請確認後讓此問題正式關閉。</p>
-              <div class="verify-prompt__btns">
-                <button class="btn-verify-reopen" :disabled="verifying" @click="doReporterVerify('reopened')">
-                  ❌ {{ outcomeLabels.reopen }}
-                </button>
-                <button class="btn-verify-confirm" :disabled="verifying" @click="doReporterVerify('confirmed')">
-                  ✅ {{ outcomeLabels.confirm }}
-                </button>
-              </div>
+          <Alert v-if="detail.status === 'resolved' && isReporter" tone="warning" title="請確認問題是否已修好" class="tw:mt-3">
+            <p class="tw:mt-1 tw:text-tpl-body">開發者已標記修復完成，請確認後讓此問題正式關閉。</p>
+            <div class="tw:mt-3 tw:grid tw:gap-2 tw:sm:flex tw:sm:flex-wrap">
+              <Button
+                type="button" variant="outline" :class="control.page"
+                class="tw:h-auto tw:min-h-12 tw:whitespace-normal tw:py-2"
+                :disabled="verifying" @click="doReporterVerify('reopened')"
+              >{{ outcomeLabels.reopen }}</Button>
+              <Button
+                type="button" :class="control.page"
+                class="tw:h-auto tw:min-h-12 tw:whitespace-normal tw:py-2"
+                :disabled="verifying" @click="doReporterVerify('confirmed')"
+              >{{ outcomeLabels.confirm }}</Button>
             </div>
-          </div>
-          <div v-else-if="detail.status === 'resolved'" class="resolution-banner resolution-banner--resolved">
-            <span class="material-symbols-outlined">task_alt</span>
-            <div class="resolution-content">
-              <strong>已解決（待回報者確認）</strong>
-              <span v-if="resolutionNote" class="resolution-note">{{ resolutionNote }}</span>
-              <span v-else class="resolution-note resolution-note--empty">等待原始回報者確認後正式關閉。</span>
-            </div>
-          </div>
-          <div v-else-if="productLoop?.logged_not_done" class="resolution-banner resolution-banner--closed">
-            <span class="material-symbols-outlined">bookmark</span>
-            <div class="resolution-content">
-              <strong>已記錄，還沒做</strong>
-              <span class="resolution-note">這項建議已收進產品清單，還沒開始做。做好上線時會在這裡通知；想補充直接在下方留言。</span>
-            </div>
-          </div>
-          <div v-else-if="detail.status === 'closed'" class="resolution-banner resolution-banner--closed">
-            <span class="material-symbols-outlined">lock</span>
-            <div class="resolution-content">
-              <strong>已關閉</strong>
-              <span v-if="resolutionNote" class="resolution-note">{{ resolutionNote }}</span>
-              <span v-else class="resolution-note resolution-note--empty">此問題已關閉，如需重新開啟請聯繫管理員；若是因逾期未回覆而結案，直接在下方留言即可重開。</span>
-            </div>
-          </div>
+          </Alert>
+          <Alert v-else-if="detail.status === 'resolved'" tone="success" title="已解決（待回報者確認）" class="tw:mt-3 tw:text-tpl-unit">
+            <p class="tw:mt-1 tw:whitespace-pre-wrap tw:text-tpl-body tw:[overflow-wrap:anywhere]">
+              {{ resolutionNote || '等待原始回報者確認後正式關閉。' }}
+            </p>
+          </Alert>
+          <Alert v-else-if="productLoop?.logged_not_done" title="已記錄，還沒做" class="tw:mt-3 tw:text-tpl-unit">
+            <p class="tw:mt-1 tw:text-tpl-body">這項建議已收進產品清單，還沒開始做。做好上線時會在這裡通知；想補充直接在下方留言。</p>
+          </Alert>
+          <Alert v-else-if="detail.status === 'closed'" title="已關閉" class="tw:mt-3 tw:text-tpl-unit">
+            <p class="tw:mt-1 tw:whitespace-pre-wrap tw:text-tpl-body tw:[overflow-wrap:anywhere]">
+              {{ resolutionNote || '此問題已關閉，如需重新開啟請聯繫管理員；若是因逾期未回覆而結案，直接在下方留言即可重開。' }}
+            </p>
+          </Alert>
 
-          <div class="detail-grid">
-            <div><strong>狀態：</strong><span class="status-tag" :class="productLoop?.logged_not_done ? 'logged' : detail.status">{{ productLoop?.logged_not_done ? '已記錄，還沒做' : statusLabel(detail.status) }}</span></div>
-            <div><strong>嚴重度：</strong><span class="severity-tag" :class="detail.severity">{{ severityLabel(detail.severity) }}</span></div>
+          <div class="detail-grid tw:my-4 tw:grid tw:grid-cols-2 tw:gap-2 tw:text-tpl-body tw:[overflow-wrap:anywhere]">
+            <div><strong>狀態：</strong><StatusBadge :tone="reportStatusTones[productLoop?.logged_not_done ? 'logged' : detail.status]">{{ productLoop?.logged_not_done ? '已記錄，還沒做' : statusLabel(detail.status) }}</StatusBadge></div>
+            <div><strong>嚴重度：</strong><span class="tw:font-semibold" :class="reportSeverityTones[detail.severity]">{{ severityLabel(detail.severity) }}</span></div>
             <div class="tw:col-span-full tw:flex tw:items-baseline tw:sm:col-span-1">
               <strong class="tw:shrink-0">回報者：</strong>
               <span class="tw:truncate" :title="detail.reporter_name">{{ detail.reporter_name }}</span>
@@ -457,7 +450,7 @@
             <div><strong>時間：</strong>{{ formatDate(detail.created_at) }}</div>
           </div>
 
-          <div v-if="isSuperAdmin && productLoop" class="product-loop-card" data-testid="product-loop-card">
+          <div v-if="isSuperAdmin && productLoop" :class="reportContext" data-testid="product-loop-card">
             <strong>產品閉環摘要</strong>
             <div><b>語意階段：</b>{{ productLoopPhaseLabel(productLoop.semantic_phase) }}</div>
             <div v-if="productLoop.disposition"><b>定性：</b>{{ dispositionLabel(productLoop.disposition) }}</div>
@@ -467,11 +460,11 @@
             </div>
             <div v-if="productLoop.github_issue_url">
               <b>GitHub Issue：</b>
-              <a :href="productLoop.github_issue_url" target="_blank" rel="noopener noreferrer">{{ productLoop.github_issue_url }}</a>
+              <a class="tw:underline" :href="productLoop.github_issue_url" target="_blank" rel="noopener noreferrer">{{ productLoop.github_issue_url }}</a>
             </div>
             <div v-if="productLoop.github_pr_url">
               <b>GitHub PR：</b>
-              <a :href="productLoop.github_pr_url" target="_blank" rel="noopener noreferrer">{{ productLoop.github_pr_url }}</a>
+              <a class="tw:underline" :href="productLoop.github_pr_url" target="_blank" rel="noopener noreferrer">{{ productLoop.github_pr_url }}</a>
             </div>
             <div v-if="productLoop.production_revision">
               <b>Production SHA：</b><code>{{ productLoop.production_revision }}</code>
@@ -480,18 +473,18 @@
             <div v-if="productLoop.deploy_run_id"><b>Deploy run：</b>{{ productLoop.deploy_run_id }}</div>
           </div>
 
-          <div class="detail-description">
+          <div class="detail-description tw:my-3 tw:grid tw:gap-1 tw:text-tpl-body">
             <strong>問題描述</strong>
-            <p>{{ detail.description }}</p>
+            <p class="tw:m-0 tw:rounded-md tw:bg-muted tw:p-3 tw:leading-relaxed tw:whitespace-pre-wrap tw:[overflow-wrap:anywhere]">{{ detail.description }}</p>
           </div>
 
-          <div v-if="isSuperAdmin && triageContext" class="triage-context-card">
+          <div v-if="isSuperAdmin && triageContext" class="triage-context-card" :class="reportContext">
             <strong>回報補充（僅處理人員可見）</strong>
             <div v-if="triageContext.feedbackType"><b>回報類型：</b>{{ triageContext.feedbackType }}</div>
             <div v-if="triageContext.occurrenceAt"><b>發生時間：</b>{{ triageContext.occurrenceAt }}<span v-if="triageContext.timeZone">（{{ triageContext.timeZone }}）</span></div>
             <div v-if="triageContext.relatedReference">
               <b>相關資料：</b>
-              <a v-if="relatedCourseUrl" :href="relatedCourseUrl" target="_blank" rel="noopener noreferrer">開啟課程</a>
+              <a v-if="relatedCourseUrl" class="tw:underline" :href="relatedCourseUrl" target="_blank" rel="noopener noreferrer">開啟課程</a>
               {{ triageContext.relatedReference }}
             </div>
             <div v-if="triageContext.buildSha"><b>版本：</b>{{ triageContext.buildSha.slice(0, 10) }}</div>
@@ -505,32 +498,35 @@
 
           <!-- 回覆／留言：移到描述下方、截圖與歷程之上，讓回報者（多為手機）
                點開即可讀開發者回覆，免往下長滑（in-app 166）。 -->
-          <div v-if="isSuperAdmin && detail.safety_hold" class="evidence-hint" role="status" data-testid="safety-hold">
-            這則回報的用字像是要求改金額、權限或資料，系統已暫停自動回覆，等你確認。看過內容沒問題，就解除鎖定，後續由系統代為回覆。
-            <button class="btn-sm btn-primary" @click="releaseSafetyHold">我看過了，解除鎖定</button>
+          <div v-if="isSuperAdmin && detail.safety_hold" class="tw:grid tw:justify-items-start tw:gap-2 tw:text-tpl-body tw:text-tpl-secondary" role="status" data-testid="safety-hold">
+            <p>這則回報的用字像是要求改金額、權限或資料，系統已暫停自動回覆，等你確認。看過內容沒問題，就解除鎖定，後續由系統代為回覆。</p>
+            <Button type="button" :class="control.row" @click="releaseSafetyHold">我看過了，解除鎖定</Button>
           </div>
 
-          <div class="comments-section">
+          <div class="comments-section tw:mt-4 tw:grid tw:gap-2 tw:text-tpl-body">
             <strong>留言（{{ detail.comments?.length || 0 }}）</strong>
-            <div v-for="c in detail.comments" :key="c.id" class="comment-item" :class="{ internal: c.is_internal_note }">
-              <div class="comment-header">
-                <span class="comment-author">{{ c.author_name }}</span>
-                <span v-if="c.origin === 'support'" class="comment-time" data-testid="support-comment-origin">支援回覆</span>
-                <span class="comment-time">{{ formatDate(c.created_at) }}</span>
+            <div v-for="c in detail.comments" :key="c.id" class="comment-item tw:grid tw:min-w-0 tw:gap-1 tw:rounded-md tw:border tw:border-border tw:p-3"
+              :class="c.is_internal_note ? 'tw:bg-secondary' : 'tw:bg-card'">
+              <div class="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
+                <span class="comment-author tw:text-tpl-caption tw:font-semibold tw:[overflow-wrap:anywhere]">{{ c.author_name }}</span>
+                <span v-if="c.origin === 'support'" class="tw:text-tpl-caption tw:text-tpl-secondary" data-testid="support-comment-origin">支援回覆</span>
+                <span class="tw:text-tpl-caption tw:text-tpl-secondary">{{ formatDate(c.created_at) }}</span>
                 <StatusBadge v-if="c.is_internal_note" tone="warning">內部</StatusBadge>
-                <button
+                <Button
                   v-if="isSuperAdmin"
-                  class="btn-sm btn-ghost"
+                  type="button"
+                  variant="outline"
+                  :class="control.row"
                   :disabled="isUpdatingCommentVisibility(c.id)"
                   @click="toggleCommentVisibility(c)"
                 >
                   {{ c.is_internal_note ? '給回報者看' : '設為內部' }}
-                </button>
+                </Button>
               </div>
-              <div class="comment-body">{{ c.is_internal_note && SAFETY_RELEASE_PATTERN.test(c.body) ? '已確認內容沒問題，解除安全鎖定。' : c.body }}</div>
+              <div class="comment-body tw:text-tpl-body tw:whitespace-pre-wrap tw:[overflow-wrap:anywhere]">{{ c.is_internal_note && SAFETY_RELEASE_PATTERN.test(c.body) ? '已確認內容沒問題，解除安全鎖定。' : c.body }}</div>
             </div>
 
-            <div class="comment-form">
+            <div class="comment-form tw:mt-1 tw:grid tw:gap-2">
               <label for="report-comment-draft" class="tw:sr-only">留言內容</label>
               <Textarea
                 id="report-comment-draft"
@@ -540,8 +536,8 @@
                 class="tw:field-sizing-fixed tw:min-h-24 tw:resize-y tw:text-tpl-body tw:md:text-tpl-body"
                 :aria-describedby="replyHasPlaceholder ? 'report-comment-draft-hint' : undefined"
               />
-              <div class="comment-form-actions">
-                <label v-if="isSuperAdmin" class="checkbox-label">
+              <div class="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
+                <label v-if="isSuperAdmin" class="tw:flex tw:min-h-11 tw:cursor-pointer tw:items-center tw:gap-2 tw:text-tpl-caption">
                   <input type="checkbox" v-model="commentIsInternal" /> 內部備註（回報者不可見）
                 </label>
                 <Button type="button" :class="[control.row, 'tw:ml-auto']" :disabled="!newComment.trim() || replyHasPlaceholder" @click="doAddComment">送出</Button>
@@ -550,28 +546,28 @@
             </div>
           </div>
 
-          <div v-if="detail.attachments?.length" class="detail-attachments">
+          <div v-if="detail.attachments?.length" class="tw:my-4 tw:grid tw:gap-2">
             <strong>截圖／附件（{{ detail.attachments.length }}）</strong>
-            <div class="attachment-grid">
+            <div class="tw:flex tw:flex-wrap tw:gap-3">
               <BugReportAttachment v-for="(attachment, index) in detail.attachments" :key="attachment.url" :attachment="attachment" :index="index" />
             </div>
           </div>
 
-          <section v-if="isSuperAdmin" class="admin-actions" aria-label="更新回報狀態">
-            <div class="report-status-grid">
-              <div class="report-field">
+          <section v-if="isSuperAdmin" class="admin-actions tw:my-4 tw:rounded-md tw:border tw:border-border tw:bg-muted tw:p-3" aria-label="更新回報狀態">
+            <div class="tw:grid tw:grid-cols-[repeat(auto-fit,minmax(min(100%,10rem),1fr))] tw:gap-3">
+              <div :class="reportField">
                 <label for="report-status-next" class="tw:text-tpl-caption tw:font-semibold">更新狀態</label>
                 <select id="report-status-next" v-model="newStatus" :class="reportFieldControl">
                   <option value="">請選擇</option>
                   <option v-for="s in allowedTransitions" :key="s" :value="s">{{ statusLabel(s) }}</option>
                 </select>
               </div>
-              <div class="report-field">
+              <div :class="reportField">
                 <label for="report-status-note" class="tw:text-tpl-caption tw:font-semibold">狀態備註（選填）</label>
                 <Input id="report-status-note" v-model="statusNote" :class="statusTextControl" />
               </div>
               <template v-if="newStatus === 'resolved'">
-                <div class="report-field">
+                <div :class="reportField">
                   <label for="report-status-sha" class="tw:text-tpl-caption tw:font-semibold">正式站版本 SHA（必填）</label>
                   <Input
                     id="report-status-sha"
@@ -583,24 +579,24 @@
                     spellcheck="false"
                   />
                 </div>
-                <div class="report-field">
+                <div :class="reportField">
                   <label for="report-status-deploy" class="tw:text-tpl-caption tw:font-semibold">部署執行 ID（選填）</label>
                   <Input id="report-status-deploy" v-model="deployRunId" :class="statusTextControl" inputmode="numeric" />
                 </div>
-                <div class="report-field">
+                <div :class="reportField">
                   <label for="report-status-pr" class="tw:text-tpl-caption tw:font-semibold">GitHub PR 網址（選填）</label>
                   <Input id="report-status-pr" v-model="githubPrUrl" :class="statusTextControl" inputmode="url" />
                 </div>
               </template>
               <template v-if="showDispositionFields">
-                <div class="report-field">
+                <div :class="reportField">
                   <label for="report-status-disposition" class="tw:text-tpl-caption tw:font-semibold">產品定性</label>
                   <select id="report-status-disposition" v-model="disposition" :class="reportFieldControl">
                     <option value="">選填</option>
                     <option v-for="opt in dispositionOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
                   </select>
                 </div>
-                <div class="report-field">
+                <div :class="reportField">
                   <label for="report-status-issue" class="tw:text-tpl-caption tw:font-semibold">GitHub Issue 網址（選填）</label>
                   <Input id="report-status-issue" v-model="githubIssueUrl" :class="statusTextControl" inputmode="url" />
                 </div>
@@ -619,12 +615,12 @@
           </section>
 
           <!-- Status logs -->
-          <div v-if="detail.status_logs?.length" class="status-log-section">
+          <div v-if="detail.status_logs?.length" class="tw:my-4 tw:grid tw:gap-2">
             <strong>狀態歷程</strong>
-            <div v-for="(log, i) in detail.status_logs" :key="i" class="status-log-item">
-              <span class="status-tag sm" :class="log.to_status">{{ statusLabel(log.to_status) }}</span>
-              <span class="log-meta">{{ log.changed_by_name }} · {{ formatDate(log.created_at) }}</span>
-              <span v-if="statusLogDisplayNote(log)" class="log-note">{{ statusLogDisplayNote(log) }}</span>
+            <div v-for="(log, i) in detail.status_logs" :key="i" class="tw:flex tw:flex-wrap tw:items-center tw:gap-2 tw:text-tpl-caption tw:[overflow-wrap:anywhere]">
+              <StatusBadge :tone="reportStatusTones[log.to_status]">{{ statusLabel(log.to_status) }}</StatusBadge>
+              <span class="tw:text-tpl-secondary">{{ log.changed_by_name }} · {{ formatDate(log.created_at) }}</span>
+              <span v-if="statusLogDisplayNote(log)" class="tw:min-w-0 tw:italic">{{ statusLogDisplayNote(log) }}</span>
             </div>
           </div>
 
@@ -632,11 +628,14 @@
       </div>
 
       <!-- Back to top -->
-      <transition name="fade">
-        <button v-if="showBackToTop" class="back-to-top" @click="scrollToTop" title="回到頂部">
-          <span class="material-symbols-outlined">arrow_upward</span>
-        </button>
-      </transition>
+      <Button
+        v-if="showBackToTop"
+        type="button" variant="outline" :class="reportIconControl"
+        class="tw:ml-auto tw:mr-4 tw:flex tw:rounded-full tw:bg-card tw:md:fixed tw:md:right-4 tw:md:bottom-8 tw:md:z-50 tw:md:mr-0"
+        aria-label="回到頂部" @click="scrollToTop"
+      >
+        <ArrowUp aria-hidden="true" />
+      </Button>
       </component>
     </TabsRoot>
   </main>
@@ -644,7 +643,7 @@
 
 <script setup>
 import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue';
-import { ChevronFirst, ChevronLast, ChevronLeft, ChevronRight, ClipboardList, MessageSquare, Paperclip, X } from 'lucide-vue-next';
+import { ArrowUp, ChevronFirst, ChevronLast, ChevronLeft, ChevronRight, ClipboardList, MessageSquare, Paperclip, Star, X } from 'lucide-vue-next';
 import {
   PaginationEllipsis, PaginationFirst, PaginationLast, PaginationList, PaginationListItem, PaginationNext, PaginationPrev, PaginationRoot,
   TabsContent, TabsList, TabsRoot, TabsTrigger,
@@ -655,7 +654,7 @@ import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { Skeleton } from '../components/ui/skeleton';
 import { Textarea } from '../components/ui/textarea';
-import { CollapsibleGroup, PageHeader, StatusBadge, control, pageShell, pageTabs, surface } from '../components/ui/page';
+import { CollapsibleGroup, PageHeader, StatusBadge, control, pageShell, pageTabs, surface, toneText } from '../components/ui/page';
 import { isCurrentListRequest } from '../lib/listRefreshState.js';
 import { cn } from '../lib/utils';
 import {
@@ -680,6 +679,7 @@ const PAGE_LABELS = Object.fromEntries(
   ['director', 'teacher'].flatMap((role) => [...getNavigationGroups(role).flatMap((g) => g.items.flatMap((i) => i.tabs || [i])), ...getToolbarItems(role), ...getTodoPages(role)].map((t) => [t.page, t.label])),
 );
 const reportStatusTones = { logged: 'warning', triaged: 'warning', resolved: 'success' };
+const reportSeverityTones = { critical: toneText.danger, high: toneText.warning, medium: 'tw:text-tpl-secondary', low: 'tw:text-tpl-secondary' };
 const activeBug = ref(null);
 const detailCardEl = ref(null);
 const detailTitleEl = ref(null);
@@ -760,6 +760,8 @@ const listCardRef = ref(null);
 const advancedFiltersOpen = ref(false);
 const keywordInput = ref(null);
 const reporterInput = ref(null);
+const reportField = 'tw:grid tw:min-w-0 tw:gap-1';
+const reportContext = 'tw:my-3 tw:grid tw:gap-1 tw:rounded-md tw:border tw:border-border tw:bg-muted tw:p-3 tw:text-tpl-caption tw:leading-relaxed tw:[overflow-wrap:anywhere]';
 const reportFieldControl = 'tw:block tw:w-full tw:min-h-11 tw:min-w-0 tw:rounded-md tw:border tw:border-input tw:bg-background tw:px-2 tw:text-tpl-body tw:text-foreground tw:placeholder:text-muted-foreground tw:focus-visible:border-ring tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50';
 const reportIconControl = 'tw:size-11 tw:shrink-0 tw:px-0 tw:shadow-none';
 const statusTextControl = 'tw:h-11 tw:bg-background tw:text-tpl-body tw:md:text-tpl-body';
@@ -1273,7 +1275,8 @@ function handleScroll() {
 }
 
 function scrollToTop() {
-  window.scrollTo({ top: 0, behavior: 'smooth' });
+  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  window.scrollTo({ top: 0, behavior: reduceMotion ? 'auto' : 'smooth' });
 }
 
 function statusLabel(s) {
@@ -1291,206 +1294,3 @@ function formatDate(iso) {
     ' ' + d.toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' });
 }
 </script>
-
-<style scoped>
-.bugs-page button,
-.bugs-page select,
-.bugs-page input:not([type="checkbox"]),
-.bugs-page textarea { min-height: 44px; }
-
-/* ═══ 家長回饋 Admin 列表 ═══ */
-.pf-admin-card { padding: 16px; }
-.pf-filter-row { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; flex-wrap: wrap; }
-.pf-list { display: flex; flex-direction: column; gap: 10px; }
-.pf-item {
-  border: 1px solid var(--ds-canvas-soft); border-radius: 10px; padding: 14px; background: var(--ds-canvas);
-  transition: box-shadow .15s;
-}
-.pf-item.unread { border-color: var(--ds-ink-mute); background: var(--ds-canvas-soft); }
-.pf-item-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
-.pf-item-meta { display: flex; min-width: 0; align-items: center; gap: 8px; flex-wrap: wrap; }
-.pf-stars { display: flex; gap: 2px; margin-bottom: 6px; }
-.pf-star { font-size: 16px; }
-.pf-actions { display: flex; align-items: center; margin-top: 10px; }
-.card { background: var(--card-bg); border-radius: var(--radius); box-shadow: var(--shadow); margin-bottom: 16px; padding: 16px; }
-
-/* Quick filter tabs */
-.quick-filter-card { padding: 8px 16px; }
-
-.controls-card { padding: 12px 0 4px; }
-
-.report-filter-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.75rem), 1fr));
-  gap: 12px;
-}
-
-.report-field {
-  display: grid;
-  min-width: 0;
-  gap: 4px;
-}
-
-.report-filter-search {
-  display: flex;
-  min-width: 0;
-  gap: 4px;
-}
-
-.status-tag {
-  display: inline-block; padding: 2px 8px; border-radius: 12px;
-  font-size: 11px; font-weight: 600;
-}
-.status-tag.new { background: var(--ds-canvas-soft); color: var(--ds-ink-mute); }
-.status-tag.triaged { background: var(--ds-warning-wash); color: var(--ds-primary-text); }
-.status-tag.in_progress { background: var(--ds-canvas-soft); color: var(--ds-ink-mute); }
-.status-tag.resolved { background: var(--success-bg); color: var(--success); }
-.status-tag.closed { background: var(--ds-canvas-soft); color: var(--ds-ink-mute); }
-.status-tag.logged { background: var(--ds-warning-wash); color: var(--ds-primary-text); }
-.status-tag.sm { font-size: 10px; padding: 1px 6px; }
-
-.severity-tag { font-size: 13px; font-weight: 600; }
-.severity-tag.critical { color: var(--danger); }
-.severity-tag.high { color: var(--warning); }
-.severity-tag.medium { color: var(--ds-ink-mute); }
-.severity-tag.low { color: var(--ds-hairline); }
-
-.loading-box { text-align: center; padding: 24px; color: var(--text-light); }
-.empty-box { text-align: center; padding: 32px; color: var(--text-light); }
-.empty-icon { font-size: 48px; opacity: 0.3; }
-
-/* Back to top */
-.back-to-top {
-  position: fixed; bottom: 80px; right: 20px; z-index: 100;
-  width: 44px; height: 44px; border-radius: 50%;
-  background: var(--primary); color: var(--ds-canvas); border: none;
-  box-shadow: 0 2px 12px rgba(0,0,0,.2); cursor: pointer;
-  display: flex; align-items: center; justify-content: center;
-  transition: all 0.2s;
-}
-.back-to-top:hover { transform: scale(1.1); }
-.back-to-top .material-symbols-outlined { font-size: 24px; }
-.fade-enter-active, .fade-leave-active { transition: opacity 0.25s; }
-.fade-enter-from, .fade-leave-to { opacity: 0; }
-
-/* Detail */
-.detail-card { position: relative; }
-.detail-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
-.detail-header h3 {
-  min-width: 0;
-  margin: 0;
-  font-size: var(--tpl-text-unit);
-  line-height: 1.25;
-  overflow-wrap: anywhere;
-}
-.bugs-action-feedback {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  margin: 12px 0 0;
-}
-
-/* Resolution banner */
-.resolution-banner {
-  display: flex; align-items: flex-start; gap: 12px;
-  padding: 14px 16px; border-radius: 10px; margin: 12px 0 4px;
-  font-size: 14px;
-}
-.resolution-banner .material-symbols-outlined { font-size: 24px; flex-shrink: 0; margin-top: 1px; }
-.resolution-banner--resolved {
-  background: color-mix(in srgb, var(--success, var(--ds-success)) 10%, transparent);
-  border: 1.5px solid color-mix(in srgb, var(--success, var(--ds-success)) 35%, transparent);
-  color: var(--success, var(--ds-success));
-}
-.resolution-banner--closed {
-  background: var(--ds-canvas-soft); border: 1.5px solid var(--ds-canvas-soft); color: var(--ds-ink-mute);
-}
-.resolution-content { display: flex; flex-direction: column; gap: 4px; }
-.resolution-content strong { font-size: 15px; }
-.resolution-note { font-size: 13px; line-height: 1.5; }
-.resolution-note--empty { opacity: 0.7; font-style: italic; }
-
-.verify-prompt {
-  display: flex; gap: 14px; align-items: flex-start;
-  background: var(--ds-warning-wash); border: 1.5px solid var(--ds-warning); border-radius: 10px;
-  padding: 14px 16px; margin-bottom: 12px;
-}
-.verify-prompt__icon { font-size: 24px; flex-shrink: 0; }
-.verify-prompt__body { display: flex; flex-direction: column; gap: 6px; flex: 1; }
-.verify-prompt__body strong { font-size: 15px; }
-.verify-prompt__body p { font-size: 13px; margin: 0; color: var(--ds-warning); }
-.verify-prompt__btns { display: flex; gap: 10px; margin-top: 6px; }
-.btn-verify-confirm {
-  padding: 7px 16px; border-radius: 7px; border: none; cursor: pointer; font-size: 13px; font-weight: 600;
-  background: var(--ds-success); color: var(--ds-canvas);
-}
-.btn-verify-confirm:hover:not(:disabled) { background: var(--ds-success); }
-.btn-verify-reopen {
-  padding: 7px 16px; border-radius: 7px; border: 1.5px solid var(--ds-danger); cursor: pointer; font-size: 13px; font-weight: 600;
-  background: var(--ds-canvas); color: var(--ds-danger);
-}
-.btn-verify-reopen:hover:not(:disabled) { background: var(--ds-danger-wash); }
-.btn-verify-confirm:disabled, .btn-verify-reopen:disabled { opacity: 0.5; cursor: not-allowed; }
-
-.detail-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 16px 0; font-size: var(--tpl-text-body); overflow-wrap: anywhere; }
-.detail-description { margin: 12px 0; }
-.detail-description strong { display: block; margin-bottom: 4px; font-size: var(--tpl-text-body); }
-.detail-description p {
-  background: var(--ds-canvas); padding: 12px; border-radius: 8px;
-  font-size: var(--tpl-text-body); line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere;
-}
-.triage-context-card {
-  margin: 12px 0; padding: 10px 12px; border: 1px solid var(--border);
-  border-radius: 8px; background: var(--ds-canvas-soft); font-size: var(--tpl-text-caption); line-height: 1.6;
-  overflow-wrap: anywhere;
-}
-.triage-context-card > strong { display: block; margin-bottom: 4px; }
-.triage-context-card b { font-weight: 600; }
-.triage-context-card a { text-decoration: underline; }
-.product-loop-card {
-  margin: 12px 0; padding: 10px 12px; border: 1px solid var(--border);
-  border-radius: 8px; background: var(--ds-canvas); font-size: 13px; line-height: 1.6;
-}
-.product-loop-card > strong { display: block; margin-bottom: 4px; }
-.product-loop-card a { word-break: break-all; }
-.product-loop-card code { font-size: 12px; }
-
-.detail-attachments { margin: 16px 0; }
-.detail-attachments strong { display: block; margin-bottom: 8px; }
-.attachment-grid { display: flex; flex-wrap: wrap; gap: 10px; }
-
-
-.admin-actions { margin: 16px 0; padding: 12px; background: var(--ds-warning-wash); border-radius: 8px; }
-.report-status-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
-  gap: 12px;
-}
-.evidence-hint { color: var(--ds-text-secondary); font-size: 12px; line-height: 1.5; }
-
-.btn-sm { padding: 6px 14px; border: none; border-radius: 6px; font-size: 13px; cursor: pointer; }
-.btn-sm.btn-primary { background: var(--primary); color: var(--ds-canvas); }
-.btn-sm.btn-primary:disabled { opacity: 0.4; cursor: not-allowed; }
-.btn-sm.btn-ghost { background: var(--ds-canvas); border: 1px solid var(--border); color: var(--text); padding: 4px 10px; }
-.btn-sm.btn-ghost:disabled { opacity: 0.4; cursor: not-allowed; }
-
-.status-log-section { margin: 16px 0; }
-.status-log-section strong { display: block; margin-bottom: 8px; }
-.status-log-item { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 4px 0; font-size: var(--tpl-text-caption); overflow-wrap: anywhere; }
-.log-meta { color: var(--ds-text-secondary); }
-.log-note { min-width: 0; color: var(--text); font-style: italic; }
-
-.comments-section { margin-top: 16px; }
-.comments-section strong { display: block; margin-bottom: 8px; font-size: var(--tpl-text-body); }
-.comment-item { padding: 10px 12px; background: var(--ds-canvas); border-radius: 8px; margin-bottom: 8px; }
-.comment-item.internal { background: var(--ds-warning-wash); border-left: 3px solid var(--warning); }
-.comment-header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 4px; }
-.comment-author { font-weight: 600; font-size: var(--tpl-text-caption); overflow-wrap: anywhere; }
-.comment-time { font-size: var(--tpl-text-caption); color: var(--ds-text-secondary); }
-.comment-body { font-size: var(--tpl-text-body); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
-
-.comment-form { margin-top: 12px; }
-.comment-form-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
-.checkbox-label { font-size: var(--tpl-text-caption); min-height: 44px; cursor: pointer; display: flex; align-items: center; gap: 6px; }
-</style>

@@ -97,6 +97,18 @@ class ExamRoundApiTest extends TestCase
         ]);
     }
 
+    public function test_round_without_subjects_gets_the_split_default_list(): void
+    {
+        $campus = (int) CampusFactory::new()->create(['name' => '段考分校 ' . Str::random(5)])->id;
+        $director = $this->makeStaff('A', 'exam-default@example.com', $campus);
+
+        // in-app #634, #656: social studies and science are split by default.
+        $this->withAuth($director['token'])->postJson('/api/v1/exam-rounds', [
+            'campus_id' => $campus, 'title' => '預設科目', 'grade_ids' => [3],
+        ])->assertCreated()->assertJsonPath('data.subjects.*.name',
+            ['國文', '英文', '數學', '地理', '歷史', '公民', '物理', '化學', '理化', '生物', '地科']);
+    }
+
     public function test_delete_without_scores_hard_deletes_round_and_subjects(): void
     {
         $c = $this->seedRound();

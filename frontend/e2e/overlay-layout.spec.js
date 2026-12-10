@@ -16,6 +16,26 @@ test.beforeEach(async ({ page }) => {
     ? route.continue() : route.abort());
 });
 const z = (l) => l.evaluate((el) => +getComputedStyle(el).zIndex);
+
+test('an operation notice can be dismissed above a focused form', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`${fixture}?notify`);
+  await page.getByRole('button', { name: '開啟表單', exact: true }).click();
+  const panel = page.locator(dialog);
+  const submit = panel.getByRole('button', { name: '儲存', exact: true });
+  await submit.click();
+  const toast = page.locator('[data-slot="app-toast"]');
+  await expect(toast).toContainText('請核對目前欄位後再試一次。');
+  expect(await z(page.locator('.app-toast-stack'))).toBeGreaterThan(await z(panel));
+  const close = toast.locator('button[aria-label="關閉通知"]');
+  await expect(close).toBeInViewport();
+  await close.click();
+  await expect(toast).toHaveCount(0);
+  await expect(panel).toBeVisible();
+  await submit.focus();
+  await expect(submit).toBeFocused();
+});
+
 for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 }, { width: 375, height: 480 }]) {
   test.describe(`${viewport.width}x${viewport.height}`, () => {
     test.use({ viewport, isMobile: viewport.width < 640, hasTouch: viewport.width < 640 });

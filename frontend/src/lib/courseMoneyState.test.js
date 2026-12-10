@@ -156,15 +156,15 @@ assert.equal(M.TUITION_STATUS_CONFIG.partial.label, '繳了一部分');
 assert.equal(M.TUITION_STATUS_CONFIG.waived.label, '不收了', 'Rule 1: the alert ladder shows waived too');
 assert.equal(M.WAIVED_LABEL, '不收了');
 assert.equal(M.TUITION_STATUS_CONFIG.pending_report.cls, 'st-pending');
-assert.equal(M.TUITION_STATUS_CONFIG.pending_reconciliation.label, '已結束，未收', 'tab/badge also holds paused courses');
-assert.equal(M.ENDED_PENDING_LABEL, '已結束，未收');
-assert.equal(M.PAUSED_PENDING_LABEL, '暫停中，未收');
+assert.equal(M.TUITION_STATUS_CONFIG.pending_reconciliation.label, '未繳', 'tab/badge also holds paused courses');
+assert.equal(M.ENDED_PENDING_LABEL, '未繳');
+assert.equal(M.PAUSED_PENDING_LABEL, '未繳');
 assert.equal(M.INVOICE_STATUS_LABELS.partial, '繳了一部分');
 assert.equal(M.REPORT_STATUS_LABELS.confirmed, '已收');
 assert.equal(M.REPORT_STATUS_LABELS.voided, '已撤銷', 'ledger keeps its voided label');
 // #4114 (Founder Q3): paid by the legacy flag alone is its own neutral wording, only when the server says so.
 assert.equal(M.LEGACY_FLAG_UNVERIFIED_HELP, '需核對（舊資料標已收，查無收款）');
-assert.equal(M.LEGACY_FLAG_UNVERIFIED_LABEL, '查無收款');
+assert.equal(M.LEGACY_FLAG_UNVERIFIED_LABEL, '需核對');
 assert.equal(M.isWaivedContract({ waived: true, paid: false }), true);
 assert.equal(M.isWaivedContract({ paid: true, stop: true, closed_reason: null }), false);
 assert.equal(M.isLegacyPaidFlagOnly({ payment_status: 'paid', legacy_paid_flag_only: true }), true);
@@ -180,7 +180,7 @@ assert.equal(M.coursePaymentStatusTone(splitPeriodTone, { monthlyPeriod: true })
 assert.equal(M.coursePaymentStatusTone({ payment_status: 'review_required' }), 'warning');
 // Count contract, director verdict review_required behind a legacy `paid` projection: never 已收.
 const rr = { status: 'review_required' };
-assert.deepEqual(M.coursePaymentBadge({ payment_status: 'paid', ScheduleMode: 'count', billing_verdict: rr }), { label: '狀態待確認', tone: 'review', nextAction: 'billing' });
+assert.deepEqual(M.coursePaymentBadge({ payment_status: 'paid', ScheduleMode: 'count', billing_verdict: rr }), { label: '需核對', tone: 'review', nextAction: 'billing' });
 assert.equal(M.coursePaymentBadge({ payment_status: 'paid', ScheduleMode: 'count', billing_verdict: { status: 'paid' } }).label, '已收');
 // Monthly courses and teachers (no billing_verdict) keep the projection.
 assert.equal(M.coursePaymentBadge({ payment_status: 'paid', ScheduleMode: 'date', billing_verdict: rr }).label, '已收');
@@ -198,7 +198,7 @@ assert.equal(M.periodPaymentLabel('partial'), '繳了一部分');
 // in-app #395-#404: review wording only for review_required; unknown statuses stay neutral.
 assert.equal(M.periodPaymentLabel('review_required'), '月結帳單與上課堂數不符，請核對');
 assert.equal(M.periodPaymentLabel('unknown'), '月結帳單與上課堂數不符，請核對', 'unattributed sessions are a review case');
-assert.equal(M.periodPaymentLabel('something_new'), '狀態待確認');
+assert.equal(M.periodPaymentLabel('something_new'), '需核對');
 assert.equal(M.periodPaymentLabel('pending_report'), '待確認入帳');
 assert.equal(M.REPORT_STATUS_LABELS.pending, '待確認入帳');
 assert.equal(M.TUITION_STATUS_CONFIG.pending_report.label, '待確認入帳');
@@ -287,6 +287,34 @@ console.log('courseMoneyState passed');
   assert.equal(M.sharedPackageBillingLead({ id: 9 }, [m(1), m(2)]), null);
 }
 
+// in-app #645: only canonical coverage of the selected month can suppress a separate payment action.
+{
+  const anchor = { id: 1, payment_type: 'monthly' };
+  const course = { id: 2, payment_type: 'monthly', Charge: 0, monthly_payment: { billing_period: '2026-11' } };
+  const row = { course, invoicesKnown: true, invoices: [], reportsKnown: true, reports: [] };
+  const shared = { status: 'unpaid', student_class_id: 1, billing_period: '2026-11', covered_student_class_ids: [1, '2'] };
+  const rows = [{ course: anchor }, row];
+  const finalized = { leadCourse: anchor, isEstimate: false };
+  assert.deepEqual(M.sharedMonthlyBillForRow(row, rows, [shared]), finalized);
+  assert.deepEqual(M.sharedMonthlyBillForRow(row, rows, [{ ...shared, status: 'estimate' }]), { leadCourse: anchor, isEstimate: true });
+  assert.deepEqual(M.sharedMonthlyBillForRow(row, rows, [{ ...shared, status: 'paid' }]), finalized);
+  assert.equal(M.sharedMonthlyBillForRow(row, rows, [{ ...shared, billing_period: '2026-10' }]), null);
+  assert.equal(M.sharedMonthlyBillForRow(row, rows, [{ ...shared, covered_student_class_ids: [1, 3] }]), null);
+  assert.equal(M.sharedMonthlyBillForRow(row, rows, [{ ...shared, status: 'void' }]), null);
+  assert.equal(M.sharedMonthlyBillForRow(row, [row], [shared]), null);
+  assert.equal(M.sharedMonthlyBillForRow(row, rows, [shared, shared]), null);
+  assert.equal(M.sharedMonthlyBillForRow({ ...row, invoicesKnown: false }, rows, [shared]), null);
+  assert.equal(M.sharedMonthlyBillForRow({ ...row, reportsKnown: false }, rows, [shared]), null);
+  assert.equal(M.sharedMonthlyBillForRow({ ...row, invoices: [{ status: 'unpaid' }] }, rows, [shared]), null);
+  const earlierPaid = { status: 'paid', billing_period: '2026-10', outstanding_amount: 0 };
+  assert.deepEqual(M.sharedMonthlyBillForRow({ ...row, invoices: [earlierPaid] }, rows, [shared]), finalized);
+  assert.deepEqual(M.sharedMonthlyBillForRow({ ...row, invoices: [{ ...earlierPaid, outstanding_amount: '0.00' }] }, rows, [shared]), finalized);
+  assert.equal(M.sharedMonthlyBillForRow({ ...row, invoices: [{ ...earlierPaid, outstanding_amount: null }] }, rows, [shared]), null);
+  assert.equal(M.sharedMonthlyBillForRow({ ...row, invoices: [{ ...earlierPaid, billing_period: '2026-11' }] }, rows, [shared]), null);
+  assert.equal(M.sharedMonthlyBillForRow({ ...row, invoices: [{ ...earlierPaid, outstanding_amount: 500 }] }, rows, [shared]), null);
+  assert.equal(M.sharedMonthlyBillForRow({ ...row, reports: [{ status: 'pending' }] }, rows, [shared]), null);
+}
+
 // in-app #469: every 需核對 reason has a next step, and the two buttons map to the reasons they fix.
 {
   for (const code of Object.keys(M.REVIEW_REASON_LABELS)) assert.ok(M.REVIEW_REASON_FIX[code]?.text, `no next step for ${code}`);
@@ -303,4 +331,12 @@ console.log('courseMoneyState passed');
     assert.ok(!fix.text.includes('請聯絡總部'), `${code} still says 請聯絡總部`);
     assert.equal(Boolean(fix.hq), fix.text.includes('回報給總部'), `${code}: hq flag and text disagree`);
   }
+}
+
+// #6124 item 1: the money chips use this word list. A new word needs a Founder decision, then a line here.
+{
+  const ALLOWED = ['未繳', '繳了一部分', '待確認入帳', '需核對', '已收', '不收了', '免費／贈送', '續課待處理', '月結將到期'];
+  const used = [...Object.values(M.TUITION_STATUS_CONFIG).map((c) => c.label), M.ENDED_PENDING_LABEL, M.ENDED_REVIEW_LABEL,
+    M.PAUSED_PENDING_LABEL, M.LEGACY_FLAG_UNVERIFIED_LABEL, M.REVIEW_REQUIRED_SHORT_LABEL, M.UNKNOWN_STATUS_LABEL];
+  assert.deepEqual([...new Set(used)].filter((w) => !ALLOWED.includes(w)), []);
 }

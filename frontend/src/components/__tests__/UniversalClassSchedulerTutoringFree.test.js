@@ -74,12 +74,15 @@ describe('UniversalClassScheduler tutoring free contract (#325)', () => {
     vm.form.total_classes = 1;
     vm.form.paid_at = '2026-09-01';
     vm.form.price_per_session = 9999;
+    vm.form.day_time_slots = [{ day_of_week: 1, start_time: '16:00', duration_hours: 3, duration_minutes: 180 }]; // a hidden weekday slot
+    vm.form.duration_hours = 1;
     await vm.submit();
 
     expect(createUniversalClassSchedule).toHaveBeenCalledTimes(1);
     const payload = createUniversalClassSchedule.mock.calls[0][0];
     expect(payload).not.toHaveProperty('price_per_session');
     expect(payload).not.toHaveProperty('paid_at');
+    expect(payload.duration_minutes).toBe(60); // #6126: manual uses the visible 上課時長
     wrapper.unmount();
   });
 

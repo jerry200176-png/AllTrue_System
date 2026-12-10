@@ -1,5 +1,5 @@
 <template>
-  <div :class="['lr-page', 'at-page', { 'lr-page--teacher': isTeacher }]">
+  <Tabs :model-value="pageMode" :class="['lr-page', 'at-page', 'tw:block', { 'lr-page--teacher': isTeacher }]" @update:model-value="setPageMode">
     <PageHeader
       :title="pageMode === 'parent_messages' ? (isTeacher ? '家長回覆' : '家長留言') : (isTeacher ? '評量待辦' : '學習評量表')"
       :context="pageMode === 'parent_messages' ? (isTeacher ? '先看新留言與尚未回覆；範圍為我的所有分校' : '查看範圍：目前分校（可改）') : (isTeacher ? '先處理未填與需修改；完整評量需要時再展開' : '先處理待審與需修改的評量；已核准僅供查閱')"
@@ -29,17 +29,30 @@
       無法開啟所選評量。請回教學工作台重新整理，再選一次。
     </p>
 
-    <AtTabs
+    <TabsList
       v-if="isTeacher || isDirectorRole"
-      :model-value="pageMode"
-      class="lr-mode-tabs"
-      :label="isTeacher ? '評量待辦與家長回覆' : '學習評量與家長留言'"
-      :tabs="[
-        { value: 'records', label: isTeacher ? '評量待辦' : '學習評量' },
-        { value: 'parent_messages', label: isTeacher ? '家長回覆' : '家長留言' },
-      ]"
-      @update:model-value="setPageMode"
-    />
+      :aria-label="isTeacher ? '評量待辦與家長回覆' : '學習評量與家長留言'"
+      :class="[pageTabs.list, 'tw:mb-3 tw:h-auto tw:w-full tw:justify-start tw:overflow-visible tw:rounded-none tw:bg-transparent tw:p-0']"
+      @keydown.up.prevent="focusOtherLearningMode"
+      @keydown.down.prevent="focusOtherLearningMode"
+    >
+      <TabsTrigger as-child value="records" :class="learningModeTab(pageMode === 'records')">
+        <button id="lr-mode-records" type="button" aria-controls="lr-mode-panel">
+          {{ isTeacher ? '評量待辦' : '學習評量' }}
+        </button>
+      </TabsTrigger>
+      <TabsTrigger as-child value="parent_messages" :class="learningModeTab(pageMode === 'parent_messages')">
+        <button id="lr-mode-parent-messages" type="button" aria-controls="lr-mode-panel">
+          {{ isTeacher ? '家長回覆' : '家長留言' }}
+        </button>
+      </TabsTrigger>
+    </TabsList>
+
+    <div
+      id="lr-mode-panel"
+      :role="isTeacher || isDirectorRole ? 'tabpanel' : undefined"
+      :aria-labelledby="isTeacher || isDirectorRole ? (pageMode === 'records' ? 'lr-mode-records' : 'lr-mode-parent-messages') : undefined"
+    >
 
     <!-- Teacher quick-filter tabs -->
     <div v-if="isTeacher && pageMode === 'records'" class="lr-review-tabs" data-guide="learning-teacher-tabs">
@@ -174,18 +187,31 @@
         <span>審核：待主任核准／老師需修改／已核准／已退回</span>
       </div>
 
-      <!-- Selection toolbar: select-all + batch actions, only visible in selection mode.
-           Two deliberate rows (meta / actions) instead of a single flex-wrap row, so it
-           never breaks into an uneven 3-then-2 wrap on narrow viewports. -->
-      <div v-if="selectionMode" class="lr-batch-bar">
-        <div class="lr-batch-bar__meta">
-          <AtSelectAll :selection="selection" label="全選本頁" />
-        </div>
-        <div class="lr-batch-bar__actions">
-          <button type="button" class="primary xs" :disabled="batchOperating || selection.count === 0" @click="batchApproveSelected">批次核准</button>
-          <button type="button" class="ghost xs" :disabled="batchOperating || selection.count === 0" @click="batchRequestChangesSelected">批次需修改</button>
-        </div>
-      </div>
+      <SelectionBar
+        v-if="selectionMode"
+        label="評量批次操作"
+        class="tw:mt-3 tw:grid tw:grid-cols-1 tw:rounded-xl tw:border tw:border-border tw:md:flex"
+      >
+        <span class="tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-x-3">
+          <label class="tw:inline-flex tw:min-h-11 tw:cursor-pointer tw:items-center tw:gap-2 tw:text-tpl-caption tw:has-[:disabled]:cursor-not-allowed">
+            <Checkbox
+              :model-value="selectAllState"
+              :disabled="selection.empty"
+              class="tw:relative tw:size-5 tw:after:absolute tw:after:-inset-3 tw:after:content-['']"
+              aria-label="全選本頁"
+              @update:model-value="(value) => selection.toggleAll(value === true)"
+            />
+            全選本頁
+          </label>
+          <span class="tw:text-tpl-caption tw:font-normal tw:text-tpl-secondary tw:tabular-nums" role="status">
+            {{ selection.count ? `已選 ${selection.count} 筆` : '未選取' }}
+          </span>
+        </span>
+        <template #actions>
+          <Button type="button" :class="[control.row, 'tw:max-md:flex-1']" :disabled="batchOperating || selection.count === 0" @click="batchApproveSelected">批次核准</Button>
+          <Button type="button" variant="outline" :class="[control.row, 'tw:max-md:flex-1']" :disabled="batchOperating || selection.count === 0" @click="openRequestChanges">批次需修改</Button>
+        </template>
+      </SelectionBar>
     </div>
 
     <div v-if="isTeacher || isDirectorRole" class="lr-filters-bar" data-guide="learning-quick-filters">
@@ -670,7 +696,7 @@
                   @click="openChangeTeacherModal(record, $event)"
                 >換老師</Button>
                 <Button v-if="canApprove(record)" type="button" :class="control.row" :disabled="isRollingBack(record)" @click="approveRecord(record)">核准</Button>
-                <Button v-if="canRequestChanges(record)" type="button" variant="ghost" :class="control.row" :disabled="isRollingBack(record)" @click="requestChangesRecord(record)">需修改</Button>
+                <Button v-if="canRequestChanges(record)" type="button" variant="ghost" :class="control.row" :disabled="isRollingBack(record)" @click="openRequestChanges($event, record)">需修改</Button>
                 <Button v-if="canRollbackApproval(record)" type="button" variant="outline" :class="control.row" :disabled="isRollingBack(record) || submitInFlight" @click="rollbackApproval(record)">{{ isRollbackPending(record) ? '處理中…' : '退回待審' }}</Button>
                 <p v-if="rollbackIssue(record)" class="lr-record-card__action-status" role="status">
                   {{ rollbackIssue(record) }}
@@ -768,7 +794,13 @@
                   <thead>
                     <tr>
                       <th v-if="selectionMode && isDirectorRole && (reviewTab === 'pending' || reviewTab === 'changes_requested')" style="width:36px">
-                        <AtSelectAll :selection="selection" label="全選本頁評量" hide-label :show-count="false" />
+                        <Checkbox
+                          :model-value="selectAllState"
+                          :disabled="selection.empty"
+                          class="tw:size-5"
+                          aria-label="全選本頁評量"
+                          @update:model-value="(value) => selection.toggleAll(value === true)"
+                        />
                       </th>
                       <th>日期</th>
                       <th>學生 / 班級</th>
@@ -847,7 +879,7 @@
                           >換老師</button>
                           <span v-if="showTimeLockHint(record)" class="lr-lock-hint">未開放</span>
                           <button v-if="canApprove(record)" type="button" class="primary xs" :disabled="isRollingBack(record)" @click="approveRecord(record)">核准</button>
-                          <button v-if="canRequestChanges(record)" type="button" class="ghost xs" :disabled="isRollingBack(record)" @click="requestChangesRecord(record)">需修改</button>
+                          <button v-if="canRequestChanges(record)" type="button" class="ghost xs" :disabled="isRollingBack(record)" @click="openRequestChanges($event, record)">需修改</button>
                           <button v-if="canRollbackApproval(record)" type="button" class="ghost xs" :disabled="isRollingBack(record) || submitInFlight" @click="rollbackApproval(record)">{{ isRollbackPending(record) ? '處理中…' : '退回待審' }}</button>
                           <span v-if="rollbackIssue(record)" role="status">{{ rollbackIssue(record) }} <button type="button" class="ghost xs" :disabled="isRollbackPending(record)" @click="recheckRollback(record)">重新查詢狀態</button></span>
                           <button v-if="canDelete(record)" type="button" class="danger xs" @click="deleteRecord(record)">刪除</button>
@@ -909,6 +941,8 @@
           </div>
         </div>
       </transition>
+    </div>
+
     </div>
 
     <Dialog :open="showChangeTeacherModal" @update:open="requestTeacherChangeClose">
@@ -1114,6 +1148,19 @@
           <!-- Section 2: 作業與進度 -->
           <div class="lr-form-section">
             <h4 class="lr-form-section-title">作業與進度</h4>
+            <div v-if="previousCheck?.next_check" class="lr-prev-summary lr-prev-check" data-testid="lr-prev-check">
+              <div id="lr-editor-prev-check" class="lr-prev-summary-head">
+                <span aria-hidden="true" class="material-symbols-outlined">fact_check</span>
+                <span>上次約定驗收：{{ previousCheck.next_check }}（{{ formatMonthDay(previousCheck.session_date) }}）</span>
+              </div>
+              <div class="lr-radio-group" data-group="check-result" role="radiogroup" aria-labelledby="lr-editor-prev-check">
+                <label v-for="opt in CHECK_RESULT_OPTIONS" :key="opt.value" class="lr-radio" :data-value="opt.value">
+                  <input v-model="form.CheckResult" type="radio" name="learning-check-result" :value="opt.value" :disabled="isReadOnly" @change="onCheckResultPicked(opt.value)">
+                  {{ opt.label }}
+                </label>
+                <Button v-if="form.CheckResult && !isReadOnly" variant="ghost" type="button" class="tw:min-h-11 tw:text-[length:var(--tpl-text-caption)]" data-testid="lr-check-clear" @click="clearCheckResult">清除</Button>
+              </div>
+            </div>
             <div class="lr-prev-summary" aria-live="polite">
               <div class="lr-prev-summary-head">
                 <span class="material-symbols-outlined">history</span>
@@ -1146,12 +1193,10 @@
                   <span>{{ previousLessonSummary.next_homework || '—' }}</span>
                 </div>
               </div>
-              <AtEmpty
-                v-else
-                icon="history_edu"
-                title="尚無上一堂評量資料"
-                description="這可能是該課程第一堂，或前一堂評量尚未經主任審核通過。"
-              />
+              <div v-else class="tw:space-y-1 tw:text-tpl-caption tw:text-tpl-secondary">
+                <p class="tw:font-semibold tw:text-foreground">尚無上一堂評量資料</p>
+                <p>這可能是該課程第一堂，或前一堂評量尚未經主任審核通過。</p>
+              </div>
             </div>
             <div class="form-group">
               <div id="lr-editor-homework" class="lr-editor-label">上次作業</div>
@@ -1193,6 +1238,19 @@
               <div v-if="!isReadOnly" class="lr-phrase-row lr-phrase-row--hscroll">
                 <Button v-for="p in templatePhrases.Progress" :key="p" class="lr-phrase-btn tw:h-auto tw:whitespace-normal tw:text-[length:var(--tpl-text-caption)]" variant="outline" type="button" @click="insertPhrase('Progress', p)">{{ p }}</Button>
               </div>
+            </div>
+            <div class="form-group">
+              <label for="lr-editor-stuck">卡在哪裡</label>
+              <Textarea id="lr-editor-stuck" v-model="form.StuckPoints" :class="editorTextField" rows="2" :readonly="isReadOnly" maxlength="2000" placeholder="這堂卡住的觀念或題型..." />
+            </div>
+            <div class="form-group">
+              <label for="lr-editor-remedy">這次怎麼補強</label>
+              <Textarea id="lr-editor-remedy" v-model="form.Remedy" :class="editorTextField" rows="2" :readonly="isReadOnly" maxlength="2000" placeholder="用了什麼方法補強..." />
+            </div>
+            <div class="form-group">
+              <label for="lr-editor-next-check">下次要驗收什麼</label>
+              <Textarea id="lr-editor-next-check" v-model="form.NextCheck" :class="editorTextField" rows="2" :readonly="isReadOnly" maxlength="2000" placeholder="下一堂開頭要確認學生會的一件事..." />
+              <p v-if="!isReadOnly" class="lr-editor-hint">只給老師與主任看，家長看不到這三欄。</p>
             </div>
             <LessonPlanUnits ref="planUnitsRef" :class-session-id="form.ClassSessionID" :disabled="isReadOnly" :restore-ids="draftPlanUnitIds" @change="saveDraftThrottled" />
             <div class="form-group">
@@ -1420,7 +1478,7 @@
                 :aria-label="`清除「${draftLessonLabel(d)}」的草稿`"
                 @click="requestDraftDeletion(d, $event)"
               >
-                <span class="material-symbols-outlined" aria-hidden="true">delete_outline</span>
+                <Trash2 aria-hidden="true" />
               </Button>
             </li>
           </ul>
@@ -1436,6 +1494,38 @@
       @confirm="deleteDraftFromList"
       @close-auto-focus="restoreDraftDeleteTrigger"
     />
+
+    <FormDialog
+      class="tw:[&_[data-slot=dialog-header]]:pr-16 tw:[&_[data-slot=dialog-close]]:grid tw:[&_[data-slot=dialog-close]]:size-11 tw:[&_[data-slot=dialog-close]]:place-items-center"
+      :open="Boolean(changeRequest)"
+      :title="changeRequest?.batch ? '批次需修改' : '評量需修改'"
+      :description="changeRequestDescription"
+      submit-label="送出評語"
+      :loading="changeRequestSaving"
+      :dirty="Boolean(changeRequestDraft)"
+      :submit-disabled="!changeRequestNote || changeRequestTooLong"
+      @update:open="open => !open && resetChangeRequest()"
+      @close-auto-focus="restoreChangeRequestFocus"
+      @submit="submitChangeRequest"
+    >
+      <label for="lr-change-request-note" class="tw:mb-2 tw:block tw:text-tpl-label">主任評語</label>
+      <Textarea
+        id="lr-change-request-note"
+        v-model="changeRequestDraft"
+        class="tw:min-h-24 tw:text-tpl-body"
+        rows="4"
+        required
+        :disabled="changeRequestSaving"
+        :aria-invalid="changeRequestTooLong || undefined"
+        aria-describedby="lr-change-request-note-limit"
+      />
+      <p id="lr-change-request-note-limit" class="tw:mt-2 tw:text-tpl-caption" :class="changeRequestTooLong ? 'tw:text-destructive' : 'tw:text-tpl-secondary'">
+        最多 {{ CHANGE_REQUEST_NOTE_LIMIT }} 字
+      </p>
+      <Alert v-if="changeRequestError" tone="danger" class="tw:mt-3 tw:[overflow-wrap:anywhere]">
+        {{ changeRequestError }}
+      </Alert>
+    </FormDialog>
 
     <!-- #3824: director/super_admin read-only view of the original author's saved body -->
     <Dialog :open="showAuthorSnapshots" @update:open="open => !open && closeAuthorSnapshots()">
@@ -1554,7 +1644,7 @@
         {{ downloadToast }}
       </div>
     </Transition>
-  </div>
+  </Tabs>
 </template>
 
 <script setup>
@@ -1567,19 +1657,19 @@ import { supabase } from '../supabase';
 import LearningRecordExportModal from '../components/learning-records/LearningRecordExportModal.vue';
 import LearningScheduleLesson from '../components/learning-records/LearningScheduleLesson.vue';
 import SearchableSelect from '../components/SearchableSelect.vue';
-import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Eye, RefreshCw, Search, X } from 'lucide-vue-next';
-import { CollapsibleGroup, FilterChip, PageHeader, SectionCard, control } from '../components/ui/page';
+import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Eye, RefreshCw, Search, Trash2, X } from 'lucide-vue-next';
+import { CollapsibleGroup, FilterChip, PageHeader, SectionCard, SelectionBar, control, pageTabs } from '../components/ui/page';
 import { Button } from '../components/ui/button';
+import { Checkbox } from '../components/ui/checkbox';
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../components/ui/dialog';
 import { Alert } from '../components/ui/alert';
 import { Input } from '../components/ui/input';
 import { Textarea } from '../components/ui/textarea';
-import AtEmpty from '../components/design-system/AtEmpty.vue';
-import AtButton from '../components/design-system/AtButton.vue';
-import AtSelectAll from '../components/design-system/AtSelectAll.vue';
+import { Tabs, TabsList, TabsTrigger } from '../components/ui/tabs';
 import AtDisclosureCard from '../components/design-system/AtDisclosureCard.vue';
-import AtTabs from '../components/design-system/AtTabs.vue';
 import ConfirmDialog from '../components/app-overlay/ConfirmDialog.vue';
+import FormDialog from '../components/app-overlay/FormDialog.vue';
+import { useToast } from '../composables/useToast';
 import FeedbackInlinePreview from '../components/learning-records/FeedbackInlinePreview.vue';
 import LearningRecordPreview from '../components/learning-records/LearningRecordPreview.vue';
 import LessonPlanUnits from '../components/learning-records/LessonPlanUnits.vue';
@@ -2507,6 +2597,7 @@ const selection = useSelection(computed(() => filteredGroupedRecords.value.flatM
     && (reviewTab.value === 'pending' || reviewTab.value === 'changes_requested')
     && (r.Status === 'pending' || r.Status === 'changes_requested'),
 });
+const selectAllState = computed(() => selection.all ? true : selection.mixed ? 'indeterminate' : false);
 
 // While in selection mode, tapping the row/card toggles its checkbox instead of
 // opening the detail modal — matches the mode's own affordance (Gmail/Files pattern).
@@ -2552,6 +2643,12 @@ const form = reactive({
   NextWeekTestScope: '',
   Performance: 'good',
   Comment: '',
+  StuckPoints: '',
+  Remedy: '',
+  NextCheck: '',
+  CheckResult: '',
+  CheckOfRecordID: null,
+  CheckText: '',
   Status: '',
   ReviewNote: ''
 });
@@ -2561,7 +2658,39 @@ const _activeRecordRef = ref(null);
 const previousLessonSummary = ref(null);
 const previousSummaryLoading = ref(false);
 const previousSummaryError = ref('');
-const previousSummaryContext = ref({ studentClassId: 0, sessionDate: '', excludeId: 0 });
+const previousSummaryContext = ref({ studentClassId: 0, sessionDate: '', excludeId: 0, startTime: '' });
+// TrueFit V1 (#4970): the previous lesson's 下次要驗收什麼, graded here into CheckResult.
+const previousCheck = ref(null);
+const CHECK_RESULT_OPTIONS = [
+  { value: 'independent', label: '獨立完成' },
+  { value: 'hinted', label: '需要提示' },
+  { value: 'not_yet', label: '還不會' },
+];
+const formatMonthDay = (ymd) => String(ymd || '').slice(5, 10).replace('-', '/');
+// 還不會: carry the same check into this lesson unless the teacher already wrote a new one.
+// #6094: the result belongs to the check it was picked for; a draft keeps the pair, and a different check asks again.
+const onCheckResultPicked = (value) => {
+  form.CheckOfRecordID = previousCheck.value?.id ?? null;
+  form.CheckText = previousCheck.value?.next_check || '';
+  if (value === 'not_yet' && !String(form.NextCheck || '').trim() && previousCheck.value?.next_check) {
+    form.NextCheck = carriedNextCheck = previousCheck.value.next_check;
+  }
+};
+// A check copied by 還不會 belongs to that lesson: another lesson drops the card at once, and the copy unless edited since.
+let carriedNextCheck = '';
+const dropPreviousCheckCard = () => {
+  previousCheck.value = null;
+  if (carriedNextCheck && form.NextCheck === carriedNextCheck) form.NextCheck = '';
+  carriedNextCheck = '';
+};
+const clearCheckResult = () => { form.CheckResult = ''; form.CheckOfRecordID = null; form.CheckText = ''; };
+// A restored draft or saved record whose result graded another check than the one now shown: clear it to grade again.
+// A result stays only while the card shows the same check (record and text) it graded; a saved record learns its text here.
+watch(() => [previousCheck.value?.id, previousCheck.value?.next_check, form.CheckResult, form.CheckOfRecordID, form.CheckText], ([shownId, shownText, result, gradedId, gradedText]) => {
+  if (!shownId || !result) return;
+  if (Number(gradedId || 0) !== Number(shownId) || (gradedText && gradedText !== shownText)) clearCheckResult();
+  else if (!gradedText) form.CheckText = shownText || '';
+});
 const teacherCommentContent = ref('');
 const teacherCommentSaving = ref(false);
 const teacherCommentError = ref('');
@@ -2574,6 +2703,7 @@ const feedbackReplyError = ref('');
 const AUTHOR_SNAPSHOT_FIELDS = [
   ['Progress', '進度'], ['NextHomework', '作業'], ['NextWeekTestScope', '下週考試範圍'], ['QuizScore', '測驗成績'],
   ['HomeworkStatus', '作業完成度'], ['Performance', '課堂表現'], ['Comment', '備註'],
+  ['StuckPoints', '卡在哪裡'], ['Remedy', '補強方法'], ['NextCheck', '下次驗收'],
 ];
 const safeAttachmentHref = safeHttpHref;
 const showAuthorSnapshots = ref(false);
@@ -2913,29 +3043,41 @@ const homeworkStatusLabel = (status) => {
   return map[String(status || '').trim()] || '—';
 };
 
+// #6094: a newer load or a reset supersedes any in-flight summary request (its late answer is dropped).
+let previousSummaryRequest = 0;
 const resetPreviousSummaryState = () => {
+  previousSummaryRequest += 1;
   previousLessonSummary.value = null;
+  previousCheck.value = null;
   previousSummaryError.value = '';
   previousSummaryLoading.value = false;
-  previousSummaryContext.value = { studentClassId: 0, sessionDate: '', excludeId: 0 };
+  previousSummaryContext.value = { studentClassId: 0, sessionDate: '', excludeId: 0, startTime: '' };
+  carriedNextCheck = '';
 };
 
 const loadLatestApprovedSummary = async ({ studentClassId = 0, sessionDate = '', excludeId = 0 } = {}) => {
+  const requestId = ++previousSummaryRequest;
+  const isLatest = () => requestId === previousSummaryRequest;
   const sid = Number(studentClassId || 0);
   if (sid <= 0) {
     previousLessonSummary.value = null;
+    previousCheck.value = null;
     previousSummaryError.value = '';
     previousSummaryLoading.value = false;
     return;
   }
 
+  // #6094: an earlier lesson on the same day counts as the previous one, as the save check allows.
+  const startTime = normalizeTime(form.StartTime) || String(form.StartTime || '').slice(0, 5);
   previousSummaryContext.value = {
     studentClassId: sid,
     sessionDate: String(sessionDate || '').slice(0, 10),
     excludeId: Number(excludeId || 0),
+    startTime: /^\d{1,2}:\d{2}/.test(startTime) ? startTime : '',
   };
   previousSummaryLoading.value = true;
   previousSummaryError.value = '';
+  dropPreviousCheckCard(); // only a response for the current lesson can be graded or copied
 
   try {
     const token = await getToken();
@@ -2943,18 +3085,23 @@ const loadLatestApprovedSummary = async ({ studentClassId = 0, sessionDate = '',
     const params = new URLSearchParams({ student_class_id: String(sid) });
     if (previousSummaryContext.value.sessionDate) params.set('session_date', previousSummaryContext.value.sessionDate);
     if (previousSummaryContext.value.excludeId > 0) params.set('exclude_id', String(previousSummaryContext.value.excludeId));
+    if (previousSummaryContext.value.startTime) params.set('start_time', previousSummaryContext.value.startTime);
     const res = await fetch(`/api/v1/learning-records/latest-approved-summary?${params.toString()}`, {
       headers: { Authorization: `Bearer ${token}` },
     });
     const json = await res.json().catch(() => ({}));
+    if (!isLatest()) return;
     if (!res.ok) throw new Error(json?.message || '上一堂資料載入失敗');
     previousLessonSummary.value = json?.summary || null;
+    previousCheck.value = json?.previous_check || null;
   } catch (e) {
+    if (!isLatest()) return;
     console.error('[LR] load latest-approved-summary failed:', e);
     previousLessonSummary.value = null;
+    previousCheck.value = null;
     previousSummaryError.value = '上一堂資料暫時無法讀取，請稍後再試';
   } finally {
-    previousSummaryLoading.value = false;
+    if (isLatest()) previousSummaryLoading.value = false;
   }
 };
 
@@ -3229,16 +3376,22 @@ const resolveStudentClassIdForCurrentForm = () => {
 };
 
 watch(
-  () => [showModal.value, isEditing.value, form.StudentID, form.Subject, form.TeacherID, form.SessionDate],
+  () => [showModal.value, isEditing.value, form.StudentID, form.Subject, form.TeacherID, form.SessionDate, form.StartTime],
   ([visible, editing]) => {
     if (!visible || editing) return;
     const studentClassId = resolveStudentClassIdForCurrentForm();
-    if (studentClassId <= 0) return;
+    if (studentClassId <= 0) {
+      dropPreviousCheckCard();
+      resetPreviousSummaryState(); // a pending response is stale, and reselecting the course loads again
+      return;
+    }
     const sessionDate = String(form.SessionDate || '').slice(0, 10);
+    const startTime = normalizeTime(form.StartTime) || String(form.StartTime || '').slice(0, 5);
     const current = previousSummaryContext.value;
     if (
       Number(current.studentClassId || 0) === studentClassId &&
       String(current.sessionDate || '') === sessionDate &&
+      String(current.startTime || '') === (/^\d{1,2}:\d{2}/.test(startTime) ? startTime : '') &&
       Number(current.excludeId || 0) === 0
     ) {
       return;
@@ -3959,6 +4112,12 @@ const _fillForm = (record) => {
     NextWeekTestScope: record.NextWeekTestScope || '',
     Performance: record.Performance || 'good',
     Comment: record.Comment || '',
+    StuckPoints: record.StuckPoints || '',
+    Remedy: record.Remedy || '',
+    NextCheck: record.NextCheck || '',
+    CheckResult: record.CheckResult || '',
+    CheckOfRecordID: record.CheckOfRecordID || null,
+    CheckText: '',
     Status: record.Status,
     ReviewNote: record.ReviewNote || ''
   });
@@ -3997,6 +4156,12 @@ const _clearForm = () => {
     NextWeekTestScope: '',
     Performance: 'good',
     Comment: '',
+    StuckPoints: '',
+    Remedy: '',
+    NextCheck: '',
+    CheckResult: '',
+    CheckOfRecordID: null,
+    CheckText: '',
     Status: 'pending',
     ReviewNote: ''
   });
@@ -4196,10 +4361,20 @@ const submitForm = async () => {
     return;
   }
   if (submitInFlight.value || isRollingBack(_activeRecordRef.value)) return;
+  // PR 6094: a picked result needs its check confirmed; while that read is pending or failed, keep the form and draft.
+  if (form.CheckResult && !previousCheck.value?.next_check && (previousSummaryLoading.value || previousSummaryError.value)) {
+    submitError.value = '上一堂的驗收還沒載入，驗收結果無法確認。內容已保留，請稍候再送出或重新開啟評量表。';
+    return;
+  }
   submitInFlight.value = true;
   submitError.value = '';
   const submissionSnapshot = JSON.parse(JSON.stringify(form));
   if (!submissionSnapshot.ClassSessionID) submissionSnapshot.ClassSessionID = 0;
+  // PR 6094: the result grades the check the card showed; the server checks that record. No card: leave any saved result as is.
+  // Built apart from submissionSnapshot, which must stay equal to `form` for the unsaved-changes check below.
+  const payload = { ...submissionSnapshot };
+  if (previousCheck.value?.next_check) Object.assign(payload, { check_of_record_id: previousCheck.value.id, check_text: form.CheckText || previousCheck.value.next_check });
+  else delete payload.CheckResult;
   const submissionEpoch = contextEpoch.value;
   const submissionScope = { ..._draftKeyParams() };
   const ownerIsCurrent = () => String(props.userId) === String(submissionScope.teacherId)
@@ -4211,7 +4386,7 @@ const submitForm = async () => {
     const token = await getToken();
     if (!isCurrent()) return;
     if (!token) throw new Error('登入狀態無法確認');
-    const result = await saveLearningRecord({ fetchImpl: fetch, url, token, snapshot: submissionSnapshot });
+    const result = await saveLearningRecord({ fetchImpl: fetch, url, token, snapshot: payload });
     if (!isCurrent()) return;
     if (!result.ok) { submitError.value = result.message; return; }
     const savedRecord = result.record;
@@ -4617,51 +4792,82 @@ const batchApproveSelected = async () => {
   finally { batchOperating.value = false; }
 };
 
-const batchRequestChangesSelected = async () => {
-  const ids = [...selection.keys];
+const CHANGE_REQUEST_NOTE_LIMIT = 255;
+const changeRequest = ref(null);
+const changeRequestDraft = ref('');
+const changeRequestNote = computed(() => changeRequestDraft.value.trim());
+const changeRequestTooLong = computed(() => [...changeRequestNote.value].length > CHANGE_REQUEST_NOTE_LIMIT);
+const changeRequestSaving = ref(false);
+const changeRequestError = ref('');
+const changeRequestDescription = computed(() => {
+  const visibility = '評語只有老師看得到。';
+  return changeRequest.value?.batch
+    ? `此評語會套用到選取的 ${changeRequest.value.ids.length} 筆評量。${visibility}`
+    : `請填寫這份評量要修改的地方。${visibility}`;
+});
+let changeRequestTrigger = null;
+const reviewToast = useToast();
+
+function openRequestChanges(event, record = null) {
+  if (!isDirectorRole.value || batchOperating.value || changeRequest.value) return;
+  if (record && (!canRequestChanges(record) || isRollingBack(record))) return;
+
+  const ids = record ? [record.id] : [...selection.keys];
   if (ids.length === 0) return;
-  const note = prompt(`請寫要老師修改的地方（將套用到 ${ids.length} 筆；會存成主任評語，老師看得到，家長看不到）：`);
-  if (!note) return;
-  batchOperating.value = true;
+  changeRequestTrigger = event.currentTarget;
+  changeRequest.value = { ids, batch: !record };
+}
+
+function resetChangeRequest() {
+  changeRequest.value = null;
+  changeRequestDraft.value = '';
+  changeRequestError.value = '';
+  changeRequestSaving.value = false;
+}
+
+function restoreChangeRequestFocus(event) {
+  event.preventDefault();
+  const target = changeRequestTrigger?.isConnected
+    ? changeRequestTrigger
+    : document.getElementById(`lr-review-tab-${reviewTab.value}`);
+  target?.focus();
+  changeRequestTrigger = null;
+}
+
+async function submitChangeRequest() {
+  const target = changeRequest.value;
+  const note = changeRequestNote.value;
+  if (!target || !note || changeRequestTooLong.value || changeRequestSaving.value || !isDirectorRole.value) return;
+
+  const scopeEpoch = ownerEpoch.value;
+  const isCurrent = () => changeRequest.value === target && ownerEpoch.value === scopeEpoch;
+  const endpoint = target.batch ? 'batch-request-changes' : `${target.ids[0]}/request-changes`;
+  const body = target.batch ? { ids: target.ids, ReviewNote: note } : { ReviewNote: note };
+  changeRequestSaving.value = true;
+  changeRequestError.value = '';
   try {
     const token = await getToken();
-    const res = await fetch('/api/v1/learning-records/batch-request-changes', {
+    if (!isCurrent()) return;
+    if (!token) throw new Error('請重新登入');
+    const res = await fetch(`/api/v1/learning-records/${endpoint}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-      body: JSON.stringify({ ids, ReviewNote: note })
+      body: JSON.stringify(body),
     });
-    if (res.ok) {
-      const json = await res.json();
-      alert(json.message || '批次標記需修改完成');
-      exitSelectionMode();
-      await fetchRecords();
-      fetchStatusCounts();
-    } else {
-      const err = await res.json().catch(() => ({}));
-      alert('操作失敗: ' + (err.message || ''));
-    }
-  } catch (e) { alert('操作失敗: ' + e.message); }
-  finally { batchOperating.value = false; }
-};
-
-const requestChangesRecord = async (record) => {
-  if (isRollingBack(record)) return;
-  const note = prompt('請寫要老師修改的地方（會存成主任評語，老師看得到，家長看不到）：');
-  if (!note) return;
-  const token = await getToken();
-  const res = await fetch(`/api/v1/learning-records/${record.id}/request-changes`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-    body: JSON.stringify({ ReviewNote: note })
-  });
-  if (res.ok) {
+    const json = await res.json().catch(() => ({}));
+    if (!isCurrent()) return;
+    if (!res.ok) throw new Error(json.message || '送出評語失敗，請重試。');
+    if (target.batch) exitSelectionMode();
+    resetChangeRequest();
+    reviewToast.success(target.batch ? json.message || '已標記所選評量需修改' : '已送出主任評語');
     fetchRecords();
     fetchStatusCounts();
-  } else {
-    const err = await res.json().catch(() => ({}));
-    alert('操作失敗: ' + (err.message || ''));
+  } catch (error) {
+    if (isCurrent()) changeRequestError.value = error.message || '送出評語失敗，請重試。';
+  } finally {
+    if (isCurrent()) changeRequestSaving.value = false;
   }
-};
+}
 
 const insertPhrase = (field, phrase) => {
   const current = form[field] || '';
@@ -4967,7 +5173,7 @@ watch(
 );
 
 watch(
-  () => [form.Progress, form.NextHomework, form.NextWeekTestScope, form.Comment, form.HomeworkStatus, form.QuizScore, form.Performance],
+  () => [form.Progress, form.NextHomework, form.NextWeekTestScope, form.Comment, form.HomeworkStatus, form.QuizScore, form.Performance, form.StuckPoints, form.Remedy, form.NextCheck, form.CheckResult, form.CheckOfRecordID],
   () => { saveDraftThrottled(); },
   { deep: false }
 );
@@ -5040,6 +5246,15 @@ async function applyFeedbackFocus() {
     const el = document.querySelector('.lr-filters-bar');
     if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
   });
+}
+
+const learningModeTab = (active) => [
+  ...pageTabs.tab(active),
+  'tw:flex-none tw:rounded-none tw:data-[state=active]:bg-transparent tw:data-[state=active]:shadow-none tw:dark:data-[state=active]:bg-transparent tw:dark:data-[state=active]:border-current tw:motion-reduce:transition-none',
+];
+
+function focusOtherLearningMode(event) {
+  event.currentTarget.querySelector('[role="tab"][aria-selected="false"]')?.focus();
 }
 
 function setPageMode(mode) {
@@ -5304,6 +5519,7 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   teacherScheduleRequest += 1;
   scheduleOpenController?.abort();
+  resetChangeRequest();
   closeModal();
   window.removeEventListener('resize', updateViewportMode);
 });
@@ -5327,6 +5543,7 @@ watch(() => [props.userId, props.branchId, props.userRole], () => {
   showDraftPanel.value = false;
   closeDirectorNoteModal();
   closeChangeTeacherModal();
+  resetChangeRequest();
   refreshDraftList();
   fetchRecords();
   fetchTeachers();
@@ -5439,49 +5656,6 @@ watch([reviewTab, resolvedDefaultWindowStart], ([rt, win], [prt, pwin]) => {
   flex-wrap: wrap;
   gap: 4px 14px;
   margin-top: 8px;
-}
-
-/* ── Batch Action Bar ── */
-.lr-batch-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 10px;
-  margin-top: 10px;
-  padding: 10px 12px;
-  background: var(--ds-primary-wash);
-  border: 1px solid var(--ds-hairline);
-  border-radius: 8px;
-}
-.lr-batch-bar__meta {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-.lr-batch-bar__actions {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-/* Below the point where 3 text buttons + meta row fit on one line, stack into two
-   deliberate rows (meta on top, actions as an evenly-spaced full-width row) instead
-   of letting flex-wrap break the buttons unevenly (3-then-2). */
-@media (max-width: 640px) {
-  .lr-batch-bar {
-    flex-direction: column;
-    align-items: stretch;
-  }
-  .lr-batch-bar__meta {
-    justify-content: space-between;
-  }
-  .lr-batch-bar__actions {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-  }
-  .lr-batch-bar__actions button {
-    width: 100%;
-  }
 }
 
 /* ── Template Phrases ── */
@@ -7051,6 +7225,14 @@ textarea.lr-editor-entry {
   background: var(--ds-canvas-soft);
 }
 
+.lr-prev-check {
+  border-color: var(--primary);
+}
+
+.lr-prev-check .lr-prev-summary-head {
+  font-size: var(--ds-font-size-sm);
+}
+
 .lr-prev-summary-head {
   display: flex;
   align-items: center;
@@ -7574,9 +7756,6 @@ textarea.lr-editor-entry {
 .lr-draft-item-delete {
   color: var(--ds-danger);
 }
-.lr-draft-item-delete .material-symbols-outlined {
-  font-size: 18px;
-}
 
 @media (max-width: 600px) {
   .lr-draft-bar {
@@ -7713,7 +7892,6 @@ textarea.lr-editor-entry {
 .lr-page:not(.lr-page--teacher) {
   padding-bottom: 48px;
 }
-.lr-page:not(.lr-page--teacher) .lr-mode-tabs,
 .lr-page:not(.lr-page--teacher) .lr-review-tabs {
   border: 0;
   border-radius: 0;

@@ -13,7 +13,8 @@ export async function dismissOverlays(page) {
   for (let attempt = 0; attempt < 8; attempt += 1) {
     const brand = page.locator('.brand-idle-layer').first();
     if (await brand.isVisible().catch(() => false)) {
-      await brand.click({ position: { x: 8, y: 8 } }).catch(() => {});
+      // The intro can dismiss itself while Playwright checks actionability.
+      await brand.click({ position: { x: 8, y: 8 }, timeout: 1500 }).catch(() => {});
       await page.locator('.brand-idle-layer').waitFor({ state: 'hidden', timeout: 4000 }).catch(() => {});
     }
 

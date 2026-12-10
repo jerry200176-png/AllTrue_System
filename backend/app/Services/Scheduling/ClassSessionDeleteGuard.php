@@ -192,4 +192,34 @@ final class ClassSessionDeleteGuard
         return array_fill_keys($sessions->filter(fn ($s) => isset($standing[$k = $day($s, 'StudentClassID', 'SessionDate')]) && !isset($carried[$k]))
             ->pluck('id')->map(fn ($id) => (int) $id)->all(), true);
     }
+
+    /**
+     * Read (and optionally lock in ID order) one legacy cross-date reschedule pair in `schedules` plus child-chain check.
+     *
+     * @return array{anchor: ?object, dest: ?object, has_extra_children: bool}
+     */
+    public static function reschedulePair(int $anchorId, int $destId, bool $lock = false): array
+    {
+        if ($lock && DB::transactionLevel() < 1) {
+            throw new \LogicException('Locked reschedule-pair reads require a transaction.');
+        }
+        $ids = [$anchorId, $destId];
+        sort($ids);
+        $rows = DB::table('schedules')->whereIn('id', $ids)->orderBy('id')
+            ->when($lock, fn ($q) => $q->lockForUpdate())->get()->keyBy('id');
+        $hasExtra = DB::table('schedules')->whereIn('original_schedule_id', $ids)->whereNotIn('id', $ids)->exists();
+
+        return ['anchor' => $rows->get($anchorId), 'dest' => $rows->get($destId), 'has_extra_children' => $hasExtra];
+    }
+
+    /** Delete one legacy cross-date reschedule pair (child destination first, then parent anchor) on one course. */
+    public static function deleteReschedulePair(int $courseId, int $anchorId, int $destId): bool
+    {
+        $destDel = DB::table('schedules')->where('id', $destId)->where('student_course_id', $courseId)
+            ->where('original_schedule_id', $anchorId)->delete();
+        $anchorDel = DB::table('schedules')->where('id', $anchorId)->where('student_course_id', $courseId)
+            ->whereNull('original_schedule_id')->delete();
+
+        return $destDel === 1 && $anchorDel === 1;
+    }
 }

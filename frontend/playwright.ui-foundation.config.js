@@ -15,9 +15,9 @@ export default defineConfig({
   grepInvert: /@visual/,
   timeout: 60_000,
   expect: { timeout: 15_000 },
-  fullyParallel: false,
+  fullyParallel: true,
   retries: process.env.CI ? 1 : 0,
-  workers: 1,
+  workers: process.env.CI ? 4 : 1,
   reporter: process.env.CI ? [['list'], ['html', { open: 'never' }]] : 'list',
   use: {
     baseURL: `http://127.0.0.1:${productionBoundary ? 5178 : 5177}`,
@@ -25,14 +25,20 @@ export default defineConfig({
     screenshot: 'only-on-failure',
   },
   webServer: {
-    command: productionBoundary
+    command: 'npm run sync-release-notes && ' + (productionBoundary
       ? 'npx vite build --config vite.ui-foundation.config.js --mode production --outDir /tmp/truefit-fixture-prod-boundary --emptyOutDir && npx vite preview --config vite.ui-foundation.config.js --host 127.0.0.1 --port 5178 --strictPort --outDir /tmp/truefit-fixture-prod-boundary'
-      : 'npx vite --config vite.ui-foundation.config.js',
+      : 'npx vite --config vite.ui-foundation.config.js'),
     url: `http://127.0.0.1:${productionBoundary ? 5178 : 5177}/pilot-mount.html`,
     reuseExistingServer: !process.env.CI,
     timeout: 120_000,
   },
   projects: [
     { name: 'chromium', use: { ...devices['Desktop Chrome'] } },
+    {
+      name: 'webkit-iphone-portrait',
+      testMatch: /(?:attendance-clarity|bug-reports-clarity|learning-records-polish|tuition-collection-clarity|ui-foundation-role-matrix|ui-foundation-sidebar-navigation|ui-foundation-pages)\.spec\.js$/,
+      grep: /teacher quick attendance can recover|installed App home-screen attachment flow|parent portal: portrait navigation|installed App bottom navigation survives icon font failure|course settings on iPhone|course dates on iPhone|billing renewal on iPhone|student lesson actions on iPhone|billing correction on iPhone|assessment drafts scroll and only clear the confirmed draft/,
+      use: { browserName: 'webkit', isMobile: true, hasTouch: true, deviceScaleFactor: 3 },
+    },
   ],
 });

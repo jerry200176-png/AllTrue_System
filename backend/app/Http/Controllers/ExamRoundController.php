@@ -13,7 +13,8 @@ use Illuminate\Validation\ValidationException;
 /** School midterm exam rounds (段考). Separate from Assessment / LearningRecord. */
 class ExamRoundController extends Controller
 {
-    private const DEFAULT_SUBJECTS = ['國文', '英文', '數學', '社會', '自然'];
+    // Founder (in-app #634, #656): social studies and science are split by default; a round can still edit its own list.
+    private const DEFAULT_SUBJECTS = ['國文', '英文', '數學', '地理', '歷史', '公民', '物理', '化學', '理化', '生物', '地科'];
 
     public function index(Request $request)
     {

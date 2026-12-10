@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-09-student-lesson-entry
+    published_at: "2026-12-09"
+    audiences:
+      - director
+    importance: digest
+    title: 從學生管理開啟指定堂次
+    summary: 在學生管理點選上課日期，即可開啟該堂可用的操作。
+    items:
+      - category: added
+        text: 同一天有多堂時，會定位到選取的時段。也可以切回全部堂次。
+    source_refs:
+      - "changelog:2026-12-09:student-lesson-entry"

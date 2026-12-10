@@ -1187,6 +1187,7 @@ body {
   }
   .mob-tab {
     flex: 1;
+    min-width: 0;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -1215,9 +1216,6 @@ body {
     height: 4px;
     border-radius: 50%;
     background: var(--ds-primary);
-  }
-  .mob-tab-icon {
-    font-size: 22px;
   }
   .mob-tab-label {
     font-size: 10px;

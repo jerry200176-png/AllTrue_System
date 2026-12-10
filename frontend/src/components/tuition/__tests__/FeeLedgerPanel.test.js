@@ -26,12 +26,17 @@ const ledger = {
 const students = [{ id: 1, name: '王小明' }, { id: 2, name: '李小華' }, { id: 3, name: '王大同' }];
 const res = (body, ok = true, status = 200) => ({ ok, status, json: async () => body });
 let wrapper;
-const mountIt = (props = { branchId: 5, students }) => mount(FeeLedgerPanel, { props, global: { stubs: { teleport: true } } });
-// Exact label; an icon button's text starts with its material-symbols ligature name (e.g. "add").
-// AtSubmitButton keeps its pending face in the DOM (stable width); read only the visible face.
-const face = (b) => (b.find('.at-submit__face.is-on').exists() ? b.find('.at-submit__face.is-on') : b);
-const btn = (t) => wrapper.findAll('button').find((b) => face(b).text().trim().replace(/^[a-z_]+/, '').trim() === t);
+const mountIt = (props = { branchId: 5, students }) => mount(FeeLedgerPanel, { props, attachTo: document.body });
+// The dialog renders in a portal: look it up in the document. Buttons are found by their exact visible text.
+const btn = (t) => [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === t);
+const dlg = () => document.querySelector('[role="dialog"]');
+const dlgBtn = (t) => [...(dlg()?.querySelectorAll('button') || [])].find((b) => b.textContent.trim() === t);
+const field = async (el, v) => { el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); await flushPromises(); };
+const click = async (el) => { el.click(); await flushPromises(); };
+const pickBoxes = () => [...dlg().querySelectorAll('[data-testid="fee-student-list"] [data-slot="checkbox"]')];
+const pickAll = () => dlg().querySelector('[data-testid="fee-pick-all"]');
 const posts = () => mockFetch.mock.calls.filter(([, init]) => init?.method === 'POST').map(([u, init]) => [u, JSON.parse(init.body)]);
+const text = () => document.body.textContent;
 
 beforeEach(() => {
   mockFetch.mockReset();
@@ -39,7 +44,8 @@ beforeEach(() => {
   toast.error.mockReset();
   mockFetch.mockImplementation(async (url, init) => (init?.method === 'POST' ? res({ charges: [{}, {}] }, true, 201) : res(ledger)));
 });
-afterEach(() => wrapper?.unmount());
+afterEach(() => { wrapper?.unmount(); document.body.innerHTML = ''; });
+
 
 it('asks for a campus first and loads nothing without one', async () => {
   wrapper = mountIt({ branchId: null, students });
@@ -52,50 +58,62 @@ it('shows the month summary, charges and payouts kept apart from tuition', async
   wrapper = mountIt();
   await flushPromises();
   expect(mockFetch.mock.calls[0][0]).toMatch(/^\/api\/v1\/fee-ledger\?campus_id=5&month=\d{4}-\d{2}$/);
-  const t = wrapper.text();
-  expect(t).toContain('不是學費');
+  const t = text();
   expect(t).toContain('NT$ -250');
   expect(t).toContain('代收款（2）');
-  expect(t).toContain('已收（2026-10-28 現金）');
+  expect(t).toContain('2026-10-28 現金');
   expect(t).toContain('代付（1）');
+  // one status word per row, as a badge
+  expect(document.querySelectorAll('[data-slot="status-badge"]').length).toBe(3);
+  expect(document.querySelector('[data-testid="fee-ledger"] h2')).toBeNull();
 });
 
 it('charges the searched students in one request, with tri-state select-all', async () => {
   wrapper = mountIt();
   await flushPromises();
-  await btn('新增代收款').trigger('click');
-  await wrapper.find('input[type=search]').setValue('王');
-  const all = () => wrapper.find('fieldset label input[type=checkbox]');
-  await all().setValue(true);
-  expect(wrapper.text()).toContain('已選 2 位');
-  await wrapper.findAll('fieldset .flp__list input')[0].setValue(false);
-  expect(all().element.indeterminate).toBe(true);
-  await wrapper.findAll('fieldset .flp__list input')[0].setValue(true);
-  await wrapper.find('input[maxlength="60"]').setValue('國二講義');
-  await wrapper.find('input[type=number]').setValue('350');
-  expect(wrapper.text()).toContain('會建立 2 筆，共 NT$ 700');
-  await btn('確定').trigger('click');
-  await flushPromises();
+  await click(btn('新增代收款'));
+  await field(dlg().querySelector('input[type=search]'), '王');
+  expect(pickBoxes().length).toBe(2);
+  await click(pickAll());
+  expect(text()).toContain('已選 2 位');
+  await click(pickBoxes()[0]);
+  expect(pickAll().getAttribute('data-state')).toBe('indeterminate');
+  await click(pickBoxes()[0]);
+  expect(pickAll().getAttribute('data-state')).toBe('checked');
+  await field(dlg().querySelector('input[maxlength="60"]'), '國二講義');
+  await field(dlg().querySelector('input[type=number]'), '350');
+  expect(text()).toContain('會建立 2 筆，共 NT$ 700');
+  await click(dlgBtn('建立代收款'));
   expect(posts()[0][0]).toBe('/api/v1/fee-charges');
   expect(posts()[0][1]).toMatchObject({ campus_id: 5, category: 'books', title: '國二講義', amount: 350 });
   expect([...posts()[0][1].student_ids].sort()).toEqual([1, 3]);
   expect(toast.success).toHaveBeenCalledWith('已建立 2 筆代收款');
 });
 
-it('records a payment and shows the server refusal when it fails', async () => {
+it('records a payment and keeps the server refusal inside the dialog when it fails', async () => {
   wrapper = mountIt();
   await flushPromises();
-  await btn('收款').trigger('click');
-  await btn('確定').trigger('click');
-  await flushPromises();
+  await click(btn('收款'));
+  await click(dlgBtn('登記收款'));
   expect(posts()[0][0]).toBe('/api/v1/fee-charges/7/pay');
   expect(posts()[0][1]).toMatchObject({ method: 'cash' });
 
   mockFetch.mockImplementation(async (url, init) => (init?.method === 'POST' ? res({ message: '這筆代收款已經收過了。' }, false, 409) : res(ledger)));
-  await btn('收款').trigger('click');
-  await btn('確定').trigger('click');
+  await click(btn('收款'));
+  await click(dlgBtn('登記收款'));
+  expect(dlg().querySelector('[data-testid="fee-save-error"]').textContent).toContain('這筆代收款已經收過了。');
+  expect(toast.error).not.toHaveBeenCalled();
+});
+
+it('voids a charge only with a reason', async () => {
+  wrapper = mountIt();
   await flushPromises();
-  expect(toast.error).toHaveBeenCalledWith('這筆代收款已經收過了。');
+  await click([...document.querySelectorAll('button')].find((b) => b.getAttribute('aria-label') === '作廢：王小明'));
+  expect(dlgBtn('作廢').disabled).toBe(true);
+  await field(dlg().querySelector('#fee-reason'), '登記錯學生');
+  await click(dlgBtn('作廢'));
+  expect(posts()[0][0]).toBe('/api/v1/fee-charges/7/void');
+  expect(posts()[0][1]).toEqual({ reason: '登記錯學生' });
 });
 
 it('drops a slow reply for the previous campus and clears its rows on switch', async () => {
@@ -105,24 +123,33 @@ it('drops a slow reply for the previous campus and clears its rows on switch', a
   await flushPromises();
   await wrapper.setProps({ branchId: 6 });
   await flushPromises();
-  expect(wrapper.text()).not.toContain('王小明');
+  expect(text()).not.toContain('王小明');
   pending['6'](res({ ...ledger, charges: [{ ...ledger.charges[1], id: 9, student_name: '六號分校學生' }], payouts: [] }));
   await flushPromises();
   pending['5'](res(ledger)); // campus 5 answers last
   await flushPromises();
-  expect(wrapper.text()).toContain('六號分校學生');
-  expect(wrapper.text()).not.toContain('王小明');
+  expect(text()).toContain('六號分校學生');
+  expect(text()).not.toContain('王小明');
+});
+
+it('shows a retry inside the page when the ledger cannot be loaded', async () => {
+  mockFetch.mockImplementation(async () => res({ message: '暫時無法讀取' }, false, 500));
+  wrapper = mountIt();
+  await flushPromises();
+  expect(text()).toContain('暫時無法讀取');
+  mockFetch.mockImplementation(async () => res(ledger));
+  await click(btn('重新載入'));
+  expect(text()).toContain('代收款（2）');
 });
 
 it('blocks a charge for more than 200 students with a clear message', async () => {
   const many = Array.from({ length: 201 }, (_, i) => ({ id: i + 1, name: `學生${i + 1}` }));
   wrapper = mountIt({ branchId: 5, students: many });
   await flushPromises();
-  await btn('新增代收款').trigger('click');
-  wrapper.vm.picked.push(...many.map((s) => s.id));
-  wrapper.vm.form.title = '講義';
-  wrapper.vm.form.amount = 100;
-  await flushPromises();
-  expect(wrapper.text()).toContain('一次最多 200 位');
-  expect(wrapper.vm.canSave).toBe(false);
+  await click(btn('新增代收款'));
+  await click(pickAll());
+  await field(dlg().querySelector('input[maxlength="60"]'), '講義');
+  await field(dlg().querySelector('input[type=number]'), '100');
+  expect(text()).toContain('一次最多 200 位');
+  expect(dlgBtn('建立代收款').disabled).toBe(true);
 });

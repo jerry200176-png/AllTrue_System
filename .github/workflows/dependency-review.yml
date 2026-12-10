@@ -13,6 +13,11 @@ name: Dependency Review
 on:
   pull_request:
     branches: ["main"]
+    paths:
+      - "**/package-lock.json"
+      - "**/composer.lock"
+      - "**/requirements*.txt"
+      - ".github/workflows/dependency-review.yml"
 
 permissions:
   contents: read

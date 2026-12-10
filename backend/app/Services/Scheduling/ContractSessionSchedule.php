@@ -1541,7 +1541,11 @@ class ContractSessionSchedule
         foreach ($rowsByDate as $date => $rows) {
             $plan = self::planSameDayRemap($rows, $daySlotsByDow[(int) Carbon::parse($date)->dayOfWeekIso] ?? [], $lockedIds);
             $adopted += $plan['adopted'];
-            foreach ($plan['moves'] as $id => $slot) {
+            // #3512: a row outside the contract window stays put, like the remap path's end-date rule; the guard
+            // checks occupancy only inside that window, so moving such a row would skip the check.
+            $inWindow = ($contractStartDate === null || $contractStartDate === '' || $date >= $contractStartDate)
+                && ($contractEndDate === null || $contractEndDate === '' || $date <= $contractEndDate);
+            foreach ($inWindow ? $plan['moves'] : [] as $id => $slot) {
                 $sameDayMoves[$id] = ['date' => $date, 'start' => $slot['start'], 'end' => $slot['end']];
             }
         }

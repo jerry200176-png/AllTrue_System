@@ -15,10 +15,12 @@
 @import "tailwindcss/theme.css" layer(theme) prefix(tw);
 @import "tailwindcss/utilities.css" layer(utilities) prefix(tw) important source(none);
 @import "tw-animate-css";
+@source "./App.vue";
 @source "./components/defineAsyncPage.js";
 @source "./components/ui";
 @source "./components/BugReportAttachment.vue";
 @source "./components/BugReportLauncher.vue";
+@source "./components/AmbientMusicPlayer.vue";
 @source "./components/HubTabBar.vue";
 @source "./components/app-overlay";
 @source "./components/parent";
@@ -27,6 +29,7 @@
 @source "./components/course-management";
 @source "./pages/CourseManagement.vue";
 @source "./pages/StudentsList.vue";
+@source "./components/StudentCourseSessionRow.vue";
 @source "./pages/TeachersList.vue";
 @source "./pages/SmartCalendar.vue";
 @source "./pages/AttendancePage.vue";
@@ -38,6 +41,7 @@
 @source "./components/SchoolNameInput.vue";
 @source "./components/CourseEditForm.vue";
 @source "./components/CourseEditStatus.vue";
+@source "./components/CoursePaymentDateField.vue";
 @source "./components/students/StudentLearningTimeline.vue";
 @source "./components/students/StudentLearningPlanGantt.vue";
 @source "./components/students/StudentStudyWeek.vue";
@@ -59,6 +63,7 @@
 @source "./components/tuition/BillList.vue";
 @source "./components/tuition/BillingGuide.vue";
 @source "./components/tuition/ContractCard.vue";
+@source "./components/tuition/FeeLedgerPanel.vue";
 @source "./components/tuition/MonthlyRosterPanel.vue";
 @source "./components/tuition/RefundDialog.vue";
 @source "./pages/TeacherEligibilityPage.vue";
@@ -82,10 +87,13 @@
 @source "./components/calendar/SessionHistorySheet.vue";
 @source "./components/calendar/DayTabsBar.vue";
 @source "./components/calendar/TeacherColumnHeader.vue";
+@source "./components/calendar/CalendarPrintDialog.vue";
 @source "./components/calendar/CalendarCoursePreview.vue";
 @source "./components/calendar/modals/CalendarSessionEditModal.vue";
 @source "./components/calendar/modals/CalendarLeaveModal.vue";
 @source "./components/calendar/modals/CalendarSubstituteLegacyModal.vue";
+@source "./components/calendar/modals/CalendarExtraLessonModal.vue";
+@source "./components/calendar/modals/CalendarRescheduleModal.vue";
 @source "./components/calendar/TrialHoldDialog.vue";
 @source "./components/BillCorrectionDialog.vue";
 @source "./components/ReceiptMoveDialog.vue";

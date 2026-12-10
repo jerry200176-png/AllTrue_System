@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-09-billing-no-quick-view
+    published_at: "2026-12-09"
+    audiences:
+      - director
+    importance: digest
+    title: 帳單列點一下直接開學生帳務
+    summary: 少了中間那層小視窗；確認入帳、退回、登記收款都在學生帳務裡做。
+    items:
+      - category: improved
+        text: 帳務中心點帳單列，直接打開學生帳務。
+    source_refs:
+      - "changelog:2026-12-09:billing-no-quick-view"

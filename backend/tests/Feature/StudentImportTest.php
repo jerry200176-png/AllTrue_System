@@ -151,6 +151,21 @@ class StudentImportTest extends TestCase
     /**
      * @param  array<int>  $campusIds
      */
+    /** #5588: the Excel course import had no campus check or schedule guard; it is retired and writes nothing. */
+    public function test_course_excel_import_is_retired_and_writes_nothing(): void
+    {
+        $token = $this->createDirectorToken([1]);
+        $csv = "student_id,teacher_id,schedule_mode,session_count,start_date,slot1_weekday,slot1_time\n999,7,count,4,2026-12-08,1,15:00";
+
+        $this->withHeaders(['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'])
+            ->post('/api/v1/student-classes/import', ['branch_id' => 1, 'file' => UploadedFile::fake()->createWithContent('courses.csv', $csv)])
+            ->assertStatus(410)
+            ->assertJsonPath('code', 'student_class_import_retired');
+
+        $this->assertSame(0, \App\Models\StudentClass::query()->count());
+        $this->assertSame(0, \App\Models\ClassSession::query()->count());
+    }
+
     private function createDirectorToken(array $campusIds): string
     {
         $user = User::create([

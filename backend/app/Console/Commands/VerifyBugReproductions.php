@@ -8,6 +8,7 @@ use App\Services\Billing\InvoiceAmountParityCensus;
 use App\Services\Billing\PackageMonthBillLineCensus;
 use App\Services\Billing\PaidFlagInvoiceMismatch;
 use App\Services\Scheduling\ScheduleTeacherParityCensus;
+use App\Services\ScheduleGuardService;
 use App\Support\AppClockSql;
 use App\Support\AttendanceStatus;
 use App\Support\ContractPeriod;
@@ -377,6 +378,14 @@ class VerifyBugReproductions extends Command
                             AND COALESCE(i.Status, '') <> 'void' AND COALESCE(sc.Charge, 0) > 0
                             AND i.TotalAmount > sc.Charge AND " . Invoice::netPaidSql('i') . " = sc.Charge
                             AND NOT EXISTS (SELECT 1 FROM InvoiceItem it WHERE it.InvoiceID = i.id)",
+            ],
+            [
+                // in-app #650/#651: a deleted course left its schedule rows, which kept the teacher's slot taken.
+                // The delete now removes them; this counts rows any other path still leaves behind. Observe-only.
+                'key' => 'schedule_row_without_course',
+                'label' => 'Schedule rows whose course no longer exists',
+                'issue' => '#6048', 'enforced' => false,
+                'sql' => ScheduleGuardService::ORPHAN_SCHEDULE_ROWS_SQL,
             ],
         ];
     }

@@ -153,7 +153,14 @@ class AlertController extends Controller
             ->where(function ($q) use ($pendingReportPkgIds) {
                 $q->where('paid', false)
                   ->orWhereNull('paid')
-                  ->orWhere('remaining_sessions', '<=', 2);
+                  ->orWhere('remaining_sessions', '<=', 2)
+                  // #6001 (Founder Q2): a package marked paid still shows while a member bill may owe, as single courses do.
+                  ->orWhereExists(fn ($inv) => $inv->select(DB::raw(1))->from('Invoice')
+                      ->join('StudentClass as owe_sc', 'owe_sc.ID', '=', 'Invoice.StudentClassID')
+                      ->whereColumn('owe_sc.PackageID', 'course_packages.id')
+                      ->whereColumn('owe_sc.StudentID', 'course_packages.student_id') // only the owner's courses, as the row's money
+                      ->whereRaw("LOWER(TRIM(COALESCE(owe_sc.ClassType, ''))) <> ?", ['tutoring']) // tutoring is never a tuition reminder
+                      ->whereRaw(Invoice::mayOweSql()));
                 if (!empty($pendingReportPkgIds)) {
                     $q->orWhereIn('id', $pendingReportPkgIds);
                 }
@@ -166,10 +173,15 @@ class AlertController extends Controller
         $countPkgAnchorById = collect();
         $countPkgMembersByPkgId = collect();
         if ($countPkgs->isNotEmpty()) {
+            // #4011: the row now reads every member's bills and receipts, so a member is only a course of the package's own
+            // student. A stale PackageID on another student's course (legacy_flag_package_mismatch) never joins the row.
+            $pkgOwner = $countPkgs->pluck('student_id', 'id')->map(fn ($id) => (int) $id);
             $members = StudentClass::whereIn('PackageID', $countPkgs->pluck('id'))
                 ->orderBy('Stop')
                 ->orderBy('ID')
-                ->get(['ID', 'PackageID', 'Stop']);
+                ->get(['ID', 'PackageID', 'Stop', 'StudentID'])
+                ->filter(fn ($m) => (int) $m->StudentID === ($pkgOwner[(int) $m->PackageID] ?? -1))
+                ->values();
             $countPkgMemberIds = $members->pluck('ID');
             $countPkgMembersByPkgId = $members->groupBy('PackageID');
             $countPkgAnchorById = $countPkgMembersByPkgId
@@ -192,7 +204,8 @@ class AlertController extends Controller
         $courseStatuses = $this->payableResolver->courseStatusesByStudentClassIds($allClassIds, $allResults);
         // #3203: courses the resolver calls `free` (tutoring or zero-fee, e.g. a 0-total trial) owe nothing,
         // so they never appear as unpaid — the same rule the SQL above already applies to tutoring.
-        $freeIds = collect($courseStatuses)->filter(fn ($s) => ($s['status'] ?? null) === 'free')->keys()->map(fn ($k) => (int) $k)->all();
+        // Founder 2026-12-06: a course whose bills are all 預估 owes nothing yet and is not "unbilled" either, so no row, no reminder.
+        $freeIds = collect($courseStatuses)->filter(fn ($s) => in_array($s['status'] ?? null, ['free', 'estimate'], true))->keys()->map(fn ($k) => (int) $k)->all();
         if ($freeIds !== []) {
             $notFree = fn ($c) => !in_array((int) $c->ID, $freeIds, true);
             $countResults = $countResults->filter($notFree)->values();
@@ -361,13 +374,43 @@ class AlertController extends Controller
             }
             $anchorId = (int) $anchor->ID;
             $charge = $this->packageCountModeCharge($pkg);
-            $invoiceAgg = $invoiceAggMap[$anchorId] ?? null;
-            $payable = $payableMap[$anchorId] ?? $this->payableResolver->unbilled();
-            $paidAmount = $invoiceAgg ? (int) $invoiceAgg['paid_amount'] : 0;
-            $isPaid = $this->isFullyPaid((bool) $pkg->paid, $paidAmount, $charge);
-
             $pkgMembers = $countPkgMembersByPkgId->get($anchor->PackageID, collect());
             $pkgMemberIds = $pkgMembers->pluck('ID')->map(fn ($id) => (int) $id)->all();
+            // #4011 (Founder 2026-12-06): a shared package's money and receipt come from every member's current bill, anchor first.
+            $ledgerIds = array_values(array_unique(array_merge([$anchorId], $pkgMemberIds)));
+            // Same rule as a single row (ARCH2): an invoice-backed member counts its Verdict's applied Payment rows, not the
+            // stored PaidAmount, so a stale cache cannot make received + outstanding exceed the bills.
+            $paidAmount = (int) collect($ledgerIds)->sum(fn ($id) => ($courseStatuses[$id]['source'] ?? null) === 'invoice'
+                ? (int) ($courseStatuses[$id]['applied'] ?? 0)
+                : (int) ($invoiceAggMap[$id]['paid_amount'] ?? 0));
+            $payable = $payableMap[$anchorId] ?? $this->payableResolver->unbilled();
+            $payableClassId = $anchorId;
+            if ((int) ($payable['payable_outstanding'] ?? 0) <= 0) {
+                // the bill still owing money, so 收據 / 登記收款 stays reachable from the row
+                foreach ($ledgerIds as $id) {
+                    if ((int) ($payableMap[$id]['payable_outstanding'] ?? 0) > 0) {
+                        $payable = $payableMap[$id];
+                        $payableClassId = $id;
+                        break;
+                    }
+                }
+            }
+            // review_required (e.g. only an unmarked NT$0 bill) decides nothing, as on single rows (R8 待核對).
+            $invoiceOutstanding = collect($ledgerIds)
+                ->map(fn ($id) => ($courseStatuses[$id]['status'] ?? null) === 'review_required' ? null : $this->courseOutstanding($courseStatuses[$id] ?? null))
+                ->filter(fn ($o) => $o !== null);
+            // #4011 review: once members have bills, the bills decide settled or not (a bill total above the package
+            // estimate must not read as paid while a member bill still owes); the estimate stays for unbilled packages.
+            $billedOwed = $invoiceOutstanding->isNotEmpty() ? (int) $invoiceOutstanding->sum() : null;
+            // #4011 review (Codex P2): the members' open bills keep their own due dates, so a balance not yet due stays
+            // 之後到期 on the student list (owedItems reads open_periods first). Same filter as a single row.
+            $openPeriods = collect($ledgerIds)
+                ->filter(fn ($id) => ($courseStatuses[$id]['source'] ?? null) === 'invoice' && ($courseStatuses[$id]['status'] ?? null) !== 'review_required')
+                ->flatMap(fn ($id) => $courseStatuses[$id]['periods'] ?? [])
+                ->filter(fn ($p) => ($p['invoice_ids'] ?? []) !== [] && (int) ($p['outstanding'] ?? 0) > 0)
+                ->map(fn ($p) => ['billing_period' => $p['billing_period'], 'outstanding' => (int) $p['outstanding'], 'due_date' => $p['due_date'] ?? null])
+                ->values()->all();
+            $isPaid = $billedOwed !== null ? $billedOwed <= 0 : $this->isFullyPaid((bool) $pkg->paid, $paidAmount, $charge);
             $pendingReportId = null;
             foreach ($pkgMemberIds as $mid) {
                 if (isset($pendingReportMap[$mid])) {
@@ -377,6 +420,13 @@ class AlertController extends Controller
             }
 
             $remaining = max(0, (int) ($pkg->remaining_sessions ?? 0));
+            // #6001 review: the may-owe SQL only nominates a paid package; once the member ledgers are resolved, a package
+            // that owes nothing and has no other reason to be listed (unpaid, <= 2 lessons, pending report) is dropped.
+            // A member waiting for review (R8 待核對) keeps the row: its members have no single rows of their own.
+            if ((bool) $pkg->paid && $remaining > 2 && $pendingReportId === null && !($billedOwed > 0)
+                && collect($ledgerIds)->every(fn ($id) => ($courseStatuses[$id]['status'] ?? null) !== 'review_required')) {
+                return null;
+            }
 
             return [
                 'id'                 => $anchorId,
@@ -394,6 +444,7 @@ class AlertController extends Controller
                 'days_until_settlement' => null,
                 'settlement_day'     => null,
                 'due_date'           => null,
+                'open_periods'       => $openPeriods,
                 'paid_at'            => $pkg->paid_at ? substr((string) $pkg->paid_at, 0, 10) : null,
                 'last_paid_at'       => ($pkg->paid_at ? substr((string) $pkg->paid_at, 0, 10) : null) ?? ($paidAtMap[$anchorId] ?? null),
                 'charge'             => $charge,
@@ -404,13 +455,19 @@ class AlertController extends Controller
                 'payable_status'     => $payable['payable_status'],
                 'payable_source'     => $payable['payable_source'],
                 'payable_invoice_id' => $payable['payable_invoice_id'],
+                // #4011: the course that bill belongs to; 登記收款 posts it (the row id stays the anchor)
+                'payable_class_id'   => $payableClassId,
                 'billing_period'    => $payable['payable_billing_period'],
                 'billing_period_start' => $payable['payable_period_start'] ?? null,
                 'billing_period_end' => $payable['payable_period_end'] ?? null,
                 'paid_amount'        => $paidAmount,
                 // F7 S3b: one outstanding answer = the resolver's course-level value; no invoice => estimate.
-                'outstanding'        => $this->courseOutstanding($courseStatuses[$anchorId] ?? null) ?? ($isPaid ? 0 : max(0, $charge - $paidAmount)),
-                'payment_status'     => $this->computePackageCountPaymentStatus($pkg, $paidAmount, $charge, $pendingReportId !== null),
+                'outstanding'        => $billedOwed ?? ($isPaid ? 0 : max(0, $charge - $paidAmount)),
+                'payment_status'     => $billedOwed === null
+                    ? $this->computePackageCountPaymentStatus($pkg, $paidAmount, $charge, $pendingReportId !== null)
+                    : ($pendingReportId !== null ? 'pending_report'
+                        : ($billedOwed > 0 ? ($paidAmount > 0 ? 'partial' : 'unpaid')
+                            : ((int) ($pkg->remaining_sessions ?? 0) <= 2 ? 'renew_needed' : 'paid'))),
                 'latest_payment_report_id' => $pendingReportId,
                 'has_newer_course'         => false,
                 'newer_course_id'          => null,
@@ -443,11 +500,17 @@ class AlertController extends Controller
                         $c,
                         $today,
                         $openMonthlyInvoiceMap[(int) $c->ID] ?? null,
-                        $subjectNameMap
+                        $subjectNameMap,
+                        $courseStatuses[(int) $c->ID] ?? null
                     ))->filter()
             )
             ->merge(
-                $pendingSettlementResults->map(fn ($c) => $this->mapPendingSettlementAlert($c, $subjectNameMap))
+                // #4011 review: a stopped package member's invoice balance is already in its package row; never a second row for
+                // the same debt. Only what the row counts: a review_required amount or an unbilled estimate keeps its own row.
+                $pendingSettlementResults->reject(fn ($c) => $countPkgMemberIds->contains($c->ID)
+                    && ($courseStatuses[(int) $c->ID]['status'] ?? null) !== 'review_required'
+                    && $this->courseOutstanding($courseStatuses[(int) $c->ID] ?? null) !== null)
+                    ->map(fn ($c) => $this->mapPendingSettlementAlert($c, $subjectNameMap))
             )
             ->map(function ($row) use ($paidAtMap, $paymentHistoryMap, $allResults, $invoiceAggMap, $pendingReportMap, $newerCourseMap, $today, $openMonthlyInvoiceMap, $payableMap, $stoppedStatuses, $courseStatuses, $waiveBlocks) {
                 $classId = (int) $row['id'];
@@ -591,15 +654,18 @@ class AlertController extends Controller
         $rows = $rows->merge($countPkgAlerts)->merge($monthlyPkgAlerts)->values();
 
         // #3942: the 收據 entry opens a confirmed report. A confirmed partial payment keeps the bill `partial` but already has
-        // a receipt, so the row carries the confirmed report of ITS CURRENT BILL, never an older term's receipt. A package row
-        // reads its anchor's bill, the same bill its amounts come from (member-wide package money + receipts: follow-up).
+        // a receipt, so the row carries the confirmed report of ITS CURRENT BILL, never an older term's receipt.
         // A report filed without InvoiceID but linked to a Payment on the bill (receipt_without_invoice) counts for that bill.
         $billOf = DB::raw('COALESCE(pr.InvoiceID, p.InvoiceID)');
+        // #4011: a package row looks for the newest confirmed report across every member's current bill.
+        $billsOfRow = fn (array $row) => isset($row['package_id'])
+            ? collect($row['member_class_ids'] ?? [])->map(fn ($id) => $payableMap[(int) $id]['payable_invoice_id'] ?? null)->push($row['payable_invoice_id'] ?? null)->filter()->unique()->values()->all()
+            : array_filter([$row['payable_invoice_id'] ?? null]);
         $receiptByInvoice = DB::table('payment_reports as pr')->leftJoin('Payment as p', 'p.id', '=', 'pr.payment_id')->where('pr.status', 'confirmed')
-            ->whereIn($billOf, $rows->pluck('payable_invoice_id')->filter()->all())
+            ->whereIn($billOf, $rows->flatMap($billsOfRow)->unique()->values()->all())
             ->groupBy($billOf)->selectRaw('COALESCE(pr.InvoiceID, p.InvoiceID) AS bill_id, MAX(pr.id) AS report_id')->pluck('report_id', 'bill_id');
-        $rows = $rows->map(function ($row) use ($receiptByInvoice) {
-            $reportId = $receiptByInvoice[$row['payable_invoice_id'] ?? 0] ?? null;
+        $rows = $rows->map(function ($row) use ($receiptByInvoice, $billsOfRow) {
+            $reportId = collect($billsOfRow($row))->map(fn ($id) => $receiptByInvoice[$id] ?? null)->filter()->max();
 
             return $row + ['has_confirmed_receipt' => $reportId !== null, 'receipt_report_id' => $reportId !== null ? (int) $reportId : null];
         })->values();
@@ -768,7 +834,7 @@ class AlertController extends Controller
             && ($verdict['outstanding'] ?? null) === 0;
     }
 
-    private function mapMonthlyAlert(StudentClass $c, Carbon $today, ?array $openInvoice = null, array $subjectNameMap = []): ?array
+    private function mapMonthlyAlert(StudentClass $c, Carbon $today, ?array $openInvoice = null, array $subjectNameMap = [], ?array $verdict = null): ?array
     {
         $settlementDay = (int) ($c->settlement_day ?? 0);
         if ($settlementDay < 1 || $settlementDay > 31) {
@@ -785,7 +851,9 @@ class AlertController extends Controller
             return $this->monthlyAlertRow($c, $invoiceDue, $daysUntilDue, $openInvoice, $subjectNameMap);
         }
 
-        $isPaid = (int) ($c->Paid ?? 0) === 1 || $c->isEffectivelyPaid();
+        // #3873 item 2 (Founder Q2): Paid=1 never hides a bill the invoices + Payment rows say still owes.
+        $billOwes = ($verdict['source'] ?? null) === 'invoice' && (int) ($verdict['outstanding'] ?? 0) > 0;
+        $isPaid = !$billOwes && ((int) ($c->Paid ?? 0) === 1 || $c->isEffectivelyPaid());
         $thisDue = $this->settlementDateInMonth((int) $today->year, (int) $today->month, $settlementDay);
 
         if (!$isPaid) {
@@ -950,6 +1018,10 @@ class AlertController extends Controller
         if ($settlement === 'free') {
             return response()->json(['message' => '這門課是免費課程，不需要繳費單'], 422);
         }
+        // Founder 2026-12-06: no payment slip for an estimate bill; the formal one is issued after the month's lessons are counted.
+        if ($settlement === 'estimate') {
+            return response()->json(['message' => '這是預估學費，月底依實際上課結算後才會開繳費單', 'code' => 'estimate_bill_not_collectible'], 422);
+        }
         // Founder 2026-10-14: a count-mode contract whose Charge is empty ("not filled in") is never priced from Rate on a slip
         // a parent can download; the queue row keeps its estimate until a director fills in the Charge.
         if ($settlement === 'review_required' && ($sc->ScheduleMode ?? 'count') === 'count' && !$sc->isPartOfPackage()
@@ -1017,7 +1089,8 @@ class AlertController extends Controller
             ? $this->monthlyBilling->summarizePeriod($sc, $billingPeriod)
             : [
                 // Same amount as the queue row and the Verdict (Founder Q3): the stored Charge.
-                'charge' => $this->countModeCharge($sc),
+                // #6071: an ended contract is asked for what the Verdict says it owes (lessons taught).
+                'charge' => (int) $sc->Stop === 1 && $settlement === 'unbilled' ? (int) $verdict['payable_total'] : $this->countModeCharge($sc),
                 'period_sessions' => null,
                 'period_start' => null,
                 'period_end' => null,

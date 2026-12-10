@@ -390,8 +390,15 @@ class NotificationSyncService
         }
         // Every resolved->open transition (any source) must show unread again.
         $changed = $existing->ResolvedAt !== null;
-        // Content-change reset only for the per-course stream: invoice-overdue rows embed a day counter that changes daily.
+        // Invoice-overdue rows embed a day counter that changes daily: only a payment/status change or a severity-tier
+        // change makes them unread again (#3963).
         if (($payload['SourceType'] ?? null) !== 'StudentClass') {
+            $old = (array) ($existing->Payload ?? []);
+            $new = (array) ($payload['Payload'] ?? []);
+            $changed = $changed || (array_key_exists('Severity', $payload) && (string) $existing->Severity !== (string) $payload['Severity']);
+            foreach (['status', 'paid_amount', 'total_amount'] as $k) {
+                $changed = $changed || (array_key_exists($k, $old) && array_key_exists($k, $new) && (string) $old[$k] !== (string) $new[$k]);
+            }
             if ($changed) {
                 NotificationRead::query()->where('NotificationID', $existing->id)->delete();
             }
@@ -497,14 +504,19 @@ class NotificationSyncService
                 Log::warning('notification_tuition_resolver_failed', ['error' => $e::class]); // fall back to the legacy decision
             }
         }
+        // Founder 2026-12-06: estimate-only courses are never chased, with the paid-status switch on or off.
+        $estimateOnly = $classes->isEmpty() ? [] : app(\App\Services\BillingPayableResolver::class)->settledCourseIds($classes, 'notification_tuition_estimate');
+        if ($onResolver) {
+            $estimateOnly = []; // the resolver branch below already skips them
+        }
         foreach ($classes->keyBy(fn (StudentClass $c) => (int) $c->getAttribute('ID')) as $classId => $class) {
             $student = $class->student;
-            if (!$student) {
+            if (!$student || isset($estimateOnly[$classId])) {
                 continue;
             }
             $resolved = $statuses[$classId] ?? null;
             // paid / free: nothing owed. review_required / unknown: keep the legacy decision (it is in the query).
-            if ($resolved && in_array($resolved['status'], ['paid', 'free'], true)) {
+            if ($resolved && in_array($resolved['status'], ['paid', 'free', 'estimate'], true)) {
                 continue;
             }
 

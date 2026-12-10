@@ -1,7 +1,7 @@
 // @ts-check
 import { test, expect } from '@playwright/test';
 import { latestReleaseVersionForRole } from '../src/lib/releaseNotes.js';
-import { coursePaymentBadge, REPORT_STATUS_LABELS, shortPaymentLabel } from '../src/lib/courseMoneyState.js';
+import { coursePaymentBadge, REPORT_STATUS_LABELS, sharedMonthlyBillForRow, shortPaymentLabel } from '../src/lib/courseMoneyState.js';
 import { getNavigationGroups, sidebarMoreTrigger } from '../src/lib/navigationRegistry.js';
 import { formatCourseRef, formatCoursePeriod } from '../src/lib/studentBillingRows.js';
 import { dismissOverlays } from './fixtures/dismissOverlays.js';
@@ -855,6 +855,23 @@ test.describe('production acceptance — calendar/course parity', () => {
   test('director desktop: in-app 404 課程查找帳務資料每份合約顯示期間與付款狀態', async ({ page }) => {
     test.setTimeout(90_000);
     countBlockedKnownPostReads();
+    // Observe reads already made by the page. This acceptance must not issue extra billing requests.
+    const billingResponses = new Map();
+    page.on('response', (response) => {
+      const url = new URL(response.url());
+      if (url.origin !== APP_ORIGIN || response.request().method() !== 'GET') return;
+      const invoiceId = /^\/api\/v1\/student-classes\/(\d+)\/invoices$/.exec(url.pathname)?.[1];
+      const courseId = url.searchParams.get('student_class_id');
+      const key = invoiceId ? `invoices:${invoiceId}`
+        : url.pathname === '/api/v1/payment-reports' ? `reports:${courseId}`
+        : url.pathname === '/api/v1/accounting/ledger' ? `ledger:${courseId}` : null;
+      if (key) billingResponses.set(key, response.json().catch(() => ({})).then(body => ({ body, ok: response.ok() })));
+    });
+    async function readBilling(kind, id) {
+      const read = billingResponses.get(`${kind}:${id}`);
+      expect(read, `course ${id} ${kind} request was observed`).toBeDefined();
+      return await read;
+    }
     await openDirectorApp(page, DESKTOP);
     const courses = recordCourseLists(page);
     await navigate(page, COURSE_NAV_LABEL);
@@ -863,6 +880,8 @@ test.describe('production acceptance — calendar/course parity', () => {
     const groups = page.locator('.student-group-card');
     const groupCount = Math.min(await groups.count(), 3);
     let checkedRows = 0;
+    let sharedRows = 0;
+    let estimateRows = 0;
     for (let index = 0; index < groupCount; index += 1) {
       const group = groups.nth(index);
       await group.getByTestId('student-tab-billing').click();
@@ -875,9 +894,8 @@ test.describe('production acceptance — calendar/course parity', () => {
       // Every course row, found without the #4101 cell so a revert fails instead of reading as no rows.
       // The empty-state row is one colspan cell.
       const rows = billing.locator('table.student-billing-table > tbody > tr').filter({ hasNot: page.locator('td[colspan]') });
-      const rowCount = await rows.count();
-      for (let rowIndex = 0; rowIndex < rowCount; rowIndex += 1) {
-        const row = rows.nth(rowIndex);
+      const displayed = [];
+      for (const row of await rows.all()) {
         const period = row.getByTestId('billing-contract-period');
         await expect(period, 'each course row shows its contract and period').toHaveCount(1);
         const ref = (await period.locator('div').first().innerText()).trim();
@@ -888,17 +906,47 @@ test.describe('production acceptance — calendar/course parity', () => {
         expect(course, `course ${id} is in the list 課程查找 loaded`).toBeTruthy();
         await expect(period.getByTestId('billing-contract-period-range'), `course ${id} period`)
           .toHaveText(formatCoursePeriod(course?.first_class_date || course?.StartDate, course?.end_date || course?.EndDate));
-        // The chip shows the short form of a long billing sentence (#5230); the full sentence is its accessible name.
-        const paymentLabel = coursePaymentBadge(course ?? {}, { monthlyPeriod: true }).label;
-        const paymentChip = row.locator('.payment-status-badge[role="status"]');
-        await expect(paymentChip, `course ${id} payment state`).toHaveText(shortPaymentLabel(paymentLabel));
-        await expect(paymentChip, `course ${id} payment state, full sentence`).toHaveAttribute('aria-label', paymentLabel);
+        const [invoiceRead, reportRead] = await Promise.all([readBilling('invoices', id), readBilling('reports', id)]);
+        const invoices = Array.isArray(invoiceRead.body?.invoices) ? invoiceRead.body.invoices : [];
+        const reports = Array.isArray(reportRead.body?.data) ? reportRead.body.data : [];
+        displayed.push({ row, id, course, invoices, reports,
+          invoicesKnown: invoiceRead.ok && Array.isArray(invoiceRead.body?.invoices),
+          reportsKnown: reportRead.ok && Array.isArray(reportRead.body?.data) });
+      }
+      if (!displayed.length) continue;
+      const ledger = await readBilling('ledger', displayed[0].id);
+      const ledgerInvoices = ledger.ok && Array.isArray(ledger.body?.invoices) ? ledger.body.invoices : [];
+      for (const entry of displayed) {
+        const { row, id, course } = entry;
+        const shared = sharedMonthlyBillForRow(entry, displayed, ledgerInvoices);
+        const visibleInvoices = entry.invoices.filter((invoice) => invoice?.status !== 'void');
+        const invoice = visibleInvoices.find((item) => ['unpaid', 'partial'].includes(item?.status)) || visibleInvoices[0];
+        const paymentChip = row.locator('td:nth-child(3) [data-slot="status-badge"]');
+        if (shared?.isEstimate || invoice?.status === 'estimate' || (!invoice && course?.monthly_payment?.payment_status === 'estimate')) {
+          await expect(paymentChip, `course ${id} estimate`).toHaveText('預估學費');
+          if (shared) await expect(row.getByTestId('billing-amount')).toHaveText('已併入共用預估學費');
+          estimateRows += 1;
+        } else if (shared) {
+          await expect(paymentChip, `course ${id} shared bill`).toHaveText('依共用帳單');
+          await expect(row.getByTestId('billing-amount')).toHaveText('已併入共用帳單');
+          sharedRows += 1;
+        } else {
+          // Long billing sentences retain their full accessible name (#5230).
+          const paymentLabel = coursePaymentBadge(course, { monthlyPeriod: true }).label;
+          await expect(paymentChip, `course ${id} payment state`).toHaveText(shortPaymentLabel(paymentLabel));
+          await expect(paymentChip).toHaveAttribute('role', 'status');
+          await expect(paymentChip).toHaveAttribute('aria-label', paymentLabel);
+        }
         await expect(row.getByRole('button', { name: BILLING_ACTION, exact: true }), `course ${id} offers 在這裡看帳務 once`).toHaveCount(1);
         checkedRows += 1;
       }
     }
     noteCoverage('billing_rows', checkedRows);
     if (checkedRows === 0) notePreconditionAbsent('billing_rows');
+    if (sharedRows > 0) noteCoverage('billing_shared_rows', sharedRows);
+    else notePreconditionAbsent('billing_shared_rows');
+    if (estimateRows > 0) noteCoverage('billing_estimate_rows', estimateRows);
+    else notePreconditionAbsent('billing_estimate_rows');
   });
 
   test('director desktop: in-app 400 家長 LINE 綁定清單與統計卡和 API 一致', async ({ page }) => {

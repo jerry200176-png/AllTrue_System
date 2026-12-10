@@ -47,11 +47,9 @@ describe('authoritative mutation ownership (slice 3: course-mgmt + calendar + bi
   it('keeps calendar attendance as deep-link only', () => {
     const calendar = read('pages/SmartCalendar.vue');
     const modal = read('components/calendar/modals/CalendarSessionEditModal.vue');
-    const guide = read('lib/pageGuideConfig.js');
     expect(modal).toContain('goto-attendance');
     expect(calendar).toContain('goToAttendanceFromSession');
     expect(calendar).not.toContain('/api/v1/attendance');
-    expect(guide).toContain('出缺勤請至「出缺勤管理」登記');
   });
 
   it('does not let a calendar session delete its entire course', () => {

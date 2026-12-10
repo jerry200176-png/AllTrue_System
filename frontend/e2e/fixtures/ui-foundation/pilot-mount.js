@@ -68,6 +68,7 @@ const pageModules = {
 };
 const loadPage = pageModules[page] || pageModules.inbox;
 const PageComponent = (await loadPage()).default;
+const CalendarToastStack = page === 'calendar' ? (await import('../../../src/components/app-overlay/ToastStack.vue')).default : null;
 const Ui = page === 'course-manager' && mode === 'confirm' ? await import('../../../src/components/ui/dialog/index.js') : null;
 const EditForm = page === 'course-manager' ? (await import('../../../src/components/CourseEditForm.vue')).default : null;
 
@@ -100,7 +101,7 @@ createApp({
         formatSessionChipDate: (u) => `${u.date.slice(5).replace('-', '/')}（${'日一二三四五六'[new Date(`${u.date}T12:00:00`).getDay()]}）19:00`,
         getSessionStateClass: () => '', getSessionStateLabel: label, getSessionNumber: () => null, sessionRowKey: (u) => `${u.date}-${u.id}`,
         isUserNote: () => false, formatMakeupDate: () => '', purchaseLabel: '續課', onClose: () => {},
-      }, { settings: () => h(EditForm, { modelValue: { class_type: 'one_on_one', subject: 'Math', teacher_id: 3000, rate_per_30min: 1500, rate_unit: 'session', sessions_purchased: 8, remaining_sessions: 5, payment_type: 'session' }, subjects: [{ value: 'Math', label: '數學' }], teachers: [{ id: 3000, name: '測試老師' }], showRemaining: true }) });
+      }, { settings: () => h(EditForm, { modelValue: { class_type: 'one_on_one', subject: 'Math', teacher_id: 3000, rate_per_30min: 1500, rate_unit: 'session', sessions_purchased: 8, remaining_sessions: 5, payment_type: 'session' }, subjects: [{ value: 'Math', label: '數學' }], teachers: [{ id: 3000, username: '測試老師' }], showRemaining: true }) });
       if (mode !== 'confirm') return drawer;
       // A confirm (ui Dialog) opened over the open drawer: it must stack above it (in-app #518 review).
       return () => [drawer(), h(Ui.Dialog, { open: true }, () => h(Ui.DialogContent, { showCloseButton: false }, () => [
@@ -148,7 +149,7 @@ createApp({
       });
     }
     if (page === 'calendar') {
-      return () => h(PageComponent, { branchId: 1, userRole: role, userId: 9001 });
+      return () => [h(PageComponent, { branchId: 1, userRole: role, userId: 9001 }), h(CalendarToastStack)];
     }
     if (page === 'discrepancy') {
       return () => h(PageComponent, { branchId: 1 });

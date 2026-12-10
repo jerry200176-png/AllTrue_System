@@ -1,5 +1,5 @@
 <template>
-  <Tabs :model-value="isTeacher ? 'student' : activeTab" class="att-page at-page tw:block" @update:model-value="switchTab">
+  <Tabs as="main" :model-value="isTeacher ? 'student' : activeTab" :class="['att-page', appShell ? pageShell : 'at-page', 'tw:block']" @update:model-value="switchTab">
     <PageHeader
       title="出缺勤管理"
       :context="isTeacher ? '查看今日堂次並完成點名，也可補登過去堂次。' : '追蹤學生到班狀態、點名核課與補登過往堂次。'"
@@ -441,58 +441,62 @@
       </div>
 
       <!-- Teacher quick-attend inline form -->
-      <div v-if="isTeacher" v-show="quickAttendOpen" id="att-teacher-quick-entry" class="att-quick-attend-wrap">
-        <div class="att-quick-attend-form">
-          <fieldset :disabled="quickSubmitting" aria-label="補建堂次資料" class="att-quick-grid tw:m-0 tw:min-w-0 tw:border-0 tw:p-0">
-            <div class="form-group">
-              <label for="att-quick-course">課程 <span class="att-required">*</span></label>
-              <div v-if="teacherCoursesLoading" class="att-skeleton-bar"></div>
+      <div v-if="isTeacher" v-show="quickAttendOpen" id="att-teacher-quick-entry" class="tw:mt-3 tw:w-full tw:max-w-xl tw:min-w-0">
+        <fieldset :disabled="quickSubmitting" aria-label="補建堂次資料" class="tw:m-0 tw:grid tw:min-w-0 tw:grid-cols-2 tw:gap-3 tw:border-0 tw:p-0">
+          <div class="tw:col-span-2 tw:grid tw:min-w-0 tw:gap-1">
+            <template v-if="teacherCoursesLoading">
+              <p role="status" class="tw:text-tpl-caption tw:text-tpl-secondary">課程載入中…</p>
+              <Skeleton aria-hidden="true" class="tw:h-11 tw:motion-reduce:animate-none" />
+            </template>
+            <template v-else>
+              <Label for="att-quick-course" class="tw:text-tpl-body">課程 <span class="att-required">*</span></Label>
               <SearchableSelect
-                v-else
+                class="tw:min-w-0 tw:[&_input]:text-tpl-body!"
                 :disabled="quickSubmitting"
                 input-id="att-quick-course"
                 v-model="quickForm.studentClassId"
                 :options="teacherCourseOptions"
                 placeholder="搜尋課程（學生／科目）…"
               />
-              <div v-if="teacherCoursesError" class="tw:grid tw:justify-items-start tw:gap-1">
-                <p role="alert" class="tw:text-[var(--ds-danger-text)]">{{ teacherCoursesError }}</p>
-                <Button type="button" variant="outline" :class="control.row" @click="fetchTeacherCourses">重新載入課程</Button>
-              </div>
+            </template>
+            <div v-if="teacherCoursesError" class="tw:grid tw:justify-items-start tw:gap-1">
+              <p role="alert" class="tw:text-tpl-body tw:text-[var(--ds-danger-text)]">{{ teacherCoursesError }}</p>
+              <Button id="att-quick-retry" type="button" variant="outline" :class="control.row" @click="retryTeacherCourses">重新載入課程</Button>
             </div>
-            <div class="form-group">
-              <label for="att-quick-date">上課日期 <span class="att-required">*</span></label>
-              <input
-                id="att-quick-date"
-                v-model="quickForm.date"
-                type="date"
-                :min="quickMinDate"
-                :max="localTodayYmd()"
-              />
-              <p v-if="quickForm.date && quickForm.date < quickMinDate" role="alert" class="tw:text-[var(--ds-danger-text)]">超出可補登範圍（14 天），請聯絡管理員</p>
-            </div>
-            <div class="form-group">
-              <label for="att-quick-start">開始時間 <span class="att-required">*</span></label>
-              <input id="att-quick-start" v-model="quickForm.startTime" type="time" step="1800" />
-            </div>
-            <div class="form-group">
-              <label for="att-quick-end">結束時間 <span class="att-required">*</span></label>
-              <input id="att-quick-end" v-model="quickForm.endTime" type="time" step="1800" />
-              <p v-if="quickTimeError" role="alert" class="tw:text-[var(--ds-danger-text)] tw:wrap-anywhere">{{ quickTimeError }}</p>
-            </div>
-            <div class="form-group">
-              <label for="att-quick-status">點名狀態 <span class="att-required">*</span></label>
-              <select id="att-quick-status" v-model="quickForm.status">
-                <option v-for="opt in allStatusOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
-              </select>
-            </div>
-          </fieldset>
-          <div class="tw:flex tw:flex-wrap tw:justify-end tw:gap-2">
-            <Button type="button" variant="outline" :class="control.row" :disabled="quickSubmitting" @click="closeQuickAttend(true)">取消</Button>
-            <Button type="button" :class="control.row" :disabled="quickSubmitting" @click="submitQuickAttend">
-              {{ quickSubmitting ? '送出中…' : '補建並點名' }}
-            </Button>
           </div>
+          <div class="tw:col-span-2 tw:grid tw:min-w-0 tw:gap-1">
+            <Label for="att-quick-date" class="tw:text-tpl-body">上課日期 <span class="att-required">*</span></Label>
+            <Input
+              id="att-quick-date"
+              v-model="quickForm.date"
+              :class="quickDateTimeField"
+              type="date"
+              :min="quickMinDate"
+              :max="localTodayYmd()"
+            />
+            <p v-if="quickForm.date && quickForm.date < quickMinDate" role="alert" class="tw:text-tpl-body tw:text-[var(--ds-danger-text)]">超出可補登範圍（14 天），請聯絡管理員</p>
+          </div>
+          <div class="tw:grid tw:min-w-0 tw:gap-1">
+            <Label for="att-quick-start" class="tw:text-tpl-body">開始時間 <span class="att-required">*</span></Label>
+            <Input id="att-quick-start" v-model="quickForm.startTime" :class="quickDateTimeField" type="time" step="1800" />
+          </div>
+          <div class="tw:grid tw:min-w-0 tw:gap-1">
+            <Label for="att-quick-end" class="tw:text-tpl-body">結束時間 <span class="att-required">*</span></Label>
+            <Input id="att-quick-end" v-model="quickForm.endTime" :class="quickDateTimeField" type="time" step="1800" />
+          </div>
+          <div class="tw:col-span-2 tw:grid tw:min-w-0 tw:gap-1">
+            <Label for="att-quick-status" class="tw:text-tpl-body">點名狀態 <span class="att-required">*</span></Label>
+            <select id="att-quick-status" v-model="quickForm.status" class="tw:h-11 tw:w-full tw:min-w-0 tw:rounded-md tw:border tw:border-input tw:bg-background tw:px-3 tw:py-1! tw:text-tpl-body! tw:text-foreground tw:disabled:opacity-50 tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50">
+              <option v-for="opt in allStatusOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
+            </select>
+          </div>
+        </fieldset>
+        <p v-if="quickTimeError" role="alert" class="tw:mt-2 tw:text-tpl-body tw:text-[var(--ds-danger-text)] tw:wrap-anywhere">{{ quickTimeError }}</p>
+        <div class="tw:mt-3 tw:flex tw:flex-wrap tw:justify-end tw:gap-2">
+          <Button type="button" variant="outline" :class="control.row" :disabled="quickSubmitting" @click="closeQuickAttend(true)">取消</Button>
+          <Button type="button" :class="control.row" :disabled="quickSubmitting" @click="submitQuickAttend">
+            {{ quickSubmitting ? '送出中…' : '補建並點名' }}
+          </Button>
         </div>
       </div>
 
@@ -1046,12 +1050,14 @@ import TeacherMonthlyAttendance from '../components/TeacherMonthlyAttendance.vue
 import { ArrowRight, CircleCheck, Flag, RefreshCw, Trash2 } from 'lucide-vue-next';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../components/ui/dialog';
 import { Label } from '../components/ui/label';
+import { Input } from '../components/ui/input';
+import { Skeleton } from '../components/ui/skeleton';
 import { Textarea } from '../components/ui/textarea';
 import { Button } from '../components/ui/button';
 import { ConfirmDialog } from '../components/app-overlay';
 import { PageHeader, SectionCard, SelectionBar, StatusBadge, StatStrip, StatItem } from '../components/ui/page';
 import AttendanceDisclosureSummary from '../components/AttendanceDisclosureSummary.vue';
-import { control, dataTable, surface } from '../components/ui/page/tones.js';
+import { control, dataTable, pageShell, surface } from '../components/ui/page/tones.js';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '../components/ui/tabs';
 import { useTimeoutFn } from '@vueuse/core';
 import { useSelection } from '../composables/useSelection';
@@ -1071,6 +1077,7 @@ const props = defineProps({
   branchId: [String, Number],
   userRole: String,
   userId: [String, Number],
+  appShell: Boolean,
 });
 const emit = defineEmits(['navigate', 'navigate-learning', 'navigate-context']);
 const leaveBlockers = ref([]);
@@ -1763,6 +1770,7 @@ async function submitDirQuick() {
 }
 
 // ── Teacher: quick-attend inline form ─────────────────────────────────
+const quickDateTimeField = 'tw:h-11 tw:py-1! tw:text-[length:var(--tpl-text-body)]! tw:md:text-[length:var(--tpl-text-body)]! tw:tabular-nums';
 const quickAttendOpen = ref(false);
 const quickAttendTrigger = ref(null);
 function closeQuickAttend(fromCancel = false) {
@@ -1831,6 +1839,15 @@ async function fetchTeacherCourses() {
     teacherCoursesError.value = '課程載入失敗：網路錯誤';
   } finally {
     teacherCoursesLoading.value = false;
+  }
+}
+
+async function retryTeacherCourses(event) {
+  const retryHadFocus = document.activeElement === event.currentTarget;
+  await fetchTeacherCourses();
+  await nextTick();
+  if (retryHadFocus && quickAttendOpen.value && document.activeElement === document.body) {
+    document.getElementById(teacherCoursesError.value ? 'att-quick-retry' : 'att-quick-course')?.focus();
   }
 }
 
@@ -3115,7 +3132,6 @@ watch(() => props.branchId, () => {
   .att-checkin-card { padding: 16px; }
 }
 
-/* ── Missing CTA actions ─────────────────────────────────────── */
 .att-missing-cta-actions {
   display: flex;
   align-items: center;
@@ -3123,34 +3139,10 @@ watch(() => props.branchId, () => {
   margin-left: auto;
   flex-wrap: wrap;
 }
-.att-quick-attend-form {
-  border: 1px solid var(--ds-hairline);
-  border-radius: 10px;
-  padding: 16px;
-  margin-top: 10px;
-  background: var(--ds-canvas-soft);
-}
-.att-quick-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
-  gap: 10px 14px;
-  margin-bottom: 12px;
-}
 .att-field-err {
   font-size: 12px;
   color: var(--ds-danger);
   margin: 4px 0 0;
-}
-.att-skeleton-bar {
-  height: 36px;
-  background: linear-gradient(90deg, var(--ds-hairline) 25%, var(--ds-canvas-soft) 50%, var(--ds-hairline) 75%);
-  background-size: 200% 100%;
-  animation: att-shimmer 1.2s infinite;
-  border-radius: 6px;
-}
-@keyframes att-shimmer {
-  0% { background-position: 200% 0; }
-  100% { background-position: -200% 0; }
 }
 .att-spin {
   animation: att-spin-anim 0.8s linear infinite;
@@ -3160,7 +3152,6 @@ watch(() => props.branchId, () => {
 @keyframes att-spin-anim { to { transform: rotate(360deg); } }
 
 @media (max-width: 768px) {
-  .att-quick-grid { grid-template-columns: 1fr; }
   .att-missing-cta { flex-wrap: wrap; }
   .att-missing-cta-actions { width: 100%; justify-content: flex-end; }
 }
