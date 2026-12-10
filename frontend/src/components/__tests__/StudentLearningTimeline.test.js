@@ -108,6 +108,21 @@ describe('student learning profile (#4970 step3a)', () => {
     expect(text).toContain('還沒掌握'); expect(text).toContain('10/15 · 去括號（還不會）');
     expect(text).not.toContain('分配律'); // only a cancelled lesson graded it
   });
+  it('counts down to the next school exam and lists its units that are not taught yet (#6165)', async () => {
+    const plans = [{ id: 1, title: '國一數學', status: 'active', units: [
+      { id: 1, sort_order: 1, title: '整數', exam_sequence: 1, completed_at: null }, // an earlier exam
+      { id: 2, sort_order: 2, title: '一元一次方程式', exam_sequence: 2, completed_at: '2026-11-01T00:00:00Z' }, // taught
+      { id: 3, sort_order: 3, title: '比例', exam_sequence: 2, completed_at: null },
+      { id: 4, sort_order: 4, title: '線對稱', exam_sequence: null, completed_at: null }, // follows the unit before it
+      { id: 5, sort_order: 5, title: '統計', exam_sequence: 3, completed_at: null }] }];
+    const archived = [{ id: 2, title: '舊計畫', status: 'archived', units: [{ id: 9, sort_order: 1, title: '不該出現', exam_sequence: 2, completed_at: null }] }];
+    authedFetch.mockImplementation(async url => response(url.endsWith('/exam-periods')
+      ? { data: [{ id: 1, seq: 2, label: '第二次段考', start_date: '2026-11-20', end_date: '2026-11-21' }] }
+      : url.endsWith('/learning-plans') ? { data: plans } : url.endsWith('/learning-plans?status=archived') ? { data: archived } : { items: ITEMS }));
+    const w = profile(); await flushPromises(); await flushPromises();
+    expect(w.text()).toContain('第二次段考・還有 10 天');
+    expect(w.get('[data-testid="before-exam"]').text()).toBe('考前還沒教完國一數學：比例、線對稱');
+  });
   it('pairs a result with the check it graded, not the nearest earlier lesson (#6094 substitute case)', async () => {
     authedFetch.mockImplementation(async url => response(url.endsWith('/exam-periods') ? { data: [] } : url.includes('/learning-plans') ? { data: [] } : { items: [
       { type: 'evaluation', id: 73, course_id: 7, date: '2026-10-15', subject: '數學', check_result: 'independent', check_of_record_id: 71, checked_text: '正班老師的驗收', checked_remedy: '畫數線' },
