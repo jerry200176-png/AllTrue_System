@@ -7,6 +7,7 @@ use App\Models\TeacherSignIn;
 use App\Models\TeacherSignInAdjustment;
 use App\Services\TeacherAttendanceMonth;
 use App\Services\TeacherClassCalendar;
+use App\Services\TeacherClock;
 use App\Support\TeacherProfileDirectory;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
@@ -51,6 +52,50 @@ class TeacherAttendanceController extends Controller
             }
         }
 
+        return response()->json($this->todayPayload((int) $teacherId, (int) $teacherId === (int) $authTeacherId ? $campusIds : []));
+    }
+
+    /**
+     * POST /api/v1/teacher-attendance/clock
+     * 老師用手機自己打上班／下班（只限 perfflags.teacher_web_clock_campus_ids 的分校）。時間一律用伺服器現在。
+     */
+    public function clock(Request $request)
+    {
+        $campusIds     = $request->attributes->get('auth_campus_ids', []);
+        $authTeacherId = $request->attributes->get('auth_teacher_id');
+        if (! $authTeacherId) {
+            return response()->json(['message' => 'teacher_id required'], 422);
+        }
+
+        $data     = $request->validate(['campus_id' => 'required|integer', 'intent' => 'required|in:in,out']);
+        $campusId = (int) $data['campus_id'];
+        if (! in_array($campusId, array_map('intval', $campusIds), true)) {
+            return response()->json(['message' => 'Forbidden'], 403);
+        }
+        if (! TeacherClock::webCampusAllowed($campusId)) {
+            return response()->json(['message' => '此分校請用刷卡機打卡'], 403);
+        }
+
+        // ponytail: Source 欄位是 ENUM(rfid, manual)，手機打卡先記 'manual'（月表顯示「手動」）；要分開顯示再加 migration。
+        // 手機網路差：成功的回應可能掉了，老師會重按同一顆鈕。照按鈕的意思（intent）處理，不要把重按變成反向打卡。
+        $open = TeacherClock::openRecord((int) $authTeacherId, now());
+        if ($data['intent'] === 'in' && $open && (int) $open->CampusID === $campusId) {
+            $action = 'already_in';
+        } elseif ($data['intent'] === 'out' && ! $open) {
+            $action = 'already_out';
+        } elseif ($data['intent'] === 'out' && (int) $open->CampusID !== $campusId) {
+            // 在別的分校上班中：這裡按「下班」不能把那筆關掉、又在這裡開一筆（那是上班的規則）。
+            return response()->json(['message' => '你在其他分校上班中，請在那邊下班'], 409);
+        } else {
+            $action = TeacherClock::punch((int) $authTeacherId, $campusId, now(), 'manual')['action'];
+        }
+
+        return response()->json($this->todayPayload((int) $authTeacherId, $campusIds) + ['action' => $action]);
+    }
+
+    /** @param array<int> $ownCampusIds 呼叫者自己的分校（查別人時傳空陣列） */
+    private function todayPayload(int $teacherId, array $ownCampusIds): array
+    {
         $today = now()->toDateString();
 
         $record = TeacherSignIn::where('TeacherID', $teacherId)
@@ -68,7 +113,7 @@ class TeacherAttendanceController extends Controller
             ->orderBy('start_time')
             ->first();
 
-        return response()->json([
+        return [
             'date'                   => $today,
             'teacher_id'             => $teacherId,
             'teacher_name'           => $teacherName,
@@ -76,9 +121,11 @@ class TeacherAttendanceController extends Controller
             'sign_out_dt'            => $record?->SignOutDT,
             'status'                 => $record?->Status ?? 'no_record',
             'source'                 => $record?->Source ?? null,
+            'sign_in_campus_id'      => $record?->CampusID,
             'first_class_start_time' => $firstClass?->start_time ?? null,
             'late_threshold_minutes' => self::LATE_THRESHOLD_MINUTES,
-        ]);
+            'web_clock_campus_ids'   => array_values(array_filter(array_map('intval', $ownCampusIds), [TeacherClock::class, 'webCampusAllowed'])),
+        ];
     }
 
     /**

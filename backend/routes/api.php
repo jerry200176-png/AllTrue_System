@@ -790,6 +790,7 @@ Route::prefix('v1')->group(function () {
 
         // ── Teacher Attendance (teacher-attendance-v1) ────────────────────
         Route::get('teacher-attendance/today', [\App\Http\Controllers\TeacherAttendanceController::class, 'today']);
+        Route::post('teacher-attendance/clock', [\App\Http\Controllers\TeacherAttendanceController::class, 'clock'])->middleware(['role:teacher,director', 'throttle:20,1']);
         Route::get('teacher-attendance/unclosed', [\App\Http\Controllers\TeacherAttendanceController::class, 'unclosed'])->middleware('role:director,super_admin');
         Route::get('teacher-attendance/export', [\App\Http\Controllers\TeacherAttendanceController::class, 'export'])->middleware('role:director,super_admin');
         Route::get('teacher-attendance/monthly', [\App\Http\Controllers\TeacherAttendanceController::class, 'monthly'])->middleware('role:teacher,director,super_admin');

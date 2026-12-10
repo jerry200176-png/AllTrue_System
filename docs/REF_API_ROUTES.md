@@ -936,6 +936,7 @@
 | Method | URI | Action | Auth |
 |--------|-----|--------|------|
 | GET | `api/v1/teacher-attendance` | `TeacherAttendanceController@index` | role+campus |
+| POST | `api/v1/teacher-attendance/clock` | `TeacherAttendanceController@clock` | role+campus |
 | GET | `api/v1/teacher-attendance/export` | `TeacherAttendanceController@export` | role+campus |
 | GET | `api/v1/teacher-attendance/export-monthly` | `TeacherAttendanceController@exportMonthly` | role+campus |
 | POST | `api/v1/teacher-attendance/month-close` | `TeacherAttendanceController@closeMonth` | role+campus |

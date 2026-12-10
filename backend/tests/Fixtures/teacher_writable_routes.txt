@@ -56,6 +56,7 @@ POST api/v1/students/{student}/learning-plans
 POST api/v1/students/{student}/study-tasks
 POST api/v1/students/{student}/study-tasks/copy-week
 POST api/v1/study-tasks/{task}/apply-to-students
+POST api/v1/teacher-attendance/clock
 POST api/v1/truefit/diagnoses
 POST api/v1/truefit/lesson-preps/generate
 POST api/v1/truefit/mastery-evidence

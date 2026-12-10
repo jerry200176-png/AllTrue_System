@@ -33,11 +33,16 @@ function render() {
 
 function badge(w) { return w.get('#teacher-clockin-status').text(); }
 
+let clock;
+
 beforeEach(() => {
+  clock = vi.fn();
   fetchClassSessions.mockResolvedValue({ items: [] });
   fetchClassSessionsProjection.mockResolvedValue({ items: [] });
   today = vi.fn();
-  vi.stubGlobal('fetch', vi.fn((url) => String(url).includes('/teacher-attendance/today')
+  vi.stubGlobal('fetch', vi.fn((url, init) => String(url).includes('/teacher-attendance/clock')
+    ? clock(url, init)
+    : String(url).includes('/teacher-attendance/today')
     ? today()
     : Promise.resolve(ok(String(url).includes('awaiting-reply-count') ? { awaiting_reply_count: 0 } : []))));
 });
@@ -173,5 +178,80 @@ describe('teacher clock-in status reflects verified data', () => {
     pending.resolve(ok({ status: 'normal', sign_in_dt: '2026-10-27 09:01:00' }));
     await flushPromises();
     expect(today).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('teacher phone clock button', () => {
+  const clockBtn = (w) => w.findAll('button').find((b) => /上班打卡|下班打卡/.test(b.text()));
+
+  it('shows only when the branch is allow-listed, and flips with the open sign-in', async () => {
+    today.mockResolvedValueOnce(ok({ status: 'no_record', web_clock_campus_ids: [3] }));
+    let w = render();
+    await flushPromises();
+    expect(clockBtn(w)).toBeUndefined();
+    w.unmount();
+
+    today.mockResolvedValueOnce(ok({ status: 'no_record', web_clock_campus_ids: [9] }));
+    w = render();
+    await flushPromises();
+    expect(clockBtn(w).text()).toBe('上班打卡');
+    expect(w.get('.th-clockin-card').find('button').exists()).toBe(false);
+    w.unmount();
+
+    today.mockResolvedValueOnce(ok({ status: 'normal', sign_in_dt: '2026-10-27 09:01:00', web_clock_campus_ids: [9] }));
+    w = render();
+    await flushPromises();
+    expect(clockBtn(w).text()).toBe('下班打卡');
+  });
+
+  it('offers 上班 (not 下班) when the open record is at another campus', async () => {
+    today.mockResolvedValueOnce(ok({ status: 'normal', sign_in_dt: '2026-10-27 09:01:00', sign_in_campus_id: 15, web_clock_campus_ids: [9] }));
+    const w = render();
+    await flushPromises();
+    expect(clockBtn(w).text()).toBe('上班打卡');
+  });
+
+  it('posts campus id + intent and updates the card from the response', async () => {
+    today.mockResolvedValueOnce(ok({ status: 'no_record', web_clock_campus_ids: [9] }));
+    clock.mockResolvedValue(ok({ action: 'sign_in', status: 'normal', sign_in_dt: '2026-10-27 09:01:00', web_clock_campus_ids: [9] }));
+    const w = render();
+    await flushPromises();
+    await clockBtn(w).trigger('click');
+    await flushPromises();
+    const [url, init] = clock.mock.calls[0];
+    expect(url).toBe('/api/v1/teacher-attendance/clock');
+    expect(init.method).toBe('POST');
+    expect(JSON.parse(init.body)).toEqual({ campus_id: 9, intent: 'in' });
+    expect(today).toHaveBeenCalledTimes(1);
+    expect(badge(w)).toBe('上班中');
+    expect(clockBtn(w).text()).toBe('下班打卡');
+    expect(w.text()).not.toContain('打卡沒有成功');
+  });
+
+  it('treats already_in as success and shows the returned state', async () => {
+    today.mockResolvedValueOnce(ok({ status: 'no_record', web_clock_campus_ids: [9] }));
+    clock.mockResolvedValue(ok({ action: 'already_in', status: 'normal', sign_in_dt: '2026-10-27 09:01:00', web_clock_campus_ids: [9] }));
+    const w = render();
+    await flushPromises();
+    await clockBtn(w).trigger('click');
+    await flushPromises();
+    expect(w.text()).not.toContain('打卡沒有成功');
+    expect(badge(w)).toBe('上班中');
+    expect(clockBtn(w).attributes('disabled')).toBeUndefined();
+  });
+
+  it('shows the failure, keeps the same button and re-enables it', async () => {
+    today.mockResolvedValue(ok({ status: 'no_record', web_clock_campus_ids: [9] }));
+    const pending = deferred();
+    clock.mockReturnValue(pending.promise);
+    const w = render();
+    await flushPromises();
+    await clockBtn(w).trigger('click');
+    expect(clockBtn(w).attributes('disabled')).toBeDefined();
+    pending.reject(new Error('offline'));
+    await flushPromises();
+    expect(w.text()).toContain('打卡沒有成功');
+    expect(clockBtn(w).text()).toBe('上班打卡');
+    expect(clockBtn(w).attributes('disabled')).toBeUndefined();
   });
 });
