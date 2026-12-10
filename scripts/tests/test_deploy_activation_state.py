@@ -2444,9 +2444,15 @@ class DeployActivationWorkflowContractTest(unittest.TestCase):
     MIGRATION_START = 'echo "=== [3/7] Migration'
     MIGRATION_END = 'echo "=== [3b/7]'
 
+    def _migration_function(self):
+        start = "run_schema_migrations() {"
+        source = REMOTE_DEPLOY.read_text(encoding="utf-8")
+        self.assertEqual(1, source.count(start))
+        return start + source.split(start, 1)[1].split("\n}\n", 1)[0] + "\n}\n"
+
     def _migration_block(self):
         self.assertEqual(1, self.workflow.count(self.MIGRATION_START))
-        return self.MIGRATION_START + self.workflow.split(self.MIGRATION_START, 1)[1].split(self.MIGRATION_END, 1)[0]
+        return self._migration_function() + "run_schema_migrations /home/admin/backend\n"
 
     def _execute_isolated_migration(self, status_output, status_exit=0, migrate_exit=0, backup_output=None):
         with tempfile.TemporaryDirectory(prefix="alltrue-migration-contract-") as sandbox:
@@ -2509,6 +2515,203 @@ class DeployActivationWorkflowContractTest(unittest.TestCase):
         result, calls = self._execute_isolated_migration("2026_10_13_x .... Pending", migrate_exit=0)
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual(["migrate", "ran=1", "continued"], calls)
+
+    def _execute_isolated_schema_cutover(
+        self, *, migrate_exit, pending="2026_12_09_x", stage=True, ready=True, live_composer_exit=0,
+        learning_scope="", learning_blob_matches=True, learning_shape=True, connection_matches=True, already_ran=False,
+    ):
+        """Execute the real pre-activation recipe with a synthetic live checkout and DB."""
+        source = REMOTE_DEPLOY.read_text(encoding="utf-8")
+        start = 'echo "=== [0b/7]'
+        self.assertEqual(source.count(start), 1)
+        self.assertEqual(source.count(self.MIGRATION_END), 1)
+        abort_start = "abort_deploy() {"
+        abort = abort_start + source.split(abort_start, 1)[1].split("\n}\n", 1)[0] + "\n}\n"
+        recipe = abort + self._migration_function() + start + source.split(start, 1)[1].split(self.MIGRATION_END, 1)[0]
+        with tempfile.TemporaryDirectory(prefix="alltrue-schema-cutover-") as sandbox:
+            root = Path(sandbox)
+            (root / "backend").mkdir()
+            (root / "backend" / ".env").write_text("DB_USERNAME=fixture\nDB_PASSWORD=fixture\n")
+            (root / "target-tree" / "backend").mkdir(parents=True)
+            (root / "target-tree" / "backend" / "artisan").touch()
+            (root / "scripts").mkdir()
+            (root / "scripts" / "post-deploy-verify.py").touch()
+            (root / "scripts" / "deploy-storage-perms.sh").touch()
+            (root / "scripts" / "verify-db-backup.sh").write_text(
+                (ROOT / "scripts" / "verify-db-backup.sh").read_text()
+            )
+            (root / "live-version").write_text("previous\n")
+            if already_ran:
+                (root / "migration-ran").touch()
+            trace = root / "trace"
+            harness = textwrap.dedent(r"""
+                set -uo pipefail
+                PREV_COMMIT=previous TARGET_SHA=target RELEASE_TRAIN=false MIGRATION_RAN=0
+                LIVE_CHECKOUT_CHANGED=0 MIGRATIONS_STAGED=0 MIG_HARD=
+                record() { printf '%s@%s\n' "$1" "$(cat "$ROOT/live-version")" >> "$TRACE"; }
+                git() {
+                    case "$1" in
+                      config|fetch) return 0 ;;
+                      show) printf '# fixture verifier\n' ;;
+                      diff) printf '%s\n' "$MIGRATION_SCOPE" ;;
+                      archive) tar -cf - -C "$ROOT/target-tree" backend ;;
+                      rev-parse)
+                        case "$2" in
+                            HEAD) cat "$ROOT/live-version" ;;
+                            --verify) printf '%s\n' "$MIGRATION_BLOB" ;;
+                            *) printf 'target\n' ;;
+                        esac ;;
+                      reset) record cutover; printf 'target\n' > "$ROOT/live-version" ;;
+                      *) return 99 ;;
+                    esac
+                }
+                composer() {
+                    if [ "$PWD" = "$ROOT/backend" ]; then return "$LIVE_COMPOSER_EXIT"; fi
+                    return 0
+                }
+                python3() {
+                    case "$3" in
+                        range-additive) printf '%s\n' "$STAGE_ELIGIBLE" ;;
+                        pending-in-range) printf '1\n' ;;
+                        *) return 99 ;;
+                    esac
+                }
+                timeout() { shift 3; "$@"; }
+                mysqldump() {
+                    record backup
+                    printf 'CREATE TABLE fixture (id int);\n-- Dump completed on 2026-10-22 04:30:00\n'
+                }
+                php() {
+                    if [[ "$1" == */verify-staged-schema.php ]]; then
+                        case "$2" in
+                            --connection) [ "$CONNECTION_MATCHES" = 1 ] ;;
+                            --learning-loop) record learning-schema; [ "$LEARNING_SHAPE" = 1 ] ;;
+                            *) return 99 ;;
+                        esac
+                        return $?
+                    fi
+                    if [[ "$1" == */migrate-4508-bounded.php ]]; then
+                        if [ "${2:-}" = --check ]; then record bounded-check; return 0; fi
+                        record bounded-migrate
+                        return "$MIGRATE_EXIT"
+                    fi
+                    case "$2" in
+                        storage:link) return 0 ;;
+                        migrate:status)
+                            if [ -f "$ROOT/migration-ran" ] && [ "$SCHEMA_READY" = 1 ]; then
+                                printf '| Yes | %s | 1 |\n' "$PENDING_MIGRATION"
+                            else
+                                printf '| No | %s |\n' "$PENDING_MIGRATION"
+                            fi ;;
+                        migrate)
+                            record migrate
+                            [ "$MIGRATE_EXIT" = 0 ] || return "$MIGRATE_EXIT"
+                            touch "$ROOT/migration-ran" ;;
+                        *) return 99 ;;
+                    esac
+                }
+                rollback_deploy() { record rollback; printf 'previous\n' > "$ROOT/live-version"; }
+                hold_feature_flags() { record flags-held; }
+            """)
+            result = subprocess.run(
+                ["bash", "-c", harness + recipe.replace("/home/admin", sandbox) + '\nrecord ready\n'],
+                cwd=sandbox, text=True, capture_output=True, timeout=20,
+                env={"PATH": os.environ["PATH"], "TMPDIR": sandbox, "ROOT": sandbox,
+                     "TRACE": str(trace), "MIGRATE_EXIT": str(migrate_exit), "PENDING_MIGRATION": pending,
+                     "STAGE_ELIGIBLE": str(int(stage)), "SCHEMA_READY": str(int(ready)),
+                     "LIVE_COMPOSER_EXIT": str(live_composer_exit), "MIGRATION_SCOPE": learning_scope,
+                     "MIGRATION_BLOB": self.LEARNING_LOOP_BLOB if learning_blob_matches else "different",
+                     "LEARNING_SHAPE": str(int(learning_shape)), "CONNECTION_MATCHES": str(int(connection_matches))},
+            )
+            self.assertEqual([], list(root.glob("tmp.*")), "private deployment directory must be removed")
+            calls = trace.read_text().splitlines() if trace.exists() else []
+            return result, calls, (root / "live-version").read_text().strip()
+
+    def test_pending_schema_is_applied_before_the_live_code_changes(self):
+        result, calls, live = self._execute_isolated_schema_cutover(migrate_exit=0)
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual(["backup@previous", "migrate@previous", "cutover@previous", "ready@target"], calls)
+        self.assertEqual("target", live)
+
+    def test_failed_schema_staging_keeps_previous_release_live(self):
+        result, calls, live = self._execute_isolated_schema_cutover(migrate_exit=1)
+        self.assertEqual(14, result.returncode, result.stderr)
+        self.assertEqual(["backup@previous", "migrate@previous"], calls)
+        self.assertEqual("previous", live)
+
+    def test_unconfirmed_staged_migrations_keep_previous_release_live(self):
+        result, calls, live = self._execute_isolated_schema_cutover(migrate_exit=0, ready=False)
+        self.assertEqual(14, result.returncode, result.stderr)
+        self.assertEqual(["backup@previous", "migrate@previous"], calls)
+        self.assertEqual("previous", live)
+
+    def test_post_cutover_failure_rolls_back_code_after_a_staged_additive_migration(self):
+        result, calls, live = self._execute_isolated_schema_cutover(migrate_exit=0, live_composer_exit=1)
+        self.assertEqual(10, result.returncode, result.stderr)
+        self.assertEqual(["backup@previous", "migrate@previous", "cutover@previous", "rollback@target"], calls)
+        self.assertEqual("previous", live)
+
+    LEARNING_LOOP_NAME = "2026_12_09_120000_add_learning_loop_fields_to_learning_records"
+    LEARNING_LOOP_SCOPE = f"A\tbackend/database/migrations/{LEARNING_LOOP_NAME}.php"
+    LEARNING_LOOP_BLOB = "8d44c5839dfbfdad00c54db6453815b1606ac683"
+
+    def test_learning_loop_schema_is_checked_before_cutover_under_manual_scope(self):
+        result, calls, live = self._execute_isolated_schema_cutover(
+            migrate_exit=0, stage=False, learning_scope=self.LEARNING_LOOP_SCOPE, pending=self.LEARNING_LOOP_NAME,
+        )
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual(["backup@previous", "migrate@previous", "learning-schema@previous", "cutover@previous",
+                          "ready@target"], calls)
+        self.assertEqual("target", live)
+
+    def test_learning_loop_completed_ledger_cannot_override_missing_columns(self):
+        result, calls, live = self._execute_isolated_schema_cutover(
+            migrate_exit=0, stage=False, learning_scope=self.LEARNING_LOOP_SCOPE, pending=self.LEARNING_LOOP_NAME,
+            learning_shape=False,
+        )
+        self.assertEqual(14, result.returncode, result.stderr)
+        self.assertEqual(["backup@previous", "migrate@previous", "learning-schema@previous"], calls)
+        self.assertEqual("previous", live)
+
+    def test_learning_loop_post_cutover_failure_keeps_the_existing_manual_hold(self):
+        for already_ran, additive in ((False, False), (True, False), (True, True)):
+            with self.subTest(already_ran=already_ran, additive=additive):
+                result, calls, live = self._execute_isolated_schema_cutover(
+                    migrate_exit=0, stage=additive, learning_scope=self.LEARNING_LOOP_SCOPE, pending=self.LEARNING_LOOP_NAME,
+                    live_composer_exit=1, already_ran=already_ran,
+                )
+                self.assertEqual(13, result.returncode, result.stderr)
+                expected = [] if already_ran else ["backup@previous", "migrate@previous"]
+                self.assertEqual(expected + ["learning-schema@previous", "cutover@previous", "flags-held@target"], calls)
+                self.assertEqual("target", live)
+
+    def test_learning_loop_extra_migration_or_different_blob_holds_before_backup(self):
+        for scope, blob_matches in ((self.LEARNING_LOOP_SCOPE + "\nA\tother", True),
+                                    (self.LEARNING_LOOP_SCOPE, False)):
+            with self.subTest(scope=scope, blob_matches=blob_matches):
+                result, calls, live = self._execute_isolated_schema_cutover(
+                    migrate_exit=0, stage=False, learning_scope=scope, learning_blob_matches=blob_matches,
+                )
+                self.assertEqual(14, result.returncode, result.stderr)
+                self.assertEqual([], calls)
+                self.assertEqual("previous", live)
+
+    def test_staged_connection_mismatch_holds_before_backup(self):
+        result, calls, live = self._execute_isolated_schema_cutover(migrate_exit=0, connection_matches=False)
+        self.assertEqual(14, result.returncode, result.stderr)
+        self.assertEqual([], calls)
+        self.assertEqual("previous", live)
+
+    def test_bounded_4508_uses_the_existing_target_bound_migration_path(self):
+        result, calls, live = self._execute_isolated_schema_cutover(
+            migrate_exit=0, stage=False, pending="2026_10_26_000001_add_expires_at_to_personal_access_tokens",
+        )
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual(
+            ["cutover@previous", "bounded-check@target", "backup@target", "bounded-migrate@target", "ready@target"],
+            calls,
+        )
+        self.assertEqual("target", live)
 
     def test_no_pending_migration_skips_and_continues(self):
         result, calls = self._execute_isolated_migration("| Yes | 2026_10_13_x | 1 |")
@@ -3500,6 +3703,7 @@ class PostDeployVerifyRollbackTest(unittest.TestCase):
             11: "Manual intervention is required now",
             12: "never invoked",
             13: "Runtime state is UNKNOWN",
+            14: "stopped before changing the live checkout",
             255: "SSH session",
             1: "exited with code `1`",
         }
@@ -3726,9 +3930,11 @@ class PostDeployVerifyRollbackTest(unittest.TestCase):
     def test_verifier_is_captured_before_any_runtime_change(self):
         deploy = self._deploy_step()
         # Private mktemp -d directory + `python3 -I`: no module planted in /tmp can shadow the stdlib.
-        capture = deploy.index('PDV=$(mktemp -d)/v.py && cp scripts/post-deploy-verify.py "$PDV" || PDV=""')
+        capture = deploy.index('git show "$TARGET_SHA:scripts/post-deploy-verify.py" > "$PDV"')
+        self.assertLess(deploy.index('STAGED_DEPLOY=$(mktemp -d)'), deploy.index('PDV="$STAGED_DEPLOY/v.py"'))
+        self.assertLess(deploy.index('PDV="$STAGED_DEPLOY/v.py"'), capture)
         self.assertNotRegex(deploy, r'python3 "\$PDV"')
-        self.assertLess(deploy.index('echo "✅ production HEAD == CI 驗證版本'), capture)
+        self.assertLess(capture, deploy.index('git reset --hard "$TARGET_SHA"'))
         self.assertLess(capture, deploy.index('echo "=== [2/7] Composer'))
 
     def test_rollback_reverifies_the_previous_identity(self):

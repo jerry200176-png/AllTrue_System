@@ -36,7 +36,9 @@ esac
 """)
             php.chmod(0o700)
             script = (ROOT / "scripts/production-deploy/pi-remote-deploy.sh").read_text()
-            block = 'echo "=== [3/7] Migration' + script.split('echo "=== [3/7] Migration', 1)[1].split('echo "=== [3b/7]', 1)[0]
+            start = "run_schema_migrations() {"
+            block = start + script.split(start, 1)[1].split("\n}\n", 1)[0] + "\n}\n"
+            block += "run_schema_migrations /home/admin/backend\n"
             block = block.replace("/home/admin", str(root))
             if interrupt:
                 block = block.replace("--kill-after=10s 300s", "--kill-after=1s 0.1s")

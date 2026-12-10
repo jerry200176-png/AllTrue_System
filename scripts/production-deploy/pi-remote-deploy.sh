@@ -7,6 +7,8 @@ cd /home/admin
 
 PREV_COMMIT=$(git rev-parse HEAD)
 MIGRATION_RAN=0 MIG_HARD=
+LIVE_CHECKOUT_CHANGED=0
+MIGRATIONS_STAGED=0
 TARGET_SHA="@@DEPLOY_TARGET_SHA@@"
 RELEASE_TRAIN="@@DEPLOY_RELEASE_TRAIN@@"
 DEPLOY_RUN_ID="@@DEPLOY_RUN_ID@@"
@@ -208,6 +210,10 @@ hold_feature_flags() {
 
 abort_deploy() {
   echo "❌ $1"
+  if [ "${LIVE_CHECKOUT_CHANGED:-1}" -eq 0 ]; then
+    echo "::error::Deployment held before the live checkout changed."
+    exit 14
+  fi
   [ -n "$MIG_HARD" ] || [ "$(python3 -I "$PDV" range-additive "$PREV_COMMIT" "$TARGET_SHA")" != 1 ] || MIGRATION_RAN=0
   [ "${MIGRATION_RAN:-0}" -eq 0 ] || { echo "::error::Migration ran or in range: no auto rollback, no migrate:rollback. Manual fix needed."; hold_feature_flags; exit 13; }
   if ! rollback_deploy; then
@@ -215,6 +221,69 @@ abort_deploy() {
     exit 11
   fi
   exit 10
+}
+
+run_schema_migrations() {
+  local migration_backend="$1"
+  local MIGRATE_STATUS PENDING BOUNDED_4508 TS BACKUP_FILE DB_USER
+  echo "=== [3/7] Migration 備份 + 執行 ==="
+  # Laravel 8 用 "| No" (Ran? 欄)；Laravel 9+ 用 "Pending"。兩者都偵測。
+  # D1：migrate:status 本身失敗（DB 連不上等）不得被當成「0 筆 pending」靜默略過。
+  if ! MIGRATE_STATUS=$(cd "$migration_backend" && php artisan migrate:status); then
+    abort_deploy "php artisan migrate:status 失敗 — 無法判斷 pending migration，中止部署並回滾"
+  fi
+  if ! printf '%s\n' "$MIGRATE_STATUS" | grep -qE '\| (Yes|No)[[:space:]]*\||\[[0-9]+\][[:space:]]+Ran|Pending'; then
+    abort_deploy "Migration status is empty or unrecognized; no DDL attempted"
+  fi
+  PENDING=$(printf '%s\n' "$MIGRATE_STATUS" | grep -cE "\| No|Pending" || true)
+  if [ "$PENDING" -gt 0 ]; then
+    echo "有 $PENDING 筆 pending migration，先備份再執行..."
+    if [ "$(python3 -I "$PDV" pending-in-range "$PREV_COMMIT" "$TARGET_SHA" <<<"$MIGRATE_STATUS")" != 1 ]; then
+      abort_deploy "Pending migration is outside the reviewed range or cannot be parsed; no backup/DDL attempted"
+    fi
+    BOUNDED_4508=0
+    if printf '%s\n' "$MIGRATE_STATUS" | grep -E '\| No|Pending' | grep -q '2026_10_26_000001_add_expires_at_to_personal_access_tokens'; then
+      [ "$migration_backend" = /home/admin/backend ] || abort_deploy "4508 requires the existing live target migration path"
+      if ! (cd /home/admin/backend && EXPECTED_BACKEND_SHA="$TARGET_SHA" php /home/admin/scripts/production-deploy/migrate-4508-bounded.php --check); then
+        abort_deploy "4508 fixed-scope/native-DDL profile unverified; no backup/DDL attempted"
+      fi
+      BOUNDED_4508=1
+    fi
+    TS=$(date '+%Y-%m-%d_%H%M%S')
+    BACKUP_FILE="/home/admin/backups/emergency/db_pre_migration_${TS}.sql.gz"
+    mkdir -p /home/admin/backups/emergency
+    DB_USER="$(grep '^DB_USERNAME=' /home/admin/backend/.env | cut -d= -f2-)"
+    if ! mysqldump -h 127.0.0.1 -u "$DB_USER" -p"$(grep '^DB_PASSWORD=' /home/admin/backend/.env | cut -d= -f2-)" \
+      --single-transaction --comments --dump-date AllTrue | gzip > "$BACKUP_FILE"; then
+      abort_deploy "migration 前 DB backup 失敗"
+    fi
+    bash /home/admin/scripts/verify-db-backup.sh "$BACKUP_FILE" || abort_deploy "DB backup verification failed"
+    echo "✅ 備份完成：$BACKUP_FILE"
+    # R67 + D1（Founder 2026-10-13）：migration 失敗絕不可被吞，且必須立即中止部署。
+    # abort_deploy 走既有 rollback_deploy：還原 PREV_COMMIT 原始碼與 Composer 依賴，
+    # 不再執行前端 build／opcache reset／health／smoke；run 以 exit 1 標紅，
+    # 後續「deployed / production-verified」步驟不會執行。
+    # MIGRATION_RAN 維持 0：不呼叫 migrate:rollback（--step=1 可能退掉上一次部署的
+    # migration）；同批已成功的 migration 依 expand/contract 規則對舊 code 相容，
+    # 上方 $BACKUP_FILE 為人工復原依據（restore 屬 Founder-only）。
+    if [ "$BOUNDED_4508" -eq 1 ]; then
+      # Native MDL=5s, statement abort request=120s, no COPY fallback/reconnect.
+      # Outer cap does NOT prove server cleanup; any failure holds without rollback/retry.
+      if (cd /home/admin/backend && EXPECTED_BACKEND_SHA="$TARGET_SHA" timeout --signal=TERM --kill-after=10s 300s php /home/admin/scripts/production-deploy/migrate-4508-bounded.php); then
+        MIGRATION_RAN=1
+      else
+        MIGRATION_RAN=1 MIG_HARD=hard
+        abort_deploy "4508 bounded migration incomplete; server/schema outcome must be reconciled before retry"
+      fi
+    elif (cd "$migration_backend" && php artisan migrate --force); then
+      MIGRATION_RAN=1
+      echo "✅ Migration 完成"
+    else
+    abort_deploy "Migration 失敗（php artisan migrate exit != 0），DB 備份：$BACKUP_FILE"
+    fi
+  else
+    echo "✅ 無 pending migration，略過"
+  fi
 }
 
 echo "=== [0b/7] Backup storage/app/public（#1124 防呆） ==="
@@ -261,6 +330,61 @@ elif [ "$REMOTE_MAIN_SHA" != "$TARGET_SHA" ]; then
   echo "❌ main 在 activation 後已前進：origin/main=$REMOTE_MAIN_SHA ≠ target=$TARGET_SHA — 中止部署"
   exit 1
 fi
+# Capture the reviewed verifier before touching the live checkout. Its classifier is
+# loaded from PREV_COMMIT, so the candidate cannot approve its own migration range.
+STAGED_DEPLOY=$(mktemp -d) || abort_deploy "Could not create a private deployment directory"
+trap 'rm -rf -- "$STAGED_DEPLOY"' EXIT
+PDV="$STAGED_DEPLOY/v.py"
+if ! git show "$TARGET_SHA:scripts/post-deploy-verify.py" > "$PDV" || [ ! -s "$PDV" ]; then
+  abort_deploy "Could not capture the reviewed verifier before cutover"
+fi
+LEARNING_LOOP_PATH=backend/database/migrations/2026_12_09_120000_add_learning_loop_fields_to_learning_records.php
+LEARNING_LOOP_BLOB=8d44c5839dfbfdad00c54db6453815b1606ac683
+VERIFY_STAGED_SCHEMA=scripts/production-deploy/verify-staged-schema.php
+SCHEMA_MODE=--connection
+if ! MIGRATION_SCOPE=$(git diff --no-renames --name-status "$PREV_COMMIT" "$TARGET_SHA" -- backend/database/migrations); then
+  abort_deploy "Could not inspect the reviewed migration scope before cutover"
+fi
+if grep -qF "$LEARNING_LOOP_PATH" <<<"$MIGRATION_SCOPE"; then
+  # #6108: staging applies only to the exact reviewed expansion. The existing
+  # activation and automatic rollback classifiers still judge this range independently.
+  if [ "$MIGRATION_SCOPE" != $'A\t'"$LEARNING_LOOP_PATH" ] \
+      || [ "$(git rev-parse --verify "$TARGET_SHA:$LEARNING_LOOP_PATH")" != "$LEARNING_LOOP_BLOB" ]; then
+    abort_deploy "Learning-loop migration scope differs from the reviewed pre-cutover expansion"
+  fi
+  SCHEMA_MODE=--learning-loop
+fi
+if [ "$SCHEMA_MODE" = --learning-loop ] || [ "$(python3 -I "$PDV" range-additive "$PREV_COMMIT" "$TARGET_SHA")" = 1 ]; then
+  if ! git archive "$TARGET_SHA" -- backend "$VERIFY_STAGED_SCHEMA" | tar -xf - -C "$STAGED_DEPLOY"; then
+    abort_deploy "Could not prepare the reviewed backend before schema migration"
+  fi
+  if ! install -m 600 /home/admin/backend/.env "$STAGED_DEPLOY/backend/.env"; then
+    abort_deploy "Could not copy the existing configuration into the private stage"
+  fi
+  if ! (cd "$STAGED_DEPLOY/backend" && composer install --no-interaction --prefer-dist --optimize-autoloader); then
+    abort_deploy "Composer install failed in the staged backend"
+  fi
+  if ! DB_HOST=127.0.0.1 DB_SOCKET= DATABASE_URL= php "$STAGED_DEPLOY/$VERIFY_STAGED_SCHEMA" --connection; then
+    abort_deploy "Staged database connection does not match the pre-migration backup endpoint"
+  fi
+  DB_HOST=127.0.0.1 DB_SOCKET= DATABASE_URL= run_schema_migrations "$STAGED_DEPLOY/backend"
+  if ! STAGED_MIGRATE_STATUS=$(cd "$STAGED_DEPLOY/backend" && DB_HOST=127.0.0.1 DB_SOCKET= DATABASE_URL= php artisan migrate:status) \
+      || ! printf '%s\n' "$STAGED_MIGRATE_STATUS" | grep -qE '\| Yes[[:space:]]*\||\[[0-9]+\][[:space:]]+Ran' \
+      || printf '%s\n' "$STAGED_MIGRATE_STATUS" | grep -qE '\| No|Pending'; then
+    abort_deploy "Staged migration status could not confirm completion; the previous checkout is still live"
+  fi
+  if [ "$SCHEMA_MODE" = --learning-loop ]; then
+    if ! DB_HOST=127.0.0.1 DB_SOCKET= DATABASE_URL= php "$STAGED_DEPLOY/$VERIFY_STAGED_SCHEMA" "$SCHEMA_MODE"; then
+      abort_deploy "LearningRecord schema is incomplete; the previous checkout is still live"
+    fi
+    # A retry may find this range already applied. Once target code can write
+    # assessments using these fields, rollback still requires operator review.
+    MIGRATION_RAN=1 MIG_HARD=hard
+  fi
+  MIGRATIONS_STAGED=1
+fi
+
+LIVE_CHECKOUT_CHANGED=1
 if ! git reset --hard "$TARGET_SHA"; then
   abort_deploy "git reset 到 target SHA 失敗"
 fi
@@ -269,7 +393,6 @@ if [ "$(git rev-parse HEAD)" != "$TARGET_SHA" ]; then
   abort_deploy "部署目標 SHA 驗證失敗"
 fi
 echo "✅ production HEAD == CI 驗證版本（$TARGET_SHA）"
-PDV=$(mktemp -d)/v.py && cp scripts/post-deploy-verify.py "$PDV" || PDV=""
 
 # Credential rotation verified the TCP principal; a Unix socket is a separate
 # MySQL User@Host (user@localhost). Force TCP: set DB_HOST, clear DB_SOCKET.
@@ -313,62 +436,8 @@ php artisan storage:link --force 2>/dev/null || true
 bash /home/admin/scripts/deploy-storage-perms.sh || abort_deploy "private storage perms"
 echo "✅ storage:link + chmod 完成"
 
-echo "=== [3/7] Migration 備份 + 執行 ==="
-# Laravel 8 用 "| No" (Ran? 欄)；Laravel 9+ 用 "Pending"。兩者都偵測。
-# D1：migrate:status 本身失敗（DB 連不上等）不得被當成「0 筆 pending」靜默略過。
-if ! MIGRATE_STATUS=$(cd /home/admin/backend && php artisan migrate:status); then
-  abort_deploy "php artisan migrate:status 失敗 — 無法判斷 pending migration，中止部署並回滾"
-fi
-if ! printf '%s\n' "$MIGRATE_STATUS" | grep -qE '\| (Yes|No)[[:space:]]*\||\[[0-9]+\][[:space:]]+Ran|Pending'; then
-  abort_deploy "Migration status is empty or unrecognized; no DDL attempted"
-fi
-PENDING=$(printf '%s\n' "$MIGRATE_STATUS" | grep -cE "\| No|Pending" || true)
-if [ "$PENDING" -gt 0 ]; then
-  echo "有 $PENDING 筆 pending migration，先備份再執行..."
-  if [ "$(python3 -I "$PDV" pending-in-range "$PREV_COMMIT" "$TARGET_SHA" <<<"$MIGRATE_STATUS")" != 1 ]; then
-    abort_deploy "Pending migration is outside the reviewed range or cannot be parsed; no backup/DDL attempted"
-  fi
-  BOUNDED_4508=0
-  if printf '%s\n' "$MIGRATE_STATUS" | grep -E '\| No|Pending' | grep -q '2026_10_26_000001_add_expires_at_to_personal_access_tokens'; then
-    if ! (cd /home/admin/backend && EXPECTED_BACKEND_SHA="$TARGET_SHA" php /home/admin/scripts/production-deploy/migrate-4508-bounded.php --check); then
-      abort_deploy "4508 fixed-scope/native-DDL profile unverified; no backup/DDL attempted"
-    fi
-    BOUNDED_4508=1
-  fi
-  TS=$(date '+%Y-%m-%d_%H%M%S')
-  BACKUP_FILE="/home/admin/backups/emergency/db_pre_migration_${TS}.sql.gz"
-  mkdir -p /home/admin/backups/emergency
-  DB_USER="$(grep '^DB_USERNAME=' /home/admin/backend/.env | cut -d= -f2-)"
-  if ! mysqldump -h 127.0.0.1 -u "$DB_USER" -p"$(grep '^DB_PASSWORD=' /home/admin/backend/.env | cut -d= -f2-)" \
-    --single-transaction --comments --dump-date AllTrue | gzip > "$BACKUP_FILE"; then
-    abort_deploy "migration 前 DB backup 失敗"
-  fi
-  bash /home/admin/scripts/verify-db-backup.sh "$BACKUP_FILE" || abort_deploy "DB backup verification failed"
-  echo "✅ 備份完成：$BACKUP_FILE"
-  # R67 + D1（Founder 2026-10-13）：migration 失敗絕不可被吞，且必須立即中止部署。
-  # abort_deploy 走既有 rollback_deploy：還原 PREV_COMMIT 原始碼與 Composer 依賴，
-  # 不再執行前端 build／opcache reset／health／smoke；run 以 exit 1 標紅，
-  # 後續「deployed / production-verified」步驟不會執行。
-  # MIGRATION_RAN 維持 0：不呼叫 migrate:rollback（--step=1 可能退掉上一次部署的
-  # migration）；同批已成功的 migration 依 expand/contract 規則對舊 code 相容，
-  # 上方 $BACKUP_FILE 為人工復原依據（restore 屬 Founder-only）。
-  if [ "$BOUNDED_4508" -eq 1 ]; then
-    # Native MDL=5s, statement abort request=120s, no COPY fallback/reconnect.
-    # Outer cap does NOT prove server cleanup; any failure holds without rollback/retry.
-    if (cd /home/admin/backend && EXPECTED_BACKEND_SHA="$TARGET_SHA" timeout --signal=TERM --kill-after=10s 300s php /home/admin/scripts/production-deploy/migrate-4508-bounded.php); then
-      MIGRATION_RAN=1
-    else
-      MIGRATION_RAN=1 MIG_HARD=hard
-      abort_deploy "4508 bounded migration incomplete; server/schema outcome must be reconciled before retry"
-    fi
-  elif (cd /home/admin/backend && php artisan migrate --force); then
-    MIGRATION_RAN=1
-    echo "✅ Migration 完成"
-  else
-    abort_deploy "Migration 失敗（php artisan migrate exit != 0）— 中止部署並回滾 code；DB 備份：$BACKUP_FILE"
-  fi
-else
-  echo "✅ 無 pending migration，略過"
+if [ "$MIGRATIONS_STAGED" -eq 0 ]; then
+  run_schema_migrations /home/admin/backend
 fi
 
 echo "=== [3b/7] 注入 Sentry DSN ==="

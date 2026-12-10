@@ -1898,6 +1898,7 @@ jobs:
       # failure, rolled back through its reviewed rollback_deploy (exit 10/11) or,
       # when the range has a migration that is not additive-only, held without
       # any rollback (exit 12/13).
+      # Schema staging can hold before live checkout (exit 14).
       # These steps add an independent read-only check from outside the Pi and a
       # loud summary; they open no new path into production.
       - name: Checkout post-deploy verifier

@@ -56,6 +56,7 @@ RC_ROLLED_BACK = 10
 RC_ROLLBACK_FAILED = 11
 RC_HELD_MIGRATION = 12
 RC_HELD_PRE_VERIFY = 13  # a step failed after a migration ran (or with one in range), before identity was verified
+RC_HELD_PRE_CUTOVER = 14  # staging stopped before the executor touched the live checkout
 RC_GATE_ROLLBACK = 20  # gate -> executor: run rollback_deploy (distinct from a Python crash's 1)
 RC_GATE_HELD_VERIFIED = 21  # gate -> executor: verified runtime held on a Sentry-only breach; exit 12, flags stay (#4478)
 RC_SSH_LOST = 255
@@ -472,6 +473,12 @@ def summarize(rc: int, target_sha: str, previous_sha: str, runner_verify: str) -
             "verified. No automatic rollback ran and `migrate:rollback` was never invoked. Runtime state is UNKNOWN "
             "(code, frontend and deployment.json may be partly updated): check `/api/health` and `deployment.json` "
             "now and follow docs/RUNBOOK_ROLLBACK.md §3."
+        )
+    elif rc == RC_HELD_PRE_CUTOVER:
+        lines.append(
+            f"Deployment of `{target_sha}` stopped before changing the live checkout. "
+            "A staged migration may already have changed the database. Review the migration and schema checks "
+            "in the Deploy log before retrying."
         )
     elif rc == RC_SSH_LOST:
         lines.append("The SSH session to the production executor was lost. Production state is unknown; check it now.")
