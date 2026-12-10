@@ -4,7 +4,7 @@ import { mount } from '@vue/test-utils';
 import EnrollmentConflictDecisionModal from '../EnrollmentConflictDecisionModal.vue';
 import { needsFirstManualLesson, normalizeDuplicateConflicts } from '../../lib/enrollmentConflictDecision.js';
 
-// in-app #382: a 逐堂手動排課 course has no lesson until 新增下一堂. Every create entry without a course card must hand
+// in-app #382: a 逐堂手動排課 course has no lesson until 排課. Every create entry without a course card must hand
 // off to that flow, and the duplicate check must offer it instead of 加購 / a second empty course.
 const read = (p) => readFileSync(new URL(p, import.meta.url), 'utf8');
 const scheduler = read('../UniversalClassScheduler.vue');
@@ -21,11 +21,11 @@ const mountModal = (conflicts) => mount(EnrollmentConflictDecisionModal, {
 });
 
 describe('manual course → first lesson (in-app #382)', () => {
-  it('trial duplicate modal offers 新增下一堂 (not 加購) for an empty manual trial (#3745)', async () => {
+  it('trial duplicate modal offers 排課 (not 加購) for an empty manual trial (#3745)', async () => {
     const w = mount(EnrollmentConflictDecisionModal, {
       props: { show: true, conflicts: [conflict({ class_type: 'trial' })], classType: 'trial', subjectLabelFn: (s) => s },
     });
-    const btn = w.findAll('button').find((b) => b.text() === '新增下一堂');
+    const btn = w.findAll('button').find((b) => b.text() === '排課');
     expect(btn).toBeTruthy();
     await btn.trigger('click');
     expect(w.emitted('manual-session')[0][0].existing_course_id).toBe(4296);
@@ -37,9 +37,9 @@ describe('manual course → first lesson (in-app #382)', () => {
     expect(plain.text()).not.toContain('操作');
   });
 
-  it('duplicate modal offers 新增下一堂 for a manual course with lessons left and nothing scheduled', async () => {
+  it('duplicate modal offers 排課 for a manual course with lessons left and nothing scheduled', async () => {
     const w = mountModal([conflict()]);
-    const btn = w.findAll('button').find((b) => b.text() === '新增下一堂');
+    const btn = w.findAll('button').find((b) => b.text() === '排課');
     expect(btn).toBeTruthy();
     await btn.trigger('click');
     expect(w.emitted('manual-session')[0][0].existing_course_id).toBe(4296);
@@ -82,7 +82,7 @@ describe('manual course → first lesson (in-app #382)', () => {
     const [mapped] = normalizeDuplicateConflicts([{ existing_course_id: 4296, subject: 'Math', class_type: 'tutoring',
       remaining_sessions: 1, scheduling_policy: 'manual_occurrence', future_session_count: 0 }]);
     expect(needsFirstManualLesson(mapped)).toBe(true);
-    expect(mountModal([mapped]).findAll('button').some((b) => b.text() === '新增下一堂')).toBe(true);
+    expect(mountModal([mapped]).findAll('button').some((b) => b.text() === '排課')).toBe(true);
     for (const page of [calendar, students, courseMgmt]) {
       expect(page).toContain('duplicateConflicts.value = normalizeDuplicateConflicts(evt?.conflicts);');
     }
@@ -91,7 +91,7 @@ describe('manual course → first lesson (in-app #382)', () => {
 
   it('keeps 加購／延續 when the manual course already has a lesson or none left', () => {
     for (const c of [conflict({ future_session_count: 1 }), conflict({ remaining_sessions: 0 }), conflict({ scheduling_policy: 'auto_recurrence' })]) {
-      expect(mountModal([c]).findAll('button').some((b) => b.text() === '新增下一堂')).toBe(false);
+      expect(mountModal([c]).findAll('button').some((b) => b.text() === '排課')).toBe(false);
     }
   });
 
@@ -168,11 +168,11 @@ describe('monthly contracts do not offer generic renewal (#3738 review)', () => 
   });
 });
 
-describe('teachers are not offered 新增下一堂 (#3738 review)', () => {
+describe('teachers are not offered 排課 (#3738 review)', () => {
   it('hides the manual-session CTA when canManualSession is false, shows it by default', () => {
     const has = (props) => mount(EnrollmentConflictDecisionModal, {
       props: { show: true, conflicts: [conflict()], classType: 'tutoring', ...props },
-    }).findAll('button').some((b) => b.text() === '新增下一堂');
+    }).findAll('button').some((b) => b.text() === '排課');
     expect(has({})).toBe(true);
     expect(has({ canManualSession: false })).toBe(false);
     expect(calendar).toContain(':can-manual-session="!isTeacher"');

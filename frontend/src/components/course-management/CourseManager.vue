@@ -160,10 +160,6 @@ export default {
       if (typeof evt === 'string') emit('action', { name: evt });
       else emit('action', evt && typeof evt === 'object' ? evt : { name: evt });
     };
-    const primaryScheduleCta = () => {
-      if (props.isManualOccurrence) return '＋新增下一堂';
-      return '排課';
-    };
     const billingType = () => (props.course.payment_type === 'session' ? '堂數制' : '月結');
     const statusTone = computed(() => {
       if (props.course?.usage_balance_status === 'review_required') return 'warn';
@@ -210,7 +206,7 @@ export default {
     const badgeCls = { ok: 'tw:bg-[var(--ds-success-wash)] tw:text-foreground', warn: 'tw:bg-[var(--ds-warning-wash)] tw:text-foreground', neutral: 'tw:bg-secondary tw:text-tpl-secondary' };
     return {
       courseLink, copyLinkFailed, copyLinkSucceeded, copyLinkBusy, copyCourseLink,
-      cls, badgeCls, cat, CalendarClock, Wallet, Repeat, Hash, panelRef, titleRef, onKeydown, onTabKey, tabs: TABS, activeTab, act, primaryScheduleCta, billingType, statusTone,
+      cls, badgeCls, cat, CalendarClock, Wallet, Repeat, Hash, panelRef, titleRef, onKeydown, onTabKey, tabs: TABS, activeTab, act, billingType, statusTone,
       sessionsView, focusedSessionId, clearSessionFocus, visibleCancelledUnits,
       dangerOpen, listUnits, sessionNo, onSelectDay, onMoveSession, monthlySummary, gapMonths, selectedPeriod, effectivePaymentLabel, periodPaymentLabel,
     };
@@ -367,7 +363,7 @@ export default {
                 :class="cls.primary"
                 data-testid="course-manager-schedule-cta"
                 @click="act('manual-session')"
-              >{{ primaryScheduleCta() }}</Button>
+              >排課</Button>
               <Button
                 v-if="isSessionMode && canQuickAdd"
                 variant="secondary"

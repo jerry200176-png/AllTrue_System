@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-10-add-lesson-three-words
+    published_at: "2026-12-10"
+    audiences:
+      - director
+    importance: digest
+    title: 加一堂課的說法統一
+    summary: 未來的課叫「排課」，已上過的叫「補登」，名字變短、功能不變。
+    items:
+      - category: improved
+        text: 「＋新增下一堂」改叫「排課」，「補登已上過的課」改叫「補登」。
+    source_refs:
+      - "changelog:2026-12-10:add-lesson-three-words"

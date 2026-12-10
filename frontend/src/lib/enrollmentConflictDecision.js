@@ -71,7 +71,7 @@ export function collectStudentCourses(courseMap, student) {
 }
 
 /**
- * in-app #382: a manual (逐堂手動排課) course with lessons left and nothing booked needs 新增下一堂, not 加購 or a second
+ * in-app #382: a manual (逐堂手動排課) course with lessons left and nothing booked needs 排課, not 加購 or a second
  * course. Unknown counts never qualify.
  */
 export function needsFirstManualLesson(c) {

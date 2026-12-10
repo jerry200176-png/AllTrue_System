@@ -44,6 +44,7 @@ const NAMES = ['林宥辰', '陳品妤', '王子謙', '張育豪', '李欣怡', 
 const BINDING_HEALTH_NAMES = [...NAMES.slice(0, 11), '歐陽子安'];
 const SUBJECTS = ['國中數學', '高中英文', '國小自然', '高二物理（先修班）', '國中理化與生物綜合複習衝刺班', '一對一作文'];
 
+const FEE_LEDGER_NAMES = ['歐陽子安', '林宥辰', '范姜宜蓁', '陳品妤'];
 const COURSE_NAMES = ['林宥辰', '歐陽子晴', '范姜宜蓁', '司馬文傑', '陳品妤', '曾翊'];
 const COURSE_MGMT = {
   // 課程查找, slices 1-4 (issue 4989): header, toolbar, 課程分布 strip, the student group cards and the course rows inside them.
@@ -1474,6 +1475,59 @@ const PAGES = [
       },
     },
   },
+  ...[false, true].map((withDialog) => ({
+    // 帳務中心 sub-panel: 代收代付. Names stay on one line, money columns never wrap, rows and dialog controls are 44px, the dialog fits the screen.
+    key: withDialog ? 'tuition-fee-ledger-dialog' : 'tuition-fee-ledger',
+    url: '/pilot-mount.html?page=tuition',
+    names: withDialog ? ['歐陽子安'] : FEE_LEDGER_NAMES,
+    allNames: !withDialog,
+    rows: withDialog ? [] : ['[data-testid="fee-charges"] tbody tr td:first-child'],
+    touch: withDialog
+      ? ['[data-testid="fee-dialog"] button:not([data-slot="dialog-close"]):not([data-slot="checkbox"])', '[data-testid="fee-dialog"] input:not([type="hidden"])', '[data-testid="fee-dialog"] select', '[data-testid="fee-dialog"] label:has([data-slot="checkbox"])']
+      : ['[data-testid="fee-ledger"] tbody button', '[data-testid="fee-add-charge"]', '[data-testid="fee-add-payout"]', 'label:has([data-testid="fee-unpaid-only"])'],
+    mock: async (page) => {
+      await PAGES.find((p) => p.key === 'tuition-monthly-summary').mock(page);
+      const charge = (id, name, status) => ({ id, student_name: name, category: 'books', category_label: '書籍費', title: '國中數學第三冊講義與習作', amount: 1234567, charged_on: '2026-11-03', status, ...(status === 'paid' ? { paid_on: '2026-11-04', paid_method: 'transfer' } : {}) });
+      await page.route('**/api/v1/fee-ledger**', (r) => json(r, {
+        charges: [charge(1, FEE_LEDGER_NAMES[0], 'unpaid'), charge(2, FEE_LEDGER_NAMES[1], 'paid'), charge(3, FEE_LEDGER_NAMES[2], 'voided'), charge(4, FEE_LEDGER_NAMES[3], 'unpaid')],
+        payouts: [{ id: 5, category_label: '書籍費', title: '書商十一月書款（含運費）', amount: 9876543, paid_on: '2026-11-05', status: 'active' }],
+        summary: { rows: [{ category: 'books', label: '書籍費', charged: 4938268, collected: 1234567, outstanding: 3703701, paid_out: 9876543, balance: -8641976 }], total: { charged: 4938268, collected: 1234567, outstanding: 3703701, paid_out: 9876543, balance: -8641976 } },
+        categories: { books: '書籍費', materials: '教材費', sundry: '雜費', other: '其他' },
+        methods: { cash: '現金', transfer: '匯款' },
+      }));
+    },
+    setup: async (page) => {
+      await page.getByRole('tab', { name: '代收代付', exact: true }).click();
+      await expect(page.getByTestId('fee-charges')).toBeVisible();
+      if (withDialog) {
+        await page.getByTestId('fee-add-charge').click();
+        await expect(page.getByTestId('fee-dialog')).toBeVisible();
+        await waitForDialogMotion(page);
+      }
+    },
+    extra: withDialog ? {
+      run: () => {
+        const dialog = document.querySelector('[data-testid="fee-dialog"]');
+        const box = dialog.getBoundingClientRect();
+        const scroller = [...dialog.querySelectorAll('*')].find((el) => getComputedStyle(el).overflowY === 'auto');
+        const buttons = [...dialog.querySelectorAll('[data-slot="dialog-footer"] button')].map((b) => b.getBoundingClientRect());
+        return { inView: box.left >= 0 && box.right <= window.innerWidth && box.top >= 0 && box.bottom <= window.innerHeight + 1, bodyOverflowX: scroller ? scroller.scrollWidth - scroller.clientWidth : 0, dialogOverflowX: dialog.scrollWidth - dialog.clientWidth, footerOnScreen: buttons.every((r) => r.bottom <= window.innerHeight), focusInside: dialog.contains(document.activeElement) };
+      },
+      assert: (r) => {
+        expect(r.inView, 'the dialog sits inside the viewport').toBe(true);
+        expect(r.bodyOverflowX, 'the dialog body does not scroll sideways').toBeLessThanOrEqual(1);
+        expect(r.dialogOverflowX, 'the dialog does not scroll sideways').toBeLessThanOrEqual(1);
+        expect(r.footerOnScreen, 'the buttons stay on screen').toBe(true);
+        expect(r.focusInside, 'focus is inside the dialog').toBe(true);
+      },
+    } : {
+      run: () => [...document.querySelectorAll('[data-testid="fee-ledger"] td')].filter((td) => /NT\$/.test(td.textContent) && td.getBoundingClientRect().width > 0).map((td) => ({ text: td.textContent.trim(), oneLine: td.getBoundingClientRect().height < parseFloat(getComputedStyle(td).lineHeight) * 1.9 || td.scrollWidth <= td.clientWidth + 1, clipped: td.scrollWidth > td.clientWidth + 1 })),
+      assert: (cells) => {
+        expect(cells.length, 'money cells are on screen').toBeGreaterThan(0);
+        for (const c of cells) expect(c.clipped, `${c.text} is clipped`).toBe(false);
+      },
+    },
+  })),
   COURSE_MGMT,
   COURSE_MGMT_HELP_OPEN,
   COURSE_MGMT_HISTORY,
