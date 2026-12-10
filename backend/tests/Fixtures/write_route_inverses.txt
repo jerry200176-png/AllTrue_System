@@ -295,6 +295,7 @@ POST api/v1/study-tasks/{task}/apply-to-students
 POST api/v1/subjects
 POST api/v1/swipe-photo
 POST api/v1/swipe-rfid
+POST api/v1/teacher-attendance/clock => POST api/v1/teacher-attendance/{id}/adjust
 POST api/v1/teacher-attendance/month-close
 POST api/v1/teacher-attendance/month-reopen
 POST api/v1/teacher-attendance/{id}/adjust
