@@ -564,7 +564,7 @@
             </div>
             <div class="tw:flex tw:shrink-0 tw:items-center tw:gap-2">
               <StatusBadge :tone="row.payment_status === 'pending_report' ? 'warning' : 'danger'" :title="legacyPaidOnly(row) ? LEGACY_FLAG_UNVERIFIED_HELP : undefined">{{ statusLabel(row) }}</StatusBadge>
-              <strong class="tw:text-tpl-body tw:font-semibold tw:tabular-nums tw:text-foreground">{{ formatCurrency(row.payable_outstanding ?? row.payable_amount ?? 0) }}</strong>
+              <strong class="tw:text-tpl-body tw:font-semibold tw:tabular-nums tw:text-foreground">{{ formatCurrency(batchAmount(row)) }}</strong>
             </div>
           </div>
         </div>
@@ -1026,8 +1026,10 @@ const batchForm = ref({
 
 const selectedIdSet = computed(() => new Set(selectedIds.value));
 
-// A batch report needs a real amount: unbilled rows with a null/0 payable would be sent as amount 0.
-const hasBatchAmount = (r) => Number(r?.payable_outstanding ?? r?.payable_amount ?? 0) > 0;
+// What one batch row records: the bill's outstanding; a count contract with no bill yet (in-app #622) records its
+// contract price, the most the server accepts for it. Anything else unbilled has no amount and stays out.
+const batchAmount = (r) => Number(r?.payable_outstanding ?? r?.payable_amount ?? (r?.can_record_unbilled_count ? r?.charge : 0) ?? 0);
+const hasBatchAmount = (r) => batchAmount(r) > 0;
 
 const selectedRows = computed(() => rows.value.filter((r) => selectedIdSet.value.has(r.id)));
 const batchMode = computed(() => {
@@ -1041,7 +1043,7 @@ const batchPreviewRows = computed(() => {
   }
   return selectedRows.value.filter((r) => (r.payment_status === 'unpaid' || r.payment_status === 'partial' || r.payment_status === 'pending_reconciliation') && hasBatchAmount(r));
 });
-const batchPreviewTotal = computed(() => batchPreviewRows.value.reduce((total, row) => total + Number(row.payable_outstanding ?? row.payable_amount ?? 0), 0));
+const batchPreviewTotal = computed(() => batchPreviewRows.value.reduce((total, row) => total + batchAmount(row), 0));
 
 const batchRowLabel = (r) => [r.student_name, r.subject].filter(Boolean).join(' ') || `課程 ${r.id}`;
 
@@ -1099,8 +1101,8 @@ watch(activeAccountingTab, () => {
 });
 
 // F-5a2: batch actions from the student list. Which contracts a student brings follows the table's rules:
-// 回報 = invoiced and still owing with an amount; 確認入帳 = a parent report is waiting.
-const isBatchReportable = (r) => ['unpaid', 'partial', 'pending_reconciliation'].includes(r.payment_status) && r.payable_status === 'invoiced' && hasBatchAmount(r);
+// 回報 = invoiced and still owing with an amount, or a count contract with no bill yet; 確認入帳 = a parent report is waiting.
+const isBatchReportable = (r) => ['unpaid', 'partial', 'pending_reconciliation'].includes(r.payment_status) && (r.payable_status === 'invoiced' || r.can_record_unbilled_count === true) && hasBatchAmount(r);
 const isBatchConfirmable = (r) => r.payment_status === 'pending_report' && Boolean(r.latest_payment_report_id);
 // Billing v3: { [contractId]: 'confirm' | 'report' } for the contracts the batch preview accepts (BillList picks same-kind rows).
 const billBatchModes = computed(() => {
@@ -1272,7 +1274,7 @@ async function submitBatchReport() {
         idempotency_key: (batchRecordKey ||= paymentActions.newKey()),
         entries: rows.map((r) => ({
           student_class_id: Number(r.payable_class_id) || r.id, // #4011: the course the shown bill belongs to
-          amount: Number(r.payable_outstanding ?? r.payable_amount ?? 0),
+          amount: batchAmount(r),
           // #3875: the bill this row shows; without it the backend fallback may pick an older one.
           invoice_id: r.payable_invoice_id || undefined,
           account_last5: batchForm.value.payment_method === 'transfer' ? (batchLast5ById.value[r.id] || undefined) : undefined,
