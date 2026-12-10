@@ -3,7 +3,7 @@
 namespace App\Operations\Strategies;
 
 use App\Models\{BugReport, BugReportComment};
-use App\Operations\Inapp\{InappReportReplyGuard, InappReportResolveEvidence, InappStandingPolicy};
+use App\Operations\Inapp\{InappReportReplyGuard, InappReportResolveEvidence, InappSafetyHold, InappStandingPolicy};
 use App\Services\BugReportService;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
@@ -97,6 +97,7 @@ final class InappReportDeclineLoggedStrategy
         if (!in_array($close['kind'] ?? null, InappStandingPolicy::LOGGED_DISPOSITIONS, true)) return [...$errors, 'not_logged_close'];
         if ($issue === null || ($close['github_issue_url'] ?? null) !== $p['github_issue_url']) $errors[] = 'issue_mismatch';
         if (!in_array((int) $bug->id, BugReportService::loggedNotDoneIds([(int) $bug->id]), true)) $errors[] = 'not_pending';
+        if (InappSafetyHold::held($bug)) $errors[] = 'safety_review_required'; // same rule as the follow-up reply
 
         return $errors;
     }
