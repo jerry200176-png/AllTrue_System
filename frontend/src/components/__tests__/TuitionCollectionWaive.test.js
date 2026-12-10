@@ -40,8 +40,9 @@ describe('tuition 確認不收 (waive) action', () => {
   });
 
   it('refuses to batch-select or submit rows whose payable is null or 0', () => {
-    expect(source).toContain("const hasBatchAmount = (r) => Number(r?.payable_outstanding ?? r?.payable_amount ?? 0) > 0;");
-    expect(source).toContain("r.payable_status === 'invoiced' && hasBatchAmount(r)"); // what the student list may pick
+    expect(source).toContain("const batchAmount = (r) => Number(r?.payable_outstanding ?? r?.payable_amount ?? (r?.can_record_unbilled_count ? r?.charge : 0) ?? 0);");
+    expect(source).toContain("const hasBatchAmount = (r) => batchAmount(r) > 0;");
+    expect(source).toContain("(r.payable_status === 'invoiced' || r.can_record_unbilled_count === true) && hasBatchAmount(r)"); // what the student list may pick
     expect(source.match(/&& hasBatchAmount\(r\)\)/g)).toHaveLength(3); // preview rows, submit rows, open-preview rows
   });
 });

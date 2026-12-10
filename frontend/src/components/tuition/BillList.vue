@@ -137,8 +137,8 @@
                 <Checkbox
                   v-if="selectable(b)"
                   :model-value="selected.has(b.key)"
-                  :disabled="Boolean(pickedKind) && pickedKind !== b.kind"
-                  :title="pickedKind && pickedKind !== b.kind ? '一次只能選同一種' : undefined"
+                  :disabled="Boolean(pickedKind) && pickedKind !== modeOf(b)"
+                  :title="pickedKind && pickedKind !== modeOf(b) ? '一次只能選同一種' : undefined"
                   :class="['bl__check', checkBox]"
                   :aria-label="`選取 ${b.student_name} ${b.subject}`"
                   :data-testid="`bill-pick-${b.key}`"
@@ -370,9 +370,11 @@ const exportPayload = () => ({
 
 const menuGroups = (b) => billMenuGroups(b, props);
 
-// Batch: only rows of the same kind can be picked together, and only contracts the page's batch preview accepts.
+// Batch: only rows of the same action (登記 or 確認入帳) can be picked together, and only contracts the page's batch
+// preview accepts. A count contract with no bill yet is 登記 too (in-app #622), so it can go with the unpaid bills.
 const selected = ref(new Set());
-const selectable = (b) => (b.kind === 'confirm' || b.kind === 'owing') && b.class_id != null && Boolean(props.batchModes[b.class_id]);
+const modeOf = (b) => (b?.class_id != null && props.batchModes[b.class_id]) || '';
+const selectable = (b) => Boolean(modeOf(b)) && (b.kind === 'confirm' || b.kind === 'owing' || canRecordUnbilled(b));
 // Why a row has no checkbox while others do (the column stays reserved so every row lines up).
 const noPickReason = (b) => (b.kind === 'confirm' || b.kind === 'owing'
   ? '這一筆目前不能批次處理（缺少帳單或金額）'
@@ -382,16 +384,16 @@ const anyCheck = computed(() => selectableRows.value.length > 0);
 // Derived from every selected row (not just the visible ones), and cleared on any view change, so the bar never mixes kinds.
 const picked = computed(() => rows.value.filter((b) => selected.value.has(b.key) && selectable(b)));
 const pickedOwed = computed(() => sumOwed(picked.value));
-const pickedKind = computed(() => picked.value[0]?.kind || '');
-const pickedMode = computed(() => (pickedKind.value === 'confirm' ? 'confirm' : 'report'));
-const allKind = computed(() => pickedKind.value || selectableRows.value[0]?.kind);
-const allPicked = computed(() => { const same = selectableRows.value.filter((b) => b.kind === allKind.value); return same.length > 0 && picked.value.length === same.length; });
+const pickedKind = computed(() => modeOf(picked.value[0])); // the picked action, '' when nothing is picked
+const pickedMode = computed(() => pickedKind.value || 'report');
+const allKind = computed(() => pickedKind.value || modeOf(selectableRows.value[0]));
+const allPicked = computed(() => { const same = selectableRows.value.filter((b) => modeOf(b) === allKind.value); return same.length > 0 && picked.value.length === same.length; });
 function pick(key, on) {
   const next = new Set(selected.value);
   if (on) next.add(key); else next.delete(key);
   selected.value = next;
 }
-const pickAll = (on) => { selected.value = on ? new Set(selectableRows.value.filter((b) => b.kind === allKind.value).map((b) => b.key)) : new Set(); };
+const pickAll = (on) => { selected.value = on ? new Set(selectableRows.value.filter((b) => modeOf(b) === allKind.value).map((b) => b.key)) : new Set(); };
 const clearSelection = () => { selected.value = new Set(); };
 // Adjacent student in the list as filtered (drawer ↑/↓): the first visible contract of the next/previous student.
 function neighbor(studentId, dir) {
