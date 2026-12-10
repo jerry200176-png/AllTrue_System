@@ -111,7 +111,8 @@
       </div>
     </section>
 
-    <!-- Clock-in Status Card -->
+    <!-- Clock-in Status Card (sibling button below: never nest a button inside the card button) -->
+    <div class="th-clockin-wrap">
     <button
       type="button"
       class="th-clockin-card card"
@@ -160,6 +161,18 @@
         <span>第一堂課：{{ clockinRecord.first_class_start_time }}</span>
       </span>
     </button>
+    <Alert v-if="clockinPunchError" tone="danger" title="打卡沒有成功，請再按一次" class="tw:mb-3 tw:text-tpl-body" />
+    <Button
+      v-if="canWebClock"
+      type="button"
+      :class="control.row"
+      class="tw:mb-3 tw:w-full"
+      :disabled="clockinPunching"
+      @click="webClock"
+    >
+      {{ clockinOpen ? '下班打卡' : '上班打卡' }}
+    </Button>
+    </div>
 
     <details :class="surface.card" class="tw:group tw:mb-3 tw:min-w-0">
       <AttendanceDisclosureSummary title="我的本月打卡紀錄" />
@@ -434,6 +447,34 @@ const clockinCardClass = computed(() => {
   if (s === 'normal') return clockinRecord.value.sign_out_dt ? 'th-ckin-done' : 'th-ckin-working';
   return 'th-ckin-empty';
 });
+
+// 手機打卡：只在 web_clock_campus_ids 含目前分校時出現（後端同一份規則）。
+// ponytail: no offline queue — a failed punch shows an error and the teacher retries; add a queue only if poor networks keep failing.
+const clockinPunching = ref(false);
+const clockinPunchError = ref(false);
+const canWebClock = computed(() => !clockinLoading.value && !clockinError.value
+  && (clockinRecord.value.web_clock_campus_ids || []).includes(Number(props.branchId)));
+const clockinOpen = computed(() => !!clockinRecord.value.sign_in_dt && !clockinRecord.value.sign_out_dt);
+
+async function webClock() {
+  if (clockinPunching.value) return;
+  clockinPunching.value = true;
+  clockinPunchError.value = false;
+  try {
+    const token = await getToken();
+    const res = await fetch('/api/v1/teacher-attendance/clock', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ campus_id: Number(props.branchId) }),
+    });
+    if (!res.ok) throw new Error('clock failed');
+    await fetchClockinStatus();
+  } catch {
+    clockinPunchError.value = true;
+  } finally {
+    clockinPunching.value = false;
+  }
+}
 
 async function fetchClockinStatus() {
   const sequence = ++clockinLoadSequence;

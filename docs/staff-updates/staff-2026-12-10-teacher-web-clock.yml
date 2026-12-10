@@ -1,0 +1,16 @@
+updates:
+  - id: staff-2026-12-10-teacher-web-clock
+    published_at: "2026-12-10"
+    audiences:
+      - director
+      - teacher
+    importance: digest
+    title: 老師手機打卡
+    summary: 興隆分校老師可在教學工作台直接打上班、下班卡。
+    items:
+      - category: added
+        text: 教學工作台多一顆「上班打卡／下班打卡」，不用刷卡。
+      - category: improved
+        text: 主任在老師出勤看得到這筆是「手動」打的。
+    source_refs:
+      - "changelog:2026-12-10:teacher-web-clock"

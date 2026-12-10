@@ -7,6 +7,7 @@ use App\Models\TeacherSignIn;
 use App\Models\TeacherSignInAdjustment;
 use App\Services\TeacherAttendanceMonth;
 use App\Services\TeacherClassCalendar;
+use App\Services\TeacherClock;
 use App\Support\TeacherProfileDirectory;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
@@ -51,6 +52,38 @@ class TeacherAttendanceController extends Controller
             }
         }
 
+        return response()->json($this->todayPayload((int) $teacherId, (int) $teacherId === (int) $authTeacherId ? $campusIds : []));
+    }
+
+    /**
+     * POST /api/v1/teacher-attendance/clock
+     * 老師用手機自己打上班／下班（只限 perfflags.teacher_web_clock_campus_ids 的分校）。時間一律用伺服器現在。
+     */
+    public function clock(Request $request)
+    {
+        $campusIds     = $request->attributes->get('auth_campus_ids', []);
+        $authTeacherId = $request->attributes->get('auth_teacher_id');
+        if (! $authTeacherId) {
+            return response()->json(['message' => 'teacher_id required'], 422);
+        }
+
+        $campusId = (int) $request->validate(['campus_id' => 'required|integer'])['campus_id'];
+        if (! in_array($campusId, array_map('intval', $campusIds), true)) {
+            return response()->json(['message' => 'Forbidden'], 403);
+        }
+        if (! TeacherClock::webCampusAllowed($campusId)) {
+            return response()->json(['message' => '此分校請用刷卡機打卡'], 403);
+        }
+
+        // ponytail: Source 欄位是 ENUM(rfid, manual)，手機打卡先記 'manual'（月表顯示「手動」）；要分開顯示再加 migration。
+        $result = TeacherClock::punch((int) $authTeacherId, $campusId, now(), 'manual');
+
+        return response()->json($this->todayPayload((int) $authTeacherId, $campusIds) + ['action' => $result['action']]);
+    }
+
+    /** @param array<int> $ownCampusIds 呼叫者自己的分校（查別人時傳空陣列） */
+    private function todayPayload(int $teacherId, array $ownCampusIds): array
+    {
         $today = now()->toDateString();
 
         $record = TeacherSignIn::where('TeacherID', $teacherId)
@@ -68,7 +101,7 @@ class TeacherAttendanceController extends Controller
             ->orderBy('start_time')
             ->first();
 
-        return response()->json([
+        return [
             'date'                   => $today,
             'teacher_id'             => $teacherId,
             'teacher_name'           => $teacherName,
@@ -78,7 +111,8 @@ class TeacherAttendanceController extends Controller
             'source'                 => $record?->Source ?? null,
             'first_class_start_time' => $firstClass?->start_time ?? null,
             'late_threshold_minutes' => self::LATE_THRESHOLD_MINUTES,
-        ]);
+            'web_clock_campus_ids'   => array_values(array_filter(array_map('intval', $ownCampusIds), [TeacherClock::class, 'webCampusAllowed'])),
+        ];
     }
 
     /**

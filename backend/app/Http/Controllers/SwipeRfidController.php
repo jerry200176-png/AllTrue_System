@@ -20,6 +20,7 @@ use App\Services\SessionDeductionService;
 use App\Services\StudentPresenceBackfillService;
 use App\Services\TeacherAttendanceMonth;
 use App\Services\TeacherClassCalendar;
+use App\Services\TeacherClock;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -347,126 +348,25 @@ class SwipeRfidController extends Controller
         ];
     }
 
-    private const TEACHER_SWIPE_DEBOUNCE_SECONDS = 60;
+    private const TEACHER_SWIPE_DEBOUNCE_SECONDS = TeacherClock::DEBOUNCE_SECONDS;
 
     /**
      * @param User $teacher
      */
     private function handleTeacherSwipe(User $teacher, Campus $campus, Carbon $swipeAt)
     {
-        $campusId    = $campus->id;
-        $today       = $swipeAt->toDateString();
-        $teacherName = $teacher->Name ?? '';
-
-        $openRecord = TeacherSignIn::where('TeacherID', $teacher->id)
-            ->whereDate('SignInDT', $today)
-            ->whereNull('SignOutDT')
-            ->orderBy('id', 'desc')
-            ->first();
-
-        // 還沒簽退就到別間分校刷卡：前一筆標「跨校自動簽退」（月表算異常讓主任確認），這裡開新的上班
-        if ($openRecord && (int) $openRecord->CampusID !== (int) $campusId) {
-            $openRecord->SignOutDT = $swipeAt;
-            $openRecord->Memo = TeacherAttendanceMonth::CROSS_CAMPUS_MEMO;
-            $openRecord->MDT = $swipeAt;
-            $openRecord->save();
-            $openRecord = null;
-        }
-
-        if ($openRecord) {
-            // NFR-003: RF bounce debounce — 60 秒內重複訊號直接忽略，不自動簽退
-            $ageSeconds = (int) Carbon::parse($openRecord->SignInDT)->diffInSeconds($swipeAt, true);
-            if ($ageSeconds <= self::TEACHER_SWIPE_DEBOUNCE_SECONDS) {
-                return response()->json([
-                    'ok'     => true,
-                    'type'   => 'teacher',
-                    'action' => 'duplicate_ignored',
-                    'record' => $openRecord,
-                    'teacher' => ['id' => $teacher->id, 'name' => $teacherName],
-                    'campus' => [
-                        'TelegramChatID' => $campus->TelegramChatID ?? null,
-                        'TelegramToken'  => $campus->TelegramToken ?? null,
-                    ],
-                ], 200);
-            }
-
-            $openRecord->SignOutDT = $swipeAt;
-            $openRecord->MDT = $swipeAt;
-            $openRecord->save();
-
-            return response()->json([
-                'ok'     => true,
-                'type'   => 'teacher',
-                'action' => 'sign_out',
-                'record' => $openRecord->fresh(),
-                'teacher' => ['id' => $teacher->id, 'name' => $teacherName],
-                'campus' => [
-                    'TelegramChatID' => $campus->TelegramChatID ?? null,
-                    'TelegramToken'  => $campus->TelegramToken ?? null,
-                ],
-            ], 200);
-        }
-
-        $status = $this->resolveTeacherSignInStatus($teacher->id, $campusId, $swipeAt);
-
-        $record = TeacherSignIn::create([
-            'TeacherID'  => $teacher->id,
-            'CampusID'   => $campusId,
-            'SignInDT'   => $swipeAt,
-            'SignOutDT'  => null,
-            'MDT'        => $swipeAt,
-            'Source'     => 'rfid',
-            'Status'     => $status,
-        ]);
+        ['action' => $action, 'record' => $record] = TeacherClock::punch((int) $teacher->id, (int) $campus->id, $swipeAt, 'rfid');
 
         return response()->json([
             'ok'     => true,
             'type'   => 'teacher',
-            'action' => 'sign_in',
+            'action' => $action,
             'record' => $record,
-            'teacher' => ['id' => $teacher->id, 'name' => $teacherName],
+            'teacher' => ['id' => $teacher->id, 'name' => $teacher->Name ?? ''],
             'campus' => [
                 'TelegramChatID' => $campus->TelegramChatID ?? null,
                 'TelegramToken'  => $campus->TelegramToken ?? null,
             ],
-        ], 201);
-    }
-
-    /**
-     * 計算老師簽到的異常狀態：只比「這間分校」今天第一堂，且只看今天第一次到這間分校（跑校不誤判）。
-     * 月表／今日頁會用 TeacherAttendanceMonth 重算；這裡只是刷卡當下的快照。
-     * 失敗時 fallback 為 pending_review，不中斷打卡流程。
-     */
-    private function resolveTeacherSignInStatus(int $teacherId, int $campusId, Carbon $swipeAt): string
-    {
-        try {
-            $today = $swipeAt->toDateString();
-
-            $classes = TeacherClassCalendar::load($today, $today, [$campusId], $teacherId)[$teacherId][$today] ?? [];
-            if ($classes === []) {
-                return 'source_only';
-            }
-
-            $arrivedEarlier = TeacherSignIn::query()->where('TeacherID', $teacherId)
-                ->where('CampusID', $campusId)
-                ->whereDate('SignInDT', $today)
-                ->where('SignInDT', '<', $swipeAt)
-                ->exists();
-            if ($arrivedEarlier) {
-                return 'normal';
-            }
-
-            $classStart = Carbon::parse("{$today} " . min(array_column($classes, 'start')));
-            $threshold  = $classStart->copy()->addMinutes(TeacherAttendanceMonth::LATE_GRACE_MINUTES);
-
-            return $swipeAt->lte($threshold) ? 'normal' : 'late';
-        } catch (\Throwable $e) {
-            Log::warning('resolveTeacherSignInStatus failed, fallback to pending_review', [
-                'teacher_id' => $teacherId,
-                'swipe_at'   => $swipeAt->toIso8601String(),
-                'error'      => $e->getMessage(),
-            ]);
-            return 'pending_review';
-        }
+        ], $action === 'sign_in' ? 201 : 200);
     }
 }

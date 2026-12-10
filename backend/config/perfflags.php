@@ -74,6 +74,10 @@ return [
     // it only changes what can be created or switched and changes no balance.
     'actual_duration_campus_ids' => env('PERF_ACTUAL_DURATION_CAMPUS_IDS', '*'),
 
+    // Campuses whose teachers may clock in/out from the phone (no RFID) — 17 興隆分校: its network is too poor for the
+    // reader (Founder 2026-12-10). "*" = every campus, "" = none. Phone punches are stored with Source 'manual'.
+    'teacher_web_clock_campus_ids' => env('TEACHER_WEB_CLOCK_CAMPUS_IDS', '17'),
+
     // Founder 2026-12-02 (#5855): campus pairs that are one place, as "a-b,c-d" ("" = none). "11-13" = 新莊分校 +
     // 新莊中平分校 (same building; teachers teach mixed classes, students attend at both). The schedule guard reads a
     // pair together: teacher clashes, 1-on-3 capacity and the student's own overlap are checked as in one campus, and
