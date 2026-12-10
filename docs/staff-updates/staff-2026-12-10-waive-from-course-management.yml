@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-10-waive-from-course-management
+    published_at: "2026-12-10"
+    audiences:
+      - director
+    importance: digest
+    title: 課程管理可以直接「改成不收」
+    summary: 已結束、還有錢沒收的課，主任在課程管理那一列就能改成不收。
+    items:
+      - category: improved
+        text: 課程管理的已結束未收課程，新增「改成不收」按鈕，規則和帳務中心相同。
+    source_refs:
+      - "changelog:2026-12-10:waive-from-course-management"

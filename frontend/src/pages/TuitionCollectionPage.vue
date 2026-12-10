@@ -643,31 +643,7 @@
       </DialogContent>
     </Dialog>
 
-    <!-- Waive (確認不收) Dialog -->
-    <Dialog :open="waiveDialogOpen" @update:open="(v) => { if (!v && !waiveLoading) waiveDialogOpen = false; }">
-      <DialogContent v-if="waiveDialogOpen" data-testid="tc-waive-dialog" class="tw:flex tw:flex-col tw:gap-4 tw:sm:max-w-md">
-        <DialogHeader>
-          <DialogTitle class="tw:text-tpl-list tw:font-bold">改成「{{ WAIVED_LABEL }}」</DialogTitle>
-          <DialogDescription class="tw:text-tpl-caption tw:text-tpl-secondary">這筆改成「{{ WAIVED_LABEL }}」，不再列入未繳。紀錄會保留。</DialogDescription>
-        </DialogHeader>
-        <div v-if="waiveTarget" class="tw:flex tw:flex-col tw:gap-1 tw:rounded-2xl tw:bg-muted tw:px-4 tw:py-3">
-          <span class="tw:text-tpl-body tw:font-semibold tw:text-foreground">{{ waiveTarget.student_name }} — {{ waiveTarget.subject }}</span>
-          <small class="tw:text-tpl-caption tw:tabular-nums tw:text-tpl-secondary">{{ waivableAmount === null ? '金額載入中…' : `不收金額 ${formatCurrency(waivableAmount)}` }}</small>
-        </div>
-        <div class="tw:flex tw:flex-col tw:gap-1.5">
-          <label class="tw:text-tpl-caption tw:font-semibold tw:text-foreground" for="tc-waive-reason">不收原因（必填）</label>
-          <textarea id="tc-waive-reason" v-model="waiveReason" class="tw:w-full tw:rounded-xl tw:border tw:border-border tw:bg-card tw:p-3 tw:text-tpl-body tw:text-foreground tw:outline-none tw:focus-visible:ring-3 tw:focus-visible:ring-ring/50" placeholder="請輸入不收原因…" maxlength="200" rows="3"></textarea>
-          <div class="tw:text-right tw:text-tpl-caption tw:tabular-nums tw:text-tpl-secondary">{{ waiveReason.length }} / 200</div>
-        </div>
-        <DialogFooter class="tw:gap-2">
-          <Button variant="outline" :class="[control.row, 'tw:text-foreground']" :disabled="waiveLoading" @click="waiveDialogOpen = false">取消</Button>
-          <Button variant="destructive" :class="control.row" :disabled="waiveReason.trim().length < 2 || waiveLoading || waivableAmount === null" @click="confirmWaive">
-            <Loader2 v-if="waiveLoading" class="tw:size-4 tw:animate-spin" :stroke-width="2" aria-hidden="true" />
-            改成「{{ WAIVED_LABEL }}」
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+    <WaiveCourseDialog :course="waiveTarget" @close="waiveTarget = null" @waived="onWaived" />
 
     <!-- Settle (Close) Confirmation Dialog -->
     <Dialog :open="settleDialogOpen" @update:open="(v) => { if (!v && !settleLoading) settleDialogOpen = false; }">
@@ -773,6 +749,7 @@ import { isDirectorRole } from '../lib/roleCapabilities.js';
 import { summarizeBatchResults } from '../lib/batchResultSummary.js';
 import { useToast } from '../composables/useToast';
 import { authedFetch } from '../lib/authedFetch.js';
+import WaiveCourseDialog from '../components/tuition/WaiveCourseDialog.vue';
 import { exportBillsXlsx } from '../lib/billExport.js';
 import * as paymentActions from '../lib/paymentActions.js';
 import MonthlyBillingReview from '../components/MonthlyBillingReview.vue';
@@ -1754,28 +1731,13 @@ function showToast(msg, type = 'success') {
   ({ error: _toast.error, warning: _toast.warning, success: _toast.success }[type] || _toast.success)(msg);
 }
 
-// ═══ Waive (確認不收) Dialog — director only ═══
-const waiveDialogOpen = ref(false);
+// ═══ Waive (確認不收) — director only; the dialog owns the amount and the request ═══
 const waiveTarget = ref(null);
-const waiveReason = ref('');
-const waiveLoading = ref(false);
-const waivableAmount = ref(null); // 由後端 settled-courses 的 waivable_amount 提供（與確認不收同一算法）
-
-async function openWaiveDialog(row) {
-  waiveTarget.value = row;
-  waiveReason.value = '';
-  waivableAmount.value = null;
-  waiveDialogOpen.value = true;
-  try {
-    const resp = await authedFetch(`/api/v1/accounting/settled-courses?course_id=${encodeURIComponent(row.id)}`, {
-      headers: { Accept: 'application/json' },
-    }, getToken());
-    const match = resp.ok ? ((await resp.json()).data || [])[0] : null;
-    if (match) waivableAmount.value = Number(match.waivable_amount ?? 0);
-    else showToast('無法取得不收金額', 'error');
-  } catch (e) {
-    showToast('無法取得不收金額', 'error');
-  }
+function openWaiveDialog(row) { waiveTarget.value = row; }
+async function onWaived() {
+  waiveTarget.value = null;
+  showToast(`已改成「${WAIVED_LABEL}」，移至歷史`, 'warning');
+  await Promise.all([loadAlerts(), loadSettledCourses()]);
 }
 
 const reviewNeeds = (row, action) => reviewReasonFixes(row.review_reasons).some((r) => r.action === action);
@@ -1801,30 +1763,6 @@ async function checkReviewed(row) {
     await Promise.all([loadAlerts(), loadSettledCourses()]);
   } catch (e) {
     showToast(e.message || '操作失敗', 'error');
-  }
-}
-
-async function confirmWaive() {
-  const reason = waiveReason.value.trim();
-  if (!waiveTarget.value || reason.length < 2 || waivableAmount.value === null) return;
-  waiveLoading.value = true;
-  try {
-    const resp = await authedFetch(`/api/v1/accounting/courses/${waiveTarget.value.id}/waive`, {
-      method: 'POST',
-      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-      body: JSON.stringify({ reason, expected_amount: waivableAmount.value }),
-    }, getToken());
-    if (!resp.ok) {
-      const err = await resp.json().catch(() => ({}));
-      throw new Error(err.message || `操作失敗（${resp.status}）`);
-    }
-    waiveDialogOpen.value = false;
-    showToast(`已改成「${WAIVED_LABEL}」，移至歷史`, 'warning');
-    await Promise.all([loadAlerts(), loadSettledCourses()]);
-  } catch (e) {
-    showToast(e.message || `改成「${WAIVED_LABEL}」失敗`, 'error');
-  } finally {
-    waiveLoading.value = false;
   }
 }
 
@@ -1918,7 +1856,7 @@ const settleSummary = computed(() => formatTuitionSettleSummary(settleTarget.val
 const settleNewerHint = computed(() => formatTuitionNewerCourseHint(settleTarget.value || {}));
 const settleTargetStillOwesSessions = computed(() => Number(settleTarget.value?.remaining_sessions ?? 0) > 0);
 // The drawer shows the money state, so it rereads after one of those dialogs closes (done or cancelled).
-watch([waiveDialogOpen, voidDialogOpen, settleDialogOpen], (now, before) => {
+watch([() => Boolean(waiveTarget.value), voidDialogOpen, settleDialogOpen], (now, before) => {
   if (!ledgerOpen.value || !now.some((open, i) => !open && before[i])) return;
   ledgerModal.value?.reload();
   ledgerModal.value?.focus(); // keyboard goes back to the drawer, where Esc and Tab work again
