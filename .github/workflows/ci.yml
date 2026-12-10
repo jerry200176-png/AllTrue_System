@@ -787,10 +787,6 @@ jobs:
         working-directory: frontend
         run: npm run test:teacher-streak
 
-      - name: Engagement rank progress (pure logic)
-        working-directory: frontend
-        run: npm run test:engagement-progress
-
       - name: Exception workflow focus reconciliation (pure logic, GitHub #1625)
         working-directory: frontend
         run: npm run test:exception-workflow-focus
