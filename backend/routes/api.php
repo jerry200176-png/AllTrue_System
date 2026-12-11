@@ -759,6 +759,7 @@ Route::prefix('v1')->group(function () {
         Route::get('course-packages/{id}', [\App\Http\Controllers\CoursePackageController::class, 'show']);
         Route::put('course-packages/{id}', [\App\Http\Controllers\CoursePackageController::class, 'update'])->middleware('role:director');
         Route::post('course-packages/{id}/recompute', [\App\Http\Controllers\CoursePackageController::class, 'recompute'])->middleware('role:director');
+        Route::post('course-packages/{id}/rebalance', [\App\Http\Controllers\CoursePackageController::class, 'rebalance'])->middleware('role:director');
         Route::post('course-packages/{id}/rebuild-ledger', [\App\Http\Controllers\CoursePackageController::class, 'rebuildLedger'])->middleware('role:director');
         Route::post('course-packages/{id}/month-bill', [\App\Http\Controllers\CoursePackageController::class, 'monthBill'])->middleware('role:director');
         Route::post('course-packages/{id}/bind-courses', [\App\Http\Controllers\CoursePackageController::class, 'bindCourses'])->middleware('role:director');

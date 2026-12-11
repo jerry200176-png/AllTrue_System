@@ -80,6 +80,15 @@ export async function recomputePackage(id) {
   return handleResponse(res);
 }
 
+export async function rebalancePackage(id, dryRun) {
+  const res = await fetch(`${API_BASE}/course-packages/${id}/rebalance`, {
+    method: 'POST',
+    headers: authHeaders(),
+    body: JSON.stringify({ dry_run: !!dryRun }),
+  });
+  return handleResponse(res);
+}
+
 export async function bindCoursesToPackage(id, studentClassIds, dryRun = false) {
   const res = await fetch(`${API_BASE}/course-packages/${id}/bind-courses`, {
     method: 'POST',
