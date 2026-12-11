@@ -12,7 +12,7 @@ final class McpAuthorizePage
             ? '<h1>無法連線</h1><div class="error">' . e($d['fatal']) . '</div>'
             : '<h1>讓「' . e($d['clientName']) . '」連到 AllTrue</h1>'
                 . '<p><b>未驗證的應用程式</b>：登入後會回到 <b>' . e((string) $d['host']) . '</b>。不是你剛剛要連的軟體，請直接關閉這一頁。</p>'
-                . '<p>用你平常的 AllTrue 帳號登入，按「允許」。AI 之後能看到你看得到的使用說明，以及你自己送出的回報進度，不會改任何資料。</p>'
+                . '<p>用你平常的 AllTrue 帳號登入，按「允許」。AI 之後只能看到你的身分和可以看的分校，不會改任何資料。</p>'
                 . (($d['error'] ?? null) ? '<div class="error">' . e($d['error']) . '</div>' : '')
                 . '<form method="post" action="' . e(url('/oauth/authorize')) . '">'
                 . collect($d['params'])->map(fn ($v, $k) => '<input type="hidden" name="' . e($k) . '" value="' . e((string) $v) . '">')->implode('')

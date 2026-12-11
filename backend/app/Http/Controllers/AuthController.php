@@ -807,7 +807,12 @@ class AuthController extends Controller
             return response()->json(['message' => 'Unauthorized'], 401);
         }
 
-        return response()->json(['revoked_count' => AuthToken::query()->where('user_id', (int) $user->id)->where('id', $id)->delete()]);
+        $row = AuthToken::query()->where('user_id', (int) $user->id)->where('id', $id)->first();
+        if ($row?->scope === 'mcp') {
+            SecurityAuditEvent::append('mcp.session.revoked', 'success', ['actor_type' => 'user', 'actor_id' => $user->id], ['client_id' => (string) $row->client_id]);
+        }
+
+        return response()->json(['revoked_count' => $row ? (int) $row->delete() : 0]);
     }
 
     private function getOrCreateNotificationPreferences(int $userId): array

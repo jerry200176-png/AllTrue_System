@@ -5,6 +5,13 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Schema;
 
+/**
+ * @property string|null $scope 'mcp' for an AI-connector token (#6223), otherwise null
+ * @property string|null $client_id
+ * @property string|null $refresh_hash
+ * @property string|null $prev_refresh_hash
+ * @property \Illuminate\Support\Carbon|null $refresh_expires_at
+ */
 class AuthToken extends Model
 {
     protected $table = 'auth_tokens';

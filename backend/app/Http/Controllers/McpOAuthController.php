@@ -30,6 +30,11 @@ class McpOAuthController extends Controller
         ]));
     }
 
+    public function mcpOtherMethods()
+    {
+        return McpOAuth::enabled() ? response('', 405)->header('Allow', 'POST') : response()->json(['message' => 'Not found'], 404);
+    }
+
     public function register(Request $request): JsonResponse
     {
         return $this->whenEnabled(function () use ($request) {

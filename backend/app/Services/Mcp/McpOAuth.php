@@ -23,7 +23,7 @@ final class McpOAuth
         return $user !== null && in_array((int) $user->getKey(), (array) config('ai_mcp.allowed_user_ids'), true);
     }
 
-    /** https on an allow-listed host (config ai_mcp.redirect_hosts), or http on the machine itself (desktop clients). No user-info, no fragment. */
+    /** One of the pinned callback URLs (config ai_mcp.redirect_urls), or http on the machine itself (desktop clients, any port and path). No user-info, no fragment. */
     public static function redirectUriOk(string $uri): bool
     {
         $p = parse_url($uri);
@@ -32,7 +32,7 @@ final class McpOAuth
         }
         $scheme = $p['scheme'] ?? '';
 
-        return ($scheme === 'https' && in_array(strtolower($p['host']), (array) config('ai_mcp.redirect_hosts'), true)) || ($scheme === 'http' && in_array($p['host'], ['localhost', '127.0.0.1', '[::1]'], true));
+        return ($scheme === 'https' && collect((array) config('ai_mcp.redirect_urls'))->contains(fn ($u) => str_ends_with($u, '*') ? str_starts_with($uri, substr($u, 0, -1)) : $u === $uri)) || ($scheme === 'http' && in_array($p['host'], ['localhost', '127.0.0.1', '[::1]'], true));
     }
 
     /** @param list<string> $redirectUris */

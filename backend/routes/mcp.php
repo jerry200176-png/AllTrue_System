@@ -16,4 +16,6 @@ Route::post('/oauth/register', [McpOAuthController::class, 'register'])->middlew
 Route::match(['get', 'post'], '/oauth/authorize', [McpOAuthController::class, 'authorizePage'])->middleware('throttle:30,1');
 Route::post('/oauth/token', [McpOAuthController::class, 'token'])->middleware('throttle:60,1');
 
+// Registered first so the flag also hides the package's GET/DELETE answers (405) while MCP_ENABLED is off.
+Route::match(['get', 'delete'], '/mcp', [McpOAuthController::class, 'mcpOtherMethods']);
 Mcp::web('/mcp', AllTrueServer::class)->middleware([McpGate::class, 'throttle:120,1']);

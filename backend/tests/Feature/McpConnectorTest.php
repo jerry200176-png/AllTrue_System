@@ -10,7 +10,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
-/** #6223 v1: OAuth sign-in for the AI connector and its three read-only tools. */
+/** #6223 v1: OAuth sign-in for the AI connector and its read-only whoami tool (search_help and my_reports follow in the next PR). */
 class McpConnectorTest extends TestCase
 {
     use RefreshDatabase;
@@ -32,7 +32,11 @@ class McpConnectorTest extends TestCase
         $this->get('/oauth/authorize?client_id=x')->assertNotFound();
         $this->postJson('/oauth/token', ['grant_type' => 'refresh_token'])->assertNotFound();
         $this->postJson('/mcp', $this->rpc('whoami'))->assertNotFound();
+        $this->getJson('/mcp')->assertNotFound();
+        $this->deleteJson('/mcp')->assertNotFound();
         $this->assertSame(0, DB::table('mcp_oauth_clients')->count());
+        config(['ai_mcp.enabled' => true]);
+        $this->getJson('/mcp')->assertStatus(405)->assertHeader('Allow', 'POST');
     }
 
     public function test_discovery_and_unauthenticated_call_challenge(): void
@@ -49,12 +53,12 @@ class McpConnectorTest extends TestCase
 
     public function test_registration_takes_https_and_localhost_redirects_only(): void
     {
-        foreach (['https://ai.example.test/cb', 'http://claude.ai/cb', 'https://user:pw@claude.ai/cb', 'javascript:alert(1)', 'https://claude.ai/cb#frag', 'https://claude.ai.evil.test/cb'] as $bad) {
+        foreach (['https://ai.example.test/cb', 'http://claude.ai/cb', 'https://user:pw@claude.ai/cb', 'javascript:alert(1)', 'https://claude.ai/cb#frag', 'https://claude.ai.evil.test/cb', 'https://claude.ai/other', 'https://chatgpt.com/evil'] as $bad) {
             $this->postJson('/oauth/register', ['redirect_uris' => [$bad]])->assertStatus(400)->assertJsonPath('error', 'invalid_redirect_uri');
         }
         $this->postJson('/oauth/register', ['client_name' => 'Desktop', 'redirect_uris' => ['http://127.0.0.1:8123/cb']])->assertCreated()
             ->assertJsonPath('token_endpoint_auth_method', 'none');
-        $this->postJson('/oauth/register', ['redirect_uris' => [self::REDIRECT]])->assertCreated();
+        $this->postJson('/oauth/register', ['redirect_uris' => [self::REDIRECT, 'https://chatgpt.com/connector/oauth/abc123']])->assertCreated();
     }
 
     public function test_full_flow_and_tokens_are_listed_as_sessions_and_refuse_the_app_api(): void
@@ -210,6 +214,7 @@ class McpConnectorTest extends TestCase
         $this->assertCount(2, $ai);
 
         $this->deleteJson('/api/v1/me/security/sessions/' . $ai[0]['token_id'], [], $this->bearer('plain-session'))->assertOk()->assertJsonPath('revoked_count', 1);
+        $this->assertDatabaseHas('security_audit_events', ['event_type' => 'mcp.session.revoked', 'outcome' => 'success']);
         $this->postJson('/api/v1/me/security/logout-others', [], $this->bearer('plain-session'))->assertOk();
         $this->assertSame(0, AuthToken::where('scope', 'mcp')->count());
         $this->assertSame(1, AuthToken::where('id', $session->id)->count());
