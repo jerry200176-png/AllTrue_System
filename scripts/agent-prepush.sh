@@ -11,7 +11,8 @@ files="$(git diff --name-only "$base"..HEAD)"
 branch="$(git branch --show-current)"
 log="$(mktemp)"
 said="$(mktemp)"
-trap 'rm -f "$log" "$said"' EXIT
+body="$(mktemp)"
+trap 'rm -f "$log" "$said" "$body"' EXIT
 fail=0
 touched() { grep -qE "$1" <<<"$files"; }
 bad() { echo "FAIL  $1"; tail -n 25 <"$log"; fail=1; }
@@ -43,14 +44,17 @@ fi
 # commit messages count too, so the first push can pass. Put the same lines in the PR body when you open it.
 # 2026-12-11 measure: these five were 81 of the 163 branches that failed CI at least once in two weeks.
 git log --format=%B "$base"..HEAD >"$said"
-gh pr view --json body --jq .body >>"$said" 2>/dev/null || :
+gh pr view --json body --jq .body >"$body" 2>/dev/null || :
+cat "$body" >>"$said"
 bash scripts/presubmit-local-declaration.sh "$said" >"$log" 2>&1 \
   || bad 'pr-declaration (put the Risk-Class and Autonomy-Tier lines above in a commit message now, and in the PR body)'
 python3 scripts/check-recent-work-revert.py --base origin/main --head HEAD --body-file "$said" >"$log" 2>&1 \
   || bad 'rewrites (add the Rewrites line to a commit message now, and to the PR body)'
 python3 scripts/check-test-weakening.py --base origin/main --head HEAD --body-file "$said" >"$log" 2>&1 \
   || bad 'test-weakening (fix the code, or add a Test-Weakening: <reason> line to a commit message and the PR body)'
-node scripts/check-production-release-classification.mjs --base origin/main --head HEAD --body-file "$said" >"$log" 2>&1 \
+# Exactly one Release-Impact value is allowed: the PR body wins once it exists (CI reads only the body).
+[ -s "$body" ] || git log --format=%B "$base"..HEAD >"$body"
+node scripts/check-production-release-classification.mjs --base origin/main --head HEAD --body-file "$body" >"$log" 2>&1 \
   || bad 'release-impact (add a Release-Impact: user-visible, internal or no-user-facing-note line to a commit message and the PR body)'
 node scripts/check-release-notes-coverage.mjs --base origin/main --head HEAD >"$log" 2>&1 \
   || bad 'release-notes (docs/changes marker + docs/staff-updates entry)'

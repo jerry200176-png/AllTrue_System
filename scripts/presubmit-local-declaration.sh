@@ -4,7 +4,7 @@
 set -euo pipefail
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 if [ -n "${1:-}" ]; then
-  python3 -I -c 'import json,sys; print(json.dumps({"body": open(sys.argv[1], encoding="utf-8").read()}))' "$1" > "$tmp/pr.json"
+  python3 -I -c 'import json,sys; print(json.dumps({"body": open(sys.argv[1], encoding="utf-8", errors="replace").read()}))' "$1" > "$tmp/pr.json"
 else
   command -v gh >/dev/null || { echo "skip: gh not installed"; exit 0; }
   gh pr view --json body > "$tmp/pr.json" 2>/dev/null || { echo "skip: no open PR for this branch"; exit 0; }
