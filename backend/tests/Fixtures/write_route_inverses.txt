@@ -120,9 +120,6 @@ POST api/v1/directors/{id}/approve
 POST api/v1/directors/{id}/reject
 POST api/v1/directors/{id}/reset-password
 POST api/v1/dunning/trigger
-POST api/v1/engagement/award-xp
-POST api/v1/engagement/badges/{key}/toggle-visibility
-POST api/v1/engagement/ranks-for
 POST api/v1/enrollments
 POST api/v1/exam-periods
 POST api/v1/exam-rounds

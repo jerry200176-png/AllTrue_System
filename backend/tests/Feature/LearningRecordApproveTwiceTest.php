@@ -9,62 +9,28 @@ use App\Models\Student;
 use App\Models\StudentClass;
 use App\Models\User;
 use App\Models\UserCampus;
-use App\Models\UserEngagementXpEvent;
-use App\Services\UserEngagementXpAwardService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
-class UserEngagementXpLearningRecordTest extends TestCase
+class LearningRecordApproveTwiceTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_approve_with_progress_awards_xp_once_per_learning_record(): void
+    /** Kept from the removed XP test (#4286): a record that is already approved cannot be approved again. */
+    public function test_approving_an_approved_record_is_refused(): void
     {
-        ['token' => $token, 'teacherId' => $tid, 'record' => $record] = $this->seedPendingLr('a', '本堂授課進度已填');
+        ['token' => $token, 'record' => $record] = $this->seedPendingLr('a', '本堂授課進度已填');
         $this->json('POST', "/api/v1/learning-records/{$record->id}/approve", [], $this->auth($token))->assertOk();
-        $this->assertDatabaseHas('user_engagement_xp_events', [
-            'idempotency_key' => UserEngagementXpAwardService::idempotencyKeyForLearningRecord((int) $record->id),
-            'user_id' => $tid,
-            'xp_delta' => UserEngagementXpAwardService::XP_PER_APPROVED_LR,
-        ]);
-        $this->assertDatabaseHas('user_engagement', ['user_id' => $tid, 'xp_total' => 10, 'role_track' => 'teacher']);
         $this->json('POST', "/api/v1/learning-records/{$record->id}/approve", [], $this->auth($token))->assertStatus(409);
-        $this->assertSame(1, UserEngagementXpEvent::query()->count());
     }
 
-    public function test_approve_without_progress_does_not_award_xp(): void
+    public function test_an_approval_can_still_be_rolled_back(): void
     {
-        ['token' => $token, 'record' => $record] = $this->seedPendingLr('b', '');
+        ['token' => $token, 'record' => $record] = $this->seedPendingLr('c', '進度');
         $this->json('POST', "/api/v1/learning-records/{$record->id}/approve", [], $this->auth($token))->assertOk();
-        $this->assertDatabaseMissing('user_engagement_xp_events', ['learning_record_id' => $record->id]);
-    }
-
-    public function test_rollback_revokes_xp(): void
-    {
-        ['token' => $token, 'teacherId' => $tid, 'record' => $record] = $this->seedPendingLr('c', '進度');
-        $this->json('POST', "/api/v1/learning-records/{$record->id}/approve", [], $this->auth($token))->assertOk();
-        $this->assertDatabaseHas('user_engagement', ['user_id' => $tid, 'xp_total' => 10]);
         $this->json('POST', "/api/v1/learning-records/{$record->id}/rollback-approval", [], $this->auth($token))->assertOk();
-        $this->assertDatabaseMissing('user_engagement_xp_events', [
-            'idempotency_key' => UserEngagementXpAwardService::idempotencyKeyForLearningRecord((int) $record->id),
-        ]);
-        $this->assertDatabaseHas('user_engagement', ['user_id' => $tid, 'xp_total' => 0]);
     }
 
-    public function test_voiding_approved_record_revokes_xp(): void
-    {
-        ['token' => $token, 'teacherId' => $tid, 'record' => $record] = $this->seedPendingLr('d', '有進度');
-        $this->json('POST', "/api/v1/learning-records/{$record->id}/approve", [], $this->auth($token))->assertOk();
-        $this->assertDatabaseHas('user_engagement', ['user_id' => $tid, 'xp_total' => 10]);
-        $record->refresh();
-        $record->VoidedAt = now();
-        $record->VoidReason = 'test_void';
-        $record->save();
-        $this->assertDatabaseMissing('user_engagement_xp_events', ['learning_record_id' => $record->id]);
-        $this->assertDatabaseHas('user_engagement', ['user_id' => $tid, 'xp_total' => 0]);
-    }
-
-    /** @return array{token: string, teacherId: int, record: LearningRecord} */
     private function seedPendingLr(string $tag, string $progress): array
     {
         $token = $this->createDirectorToken([1], "dir-xp-{$tag}@example.com");
