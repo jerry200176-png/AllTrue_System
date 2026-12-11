@@ -107,6 +107,9 @@ export function installUiSfxClickListener(doc = typeof document !== 'undefined' 
   const onClick = (event) => {
     if (!isUiSfxEnabled() || !isSfxClickTarget(event.target)) return;
     const clickedAt = now();
+    // iOS Safari 只在使用者手勢當下允許解除靜音；延後播放前先在這裡喚醒。
+    const ctx = getAudioContext();
+    if (ctx && ctx.state === 'suspended') ctx.resume().catch(() => {});
     setTimeout(() => {
       if (lastPlayedAt >= clickedAt) return;
       playUiSfx('tap');
