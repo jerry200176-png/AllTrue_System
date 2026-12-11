@@ -31,7 +31,7 @@ class McpConnectorTest extends TestCase
         $this->postJson('/oauth/register', ['redirect_uris' => [self::REDIRECT]])->assertNotFound();
         $this->get('/oauth/authorize?client_id=x')->assertNotFound();
         $this->postJson('/oauth/token', ['grant_type' => 'refresh_token'])->assertNotFound();
-        $this->postJson('/mcp', $this->call('whoami'))->assertNotFound();
+        $this->postJson('/mcp', $this->rpc('whoami'))->assertNotFound();
         $this->assertSame(0, DB::table('mcp_oauth_clients')->count());
     }
 
@@ -39,12 +39,12 @@ class McpConnectorTest extends TestCase
     {
         $this->getJson('/.well-known/oauth-authorization-server')->assertOk()
             ->assertJsonPath('code_challenge_methods_supported', ['S256'])->assertJsonPath('token_endpoint_auth_methods_supported', ['none']);
-        $this->postJson('/mcp', $this->call('whoami'))->assertStatus(401)->assertHeader('WWW-Authenticate');
+        $this->postJson('/mcp', $this->rpc('whoami'))->assertStatus(401)->assertHeader('WWW-Authenticate');
         // An ordinary app session token is not an AI-connector token.
         $user = $this->user('D');
         AuthToken::create(['user_id' => $user->id, 'token' => 'plain-session', 'expires_at' => now()->addDay()]);
         config(['ai_mcp.allowed_user_ids' => [$user->id]]);
-        $this->postJson('/mcp', $this->call('whoami'), $this->bearer('plain-session'))->assertStatus(401);
+        $this->postJson('/mcp', $this->rpc('whoami'), $this->bearer('plain-session'))->assertStatus(401);
     }
 
     public function test_registration_takes_https_and_localhost_redirects_only(): void
@@ -63,7 +63,7 @@ class McpConnectorTest extends TestCase
         $tokens = $this->connect($user);
 
         $this->assertSame('mcp', AuthToken::where('token', $tokens['access_token'])->value('scope'));
-        $this->postJson('/mcp', $this->call('whoami'), $this->bearer($tokens['access_token']))->assertOk();
+        $this->postJson('/mcp', $this->rpc('whoami'), $this->bearer($tokens['access_token']))->assertOk();
         // The connector token never works on the app's own routes.
         $this->getJson('/api/v1/accounting/settled-courses?branch_id=1', $this->bearer($tokens['access_token']))
             ->assertStatus(401)->assertJsonPath('code', 'token_scope_denied');
@@ -92,7 +92,7 @@ class McpConnectorTest extends TestCase
 
         $access = $this->token($body)->assertOk()->json('access_token');
         $this->token($body)->assertStatus(400)->assertJsonPath('error', 'invalid_grant');
-        $this->postJson('/mcp', $this->call('whoami'), $this->bearer($access))->assertStatus(401);
+        $this->postJson('/mcp', $this->rpc('whoami'), $this->bearer($access))->assertStatus(401);
     }
 
     public function test_wrong_redirect_is_refused_at_authorize_and_at_token(): void
@@ -140,7 +140,7 @@ class McpConnectorTest extends TestCase
         $user = $this->allowedUser();
         $access = $this->connect($user)['access_token'];
         config(['ai_mcp.allowed_user_ids' => []]);
-        $this->postJson('/mcp', $this->call('whoami'), $this->bearer($access))->assertForbidden();
+        $this->postJson('/mcp', $this->rpc('whoami'), $this->bearer($access))->assertForbidden();
         $this->assertDatabaseHas('security_audit_events', ['event_type' => 'mcp.call', 'outcome' => 'denied']);
     }
 
@@ -153,13 +153,13 @@ class McpConnectorTest extends TestCase
 
         // Access token expires after an hour; the refresh token still works once, and the old pair is gone.
         $this->travel(61)->minutes();
-        $this->postJson('/mcp', $this->call('whoami'), $this->bearer($first['access_token']))->assertStatus(401);
+        $this->postJson('/mcp', $this->rpc('whoami'), $this->bearer($first['access_token']))->assertStatus(401);
         $second = $this->token(['grant_type' => 'refresh_token', 'client_id' => $client, 'refresh_token' => $first['refresh_token']])->assertOk()->json();
-        $this->postJson('/mcp', $this->call('whoami'), $this->bearer($second['access_token']))->assertOk();
+        $this->postJson('/mcp', $this->rpc('whoami'), $this->bearer($second['access_token']))->assertOk();
 
         // The user's own session list can revoke it.
         AuthToken::where('token', $second['access_token'])->delete();
-        $this->postJson('/mcp', $this->call('whoami'), $this->bearer($second['access_token']))->assertStatus(401);
+        $this->postJson('/mcp', $this->rpc('whoami'), $this->bearer($second['access_token']))->assertStatus(401);
     }
 
     public function test_reused_refresh_token_is_theft_and_ends_every_connection(): void
@@ -172,7 +172,7 @@ class McpConnectorTest extends TestCase
 
         $this->token(['grant_type' => 'refresh_token', 'client_id' => $client, 'refresh_token' => $first['refresh_token']])->assertStatus(400);
         $this->assertSame(0, AuthToken::where('scope', 'mcp')->count());
-        $this->postJson('/mcp', $this->call('whoami'), $this->bearer($second['access_token']))->assertStatus(401);
+        $this->postJson('/mcp', $this->rpc('whoami'), $this->bearer($second['access_token']))->assertStatus(401);
         $this->assertDatabaseHas('security_audit_events', ['event_type' => 'mcp.oauth.token', 'outcome' => 'denied']);
     }
 
@@ -319,7 +319,7 @@ class McpConnectorTest extends TestCase
         return ['Authorization' => "Bearer {$token}", 'Accept' => 'application/json, text/event-stream'];
     }
 
-    private function call(string $tool, array $args = []): array
+    private function rpc(string $tool, array $args = []): array
     {
         return ['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call', 'params' => ['name' => $tool, 'arguments' => (object) $args]];
     }
@@ -327,7 +327,7 @@ class McpConnectorTest extends TestCase
     /** @return array<string, mixed> */
     private function tool(string $access, string $name, array $args = []): array
     {
-        $res = $this->postJson('/mcp', $this->call($name, $args), $this->bearer($access))->assertOk()->json();
+        $res = $this->postJson('/mcp', $this->rpc($name, $args), $this->bearer($access))->assertOk()->json();
 
         return json_decode($res['result']['content'][0]['text'], true);
     }
