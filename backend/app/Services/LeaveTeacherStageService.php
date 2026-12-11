@@ -142,7 +142,7 @@ class LeaveTeacherStageService
             'workflow_id' => $w->id, 'candidate_date' => $date, 'start_time' => $start, 'end_time' => $end,
             'teacher_id' => $w->teacher_user_id ?: null,
         ]);
-        if (!$this->booking->candidateStillHasCapacity($w, $candidate)) {
+        if (!$this->slotFree($w, $candidate)) {
             throw new ExceptionWorkflowStageException("時段 {$rank} 已經有課或被占用，請換一個", 422, 'slot_unavailable');
         }
 
@@ -151,6 +151,18 @@ class LeaveTeacherStageService
             'teacher_id' => $w->teacher_user_id ?: null, 'room_id' => null, 'status' => 'available',
             'reasons' => ['source' => 'teacher'], 'expires_at' => $startAt,
         ];
+    }
+
+    /** Teacher/room/campus capacity (same check as the director confirm) and the student's own other lessons on any campus. */
+    private function slotFree(ExceptionWorkflow $w, ExceptionWorkflowCandidate $candidate): bool
+    {
+        return $this->booking->candidateStillHasCapacity($w, $candidate)
+            && app(ScheduleGuardService::class)->studentOverlapConflict(
+                $w->studentClass,
+                Carbon::parse($candidate->candidate_date)->toDateString(),
+                substr((string) $candidate->start_time, 0, 5),
+                substr((string) $candidate->end_time, 0, 5),
+            ) === null;
     }
 
     // ── Parent ──────────────────────────────────────────────────────────
@@ -215,7 +227,7 @@ class LeaveTeacherStageService
 
             $free = $candidate->status === 'available'
                 && !Carbon::make($candidate->expires_at)?->isPast()
-                && $this->booking->candidateStillHasCapacity($w, $candidate);
+                && $this->slotFree($w, $candidate);
             if (!$free) {
                 $payload = $w->payload ?? [];
                 if (($payload['failed_pick_key'] ?? null) !== $key) { // a retry of the same pick counts once

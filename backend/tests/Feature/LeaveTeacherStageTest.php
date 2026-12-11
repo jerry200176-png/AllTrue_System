@@ -140,6 +140,29 @@ class LeaveTeacherStageTest extends TestCase
         $this->assertSame('teacher_pending', ExceptionWorkflow::find($id)->status);
     }
 
+    public function test_students_own_other_lesson_blocks_offer_and_pick(): void
+    {
+        [$teacher, $teacherToken] = $this->makeTeacher();
+        [$student, $course, $session, $phone] = $this->makeCase($teacher->id);
+        $parent = $this->parentLogin($student->name, $phone);
+        $id = (int) $this->postJson("/api/v1/parent/sessions/{$session->id}/leave", [], $this->bearer($parent))->json('workflow.id');
+
+        // Offer time: the student already has a lesson in slot 1.
+        $busy = ClassSession::create(['StudentClassID' => $course->ID, 'SessionDate' => '2026-05-07', 'StartTime' => '18:30', 'EndTime' => '20:30', 'Status' => 'scheduled']);
+        $this->postJson("/api/v1/leave-cases/{$id}/teacher-confirm", ['request_key' => 'a', 'slots' => [$this->slot('2026-05-07')]], $this->bearer($teacherToken))
+            ->assertStatus(422)->assertJsonPath('code', 'slot_unavailable');
+
+        // Pick time: the lesson appears after the offer.
+        $busy->delete();
+        $this->postJson("/api/v1/leave-cases/{$id}/teacher-confirm", ['request_key' => 'b', 'slots' => [$this->slot('2026-05-07'), $this->slot('2026-05-08')]], $this->bearer($teacherToken))->assertOk();
+        $slots = $this->getJson("/api/v1/parent/leave-cases/{$id}/slots", $this->bearer($parent))->json('data.slots');
+        ClassSession::create(['StudentClassID' => $course->ID, 'SessionDate' => '2026-05-07', 'StartTime' => '19:00', 'EndTime' => '21:00', 'Status' => 'scheduled']);
+        $this->postJson("/api/v1/parent/leave-cases/{$id}/pick", ['request_key' => 'p', 'slot_id' => $slots[0]['id']], $this->bearer($parent))
+            ->assertStatus(409)->assertJsonPath('code', 'slot_taken');
+        $this->assertSame(0, Schedule::where('student_course_id', $course->ID)->where('type', 'extra')->count());
+        $this->postJson("/api/v1/parent/leave-cases/{$id}/pick", ['request_key' => 'q', 'slot_id' => $slots[1]['id']], $this->bearer($parent))->assertOk();
+    }
+
     public function test_other_teacher_and_other_parent_are_refused(): void
     {
         [$teacher] = $this->makeTeacher();
