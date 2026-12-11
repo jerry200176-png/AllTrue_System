@@ -4,7 +4,7 @@ updates:
     audiences:
       - director
     importance: digest
-    title: 重疊課程審核：開課日之前的重疊堂次可以自己處理
+    title: 重疊課程：開課日前的堂次可自己處理
     summary: 同一堂課掛在兩門課上、其中一門開課日在這堂之後時，不再顯示需人工處理，直接保留正確那門即可。
     items:
       - category: fixed
