@@ -29,10 +29,10 @@ final class BackfilledPastLessonsRemovalStrategy
     private const NOTE = '系統補建堂次（增加已購堂數）';
     private const COURSE_COLUMNS = ['ID', 'UsedSessions', 'RemainingSessions'];
     private const PACKAGE_COLUMNS = ['id', 'used_sessions', 'remaining_sessions'];
-    /** Rows hanging off a learning record: feedback, teacher comment, edit history, author snapshot, plan unit, push, XP, correction. */
+    /** Rows hanging off a learning record: feedback, teacher comment, edit history, author snapshot, plan unit, push, correction. */
     private const RECORD_CHILDREN = [['learning_record_feedbacks', 'learning_record_id'], ['learning_record_teacher_comments', 'learning_record_id'],
         ['learning_record_teacher_changes', 'learning_record_id'], ['learning_record_author_snapshots', 'learning_record_id'], ['student_plan_units', 'completed_record_id'],
-        ['feedback_push_log', 'learning_record_id'], ['user_engagement_xp_events', 'learning_record_id'], ['session_corrections', 'keeper_learning_record_id'],
+        ['feedback_push_log', 'learning_record_id'], ['session_corrections', 'keeper_learning_record_id'],
         ['session_corrections', 'preserved_learning_record_id']];
 
     public function plan(array $parameters): array
