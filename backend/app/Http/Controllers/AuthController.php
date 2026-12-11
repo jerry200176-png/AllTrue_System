@@ -30,6 +30,18 @@ class AuthController extends Controller
 
     public function login(Request $request)
     {
+        $result = $this->authenticateCredentials($request);
+
+        return $result instanceof User ? $this->issueSession($request, $result) : $result;
+    }
+
+    /**
+     * The one place that checks an account + password (throttle, suspended, pending teacher, duplicate accounts).
+     * login() issues a normal session from it; the MCP sign-in page (#6223) issues its own scoped token from it.
+     * Returns the user, or the JSON response to send back (error, lock, or the account-choice step).
+     */
+    public function authenticateCredentials(Request $request): User|\Illuminate\Http\JsonResponse
+    {
         $data = $request->validate([
             'account'  => 'nullable|string|max:128|required_without:email',
             'email'    => 'nullable|string|max:128|required_without:account',
@@ -102,7 +114,7 @@ class AuthController extends Controller
 
         RateLimiter::clear($throttleKey);
 
-        return $this->issueSession($request, $user);
+        return $user;
     }
 
     /**

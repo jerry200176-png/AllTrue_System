@@ -33,8 +33,18 @@ class AttachAuthUser
                 if ($authToken) {
                     // Check token expiration
                     if ($authToken->getAttribute('expires_at') && Carbon::parse($authToken->getAttribute('expires_at'))->isPast()) {
-                        $authToken->delete();
+                        // An expired AI-connector token keeps its row: the refresh token lives on it (#6223).
+                        if ($authToken->getAttribute('scope') !== 'mcp') {
+                            $authToken->delete();
+                        }
                         return response()->json(['message' => 'Token expired'], 401);
+                    }
+                    // #6223: an AI-connector token (scope mcp) works on /mcp only, never on the app's API routes.
+                    if ($authToken->getAttribute('scope') === 'mcp') {
+                        if (!$request->is('mcp')) {
+                            return response()->json(['message' => 'Unauthorized', 'code' => 'token_scope_denied'], 401);
+                        }
+                        $request->attributes->set('auth_token_scope', 'mcp');
                     }
                     $userId = $authToken->user_id;
                 }

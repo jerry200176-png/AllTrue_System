@@ -1,0 +1,303 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\AuthToken;
+use App\Models\BugReport;
+use App\Models\BugReportComment;
+use App\Models\User;
+use App\Models\UserCampus;
+use Database\Factories\CampusFactory;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Tests\TestCase;
+
+/** #6223 v1: OAuth sign-in for the AI connector and its three read-only tools. */
+class McpConnectorTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private const REDIRECT = 'https://ai.example.test/callback';
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        config(['ai_mcp.enabled' => true]);
+    }
+
+    public function test_flag_off_answers_404_everywhere(): void
+    {
+        config(['ai_mcp.enabled' => false]);
+        $this->getJson('/.well-known/oauth-authorization-server')->assertNotFound();
+        $this->getJson('/.well-known/oauth-protected-resource/mcp')->assertNotFound();
+        $this->postJson('/oauth/register', ['redirect_uris' => [self::REDIRECT]])->assertNotFound();
+        $this->get('/oauth/authorize?client_id=x')->assertNotFound();
+        $this->postJson('/oauth/token', ['grant_type' => 'refresh_token'])->assertNotFound();
+        $this->postJson('/mcp', $this->call('whoami'))->assertNotFound();
+        $this->assertSame(0, DB::table('mcp_oauth_clients')->count());
+    }
+
+    public function test_discovery_and_unauthenticated_call_challenge(): void
+    {
+        $this->getJson('/.well-known/oauth-authorization-server')->assertOk()
+            ->assertJsonPath('code_challenge_methods_supported', ['S256'])->assertJsonPath('token_endpoint_auth_methods_supported', ['none']);
+        $this->postJson('/mcp', $this->call('whoami'))->assertStatus(401)->assertHeader('WWW-Authenticate');
+        // An ordinary app session token is not an AI-connector token.
+        $user = $this->user('D');
+        AuthToken::create(['user_id' => $user->id, 'token' => 'plain-session', 'expires_at' => now()->addDay()]);
+        config(['ai_mcp.allowed_user_ids' => [$user->id]]);
+        $this->postJson('/mcp', $this->call('whoami'), $this->bearer('plain-session'))->assertStatus(401);
+    }
+
+    public function test_registration_takes_https_and_localhost_redirects_only(): void
+    {
+        foreach (['http://ai.example.test/cb', 'https://user:pw@ai.example.test/cb', 'javascript:alert(1)', 'https://ai.example.test/cb#frag'] as $bad) {
+            $this->postJson('/oauth/register', ['redirect_uris' => [$bad]])->assertStatus(400)->assertJsonPath('error', 'invalid_redirect_uri');
+        }
+        $this->postJson('/oauth/register', ['client_name' => 'Desktop', 'redirect_uris' => ['http://127.0.0.1:8123/cb']])->assertCreated()
+            ->assertJsonPath('token_endpoint_auth_method', 'none');
+        $this->postJson('/oauth/register', ['redirect_uris' => [self::REDIRECT]])->assertCreated();
+    }
+
+    public function test_full_flow_and_tokens_are_listed_as_sessions_and_refuse_the_app_api(): void
+    {
+        $user = $this->allowedUser();
+        $tokens = $this->connect($user);
+
+        $this->assertSame('mcp', AuthToken::where('token', $tokens['access_token'])->value('scope'));
+        $this->postJson('/mcp', $this->call('whoami'), $this->bearer($tokens['access_token']))->assertOk();
+        // The connector token never works on the app's own routes.
+        $this->getJson('/api/v1/accounting/settled-courses?branch_id=1', $this->bearer($tokens['access_token']))
+            ->assertStatus(401)->assertJsonPath('code', 'token_scope_denied');
+    }
+
+    public function test_pkce_mismatch_is_refused_and_burns_the_code(): void
+    {
+        $user = $this->allowedUser();
+        [$client, $verifier, $challenge] = $this->newClient();
+        $code = $this->authorizeCode($client, $challenge, $user);
+
+        $this->token(['grant_type' => 'authorization_code', 'client_id' => $client, 'code' => $code, 'redirect_uri' => self::REDIRECT,
+            'code_verifier' => str_repeat('x', 64)])->assertStatus(400)->assertJsonPath('error', 'invalid_grant');
+        // The right verifier no longer helps: the code was spent by the failed try.
+        $this->token(['grant_type' => 'authorization_code', 'client_id' => $client, 'code' => $code, 'redirect_uri' => self::REDIRECT,
+            'code_verifier' => $verifier])->assertStatus(400);
+        $this->assertSame(0, AuthToken::where('scope', 'mcp')->count());
+    }
+
+    public function test_code_is_single_use_and_reuse_revokes_what_it_made(): void
+    {
+        $user = $this->allowedUser();
+        [$client, $verifier, $challenge] = $this->newClient();
+        $code = $this->authorizeCode($client, $challenge, $user);
+        $body = ['grant_type' => 'authorization_code', 'client_id' => $client, 'code' => $code, 'redirect_uri' => self::REDIRECT, 'code_verifier' => $verifier];
+
+        $access = $this->token($body)->assertOk()->json('access_token');
+        $this->token($body)->assertStatus(400)->assertJsonPath('error', 'invalid_grant');
+        $this->postJson('/mcp', $this->call('whoami'), $this->bearer($access))->assertStatus(401);
+    }
+
+    public function test_wrong_redirect_is_refused_at_authorize_and_at_token(): void
+    {
+        $user = $this->allowedUser();
+        [$client, $verifier, $challenge] = $this->newClient();
+        $this->post('/oauth/authorize', $this->authParams($client, $challenge, ['redirect_uri' => 'https://evil.example.test/cb']) + $this->creds())
+            ->assertStatus(400)->assertHeaderMissing('Location');
+
+        $code = $this->authorizeCode($client, $challenge, $user);
+        $this->token(['grant_type' => 'authorization_code', 'client_id' => $client, 'code' => $code, 'redirect_uri' => 'https://ai.example.test/other',
+            'code_verifier' => $verifier])->assertStatus(400)->assertJsonPath('error', 'invalid_grant');
+    }
+
+    public function test_expired_code_is_refused(): void
+    {
+        $user = $this->allowedUser();
+        [$client, $verifier, $challenge] = $this->newClient();
+        $code = $this->authorizeCode($client, $challenge, $user);
+        $this->travel(61)->seconds();
+        $this->token(['grant_type' => 'authorization_code', 'client_id' => $client, 'code' => $code, 'redirect_uri' => self::REDIRECT,
+            'code_verifier' => $verifier])->assertStatus(400)->assertJsonPath('error', 'invalid_grant');
+    }
+
+    public function test_plain_pkce_and_wrong_password_get_no_code(): void
+    {
+        $user = $this->allowedUser();
+        [$client, , $challenge] = $this->newClient();
+        $res = $this->post('/oauth/authorize', $this->authParams($client, $challenge, ['code_challenge_method' => 'plain']) + $this->creds());
+        $this->assertStringContainsString('error=invalid_request', (string) $res->headers->get('Location'));
+        $this->post('/oauth/authorize', $this->authParams($client, $challenge) + ['account' => $user->LoginName, 'password' => 'wrong', 'action' => 'allow'])
+            ->assertStatus(401)->assertHeaderMissing('Location');
+        $this->assertSame(0, DB::table('mcp_oauth_codes')->count());
+    }
+
+    public function test_user_not_on_the_allow_list_gets_no_code_and_loses_access_when_removed(): void
+    {
+        $outsider = $this->user('D', 'outsider');
+        [$client, , $challenge] = $this->newClient();
+        $this->post('/oauth/authorize', $this->authParams($client, $challenge) + ['account' => $outsider->LoginName, 'password' => 'pw-secret', 'action' => 'allow'])
+            ->assertStatus(403)->assertHeaderMissing('Location');
+        $this->assertSame(0, DB::table('mcp_oauth_codes')->count());
+
+        $user = $this->allowedUser();
+        $access = $this->connect($user)['access_token'];
+        config(['ai_mcp.allowed_user_ids' => []]);
+        $this->postJson('/mcp', $this->call('whoami'), $this->bearer($access))->assertForbidden();
+        $this->assertDatabaseHas('security_audit_events', ['event_type' => 'mcp.call', 'outcome' => 'denied']);
+    }
+
+    public function test_revoked_token_stops_working_and_refresh_rotates(): void
+    {
+        $user = $this->allowedUser();
+        [$client, $verifier, $challenge] = $this->newClient();
+        $first = $this->token(['grant_type' => 'authorization_code', 'client_id' => $client, 'redirect_uri' => self::REDIRECT, 'code_verifier' => $verifier,
+            'code' => $this->authorizeCode($client, $challenge, $user)])->assertOk()->json();
+
+        // Access token expires after an hour; the refresh token still works once, and the old pair is gone.
+        $this->travel(61)->minutes();
+        $this->postJson('/mcp', $this->call('whoami'), $this->bearer($first['access_token']))->assertStatus(401);
+        $second = $this->token(['grant_type' => 'refresh_token', 'client_id' => $client, 'refresh_token' => $first['refresh_token']])->assertOk()->json();
+        $this->token(['grant_type' => 'refresh_token', 'client_id' => $client, 'refresh_token' => $first['refresh_token']])->assertStatus(400);
+        $this->postJson('/mcp', $this->call('whoami'), $this->bearer($second['access_token']))->assertOk();
+
+        // The user's own session list can revoke it.
+        AuthToken::where('token', $second['access_token'])->delete();
+        $this->postJson('/mcp', $this->call('whoami'), $this->bearer($second['access_token']))->assertStatus(401);
+    }
+
+    public function test_whoami_is_scoped_to_the_users_campuses(): void
+    {
+        $mine = CampusFactory::new()->create();
+        $other = CampusFactory::new()->create();
+        $user = $this->allowedUser('D', [$mine->id]);
+        $out = $this->tool($this->connect($user)['access_token'], 'whoami');
+
+        $this->assertSame('director', $out['role']);
+        $this->assertSame([$mine->id], array_column($out['campuses'], 'id'));
+        $this->assertNotContains($other->id, array_column($out['campuses'], 'id'));
+    }
+
+    public function test_my_reports_returns_only_own_reports_without_text(): void
+    {
+        $me = $this->allowedUser('T');
+        $someone = $this->user('T', 'someone');
+        $mine = BugReport::create(['CampusID' => 1, 'reporter_user_id' => $me->id, 'title' => 'secret title', 'description' => 'secret body', 'severity' => 'low', 'status' => 'triaged']);
+        $theirs = BugReport::create(['CampusID' => 1, 'reporter_user_id' => $someone->id, 'title' => 'other', 'description' => 'other', 'severity' => 'low', 'status' => 'new']);
+        $staff = $this->user('S', 'staff');
+        BugReportComment::create(['bug_report_id' => $mine->id, 'author_user_id' => $staff->id, 'body' => 'public reply', 'is_internal_note' => false, 'created_at' => now()]);
+        BugReportComment::create(['bug_report_id' => $mine->id, 'author_user_id' => $staff->id, 'body' => 'internal', 'is_internal_note' => true, 'created_at' => now()->addHour()]);
+
+        $raw = $this->postJson('/mcp', $this->call('my_reports'), $this->bearer($this->connect($me)['access_token']))->assertOk()->getContent();
+        $out = json_decode(json_decode($raw, true)['result']['content'][0]['text'], true);
+
+        $this->assertSame([$mine->id], array_column($out['reports'], 'id'));
+        $this->assertSame('triaged', $out['reports'][0]['status']);
+        $this->assertNotNull($out['reports'][0]['last_staff_reply_at']);
+        $this->assertStringNotContainsString('secret', $raw);
+        $this->assertNotContains($theirs->id, array_column($out['reports'], 'id'));
+    }
+
+    public function test_search_help_returns_staff_release_notes_and_every_call_is_audited(): void
+    {
+        $user = $this->allowedUser();
+        $access = $this->connect($user)['access_token'];
+        $out = $this->tool($access, 'search_help', ['query' => '各科輪流排']);
+
+        $this->assertNotEmpty($out['results']);
+        $this->assertSame(['title', 'date', 'text'], array_keys($out['results'][0]));
+        $this->tool($access, 'whoami');
+
+        $rows = DB::table('security_audit_events')->where('event_type', 'mcp.call')->orderBy('id')->get();
+        $this->assertCount(2, $rows);
+        $meta = json_decode($rows[0]->metadata, true);
+        $this->assertSame('search_help', $meta['tool']);
+        $this->assertSame('query', $meta['arg_keys']);
+        $this->assertGreaterThan(0, $meta['result_bytes']);
+        $this->assertStringNotContainsString('各科輪流排', $rows[0]->metadata); // argument values are never logged
+        $this->assertSame('success', $rows[0]->outcome);
+    }
+
+    // ── helpers ────────────────────────────────────────────────────────────
+
+    private function user(string $type, string $name = 'u'): User
+    {
+        return User::create(['LoginName' => $name . uniqid() . '@example.com', 'Name' => $name, 'PSW' => password_hash('pw-secret', PASSWORD_DEFAULT),
+            'type' => $type, 'phone' => (string) random_int(900000000, 999999999)]);
+    }
+
+    /** @param list<int> $campusIds */
+    private function allowedUser(string $type = 'D', array $campusIds = [1]): User
+    {
+        $user = $this->user($type);
+        foreach ($campusIds as $id) {
+            UserCampus::create(['UserID' => $user->id, 'CampusID' => $id, 'Admin' => 1, 'Approved' => 1]);
+        }
+        config(['ai_mcp.allowed_user_ids' => [...config('ai_mcp.allowed_user_ids'), $user->id]]);
+
+        return $user;
+    }
+
+    /** @return array{0: string, 1: string, 2: string} client id, verifier, challenge */
+    private function newClient(): array
+    {
+        $client = $this->postJson('/oauth/register', ['client_name' => 'Test AI', 'redirect_uris' => [self::REDIRECT]])->assertCreated()->json('client_id');
+        $verifier = rtrim(strtr(base64_encode(random_bytes(48)), '+/', '-_'), '=');
+
+        return [$client, $verifier, rtrim(strtr(base64_encode(hash('sha256', $verifier, true)), '+/', '-_'), '=')];
+    }
+
+    /** @param array<string, string> $over */
+    private function authParams(string $client, string $challenge, array $over = []): array
+    {
+        return array_merge(['response_type' => 'code', 'client_id' => $client, 'redirect_uri' => self::REDIRECT, 'code_challenge' => $challenge,
+            'code_challenge_method' => 'S256', 'state' => 'st8'], $over);
+    }
+
+    private function creds(): array
+    {
+        return ['account' => 'nobody', 'password' => 'x', 'action' => 'allow'];
+    }
+
+    private function authorizeCode(string $client, string $challenge, User $user): string
+    {
+        $res = $this->post('/oauth/authorize', $this->authParams($client, $challenge) + ['account' => $user->LoginName, 'password' => 'pw-secret', 'action' => 'allow']);
+        $res->assertRedirect();
+        $location = (string) $res->headers->get('Location');
+        $this->assertStringStartsWith(self::REDIRECT . '?', $location);
+        parse_str((string) parse_url($location, PHP_URL_QUERY), $q);
+        $this->assertSame('st8', $q['state']);
+
+        return $q['code'];
+    }
+
+    /** @return array<string, mixed> */
+    private function connect(User $user): array
+    {
+        [$client, $verifier, $challenge] = $this->newClient();
+
+        return $this->token(['grant_type' => 'authorization_code', 'client_id' => $client, 'redirect_uri' => self::REDIRECT, 'code_verifier' => $verifier,
+            'code' => $this->authorizeCode($client, $challenge, $user)])->assertOk()->json();
+    }
+
+    private function token(array $body)
+    {
+        return $this->post('/oauth/token', $body, ['Accept' => 'application/json']);
+    }
+
+    private function bearer(string $token): array
+    {
+        return ['Authorization' => "Bearer {$token}", 'Accept' => 'application/json, text/event-stream'];
+    }
+
+    private function call(string $tool, array $args = []): array
+    {
+        return ['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call', 'params' => ['name' => $tool, 'arguments' => (object) $args]];
+    }
+
+    /** @return array<string, mixed> */
+    private function tool(string $access, string $name, array $args = []): array
+    {
+        $res = $this->postJson('/mcp', $this->call($name, $args), $this->bearer($access))->assertOk()->json();
+
+        return json_decode($res['result']['content'][0]['text'], true);
+    }
+}

@@ -6,6 +6,7 @@
     "brick/math": "0.14.8",
     "guzzlehttp/guzzle": "^7.12.1",
     "laravel/framework": "^12.76",
+    "laravel/mcp": "^1.4",
     "laravel/sanctum": "^4.0",
     "laravel/tinker": "^2.10.1",
     "maatwebsite/excel": "^3.1",
