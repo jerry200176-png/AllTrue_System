@@ -1014,6 +1014,10 @@ const getBaseUrl = () => import.meta.env.VITE_API_BASE || '/api';
 const workflowStatusLabel = (status) => ({
   open: '待主任處理',
   candidate_ready: '候選已產生，待確認',
+  teacher_pending: '等老師確認',
+  teacher_confirmed: '老師已確認，待安排補課',
+  parent_choosing: '等家長選補課時段',
+  escalated: '卡住了，待主任處理',
   confirmed: '已確認',
   closed: '已關閉',
 }[String(status || '')] || String(status || '—'));

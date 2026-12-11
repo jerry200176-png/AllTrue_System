@@ -965,6 +965,12 @@ Route::prefix('v1')->group(function () {
         Route::get('adoption/cross-branch-metrics', [AdoptionInsightsController::class, 'crossBranchMetrics']);
     });
 
+    // #6224 v1: teacher stage of the parent leave case (own lessons; director/super_admin by campus).
+    Route::middleware(['role:teacher,director,super_admin', 'require_campus', 'require_password_change'])->group(function () {
+        Route::get('leave-cases/pending', [\App\Http\Controllers\LeaveTeacherStageController::class, 'teacherIndex']);
+        Route::post('leave-cases/{id}/teacher-confirm', [\App\Http\Controllers\LeaveTeacherStageController::class, 'teacherConfirm'])->whereNumber('id');
+    });
+
     // ── Teacher Management (Profiles) ────────────────────────────────
     Route::middleware(['role:director', 'require_campus', 'require_password_change'])->group(function () {
         Route::post('profiles', [ProfileController::class, 'store']);
@@ -991,6 +997,8 @@ Route::prefix('v1')->group(function () {
     Route::get('parent/dashboard', [ParentPortalController::class, 'dashboard']);
     Route::post('parent/switch-student', [ParentPortalController::class, 'switchStudent']);
     Route::post('parent/sessions/{sessionId}/leave', [ParentPortalController::class, 'requestLeave']);
+    Route::get('parent/leave-cases/{id}/slots', [\App\Http\Controllers\LeaveTeacherStageController::class, 'parentSlots'])->whereNumber('id');
+    Route::post('parent/leave-cases/{id}/pick', [\App\Http\Controllers\LeaveTeacherStageController::class, 'parentPick'])->whereNumber('id');
     Route::post('parent/events', [ParentPortalController::class, 'recordParentEvent']);
     Route::get('parent/notification-preferences', [ParentPortalController::class, 'getNotificationPreferences']);
     Route::put('parent/notification-preferences', [ParentPortalController::class, 'setNotificationPreferences'])

@@ -547,6 +547,13 @@
 | PATCH | `api/v1/learning-records/{learningRecord}/teacher` | `LearningRecordController@updateTeacher` | role+campus |
 | PUT | `api/v1/learning-records/{learningRecord}/teacher-comment` | `LearningRecordTeacherCommentController@upsert` | role+campus |
 
+## /api/v1/leave-cases
+
+| Method | URI | Action | Auth |
+|--------|-----|--------|------|
+| GET | `api/v1/leave-cases/pending` | `LeaveTeacherStageController@teacherIndex` | role+campus |
+| POST | `api/v1/leave-cases/{id}/teacher-confirm` | `LeaveTeacherStageController@teacherConfirm` | role+campus |
+
 ## /api/v1/line
 
 | Method | URI | Action | Auth |
@@ -615,6 +622,8 @@
 | GET | `api/v1/parent/learning-records/{learningRecord}/feedback` | `LearningRecordFeedbackController@parentShow` | public |
 | PUT | `api/v1/parent/learning-records/{learningRecord}/feedback` | `LearningRecordFeedbackController@parentUpsert` | public |
 | POST | `api/v1/parent/learning-records/{learningRecord}/feedback/reply` | `LearningRecordFeedbackController@parentReply` | public |
+| POST | `api/v1/parent/leave-cases/{id}/pick` | `LeaveTeacherStageController@parentPick` | public |
+| GET | `api/v1/parent/leave-cases/{id}/slots` | `LeaveTeacherStageController@parentSlots` | public |
 | POST | `api/v1/parent/login` | `ParentPortalController@login` | public |
 | POST | `api/v1/parent/login-line` | `ParentPortalController@loginWithLine` | public |
 | GET | `api/v1/parent/notification-preferences` | `ParentPortalController@getNotificationPreferences` | public |

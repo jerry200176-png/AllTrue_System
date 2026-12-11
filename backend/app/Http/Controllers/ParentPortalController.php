@@ -1818,9 +1818,11 @@ class ParentPortalController extends Controller
                 $lockedLeaveType = $lockedIsLate ? 'late' : 'standard';
                 $lockedNotice = $lockedIsLate ? '已超過一般請假期限（開課前 24 小時），補課／扣堂處理需由分校主任確認。' : null;
 
-                $workflow = app(ExceptionWorkflowService::class)->createOrGet([
+                $leaveCampusId = (int) ($studentClass->student->CampusID ?? $this->studentCampusId($session->StudentID));
+                $teacherStage = app(\App\Services\LeaveTeacherStageService::class);
+                $workflow = app(ExceptionWorkflowService::class)->createOrGet(array_merge([
                     'source_key' => "parent_leave:class_session:{$classSession->id}",
-                    'campus_id' => (int) ($studentClass->student->CampusID ?? $this->studentCampusId($session->StudentID)),
+                    'campus_id' => $leaveCampusId,
                     'student_id' => (int) $studentClass->StudentID,
                     'student_class_id' => (int) $studentClass->ID,
                     'class_session_id' => (int) $classSession->id,
@@ -1844,7 +1846,10 @@ class ParentPortalController extends Controller
                         'start_time' => $this->trimToHM((string) $classSession->getAttribute('StartTime')),
                         'end_time' => $this->trimToHM((string) $classSession->getAttribute('EndTime')),
                     ],
-                ]);
+                ], $teacherStage->initialAttributes($leaveCampusId, $studentClass, $classSession, $lockedIsLate)));
+                if ($workflow->wasRecentlyCreated) {
+                    $teacherStage->onCreated($workflow);
+                }
 
                 if ($classSession->getAttribute('Status') !== 'leave_requested') {
                     $classSession->setAttribute('Status', 'leave_requested');
