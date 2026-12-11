@@ -626,6 +626,7 @@
 <script setup>
 import { ymdInTaipei } from '@/lib/sessionDates.js';
 import { ref, shallowReactive, computed, onMounted, onUnmounted, onActivated, onDeactivated, watch, nextTick } from 'vue';
+import { registerPageDiagnostics } from '@/lib/pageDiagnostics';
 import { isDirectorRole } from '../lib/roleCapabilities.js';
 import { toCalendarEvalRecords } from '../lib/calendarEvalRecords.js';
 import { ConfirmDialog } from '@/components/app-overlay';
@@ -3039,6 +3040,12 @@ onDeactivated(() => {
   showCalendarPrint.value = false; // CalendarPrintDialog has its own Teleport + keydown listener; close via its normal path
 });
 onUnmounted(removeContextMenuListeners);
+// #6189: a report sent from this page names the week, day and lesson that was open (ids and dates only).
+onUnmounted(registerPageDiagnostics('calendar', () => ({
+  weekOffset: weekOffset.value,
+  day: selectedDateStr.value,
+  open: showModal.value ? { studentClassId: editingCourseId.value, date: editingActionDate.value || null, sessionId: historySessionId.value } : null,
+})));
 </script>
 
 <style scoped>

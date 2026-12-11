@@ -744,7 +744,8 @@
 </template>
 
 <script setup>
-import { ref, computed, watch, nextTick, onActivated } from 'vue';
+import { ref, computed, watch, nextTick, onActivated, onUnmounted } from 'vue';
+import { registerPageDiagnostics } from '@/lib/pageDiagnostics';
 import { isDirectorRole } from '../lib/roleCapabilities.js';
 import { summarizeBatchResults } from '../lib/batchResultSummary.js';
 import { useToast } from '../composables/useToast';
@@ -1429,6 +1430,13 @@ const ledgerStudentClassId = ref(null);
 const ledgerReportId = ref(null);
 const ledgerStudentId = ref(null);
 const ledgerInitialAction = ref(null);
+// #6189: a report sent from this page names the record that was open (numeric ids only, no names).
+onUnmounted(registerPageDiagnostics('tuition-collect', () => ({
+  tab: activeAccountingTab.value,
+  ledger: ledgerOpen.value ? { studentClassId: ledgerStudentClassId.value, reportId: ledgerReportId.value, studentId: ledgerStudentId.value } : null,
+  slip: slipOpen.value ? { studentClassId: slipClassId.value, invoiceId: slipInvoiceId.value } : null,
+  refundCourseId: refundCourseId.value,
+})));
 const ledgerSheetEntry = ref(false); // 登記收款 from the bill list: only the right-side form shows (the #4905 sheet), for that one contract
 // Closing returns focus to the row of the student last viewed, not the one first opened.
 watch(ledgerOpen, async (open) => {
