@@ -79,6 +79,8 @@ class Kernel extends ConsoleKernel
         $this->scheduleObservedCommand($schedule, 'bindings-cleanup-orphans');
         // #6165: blank 段考 dates of the current term filled from the reference table (insert-only, campus by campus).
         $this->scheduleObservedCommand($schedule, 'exam-periods-fill-reference');
+        // #6187 (Founder 2026-12-11): finished, paid count-mode courses idle 30 days close themselves.
+        $this->scheduleObservedCommand($schedule, 'courses-auto-close-finished');
         $this->scheduleObservedCommand($schedule, 'grade-promotion-scheduled-preview');
         $this->scheduleObservedCommand($schedule, 'bugs-reporter-timeout')
             ->environments(['production'])
