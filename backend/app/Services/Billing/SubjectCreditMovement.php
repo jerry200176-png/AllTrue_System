@@ -49,20 +49,23 @@ final class SubjectCreditMovement
             $n = (int) $plan['moved_sessions'];
             $amount = (int) $plan['amount'];
             $minutes = (int) $plan['lesson_minutes'];
+            // #6188: the destination gets its own count and lesson length; same-unit transfers keep $n and $minutes.
+            $targetSessions = (int) $plan['destination_sessions'];
+            $targetMinutes = (int) $plan['destination_lesson_minutes'];
             $paidAt = Carbon::parse($source->PayDate ?: $invoice->IssueDate)->toDateString();
             $target = $this->renewal->createCourseRecord([
                 'StudentID' => (int) $student->id, 'GradeID' => (int) $template->GradeID,
                 'SubjectID' => (int) $template->SubjectID, 'TeacherID' => (int) $template->TeacherID,
                 'by1' => (int) $template->by1, 'Period' => (int) $template->Period,
-                'StartDate' => Carbon::today()->toDateString(), 'EndDate' => null, 'TotalHours' => (int) round($n * $minutes / 60),
+                'StartDate' => Carbon::today()->toDateString(), 'EndDate' => null, 'TotalHours' => (int) round($targetSessions * $targetMinutes / 60),
                 'Charge' => $amount, 'Pay' => $amount, 'Paid' => 1, 'PayDate' => $paidAt, 'Disconunt' => 0,
                 'Rate' => (float) $template->Rate, 'rate_unit' => 'session', 'MDate' => now(), 'Stop' => 0,
                 'ScheduleMode' => 'count', 'scheduling_policy' => 'manual_occurrence', 'deduction_basis' => 'fixed_session',
-                'standard_lesson_minutes' => $minutes, 'ClassType' => $template->ClassType,
-                'SessionCount' => $n, 'SessionDuration' => $minutes, 'UsedSessions' => 0, 'RemainingSessions' => $n,
+                'standard_lesson_minutes' => $targetMinutes, 'ClassType' => $template->ClassType,
+                'SessionCount' => $targetSessions, 'SessionDuration' => $targetMinutes, 'UsedSessions' => 0, 'RemainingSessions' => $targetSessions,
             ])->refresh();
-            $this->assertTargetPersisted($source, $template, $target, $n, $amount, $minutes);
-            $movement = $this->money->move($invoice, $source, $target, $n, $amount, $paidAt, '跨科轉用');
+            $this->assertTargetPersisted($source, $template, $target, $targetSessions, $amount, $targetMinutes);
+            $movement = $this->money->move($invoice, $source, $target, $targetSessions, $amount, $paidAt, '跨科轉用', null, $n);
             $remainingCount = (int) $source->SessionCount - $n;
             $kept = (int) $plan['source_keeps_amount'];
             if ((int) $source->Pay === (int) $before['invoice']['PaidAmount']) {
@@ -88,7 +91,7 @@ final class SubjectCreditMovement
                 'source_after' => SubjectCreditState::capture($source, $invoice),
                 'target_after' => SubjectCreditState::capture($target, $movement['invoice']),
             ]);
-            if ((int) $source->fresh()->SessionCount + (int) $target->SessionCount !== (int) $before['course']['SessionCount']
+            if ((int) $source->fresh()->SessionCount + $n !== (int) $before['course']['SessionCount'] || (int) $target->SessionCount !== $targetSessions
                 || (int) $invoice->fresh()->PaidAmount + (int) $movement['invoice']->PaidAmount !== (int) $before['invoice']['PaidAmount']
                 || (int) $movement['in']->Amount + (int) $movement['out']->Amount !== 0) {
                 throw new \LogicException('Subject credit conservation failed.');
@@ -108,7 +111,8 @@ final class SubjectCreditMovement
         }
         if ($target->scheduling_policy !== 'manual_occurrence' || $target->rate_unit !== 'session'
             || $target->getRawOriginal('deduction_basis') !== 'fixed_session' || $target->ScheduleMode !== 'count'
-            || !BigRational::of((string) $source->Rate)->isEqualTo((string) $target->Rate)) {
+            || !BigRational::of((string) $template->Rate)->isEqualTo((string) $target->Rate)
+            || !BigRational::of((string) $template->Rate)->multipliedBy($n)->isEqualTo($amount)) {
             throw new \LogicException('Subject credit target lost its pricing or scheduling contract.');
         }
     }
