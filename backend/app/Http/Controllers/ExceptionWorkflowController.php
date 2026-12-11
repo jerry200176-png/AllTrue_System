@@ -131,11 +131,23 @@ class ExceptionWorkflowController extends Controller
             return response()->json(['message' => 'Course not found'], 404);
         }
 
-        if ($workflow->status !== 'confirmed' && !$this->candidateStillHasCapacity($workflow, $candidate)) {
-            return response()->json(['message' => 'Candidate is no longer available. Please regenerate candidates.'], 409);
-        }
+        // #6224: lock the case so the director and a parent pick can never book two makeups.
+        $booked = DB::transaction(function () use ($workflow, $candidate, $course) {
+            $locked = ExceptionWorkflow::query()->whereKey($workflow->id)->lockForUpdate()->first();
+            if (in_array($locked?->status, ['teacher_pending', 'parent_choosing'], true)) {
+                return response()->json(['message' => '老師或家長正在處理這筆請假，請稍後再安排'], 409);
+            }
+            $workflow->refresh();
+            if ($workflow->status !== 'confirmed' && !$this->candidateStillHasCapacity($workflow, $candidate)) {
+                return response()->json(['message' => 'Candidate is no longer available. Please regenerate candidates.'], 409);
+            }
 
-        [$schedule, $classSession] = $this->bookCandidate($workflow, $candidate, $course);
+            return $this->bookCandidate($workflow, $candidate, $course);
+        });
+        if ($booked instanceof \Illuminate\Http\JsonResponse) {
+            return $booked;
+        }
+        [$schedule, $classSession] = $booked;
 
         return $this->confirmResponse($workflow, $candidate, $schedule, $classSession);
     }

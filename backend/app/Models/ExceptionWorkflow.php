@@ -58,6 +58,16 @@ class ExceptionWorkflow extends Model
         'escalated_at' => 'datetime',
     ];
 
+    protected static function booted(): void
+    {
+        // #6224: the director's escalation notice stops asking once the case is closed or booked, on any path.
+        static::saved(function (self $w) {
+            if ($w->closed_at && $w->wasChanged(['closed_at', 'status'])) {
+                Notification::where('SourceKey', "leave-escalation:{$w->id}")->whereNull('ResolvedAt')->update(['ResolvedAt' => now()]);
+            }
+        });
+    }
+
     /** @return \Illuminate\Database\Eloquent\Relations\HasMany<ExceptionWorkflowCandidate, $this> */
     public function candidates()
     {

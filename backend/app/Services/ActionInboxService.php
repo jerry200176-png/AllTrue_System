@@ -256,12 +256,16 @@ $q->whereIn($column, $ids === [] ? [-1] : $ids);
         $statusLabel = match ($status) {
             'open' => '等待安排補課',
             'candidate_ready' => '補課方案待確認',
+            'teacher_pending' => '等老師確認',
+            'teacher_confirmed' => '老師已確認，待安排補課',
+            'parent_choosing' => '等家長選補課時段',
+            'escalated' => '卡住了，待主任處理',
             'confirmed' => '已安排補課',
             'waived' => '已確認不補課',
             default => $status,
         };
         $actionLabel = match ($status) {
-            'open' => '安排補課',
+            'open', 'teacher_confirmed', 'escalated' => '安排補課',
             'candidate_ready' => '檢視並確認',
             'confirmed', 'waived' => '查看結果',
             default => '查看',

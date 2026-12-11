@@ -214,6 +214,50 @@ class LeaveTeacherStageTest extends TestCase
             ->assertStatus(409)->assertJsonPath('code', 'late_leave');
     }
 
+    public function test_monthly_course_never_enters_the_teacher_stage(): void
+    {
+        [$teacher, $teacherToken] = $this->makeTeacher();
+        [$student, $course, $session, $phone] = $this->makeCase($teacher->id, 'date');
+        $parent = $this->parentLogin($student->name, $phone);
+
+        $id = (int) $this->postJson("/api/v1/parent/sessions/{$session->id}/leave", [], $this->bearer($parent))
+            ->assertOk()->assertJsonPath('workflow.status', 'open')->json('workflow.id');
+
+        ExceptionWorkflow::whereKey($id)->update(['status' => 'teacher_pending', 'teacher_user_id' => $teacher->id]);
+        $this->postJson("/api/v1/leave-cases/{$id}/teacher-confirm", ['request_key' => 'k', 'slots' => [$this->slot('2026-05-07')]], $this->bearer($teacherToken))
+            ->assertStatus(422)->assertJsonPath('code', 'monthly_leave_no_makeup');
+        ExceptionWorkflow::whereKey($id)->update(['status' => 'parent_choosing']);
+        $this->postJson("/api/v1/parent/leave-cases/{$id}/pick", ['request_key' => 'k', 'slot_id' => 1], $this->bearer($parent))
+            ->assertStatus(422)->assertJsonPath('code', 'monthly_leave_no_makeup');
+        $this->assertSame(0, Schedule::where('student_course_id', $course->ID)->where('type', 'extra')->count());
+    }
+
+    public function test_director_cannot_book_while_teacher_or_parent_is_choosing_and_resolving_clears_the_notice(): void
+    {
+        [$teacher] = $this->makeTeacher();
+        [$student, $course, $session] = $this->makeCase($teacher->id);
+        $director = $this->makeStaff('A', 1);
+        $w = ExceptionWorkflow::create([
+            'source_key' => "d:{$session->id}", 'campus_id' => 1, 'student_id' => $student->id, 'student_class_id' => $course->ID,
+            'class_session_id' => $session->id, 'type' => 'student_leave', 'status' => 'parent_choosing', 'teacher_user_id' => $teacher->id,
+            'offered_at' => now(), 'payload' => ['session_start_at' => '2026-05-06T18:30:00+08:00'],
+        ]);
+        $c = $w->candidates()->create(['rank' => 1, 'candidate_date' => '2026-05-07', 'start_time' => '18:30', 'end_time' => '20:30',
+            'teacher_id' => $teacher->id, 'status' => 'available', 'expires_at' => '2026-05-06 18:30:00']);
+
+        foreach (['parent_choosing', 'teacher_pending'] as $status) {
+            $w->update(['status' => $status]);
+            $this->postJson("/api/v1/exception-workflows/{$w->id}/confirm-candidate", ['candidate_id' => $c->id], $this->bearer($director))->assertStatus(409);
+        }
+        $this->assertSame(0, Schedule::where('student_course_id', $course->ID)->where('type', 'extra')->count());
+
+        // Escalated: the director may act, and closing the case resolves the escalation notice.
+        $w->update(['status' => 'escalated']);
+        Notification::create(['CampusID' => 1, 'Type' => 'leave_escalation', 'Severity' => 'high', 'Title' => 't', 'SourceKey' => "leave-escalation:{$w->id}", 'OccurredAt' => now()]);
+        $this->postJson("/api/v1/exception-workflows/{$w->id}/confirm-candidate", ['candidate_id' => $c->id], $this->bearer($director))->assertOk();
+        $this->assertNotNull(Notification::where('SourceKey', "leave-escalation:{$w->id}")->value('ResolvedAt'));
+    }
+
     public function test_flag_off_keeps_the_director_flow(): void
     {
         config(['leave_teacher.campus_ids' => []]);
@@ -254,12 +298,18 @@ class LeaveTeacherStageTest extends TestCase
     {
         [$teacher] = $this->makeTeacher();
         [$student, $course, $session] = $this->makeCase($teacher->id);
-        $w = ExceptionWorkflow::create([
+        $noSlots = (bool) ($attrs['no_slots'] ?? false);
+        unset($attrs['no_slots']);
+        $w = ExceptionWorkflow::create(array_merge([
             'source_key' => "t:{$session->id}", 'campus_id' => 1, 'student_id' => $student->id,
             'student_class_id' => $course->ID, 'class_session_id' => $session->id, 'type' => 'student_leave',
             'status' => $status, 'teacher_user_id' => $teacher->id,
             'payload' => $payload + ['session_start_at' => '2026-05-06T18:30:00+08:00'],
-        ] + $attrs);
+        ], $attrs));
+        if ($status === 'parent_choosing' && !$noSlots) {
+            $w->candidates()->create(['rank' => 1, 'candidate_date' => '2026-05-07', 'start_time' => '18:30', 'end_time' => '20:30',
+                'teacher_id' => $teacher->id, 'status' => 'available', 'expires_at' => '2026-05-06 18:30:00']);
+        }
 
         $this->artisan('leave:escalate')->assertSuccessful();
         $this->artisan('leave:escalate')->assertSuccessful();
@@ -283,6 +333,8 @@ class LeaveTeacherStageTest extends TestCase
             'late leave' => ['teacher_pending', [], ['is_late' => true], 'late_leave'],
             'parent silent 49h' => ['parent_choosing', ['offered_at' => '2026-04-29 08:00:00'], [], 'parent_no_choice'],
             'parent offered 1h ago' => ['parent_choosing', ['offered_at' => '2026-05-01 09:00:00', 'failed_picks' => 1], [], null],
+            'no teacher on the case' => ['teacher_pending', ['teacher_user_id' => null], [], 'no_teacher'],
+            'no slot left to pick' => ['parent_choosing', ['offered_at' => '2026-05-01 09:00:00', 'no_slots' => true], [], 'no_slots_left'],
             'two failed picks' => ['parent_choosing', ['offered_at' => '2026-05-01 09:00:00', 'failed_picks' => 2], [], 'failed_picks'],
         ];
     }
@@ -335,7 +387,7 @@ class LeaveTeacherStageTest extends TestCase
         return $token;
     }
 
-    private function makeCase(int $teacherId): array
+    private function makeCase(int $teacherId, string $mode = 'count'): array
     {
         $n = ++$this->seq;
         $phone = '09120' . str_pad((string) (100 + $n), 5, '0', STR_PAD_LEFT);
@@ -346,7 +398,7 @@ class LeaveTeacherStageTest extends TestCase
         $course = StudentClass::create([
             'StudentID' => $student->id, 'GradeID' => 1, 'SubjectID' => 1, 'TeacherID' => $teacherId, 'by1' => 1, 'Period' => 4,
             'StartDate' => '2026-05-01', 'EndDate' => '2026-06-30', 'TotalHours' => 8, 'Charge' => 8800, 'Paid' => 1,
-            'Rate' => 1100, 'MDate' => now(), 'Stop' => 0, 'ScheduleMode' => 'count', 'SessionCount' => 8,
+            'Rate' => 1100, 'MDate' => now(), 'Stop' => 0, 'ScheduleMode' => $mode, 'SessionCount' => 8,
             'SessionDuration' => 120, 'RemainingSessions' => 8, 'ClassType' => 'one_on_one', 'UsedSessions' => 0,
         ]);
         $session = ClassSession::create([

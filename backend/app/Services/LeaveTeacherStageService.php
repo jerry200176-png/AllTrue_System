@@ -8,7 +8,6 @@ use App\Models\ExceptionWorkflow;
 use App\Models\ExceptionWorkflowCandidate;
 use App\Models\Notification;
 use App\Models\StudentClass;
-use App\Models\User;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 
@@ -36,7 +35,7 @@ class LeaveTeacherStageService
     /** Extra createOrGet attributes for a new leave case; empty (old director flow) when the campus flag is off or the leave is late. */
     public function initialAttributes(int $campusId, StudentClass $course, ClassSession $session, bool $isLate): array
     {
-        if ($isLate || !$this->enabled($campusId)) {
+        if ($isLate || $this->isMonthly($course) || !$this->enabled($campusId)) {
             return [];
         }
         $teacherId = SubstituteScheduleService::effectiveInstructorUserId(
@@ -47,6 +46,23 @@ class LeaveTeacherStageService
         );
 
         return ['status' => ExceptionWorkflow::TEACHER_PENDING, 'teacher_user_id' => $teacherId ?: null];
+    }
+
+    /** Monthly-billed (date mode) courses never get a makeup; the director waives them (same rule as confirm-candidate). */
+    private function isMonthly(?StudentClass $course): bool
+    {
+        return strtolower((string) ($course?->ScheduleMode ?? 'count')) === 'date';
+    }
+
+    /** @throws ExceptionWorkflowStageException */
+    private function assertTeacherStageAllowed(ExceptionWorkflow $w): void
+    {
+        if (!empty($w->payload['is_late'])) {
+            throw new ExceptionWorkflowStageException('遲請假要由主任處理', 409, 'late_leave');
+        }
+        if ($this->isMonthly($w->studentClass)) {
+            throw new ExceptionWorkflowStageException('月結課程請假不安排補課，請主任處理', 422, 'monthly_leave_no_makeup');
+        }
     }
 
     /** Called once for a freshly created case. */
@@ -94,9 +110,7 @@ class LeaveTeacherStageService
             if (!$own) {
                 throw new ExceptionWorkflowStageException('這筆請假不是你的課', 403, 'forbidden');
             }
-            if (!empty($w->payload['is_late'])) {
-                throw new ExceptionWorkflowStageException('遲請假要由主任處理', 409, 'late_leave');
-            }
+            $this->assertTeacherStageAllowed($w);
             if (($w->payload['teacher_confirm_key'] ?? null) === $key) {
                 return $w; // duplicate submit: same answer, nothing processed twice
             }
@@ -153,16 +167,24 @@ class LeaveTeacherStageService
         ];
     }
 
-    /** Teacher/room/campus capacity (same check as the director confirm) and the student's own other lessons on any campus. */
+    /**
+     * Teacher/room/campus capacity re-checked under the existing guard lock (call inside the write transaction),
+     * and the student's own other lessons on any campus. The teacher is whoever teaches the original lesson.
+     */
     private function slotFree(ExceptionWorkflow $w, ExceptionWorkflowCandidate $candidate): bool
     {
-        return $this->booking->candidateStillHasCapacity($w, $candidate)
-            && app(ScheduleGuardService::class)->studentOverlapConflict(
-                $w->studentClass,
-                Carbon::parse($candidate->candidate_date)->toDateString(),
-                substr((string) $candidate->start_time, 0, 5),
-                substr((string) $candidate->end_time, 0, 5),
-            ) === null;
+        $w->loadMissing(['studentClass', 'classSession']);
+        $date = Carbon::parse($candidate->candidate_date)->toDateString();
+        $start = substr((string) $candidate->start_time, 0, 5);
+        $end = substr((string) $candidate->end_time, 0, 5);
+        $source = $w->classSession
+            ? ['date' => substr((string) $w->classSession->SessionDate, 0, 10), 'start_time' => substr((string) $w->classSession->StartTime, 0, 5)]
+            : null;
+        $guard = app(ScheduleGuardService::class);
+
+        return $w->studentClass !== null
+            && $guard->validateCourseOccurrence($w->studentClass, (int) $w->campus_id, $date, $start, $end, true, $source) === []
+            && $guard->studentOverlapConflict($w->studentClass, $date, $start, $end) === null;
     }
 
     // ── Parent ──────────────────────────────────────────────────────────
@@ -204,9 +226,7 @@ class LeaveTeacherStageService
         $booked = null;
         $conflict = DB::transaction(function () use ($workflowId, $candidateId, $key, &$booked) {
             $w = ExceptionWorkflow::query()->with('studentClass')->whereKey($workflowId)->lockForUpdate()->first();
-            if (!empty($w->payload['is_late'])) {
-                throw new ExceptionWorkflowStageException('遲請假要由主任處理', 409, 'late_leave');
-            }
+            $this->assertTeacherStageAllowed($w);
             if (($w->payload['parent_pick_key'] ?? null) === $key && $w->status === 'confirmed') {
                 $booked = $w;
                 return false; // duplicate submit
@@ -218,12 +238,6 @@ class LeaveTeacherStageService
             if (!$candidate) {
                 throw new ExceptionWorkflowStageException('沒有這個時段', 404, 'slot_not_found');
             }
-
-            // Serialize picks that compete for the same teacher or the same course.
-            if ((int) $candidate->teacher_id > 0) {
-                User::query()->whereKey((int) $candidate->teacher_id)->lockForUpdate()->first();
-            }
-            StudentClass::query()->whereKey((int) $w->student_class_id)->lockForUpdate()->first();
 
             $free = $candidate->status === 'available'
                 && !Carbon::make($candidate->expires_at)?->isPast()
@@ -269,6 +283,9 @@ class LeaveTeacherStageService
             if (!empty($payload['is_late'])) {
                 return 'late_leave';
             }
+            if ((int) $w->teacher_user_id <= 0) {
+                return 'no_teacher';
+            }
             if ($this->noReachableChannel($w)) {
                 return 'no_channel';
             }
@@ -277,6 +294,9 @@ class LeaveTeacherStageService
                 return 'teacher_unconfirmed';
             }
         } elseif ($w->status === ExceptionWorkflow::PARENT_CHOOSING) {
+            if (!$w->candidates()->where('status', 'available')->where('expires_at', '>', $now)->exists()) {
+                return 'no_slots_left';
+            }
             if ((int) $w->failed_picks >= (int) config('leave_teacher.max_failed_picks', 2)) {
                 return 'failed_picks';
             }
