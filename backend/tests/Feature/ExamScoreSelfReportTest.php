@@ -171,6 +171,8 @@ class ExamScoreSelfReportTest extends TestCase
         $math = fn () => collect($this->family()->getJson('/api/v1/parent/exam-reportable')->assertOk()->json('data.0.subjects'))->firstWhere('name', '數學');
 
         $this->assertNull($math()['score']);
+        $this->report(['score' => 70, 'reporter' => 'parent'])->assertOk()->assertJsonPath('status', 'received');
+        $this->report(['score' => 71, 'reporter' => 'student'])->assertOk()->assertJsonPath('status', 'received');
         $this->round->update(['status' => 'closed']);
         $this->assertSame(70.0, (float) $math()['score']);
     }

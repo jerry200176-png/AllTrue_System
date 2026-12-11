@@ -123,6 +123,11 @@ class ParentExamResultController extends Controller
             'needs_check' => '和已填的分數不同，兩個分數都先保留，請和老師或家人核對。',
         ];
 
+        // Before release the reply must not tell whether a guess matched the staff number (same answer either way).
+        if ($examRound->status !== 'closed' && $result['score']->source === 'teacher' && in_array($result['status'], ['unchanged', 'needs_check'], true)) {
+            return response()->json(['status' => 'received', 'message' => '已送出，老師會核對。']);
+        }
+
         return response()->json(['status' => $result['status'], 'message' => $messages[$result['status']]]);
     }
 
