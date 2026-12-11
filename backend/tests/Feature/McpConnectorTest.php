@@ -53,8 +53,8 @@ class McpConnectorTest extends TestCase
 
     public function test_registration_takes_https_and_localhost_redirects_only(): void
     {
-        $this->withoutMiddleware(\Illuminate\Routing\Middleware\ThrottleRequests::class); // many cases in one minute; the limit itself is not under test here
         foreach (['https://ai.example.test/cb', 'http://claude.ai/cb', 'https://user:pw@claude.ai/cb', 'javascript:alert(1)', 'https://claude.ai/cb#frag', 'https://claude.ai.evil.test/cb', 'https://claude.ai/other', 'https://chatgpt.com/evil', 'https://chatgpt.com/connector/oauth/../../evil', 'https://chatgpt.com/connector/oauth/%2e%2e/%2e%2e/evil', 'https://chatgpt.com/connector/oauth/..%2F..%2Fevil', 'https://chatgpt.com/connector/oauth/x?next=https://evil.test', 'https://chatgpt.com/connector/oauth/'] as $bad) {
+            \Illuminate\Support\Facades\Cache::flush(); // more cases than the 10/min register limit; the limit itself is not under test here
             $this->postJson('/oauth/register', ['redirect_uris' => [$bad]])->assertStatus(400)->assertJsonPath('error', 'invalid_redirect_uri');
         }
         $this->postJson('/oauth/register', ['client_name' => 'Desktop', 'redirect_uris' => ['http://127.0.0.1:8123/cb']])->assertCreated()
