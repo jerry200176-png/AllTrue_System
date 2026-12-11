@@ -51,7 +51,7 @@ class LeaveTeacherStageService
     /** Monthly-billed (date mode) courses never get a makeup; the director waives them (same rule as confirm-candidate). */
     private function isMonthly(?StudentClass $course): bool
     {
-        return strtolower((string) ($course?->ScheduleMode ?? 'count')) === 'date';
+        return strtolower((string) ($course->ScheduleMode ?? 'count')) === 'date';
     }
 
     /** @throws ExceptionWorkflowStageException */
