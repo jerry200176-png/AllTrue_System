@@ -6,6 +6,7 @@ use App\Models\ExamRound;
 use App\Models\ExamScore;
 use App\Models\Scopes\OperationalTenantScope;
 use App\Models\Student;
+use App\Services\ExamScoreSelfReportService;
 use App\Services\ParentBinding\ParentGuardianAccessService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -58,5 +59,91 @@ class ParentExamResultController extends Controller
                 ];
             })->values()->all(),
         ])->values()->all()]);
+    }
+
+    /**
+     * #6225: rounds the family can fill in (published or closed, own campus, own grade or already scored), with what is
+     * stored now. needs_check rows show both numbers so the family can see what is being compared.
+     */
+    public function reportable(Request $request, ExamScoreSelfReportService $service): JsonResponse
+    {
+        [$session, $student] = $this->child($request);
+        if (!$student) {
+            return response()->json(['message' => 'Unauthorized'], 401);
+        }
+        $rounds = $service->reportableRounds($student);
+        $scores = ExamScore::query()->where('student_id', $student->id)->whereIn('exam_round_id', $rounds->pluck('id')->all() ?: [0])
+            ->get()->keyBy(fn (ExamScore $s) => $s->exam_round_id . ':' . $s->exam_round_subject_id);
+
+        return response()->json(['data' => $rounds->map(fn (ExamRound $r) => [
+            'id' => (int) $r->id, 'title' => (string) $r->title, 'exam_date' => $r->exam_date?->toDateString(),
+            'subjects' => $r->subjects->map(function ($sub) use ($r, $scores) {
+                $s = $scores->get($r->id . ':' . $sub->id);
+                // Before the round is closed only the family's own number is shown (staff numbers publish on close, like index()).
+                $s = $s && ($r->status === 'closed' || $s->source !== 'teacher') ? $s : null;
+
+                return [
+                    'id' => (int) $sub->id, 'name' => (string) $sub->name, 'max_score' => (float) $sub->max_score,
+                    'score' => $s && !$s->is_absent && $s->score !== null ? (float) $s->score : null,
+                    'is_absent' => (bool) ($s?->is_absent), 'source' => $s?->source,
+                    'needs_check' => (bool) ($s?->needs_check),
+                    'pending_score' => $s && $s->needs_check && !$s->pending_is_absent && $s->pending_score !== null ? (float) $s->pending_score : null,
+                    'pending_is_absent' => (bool) ($s?->pending_is_absent), 'pending_source' => $s?->pending_source,
+                ];
+            })->values()->all(),
+        ])->values()->all()]);
+    }
+
+    /** #6225: fill in one subject. Same value again = no change; another source's value is never overwritten. */
+    public function report(Request $request, ExamRound $examRound, ExamScoreSelfReportService $service): JsonResponse
+    {
+        [$session, $student] = $this->child($request);
+        if (!$student) {
+            return response()->json(['message' => 'Unauthorized'], 401);
+        }
+        $data = $request->validate([
+            'exam_round_subject_id' => ['required', 'integer', 'min:1'],
+            'score' => ['nullable', 'numeric', 'min:0'],
+            'is_absent' => ['sometimes', 'boolean'],
+            'reporter' => ['required', 'in:' . implode(',', ExamScoreSelfReportService::REPORTERS)],
+        ]);
+        try {
+            $result = $service->report($student, (int) $examRound->id, (int) $data['exam_round_subject_id'],
+                isset($data['score']) ? (float) $data['score'] : null, (bool) ($data['is_absent'] ?? false),
+                $data['reporter'], (int) $session->getKey());
+        } catch (\DomainException $e) {
+            if ($e->getMessage() === 'pending_check' && $examRound->status !== 'closed') {
+                // Before release a refused try must look like any other try, or values could be probed one by one.
+                return response()->json(['status' => 'received', 'message' => '已送出，老師會核對。']);
+            }
+
+            return match ($e->getMessage()) {
+                'score_range' => response()->json(['message' => '分數超出這一科的範圍'], 422),
+                'pending_check' => response()->json(['message' => '這一科有分數正在等老師核對，核對完再修改。'], 409),
+                default => response()->json(['message' => 'Not found'], 404),
+            };
+        }
+        $messages = [
+            'created' => '已送出，老師會收到通知。', 'corrected' => '已更正。', 'unchanged' => '這個分數已經填過了。',
+            'needs_check' => '和已填的分數不同，兩個分數都先保留，請和老師或家人核對。',
+        ];
+
+        // Before release the reply must not tell whether a guess matched the staff number (same answer either way).
+        if ($examRound->status !== 'closed' && $result['score']->source === 'teacher' && in_array($result['status'], ['unchanged', 'needs_check'], true)) {
+            return response()->json(['status' => 'received', 'message' => '已送出，老師會核對。']);
+        }
+
+        return response()->json(['status' => $result['status'], 'message' => $messages[$result['status']]]);
+    }
+
+    /** @return array{0: ?\App\Models\ParentSession, 1: ?Student} */
+    private function child(Request $request): array
+    {
+        $session = app(ParentGuardianAccessService::class)->liveSession($request->bearerToken());
+        if (!$session) {
+            return [null, null];
+        }
+
+        return [$session, Student::withoutGlobalScope(OperationalTenantScope::class)->find((int) $session->StudentID)];
     }
 }

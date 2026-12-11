@@ -4,6 +4,7 @@ use App\Models\ExamRound;
 use App\Models\ExamRoundSubject;
 use App\Models\ExamScore;
 use App\Models\ExamScoreAuditLog;
+use App\Models\Notification;
 use App\Models\Student;
 use App\Models\StudentClass;
 use Illuminate\Http\Request;
@@ -277,6 +278,12 @@ class ExamRoundController extends Controller
                     'notes' => $s->notes ?? null,
                     'parent_comment' => $s->parent_comment ?? null,
                     'edited' => isset($edited[$row['student_id'] . ':' . $sid]),
+                    // #6225: who filled it, and a parked family number to compare (saving the cell settles it).
+                    'source' => $s->source ?? null,
+                    'needs_check' => $s ? (bool) $s->needs_check : false,
+                    'pending_score' => $s && $s->needs_check && $s->pending_score !== null ? (float) $s->pending_score : null,
+                    'pending_is_absent' => $s ? (bool) $s->pending_is_absent : false,
+                    'pending_source' => $s->pending_source ?? null,
                 ];
             }
             return [
@@ -449,7 +456,12 @@ class ExamRoundController extends Controller
                     'score' => $row['score'], 'is_absent' => $row['is_absent'],
                     ...(array_key_exists('notes', $row) ? ['notes' => $row['notes']] : []),
                     'recorded_by_user_id' => $this->userId($request), 'recorded_at' => now(),
+                    // #6225: a staff save is the checked value; a parked family number is settled by it.
+                    'source' => 'teacher', 'needs_check' => false,
+                    'pending_score' => null, 'pending_is_absent' => null, 'pending_source' => null,
                 ] + (array_key_exists('parent_comment', $row) ? ['parent_comment' => $row['parent_comment']] : []))->save();
+                Notification::query()->where('SourceKey', 'exam_score_check:' . $record->id)
+                    ->whereNull('ResolvedAt')->update(['ResolvedAt' => now()]);
                 $action = $before === null ? 'score_created' : 'score_updated';
                 if ($isDirector && $locked->status === 'closed') {
                     $action = 'score_corrected';
