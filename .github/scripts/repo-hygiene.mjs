@@ -96,7 +96,8 @@ export function failingWorkflows(runs, streak = 3) {
     if (typeof r?.name !== 'string' || typeof r?.event !== 'string') throw new Error('Unknown workflow run metadata');
     // Red checks on a PR's own code are normal work, not broken automation; unfinished runs prove nothing.
     if (r.event === 'pull_request' || r.status !== 'completed' || !r.conclusion) continue;
-    const key = `${r.name} (${r.event})`;
+    // Run names come from workflow files on any branch: keep plain characters only, so the bot never posts mentions or markup.
+    const key = `\`${`${r.name} (${r.event})`.replace(/[^\p{L}\p{N} ._()/:-]/gu, '').slice(0, 120)}\``;
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(r);
   }

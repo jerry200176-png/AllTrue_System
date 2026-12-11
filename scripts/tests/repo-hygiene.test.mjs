@@ -291,10 +291,12 @@ test('workflow alarm (#6197): a workflow is reported per trigger only when its n
     run('Deploy', 'push', null, 'in_progress'), run('Deploy', 'push', 'failure'), run('Deploy', 'push', 'success'),
     run('Autoland', 'pull_request_target', 'success'),
   ];
-  assert.deepEqual(failingWorkflows(runs), ['Autoland (pull_request_target): latest 3 completed runs failed (startup_failure)']);
+  assert.deepEqual(failingWorkflows(runs), ['`Autoland (pull_request_target)`: latest 3 completed runs failed (startup_failure)']);
   assert.deepEqual(failingWorkflows(runs, 2), [
-    'Add to project (issues): latest 2 completed runs failed (failure)',
-    'Autoland (pull_request_target): latest 3 completed runs failed (startup_failure)',
+    '`Add to project (issues)`: latest 2 completed runs failed (failure)',
+    '`Autoland (pull_request_target)`: latest 3 completed runs failed (startup_failure)',
   ]);
   assert.throws(() => failingWorkflows([{ name: 'x' }]), /Unknown workflow run metadata/);
+  const evil = Array(3).fill(run('@founder `x` <b>[a](http://e)', 'push', 'failure'));
+  assert.deepEqual(failingWorkflows(evil), ['`founder x ba(http://e) (push)`: latest 3 completed runs failed (failure)']);
 });
