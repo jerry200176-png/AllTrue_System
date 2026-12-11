@@ -491,6 +491,7 @@ class MonthlyBillingService
         foreach ($ids as $id) {
             $this->preloadedSessions[$id] = $grouped->get($id, collect());
         }
+        $this->pricing->preloadAmendments($ids); // #6110: the same lists price every course, so batch that read too
     }
 
     public function forgetPreloadedSessions(): void
