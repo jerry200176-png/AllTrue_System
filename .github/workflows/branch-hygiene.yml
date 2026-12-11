@@ -115,3 +115,9 @@ jobs:
         run: node .github/scripts/repo-hygiene.mjs queue-alarm
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      # #6197: the automation watches itself; a workflow whose latest runs all failed gets one issue.
+      - name: Check for workflows that keep failing
+        if: ${{ always() }}
+        run: node .github/scripts/repo-hygiene.mjs workflow-alarm
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
