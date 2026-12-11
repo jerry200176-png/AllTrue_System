@@ -5,9 +5,9 @@ updates:
       - director
     importance: digest
     title: 重疊課程：開課日前的堂次可自己處理
-    summary: 同一堂課掛在兩門課上、其中一門開課日在這堂之後時，不再顯示需人工處理，直接保留正確那門即可。
+    summary: 同堂課掛兩門、其中一門開課日在後時，直接保留正確那門即可。
     items:
       - category: fixed
-        text: 開課日在這堂課之後的那門不能被保留；保留另一門後，多出來的那堂會連同扣堂、簽到、評量一起退回。
+        text: 開課日在後的那門不能保留；保留另一門後，多的那堂連同扣堂、簽到、評量一起退回。
     source_refs:
       - "changelog:2026-12-11:early-lesson-duplicates"
