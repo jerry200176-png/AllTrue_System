@@ -115,7 +115,7 @@ jobs:
           node scripts/check-ui-ratchet.mjs --vs-base "$(git merge-base origin/main HEAD)"
 
       # File-size ratchet (#6196): files over 1,500 lines may not grow past their limit; no new file may cross it.
-      - name: "[CHECK 0c3] Big source files do not grow"
+      - name: "[CHECK 0c4] Big source files do not grow"
         if: ${{ github.event_name == 'pull_request' }}
         run: |
           set -euo pipefail

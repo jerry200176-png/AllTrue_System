@@ -63,11 +63,14 @@ function main() {
   if (i !== -1) {
     const ref = process.argv[i + 1];
     execFileSync('git', ['rev-parse', '--verify', `${ref}^{commit}`], { cwd: ROOT, stdio: 'ignore' }); // fail closed on a bad ref
+    let inBase = true;
     try {
-      baseLimits = JSON.parse(execFileSync('git', ['show', `${ref}:${LIMITS}`], { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }));
+      execFileSync('git', ['cat-file', '-e', `${ref}:${LIMITS}`], { cwd: ROOT, stdio: 'ignore' });
     } catch {
-      baseLimits = null; // the base lacks the file: this is the introducing PR
+      inBase = false; // the base lacks the file: this is the introducing PR
     }
+    // A base file that exists but is unreadable or invalid JSON throws here: fail closed.
+    if (inBase) baseLimits = JSON.parse(execFileSync('git', ['show', `${ref}:${LIMITS}`], { cwd: ROOT, encoding: 'utf8' }));
   }
   const errors = check({ sizes, limits, baseLimits });
   if (errors.length) {
