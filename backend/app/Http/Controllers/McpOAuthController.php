@@ -130,7 +130,7 @@ class McpOAuthController extends Controller
     /** The sign-in page can never be framed (consent phishing). */
     private function page(array $data, int $status)
     {
-        return response()->view('ai_mcp_authorize', $data, $status)->withHeaders(['X-Frame-Options' => 'DENY', 'Content-Security-Policy' => "frame-ancestors 'none'"]);
+        return response(\App\Support\McpAuthorizePage::html($data), $status)->withHeaders(['Content-Type' => 'text/html; charset=UTF-8', 'X-Frame-Options' => 'DENY', 'Content-Security-Policy' => "frame-ancestors 'none'"]);
     }
 
     private function whenEnabled(\Closure $answer): JsonResponse

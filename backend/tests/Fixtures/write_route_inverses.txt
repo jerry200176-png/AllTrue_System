@@ -16,6 +16,7 @@ DELETE api/v1/exam-rounds/{examRound}
 DELETE api/v1/finance/parttime-payroll/admin-bonus
 DELETE api/v1/finance/parttime-payroll/teacher-rules
 DELETE api/v1/learning-records/{learningRecord}
+DELETE api/v1/me/security/sessions/{id} => none: ends one of the user's own sessions; signing in again makes a new one
 DELETE api/v1/part-time-rate-cards/{id}
 DELETE api/v1/pending-swipes/{pendingSwipe}
 DELETE api/v1/profiles/{id}
@@ -31,6 +32,7 @@ DELETE api/v1/students/{student}/line-pairing-codes/{code} => POST api/v1/studen
 DELETE api/v1/study-tasks/{task}
 DELETE api/v1/subjects/{id}
 DELETE api/v1/teacher_branches
+DELETE mcp => none: answers 405, changes nothing
 PATCH api/v1/admin/duplicate-sessions/p2-review/{groupId}
 PATCH api/v1/attendance/{id}
 PATCH api/v1/bugs/{id}/comments/{commentId}/visibility
@@ -90,6 +92,10 @@ POST api/v1/bugs/mark-inbox-seen
 POST api/v1/bugs/{id}/comments
 POST api/v1/bugs/{id}/reporter-verify
 POST api/v1/bugs/{id}/status
+POST mcp => none: read-only tools, changes no data (writes one audit row)
+POST oauth/authorize => none: sign-in form; an issued code is single use and expires in 60 seconds
+POST oauth/register => none: registers an AI client; unused clients change nothing
+POST oauth/token => none: swaps a code or refresh token for a new token pair; the user can revoke it from their session list
 PUT api/v1/calendar/teacher-colors/{teacherId} => PUT api/v1/calendar/teacher-colors/{teacherId}
 POST api/v1/chat/threads/dm
 POST api/v1/chat/threads/group
