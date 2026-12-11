@@ -110,8 +110,8 @@ class LeaveTeacherStageTest extends TestCase
         ], $this->bearer($teacherToken))->assertOk();
         $slots = $this->getJson("/api/v1/parent/leave-cases/{$id}/slots", $this->bearer($parent))->json('data.slots');
 
-        // The student's own course gets another lesson in slot 1 after the offer.
-        ClassSession::create(['StudentClassID' => $course->ID, 'SessionDate' => '2026-05-07', 'StartTime' => '18:30', 'EndTime' => '20:30', 'Status' => 'scheduled']);
+        // The teacher gets another lesson in slot 1 after the offer.
+        $this->occupyTeacher($teacher->id, '2026-05-07');
 
         $this->postJson("/api/v1/parent/leave-cases/{$id}/pick", ['request_key' => 'a', 'slot_id' => $slots[0]['id']], $this->bearer($parent))
             ->assertStatus(409)->assertJsonPath('code', 'slot_taken');
@@ -130,7 +130,7 @@ class LeaveTeacherStageTest extends TestCase
         [$student, $course, $session, $phone] = $this->makeCase($teacher->id);
         $parent = $this->parentLogin($student->name, $phone);
         $id = (int) $this->postJson("/api/v1/parent/sessions/{$session->id}/leave", [], $this->bearer($parent))->json('workflow.id');
-        ClassSession::create(['StudentClassID' => $course->ID, 'SessionDate' => '2026-05-07', 'StartTime' => '18:30', 'EndTime' => '20:30', 'Status' => 'scheduled']);
+        $this->occupyTeacher($teacher->id, '2026-05-07');
 
         $this->postJson("/api/v1/leave-cases/{$id}/teacher-confirm", ['request_key' => 'x', 'slots' => [$this->slot('2026-05-07')]], $this->bearer($teacherToken))
             ->assertStatus(422)->assertJsonPath('code', 'slot_unavailable');
@@ -265,6 +265,17 @@ class LeaveTeacherStageTest extends TestCase
     }
 
     // ── helpers ─────────────────────────────────────────────────────────
+
+    /** Another student's lesson with the teacher in the 18:30 slot of that day. */
+    private function occupyTeacher(int $teacherId, string $date): void
+    {
+        [$other, $otherCourse] = $this->makeCase($teacherId);
+        Schedule::create([
+            'student_id' => $other->id, 'teacher_id' => $teacherId, 'day_of_week' => Carbon::parse($date)->dayOfWeekIso, 'branch_id' => 1,
+            'schedule_date' => $date, 'start_time' => '18:30', 'end_time' => '20:30', 'student_course_id' => $otherCourse->ID,
+            'status' => 'scheduled', 'type' => 'regular',
+        ]);
+    }
 
     private function slot(string $date): array
     {

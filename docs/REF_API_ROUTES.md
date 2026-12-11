@@ -622,8 +622,8 @@
 | GET | `api/v1/parent/learning-records/{learningRecord}/feedback` | `LearningRecordFeedbackController@parentShow` | public |
 | PUT | `api/v1/parent/learning-records/{learningRecord}/feedback` | `LearningRecordFeedbackController@parentUpsert` | public |
 | POST | `api/v1/parent/learning-records/{learningRecord}/feedback/reply` | `LearningRecordFeedbackController@parentReply` | public |
-| GET | `api/v1/parent/leave-cases/{id}/slots` | `LeaveTeacherStageController@parentSlots` | public |
 | POST | `api/v1/parent/leave-cases/{id}/pick` | `LeaveTeacherStageController@parentPick` | public |
+| GET | `api/v1/parent/leave-cases/{id}/slots` | `LeaveTeacherStageController@parentSlots` | public |
 | POST | `api/v1/parent/login` | `ParentPortalController@login` | public |
 | POST | `api/v1/parent/login-line` | `ParentPortalController@loginWithLine` | public |
 | GET | `api/v1/parent/notification-preferences` | `ParentPortalController@getNotificationPreferences` | public |
