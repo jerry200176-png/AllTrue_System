@@ -194,7 +194,8 @@ class AdminDuplicateSessionController extends Controller
         if (!$rows->contains(fn ($row) => (int) $row->StudentClassID === $keepScId)) {
             return response()->json(['message' => 'keep_student_class_id 不在此重複群組內'], 422);
         }
-        if (DuplicateSessionGroups::sideStartingAfterLesson($rowsBySc) === $keepScId) {
+        // Only a ghost pair: elsewhere the late side may be the one real lesson to keep (independent review P2).
+        if (DuplicateSessionGroups::isGhostPair($rowsBySc) && DuplicateSessionGroups::sideStartingAfterLesson($rowsBySc) === $keepScId) {
             return response()->json(['message' => '這門課的開課日在這堂課之後，請保留另一側'], 422);
         }
         if (!$rows->contains(fn ($row) =>
@@ -252,7 +253,8 @@ class AdminDuplicateSessionController extends Controller
             // Membership must equal what the director reviewed: a lesson that joined or left the group since
             // the read is never cancelled or kept on a stale view.
             if ($currentIds !== $reviewedIds || count($lockedBySc) < 2 || !$keeperLive
-                || DuplicateSessionGroups::needsManualReview($lockedBySc)) {
+                || DuplicateSessionGroups::needsManualReview($lockedBySc)
+                || (DuplicateSessionGroups::isGhostPair($lockedBySc) && DuplicateSessionGroups::sideStartingAfterLesson($lockedBySc) === $keepScId)) {
                 $conflict = true;
 
                 return; // nothing written
