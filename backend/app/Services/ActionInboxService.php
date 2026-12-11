@@ -82,7 +82,7 @@ class ActionInboxService
     /** @param array{mode: string, campus_ids: array<int>} $scope */
     private function countUnread(array $scope, int $userId, ?string $severity): int
     {
-        $q = Notification::query()
+        $q = Notification::query()->visibleTo($userId)
             ->leftJoin('NotificationReads as nr', function ($join) use ($userId) {
                 $join->on('Notifications.id', '=', 'nr.NotificationID')->where('nr.UserID', '=', $userId);
             })
@@ -124,7 +124,7 @@ return $q;
     {
         $page = max(1, $page);
         $perPage = min(self::OPS_MAX_PER_PAGE, max(1, $perPage));
-        $base = Notification::query()
+        $base = Notification::query()->visibleTo($userId)
             ->leftJoin('NotificationReads as nr', function ($join) use ($userId) {
                 $join->on('Notifications.id', '=', 'nr.NotificationID')->where('nr.UserID', '=', $userId);
             })
