@@ -3,13 +3,13 @@
     <div ref="panel" class="modal credit-dialog" role="dialog" aria-modal="true" aria-labelledby="credit-title" tabindex="-1" @keydown="keydown">
       <h3 id="credit-title">跨科轉用與紀錄</h3>
       <p data-testid="credit-student"><strong>學生：{{ studentName || '學生資料未完整載入，請關閉後重開' }}</strong></p>
-      <p class="muted">{{ course.subject_name || '這科' }}的已付費剩餘堂數，轉到同一學生、同校區、同單價與堂長的另一科新批次。舊欠款不會抵銷，已上課與原收據保留。</p>
+      <p class="muted">{{ course.subject_name || '這科' }}的已付費剩餘堂數，轉到同一學生、同校區的另一科新批次。舊欠款不會抵銷，已上課與原收據保留。</p>
       <label for="credit-target">轉到哪一科（沿用該合約教師）</label>
       <select id="credit-target" v-model="form.target" :disabled="locked">
         <option value="">請選另一科合約</option>
         <option v-for="c in candidates" :key="c.id ?? c.ID" :value="c.id ?? c.ID">{{ creditCourseLabel(c) }}</option>
       </select>
-      <p v-if="!loading && !candidates.length" class="muted">這位學生還沒有另一科的正式課程可以轉入（試聽課不算）。請先幫學生開新科目的課程（同班型、同單價、同堂長），再回來轉用。</p>
+      <p v-if="!loading && !candidates.length" class="muted">這位學生還沒有另一科的正式課程可以轉入（試聽課不算）。請先幫學生開新科目的課程，再回來轉用。</p>
       <label for="credit-sessions">轉用堂數（正整數）</label>
       <input id="credit-sessions" v-model.number="form.sessions" type="number" min="1" max="10000" step="1" :disabled="locked" />
       <label for="credit-reason">轉用原因（必填）</label>
@@ -18,7 +18,7 @@
         <p>學生：{{ studentName || '學生資料未完整載入' }}</p>
         <p>已購 {{ quote.plan.purchased_sessions }} 堂，已用 {{ quote.plan.used_sessions }} 堂；保留排課 {{ quote.plan.reserved_sessions }} 堂，可轉 {{ quote.plan.available_sessions }} 堂。</p>
         <p>每堂 {{ quote.plan.lesson_minutes }} 分鐘，原約定單價 {{ quote.plan.unit_price }} 元。</p>
-        <p><strong>這次轉 {{ quote.plan.moved_sessions }} 堂／{{ money(quote.plan.amount) }} 元</strong> → {{ creditCourseLabel(candidates.find(c => Number(c.id ?? c.ID) === Number(form.target))) }}</p>
+        <p><strong>這次轉 {{ quote.plan.moved_sessions }} 堂／{{ money(quote.plan.amount) }} 元</strong> → {{ creditCourseLabel(candidates.find(c => Number(c.id ?? c.ID) === Number(form.target))) }} {{ quote.plan.destination_sessions ?? quote.plan.moved_sessions }} 堂</p>
         <p>目的科舊欠款：{{ quote.plan.destination_existing_outstanding == null ? '須另行核對，這次不變更' : `${money(quote.plan.destination_existing_outstanding)} 元，這次不變更` }}。新批次需另外排課。</p>
         <p v-if="!quote.execution_available" class="muted">目前只能試算，尚不能執行；請先完成資料結構更新或核對堂數。</p>
       </section>

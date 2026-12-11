@@ -46,6 +46,24 @@ class SubjectCreditTransferTest extends TestCase
         $this->assertDatabaseCount('contract_subject_credit_transfers', 1);
     }
 
+    /** #6188: 2 lessons at 1,500 become 3 lessons at 1,000; money is conserved and nothing is left over. */
+    public function test_transfer_between_different_prices_gives_whole_destination_lessons_and_reverses(): void
+    {
+        [$token, $source, $template, $invoice] = $this->fixture();
+        $template->forceFill(['Rate' => 1000, 'Charge' => 8000, 'SessionDuration' => 60])->save();
+
+        $r = $this->send($token, $source, $this->payload($token, $source, $template))->assertCreated();
+        $new = StudentClass::findOrFail($r->json('transfer.target_course_id'));
+        $this->assertSame([3, 3000, 60, 3], [(int) $new->SessionCount, (int) $new->Charge, (int) $new->SessionDuration, (int) $new->RemainingSessions]);
+        $this->assertSame(1000.0, (float) $new->Rate);
+        $this->assertSame([6, 9000], [(int) $source->fresh()->SessionCount, (int) $source->fresh()->Charge]);
+        $this->assertSame(12000, (int) Payment::sum('Amount'));
+
+        $this->withToken($token)->postJson("/api/v1/student-classes/{$source->ID}/subject-credit-transfer/{$r->json('transfer.id')}/reverse", ['reason' => 'isolated reversal'])->assertOk();
+        $this->assertSame([8, 12000], [(int) $source->fresh()->SessionCount, (int) $source->fresh()->Charge]);
+        $this->assertSame(0, (int) $new->fresh()->SessionCount);
+    }
+
     public function test_exact_replay_is_one_operation_and_changed_key_parameters_conflict(): void
     {
         [$token, $source, $template] = $this->fixture();
