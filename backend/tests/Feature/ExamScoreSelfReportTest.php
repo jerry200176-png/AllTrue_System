@@ -158,7 +158,9 @@ class ExamScoreSelfReportTest extends TestCase
             'student_id' => $this->child->id, 'score' => 70, 'is_absent' => false]);
         $this->report(['score' => 72, 'reporter' => 'parent'])->assertOk()->assertJsonPath('status', 'needs_check');
 
-        $this->report(['score' => 75, 'reporter' => 'student'])->assertStatus(409);
+        $this->report(['score' => 75, 'reporter' => 'student'])->assertOk()->assertJsonPath('status', 'received'); // refused, same reply as any try before release
+        $this->round->update(['status' => 'closed']);
+        $this->report(['score' => 76, 'reporter' => 'student'])->assertStatus(409);
         $this->assertSame([70.0, 72.0, 'parent'], [(float) $this->row()->score, (float) $this->row()->pending_score, $this->row()->pending_source]);
         $this->report(['score' => 73, 'reporter' => 'parent'])->assertOk();
         $this->assertSame(73.0, (float) $this->row()->pending_score);
