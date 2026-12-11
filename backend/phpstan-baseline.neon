@@ -591,8 +591,3 @@ parameters:
 			count: 1
 			path: app/Services/TeacherScopeService.php
 
-		-
-			message: '#^Method App\\Support\\EngagementRankProgression\:\:allThresholds\(\) should return array\{teacher\: array\<string, int\>, staff\: array\<string, int\>\} but returns array\{teacher\: list\<array\{level\: int\<1, max\>, key\: \(int\|string\), min_xp\: mixed, label\: \(int\|string\)\}\>, staff\: list\<array\{level\: int\<1, max\>, key\: \(int\|string\), min_xp\: mixed, label\: \(int\|string\)\}\>\}\.$#'
-			identifier: return.type
-			count: 1
-			path: app/Support/EngagementRankProgression.php

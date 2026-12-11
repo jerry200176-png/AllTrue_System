@@ -218,7 +218,7 @@ class LearningRecordReviewerFromLoginTest extends TestCase
      * Both clients bind approved models before A commits; B then acquires the course lock.
      * This valid serialized interleaving isolates the stale route-model risk without timing sleeps.
      */
-    public function test_stale_bound_rollback_refuses_before_repeating_teacher_usage_or_xp_effects(): void
+    public function test_stale_bound_rollback_refuses_before_repeating_teacher_usage_effects(): void
     {
         $this->assertSame('mysql', DB::connection()->getDriverName());
         $this->assertStringStartsWith('AllTrue_test', DB::connection()->getDatabaseName());
@@ -230,14 +230,11 @@ class LearningRecordReviewerFromLoginTest extends TestCase
         $boundByClientB = $record->fresh();
         $this->assertSame('approved', $boundByClientB->Status);
         $this->assertSame(2, (int) User::findOrFail($this->teacherId)->TeachingSessionCount);
-        $xpBefore = (int) DB::table('user_engagement')->where('user_id', $this->teacherId)->value('xp_total');
         $usedBefore = (float) $this->course->fresh()->UsedSessions;
 
         $this->api($this->directorToken)->postJson("/api/v1/learning-records/{$record->id}/rollback-approval", [])->assertOk();
         $usedAfterA = (float) $this->course->fresh()->UsedSessions;
-        $xpAfterA = (int) DB::table('user_engagement')->where('user_id', $this->teacherId)->value('xp_total');
         $this->assertLessThan($usedBefore, $usedAfterA);
-        $this->assertLessThan($xpBefore, $xpAfterA);
         $this->assertSame(1, (int) User::findOrFail($this->teacherId)->TeachingSessionCount);
 
         $queries = [];
@@ -264,7 +261,6 @@ class LearningRecordReviewerFromLoginTest extends TestCase
         $this->assertSame('approved', $other->fresh()->Status);
         $this->assertSame(1, (int) User::findOrFail($this->teacherId)->TeachingSessionCount, 'The other approved lesson must remain counted.');
         $this->assertSame($usedAfterA, (float) $this->course->fresh()->UsedSessions, 'No second usage reversal in this interleaving.');
-        $this->assertSame($xpAfterA, (int) DB::table('user_engagement')->where('user_id', $this->teacherId)->value('xp_total'), 'No second XP revocation in this interleaving.');
         $this->assertSame(1, SessionDeductionLedger::where('class_session_id', $record->ClassSessionID)->where('event_type', 'reverse')->count());
         $this->assertNotNull($this->approvalSignIn($record)->VoidedAt);
         // A genuinely fresh second HTTP request is different: it sees pending and refuses.

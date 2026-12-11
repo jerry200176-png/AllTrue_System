@@ -1199,8 +1199,7 @@ class AttendanceController extends Controller
                         LearningRecord::where('ClassSessionID', $session->id)->active()->get()->each(function ($lr) use ($authUser) {
                             if ($lr->Status === 'approved') {
                                 // Same rollback as LearningRecordController (delete of an approved record): re-marking restores
-                                // the evaluation as pending and a new approval awards and counts it again.
-                                app(\App\Services\UserEngagementXpAwardService::class)->revokeLearningRecordApproved((int) $lr->id);
+                                // the evaluation as pending and a new approval counts it again.
                                 // System-created approved rows (auto-approval / back-fill) never added to the count.
                                 if ($lr->TeacherID && ! \App\Support\LearningRecordMutableOwnership::isSystemFillContent((string) $lr->Content)) {
                                     \App\Models\User::where('id', $lr->TeacherID)->where('TeachingSessionCount', '>', 0)->decrement('TeachingSessionCount');

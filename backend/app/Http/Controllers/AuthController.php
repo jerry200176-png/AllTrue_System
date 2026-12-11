@@ -10,7 +10,6 @@ use App\Models\UserLoginActivity;
 use App\Models\UserNotificationPreference;
 use App\Models\UserCampus;
 use App\Support\PublicAvatarUrl;
-use App\Support\UserEngagementPresenter;
 use App\Services\TeacherScopeService;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
@@ -407,10 +406,6 @@ class AuthController extends Controller
             if (is_array($capabilityCampuses)) {
                 $payload['capability_campuses'] = $capabilityCampuses;
             }
-        }
-        $engagement = UserEngagementPresenter::forMe($user, (string) $role);
-        if ($engagement !== null) {
-            $payload['engagement'] = $engagement;
         }
 
         return response()->json($payload);

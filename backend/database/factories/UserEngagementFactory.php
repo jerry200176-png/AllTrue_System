@@ -3,7 +3,6 @@
 namespace Database\Factories;
 
 use App\Models\UserEngagement;
-use App\Support\UserEngagementPresenter;
 use Illuminate\Database\Eloquent\Factories\Factory;
 
 /**
@@ -18,7 +17,7 @@ class UserEngagementFactory extends Factory
         return [
             'user_id' => 1,
             'role_track' => 'teacher',
-            'rank_key' => UserEngagementPresenter::DEFAULT_RANK_KEY,
+            'rank_key' => 'private_second',
             'xp_total' => 0,
             'rank_display_opt_out' => false,
         ];

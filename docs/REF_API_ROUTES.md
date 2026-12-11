@@ -326,19 +326,6 @@
 | GET | `api/v1/dunning/rules` | `DunningController@rules` | role+campus |
 | POST | `api/v1/dunning/trigger` | `DunningController@trigger` | role+campus |
 
-## /api/v1/engagement
-
-| Method | URI | Action | Auth |
-|--------|-----|--------|------|
-| POST | `api/v1/engagement/award-xp` | `EngagementController@awardXp` | role |
-| GET | `api/v1/engagement/badges` | `EngagementController@badges` | role |
-| POST | `api/v1/engagement/badges/{key}/toggle-visibility` | `EngagementController@toggleBadgeVisibility` | role |
-| GET | `api/v1/engagement/event-types` | `EngagementController@eventTypes` | role |
-| GET | `api/v1/engagement/my-progress` | `EngagementController@myProgress` | role |
-| GET | `api/v1/engagement/rank-thresholds` | `EngagementController@rankThresholds` | role |
-| POST | `api/v1/engagement/ranks-for` | `EngagementController@ranksFor` | role |
-| GET | `api/v1/engagement/xp-history` | `EngagementController@xpHistory` | role |
-
 ## /api/v1/enrollments
 
 | Method | URI | Action | Auth |
