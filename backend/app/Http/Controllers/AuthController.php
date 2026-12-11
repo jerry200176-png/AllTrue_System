@@ -30,6 +30,18 @@ class AuthController extends Controller
 
     public function login(Request $request)
     {
+        $result = $this->authenticateCredentials($request);
+
+        return $result instanceof User ? $this->issueSession($request, $result) : $result;
+    }
+
+    /**
+     * The one place that checks an account + password (throttle, suspended, pending teacher, duplicate accounts).
+     * login() issues a normal session from it; the MCP sign-in page (#6223) issues its own scoped token from it.
+     * Returns the user, or the JSON response to send back (error, lock, or the account-choice step).
+     */
+    public function authenticateCredentials(Request $request): User|\Illuminate\Http\JsonResponse
+    {
         $data = $request->validate([
             'account'  => 'nullable|string|max:128|required_without:email',
             'email'    => 'nullable|string|max:128|required_without:account',
@@ -102,7 +114,7 @@ class AuthController extends Controller
 
         RateLimiter::clear($throttleKey);
 
-        return $this->issueSession($request, $user);
+        return $user;
     }
 
     /**
@@ -787,6 +799,22 @@ class AuthController extends Controller
         ]);
     }
 
+    /** DELETE me/security/sessions/{id}: end one of the user's own sessions (including an AI connection). */
+    public function revokeSession(Request $request, int $id)
+    {
+        $user = $request->attributes->get('auth_user');
+        if (!$user) {
+            return response()->json(['message' => 'Unauthorized'], 401);
+        }
+
+        $row = AuthToken::query()->where('user_id', (int) $user->id)->where('id', $id)->first();
+        if ($row?->scope === 'mcp') {
+            SecurityAuditEvent::append('mcp.session.revoked', 'success', ['actor_type' => 'user', 'actor_id' => $user->id], ['client_id' => (string) $row->client_id]);
+        }
+
+        return response()->json(['revoked_count' => $row ? (int) $row->delete() : 0]);
+    }
+
     private function getOrCreateNotificationPreferences(int $userId): array
     {
         $defaults = [
@@ -857,11 +885,13 @@ class AuthController extends Controller
             $tokens = AuthToken::query()
                 ->where('user_id', $userId)
                 ->where(function ($query) {
-                    $query->whereNull('expires_at')->orWhere('expires_at', '>=', now());
+                    // An AI-connector (#6223) row stays listed while its refresh token is alive, so it can be revoked.
+                    $query->whereNull('expires_at')->orWhere('expires_at', '>=', now())
+                        ->orWhere(fn ($q) => $q->where('scope', 'mcp')->where('refresh_expires_at', '>=', now()));
                 })
                 ->orderByDesc('id')
                 ->limit(10)
-                ->get(['id', 'created_at', 'expires_at']);
+                ->get(['id', 'created_at', 'expires_at', 'scope']);
 
             $activityByToken = collect();
             if (Schema::hasTable('user_login_activities') && $tokens->isNotEmpty()) {
@@ -883,7 +913,7 @@ class AuthController extends Controller
                 }
                 return [
                     'token_id' => (int) $token->id,
-                    'device_label' => $deviceLabel ?: 'Unknown Device',
+                    'device_label' => $token->scope === 'mcp' ? 'AI 連線' : ($deviceLabel ?: 'Unknown Device'),
                     'created_at' => $token->created_at ? Carbon::parse($token->created_at)->toIso8601String() : null,
                     'expires_at' => $token->getAttribute('expires_at') ? Carbon::parse($token->getAttribute('expires_at'))->toIso8601String() : null,
                     'is_current' => $currentTokenId ? ((int) $token->id === (int) $currentTokenId) : false,

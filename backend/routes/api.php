@@ -260,6 +260,7 @@ Route::prefix('v1')->group(function () {
     Route::put('me/notification-preferences', [AuthController::class, 'updateNotificationPreferences']);
     Route::get('me/security', [AuthController::class, 'security']);
     Route::post('me/security/logout-others', [AuthController::class, 'logoutOtherSessions']);
+    Route::delete('me/security/sessions/{id}', [AuthController::class, 'revokeSession'])->whereNumber('id');
 
     // ── 敏感頁 PIN 二次驗證 (#769) — 任何已登入使用者，controller 自檢 auth_user ──
     // per-account 鎖定在 controller（DB）；per-IP 節流由此處 throttle 提供（OWASP 雙桶）。
