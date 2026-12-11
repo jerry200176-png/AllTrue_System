@@ -99,6 +99,35 @@ class StudentClassPricingAmendmentTest extends TestCase
         $this->assertSame(1, $amendmentQueries);
     }
 
+    public function test_preloading_sessions_reads_amendments_for_all_listed_courses_in_one_query(): void
+    {
+        // #6110: tuition alerts price many courses; the per-course amendment read must be one batch.
+        $first = $this->course();
+        $second = $first->replicate();
+        $second->ID = 317;
+        $second->save();
+        $base = ['rate_unit' => 'session', 'source_reference' => 'test-pricing-amendment', 'reason' => 'test',
+            'created_at' => now(), 'voided_at' => null, 'voided_by_user_id' => null, 'void_reason' => null];
+        DB::table('student_class_pricing_amendments')->insert([
+            $base + ['student_class_id' => $first->ID, 'effective_from' => '2026-08-05', 'rate' => 2500],
+            $base + ['student_class_id' => $second->ID, 'effective_from' => '2026-08-05', 'rate' => 2700],
+        ]);
+        $pricing = new StudentClassPricingService();
+        $billing = new MonthlyBillingService($pricing);
+
+        DB::enableQueryLog();
+        $billing->preloadSessions([$first->ID, $second->ID]);
+        $rates = array_map(fn (StudentClass $course) => $pricing->forDate($course, '2026-08-06')['rate'],
+            [StudentClass::query()->findOrFail($first->ID), StudentClass::query()->findOrFail($second->ID)]);
+        $amendmentQueries = collect(DB::getQueryLog())
+            ->filter(fn ($q) => str_contains($q['query'], 'student_class_pricing_amendments'))->count();
+        DB::disableQueryLog();
+        $billing->forgetPreloadedSessions();
+
+        $this->assertSame([2500, 2700], $rates);
+        $this->assertSame(1, $amendmentQueries);
+    }
+
     private function course(): StudentClass
     {
         $studentId = DB::table('Student')->insertGetId([
