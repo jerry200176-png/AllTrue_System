@@ -565,13 +565,8 @@ function statusLabel(s) { return STATUS_LABELS[s] || s; }
 function sessionStatusLabel(s) { return SESSION_STATUS_LABELS[s] || s; }
 
 function scheduleModeLabel(mode) {
-  const map = {
-    count: '固定堂數',
-    weekly: '每週固定',
-    by_period: '依期間',
-    irregular: '不定期',
-  };
-  return map[mode] || mode || '';
+  // in-app #668: the only modes are count and date; anything else shows nothing rather than a raw code.
+  return { count: '固定堂數', date: '月結' }[mode] || '';
 }
 
 function groupStatus(g) {
