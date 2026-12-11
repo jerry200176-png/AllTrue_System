@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-11-transfer-across-prices
+    published_at: "2026-12-11"
+    audiences:
+      - director
+    importance: digest
+    title: 跨科轉用：單價不同也可以轉
+    summary: 兩科單價不同時，只要金額剛好換成整數堂就能轉；換不整齊畫面會提示可行的堂數。
+    items:
+      - category: improved
+        text: 跨科轉用不再限同單價同堂長；轉出金額需剛好等於另一科的整數堂，試算會顯示另一科拿到幾堂。
+    source_refs:
+      - "changelog:2026-12-11:transfer-across-prices"
