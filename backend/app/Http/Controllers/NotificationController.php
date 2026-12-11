@@ -36,7 +36,7 @@ class NotificationController extends Controller
         $includeResolved = filter_var($request->input('include_resolved', false), FILTER_VALIDATE_BOOLEAN);
         $types = $this->parseTypes($request->input('type'));
 
-        $query = Notification::query()
+        $query = Notification::query()->visibleTo($userId)
             ->leftJoin('NotificationReads as nr', function ($join) use ($userId) {
                 $join->on('Notifications.id', '=', 'nr.NotificationID')
                     ->where('nr.UserID', '=', $userId);
@@ -119,7 +119,7 @@ class NotificationController extends Controller
             return response()->json(['message' => 'Unauthorized'], 401);
         }
 
-        $notification = $this->findScopedNotification($notificationId, $campusIds);
+        $notification = $this->findScopedNotification($notificationId, $campusIds, $userId);
         if (!$notification) {
             return response()->json(['message' => 'Notification not found'], 404);
         }
@@ -161,7 +161,7 @@ class NotificationController extends Controller
         $resolvedOnly = filter_var($request->input('resolved_only', false), FILTER_VALIDATE_BOOLEAN);
         $types = $this->parseTypes($request->input('type'));
 
-        $query = Notification::query()->select('id');
+        $query = Notification::query()->visibleTo($userId)->select('id');
         if (!empty($campusIds)) {
             $query->whereIn('CampusID', $campusIds);
         }
@@ -238,7 +238,7 @@ class NotificationController extends Controller
             return response()->json(['message' => 'Unauthorized'], 401);
         }
 
-        $notification = $this->findScopedNotification($notificationId, $campusIds);
+        $notification = $this->findScopedNotification($notificationId, $campusIds, $userId);
         if (!$notification) {
             return response()->json(['message' => 'Notification not found'], 404);
         }
@@ -413,7 +413,7 @@ class NotificationController extends Controller
 
     private function countUnreadByType(int $userId, array $campusIds): array
     {
-        $query = Notification::query()
+        $query = Notification::query()->visibleTo($userId)
             ->leftJoin('NotificationReads as nr', function ($join) use ($userId) {
                 $join->on('Notifications.id', '=', 'nr.NotificationID')
                     ->where('nr.UserID', '=', $userId);
@@ -443,7 +443,7 @@ class NotificationController extends Controller
 
     private function countUnread(int $userId, array $campusIds): int
     {
-        $query = Notification::query()
+        $query = Notification::query()->visibleTo($userId)
             ->leftJoin('NotificationReads as nr', function ($join) use ($userId) {
                 $join->on('Notifications.id', '=', 'nr.NotificationID')
                     ->where('nr.UserID', '=', $userId);
@@ -460,7 +460,7 @@ class NotificationController extends Controller
 
     private function countUrgentUnread(int $userId, array $campusIds): int
     {
-        $query = Notification::query()
+        $query = Notification::query()->visibleTo($userId)
             ->leftJoin('NotificationReads as nr', function ($join) use ($userId) {
                 $join->on('Notifications.id', '=', 'nr.NotificationID')
                     ->where('nr.UserID', '=', $userId);
@@ -508,9 +508,9 @@ class NotificationController extends Controller
             ->count();
     }
 
-    private function findScopedNotification(int $notificationId, array $campusIds): ?Notification
+    private function findScopedNotification(int $notificationId, array $campusIds, int $userId): ?Notification
     {
-        $query = Notification::query()->where('id', $notificationId);
+        $query = Notification::query()->visibleTo($userId)->where('id', $notificationId);
         if (!empty($campusIds)) {
             $query->whereIn('CampusID', $campusIds);
         }

@@ -36,7 +36,18 @@ class Notification extends Model
         'Payload',
         'OccurredAt',
         'ResolvedAt',
+        'TargetUserID',
     ];
+
+    /**
+     * #6225: a notification with TargetUserID is for that one user; without it, everyone in its campus (as before).
+     *
+     * @param  \Illuminate\Database\Eloquent\Builder<self>  $query
+     */
+    public function scopeVisibleTo($query, int $userId)
+    {
+        return $query->where(fn ($q) => $q->whereNull('Notifications.TargetUserID')->orWhere('Notifications.TargetUserID', $userId));
+    }
 
     protected $casts = [
         'Payload' => 'array',

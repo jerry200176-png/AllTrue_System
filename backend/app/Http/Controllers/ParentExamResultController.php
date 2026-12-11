@@ -6,6 +6,7 @@ use App\Models\ExamRound;
 use App\Models\ExamScore;
 use App\Models\Scopes\OperationalTenantScope;
 use App\Models\Student;
+use App\Services\ExamScoreSelfReportService;
 use App\Services\ParentBinding\ParentGuardianAccessService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -58,5 +59,77 @@ class ParentExamResultController extends Controller
                 ];
             })->values()->all(),
         ])->values()->all()]);
+    }
+
+    /**
+     * #6225: rounds the family can fill in (published or closed, own campus, own grade or already scored), with what is
+     * stored now. needs_check rows show both numbers so the family can see what is being compared.
+     */
+    public function reportable(Request $request, ExamScoreSelfReportService $service): JsonResponse
+    {
+        [$session, $student] = $this->child($request);
+        if (!$student) {
+            return response()->json(['message' => 'Unauthorized'], 401);
+        }
+        $rounds = $service->reportableRounds($student);
+        $scores = ExamScore::query()->where('student_id', $student->id)->whereIn('exam_round_id', $rounds->pluck('id')->all() ?: [0])
+            ->get()->keyBy(fn (ExamScore $s) => $s->exam_round_id . ':' . $s->exam_round_subject_id);
+
+        return response()->json(['data' => $rounds->map(fn (ExamRound $r) => [
+            'id' => (int) $r->id, 'title' => (string) $r->title, 'exam_date' => $r->exam_date?->toDateString(),
+            'subjects' => $r->subjects->map(function ($sub) use ($r, $scores) {
+                $s = $scores->get($r->id . ':' . $sub->id);
+
+                return [
+                    'id' => (int) $sub->id, 'name' => (string) $sub->name, 'max_score' => (float) $sub->max_score,
+                    'score' => $s && !$s->is_absent && $s->score !== null ? (float) $s->score : null,
+                    'is_absent' => (bool) ($s?->is_absent), 'source' => $s?->source,
+                    'needs_check' => (bool) ($s?->needs_check),
+                    'pending_score' => $s && $s->needs_check && !$s->pending_is_absent && $s->pending_score !== null ? (float) $s->pending_score : null,
+                    'pending_is_absent' => (bool) ($s?->pending_is_absent), 'pending_source' => $s?->pending_source,
+                ];
+            })->values()->all(),
+        ])->values()->all()]);
+    }
+
+    /** #6225: fill in one subject. Same value again = no change; another source's value is never overwritten. */
+    public function report(Request $request, ExamRound $examRound, ExamScoreSelfReportService $service): JsonResponse
+    {
+        [$session, $student] = $this->child($request);
+        if (!$student) {
+            return response()->json(['message' => 'Unauthorized'], 401);
+        }
+        $data = $request->validate([
+            'exam_round_subject_id' => ['required', 'integer', 'min:1'],
+            'score' => ['nullable', 'numeric', 'min:0'],
+            'is_absent' => ['sometimes', 'boolean'],
+            'reporter' => ['required', 'in:' . implode(',', ExamScoreSelfReportService::REPORTERS)],
+        ]);
+        try {
+            $result = $service->report($student, (int) $examRound->id, (int) $data['exam_round_subject_id'],
+                isset($data['score']) ? (float) $data['score'] : null, (bool) ($data['is_absent'] ?? false),
+                $data['reporter'], (int) $session->getKey());
+        } catch (\DomainException $e) {
+            return $e->getMessage() === 'score_range'
+                ? response()->json(['message' => '分數超出這一科的範圍'], 422)
+                : response()->json(['message' => 'Not found'], 404);
+        }
+        $messages = [
+            'created' => '已送出，老師會收到通知。', 'corrected' => '已更正。', 'unchanged' => '這個分數已經填過了。',
+            'needs_check' => '和已填的分數不同，兩個分數都先保留，請和老師或家人核對。',
+        ];
+
+        return response()->json(['status' => $result['status'], 'message' => $messages[$result['status']]]);
+    }
+
+    /** @return array{0: ?\App\Models\ParentSession, 1: ?Student} */
+    private function child(Request $request): array
+    {
+        $session = app(ParentGuardianAccessService::class)->liveSession($request->bearerToken());
+        if (!$session) {
+            return [null, null];
+        }
+
+        return [$session, Student::withoutGlobalScope(OperationalTenantScope::class)->find((int) $session->StudentID)];
     }
 }

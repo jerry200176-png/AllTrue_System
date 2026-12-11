@@ -1010,6 +1010,9 @@ Route::prefix('v1')->group(function () {
 
     // ── Parent: 段考分數和老師的話, closed rounds only, read only (scoping in the controller docblock) ──
     Route::get('parent/exam-results', [ParentExamResultController::class, 'index'])->middleware('throttle:60,1');
+    // #6225: family fills in 段考 scores (same row the teacher uses; never overwrites another source).
+    Route::get('parent/exam-reportable', [ParentExamResultController::class, 'reportable'])->middleware('throttle:60,1');
+    Route::post('parent/exam-rounds/{examRound}/self-report', [ParentExamResultController::class, 'report'])->middleware('throttle:30,1');
 
     // ── Parent: 家長建議回饋（parent token 驗證在 Controller 內）────────────────
     Route::post('parent/feedback', [ParentFeedbackController::class, 'store'])
