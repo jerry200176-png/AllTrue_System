@@ -32,7 +32,7 @@ class FillSchoolExamPeriodsFromReference extends Command
         $dry = (bool) $this->option('dry-run');
         $filled = [];
         if ($ref->year === $year && $ref->semester === $semester) {
-            foreach (Campus::query()->orderBy('id')->pluck('id') as $campusId) {
+            foreach (Campus::query()->where('active', true)->orderBy('id')->pluck('id') as $campusId) {
                 $filled[(int) $campusId] = $this->fillCampus((int) $campusId, $ref, $grouper, $dry);
             }
         }
