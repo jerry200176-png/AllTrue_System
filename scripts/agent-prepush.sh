@@ -29,6 +29,13 @@ fi
 if touched '^(frontend/src/|frontend/eslint-unused-baseline\.json$|frontend/eslint\.config\.js$)' && [ -d frontend/node_modules ]; then
   node scripts/check-eslint-unused-baseline.mjs >"$log" 2>&1 || bad eslint-unused-baseline
 fi
+# A PHP file that does not parse only fails in CI minutes later (2026-12-11: a test file missing its class line passed here).
+if touched '\.php$' && command -v php >/dev/null; then
+  # A read loop, not `| xargs php -l`: the guard refuses php fed from a pipe and would block every push.
+  : >"$log"; lint=0
+  while IFS= read -r f; do php -l "$f" >/dev/null 2>>"$log" || lint=1; done < <(git diff --name-only --diff-filter=d "$base"..HEAD -- '*.php')
+  [ "$lint" = 0 ] || bad php-lint
+fi
 bash scripts/presubmit-local-declaration.sh >"$log" 2>&1 || bad pr-declaration
 # Presubmit CHECK 0d, before the PR exists: changing a line another PR merged in the last 7 days needs
 # `Rewrites: #N — reason`. CI reads it from the PR body; here a commit message counts too, so the first push
