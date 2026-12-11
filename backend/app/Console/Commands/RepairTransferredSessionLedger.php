@@ -116,7 +116,7 @@ class RepairTransferredSessionLedger extends Command
         if (array_diff($sessionIds, $found)) $errors[] = 'session allowlist contains missing IDs';
         foreach ($sessions as $session) {
             if ((int) $session->StudentClassID !== $targetId) $errors[] = "session {$session->id} is not owned by target";
-            if (!in_array(strtolower((string) $session->Status), ['attended', 'completed', 'late'], true)) $errors[] = "session {$session->id} is not attended-like";
+            if (!in_array(strtolower((string) $session->Status), ClassSession::HELD_STATUSES, true)) $errors[] = "session {$session->id} is not attended-like";
         }
         $ledger = SessionDeductionLedger::query()->whereIn('class_session_id', $sessionIds)->get();
         $drift = $ledger->filter(fn ($row) => (int) $row->student_class_id !== $targetId)->count();

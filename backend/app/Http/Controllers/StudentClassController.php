@@ -2964,7 +2964,7 @@ class StudentClassController extends Controller
 
         $latestBillableDate = ClassSession::query()
             ->where('StudentClassID', $classId)
-            ->whereIn('Status', ['attended', 'completed', 'late'])
+            ->whereIn('Status', ClassSession::HELD_STATUSES)
             ->max('SessionDate');
         if ($latestBillableDate && $newEndDate && Carbon::parse($newEndDate)->lt(Carbon::parse($latestBillableDate))) {
             $this->auditEditBlocked($studentClass, 'billing_correction_end_before_billable_session', 422);
@@ -4937,7 +4937,7 @@ class StudentClassController extends Controller
                 ], 422);
             }
 
-            $movableStatuses = ['attended', 'completed', 'late'];
+            $movableStatuses = ClassSession::HELD_STATUSES;
             $blockedSessions = $sessions->filter(function (ClassSession $session) use ($movableStatuses): bool {
                 return !in_array(
                     strtolower((string) $session->getAttribute('Status')),
@@ -5608,7 +5608,7 @@ class StudentClassController extends Controller
                 'code' => 'split_contract_session_not_in_source',
             ], 422));
         }
-        $usedStatuses = ['completed', 'attended', 'late'];
+        $usedStatuses = ClassSession::HELD_STATUSES;
         $invalidSessionIds = $sessions
             ->filter(fn (ClassSession $session): bool => !in_array(strtolower((string) $session->getAttribute('Status')), $usedStatuses, true))
             ->pluck('id')

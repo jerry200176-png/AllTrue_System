@@ -250,7 +250,7 @@ class AlertController extends Controller
             // Count attended sessions this month (start of month to today) per member
             $startOfMonth = $today->copy()->startOfMonth()->toDateString();
             $todayStr = $today->toDateString();
-            $attendedStatuses = ['attended', 'completed', 'late'];
+            $attendedStatuses = ClassSession::HELD_STATUSES;
 
             $memberSessionCounts = DB::table('ClassSession')
                 ->whereBetween('SessionDate', [$startOfMonth, $todayStr])

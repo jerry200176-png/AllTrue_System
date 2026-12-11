@@ -165,7 +165,7 @@ final class SubjectCreditPreview
         $reserved = 0;
         foreach ($sessions as $session) {
             $status = strtolower((string) $session->Status);
-            if (in_array($status, ['completed', 'attended', 'late'], true)) {
+            if (in_array($status, ClassSession::HELD_STATUSES, true)) {
                 // Canonical usage excludes future-linked evidence. It must not disappear from both
                 // usage and reservations when an early status update marked the future lesson taught.
                 if (!$session->SessionDate || Carbon::parse($session->SessionDate)->toDateString() > Carbon::today()->toDateString()) {

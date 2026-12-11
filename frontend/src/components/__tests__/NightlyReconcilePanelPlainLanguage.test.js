@@ -198,7 +198,7 @@ describe('NightlyReconcilePanel plain-language summary (#3900)', () => {
   it('names every source the backend counts as used, and limits the purchase cap to count-mode courses', () => {
     const service = readFileSync(resolve(__dirname, '../../../../backend/app/Services/SessionDeductionService.php'), 'utf8');
     // observed_used = max(deducted sign-ins, completed ClassSession statuses, orphan approved LearningRecords).
-    expect(service).toContain("->whereIn('Status', ['completed', 'attended', 'late'])");
+    expect(service).toContain("->whereIn('Status', ClassSession::HELD_STATUSES)");
     expect(service).toContain("->where('Status', 'approved')");
     expect(service).toContain("$isSessionMode = (string) ($course->ScheduleMode ?? 'count') === 'count';");
     for (const category of ['ledger_ahead', 'contract_cap']) {

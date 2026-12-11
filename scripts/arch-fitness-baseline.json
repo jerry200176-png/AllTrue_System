@@ -3,6 +3,7 @@
   "classSessionCreateSites": 1,
   "serviceDependencyCycles": 0,
   "statusLiteralFiles": 5,
+  "heldStatusLiteralSites": 8,
   "remainingSessionsDirectWrites": 8,
   "paidAmountDirectWrites": 3,
   "effectiveInstructorSites": 5,

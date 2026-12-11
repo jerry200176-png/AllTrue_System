@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\ClassSession;
 use App\Services\Billing\InvoiceIssuer;
 use App\Models\Invoice;
 use App\Models\InvoiceItem;
@@ -268,7 +269,7 @@ final class MonthlyAccountingCorrectionService
         if ($items) $this->require(empty($items[0]['StudentClassID']) || (int) $items[0]['StudentClassID'] === (int) $target->getKey(), '目標帳單項目屬於其他合約');
         foreach ($graph['sessions'] as $row) {
             if ((int) $row['StudentClassID'] !== (int) $target->getKey()) continue;
-            $this->require(!in_array($row['Status'], ['attended', 'completed', 'late'], true), '目標已有實際上課，须另行核對');
+            $this->require(!in_array($row['Status'], ClassSession::HELD_STATUSES, true), '目標已有實際上課，须另行核對');
             if (!in_array($row['Status'], ['cancelled', 'voided', 'leave', 'rescheduled'], true)) $this->require($row['SessionDate'] >= $split['target_start'] && $row['SessionDate'] <= $split['target_end'], '目標有其他期間有效堂次');
         }
         $reviewed = clone $target;

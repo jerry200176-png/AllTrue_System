@@ -1047,7 +1047,7 @@ class CoursePackageController extends Controller
                 $requestId = (string) ($request->header('Idempotency-Key') ?: ('course-conversion-' . $sourceId . '-' . $package->id));
                 $note = '單科轉多科共用；保留原合約及帳務；方案 #' . $package->id;
                 $sessions = ClassSession::where('StudentClassID', $sourceId)
-                    ->whereIn('Status', ['attended', 'completed', 'late'])
+                    ->whereIn('Status', ClassSession::HELD_STATUSES)
                     ->orderBy('SessionDate')->orderBy('StartTime')->orderBy('id')->get(['id']);
                 foreach ($sessions as $session) {
                     PackageDeductionService::deductForSession(

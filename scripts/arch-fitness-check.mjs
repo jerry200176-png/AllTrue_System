@@ -59,6 +59,9 @@ function ratchet(id, label, current, key) {
 // FIT-1
 { let n = 0; for (const f of appPhp) n += (read(f).match(/ClassSession::create\s*\(/g) || []).length; ratchet('FIT-1', 'DI-1 occurrence writer', n, 'classSessionCreateSites'); }
 
+// FIT-22 the "lesson happened" status list is ClassSession::HELD_STATUSES; a retyped copy drifts (2026-12-11: 4 variants)
+{ let n = 0; const re = /\[\s*'(?:attended|completed|late)'\s*,\s*'(?:attended|completed|late)'\s*,\s*'(?:attended|completed|late)'\s*\]/g; for (const f of appPhp) n += (read(f).match(re) || []).length; ratchet('FIT-22', 'held-status list retyped (use ClassSession::HELD_STATUSES)', n, 'heldStatusLiteralSites'); }
+
 // FIT-2 service graph acyclic
 let svcGraph = { svcFiles: [], edges: new Map(), ctxRule: null };
 {
