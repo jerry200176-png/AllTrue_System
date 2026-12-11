@@ -38,6 +38,7 @@ POST api/v1/learning-record-feedbacks/{feedback}/reply
 POST api/v1/learning-record-teacher-comments/{comment}/read
 POST api/v1/learning-records
 POST api/v1/learning-records/{learningRecord}
+POST api/v1/leave-cases/{id}/teacher-confirm
 POST api/v1/parent-feedback/{id}/read
 POST api/v1/parent-feedback/{id}/reply
 POST api/v1/schedule-discrepancies
