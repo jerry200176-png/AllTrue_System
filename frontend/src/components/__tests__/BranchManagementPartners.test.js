@@ -27,6 +27,7 @@ describe('BranchManagementPage campus partners (#5776)', () => {
           { id: 13, name: '新莊中平分校', code: 'zhongping', active: true, SwipeWindowMinutes: 30 },
           { id: 5, name: '木柵分校', code: 'muzha', active: true, SwipeWindowMinutes: 30 },
           { id: 6, name: '興隆分校', code: 'xinglong', active: true, SwipeWindowMinutes: 30 },
+          { id: 1, name: '內湖分校', code: 'neihu', active: false, SwipeWindowMinutes: 30 },
         ]);
       }
       if (url === '/api/v1/system/settings/campus-partners' && (!opts.method || opts.method === 'GET')) {
@@ -43,6 +44,9 @@ describe('BranchManagementPage campus partners (#5776)', () => {
     await flushPromises();
 
     expect(w.findAll('[data-testid="campus-partner-row"]')).toHaveLength(1);
+    // #6172: a switched-off campus is not offered for a new pairing.
+    expect(w.get('[data-testid="partner-select-a"]').text()).not.toContain('內湖分校');
+    expect(w.get('[data-testid="partner-select-b"]').text()).not.toContain('內湖分校');
     expect(w.get('[data-testid="campus-partners-section"]').text()).toContain('新莊分校');
     expect(w.get('[data-testid="campus-partners-section"]').text()).toContain('新莊中平分校');
 
