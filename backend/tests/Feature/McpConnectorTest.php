@@ -3,6 +3,8 @@
 namespace Tests\Feature;
 
 use App\Models\AuthToken;
+use App\Models\BugReport;
+use App\Models\BugReportComment;
 use App\Models\User;
 use App\Models\UserCampus;
 use Database\Factories\CampusFactory;
@@ -10,7 +12,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
-/** #6223 v1: OAuth sign-in for the AI connector and its read-only whoami tool (search_help and my_reports follow in the next PR). */
+/** #6223 v1: OAuth sign-in for the AI connector and its three read-only tools. */
 class McpConnectorTest extends TestCase
 {
     use RefreshDatabase;
@@ -251,6 +253,40 @@ class McpConnectorTest extends TestCase
         $this->assertSame('success', $row->outcome);
         $this->assertSame('whoami', $meta['tool']);
         $this->assertGreaterThan(0, $meta['result_bytes']);
+    }
+
+    public function test_my_reports_returns_only_own_reports_without_text(): void
+    {
+        $me = $this->allowedUser('T');
+        $someone = $this->user('T', 'someone');
+        $mine = BugReport::create(['CampusID' => 1, 'reporter_user_id' => $me->id, 'title' => 'secret title', 'description' => 'secret body', 'severity' => 'low', 'status' => 'triaged']);
+        $theirs = BugReport::create(['CampusID' => 1, 'reporter_user_id' => $someone->id, 'title' => 'other', 'description' => 'other', 'severity' => 'low', 'status' => 'new']);
+        $staff = $this->user('S', 'staff');
+        BugReportComment::create(['bug_report_id' => $mine->id, 'author_user_id' => $staff->id, 'body' => 'public reply', 'is_internal_note' => false, 'created_at' => now()]);
+        BugReportComment::create(['bug_report_id' => $mine->id, 'author_user_id' => $staff->id, 'body' => 'internal', 'is_internal_note' => true, 'created_at' => now()->addHour()]);
+
+        $raw = $this->postJson('/mcp', $this->rpc('my_reports'), $this->bearer($this->connect($me)['access_token']))->assertOk()->getContent();
+        $out = json_decode(json_decode($raw, true)['result']['content'][0]['text'], true);
+
+        $this->assertSame([$mine->id], array_column($out['reports'], 'id'));
+        $this->assertSame('triaged', $out['reports'][0]['status']);
+        $this->assertNotNull($out['reports'][0]['last_staff_reply_at']);
+        $this->assertStringNotContainsString('secret', $raw);
+        $this->assertNotContains($theirs->id, array_column($out['reports'], 'id'));
+    }
+
+    public function test_search_help_returns_staff_release_notes_and_logs_argument_names_only(): void
+    {
+        $access = $this->connect($this->allowedUser())['access_token'];
+        $out = $this->tool($access, 'search_help', ['query' => '各科輪流排']);
+
+        $this->assertNotEmpty($out['results']);
+        $this->assertSame(['title', 'date', 'text'], array_keys($out['results'][0]));
+        $row = DB::table('security_audit_events')->where('event_type', 'mcp.call')->latest('id')->first();
+        $meta = json_decode($row->metadata, true);
+        $this->assertSame('search_help', $meta['tool']);
+        $this->assertSame('query', $meta['arg_keys']);
+        $this->assertStringNotContainsString('各科輪流排', $row->metadata); // argument values are never logged
     }
 
     // ── helpers ────────────────────────────────────────────────────────────
