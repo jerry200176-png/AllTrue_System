@@ -42,7 +42,7 @@ final class McpOAuth
         DB::table('mcp_oauth_clients')->insert([
             'client_id' => $id,
             'name' => mb_substr($name !== '' ? $name : 'AI', 0, 120),
-            'redirect_uris' => json_encode(array_values($redirectUris), JSON_THROW_ON_ERROR),
+            'redirect_uris' => json_encode($redirectUris, JSON_THROW_ON_ERROR),
             'created_at' => now(),
         ]);
 
