@@ -26,7 +26,6 @@
   "src/components/students/StudentLearningTimeline.vue",
   "src/components/tuition/BillQuickView.vue",
   "src/components/tuition/ContractCard.vue",
-  "src/components/tuition/LegacyPaidFlagActions.vue",
   "src/components/tuition/MonthlyDraftsPanel.vue",
   "src/components/tuition/PaymentAllocation.vue",
   "src/pages/AdmissionInquiriesPage.vue",
