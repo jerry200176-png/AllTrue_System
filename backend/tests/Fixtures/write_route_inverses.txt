@@ -348,3 +348,4 @@ PUT api/v1/system/settings/substitute-undo
 POST api/v1/invoices/{invoice}/correction/apply => none: no direct undo; the old bill stays voided and linked. A wrong correction is fixed on the replacement bill (correct or void it), RFC_MONTHLY_BILL_LIFECYCLE 3.6
 POST api/v1/invoices/{invoice}/correction/preview => none: computes a plan and a state hash, writes nothing
 POST api/v1/course-packages/{id}/month-bill => POST api/v1/invoices/{invoice}/void (the unpaid package month bill is voided like any bill; a second call before that returns the same bill)
+POST api/v1/course-packages/{id}/rebalance => none: dry_run writes nothing; a confirmed run only re-plans future lessons that never happened (each deleted row is kept in the schedule audit log); undo by moving lessons in the course manager

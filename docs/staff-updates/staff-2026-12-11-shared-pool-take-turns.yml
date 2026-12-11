@@ -1,0 +1,13 @@
+updates:
+  - id: staff-2026-12-11-shared-pool-take-turns
+    published_at: "2026-12-11"
+    audiences:
+      - director
+    importance: digest
+    title: 共用方案可以一鍵改成各科輪流排
+    summary: 共用方案的堂數被先排的科目占走時，按「各科輪流排」就會讓各科依日期輪流。
+    items:
+      - category: improved
+        text: 課程列的共用方案預排提醒旁新增「各科輪流排」，確認前會先顯示每科的堂數變化。
+    source_refs:
+      - "changelog:2026-12-11:shared-pool-take-turns"

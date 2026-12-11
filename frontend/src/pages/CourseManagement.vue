@@ -480,6 +480,7 @@
                                 @click.stop="openQuickAddSessionModal(c)"
                               >{{ planningStatusFor(c)?.action === 'arrange_makeup' ? '安排補課' : '補排堂次' }}</button>
                             </span>
+                            <SharedPoolRebalanceButton v-if="c.PackageID && (c.ScheduleMode || 'count') === 'count'" :package-id="Number(c.PackageID)" @done="reloadCoursesQuietly()" />
                             <span v-if="primarySessionUnits(c).length === 0" class="hint">無法計算（請確認排課設定）</span>
                             <button
                               v-if="cancelledSessionCount(c) > 0"
@@ -1579,6 +1580,7 @@ import { lessonPickerKey, useCourseRowActions } from '../composables/course-mana
 import ActionMenu from '../components/ActionMenu.vue';
 import { courseLessonCountLabel } from '../lib/courseLessonCountLabel.js';
 import ConfirmDialogHost from '../components/course-management/ConfirmDialogHost.vue';
+import SharedPoolRebalanceButton from '../components/course-management/SharedPoolRebalanceButton.vue';
 import RestoreCancelledSessionDialog from '../components/course-management/RestoreCancelledSessionDialog.vue';
 import { isVisibleCancelledSession } from '../lib/sessionOccurrenceFilter.js';
 import { askConfirm } from '../composables/useConfirmDialog';

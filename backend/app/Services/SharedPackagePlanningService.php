@@ -112,6 +112,21 @@ class SharedPackagePlanningService
         if ($package->billing_mode !== CoursePackage::BILLING_MODE_SESSION || $out['planned'] <= $out['remaining'] || !$this->isSharedPackage($package)) {
             return $out;
         }
+        [$free, $fixed] = $this->plannedSlots($package, $lock);
+        $out['rows'] = $free->values()->slice(max(0, $out['remaining'] - $fixed))->flatten(1)->values();
+        $out['blocked'] = max(0, $fixed - $out['remaining']);
+
+        return $out;
+    }
+
+    /**
+     * The pool's planned slots from today on, split by sharedPoolExcess()'s rule: `free` (earliest first, each a slot's rows)
+     * can still move; the int is how many slots cannot. Also what a rebalance re-plans (CoursePackageController::rebalance).
+     *
+     * @return array{0: Collection<int, \Illuminate\Database\Eloquent\Collection<int, ClassSession>>, 1: int}
+     */
+    public function plannedSlots(CoursePackage $package, bool $lock = false): array
+    {
         $today = Carbon::today()->toDateString();
         $memberIds = StudentClass::where('PackageID', $package->getKey())->where(static fn ($q) => $q->where('Stop', 0)->orWhereNull('Stop'))->pluck('ID');
         $rows = ClassSession::whereIn('StudentClassID', $memberIds)->whereDate('SessionDate', '>=', $today)
@@ -125,10 +140,8 @@ class SharedPackagePlanningService
         [$free, $fixed] = $rows->groupBy(static fn (ClassSession $s): string => $isGroup
             ? substr((string) $s->SessionDate, 0, 10) . '|' . substr((string) $s->StartTime, 0, 5) : '#' . $s->id)
             ->partition(static fn (Collection $slot): bool => $slot->every($removable));
-        $out['rows'] = $free->values()->slice(max(0, $out['remaining'] - $fixed->count()))->flatten(1)->values();
-        $out['blocked'] = max(0, $fixed->count() - $out['remaining']);
 
-        return $out;
+        return [$free->values(), $fixed->count()];
     }
 
     /** Would one more planned lesson at this slot go past what the plan has left? Joining a group slot already planned adds nothing. */

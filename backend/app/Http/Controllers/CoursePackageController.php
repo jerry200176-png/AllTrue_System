@@ -773,6 +773,93 @@ class CoursePackageController extends Controller
     }
 
     /**
+     * POST /api/v1/course-packages/{id}/rebalance   { "dry_run": bool }
+     *
+     * Founder 2026-12-11: subjects of a shared count pool planned one after another let the first ones take every lesson left
+     * (one subject planned to next June, another with nothing). This re-plans the pool's lessons that can still move so the
+     * subjects alternate by date (ContractSessionSchedule::fillSharedPool, the rule a total change uses), up to what the pool
+     * has left. A lesson that cannot move keeps its place: today's, marked, a contract exception, or one anything points at
+     * (SharedPackagePlanningService::plannedSlots, the #4734 rule). Moved rows never happened, so they are deleted, not
+     * cancelled (a cancelled date stays taken; SharedPoolTrimStrategy). A dry run does the same work and rolls it back, so
+     * the preview is exactly what the confirm writes. No bill, payment, ledger or price is touched.
+     */
+    public function rebalance(Request $request, int $id): JsonResponse
+    {
+        $role = $request->attributes->get('auth_role');
+        if (!in_array($role, ['director', 'admin', 'super_admin'], true)) {
+            return response()->json(['message' => 'Forbidden'], 403);
+        }
+        $pkg = CoursePackage::find($id);
+        if (!$pkg) {
+            return response()->json(['message' => '找不到方案'], 404);
+        }
+        if ($role !== 'super_admin') {
+            $campusIds = $request->attributes->get('auth_campus_ids', []);
+            if (!empty($campusIds) && !in_array((int) $pkg->campus_id, $campusIds, true)) {
+                return response()->json(['message' => 'Forbidden'], 403);
+            }
+        }
+        $planning = app(SharedPackagePlanningService::class);
+        if ($pkg->billing_mode !== CoursePackage::BILLING_MODE_SESSION || !$planning->isSharedPackage($pkg)) {
+            return response()->json(['message' => '只有多科共用的堂數方案可以平均排課。', 'code' => 'not_shared_count_pool'], 422);
+        }
+        $dryRun = $request->boolean('dry_run');
+        $members = StudentClass::where('PackageID', $pkg->id)->where(static fn ($q) => $q->where('Stop', 0)->orWhereNull('Stop'))
+            ->where(static fn ($q) => $q->where('ScheduleMode', 'count')->orWhereNull('ScheduleMode'))->orderBy('ID')->get();
+        $names = Subject::whereIn('id', $members->pluck('SubjectID')->filter()->all())->pluck('Subject_Name', 'id');
+        $today = Carbon::today()->toDateString();
+        $planned = static fn (): array => ClassSession::whereIn('StudentClassID', $members->pluck('ID'))->whereDate('SessionDate', '>=', $today)
+            ->whereIn('Status', ['scheduled', 'rescheduled', 'leave_requested'])->selectRaw('StudentClassID, COUNT(*) as n')
+            ->groupBy('StudentClassID')->pluck('n', 'StudentClassID')->map(fn ($n) => (int) $n)->all();
+        $before = $planned();
+
+        DB::beginTransaction();
+        try {
+            $pkg = CoursePackage::whereKey($pkg->id)->lockForUpdate()->first();
+            // Only lessons fillSharedPool plans again may go: a date-mode, manually booked or slot-less member is never refilled.
+            $refillable = $members->filter(fn (StudentClass $m) => (string) ($m->scheduling_policy ?? '') !== \App\Services\ManualSessionBookingService::POLICY
+                && \App\Services\Scheduling\ContractSessionSchedule::resolveScheduleSlotsForRebuild($m) !== [])->keyBy('ID');
+            [$free] = $planning->plannedSlots($pkg, true);
+            $ids = $free->filter(fn ($slot) => $slot->every(fn (ClassSession $s) => $refillable->has((int) $s->StudentClassID)))
+                ->flatten(1)->pluck('id')->all();
+            ClassSession::query()->whereIn('id', $ids)->get()->each->delete(); // ClassSessionObserver::deleted audits each row
+            // fillSharedPool backfills a member with no lessons at all from its start date as already-taught lessons (package
+            // creation). A started subject left with no rows here would be debited for lessons that never happened: refuse.
+            $bare = $members->first(fn (StudentClass $m) => substr((string) $m->StartDate, 0, 10) <= $today
+                && !ClassSession::where('StudentClassID', $m->ID)->exists());
+            if ($bare !== null) {
+                DB::rollBack();
+
+                return response()->json(['message' => '有科目已經開始但還沒有任何一堂課，請先在該科排好第一堂再平均排課。', 'code' => 'member_without_lessons'], 422);
+            }
+            app(\App\Services\Scheduling\ContractSessionSchedule::class)->fillSharedPool($pkg->fresh(), $members->all(), (int) $pkg->total_sessions);
+            $after = $planned();
+            $summary = $planning->summarize($pkg->fresh());
+            $dryRun ? DB::rollBack() : DB::commit();
+        } catch (\Throwable $e) {
+            DB::rollBack();
+            throw $e;
+        }
+        if (!$dryRun) {
+            Log::info('CoursePackage rebalance', ['package_id' => $pkg->id, 'by_user' => $request->attributes->get('auth_user')->id ?? 0,
+                'moved' => count($ids), 'before' => $before, 'after' => $after]);
+        }
+
+        return response()->json([
+            'message' => $dryRun ? '預覽，尚未變更。' : '已改成各科輪流排課。',
+            'dry_run' => $dryRun,
+            'remaining_sessions' => (int) $summary['remaining_sessions'],
+            'planned_after' => (int) $summary['future_planned_sessions'],
+            'subjects' => $members->map(fn (StudentClass $m) => [
+                'student_class_id' => (int) $m->ID,
+                'subject' => (string) ($names[$m->SubjectID] ?? '科目'),
+                'before' => $before[$m->ID] ?? 0,
+                'after' => $after[$m->ID] ?? 0,
+            ])->values(),
+        ]);
+    }
+
+    /**
      * POST /api/v1/course-packages/{id}/month-bill   { "billing_period": "YYYY-MM" }
      *
      * Founder 2026-12-03 (#5866): issue the ONE bill of a finished month of a monthly shared package (PackageMonthBill).
