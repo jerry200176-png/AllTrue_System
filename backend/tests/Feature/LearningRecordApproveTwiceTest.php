@@ -12,6 +12,7 @@ use App\Models\UserCampus;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
+class LearningRecordApproveTwiceTest extends TestCase
 {
     use RefreshDatabase;
 
