@@ -10,7 +10,7 @@ use Illuminate\Database\Eloquent\Model;
  * @property \Illuminate\Support\Carbon|null $teacher_confirmed_at
  * @property \Illuminate\Support\Carbon|null $offered_at
  * @property int|null $failed_picks
- * @property \Illuminate\Support\Carbon|null $escalated_at
+ * @property \Carbon\CarbonInterface|null $escalated_at
  * @property string|null $escalation_reason
  */
 class ExceptionWorkflow extends Model

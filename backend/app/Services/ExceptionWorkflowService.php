@@ -52,6 +52,7 @@ class ExceptionWorkflowService
                 'payload',
                 'created_by_user_id',
                 'parent_session_id',
+                'teacher_user_id',
             ] as $key) {
                 if (array_key_exists($key, $attributes)) {
                     $payload[$key] = $attributes[$key];

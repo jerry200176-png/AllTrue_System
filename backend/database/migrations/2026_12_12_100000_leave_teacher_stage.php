@@ -40,4 +40,15 @@ return new class extends Migration
             });
         }
     }
+
+    public function down(): void
+    {
+        Schema::dropIfExists('notification_deliveries');
+        if (Schema::hasColumn('exception_workflows', 'teacher_user_id')) {
+            Schema::table('exception_workflows', function (Blueprint $table) {
+                $table->dropIndex('ew_status_teacher_idx');
+                $table->dropColumn(['teacher_user_id', 'teacher_confirmed_at', 'offered_at', 'failed_picks', 'escalated_at', 'escalation_reason']);
+            });
+        }
+    }
 };

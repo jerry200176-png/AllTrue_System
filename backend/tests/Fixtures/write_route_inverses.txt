@@ -182,6 +182,7 @@ POST api/v1/learning-records/{learningRecord}/approve
 POST api/v1/learning-records/{learningRecord}/reject
 POST api/v1/learning-records/{learningRecord}/request-changes
 POST api/v1/learning-records/{learningRecord}/rollback-approval
+POST api/v1/leave-cases/{id}/teacher-confirm => none: records the teacher's confirmation and offered slots; the director can still waive, reject or regenerate candidates
 POST api/v1/line/settings
 POST api/v1/line/webhook
 POST api/v1/line/webhook/{campusId}
@@ -201,6 +202,7 @@ POST api/v1/parent-feedback/{id}/reply
 POST api/v1/parent/events
 POST api/v1/parent/feedback
 POST api/v1/parent/learning-records/{learningRecord}/feedback/reply
+POST api/v1/parent/leave-cases/{id}/pick => none: books the makeup slot through the director confirm path; undone by the director (reject/regenerate), same as confirm-candidate
 POST api/v1/parent/login
 POST api/v1/parent/login-line
 POST api/v1/parent/sessions/{sessionId}/leave

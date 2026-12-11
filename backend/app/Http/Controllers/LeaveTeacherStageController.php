@@ -3,7 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\ExceptionWorkflow;
-use App\Services\LeaveStageException;
+use App\Services\ExceptionWorkflowStageException;
 use App\Services\LeaveTeacherStageService;
 use App\Services\ParentBinding\ParentGuardianAccessService;
 use Illuminate\Http\JsonResponse;
@@ -89,7 +89,7 @@ class LeaveTeacherStageController extends Controller
     {
         try {
             return response()->json(['data' => $fn()]);
-        } catch (LeaveStageException $e) {
+        } catch (ExceptionWorkflowStageException $e) {
             return response()->json(['code' => $e->errorCode, 'message' => $e->getMessage()], $e->status);
         }
     }

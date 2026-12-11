@@ -75,33 +75,33 @@ class LeaveTeacherStageService
 
     /**
      * @param  array<int, array{date: string, start_time: string, end_time: string}>  $slots
-     * @throws LeaveStageException
+     * @throws ExceptionWorkflowStageException
      */
     public function teacherConfirm(int $workflowId, string $role, int $userId, array $campusIds, string $key, array $slots): ExceptionWorkflow
     {
         if (count($slots) > self::MAX_SLOTS) {
-            throw new LeaveStageException('最多提供 5 個補課時段', 422, 'too_many_slots');
+            throw new ExceptionWorkflowStageException('最多提供 5 個補課時段', 422, 'too_many_slots');
         }
 
         return DB::transaction(function () use ($workflowId, $role, $userId, $campusIds, $key, $slots) {
             $w = ExceptionWorkflow::query()->with('studentClass')->whereKey($workflowId)->lockForUpdate()->first();
             if (!$w || $w->type !== 'student_leave') {
-                throw new LeaveStageException('找不到這筆請假', 404, 'not_found');
+                throw new ExceptionWorkflowStageException('找不到這筆請假', 404, 'not_found');
             }
             $own = $role === 'teacher'
                 ? (int) $w->teacher_user_id === $userId
                 : ($role === 'super_admin' || in_array((int) $w->campus_id, $campusIds, true));
             if (!$own) {
-                throw new LeaveStageException('這筆請假不是你的課', 403, 'forbidden');
+                throw new ExceptionWorkflowStageException('這筆請假不是你的課', 403, 'forbidden');
             }
             if (!empty($w->payload['is_late'])) {
-                throw new LeaveStageException('遲請假要由主任處理', 409, 'late_leave');
+                throw new ExceptionWorkflowStageException('遲請假要由主任處理', 409, 'late_leave');
             }
             if (($w->payload['teacher_confirm_key'] ?? null) === $key) {
                 return $w; // duplicate submit: same answer, nothing processed twice
             }
             if ($w->status !== ExceptionWorkflow::TEACHER_PENDING) {
-                throw new LeaveStageException('這筆請假已經處理過了', 409, 'not_pending');
+                throw new ExceptionWorkflowStageException('這筆請假已經處理過了', 409, 'not_pending');
             }
 
             $candidates = [];
@@ -136,14 +136,14 @@ class LeaveTeacherStageService
         $end = substr((string) $slot['end_time'], 0, 5);
         $startAt = Carbon::parse("{$date} {$start}", config('app.timezone', 'Asia/Taipei'));
         if ($end <= $start || $startAt->lte(now())) {
-            throw new LeaveStageException("時段 {$rank} 的日期或時間不正確", 422, 'bad_slot');
+            throw new ExceptionWorkflowStageException("時段 {$rank} 的日期或時間不正確", 422, 'bad_slot');
         }
         $candidate = new ExceptionWorkflowCandidate([
             'workflow_id' => $w->id, 'candidate_date' => $date, 'start_time' => $start, 'end_time' => $end,
             'teacher_id' => $w->teacher_user_id ?: null,
         ]);
         if (!$this->booking->candidateStillHasCapacity($w, $candidate)) {
-            throw new LeaveStageException("時段 {$rank} 已經有課或被占用，請換一個", 422, 'slot_unavailable');
+            throw new ExceptionWorkflowStageException("時段 {$rank} 已經有課或被占用，請換一個", 422, 'slot_unavailable');
         }
 
         return [
@@ -170,10 +170,10 @@ class LeaveTeacherStageService
     {
         $w = ExceptionWorkflow::query()->whereKey($workflowId)->where('type', 'student_leave')->first();
         if (!$w) {
-            throw new LeaveStageException('找不到這筆請假', 404, 'not_found');
+            throw new ExceptionWorkflowStageException('找不到這筆請假', 404, 'not_found');
         }
         if ((int) $w->student_id !== $studentId) {
-            throw new LeaveStageException('這不是你孩子的請假', 403, 'forbidden');
+            throw new ExceptionWorkflowStageException('這不是你孩子的請假', 403, 'forbidden');
         }
 
         return $w;
@@ -183,7 +183,7 @@ class LeaveTeacherStageService
      * One transaction: lock the case, the teacher and the course, re-check the slot, then book through
      * ExceptionWorkflowService::bookCandidate. A slot taken in the meantime is a 409 and counts as a failed pick.
      *
-     * @throws LeaveStageException
+     * @throws ExceptionWorkflowStageException
      */
     public function parentPick(int $workflowId, int $studentId, int $candidateId, string $key): ExceptionWorkflow
     {
@@ -193,18 +193,18 @@ class LeaveTeacherStageService
         $conflict = DB::transaction(function () use ($workflowId, $candidateId, $key, &$booked) {
             $w = ExceptionWorkflow::query()->with('studentClass')->whereKey($workflowId)->lockForUpdate()->first();
             if (!empty($w->payload['is_late'])) {
-                throw new LeaveStageException('遲請假要由主任處理', 409, 'late_leave');
+                throw new ExceptionWorkflowStageException('遲請假要由主任處理', 409, 'late_leave');
             }
             if (($w->payload['parent_pick_key'] ?? null) === $key && $w->status === 'confirmed') {
                 $booked = $w;
                 return false; // duplicate submit
             }
             if ($w->status !== ExceptionWorkflow::PARENT_CHOOSING) {
-                throw new LeaveStageException('這筆請假現在不能選時段', 409, 'not_choosing');
+                throw new ExceptionWorkflowStageException('這筆請假現在不能選時段', 409, 'not_choosing');
             }
             $candidate = ExceptionWorkflowCandidate::where('workflow_id', $w->id)->whereKey($candidateId)->first();
             if (!$candidate) {
-                throw new LeaveStageException('沒有這個時段', 404, 'slot_not_found');
+                throw new ExceptionWorkflowStageException('沒有這個時段', 404, 'slot_not_found');
             }
 
             // Serialize picks that compete for the same teacher or the same course.
@@ -235,7 +235,7 @@ class LeaveTeacherStageService
         });
 
         if ($conflict) {
-            throw new LeaveStageException('這個時段剛被排走了，請再選一個', 409, 'slot_taken');
+            throw new ExceptionWorkflowStageException('這個時段剛被排走了，請再選一個', 409, 'slot_taken');
         }
 
         return $booked;
