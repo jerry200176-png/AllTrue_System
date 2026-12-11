@@ -123,7 +123,7 @@ class SharedPackagePlanningService
      * The pool's planned slots from today on, split by sharedPoolExcess()'s rule: `free` (earliest first, each a slot's rows)
      * can still move; the int is how many slots cannot. Also what a rebalance re-plans (CoursePackageController::rebalance).
      *
-     * @return array{0: Collection<int, Collection<int, ClassSession>>, 1: int}
+     * @return array{0: Collection<int, \Illuminate\Database\Eloquent\Collection<int, ClassSession>>, 1: int}
      */
     public function plannedSlots(CoursePackage $package, bool $lock = false): array
     {
