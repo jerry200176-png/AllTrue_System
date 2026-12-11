@@ -3044,7 +3044,7 @@ onUnmounted(removeContextMenuListeners);
 onUnmounted(registerPageDiagnostics('calendar', () => ({
   weekOffset: weekOffset.value,
   day: selectedDateStr.value,
-  open: showModal.value ? { studentClassId: editingCourseId.value, date: editingActionDate.value || null, sessionId: historySessionId.value } : null,
+  open: showModal.value ? { studentClassId: editingCourseId.value, date: editingActionDate.value || null, sessionId: editingCourseId.value ? historySessionId.value : null } : null, // a new-lesson dialog has no lesson yet
 })));
 </script>
 
