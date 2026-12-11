@@ -77,7 +77,9 @@ class AdminCampusController extends Controller
             'TelegramWebhookSecret'  => 'nullable|string|max:256',
         ]);
 
-        $campus->fill($data);
+        // #6172: the form cannot show stored secrets, and blank inputs arrive as null. A blank field means "keep",
+        // never "wipe the swipe token" or NULL into a NOT NULL column (that was a 500 on every edit).
+        $campus->fill(array_filter($data, fn ($value) => $value !== null));
         $campus->save();
 
         return response()->json($this->format($campus));
