@@ -38,7 +38,7 @@ class ExamScoreSelfReportTest extends TestCase
         $this->math = ExamRoundSubject::create(['exam_round_id' => $this->round->id, 'name' => '數學', 'sort_order' => 0, 'max_score' => 100]);
         ExamRoundSubject::create(['exam_round_id' => $this->round->id, 'name' => '英文', 'sort_order' => 1, 'max_score' => 100]);
         foreach ([[$this->mathTeacher, '數學'], [$this->otherTeacher, '英文']] as [$teacherId, $subject]) {
-            DB::table('User')->insert(['ID' => $teacherId, 'LoginName' => "t{$teacherId}@test.com", 'Name' => '老師', 'PSW' => 'x', 'type' => 'T', 'phone' => '09120000' . substr((string) $teacherId, -2), 'MustChangePassword' => false]);
+            DB::table('User')->insert(['ID' => $teacherId, 'LoginName' => "t{$teacherId}@test.com", 'Name' => $subject . '老師', 'PSW' => 'x', 'type' => 'T', 'phone' => '09120000' . substr((string) $teacherId, -2), 'MustChangePassword' => false]);
             $subjectId = DB::table('Subject')->insertGetId(['School_id' => 1, 'Grade_no' => 8, 'Subject_Name' => "國中{$subject}", 'CampusID' => null]);
             DB::table('StudentClass')->insert(['StudentID' => $this->child->id, 'GradeID' => 8, 'SubjectID' => $subjectId, 'TeacherID' => $teacherId,
                 'by1' => 1, 'Period' => 4, 'TotalHours' => 0, 'Charge' => 0, 'Pay' => 0, 'Paid' => 0, 'Rate' => 0, 'ClassType' => 'one_on_one',
@@ -67,20 +67,21 @@ class ExamScoreSelfReportTest extends TestCase
             ->where('exam_round_subject_id', $this->math->id)->first();
     }
 
-    private function notesFor(int $userId)
+    private function notes()
     {
-        return Notification::query()->where('Type', 'exam_score')->where('TargetUserID', $userId)->get();
+        return Notification::query()->where('Type', 'exam_score')->where('CampusID', $this->campus)->get();
     }
 
-    public function test_student_reports_72_family_sees_the_same_row_and_only_the_math_teacher_is_notified(): void
+    public function test_student_reports_72_family_sees_the_same_row_and_the_campus_notice_names_the_math_teacher(): void
     {
         $this->report(['score' => 72, 'reporter' => 'student'])->assertOk()->assertJsonPath('status', 'created');
 
         $this->assertSame([72.0, 'student', false], [(float) $this->row()->score, $this->row()->source, $this->row()->needs_check]);
         $math = collect($this->family()->getJson('/api/v1/parent/exam-reportable')->assertOk()->json('data.0.subjects'))->firstWhere('name', '數學');
         $this->assertSame([72.0, 'student', false], [(float) $math['score'], $math['source'], $math['needs_check']]);
-        $this->assertCount(1, $this->notesFor($this->mathTeacher));
-        $this->assertCount(0, $this->notesFor($this->otherTeacher));
+        $this->assertCount(1, $this->notes());
+        $this->assertStringContainsString('科任：數學老師', $this->notes()->first()->Body);
+        $this->assertStringNotContainsString('英文老師', $this->notes()->first()->Body);
         $this->assertDatabaseHas('exam_score_audit_logs', ['exam_score_id' => $this->row()->id, 'action' => 'score_self_reported']);
     }
 
@@ -90,7 +91,7 @@ class ExamScoreSelfReportTest extends TestCase
         $this->report(['score' => 72, 'reporter' => 'student'])->assertOk()->assertJsonPath('status', 'unchanged');
 
         $this->assertSame(1, ExamScore::query()->where('student_id', $this->child->id)->count());
-        $this->assertCount(1, $this->notesFor($this->mathTeacher));
+        $this->assertCount(1, $this->notes());
         $this->assertSame(1, DB::table('exam_score_audit_logs')->where('exam_score_id', $this->row()->id)->count());
     }
 
@@ -102,7 +103,7 @@ class ExamScoreSelfReportTest extends TestCase
         $row = $this->row();
         $this->assertSame([72.0, 'student', true, 75.0, 'parent'],
             [(float) $row->score, $row->source, $row->needs_check, (float) $row->pending_score, $row->pending_source]);
-        $this->assertTrue($this->notesFor($this->mathTeacher)->contains(fn ($n) => str_starts_with($n->SourceKey, 'exam_score_check:')));
+        $this->assertTrue($this->notes()->contains(fn ($n) => str_starts_with($n->SourceKey, 'exam_score_check:')));
         $this->assertDatabaseHas('exam_score_audit_logs', ['exam_score_id' => $row->id, 'action' => 'score_conflict_reported']);
     }
 
@@ -141,7 +142,8 @@ class ExamScoreSelfReportTest extends TestCase
     {
         DB::table('StudentClass')->where('TeacherID', $this->mathTeacher)->update(['Stop' => 1]);
         $this->report(['score' => 72, 'reporter' => 'parent'])->assertOk();
-        $this->assertSame(1, Notification::query()->where('Type', 'exam_score')->whereNull('TargetUserID')->count());
+        $this->assertCount(1, $this->notes());
+        $this->assertStringNotContainsString('科任', $this->notes()->first()->Body);
 
         $this->report(['score' => 101, 'reporter' => 'parent'])->assertStatus(422);
         $other = Student::create(['name' => '別家', 'CampusID' => (int) CampusFactory::new()->create()->id, 'ClassID' => 8, 'enable' => 1, 'MDT' => now(), 'Notify_Token' => '']);
@@ -150,12 +152,26 @@ class ExamScoreSelfReportTest extends TestCase
             ->assertStatus(401);
     }
 
-    public function test_a_targeted_notification_is_hidden_from_other_staff(): void
+    public function test_while_a_check_is_open_nobody_else_can_replace_the_parked_number(): void
     {
-        $this->report(['score' => 72, 'reporter' => 'student'])->assertOk();
-        $note = $this->notesFor($this->mathTeacher)->first();
+        ExamScore::create(['exam_round_id' => $this->round->id, 'exam_round_subject_id' => $this->math->id,
+            'student_id' => $this->child->id, 'score' => 70, 'is_absent' => false]);
+        $this->report(['score' => 72, 'reporter' => 'parent'])->assertOk()->assertJsonPath('status', 'needs_check');
 
-        $this->assertSame(1, Notification::query()->visibleTo($this->mathTeacher)->whereKey($note->id)->count());
-        $this->assertSame(0, Notification::query()->visibleTo($this->otherTeacher)->whereKey($note->id)->count());
+        $this->report(['score' => 75, 'reporter' => 'student'])->assertStatus(409);
+        $this->assertSame([70.0, 72.0, 'parent'], [(float) $this->row()->score, (float) $this->row()->pending_score, $this->row()->pending_source]);
+        $this->report(['score' => 73, 'reporter' => 'parent'])->assertOk();
+        $this->assertSame(73.0, (float) $this->row()->pending_score);
+    }
+
+    public function test_staff_numbers_stay_hidden_until_the_round_is_closed(): void
+    {
+        ExamScore::create(['exam_round_id' => $this->round->id, 'exam_round_subject_id' => $this->math->id,
+            'student_id' => $this->child->id, 'score' => 70, 'is_absent' => false]);
+        $math = fn () => collect($this->family()->getJson('/api/v1/parent/exam-reportable')->assertOk()->json('data.0.subjects'))->firstWhere('name', '數學');
+
+        $this->assertNull($math()['score']);
+        $this->round->update(['status' => 'closed']);
+        $this->assertSame(70.0, (float) $math()['score']);
     }
 }

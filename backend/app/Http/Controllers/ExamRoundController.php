@@ -460,7 +460,7 @@ class ExamRoundController extends Controller
                     'source' => 'teacher', 'needs_check' => false,
                     'pending_score' => null, 'pending_is_absent' => null, 'pending_source' => null,
                 ] + (array_key_exists('parent_comment', $row) ? ['parent_comment' => $row['parent_comment']] : []))->save();
-                Notification::query()->where('SourceKey', 'like', 'exam_score_check:' . $record->id . ':%')
+                Notification::query()->where('SourceKey', 'exam_score_check:' . $record->id)
                     ->whereNull('ResolvedAt')->update(['ResolvedAt' => now()]);
                 $action = $before === null ? 'score_created' : 'score_updated';
                 if ($isDirector && $locked->status === 'closed') {

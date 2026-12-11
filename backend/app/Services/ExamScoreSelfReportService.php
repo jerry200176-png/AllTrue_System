@@ -14,7 +14,9 @@ use Illuminate\Support\Facades\DB;
  * #6225 v1: a parent or the student (through the parent's LINE entry) reports a 段考 score into the same exam_scores row the
  * teacher uses. Visible at once, no approval step. A value from another source is never overwritten: it is parked in
  * pending_* with needs_check, so both numbers stay for the people to compare. The same reporter may correct its own value.
- * The subject teacher gets one in-app notification per score (TargetUserID); no teacher found -> the campus (directors).
+ * While a check is open only the parked reporter may change its number; anyone else waits for staff (nothing is lost).
+ * Notice goes to the campus (directors: teachers have no notification center yet) and names the subject teacher; the
+ * teacher sees the flag on the exam page. Teacher LINE push comes with #6224 v2.
  */
 class ExamScoreSelfReportService
 {
@@ -81,6 +83,9 @@ class ExamScoreSelfReportService
             }
 
             $before = $record->only($fields);
+            if ($record->needs_check && $record->pending_source !== $reporter) {
+                throw new \DomainException('pending_check');
+            }
             if ($record->source === $reporter && !$record->needs_check) {
                 $record->fill(['score' => $score, 'is_absent' => $isAbsent, 'reported_by_parent_session_id' => $parentSessionId,
                     'recorded_at' => now()])->save();
@@ -139,21 +144,19 @@ class ExamScoreSelfReportService
 
     private function notifyTeacher(ExamRound $round, Student $student, string $subjectName, ExamScore $record, bool $conflict): void
     {
-        $who = $record->pending_source ?? $record->source;
-        $label = $who === 'student' ? '學生' : '家長';
-        $title = $conflict ? "段考分數需要核對：{$subjectName}" : "{$label}回填了段考分數：{$subjectName}";
-        $body = "{$student->name}｜{$round->title}｜{$subjectName}" . ($conflict ? '：兩個來源的分數不同，請到段考成績頁核對。' : '');
-        $targets = $this->subjectTeacherIds($student, $subjectName) ?: [null];
-        foreach ($targets as $teacherId) {
-            Notification::query()->updateOrCreate(
-                ['SourceKey' => ($conflict ? 'exam_score_check:' : 'exam_score_report:') . $record->id . ':' . ($teacherId ?? 'campus')],
-                [
-                    'CampusID' => (int) $round->campus_id, 'Type' => 'exam_score', 'Severity' => $conflict ? 'medium' : 'low',
-                    'Title' => $title, 'Body' => $body, 'SourceType' => 'exam_score', 'SourceID' => $record->id,
-                    'Payload' => ['exam_round_id' => (int) $round->id, 'student_id' => (int) $student->id],
-                    'OccurredAt' => now(), 'ResolvedAt' => null, 'TargetUserID' => $teacherId,
-                ]
-            );
-        }
+        $who = ($record->pending_source ?? $record->source) === 'student' ? '學生' : '家長';
+        $teachers = DB::table('User')->whereIn('ID', $this->subjectTeacherIds($student, $subjectName) ?: [0])->pluck('Name')->implode('、');
+        Notification::query()->updateOrCreate(
+            ['SourceKey' => ($conflict ? 'exam_score_check:' : 'exam_score_report:') . $record->id],
+            [
+                'CampusID' => (int) $round->campus_id, 'Type' => 'exam_score', 'Severity' => $conflict ? 'medium' : 'low',
+                'Title' => $conflict ? "段考分數需要核對：{$subjectName}" : "{$who}回填了段考分數：{$subjectName}",
+                'Body' => "{$student->name}｜{$round->title}｜{$subjectName}" . ($teachers !== '' ? "｜科任：{$teachers}" : '')
+                    . ($conflict ? '。兩個分數不同，請到段考成績頁核對。' : ''),
+                'SourceType' => 'exam_score', 'SourceID' => $record->id,
+                'Payload' => ['exam_round_id' => (int) $round->id, 'student_id' => (int) $student->id],
+                'OccurredAt' => now(), 'ResolvedAt' => null,
+            ]
+        );
     }
 }
