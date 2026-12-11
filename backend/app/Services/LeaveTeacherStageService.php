@@ -33,10 +33,10 @@ class LeaveTeacherStageService
         return in_array($campusId, config('leave_teacher.campus_ids', []), true);
     }
 
-    /** Extra createOrGet attributes for a new leave case; empty when the campus flag is off (old director flow). */
-    public function initialAttributes(int $campusId, StudentClass $course, ClassSession $session): array
+    /** Extra createOrGet attributes for a new leave case; empty (old director flow) when the campus flag is off or the leave is late. */
+    public function initialAttributes(int $campusId, StudentClass $course, ClassSession $session, bool $isLate): array
     {
-        if (!$this->enabled($campusId)) {
+        if ($isLate || !$this->enabled($campusId)) {
             return [];
         }
         $teacherId = SubstituteScheduleService::effectiveInstructorUserId(
@@ -93,6 +93,9 @@ class LeaveTeacherStageService
                 : ($role === 'super_admin' || in_array((int) $w->campus_id, $campusIds, true));
             if (!$own) {
                 throw new LeaveStageException('這筆請假不是你的課', 403, 'forbidden');
+            }
+            if (!empty($w->payload['is_late'])) {
+                throw new LeaveStageException('遲請假要由主任處理', 409, 'late_leave');
             }
             if (($w->payload['teacher_confirm_key'] ?? null) === $key) {
                 return $w; // duplicate submit: same answer, nothing processed twice
@@ -189,6 +192,9 @@ class LeaveTeacherStageService
         $booked = null;
         $conflict = DB::transaction(function () use ($workflowId, $candidateId, $key, &$booked) {
             $w = ExceptionWorkflow::query()->with('studentClass')->whereKey($workflowId)->lockForUpdate()->first();
+            if (!empty($w->payload['is_late'])) {
+                throw new LeaveStageException('遲請假要由主任處理', 409, 'late_leave');
+            }
             if (($w->payload['parent_pick_key'] ?? null) === $key && $w->status === 'confirmed') {
                 $booked = $w;
                 return false; // duplicate submit

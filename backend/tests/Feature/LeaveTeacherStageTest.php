@@ -170,6 +170,27 @@ class LeaveTeacherStageTest extends TestCase
             ->assertOk()->assertJsonPath('data.status', 'teacher_confirmed');
     }
 
+    public function test_late_leave_stays_with_the_director_and_teacher_stage_refuses_it(): void
+    {
+        [$teacher, $teacherToken] = $this->makeTeacher();
+        [$student, $course, $session, $phone] = $this->makeCase($teacher->id);
+        ClassSession::whereKey($session->id)->update(['SessionDate' => '2026-05-01', 'StartTime' => '23:00', 'EndTime' => '23:59']);
+        $parent = $this->parentLogin($student->name, $phone);
+
+        $res = $this->postJson("/api/v1/parent/sessions/{$session->id}/leave", [], $this->bearer($parent))
+            ->assertOk()->assertJsonPath('is_late', true)->assertJsonPath('workflow.status', 'open');
+        $id = (int) $res->json('workflow.id');
+        $this->assertNull(ExceptionWorkflow::find($id)->teacher_user_id);
+
+        // Defence in depth: even a late case forced into the teacher stage cannot be confirmed or booked.
+        ExceptionWorkflow::whereKey($id)->update(['status' => 'teacher_pending', 'teacher_user_id' => $teacher->id]);
+        $this->postJson("/api/v1/leave-cases/{$id}/teacher-confirm", ['request_key' => 'k'], $this->bearer($teacherToken))
+            ->assertStatus(409)->assertJsonPath('code', 'late_leave');
+        ExceptionWorkflow::whereKey($id)->update(['status' => 'parent_choosing']);
+        $this->postJson("/api/v1/parent/leave-cases/{$id}/pick", ['request_key' => 'k', 'slot_id' => 1], $this->bearer($parent))
+            ->assertStatus(409)->assertJsonPath('code', 'late_leave');
+    }
+
     public function test_flag_off_keeps_the_director_flow(): void
     {
         config(['leave_teacher.campus_ids' => []]);

@@ -1846,7 +1846,7 @@ class ParentPortalController extends Controller
                         'start_time' => $this->trimToHM((string) $classSession->getAttribute('StartTime')),
                         'end_time' => $this->trimToHM((string) $classSession->getAttribute('EndTime')),
                     ],
-                ], $teacherStage->initialAttributes($leaveCampusId, $studentClass, $classSession)));
+                ], $teacherStage->initialAttributes($leaveCampusId, $studentClass, $classSession, $lockedIsLate)));
                 if ($workflow->wasRecentlyCreated) {
                     $teacherStage->onCreated($workflow);
                 }
