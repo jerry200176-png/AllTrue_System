@@ -1,0 +1,311 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\AuthToken;
+use App\Models\ClassSession;
+use App\Models\ExceptionWorkflow;
+use App\Models\Notification;
+use App\Models\Schedule;
+use App\Models\Student;
+use App\Models\StudentClass;
+use App\Models\User;
+use App\Models\UserCampus;
+use Carbon\Carbon;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Tests\TestCase;
+
+/** #6224 v1: teacher stage of the parent leave case, parent slot pick, escalation, campus flag. */
+class LeaveTeacherStageTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private int $seq = 0;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        Carbon::setTestNow(Carbon::parse('2026-05-01 10:00:00'));
+        config(['leave_teacher.campus_ids' => [1]]);
+    }
+
+    protected function tearDown(): void
+    {
+        Carbon::setTestNow();
+        parent::tearDown();
+    }
+
+    public function test_happy_path_teacher_offers_slots_parent_picks_and_director_gets_nothing(): void
+    {
+        [$teacher, $teacherToken] = $this->makeTeacher();
+        [$student, $course, $session, $phone] = $this->makeCase($teacher->id);
+        $parent = $this->parentLogin($student->name, $phone);
+
+        $leave = $this->postJson("/api/v1/parent/sessions/{$session->id}/leave", ['reason' => '感冒'], $this->bearer($parent));
+        $leave->assertOk()->assertJsonPath('workflow.status', 'teacher_pending');
+        $id = (int) $leave->json('workflow.id');
+        $this->assertSame($teacher->id, (int) ExceptionWorkflow::find($id)->teacher_user_id);
+        $this->assertDatabaseHas('notification_deliveries', ['workflow_id' => $id, 'recipient_type' => 'teacher', 'recipient_id' => $teacher->id, 'provider_status' => 'noop']);
+
+        $this->getJson('/api/v1/leave-cases/pending', $this->bearer($teacherToken))
+            ->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $id);
+
+        $this->postJson("/api/v1/leave-cases/{$id}/teacher-confirm", [
+            'request_key' => 'k1',
+            'slots' => [$this->slot('2026-05-07'), $this->slot('2026-05-08')],
+        ], $this->bearer($teacherToken))->assertOk()->assertJsonPath('data.status', 'parent_choosing');
+
+        $slots = $this->getJson("/api/v1/parent/leave-cases/{$id}/slots", $this->bearer($parent))
+            ->assertOk()->assertJsonCount(2, 'data.slots')->json('data.slots');
+
+        $this->postJson("/api/v1/parent/leave-cases/{$id}/pick", ['request_key' => 'p1', 'slot_id' => $slots[0]['id']], $this->bearer($parent))
+            ->assertOk()->assertJsonPath('data.case.status', 'confirmed');
+
+        $this->assertSame('leave', ClassSession::find($session->id)->Status);
+        $this->assertDatabaseHas('ClassSession', ['StudentClassID' => $course->ID, 'SessionDate' => '2026-05-07', 'IsContractException' => 1]);
+        $this->assertSame(1, Schedule::where('student_course_id', $course->ID)->where('type', 'extra')->count());
+
+        $this->artisan('leave:escalate')->assertSuccessful();
+        $this->assertSame(0, Notification::where('Type', 'leave_escalation')->count());
+    }
+
+    public function test_duplicate_submits_are_not_processed_twice(): void
+    {
+        [$teacher, $teacherToken] = $this->makeTeacher();
+        [$student, $course, $session, $phone] = $this->makeCase($teacher->id);
+        $parent = $this->parentLogin($student->name, $phone);
+
+        $a = $this->postJson("/api/v1/parent/sessions/{$session->id}/leave", [], $this->bearer($parent))->assertOk();
+        $b = $this->postJson("/api/v1/parent/sessions/{$session->id}/leave", [], $this->bearer($parent))->assertOk();
+        $id = (int) $a->json('workflow.id');
+        $this->assertSame($id, (int) $b->json('workflow.id'));
+        $this->assertSame(1, DB::table('notification_deliveries')->where('workflow_id', $id)->where('recipient_type', 'teacher')->count());
+
+        $body = ['request_key' => 'same', 'slots' => [$this->slot('2026-05-07')]];
+        $this->postJson("/api/v1/leave-cases/{$id}/teacher-confirm", $body, $this->bearer($teacherToken))->assertOk();
+        $this->postJson("/api/v1/leave-cases/{$id}/teacher-confirm", $body, $this->bearer($teacherToken))->assertOk();
+        $this->assertSame(1, DB::table('exception_workflow_candidates')->where('workflow_id', $id)->count());
+        $this->assertSame(1, DB::table('notification_deliveries')->where('workflow_id', $id)->where('recipient_type', 'parent')->count());
+        // A different key after the case moved on is refused, not re-run.
+        $this->postJson("/api/v1/leave-cases/{$id}/teacher-confirm", ['request_key' => 'other'] + $body, $this->bearer($teacherToken))
+            ->assertStatus(409);
+
+        $slot = $this->getJson("/api/v1/parent/leave-cases/{$id}/slots", $this->bearer($parent))->json('data.slots.0.id');
+        $pick = ['request_key' => 'pick', 'slot_id' => $slot];
+        $this->postJson("/api/v1/parent/leave-cases/{$id}/pick", $pick, $this->bearer($parent))->assertOk();
+        $this->postJson("/api/v1/parent/leave-cases/{$id}/pick", $pick, $this->bearer($parent))->assertOk();
+        $this->assertSame(1, Schedule::where('student_course_id', $course->ID)->where('type', 'extra')->count());
+        $this->assertSame(1, ClassSession::where('StudentClassID', $course->ID)->where('SessionDate', '2026-05-07')->count());
+    }
+
+    public function test_slot_taken_between_offer_and_pick_is_409_and_other_slot_still_works(): void
+    {
+        [$teacher, $teacherToken] = $this->makeTeacher();
+        [$student, $course, $session, $phone] = $this->makeCase($teacher->id);
+        $parent = $this->parentLogin($student->name, $phone);
+        $id = (int) $this->postJson("/api/v1/parent/sessions/{$session->id}/leave", [], $this->bearer($parent))->json('workflow.id');
+        $this->postJson("/api/v1/leave-cases/{$id}/teacher-confirm", [
+            'request_key' => 'k', 'slots' => [$this->slot('2026-05-07'), $this->slot('2026-05-08')],
+        ], $this->bearer($teacherToken))->assertOk();
+        $slots = $this->getJson("/api/v1/parent/leave-cases/{$id}/slots", $this->bearer($parent))->json('data.slots');
+
+        // The student's own course gets another lesson in slot 1 after the offer.
+        ClassSession::create(['StudentClassID' => $course->ID, 'SessionDate' => '2026-05-07', 'StartTime' => '18:30', 'EndTime' => '20:30', 'Status' => 'scheduled']);
+
+        $this->postJson("/api/v1/parent/leave-cases/{$id}/pick", ['request_key' => 'a', 'slot_id' => $slots[0]['id']], $this->bearer($parent))
+            ->assertStatus(409)->assertJsonPath('code', 'slot_taken');
+        $this->postJson("/api/v1/parent/leave-cases/{$id}/pick", ['request_key' => 'a', 'slot_id' => $slots[0]['id']], $this->bearer($parent))
+            ->assertStatus(409);
+        $this->assertSame(1, (int) ExceptionWorkflow::find($id)->failed_picks); // same retry counts once
+        $this->getJson("/api/v1/parent/leave-cases/{$id}/slots", $this->bearer($parent))->assertJsonCount(1, 'data.slots');
+
+        $this->postJson("/api/v1/parent/leave-cases/{$id}/pick", ['request_key' => 'b', 'slot_id' => $slots[1]['id']], $this->bearer($parent))
+            ->assertOk()->assertJsonPath('data.case.status', 'confirmed');
+    }
+
+    public function test_teacher_confirm_refuses_a_conflicting_or_too_many_slots(): void
+    {
+        [$teacher, $teacherToken] = $this->makeTeacher();
+        [$student, $course, $session, $phone] = $this->makeCase($teacher->id);
+        $parent = $this->parentLogin($student->name, $phone);
+        $id = (int) $this->postJson("/api/v1/parent/sessions/{$session->id}/leave", [], $this->bearer($parent))->json('workflow.id');
+        ClassSession::create(['StudentClassID' => $course->ID, 'SessionDate' => '2026-05-07', 'StartTime' => '18:30', 'EndTime' => '20:30', 'Status' => 'scheduled']);
+
+        $this->postJson("/api/v1/leave-cases/{$id}/teacher-confirm", ['request_key' => 'x', 'slots' => [$this->slot('2026-05-07')]], $this->bearer($teacherToken))
+            ->assertStatus(422)->assertJsonPath('code', 'slot_unavailable');
+        $six = array_map(fn ($d) => $this->slot("2026-05-1{$d}"), range(0, 5));
+        $this->postJson("/api/v1/leave-cases/{$id}/teacher-confirm", ['request_key' => 'y', 'slots' => $six], $this->bearer($teacherToken))
+            ->assertStatus(422);
+        $this->assertSame('teacher_pending', ExceptionWorkflow::find($id)->status);
+    }
+
+    public function test_other_teacher_and_other_parent_are_refused(): void
+    {
+        [$teacher] = $this->makeTeacher();
+        [, $otherTeacherToken] = $this->makeTeacher();
+        [$student, , $session, $phone] = $this->makeCase($teacher->id);
+        [$otherStudent, , , $otherPhone] = $this->makeCase($teacher->id);
+        $parent = $this->parentLogin($student->name, $phone);
+        $otherParent = $this->parentLogin($otherStudent->name, $otherPhone);
+        $id = (int) $this->postJson("/api/v1/parent/sessions/{$session->id}/leave", [], $this->bearer($parent))->json('workflow.id');
+
+        $this->getJson('/api/v1/leave-cases/pending', $this->bearer($otherTeacherToken))->assertOk()->assertJsonCount(0, 'data');
+        $this->postJson("/api/v1/leave-cases/{$id}/teacher-confirm", ['request_key' => 'k'], $this->bearer($otherTeacherToken))->assertStatus(403);
+        $this->getJson("/api/v1/parent/leave-cases/{$id}/slots", $this->bearer($otherParent))->assertStatus(403);
+        $this->postJson("/api/v1/parent/leave-cases/{$id}/pick", ['request_key' => 'k', 'slot_id' => 1], $this->bearer($otherParent))->assertStatus(403);
+        $this->getJson("/api/v1/parent/leave-cases/{$id}/slots")->assertStatus(401);
+        $this->assertSame('teacher_pending', ExceptionWorkflow::find($id)->status);
+    }
+
+    public function test_director_of_the_campus_may_confirm_for_the_teacher(): void
+    {
+        [$teacher] = $this->makeTeacher();
+        [$student, , $session, $phone] = $this->makeCase($teacher->id);
+        $parent = $this->parentLogin($student->name, $phone);
+        $id = (int) $this->postJson("/api/v1/parent/sessions/{$session->id}/leave", [], $this->bearer($parent))->json('workflow.id');
+
+        $this->postJson("/api/v1/leave-cases/{$id}/teacher-confirm", ['request_key' => 'd'], $this->bearer($this->makeStaff('A', 2)))->assertStatus(403);
+        $this->postJson("/api/v1/leave-cases/{$id}/teacher-confirm", ['request_key' => 'd'], $this->bearer($this->makeStaff('A', 1)))
+            ->assertOk()->assertJsonPath('data.status', 'teacher_confirmed');
+    }
+
+    public function test_flag_off_keeps_the_director_flow(): void
+    {
+        config(['leave_teacher.campus_ids' => []]);
+        [$teacher, $teacherToken] = $this->makeTeacher();
+        [$student, , $session, $phone] = $this->makeCase($teacher->id);
+        $parent = $this->parentLogin($student->name, $phone);
+
+        $res = $this->postJson("/api/v1/parent/sessions/{$session->id}/leave", [], $this->bearer($parent))
+            ->assertOk()->assertJsonPath('workflow.status', 'open');
+        $id = (int) $res->json('workflow.id');
+        $this->assertNull(ExceptionWorkflow::find($id)->teacher_user_id);
+        $this->assertSame(0, DB::table('notification_deliveries')->count());
+        $this->getJson('/api/v1/leave-cases/pending', $this->bearer($teacherToken))->assertOk()->assertJsonCount(0, 'data');
+        $this->postJson("/api/v1/leave-cases/{$id}/teacher-confirm", ['request_key' => 'k'], $this->bearer($teacherToken))->assertStatus(403);
+        $this->artisan('leave:escalate')->assertSuccessful();
+        $this->assertSame('open', ExceptionWorkflow::find($id)->status);
+    }
+
+    public function test_substitute_counts_as_the_lessons_teacher(): void
+    {
+        [$regular] = $this->makeTeacher();
+        [$sub, $subToken] = $this->makeTeacher();
+        [$student, $course, $session, $phone] = $this->makeCase($regular->id);
+        $row = ['student_id' => $student->id, 'day_of_week' => 3, 'branch_id' => 1, 'schedule_date' => '2026-05-06',
+            'start_time' => '18:30', 'end_time' => '20:30', 'student_course_id' => $course->ID, 'status' => 'scheduled', 'type' => 'regular'];
+        $original = Schedule::create($row + ['teacher_id' => $regular->id]);
+        Schedule::create($row + ['teacher_id' => $sub->id, 'original_schedule_id' => $original->id]);
+        $parent = $this->parentLogin($student->name, $phone);
+
+        $id = (int) $this->postJson("/api/v1/parent/sessions/{$session->id}/leave", [], $this->bearer($parent))->json('workflow.id');
+
+        $this->assertSame($sub->id, (int) ExceptionWorkflow::find($id)->teacher_user_id);
+        $this->getJson('/api/v1/leave-cases/pending', $this->bearer($subToken))->assertJsonCount(1, 'data');
+    }
+
+    /** @dataProvider escalationCases */
+    public function test_escalation_rules(string $status, array $attrs, array $payload, ?string $reason): void
+    {
+        [$teacher] = $this->makeTeacher();
+        [$student, $course, $session] = $this->makeCase($teacher->id);
+        $w = ExceptionWorkflow::create([
+            'source_key' => "t:{$session->id}", 'campus_id' => 1, 'student_id' => $student->id,
+            'student_class_id' => $course->ID, 'class_session_id' => $session->id, 'type' => 'student_leave',
+            'status' => $status, 'teacher_user_id' => $teacher->id,
+            'payload' => $payload + ['session_start_at' => '2026-05-06T18:30:00+08:00'],
+        ] + $attrs);
+
+        $this->artisan('leave:escalate')->assertSuccessful();
+        $this->artisan('leave:escalate')->assertSuccessful();
+
+        $w->refresh();
+        if ($reason === null) {
+            $this->assertSame($status, $w->status);
+            $this->assertSame(0, Notification::where('Type', 'leave_escalation')->count());
+            return;
+        }
+        $this->assertSame('escalated', $w->status);
+        $this->assertSame($reason, $w->escalation_reason);
+        $this->assertSame(1, Notification::where('SourceKey', "leave-escalation:{$w->id}")->where('CampusID', 1)->count());
+    }
+
+    public static function escalationCases(): array
+    {
+        return [
+            'normal pending' => ['teacher_pending', [], [], null],
+            'lesson within 12h, teacher silent' => ['teacher_pending', [], ['session_start_at' => '2026-05-01T20:00:00+08:00'], 'teacher_unconfirmed'],
+            'late leave' => ['teacher_pending', [], ['is_late' => true], 'late_leave'],
+            'parent silent 49h' => ['parent_choosing', ['offered_at' => '2026-04-29 08:00:00'], [], 'parent_no_choice'],
+            'parent offered 1h ago' => ['parent_choosing', ['offered_at' => '2026-05-01 09:00:00', 'failed_picks' => 1], [], null],
+            'two failed picks' => ['parent_choosing', ['offered_at' => '2026-05-01 09:00:00', 'failed_picks' => 2], [], 'failed_picks'],
+        ];
+    }
+
+    // ── helpers ─────────────────────────────────────────────────────────
+
+    private function slot(string $date): array
+    {
+        return ['date' => $date, 'start_time' => '18:30', 'end_time' => '20:30'];
+    }
+
+    private function bearer(string $token): array
+    {
+        return ['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'];
+    }
+
+    /** @return array{0: User, 1: string} */
+    private function makeTeacher(): array
+    {
+        $user = User::create(['LoginName' => 'teacher' . (++$this->seq) . '@example.com', 'Name' => '老師', 'PSW' => 'secret', 'type' => 'T', 'phone' => 912000000 + $this->seq]);
+        UserCampus::create(['CampusID' => 1, 'UserID' => $user->id, 'Admin' => 0, 'Approved' => 1]);
+
+        return [$user, $this->tokenFor($user)];
+    }
+
+    private function makeStaff(string $type, int $campusId): string
+    {
+        $user = User::create(['LoginName' => 'staff' . (++$this->seq) . '@example.com', 'Name' => '主任', 'PSW' => 'secret', 'type' => $type, 'phone' => 913000000 + $this->seq]);
+        UserCampus::create(['CampusID' => $campusId, 'UserID' => $user->id, 'Admin' => 1, 'Approved' => 1]);
+
+        return $this->tokenFor($user);
+    }
+
+    private function tokenFor(User $user): string
+    {
+        $token = bin2hex(random_bytes(16));
+        AuthToken::create(['user_id' => $user->id, 'token' => $token, 'expires_at' => now()->addDay()]);
+
+        return $token;
+    }
+
+    private function makeCase(int $teacherId): array
+    {
+        $n = ++$this->seq;
+        $phone = '09120' . str_pad((string) (100 + $n), 5, '0', STR_PAD_LEFT);
+        $student = Student::create([
+            'name' => "請假學生{$n}", 'CampusID' => 1, 'ClassID' => 1, 'SchoolName' => '測試學校', 'enable' => 1,
+            'MDT' => now(), 'Notify_Token' => '', 'Phone' => $phone,
+        ]);
+        $course = StudentClass::create([
+            'StudentID' => $student->id, 'GradeID' => 1, 'SubjectID' => 1, 'TeacherID' => $teacherId, 'by1' => 1, 'Period' => 4,
+            'StartDate' => '2026-05-01', 'EndDate' => '2026-06-30', 'TotalHours' => 8, 'Charge' => 8800, 'Paid' => 1,
+            'Rate' => 1100, 'MDate' => now(), 'Stop' => 0, 'ScheduleMode' => 'count', 'SessionCount' => 8,
+            'SessionDuration' => 120, 'RemainingSessions' => 8, 'ClassType' => 'one_on_one', 'UsedSessions' => 0,
+        ]);
+        $session = ClassSession::create([
+            'StudentClassID' => $course->ID, 'SessionDate' => '2026-05-06', 'StartTime' => '18:30', 'EndTime' => '20:30', 'Status' => 'scheduled',
+        ]);
+
+        return [$student, $course, $session, $phone];
+    }
+
+    private function parentLogin(string $name, string $phone): string
+    {
+        $res = $this->postJson('/api/v1/parent/login', ['Name' => $name, 'Phone' => $phone]);
+        $res->assertOk();
+
+        return $res->json('token');
+    }
+}

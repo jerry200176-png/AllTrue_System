@@ -6,7 +6,7 @@ use Carbon\Carbon;
 /** Read-model only (B-lite + D). Never writes leave Notifications. */
 class ActionInboxService
 {
-    public const OPEN_CASE_STATUSES = ['open', 'candidate_ready'];
+    public const OPEN_CASE_STATUSES = ['open', 'candidate_ready', 'teacher_confirmed', 'escalated'];
     public const DUE_SOON_HOURS = 48;
     public const DEFAULT_PER_PAGE = 20;
     public const MAX_PER_PAGE = 50;

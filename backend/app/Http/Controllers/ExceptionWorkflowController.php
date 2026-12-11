@@ -6,14 +6,11 @@ use App\Models\ClassSession;
 use App\Models\ExceptionWorkflow;
 use App\Models\ExceptionWorkflowCandidate;
 use App\Models\Schedule;
-use App\Services\CourseLeaveCascadeService;
 use App\Services\ExceptionWorkflowCandidateGenerator;
 use App\Services\ExceptionWorkflowService;
-use App\Services\ScheduleGuardService;
 use App\Support\SessionStatus;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 
 class ExceptionWorkflowController extends Controller
 {
@@ -131,91 +128,11 @@ class ExceptionWorkflowController extends Controller
             return response()->json(['message' => 'Course not found'], 404);
         }
 
-        if ($workflow->status !== 'confirmed' && !$this->candidateStillHasCapacity($workflow, $candidate)) {
+        if ($workflow->status !== 'confirmed' && !app(ExceptionWorkflowService::class)->candidateAvailable($workflow, $candidate)) {
             return response()->json(['message' => 'Candidate is no longer available. Please regenerate candidates.'], 409);
         }
 
-        [$schedule, $classSession] = DB::transaction(function () use ($workflow, $candidate, $course) {
-            $payload = $workflow->payload ?? [];
-            $existingScheduleId = (int) ($payload['confirmed_schedule_id'] ?? 0);
-            $existingSessionId = (int) ($payload['confirmed_class_session_id'] ?? 0);
-
-            $schedule = $existingScheduleId > 0 ? Schedule::find($existingScheduleId) : null;
-            $classSession = $existingSessionId > 0 ? ClassSession::find($existingSessionId) : null;
-            $date = Carbon::parse($candidate->candidate_date)->toDateString();
-            $startTime = $this->trimToHM($candidate->start_time);
-            $endTime = $this->trimToHM($candidate->end_time);
-
-            if (!$schedule) {
-                $schedule = Schedule::firstOrCreate(
-                    [
-                        'student_course_id' => (int) $course->ID,
-                        'schedule_date' => $date,
-                        'start_time' => $startTime,
-                        'status' => 'scheduled',
-                        'type' => 'extra',
-                    ],
-                    [
-                        'student_id' => (int) $workflow->student_id,
-                        'teacher_id' => $candidate->teacher_id ? (int) $candidate->teacher_id : (int) ($course->TeacherID ?? 0),
-                        'subject' => (string) ($course->SubjectID ?? ''),
-                        'day_of_week' => Carbon::parse($date)->dayOfWeekIso,
-                        'end_time' => $endTime,
-                        'duration_hours' => $this->durationHours($startTime, $endTime),
-                        'class_type' => (string) ($course->ClassType ?? 'one_on_one'),
-                        'deduction' => 1,
-                        'branch_id' => (int) $workflow->campus_id,
-                        'original_schedule_id' => null,
-                    ]
-                );
-            }
-
-            if (!$classSession) {
-                $classSession = ClassSession::firstOrCreate(
-                    [
-                        'StudentClassID' => (int) $course->ID,
-                        'SessionDate' => $date,
-                        'StartTime' => $startTime,
-                    ],
-                    [
-                        'EndTime' => $endTime,
-                        'Status' => 'scheduled',
-                        'Note' => 'exception_workflow:' . $workflow->id,
-                        'IsContractException' => true,
-                        'SubjectID' => $course->SubjectID ?? null,
-                    ]
-                );
-            }
-
-            // A makeup confirmation also resolves the original parent request.
-            // Keep the original and extra session in this transaction.
-            $originalSessionId = (int) $workflow->getAttribute('class_session_id');
-            if ($originalSessionId > 0) {
-                $original = ClassSession::query()->whereKey($originalSessionId)->lockForUpdate()->first();
-                if ($original && in_array(strtolower((string) $original->Status), ['leave_requested', 'scheduled', 'rescheduled'], true)) {
-                    // #170: a nightly backfill can have already created a `pending` LearningRecord
-                    // for $original while it was still 'scheduled' and already past. Void it here
-                    // (same as the interactive leave path) or it's left live on a leave session.
-                    CourseLeaveCascadeService::voidLiveArtifactsForLeave((int) $original->id);
-                    $original->Status = 'leave';
-                    $original->Note = $this->appendNote($original->Note, 'parent-leave-approved');
-                    $original->save();
-                }
-            }
-
-            $workflow->status = 'confirmed';
-            $workflow->closed_at = now();
-            $workflow->closed_reason = 'candidate_confirmed';
-            $workflow->payload = array_merge($payload, [
-                'confirmed_candidate_id' => (int) $candidate->id,
-                'confirmed_schedule_id' => (int) $schedule->id,
-                'confirmed_class_session_id' => (int) $classSession->id,
-                'confirmed_at' => now()->toIso8601String(),
-            ]);
-            $workflow->save();
-
-            return [$schedule, $classSession];
-        });
+        [$schedule, $classSession] = app(ExceptionWorkflowService::class)->bookCandidate($workflow, $candidate);
 
         $workflow->refresh()->load(['student', 'studentClass', 'classSession', 'candidates']);
 
@@ -413,44 +330,6 @@ class ExceptionWorkflowController extends Controller
         ];
     }
 
-    private function candidateStillHasCapacity(ExceptionWorkflow $workflow, ExceptionWorkflowCandidate $candidate): bool
-    {
-        $workflow->loadMissing('studentClass');
-        $course = $workflow->studentClass;
-        if (!$course) {
-            return false;
-        }
-
-        $candidateCourse = clone $course;
-        $teacherId = $candidate->getAttribute('teacher_id');
-        $roomId = $candidate->getAttribute('room_id');
-        if ($teacherId) {
-            $candidateCourse->TeacherID = (int) $teacherId;
-        }
-        if ($roomId) {
-            $candidateCourse->room_id = (int) $roomId;
-        }
-
-        return app(ScheduleGuardService::class)->validateCourseOccurrence(
-            $candidateCourse,
-            (int) $workflow->campus_id,
-            Carbon::parse($candidate->candidate_date)->toDateString(),
-            $this->trimToHM($candidate->start_time),
-            $this->trimToHM($candidate->end_time),
-        ) === [];
-    }
-
-    private function durationHours(string $startTime, string $endTime): float
-    {
-        $start = Carbon::parse($startTime);
-        $end = Carbon::parse($endTime);
-        if (!$end->gt($start)) {
-            return 0.5;
-        }
-
-        return round($start->diffInMinutes($end) / 60, 2);
-    }
-
     private function trimToHM(?string $time): string
     {
         if (!$time) {
@@ -458,14 +337,6 @@ class ExceptionWorkflowController extends Controller
         }
 
         return preg_replace('/^(\d{1,2}:\d{2}).*$/', '$1', $time);
-    }
-
-    private function appendNote(?string $note, string $suffix): string
-    {
-        $current = trim((string) $note);
-        if ($current === '') return $suffix;
-        if (str_contains($current, $suffix)) return $current;
-        return $current . '|' . $suffix;
     }
 
     private function isDateModeCourse($workflow): bool

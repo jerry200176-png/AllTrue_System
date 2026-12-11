@@ -32,6 +32,10 @@ class Kernel extends ConsoleKernel
                 SchedulerEvidence::recordExecutorCompletion('failed');
             });
 
+        // #6224: teacher-stage leave cases that need the director (flag off = no rows to look at).
+        $schedule->command('leave:escalate')->everyFifteenMinutes()->withoutOverlapping(10)
+            ->timezone(SchedulerEvidence::TIMEZONE);
+
         $this->scheduleObservedCommand($schedule, 'teacher-signin-close-orphans');
         // Founder 2026-12-06: monthly 預估 bills whose month has ended become the formal bill (before the 02:00 reconcile reads them).
         $this->scheduleObservedCommand($schedule, 'monthly-estimate-finalize');
