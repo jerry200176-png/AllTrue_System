@@ -23,6 +23,9 @@ node scripts/ci-preflight.mjs >"$log" 2>&1 || bad ci-preflight
 if touched '^(frontend/|scripts/ui-legacy-pages\.json$|scripts/check-ui-ratchet\.mjs$)'; then
   node scripts/check-ui-ratchet.mjs --vs-base "$base" >"$log" 2>&1 || bad ui-ratchet
 fi
+if touched '^(backend/app/|frontend/src/|scripts/(file-size-limits\.json|check-file-size-ratchet\.mjs)$)'; then
+  node scripts/check-file-size-ratchet.mjs --vs-base "$base" >"$log" 2>&1 || bad file-size-ratchet
+fi
 if touched '^(docs/design-style-baseline\.json|scripts/controller-db-baseline\.json)$'; then
   node scripts/check-ratchet-baseline-touch.mjs --base "$base" --branch "$branch" >"$log" 2>&1 || bad ratchet-baselines
 fi

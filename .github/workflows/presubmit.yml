@@ -114,6 +114,14 @@ jobs:
           node --test scripts/check-ui-ratchet.test.mjs
           node scripts/check-ui-ratchet.mjs --vs-base "$(git merge-base origin/main HEAD)"
 
+      # File-size ratchet (#6196): files over 1,500 lines may not grow past their limit; no new file may cross it.
+      - name: "[CHECK 0c3] Big source files do not grow"
+        if: ${{ github.event_name == 'pull_request' }}
+        run: |
+          set -euo pipefail
+          node --test scripts/check-file-size-ratchet.test.mjs
+          node scripts/check-file-size-ratchet.mjs --vs-base "$(git merge-base origin/main HEAD)"
+
       # W4 (#4953): feature PRs must not rewrite ratchet baselines to lock in gains (they conflict across
       # parallel PRs); the weekly baseline PR (chore/ branch) does it. Counts going up is still allowed.
       - name: "[CHECK 0c3] Ratchet baselines are locked in by the weekly PR"
