@@ -122,7 +122,7 @@ class ExamScoreSelfReportTest extends TestCase
             'student_id' => $this->child->id, 'score' => 70, 'is_absent' => false, 'recorded_by_user_id' => $this->mathTeacher]);
         $this->assertSame('teacher', $existing->fresh()->source);
 
-        $this->report(['score' => 72, 'reporter' => 'parent'])->assertOk()->assertJsonPath('status', 'needs_check');
+        $this->report(['score' => 72, 'reporter' => 'parent'])->assertOk()->assertJsonPath('status', 'received'); // parked; same reply before release
         $this->assertSame([70.0, true, 72.0], [(float) $this->row()->score, $this->row()->needs_check, (float) $this->row()->pending_score]);
 
         $raw = bin2hex(random_bytes(16));
@@ -156,7 +156,7 @@ class ExamScoreSelfReportTest extends TestCase
     {
         ExamScore::create(['exam_round_id' => $this->round->id, 'exam_round_subject_id' => $this->math->id,
             'student_id' => $this->child->id, 'score' => 70, 'is_absent' => false]);
-        $this->report(['score' => 72, 'reporter' => 'parent'])->assertOk()->assertJsonPath('status', 'needs_check');
+        $this->report(['score' => 72, 'reporter' => 'parent'])->assertOk()->assertJsonPath('status', 'received');
 
         $this->report(['score' => 75, 'reporter' => 'student'])->assertOk()->assertJsonPath('status', 'received'); // refused, same reply as any try before release
         $this->round->update(['status' => 'closed']);

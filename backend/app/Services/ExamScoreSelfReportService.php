@@ -22,7 +22,7 @@ class ExamScoreSelfReportService
 {
     public const REPORTERS = ['parent', 'student'];
 
-    /** @return list<ExamRound> rounds the child can report into: published or closed, own campus, own grade or already scored */
+    /** @return \Illuminate\Database\Eloquent\Collection<int, ExamRound> rounds the child can report into: published or closed, own campus, own grade or already scored */
     public function reportableRounds(Student $student)
     {
         return ExamRound::query()
