@@ -10,7 +10,7 @@ use Illuminate\Support\Facades\Schema;
  * @property string|null $client_id
  * @property string|null $refresh_hash
  * @property string|null $prev_refresh_hash
- * @property \Illuminate\Support\Carbon|null $refresh_expires_at
+ * @property string|null $refresh_expires_at
  */
 class AuthToken extends Model
 {
