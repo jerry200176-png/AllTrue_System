@@ -635,9 +635,35 @@ def test_prepush() -> bool:
     return ok
 
 
+def test_real_prepush_list_is_verifiable() -> bool:
+    """The guard runs the committed scripts/agent-prepush.sh only after its walker verifies every command; a line
+    it denies blocks every agent `git push`. test_prepush() uses a stub, so walk the real file here (#6184)."""
+    if FALLBACK:
+        return True
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("guard_bash_under_test", GUARD)
+    guard = importlib.util.module_from_spec(spec)
+    sys.path.insert(0, HERE)
+    spec.loader.exec_module(guard)
+    shfmt = guard.find_shfmt()
+    if not shfmt:
+        print("FAIL (real prepush list): shfmt not found; cannot verify scripts/agent-prepush.sh")
+        return False
+    root = os.path.dirname(os.path.dirname(HERE))
+    with open(os.path.join(root, "scripts", "agent-prepush.sh")) as fh:
+        body = fh.read()
+    try:
+        guard.ListWalker(shfmt).run(body, root)
+    except Exception as e:  # Deny blocks the push; Unverifiable silently skips every check
+        print(f"FAIL (real prepush list): the guard cannot run scripts/agent-prepush.sh: {type(e).__name__}: {e}")
+        return False
+    return True
+
+
 def main() -> None:
     results = [
         test_prepush(),
+        test_real_prepush_list_is_verifiable(),
         test_safe_and_dangerous(),
         test_commit_on_branch(),
         test_symlink_credential(),

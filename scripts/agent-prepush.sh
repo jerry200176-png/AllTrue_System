@@ -31,7 +31,10 @@ if touched '^(frontend/src/|frontend/eslint-unused-baseline\.json$|frontend/esli
 fi
 # A PHP file that does not parse only fails in CI minutes later (2026-12-11: a test file missing its class line passed here).
 if touched '\.php$' && command -v php >/dev/null; then
-  git diff --name-only --diff-filter=d "$base"..HEAD -- '*.php' | xargs -r -n1 php -l >/dev/null 2>"$log" || bad php-lint
+  # A read loop, not `| xargs php -l`: the guard refuses php fed from a pipe and would block every push.
+  : >"$log"; lint=0
+  while IFS= read -r f; do php -l "$f" >/dev/null 2>>"$log" || lint=1; done < <(git diff --name-only --diff-filter=d "$base"..HEAD -- '*.php')
+  [ "$lint" = 0 ] || bad php-lint
 fi
 bash scripts/presubmit-local-declaration.sh >"$log" 2>&1 || bad pr-declaration
 # Presubmit CHECK 0d, before the PR exists: changing a line another PR merged in the last 7 days needs
