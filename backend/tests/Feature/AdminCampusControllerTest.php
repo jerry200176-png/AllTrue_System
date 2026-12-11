@@ -52,4 +52,19 @@ class AdminCampusControllerTest extends TestCase
         $this->assertStringNotContainsString('swipe-secret-token', $res->getContent());
         $this->assertStringNotContainsString('telegram-bot-secret', $res->getContent());
     }
+
+    /** #6172: the edit form sends blank optional fields; switching a campus off must save and keep its secrets. */
+    public function test_switching_a_campus_off_saves_and_keeps_secrets_when_optional_fields_are_blank(): void
+    {
+        $campus = Campus::factory()->create(['Token' => 'swipe-secret-token', 'LineNotifyID' => '', 'active' => true]);
+
+        $this->withToken($this->superAdminToken())->putJson("/api/v1/admin/campuses/{$campus->id}", [
+            'name' => $campus->name, 'code' => $campus->code, 'active' => false,
+            'SwipeWindowMinutes' => 30, 'LineNotifyID' => '', 'Token' => '', 'TelegramChatID' => '',
+        ])->assertOk()->assertJsonPath('active', false);
+
+        $campus->refresh();
+        $this->assertFalse((bool) $campus->active);
+        $this->assertSame('swipe-secret-token', $campus->Token);
+    }
 }
