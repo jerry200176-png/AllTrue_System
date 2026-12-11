@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { alarmFindings, decideStale, failStreak, queuedSince, STALE_DAYS, CLOSE_DRAFT_DAYS, EXEMPT_LABELS } from '../../.github/scripts/repo-hygiene.mjs';
+import { alarmFindings, decideStale, failStreak, queuedSince, STALE_DAYS, CLOSE_DRAFT_DAYS, EXEMPT_LABELS, failingWorkflows } from '../../.github/scripts/repo-hygiene.mjs';
 
 const NOW = Date.parse('2026-10-21T00:00:00Z');
 const ago = (d) => new Date(NOW - d * 86400e3).toISOString();
@@ -279,4 +279,21 @@ test('fail closed: failed or malformed activity/labels never close an old draft'
     assert.ok(f.state().calls.length > 0);
     assert.equal(prWrites(f).length, 0, JSON.stringify(overrides));
   }
+});
+
+test('workflow alarm (#6197): a workflow is reported per trigger only when its newest completed runs all failed', () => {
+  const run = (name, event, conclusion, status = 'completed') => ({ name, event, status, conclusion });
+  const runs = [
+    run('Autoland', 'pull_request_target', 'startup_failure'), run('Autoland', 'schedule', 'success'),
+    run('Autoland', 'pull_request_target', 'startup_failure'), run('Add to project', 'issues', 'failure'),
+    run('Autoland', 'pull_request_target', 'startup_failure'), run('Add to project', 'issues', 'failure'),
+    run('CI', 'pull_request', 'failure'), run('CI', 'pull_request', null, 'in_progress'), run('CI', 'pull_request', 'success'),
+    run('Autoland', 'pull_request_target', 'success'),
+  ];
+  assert.deepEqual(failingWorkflows(runs), ['Autoland (pull_request_target): latest 3 completed runs failed (startup_failure)']);
+  assert.deepEqual(failingWorkflows(runs, 2), [
+    'Add to project (issues): latest 2 completed runs failed (failure)',
+    'Autoland (pull_request_target): latest 3 completed runs failed (startup_failure)',
+  ]);
+  assert.throws(() => failingWorkflows([{ name: 'x' }]), /Unknown workflow run metadata/);
 });
