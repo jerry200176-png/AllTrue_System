@@ -4,10 +4,7 @@ use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 
-/**
- * #6223 AI connector (MCP) sign-in. Additive only: two new tables, four nullable columns on auth_tokens.
- * Off by default (config/ai_mcp.php); nothing reads these until the flag is on.
- */
+/** #6223 AI connector (MCP) sign-in. Additive only: two new tables, nullable columns on auth_tokens. Off by default (config/ai_mcp.php). */
 return new class extends Migration
 {
     public function up(): void
@@ -16,7 +13,7 @@ return new class extends Migration
             Schema::create('mcp_oauth_clients', function (Blueprint $table) {
                 $table->string('client_id', 64)->primary();
                 $table->string('name', 120);
-                $table->text('redirect_uris'); // JSON list, exact-match on authorize
+                $table->text('redirect_uris'); // JSON list, exact match on authorize
                 $table->timestamp('created_at')->nullable();
             });
         }
@@ -31,33 +28,30 @@ return new class extends Migration
                 $table->timestamp('used_at')->nullable();
             });
         }
-        if (Schema::hasTable('auth_tokens')) {
-            Schema::table('auth_tokens', function (Blueprint $table) {
-                if (!Schema::hasColumn('auth_tokens', 'scope')) {
-                    $table->string('scope', 16)->nullable();
+        $columns = ['scope' => 16, 'client_id' => 64, 'refresh_hash' => 64, 'prev_refresh_hash' => 64];
+        Schema::table('auth_tokens', function (Blueprint $table) use ($columns) {
+            foreach ($columns as $name => $length) {
+                if (!Schema::hasColumn('auth_tokens', $name)) {
+                    $column = $table->string($name, $length)->nullable();
+                    if (str_ends_with($name, 'refresh_hash')) {
+                        $column->index();
+                    }
                 }
-                if (!Schema::hasColumn('auth_tokens', 'client_id')) {
-                    $table->string('client_id', 64)->nullable();
-                }
-                if (!Schema::hasColumn('auth_tokens', 'refresh_hash')) {
-                    $table->string('refresh_hash', 64)->nullable()->index();
-                }
-                if (!Schema::hasColumn('auth_tokens', 'refresh_expires_at')) {
-                    $table->timestamp('refresh_expires_at')->nullable();
-                }
-            });
-        }
+            }
+            if (!Schema::hasColumn('auth_tokens', 'refresh_expires_at')) {
+                $table->timestamp('refresh_expires_at')->nullable();
+            }
+        });
     }
 
     public function down(): void
     {
         Schema::dropIfExists('mcp_oauth_codes');
         Schema::dropIfExists('mcp_oauth_clients');
-        if (Schema::hasTable('auth_tokens')) {
-            Schema::table('auth_tokens', function (Blueprint $table) {
-                $table->dropIndex(['refresh_hash']);
-                $table->dropColumn(['refresh_hash', 'refresh_expires_at', 'client_id', 'scope']);
-            });
-        }
+        Schema::table('auth_tokens', function (Blueprint $table) {
+            $table->dropIndex(['refresh_hash']);
+            $table->dropIndex(['prev_refresh_hash']);
+            $table->dropColumn(['prev_refresh_hash', 'refresh_hash', 'refresh_expires_at', 'client_id', 'scope']);
+        });
     }
 };

@@ -18,24 +18,15 @@ class McpOAuthController extends Controller
 
     public function protectedResource(): JsonResponse
     {
-        return $this->whenEnabled(fn () => response()->json([
-            'resource' => url('/mcp'), 'authorization_servers' => [url('/')], 'scopes_supported' => ['mcp:use'],
-            'bearer_methods_supported' => ['header'],
-        ]));
+        return $this->whenEnabled(fn () => response()->json(['resource' => url('/mcp'), 'authorization_servers' => [url('/')], 'scopes_supported' => ['mcp:use'], 'bearer_methods_supported' => ['header']]));
     }
 
     public function authorizationServer(): JsonResponse
     {
         return $this->whenEnabled(fn () => response()->json([
-            'issuer' => url('/'),
-            'authorization_endpoint' => url('/oauth/authorize'),
-            'token_endpoint' => url('/oauth/token'),
-            'registration_endpoint' => url('/oauth/register'),
-            'response_types_supported' => ['code'],
-            'grant_types_supported' => ['authorization_code', 'refresh_token'],
-            'code_challenge_methods_supported' => ['S256'],
-            'token_endpoint_auth_methods_supported' => ['none'],
-            'scopes_supported' => ['mcp:use'],
+            'issuer' => url('/'), 'authorization_endpoint' => url('/oauth/authorize'), 'token_endpoint' => url('/oauth/token'),
+            'registration_endpoint' => url('/oauth/register'), 'response_types_supported' => ['code'], 'grant_types_supported' => ['authorization_code', 'refresh_token'],
+            'code_challenge_methods_supported' => ['S256'], 'token_endpoint_auth_methods_supported' => ['none'], 'scopes_supported' => ['mcp:use'],
         ]));
     }
 
@@ -68,16 +59,16 @@ class McpOAuthController extends Controller
         $redirect = (string) $request->input('redirect_uri');
         // An unknown client or a redirect that is not exactly a registered one is never redirected to.
         if ($client === null || !in_array($redirect, $client['redirect_uris'], true)) {
-            return response()->view('ai_mcp_authorize', ['fatal' => '這個連線要求無效，請回到 AI 軟體重新連線。'], 400);
+            return $this->page(['fatal' => '這個連線要求無效，請回到 AI 軟體重新連線。'], 400);
         }
         $challenge = (string) $request->input('code_challenge');
         if ($request->input('response_type') !== 'code' || $request->input('code_challenge_method') !== 'S256'
             || preg_match('/\A[A-Za-z0-9\-_]{43}\z/', $challenge) !== 1) {
-            return $this->back($redirect, ['error' => 'invalid_request'], $request);
+            return $this->page(['fatal' => '這個連線要求不完整，請回到 AI 軟體重新連線。'], 400);
         }
         $params = $request->only(['response_type', 'client_id', 'redirect_uri', 'code_challenge', 'code_challenge_method', 'state', 'scope']);
-        $view = fn (?string $error = null, int $status = 200) => response()->view('ai_mcp_authorize', [
-            'clientName' => $client['name'], 'params' => $params, 'error' => $error,
+        $view = fn (?string $error = null, int $status = 200) => $this->page([
+            'clientName' => $client['name'], 'params' => $params, 'error' => $error, 'host' => parse_url($redirect, PHP_URL_HOST),
         ], $status);
 
         if (!$request->isMethod('POST')) {
@@ -134,6 +125,12 @@ class McpOAuthController extends Controller
 
             return response()->json($ok ? $result : ['error' => $result], $ok ? 200 : 400, ['Cache-Control' => 'no-store', 'Pragma' => 'no-cache']);
         });
+    }
+
+    /** The sign-in page can never be framed (consent phishing). */
+    private function page(array $data, int $status)
+    {
+        return response()->view('ai_mcp_authorize', $data, $status)->withHeaders(['X-Frame-Options' => 'DENY', 'Content-Security-Policy' => "frame-ancestors 'none'"]);
     }
 
     private function whenEnabled(\Closure $answer): JsonResponse

@@ -799,6 +799,17 @@ class AuthController extends Controller
         ]);
     }
 
+    /** DELETE me/security/sessions/{id}: end one of the user's own sessions (including an AI connection). */
+    public function revokeSession(Request $request, int $id)
+    {
+        $user = $request->attributes->get('auth_user');
+        if (!$user) {
+            return response()->json(['message' => 'Unauthorized'], 401);
+        }
+
+        return response()->json(['revoked_count' => AuthToken::query()->where('user_id', (int) $user->id)->where('id', $id)->delete()]);
+    }
+
     private function getOrCreateNotificationPreferences(int $userId): array
     {
         $defaults = [
@@ -869,11 +880,13 @@ class AuthController extends Controller
             $tokens = AuthToken::query()
                 ->where('user_id', $userId)
                 ->where(function ($query) {
-                    $query->whereNull('expires_at')->orWhere('expires_at', '>=', now());
+                    // An AI-connector (#6223) row stays listed while its refresh token is alive, so it can be revoked.
+                    $query->whereNull('expires_at')->orWhere('expires_at', '>=', now())
+                        ->orWhere(fn ($q) => $q->where('scope', 'mcp')->where('refresh_expires_at', '>=', now()));
                 })
                 ->orderByDesc('id')
                 ->limit(10)
-                ->get(['id', 'created_at', 'expires_at']);
+                ->get(['id', 'created_at', 'expires_at', 'scope']);
 
             $activityByToken = collect();
             if (Schema::hasTable('user_login_activities') && $tokens->isNotEmpty()) {
@@ -895,7 +908,7 @@ class AuthController extends Controller
                 }
                 return [
                     'token_id' => (int) $token->id,
-                    'device_label' => $deviceLabel ?: 'Unknown Device',
+                    'device_label' => $token->scope === 'mcp' ? 'AI 連線' : ($deviceLabel ?: 'Unknown Device'),
                     'created_at' => $token->created_at ? Carbon::parse($token->created_at)->toIso8601String() : null,
                     'expires_at' => $token->getAttribute('expires_at') ? Carbon::parse($token->getAttribute('expires_at'))->toIso8601String() : null,
                     'is_current' => $currentTokenId ? ((int) $token->id === (int) $currentTokenId) : false,

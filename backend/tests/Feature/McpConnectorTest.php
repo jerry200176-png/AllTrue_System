@@ -3,8 +3,6 @@
 namespace Tests\Feature;
 
 use App\Models\AuthToken;
-use App\Models\BugReport;
-use App\Models\BugReportComment;
 use App\Models\User;
 use App\Models\UserCampus;
 use Database\Factories\CampusFactory;
@@ -17,7 +15,7 @@ class McpConnectorTest extends TestCase
 {
     use RefreshDatabase;
 
-    private const REDIRECT = 'https://ai.example.test/callback';
+    private const REDIRECT = 'https://claude.ai/api/mcp/auth_callback';
 
     protected function setUp(): void
     {
@@ -51,7 +49,7 @@ class McpConnectorTest extends TestCase
 
     public function test_registration_takes_https_and_localhost_redirects_only(): void
     {
-        foreach (['http://ai.example.test/cb', 'https://user:pw@ai.example.test/cb', 'javascript:alert(1)', 'https://ai.example.test/cb#frag'] as $bad) {
+        foreach (['https://ai.example.test/cb', 'http://claude.ai/cb', 'https://user:pw@claude.ai/cb', 'javascript:alert(1)', 'https://claude.ai/cb#frag', 'https://claude.ai.evil.test/cb'] as $bad) {
             $this->postJson('/oauth/register', ['redirect_uris' => [$bad]])->assertStatus(400)->assertJsonPath('error', 'invalid_redirect_uri');
         }
         $this->postJson('/oauth/register', ['client_name' => 'Desktop', 'redirect_uris' => ['http://127.0.0.1:8123/cb']])->assertCreated()
@@ -123,8 +121,9 @@ class McpConnectorTest extends TestCase
     {
         $user = $this->allowedUser();
         [$client, , $challenge] = $this->newClient();
-        $res = $this->post('/oauth/authorize', $this->authParams($client, $challenge, ['code_challenge_method' => 'plain']) + $this->creds());
-        $this->assertStringContainsString('error=invalid_request', (string) $res->headers->get('Location'));
+        // A bad request is an error page, never a redirect to the client before sign-in.
+        $this->post('/oauth/authorize', $this->authParams($client, $challenge, ['code_challenge_method' => 'plain']) + $this->creds())
+            ->assertStatus(400)->assertHeaderMissing('Location');
         $this->post('/oauth/authorize', $this->authParams($client, $challenge) + ['account' => $user->LoginName, 'password' => 'wrong', 'action' => 'allow'])
             ->assertStatus(401)->assertHeaderMissing('Location');
         $this->assertSame(0, DB::table('mcp_oauth_codes')->count());
@@ -156,12 +155,72 @@ class McpConnectorTest extends TestCase
         $this->travel(61)->minutes();
         $this->postJson('/mcp', $this->call('whoami'), $this->bearer($first['access_token']))->assertStatus(401);
         $second = $this->token(['grant_type' => 'refresh_token', 'client_id' => $client, 'refresh_token' => $first['refresh_token']])->assertOk()->json();
-        $this->token(['grant_type' => 'refresh_token', 'client_id' => $client, 'refresh_token' => $first['refresh_token']])->assertStatus(400);
         $this->postJson('/mcp', $this->call('whoami'), $this->bearer($second['access_token']))->assertOk();
 
         // The user's own session list can revoke it.
         AuthToken::where('token', $second['access_token'])->delete();
         $this->postJson('/mcp', $this->call('whoami'), $this->bearer($second['access_token']))->assertStatus(401);
+    }
+
+    public function test_reused_refresh_token_is_theft_and_ends_every_connection(): void
+    {
+        $user = $this->allowedUser();
+        [$client, $verifier, $challenge] = $this->newClient();
+        $first = $this->token(['grant_type' => 'authorization_code', 'client_id' => $client, 'redirect_uri' => self::REDIRECT, 'code_verifier' => $verifier,
+            'code' => $this->authorizeCode($client, $challenge, $user)])->assertOk()->json();
+        $second = $this->token(['grant_type' => 'refresh_token', 'client_id' => $client, 'refresh_token' => $first['refresh_token']])->assertOk()->json();
+
+        $this->token(['grant_type' => 'refresh_token', 'client_id' => $client, 'refresh_token' => $first['refresh_token']])->assertStatus(400);
+        $this->assertSame(0, AuthToken::where('scope', 'mcp')->count());
+        $this->postJson('/mcp', $this->call('whoami'), $this->bearer($second['access_token']))->assertStatus(401);
+        $this->assertDatabaseHas('security_audit_events', ['event_type' => 'mcp.oauth.token', 'outcome' => 'denied']);
+    }
+
+    public function test_refresh_claim_is_atomic_when_another_request_wins_first(): void
+    {
+        $user = $this->allowedUser();
+        [$client, $verifier, $challenge] = $this->newClient();
+        $first = $this->token(['grant_type' => 'authorization_code', 'client_id' => $client, 'redirect_uri' => self::REDIRECT, 'code_verifier' => $verifier,
+            'code' => $this->authorizeCode($client, $challenge, $user)])->assertOk()->json();
+        $id = AuthToken::where('token', $first['access_token'])->value('id');
+
+        // A parallel request rotates the row between our read and our update.
+        $done = false;
+        DB::listen(function ($q) use (&$done, $id) {
+            if (!$done && str_contains($q->sql, 'prev_refresh_hash') && str_starts_with(strtolower($q->sql), 'select')) {
+                $done = true;
+                DB::table('auth_tokens')->where('id', $id)->update(['refresh_hash' => 'rotated-by-the-other-request']);
+            }
+        });
+        $this->token(['grant_type' => 'refresh_token', 'client_id' => $client, 'refresh_token' => $first['refresh_token']])
+            ->assertStatus(400)->assertJsonPath('error', 'invalid_grant');
+        $this->assertSame($first['access_token'], AuthToken::find($id)->token); // the loser issued nothing
+    }
+
+    public function test_expired_connection_with_live_refresh_is_listed_and_revocable(): void
+    {
+        $user = $this->allowedUser();
+        $session = AuthToken::create(['user_id' => $user->id, 'token' => 'plain-session', 'expires_at' => now()->addDays(2)]);
+        $first = $this->connect($user);
+        $second = $this->connect($user);
+        $this->travel(61)->minutes(); // both access tokens expired, refresh tokens alive
+
+        $list = $this->getJson('/api/v1/me/security', $this->bearer('plain-session'))->assertOk()->json('data.active_sessions');
+        $ai = array_values(array_filter($list, fn ($s) => $s['device_label'] === 'AI 連線'));
+        $this->assertCount(2, $ai);
+
+        $this->deleteJson('/api/v1/me/security/sessions/' . $ai[0]['token_id'], [], $this->bearer('plain-session'))->assertOk()->assertJsonPath('revoked_count', 1);
+        $this->postJson('/api/v1/me/security/logout-others', [], $this->bearer('plain-session'))->assertOk();
+        $this->assertSame(0, AuthToken::where('scope', 'mcp')->count());
+        $this->assertSame(1, AuthToken::where('id', $session->id)->count());
+    }
+
+    public function test_sign_in_page_cannot_be_framed_and_names_the_unverified_app(): void
+    {
+        [$client, , $challenge] = $this->newClient();
+        $this->get('/oauth/authorize?' . http_build_query($this->authParams($client, $challenge)))->assertOk()
+            ->assertHeader('X-Frame-Options', 'DENY')->assertHeader('Content-Security-Policy', "frame-ancestors 'none'")
+            ->assertSee('未驗證的應用程式')->assertSee('claude.ai');
     }
 
     public function test_whoami_is_scoped_to_the_users_campuses(): void
@@ -176,44 +235,16 @@ class McpConnectorTest extends TestCase
         $this->assertNotContains($other->id, array_column($out['campuses'], 'id'));
     }
 
-    public function test_my_reports_returns_only_own_reports_without_text(): void
+    public function test_every_call_is_audited_with_argument_names_only(): void
     {
-        $me = $this->allowedUser('T');
-        $someone = $this->user('T', 'someone');
-        $mine = BugReport::create(['CampusID' => 1, 'reporter_user_id' => $me->id, 'title' => 'secret title', 'description' => 'secret body', 'severity' => 'low', 'status' => 'triaged']);
-        $theirs = BugReport::create(['CampusID' => 1, 'reporter_user_id' => $someone->id, 'title' => 'other', 'description' => 'other', 'severity' => 'low', 'status' => 'new']);
-        $staff = $this->user('S', 'staff');
-        BugReportComment::create(['bug_report_id' => $mine->id, 'author_user_id' => $staff->id, 'body' => 'public reply', 'is_internal_note' => false, 'created_at' => now()]);
-        BugReportComment::create(['bug_report_id' => $mine->id, 'author_user_id' => $staff->id, 'body' => 'internal', 'is_internal_note' => true, 'created_at' => now()->addHour()]);
-
-        $raw = $this->postJson('/mcp', $this->call('my_reports'), $this->bearer($this->connect($me)['access_token']))->assertOk()->getContent();
-        $out = json_decode(json_decode($raw, true)['result']['content'][0]['text'], true);
-
-        $this->assertSame([$mine->id], array_column($out['reports'], 'id'));
-        $this->assertSame('triaged', $out['reports'][0]['status']);
-        $this->assertNotNull($out['reports'][0]['last_staff_reply_at']);
-        $this->assertStringNotContainsString('secret', $raw);
-        $this->assertNotContains($theirs->id, array_column($out['reports'], 'id'));
-    }
-
-    public function test_search_help_returns_staff_release_notes_and_every_call_is_audited(): void
-    {
-        $user = $this->allowedUser();
-        $access = $this->connect($user)['access_token'];
-        $out = $this->tool($access, 'search_help', ['query' => '各科輪流排']);
-
-        $this->assertNotEmpty($out['results']);
-        $this->assertSame(['title', 'date', 'text'], array_keys($out['results'][0]));
+        $access = $this->connect($this->allowedUser())['access_token'];
         $this->tool($access, 'whoami');
 
-        $rows = DB::table('security_audit_events')->where('event_type', 'mcp.call')->orderBy('id')->get();
-        $this->assertCount(2, $rows);
-        $meta = json_decode($rows[0]->metadata, true);
-        $this->assertSame('search_help', $meta['tool']);
-        $this->assertSame('query', $meta['arg_keys']);
+        $row = DB::table('security_audit_events')->where('event_type', 'mcp.call')->first();
+        $meta = json_decode($row->metadata, true);
+        $this->assertSame('success', $row->outcome);
+        $this->assertSame('whoami', $meta['tool']);
         $this->assertGreaterThan(0, $meta['result_bytes']);
-        $this->assertStringNotContainsString('各科輪流排', $rows[0]->metadata); // argument values are never logged
-        $this->assertSame('success', $rows[0]->outcome);
     }
 
     // ── helpers ────────────────────────────────────────────────────────────

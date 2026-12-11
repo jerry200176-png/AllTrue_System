@@ -43,7 +43,7 @@ rotated secrets. The system is **stable and self-auditing**. It is *not yet*
 - LLM-drafted (human-approved) parent replies for in-app bug/feedback (extends GUIDE_SUPPORT_REPLY_MACROS).
 - Natural-language ops queries over the metric surface ("which 大安 students are churn-risk?").
 - Draft-only, never auto-execute writes; every mutation stays behind existing authz + PCR gates.
-- Delivery path (Founder 2026-12-11, epic #6223): one remote MCP server in AllTrue (`/mcp`) that directors connect to from their own AI app, instead of a built-in chat box. v1 (flag `MCP_ENABLED` + `MCP_ALLOWED_USER_IDS`, off by default): thin OAuth 2.1 (PKCE S256) over `auth_tokens` scope `mcp`, read-only tools `whoami`, `search_help`, `my_reports`, one `mcp.call` audit row per call. Later versions and the draft-then-confirm writes are tracked in #6223.
+- Delivery path (Founder 2026-12-11, epic #6223): one remote MCP server in AllTrue (`/mcp`) that directors connect to from their own AI app, instead of a built-in chat box. v1 (flag `MCP_ENABLED` + `MCP_ALLOWED_USER_IDS`, off by default): thin OAuth 2.1 (PKCE S256) over `auth_tokens` scope `mcp`, read-only tools (`whoami` first, then `search_help` and `my_reports`), one `mcp.call` audit row per call. Later versions and the draft-then-confirm writes are tracked in #6223.
 
 ## Phase 5 — Automated engineering maintenance (~ongoing)
 - Extend the reproduction gate into a self-healing loop: when an owner-gated divergence has an

@@ -3,6 +3,7 @@
 namespace App\Services\Mcp;
 
 use App\Models\AuthToken;
+use App\Models\SecurityAuditEvent;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -22,7 +23,7 @@ final class McpOAuth
         return $user !== null && in_array((int) $user->getKey(), (array) config('ai_mcp.allowed_user_ids'), true);
     }
 
-    /** https, or http on the machine itself (desktop clients). No user-info, no fragment. */
+    /** https on an allow-listed host (config ai_mcp.redirect_hosts), or http on the machine itself (desktop clients). No user-info, no fragment. */
     public static function redirectUriOk(string $uri): bool
     {
         $p = parse_url($uri);
@@ -31,7 +32,7 @@ final class McpOAuth
         }
         $scheme = $p['scheme'] ?? '';
 
-        return $scheme === 'https' || ($scheme === 'http' && in_array($p['host'], ['localhost', '127.0.0.1', '[::1]'], true));
+        return ($scheme === 'https' && in_array(strtolower($p['host']), (array) config('ai_mcp.redirect_hosts'), true)) || ($scheme === 'http' && in_array($p['host'], ['localhost', '127.0.0.1', '[::1]'], true));
     }
 
     /** @param list<string> $redirectUris */
@@ -105,36 +106,53 @@ final class McpOAuth
     /** @return array<string, mixed>|string */
     public function refresh(string $refreshToken, string $clientId): array|string
     {
-        $row = AuthToken::query()->where('refresh_hash', hash('sha256', $refreshToken))->where('scope', self::SCOPE)->first();
-        if ($row === null || $row->client_id !== $clientId || $row->refresh_expires_at === null || now()->gt($row->refresh_expires_at)) {
+        $hash = hash('sha256', $refreshToken);
+        $row = AuthToken::query()->where('scope', self::SCOPE)->where(fn ($q) => $q->where('refresh_hash', $hash)->orWhere('prev_refresh_hash', $hash))->first();
+        if ($row === null || $row->client_id !== $clientId) {
+            return 'invalid_grant';
+        }
+        if ($row->refresh_hash !== $hash) {
+            // An already-rotated refresh token came back: treat it as stolen and end every connection of this user and client.
+            AuthToken::query()->where('user_id', $row->user_id)->where('client_id', $clientId)->where('scope', self::SCOPE)->delete();
+            SecurityAuditEvent::append('mcp.oauth.token', 'denied', ['actor_type' => 'user', 'actor_id' => $row->user_id], ['client_id' => $clientId, 'reason_code' => 'refresh_reuse']);
+
             return 'invalid_grant';
         }
         $user = User::find($row->user_id);
-        $row->delete(); // rotation: the old pair never works again
-        if ($user === null || !self::userAllowed($user)) {
+        if ($row->refresh_expires_at === null || now()->gt($row->refresh_expires_at) || !self::userAllowed($user)) {
             return 'invalid_grant';
         }
+        $tokens = $this->newPair();
+        // Atomic claim: only the request that still sees the old refresh hash wins; a parallel one updates 0 rows.
+        $won = AuthToken::query()->where('id', $row->id)->where('refresh_hash', $hash)->update([
+            'token' => $tokens['access_token'], 'expires_at' => now()->addMinutes((int) config('ai_mcp.access_ttl_minutes', 60)),
+            'refresh_hash' => hash('sha256', $tokens['refresh_token']), 'prev_refresh_hash' => $hash,
+            'refresh_expires_at' => now()->addDays((int) config('ai_mcp.refresh_ttl_days', 30)),
+        ]);
 
-        return $this->issueTokens($user, $clientId);
+        return $won === 1 ? $tokens : 'invalid_grant';
+    }
+
+    /** @return array<string, mixed> */
+    private function newPair(): array
+    {
+        $ttl = (int) config('ai_mcp.access_ttl_minutes', 60);
+
+        return ['access_token' => 'mcp_' . Str::random(48), 'token_type' => 'Bearer', 'expires_in' => $ttl * 60,
+            'refresh_token' => 'mcpr_' . Str::random(48), 'scope' => 'mcp:use'];
     }
 
     /** @return array<string, mixed> */
     private function issueTokens(User $user, string $clientId): array
     {
         AuthToken::query()->where('user_id', $user->getKey())->where('client_id', $clientId)->where('scope', self::SCOPE)->delete();
-        $access = 'mcp_' . Str::random(48);
-        $refresh = 'mcpr_' . Str::random(48);
-        $ttl = (int) config('ai_mcp.access_ttl_minutes', 60);
+        $tokens = $this->newPair();
         AuthToken::create([
-            'user_id' => $user->getKey(),
-            'token' => $access,
-            'expires_at' => now()->addMinutes($ttl),
-            'scope' => self::SCOPE,
-            'client_id' => $clientId,
-            'refresh_hash' => hash('sha256', $refresh),
+            'user_id' => $user->getKey(), 'token' => $tokens['access_token'], 'expires_at' => now()->addMinutes((int) config('ai_mcp.access_ttl_minutes', 60)),
+            'scope' => self::SCOPE, 'client_id' => $clientId, 'refresh_hash' => hash('sha256', $tokens['refresh_token']),
             'refresh_expires_at' => now()->addDays((int) config('ai_mcp.refresh_ttl_days', 30)),
         ]);
 
-        return ['access_token' => $access, 'token_type' => 'Bearer', 'expires_in' => $ttl * 60, 'refresh_token' => $refresh, 'scope' => 'mcp:use'];
+        return $tokens;
     }
 }

@@ -12,7 +12,7 @@ class AuthToken extends Model
 
     protected $fillable = ['user_id', 'token', 'expires_at', 'pin_verified_until',
         // #6223 AI connector tokens: scope 'mcp', the OAuth client, hash of the one-time refresh token.
-        'scope', 'client_id', 'refresh_hash', 'refresh_expires_at'];
+        'scope', 'client_id', 'refresh_hash', 'prev_refresh_hash', 'refresh_expires_at'];
 
     protected $casts = [
         'pin_verified_until' => 'datetime',
