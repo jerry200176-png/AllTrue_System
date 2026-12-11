@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Http\Controllers\ExceptionWorkflowController;
 use App\Models\ClassSession;
 use App\Models\ExceptionWorkflow;
 use App\Models\ExceptionWorkflowCandidate;
@@ -22,6 +23,7 @@ class LeaveTeacherStageService
 
     public function __construct(
         private readonly ExceptionWorkflowService $workflows,
+        private readonly ExceptionWorkflowController $booking,
         private readonly NotificationDeliveryService $deliveries,
     ) {
     }
@@ -137,7 +139,7 @@ class LeaveTeacherStageService
             'workflow_id' => $w->id, 'candidate_date' => $date, 'start_time' => $start, 'end_time' => $end,
             'teacher_id' => $w->teacher_user_id ?: null,
         ]);
-        if (!$this->workflows->candidateAvailable($w, $candidate)) {
+        if (!$this->booking->candidateStillHasCapacity($w, $candidate)) {
             throw new LeaveStageException("時段 {$rank} 已經有課或被占用，請換一個", 422, 'slot_unavailable');
         }
 
@@ -207,7 +209,7 @@ class LeaveTeacherStageService
 
             $free = $candidate->status === 'available'
                 && !Carbon::make($candidate->expires_at)?->isPast()
-                && $this->workflows->candidateAvailable($w, $candidate);
+                && $this->booking->candidateStillHasCapacity($w, $candidate);
             if (!$free) {
                 $payload = $w->payload ?? [];
                 if (($payload['failed_pick_key'] ?? null) !== $key) { // a retry of the same pick counts once
@@ -221,7 +223,7 @@ class LeaveTeacherStageService
                 return true;
             }
 
-            $this->workflows->bookCandidate($w, $candidate, ['booked_by' => 'parent', 'parent_pick_key' => $key]);
+            $this->booking->bookCandidate($w, $candidate, $w->studentClass, ['booked_by' => 'parent', 'parent_pick_key' => $key]);
             $booked = $w;
             return false;
         });
