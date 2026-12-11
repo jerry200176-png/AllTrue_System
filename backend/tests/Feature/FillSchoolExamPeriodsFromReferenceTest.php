@@ -115,4 +115,13 @@ class FillSchoolExamPeriodsFromReferenceTest extends TestCase
         $this->artisan('exam-periods:fill-reference')->expectsOutputToContain('filled=0 term=115-2')->assertSuccessful();
         $this->assertSame([], $this->slots($a));
     }
+
+    public function test_a_closed_campus_is_skipped(): void
+    {
+        $closed = (int) CampusFactory::new()->create(['active' => false])->id;
+        $this->student($closed, '甲測試國中');
+
+        $this->artisan('exam-periods:fill-reference')->expectsOutputToContain('filled=0')->assertSuccessful();
+        $this->assertSame([], $this->slots($closed));
+    }
 }
