@@ -18,7 +18,8 @@ class SharedPoolRebalanceTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_rebalance_alternates_subjects_previews_without_writing_and_keeps_fixed_lessons(): void
+    /** Math planned the whole pool (10), English has nothing; Math's first lesson is a contract exception. */
+    private function lopsidedPool(): array
     {
         $user = User::create(['LoginName' => 'dir-rb-' . uniqid() . '@test.com', 'Name' => '主任', 'PSW' => 'x', 'type' => 'A', 'phone' => 900000001]);
         UserCampus::create(['CampusID' => 1, 'UserID' => $user->id, 'Admin' => 1, 'Approved' => 1]);
@@ -55,6 +56,13 @@ class SharedPoolRebalanceTest extends TestCase
         // A lesson that cannot move: a contract exception keeps its place.
         $mathFirst->forceFill(['IsContractException' => 1])->save();
         $this->assertSame([10, 0], [$future($math)->count(), $future($english)->count()]);
+
+        return [$api, $pkgId, $math, $english, $future, $mathFirst, $englishWeekly, $last];
+    }
+
+    public function test_rebalance_alternates_subjects_previews_without_writing_and_keeps_fixed_lessons(): void
+    {
+        [$api, $pkgId, $math, $english, $future, $mathFirst, $englishWeekly, $last] = $this->lopsidedPool();
         $rowsBefore = ClassSession::count();
 
         $preview = $api->postJson("/api/v1/course-packages/{$pkgId}/rebalance", ['dry_run' => true])->assertOk();
@@ -68,6 +76,16 @@ class SharedPoolRebalanceTest extends TestCase
         $this->assertTrue(ClassSession::whereKey($mathFirst->id)->exists(), 'the exception lesson stays');
         $this->assertLessThanOrEqual($last->toDateString(), substr((string) $future($math)->last()->SessionDate, 0, 10), 'Math keeps its earliest dates');
         $this->assertSame($englishWeekly, $future($english)->pluck('SessionDate')->map(fn ($d) => substr((string) $d, 0, 10))->all());
+    }
+
+    public function test_rebalance_never_deletes_lessons_of_a_subject_it_cannot_plan_again(): void
+    {
+        [$api, $pkgId, $math, $english, $future] = $this->lopsidedPool();
+        // A manually booked subject is never refilled by the weekly fill, so its planned lessons must stay.
+        $math->forceFill(['scheduling_policy' => \App\Services\ManualSessionBookingService::POLICY])->save();
+
+        $api->postJson("/api/v1/course-packages/{$pkgId}/rebalance")->assertOk();
+        $this->assertSame([10, 0], [$future($math)->count(), $future($english)->count()]);
     }
 
     public function test_rebalance_is_refused_for_another_campus_director(): void

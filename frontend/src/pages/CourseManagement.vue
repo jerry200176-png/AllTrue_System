@@ -479,11 +479,8 @@
                                 type="button" class="small primary" style="margin-left:6px"
                                 @click.stop="openQuickAddSessionModal(c)"
                               >{{ planningStatusFor(c)?.action === 'arrange_makeup' ? '安排補課' : '補排堂次' }}</button>
-                              <SharedPoolRebalanceButton
-                                v-else-if="planningStatusFor(c)?.code === 'package_overplanned' && c.PackageID"
-                                :package-id="Number(c.PackageID)" @done="reloadCoursesQuietly()"
-                              />
                             </span>
+                            <SharedPoolRebalanceButton v-if="c.PackageID && (c.ScheduleMode || 'count') === 'count'" :package-id="Number(c.PackageID)" @done="reloadCoursesQuietly()" />
                             <span v-if="primarySessionUnits(c).length === 0" class="hint">無法計算（請確認排課設定）</span>
                             <button
                               v-if="cancelledSessionCount(c) > 0"

@@ -816,17 +816,21 @@ class CoursePackageController extends Controller
         DB::beginTransaction();
         try {
             $pkg = CoursePackage::whereKey($pkg->id)->lockForUpdate()->first();
+            // Only lessons fillSharedPool plans again may go: a date-mode, manually booked or slot-less member is never refilled.
+            $refillable = $members->filter(fn (StudentClass $m) => (string) ($m->scheduling_policy ?? '') !== \App\Services\ManualSessionBookingService::POLICY
+                && \App\Services\Scheduling\ContractSessionSchedule::resolveScheduleSlotsForRebuild($m) !== [])->keyBy('ID');
             [$free] = $planning->plannedSlots($pkg, true);
-            $ids = $free->flatten(1)->pluck('id')->all();
+            $ids = $free->filter(fn ($slot) => $slot->every(fn (ClassSession $s) => $refillable->has((int) $s->StudentClassID)))
+                ->flatten(1)->pluck('id')->all();
             ClassSession::query()->whereIn('id', $ids)->get()->each->delete(); // ClassSessionObserver::deleted audits each row
             // fillSharedPool backfills a member with no lessons at all from its start date as already-taught lessons (package
             // creation). A started subject left with no rows here would be debited for lessons that never happened: refuse.
-            $bare = $members->first(fn (StudentClass $m) => substr((string) $m->StartDate, 0, 10) < $today
+            $bare = $members->first(fn (StudentClass $m) => substr((string) $m->StartDate, 0, 10) <= $today
                 && !ClassSession::where('StudentClassID', $m->ID)->exists());
             if ($bare !== null) {
                 DB::rollBack();
 
-                return response()->json(['message' => '有科目的開始日已過但還沒有任何一堂課，請先在該科排好第一堂再平均排課。', 'code' => 'member_without_lessons'], 422);
+                return response()->json(['message' => '有科目已經開始但還沒有任何一堂課，請先在該科排好第一堂再平均排課。', 'code' => 'member_without_lessons'], 422);
             }
             app(\App\Services\Scheduling\ContractSessionSchedule::class)->fillSharedPool($pkg->fresh(), $members->all(), (int) $pkg->total_sessions);
             $after = $planned();
