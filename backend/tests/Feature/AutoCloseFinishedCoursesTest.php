@@ -44,14 +44,17 @@ class AutoCloseFinishedCoursesTest extends TestCase
         $lessonsLeft = $this->course(['RemainingSessions' => 2, 'UsedSessions' => 6], 40);
         $unpaid = $this->course(['Paid' => 0], 40);
         $trial = $this->course(['ClassType' => 'trial'], 40);
+        $tutoring = $this->course(['SessionCount' => 0, 'UsedSessions' => 0], 40);   // counter reads 0, nothing bought
+        $alreadyClosed = $this->course(['closed_reason' => 'usage_settled'], 40);   // legacy Stop=0 with a reason
 
         $this->artisan('courses:auto-close-finished --dry-run')->expectsOutputToContain("closed=1 ")->assertSuccessful();
         $this->assertSame(0, (int) $done->fresh()->Stop, 'dry run writes nothing');
 
         $this->artisan('courses:auto-close-finished')->expectsOutputToContain("ids={$done->ID}")->assertSuccessful();
         $this->assertSame([1, 'completed'], [(int) $done->fresh()->Stop, $done->fresh()->closed_reason]);
-        foreach ([$recent, $lessonsLeft, $unpaid, $trial] as $open) {
+        foreach ([$recent, $lessonsLeft, $unpaid, $trial, $tutoring, $alreadyClosed] as $open) {
             $this->assertSame(0, (int) $open->fresh()->Stop, "course {$open->ID} stays open");
+            $this->assertSame($open->closed_reason, $open->fresh()->closed_reason);
         }
     }
 }
