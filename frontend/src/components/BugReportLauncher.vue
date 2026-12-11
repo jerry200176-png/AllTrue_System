@@ -243,6 +243,13 @@ const feedbackTypeOptions = [
   { value: 'feature', label: '想要新功能', description: '想新增什麼，能幫你完成哪件事' },
 ];
 
+// #6189: an untitled report is named by its type and its first line, not the time it was sent.
+function defaultTitle() {
+  const type = feedbackTypeOptions.find((o) => o.value === feedbackType.value)?.label || '回報';
+  const firstLine = description.value.trim().split(/\r?\n/)[0].slice(0, 40);
+  return `[${type}] ${firstLine}`.slice(0, 200);
+}
+
 const descriptionPlaceholder = computed(() => ({
   bug: '例如：我在「出缺勤」按下儲存後，畫面沒有更新。',
   ux: '例如：我每天要重複找同一位學生，希望能更快找到。',
@@ -643,7 +650,7 @@ async function doSubmit() {
     });
 
     const basePayload = {
-      title: title.value.trim() || `[${props.currentPageKey || '未知頁面'}] ${new Date().toLocaleString('zh-TW')}`,
+      title: title.value.trim() || defaultTitle(),
       description: description.value.trim(),
       severity: severity.value,
       page_key: props.currentPageKey,
