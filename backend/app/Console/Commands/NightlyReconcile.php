@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Models\ClassSession;
 use App\Models\Notification;
 use App\Services\SessionDeductionService;
 use Illuminate\Console\Command;
@@ -89,7 +90,7 @@ class NightlyReconcile extends Command
         // ClassSession has no VoidedAt column; cancellation/voiding is expressed
         // via Status, so the attended/completed/late filter already excludes them.
         $actualCounts = DB::table('ClassSession')
-            ->whereIn('Status', ['attended', 'completed', 'late'])
+            ->whereIn('Status', ClassSession::HELD_STATUSES)
             ->select('StudentClassID', DB::raw('COUNT(*) as actual_count'))
             ->groupBy('StudentClassID')
             ->pluck('actual_count', 'StudentClassID');

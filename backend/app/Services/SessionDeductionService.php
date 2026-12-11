@@ -195,7 +195,7 @@ class SessionDeductionService
 
         $completedSessions = ClassSession::query()
             ->whereIn('StudentClassID', $ids)
-            ->whereIn('Status', ['completed', 'attended', 'late'])
+            ->whereIn('Status', ClassSession::HELD_STATUSES)
             ->whereDate('SessionDate', '<=', $today);
 
         // Orphan LRs (no ClassSessionID): count by date+StartTime to avoid
@@ -270,7 +270,7 @@ class SessionDeductionService
 
         $classSessionUsed = ClassSession::query()
             ->whereIn('StudentClassID', $ids)
-            ->whereIn('Status', ['completed', 'attended', 'late'])
+            ->whereIn('Status', ClassSession::HELD_STATUSES)
             ->groupBy('StudentClassID')
             ->selectRaw('StudentClassID, COUNT(*) as c')
             ->pluck('c', 'StudentClassID');
@@ -540,7 +540,7 @@ class SessionDeductionService
 
             $classSessionUsed = ClassSession::query()
                 ->where('StudentClassID', $studentClassId)
-                ->whereIn('Status', ['completed', 'attended', 'late'])
+                ->whereIn('Status', ClassSession::HELD_STATUSES)
                 ->whereDate('SessionDate', '<=', $today)
                 ->count();
             $classSessionUsed = max(0, (int) $classSessionUsed);

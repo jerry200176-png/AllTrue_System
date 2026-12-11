@@ -14,7 +14,7 @@ use Illuminate\Support\Facades\DB;
 /** Controlled repair for cancelled sessions with materialized evidence. */
 final class SessionContractRecoveryService
 {
-    private const MOVABLE_STATUSES = ['attended', 'completed', 'late'];
+    private const MOVABLE_STATUSES = ClassSession::HELD_STATUSES;
     /** @param array<int, int> $sessionIds */
     public function recoverAndTransfer(
         int $sourceClassId,

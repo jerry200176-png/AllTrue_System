@@ -86,7 +86,7 @@ class SharedPackagePlanningService
         $hasBalance = (int) $now->RemainingMinutes > 0
             && SessionDeductionService::currentUsedMinutes((int) $course->getKey(), intdiv((int) $now->PurchasedMinutes, max(1, (int) $now->SessionCount))) < (int) $now->PurchasedMinutes;
         if ($hasBalance || ($classSessionId && (
-            ClassSession::query()->whereKey($classSessionId)->whereIn('Status', ['attended', 'late', 'completed'])->exists()
+            ClassSession::query()->whereKey($classSessionId)->whereIn('Status', ClassSession::HELD_STATUSES)->exists()
             || DB::table('session_deduction_ledger')->where('student_class_id', $course->getKey())->where('class_session_id', $classSessionId)->exists()
         ))) {
             return null;

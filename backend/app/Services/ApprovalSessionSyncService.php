@@ -170,7 +170,7 @@ class ApprovalSessionSyncService
 
         if (!$otherDeducted) {
             ClassSession::where('id', $classSessionId)
-                ->whereIn('Status', ['attended', 'completed', 'late'])
+                ->whereIn('Status', ClassSession::HELD_STATUSES)
                 ->update(['Status' => 'scheduled']);
         }
 

@@ -18,7 +18,7 @@ use RuntimeException;
  */
 final class SessionEntitlementTransferService
 {
-    private const MOVABLE_STATUSES = ['attended', 'completed', 'late'];
+    private const MOVABLE_STATUSES = ClassSession::HELD_STATUSES;
     private const CAPACITY_STATUSES = ['scheduled', 'attended', 'completed', 'late'];
 
     /** Matches session_entitlement_transfers.reason / decision_reference / *_actor varchar(128). */

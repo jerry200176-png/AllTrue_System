@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\ClassSession;
 use App\Models\Invoice;
 use App\Models\Payment;
 use App\Models\PaymentReport;
@@ -2118,7 +2119,7 @@ class PaymentReportController extends Controller
             $periodEnd = $to?->format('Y/m/d');
 
             $sessionQuery = \App\Models\ClassSession::where('StudentClassID', $sc->ID)
-                ->whereIn('Status', ['attended', 'completed', 'late'])
+                ->whereIn('Status', ClassSession::HELD_STATUSES)
                 ->orderBy('SessionDate');
 
             if ($reportedDate !== null) {

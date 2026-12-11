@@ -68,7 +68,7 @@ final class StudentBillWorkbookData
         $classIds = collect($selected)->flatMap(fn ($members) => $members->pluck('ID'))->unique()->values()->all();
         $now = CarbonImmutable::now('Asia/Taipei');
         $sessions = ClassSession::query()->whereIn('StudentClassID', $classIds)
-            ->whereIn(DB::raw('LOWER(TRIM(Status))'), ['attended', 'completed', 'late'])
+            ->whereIn(DB::raw('LOWER(TRIM(Status))'), ClassSession::HELD_STATUSES)
             ->whereDate('SessionDate', '<=', $now->toDateString())
             ->orderBy('SessionDate')->orderBy('StartTime')->orderBy('id')->get();
         // Normal LR producers leave denormalized StudentID unset; validated contract/session ownership is authoritative.

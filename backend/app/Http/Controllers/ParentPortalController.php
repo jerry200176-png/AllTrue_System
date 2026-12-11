@@ -649,7 +649,7 @@ class ParentPortalController extends Controller
 
             $attendedThisMonth = ClassSession::whereIn('StudentClassID', $monthlyClassIds)
                 ->whereBetween('SessionDate', [$queryStart, $queryEnd])
-                ->whereIn('Status', ['completed', 'attended', 'late'])
+                ->whereIn('Status', ClassSession::HELD_STATUSES)
                 ->get(['StudentClassID', 'SessionDate'])
                 ->filter(function ($session) use ($monthlyBillingPeriods) {
                     $classId = (int) $session->StudentClassID;
@@ -1258,7 +1258,7 @@ class ParentPortalController extends Controller
         $weeklyAttended = ClassSession::query()
             ->whereIn('StudentClassID', $weekClassIds)
             ->whereBetween('SessionDate', [$weekStart->toDateString(), $weekEnd->toDateString()])
-            ->whereIn('Status', ['attended', 'completed', 'late'])
+            ->whereIn('Status', ClassSession::HELD_STATUSES)
             ->count();
 
         $weeklyScheduled = ClassSession::query()

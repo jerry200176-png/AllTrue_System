@@ -22,7 +22,7 @@ final class MonthlyRenewalPeriodService
         $start = $oldEnd ? Carbon::parse($oldEnd)->addDay() : Carbon::today();
         $month = $start->copy()->startOfMonth();
         $day = max(1, min(31, (int) ($course->getAttribute('settlement_day') ?? 15)));
-        $rows = ClassSession::query()->where('StudentClassID', $course->getKey())->whereIn('Status', ['attended', 'completed', 'late'])
+        $rows = ClassSession::query()->where('StudentClassID', $course->getKey())->whereIn('Status', ClassSession::HELD_STATUSES)
             ->where(function ($query) use ($course, $oldEnd) {
                 if ($oldEnd) $query->whereDate('SessionDate', '>', $oldEnd);
                 if ($course->getAttribute('StartDate')) $query->orWhereDate('SessionDate', '<', Carbon::parse($course->getAttribute('StartDate'))->toDateString());
@@ -91,7 +91,7 @@ final class MonthlyRenewalPeriodService
         if ($item->count() !== 1 || $this->adoptionBlocker($source, $rows, Carbon::parse($source->EndDate)->toDateString(), $end) !== null || $oldCharge - $delta <= 0 || (int) $source->SessionCount - $n <= 0
             || (int) $invoice->TotalAmount - $delta <= 0 || (int) $item[0]->Amount - $delta <= 0) abort(409, 'monthly_adopt_state_changed');
         foreach ($ids as $id) {
-            if (ClassSession::where('id', $id)->where('StudentClassID', $source->getKey())->whereIn('Status', ['attended', 'completed', 'late'])->update(['StudentClassID' => $target->getKey()]) !== 1) abort(409, 'monthly_adopt_state_changed');
+            if (ClassSession::where('id', $id)->where('StudentClassID', $source->getKey())->whereIn('Status', ClassSession::HELD_STATUSES)->update(['StudentClassID' => $target->getKey()]) !== 1) abort(409, 'monthly_adopt_state_changed');
             app(SessionContractRecoveryService::class)->moveEvidence($id, (int) $target->getKey(), false);
             DB::table('session_deduction_ledger')->where('class_session_id', $id)->where('student_class_id', $source->getKey())->update(['student_class_id' => $target->getKey()]);
         }

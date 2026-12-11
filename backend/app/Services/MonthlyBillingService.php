@@ -23,7 +23,7 @@ use Illuminate\Support\Facades\DB;
 class MonthlyBillingService
 {
     /** @var list<string> */
-    public const BILLABLE_STATUSES = ['attended', 'completed', 'late'];
+    public const BILLABLE_STATUSES = ClassSession::HELD_STATUSES;
     private const PLANNED_STATUSES = ['scheduled', 'rescheduled'];
 
     public function __construct(private StudentClassPricingService $pricing)
