@@ -118,10 +118,14 @@ class FillSchoolExamPeriodsFromReferenceTest extends TestCase
 
     public function test_a_closed_campus_is_skipped(): void
     {
+        // 校名帶縣市才會被帶入；同一位學生放在啟用的分校當對照，證明這筆資料本來會被帶入。
         $closed = (int) CampusFactory::new()->create(['active' => false])->id;
-        $this->student($closed, '甲測試國中');
+        $open = (int) CampusFactory::new()->create()->id;
+        $this->student($closed, '臺北市乙測試國中');
+        $this->student($open, '臺北市乙測試國中');
 
-        $this->artisan('exam-periods:fill-reference')->expectsOutputToContain('filled=0')->assertSuccessful();
+        $this->artisan('exam-periods:fill-reference')->assertSuccessful();
+        $this->assertNotSame([], $this->slots($open));
         $this->assertSame([], $this->slots($closed));
     }
 }
