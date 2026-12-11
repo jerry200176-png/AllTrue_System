@@ -56,6 +56,8 @@ class SubjectCreditTransferTest extends TestCase
         $new = StudentClass::findOrFail($r->json('transfer.target_course_id'));
         $this->assertSame([3, 3000, 60, 3], [(int) $new->SessionCount, (int) $new->Charge, (int) $new->SessionDuration, (int) $new->RemainingSessions]);
         $this->assertSame(1000.0, (float) $new->Rate);
+        $this->assertStringContainsString('（2 堂）', (string) Payment::where('Method', 'transfer_out')->value('Note'));
+        $this->assertStringContainsString('3 堂', (string) \App\Models\InvoiceItem::where('StudentClassID', $new->ID)->value('Description'));
         $this->assertSame([6, 9000], [(int) $source->fresh()->SessionCount, (int) $source->fresh()->Charge]);
         $this->assertSame(12000, (int) Payment::sum('Amount'));
 

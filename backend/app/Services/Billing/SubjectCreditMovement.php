@@ -65,7 +65,7 @@ final class SubjectCreditMovement
                 'SessionCount' => $targetSessions, 'SessionDuration' => $targetMinutes, 'UsedSessions' => 0, 'RemainingSessions' => $targetSessions,
             ])->refresh();
             $this->assertTargetPersisted($source, $template, $target, $targetSessions, $amount, $targetMinutes);
-            $movement = $this->money->move($invoice, $source, $target, $targetSessions, $amount, $paidAt, '跨科轉用');
+            $movement = $this->money->move($invoice, $source, $target, $targetSessions, $amount, $paidAt, '跨科轉用', null, $n);
             $remainingCount = (int) $source->SessionCount - $n;
             $kept = (int) $plan['source_keeps_amount'];
             if ((int) $source->Pay === (int) $before['invoice']['PaidAmount']) {
