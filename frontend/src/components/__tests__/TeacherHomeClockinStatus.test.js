@@ -204,6 +204,20 @@ describe('teacher phone clock button', () => {
     expect(clockBtn(w).text()).toBe('下班打卡');
   });
 
+  it('shows the server reason on 409 and re-reads the card instead of asking to press again', async () => {
+    today.mockResolvedValueOnce(ok({ status: 'normal', sign_in_dt: '2026-10-27 09:01:00', web_clock_campus_ids: [9] }));
+    today.mockResolvedValueOnce(ok({ status: 'normal', sign_in_dt: '2026-10-27 09:01:00', sign_in_campus_id: 15, web_clock_campus_ids: [9] }));
+    clock.mockResolvedValue({ ok: false, status: 409, json: async () => ({ message: '你在其他分校上班中，請在那邊下班' }) });
+    const w = render();
+    await flushPromises();
+    await clockBtn(w).trigger('click');
+    await flushPromises();
+    expect(w.text()).toContain('你在其他分校上班中');
+    expect(w.text()).not.toContain('請再按一次');
+    expect(today).toHaveBeenCalledTimes(2);
+    expect(clockBtn(w).text()).toBe('上班打卡');
+  });
+
   it('offers 上班 (not 下班) when the open record is at another campus', async () => {
     today.mockResolvedValueOnce(ok({ status: 'normal', sign_in_dt: '2026-10-27 09:01:00', sign_in_campus_id: 15, web_clock_campus_ids: [9] }));
     const w = render();

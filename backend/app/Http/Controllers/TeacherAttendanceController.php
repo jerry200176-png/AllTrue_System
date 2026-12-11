@@ -121,7 +121,8 @@ class TeacherAttendanceController extends Controller
             'sign_out_dt'            => $record?->SignOutDT,
             'status'                 => $record?->Status ?? 'no_record',
             'source'                 => $record?->Source ?? null,
-            'sign_in_campus_id'      => $record?->CampusID,
+            // 只給本人（按鈕要用）；主任看別人時不帶，免得看到非自己管的分校編號。
+            'sign_in_campus_id'      => $ownCampusIds === [] ? null : $record?->CampusID,
             'first_class_start_time' => $firstClass?->start_time ?? null,
             'late_threshold_minutes' => self::LATE_THRESHOLD_MINUTES,
             'web_clock_campus_ids'   => array_values(array_filter(array_map('intval', $ownCampusIds), [TeacherClock::class, 'webCampusAllowed'])),
