@@ -112,6 +112,11 @@ class ParentExamResultController extends Controller
                 isset($data['score']) ? (float) $data['score'] : null, (bool) ($data['is_absent'] ?? false),
                 $data['reporter'], (int) $session->getKey());
         } catch (\DomainException $e) {
+            if ($e->getMessage() === 'pending_check' && $examRound->status !== 'closed') {
+                // Before release a refused try must look like any other try, or values could be probed one by one.
+                return response()->json(['status' => 'received', 'message' => '已送出，老師會核對。']);
+            }
+
             return match ($e->getMessage()) {
                 'score_range' => response()->json(['message' => '分數超出這一科的範圍'], 422),
                 'pending_check' => response()->json(['message' => '這一科有分數正在等老師核對，核對完再修改。'], 409),

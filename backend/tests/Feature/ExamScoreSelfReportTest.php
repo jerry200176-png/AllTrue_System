@@ -173,6 +173,10 @@ class ExamScoreSelfReportTest extends TestCase
         $this->assertNull($math()['score']);
         $this->report(['score' => 70, 'reporter' => 'parent'])->assertOk()->assertJsonPath('status', 'received');
         $this->report(['score' => 71, 'reporter' => 'student'])->assertOk()->assertJsonPath('status', 'received');
+        foreach ([70, 72] as $guess) { // student's 71 is parked now; a parent probing must get the same answer either way
+            $this->report(['score' => $guess, 'reporter' => 'parent'])->assertOk()->assertJsonPath('status', 'received');
+        }
+        $this->assertSame([71.0, 'student'], [(float) $this->row()->pending_score, $this->row()->pending_source]);
         $this->round->update(['status' => 'closed']);
         $this->assertSame(70.0, (float) $math()['score']);
     }
