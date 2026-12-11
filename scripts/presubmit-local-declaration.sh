@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
-# Local pre-push run of scripts/governance/check_pr_declaration.py. Needs the PR body, so it runs only when
-# `gh` finds an open PR for this branch; otherwise it skips (CI still enforces it).
+# Local pre-push run of scripts/governance/check_pr_declaration.py. Body: $1 (agent-prepush passes commit messages
+# plus the open PR's body), else the open PR's body; with neither it skips (CI still enforces it).
 set -euo pipefail
-command -v gh >/dev/null || { echo "skip: gh not installed"; exit 0; }
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
-gh pr view --json body > "$tmp/pr.json" 2>/dev/null || { echo "skip: no open PR for this branch"; exit 0; }
+if [ -n "${1:-}" ]; then
+  python3 -I -c 'import json,sys; print(json.dumps({"body": open(sys.argv[1], encoding="utf-8", errors="replace").read()}))' "$1" > "$tmp/pr.json"
+else
+  command -v gh >/dev/null || { echo "skip: gh not installed"; exit 0; }
+  gh pr view --json body > "$tmp/pr.json" 2>/dev/null || { echo "skip: no open PR for this branch"; exit 0; }
+fi
 base="$(git merge-base origin/main HEAD)"
 python3 -I - "$base" > "$tmp/files.json" <<'PY'
 import json, subprocess, sys
