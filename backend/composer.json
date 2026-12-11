@@ -5,7 +5,7 @@
     "php": "^8.2",
     "brick/math": "0.14.8",
     "guzzlehttp/guzzle": "^7.12.1",
-    "laravel/framework": "^12.74",
+    "laravel/framework": "^12.76",
     "laravel/sanctum": "^4.0",
     "laravel/tinker": "^2.10.1",
     "maatwebsite/excel": "^3.1",
@@ -33,13 +33,6 @@
     }
   },
   "config": {
-    "audit": {
-      "ignore": {
-        "PKSA-b41t-wbzk-9q51": "Packagist feed range lacks the 13.x lower bound, so every 12.x matches. GitHub advisory GHSA-f9x3-7vq9-cph6: 12.x patched in 12.68.0; this project requires >= 12.74. Remove when the feed is corrected (checked 2026-12-10).",
-        "PKSA-7567-ypy7-f3yn": "Packagist feed range lacks the 13.x lower bound, so every 12.x matches. GitHub advisory GHSA-c25c-x5r7-2v5m: 12.x patched in 12.74.0; this project requires >= 12.74. Remove when the feed is corrected (checked 2026-12-10).",
-        "PKSA-273f-gxck-7gpy": "Packagist feed range lacks the 13.x lower bound, so every 12.x matches. GitHub advisory GHSA-8h64-cpq2-9h2g: 12.x patched in 12.74.0; this project requires >= 12.74. Remove when the feed is corrected (checked 2026-12-10)."
-      }
-    },
     "optimize-autoloader": true,
     "preferred-install": "dist",
     "sort-packages": true,
