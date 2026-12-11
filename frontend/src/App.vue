@@ -942,7 +942,7 @@ import { useToast } from './composables/useToast';
 import { fetchChatUnreadCount } from './lib/chatApi';
 import { buildInboxDeepLinkQuery, deepLinkTargetPage, hasInboxDeepLink, inboxScopeKey, mergeInboxCountState, parseInboxCount, parseInboxDeepLinkSearch, resolveAuthorizedBranchId } from './lib/actionInboxContract.js';
 import perfFlags from './lib/perfFlags';
-import { playTeacherUiSfx } from './lib/teacherUiSfx';
+import { installUiSfxClickListener, playUiSfx } from './lib/uiSfx';
 import { recordTeacherVisitToday } from './lib/teacherLoginStreak';
 import { clearAllDraftsByTeacher } from './lib/learningRecordDrafts';
 import { clearUiBreadcrumbs } from './lib/recentApiFailures';
@@ -1463,9 +1463,6 @@ applyTheme(themePreference.value);
 function toggleSidebarCollapsed() {
   sidebarCollapsed.value = !sidebarCollapsed.value;
   localStorage.setItem('sidebar_collapsed', sidebarCollapsed.value);
-  if (isTeacher.value) {
-    playTeacherUiSfx('tap');
-  }
 }
 
 // The bottom nav renders inline icons so its buttons stay usable if a font fails to load.
@@ -1993,7 +1990,7 @@ function clearCourseMgmtNavigationContext() {
   courseMgmtFocusIntent.value = '';
 }
 
-let skipTeacherNavSfxOnce = false;
+let skipNavSfxOnce = false;
 
 function onNavigateLearningFromTeacherHome(payload = {}) {
   const targetBranchId = Number(payload?.branchId || 0);
@@ -2018,12 +2015,11 @@ function onNavigateLearningFromTeacherHome(payload = {}) {
   if (payload?.focus === 'awaiting_reply' || payload?.focus === 'feedback') {
     learningFeedbackFocusToken.value += 1;
   }
-  const isTaskJump = isTeacher.value
-    && !payload?.listOnly
+  const isTaskJump = !payload?.listOnly
     && Boolean(payload?.classSessionId || payload?.recordId);
   if (isTaskJump) {
-    playTeacherUiSfx('action');
-    skipTeacherNavSfxOnce = true;
+    playUiSfx('action');
+    skipNavSfxOnce = true;
   }
   setActivePage('learning');
 }
@@ -2080,11 +2076,11 @@ function setActivePage(page, { history = 'push', preserveInboxContext = false } 
   if (isPasswordChangeLocked.value && page !== 'profile') {
     active.value = 'profile';
     syncAppPageUrl('profile', { mode: 'replace' });
-    if (isTeacher.value && prev !== 'profile') {
-      if (skipTeacherNavSfxOnce) {
-        skipTeacherNavSfxOnce = false;
+    if (prev !== 'profile') {
+      if (skipNavSfxOnce) {
+        skipNavSfxOnce = false;
       } else {
-        playTeacherUiSfx('nav');
+        playUiSfx('nav');
       }
     }
     return;
@@ -2115,14 +2111,14 @@ function setActivePage(page, { history = 'push', preserveInboxContext = false } 
       });
     }
   }
-  if (isTeacher.value && page !== prev) {
-    if (skipTeacherNavSfxOnce) {
-      skipTeacherNavSfxOnce = false;
+  if (page !== prev) {
+    if (skipNavSfxOnce) {
+      skipNavSfxOnce = false;
     } else {
-      playTeacherUiSfx('nav');
+      playUiSfx('nav');
     }
-  } else if (skipTeacherNavSfxOnce && page === prev) {
-    skipTeacherNavSfxOnce = false;
+  } else if (skipNavSfxOnce && page === prev) {
+    skipNavSfxOnce = false;
   }
   if (page === 'release-notes') {
     markReleaseNotesSeen();
@@ -2653,9 +2649,11 @@ async function retryDirectorBranches() {
 }
 
 // Auth Listener
+let removeUiSfxClickListener = () => {};
 onMounted(async () => {
     // 系統主題監聽
     systemThemeMq?.addEventListener('change', onSystemThemeChange);
+    removeUiSfxClickListener = installUiSfxClickListener();
     window.addEventListener('popstate', onPopStateDeepLink);
 
     // Branches and session are independent: start both so a slow public branch
@@ -3016,6 +3014,7 @@ function onRefreshBadgesEvent() {
 
 onBeforeUnmount(() => {
   systemThemeMq?.removeEventListener('change', onSystemThemeChange);
+  removeUiSfxClickListener();
   window.removeEventListener('popstate', onPopStateDeepLink);
   guideTour.closeTour();
   clearOnboardingPrompt();
