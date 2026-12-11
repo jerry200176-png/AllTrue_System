@@ -78,7 +78,7 @@ class ExamScoreSelfReportTest extends TestCase
 
         $this->assertSame([72.0, 'student', false], [(float) $this->row()->score, $this->row()->source, $this->row()->needs_check]);
         $math = collect($this->family()->getJson('/api/v1/parent/exam-reportable')->assertOk()->json('data.0.subjects'))->firstWhere('name', '數學');
-        $this->assertSame([72.0, 'student', false], [$math['score'], $math['source'], $math['needs_check']]);
+        $this->assertSame([72.0, 'student', false], [(float) $math['score'], $math['source'], $math['needs_check']]);
         $this->assertCount(1, $this->notesFor($this->mathTeacher));
         $this->assertCount(0, $this->notesFor($this->otherTeacher));
         $this->assertDatabaseHas('exam_score_audit_logs', ['exam_score_id' => $this->row()->id, 'action' => 'score_self_reported']);
@@ -146,7 +146,7 @@ class ExamScoreSelfReportTest extends TestCase
         $this->report(['score' => 101, 'reporter' => 'parent'])->assertStatus(422);
         $other = Student::create(['name' => '別家', 'CampusID' => (int) CampusFactory::new()->create()->id, 'ClassID' => 8, 'enable' => 1, 'MDT' => now(), 'Notify_Token' => '']);
         $this->report(['score' => 72, 'reporter' => 'parent'], $other)->assertStatus(404);
-        $this->postJson("/api/v1/parent/exam-rounds/{$this->round->id}/self-report", ['exam_round_subject_id' => $this->math->id, 'score' => 72, 'reporter' => 'parent'])
+        $this->flushHeaders()->postJson("/api/v1/parent/exam-rounds/{$this->round->id}/self-report", ['exam_round_subject_id' => $this->math->id, 'score' => 72, 'reporter' => 'parent'])
             ->assertStatus(401);
     }
 

@@ -199,6 +199,7 @@ POST api/v1/parent-feedback/{id}/mark-read
 POST api/v1/parent-feedback/{id}/read
 POST api/v1/parent-feedback/{id}/reply
 POST api/v1/parent/events
+POST api/v1/parent/exam-rounds/{examRound}/self-report => none: another source's value is parked, never overwritten; a teacher save settles it
 POST api/v1/parent/feedback
 POST api/v1/parent/learning-records/{learningRecord}/feedback/reply
 POST api/v1/parent/login
