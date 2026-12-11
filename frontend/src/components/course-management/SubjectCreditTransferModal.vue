@@ -18,7 +18,7 @@
         <p>學生：{{ studentName || '學生資料未完整載入' }}</p>
         <p>已購 {{ quote.plan.purchased_sessions }} 堂，已用 {{ quote.plan.used_sessions }} 堂；保留排課 {{ quote.plan.reserved_sessions }} 堂，可轉 {{ quote.plan.available_sessions }} 堂。</p>
         <p>每堂 {{ quote.plan.lesson_minutes }} 分鐘，原約定單價 {{ quote.plan.unit_price }} 元。</p>
-        <p><strong>這次轉 {{ quote.plan.moved_sessions }} 堂／{{ money(quote.plan.amount) }} 元</strong> → {{ creditCourseLabel(candidates.find(c => Number(c.id ?? c.ID) === Number(form.target))) }} {{ quote.plan.destination_sessions ?? quote.plan.moved_sessions }} 堂<template v-if="quote.plan.destination_unit_price && quote.plan.destination_unit_price !== quote.plan.unit_price">（每堂 {{ quote.plan.destination_lesson_minutes }} 分鐘、{{ quote.plan.destination_unit_price }} 元）</template></p>
+        <p><strong>這次轉 {{ quote.plan.moved_sessions }} 堂／{{ money(quote.plan.amount) }} 元</strong> → {{ creditCourseLabel(candidates.find(c => Number(c.id ?? c.ID) === Number(form.target))) }} {{ quote.plan.destination_sessions ?? quote.plan.moved_sessions }} 堂<template v-if="quote.plan.destination_unit_price && (quote.plan.destination_unit_price !== quote.plan.unit_price || quote.plan.destination_lesson_minutes !== quote.plan.lesson_minutes)">（每堂 {{ quote.plan.destination_lesson_minutes }} 分鐘、{{ quote.plan.destination_unit_price }} 元）</template></p>
         <p>目的科舊欠款：{{ quote.plan.destination_existing_outstanding == null ? '須另行核對，這次不變更' : `${money(quote.plan.destination_existing_outstanding)} 元，這次不變更` }}。新批次需另外排課。</p>
         <p v-if="!quote.execution_available" class="muted">目前只能試算，尚不能執行；請先完成資料結構更新或核對堂數。</p>
       </section>
