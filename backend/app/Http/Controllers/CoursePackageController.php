@@ -841,7 +841,7 @@ class CoursePackageController extends Controller
             throw $e;
         }
         if (!$dryRun) {
-            Log::info('CoursePackage rebalance', ['package_id' => $pkg->id, 'by_user' => $request->attributes->get('auth_user')?->id ?? 0,
+            Log::info('CoursePackage rebalance', ['package_id' => $pkg->id, 'by_user' => $request->attributes->get('auth_user')->id ?? 0,
                 'moved' => count($ids), 'before' => $before, 'after' => $after]);
         }
 
