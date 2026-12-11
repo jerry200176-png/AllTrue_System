@@ -121,6 +121,37 @@ class AdminDuplicateSessionControllerTest extends TestCase
         $this->assertSame('attended', DB::table('ClassSession')->where('id', $prepaidCs)->value('Status'));
     }
 
+    /** #6216 (in-app #668): the counted course starts after the lesson, so it cannot own it; keep the monthly side. */
+    public function test_ghost_pair_whose_counted_course_starts_after_the_lesson_keeps_the_monthly_side(): void
+    {
+        $campus = Campus::factory()->create();
+        $token = $this->directorToken($campus->id);
+        $teacherId = $this->ensureTeacher();
+        $subjectId = $this->ensureSubject();
+        $monthlySc = $this->createCourse(91305, $campus->id, $teacherId, $subjectId, 0);
+        $laterSc = $this->createCourse(91305, $campus->id, $teacherId, $subjectId, 8);
+        DB::table('StudentClass')->where('ID', $monthlySc)->update(['ScheduleMode' => 'date', 'StartDate' => '2026-05-05 00:00:00']);
+        DB::table('StudentClass')->where('ID', $laterSc)->update(['StartDate' => '2026-08-17 00:00:00']);
+        $monthlyCs = $this->createSession($monthlySc, 'attended');
+        $laterCs = $this->createSession($laterSc, 'attended');
+        $groupId = rtrim(strtr(base64_encode('91305:2026-06-10:17:00'), '+/', '-_'), '=');
+
+        $this->assertFalse($this->withToken($token)->getJson('/api/v1/admin/duplicate-sessions/p2-review')
+            ->assertOk()->json('data.groups.0.manual_review'));
+
+        $this->withToken($token)->patchJson("/api/v1/admin/duplicate-sessions/p2-review/{$groupId}", [
+            'keep_student_class_id' => $laterSc,
+        ])->assertStatus(422)->assertJsonPath('message', '這門課的開課日在這堂課之後，請保留另一側');
+        $this->assertSame('attended', DB::table('ClassSession')->where('id', $laterCs)->value('Status'));
+
+        $this->withToken($token)->patchJson("/api/v1/admin/duplicate-sessions/p2-review/{$groupId}", [
+            'keep_student_class_id' => $monthlySc,
+        ])->assertOk();
+        $this->assertSame('cancelled', DB::table('ClassSession')->where('id', $laterCs)->value('Status'));
+        $this->assertSame('attended', DB::table('ClassSession')->where('id', $monthlyCs)->value('Status'));
+        $this->assertSame(0, (int) DB::table('StudentClass')->where('ID', $monthlySc)->value('Stop'));
+    }
+
     /**
      * Independent review @435100d8: two saves read A and B live, one keeps A and the other keeps B.
      * The save that reaches the transaction second re-derives the group under the lock and gets 409;
