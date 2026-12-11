@@ -94,6 +94,8 @@ export function failingWorkflows(runs, streak = 3) {
   const groups = new Map();
   for (const r of runs) {
     if (typeof r?.name !== 'string' || typeof r?.event !== 'string') throw new Error('Unknown workflow run metadata');
+    // Red checks on a PR's own code are normal work, not broken automation; unfinished runs prove nothing.
+    if (r.event === 'pull_request' || r.status !== 'completed' || !r.conclusion) continue;
     const key = `${r.name} (${r.event})`;
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(r);
@@ -101,7 +103,7 @@ export function failingWorkflows(runs, streak = 3) {
   const out = [];
   for (const [key, list] of groups) {
     const n = failStreak(list);
-    if (n >= streak) out.push(`${key}: latest ${n} completed runs failed (${list.find((r) => r.status === 'completed')?.conclusion})`);
+    if (n >= streak) out.push(`${key}: latest ${n} completed runs failed (${list[0].conclusion})`);
   }
   return out.sort();
 }

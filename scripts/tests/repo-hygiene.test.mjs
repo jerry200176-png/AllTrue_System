@@ -287,7 +287,8 @@ test('workflow alarm (#6197): a workflow is reported per trigger only when its n
     run('Autoland', 'pull_request_target', 'startup_failure'), run('Autoland', 'schedule', 'success'),
     run('Autoland', 'pull_request_target', 'startup_failure'), run('Add to project', 'issues', 'failure'),
     run('Autoland', 'pull_request_target', 'startup_failure'), run('Add to project', 'issues', 'failure'),
-    run('CI', 'pull_request', 'failure'), run('CI', 'pull_request', null, 'in_progress'), run('CI', 'pull_request', 'success'),
+    run('CI', 'pull_request', 'failure'), run('CI', 'pull_request', 'failure'), run('CI', 'pull_request', 'failure'),
+    run('Deploy', 'push', null, 'in_progress'), run('Deploy', 'push', 'failure'), run('Deploy', 'push', 'success'),
     run('Autoland', 'pull_request_target', 'success'),
   ];
   assert.deepEqual(failingWorkflows(runs), ['Autoland (pull_request_target): latest 3 completed runs failed (startup_failure)']);
