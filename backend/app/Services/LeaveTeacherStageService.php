@@ -100,7 +100,7 @@ class LeaveTeacherStageService
         }
 
         return DB::transaction(function () use ($workflowId, $role, $userId, $campusIds, $key, $slots) {
-            $w = ExceptionWorkflow::query()->with('studentClass')->whereKey($workflowId)->lockForUpdate()->first();
+            $w = ExceptionWorkflow::lockForBooking($workflowId)?->load('studentClass');
             if (!$w || $w->type !== 'student_leave') {
                 throw new ExceptionWorkflowStageException('找不到這筆請假', 404, 'not_found');
             }
@@ -225,7 +225,7 @@ class LeaveTeacherStageService
 
         $booked = null;
         $conflict = DB::transaction(function () use ($workflowId, $candidateId, $key, &$booked) {
-            $w = ExceptionWorkflow::query()->with('studentClass')->whereKey($workflowId)->lockForUpdate()->first();
+            $w = ExceptionWorkflow::lockForBooking($workflowId)?->load('studentClass');
             $this->assertTeacherStageAllowed($w);
             if (($w->payload['parent_pick_key'] ?? null) === $key && $w->status === 'confirmed') {
                 $booked = $w;

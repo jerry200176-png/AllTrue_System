@@ -133,7 +133,7 @@ class ExceptionWorkflowController extends Controller
 
         // #6224: lock the case so the director and a parent pick can never book two makeups.
         $booked = DB::transaction(function () use ($workflow, $candidate, $course) {
-            $locked = ExceptionWorkflow::query()->whereKey($workflow->id)->lockForUpdate()->first();
+            $locked = ExceptionWorkflow::lockForBooking((int) $workflow->id);
             if (in_array($locked?->status, ['teacher_pending', 'parent_choosing'], true)) {
                 return response()->json(['message' => '老師或家長正在處理這筆請假，請稍後再安排'], 409);
             }
