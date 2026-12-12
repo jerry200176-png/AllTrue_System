@@ -334,6 +334,7 @@ test.describe('production acceptance — tutoring free/non-receivable', () => {
     await type.selectOption('tutoring', { timeout: 10_000 });
     console.log('tutoring acceptance: tutoring selected');
     await scheduler.locator('select:has(option[value="session"])').first().selectOption('session', { timeout: 10_000 });
+    await scheduler.getByTestId('scheduler-more').locator('summary').click({ timeout: 10_000 }); // 排課方式 sits under 更多設定 since #6252
     await scheduler.locator('select:has(option[value="manual_occurrence"])').first().selectOption('manual_occurrence', { timeout: 10_000 });
     await scheduler.locator('.form-group').filter({ hasText: '購買總堂數' }).locator('input[type="number"]').fill('1', { timeout: 10_000 });
     await scheduler.locator('.form-group').filter({ hasText: '開課日 *' }).locator('input[type="date"]').fill(new Date().toISOString().slice(0, 10), { timeout: 10_000 });
