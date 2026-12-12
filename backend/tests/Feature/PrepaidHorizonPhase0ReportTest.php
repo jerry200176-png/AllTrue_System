@@ -15,6 +15,8 @@ class PrepaidHorizonPhase0ReportTest extends TestCase
 {
     use RefreshDatabase;
 
+    private static int $lastStudentId = 97000;
+
     private Carbon $today;
 
     protected function setUp(): void
@@ -91,8 +93,9 @@ class PrepaidHorizonPhase0ReportTest extends TestCase
     /** @param array<string,mixed> $over */
     private function course(array $over): int
     {
-        $studentId = (int) DB::table('Student')->insertGetId([
-            'name' => 'P0 Test', 'CampusID' => 1, 'ClassID' => 1, 'enable' => 1,
+        $studentId = ++self::$lastStudentId; // own range: a student id never equals a course, teacher or campus id
+        DB::table('Student')->insert([
+            'id' => $studentId, 'name' => 'P0 Test', 'CampusID' => 1, 'ClassID' => 1, 'enable' => 1,
         ]);
         $base = [
             'StudentID' => $studentId, 'GradeID' => 1, 'SubjectID' => 1, 'TeacherID' => 1,

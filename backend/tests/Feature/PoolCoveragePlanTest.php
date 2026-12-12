@@ -15,6 +15,8 @@ class PoolCoveragePlanTest extends TestCase
 {
     use RefreshDatabase;
 
+    private static int $lastStudentId = 99600;
+
     private Carbon $today;
 
     protected function setUp(): void
@@ -110,8 +112,9 @@ class PoolCoveragePlanTest extends TestCase
 
     private function member(int $pkgId): int
     {
-        $studentId = (int) DB::table('Student')->insertGetId([
-            'name' => 'P3 member', 'CampusID' => 1, 'ClassID' => 1, 'enable' => 1,
+        $studentId = ++self::$lastStudentId; // own range: a student id never equals a course, teacher or campus id
+        DB::table('Student')->insert([
+            'id' => $studentId, 'name' => 'P3 member', 'CampusID' => 1, 'ClassID' => 1, 'enable' => 1,
         ]);
         $sc = (int) DB::table('StudentClass')->insertGetId([
             'StudentID' => $studentId, 'GradeID' => 1, 'SubjectID' => 1, 'TeacherID' => 1,
