@@ -302,9 +302,9 @@ for (const width of [375, 1280]) for (const [size, theme] of [['standard', 'ligh
         report_id, invoice_id, payment_id, amount, payment_date, payment_method,
         student_class_id: 42, status: 'confirmed', subject: '合成數學',
       }));
-      const invoices = [[501, 2400, 1400], [503, 700, 700]].map(([id, total_amount, applied]) => ({
+      const invoices = [[501, 2400, 1400], [502, 800, 0], [503, 700, 700]].map(([id, total_amount, applied]) => ({
         id, invoice_no: `合成帳單${id}`, subject_name: '合成數學', first_session_date: '2026-11-01', billing_period: '2026-11',
-        student_class_id: 42, status: total_amount === applied ? 'paid' : 'partial', total_amount,
+        student_class_id: 42, status: total_amount === applied ? 'paid' : applied ? 'partial' : 'unpaid', total_amount,
         calculated_applied_amount: applied, outstanding_amount: total_amount - applied,
         payments: receipts.filter(receipt => receipt.invoice_id === id).map(receipt => ({
           id: receipt.payment_id, report_id: receipt.report_id, report_status: 'confirmed', receipt_no: `合成收據${receipt.report_id}`,
@@ -336,6 +336,8 @@ for (const width of [375, 1280]) for (const [size, theme] of [['standard', 'ligh
     const ledger = page.getByRole('dialog', { name: '合成學生的帳務', exact: true });
     const linked = page.getByTestId('ledger-invoice-payments-501');
     await expect(linked.getByRole('button', { name: /查看收據/ })).toHaveCount(2);
+    await expect(ledger.getByTestId('ledger-invoice-toggle-502')).toBeVisible();
+    await expect(ledger.getByTestId('ledger-invoice-payments-502')).toHaveCount(0);
     const repeated = ledger.getByTestId('ledger-receipt-repeated-803');
     const matchingReceiptRow = ledger.getByTestId('ledger-receipt-view-803').locator('..');
     const firstReceiptRow = ledger.getByTestId('ledger-receipt-view-801').locator('..');
@@ -380,6 +382,8 @@ for (const width of [375, 1280]) for (const [size, theme] of [['standard', 'ligh
     await page.getByTestId('bill-find-receipts').click();
     await page.getByTestId('bill-document-student-99').click();
     const historic = page.getByRole('dialog', { name: '合成暫停學生的帳務', exact: true });
+    await expect(historic.getByTestId('ledger-fold-receipts')).toBeFocused();
+    await expect(historic.getByTestId('ledger-fold-invoices')).toHaveCount(0);
     await page.getByTestId('ledger-receipt-view-900').click();
     await expect(receipt).toContainText('合成收據900');
     await receipt.locator('button[title="關閉"]').click();

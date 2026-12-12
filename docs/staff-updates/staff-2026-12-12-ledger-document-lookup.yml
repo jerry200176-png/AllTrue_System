@@ -1,0 +1,14 @@
+updates:
+  - id: staff-2026-12-12-ledger-document-lookup
+    published_at: "2026-12-12"
+    audiences:
+      - director
+      - super_admin
+    importance: digest
+    title: 查帳時直接看有紀錄的項目
+    summary: 只有收款時會直接看到收款紀錄。未收款的帳單先顯示金額，點開仍可查上課日和備註。
+    items:
+      - category: fixed
+        text: 同一個共用方案有其他科目收款時，不會再誤顯示這門課尚無收款。
+    source_refs:
+      - "changelog:2026-12-12:ledger-document-lookup"
