@@ -7,11 +7,13 @@ Inputs: the redacted bug-sla-weekly snapshot (production, IDs only) and
 The repository is public, so only integers and label names ever reach the output.
 
 Usage: inapp-weekly-onepager.py --snapshot S.json --issues I.json --out-dir DIR [--now ISO]
+Nightly: inapp-weekly-onepager.py --snapshot S.json --audit OWNER/REPO (read-only, IDs only).
 Writes DIR/title.txt and DIR/body.md. Exits non-zero on any malformed input (fail closed).
 """
 import argparse
 import importlib.util
 import json
+import subprocess
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -67,11 +69,69 @@ def parse_snapshot(snapshot):
 
 
 def logged_stale(pairs, issues):
-    """Logged reports whose linked issue is no longer open: shipped without telling the reporter, or decided
-    against without saying so. Either way the reporter still reads 已記錄，還沒做 (#6154). The issue number comes
-    from production, so the state lookup needs no author filter."""
-    is_open = {i["number"]: str(i.get("state", "OPEN")).upper() == "OPEN" for i in issues}
-    return [bug for bug, issue in pairs if issue and is_open.get(issue) is False]
+    """Only an explicit CLOSED counts. Missing or malformed states are not decisions."""
+    closed = {i["number"] for i in issues if str(i.get("state")).upper() == "CLOSED"}
+    return [bug for bug, issue in pairs if issue and issue in closed]
+
+
+def audit_pairs(snapshot, now):
+    if (snapshot.get("schema_version") != "bug-sla-weekly-v1" or snapshot.get("read_only") is not True
+            or snapshot.get("pii_redacted") is not True):
+        raise SystemExit("expected a redacted, read-only SLA snapshot")
+    pairs = parse_snapshot(snapshot)["logged_not_done"]
+    if "logged_not_done" not in snapshot["weekly"] or len({b for b, _ in pairs}) != len(pairs):
+        raise SystemExit("missing logged inventory or duplicate report")
+    generated = datetime.fromisoformat(snapshot["generated_at"].replace("Z", "+00:00"))
+    if not timedelta(0) <= now - generated <= timedelta(hours=1):
+        raise SystemExit("expected a fresh snapshot from this run")
+    return pairs
+
+
+def notice_groups(pairs, issues):
+    by_number = {i["number"]: i for i in issues}
+    groups = {"completed": [], "not_planned": [], "unknown": [], "open": []}
+    for bug, number in pairs:
+        issue = by_number.get(number) or {}
+        state, reason = issue.get("state"), issue.get("stateReason")
+        group = "unknown"
+        if state == "CLOSED" and reason in ("COMPLETED", "NOT_PLANNED"):
+            group = reason.lower()
+        elif state == "OPEN":
+            group = "open"
+        groups[group].append(bug)
+    return groups
+
+
+def linked_issues(pairs, repository):
+    """Only query the exact issue numbers supplied by the validated snapshot, never titles or comments."""
+    owner, name = repository.split("/")
+    numbers = sorted({number for _, number in pairs if number})
+    for start in range(0, len(numbers), 50):
+        batch = numbers[start:start + 50]
+        fields = " ".join("i%d:issue(number:%d){number state stateReason}" % (n, n) for n in batch)
+        query = "query($o:String!,$r:String!){repository(owner:$o,name:$r){" + fields + "}}"
+        raw = subprocess.check_output(["gh", "api", "graphql", "-f", "query=" + query,
+                                       "-f", "o=" + owner, "-f", "r=" + name])
+        result = json.loads(raw)
+        if result.get("errors"):
+            raise SystemExit("incomplete GitHub response")
+        rows = result["data"]["repository"]
+        for n in batch:
+            row = rows[f"i{n}"]
+            if row is not None:
+                if row["number"] != n:
+                    raise SystemExit("unexpected issue number")
+                yield row
+
+
+def audit(snapshot, repository):
+    pairs = audit_pairs(snapshot, datetime.now(timezone.utc))
+    groups = notice_groups(pairs, linked_issues(pairs, repository))
+    print("### 已記錄、還沒做（依對應工單核對，編號為回報 ID）")
+    for group, label in [("completed", "工單已完成，待核對上線與通知"), ("not_planned", "工單標為不做，待核對決策"),
+                         ("unknown", "缺連結或結論不明"), ("open", "工單仍開啟")]:
+        ids = groups[group]
+        print(f"- {label}：{len(ids)} 筆（{fmt(ids)}）")
 
 
 def trusted_issues(issues, owner):
@@ -184,14 +244,20 @@ def render(snapshot, issues, now, owner, cap=None):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--snapshot", required=True)
-    ap.add_argument("--issues", required=True)
-    ap.add_argument("--out-dir", required=True)
+    ap.add_argument("--audit", metavar="OWNER/REPO", help="read-only nightly summary for the same-run snapshot")
+    ap.add_argument("--issues")
+    ap.add_argument("--out-dir")
     ap.add_argument("--now", default=None)
-    ap.add_argument("--owner", required=True, help="repository owner login (trusted issue author)")
+    ap.add_argument("--owner", help="repository owner login (trusted issue author)")
     ap.add_argument("--cap", type=int, default=None, help="the --limit the issue list was fetched with; report truncation when reached")
     args = ap.parse_args()
     now = datetime.fromisoformat(args.now) if args.now else datetime.now(timezone.utc)
     snapshot = json.loads(Path(args.snapshot).read_text(encoding="utf-8"))
+    if args.audit:
+        audit(snapshot, args.audit)
+        return
+    if not (args.issues and args.owner and args.out_dir):
+        ap.error("weekly rendering requires --issues, --owner and --out-dir")
     issues = json.loads(Path(args.issues).read_text(encoding="utf-8"))
     title, body = render(snapshot, issues, now, args.owner, args.cap)
     out = Path(args.out_dir)

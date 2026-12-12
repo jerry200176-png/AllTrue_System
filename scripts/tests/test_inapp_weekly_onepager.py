@@ -1,5 +1,7 @@
 import importlib.util
 import unittest
+import json
+from unittest.mock import patch
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -33,6 +35,51 @@ class OnePagerTest(unittest.TestCase):
         for bad in ([[405]], [[0, 7]], [["405", 7]], [[405, -1]], "x"):
             with self.assertRaises(SystemExit):
                 op.render({**SNAP, "weekly": {**WEEKLY, "logged_not_done": bad}}, ISSUES, MONDAY, OWNER)
+
+    def test_audit_counts_only_completed_pending_links_and_clears_after_notice(self):
+        pairs = [[405, 7], [416, 8], [421, 0], [430, 9], [431, 10], [432, 11]]
+        issues = [
+            {"number": 7, "state": "CLOSED", "stateReason": "COMPLETED"},
+            {"number": 8, "state": "CLOSED", "stateReason": "NOT_PLANNED"},
+            {"number": 9, "state": "OPEN", "stateReason": "REOPENED"},
+            {"number": 10, "state": "CLOSED", "stateReason": None},
+        ]
+        self.assertEqual(op.notice_groups(pairs, issues), {
+            "completed": [405], "not_planned": [416], "unknown": [421, 431, 432], "open": [430],
+        })
+        self.assertEqual(op.notice_groups(pairs[1:], issues)["completed"], [])
+        self.assertEqual(op.logged_stale([(405, 7)], [{"number": 7, "state": None}]), [])
+
+    def test_audit_does_not_turn_missing_data_or_duplicate_reports_into_counts(self):
+        safe = {**SNAP, "schema_version": "bug-sla-weekly-v1", "pii_redacted": True, "read_only": True}
+        valid = {**safe, "weekly": {**WEEKLY, "logged_not_done": [[405, 7]]}}
+        self.assertEqual(op.audit_pairs(valid, MONDAY), [(405, 7)])
+        for key in ("schema_version", "pii_redacted", "read_only"):
+            with self.assertRaises(SystemExit):
+                op.audit_pairs({**valid, key: None}, MONDAY)
+        for pairs in (None, [[405, 7], [405, 8]], [[405, 7], [405, 7]]):
+            weekly = WEEKLY if pairs is None else {**WEEKLY, "logged_not_done": pairs}
+            with self.assertRaises(SystemExit):
+                op.audit_pairs({**safe, "weekly": weekly}, MONDAY)
+        for timestamp in ("2026-10-10T01:00:00Z", "2026-10-12T02:00:00Z"):
+            with self.assertRaises(SystemExit):
+                op.audit_pairs({**safe, "weekly": {**WEEKLY, "logged_not_done": []}, "generated_at": timestamp}, MONDAY)
+
+    def test_queries_linked_numbers_once_and_refuses_partial_results(self):
+        pairs = [(n, n) for n in range(1, 52)] + [(52, 1), (53, 0)]
+        responses = [json.dumps({"data": {"repository": {
+            f"i{n}": {"number": n, "state": "OPEN"} for n in batch
+        }}}) for batch in (range(1, 51), [51])]
+        with patch.object(op.subprocess, "check_output", side_effect=responses) as gh:
+            rows = list(op.linked_issues(pairs, "a/b"))
+            self.assertEqual([r["number"] for r in rows], list(range(1, 52)))
+            self.assertEqual(gh.call_count, 2)
+            query = gh.call_args_list[0].args[0][4]
+            self.assertEqual(query.count("issue(number:"), 50)
+            self.assertNotIn("body", query)
+        with patch.object(op.subprocess, "check_output", return_value='{"errors":[{}]}'):
+            with self.assertRaises(SystemExit):
+                list(op.linked_issues([(1, 2)], "a/b"))
 
     def test_title_is_taipei_iso_week(self):
         title, _ = op.render(SNAP, ISSUES, MONDAY, OWNER)

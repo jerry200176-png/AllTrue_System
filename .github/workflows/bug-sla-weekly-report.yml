@@ -4,6 +4,8 @@ on:
   schedule:
     # Monday 09:00 Asia/Taipei; GitHub cron is UTC.
     - cron: "0 1 * * 1"
+    # Nightly 23:15 Taipei. Only the read-only audit consumes this snapshot.
+    - cron: "15 15 * * *"
   workflow_dispatch:
 
 concurrency:
@@ -129,7 +131,7 @@ jobs:
               "reopened" => $logIds(["in_progress", "triaged"], ["resolved", "closed"]),
               "sla_overdue" => $slaOverdue,
               "open_by_age" => $openByAge,
-              "logged_not_done" => array_map(fn ($id) => [(int) $id, (int) (preg_match("~/issues/([0-9]+)~", (string) (\App\Services\BugReportService::loggedCloseDisposition((int) $id)["github_issue_url"] ?? ""), $m) ? $m[1] : 0)], \App\Services\BugReportService::loggedNotDoneIds()),
+              "logged_not_done" => array_map(fn ($id) => [(int) $id, (int) (preg_match("~^https://github[.]com/jerry200176-png/AllTrue_System/issues/([1-9][0-9]*)$~i", (string) (\App\Services\BugReportService::loggedCloseDisposition((int) $id)["github_issue_url"] ?? ""), $m) ? $m[1] : 0)], \App\Services\BugReportService::loggedNotDoneIds()),
           ];
           echo json_encode([
               "schema_version" => "bug-sla-weekly-v1",
@@ -213,7 +215,36 @@ jobs:
           path: out/bug-sla-weekly.json
           retention-days: 90
 
+  notice-audit:
+    name: Check logged reports against linked issues
+    if: github.event.schedule == '15 15 * * *'
+    needs: report
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: read
+    steps:
+      - name: Checkout renderer
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            scripts/inapp-weekly-onepager.py
+            scripts/inapp-issue-reconcile.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Download snapshot
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: bug-sla-weekly
+          path: out
+      - name: Summarize pending notices without sending replies
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/inapp-weekly-onepager.py --snapshot out/bug-sla-weekly.json --audit "$GITHUB_REPOSITORY" >> "$GITHUB_STEP_SUMMARY"
+
   issue:
+    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '0 1 * * 1'
     name: Open or update the weekly one-pager issue
     needs: report
     runs-on: ubuntu-latest
