@@ -1320,7 +1320,7 @@ class BugReportService
     /** Read the ID and disposition from the same row, even if the report is reopened during planning.
      * @return array{id:int, disposition:array<string,mixed>}|null
      */
-    private static function latestLoggedClose(int $bugId): ?array
+    public static function latestLoggedClose(int $bugId): ?array
     {
         $closeLog = BugReportStatusLog::query()
             ->where('bug_report_id', $bugId)

@@ -478,6 +478,11 @@
             <p class="tw:m-0 tw:rounded-md tw:bg-muted tw:p-3 tw:leading-relaxed tw:whitespace-pre-wrap tw:[overflow-wrap:anywhere]">{{ detail.description }}</p>
           </div>
 
+          <BugReportDeclineReview
+            v-if="isSuperAdmin && !isReporter && productLoop?.logged_not_done && !detail.safety_hold"
+            :key="detail.id" :bug-id="detail.id"
+          />
+
           <div v-if="isSuperAdmin && triageContext" class="triage-context-card" :class="reportContext">
             <strong>回報補充（僅處理人員可見）</strong>
             <div v-if="triageContext.feedbackType"><b>回報類型：</b>{{ triageContext.feedbackType }}</div>
@@ -649,6 +654,7 @@ import {
   TabsContent, TabsList, TabsRoot, TabsTrigger,
 } from 'reka-ui';
 import BugReportAttachment from '../components/BugReportAttachment.vue';
+import BugReportDeclineReview from '../components/BugReportDeclineReview.vue';
 import { Alert } from '../components/ui/alert';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';

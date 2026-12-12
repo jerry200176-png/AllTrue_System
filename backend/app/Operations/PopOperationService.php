@@ -2,10 +2,13 @@
 
 namespace App\Operations;
 
+use App\Models\BugReport;
 use App\Models\SecurityAuditEvent;
 use App\Operations\Deployment\DeploymentManifest;
 use App\Operations\Inapp\InappStandingPolicy;
+use App\Operations\Strategies\InappReportDeclineLoggedStrategy;
 use App\Operations\Strategies\InappReportTriageStrategy;
+use App\Services\BugReportService;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -355,6 +358,60 @@ final class PopOperationService
                 'token' => $token,
                 'expires_at' => $expiresAt?->toIso8601String(),
             ];
+        });
+    }
+
+    /** Only the public text of one successful, still-current decline dry-run can be reviewed in the report. */
+    public function pendingDecline(int $bugId, int $actorId, string $role, array $campusIds): ?array
+    {
+        if ($role !== 'super_admin' || $actorId <= 0) throw new RuntimeException('Human reviewer required.');
+        $bug = BugReport::find($bugId);
+        if (!$bug || $bug->status !== 'closed' || (int) $bug->reporter_user_id === $actorId) return null;
+        $closeId = BugReportService::latestLoggedClose($bugId)['id'] ?? null;
+        if (!$closeId) return null;
+        $operation = InappReportDeclineLoggedStrategy::OPERATION;
+        $requests = DB::table('pop_operation_requests')->where('operation_id', $operation)
+            ->where('status', 'awaiting_approval')->where('parameters->bug_id', $bugId)
+            ->whereExists(fn ($q) => $q->selectRaw('1')->from('pop_execution_records')
+                ->whereColumn('operation_id', 'pop_operation_requests.id')->where('phase', 'dry-run')
+                ->where('result', 'succeeded')->where('payload->plan->close_id', (int) $closeId))
+            ->where('catalog_version', $this->catalog->version())->limit(2)->get();
+        if ($requests->isEmpty()) return null;
+        if ($requests->count() !== 1) throw new RuntimeException('Ambiguous decline review.');
+        $request = $requests->first();
+        $entry = $this->catalog->operation($operation);
+        if ($entry['lifecycle'] !== 'active' || $request->actor === 'user:'.$actorId) return null;
+        $parameters = json_decode($request->parameters, true, 512, JSON_THROW_ON_ERROR);
+        $this->assertCampusScope($parameters, $role, $campusIds);
+        $this->assertRequestIntegrity($request, $entry, $parameters, null, false);
+        $receipt = $this->latest($request, 'dry-run');
+        if ($receipt?->result !== 'succeeded') return null;
+        $review = json_decode($receipt->payload, true)['plan'] ?? [];
+        if (!app(InappReportDeclineLoggedStrategy::class)->matchesReview($bug, $parameters, $review)) return null;
+
+        return ['request_id' => $request->id, 'commit_sha' => $this->localDeploymentSha(), 'public_reply' => $parameters['public_reply']];
+    }
+
+    public function approveDecline(int $bugId, array $input, int $actorId, string $role, array $campusIds): array
+    {
+        $preview = $this->pendingDecline($bugId, $actorId, $role, $campusIds);
+        if (!$preview || $preview['request_id'] !== $input['request_id'] || $preview['commit_sha'] !== $input['commit_sha']) {
+            throw new RuntimeException('Decline review changed.');
+        }
+        // Recheck the issue remotely before taking either database lock.
+        $request = $this->request($preview['request_id']);
+        $entry = $this->catalog->operation(InappReportDeclineLoggedStrategy::OPERATION);
+        $parameters = json_decode($request->parameters, true, 512, JSON_THROW_ON_ERROR);
+        if (!($this->safePlan($entry, $parameters, $request->id)['ok'] ?? false)) throw new RuntimeException('Decline no longer eligible.');
+
+        return DB::transaction(function () use ($request, $bugId, $input, $preview, $actorId, $role, $campusIds) {
+            DB::table('pop_operation_requests')->where('id', $request->id)->lockForUpdate()->first();
+            BugReport::whereKey($bugId)->lockForUpdate()->first();
+            if ($preview !== $this->pendingDecline($bugId, $actorId, $role, $campusIds)) throw new RuntimeException('Decline review changed.');
+            $approval = $this->approve($request->id, $input['approval_reference'], 'user:'.$actorId, $role, $preview['commit_sha'], $actorId, $campusIds);
+            if (!$approval['ready']) throw new RuntimeException('Decline approval incomplete.');
+
+            return ['request_id' => $request->id, 'status' => $approval['status']];
         });
     }
 

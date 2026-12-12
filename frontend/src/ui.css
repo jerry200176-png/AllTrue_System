@@ -20,6 +20,7 @@
 @source "./components/defineAsyncPage.js";
 @source "./components/ui";
 @source "./components/BugReportAttachment.vue";
+@source "./components/BugReportDeclineReview.vue";
 @source "./components/BugReportLauncher.vue";
 @source "./components/AmbientMusicPlayer.vue";
 @source "./components/HubTabBar.vue";
