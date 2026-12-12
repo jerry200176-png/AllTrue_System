@@ -12,6 +12,7 @@ import StudentLearningPlanGantt from './StudentLearningPlanGantt.vue';
 import StudentStudyWeek from './StudentStudyWeek.vue';
 import ScoreTrendChart from './ScoreTrendChart.vue';
 import ExamTranscript from '../exams/ExamTranscript.vue';
+import StudentDiagnosisReport from './StudentDiagnosisReport.vue';
 import { examKind } from '../../lib/examTranscript';
 const props = defineProps({ show: Boolean, studentId: { type: [Number, String], default: null }, studentName: { type: String, default: '' }, branchId: { type: [Number, String], default: null }, studentGrade: { type: String, default: '' }, userRole: { type: String, default: '' } });
 const emit = defineEmits(['close']);
@@ -64,6 +65,17 @@ const beforeExam = computed(() => {
   }).filter(p => p.units.length);
 });
 const daysToExam = computed(() => (nextExam.value ? Math.round((Date.parse(nextExam.value.start_date) - Date.parse(ymdInTaipei(new Date()))) / 86400000) : null));
+// #6225 v3: the report reads the same lists as the tabs, for one subject. A plan belongs to a subject through its course.
+const reportDrafts = ref({});
+const reportSource = computed(() => {
+  const courses = new Set(visible.value.filter(i => i.course_id).map(i => Number(i.course_id)));
+  return {
+    studentName: props.studentName, subject: subject.value, today: ymdInTaipei(new Date()), exams: schoolExams.value, lessons: visible.value,
+    mastered: mastered.value, notYet: notYet.value, nextExam: nextExam.value,
+    nextUnits: plans.value.filter(p => p.status !== 'archived' && courses.has(Number(p.student_class_id)))
+      .flatMap(p => [...(p.units || [])].sort((x, y) => x.sort_order - y.sort_order).filter(u => !u.completed_at).map(u => u.title)),
+  };
+});
 const md = ymd => String(ymd || '').slice(5, 10).replace('-', '/');
 let seq = 0;
 let opener;
@@ -85,7 +97,7 @@ function restoreFocus(event) { event.preventDefault(); if (opener?.isConnected) 
 async function load() {
   const mine = ++seq, id = props.studentId;
   loading.value = true; error.value = ''; schoolError.value = false; schoolLoading.value = false;
-  items.value = []; plans.value = []; plansState.value = 'loading'; plansSeq += 1; nextExam.value = null; subject.value = ''; from.value = ''; until.value = ''; tab.value = 'overview';
+  items.value = []; plans.value = []; plansState.value = 'loading'; plansSeq += 1; nextExam.value = null; subject.value = ''; reportDrafts.value = {}; from.value = ''; until.value = ''; tab.value = 'overview';
   try {
     const res = await authedFetch(`/api/v1/students/${id}/learning-timeline`, { headers: { Accept: 'application/json' } });
     if (!res.ok) throw new Error('refused');
@@ -131,7 +143,7 @@ watch(() => [props.show, props.studentId], () => { if (props.show && props.stude
         </div>
         <p v-if="coverage.capped_sources?.length" role="status" class="tw:text-muted-foreground">各來源最多顯示最近 {{ coverage.limit_per_source }} 筆，較早紀錄未包含在本頁。</p>
         <Tabs v-model="tab" activation-mode="manual" class="tw:min-w-0">
-          <TabsList class="tw:h-auto tw:min-h-12 tw:w-full tw:min-w-0 tw:max-w-full tw:justify-start tw:overflow-x-auto" data-testid="profile-tabs"><TabsTrigger value="overview" class="tw:text-tpl-body tw:min-h-11">總覽</TabsTrigger><TabsTrigger value="plan" class="tw:text-tpl-body tw:min-h-11">學習計畫</TabsTrigger><TabsTrigger value="study" class="tw:text-tpl-body tw:min-h-11">讀書計畫</TabsTrigger><TabsTrigger value="history" class="tw:text-tpl-body tw:min-h-11">上課紀錄</TabsTrigger><TabsTrigger value="scores" class="tw:text-tpl-body tw:min-h-11">成績</TabsTrigger></TabsList>
+          <TabsList class="tw:h-auto tw:min-h-12 tw:w-full tw:min-w-0 tw:max-w-full tw:justify-start tw:overflow-x-auto" data-testid="profile-tabs"><TabsTrigger value="overview" class="tw:text-tpl-body tw:min-h-11">總覽</TabsTrigger><TabsTrigger value="plan" class="tw:text-tpl-body tw:min-h-11">學習計畫</TabsTrigger><TabsTrigger value="study" class="tw:text-tpl-body tw:min-h-11">讀書計畫</TabsTrigger><TabsTrigger value="history" class="tw:text-tpl-body tw:min-h-11">上課紀錄</TabsTrigger><TabsTrigger value="scores" class="tw:text-tpl-body tw:min-h-11">成績</TabsTrigger><TabsTrigger value="report" class="tw:text-tpl-body tw:min-h-11">報告</TabsTrigger></TabsList>
           <TabsContent value="overview" class="tw:space-y-3">
             <Card><CardHeader><CardTitle class="tw:text-tpl-list">最近上課進度</CardTitle></CardHeader><CardContent class="tw:space-y-2 tw:break-words">
               <template v-if="latest"><p>{{ latest.date }} · {{ latest.subject }}</p><p v-if="latest.progress" class="tw:whitespace-pre-wrap">{{ latest.progress }}</p><p v-if="latest.content" class="tw:whitespace-pre-wrap">{{ latest.content }}</p></template>
@@ -173,6 +185,7 @@ watch(() => [props.show, props.studentId], () => { if (props.show && props.stude
               </li>
             </ul>
           </TabsContent>
+          <TabsContent value="report"><StudentDiagnosisReport v-model:drafts="reportDrafts" :subject="subject" :subjects="subjects" :source="reportSource" :ready="plansState !== 'loading'" @pick="s => { subject = s; }" /></TabsContent>
           <TabsContent value="scores">
             <p v-if="!exams.length && !assessments.length">尚無符合篩選的可見成績。</p>
             <ExamTranscript :items="exams" class="tw:mb-3" />

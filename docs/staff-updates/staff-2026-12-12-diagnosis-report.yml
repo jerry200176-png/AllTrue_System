@@ -1,0 +1,16 @@
+updates:
+  - id: staff-2026-12-12-diagnosis-report
+    published_at: "2026-12-12"
+    audiences:
+      - director
+      - teacher
+    importance: digest
+    title: 一鍵寫好學習診斷報告
+    summary: 學生的「學習檔案 → 報告」，選科目再按「產生報告」。
+    items:
+      - category: added
+        text: 用已經填過的段考和評量寫成三段，不用再填一張表。
+      - category: added
+        text: 可以修改再複製給家長，系統不會自動傳出去。
+    source_refs:
+      - "changelog:2026-12-12:diagnosis-report"

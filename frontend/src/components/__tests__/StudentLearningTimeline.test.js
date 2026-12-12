@@ -61,6 +61,22 @@ describe('student learning profile (#4970 step3a)', () => {
     expect(w.get('[data-testid="score-trend"] svg').attributes('aria-label')).toContain('數學 最近 90 分');
     expect(w.get('[data-testid="score-trend"]').text()).toContain('↑30');
   });
+  it('writes a report for one subject: one skippable question when nothing says how the child works, text kept across tabs', async () => {
+    const writeText = vi.fn(async () => {}); vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    const w = profile(); await flushPromises(); await activate(w, '報告');
+    const button = (text) => w.get('[data-testid="diagnosis-report"]').findAll('button').find(b => b.text() === text);
+    await button('數學').trigger('click'); await button('產生報告').trigger('click');
+    expect(w.get('[data-testid="report-question"]').findAll('button')).toHaveLength(3);
+    await button('略過').trigger('click'); await flushPromises();
+    const box = () => w.get('[data-testid="diagnosis-report"] textarea');
+    expect(box().element.value).toContain('合成學生｜數學 學習診斷（2026-11-10）'); expect(box().element.value).toContain('能不能自己起手：下次課確認。');
+    await box().setValue('老師改過的內容'); await activate(w, '成績'); await activate(w, '報告');
+    expect(box().element.value).toBe('老師改過的內容');
+    await button('複製').trigger('click'); await flushPromises();
+    expect(writeText).toHaveBeenCalledWith('老師改過的內容'); expect(w.text()).toContain('已複製');
+    expect(authedFetch.mock.calls.every(([, o]) => !o?.method || o.method === 'GET')).toBe(true); // nothing is saved or sent
+    vi.unstubAllGlobals();
+  });
   it('keeps the latest system placeholder in history without replacing older real progress', async () => {
     authedFetch.mockImplementation(async url => response(url.endsWith('/exam-periods') ? { data: [] } : { items: [
       { type: 'evaluation', id: 20, date: '2026-10-20', content: '（系統自動核准）', approval_status: 'approved', has_substantive_progress: false }, ...ITEMS,
