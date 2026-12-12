@@ -3487,13 +3487,11 @@ function formatBuildTime(rawIso) {
   background:
     radial-gradient(circle at 50% 42%, rgba(255, 179, 0, 0.3), transparent 38%),
     rgba(15, 23, 42, 0.28);
-  animation: brandIntroBackdropFlash 2.4s ease-out both;
 }
 
 .brand-idle-layer--intro .brand-idle-logo-wrap {
   width: 196px;
   height: 196px;
-  animation: brandIntroOrbPulse 2.4s cubic-bezier(0.18, 1, 0.32, 1) both;
 }
 
 .brand-idle-layer--intro .brand-idle-logo {
@@ -3504,10 +3502,6 @@ function formatBuildTime(rawIso) {
 
 .brand-idle-layer--intro .brand-idle-copy strong {
   font-size: 26px;
-}
-
-.brand-idle-layer--intro .brand-idle-copy {
-  animation: brandIntroTextRise 2.4s cubic-bezier(0.2, 1, 0.3, 1) both;
 }
 
 .brand-idle-card {
@@ -3526,7 +3520,6 @@ function formatBuildTime(rawIso) {
   display: grid;
   place-items: center;
   isolation: isolate;
-  animation: brandFloat 5.5s ease-in-out infinite;
 }
 
 .brand-idle-ring {
@@ -3537,16 +3530,12 @@ function formatBuildTime(rawIso) {
   box-shadow: 0 0 30px rgba(255, 179, 0, 0.18);
 }
 
-.brand-idle-ring--outer {
-  animation: brandRingPulse 3.8s ease-in-out infinite;
-}
-
 .brand-idle-ring--inner {
   inset: 16px;
   border-color: rgba(255, 179, 0, 0.42);
-  animation: brandRingPulse 3.8s ease-in-out infinite reverse;
 }
 
+/* One moving thing at a time (in-app 670): only the logo moves here. */
 .brand-idle-logo {
   position: relative;
   z-index: 1;
@@ -3557,39 +3546,6 @@ function formatBuildTime(rawIso) {
   transform: scale(1.08);
   box-shadow: 0 18px 52px rgba(0, 0, 0, 0.24), 0 0 0 8px rgba(255, 255, 255, 0.88);
   animation: brandLogoBreathe 3.4s ease-in-out infinite;
-}
-
-.brand-idle-logo-wrap::after {
-  content: '';
-  position: absolute;
-  inset: 18px;
-  border-radius: 50%;
-  background: linear-gradient(110deg, transparent 22%, rgba(255,255,255,0.42) 48%, transparent 72%);
-  transform: translateX(-72%) rotate(12deg);
-  animation: brandLogoShine 4.8s ease-in-out infinite;
-  z-index: 2;
-  pointer-events: none;
-  mix-blend-mode: screen;
-}
-
-.brand-idle-logo-wrap::before {
-  content: '';
-  position: absolute;
-  inset: -12px;
-  border-radius: 50%;
-  border: 2px solid rgba(255, 255, 255, 0.55);
-  opacity: 0;
-  transform: scale(0.65);
-  z-index: 0;
-  pointer-events: none;
-}
-
-.brand-idle-layer--intro .brand-idle-logo-wrap::before {
-  animation: brandIntroShockwave 1.1s cubic-bezier(0.22, 1, 0.36, 1) 0.12s both;
-}
-
-.brand-idle-layer--intro .brand-idle-logo-wrap::after {
-  animation: brandIntroShineBurst 2.4s ease-out both;
 }
 
 .brand-idle-copy {
@@ -3629,55 +3585,9 @@ function formatBuildTime(rawIso) {
   transform: translateY(10px) scale(0.96);
 }
 
-@keyframes brandFloat {
-  0%, 100% { transform: translateY(0); }
-  50% { transform: translateY(-8px); }
-}
-
-@keyframes brandRingPulse {
-  0%, 100% { transform: scale(0.94); opacity: 0.5; }
-  50% { transform: scale(1.04); opacity: 0.92; }
-}
-
 @keyframes brandLogoBreathe {
   0%, 100% { transform: scale(1.06); }
   50% { transform: scale(1.12); }
-}
-
-@keyframes brandLogoShine {
-  0%, 42% { transform: translateX(-78%) rotate(12deg); opacity: 0; }
-  54% { opacity: 0.85; }
-  70%, 100% { transform: translateX(78%) rotate(12deg); opacity: 0; }
-}
-
-@keyframes brandIntroBackdropFlash {
-  0% {
-    background:
-      radial-gradient(circle at 50% 40%, rgba(255, 232, 187, 0.8), transparent 22%),
-      rgba(10, 14, 25, 0.06);
-    backdrop-filter: blur(2px);
-    -webkit-backdrop-filter: blur(2px);
-  }
-  18% {
-    background:
-      radial-gradient(circle at 50% 42%, rgba(255, 194, 84, 0.52), transparent 35%),
-      rgba(11, 18, 32, 0.2);
-  }
-  100% {
-    background:
-      radial-gradient(circle at 50% 42%, rgba(255, 179, 0, 0.3), transparent 38%),
-      rgba(15, 23, 42, 0.28);
-    backdrop-filter: blur(8px);
-    -webkit-backdrop-filter: blur(8px);
-  }
-}
-
-@keyframes brandIntroOrbPulse {
-  0% { transform: scale(0.52); filter: brightness(1.2) saturate(1.1); }
-  16% { transform: scale(1.32); filter: brightness(1.4) saturate(1.2); }
-  36% { transform: scale(0.86); filter: brightness(1.1) saturate(1.05); }
-  56% { transform: scale(1.08); }
-  100% { transform: scale(1); filter: brightness(1) saturate(1); }
 }
 
 @keyframes brandIntroLogoPunch {
@@ -3689,31 +3599,8 @@ function formatBuildTime(rawIso) {
   100% { transform: scale(1.08); opacity: 1; }
 }
 
-@keyframes brandIntroShockwave {
-  0% { transform: scale(0.62); opacity: 0.95; }
-  100% { transform: scale(1.56); opacity: 0; }
-}
-
-@keyframes brandIntroShineBurst {
-  0% { transform: translateX(-115%) rotate(12deg); opacity: 0; }
-  10% { opacity: 1; }
-  34% { transform: translateX(108%) rotate(12deg); opacity: 0.95; }
-  52% { opacity: 0; }
-  100% { transform: translateX(118%) rotate(12deg); opacity: 0; }
-}
-
-@keyframes brandIntroTextRise {
-  0% { opacity: 0; transform: translateY(12px) scale(0.96); }
-  28% { opacity: 1; transform: translateY(0) scale(1.02); }
-  100% { opacity: 1; transform: translateY(0) scale(1); }
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .brand-idle-logo-wrap,
-  .brand-idle-ring,
-  .brand-idle-logo,
-  .brand-idle-logo-wrap::before,
-  .brand-idle-logo-wrap::after {
+  .brand-idle-logo {
     animation: none;
   }
 }
@@ -4452,7 +4339,6 @@ function formatBuildTime(rawIso) {
   height: 190px;
   border-radius: 50%;
   background: color-mix(in srgb, var(--ds-primary) 16%, transparent);
-  animation: onboarding-orb-pulse 3s ease-in-out infinite;
 }
 
 .onboarding-launch-art img {
@@ -4462,7 +4348,6 @@ function formatBuildTime(rawIso) {
   max-height: 270px;
   object-fit: contain;
   filter: drop-shadow(0 14px 16px color-mix(in srgb, var(--ds-ink) 20%, transparent));
-  animation: onboarding-companion-float 3.6s ease-in-out infinite;
 }
 
 .onboarding-launch-art img.onboarding-launch-scene {
@@ -4480,11 +4365,10 @@ function formatBuildTime(rawIso) {
   z-index: 2;
   color: var(--ds-accent, var(--ds-primary));
   font-size: 24px;
-  animation: onboarding-sparkle 2.2s ease-in-out infinite;
 }
 
 .onboarding-launch-spark--one { top: 22%; left: 17%; }
-.onboarding-launch-spark--two { right: 15%; bottom: 25%; animation-delay: 0.7s; }
+.onboarding-launch-spark--two { right: 15%; bottom: 25%; }
 
 .onboarding-launch-content {
   padding: 32px 34px 28px;
@@ -4680,21 +4564,6 @@ function formatBuildTime(rawIso) {
 .onboarding-complete-enter-from .onboarding-complete-card,
 .onboarding-complete-leave-to .onboarding-complete-card { transform: translateY(14px) scale(0.98); opacity: 0; }
 
-@keyframes onboarding-companion-float {
-  0%, 100% { transform: translateY(2px) rotate(-1deg); }
-  50% { transform: translateY(-8px) rotate(1deg); }
-}
-
-@keyframes onboarding-orb-pulse {
-  0%, 100% { transform: scale(0.92); opacity: 0.7; }
-  50% { transform: scale(1.08); opacity: 1; }
-}
-
-@keyframes onboarding-sparkle {
-  0%, 100% { transform: scale(0.75) rotate(0deg); opacity: 0.45; }
-  50% { transform: scale(1.15) rotate(18deg); opacity: 1; }
-}
-
 @keyframes onboarding-complete-pop {
   from { transform: scale(0.55) rotate(-8deg); opacity: 0; }
   to { transform: scale(1) rotate(0); opacity: 1; }
@@ -4728,9 +4597,6 @@ function formatBuildTime(rawIso) {
   .onboarding-complete-enter-active .onboarding-complete-card,
   .onboarding-complete-leave-active .onboarding-complete-card,
   .guide-tour-trail span { transition: none; }
-  .onboarding-launch-art::before,
-  .onboarding-launch-art img,
-  .onboarding-launch-spark,
   .onboarding-complete-art,
   .onboarding-complete-burst { animation: none; }
 }
