@@ -2813,6 +2813,13 @@ class StudentClassController extends Controller
             return $marked;
         }
         if ((string) ($studentClass->ScheduleMode ?? 'count') === 'date') {
+            // A count-mode preview or confirmation must never fall through to the one-step date writer.
+            if (!empty($payload['preview']) || !empty($payload['with_schedule']) || isset($payload['confirmation_token'])) {
+                return response()->json([
+                    'message' => '課程計費方式已變更，請重新整理後再操作。',
+                    'code' => 'billing_correction_confirmation_stale',
+                ], 409);
+            }
             return $this->correctUnpaidDateModeContract($studentClass, $payload);
         }
 
@@ -2980,6 +2987,12 @@ class StudentClassController extends Controller
             $locked = StudentClass::query()->where('ID', $classId)->lockForUpdate()->first();
             if (!$locked) {
                 abort(404);
+            }
+            if ($locked->ScheduleMode !== 'date') {
+                abort(response()->json([
+                    'message' => '課程計費方式已變更，請重新整理後再操作。',
+                    'code' => 'billing_correction_confirmation_stale',
+                ], 409));
             }
             if ((int) ($locked->Paid ?? 0) === 1) {
                 abort(response()->json([

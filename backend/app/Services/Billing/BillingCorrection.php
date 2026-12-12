@@ -78,7 +78,7 @@ final class BillingCorrection
             $snapshot['schedule'] = [$schedulePlan, $studentClass->teachingCampusId(), $studentClass->only([
                 'TeacherID', 'StudentID', 'SubjectID', 'room_id', 'teaching_campus_id', 'ClassType', 'ScheduleMode',
                 'StartDate', 'EndDate', 'SessionDuration', 'PackageID', 'scheduling_policy', 'Rate', 'rate_unit',
-                'Stop', 'closed_reason', 'settlement_locked_at',
+                'Stop', 'closed_reason', 'settlement_locked_at', 'deduction_basis', 'standard_lesson_minutes',
             ]), ContractSessionSchedule::resolveScheduleSlotsForRebuild($studentClass)];
         }
 
@@ -148,6 +148,12 @@ final class BillingCorrection
             if (!$locked) {
                 abort(404);
             }
+            if (($locked->ScheduleMode ?? 'count') !== 'count') {
+                abort(response()->json([
+                    'message' => '課程計費方式已變更，請重新整理後再操作。',
+                    'code' => 'billing_correction_confirmation_stale',
+                ], 409));
+            }
             if ((int) ($locked->Paid ?? 0) === 1) {
                 abort(response()->json([
                     'message' => '此課程在處理期間已被標記收款，請重新整理後再操作。',
@@ -215,7 +221,7 @@ final class BillingCorrection
                 ], 409));
             }
 
-            $plan = $withSchedule ? app(CountIncreasePlan::class)->forCourse(
+            $plan = $withSchedule ? app(BillingCountIncreasePlan::class)->forCourse(
                 $locked, $lockedSessions, $newCount, $currentObservedUsed, $excess, lock: true
             ) : null;
             $currentToken = $this->confirmationToken(
@@ -286,6 +292,15 @@ final class BillingCorrection
             }
             SessionDeductionService::recomputeCounters($classId);
             $fresh = $locked->fresh();
+            if (!empty($plan['sessions'])) {
+                $booked = $excess['unrecorded_count'] + count($plan['sessions']);
+                if ((int) $fresh->RemainingMinutes < $booked * SessionDeductionService::billingStandardMinutes($fresh)) {
+                    abort(response()->json([
+                        'message' => '課程可用分鐘數已變更，尚未更正或排課。請重新預覽。',
+                        'code' => 'billing_correction_confirmation_stale',
+                    ], 409));
+                }
+            }
 
             SecurityAuditEvent::append(
                 'student_class.billing_contract_correction',
@@ -478,7 +493,7 @@ final class BillingCorrection
         }
         $affectedScheduledSessions = ContractSessionSchedule::describeRetirableSessions($excess['retirable']);
         $withSchedule = $newCount > $oldCount && !empty($payload['with_schedule']);
-        $plan = $withSchedule ? app(CountIncreasePlan::class)->forCourse(
+        $plan = $withSchedule ? app(BillingCountIncreasePlan::class)->forCourse(
             $studentClass, $sessions, $newCount, $observedUsed, $excess
         ) : null;
         $confirmationToken = $this->confirmationToken(

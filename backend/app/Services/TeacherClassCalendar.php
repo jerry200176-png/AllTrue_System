@@ -207,6 +207,32 @@ class TeacherClassCalendar
             ->keyBy('id');
     }
 
+    /** Recurrence cannot replace a cancellation, move or substitution stored only on the calendar. */
+    public static function hasDatedDecision(int $classId, array $slots, bool $lock): bool
+    {
+        $dates = array_column($slots, 'session_date');
+        $markers = DB::table('schedules as d')
+            ->leftJoin('schedules as a', 'a.id', '=', 'd.original_schedule_id')
+            ->where('d.student_course_id', $classId)
+            ->where('d.status', '!=', Schedule::STATUS_SUPERSEDED)
+            ->where(fn ($q) => $q->whereIn('d.schedule_date', $dates)
+                ->orWhereIn('d.original_schedule_date', $dates)->orWhereIn('a.schedule_date', $dates))
+            ->when($lock, fn ($q) => $q->lockForUpdate())
+            ->get(['d.schedule_date', 'd.start_time', 'd.end_time', 'd.original_schedule_date', 'd.original_start_time',
+                'a.schedule_date as anchor_date', 'a.start_time as anchor_start']);
+        foreach ($markers as $row) {
+            foreach ($slots as $slot) {
+                $date = $slot['session_date'];
+                $start = $slot['start_time'];
+                if ($date === $row->schedule_date && (!$row->start_time || !$row->end_time ||
+                    (substr($row->start_time, 0, 5) < $slot['end_time'] && substr($row->end_time, 0, 5) > $start))) return true;
+                if ($date === $row->original_schedule_date && (!$row->original_start_time || substr($row->original_start_time, 0, 5) === $start)) return true;
+                if ($date === $row->anchor_date && (!$row->anchor_start || substr($row->anchor_start, 0, 5) === $start)) return true;
+            }
+        }
+        return false;
+    }
+
     /** A dated change takes precedence over recurrence, including a cancellation or a move off this day. */
     public static function datedPreviewSlots(array $branches, string $date, array $occupied, ?int $teacherId): array
     {

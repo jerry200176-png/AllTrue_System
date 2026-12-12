@@ -9,11 +9,13 @@ use App\Services\ClassSessionMaterializationService;
 use App\Services\PackageSessionBatchService;
 use App\Services\ScheduleGuardService;
 use App\Services\Scheduling\ContractSessionSchedule;
+use App\Services\SessionDeductionService;
+use App\Services\TeacherClassCalendar;
 use Carbon\Carbon;
 use Illuminate\Support\Collection;
 
 /** The new tail of an eligible unpaid correction. No gap filling, swaps or counter writes. */
-final class CountIncreasePlan
+final class BillingCountIncreasePlan
 {
     /**
      * Use the same attendance and leave partition as the locked reduction.
@@ -24,12 +26,15 @@ final class CountIncreasePlan
     {
         $delta = max(0, $newCount - (int) $course->SessionCount);
         // Old deductions can be detached or still labelled "scheduled". Only count them once.
-        $taken = max($quota['recorded_count'], $observedUsed) + $quota['unrecorded_count'];
+        $unit = SessionDeductionService::billingStandardMinutes($course);
+        $minutes = max(0, SessionDeductionService::currentUsedMinutes((int) $course->ID, $unit));
+        $taken = max($quota['recorded_count'], $observedUsed, intdiv($minutes, $unit)) + $quota['unrecorded_count'];
         $needed = min($delta, max(0, $newCount - $taken));
         $result = ['sessions' => [], 'covered' => $delta - $needed, 'unplanned' => $needed, 'reason' => null];
         if (!$needed) return $result;
         $unplanned = ['reason' => 'manual'] + $result;
         if ($needed > PackageSessionBatchService::MAX_SLOTS || (!$quota['recorded_count'] && !$quota['unrecorded_count'])
+            || $course->isActualDurationBasis() || $minutes % $unit !== 0
             || $course->ScheduleMode !== 'count' || $course->ClassType !== 'one_on_one'
             || ($course->scheduling_policy ?? 'auto_recurrence') !== 'auto_recurrence'
             || $course->isPartOfPackage() || $course->isUsageSettlementLocked()
@@ -42,6 +47,7 @@ final class CountIncreasePlan
             || !UserCampus::where('UserID', $course->TeacherID)->where('CampusID', $campus)
                 ->where('Approved', 1)->when($lock, fn ($q) => $q->sharedLock())->first()) return $unplanned;
 
+        if (TeacherClassCalendar::hasDatedDecision((int) $course->ID, $slots, $lock)) return ['reason' => 'conflict'] + $result;
         $guard = app(ScheduleGuardService::class);
         $materializer = app(ClassSessionMaterializationService::class);
         foreach ($slots as $slot) {
