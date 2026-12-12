@@ -12,12 +12,17 @@ export async function installTeacherWorkbenchLayoutMock(page) {
     session_date: today, start_time: '09:00', end_time: '10:00', status: 'scheduled',
     learning_record_status: 'missing',
   }));
-  await page.route('**/api/v1/**', route => {
+  await page.route('**/api/v1/**', async route => {
     const endpoint = new URL(route.request().url()).pathname;
     const json = value => route.fulfill({ json: value });
     if (endpoint.endsWith('/me')) return json({ id: 9001, role: 'teacher', name: '測試老師', campuses: [1], must_change_password: false });
     if (endpoint.endsWith('/branches')) return json({ data: [{ id: 1, name: '測試分校' }] });
     if (endpoint.endsWith('/class-sessions/projection')) return json({ api_kind: 'projection', completeness: 'full', data: sessions, by_class: {} });
+    if (endpoint.endsWith('/me/today-attendance')) {
+      const date = await page.evaluate(() => new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Taipei' }));
+      return json({ api_kind: 'teacher_today_attendance', date, projected_count: 0,
+        data: sessions.map(row => ({ ...row, session_date: date })) });
+    }
     if (endpoint.endsWith('/class-sessions')) return json({ data: sessions, total: sessions.length });
     if (endpoint.endsWith('/me/learning-pending-summary')) return json({ total: sessions.length });
     if (endpoint.endsWith('/me/awaiting-reply-count')) return json({ awaiting_reply_count: 0 });

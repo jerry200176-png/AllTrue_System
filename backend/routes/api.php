@@ -67,6 +67,7 @@ use App\Http\Controllers\AdoptionInsightsController;
 use App\Http\Controllers\SystemTrustController;
 use App\Http\Controllers\DirectorOperationsTrustController;
 use App\Http\Controllers\DirectorTodaySessionsController;
+use App\Http\Controllers\TeacherTodaySessionsController;
 use App\Http\Controllers\BranchHealthController;
 use App\Http\Controllers\AdminReconcileController;
 use App\Http\Controllers\AdminDuplicateSessionController;
@@ -800,6 +801,7 @@ Route::prefix('v1')->group(function () {
         Route::post('learning-record-teacher-comments/{comment}/read', [LearningRecordTeacherCommentController::class, 'markRead']);
         Route::get('me/unread-feedback-count', [LearningRecordFeedbackController::class, 'unreadCount']);
         Route::get('me/awaiting-reply-count', [LearningRecordFeedbackController::class, 'awaitingReplyCount']);
+        Route::get('me/today-attendance', TeacherTodaySessionsController::class);
         Route::get('me/learning-pending-summary', [LearningRecordController::class, 'teacherPendingBadgeSummary']);
         Route::get('me/learning-progress-summary', [LearningRecordController::class, 'teacherLearningProgressSummary']);
         Route::get('me/exam-pending-summary', [ExamRoundController::class, 'pendingSummary']);

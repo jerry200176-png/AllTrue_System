@@ -1,0 +1,225 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\{LearningRecord, UserCampus};
+use Carbon\Carbon;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Tests\Concerns\AssertsQueryBudget;
+use Tests\Concerns\BuildsTodayClassSessions;
+use Tests\TestCase;
+
+class TeacherTodaySessionsReadTest extends TestCase
+{
+    use AssertsQueryBudget;
+    use BuildsTodayClassSessions;
+    use RefreshDatabase;
+
+    private const PATH = '/api/v1/me/today-attendance';
+
+    public function test_repeat_login_reads_do_not_materialize_a_count_course_or_create_work(): void
+    {
+        $before = $this->state();
+        for ($i = 0; $i < 2; $i++) {
+            $this->withToken($this->teacher)->getJson(self::PATH)->assertOk()->assertExactJson([
+                'api_kind' => 'teacher_today_attendance', 'date' => self::DAY,
+                'projected_count' => 1, 'data' => [],
+            ]);
+            $this->assertSame($before, $this->state());
+        }
+        $result = $this->withToken($this->teacher)->getJson('/api/v1/class-sessions?start=' . self::DAY . '&end=' . self::DAY);
+        $id = $result->assertOk()->assertJsonCount(1, 'data')->json('data.0.id');
+        $this->assertGreaterThan(0, $id);
+        $this->withToken($this->teacher)->getJson(self::PATH)->assertOk()
+            ->assertJsonPath('projected_count', 0)->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $id);
+    }
+
+    public function test_only_real_pending_lessons_return_personal_fields_and_utc_evening_is_tomorrow_in_taipei(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-06-19 17:05:00', 'UTC'));
+        $id = $this->lesson('scheduled', ['Note' => 'private']);
+        $this->lesson('attended', ['StartTime' => '14:00']);
+        $this->lesson('cancelled', ['StartTime' => '16:00']);
+        $this->lesson('scheduled', ['SessionDate' => '2026-06-21']);
+        $this->scheduled(['start_time' => '16:00']);
+        $response = $this->withToken($this->teacher)->getJson(self::PATH . '?start=2026-06-21&end=2026-06-21&per_page=1')
+            ->assertOk()->assertJsonPath('date', self::DAY)->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.id', $id)->assertJsonPath('data.0.student_name', '今日測試')
+            ->assertJsonPath('data.0.status', 'scheduled')->assertJsonPath('data.0.session_date', self::DAY)
+            ->assertJsonPath('projected_count', 0);
+        $this->assertEqualsCanonicalizing(
+            ['id', 'status', 'session_date', 'start_time', 'end_time', 'student_name', 'subject_name'],
+            array_keys($response->json('data.0'))
+        );
+    }
+
+    public function test_role_campus_and_teacher_come_from_the_login_and_include_all_authorized_teaching_campuses(): void
+    {
+        $this->withToken($this->director)->getJson(self::PATH)->assertForbidden();
+        $this->course->forceFill(['teaching_campus_id' => 2])->save();
+        $query = self::PATH . '?campus_id=2&branch_id=2&student_class_id=' . $this->course->ID . '&teacher_id=' . $this->teacherId;
+        $this->withToken($this->teacher)->getJson($query)->assertOk()
+            ->assertJsonPath('projected_count', 0)->assertJsonCount(0, 'data');
+        $id = $this->lesson('scheduled');
+        $this->withToken($this->teacher)->getJson($query)->assertOk()->assertJsonCount(0, 'data');
+        UserCampus::create(['CampusID' => 2, 'UserID' => $this->teacherId, 'Admin' => 0, 'Approved' => 1]);
+        $this->withToken($this->teacher)->getJson(self::PATH . '?branch_id=1&teacher_id=' . $this->subId)
+            ->assertOk()->assertJsonPath('data.0.id', $id);
+        $this->withToken($this->sub)->getJson($query)->assertOk()->assertJsonCount(0, 'data');
+        UserCampus::where('UserID', $this->teacherId)->update(['Approved' => 0]);
+        $this->withToken($this->teacher)->getJson(self::PATH)->assertForbidden();
+    }
+
+    public function test_only_the_substitute_sees_the_dated_preview_or_real_lesson(): void
+    {
+        $anchor = $this->scheduled(['status' => 'rescheduled']);
+        $this->scheduled(['teacher_id' => $this->subId, 'original_schedule_id' => $anchor->id]);
+        $this->withToken($this->teacher)->getJson(self::PATH)->assertOk()
+            ->assertJsonPath('projected_count', 0)->assertJsonCount(0, 'data');
+        $this->withToken($this->sub)->getJson(self::PATH)->assertOk()
+            ->assertJsonPath('projected_count', 1)->assertJsonCount(0, 'data');
+        $id = $this->lesson('scheduled');
+        $this->withToken($this->teacher)->getJson(self::PATH)->assertOk()
+            ->assertJsonPath('projected_count', 0)->assertJsonCount(0, 'data');
+        $this->withToken($this->sub)->getJson(self::PATH)->assertOk()
+            ->assertJsonPath('projected_count', 0)->assertJsonPath('data.0.id', $id);
+    }
+
+    public function test_assessment_author_owns_the_lesson_and_the_contract_teacher_gets_no_preview(): void
+    {
+        $id = $this->lesson('scheduled');
+        LearningRecord::create([
+            'StudentClassID' => $this->course->ID, 'ClassSessionID' => $id, 'TeacherID' => $this->subId,
+            'Status' => 'approved', 'Content' => 'filled', 'Progress' => 'p',
+            'SessionDate' => self::DAY, 'StartTime' => '10:00', 'EndTime' => '12:00',
+        ]);
+        $this->withToken($this->teacher)->getJson(self::PATH)->assertOk()
+            ->assertJsonPath('projected_count', 0)->assertJsonCount(0, 'data');
+        $this->withToken($this->sub)->getJson(self::PATH)->assertOk()
+            ->assertJsonPath('projected_count', 0)->assertJsonPath('data.0.id', $id);
+    }
+
+    public function test_monthly_slots_are_checked_individually_and_only_materialized_on_the_old_entry(): void
+    {
+        $this->course->forceFill(['ScheduleMode' => 'date', 'week1' => 6, 'time1' => '14:00', 'duration1' => 60])->save();
+        $id = $this->lesson('scheduled');
+        $before = $this->state();
+        $this->withToken($this->teacher)->getJson(self::PATH)->assertOk()->assertJsonPath('projected_count', 1)
+            ->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $id);
+        $this->assertSame($before, $this->state());
+        $this->withToken($this->teacher)->getJson('/api/v1/class-sessions?start=' . self::DAY . '&end=' . self::DAY)
+            ->assertOk()->assertJsonCount(2, 'data');
+        $this->withToken($this->teacher)->getJson(self::PATH)->assertOk()->assertJsonPath('projected_count', 0)
+            ->assertJsonCount(2, 'data');
+    }
+
+    public function test_monthly_leave_and_original_time_of_a_move_suppress_recurrence(): void
+    {
+        $this->course->forceFill(['ScheduleMode' => 'date', 'week1' => 6, 'time1' => '14:00'])->save();
+        $this->scheduled(['status' => 'leave', 'start_time' => '14:00']);
+        $id = $this->lesson('scheduled', [
+            'StartTime' => '16:00', 'EndTime' => '18:00',
+            'OriginalSessionDate' => self::DAY, 'OriginalStartTimeHM' => '10:00',
+        ]);
+        $this->withToken($this->teacher)->getJson(self::PATH)->assertOk()
+            ->assertJsonPath('projected_count', 0)->assertJsonPath('data.0.id', $id);
+    }
+
+    public function test_cancelled_and_fully_reserved_courses_cannot_gain_phantom_tasks(): void
+    {
+        $this->course->update(['SessionCount' => 1]);
+        $this->lesson('scheduled', ['SessionDate' => '2026-06-27']);
+        $this->scheduled();
+        $this->withToken($this->teacher)->getJson(self::PATH)->assertOk()
+            ->assertJsonPath('projected_count', 0)->assertJsonCount(0, 'data');
+        $this->lesson('cancelled');
+        $this->withToken($this->teacher)->getJson(self::PATH)->assertOk()
+            ->assertJsonPath('projected_count', 0)->assertJsonCount(0, 'data');
+    }
+
+    public function test_mixed_course_previews_have_a_constant_query_budget(): void
+    {
+        $read = fn (int $size) => $this->assertQueryCountAtMost(40, function () use ($size) {
+            $this->withToken($this->teacher)->getJson(self::PATH)->assertOk()
+                ->assertJsonPath('projected_count', $size)->assertJsonCount(0, 'data');
+        });
+        $owner = $this->course->student()->firstOrFail();
+        $this->course->update(['ScheduleMode' => 'date']);
+        $read(1);
+        for ($i = 1; $i < 40; $i++) {
+            $student = $owner->replicate();
+            $student->save();
+            $this->course->replicate()->forceFill([
+                'StudentID' => $student->id, 'ScheduleMode' => $i % 2 ? 'count' : 'date',
+            ])->save();
+            if ($i === 1) {
+                $pair = $read(2);
+            }
+        }
+        $this->assertLessThanOrEqual($pair, $read(40));
+        $this->assertSame(0, LearningRecord::count());
+    }
+
+    public function test_off_weekday_opening_is_not_an_actionable_teacher_task_until_the_lesson_exists(): void
+    {
+        $this->course->forceFill(['week' => 1])->save();
+        $this->withToken($this->teacher)->getJson(self::PATH)->assertOk()
+            ->assertJsonCount(0, 'data')->assertJsonPath('projected_count', 0);
+        $this->withToken($this->teacher)->getJson('/api/v1/class-sessions?start=' . self::DAY . '&end=' . self::DAY)
+            ->assertOk()->assertJsonCount(0, 'data');
+        $this->withToken($this->director)->getJson('/api/v1/director/today-sessions?branch_id=1')
+            ->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.status', 'projected');
+        $id = $this->lesson('scheduled');
+        $this->withToken($this->teacher)->getJson(self::PATH)->assertOk()->assertJsonPath('data.0.id', $id);
+    }
+
+    public function test_only_reachable_previews_are_counted_but_real_partner_lessons_remain_visible(): void
+    {
+        $this->course->student()->update(['CampusID' => 2]);
+        $this->course->forceFill(['teaching_campus_id' => 1])->save();
+        $old = '/api/v1/class-sessions?start=' . self::DAY . '&end=' . self::DAY;
+        foreach (['count', 'date'] as $mode) {
+            $this->course->forceFill(['ScheduleMode' => $mode])->save();
+            $this->withToken($this->teacher)->getJson(self::PATH)->assertOk()
+                ->assertJsonCount(0, 'data')->assertJsonPath('projected_count', 0);
+            $this->withToken($this->teacher)->getJson($old)->assertOk()->assertJsonCount(0, 'data');
+        }
+        // A dated lesson at the teaching campus is eligible independently of weekly generation.
+        $this->scheduled();
+        $this->withToken($this->teacher)->getJson(self::PATH)->assertOk()->assertJsonPath('projected_count', 1);
+        $id = $this->withToken($this->teacher)->getJson($old)->assertOk()->assertJsonCount(1, 'data')->json('data.0.id');
+        $this->withToken($this->teacher)->getJson(self::PATH)->assertOk()
+            ->assertJsonPath('projected_count', 0)->assertJsonPath('data.0.id', $id);
+    }
+
+    public function test_trial_overlap_is_allowed_only_at_the_same_site_for_unmaterialized_courses(): void
+    {
+        UserCampus::create(['CampusID' => 2, 'UserID' => $this->teacherId, 'Admin' => 0, 'Approved' => 1]);
+        $this->course->replicate()->forceFill(['teaching_campus_id' => 2, 'ClassType' => 'trial'])->save();
+        foreach (['' => 1, '1-2' => 2] as $pairs => $count) {
+            config(['perfflags.clash_exempt_campus_pairs' => $pairs]);
+            $this->withToken($this->teacher)->getJson(self::PATH)->assertOk()->assertJsonCount(0, 'data')
+                ->assertJsonPath('projected_count', $count);
+        }
+        $this->assertSame(0, LearningRecord::count());
+    }
+
+    public function test_pending_tasks_after_the_old_first_page_are_loaded_in_one_batch(): void
+    {
+        $rows = [];
+        for ($i = 0; $i < 501; $i++) {
+            $rows[] = [
+                'StudentClassID' => $this->course->ID, 'SessionDate' => self::DAY,
+                'StartTime' => sprintf('%02d:%02d', 8 + intdiv($i, 60), $i % 60),
+                'EndTime' => '18:00', 'Status' => $i === 500 ? 'scheduled' : 'attended', 'Note' => '',
+            ];
+        }
+        DB::table('ClassSession')->insert($rows);
+        $this->assertQueryCountAtMost(30, function () {
+            $this->withToken($this->teacher)->getJson(self::PATH)->assertOk()->assertJsonCount(1, 'data')
+                ->assertJsonPath('data.0.start_time', '16:20')->assertJsonPath('projected_count', 0);
+        });
+        $this->assertSame(0, LearningRecord::count());
+    }
+}

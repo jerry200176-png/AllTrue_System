@@ -945,6 +945,7 @@ import { buildInboxDeepLinkQuery, deepLinkTargetPage, hasInboxDeepLink, inboxSco
 import perfFlags from './lib/perfFlags';
 import { installUiSfxClickListener, playUiSfx } from './lib/uiSfx';
 import { recordTeacherVisitToday } from './lib/teacherLoginStreak';
+import { fetchTeacherTodayAttendance } from './lib/teacherTodayAttendance';
 import { clearAllDraftsByTeacher } from './lib/learningRecordDrafts';
 import { clearUiBreadcrumbs } from './lib/recentApiFailures';
 import { isReleaseTokenSeen, addSeenReleaseToken } from './lib/staffReleasePolicy';
@@ -3246,8 +3247,11 @@ async function mergeScheduleDiscrepancyBadge() {
   }
 }
 
+let teacherAttendanceSequence = 0;
 async function mergeTeacherAttendanceBadge() {
-  if (!session.value?.access_token || !isTeacher.value || !currentBranch.value || isPasswordChangeLocked.value) {
+  const sequence = ++teacherAttendanceSequence;
+  const token = session.value?.access_token;
+  if (!token || !isTeacher.value || !currentBranch.value || isPasswordChangeLocked.value) {
     if (isTeacher.value) {
       const next = { ...badgeByType.value };
       delete next.attendance;
@@ -3255,22 +3259,14 @@ async function mergeTeacherAttendanceBadge() {
     }
     return;
   }
+  const actingAs = readActingAs();
+  const current = () => sequence === teacherAttendanceSequence && token === session.value?.access_token
+    && isTeacher.value && currentBranch.value && !isPasswordChangeLocked.value && actingAs === readActingAs();
   try {
-    const d = new Date();
-    const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-    const baseUrl = import.meta.env.VITE_API_BASE || '/api';
-    const qs = new URLSearchParams({ start: today, end: today, per_page: '500' });
-    const res = await fetch(`${baseUrl}/v1/class-sessions?${qs}`, {
-      headers: { Authorization: `Bearer ${session.value.access_token}`, Accept: 'application/json' },
-    });
-    if (!res.ok) throw new Error('teacher attendance badge failed');
-    const json = await res.json();
-    const rows = Array.isArray(json?.data) ? json.data : (Array.isArray(json) ? json : []);
-    const pending = rows.filter(r => String(r?.status || '').toLowerCase() === 'scheduled').length;
-    const next = { ...badgeByType.value };
-    next.attendance = { total: pending, urgent: pending > 0 ? pending : 0 };
-    badgeByType.value = next;
+    const { total } = await fetchTeacherTodayAttendance(token, actingAs);
+    if (current()) badgeByType.value = { ...badgeByType.value, attendance: { total, urgent: total } };
   } catch {
+    if (!current()) return;
     const next = { ...badgeByType.value };
     delete next.attendance;
     badgeByType.value = next;
