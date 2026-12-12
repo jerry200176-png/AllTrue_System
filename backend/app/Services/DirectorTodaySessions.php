@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\ClassSession;
+use App\Models\Schedule;
 use App\Models\StudentClass;
 use App\Services\Scheduling\ContractSessionSchedule;
 use App\Support\SessionStatus;
@@ -70,9 +71,9 @@ final class DirectorTodaySessions
                 foreach (['week', 'week1', 'week2', 'week3', 'week4', 'week5', 'week6'] as $day) {
                     $q->orWhere("sc.{$day}", $today->dayOfWeekIso);
                 }
-            })->pluck('sc.ID')->map(fn ($id) => (int) $id)->diff(array_keys($dated))->values()->all();
+            })->orderBy('sc.ID')->pluck('sc.ID')->map(fn ($id) => (int) $id)->all();
 
-        $result = array_merge($result, $this->previews($branch, $date, $slots, $weekly));
+        $result = array_merge($result, $this->previews($branch, $date, $slots, $weekly, $dated));
         usort($result, fn ($a, $b) => [$a['start_time'], $a['student_class_id']] <=> [$b['start_time'], $b['student_class_id']]);
         return $result;
     }
@@ -88,13 +89,14 @@ final class DirectorTodaySessions
     }
 
     /** A dated change takes precedence over recurrence, including a cancellation or a move off this day. */
-    private function exceptions(int $branch, string $date, array $occupied, array &$represented): array
+    private function exceptions(int $branch, string $date, array $occupied, array &$dated): array
     {
         $changes = $this->contracts($branch)
             ->join('schedules as d', 'd.student_course_id', '=', 'sc.ID')
             ->leftJoin('schedules as a', 'a.id', '=', 'd.original_schedule_id')
             ->where('d.schedule_date', $date)->where('d.branch_id', $branch)
             ->whereColumn('d.student_id', 'sc.StudentID')
+            ->where('d.status', '!=', Schedule::STATUS_SUPERSEDED)
             ->where(fn ($q) => $q->whereNull('d.type')->orWhere('d.type', '!=', 'extra'))
             ->orderByDesc('d.id')
             ->get(['d.status', 'd.start_time', 'd.end_time', 'd.original_schedule_id',
@@ -102,13 +104,12 @@ final class DirectorTodaySessions
         $slots = [];
         foreach ($changes as $change) {
             $id = (int) $change->student_class_id;
-            $represented[$id] = true;
             $key = SubstituteScheduleService::occurrenceKey($id, $date, $change->start_time);
-            if (isset($occupied[$key])) {
+            if (isset($occupied[$key]) || isset($dated[$key])) {
                 continue;
             }
             // The latest decision owns the slot even when it cancels an older scheduled row.
-            $occupied[$key] = true;
+            $dated[$key] = true;
             if ($change->status !== 'scheduled' || !$change->start_time || !$change->end_time
                 || ($change->original_schedule_id && $change->anchor_date !== $date)) {
                 continue;
@@ -118,7 +119,7 @@ final class DirectorTodaySessions
         return $slots;
     }
 
-    private function previews(int $branch, string $date, array $slots, array $weekly): array
+    private function previews(int $branch, string $date, array $slots, array $weekly, array $dated): array
     {
         $ids = array_unique(array_merge($weekly, array_column($slots, 'student_class_id')));
         if (!$ids) {
@@ -128,17 +129,22 @@ final class DirectorTodaySessions
             ->leftJoin('Subject as sub', 'sub.id', '=', 'sc.SubjectID')
             ->get(['sc.*', 's.name as student_name', 'sub.Subject_Name as subject_name'])
             ->map(fn ($row) => (new StudentClass())->newFromBuilder((array) $row))->keyBy('ID');
-        $history = $weekly ? ClassSession::whereIn('StudentClassID', $weekly)
+        $counted = $courses->filter(fn ($course) => $course->ScheduleMode === 'count'
+            && (int) $course->SessionCount > 0 && (int) $course->PackageID <= 0);
+        $history = $counted->isNotEmpty() ? ClassSession::whereIn('StudentClassID', $counted->keys())
             ->get(['StudentClassID', 'SessionDate', 'StartTime', 'EndTime', 'Status', 'IsContractException'])
             ->groupBy('StudentClassID') : collect();
         foreach ($weekly as $id) {
-            if (!$courses->has($id)) {
+            if (!$counted->has($id)) {
                 continue;
             }
             $plan = ContractSessionSchedule::previewMissingSessions($courses[$id], $history->get($id, collect()));
             foreach ($plan as $session) {
                 if ($session['SessionDate'] === $date) {
                     $key = SubstituteScheduleService::occurrenceKey($id, $date, $session['StartTime']);
+                    if (isset($dated[$key])) {
+                        continue;
+                    }
                     $slots[$key] = [
                         'student_class_id' => $id, 'start_time' => $session['StartTime'], 'end_time' => $session['EndTime'],
                     ];
@@ -150,22 +156,40 @@ final class DirectorTodaySessions
         }
         $diagnostics = SessionDeductionService::batchExpectedUsedSessionDiagnostics(array_unique(array_column($slots, 'student_class_id')));
         $busy = $this->otherBookings($date, $courses->pluck('StudentID')->unique()->all());
-        $visible = [];
+        $visible = $accepted = $remaining = [];
+        // Dated bookings precede template gaps. A purchased lesson can fund at most one preview.
+        foreach ($counted as $id => $course) {
+            $held = $history->get($id, collect())->whereNotIn('Status', SessionStatus::futureReservationExclusionStatuses())->count();
+            $remaining[$id] = (int) $course->SessionCount - max($held, (int) ($diagnostics[$id]['expected_used'] ?? 0));
+        }
         foreach ($slots as $slot) {
             $id = (int) $slot['student_class_id'];
             $course = $courses->get($id);
-            if (!$course || ClassSessionIndexProjectionService::isCountContractCapped($diagnostics[$id] ?? null)) {
+            if (!$course || ($remaining[$id] ?? 1) <= 0
+                || ClassSessionIndexProjectionService::isCountContractCapped($diagnostics[$id] ?? null)) {
                 continue;
             }
+            foreach ($accepted[$course->StudentID] ?? [] as [$prior, $priorSlot]) {
+                if ((int) $prior->ID !== $id
+                    && strtolower(trim((string) $course->ClassType)) !== 'trial'
+                    && strtolower(trim((string) $prior->ClassType)) !== 'trial'
+                    && !((int) $course->PackageID > 0 && (int) $course->PackageID === (int) $prior->PackageID)
+                    && self::overlaps($slot, $priorSlot['start_time'], $priorSlot['end_time'])) {
+                    continue 2;
+                }
+            }
             foreach ($busy[$course->StudentID] ?? [] as $row) {
-                if ((int) $row->course_id !== $id && substr($row->start_time, 0, 5) < substr($slot['end_time'], 0, 5)
-                    && substr($row->end_time, 0, 5) > substr($slot['start_time'], 0, 5)) {
+                if ((int) $row->course_id !== $id && self::overlaps($slot, $row->start_time, $row->end_time)) {
                     if ($this->availability->findStudentSlotConflict($course, $date, $slot['start_time'], $slot['end_time'])) {
                         continue 2;
                     }
                     break;
                 }
             }
+            if (isset($remaining[$id])) {
+                $remaining[$id]--;
+            }
+            $accepted[$course->StudentID][] = [$course, $slot];
             $visible[] = $slot + ['teacher_id' => (int) $course->TeacherID,
                 'student_name' => $course->getAttribute('student_name'), 'subject_name' => $course->getAttribute('subject_name')];
         }
@@ -188,6 +212,12 @@ final class DirectorTodaySessions
                 'status' => 'projected',
             ];
         }, $slots);
+    }
+
+    private static function overlaps(array $slot, ?string $start, ?string $end): bool
+    {
+        return substr((string) $start, 0, 5) < substr($slot['end_time'], 0, 5)
+            && substr((string) $end, 0, 5) > substr($slot['start_time'], 0, 5);
     }
 
     /** Batch pre-filter only. Defer overlaps to the same trial, package and campus rules as booking. */

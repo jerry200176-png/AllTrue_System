@@ -219,6 +219,44 @@ class DirectorTodaySessionsReadTest extends TestCase
         $this->withToken($this->director)->getJson(self::PATH)->assertOk()->assertJsonCount(2, 'data');
     }
 
+    public function test_dated_decisions_and_retired_rows_only_affect_their_own_minutes(): void
+    {
+        $this->course->forceFill(['week1' => 6, 'time1' => '14:00', 'duration1' => 90])->save();
+        $this->scheduled(['status' => 'cancelled']);
+        $this->withToken($this->director)->getJson(self::PATH)->assertOk()->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.start_time', '14:00');
+        $anchor = $this->scheduled(['status' => 'rescheduled']);
+        $this->scheduled(['teacher_id' => $this->subId, 'original_schedule_id' => $anchor->id, 'end_time' => '11:00']);
+        $this->scheduled(['status' => Schedule::STATUS_SUPERSEDED]);
+        $this->withToken($this->director)->getJson(self::PATH)->assertOk()->assertJsonCount(2, 'data')
+            ->assertJsonPath('data.0.teacher_name', '代課')->assertJsonPath('data.0.end_time', '11:00')
+            ->assertJsonPath('data.1.teacher_name', '原任')->assertJsonPath('data.1.start_time', '14:00');
+    }
+
+    public function test_two_weekly_templates_do_not_double_book_a_student_but_allow_trials_and_adjacent_lessons(): void
+    {
+        $other = $this->course->replicate()->forceFill(['time' => '11:00']);
+        $other->save();
+        $this->withToken($this->director)->getJson(self::PATH)->assertOk()->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.student_class_id', $this->course->ID);
+        $other->forceFill(['ClassType' => 'trial'])->save();
+        $this->withToken($this->director)->getJson(self::PATH)->assertOk()->assertJsonCount(2, 'data');
+        $other->forceFill(['ClassType' => 'one_on_one', 'time' => '12:00'])->save();
+        $this->withToken($this->director)->getJson(self::PATH)->assertOk()->assertJsonCount(2, 'data');
+        $this->assertSame(0, ClassSession::count());
+    }
+
+    public function test_one_remaining_credit_cannot_fund_both_a_dated_lesson_and_an_unrelated_template_slot(): void
+    {
+        $this->course->forceFill(['SessionCount' => 1, 'RemainingSessions' => 1])->save();
+        $this->scheduled(['start_time' => '14:00', 'end_time' => '16:00']);
+        $this->withToken($this->director)->getJson(self::PATH)->assertOk()->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.start_time', '14:00');
+        $this->lesson('scheduled');
+        $this->withToken($this->director)->getJson(self::PATH)->assertOk()->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.start_time', '10:00');
+    }
+
     public function test_unmaterialized_weekly_lessons_are_loaded_in_batches(): void
     {
         $read = fn (int $size) => $this->assertQueryCountAtMost(35, function () use ($size) {
