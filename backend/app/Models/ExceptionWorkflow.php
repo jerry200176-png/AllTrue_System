@@ -68,15 +68,20 @@ class ExceptionWorkflow extends Model
         });
     }
 
+    public const CLOSED_STATUSES = ['confirmed', 'waived', 'rejected', 'closed'];
+
     public function isClosed(): bool
     {
-        return $this->closed_at !== null || in_array($this->status, ['confirmed', 'waived', 'rejected', 'closed'], true);
+        return $this->closed_at !== null || in_array($this->status, self::CLOSED_STATUSES, true);
     }
 
-    /** Why the director cannot arrange a makeup on this case now, or null. Read it on the locked row. */
+    /**
+     * Why the director cannot arrange a makeup on this case now, or null. Read it on the locked row. By status only: older
+     * code could regenerate a closed case into candidate_ready with closed_at left behind, and those must stay finishable.
+     */
     public function directorBlockedReason(): ?string
     {
-        if ($this->isClosed()) {
+        if (in_array($this->status, self::CLOSED_STATUSES, true)) {
             return '這筆請假已經結案，請重新整理畫面';
         }
 

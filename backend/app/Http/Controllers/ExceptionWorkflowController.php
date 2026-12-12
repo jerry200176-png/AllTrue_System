@@ -33,6 +33,9 @@ class ExceptionWorkflowController extends Controller
         $status = trim((string) $request->query('status', ''));
         if ($status !== '') {
             $query->where('status', $status);
+        } else {
+            // Oldest first with a limit: closed cases would push new leave requests off the director's list.
+            $query->whereNotIn('status', ExceptionWorkflow::CLOSED_STATUSES);
         }
 
         $type = trim((string) $request->query('type', ''));
@@ -40,7 +43,7 @@ class ExceptionWorkflowController extends Controller
             $query->where('type', $type);
         }
 
-        $items = $query->limit(50)->get()->map(fn (ExceptionWorkflow $workflow) => $this->serialize($workflow));
+        $items = $query->limit(200)->get()->map(fn (ExceptionWorkflow $workflow) => $this->serialize($workflow));
 
         return response()->json([
             'data' => $items,

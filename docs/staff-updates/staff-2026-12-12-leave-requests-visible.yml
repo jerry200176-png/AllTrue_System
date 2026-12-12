@@ -1,0 +1,15 @@
+updates:
+  - id: staff-2026-12-12-leave-requests-visible
+    published_at: "2026-12-12"
+    audiences:
+      - director
+    importance: digest
+    title: 家長請假不會再漏看
+    summary: 請假很多的分校，新的請假以前可能沒出現在待處理清單，現在會照常列出。
+    items:
+      - category: fixed
+        text: 待處理清單只列還沒處理完的請假，新請假不會被舊的擠掉。
+      - category: fixed
+        text: 退回請假後，家長再請一次，會重新出現在清單上。
+    source_refs:
+      - "changelog:2026-12-12:leave-requests-visible"

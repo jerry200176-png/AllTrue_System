@@ -29,7 +29,7 @@ class ExceptionWorkflowService
                 ->lockForUpdate()
                 ->first();
             if ($existing) {
-                return $existing;
+                return $existing->isClosed() ? $this->reopen($existing, $attributes) : $existing;
             }
 
             $payload = [
@@ -62,6 +62,24 @@ class ExceptionWorkflowService
 
             return ExceptionWorkflow::create($payload);
         });
+    }
+
+    /**
+     * A new leave request for a lesson whose earlier case was closed (rejected, then asked again). One case per lesson,
+     * so it starts over instead of staying closed where nobody sees it; the old outcome is kept in payload.previous.
+     *
+     * @param  array<string, mixed>  $attributes
+     */
+    private function reopen(ExceptionWorkflow $case, array $attributes): ExceptionWorkflow
+    {
+        $previous = $case->only(['status', 'closed_at', 'closed_reason', 'payload']);
+        $case->candidates()->delete();
+        $case->fill(array_merge([
+            'status' => 'open', 'closed_at' => null, 'closed_reason' => null, 'teacher_user_id' => null, 'teacher_confirmed_at' => null,
+            'offered_at' => null, 'failed_picks' => 0, 'escalated_at' => null, 'escalation_reason' => null,
+        ], $attributes, ['payload' => array_merge($attributes['payload'] ?? [], ['previous' => $previous])]))->save();
+
+        return $case;
     }
 
     /**
