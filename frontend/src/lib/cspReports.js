@@ -14,8 +14,9 @@ function originOf(uri) {
 // Sentry adds the page URL, referrer and recent requests to every event; a CSP report needs none of them.
 export function stripCspReport(event) {
   if (event.fingerprint?.[0] !== FINGERPRINT) return event;
-  const { request, breadcrumbs, ...rest } = event;
-  return rest;
+  delete event.request;
+  delete event.breadcrumbs;
+  return event;
 }
 
 // Report-Only CSP (#6195): send each distinct "would be blocked" source once per page load, as one Sentry issue.
