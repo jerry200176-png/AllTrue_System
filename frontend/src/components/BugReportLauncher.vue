@@ -635,13 +635,18 @@ async function doSubmit() {
     const sourceBranch = Number(props.branchId);
     const reportBranch = Number(effectiveBranchId.value);
     const page = props.currentPageKey;
-    const snapshot = getPageSnapshot(page);
+    const pageUrl = new URL(window.location.href);
+    const campusContext = {
+      pageSnapshot: getPageSnapshot(page),
+      recentApiFailures: getRecentApiFailures(),
+      recentClicks: getRecentClicks(),
+      recentMessages: getRecentMessages(),
+    };
     const basePayload = {
       title: title.value.trim() || defaultTitle(),
       description: description.value.trim(),
       severity: severity.value,
       page_key: page,
-      url: window.location.href,
       files: attachmentFiles.value.map(entry => entry.file),
     };
     const clientInfo = {
@@ -652,18 +657,16 @@ async function doSubmit() {
       occurrenceAt: occurrenceAt.value || null,
       relatedReference: (relatedReference.value.trim() || '').slice(0, 300) || null,
       feedbackType: feedbackType.value,
-      recentApiFailures: getRecentApiFailures(),
-      recentClicks: getRecentClicks(),
-      recentMessages: getRecentMessages(),
       buildSha: await getBuildSha(),
     };
     // The server may redirect a report to another campus. Never carry the old campus's record there.
     const submitForBranch = branchId => submitBugReport({
       ...basePayload,
       branch_id: branchId,
+      url: sourceBranch === branchId ? pageUrl.href : pageUrl.origin + '/',
       client_info: fitClientInfo({
         ...clientInfo,
-        pageSnapshot: sourceBranch === branchId ? snapshot : null,
+        ...(sourceBranch === branchId ? campusContext : { pageSnapshot: null }),
         route: { page: page || null, branchId: branchId || null },
       }),
     });

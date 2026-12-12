@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { flushPromises, shallowMount } from '@vue/test-utils';
+import { flushPromises, mount, shallowMount } from '@vue/test-utils';
 import { Alert } from '../ui/alert';
 import { getPageSnapshot } from '../../lib/pageDiagnostics';
 import { installUiRecorder, getRecentClicks, resetUiRecorderForTest } from '../../lib/recentApiFailures';
@@ -157,6 +157,31 @@ describe('StudentsList complete paginated loading (#4490)', () => {
     wrapper.unmount();
     wrapper = null;
     expect(snapshot()).toBeNull();
+  });
+
+  it('keeps names in student selectors accessible but out of recorded clicks', async () => {
+    installUiRecorder();
+    resetUiRecorderForTest();
+    vi.stubGlobal('fetch', vi.fn(async () => response({ data: [], total: 0, last_page: 1 })));
+    wrapper = mount(StudentsList, { props: { branchId: 11 }, attachTo: document.body });
+    await flushPromises();
+    wrapper.vm.identityStudents = [{ student_id: 4, name: '關聯測試', campus_name: '測試校區' }];
+    wrapper.vm.showIdentityModal = true;
+    await flushPromises();
+    const candidate = wrapper.find('.identity-candidate');
+    expect(candidate.text()).toContain('關聯測試');
+    await candidate.trigger('click');
+    expect(wrapper.vm.selectedIdentityStudentIds).toContain(4);
+    wrapper.vm.showIdentityModal = false;
+    wrapper.vm.gradePromotionRows = [{ student_id: 5, name: '升級測試', actionable: true, current_grade: 'J1', next_grade: 'J2' }];
+    wrapper.vm.showGradePromotion = true;
+    await flushPromises();
+    const checkbox = document.querySelector('[aria-label="選取 升級測試"]');
+    expect(checkbox).toBeTruthy();
+    checkbox.click();
+    await flushPromises();
+    expect(wrapper.vm.gradePromotionExcluded.has(5)).toBe(true);
+    expect(getRecentClicks()).toEqual([]);
   });
 
   it('refuses an ambiguous full fallback page instead of presenting its first 500 rows as complete', async () => {

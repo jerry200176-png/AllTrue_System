@@ -966,7 +966,7 @@
 
     <!-- Grade Promotion Modal — server preview/confirm (#297 Phase A); no course Stop. -->
     <Dialog :open="showGradePromotion && studentsPageActive" @update:open="open => { if (!open && !gradePromotionConfirming) closeGradePromotion(); }">
-      <DialogContent aria-modal="true" :class="[STUDENT_TOOL_DIALOG, 'tw:sm:max-w-xl']" :show-close-button="false">
+      <DialogContent data-private-clicks aria-modal="true" :class="[STUDENT_TOOL_DIALOG, 'tw:sm:max-w-xl']" :show-close-button="false">
         <header :class="STUDENT_TOOL_HEADER">
           <DialogTitle class="tw:text-tpl-list"><span id="grade-promotion-modal-title">年級升級</span></DialogTitle>
         </header>

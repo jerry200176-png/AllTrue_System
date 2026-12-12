@@ -13,6 +13,7 @@ import {
 } from '../../lib/bugReportAttachments';
 import { submitBugReport, fetchOpenReportsOnPage } from '../../lib/bugReportsApi';
 import { registerPageDiagnostics } from '../../lib/pageDiagnostics';
+import * as diagnostics from '../../lib/recentApiFailures';
 
 vi.mock('../../lib/bugReportsApi', () => ({
   submitBugReport: vi.fn(() => Promise.resolve({ id: 1 })),
@@ -66,6 +67,21 @@ function bodyCount(selector) {
   return document.body.querySelectorAll(selector).length;
 }
 
+function seedCampusHistory() {
+  window.history.replaceState(null, '', '/?app_page=students&student_id=81#record');
+  vi.spyOn(diagnostics, 'getRecentApiFailures').mockReturnValue([{ path: '/api/v1/students/81/guardians', status: 404 }]);
+  vi.spyOn(diagnostics, 'getRecentClicks').mockReturnValue([{ label: '展開課程' }]);
+  vi.spyOn(diagnostics, 'getRecentMessages').mockReturnValue([{ text: '無法讀取第 81 筆' }]);
+}
+
+function expectNoCampusHistory(payload) {
+  expect(payload.url).toBe(window.location.origin + '/');
+  expect(JSON.parse(payload.client_info)).toMatchObject({
+    recentApiFailures: [], recentClicks: [], recentMessages: [], pageSnapshot: null,
+    route: { page: 'students', branchId: 2 },
+  });
+}
+
 describe('bug report attachments', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -83,6 +99,9 @@ describe('bug report attachments', () => {
   });
 
   afterEach(() => {
+    vi.restoreAllMocks();
+    localStorage.removeItem('alltrue_session');
+    window.history.replaceState(null, '', '/');
     document.body.innerHTML = '';
   });
 
@@ -255,6 +274,7 @@ describe('bug report attachments', () => {
   });
 
   it.each([null, 99])('falls back to session authorized campus without using a snapshot from branch %s', async (branchId) => {
+    seedCampusHistory();
     const unregister = registerPageDiagnostics('students', () => ({ studentId: 81 }));
     localStorage.setItem('alltrue_session', JSON.stringify({ user: { campuses: [2] } }));
     const wrapper = await openLauncher({ branchId, currentPageKey: 'students' });
@@ -271,11 +291,12 @@ describe('bug report attachments', () => {
     const info = JSON.parse(submitBugReport.mock.calls[0][0].client_info);
     expect(info.route).toEqual({ page: 'students', branchId: 2 });
     expect(info.pageSnapshot).toBeNull();
-    localStorage.removeItem('alltrue_session');
+    expectNoCampusHistory(submitBugReport.mock.calls[0][0]);
     wrapper.unmount();
   });
 
   it('auto-retries submission with allowed campus when receiving campus_not_authorized 403', async () => {
+    seedCampusHistory();
     const unregister = registerPageDiagnostics('students', () => ({ studentId: 81 }));
     const forbiddenErr = new Error('無法存取分校 #99');
     forbiddenErr.code = 'campus_not_authorized';
@@ -297,6 +318,10 @@ describe('bug report attachments', () => {
     unregister();
     const [original, retried] = submitBugReport.mock.calls.map(([body]) => JSON.parse(body.client_info));
     expect(original.pageSnapshot).toEqual({ studentId: 81 });
+    expect(original.recentApiFailures[0].path).toBe('/api/v1/students/81/guardians');
+    expect(original.recentClicks[0].label).toBe('展開課程');
+    expect(original.recentMessages[0].text).toBe('無法讀取第 81 筆');
+    expectNoCampusHistory(submitBugReport.mock.calls[1][0]);
     expect(retried.pageSnapshot).toBeNull();
     expect(retried.route).toEqual({ page: 'students', branchId: 2 });
     expect(bodyElement('.submission-success').textContent).toContain('編號 #88');
