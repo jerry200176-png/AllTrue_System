@@ -162,4 +162,12 @@ describe('billWarningActions (#6124: no warning without a button)', () => {
     expect(ids(['outside_contract_sessions'], { id: null, package_id: 7 })).toEqual(['student']);
     expect(ids([])).toEqual([]);
   });
+  it('gives the 期間重疊 and 依實際堂數 notes a button too, on any kind of row', () => {
+    const overlap = { payment_status: 'unpaid', amount_pending_confirmation: false, newer_course_overlap: true };
+    expect(ids([], overlap)).toEqual(['course']);
+    expect(ids([], { ...overlap, remaining_sessions: 0 })).toEqual([]); // the note itself is hidden (in-app #554)
+    expect(ids([], { payment_status: 'unpaid', amount_pending_confirmation: false, invoice_amount_discrepancy: true })).toEqual(['sessions']);
+    expect(ids(['amount_discrepancy'], overlap)).toEqual(['course', 'ask-hq']);
+    expect(ids([], { newer_course_overlap: true, outstanding: 0 })).toEqual(['course']); // no reason to check, so no 已核對
+  });
 });
