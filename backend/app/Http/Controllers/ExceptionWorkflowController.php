@@ -10,6 +10,7 @@ use App\Services\CourseLeaveCascadeService;
 use App\Services\ExceptionWorkflowCandidateGenerator;
 use App\Services\ExceptionWorkflowService;
 use App\Services\ScheduleGuardService;
+use App\Support\DeadlockRetry;
 use App\Support\SessionStatus;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
@@ -143,7 +144,7 @@ class ExceptionWorkflowController extends Controller
             }
 
             return $this->bookCandidate($workflow, $candidate, $course);
-        });
+        }, DeadlockRetry::ATTEMPTS);
         if ($booked instanceof \Illuminate\Http\JsonResponse) {
             return $booked;
         }
