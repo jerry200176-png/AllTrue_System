@@ -46,6 +46,7 @@ async function install(page) {
     if (request.method() === 'POST' && path === '/api/v1/student-classes/9001/billing-correction') {
       state.corrections += 1;
       const payload = request.postDataJSON();
+      expect(payload).not.toHaveProperty('with_schedule');
       expect(payload).toMatchObject({
         new_session_count: 3,
         new_charge: 7500,
@@ -115,9 +116,9 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 1280, height: 720 
     await expect(page.getByRole('heading', { name: '課程查找', exact: true })).toBeVisible();
     await dismissOverlays(page);
 
-    await page.locator('.action-menu-trigger').first().click();
+    await page.locator('[data-contract-id="9001"] .action-menu-trigger').click();
     await page.getByRole('menuitem', { name: /合約／堂次調整/ }).first().click();
-    await page.getByRole('button', { name: /未付款，堂數改少/ }).click();
+    await page.getByRole('button', { name: /未付款，更正堂數/ }).click();
     const modal = page.locator('.billing-correction-modal');
     await expect(modal).toBeVisible();
     await expect(modal).toContainText('先檢視新舊堂數、金額及受影響未來堂次');
@@ -128,6 +129,7 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 1280, height: 720 
     await modal.getByRole('button', { name: '預覽更正內容', exact: true }).click();
 
     await expect(modal.getByText('請確認本次更正', { exact: true })).toBeVisible();
+    await expect(modal).toContainText('會取消最後 1 堂預排');
     await expect(modal.getByText('2026-09-29 20:00–22:00', { exact: true })).toBeVisible();
     await expect(modal).not.toContainText('#35056');
     await expect.poll(() => state.corrections).toBe(1);

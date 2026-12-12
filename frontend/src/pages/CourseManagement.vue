@@ -1073,14 +1073,14 @@
           </DialogDescription>
         </DialogHeader>
         <div :class="cn(sheetDialog.body, 'tw:grid tw:content-start tw:gap-4')">
-          <p class="billing-correction-warning tw:m-0 tw:text-tpl-body tw:text-pretty">
+          <p v-if="!billingCorrectionPreview" class="billing-correction-warning tw:m-0 tw:text-tpl-body tw:text-pretty">
             僅適用於尚未收款的按堂課程。先檢視新舊堂數、金額及受影響未來堂次，再確認送出；已上課紀錄不會被刪除。
           </p>
           <Alert v-if="billingCorrectionPreview" tone="warning" title="請確認本次更正">
-            <p class="tw:m-0">堂數：{{ billingCorrectionPreview.old_session_count }} → {{ billingCorrectionPreview.new_session_count }}；費用：${{ Number(billingCorrectionPreview.old_charge).toLocaleString() }} → ${{ Number(billingCorrectionPreview.new_charge).toLocaleString() }}。</p>
-            <p v-if="billingCorrectionPreview.affected_scheduled_sessions?.length" class="tw:mt-1.5 tw:mb-0">確認後會取消下列超額的未來預排；系統不會補回舊堂數。</p>
-            <ul v-if="billingCorrectionPreview.affected_scheduled_sessions?.length" class="billing-correction-affected-sessions" aria-label="確認後將取消的未來堂次">
-              <li v-for="session in billingCorrectionPreview.affected_scheduled_sessions" :key="session.session_id">
+            <p ref="correctionSummary" tabindex="-1" class="tw:m-0 tw:tabular-nums">{{ billingCorrectionPreview.old_session_count }} → {{ billingCorrectionPreview.new_session_count }} 堂　${{ Number(billingCorrectionPreview.old_charge).toLocaleString() }} → ${{ Number(billingCorrectionPreview.new_charge).toLocaleString() }}</p>
+            <p v-if="correctionEffect" class="tw:mt-1.5 tw:mb-0">{{ correctionEffect }}</p>
+            <ul v-if="correctionDates.length" class="billing-correction-affected-sessions" :aria-label="correctionAdds ? '確認後新增的堂次' : '確認後將取消的未來堂次'">
+              <li v-for="session in correctionDates" :key="session.session_id ?? session.session_date + session.start_time">
                 <time class="tw:tabular-nums" :datetime="`${session.session_date}T${session.start_time}`">{{ formatBillingCorrectionSessionLabel({ sessionDate: session.session_date, startTime: session.start_time, endTime: session.end_time }) }}</time>
               </li>
             </ul>
@@ -1106,20 +1106,20 @@
             >前往行事曆處理</Button>
           </Alert>
           <label :class="dialogField.label">更正後購買堂數
-            <input v-model.number="billingCorrectionForm.new_session_count" type="number" min="1" step="1" :class="cn(dialogField.control, 'tw:tabular-nums')" />
+            <input v-model.number="billingCorrectionForm.new_session_count" :disabled="billingCorrectionSubmitting" type="number" min="1" step="1" :class="cn(dialogField.control, 'tw:tabular-nums')" />
           </label>
           <label :class="dialogField.label">更正後總費用
-            <input v-model.number="billingCorrectionForm.new_charge" type="number" min="0" step="1" :class="cn(dialogField.control, 'tw:tabular-nums')" />
+            <input v-model.number="billingCorrectionForm.new_charge" :disabled="billingCorrectionSubmitting" type="number" min="0" step="1" :class="cn(dialogField.control, 'tw:tabular-nums')" />
           </label>
-          <p class="tw:m-0 tw:text-tpl-caption tw:text-tpl-secondary tw:tabular-nums">依目前單堂費用試算：${{ billingCorrectionExpectedCharge.toLocaleString() }}</p>
+          <p v-if="billingCorrectionExpectedCharge !== billingCorrectionForm.new_charge" class="tw:m-0 tw:text-tpl-caption tw:text-tpl-secondary tw:tabular-nums">依目前單堂費用試算：${{ billingCorrectionExpectedCharge.toLocaleString() }}</p>
           <label :class="dialogField.label">更正原因
-            <textarea v-model="billingCorrectionForm.reason" :class="cn(dialogField.control, dialogField.textarea)" rows="3" maxlength="255" placeholder="例如：主任確認本期理化實際收 7 堂"></textarea>
+            <textarea v-model="billingCorrectionForm.reason" :disabled="billingCorrectionSubmitting" :class="cn(dialogField.control, dialogField.textarea)" rows="3" maxlength="255" placeholder="例如：主任確認本期理化實際收 7 堂"></textarea>
           </label>
         </div>
         <div :class="sheetDialog.footer">
           <DialogFooter class="tw:max-sm:flex-row">
             <Button type="button" variant="secondary" :class="cn(control.page, 'tw:max-sm:flex-none')" :disabled="billingCorrectionSubmitting" @click="requestCloseBillingCorrection">取消</Button>
-            <Button type="button" :class="cn(control.page, 'tw:max-sm:flex-1')" :disabled="billingCorrectionSubmitting" @click="submitBillingCorrection">{{ billingCorrectionSubmitting ? '處理中…' : (billingCorrectionPreview ? '確認並取消超額預排' : '預覽更正內容') }}</Button>
+            <Button type="button" :class="cn(control.page, 'tw:max-sm:flex-1')" :disabled="billingCorrectionSubmitting" @click="submitBillingCorrection">{{ billingCorrectionSubmitting ? '處理中…' : correctionAction }}</Button>
           </DialogFooter>
         </div>
       </DialogContent>
@@ -2648,12 +2648,43 @@ const billingCorrectionSubmitting = ref(false);
 const billingCorrectionForm = ref({ new_session_count: 1, new_charge: 0, reason: '' });
 const billingCorrectionBlocked = ref(null);
 const billingCorrectionPreview = ref(null);
+const correctionSummary = ref(null);
+const correctionAdds = computed(() => !!billingCorrectionPreview.value?.schedule_plan?.sessions?.length);
+const correctionDates = computed(() => correctionAdds.value
+  ? billingCorrectionPreview.value.schedule_plan.sessions
+  : billingCorrectionPreview.value?.affected_scheduled_sessions ?? []);
+const correctionAction = computed(() => {
+  if (!billingCorrectionPreview.value) return '預覽更正內容';
+  if (correctionAdds.value) return '確認更正並排課';
+  return correctionDates.value.length ? '確認並取消超額預排' : '確認更正';
+});
+const correctionEffect = computed(() => {
+  const count = correctionDates.value.length;
+  const plan = billingCorrectionPreview.value?.schedule_plan;
+  if (count && !correctionAdds.value) return `會取消最後 ${count} 堂預排，已上課紀錄不變。`;
+  if (!plan) return '';
+  return [
+    count && `會多排 ${count} 堂`,
+    plan.covered && `${plan.covered} 堂已上或已排`,
+    plan.unplanned && `${plan.reason === 'conflict' ? '時段衝突，' : ''}${plan.unplanned} 堂待排`,
+  ].filter(Boolean).join('，');
+});
 const billingCorrectionExpectedCharge = computed(() => {
   const course = billingCorrectionCourse.value;
   const count = Number(billingCorrectionForm.value.new_session_count || 0);
   const rate = Number(course?.rate_per_30min ?? course?.Rate ?? course?.rate ?? 0);
   return Math.round(rate * count);
 });
+
+watch(() => billingCorrectionForm.value.new_session_count, count => {
+  if (Number.isInteger(count) && count > 0 && billingCorrectionExpectedCharge.value > 0) {
+    billingCorrectionForm.value.new_charge = billingCorrectionExpectedCharge.value;
+  }
+});
+watch(billingCorrectionForm, () => {
+  billingCorrectionPreview.value = null;
+  billingCorrectionBlocked.value = null;
+}, { deep: true });
 
 function openBillingCorrectionModal(course) {
   const count = Number(course?.sessions_purchased ?? course?.SessionCount ?? 0);
@@ -2764,6 +2795,7 @@ async function submitBillingCorrection() {
         new_session_count: count,
         new_charge: charge,
         reason,
+        ...(count > Number(course.sessions_purchased ?? course.SessionCount) ? { with_schedule: true } : {}),
         ...(billingCorrectionPreview.value
           ? { confirmation_token: billingCorrectionPreview.value.confirmation_token }
           : { preview: true }),
@@ -2782,6 +2814,8 @@ async function submitBillingCorrection() {
     }
     if (body?.requires_confirmation) {
       billingCorrectionPreview.value = body;
+      await nextTick();
+      correctionSummary.value?.focus();
       return;
     }
     const addedLessons = body?.student_class_id === Number(course.id)
@@ -2794,7 +2828,8 @@ async function submitBillingCorrection() {
       title: '未收款堂數已更正',
       description: `已更新為 ${body?.new_session_count ?? count} 堂／$${Number(body?.new_charge ?? charge).toLocaleString()}，已上課紀錄維持不變。`,
     };
-    const canOfferScheduling = addedLessons && refreshed?.ok && pageVisible && props.branchId === branchId
+    const canOfferScheduling = addedLessons && (!body.schedule_plan || body.schedule_plan.unplanned > 0)
+      && refreshed?.ok && pageVisible && props.branchId === branchId
       && !showBillingCorrectionModal.value && !showQuickAddSessionModal.value
       && courseListSource === 'primary' && !sessionDataLoadFailed.value;
     const updatedCourse = canOfferScheduling ? courses.value.find(row => row.id === body.student_class_id) : null;

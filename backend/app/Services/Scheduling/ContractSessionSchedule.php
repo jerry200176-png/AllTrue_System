@@ -1031,7 +1031,7 @@ class ContractSessionSchedule
      * Read-only preflight for a reduced count: the excess `scheduled` rows
      * split by the same rule the locked write uses (see partitionExcessScheduledRows).
      *
-     * @return array{retirable: \Illuminate\Support\Collection<int, ClassSession>, past_unrecorded: \Illuminate\Support\Collection<int, ClassSession>}
+     * @return array{retirable: \Illuminate\Support\Collection<int, ClassSession>, past_unrecorded: \Illuminate\Support\Collection<int, ClassSession>, recorded_count: int, unrecorded_count: int}
      */
     public function excessScheduledSessionsBeyondCount(int $classId, int $newCount): array
     {
@@ -1066,7 +1066,7 @@ class ContractSessionSchedule
      *    the correction must refuse (fail closed) while any of these exist,
      *    so history is never cancelled and the contract is never left over quota.
      *
-     * @return array{retirable: \Illuminate\Support\Collection<int, ClassSession>, past_unrecorded: \Illuminate\Support\Collection<int, ClassSession>}
+     * @return array{retirable: \Illuminate\Support\Collection<int, ClassSession>, past_unrecorded: \Illuminate\Support\Collection<int, ClassSession>, recorded_count: int, unrecorded_count: int}
      */
     public static function partitionExcessScheduledRows($allActive, int $newCount): array
     {
@@ -1092,7 +1092,10 @@ class ContractSessionSchedule
             static fn (ClassSession $session): bool => substr((string) $session->getAttribute('SessionDate'), 0, 10) >= $today
         );
 
-        return ['retirable' => $retirable->values(), 'past_unrecorded' => $past->values()];
+        return [
+            'retirable' => $retirable->values(), 'past_unrecorded' => $past->values(),
+            'recorded_count' => $reserved, 'unrecorded_count' => $unrecorded->count(),
+        ];
     }
 
     /** Today-or-later excess `scheduled` rows; see partitionExcessScheduledRows(). */

@@ -11,8 +11,11 @@ use App\Models\SecurityAuditEvent;
 use App\Models\SessionDeductionLedger;
 use App\Models\Student;
 use App\Models\StudentClass;
+use App\Models\StudentSignIn;
 use App\Models\User;
 use App\Models\UserCampus;
+use App\Services\Billing\CountIncreasePlan;
+use App\Services\Scheduling\ContractSessionSchedule;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -930,6 +933,268 @@ class StudentClassBillingCorrectionTest extends TestCase
         )->assertStatus(422)->assertJsonPath('code', 'charge_correction_date_mode_only');
 
         $this->assertDatabaseHas('StudentClass', ['ID' => $course->ID, 'Charge' => 8800]);
+    }
+
+    public function test_count_increase_is_not_an_unbilled_correction_for_a_shared_bill_line(): void
+    {
+        $course = $this->weeklyUnbilled();
+        [$token] = $this->director();
+        $other = $this->course((int) $course->StudentID);
+        $bill = $this->openInvoice((int) $course->StudentID, $other->ID, '2026-08-25');
+        InvoiceItem::create(['InvoiceID' => $bill->id, 'StudentClassID' => $course->ID, 'Amount' => 4400, 'Description' => '合併開單']);
+        $this->withToken($token)->postJson("/api/v1/student-classes/{$course->ID}/billing-correction", [
+            'new_session_count' => 5, 'new_charge' => 5500, 'reason' => '增加堂數', 'with_schedule' => true, 'preview' => true,
+        ])->assertStatus(409)->assertJsonPath('code', 'billing_correction_increase_billed');
+        $this->assertDatabaseCount('ClassSession', 4);
+    }
+
+    public function test_count_increase_rechecks_the_exact_week_and_requires_the_same_scheduling_choice(): void
+    {
+        $course = $this->weeklyUnbilled();
+        [$token] = $this->director();
+        $url = "/api/v1/student-classes/{$course->ID}/billing-correction";
+        $body = ['new_session_count' => 5, 'new_charge' => 5500, 'reason' => '補排確認'];
+        $request = fn ($extra) => $this->withToken($token)->postJson($url, $extra + $body);
+        $old = $request(['preview' => true])->assertOk()->assertJsonMissingPath('schedule_plan');
+        $request(['with_schedule' => true, 'confirmation_token' => $old->json('confirmation_token')])->assertStatus(409);
+        $plan = $request(['preview' => true, 'with_schedule' => true])->assertOk()
+            ->assertJsonPath('schedule_plan.sessions.0.session_date', '2026-09-21');
+        $confirmation = ['confirmation_token' => $plan->json('confirmation_token')];
+        $request($confirmation)->assertStatus(409);
+        StudentClass::whereKey($course->ID)->update(['time' => '18:00']);
+        $request($confirmation + ['with_schedule' => true])->assertStatus(409)
+            ->assertJsonPath('code', 'billing_correction_confirmation_required');
+        $this->assertDatabaseCount('ClassSession', 4);
+        $this->assertDatabaseHas('StudentClass', ['ID' => $course->ID, 'SessionCount' => 4, 'Charge' => 4400]);
+    }
+
+    public function test_count_increase_fails_if_the_student_gets_another_lesson_after_preview(): void
+    {
+        $course = $this->weeklyUnbilled();
+        [$token] = $this->director();
+        $url = "/api/v1/student-classes/{$course->ID}/billing-correction";
+        $body = ['new_session_count' => 6, 'new_charge' => 6600, 'reason' => '調整堂數', 'with_schedule' => true];
+        $preview = $this->withToken($token)->postJson($url, $body + ['preview' => true])->assertOk()
+            ->assertJsonCount(2, 'schedule_plan.sessions');
+        $other = $this->course((int) $course->StudentID);
+        ClassSession::create(['StudentClassID' => $other->ID, 'SessionDate' => '2026-09-28',
+            'StartTime' => '17:00', 'EndTime' => '19:00', 'Status' => 'scheduled']);
+        $this->withToken($token)->postJson($url, $body + ['confirmation_token' => $preview->json('confirmation_token')])
+            ->assertStatus(409)->assertJsonPath('code', 'billing_correction_confirmation_required');
+        $this->assertDatabaseMissing('ClassSession', ['StudentClassID' => $course->ID, 'SessionDate' => '2026-09-21']);
+        $this->assertSame(4, (int) $course->fresh()->SessionCount);
+        $retry = $this->withToken($token)->postJson($url, $body + ['preview' => true])->assertOk()
+            ->assertJsonPath('schedule_plan.reason', 'conflict')->assertJsonPath('schedule_plan.unplanned', 2);
+        $this->withToken($token)->postJson($url, $body + ['confirmation_token' => $retry->json('confirmation_token')])
+            ->assertOk()->assertJsonPath('remaining_sessions', 5)->assertJsonPath('schedule_plan.sessions', []);
+        $this->assertSame(4, ClassSession::where('StudentClassID', $course->ID)->count());
+    }
+
+    public function test_count_increase_rolls_back_the_first_slot_and_charge_if_the_second_late_slot_is_taken(): void
+    {
+        $course = $this->weeklyUnbilled();
+        [$token] = $this->director();
+        $url = "/api/v1/student-classes/{$course->ID}/billing-correction";
+        $body = ['new_session_count' => 6, 'new_charge' => 6600, 'reason' => '加兩堂', 'with_schedule' => true];
+        $preview = $this->withToken($token)->postJson($url, $body + ['preview' => true])->assertOk()
+            ->assertJsonCount(2, 'schedule_plan.sessions');
+        $service = app(\App\Services\Billing\BillingCorrection::class);
+        $this->app->instance(\App\Services\Billing\BillingCorrection::class, $service);
+        $service->setAfterConfirmationTokenForTests(static function (int $id): void {
+            ClassSession::create(['StudentClassID' => $id, 'SessionDate' => '2026-09-28',
+                'StartTime' => '16:00', 'EndTime' => '18:00', 'Status' => 'cancelled']);
+        });
+        $this->withToken($token)->postJson($url, $body + ['confirmation_token' => $preview->json('confirmation_token')])
+            ->assertStatus(409)->assertJsonPath('code', 'billing_correction_confirmation_stale');
+        $this->assertDatabaseHas('StudentClass', ['ID' => $course->ID, 'SessionCount' => 4, 'Charge' => 4400]);
+        $this->assertDatabaseCount('ClassSession', 4);
+        $this->assertDatabaseMissing('security_audit_events', ['event_type' => 'student_class.billing_contract_correction', 'outcome' => 'success']);
+    }
+
+    private function weeklyUnbilled(array $overrides = []): StudentClass
+    {
+        $this->pinClockBeforeFixtureDates();
+        $student = $this->student();
+        $teacher = User::create(['LoginName' => uniqid('plan-').'@example.com', 'Name' => '合成授課老師',
+            'PSW' => 'test', 'type' => 'T', 'phone' => '', 'MustChangePassword' => false]);
+        UserCampus::create(['UserID' => $teacher->id, 'CampusID' => 1, 'Approved' => 1, 'Admin' => 0]);
+        $course = $this->course($student->id, $overrides + [
+            'TeacherID' => $teacher->id, 'StartDate' => '2026-08-24', 'week' => 1, 'time' => '16:00',
+            'SessionCount' => 4, 'RemainingSessions' => 3, 'UsedSessions' => 1, 'Charge' => 4400,
+        ]);
+        foreach (['2026-08-24', '2026-08-31', '2026-09-07', '2026-09-14'] as $i => $date) {
+            ClassSession::create(['StudentClassID' => $course->ID, 'SessionDate' => $date,
+                'StartTime' => '16:00', 'EndTime' => '18:00', 'Status' => $i ? 'scheduled' : 'attended']);
+        }
+
+        return $course->fresh();
+    }
+
+    public function test_weekly_increase_previews_one_more_lesson_and_creates_only_that_lesson_on_confirmation(): void
+    {
+        $course = $this->weeklyUnbilled();
+        [$token] = $this->director();
+        $url = "/api/v1/student-classes/{$course->ID}/billing-correction";
+        $payload = ['new_session_count' => 5, 'new_charge' => 5500, 'reason' => '合約原約定五堂', 'with_schedule' => true];
+        $preview = $this->withToken($token)->postJson($url, $payload + ['preview' => true])->assertOk()
+            ->assertJsonPath('schedule_plan.sessions.0.session_date', '2026-09-21')
+            ->assertJsonPath('schedule_plan.sessions.0.start_time', '16:00')
+            ->assertJsonPath('schedule_plan.sessions.0.end_time', '18:00')
+            ->assertJsonPath('schedule_plan.unplanned', 0)->assertJsonCount(1, 'schedule_plan.sessions');
+        $this->assertDatabaseCount('ClassSession', 4);
+        $body = $payload + ['confirmation_token' => $preview->json('confirmation_token')];
+        $this->withToken($token)->postJson($url, $body)->assertOk()
+            ->assertJsonPath('schedule_plan', $preview->json('schedule_plan'))
+            ->assertJsonPath('remaining_sessions', 4);
+        $this->assertDatabaseHas('StudentClass', ['ID' => $course->ID, 'SessionCount' => 5, 'Charge' => 5500]);
+        $this->assertDatabaseHas('ClassSession', ['StudentClassID' => $course->ID, 'SessionDate' => '2026-09-21',
+            'StartTime' => '16:00:00', 'EndTime' => '18:00:00', 'Status' => 'scheduled']);
+        $this->assertDatabaseHas('ClassSession', ['StudentClassID' => $course->ID, 'SessionDate' => '2026-08-24', 'Status' => 'attended']);
+        $this->withToken($token)->postJson($url, $body)->assertStatus(422);
+        $this->assertDatabaseCount('ClassSession', 5);
+        $this->assertDatabaseCount('Invoice', 0);
+    }
+
+    private function increasePlan(StudentClass $course, int $newCount = 5, int $observed = 1): array
+    {
+        $history = ClassSession::where('StudentClassID', $course->ID)
+            ->orderBy('SessionDate')->orderBy('StartTime')->orderBy('id')->get();
+
+        $quota = ContractSessionSchedule::partitionExcessScheduledRows($history, $newCount);
+        return app(CountIncreasePlan::class)->forCourse($course, $history, $newCount, $observed, $quota);
+    }
+
+    public function test_count_increase_plan_adds_only_new_future_slots_and_is_read_only(): void
+    {
+        $course = $this->weeklyUnbilled();
+        $plan = $this->increasePlan($course, 6);
+        $this->assertSame([
+            ['session_date' => '2026-09-21', 'start_time' => '16:00', 'end_time' => '18:00'],
+            ['session_date' => '2026-09-28', 'start_time' => '16:00', 'end_time' => '18:00'],
+        ], $plan['sessions']);
+        $this->assertSame(0, $plan['unplanned']);
+        $this->assertSame(0, $plan['covered']);
+        $this->assertSame(4, (int) $course->SessionCount);
+        $this->assertDatabaseHas('StudentClass', ['ID' => $course->ID, 'SessionCount' => 4, 'Charge' => 4400]);
+        $this->assertDatabaseCount('ClassSession', 4);
+        $this->assertDatabaseCount('Invoice', 0);
+        $this->assertDatabaseCount('session_deduction_ledger', 0);
+    }
+
+    public function test_count_increase_plan_does_not_add_lessons_for_observed_usage_or_existing_reservations(): void
+    {
+        $course = $this->weeklyUnbilled();
+        $covered = $this->increasePlan($course, 5, 2);
+        $this->assertSame(1, $covered['covered']);
+        $this->assertSame([], $covered['sessions']);
+        $this->assertSame(0, $covered['unplanned']);
+        $course->SessionCount = 3;
+        $this->assertSame([], $this->increasePlan($course, 4)['sessions']);
+        $this->assertSame(1, count($this->increasePlan($course, 5)['sessions']));
+    }
+
+    public function test_count_increase_does_not_count_a_deducted_scheduled_row_twice(): void
+    {
+        $course = $this->weeklyUnbilled();
+        $row = ClassSession::where('StudentClassID', $course->ID)->orderBy('SessionDate')->firstOrFail();
+        $row->update(['Status' => 'scheduled']);
+        SessionDeductionLedger::create(['student_class_id' => $course->ID, 'class_session_id' => $row->id,
+            'event_type' => 'deduct', 'source' => 'attendance', 'minutes' => 120]);
+        [$token] = $this->director();
+        $url = "/api/v1/student-classes/{$course->ID}/billing-correction";
+        $body = ['new_session_count' => 5, 'new_charge' => 5500, 'reason' => '舊預排已扣堂', 'with_schedule' => true];
+        $preview = $this->withToken($token)->postJson($url, $body + ['preview' => true])->assertOk()
+            ->assertJsonPath('observed_used_sessions', 1)
+            ->assertJsonPath('schedule_plan.sessions.0.session_date', '2026-09-21')
+            ->assertJsonPath('schedule_plan.covered', 0);
+        $this->withToken($token)->postJson($url, $body + ['confirmation_token' => $preview->json('confirmation_token')])
+            ->assertOk()->assertJsonPath('observed_used_sessions', 1)->assertJsonPath('remaining_sessions', 4);
+        $this->assertDatabaseCount('ClassSession', 5);
+        $this->assertDatabaseCount('session_deduction_ledger', 1);
+        $this->assertDatabaseHas('ClassSession', ['id' => $row->id, 'Status' => 'scheduled']);
+    }
+
+    public function test_legacy_leave_still_labelled_scheduled_cannot_cover_an_extra_lesson(): void
+    {
+        $course = $this->weeklyUnbilled(['SessionCount' => 3, 'Charge' => 3300]);
+        $id = ClassSession::where('StudentClassID', $course->ID)->whereDate('SessionDate', '2026-08-31')->value('id');
+        StudentSignIn::create(['StudentClassID' => $course->ID, 'StudentID' => $course->StudentID, 'CampusID' => 1,
+            'ClassSessionID' => $id, 'Status' => 'leave', 'SignInDT' => '2026-08-31 16:00:00', 'SignOutDT' => '2026-08-31 18:00:00']);
+        $plan = $this->increasePlan($course, 4);
+        $this->assertSame(['2026-09-21'], array_column($plan['sessions'], 'session_date'));
+        $this->assertSame(0, $plan['covered']);
+    }
+
+    public function test_count_increase_plan_never_reconstructs_a_moved_or_cancelled_slot(): void
+    {
+        $course = $this->weeklyUnbilled();
+        ClassSession::where('StudentClassID', $course->ID)->whereDate('SessionDate', '2026-09-07')
+            ->update(['SessionDate' => '2026-09-08', 'IsContractException' => 1]);
+        ClassSession::create(['StudentClassID' => $course->ID, 'SessionDate' => '2026-09-21',
+            'StartTime' => '16:00', 'EndTime' => '18:00', 'Status' => 'cancelled']);
+        $plan = $this->increasePlan($course);
+        $this->assertSame(['2026-09-28'], array_column($plan['sessions'], 'session_date'));
+        $this->assertDatabaseCount('ClassSession', 5);
+        $this->assertDatabaseHas('ClassSession', ['SessionDate' => '2026-09-21', 'Status' => 'cancelled']);
+    }
+
+    public function test_count_increase_plan_needs_a_real_template_and_only_applies_to_a_local_single_course(): void
+    {
+        $course = $this->weeklyUnbilled();
+        $original = $course->getAttributes();
+        foreach ([
+            ['time' => null], ['week' => null], ['week1' => 3, 'time1' => null], ['time' => '25:00'],
+            ['time' => '23:45'], ['Stop' => 1], ['Paid' => 1], ['PackageID' => 5], ['teaching_campus_id' => 2],
+            ['SessionDuration' => 1500], ['week1' => 3, 'time1' => '16:00', 'duration1' => 1500],
+            ['TeacherID' => 0], ['TeacherID' => 99999], ['ScheduleMode' => 'date'], ['ClassType' => 'partner'],
+            ['scheduling_policy' => 'manual_occurrence'], ['EndDate' => '2026-09-19'],
+        ] as $values) {
+            $course->setRawAttributes($values + $original);
+            $plan = $this->increasePlan($course);
+            $this->assertSame([], $plan['sessions'], json_encode($values));
+            $this->assertSame(1, $plan['unplanned']);
+        }
+        $course->setRawAttributes($original);
+        $this->assertSame([], $this->increasePlan($course, 3)['sessions']);
+        $this->assertSame([], $this->increasePlan($course, 1000000)['sessions']);
+        $this->assertDatabaseCount('ClassSession', 4);
+    }
+
+    public function test_count_increase_plan_leaves_conflicted_dates_for_manual_arrangement(): void
+    {
+        $course = $this->weeklyUnbilled();
+        foreach ([[$course->StudentID, 88888], [$this->student()->id, $course->TeacherID]] as [$student, $teacher]) {
+            $other = $this->course((int) $student, ['TeacherID' => $teacher]);
+            $collision = ClassSession::create(['StudentClassID' => $other->ID, 'SessionDate' => '2026-09-21',
+                'StartTime' => '17:30', 'EndTime' => '19:30', 'Status' => 'scheduled']);
+            $plan = $this->increasePlan($course, 6);
+            $this->assertSame('conflict', $plan['reason']);
+            $this->assertSame(2, $plan['unplanned']);
+            $this->assertSame([], $plan['sessions']);
+            $collision->update(['Status' => 'cancelled']);
+        }
+        $this->assertSame(2, count($this->increasePlan($course, 6)['sessions']));
+    }
+
+    public function test_count_increase_plan_skips_the_original_time_of_a_lesson_moved_earlier(): void
+    {
+        $course = $this->weeklyUnbilled();
+        ClassSession::where('StudentClassID', $course->ID)->whereDate('SessionDate', '2026-09-14')->update([
+            'OriginalSessionDate' => '2026-09-21', 'OriginalStartTimeHM' => '16:00', 'IsContractException' => 1,
+        ]);
+        $plan = $this->increasePlan($course);
+        $this->assertSame(['2026-09-28'], array_column($plan['sessions'], 'session_date'));
+    }
+
+    public function test_count_increase_plan_preserves_second_time_and_stops_at_an_overlap(): void
+    {
+        $course = $this->weeklyUnbilled(['week1' => 1, 'time1' => '18:30', 'duration1' => 60]);
+        $sessions = $this->increasePlan($course, 6)['sessions'];
+        $this->assertSame(['2026-09-14', '2026-09-21'], array_column($sessions, 'session_date'));
+        $this->assertSame(['18:30', '16:00'], array_column($sessions, 'start_time'));
+        $this->assertSame(['19:30', '18:00'], array_column($sessions, 'end_time'));
+        $course->time1 = '16:30';
+        $this->assertSame([], $this->increasePlan($course, 6)['sessions']);
     }
 
     /** @return array{0:string,1:int} */

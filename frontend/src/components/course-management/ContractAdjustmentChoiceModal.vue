@@ -32,7 +32,7 @@
           <span class="choice-card__icon" aria-hidden="true">↺</span>
           <span class="choice-card__copy">
             <strong>未付款，更正堂數</strong>
-            <small>例如原本 5 堂，最後只收 4 堂；或還沒開帳單、已經多上了 1 堂，把 4 堂補成 5 堂。已上課紀錄保留。</small>
+            <small>可減堂。還沒開帳單也可加堂或補登已上堂數。先看金額和日期，再確認。</small>
             <small v-if="!billingEnabled" class="choice-card__blocked">{{ billingDisabledReason }}</small>
           </span>
           <span class="choice-card__arrow" aria-hidden="true">›</span>

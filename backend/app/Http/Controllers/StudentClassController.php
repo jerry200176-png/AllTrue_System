@@ -2805,6 +2805,7 @@ class StudentClassController extends Controller
             'new_end_date' => ['nullable', 'date'],
             'reason' => ['required', 'string', 'max:255'],
             'preview' => ['nullable', 'boolean'],
+            'with_schedule' => ['sometimes', 'boolean'],
             'confirmation_token' => ['nullable', 'string', 'size:64'],
         ]);
 

@@ -38,8 +38,9 @@ test('a self-dismissing brand intro leaves the next action usable', async ({ pag
 test.describe('billing correction on iPhone', () => {
   test.use({ isMobile: true, hasTouch: true });
 
-  for (const [width, height] of [[390, 844], [402, 874]]) {
-    test(`opens the existing scheduling form after adding unpaid lessons at ${width}px`, async ({ page, baseURL }) => {
+  for (const [width, height] of [[390, 844], [402, 874], [375, 812], [1280, 900]]) {
+    const planned = width === 375 || width === 1280;
+    test(`${planned ? 'confirms planned dates' : 'opens the existing scheduling form'} after adding unpaid lessons at ${width}px`, async ({ page, baseURL }) => {
       const director = { id: 9001, name: '合成主任', role: 'director', campuses: [1], must_change_password: false };
       const course = {
         id: 610, student_id: 99, student_name: '合成補排學生', subject: 'math', subject_name: '數學',
@@ -68,7 +69,13 @@ test.describe('billing correction on iPhone', () => {
         if (pathname === '/api/v1/student-classes/610/billing-correction' && req.method() === 'POST') {
           const body = req.postDataJSON();
           corrections.push(body);
-          const outcome = { student_class_id: 610, old_session_count: 1, new_session_count: 8, old_charge: 500, new_charge: 4000 };
+          const schedule = planned ? {
+            sessions: ['2026-12-15', '2026-12-22', '2026-12-29', '2027-01-05', '2027-01-12', '2027-01-19', '2027-01-26']
+              .map(session_date => ({ session_date, start_time: '16:00', end_time: '17:00' })),
+            covered: 0, unplanned: 0, reason: null,
+          } : { sessions: [], covered: 0, unplanned: 7, reason: 'conflict' };
+          const outcome = { student_class_id: 610, old_session_count: 1, new_session_count: 8, old_charge: 500, new_charge: 4000,
+            ...(width === 402 ? {} : { schedule_plan: schedule }) };
           if (body.preview) return route.fulfill({ json: { ...outcome, requires_confirmation: true, confirmation_token: 'a'.repeat(64), affected_scheduled_sessions: [] } });
           corrected = true;
           return route.fulfill({ json: { ...outcome, remaining_sessions: 7, payment_status: 'unpaid' } });
@@ -114,14 +121,40 @@ test.describe('billing correction on iPhone', () => {
       const correction = page.getByTestId('billing-correction-dialog');
       const scheduling = page.getByRole('heading', { name: '補課／補登（總堂數不變）', exact: true });
       await correction.getByLabel('更正後購買堂數').fill('8');
-      await correction.getByLabel('更正後總費用').fill('4000');
+      await expect(correction.getByLabel('更正後總費用')).toHaveValue('4000');
       await correction.getByLabel('更正原因').fill('原始堂數需更正');
       await correction.getByRole('button', { name: '預覽更正內容', exact: true }).tap();
       await expect(correction.getByText('請確認本次更正', { exact: true })).toBeVisible();
       await expect(scheduling).toHaveCount(0);
       expect(schedulingChecks).toEqual([]);
 
-      await correction.getByRole('button', { name: '確認並取消超額預排', exact: true }).tap();
+      await expect(correction).not.toContainText('取消超額預排');
+      if (planned) {
+        await expect(correction).toContainText('會多排 7 堂');
+        await expect(correction.getByRole('list', { name: '確認後新增的堂次' }).getByRole('listitem')).toHaveCount(7);
+        await expect(correction).toContainText('2026-12-15 16:00–17:00');
+        await expect(correction).toContainText('2027-01-26 16:00–17:00');
+        expect(await correction.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+        const confirm = correction.getByRole('button', { name: '確認更正並排課', exact: true });
+        await correction.getByLabel('更正後購買堂數').fill('6');
+        await expect(confirm).toHaveCount(0);
+        await expect(correction.getByText('請確認本次更正', { exact: true })).toHaveCount(0);
+        await correction.getByLabel('更正後購買堂數').fill('8');
+        await correction.getByRole('button', { name: '預覽更正內容' }).tap();
+        await expect(confirm).toBeInViewport({ ratio: 1 });
+        await confirm.tap();
+        await expect(correction).toBeHidden();
+        await expect(page.getByText('未收款堂數已更正', { exact: true })).toBeVisible();
+        await expect(scheduling).toHaveCount(0);
+        expect(schedulingChecks).toEqual([]);
+        expect(corrections.map(c => [c.with_schedule, c.preview, c.confirmation_token])).toEqual([
+          [true, true, undefined], [true, true, undefined], [true, undefined, 'a'.repeat(64)],
+        ]);
+        expect(unexpectedWrites).toEqual([]);
+        return;
+      }
+      if (width === 390) await expect(correction).toContainText('時段衝突，7 堂待排');
+      await correction.getByRole('button', { name: '確認更正', exact: true }).tap();
       await expect(correction).toBeHidden();
       await expect(scheduling).toBeVisible();
       await expect(scheduling).toBeFocused();
@@ -159,8 +192,8 @@ test.describe('billing correction on iPhone', () => {
       await expect(form).toBeHidden();
       await expect(rowMenu).toBeFocused();
       expect(corrections).toEqual([
-        { new_session_count: 8, new_charge: 4000, reason: '原始堂數需更正', preview: true },
-        { new_session_count: 8, new_charge: 4000, reason: '原始堂數需更正', confirmation_token: 'a'.repeat(64) },
+        { new_session_count: 8, new_charge: 4000, reason: '原始堂數需更正', with_schedule: true, preview: true },
+        { new_session_count: 8, new_charge: 4000, reason: '原始堂數需更正', with_schedule: true, confirmation_token: 'a'.repeat(64) },
       ]);
       expect(schedulingChecks).toEqual([{ session_date: expect.any(String), start_time: '16:00' }]);
       expect(unexpectedWrites).toEqual([]);
