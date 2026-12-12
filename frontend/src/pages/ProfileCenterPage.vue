@@ -79,24 +79,18 @@
           @cancel="revokeAvatarCropSrc"
         />
 
+        <div class="form-group">
+          <label class="switch-row">
+            <input type="checkbox" :checked="uiSfxEnabled" @change="onUiSfxToggle($event)" />
+            <span>按鈕與換頁音效</span>
+          </label>
+          <p class="muted" style="margin-top: 0.35rem; font-size: 0.85rem">立即生效，只在這台裝置。</p>
+        </div>
+
         <div v-if="isTeacher" class="teacher-settings-block">
           <h4>教學設定</h4>
           <div class="muted">老師可自行調整跨校支援、可授課科目與授課學段。</div>
           <div v-if="teachingMsg" :class="['section-msg', teachingMsg.type]">{{ teachingMsg.text }}</div>
-
-          <div class="form-group">
-            <label class="switch-row">
-              <input
-                type="checkbox"
-                :checked="teacherUiSfxEnabled"
-                @change="onTeacherUiSfxToggle($event)"
-              />
-              <span>介面操作音效</span>
-            </label>
-            <p class="muted" style="margin-top: 0.35rem; font-size: 0.85rem; line-height: 1.45">
-              切換頁面、側欄收合、從工作台開啟待填評量時播放極短提示音（Web Audio 合成，非取樣音檔）。與工作台「待辦提醒音」分開；預設關閉以免教室干擾。
-            </p>
-          </div>
 
           <div class="form-group">
             <label class="switch-row">
@@ -370,10 +364,10 @@ import {
   uploadAvatar,
 } from '../lib/profileService';
 import {
-  isTeacherUiSfxEnabled,
-  setTeacherUiSfxEnabled,
-  playTeacherUiSfx,
-} from '../lib/teacherUiSfx';
+  isUiSfxEnabled,
+  setUiSfxEnabled,
+  playUiSfx,
+} from '../lib/uiSfx';
 import {
   isTeacherStreakDisplayEnabled,
   setTeacherStreakDisplayEnabled,
@@ -407,7 +401,7 @@ const triageSecret = ref('');
 const triagePending = ref(false);
 // True while the in-app agent key is being issued, so a tab switch cannot drop the one-time key.
 const popKeyPending = ref(false);
-const teacherUiSfxEnabled = ref(false);
+const uiSfxEnabled = ref(false);
 const teacherStreakDisplayEnabled = ref(false);
 const avatarUrl = ref('');
 const avatarInputRef = ref(null);
@@ -493,12 +487,12 @@ function setActiveTab(tab) {
   activeTab.value = tab;
 }
 
-function onTeacherUiSfxToggle(ev) {
+function onUiSfxToggle(ev) {
   const on = Boolean(ev?.target?.checked);
-  teacherUiSfxEnabled.value = on;
-  setTeacherUiSfxEnabled(on);
+  uiSfxEnabled.value = on;
+  setUiSfxEnabled(on);
   if (on) {
-    playTeacherUiSfx('nav');
+    playUiSfx('nav');
   }
 }
 
@@ -530,7 +524,7 @@ async function loadData() {
     const me = await getMe(props.token);
     isTeacher.value = (me?.role === 'teacher');
     isSuperAdmin.value = (me?.role === 'super_admin');
-    teacherUiSfxEnabled.value = isTeacher.value && isTeacherUiSfxEnabled();
+    uiSfxEnabled.value = isUiSfxEnabled();
     teacherStreakDisplayEnabled.value = isTeacher.value && isTeacherStreakDisplayEnabled();
     profileForm.value = {
       name: me?.name || '',
