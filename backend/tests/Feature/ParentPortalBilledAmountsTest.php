@@ -165,6 +165,65 @@ class ParentPortalBilledAmountsTest extends TestCase
             ->assertJsonPath('amount_due', 3000)->assertJsonPath('amount_due_status', 'unpaid');
     }
 
+    public function test_do_not_collect_the_whole_month_twice_or_mark_a_month_of_leave_as_settled(): void
+    {
+        $this->travelTo(Carbon::parse('2026-09-05 12:00', 'Asia/Taipei'));
+        $student = $this->student();
+        $course = $this->course($student, 1, ['ScheduleMode' => 'date', 'SessionCount' => 0,
+            'StartDate' => '2026-08-01', 'EndDate' => '2026-08-31', 'SessionDuration' => 120, 'Rate' => 1000]);
+        $lesson = ClassSession::create(['StudentClassID' => $course->ID, 'SessionDate' => '2026-08-15',
+            'StartTime' => '18:00', 'EndTime' => '20:00', 'Status' => 'attended']);
+        $bill = fn () => $this->bill($course, 2000, 0, ['billing_period' => '2026-08', 'IssueDate' => '2026-08-01']);
+        $headers = $this->bearer($student);
+        $dashboard = fn () => $this->getJson('/api/v1/parent/dashboard', $headers)->assertOk();
+        $bill();
+        $dashboard()->assertJsonPath('amount_due', 1000);
+        $bill();
+        $dashboard()->assertJsonPath('amount_due', null)->assertJsonPath('amount_due_count', 0)
+            ->assertJsonPath('invoices.0.amount_due', null)->assertJsonPath('invoices.1.amount_due', null)
+            ->assertJsonPath('amount_due_status', 'review_required');
+        Invoice::latest('id')->firstOrFail()->update(['Status' => 'void']);
+        $dashboard()->assertJsonPath('amount_due', 1000);
+        $lesson->update(['Status' => 'leave']);
+        $dashboard()->assertJsonPath('invoices.0.amount_due', null)->assertJsonPath('amount_due_status', 'review_required');
+    }
+
+    public function test_paid_count_course_cannot_mask_a_separate_unbilled_month(): void
+    {
+        $this->travelTo(Carbon::parse('2026-09-05 12:00', 'Asia/Taipei'));
+        $student = $this->student();
+        $this->bill($this->course($student, 1), 3000, 3000);
+        $course = $this->course($student, 2, ['ScheduleMode' => 'date', 'SessionCount' => 0,
+            'StartDate' => '2026-08-01', 'EndDate' => '2026-08-31', 'SessionDuration' => 120, 'Rate' => 1000]);
+        ClassSession::create(['StudentClassID' => $course->ID, 'SessionDate' => '2026-08-15',
+            'StartTime' => '18:00', 'EndTime' => '20:00', 'Status' => 'attended']);
+        $this->getJson('/api/v1/parent/dashboard', $this->bearer($student))->assertOk()
+            ->assertJsonPath('amount_due_status', 'review_required')->assertJsonPath('amount_due', null)
+            ->assertJsonPath('amount_due_count', 0);
+    }
+
+    public function test_old_payment_columns_and_terminal_courses_do_not_become_new_requests(): void
+    {
+        $student = $this->student();
+        $this->bill($this->course($student, 1), 3000, 0, ['PaidAmount' => 2000, 'Status' => 'partial']);
+        $closed = $this->course($student, 2);
+        $this->bill($closed, 2500, 0);
+        \Illuminate\Support\Facades\DB::table('StudentClass')->where('ID', $closed->ID)->update(['closed_reason' => 'waived']);
+        $this->getJson('/api/v1/parent/dashboard', $this->bearer($student))->assertOk()
+            ->assertJsonPath('amount_due_status', 'review_required')->assertJsonPath('amount_due_count', 0)
+            ->assertJsonCount(2, 'invoices')->assertJsonPath('invoices.0.amount_due', null)
+            ->assertJsonPath('invoices.1.amount_due', null);
+    }
+
+    public function test_a_paused_month_that_never_started_does_not_create_an_unbilled_balance(): void
+    {
+        $student = $this->student();
+        $this->course($student, 1, ['ScheduleMode' => 'date', 'SessionCount' => 0, 'Stop' => 1,
+            'StartDate' => '2026-08-01', 'EndDate' => '2026-08-31']);
+        $this->getJson('/api/v1/parent/dashboard', $this->bearer($student))->assertOk()
+            ->assertJsonPath('amount_due_status', 'not_due')->assertJsonPath('amount_due', 0);
+    }
+
     public function test_invoice_reads_do_not_grow_with_monthly_bill_count(): void
     {
         $student = $this->student();

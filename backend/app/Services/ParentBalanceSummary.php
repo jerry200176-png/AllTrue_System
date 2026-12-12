@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\Invoice;
+use App\Models\StudentClass;
 use Illuminate\Support\Collection;
 
 /** One scoped projection for the parent's home, bill list and detail rows. */
@@ -28,14 +29,7 @@ class ParentBalanceSummary
         $totalDue = $openCount = 0;
         $earliest = null;
         $hasBill = false;
-        // Monthly contracts with no session limit do not produce a course alert.
-        // An older paid bill cannot settle a month with uncovered lessons.
-        $review = $courses->contains(static function ($course) use ($statuses): bool {
-            $state = $statuses[(int) $course->ID] ?? [];
-            return $course->ScheduleMode === 'date' && ($state['status'] ?? '') === 'review_required'
-                && (($state['uncovered_sessions'] ?? 0) > 0
-                    || collect($state['periods'] ?? [])->contains('status', 'review_required'));
-        });
+        [$review, $multiple] = $this->monthlyChecks($courses, $statuses);
         try {
             $this->amounts->preloadSessions($monthly);
             foreach ($invoices as $invoice) {
@@ -44,9 +38,7 @@ class ParentBalanceSummary
                 $amount = $this->amounts->resolve($invoice, $course);
                 $hasBill = $hasBill || !$amount['is_estimate'];
                 $due = $amount['outstanding_amount'];
-                if ($due > 0 && (($statuses[$id]['status'] ?? '') === 'free'
-                    || strtolower(trim((string) $invoice->Status)) === 'paid'
-                    || BillingPayableResolver::isAmountPendingConfirmation($course, $statuses[$id] ?? []))) {
+                if ($this->needsReview($course, $invoice, $amount, $statuses[$id] ?? [], isset($multiple[$invoice->id]))) {
                     $review = true;
                     $due = null;
                 } elseif ($due > 0) {
@@ -91,6 +83,46 @@ class ParentBalanceSummary
             'amount_due' => $review || $unbilled ? null : $totalDue, 'amount_due_status' => $status,
             'amount_due_count' => $openCount, 'amount_due_date' => $earliest,
         ];
+    }
+
+    /** Unlimited monthly contracts can have no course alert, even when a month is missing. */
+    private function monthlyChecks(Collection $courses, array $statuses): array
+    {
+        $review = false;
+        $multiple = [];
+        $monthly = $courses->where('ScheduleMode', 'date');
+        $paused = StudentClass::unstartedPauseIds($monthly->where('Stop', 1)->pluck('ID')->all());
+        foreach ($monthly as $course) {
+            $id = (int) $course->ID;
+            if ($course->isTerminalMoneyClosure() || isset($paused[$id])) continue;
+            $state = $statuses[$id] ?? [];
+            $status = $state['status'] ?? '';
+            if ($status === 'unbilled' && ($state['outstanding'] ?? 0) > 0) $review = true;
+            if ($status === 'review_required'
+                && (($state['source'] ?? '') === 'none' || ($state['uncovered_sessions'] ?? 0) > 0)) $review = true;
+            foreach ($state['periods'] ?? [] as $period) {
+                if ($period['status'] === 'review_required') $review = true;
+                if (count($period['invoice_ids']) > 1) {
+                    foreach ($period['invoice_ids'] as $invoiceId) $multiple[$invoiceId] = true;
+                }
+            }
+        }
+
+        return [$review, $multiple];
+    }
+
+    private function needsReview(StudentClass $course, Invoice $invoice, array $amount, array $state, bool $multiple): bool
+    {
+        if ($amount['is_estimate']) return false;
+        // A monthly price covers all lessons. Never charge it twice or call a repriced zero a receipt.
+        if ($multiple && ($amount['repriceable'] || $amount['amount_discrepancy'])) return true;
+        if ($amount['amount_discrepancy'] && $amount['total_amount'] === 0) return true;
+        if ($amount['outstanding_amount'] <= 0) return false;
+
+        return $course->isTerminalMoneyClosure() || ($state['status'] ?? '') === 'free'
+            || strtolower(trim((string) $invoice->Status)) === 'paid'
+            || ($invoice->payments->isEmpty() && (int) $invoice->PaidAmount > 0)
+            || BillingPayableResolver::isAmountPendingConfirmation($course, $state);
     }
 
     public static function unavailable(): array
