@@ -27,6 +27,19 @@ export function latestPerCheck(checks) {
   return checks.filter((c) => { const k = `${c.course}|${c.text}`; return !seen.has(k) && seen.add(k); });
 }
 
+/** Older plan responses lack a subject. Only infer it from a course with one unambiguous subject. */
+export function plansForSubject(plans, items, subject) {
+  if (!subject) return plans;
+  const subjects = new Map();
+  for (const item of items || []) {
+    const course = Number(item.course_id);
+    if (!course || !item.subject) continue;
+    if (!subjects.has(course)) subjects.set(course, item.subject);
+    else if (subjects.get(course) !== item.subject) subjects.set(course, null);
+  }
+  return plans.filter(p => (p.course_subject || subjects.get(Number(p.student_class_id))) === subject);
+}
+
 function read({ items, subject }) {
   const rows = (items || []).filter((r) => r.subject === subject);
   const lessons = rows.filter((r) => r.type === 'evaluation' && r.approval_status === 'approved' && r.session_status !== 'cancelled').sort(newestFirst);
@@ -52,9 +65,7 @@ export function buildReport({ answer = '', ...source }) {
   const day = (ymd) => String(ymd || '').slice(String(ymd).slice(0, 4) === today.slice(0, 4) ? 5 : 0, 10).replaceAll('-', '/');
   const named = (ok) => latest.filter((c) => (c.result === 'independent') === ok).slice(0, 3).map((c) => line(c.text)).join('、');
   const progress = lessons.find((r) => line(r.progress));
-  // A plan belongs to a subject through its course, whatever the date of the last record.
-  const courses = new Set((source.items || []).filter((i) => i.course_id && i.subject === subject).map((i) => Number(i.course_id)));
-  const units = plans.filter((p) => p.status !== 'archived' && courses.has(Number(p.student_class_id)))
+  const units = plansForSubject(plans, source.items, subject).filter(p => p.status !== 'archived')
     .flatMap((p) => [...(p.units || [])].sort((x, y) => x.sort_order - y.sort_order).filter((u) => !u.completed_at).map((u) => line(u.title)));
 
   const seen = [

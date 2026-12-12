@@ -13,6 +13,7 @@ use App\Models\UserCampus;
 use Database\Factories\CampusFactory;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
 /** 學生學習計畫 API (#4970 step 4a). Fake data only; "today" is frozen at 2026-11-13 (ROC 115, semester 1). */
@@ -96,6 +97,29 @@ class StudentLearningPlanApiTest extends TestCase
     private function ranges(array $units): array
     {
         return array_map(fn ($u) => $u['title'] . ' ' . $u['planned_start'] . '..' . $u['planned_end'], $units);
+    }
+
+    #[\PHPUnit\Framework\Attributes\TestWith(['數學', '數學'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['自然', '理化'])]
+    #[\PHPUnit\Framework\Attributes\TestWith([' Science ', '理化'])]
+    public function test_list_uses_the_timeline_course_subject_before_the_first_lesson(string $name, string $expected): void
+    {
+        $campus = (int) CampusFactory::new()->create()->id;
+        $dir = $this->staff('A', $campus);
+        $student = $this->student($campus);
+        $owner = $this->staff('T', $campus);
+        $course = $this->course($student, $owner['id']);
+        $subject = DB::table('Subject')->insertGetId(['Subject_Name' => $name, 'School_id' => 1, 'Grade_no' => 0]);
+        $course->update(['SubjectID' => $subject]);
+        $template = $this->template($campus);
+        $plan = $this->create($dir, $student, $course, $template, ['title' => '第一冊'])->assertCreated()->json('data');
+        $this->create($dir, $student, $this->course($student, $this->staff('T', $campus)['id']), $template)->assertCreated();
+        $path = "/api/v1/students/{$student->id}/learning-plans";
+        $this->as($owner)->getJson($path)->assertOk()->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.course_subject', $expected);
+        $this->as($dir)->patchJson("/api/v1/learning-plans/{$plan['id']}", ['status' => 'archived'])->assertOk();
+        $this->as($owner)->getJson($path.'?status=archived')->assertOk()->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.course_subject', $expected);
     }
 
     public function test_create_copies_template_units_and_dates_follow_the_school_exam_dates(): void

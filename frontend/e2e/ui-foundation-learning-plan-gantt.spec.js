@@ -11,6 +11,44 @@ async function open(page, { mode = 'plan', size = 'standard' } = {}) {
 }
 
 for (const viewport of [{ width: 375, height: 800 }, { width: 1536, height: 784 }]) {
+  for (const size of ['standard', 'medium', 'large']) {
+    test(`profile filters taught units and checks @${viewport.width} ${size}`, async ({ page }, testInfo) => {
+      await page.setViewportSize(viewport);
+      await page.clock.setFixedTime(TODAY);
+      const check = { type: 'evaluation', course_id: 7, subject: '數學', check_of_record_id: 5, checked_text: '約分' };
+      const items = [
+        { ...check, id: 6, date: '2026-11-01', check_result: 'hinted' },
+        { ...check, id: 7, date: '2026-11-09', check_result: 'independent' },
+      ];
+      const unit = { completed_at: '2026-10-31T16:10:00Z', completed_on: '2026-11-01' };
+      const plans = [
+        { id: 1, title: '第一冊', student_class_id: 7, course_subject: '數學', units: [{ ...unit, title: '因數' }] },
+        { id: 2, title: '第一冊', student_class_id: 8, course_subject: '英文', units: [{ ...unit, title: '時態' }] },
+      ];
+      await page.route('**/api/v1/**', route => {
+        const url = route.request().url();
+        return route.fulfill({ json: url.endsWith('/learning-timeline') ? { items } : { data: url.endsWith('/learning-plans') ? plans : [] } });
+      });
+      await page.goto(`/learning-plan-gantt-pilot-mount.html?size=${size}`);
+      await expect(page.locator('html')).toHaveAttribute('data-text-size', size);
+      const subject = page.getByTestId('timeline-subject');
+      const mastery = page.getByTestId('mastery');
+      await expect(mastery).toContainText('時態');
+      await subject.selectOption('數學');
+      await page.getByLabel('起始日期').fill('2026-11-01');
+      await page.getByLabel('結束日期').fill('2026-11-01');
+      await expect(mastery).toContainText('因數');
+      await expect(mastery).toContainText('11/01 · 約分（需要提示）');
+      await expect(mastery).not.toContainText('時態');
+      await expect(mastery).not.toContainText('11/09');
+      expect(await mastery.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+      await page.screenshot({ path: testInfo.outputPath('profile-period.png') });
+      await subject.selectOption('英文');
+      await expect(mastery).toContainText('時態');
+      await expect(mastery).not.toContainText('因數');
+      await expect(mastery).not.toContainText('約分');
+    });
+  }
   for (const size of ['standard', 'large']) {
     test(`gantt layout @${viewport.width} ${size}`, async ({ page }) => {
       await page.setViewportSize(viewport);
